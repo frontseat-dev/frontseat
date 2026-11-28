@@ -18,7 +18,25 @@ spec:
     # it (testsupport/testrequired); `mise run test` runs it.
     # Its rules are the repository's own: they read all of it, as it is
     # committed.
+    # The gate's own tests run the gate, which is named the plugins'
+    # wasm modules its test was given (-modules), from where each crate's
+    # wasm action left them, and builds none: building them needs a
+    # network and the whole Rust toolchain, which an action has neither of.
     test:
-      inputs: [/**]
+      inputs:
+        - /**
+        - //plugins/apko:cargo.package/wasm32-wasip1
+        - //plugins/backstage:cargo.package/wasm32-wasip1
+        - //plugins/buf:cargo.package/wasm32-wasip1
+        - //plugins/cargo:cargo.package/wasm32-wasip1
+        - //plugins/container:cargo.package/wasm32-wasip1
+        - //plugins/github:cargo.package/wasm32-wasip1
+        - //plugins/go:cargo.package/wasm32-wasip1
+        - //plugins/jest:cargo.package/wasm32-wasip1
+        - //plugins/npm:cargo.package/wasm32-wasip1
+        - //plugins/yarn:cargo.package/wasm32-wasip1
+        - //plugins/postgres:cargo.package/wasm32-wasip1
+        - //plugins/release:cargo.package/wasm32-wasip1
+        - //sdk/plugin:cargo.compile/wasm32-wasip1-examples
       environment: {FRONTSEAT_TEST_STACK: none}
       tools: [buf, bazel, rust]

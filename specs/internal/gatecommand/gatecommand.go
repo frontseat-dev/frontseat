@@ -10,10 +10,11 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"strings"
 )
 
 // Usage is how the gate is asked.
-const Usage = "usage: gate fmt | vet | generated | test [-no-stack] [-except DIR... | -only DIR...] [-- go test flags] | budget | bench | go-test [go test arguments]"
+const Usage = "usage: gate fmt | vet | generated | test [-no-stack] [-modules DIR] [-except DIR... | -only DIR...] [-- go test flags] | budget | bench | go-test [-modules DIR] [go test arguments]"
 
 // Command is what a command line asks of the gate.
 type Command struct {
@@ -21,6 +22,11 @@ type Command struct {
 	Verb string
 	// NoStack tells the tests the gate runs with no local stack.
 	NoStack bool
+	// Modules is a directory of the wasm modules the tests load, laid
+	// out already, which the gate takes as they are and builds none of:
+	// a test that runs the gate names what it was itself given. Empty,
+	// the gate builds them from the checkout.
+	Modules string
 	// Except are directories whose packages a test command leaves to
 	// another; Only those whose packages alone it runs. Each is clean, with
 	// slashes.
@@ -46,11 +52,30 @@ func Parse(arguments []string) (Command, error) {
 			return Command{}, fmt.Errorf("gate %s takes nothing more: %s", command.Verb, Usage)
 		}
 	case "go-test":
+		// The gate's one option of go-test comes first, before what go is
+		// passed whole.
+		options := flag.NewFlagSet("gate go-test", flag.ContinueOnError)
+		options.SetOutput(io.Discard)
+		if len(rest) > 0 && (rest[0] == "-modules" || rest[0] == "--modules" || strings.HasPrefix(rest[0], "-modules=") || strings.HasPrefix(rest[0], "--modules=")) {
+			modules(options, &command)
+			given := 1
+			if !strings.Contains(rest[0], "=") {
+				given = 2
+			}
+			if len(rest) < given {
+				return Command{}, fmt.Errorf("gate go-test: -modules names no directory: %s", Usage)
+			}
+			if err := options.Parse(rest[:given]); err != nil {
+				return Command{}, fmt.Errorf("gate go-test: %w: %s", err, Usage)
+			}
+			rest = rest[given:]
+		}
 		command.Go = rest
 	case "test":
 		options := flag.NewFlagSet("gate test", flag.ContinueOnError)
 		options.SetOutput(io.Discard)
 		options.BoolVar(&command.NoStack, "no-stack", false, "tell the tests the gate runs with no local stack")
+		modules(options, &command)
 		options.Func("except", "a directory beneath a module whose packages are left to another command", func(dir string) error {
 			command.Except = append(command.Except, filepath.ToSlash(filepath.Clean(dir)))
 			return nil
@@ -70,4 +95,16 @@ func Parse(arguments []string) (Command, error) {
 		return Command{}, fmt.Errorf("gate does not %s: %s", command.Verb, Usage)
 	}
 	return command, nil
+}
+
+// modules reads -modules into the command, refusing one that names no
+// directory.
+func modules(options *flag.FlagSet, command *Command) {
+	options.Func("modules", "a directory of the wasm modules the tests load, laid out already", func(dir string) error {
+		if dir == "" {
+			return errors.New("-modules names no directory")
+		}
+		command.Modules = filepath.Clean(dir)
+		return nil
+	})
 }

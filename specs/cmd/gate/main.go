@@ -111,7 +111,7 @@ func gate(arguments []string) int {
 				return failed(err)
 			}
 		}
-		artifacts, err := prepared(root)
+		artifacts, err := prepared(root, command.Modules)
 		if err != nil {
 			return failed(err)
 		}
@@ -132,7 +132,7 @@ func gate(arguments []string) int {
 		if len(held) == 0 {
 			return failed(errors.New("no package holds a budget (a test named TestBudget…)"))
 		}
-		artifacts, err := prepared(root)
+		artifacts, err := prepared(root, command.Modules)
 		if err != nil {
 			return failed(err)
 		}
@@ -148,7 +148,7 @@ func gate(arguments []string) int {
 		timed := testbudget.Variable + "=" + testbudget.Timed
 		return run(root, environment(os.Environ(), unsaid, artifacts, timed, source(root)), "go", append(arguments, held...)...)
 	case "go-test":
-		artifacts, err := prepared(root)
+		artifacts, err := prepared(root, command.Modules)
 		if err != nil {
 			return failed(err)
 		}
@@ -352,8 +352,17 @@ func formatted(root string, dirs []string) int {
 }
 
 // prepared builds the wasm modules the tests load, from this checkout,
-// and returns the environment that tells a test where they are.
-func prepared(root string) (string, error) {
+// and returns the environment that tells a test where they are. Given a
+// directory of them laid out already (-modules), it builds none and
+// takes those, as a test that runs the gate was itself given them: by
+// the gate that runs it, or by frontseat from the plugins' own actions.
+func prepared(root, given string) (string, error) {
+	if given != "" {
+		if !testmodule.LaidOut(given) {
+			return "", fmt.Errorf("-modules %s holds no wasm modules laid out as prepare-modules lays them out", given)
+		}
+		return testmodule.Artifacts + "=" + given, nil
+	}
 	prepare := exec.Command("go", "run", "./specs/cmd/prepare-modules")
 	prepare.Dir = root
 	prepare.Stderr = complained

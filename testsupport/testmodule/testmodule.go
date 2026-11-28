@@ -116,20 +116,27 @@ func preparedFor(name string) (*os.Root, error) {
 	return prepared()
 }
 
+// Layout is the directory of the wasm modules a test loads: the one the
+// gate that runs it prepared (FRONTSEAT_TEST_ARTIFACTS), or, in a test
+// action, the repository, where each plugin's module is where its
+// crate's wasm action left it, which its Component's catalog file gives
+// its tests.
+func Layout() (string, error) {
+	if dir := os.Getenv(Artifacts); dir != "" {
+		return dir, nil
+	}
+	if root, err := Root(); err == nil && LaidOut(root) {
+		return root, nil
+	}
+	return "", fmt.Errorf("%s names no directory of prepared modules: a test that loads one is run by a mise task (`mise run go:test -- ...`), which prepares them, or by frontseat test", Artifacts)
+}
+
 // prepared opens the layout. OpenRoot keeps what is read, and its links,
 // inside it.
 func prepared() (*os.Root, error) {
-	dir := os.Getenv(Artifacts)
-	if dir == "" {
-		// In a test action, the repository is the layout: each plugin's
-		// module is where its crate's wasm action left it, which its
-		// Component's catalog file gives its tests.
-		if root, err := Root(); err == nil && laidOut(root) {
-			dir = root
-		}
-	}
-	if dir == "" {
-		return nil, fmt.Errorf("%s names no directory of prepared modules: a test that loads one is run by a mise task (`mise run go:test -- ...`), which prepares them, or by frontseat test", Artifacts)
+	dir, err := Layout()
+	if err != nil {
+		return nil, err
 	}
 	layout, err := os.OpenRoot(dir)
 	if err != nil {
@@ -227,7 +234,9 @@ func Workspace(root string) ([]string, error) {
 
 // laidOut reports whether a directory holds a plugin's module where its
 // crate leaves one: the repository, in a test action given them.
-func laidOut(dir string) bool {
+// LaidOut says whether a directory holds the wasm modules laid out as
+// prepare-modules lays them out.
+func LaidOut(dir string) bool {
 	found, err := filepath.Glob(filepath.Join(dir, "plugins", "*", filepath.FromSlash(Released), "*.wasm"))
 	return err == nil && len(found) > 0
 }

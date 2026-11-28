@@ -195,7 +195,7 @@ func TestAnExportedWordOnTheStackIsNotTheGates(t *testing.T) {
 	t.Setenv(testrequired.Variable, testrequired.NoStack)
 	t.Setenv(probe, "1")
 	if code, printed := quietly(t, func() int {
-		return gate([]string{"go-test", "-count=1", "-run", "^TestTheStackWordAsTheGateGaveIt$", "./specs/cmd/gate/"})
+		return gate(withModules(t, "go-test", "-count=1", "-run", "^TestTheStackWordAsTheGateGaveIt$", "./specs/cmd/gate/"))
 	}); code != 0 {
 		t.Fatalf("with %s=%s exported, a gate that needs the stack told its test there was none (exit %d):\n%s", testrequired.Variable, testrequired.NoStack, code, printed)
 	}
@@ -273,7 +273,7 @@ func TestAGateWithNoStackReachesNoContainerRuntime(t *testing.T) {
 	t.Setenv("DOCKER_HOST", "unix://"+engine.Addr().String())
 	t.Setenv("DOCKER_CONTEXT", "elsewhere")
 	t.Setenv(reachTheRuntime, "1")
-	only := []string{"test", "-no-stack", "-only", "specs/cmd/gate", "--", "-count=1", "-run", "^TestTheRuntimeAsATestMightReachIt$"}
+	only := withModules(t, "test", "-no-stack", "-only", "specs/cmd/gate", "--", "-count=1", "-run", "^TestTheRuntimeAsATestMightReachIt$")
 	if code, printed := quietly(t, func() int { return gate(only) }); code != 0 {
 		t.Fatalf("a test reached the container runtime in a gate with no stack (exit %d):\n%s", code, printed)
 	}
@@ -304,7 +304,7 @@ func TestAGateThatNeedsTheStackFailsWhereNoneAnswers(t *testing.T) {
 	if strings.Contains(printed, "ok ") || strings.Contains(printed, "PASS") {
 		t.Errorf("a gate that needs the stack ran a test before it found none:\n%s", printed)
 	}
-	if code, printed := quietly(t, func() int { return gate(append([]string{"test", "-no-stack"}, only...)) }); code != 0 || !strings.Contains(printed, "ok ") {
+	if code, printed := quietly(t, func() int { return gate(withModules(t, "test", append([]string{"-no-stack"}, only...)...)) }); code != 0 || !strings.Contains(printed, "ok ") {
 		t.Fatalf("the control, a gate with no stack, failed (exit %d):\n%s", code, printed)
 	}
 }
@@ -352,7 +352,7 @@ func TestATestOfTheStackFailsInAGateRunByHandWhereNoStackAnswers(t *testing.T) {
 	t.Setenv("DOCKER_CONTEXT", "")
 	t.Setenv(needTheRuntime, "1")
 	code, printed := quietly(t, func() int {
-		return gate([]string{"go-test", "-count=1", "-v", "-run", "^TestTheRuntimeAsATestNeedsIt$", "./specs/cmd/gate/"})
+		return gate(withModules(t, "go-test", "-count=1", "-v", "-run", "^TestTheRuntimeAsATestNeedsIt$", "./specs/cmd/gate/"))
 	})
 	if code == 0 || !strings.Contains(printed, "no container runtime answers") || strings.Contains(printed, "--- SKIP") {
 		t.Fatalf("a gate run by hand let a test of the stack skip where no stack answers (exit %d):\n%s", code, printed)
@@ -457,4 +457,58 @@ func runsTheGate(t *testing.T) {
 	}
 	// From the repository's root, as mise runs it.
 	t.Chdir(root)
+}
+
+// withModules is a gate command of a verb that names the wasm modules
+// this test was given (-modules), where it was given any: the gate it
+// runs then builds none, which needs a network and the whole Rust
+// toolchain, and is what the gate that runs this test, or frontseat,
+// did already.
+func withModules(t *testing.T, verb string, rest ...string) []string {
+	t.Helper()
+	command := []string{verb}
+	if dir, err := testmodule.Layout(); err == nil {
+		command = append(command, "-modules", dir)
+	}
+	return append(command, rest...)
+}
+
+// A gate given the wasm modules laid out already (-modules) builds none
+// and tells the tests it runs exactly those; given a directory that holds
+// none, it refuses and runs nothing. The control: the refusal.
+func TestAGateGivenItsModulesBuildsNoneAndTellsTheTestsThose(t *testing.T) {
+	runsTheGate(t)
+	given := t.TempDir()
+	module := filepath.Join(given, "plugins", "probe", filepath.FromSlash(testmodule.Released), "probe.wasm")
+	if err := os.MkdirAll(filepath.Dir(module), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(module, []byte("\x00asm"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(probe, "1")
+	t.Setenv(wantModules, given)
+	if code, printed := quietly(t, func() int {
+		return gate([]string{"go-test", "-modules", given, "-count=1", "-run", "^TestTheModulesAsTheGateGaveThem$", "./specs/cmd/gate/"})
+	}); code != 0 {
+		t.Fatalf("given %s, the gate's test was not told it (exit %d):\n%s", given, code, printed)
+	}
+	if code, printed := quietly(t, func() int {
+		return gate([]string{"go-test", "-modules", t.TempDir(), "-count=1", "-run", "^TestTheModulesAsTheGateGaveThem$", "./specs/cmd/gate/"})
+	}); code == 0 || !strings.Contains(printed, "holds no wasm modules") {
+		t.Fatalf("the control: given a directory of no modules, the gate ran (exit %d):\n%s", code, printed)
+	}
+}
+
+// wantModules is the directory TestTheModulesAsTheGateGaveThem is to be
+// told, in the run the test above makes.
+const wantModules = "FRONTSEAT_GATE_PROBE_MODULES"
+
+func TestTheModulesAsTheGateGaveThem(t *testing.T) {
+	if os.Getenv(probe) == "" {
+		return
+	}
+	if got, want := os.Getenv(testmodule.Artifacts), os.Getenv(wantModules); got != want {
+		t.Fatalf("told the modules are in %q, want %q", got, want)
+	}
 }
