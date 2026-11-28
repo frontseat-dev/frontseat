@@ -91,6 +91,7 @@ func notDescribed(t *testing.T, s *sandbox.Server, id string) {
 // driver has made it. The control is a driver that makes it at once,
 // whose sandbox runs as soon.
 func TestASandboxIsAnsweredForWhileItsDriverMakesIt(t *testing.T) {
+	t.Parallel()
 	d := drivertest.NewMemory()
 	s := makingOver(t, d)
 	if control := testsandbox.Settled(t, s, answered(t, s, asking("")).GetId()); control.GetState() != sandboxv1.Sandbox_STATE_RUNNING {
@@ -126,6 +127,7 @@ func TestASandboxIsAnsweredForWhileItsDriverMakesIt(t *testing.T) {
 // The control is TestASandboxIsAnsweredForWhileItsDriverMakesIt, whose
 // driver made it.
 func TestASandboxItsDriverCouldNotMakeHasFailedSayingWhy(t *testing.T) {
+	t.Parallel()
 	d := drivertest.NewMemory()
 	s := makingOver(t, d)
 	let := d.Hold()
@@ -158,6 +160,7 @@ func TestASandboxItsDriverCouldNotMakeHasFailedSayingWhy(t *testing.T) {
 // service. The control is the same sandbox left alone, which the driver
 // makes.
 func TestASandboxDeletedWhileItIsMadeLeavesNothing(t *testing.T) {
+	t.Parallel()
 	d := drivertest.NewMemory()
 	s := makingOver(t, d)
 	let := d.Hold()
@@ -185,6 +188,7 @@ func TestASandboxDeletedWhileItIsMadeLeavesNothing(t *testing.T) {
 // an answer lost or a caller that stopped waiting, finds that sandbox:
 // one is made. The control is another request, which makes another.
 func TestARequestSentAgainWhileItsSandboxIsMadeFindsIt(t *testing.T) {
+	t.Parallel()
 	d := drivertest.NewMemory()
 	s := makingOver(t, d)
 	let := d.Hold()
@@ -216,6 +220,7 @@ func TestARequestSentAgainWhileItsSandboxIsMadeFindsIt(t *testing.T) {
 // to have stopped; it makes nothing after. The control is a making under
 // way before it closes.
 func TestAServiceThatClosesStopsItsMakings(t *testing.T) {
+	t.Parallel()
 	d := drivertest.NewMemory()
 	s := makingOver(t, d)
 	let := d.Hold()
@@ -247,6 +252,7 @@ func TestAServiceThatClosesStopsItsMakings(t *testing.T) {
 // stopped the making of before the server stopped, which is made by
 // no server after.
 func TestASandboxWhoseMakingAServerStoppedIsMadeByTheNext(t *testing.T) {
+	t.Parallel()
 	d := drivertest.NewMemory()
 	state := t.TempDir()
 	first := makingAt(t, running{d}, state)
@@ -306,6 +312,7 @@ func (d stubborn) Apply(ctx context.Context, record driver.Sandbox) (driver.Sand
 // making, which is no failure of the sandbox's. A Delete sent again ends
 // it. The control is the same sandbox left alone, which is made.
 func TestASandboxADeleteStoppedTheMakingOfIsEndingAndNotFailed(t *testing.T) {
+	t.Parallel()
 	for _, deleted := range []bool{false, true} {
 		d := stubborn{running: running{drivertest.NewMemory()}, begun: make(chan struct{}, 1), release: make(chan struct{})}
 		s := makingAt(t, d, t.TempDir())
@@ -373,6 +380,7 @@ func (d obstinate) Apply(ctx context.Context, record driver.Sandbox) (driver.San
 // ends it. The control is one made and left alone, which runs, and is
 // paused and resumed.
 func TestASandboxThatIsEndingThoughItsDriverHoldsItIsEndingAndNotChanged(t *testing.T) {
+	t.Parallel()
 	d := obstinate{running: running{drivertest.NewMemory()}, begun: make(chan struct{}, 1), release: make(chan struct{}, 1)}
 	s := makingAt(t, d, t.TempDir())
 	ctx := context.Background()
@@ -570,6 +578,7 @@ func awaited(t *testing.T, what string, is func(stack) bool) stack {
 // making's end after. The control is the same failure with no Delete,
 // which has failed, saying why.
 func TestASandboxADeleteStoppedAsItsMakingFailedIsNotFailed(t *testing.T) {
+	t.Parallel()
 	test := goroutine()
 	for _, deleted := range []bool{false, true} {
 		d := contended{running: running{drivertest.NewMemory()}, begun: make(chan struct{}), fail: make(chan error), first: &atomic.Bool{}, naming: &atomic.Pointer[chan struct{}]{}, named: make(chan struct{})}
@@ -654,6 +663,7 @@ func TestASandboxADeleteStoppedAsItsMakingFailedIsNotFailed(t *testing.T) {
 // as whatever its driver holds. The control is one its driver made,
 // which the next server finds running.
 func TestASandboxThatFailedHasFailedForTheNextServerToo(t *testing.T) {
+	t.Parallel()
 	d := drivertest.NewMemory()
 	state := t.TempDir()
 	first := makingAt(t, running{d}, state)
@@ -699,6 +709,7 @@ func (checking) Check(_ context.Context, record driver.Sandbox) error {
 // that failed stands for either. The control is the same sandbox well
 // formed, answered for as starting.
 func TestWhatItsDriverFindsNotWellFormedIsRefusedWhenAskedFor(t *testing.T) {
+	t.Parallel()
 	d := drivertest.NewMemory()
 	s := makingAt(t, checking{running{d}}, t.TempDir())
 	malformed := asking("")

@@ -17,6 +17,7 @@ import (
 )
 
 func TestAToolServiceOfAWrongArchiveChecksumIsRefused(t *testing.T) {
+	t.Parallel()
 	root := caddySource(t)
 	path := filepath.Join(root, "mise.lock")
 	held, err := os.ReadFile(path)
@@ -48,6 +49,7 @@ func TestAToolServiceOfAWrongArchiveChecksumIsRefused(t *testing.T) {
 // by a finite preparation action, then run directly in its own sandbox. Neither
 // the service nor its client receives mise, a tool cache or network egress.
 func TestAPinnedToolServiceCanDependOnABuiltApplication(t *testing.T) {
+	t.Parallel()
 	testrequired.Stack(t)
 	tool := buildCaddy(t)
 	app, identity := buildApplication(t)

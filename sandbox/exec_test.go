@@ -40,6 +40,7 @@ func runningOver(t *testing.T, d driver.Driver) (*Server, string) {
 // timeout the request gives. A caller who stops waiting before that is
 // told so, and not that the command timed out.
 func TestACallersOwnDeadlineIsNotTheCommandsTimeout(t *testing.T) {
+	t.Parallel()
 	s, id := runningOver(t, unending{drivertest.NewMemory()})
 
 	// The control: the request's own timeout, reached, is the command's.
@@ -82,6 +83,7 @@ func (printing) Exec(_ context.Context, _, _ string, arguments []string, most in
 // control is a command that printed little, which is not. A timeout of
 // more than ten minutes is refused, and one of ten minutes is not.
 func TestACommandsOutputSaysWhetherItWasCutAndItsTimeoutIsHeld(t *testing.T) {
+	t.Parallel()
 	s, id := runningOver(t, printing{drivertest.NewMemory()})
 	run := func(what string, timeout time.Duration) (*sandboxv1.ExecSandboxResponse, error) {
 		return s.ExecSandbox(context.Background(), &sandboxv1.ExecSandboxRequest{SandboxId: id, Arguments: []string{what}, Timeout: durationpb.New(timeout)})

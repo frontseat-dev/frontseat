@@ -68,6 +68,7 @@ func heldSandbox(t *testing.T) (*holding, *Server, string) {
 // A sandbox deleted while it was being paused is not made again by the
 // pause: nothing is left that the service no longer knows.
 func TestASandboxDeletedWhileItIsPausedIsNotMadeAgain(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	d, s, id := heldSandbox(t)
 	d.applies.Store(true)
@@ -97,6 +98,7 @@ func TestASandboxDeletedWhileItIsPausedIsNotMadeAgain(t *testing.T) {
 // not hang. The control is the delete that held the turn, which deletes
 // the sandbox once the provider answers.
 func TestWhatWaitsForASandboxsTurnWaitsNoLongerThanItsAsker(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	d, s, id := heldSandbox(t)
 	d.deletes.Store(true)

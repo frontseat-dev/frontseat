@@ -16,6 +16,7 @@ import (
 // A real PostgreSQL proof below the build path. These fixtures exercise
 // native clients in separate consumer sandboxes, not a served provider API.
 func TestSharedPostgresAllocationsStaySeparate(t *testing.T) {
+	t.Parallel()
 	p, pg, a, b, ca, cb := twoConsumers(t)
 	var workers sync.WaitGroup
 	results := make(chan error, 2)
@@ -78,6 +79,7 @@ func TestSharedPostgresAllocationsStaySeparate(t *testing.T) {
 }
 
 func TestReleasingAPostgresAllocationEndsItsSessionsAndARetryStartsFresh(t *testing.T) {
+	t.Parallel()
 	testrequired.Stack(t)
 	p, pg, a, _, ca, cb := twoConsumers(t)
 	pg.expect(ca, "", "CREATE TABLE attempt_state(value int); INSERT INTO attempt_state VALUES (1); SELECT count(*) FROM attempt_state;", "1")
@@ -129,6 +131,7 @@ func TestReleasingAPostgresAllocationEndsItsSessionsAndARetryStartsFresh(t *test
 }
 
 func TestAPostgresAllocationIsClosedWhileItsGrantsArePrepared(t *testing.T) {
+	t.Parallel()
 	testrequired.Stack(t)
 	p := newServiceRoutes(t)
 	pg := newPostgres(p)
@@ -151,6 +154,7 @@ func TestAPostgresAllocationIsClosedWhileItsGrantsArePrepared(t *testing.T) {
 }
 
 func TestADedicatedPostgresInstanceIsSeparate(t *testing.T) {
+	t.Parallel()
 	testrequired.Stack(t)
 	p := newServiceRoutes(t)
 	shared, dedicated := newPostgres(p), newPostgres(p)

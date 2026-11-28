@@ -43,6 +43,7 @@ func lingering(t *testing.T, held *drivertest.Memory, client sandboxv1alpha1conn
 // is gone once the driver holds it no more. The control is the sandbox that ends at once, which is not
 // found afterwards.
 func TestASandboxWhoseEndingLingersIsStillListed(t *testing.T) {
+	t.Parallel()
 	asked := &sandboxv1.CreateSandboxRequest{RequestId: "of-x", Spec: &sandboxv1.SandboxSpec{Egress: &sandboxv1.Egress{Mode: sandboxv1.Egress_MODE_ALLOW_ALL}, Image: "box", Labels: map[string]string{"of": "x"}}}
 	held, client, at := madeOverMemory(t, asked)
 	ctx := context.Background()
@@ -92,6 +93,7 @@ func TestASandboxWhoseEndingLingersIsStillListed(t *testing.T) {
 // request that made it, sent again, makes another. The control is the
 // request sent again before, which is answered with the first.
 func TestASandboxThatEndedByItselfIsForgottenAndItsRequestMakesAnother(t *testing.T) {
+	t.Parallel()
 	asked := &sandboxv1.CreateSandboxRequest{RequestId: "of-x", Spec: &sandboxv1.SandboxSpec{Egress: &sandboxv1.Egress{Mode: sandboxv1.Egress_MODE_ALLOW_ALL}, Image: "box", Labels: map[string]string{"of": "x"}}}
 	held, client, first := madeOverMemory(t, asked)
 	ctx := context.Background()
@@ -116,6 +118,7 @@ func TestASandboxThatEndedByItselfIsForgottenAndItsRequestMakesAnother(t *testin
 // The request that made a sandbox, sent again once the sandbox is gone
 // and before anything listed it, makes another all the same.
 func TestARequestWhoseSandboxIsGoneUnlistedMakesAnother(t *testing.T) {
+	t.Parallel()
 	asked := &sandboxv1.CreateSandboxRequest{RequestId: "of-y", Spec: &sandboxv1.SandboxSpec{Egress: &sandboxv1.Egress{Mode: sandboxv1.Egress_MODE_ALLOW_ALL}, Image: "box"}}
 	held, client, first := madeOverMemory(t, asked)
 	ctx := context.Background()

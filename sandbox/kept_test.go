@@ -20,6 +20,7 @@ import (
 // them: each is listed as it was asked for, is deleted through it, and
 // the request that made it still makes no second one.
 func TestASandboxIsStillTheServicesWhenTheServerStartsAgain(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	provider, state := drivertest.NewMemory(), t.TempDir()
 	first := started(t, provider, state)
@@ -70,6 +71,7 @@ func TestASandboxIsStillTheServicesWhenTheServerStartsAgain(t *testing.T) {
 }
 
 func TestARecordOfASandboxThatIsGoneIsDroppedWhenTheServerStarts(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	provider, state := drivertest.NewMemory(), t.TempDir()
 	first := started(t, provider, state)
@@ -95,6 +97,7 @@ func TestARecordOfASandboxThatIsGoneIsDroppedWhenTheServerStarts(t *testing.T) {
 // A sandbox that was not made leaves no record: a server that starts
 // would otherwise look for it every time.
 func TestASandboxThatWasNotMadeLeavesNoRecord(t *testing.T) {
+	t.Parallel()
 	state := t.TempDir()
 	s := started(t, drivertest.NewMemory(), state)
 
@@ -114,6 +117,7 @@ func TestASandboxThatWasNotMadeLeavesNoRecord(t *testing.T) {
 // removed, is not read in part: the server does not start, and says which
 // file it is and that it can be removed.
 func TestARecordThisServerCannotReadIsNamedByItsFile(t *testing.T) {
+	t.Parallel()
 	state := t.TempDir()
 	file := filepath.Join(state, "sb-1.json")
 	if err := os.WriteFile(file, []byte(`{"spec":{"image":"example.com/box@sha256:`+strings.Repeat("a", 64)+`","ttl":"60s"},"created":"2026-11-01T00:00:00Z"}`), 0o600); err != nil {
