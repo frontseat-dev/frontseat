@@ -13,6 +13,7 @@ import (
 // answered, is no change of the sandbox's. The control is the spec as it
 // was asked for, which is what each answer says.
 func TestASpecAskedOrAnsweredIsNotTheServicesOwn(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s := started(t, drivertest.NewMemory(), t.TempDir())
 	asked := box(func(spec *sandboxv1.SandboxSpec) { spec.Labels = map[string]string{"owner": "someone"} })

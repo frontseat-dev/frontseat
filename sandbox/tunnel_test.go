@@ -49,6 +49,7 @@ func through(t *testing.T, server, sandbox string, port int) (string, *http.Resp
 // bytes arrived, and that the tunnel ended when the port did, are both
 // seen.
 func TestAPortOfASandboxIsReachedAsBytesThroughTheServer(t *testing.T) {
+	t.Parallel()
 	client, srv := serve(t)
 	made := create(t, client, &sandboxv1.SandboxSpec{Egress: &sandboxv1.Egress{Mode: sandboxv1.Egress_MODE_ALLOW_ALL}, Image: "box", Ports: []int32{2222}})
 
@@ -66,6 +67,7 @@ func TestAPortOfASandboxIsReachedAsBytesThroughTheServer(t *testing.T) {
 // what stands there speaks HTTP: the tunnel is HTTP's own upgrade, so
 // it passes.
 func TestATunnelPassesWhatStandsInFrontOfTheServer(t *testing.T) {
+	t.Parallel()
 	client, srv := serve(t)
 	made := create(t, client, &sandboxv1.SandboxSpec{Egress: &sandboxv1.Egress{Mode: sandboxv1.Egress_MODE_ALLOW_ALL}, Image: "box", Ports: []int32{2222}})
 	behind, err := url.Parse(srv.URL)
@@ -83,6 +85,7 @@ func TestATunnelPassesWhatStandsInFrontOfTheServer(t *testing.T) {
 }
 
 func TestATunnelIsOpenedOnlyToAPortOfASandboxTheServerMade(t *testing.T) {
+	t.Parallel()
 	client, srv := serve(t)
 	made := create(t, client, &sandboxv1.SandboxSpec{Egress: &sandboxv1.Egress{Mode: sandboxv1.Egress_MODE_ALLOW_ALL}, Image: "box", Ports: []int32{2222}})
 
@@ -152,6 +155,7 @@ func (to rewritten) RoundTrip(r *http.Request) (*http.Response, error) {
 // logged. The control is a port that is reached, which is refused
 // neither way and says what the port says.
 func TestAPortThatIsNotReachedIsRefusedByNameAndNothingOfTheDriversWordsIsSaid(t *testing.T) {
+	t.Parallel()
 	const word = "t0ken-of-the-gateway"
 	var logged bytes.Buffer
 	before := log.Writer()
@@ -235,6 +239,7 @@ func carrying(t *testing.T, serving context.Context, inside *drivertest.Watched)
 // When the port ends, the caller reads its end, and not a connection
 // that broke.
 func TestATunnelHasEndedBothWaysWhenItsHandlerReturns(t *testing.T) {
+	t.Parallel()
 	for kind, watch := range map[string]func() *drivertest.Watched{"a socket": drivertest.Watch, "a stream that takes no deadline": drivertest.WatchStream} {
 		for what, end := range map[string]func(t *testing.T, outside net.Conn, inside *drivertest.Watched, stop context.CancelFunc){
 			"the caller ends": func(t *testing.T, outside net.Conn, _ *drivertest.Watched, _ context.CancelFunc) {

@@ -73,6 +73,7 @@ func create(t *testing.T, client sandboxv1alpha1connect.SandboxServiceClient, sp
 }
 
 func TestASandboxIsMadeAndRuns(t *testing.T) {
+	t.Parallel()
 	client, _ := serve(t)
 
 	made := create(t, client, &sandboxv1.SandboxSpec{Egress: &sandboxv1.Egress{Mode: sandboxv1.Egress_MODE_ALLOW_ALL}, Image: "box", Ports: []int32{7600}})
@@ -91,6 +92,7 @@ func TestASandboxIsMadeAndRuns(t *testing.T) {
 }
 
 func TestWhatTheDriverCannotEnforceIsRefusedByNameAndNothingIsMade(t *testing.T) {
+	t.Parallel()
 	client, _ := serve(t)
 
 	_, err := client.CreateSandbox(context.Background(), &sandboxv1.CreateSandboxRequest{
@@ -107,6 +109,7 @@ func TestWhatTheDriverCannotEnforceIsRefusedByNameAndNothingIsMade(t *testing.T)
 }
 
 func TestAStartupGateIsNotSilentlyDroppedByAnotherDriver(t *testing.T) {
+	t.Parallel()
 	client, _ := serve(t)
 	control := create(t, client, &sandboxv1.SandboxSpec{Egress: &sandboxv1.Egress{Mode: sandboxv1.Egress_MODE_ALLOW_ALL}, Image: "box"})
 	_, err := client.CreateSandbox(t.Context(), &sandboxv1.CreateSandboxRequest{Spec: &sandboxv1.SandboxSpec{Egress: &sandboxv1.Egress{Mode: sandboxv1.Egress_MODE_ALLOW_ALL},
@@ -123,6 +126,7 @@ func TestAStartupGateIsNotSilentlyDroppedByAnotherDriver(t *testing.T) {
 }
 
 func TestASandboxsPortIsReachedBeneathItsPath(t *testing.T) {
+	t.Parallel()
 	client, srv := serve(t)
 	made := create(t, client, &sandboxv1.SandboxSpec{Egress: &sandboxv1.Egress{Mode: sandboxv1.Egress_MODE_ALLOW_ALL}, Image: "box", Ports: []int32{7600}})
 
@@ -161,6 +165,7 @@ func TestASandboxsPortIsReachedBeneathItsPath(t *testing.T) {
 }
 
 func TestASandboxIsPausedResumedAndDeleted(t *testing.T) {
+	t.Parallel()
 	client, _ := serve(t)
 	ctx := context.Background()
 	made := create(t, client, &sandboxv1.SandboxSpec{Egress: &sandboxv1.Egress{Mode: sandboxv1.Egress_MODE_ALLOW_ALL}, Image: "box"})
@@ -185,6 +190,7 @@ func TestASandboxIsPausedResumedAndDeleted(t *testing.T) {
 // holds every container on the machine. The API deletes only what it
 // made.
 func TestWhatTheServiceDidNotMakeIsNotDeleted(t *testing.T) {
+	t.Parallel()
 	held := drivertest.NewMemory()
 	ctx := context.Background()
 	if _, err := held.Apply(ctx, driver.Sandbox{ID: "somebody-elses", Image: "an-image"}); err != nil {
@@ -221,6 +227,7 @@ func (s *silent) Close() error {
 // provider does not answer is refused and lets go of the driver. The
 // control is the service over a driver alone, which is made.
 func TestAServiceIsMadeOverADriverOrAGatewayThatAnswers(t *testing.T) {
+	t.Parallel()
 	for name, options := range map[string]sandbox.Options{
 		"neither": {State: t.TempDir()},
 		"both":    {State: t.TempDir(), Driver: drivertest.NewMemory(), Gateway: &sandbox.Gateway{Address: "127.0.0.1:1"}},

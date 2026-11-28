@@ -113,6 +113,7 @@ func madeReaching(t *testing.T, client sandboxv1alpha1connect.SandboxServiceClie
 // lists what it may reach reaches what its rules name and no other, and
 // one that asks to reach anything is refused by name and not made.
 func TestUnderADriverThatLetsNothingBeReachedUnnamedASandboxReachesWhatItLists(t *testing.T) {
+	t.Parallel()
 	d, client := overClosed(t)
 	ctx := context.Background()
 
@@ -136,6 +137,7 @@ func TestUnderADriverThatLetsNothingBeReachedUnnamedASandboxReachesWhatItLists(t
 // The control: a driver whose sandboxes may reach anything is asked for
 // one that does.
 func TestUnderADriverWhoseSandboxesReachAnythingNothingChanges(t *testing.T) {
+	t.Parallel()
 	client, _ := serve(t)
 	ctx := context.Background()
 	for name, egress := range map[string]*sandboxv1.Egress{
@@ -153,6 +155,7 @@ func TestUnderADriverWhoseSandboxesReachAnythingNothingChanges(t *testing.T) {
 // name. A driver that keeps none refuses the credential and a sandbox
 // that fetches, each by name, and makes nothing.
 func TestACredentialIsKeptByTheDriverAndAFetchIsAskedOfIt(t *testing.T) {
+	t.Parallel()
 	d, client := overClosed(t)
 	ctx := context.Background()
 
@@ -222,6 +225,7 @@ func TestACredentialIsKeptByTheDriverAndAFetchIsAskedOfIt(t *testing.T) {
 // no program of its own in it. A rule that is no rule is refused, and a
 // credential that is kept is described without its secret.
 func TestWhatASandboxMayReachIsAskedOfTheDriverRuleByRule(t *testing.T) {
+	t.Parallel()
 	d, client := overClosed(t)
 	ctx := context.Background()
 
@@ -292,6 +296,7 @@ func TestWhatASandboxMayReachIsAskedOfTheDriverRuleByRule(t *testing.T) {
 // not give its kind refuses. The control is the sandbox each refusal
 // changes, asked for as it is, which is made.
 func TestARefusalOfASandboxRepeatsNothingItRefused(t *testing.T) {
+	t.Parallel()
 	const refusedValue = "V4lue_of adas"
 	_, client := overClosed(t)
 	ctx := context.Background()
@@ -337,6 +342,7 @@ func TestARefusalOfASandboxRepeatsNothingItRefused(t *testing.T) {
 // sandbox saying what it reaches, as each driver can give it, made under
 // both.
 func TestASandboxThatSaysNothingOfWhatItMayReachIsRefused(t *testing.T) {
+	t.Parallel()
 	_, closed := overClosed(t)
 	open, _ := serve(t)
 	for name, c := range map[string]struct {

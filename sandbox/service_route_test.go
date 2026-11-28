@@ -36,6 +36,7 @@ import (
 // SQL allocation, framework adapters and a production forwarding API are not
 // established by this test.
 func TestSeparateBlockedConsumersReachOneServiceByItsRoute(t *testing.T) {
+	t.Parallel()
 	testrequired.Stack(t)
 	p := newServiceRoutes(t)
 	route := p.route()
@@ -99,6 +100,7 @@ func TestSeparateBlockedConsumersReachOneServiceByItsRoute(t *testing.T) {
 }
 
 func TestAServiceRouteCarriesARequestSentAfterTheServerHalfClosed(t *testing.T) {
+	t.Parallel()
 	testrequired.Stack(t)
 	p := newServiceRoutes(t)
 	for _, throughProxy := range []bool{false, true} {
@@ -123,6 +125,7 @@ func TestAServiceRouteCarriesARequestSentAfterTheServerHalfClosed(t *testing.T) 
 }
 
 func TestASandboxWhoseCreationReplyWasLostIsCleanedUp(t *testing.T) {
+	t.Parallel()
 	p := newServiceRoutes(t)
 	p.dropCreate.Store(true)
 	_, err := p.client.CreateSandbox(context.Background(), &sandboxv1.CreateSandboxRequest{

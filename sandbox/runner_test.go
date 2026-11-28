@@ -29,6 +29,7 @@ func codeOf(err error) connect.Code {
 // What a caller names of a sandbox's containers and of a volume's subpath
 // is checked before anything reaches a driver.
 func TestWhatASpecNamesOfContainersAndSubpathsIsChecked(t *testing.T) {
+	t.Parallel()
 	client, _ := serve(t)
 	refused := map[string]*sandboxv1.SandboxSpec{
 		"a subpath leaving its volume":                    {Image: "box", Egress: &sandboxv1.Egress{Mode: sandboxv1.Egress_MODE_ALLOW_ALL}, Volumes: []*sandboxv1.Volume{{Name: "w", Path: "/w", Kind: sandboxv1.Volume_KIND_HOST, Source: "/tmp", Subpath: "../other"}}},
@@ -57,6 +58,7 @@ func TestWhatASpecNamesOfContainersAndSubpathsIsChecked(t *testing.T) {
 }
 
 func TestADriverThatCannotRunACommandInASandboxSaysSo(t *testing.T) {
+	t.Parallel()
 	client, _ := serve(t)
 	made := create(t, client, &sandboxv1.SandboxSpec{Egress: &sandboxv1.Egress{Mode: sandboxv1.Egress_MODE_ALLOW_ALL}, Image: "box"})
 	_, err := client.ExecSandbox(context.Background(), &sandboxv1.ExecSandboxRequest{SandboxId: made.GetId(), Arguments: []string{"true"}})
@@ -81,6 +83,7 @@ func overTheContainerRuntime(t *testing.T) sandboxv1alpha1connect.SandboxService
 // Over a driver of the container runtime (testcontainer): a command run
 // in a sandbox's further container, by the service, as it is asked.
 func TestACommandIsRunInASandboxsContainer(t *testing.T) {
+	t.Parallel()
 	testrequired.Stack(t)
 	image := testbox.Plain(t)
 	client := overTheContainerRuntime(t)
@@ -125,6 +128,7 @@ func TestACommandIsRunInASandboxsContainer(t *testing.T) {
 // attaches one. The gateway's takes both
 // (TestASandboxReachesWhatItsRulesSayAndNoMore).
 func TestOverTheContainerRuntimeNoCredentialIsKept(t *testing.T) {
+	t.Parallel()
 	testrequired.Stack(t)
 	client := overTheContainerRuntime(t)
 	ctx := context.Background()

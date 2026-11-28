@@ -24,6 +24,7 @@ func (d slow) Observe(ctx context.Context, id string) (driver.Sandbox, error) {
 // gone, makes one sandbox, and each of them is answered with it: none is
 // told the first is gone because another forgot it a moment before.
 func TestARequestSentAgainByManyOnceItsSandboxIsGoneMakesOne(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	for round := range 5 {

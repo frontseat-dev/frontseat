@@ -60,6 +60,7 @@ func box(change func(*sandboxv1.SandboxSpec)) *sandboxv1.CreateSandboxRequest {
 }
 
 func TestOneRequestSentTwiceAtOnceMakesOneSandbox(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	held := &meeting{Memory: drivertest.NewMemory(), both: make(chan struct{})}
@@ -100,6 +101,7 @@ func TestOneRequestSentTwiceAtOnceMakesOneSandbox(t *testing.T) {
 // server does not know the meaning of is refused too, not taken for
 // nothing. The memory driver can list no hosts.
 func TestASpecThatWouldBeRunWeakerIsRefused(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name   string
 		change func(*sandboxv1.SandboxSpec)
@@ -156,6 +158,7 @@ func TestASpecThatWouldBeRunWeakerIsRefused(t *testing.T) {
 
 // Run with the race detector, which is what this is for.
 func TestPauseAndResumeAtOnceTakeTurns(t *testing.T) {
+	t.Parallel()
 	s := started(t, drivertest.NewMemory(), t.TempDir())
 	ctx := context.Background()
 	made, err := s.CreateSandbox(ctx, box(nil))
@@ -194,6 +197,7 @@ func (d *stuck) Delete(ctx context.Context, id string) error {
 // service's: it is listed, and ending it again, once the provider
 // answers, ends it.
 func TestASandboxThatCouldNotBeEndedIsStillTheServices(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	held := &stuck{Memory: drivertest.NewMemory()}
 	s := started(t, held, t.TempDir())

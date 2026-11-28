@@ -62,6 +62,7 @@ func (k *keeping) Kept(_ context.Context, id string) (driver.Endpoint, string, s
 // host, the username, the secret, and a name kept for another host. The
 // control is the credential kept as given, and given again for its host.
 func TestACredentialThatIsNotOneIsRefusedByWhatIsWrong(t *testing.T) {
+	t.Parallel()
 	client, _ := serveOver(t, &keeping{Memory: drivertest.NewMemory(), kept: map[string]driver.Endpoint{}})
 	ctx := context.Background()
 	set := func(c *sandboxv1.Credential) error {
@@ -103,6 +104,7 @@ func TestACredentialThatIsNotOneIsRefusedByWhatIsWrong(t *testing.T) {
 // A request id longer than 128 bytes is refused, as every Create
 // refuses one; the control is one of 128 bytes, which makes a sandbox.
 func TestARequestIDLongerThanACreateTakesIsRefused(t *testing.T) {
+	t.Parallel()
 	client, _ := serveOver(t, drivertest.NewMemory())
 	ask := func(id string) error {
 		_, err := client.CreateSandbox(context.Background(), &sandboxv1.CreateSandboxRequest{RequestId: id, Spec: &sandboxv1.SandboxSpec{Egress: &sandboxv1.Egress{Mode: sandboxv1.Egress_MODE_ALLOW_ALL}, Image: "box"}})
