@@ -22,7 +22,7 @@ func TestAGateCommandIsReadAsTheGateReadsIt(t *testing.T) {
 		{[]string{"test", "-only=specs/build", "--", "-race", "-v"}, gatecommand.Command{Verb: "test", Only: []string{"specs/build"}, Go: []string{"-race", "-v"}}},
 		{[]string{"test", "--only", "a", "--only=b"}, gatecommand.Command{Verb: "test", Only: []string{"a", "b"}}},
 		{[]string{"go-test", "-run", "X", "./p"}, gatecommand.Command{Verb: "go-test", Go: []string{"-run", "X", "./p"}}},
-		{[]string{"go-test", "-modules", "/m", "-run", "X"}, gatecommand.Command{Verb: "go-test", Modules: "/m", Go: []string{"-run", "X"}}},
+		{[]string{"go-test", "-modules", "/m/../m", "-run", "X"}, gatecommand.Command{Verb: "go-test", Modules: "/m", Go: []string{"-run", "X"}}},
 		{[]string{"go-test", "--modules=/m", "./p"}, gatecommand.Command{Verb: "go-test", Modules: "/m", Go: []string{"./p"}}},
 		{[]string{"test", "-no-stack", "-modules", "/m", "--", "-race"}, gatecommand.Command{Verb: "test", NoStack: true, Modules: "/m", Go: []string{"-race"}}},
 		{[]string{"vet"}, gatecommand.Command{Verb: "vet"}},

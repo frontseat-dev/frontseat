@@ -475,17 +475,34 @@ func withModules(t *testing.T, verb string, rest ...string) []string {
 
 // A gate given the wasm modules laid out already (-modules) builds none
 // and tells the tests it runs exactly those; given a directory that holds
-// none, it refuses and runs nothing. The control: the refusal.
+// none of one of the checkout's plugins, it refuses, naming it, and runs
+// nothing. The control: the refusal.
 func TestAGateGivenItsModulesBuildsNoneAndTellsTheTestsThose(t *testing.T) {
 	runsTheGate(t)
-	given := t.TempDir()
-	module := filepath.Join(given, "plugins", "probe", filepath.FromSlash(testmodule.Released), "probe.wasm")
-	if err := os.MkdirAll(filepath.Dir(module), 0o755); err != nil {
+	root, err := testmodule.Root()
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(module, []byte("\x00asm"), 0o644); err != nil {
-		t.Fatal(err)
+	crates, err := filepath.Glob(filepath.Join(root, "plugins", "*", "Cargo.toml"))
+	if err != nil || len(crates) < 2 {
+		t.Fatalf("this checkout's plugins are %v (%v)", crates, err)
 	}
+	layout := func(plugins []string) string {
+		t.Helper()
+		dir := t.TempDir()
+		for _, crate := range plugins {
+			plugin := filepath.Base(filepath.Dir(crate))
+			module := filepath.Join(dir, "plugins", plugin, filepath.FromSlash(testmodule.Released), plugin+".wasm")
+			if err := os.MkdirAll(filepath.Dir(module), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(module, []byte("\x00asm"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return dir
+	}
+	given := layout(crates)
 	t.Setenv(probe, "1")
 	t.Setenv(wantModules, given)
 	if code, printed := quietly(t, func() int {
@@ -494,9 +511,9 @@ func TestAGateGivenItsModulesBuildsNoneAndTellsTheTestsThose(t *testing.T) {
 		t.Fatalf("given %s, the gate's test was not told it (exit %d):\n%s", given, code, printed)
 	}
 	if code, printed := quietly(t, func() int {
-		return gate([]string{"go-test", "-modules", t.TempDir(), "-count=1", "-run", "^TestTheModulesAsTheGateGaveThem$", "./specs/cmd/gate/"})
-	}); code == 0 || !strings.Contains(printed, "holds no wasm modules") {
-		t.Fatalf("the control: given a directory of no modules, the gate ran (exit %d):\n%s", code, printed)
+		return gate([]string{"go-test", "-modules", layout(crates[1:]), "-count=1", "-run", "^TestTheModulesAsTheGateGaveThem$", "./specs/cmd/gate/"})
+	}); code == 0 || !strings.Contains(printed, "holds no wasm module of "+filepath.Base(filepath.Dir(crates[0]))) {
+		t.Fatalf("the control: given the modules of every plugin but one, the gate ran (exit %d):\n%s", code, printed)
 	}
 }
 

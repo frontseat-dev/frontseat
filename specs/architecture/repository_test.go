@@ -1039,3 +1039,65 @@ func TestSkipsAndNeedsNoStack(t *testing.T) { if _, err := exec.LookPath("ssh");
 		t.Errorf("found %q, want %q", found, want)
 	}
 }
+
+// A catalog file that gives its tests the plugins' wasm modules gives
+// them every plugin's, and the plugin SDK's examples: a test handed some
+// of them loads what it was not given, or builds a box of fewer plugins,
+// and says nothing (gate -modules). The list is said in each catalog file
+// whose tests load plugins, so each is held to the plugin crates there
+// are. The control: a list that leaves one out is found.
+func TestEveryCatalogThatGivesItsTestsThePluginsGivesThemAll(t *testing.T) {
+	root := repositoryRoot(t)
+	crates, err := filepath.Glob(filepath.Join(root, "plugins", "*", "Cargo.toml"))
+	if err != nil || len(crates) == 0 {
+		t.Fatalf("no plugin crates found (%v)", err)
+	}
+	var plugins []string
+	for _, crate := range crates {
+		plugins = append(plugins, filepath.Base(filepath.Dir(crate)))
+	}
+	listed, err := exec.Command("git", "-C", root, "ls-files", "*catalog-info.yaml").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range strings.Fields(string(listed)) {
+		content, err := os.ReadFile(filepath.Join(root, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if missing := pluginsNotGiven(string(content), plugins); len(missing) > 0 {
+			t.Errorf("%s gives its tests some plugins' wasm modules and not %v", file, missing)
+		}
+	}
+	if missing := pluginsNotGiven("- //plugins/go:cargo.package/wasm32-wasip1\n", []string{"go", "npm"}); !slices.Equal(missing, []string{"//plugins/npm:cargo.package/wasm32-wasip1", examplesGiven}) {
+		t.Errorf("the control: a list of the go plugin alone is missing %v", missing)
+	}
+}
+
+// examplesGiven is how a catalog file gives its tests the plugin SDK's
+// example modules, which the plugins' are given beside.
+const examplesGiven = "//sdk/plugin:cargo.compile/wasm32-wasip1-examples"
+
+// pluginsNotGiven is what a catalog file that gives its tests any
+// plugin's wasm module does not give them of every plugin's and the
+// SDK's examples; nothing, for one that gives none.
+func pluginsNotGiven(catalog string, plugins []string) []string {
+	given := func(input string) bool { return strings.Contains(catalog, "- "+input+"\n") }
+	var missing []string
+	any := false
+	for _, plugin := range plugins {
+		input := "//plugins/" + plugin + ":cargo.package/wasm32-wasip1"
+		if given(input) {
+			any = true
+		} else {
+			missing = append(missing, input)
+		}
+	}
+	if !any {
+		return nil
+	}
+	if !given(examplesGiven) {
+		missing = append(missing, examplesGiven)
+	}
+	return missing
+}

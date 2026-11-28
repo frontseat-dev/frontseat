@@ -104,7 +104,13 @@ func modules(options *flag.FlagSet, command *Command) {
 		if dir == "" {
 			return errors.New("-modules names no directory")
 		}
-		command.Modules = filepath.Clean(dir)
+		// Go runs each test in its own package's directory, where a path
+		// relative to the gate's would name nothing.
+		whole, err := filepath.Abs(dir)
+		if err != nil {
+			return err
+		}
+		command.Modules = whole
 		return nil
 	})
 }
