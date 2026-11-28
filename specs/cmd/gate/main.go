@@ -358,8 +358,8 @@ func formatted(root string, dirs []string) int {
 // the gate that runs it, or by frontseat from the plugins' own actions.
 func prepared(root, given string) (string, error) {
 	if given != "" {
-		if !testmodule.LaidOut(given) {
-			return "", fmt.Errorf("-modules %s holds no wasm modules laid out as prepare-modules lays them out", given)
+		if missing := modulesMissing(root, given); len(missing) > 0 {
+			return "", fmt.Errorf("-modules %s holds no wasm module of %s, laid out as prepare-modules lays them out", given, strings.Join(missing, ", "))
 		}
 		return testmodule.Artifacts + "=" + given, nil
 	}
@@ -371,6 +371,25 @@ func prepared(root, given string) (string, error) {
 		return "", fmt.Errorf("preparing the wasm modules: %w", err)
 	}
 	return testmodule.Artifacts + "=" + strings.TrimSpace(string(printed)), nil
+}
+
+// modulesMissing is each plugin of the checkout, by its crate's directory
+// beneath plugins/, of which a directory of modules holds no wasm module
+// where prepare-modules lays it out.
+func modulesMissing(root, dir string) []string {
+	crates, _ := filepath.Glob(filepath.Join(root, "plugins", "*", "Cargo.toml"))
+	var missing []string
+	for _, crate := range crates {
+		plugin := filepath.Base(filepath.Dir(crate))
+		found, err := filepath.Glob(filepath.Join(dir, "plugins", plugin, filepath.FromSlash(testmodule.Released), "*.wasm"))
+		if err != nil || len(found) == 0 {
+			missing = append(missing, plugin)
+		}
+	}
+	if len(crates) == 0 {
+		missing = append(missing, "any plugin")
+	}
+	return missing
 }
 
 // boxed builds the box image of this checkout, with the plugins
