@@ -20,6 +20,7 @@ func TestWhatTheSupervisorIsToldIsWholeOrRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer held.Close()
 	named := []*sourcev1.RepositorySource{{Name: "services", Remote: "file:///nowhere/services"}}
 	for what, c := range map[string]struct {
 		spec   *sourcev1.SourceSpec

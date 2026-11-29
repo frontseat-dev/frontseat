@@ -45,6 +45,8 @@ type Workspace struct {
 	mounted bool
 	// within is how long one repository may take to be brought.
 	within time.Duration
+	// keep writes the manifest into the workspace's directory.
+	keep func(dir string, m manifest.Manifest) error
 	// bringing ends when the workspace is closed, by stop: every pass
 	// that brings repositories runs under it, and passes joins them.
 	bringing context.Context
@@ -79,7 +81,7 @@ const broughtWithin = 30 * time.Minute
 // brought with a version control system, which a mounted checkout, that
 // brings none, does without. Close it when the supervisor stops.
 func Open(root string, mounted bool, system vcs.System) (*Workspace, error) {
-	w := &Workspace{root: root, mounted: mounted, system: system, within: broughtWithin, changed: make(chan struct{})}
+	w := &Workspace{root: root, mounted: mounted, system: system, within: broughtWithin, keep: manifest.Write, changed: make(chan struct{})}
 	w.bringing, w.stop = context.WithCancel(context.Background())
 	if mounted {
 		w.state = Ready
@@ -238,17 +240,21 @@ func (w *Workspace) Populate(generation int64, checkouts []record.Checkout, loca
 	// The manifest says the workspace is being filled before anything is
 	// brought, and until all of it is recorded: a build reads it, and
 	// takes nothing of a directory that says so. A fill that fails says
-	// that.
+	// that, in its manifest before the workspace says it failed: whoever
+	// sees the workspace failed and reads the manifest finds it so, and
+	// no write of it is under way once the workspace says how it ended.
 	fail := func(err error) {
 		w.mu.Lock()
 		failed := w.manifest
-		w.set(Failed, err.Error())
 		w.mu.Unlock()
 		failed.State = manifest.Failed
-		_ = manifest.Write(w.root, failed)
+		_ = w.keep(w.root, failed)
+		w.mu.Lock()
+		w.set(Failed, err.Error())
+		w.mu.Unlock()
 	}
 	filling.State = manifest.Filling
-	if err := manifest.Write(w.root, filling); err != nil {
+	if err := w.keep(w.root, filling); err != nil {
 		fail(err)
 		w.passes.Done()
 		return nil
@@ -328,7 +334,7 @@ func (w *Workspace) Populate(generation int64, checkouts []record.Checkout, loca
 // record keeps the manifest, and clears what said the repositories it
 // records were being cloned: once recorded, they are finished.
 func (w *Workspace) record(m manifest.Manifest) error {
-	if err := manifest.Write(w.root, m); err != nil {
+	if err := w.keep(w.root, m); err != nil {
 		return err
 	}
 	return populate.Settle(w.root, m.Repositories)
