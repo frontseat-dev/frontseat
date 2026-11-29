@@ -168,6 +168,7 @@ func redacted(logged []byte) string {
 // supervisor of that sandbox, whatever name the gateway gave it; a sandbox
 // that was never made has nothing to say.
 func TestAFailedTestIsToldWhatItsSandboxsSupervisorLogged(t *testing.T) {
+	beside(t)
 	testrequired.Stack(t)
 	d := driven(t)
 	gateway := gatewayClient(t)
