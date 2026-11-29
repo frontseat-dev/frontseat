@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/frontseat-dev/frontseat/testsupport/testmodule"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -1048,13 +1049,9 @@ func TestSkipsAndNeedsNoStack(t *testing.T) { if _, err := exec.LookPath("ssh");
 // are. The control: a list that leaves one out is found.
 func TestEveryCatalogThatGivesItsTestsThePluginsGivesThemAll(t *testing.T) {
 	root := repositoryRoot(t)
-	crates, err := filepath.Glob(filepath.Join(root, "plugins", "*", "Cargo.toml"))
-	if err != nil || len(crates) == 0 {
-		t.Fatalf("no plugin crates found (%v)", err)
-	}
-	var plugins []string
-	for _, crate := range crates {
-		plugins = append(plugins, filepath.Base(filepath.Dir(crate)))
+	plugins, err := testmodule.Crates(root)
+	if err != nil {
+		t.Fatal(err)
 	}
 	for _, file := range repositoryFiles(t, root) {
 		if path.Base(file) != "catalog-info.yaml" {

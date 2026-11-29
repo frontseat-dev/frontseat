@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
-	"strings"
 )
 
 // Usage is how the gate is asked.
@@ -52,23 +51,17 @@ func Parse(arguments []string) (Command, error) {
 			return Command{}, fmt.Errorf("gate %s takes nothing more: %s", command.Verb, Usage)
 		}
 	case "go-test":
-		// The gate's one option of go-test comes first, before what go is
-		// passed whole.
-		options := flag.NewFlagSet("gate go-test", flag.ContinueOnError)
-		options.SetOutput(io.Discard)
-		if len(rest) > 0 && (rest[0] == "-modules" || rest[0] == "--modules" || strings.HasPrefix(rest[0], "-modules=") || strings.HasPrefix(rest[0], "--modules=")) {
-			modules(options, &command)
-			given := 1
-			if !strings.Contains(rest[0], "=") {
-				given = 2
-			}
-			if len(rest) < given {
+		// The gate's one option of go-test comes first, written one way,
+		// before what go is passed whole: go's own flags are not the
+		// gate's to read.
+		if len(rest) > 0 && rest[0] == "-modules" {
+			if len(rest) < 2 {
 				return Command{}, fmt.Errorf("gate go-test: -modules names no directory: %s", Usage)
 			}
-			if err := options.Parse(rest[:given]); err != nil {
+			if err := command.given(rest[1]); err != nil {
 				return Command{}, fmt.Errorf("gate go-test: %w: %s", err, Usage)
 			}
-			rest = rest[given:]
+			rest = rest[2:]
 		}
 		command.Go = rest
 	case "test":
@@ -97,20 +90,23 @@ func Parse(arguments []string) (Command, error) {
 	return command, nil
 }
 
-// modules reads -modules into the command, refusing one that names no
-// directory.
+// modules reads -modules into the command.
 func modules(options *flag.FlagSet, command *Command) {
-	options.Func("modules", "a directory of the wasm modules the tests load, laid out already", func(dir string) error {
-		if dir == "" {
-			return errors.New("-modules names no directory")
-		}
-		// Go runs each test in its own package's directory, where a path
-		// relative to the gate's would name nothing.
-		whole, err := filepath.Abs(dir)
-		if err != nil {
-			return err
-		}
-		command.Modules = whole
-		return nil
-	})
+	options.Func("modules", "a directory of the wasm modules the tests load, laid out already", command.given)
+}
+
+// given tells the command the directory of modules it was given,
+// refusing one that names none.
+func (c *Command) given(dir string) error {
+	if dir == "" {
+		return errors.New("-modules names no directory")
+	}
+	// Go runs each test in its own package's directory, where a path
+	// relative to the gate's would name nothing.
+	whole, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	c.Modules = whole
+	return nil
 }
