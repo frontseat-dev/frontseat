@@ -31,6 +31,7 @@ type failureCapture struct {
 // A running sandbox is not proof that the box's supervisor has survived
 // startup. Try both an immediate pause and a pause after it answers.
 func TestAResumedOpenShellBoxAnswersThroughItsRestartedSupervisor(t *testing.T) {
+	beside(t)
 	for _, ready := range []bool{false, true} {
 		t.Run(fmt.Sprintf("pause_after_answer=%t", ready), func(t *testing.T) {
 			native := driven(t)

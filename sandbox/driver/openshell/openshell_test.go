@@ -108,13 +108,35 @@ func box(t *testing.T, name string) driver.Sandbox {
 	})
 }
 
+// testsAtOnce is how many tests that make sandboxes at the gateway run
+// beside each other: each makes its own, named by its own id, and one
+// gateway and one Podman make them all.
+const testsAtOnce = 6
+
+// places holds a place for each test running beside others.
+var places = make(chan struct{}, testsAtOnce)
+
+// beside runs the test beside others (t.Parallel), once one of
+// testsAtOnce places is free, and keeps the place until the test and its
+// cleanup, its sandboxes' deletion among it, have ended. A test that
+// lists or changes what is not its own at the gateway (a run's
+// leftovers, every credential provider) does not call it.
+func beside(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	places <- struct{}{}
+	t.Cleanup(func() { <-places })
+}
+
 func TestTheOpenShellDriverConforms(t *testing.T) {
+	beside(t)
 	drivertest.Conforms(t, captureFailures(t, driven(t)), box(t, "frontseat-conformance-openshell"))
 }
 
 // A sandbox that is to reach anything is refused: nothing is reached
 // under OpenShell that is not named.
 func TestASandboxThatReachesAnythingIsRefused(t *testing.T) {
+	beside(t)
 	testrequired.Stack(t)
 	d := driven(t)
 	open := box(t, "frontseat-openshell-open")
@@ -132,6 +154,7 @@ func TestASandboxThatReachesAnythingIsRefused(t *testing.T) {
 // one request after another, as the control plane asks a box's
 // supervisor.
 func TestABoxIsAskedThroughTheGateway(t *testing.T) {
+	beside(t)
 	d := driven(t)
 	record := box(t, "frontseat-openshell-asked")
 	running(t, d, record)
@@ -217,6 +240,7 @@ func answering(t *testing.T) string {
 // A sandbox reaches the hosts it names and no other: two servers of
 // this machine, alike but for one being named.
 func TestASandboxReachesWhatItNamesAndNothingElse(t *testing.T) {
+	beside(t)
 	d := driven(t)
 	named, unnamed := answering(t), answering(t)
 	record := box(t, "frontseat-openshell-reach")
@@ -244,6 +268,7 @@ func TestASandboxReachesWhatItNamesAndNothingElse(t *testing.T) {
 // directory any user of the image may write, and is not let, beside its
 // workspace.
 func TestWhatASandboxMayWriteIsHeld(t *testing.T) {
+	beside(t)
 	d := driven(t)
 	record := box(t, "frontseat-openshell-write")
 	running(t, d, record)
@@ -266,6 +291,7 @@ func TestWhatASandboxMayWriteIsHeld(t *testing.T) {
 // A label a caller gives does not stand in for a sandbox's id: the
 // sandbox is still found by its id, and ended by it.
 func TestACallersLabelDoesNotStandInForASandboxsId(t *testing.T) {
+	beside(t)
 	testrequired.Stack(t)
 	d := driven(t)
 	ctx := context.Background()
@@ -284,6 +310,7 @@ func TestACallersLabelDoesNotStandInForASandboxsId(t *testing.T) {
 // is not made over the first, is not found as it, and its ending leaves
 // the first as it was.
 func TestTwoIdsOfOneNameAreNotOneSandbox(t *testing.T) {
+	beside(t)
 	testrequired.Stack(t)
 	d := driven(t)
 	ctx := context.Background()
@@ -316,6 +343,7 @@ func TestTwoIdsOfOneNameAreNotOneSandbox(t *testing.T) {
 // repository and no other of the forge's, and pushes nothing; without
 // the credential it does not fetch.
 func TestASandboxFetchesAPrivateRepositoryAndNeverHoldsItsPassword(t *testing.T) {
+	beside(t)
 	d := driven(t)
 	ctx := context.Background()
 	// The forge takes a push from whoever gives the password, so that a
@@ -426,6 +454,7 @@ func TestASandboxFetchesAPrivateRepositoryAndNeverHoldsItsPassword(t *testing.T)
 // that is not, and the sandbox that is let push nowhere
 // (TestASandboxFetchesAPrivateRepositoryAndNeverHoldsItsPassword).
 func TestASandboxPushesToTheRepositoryItIsLetAndToNoOther(t *testing.T) {
+	beside(t)
 	d := driven(t)
 	ctx := context.Background()
 	// The forge takes a push to either from whoever gives the password.
@@ -479,6 +508,7 @@ func TestASandboxPushesToTheRepositoryItIsLetAndToNoOther(t *testing.T) {
 // controls are beside each refusal: the request the rule names, the
 // program it names, and the host with its credential.
 func TestASandboxReachesWhatItsRulesSayAndNoMore(t *testing.T) {
+	beside(t)
 	d := driven(t)
 	ctx := context.Background()
 	root := pushable(t, "code", "other")
@@ -565,6 +595,7 @@ func TestASandboxReachesWhatItsRulesSayAndNoMore(t *testing.T) {
 // no one else: whoever it answers may have any credential it keeps sent
 // where they choose.
 func TestTheGatewayAnswersNoOneWithoutItsCertificate(t *testing.T) {
+	beside(t)
 	identity := testgateway.Identity(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -608,6 +639,7 @@ func TestTheGatewayAnswersNoOneWithoutItsCertificate(t *testing.T) {
 // way reads it. When this test fails the gap is closed: say so in
 // AGENTS.md, and turn the test about.
 func TestTheGatewayStillSendsACredentialInTheClearWhereASandboxAsks(t *testing.T) {
+	beside(t)
 	d := driven(t)
 	ctx := context.Background()
 	root := private(t, "code")
@@ -700,6 +732,7 @@ func TestACredentialTheGatewayHoldsForElsewhereIsNotBound(t *testing.T) {
 // and one that is not there, or that is asked by a caller it does not
 // know, does not.
 func TestADriverSaysWhetherItsGatewayAnswersIt(t *testing.T) {
+	beside(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	if err := driven(t).Answers(ctx); err != nil {
