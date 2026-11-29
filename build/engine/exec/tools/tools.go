@@ -186,8 +186,9 @@ func Within(label string, within map[string]string, mise []string, own ...map[st
 // just before the command runs: a repository's mise.toml says what a path holds
 // and what a variable is, and a plugin what its command is given, and
 // nothing either says reaches what confines the action, nor where that is
-// found.
-func command(own map[string]string, given []given, within map[string]string, network bool) (string, error) {
+// found. Where its arguments name its root (root, as they write it),
+// frontseat-confine is told so, and gives each the root where it runs.
+func command(own map[string]string, given []given, within map[string]string, network bool, root string) (string, error) {
 	env := owned(own, len(given)+len(within))
 	for _, each := range given {
 		env = append(env, confine.Variable{Name: each.name, Parts: each.parts})
@@ -195,7 +196,7 @@ func command(own map[string]string, given []given, within map[string]string, net
 	for _, name := range sortedNames(within) {
 		env = append(env, confine.Variable{Name: name, Parts: []string{within[name]}})
 	}
-	return confine.Encode(confine.Spec{Home: Home, Temporary: temporary, Network: network, Environment: env})
+	return confine.Encode(confine.Spec{Home: Home, Temporary: temporary, Network: network, Environment: env, Root: root})
 }
 
 // asking is how mise is asked for the environment of some tools and of
@@ -399,8 +400,8 @@ func (p *Provisioner) Use(ctx context.Context, action exec.Action, repository st
 	if fetch {
 		spec = given.fetch
 	}
-	if len(within) > 0 {
-		if spec, err = command(action.Environment, given.given, within, fetch); err != nil {
+	if len(within) > 0 || action.RootName != "" {
+		if spec, err = command(action.Environment, given.given, within, fetch, action.RootName); err != nil {
 			return exec.Action{}, err
 		}
 	}
@@ -534,11 +535,11 @@ func (p *Provisioner) ask(ctx context.Context, root string, files exec.Files, re
 			}
 		}
 	}
-	run, err := command(variables, vars, nil, false)
+	run, err := command(variables, vars, nil, false, "")
 	if err != nil {
 		return commands{}, err
 	}
-	fetch, err := command(variables, vars, nil, true)
+	fetch, err := command(variables, vars, nil, true, "")
 	if err != nil {
 		return commands{}, err
 	}

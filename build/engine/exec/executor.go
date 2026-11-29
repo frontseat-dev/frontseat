@@ -104,6 +104,10 @@ type Action struct {
 	// root than where they are under Root: each set by the directory of
 	// the root it sits in. Nothing else sits in that directory.
 	Copies map[string]Copy
+	// RootName is what the command's arguments write where they name
+	// the action's root, which is filled where the action runs; empty
+	// where they name none.
+	RootName string
 	// Written are files that are nowhere but in the action's root: each
 	// by the path it sits at there, with its content.
 	Written map[string]Written

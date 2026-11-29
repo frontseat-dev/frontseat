@@ -384,6 +384,7 @@ func of(ctx context.Context, snapshot *source.Snapshot, action plan.Action, prov
 		// says so, which the plugin host held to the project.
 		WorkingDirectory: path.Join(own, action.ProjectRoot, action.Declared.GetCommand().GetDirectory()),
 		Arguments:        arguments,
+		RootName:         action.RootName,
 		Environment:      environment,
 		Platform:         platform,
 		Fresh:            action.Fresh,

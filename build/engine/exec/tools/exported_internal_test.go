@@ -17,7 +17,14 @@ import (
 // is given.
 func commanded(t *testing.T, own map[string]string, vars []given, within map[string]string, network bool) confine.Spec {
 	t.Helper()
-	encoded, err := command(own, vars, within, network)
+	return commandedAt(t, own, vars, within, network, "")
+}
+
+// commandedAt is commanded, of an action whose arguments write root
+// where they name their root.
+func commandedAt(t *testing.T, own map[string]string, vars []given, within map[string]string, network bool, root string) confine.Spec {
+	t.Helper()
+	encoded, err := command(own, vars, within, network, root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,5 +199,18 @@ func TestAPlatformMiseDoesNotNameIsNamedAsTheGridNamesIt(t *testing.T) {
 		if got := PlatformName(map[string]string{"OSFamily": "Linux", "ISA": platform}); got != want {
 			t.Errorf("%s is named %q, want %q", platform, got, want)
 		}
+	}
+}
+
+// An action whose arguments name its root tells what confines it what
+// they write for it, and one that names none tells it nothing: its spec
+// is the one it had.
+func TestWhatConfinesAnActionIsToldWhatItsArgumentsWriteForTheRoot(t *testing.T) {
+	if told := commandedAt(t, nil, nil, nil, false, "{frontseat.root}").Root; told != "{frontseat.root}" {
+		t.Errorf("the confiner is told %q for the root, want what the arguments write", told)
+	}
+	plain, err := command(nil, nil, nil, false, "")
+	if err != nil || strings.Contains(plain, `"root"`) {
+		t.Errorf("an action that names no root tells its confiner of one: %s (%v)", plain, err)
 	}
 }

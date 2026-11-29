@@ -64,7 +64,7 @@ func named(rest string) (written string, known bool) {
 			return begins + name + "}", true
 		}
 	}
-	return begins + name + "}", slices.Contains(published, name)
+	return begins + name + "}", name == "root" || slices.Contains(published, name)
 }
 
 // published is what the host fills beside the version for an action
@@ -80,6 +80,24 @@ const (
 	Remote     = begins + "remote}"
 	Prerelease = begins + "prerelease}"
 )
+
+// Root is what an action's command writes, in an argument, where it
+// names the action's root: the directory the action's repository is at
+// the top of, wherever it runs. It is filled where the action runs, by
+// what confines it, and never by the host: the action is asked of the
+// grid as it is written, so that it is one action on every worker.
+const Root = begins + "root}"
+
+// RootNamed is Root where an argument of an action's command names it,
+// and nothing where none does.
+func RootNamed(action *pluginv1.Action) string {
+	for _, argument := range action.GetCommand().GetArguments() {
+		if strings.Contains(argument, Root) {
+			return Root
+		}
+	}
+	return ""
+}
 
 // publishes is whether something written to be filled is filled for an
 // action that publishes alone.
@@ -221,15 +239,26 @@ func CheckVersion(what string, action *pluginv1.Action) error {
 		texts = append(texts, command.GetEnvironment()[name])
 	}
 	any := false
-	for _, text := range texts {
+	for i, text := range texts {
 		each(text, func(written string, known bool) bool {
 			switch {
+			case written == Root:
+				// The root is any action's to name, in an argument, where
+				// a worker runs it: a program and what publishes run where
+				// the daemon is, which fills none.
+				switch {
+				case i >= len(command.GetArguments()):
+					mistake = fmt.Errorf("%s names %s in a value of its environment, where it is not filled: it is filled in an argument", what, written)
+				case action.GetProgram() != nil || action.GetPublish() != nil:
+					mistake = fmt.Errorf("%s names %s, and runs where the daemon is, where it is not filled", what, written)
+				}
+				return mistake == nil
 			case !known:
 				fills := make([]string, len(filled))
 				for i, each := range filled {
 					fills[i] = begins + each.name + "}"
 				}
-				mistake = fmt.Errorf("%s names %s, which the host fills nothing for: it fills %s", what, written, strings.Join(fills, ", "))
+				mistake = fmt.Errorf("%s names %s, which the host fills nothing for: it fills %s, and %s is filled where the action runs", what, written, strings.Join(fills, ", "), Root)
 			case publishes(written) && action.GetPublish() == nil:
 				mistake = fmt.Errorf("%s names %s, which only an action that publishes is given", what, written)
 			case !action.GetVersioned() && action.GetPublish() == nil:

@@ -45,3 +45,10 @@ pub const REMOTE: &str = "{frontseat.remote}";
 /// What publishes is given: "true" where the release is a prerelease,
 /// "false" where it is not.
 pub const PRERELEASE: &str = "{frontseat.prerelease}";
+
+/// The action's root: the directory its repository is at the top of, as
+/// an absolute path, wherever the action runs. Written in an argument
+/// after the program, for a tool that writes where it ran into what it
+/// makes unless it is told what to leave out. Any action that runs on a
+/// worker may name it; it is filled where the action runs.
+pub const ROOT: &str = "{frontseat.root}";
