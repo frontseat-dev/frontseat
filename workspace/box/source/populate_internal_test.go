@@ -113,6 +113,52 @@ func TestARepositoryNotBroughtWithinItsBoundFailsTheWorkspaceWhichSaysSo(t *test
 	}
 }
 
+// A workspace says how a fill ended only once its manifest says so: a
+// build reads the manifest, and whoever sees the workspace failed and
+// then reads it is not to find it still being filled, nor a write of it
+// still under way. Each write of the manifest is slowed, and the moment
+// the workspace says how the fill ended, none is under way and the
+// manifest says so. The control is a fill that is brought, whose manifest
+// says nothing once it is ready.
+func TestAWorkspaceSaysAFillEndedOnlyOnceItsManifestSaysSo(t *testing.T) {
+	for name, through := range map[string]bool{
+		"a fill that failed":                  false,
+		"the control, a fill that is brought": true,
+	} {
+		t.Run(name, func(t *testing.T) {
+			system, w, asked := overStalled(t)
+			defer w.Close()
+			system.through.Store(through)
+			w.within = 50 * time.Millisecond
+			var writing atomic.Int32
+			w.keep = func(dir string, m manifest.Manifest) error {
+				writing.Add(1)
+				defer writing.Add(-1)
+				time.Sleep(100 * time.Millisecond)
+				return manifest.Write(dir, m)
+			}
+			if err := w.Populate(1, asked, nil); err != nil {
+				t.Fatal(err)
+			}
+			now := ended(t, w)
+			if n := writing.Load(); n != 0 {
+				t.Errorf("the workspace says it is %v while %d writes of its manifest are under way", now.State, n)
+			}
+			recorded, found, err := manifest.Read(w.Root(), system.Revision)
+			if err != nil || !found {
+				t.Fatalf("the workspace's manifest: found %v, %v", found, err)
+			}
+			want, state := "", Ready
+			if !through {
+				want, state = manifest.Failed, Failed
+			}
+			if now.State != state || recorded.State != want {
+				t.Fatalf("the workspace says %v, and its manifest %q; want %v, and %q", now.State, recorded.State, state, want)
+			}
+		})
+	}
+}
+
 // What brings a workspace's repositories ends with the workspace: Close
 // stops it and returns only once it has stopped, the workspace says why
 // it was not populated, and nothing is brought after.
