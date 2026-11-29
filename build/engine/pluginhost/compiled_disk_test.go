@@ -2,6 +2,7 @@ package pluginhost_test
 
 import (
 	"context"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,8 +18,8 @@ import (
 )
 
 // The variables a test that keeps compiled plugins on disk tells the
-// process it starts: Compiled changes what every host of a process
-// shares, so it is told only in a process of its own.
+// process it starts: what one process kept on disk is shown to be loaded
+// by another, which shares nothing else with it.
 const (
 	compiledDirectory = "FRONTSEAT_TEST_COMPILED_DIRECTORY"
 	compiledRole      = "FRONTSEAT_TEST_COMPILED_ROLE"
@@ -55,10 +56,11 @@ func keptModule(t *testing.T) []byte {
 // the directory it is told, and load the module.
 func child(t *testing.T) {
 	t.Helper()
-	if err := pluginhost.Compiled(os.Getenv(compiledDirectory)); err != nil {
+	kept, err := pluginhost.Kept(os.Getenv(compiledDirectory), os.Stderr)
+	if err != nil {
 		t.Fatal(err)
 	}
-	loadAllocations(t, context.Background(), keptModule(t))
+	loadAllocations(t, context.Background(), kept.Host, keptModule(t))
 }
 
 // What one process compiled and kept on disk another loads from there,
@@ -90,17 +92,16 @@ func TestAPluginKeptCompiledOnDiskIsLoadedByAnotherProcessWithoutCompiling(t *te
 // by its path.
 func keptFiles(t *testing.T, directory string) map[string]os.FileInfo {
 	t.Helper()
-	paths, err := filepath.Glob(filepath.Join(directory, "*", "wazero-*", "*"))
+	files := map[string]os.FileInfo{}
+	err := filepath.WalkDir(thisBuild(t, directory), func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		files[path], err = entry.Info()
+		return err
+	})
 	if err != nil {
 		t.Fatal(err)
-	}
-	files := map[string]os.FileInfo{}
-	for _, path := range paths {
-		info, err := os.Stat(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		files[path] = info
 	}
 	return files
 }
@@ -115,18 +116,21 @@ func TestCompiledCodeOnDiskThatCannotBeUsedFailsNoLoad(t *testing.T) {
 		return
 	}
 	directory := filepath.Join(t.TempDir(), "compiled")
-	inAProcessOfItsOwn(t, directory, "keeps")
-	kept, err := filepath.Glob(filepath.Join(directory, "*", "wazero-*", "*"))
-	if err != nil || len(kept) == 0 {
-		t.Fatalf("nothing was kept on disk (%v)", err)
+	const said = "could not be used, and are compiled in memory from now on"
+	if printed := inAProcessOfItsOwn(t, directory, "keeps"); strings.Contains(printed, said) {
+		t.Fatalf("a process that kept what it compiled said it could not:\n%s", printed)
 	}
-	for _, file := range kept {
+	kept := keptFiles(t, directory)
+	if len(kept) == 0 {
+		t.Fatal("nothing was kept on disk")
+	}
+	for file := range kept {
 		if err := os.WriteFile(file, []byte("not whole"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	ctx := context.Background()
-	cache, err := wazero.NewCompilationCacheWithDir(filepath.Dir(filepath.Dir(kept[0])))
+	cache, err := wazero.NewCompilationCacheWithDir(thisBuild(t, directory))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,14 +142,16 @@ func TestCompiledCodeOnDiskThatCannotBeUsedFailsNoLoad(t *testing.T) {
 	}
 	_ = rt.Close(ctx)
 
-	inAProcessOfItsOwn(t, directory, "loads beside what is not whole")
-	for _, file := range kept {
+	if printed := inAProcessOfItsOwn(t, directory, "loads beside what is not whole"); !strings.Contains(printed, said) {
+		t.Errorf("a process that could not use what was kept did not say so:\n%s", printed)
+	}
+	for file := range kept {
 		if held, err := os.ReadFile(file); err == nil && string(held) == "not whole" {
 			t.Errorf("%s, which could not be used, was left on disk", filepath.Base(file))
 		}
-	}
-	if info, err := os.Lstat(filepath.Dir(kept[0])); err != nil || !info.IsDir() {
-		t.Errorf("the directory the daemons beside keep in was removed (%v)", err)
+		if info, err := os.Lstat(filepath.Dir(file)); err != nil || !info.IsDir() {
+			t.Errorf("the directory the daemons beside keep in was removed (%v)", err)
+		}
 	}
 }
 
@@ -153,7 +159,7 @@ func TestCompiledCodeOnDiskThatCannotBeUsedFailsNoLoad(t *testing.T) {
 // daemon runs. The control: the same directory, its user's alone, is.
 func TestCompiledPluginsAreKeptOnlyInADirectoryOfTheirUsersAlone(t *testing.T) {
 	if os.Getenv(compiledRole) != "" {
-		if err := pluginhost.Compiled(os.Getenv(compiledDirectory)); err != nil {
+		if _, err := pluginhost.Kept(os.Getenv(compiledDirectory), nil); err != nil {
 			t.Fatal(err)
 		}
 		return
@@ -166,7 +172,7 @@ func TestCompiledPluginsAreKeptOnlyInADirectoryOfTheirUsersAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Refused before anything changes, so in this process.
-	if err := pluginhost.Compiled(directory); err == nil || !strings.Contains(err.Error(), "others may write it") {
+	if _, err := pluginhost.Kept(directory, nil); err == nil || !strings.Contains(err.Error(), "others may write it") {
 		t.Fatalf("a directory others may write was not refused: %v", err)
 	}
 	if err := os.Chmod(directory, 0o700); err != nil {
@@ -185,10 +191,10 @@ func TestWhatAnotherVersionCompiledForThisMachineIsRemoved(t *testing.T) {
 	}
 	directory := filepath.Join(t.TempDir(), "compiled")
 	inAProcessOfItsOwn(t, directory, "keeps")
-	ours := thisVersion(t, directory)
+	ours := thisBuild(t, directory)
 	configured := filepath.Dir(ours)
-	older := filepath.Join(configured, "wazero-v0.0.1-"+runtime.GOARCH+"-"+runtime.GOOS)
-	elsewhere := filepath.Join(configured, "wazero-v0.0.1-otherarch-"+runtime.GOOS)
+	older := filepath.Join(configured, "v0.0.1-"+runtime.GOARCH+"-"+runtime.GOOS)
+	elsewhere := filepath.Join(configured, "v0.0.1-otherarch-"+runtime.GOOS)
 	notes := filepath.Join(configured, "notes")
 	for _, made := range []string{older, elsewhere, notes} {
 		if err := os.Mkdir(made, 0o700); err != nil {
@@ -286,10 +292,10 @@ func TestCompiledCodeThisUserDidNotKeepIsRemovedBeforeItIsRead(t *testing.T) {
 // the same process loads the module.
 func TestADirectoryThatCannotBeKeptInIsRefusedAndPluginsLoadAllTheSame(t *testing.T) {
 	if os.Getenv(compiledRole) != "" {
-		if err := pluginhost.Compiled(os.Getenv(compiledDirectory)); err == nil {
+		if _, err := pluginhost.Kept(os.Getenv(compiledDirectory), nil); err == nil {
 			t.Fatal("a directory that cannot be kept in was taken")
 		}
-		loadAllocations(t, context.Background(), keptModule(t))
+		loadAllocations(t, context.Background(), pluginhost.New, keptModule(t))
 		return
 	}
 	file := filepath.Join(t.TempDir(), "compiled")
@@ -310,7 +316,7 @@ func TestAnotherVersionsDirectoryADaemonHoldsIsKept(t *testing.T) {
 	}
 	directory := filepath.Join(t.TempDir(), "compiled")
 	inAProcessOfItsOwn(t, directory, "keeps")
-	older := filepath.Join(filepath.Dir(thisVersion(t, directory)), "wazero-v0.0.1-"+runtime.GOARCH+"-"+runtime.GOOS)
+	older := filepath.Join(filepath.Dir(thisBuild(t, directory)), "v0.0.1-"+runtime.GOARCH+"-"+runtime.GOOS)
 	if err := os.Mkdir(older, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -332,13 +338,14 @@ func TestAnotherVersionsDirectoryADaemonHoldsIsKept(t *testing.T) {
 	}
 }
 
-// thisVersion is the one directory this version of wazero keeps its code
-// in for this machine, beneath the directory compiled plugins are kept in.
-func thisVersion(t *testing.T, directory string) string {
+// thisBuild is the one directory a program built as this one keeps its
+// compiled code in for this machine, beneath the directory compiled
+// plugins are kept in.
+func thisBuild(t *testing.T, directory string) string {
 	t.Helper()
-	ours, err := filepath.Glob(filepath.Join(directory, "*", "wazero-*-"+runtime.GOARCH+"-"+runtime.GOOS))
+	ours, err := filepath.Glob(filepath.Join(directory, "*", "*-"+runtime.GOARCH+"-"+runtime.GOOS))
 	if err != nil || len(ours) != 1 {
-		t.Fatalf("this version keeps %v (%v)", ours, err)
+		t.Fatalf("this build keeps %v (%v)", ours, err)
 	}
 	return ours[0]
 }

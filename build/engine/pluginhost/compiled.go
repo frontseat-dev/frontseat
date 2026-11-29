@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -23,64 +25,56 @@ import (
 // compilation and execution remain independent.
 var runtimeCreation sync.Mutex
 
-// compilations is what this process has compiled, shared by every runtime
-// the package makes, each of one configuration: a module is compiled once
-// in a process, and a host made after another has loaded it loads it from
-// here. Wazero keeps a module's machine code only while some runtime holds
-// it, so a runtime of the package's own, never closed, holds each plugin
-// that has loaded, whatever host loaded it and whether or not that host is
-// closed. A daemon holds its plugins for its life all the same; a process
-// that loads many modules, a test's, keeps each one it loaded.
+// Compiled is what has been compiled, which every host made of it shares
+// (Host): a module is compiled once, and a host made after another has
+// loaded it loads it from here. Wazero keeps a module's machine code only
+// while some runtime holds it, so a runtime of its own holds each plugin
+// that has loaded, whatever host loaded it and whether or not that host
+// is closed, until it is closed itself (Close).
 //
-// Told a directory (Compiled), what is compiled is kept there too, and a
-// process loads from there what another compiled.
-var compilations = struct {
+// One is kept in memory alone, the process's (New), which lasts as long
+// as the process, or in a directory too (Kept), from where a process
+// loads what another compiled.
+type Compiled struct {
 	mu sync.Mutex
-	// cache is what every host's runtime shares; memory what a runtime
-	// that compiles in memory alone shares. They are one where nothing is
-	// kept on disk.
-	cache, memory wazero.CompilationCache
-	// onDisk is the directory this version of wazero keeps its compiled
-	// code in, where it keeps it on disk.
-	onDisk string
-	// made is whether a host's runtime has been made, after which the
-	// cache is what it is.
-	made bool
-	// holders hold what has loaded, a runtime for each cache it was
-	// compiled in, with the digests each holds.
-	holders map[wazero.CompilationCache]*holding
-	// failed is whether what was kept on disk could not be used: the
-	// process then compiles in memory alone, and has removed it, once.
-	failed  bool
-	dropped sync.Once
-}{cache: memoryCache, memory: memoryCache, holders: map[wazero.CompilationCache]*holding{}}
-
-// holding is a runtime that holds what has loaded, never closed, and the
-// digests of what it holds.
-type holding struct {
-	rt   wazero.Runtime
-	held map[string]bool
+	// cache is what every runtime made of it shares.
+	cache wazero.CompilationCache
+	// holder holds what has loaded, by its digest; made with the first.
+	holder wazero.Runtime
+	held   map[string]bool
+	// directory is where it is kept on disk, this package's own, which
+	// release lets go of; empty where it is kept in memory alone.
+	directory string
+	release   func()
+	// log is told, once, that what was kept on disk could not be used
+	// (failed): its hosts then compile in memory alone.
+	log    io.Writer
+	failed bool
 }
 
-var memoryCache = wazero.NewCompilationCache()
+// inMemory is what this process has compiled and keeps nowhere else.
+var inMemory = &Compiled{cache: wazero.NewCompilationCache()}
 
-// Compiled keeps what this process compiles in a directory, and loads
-// from there what another process compiled: a daemon told one compiles
+// Kept is what is compiled kept in a directory too, from where a process
+// loads what another compiled: a daemon whose host is made of it compiles
 // each plugin once on its machine, not once each time it starts. The
 // directory is made where it is not; what is kept there is machine code
 // a daemon runs, so the directory must be its user's, which no one else
-// may write (closed), and what this version keeps beneath it is held to
-// the same before wazero reads any of it (cleared). It is told before any
-// host is made, once. Where it cannot be used it is refused, and the
-// process compiles in memory as it would without it.
+// may write (closed), and everything this program keeps beneath it is
+// held to its user alone before wazero reads any of it (cleared). Where
+// it cannot be used it is refused, and its caller compiles in memory
+// (New): what is kept on disk only ever saves time. Where it can no
+// longer be used later, log, where there is one, is told so once.
 //
-// Wazero keeps each of its versions' code beneath a directory of its own,
-// and reads no other's: what another version of it, of this machine's
-// architecture and system, kept there is removed, as nothing of this
-// version reads it.
-func Compiled(dir string) error {
+// What is kept is beneath a directory of this package's own naming, for
+// how its runtimes are configured (configured) and for the wazero this
+// program is built with, its architecture and its system (built): wazero
+// lays out what it keeps there as it likes, and nothing here knows how.
+// What a program built with another wazero kept, for this machine's
+// architecture and system, is removed once no daemon holds it.
+func Kept(dir string, log io.Writer) (*Compiled, error) {
 	if err := madeClosed(dir); err != nil {
-		return err
+		return nil, err
 	}
 	// Wazero keys what it keeps by the module, the processor and its own
 	// version, and not by how the runtime is configured, which is
@@ -88,35 +82,91 @@ func Compiled(dir string) error {
 	// another's.
 	dir = filepath.Join(dir, configured)
 	if err := madeClosed(dir); err != nil {
-		return err
+		return nil, err
 	}
-	compilations.mu.Lock()
-	defer compilations.mu.Unlock()
-	if compilations.made {
-		return errors.New("pluginhost: told where to keep compiled plugins after a host was made")
+	ours := filepath.Join(dir, built())
+	// Held until it is closed, so that no daemon built with another
+	// wazero removes the directory this one keeps in.
+	release, err := lockShared(ours + ".lock")
+	if err != nil {
+		return nil, fmt.Errorf("pluginhost: keeping compiled plugins in %s: %w", dir, err)
 	}
-	version := filepath.Join(dir, versionDirectory())
-	// Held for as long as the process lasts, so that no daemon of
-	// another version removes the directory this one keeps in.
-	if _, err := lockShared(version + ".lock"); err != nil {
-		return fmt.Errorf("pluginhost: keeping compiled plugins in %s: %w", dir, err)
+	cache, err := opened(ours)
+	if err != nil {
+		release()
+		return nil, err
 	}
-	if err := cleared(version); err != nil {
-		return err
+	removeOthers(ours)
+	return &Compiled{cache: cache, directory: ours, release: release, log: log}, nil
+}
+
+// opened is wazero's cache of a directory compiled plugins are kept in,
+// everything in the directory held to its user alone before wazero reads
+// any of it, and again once wazero has made what it makes there.
+func opened(ours string) (wazero.CompilationCache, error) {
+	if err := cleared(ours); err != nil {
+		return nil, err
+	}
+	if err := madeClosed(ours); err != nil {
+		return nil, err
 	}
 	runtimeCreation.Lock()
-	cache, err := wazero.NewCompilationCacheWithDir(dir)
+	cache, err := wazero.NewCompilationCacheWithDir(ours)
 	runtimeCreation.Unlock()
 	if err != nil {
-		return fmt.Errorf("pluginhost: keeping compiled plugins in %s: %w", dir, err)
+		return nil, fmt.Errorf("pluginhost: keeping compiled plugins in %s: %w", ours, err)
 	}
-	if err := cleared(version); err != nil {
-		return err
+	if err := cleared(ours); err != nil {
+		_ = cache.Close(context.Background())
+		return nil, err
 	}
-	compilations.cache = cache
-	compilations.onDisk = version
-	removeOtherVersions(dir)
-	return nil
+	return cache, nil
+}
+
+// Host returns a host that shares what is compiled here. Close it when
+// done, before this is closed. Where what was kept on disk could not be
+// used, it is one that compiles in memory, as New's.
+func (c *Compiled) Host(ctx context.Context) (*Host, error) {
+	if c.unusable() {
+		c = inMemory
+	}
+	shared, err := c.sharing(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &Host{shared: shared}, nil
+}
+
+// Close lets go of what is compiled here and of its directory, once
+// every host made of it is closed. What is kept on disk stays there.
+func (c *Compiled) Close(ctx context.Context) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var err error
+	if c.holder != nil {
+		err = c.holder.Close(ctx)
+	}
+	err = errors.Join(err, c.cache.Close(ctx))
+	if c.release != nil {
+		c.release()
+	}
+	return err
+}
+
+// sharing is a runtime a host loads plugins on, and what it shares of
+// what is compiled.
+type sharing struct {
+	rt wazero.Runtime
+	of *Compiled
+}
+
+// sharing is a runtime that shares what is compiled here.
+func (c *Compiled) sharing(ctx context.Context) (*sharing, error) {
+	rt, err := hostRuntime(ctx, c.cache)
+	if err != nil {
+		return nil, err
+	}
+	return &sharing{rt: rt, of: c}, nil
 }
 
 // madeClosed makes a directory compiled plugins are kept in where it is
@@ -146,110 +196,117 @@ func ours(info os.FileInfo) bool {
 	return known && int(owner.Uid) == os.Geteuid()
 }
 
-// cleared holds the directory this version of wazero keeps its compiled
-// code in to what it would have written itself, before any of it is read.
-// Wazero checks nothing of it but each file's header and checksum, which
-// whoever writes a file can make, and what is read there is run. The
-// directory must be a directory, no link, of this user's alone, and is
-// removed whole where it is not (a link is removed, and what it led to is
-// not): it was made by someone else, or while the directory above was
-// open to others. Each entry must be a regular file of this user's that
-// no one else may read or write, and one that is not is removed alone, so
-// that the directory stays for the daemons beside that keep in it; one
-// gone as it is looked at, moved into place or let go of by one of them,
-// is none. What is removed is this package's own: the directory it tells
-// wazero to keep this version's code in, which wazero makes again.
-func cleared(version string) error {
-	info, err := os.Lstat(version)
+// cleared holds a directory compiled plugins are kept in, and everything
+// beneath it, to what this user alone made, before any of it is read.
+// Wazero checks nothing of what it reads there but each file's header and
+// checksum, which whoever writes a file can make, and what is read there
+// is run. A directory must be a directory, no link, that no one else may
+// read or write, and is removed whole where it is not (a link is removed,
+// and what it led to is not): it was made by someone else, or while the
+// directory above was open to others. A file must be a regular file of
+// this user's that no one else may read or write, and one that is not is
+// removed alone, so that its directory stays for the daemons beside that
+// keep in it; one gone as it is looked at, moved into place or let go of
+// by one of them, is none. What is removed is this package's own: it is
+// beneath the directory it names and tells wazero to keep in.
+func cleared(dir string) error {
+	info, err := os.Lstat(dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("pluginhost: looking at compiled plugins in %s: %w", version, err)
+		return fmt.Errorf("pluginhost: looking at compiled plugins in %s: %w", dir, err)
 	}
 	if !info.IsDir() || info.Mode().Perm()&0o077 != 0 || !ours(info) {
-		if err := os.RemoveAll(version); err != nil {
-			return fmt.Errorf("pluginhost: removing compiled plugins that were not this user's alone, in %s: %w", version, err)
-		}
-		return nil
+		return removed(dir)
 	}
-	return emptied(version, func(entry os.FileInfo) bool {
-		return !entry.Mode().IsRegular() || entry.Mode().Perm()&0o077 != 0 || !ours(entry)
-	})
-}
-
-// emptied removes the entries of a directory of compiled code that
-// unused says are, leaving the directory; one gone as it is looked at is
-// none, and one it could not remove is said.
-func emptied(dir string, unused func(os.FileInfo) bool) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return fmt.Errorf("pluginhost: looking at compiled plugins in %s: %w", dir, err)
 	}
 	for _, entry := range entries {
+		path := filepath.Join(dir, entry.Name())
 		info, err := entry.Info()
-		if errors.Is(err, os.ErrNotExist) {
-			continue
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+		case err == nil && info.IsDir():
+			err = cleared(path)
+		case err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 || !ours(info):
+			err = removed(path)
+		default:
+			err = nil
 		}
-		if err != nil || unused(info) {
-			if err := os.RemoveAll(filepath.Join(dir, entry.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return fmt.Errorf("pluginhost: removing compiled plugins that were not this user's alone, in %s: %w", dir, err)
-			}
+		if err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-// versionDirectory is the directory wazero keeps this version's compiled
-// code in, beneath the one it is told, named as wazero names it
-// (cache.go, ensuresFileCache): its version as this program's build
-// says it (internal/version.GetWazeroVersion), its architecture and its
-// system.
-func versionDirectory() string {
-	version := ""
+// removed removes what was kept compiled and is not this user's alone;
+// one gone already is removed.
+func removed(path string) error {
+	if err := os.RemoveAll(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("pluginhost: removing compiled plugins that were not this user's alone, in %s: %w", path, err)
+	}
+	return nil
+}
+
+// emptied removes every file beneath a directory compiled plugins are
+// kept in and leaves its directories, which the daemons beside that keep
+// in it write into still.
+func emptied(dir string) error {
+	return filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return nil
+		}
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	})
+}
+
+// built names the wazero this program is built with, as its build says,
+// with its architecture and its system: what a directory of compiled
+// plugins is named for. A program whose build does not say, a test's, is
+// named dev, and wazero keeps its versions apart there itself.
+func built() string {
+	version := "dev"
 	if info, ok := debug.ReadBuildInfo(); ok {
 		for _, dep := range info.Deps {
-			if strings.Contains(dep.Path, "github.com/tetratelabs/wazero") {
+			if dep.Path == "github.com/tetratelabs/wazero" && dep.Version != "" && dep.Version != "(devel)" {
 				version = dep.Version
 			}
 		}
-		if version == "" || version == "(devel)" {
-			version = info.Main.Version
-		}
 	}
-	if version == "" || version == "(devel)" {
-		version = "dev"
-	}
-	return "wazero-" + version + "-" + runtime.GOARCH + "-" + runtime.GOOS
+	return version + machine
 }
 
-// removeOtherVersions removes, beneath the directory compiled plugins are
-// kept in, what another version of wazero kept for this machine's
-// architecture and system: that is this package's own, since it told
-// wazero the directory, and nothing of this version reads it. It removes
-// nothing where this version's own directory is not where it is taken to
-// be, since it could not then tell another's from it; one of another
+// machine ends the name of a directory of compiled plugins: this
+// machine's architecture and system.
+const machine = "-" + runtime.GOARCH + "-" + runtime.GOOS
+
+// removeOthers removes, beside the directory compiled plugins are kept
+// in, what a program built with another wazero kept for this machine's
+// architecture and system: that is this package's own, named as it names
+// one, and nothing built as this program is reads it. One of another
 // architecture or system, which a home shared between machines holds, is
-// left.
-func removeOtherVersions(dir string) {
-	ours := filepath.Base(compilations.onDisk)
-	if info, err := os.Lstat(compilations.onDisk); err != nil || !info.IsDir() {
-		return
-	}
+// left, and so is whatever is not named so.
+func removeOthers(ours string) {
+	dir, name := filepath.Split(ours)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return
 	}
-	suffix := "-" + runtime.GOARCH + "-" + runtime.GOOS
 	for _, entry := range entries {
-		name := entry.Name()
-		if name != ours && entry.IsDir() && strings.HasPrefix(name, "wazero-") && strings.HasSuffix(name, suffix) {
-			removeUnheld(dir, name)
+		if other := entry.Name(); other != name && entry.IsDir() && strings.HasSuffix(other, machine) {
+			removeUnheld(dir, other)
 		}
 	}
 }
 
-// removeUnheld removes another version's directory where no daemon holds
+// removeUnheld removes another's directory where no daemon holds
 // it (lockShared), as frontseat-archive's pruner did: one that does
 // compiles into it still.
 func removeUnheld(dir, name string) {
@@ -271,17 +328,6 @@ func removeUnheld(dir, name string) {
 // (configuration), which what is compiled is compiled with: one changed
 // is named anew, and keeps its code apart.
 const configured = "terminating"
-
-// shared is the cache a host's runtime shares, which is then what it is.
-func shared() wazero.CompilationCache {
-	compilations.mu.Lock()
-	defer compilations.mu.Unlock()
-	compilations.made = true
-	if compilations.failed {
-		return compilations.memory
-	}
-	return compilations.cache
-}
 
 // compileWorkers is how many of a module's functions are compiled at once:
 // compiling the largest plugin (backstage, 1.1 MB) took 348–384 ms with
@@ -312,80 +358,87 @@ func newRuntime(ctx context.Context, cache wazero.CompilationCache) wazero.Runti
 	return wazero.NewRuntimeWithConfig(ctx, configuration().WithCompilationCache(cache))
 }
 
-// hold keeps a module that has loaded compiled in the cache it was
-// compiled in, for as long as the process lasts. Its host holds it as
-// this is called, so compiling it again is taking it from the cache. A
-// module that could not be held is compiled again by the next host to
-// load it, which costs time and nothing else.
-func hold(module []byte, digest string, cache wazero.CompilationCache) {
-	compilations.mu.Lock()
-	defer compilations.mu.Unlock()
-	holder := compilations.holders[cache]
-	if holder == nil {
-		holder = &holding{rt: newRuntime(context.Background(), cache), held: map[string]bool{}}
-		compilations.holders[cache] = holder
-	}
-	if holder.held[digest] {
+// hold keeps a module that has loaded compiled here, until this is
+// closed. Its host holds it as this is called, so compiling it again is
+// taking it from the cache. A module that could not be held is compiled
+// again by the next host to load it, which costs time and nothing else.
+func (c *Compiled) hold(module []byte, digest string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.held[digest] {
 		return
 	}
-	if _, err := holder.rt.CompileModule(context.Background(), module); err == nil {
-		holder.held[digest] = true
+	if c.holder == nil {
+		c.holder, c.held = newRuntime(context.Background(), c.cache), map[string]bool{}
+	}
+	if _, err := c.holder.CompileModule(context.Background(), module); err == nil {
+		c.held[digest] = true
 	}
 }
 
-// compile compiles a module on the host's runtime. Where compiled code is
-// kept on disk and that fails, as wazero fails a compile whose code on
-// disk could not be read or written (an entry that is not whole, a disk
-// that is full), the module is compiled again on a runtime that compiles
-// in memory alone and loaded there, and what was kept on disk is removed:
-// what is kept on disk only ever saves time. A module that does not
-// compile in memory either is refused as it is.
-func (h *Host) compile(ctx context.Context, module []byte) (wazero.Runtime, wazero.CompiledModule, error) {
+// onDisk is whether what is compiled here is kept on disk.
+func (c *Compiled) onDisk() bool { return c.directory != "" }
+
+// unusable is whether what was kept on disk could not be used, after
+// which its hosts compile in memory alone.
+func (c *Compiled) unusable() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.failed
+}
+
+// drop removes what was kept on disk and could not be used, once, saying
+// why, and leaves its directories for the daemons beside that keep in
+// them. This process compiles in memory from now on; the next one
+// compiles what it needs again, and keeps it.
+func (c *Compiled) drop(why error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.failed {
+		return
+	}
+	c.failed = true
+	if err := emptied(c.directory); err != nil {
+		why = errors.Join(why, err)
+	}
+	if c.log != nil {
+		fmt.Fprintf(c.log, "compiled plugins kept in %s could not be used, and are compiled in memory from now on: %v\n", c.directory, why)
+	}
+}
+
+// compile compiles a module on the host's runtime, and says which it is
+// loaded on. Where compiled code is kept on disk and that fails, as
+// wazero fails a compile whose code on disk could not be read or written
+// (an entry that is not whole, a disk that is full), the module is
+// compiled again on a runtime that compiles in memory alone and loaded
+// there, and what was kept on disk is removed (drop). A module that does
+// not compile in memory either is refused as it is.
+func (h *Host) compile(ctx context.Context, module []byte) (*sharing, wazero.CompiledModule, error) {
 	ctx = compiling(ctx)
-	if !failedOnDisk() {
-		compiled, err := h.rt.CompileModule(ctx, module)
-		if err == nil || !keptOnDisk() {
-			return h.rt, compiled, err
+	kept := h.shared.of
+	var why error
+	if !kept.unusable() {
+		compiled, err := h.shared.rt.CompileModule(ctx, module)
+		if err == nil || !kept.onDisk() {
+			return h.shared, compiled, err
 		}
+		why = err
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.memory == nil {
-		memory, err := hostRuntime(ctx, compilations.memory)
+		memory, err := inMemory.sharing(ctx)
 		if err != nil {
 			return nil, nil, err
 		}
 		h.memory = memory
 	}
-	again, err := h.memory.CompileModule(ctx, module)
+	again, err := h.memory.rt.CompileModule(ctx, module)
 	if err != nil {
 		return nil, nil, err
 	}
-	compilations.dropped.Do(func() {
-		compilations.mu.Lock()
-		compilations.failed = true
-		compilations.mu.Unlock()
-		// What could not be used is removed, and the directory left for
-		// the daemons beside that keep in it: it is this package's own,
-		// the one it told wazero to keep this version's code in. This
-		// process compiles in memory from now on, as do the hosts made
-		// after; the next one compiles what it needs again, and keeps it.
-		_ = emptied(compilations.onDisk, func(os.FileInfo) bool { return true })
-	})
+	if why != nil {
+		kept.drop(why)
+	}
 	return h.memory, again, nil
-}
-
-// failedOnDisk is whether what was kept on disk could not be used, after
-// which the process compiles in memory alone.
-func failedOnDisk() bool {
-	compilations.mu.Lock()
-	defer compilations.mu.Unlock()
-	return compilations.failed
-}
-
-// keptOnDisk is whether what is compiled is kept on disk.
-func keptOnDisk() bool {
-	compilations.mu.Lock()
-	defer compilations.mu.Unlock()
-	return compilations.onDisk != ""
 }
