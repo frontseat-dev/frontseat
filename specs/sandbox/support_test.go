@@ -246,9 +246,14 @@ var (
 	sharedSandboxes []string
 )
 
-// Specs run beside each other (t.Parallel, after newScenario), but for
-// those that open a workspace by a name derived from its repository,
-// code-main, which would be one workspace for all of them. TestMain owns
+// Specs run beside each other (beside, after newScenario), but for two
+// kinds, which run first, one after another: those that open a workspace
+// by a name derived from its repository that another spec also opens
+// (code-main, code-other), which would be one workspace for both; and
+// those that free a port of the shared workspace and take that very port
+// again, which a neighbour listening there meanwhile could be given. A
+// spec that opens a derived name no other spec opens (code-later) runs
+// beside the others. TestMain owns
 // the expensive shared services; the fixtures every spec shares are made
 // under fixtureMu, the shared workspace is reached under sharedMu, and no
 // spec pauses or deletes it: one that does that makes its own. Each

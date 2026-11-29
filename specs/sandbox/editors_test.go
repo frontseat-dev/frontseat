@@ -104,7 +104,7 @@ func TestAPortInsideTheSandboxIsReachedFromYourMachine(t *testing.T) {
 // Opening a workspace in an editor / Every reverse-forwarded port is released when its editor disconnects.
 func TestEveryReverseForwardedPortIsReleasedWhenItsEditorDisconnects(t *testing.T) {
 	spec := newScenario(t)
-	beside(t)
+	// Not beside others: it takes again the port it freed.
 
 	workspace := spec.theWorkspace()
 	for _, count := range []int{1, 2} {
@@ -136,7 +136,7 @@ func TestEveryReverseForwardedPortIsReleasedWhenItsEditorDisconnects(t *testing.
 // Opening a workspace in an editor / An editor can reuse a forwarded port and release it on disconnect.
 func TestAnEditorCanReuseAForwardedPortAndReleaseItOnDisconnect(t *testing.T) {
 	spec := newScenario(t)
-	beside(t)
+	// Not beside others: it takes again the port it freed.
 
 	workspace := spec.theWorkspace()
 	editor := workspace.shell()
