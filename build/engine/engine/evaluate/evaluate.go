@@ -977,6 +977,7 @@ func analyze(ctx context.Context, view repositoryView, plugin *pluginhost.Plugin
 						Repository:     view.repository,
 						ProjectRoot:    project.GetRoot(),
 						Declared:       declared,
+						RootName:       pluginhost.RootNamed(declared),
 						Context:        requests[i].GetContext(),
 					})
 				}

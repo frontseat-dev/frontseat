@@ -956,3 +956,30 @@ func TestARefusalRepeatsNothingTheConfinerWasTold(t *testing.T) {
 		t.Errorf("a way up that is none: %v", err)
 	}
 }
+
+// A command's arguments are given the action's root where they name it,
+// as the spec says they write it: each argument after the program,
+// wherever in it and as often as it does, and never the program's own
+// name. The control: told nothing, the arguments are run as written.
+func TestACommandsArgumentsAreGivenTheRootWhereTheyNameIt(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", "/usr/bin:/bin")
+	t.Chdir(root)
+	written := []string{"/usr/bin/env", "-trimpath", "{root}=>", "{root}/a:{root}/b", "plain"}
+	spec := valid()
+	spec.Root = "{root}"
+	a, err := prepare(append([]string{encoded(t, spec), "."}, written...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"/usr/bin/env", "-trimpath", root + "=>", root + "/a:" + root + "/b", "plain"}; !slices.Equal(a.command, want) {
+		t.Errorf("the command is %q, want %q", a.command, want)
+	}
+	spec.Root = ""
+	if a, err = prepare(append([]string{encoded(t, spec), "."}, written...)); err != nil || !slices.Equal(a.command, written) {
+		t.Errorf("told of no root, the command is %q (%v), want it as written", a.command, err)
+	}
+}

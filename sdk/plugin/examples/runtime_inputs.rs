@@ -107,6 +107,17 @@ impl Plugin for RuntimeInputs {
                     None,
                 )];
             }
+            "rooted" => {
+                // Its command names its root, and holds a file by that
+                // name to the same file as it stands beside the command.
+                let at = format!("{{frontseat.root}}/{root}/here.txt");
+                project.actions = vec![action(
+                    "compile",
+                    &["test", &at, "-ef", "here.txt"],
+                    vec![Input::source("here.txt")],
+                    None,
+                )];
+            }
             "consumer" => {
                 project.requires = ["source", "runtime"]
                     .map(|name| Requirement {
@@ -141,7 +152,7 @@ impl Plugin for RuntimeInputs {
                 return Err(Error::new(
                     Code::FailedPrecondition,
                     "unknown-role",
-                    "expected source, runtime, consumer or written",
+                    "expected source, runtime, consumer, written or rooted",
                 )
                 .at(manifest))
             }

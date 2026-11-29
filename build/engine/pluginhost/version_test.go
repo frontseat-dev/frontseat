@@ -117,3 +117,43 @@ func TestOnlyAVersionedActionNamesTheVersion(t *testing.T) {
 		}
 	}
 }
+
+// Any action that runs on a worker names its root in an argument of its
+// command, versioned or not, and is asked of the grid as it wrote it:
+// the root is filled where the action runs. One that names it in a
+// value of its environment, in its fix, or that runs where the daemon
+// is, a program or what publishes, is refused. A versioned action that
+// names the root alone still names nothing of the version.
+func TestAnActionNamesItsRootInAnArgument(t *testing.T) {
+	rooted := []string{"go", "tool", "compile", "-trimpath", Root + "=>"}
+	for name, action := range map[string]*pluginv1.Action{
+		"a step of a build":           versionedAction(false, rooted, nil),
+		"a versioned step, beside it": versionedAction(true, append(slices.Clone(rooted), "{frontseat.version}"), nil),
+		"a test":                      {Name: "test", Command: &pluginv1.Command{Arguments: rooted}, Kind: &pluginv1.Action_Test{Test: &pluginv1.Test{}}},
+		"a fetch":                     {Name: "fetch", Command: &pluginv1.Command{Arguments: rooted}, Kind: &pluginv1.Action_Fetch{Fetch: &pluginv1.Fetch{}}},
+	} {
+		if err := CheckVersion("the action "+action.GetName(), action); err != nil {
+			t.Errorf("%s that names its root in an argument was refused: %v", name, err)
+		}
+		if RootNamed(action) != Root {
+			t.Errorf("%s names its root, and is not known to", name)
+		}
+		if filled := FillVersion(action, Version{Version: "1.4.0"}); !slices.Contains(filled.GetCommand().GetArguments(), Root+"=>") {
+			t.Errorf("%s: the host filled the root, which is filled where the action runs: %v", name, filled.GetCommand().GetArguments())
+		}
+	}
+	if RootNamed(versionedAction(false, []string{"go", "build"}, nil)) != "" {
+		t.Error("an action that names no root is taken to name one")
+	}
+	for name, action := range map[string]*pluginv1.Action{
+		"in a value of its environment": versionedAction(false, []string{"go"}, map[string]string{"GOFLAGS": "-trimpath=" + Root}),
+		"a program to run":              {Name: "run/greeter", Command: &pluginv1.Command{Arguments: rooted}, Kind: &pluginv1.Action_Program{Program: &pluginv1.Program{}}},
+		"what publishes":                {Name: "publish/forge", Command: &pluginv1.Command{Arguments: rooted}, Kind: &pluginv1.Action_Publish{Publish: &pluginv1.Publish{}}},
+		"in its fix":                    {Name: "lint", Command: &pluginv1.Command{Arguments: []string{"lint"}}, Kind: &pluginv1.Action_Check{Check: &pluginv1.Check{Fix: &pluginv1.Command{Arguments: rooted}}}},
+		"versioned, and the root alone": versionedAction(true, rooted, nil),
+	} {
+		if err := CheckVersion("the action "+action.GetName(), action); err == nil {
+			t.Errorf("an action that names its root %s was not refused", name)
+		}
+	}
+}

@@ -21,7 +21,7 @@ or host imports of its own.
 
 | Export | Signature | What it does |
 |---|---|---|
-| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 27. |
+| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 28. |
 | `frontseat_alloc` | `(size: i32) -> i32` | Returns the address of `size` bytes the host may write to. |
 | `frontseat_free` | `(ptr: i32, size: i32)` | Gives back what `frontseat_alloc` returned. |
 | `frontseat_call` | `(ptr: i32, size: i32) -> i64` | Takes a serialized `Call`, returns a serialized `Reply`. |
@@ -472,6 +472,16 @@ a versioned action is one action from a commit to the next. Mark the one
 action that writes the version, never a test or a check: each versioned
 action is built again at every release. A prerelease its unit does not tag has no tag to give:
 `{frontseat.tag}` is then nothing in the release's own build too.
+
+An action that runs on a worker names its root, the directory its repository
+is at the top of there, by `{frontseat.root}` in an argument after its
+program, versioned or not: for a tool that writes where it ran into what it
+makes unless it is told what to leave out. The host does not fill it. The
+action is asked of the grid as it is written, one action on every worker, and
+what confines it gives each argument the root where it runs. It is refused by
+name in a value of the environment, in a fix, and for a program to run or an
+action that publishes, which run where the daemon is. An output that holds the
+root differs from worker to worker: keeping it out is the plugin's to do.
 
 Whatever begins `{frontseat.` is the host's to read. Refused: one of
 these in an action that is not versioned; one the host does not fill,

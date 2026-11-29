@@ -22,6 +22,9 @@ type Action struct {
 	ProjectRoot string
 	// Declared is what the plugin said of it.
 	Declared *pluginv1.Action
+	// RootName is what Declared's command writes where it names the
+	// action's root, where it names it: empty where it does not.
+	RootName string
 	// Context is what the plugin was told of the repository when it
 	// declared the action: the same is told it when it is asked what
 	// the action found. Nil for an action no plugin declared.

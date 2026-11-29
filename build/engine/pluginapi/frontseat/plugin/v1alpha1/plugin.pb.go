@@ -1645,7 +1645,8 @@ type Action struct {
 	// or machine is ever filled in: the build a release makes of a commit
 	// is the same wherever it is made.
 	//
-	// Whatever begins "{frontseat." is the host's to read: one in an action
+	// Whatever begins "{frontseat." is the host's to read, but the
+	// action's root (Command.arguments), which any action names: one in an action
 	// that does not say it is versioned, one the host does not fill or
 	// that does not close, and one anywhere but an argument or a value of
 	// the environment, are refused. A versioned action names at least one.
@@ -2982,6 +2983,19 @@ type Command struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Arguments are the program and its arguments. The program is found on
 	// the action's tools.
+	//
+	// An argument after the program names the action's root by
+	// {frontseat.root}: the directory the action's repository is at the
+	// top of, as an absolute path, wherever the action runs. It is for a
+	// tool that writes where it ran into what it makes unless it is told
+	// what to leave out, as a compiler is told by -trimpath. It is filled
+	// where the action runs, by what confines it, and not by the host: the
+	// action is asked of the grid as it is written, and is one action on
+	// every worker. What the action leaves must not hold it: an output
+	// that does differs from worker to worker. Any action that runs on a
+	// worker may name it, versioned or not. It is filled in no value of
+	// the environment, in no fix, and for no program to run or action that
+	// publishes, which run where the daemon is: each is refused by name.
 	Arguments []string `protobuf:"bytes,1,rep,name=arguments,proto3" json:"arguments,omitempty"`
 	// Environment is its environment. It sees nothing else of the worker's.
 	Environment map[string]string `protobuf:"bytes,2,rep,name=environment,proto3" json:"environment,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`

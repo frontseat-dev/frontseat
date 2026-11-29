@@ -83,6 +83,11 @@ type Spec struct {
 	// Environment is set, in order, after HOME and TMPDIR: a later one of
 	// a name replaces an earlier.
 	Environment []Variable `json:"environment,omitempty"`
+	// Root is what the command's arguments write where they name the
+	// action's root, which is known only where the action runs: each
+	// argument after the program is given the root in its place. Empty,
+	// the arguments are run as they are written.
+	Root string `json:"root,omitempty"`
 }
 
 // Variable is one variable of an action's environment: its value cut
@@ -594,7 +599,12 @@ func prepare(args []string) (prepared, error) {
 	// Where the command runs, as the shell that ran it said: whatever the
 	// environment said of it before.
 	env.set("PWD", here)
-	command := args[2:]
+	command := slices.Clone(args[2:])
+	if spec.Root != "" {
+		for i := range command[1:] {
+			command[i+1] = strings.ReplaceAll(command[i+1], spec.Root, root)
+		}
+	}
 	word := command[0]
 	if spec.Program && strings.HasPrefix(word, "~/") {
 		word = filepath.Join(env.get("HOME"), strings.TrimPrefix(word, "~/"))
