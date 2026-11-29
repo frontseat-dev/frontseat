@@ -144,8 +144,8 @@ pub(super) fn read(repo: &Repository, root: &str) -> Result<Option<Install>, Err
         ));
     };
     if !retries_safely(release) {
-        return Err(Error::invalid(
-            "unsupported-yarn",
+        return Err(not_served(
+            "old-yarn",
             &path,
             "the repository pins a Yarn before 4.18.1, whose fetch can crash retrying a request that has already settled",
             "Pin Yarn 4.18.1 or later in mise.toml.",
