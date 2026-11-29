@@ -26,6 +26,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -53,16 +54,26 @@ import (
 
 // Acceptance scenarios require their infrastructure; absence is a failure.
 
-// planes are the control planes the specs started, by their address.
-var planes = map[string]controlplanetest.Served{}
+// planes are the control planes the specs started, by their address;
+// specs start them beside each other, under planesMu.
+var (
+	planesMu sync.RWMutex
+	planes   = map[string]controlplanetest.Served{}
+)
 
 // known keeps a control plane the specs started, to be reached by its
 // address.
-func known(plane controlplanetest.Served) { planes[plane.URL] = plane }
+func known(plane controlplanetest.Served) {
+	planesMu.Lock()
+	defer planesMu.Unlock()
+	planes[plane.URL] = plane
+}
 
 // planeOf is the control plane an address is of: the plane's own, or a
 // way beneath it.
 func planeOf(at string) controlplanetest.Served {
+	planesMu.RLock()
+	defer planesMu.RUnlock()
 	for address, plane := range planes {
 		if at == address || strings.HasPrefix(at, address+"/") {
 			return plane
@@ -235,8 +246,34 @@ var (
 	sharedSandboxes []string
 )
 
-// The package runs sequentially. TestMain owns the expensive shared services;
-// each scenario owns its assertions and per-test cleanup.
+// Specs run beside each other (t.Parallel, after newScenario), but for
+// those that open a workspace by a name derived from its repository,
+// code-main, which would be one workspace for all of them. TestMain owns
+// the expensive shared services; the fixtures every spec shares are made
+// under fixtureMu, the shared workspace is reached under sharedMu, and no
+// spec pauses or deletes it: one that does that makes its own. Each
+// scenario owns its assertions and per-test cleanup.
+var fixtureMu, sharedMu sync.Mutex
+
+// specsAtOnce is how many specs run beside each other. Each makes a
+// sandbox or two, and OpenShell's gateway gives up on one it has not made
+// within 60 s: two processes of this package, each starting every spec at
+// once, asked for more than it made in that time.
+const specsAtOnce = 8
+
+// running holds a place for each spec running beside others.
+var running = make(chan struct{}, specsAtOnce)
+
+// beside runs the spec beside others (t.Parallel), once one of
+// specsAtOnce places is free; it keeps the place until the spec and its
+// cleanup, its sandboxes' deletion among it, have ended.
+func beside(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	running <- struct{}{}
+	t.Cleanup(func() { <-running })
+}
+
 type scenario struct {
 	testing.TB
 	*WithT
@@ -273,6 +310,10 @@ func TestMain(m *testing.M) {
 func newScenario(t *testing.T) *scenario {
 	t.Helper()
 	tb := testrequired.TB(t)
+	// Each spec runs beside the others from t.Parallel on, after this; the
+	// fixtures every spec shares are made by the first, under fixtureMu.
+	fixtureMu.Lock()
+	defer fixtureMu.Unlock()
 	if server == "" {
 		attempt, err := os.MkdirTemp(suiteDirectory, "fixture-")
 		if err != nil {
@@ -385,6 +426,8 @@ type Workspace struct {
 // resumed if one left it paused.
 func (spec *scenario) theWorkspace() *Workspace {
 	spec.Helper()
+	sharedMu.Lock()
+	defer sharedMu.Unlock()
 	ctx := context.Background()
 	sandboxes := testsandbox.Client(beneathOf(server))
 	if shared != nil {

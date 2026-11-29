@@ -20,6 +20,7 @@ import (
 // Fixes in sandboxes / A run asked to fix runs gofmt where the checkout is, with the grid's tool, and writes the checkout.
 func TestARunAskedToFixRunsGofmtWhereTheCheckoutIsWithTheGridSToolAndWritesTheCheckout(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
 	checkout := spec.aRepository()
 	const unformatted = "package main\n\nimport \"fmt\"\n\nfunc main() {\nfmt.Println(  \"hello\" )\n}\n"
@@ -48,6 +49,7 @@ func TestARunAskedToFixRunsGofmtWhereTheCheckoutIsWithTheGridSToolAndWritesTheCh
 // Fixes in sandboxes / A run asked to fix runs cargo fmt where the checkout is, under the workspace manifest written for it.
 func TestARunAskedToFixRunsCargoFmtWhereTheCheckoutIsUnderTheWorkspaceManifestWrittenForIt(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
 	checkout := spec.aRepository()
 	const unformatted = "fn main() {\nprintln!(\"{}\",   1);\n}\n"

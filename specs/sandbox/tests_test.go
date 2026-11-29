@@ -19,6 +19,7 @@ import (
 // A package's tests, in a workspace's sandbox / A package beneath a module is tested in its own directory, with its fixture.
 func TestAPackageBeneathAModuleIsTestedInItsOwnDirectoryWithItsFixture(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
 	// What the fixture holds, no build before this one read.
 	word := fmt.Sprintf("word-%d", time.Now().UnixNano())

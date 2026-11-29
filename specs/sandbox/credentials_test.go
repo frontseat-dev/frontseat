@@ -30,6 +30,7 @@ import (
 // Private source in sandboxes / A workspace clones a repository that asks a password, which its sandbox never holds.
 func TestAWorkspaceClonesARepositoryThatAsksAPasswordWhichItsSandboxNeverHolds(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
 	const password = "a-password-of-this-specs-own-making"
 	root := spec.TB.TempDir()
@@ -110,6 +111,7 @@ func TestAWorkspaceClonesARepositoryThatAsksAPasswordWhichItsSandboxNeverHolds(t
 // Pushing from sandboxes / A workspace made to push pushes to its repository and to no other, with a credential its sandbox never holds.
 func TestAWorkspaceMadeToPushPushesToItsRepositoryAndToNoOtherWithACredentialItsSandboxNeverHolds(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
 	const password = "a-password-of-this-specs-own-making"
 	root := spec.TB.TempDir()

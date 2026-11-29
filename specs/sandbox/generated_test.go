@@ -14,6 +14,7 @@ import (
 // Generated sources in sandboxes / Buf generation reaches a Go consumer through the sandbox API.
 func TestBufGenerationReachesAGoConsumerThroughTheSandboxAPI(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
 	workspace := spec.generatedSandbox()
 	_, err := graphAt(workspace).ListProjects(context.Background(), &buildv1.ListProjectsRequest{PageSize: 1000})

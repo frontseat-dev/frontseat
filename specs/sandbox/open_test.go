@@ -112,6 +112,7 @@ func TestTwoWhoOpenTheSameCheckoutAtOnceAreGivenOneWorkspace(t *testing.T) {
 // Opening the workspace of a checkout / A workspace whose making was stopped before it held its repository is filled when it is opened again.
 func TestAWorkspaceWhoseMakingWasStoppedBeforeItHeldItsRepositoryIsFilledWhenItIsOpenedAgain(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
 	// A branch the remote does not hold yet: the sandbox is made, and
 	// its supervisor's clone fails, as it would have been stopped.

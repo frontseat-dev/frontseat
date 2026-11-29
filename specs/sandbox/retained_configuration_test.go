@@ -18,6 +18,7 @@ import (
 // revalidates repository options for graph queries and real builds, refuses malformed settings and recovers.
 func TestRetainedWorkspaceRevalidatesOptionsAndRecoversAfterMalformedSettings(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 	w := spec.retainedTool(spec.retainedPlane())
 	collector := w.observeRetained()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)

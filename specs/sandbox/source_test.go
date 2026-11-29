@@ -27,6 +27,7 @@ import (
 // Workspaces in sandboxes / Inside a workspace its source is fixed, and it is filled from outside.
 func TestInsideAWorkspaceItsSourceIsFixedAndItIsFilledFromOutside(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
 	workspace := spec.workspaceInASandboxOf("tool")
 	ctx := context.Background()
@@ -65,6 +66,7 @@ func TestInsideAWorkspaceItsSourceIsFixedAndItIsFilledFromOutside(t *testing.T) 
 // Workspaces in sandboxes / The supervisor's source API is the control plane's alone: no route leads a caller there.
 func TestTheSupervisorsSourceAPIIsTheControlPlanesAlone(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
 	workspace := spec.theWorkspace()
 
@@ -136,6 +138,7 @@ func (spec *scenario) postAs(at, token string) (int, string) {
 // from inside.
 func TestAWorkspaceOfAnEntityReachesWhatItResolvedToAndNotTheCatalog(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
 	workspace := spec.workspaceInASandboxOf("gateway")
 
