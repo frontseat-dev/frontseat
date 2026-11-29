@@ -15,6 +15,7 @@ import (
 // Catalogs in sandboxes / The sandbox discovers catalog entities and recovers after a malformed descriptor is repaired.
 func TestTheSandboxDiscoversCatalogEntitiesAndRecoversAfterAMalformedDescriptorIsRepaired(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
 	workspace := spec.catalogWorkspace()
 	graph := graphAt(workspace)

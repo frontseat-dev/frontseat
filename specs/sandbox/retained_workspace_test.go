@@ -17,6 +17,7 @@ import (
 // shares graph analysis with routed builds and validates changed sandbox source.
 func TestRetainedWorkspaceSharesGraphAnalysisAndValidatesChangedSource(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 	w := spec.retainedTool(spec.retainedPlane())
 	collector := w.observeRetained()
 	w.uniqueRetainedProgram()
@@ -54,6 +55,7 @@ func TestRetainedWorkspaceSharesGraphAnalysisAndValidatesChangedSource(t *testin
 // isolates two workspaces and reconstructs evaluation after the build daemon restarts.
 func TestRetainedWorkspacesAreIsolatedAndReconstructAfterRestart(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 	at := spec.retainedPlane()
 	first, other := spec.retainedTool(at), spec.retainedTool(at)
 	spec.Expect(first.Workspace).NotTo(Equal(other.Workspace))

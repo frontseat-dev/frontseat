@@ -115,6 +115,7 @@ func (w *aWatch) stopped() {
 // Building on every change / A watched test runs again what a write reaches, and nothing else.
 func TestAWatchedTestRunsAgainWhatAWriteReachesAndNothingElse(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 	run := fmt.Sprintf("of-run-%d", time.Now().UnixNano())
 	const beside, other = "//code/hello:go.test/.", "//code/hello:go.test/other"
 	workspace := spec.aModule("package main\n\nfunc main() {}\n",
@@ -168,6 +169,7 @@ func TestAWatchedTestRunsAgainWhatAWriteReachesAndNothingElse(t *testing.T) {
 // Building on every change / A watched test runs again when only what a plugin reads by name beneath a dot directory changes.
 func TestAWatchedTestRunsAgainWhenOnlyCargosConfigurationChanges(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 	checkout := spec.aRepository()
 	testfiles.Tree(spec.TB, checkout, map[string]string{
 		"Cargo.toml":          "[workspace]\nresolver = \"2\"\nmembers = [\"app\"]\n",

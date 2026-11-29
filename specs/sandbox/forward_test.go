@@ -86,6 +86,7 @@ func (w *Workspace) heardAt(port int, line string) (string, error) {
 // shell's, reached the same way.
 func TestAPortOfAWorkspacesSandboxIsReachedAsBytesByItsOwner(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
 	workspace := spec.theWorkspace()
 	// Two ports the sandbox was not made to open: one listened on at the

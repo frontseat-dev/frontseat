@@ -31,12 +31,9 @@ import (
 // Runs / A program of a module is built on the grid and run where the daemon is, with what it is given.
 func TestAProgramOfAModuleIsBuiltOnTheGridAndRunWhereTheDaemonIsWithWhatItIsGiven(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
-	var said string
-
-	said = fmt.Sprintf("hello-%d", time.Now().UnixNano())
-
-	workspace := spec.aModule(saying(said), "hello/main_test.go", "package main\n\nimport \"testing\"\n\nfunc TestNothing(t *testing.T) {}\n")
+	said, workspace := spec.aModuleThatSays("hello/main_test.go", "package main\n\nimport \"testing\"\n\nfunc TestNothing(t *testing.T) {}\n")
 	run := workspace.runProgram("//code/hello:go.run/hello", "fail", "--name", "two words")
 	spec.Expect(run.ended.GetState()).To(Equal(buildv1.Run_STATE_SUCCEEDED), run.ended.String())
 	spec.Expect(run.ended.GetExitCode()).To(BeEquivalentTo(3))
@@ -81,6 +78,7 @@ func TestAProgramOfAModuleIsBuiltOnTheGridAndRunWhereTheDaemonIsWithWhatItIsGive
 // Runs / A program runs until it is cancelled, and is listed while it does.
 func TestAProgramRunsUntilItIsCancelledAndIsListedWhileItDoes(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
 	var said string
 
@@ -148,12 +146,9 @@ func main() {
 // Runs / No build runs a program.
 func TestNoBuildRunsAProgram(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
-	var said string
-
-	said = fmt.Sprintf("hello-%d", time.Now().UnixNano())
-
-	workspace := spec.aModule(saying(said))
+	_, workspace := spec.aModuleThatSays()
 	// A build of everything builds the module, and not its program.
 	built := workspace.build()
 	spec.Expect(built.outcome()).To(Equal("SUCCESS"), built.run.String())
@@ -174,12 +169,9 @@ func TestNoBuildRunsAProgram(t *testing.T) {
 // Runs / What is no program is not run, and says what is.
 func TestWhatIsNoProgramIsNotRunAndSaysWhatIs(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
-	var said string
-
-	said = fmt.Sprintf("hello-%d", time.Now().UnixNano())
-
-	workspace := spec.aModule(saying(said))
+	_, workspace := spec.aModuleThatSays()
 	// A step of a build is built, not run.
 	step := workspace.runProgram("//code/hello:go.compile")
 	spec.Expect(step.ended.GetState()).To(Equal(buildv1.Run_STATE_FAILED))
@@ -199,6 +191,7 @@ func TestWhatIsNoProgramIsNotRunAndSaysWhatIs(t *testing.T) {
 // Runs / A program that does not build is not started.
 func TestAProgramThatDoesNotBuildIsNotStarted(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
 	var said string
 
@@ -216,11 +209,9 @@ func TestAProgramThatDoesNotBuildIsNotStarted(t *testing.T) {
 // Runs / A file that is not built makes no program, and a module's programs are each its own.
 func TestAFileThatIsNotBuiltMakesNoProgramAndAModuleSProgramsAreEachItsOwn(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
-	var said string
-
-	said = fmt.Sprintf("hello-%d", time.Now().UnixNano())
-
+	said := fmt.Sprintf("hello-%d", time.Now().UnixNano())
 	workspace := spec.aModule(saying(said),
 		// A script kept in a directory of its own, as the go command
 		// is told to leave it out: no program, and no "gen".
@@ -274,6 +265,14 @@ func (w *Workspace) runProgram(target string, arguments ...string) *Run {
 	w.scenario.Expect(err).NotTo(HaveOccurred())
 	out.ended = waited.GetRun()
 	return out
+}
+
+// aModuleThatSays is a workspace of a module whose program says a word
+// of its own, made for the spec, and the word; others are more files.
+func (spec *scenario) aModuleThatSays(others ...string) (string, *Workspace) {
+	spec.Helper()
+	said := fmt.Sprintf("hello-%d", time.Now().UnixNano())
+	return said, spec.aModule(saying(said), others...)
 }
 
 func (spec *scenario) aModule(main string, others ...string) *Workspace {

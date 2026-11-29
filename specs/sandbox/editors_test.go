@@ -26,6 +26,7 @@ import (
 // Opening a workspace in an editor / A command run over SSH starts in the workspace's directory.
 func TestACommandRunOverSSHStartsInTheWorkspacesDirectory(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
 	workspace := spec.theWorkspace()
 
@@ -35,6 +36,7 @@ func TestACommandRunOverSSHStartsInTheWorkspacesDirectory(t *testing.T) {
 // Opening a workspace in an editor / A shell at a terminal opens in the workspace.
 func TestAShellAtATerminalOpensInTheWorkspace(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
 	shell := spec.theWorkspace().shell()
 	defer shell.Close()
@@ -56,6 +58,7 @@ func TestAShellAtATerminalOpensInTheWorkspace(t *testing.T) {
 // Opening a workspace in an editor / The shell is on the sandbox, not on your machine.
 func TestTheShellIsOnTheSandboxNotOnYourMachine(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
 	workspace := spec.theWorkspace()
 
@@ -65,6 +68,7 @@ func TestTheShellIsOnTheSandboxNotOnYourMachine(t *testing.T) {
 // Opening a workspace in an editor / A command's result comes back to you.
 func TestACommandSResultComesBackToYou(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
 	workspace := spec.theWorkspace()
 
@@ -74,6 +78,7 @@ func TestACommandSResultComesBackToYou(t *testing.T) {
 // Opening a workspace in an editor / Nothing is copied into the sandbox: a file there is written by work done in it.
 func TestNothingIsCopiedIntoTheSandboxAFileThereIsWrittenByWorkDoneInIt(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
 	workspace := spec.theWorkspace()
 
@@ -87,6 +92,7 @@ func TestNothingIsCopiedIntoTheSandboxAFileThereIsWrittenByWorkDoneInIt(t *testi
 // Opening a workspace in an editor / A port inside the sandbox is reached from your machine.
 func TestAPortInsideTheSandboxIsReachedFromYourMachine(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
 	workspace := spec.theWorkspace()
 
@@ -98,6 +104,7 @@ func TestAPortInsideTheSandboxIsReachedFromYourMachine(t *testing.T) {
 // Opening a workspace in an editor / Every reverse-forwarded port is released when its editor disconnects.
 func TestEveryReverseForwardedPortIsReleasedWhenItsEditorDisconnects(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
 	workspace := spec.theWorkspace()
 	for _, count := range []int{1, 2} {
@@ -129,6 +136,7 @@ func TestEveryReverseForwardedPortIsReleasedWhenItsEditorDisconnects(t *testing.
 // Opening a workspace in an editor / An editor can reuse a forwarded port and release it on disconnect.
 func TestAnEditorCanReuseAForwardedPortAndReleaseItOnDisconnect(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
 	workspace := spec.theWorkspace()
 	editor := workspace.shell()
@@ -159,6 +167,7 @@ func TestAnEditorCanReuseAForwardedPortAndReleaseItOnDisconnect(t *testing.T) {
 // Opening a workspace in an editor / A key the sandbox was not given does not get in.
 func TestAKeyTheSandboxWasNotGivenDoesNotGetIn(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
 	workspace := spec.theWorkspace()
 

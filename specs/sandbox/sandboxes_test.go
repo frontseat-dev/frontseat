@@ -26,6 +26,7 @@ import (
 // Workspaces in sandboxes / The repository you name is what the workspace holds.
 func TestTheRepositoryYouNameIsWhatTheWorkspaceHolds(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
 	workspace := spec.theWorkspace()
 
@@ -35,6 +36,7 @@ func TestTheRepositoryYouNameIsWhatTheWorkspaceHolds(t *testing.T) {
 // Workspaces in sandboxes / What runs in a sandbox is not root, and the sandbox mounts nothing of the grid.
 func TestWhatRunsInASandboxIsNotRootAndTheSandboxMountsNothingOfTheGrid(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
 	workspace := spec.theWorkspace()
 
@@ -73,6 +75,7 @@ print("%x" % (ctypes.c_long.from_buffer(held).value & 0xffffffff))`
 // what is beneath an overlay, which is said for a person to read.
 func TestAWorkspaceIsOnAFileSystemABuildDaemonKeepsWhatItKnowsOn(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
 	workspace := spec.theWorkspace()
 
@@ -91,6 +94,7 @@ func TestAWorkspaceIsOnAFileSystemABuildDaemonKeepsWhatItKnowsOn(t *testing.T) {
 // Workspaces in sandboxes / A sandbox holds one supervisor, which stands in its workspace and knows its name, and a build there starts its own daemon.
 func TestASandboxHoldsOneSupervisorWhichStandsInItsWorkspaceAndKnowsItsName(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
 	workspace := spec.theWorkspace()
 
@@ -128,6 +132,7 @@ func TestASandboxHoldsOneSupervisorWhichStandsInItsWorkspaceAndKnowsItsName(t *t
 // plane carries as bytes (testbuild).
 func TestAWorkspacesBuildIsReadFromOutsideByItsOwnerThroughAPortCarriedThere(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
 	build := spec.theWorkspace().build()
 
@@ -137,6 +142,7 @@ func TestAWorkspacesBuildIsReadFromOutsideByItsOwnerThroughAPortCarriedThere(t *
 // Workspaces in sandboxes / You build from inside the sandbox, with the same command.
 func TestYouBuildFromInsideTheSandboxWithTheSameCommand(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
 	workspace := spec.theWorkspace()
 
@@ -150,6 +156,7 @@ func TestYouBuildFromInsideTheSandboxWithTheSameCommand(t *testing.T) {
 // a build API, which the control plane neither serves nor forwards.
 func TestTheSandboxIsReachedThroughTheServerThatMadeIt(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
 	workspace := spec.theWorkspace()
 
@@ -163,6 +170,7 @@ func TestTheSandboxIsReachedThroughTheServerThatMadeIt(t *testing.T) {
 // Workspaces in sandboxes / A workspace's sandbox is made by OpenShell.
 func TestAWorkspaceSSandboxIsMadeByOpenShell(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
 	workspace := spec.theWorkspace()
 
@@ -188,6 +196,7 @@ func TestAWorkspaceSSandboxIsMadeByOpenShell(t *testing.T) {
 // held).
 func TestWhatBuildsReachesTheGridAndAnotherProgramAShellStartsDoesNot(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
 	workspace := spec.theWorkspace()
 	// The grid is the one the box's supervisor was told by its flags,
@@ -217,6 +226,7 @@ except OSError as refused:
 // Workspaces in sandboxes / What cannot be given is refused, never quietly weakened.
 func TestWhatCannotBeGivenIsRefusedNeverQuietlyWeakened(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
 	spec.Expect(askingForASandboxThatReachesAnything()).To(BeRefusedSaying("a sandbox that reaches anything"))
 }
@@ -224,8 +234,9 @@ func TestWhatCannotBeGivenIsRefusedNeverQuietlyWeakened(t *testing.T) {
 // Workspaces in sandboxes / A sandbox can be paused.
 func TestASandboxCanBePaused(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
-	workspace := spec.theWorkspace()
+	workspace := spec.inASandboxOfItsOwn(spec.cloning(spec.aRepositoryOfHello()))
 
 	workspace.pause()
 
@@ -235,8 +246,9 @@ func TestASandboxCanBePaused(t *testing.T) {
 // Workspaces in sandboxes / A paused sandbox is picked up again.
 func TestAPausedSandboxIsPickedUpAgain(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
-	workspace := spec.theWorkspace().pause()
+	workspace := spec.inASandboxOfItsOwn(spec.cloning(spec.aRepositoryOfHello())).pause()
 
 	workspace.resume()
 
@@ -247,8 +259,9 @@ func TestAPausedSandboxIsPickedUpAgain(t *testing.T) {
 // Workspaces in sandboxes / A workspace that is deleted is gone, sandbox and all.
 func TestAWorkspaceThatIsDeletedIsGoneSandboxAndAll(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
-	workspace := spec.theWorkspace()
+	workspace := spec.inASandboxOfItsOwn(spec.cloning(spec.aRepositoryOfHello()))
 
 	workspace.delete()
 

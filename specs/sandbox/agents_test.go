@@ -24,6 +24,7 @@ import (
 // Work an agent is sent to do / A sandbox is asked for with what it is for, and found by that.
 func TestASandboxIsAskedForWithWhatItIsForAndFoundByThat(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
 	spec.askForASandbox(labelled("drive=42", "session=worker"))
 
@@ -33,6 +34,7 @@ func TestASandboxIsAskedForWithWhatItIsForAndFoundByThat(t *testing.T) {
 // Work an agent is sent to do / A sandbox that is for something else is not found.
 func TestASandboxThatIsForSomethingElseIsNotFound(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
 	spec.askForASandbox(labelled("drive=43", "session=worker"))
 
@@ -42,6 +44,7 @@ func TestASandboxThatIsForSomethingElseIsNotFound(t *testing.T) {
 // Work an agent is sent to do / A request sent twice makes one sandbox.
 func TestARequestSentTwiceMakesOneSandbox(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
 	request := aRequestName()
 
@@ -54,6 +57,7 @@ func TestARequestSentTwiceMakesOneSandbox(t *testing.T) {
 // Work an agent is sent to do / The agent's program stays on one open stream.
 func TestTheAgentSProgramStaysOnOneOpenStream(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
 	workspace := spec.theWorkspace()
 
@@ -65,6 +69,7 @@ func TestTheAgentSProgramStaysOnOneOpenStream(t *testing.T) {
 // Work an agent is sent to do / Whoever sent the agent reads what the build did.
 func TestWhoeverSentTheAgentReadsWhatTheBuildDid(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
 	build := spec.theWorkspace().build()
 

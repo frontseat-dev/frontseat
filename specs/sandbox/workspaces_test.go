@@ -59,6 +59,7 @@ func TestAWorkspaceIsAskedForByWhatItHoldsIsNamedByItAndIsReachedByItsName(t *te
 // Workspaces of a control plane / A workspace asked for again is the one there is, and one asked for otherwise is refused.
 func TestAWorkspaceAskedForAgainIsTheOneThereIsAndOneAskedForOtherwiseIsRefused(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
 	ctx := context.Background()
 
@@ -84,6 +85,7 @@ func TestAWorkspaceAskedForAgainIsTheOneThereIsAndOneAskedForOtherwiseIsRefused(
 // Workspaces of a control plane / A workspace that is ended is gone, and its sandbox with it.
 func TestAWorkspaceThatIsEndedIsGoneAndItsSandboxWithIt(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
 	ctx := context.Background()
 
@@ -111,6 +113,7 @@ func TestAWorkspaceThatIsEndedIsGoneAndItsSandboxWithIt(t *testing.T) {
 // Workspaces of a control plane / What is no workspace is not made.
 func TestWhatIsNoWorkspaceIsNotMade(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
 	ctx := context.Background()
 

@@ -39,6 +39,7 @@ import (
 // still kept after the grid's storage has turned over.
 func TestWhatOneWorkspaceBuiltAnotherOnTheSameCommitDoesNotBuildAgain(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 
 	word := fmt.Sprintf("word-%d", time.Now().UnixNano())
 	checkout := spec.aRepository()

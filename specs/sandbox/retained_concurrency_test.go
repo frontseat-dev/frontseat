@@ -15,6 +15,7 @@ import (
 // answers concurrent graph callers while a build uses the same workspace.
 func TestRetainedWorkspaceAnswersConcurrentGraphCallersDuringABuild(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 	w := spec.retainedTool(spec.retainedPlane())
 	collector := w.observeRetained()
 	graph := graphAt(w)

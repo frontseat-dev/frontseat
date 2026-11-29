@@ -25,6 +25,7 @@ import (
 // cleans a real workspace after its creation reply is lost without ending its neighbour.
 func TestRetainedWorkspaceCleansALostCreationReplyAndKeepsItsNeighbour(t *testing.T) {
 	spec := newScenario(t)
+	beside(t)
 	at := spec.retainedPlane()
 	control := spec.retainedTool(at)
 	behind, err := url.Parse(at)
