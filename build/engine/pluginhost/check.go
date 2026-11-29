@@ -213,6 +213,10 @@ func checkInput(what string, input *pluginv1.Input, sets map[string]bool) error 
 		if err := checkDependency(what, kind.Dependency); err != nil {
 			return err
 		}
+	case *pluginv1.Input_File:
+		if kind.File == nil {
+			return fmt.Errorf("%s is given a file that says neither a path nor content", what)
+		}
 	default:
 		return fmt.Errorf("%s has an input without a supported kind", what)
 	}
@@ -513,6 +517,9 @@ func checkProject(plugin, root string, project *pluginv1.Project, found map[stri
 				return wrong("%v", err)
 			}
 		}
+		if err := checkGiven(what, action.GetInputs()); err != nil {
+			return wrong("%v", err)
+		}
 		if err := CheckRewrites(what, action.GetCheck().GetRewrites()); err != nil {
 			return wrong("%v", err)
 		}
@@ -627,9 +634,9 @@ func checkProvidedArtifacts(project *pluginv1.Project) error {
 	return nil
 }
 
-// SharedFilesAtMost is the most bytes a shared action's files may hold
+// FilesAtMost is the most bytes a shared action's files may hold
 // together. They are what it is told of one entry of a lock.
-const SharedFilesAtMost = 1 << 20
+const FilesAtMost = 1 << 20
 
 // pieceName is what a piece of an action of a kind is named: the kind,
 // lower-case [a-z0-9-], a slash and what piece it is, in letters,
@@ -885,18 +892,50 @@ func checkShared(action *pluginv1.Action) error {
 			return fmt.Errorf("the shared action %q keeps a part of %s as %s, which it is also given as a file", n, download.GetUrl(), part.GetPath())
 		}
 	}
-	// A file cannot also be a directory of another.
+	return together(fmt.Sprintf("the shared action %q", n), seen, size)
+}
+
+// together holds the files an action is given to what they may be
+// together: none is also a directory of another, and all of them hold
+// FilesAtMost bytes at most.
+func together(what string, seen map[string]bool, size int) error {
 	for at := range seen {
 		for dir := path.Dir(at); dir != "."; dir = path.Dir(dir) {
 			if seen[dir] {
-				return fmt.Errorf("the shared action %q is given %s, and %s beneath it as though it were a directory", n, dir, at)
+				return fmt.Errorf("%s is given %s, and %s beneath it as though it were a directory", what, dir, at)
 			}
 		}
 	}
-	if size > SharedFilesAtMost {
-		return fmt.Errorf("the shared action %q is given %d bytes of files, more than the %d allowed", n, size, SharedFilesAtMost)
+	if size > FilesAtMost {
+		return fmt.Errorf("%s is given %d bytes of files, more than the %d allowed", what, size, FilesAtMost)
 	}
 	return nil
+}
+
+// checkGiven holds the files a plugin wrote for an action (Input.file)
+// to the contract: each a file beneath its project, written one way and
+// nothing of the project's .frontseat directory, given once, and held
+// together as a shared action's are (together). Staging refuses one
+// where a file the action reads already is.
+func checkGiven(what string, inputs []*pluginv1.Input) error {
+	seen := map[string]bool{}
+	size := 0
+	for _, input := range inputs {
+		file := input.GetFile()
+		if file == nil {
+			continue
+		}
+		at := file.GetPath()
+		if !pattern.Local(at) || path.Clean(at) != at || at == "." || at == ".frontseat" || strings.HasPrefix(at, ".frontseat/") || strings.HasPrefix(at, "~/") {
+			return fmt.Errorf("%s is given %q, which is not a file of its project, written one way", what, at)
+		}
+		if seen[at] {
+			return fmt.Errorf("%s is given %s twice", what, at)
+		}
+		seen[at] = true
+		size += len(file.GetContent())
+	}
+	return together(what, seen, size)
 }
 
 // checkDownloads holds a shared action's downloads to the contract: each

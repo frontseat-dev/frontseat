@@ -982,7 +982,7 @@ pub struct Publish {
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Input {
     /// Kind distinguishes source selection from produced files and dependencies.
-    #[prost(oneof = "input::Kind", tags = "1, 2, 3, 4")]
+    #[prost(oneof = "input::Kind", tags = "1, 2, 3, 4, 5")]
     pub kind: ::core::option::Option<input::Kind>,
 }
 /// Nested message and enum types in `Input`.
@@ -1008,6 +1008,25 @@ pub mod input {
         /// Dependency selects the handoffs of declared project requirements.
         #[prost(message, tag = "4")]
         Dependency(super::DependencyInput),
+        /// File is a file the plugin wrote, with its content: what a tool
+        /// reads that is no source and that the plugin knows whole when it
+        /// says the action, as the program that runs a Go package's tests or
+        /// the list of files a package embeds. It is in the action's root at
+        /// its path, relative to the project, before the action runs, and is
+        /// part of what the action is: an action given other content is
+        /// another action. Only an action's own inputs hold one, never an
+        /// input set's.
+        ///
+        /// Its path is a file beneath the project, written one way, and
+        /// nothing of the project's .frontseat directory. An action is given
+        /// a path once, and no file where another of its files would be a
+        /// directory. All the files an action is given hold a mebibyte
+        /// together at most: what is larger is an action's to make. One at
+        /// the path of a file the action reads of its source, or of what
+        /// another action left it, is refused when the action is made ready:
+        /// nothing replaces another without a word.
+        #[prost(message, tag = "5")]
+        File(super::File),
     }
 }
 /// DependencyInput selects project requirements and places their workspace
@@ -1191,7 +1210,7 @@ pub struct InputSet {
 pub struct File {
     /// Path is where it is: relative to the repository, or, among a shared
     /// action's files, relative to the action's directory or in its home
-    /// ("~/..."). A file an
+    /// ("~/..."), or, as an action's input, relative to its project. A file an
     /// Arrange writes is beneath its project, or directly in a directory
     /// above it where the tool reads it for the whole workspace (a
     /// workspace manifest narrowed to the projects present, in place of

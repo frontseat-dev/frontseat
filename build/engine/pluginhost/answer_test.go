@@ -223,7 +223,7 @@ func TestASharedActionIsHeldToWhatNoProjectGivesIt(t *testing.T) {
 			rename(a, "fetch/"+strings.Repeat("a", pluginhost.SharedNameAtMost))
 		},
 		"files larger than the contract": func(a *pluginv1.AnalyzeResponse) {
-			fetch(a).GetSharedFetch().Files[0].Content = make([]byte, pluginhost.SharedFilesAtMost+1)
+			fetch(a).GetSharedFetch().Files[0].Content = make([]byte, pluginhost.FilesAtMost+1)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -236,7 +236,7 @@ func TestASharedActionIsHeldToWhatNoProjectGivesIt(t *testing.T) {
 	}
 	// The control for the size: exactly as much as the contract allows.
 	a := shared()
-	fetch(a).GetSharedFetch().Files = []*pluginv1.File{{Path: "go.sum", Content: make([]byte, pluginhost.SharedFilesAtMost)}}
+	fetch(a).GetSharedFetch().Files = []*pluginv1.File{{Path: "go.sum", Content: make([]byte, pluginhost.FilesAtMost)}}
 	if err := pluginhost.CheckAnalysis("go", roots, a); err != nil {
 		t.Errorf("files exactly as large as allowed were refused: %v", err)
 	}
