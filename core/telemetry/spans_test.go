@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"go.opentelemetry.io/otel/codes"
-	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
 
@@ -41,10 +40,8 @@ func TestWhereNothingIsRecordedASpanCostsNothing(t *testing.T) {
 // and the run's span with the context that carries it.
 func recordedRun(t *testing.T) (*tracetest.SpanRecorder, context.Context, trace.Span) {
 	t.Helper()
-	recorder := tracetest.NewSpanRecorder()
-	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	provider, recorder := testtelemetry.Recorder(t)
 	ctx, run := telemetry.Root(context.Background(), provider, "run")
-	t.Cleanup(func() { _ = provider.Shutdown(ctx) })
 	return recorder, ctx, run
 }
 
