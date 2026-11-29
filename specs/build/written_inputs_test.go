@@ -1,7 +1,9 @@
 package build_test
 
 import (
+	"fmt"
 	"testing"
+	"time"
 
 	. "github.com/onsi/gomega"
 )
@@ -18,8 +20,10 @@ func TestAnActionReadsAFileItsPluginWroteAndIsAnotherActionWhenItChanges(t *test
 	spec := newScenario(t)
 	workspace := spec.runtimeInputs()
 	const compile = "//given:input-fixture.compile"
-	workspace.write("given/input-fixture.toml", "role = \"written\"\nsays = \"as the plugin wrote it\\n\"\n")
-	workspace.write("given/expected.txt", "as the plugin wrote it")
+	// Of this run alone, so that the grid has kept nothing of it.
+	says := fmt.Sprintf("as the plugin wrote it at %d", time.Now().UnixNano())
+	workspace.write("given/input-fixture.toml", "role = \"written\"\nsays = \""+says+"\\n\"\n")
+	workspace.write("given/expected.txt", says)
 	built := workspace.build(of(compile))
 	spec.Expect(built.outcome()).To(Equal("SUCCESS"), built.diagnostics())
 	spec.Expect(built.cameFrom(compile)).To(Equal("executed"))
