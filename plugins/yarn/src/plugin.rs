@@ -198,9 +198,9 @@ pub(crate) mod tests {
             plugin.analyze(&TestHost::new(workspace()), &context, &["js"])
         };
         for (yarn, reason) in [
-            ("4.13.0", "unsupported-yarn"),
-            ("4.18.0", "unsupported-yarn"),
-            ("4.18.1-rc.1", "unsupported-yarn"),
+            ("4.13.0", "old-yarn-not-served"),
+            ("4.18.0", "old-yarn-not-served"),
+            ("4.18.1-rc.1", "old-yarn-not-served"),
             ("4.19", "inexact-yarn"),
             ("latest", "inexact-yarn"),
             ("v4.19.0", "inexact-yarn"),
@@ -241,7 +241,7 @@ pub(crate) mod tests {
         };
         analyzed(None).refused("inexact-yarn");
         analyzed(Some("4.19")).refused("inexact-yarn");
-        analyzed(Some("4.13.0")).refused("unsupported-yarn");
+        analyzed(Some("4.13.0")).refused("old-yarn-not-served");
         assert_eq!(analyzed(Some("4.19.0")).projects().len(), 1);
     }
 
