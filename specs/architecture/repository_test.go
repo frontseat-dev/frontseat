@@ -1056,11 +1056,10 @@ func TestEveryCatalogThatGivesItsTestsThePluginsGivesThemAll(t *testing.T) {
 	for _, crate := range crates {
 		plugins = append(plugins, filepath.Base(filepath.Dir(crate)))
 	}
-	listed, err := exec.Command("git", "-C", root, "ls-files", "*catalog-info.yaml").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, file := range strings.Fields(string(listed)) {
+	for _, file := range repositoryFiles(t, root) {
+		if path.Base(file) != "catalog-info.yaml" {
+			continue
+		}
 		content, err := os.ReadFile(filepath.Join(root, file))
 		if err != nil {
 			t.Fatal(err)
