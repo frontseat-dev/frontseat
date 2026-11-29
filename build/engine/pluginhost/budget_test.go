@@ -25,9 +25,9 @@ func benchmarkAnalysis(b *testing.B, plugin *pluginhost.Plugin, name string, sou
 	}
 }
 
-// BenchmarkLoad is a module made ready to be asked by a host: compiled
-// by the first round alone, then in each round taken from what the
-// process compiled, instantiated, and asked what it is.
+// BenchmarkLoad is a module made ready to be asked by a host, once the
+// process has compiled it: taken from what the process compiled,
+// instantiated, and asked what it is.
 func BenchmarkLoad(b *testing.B) {
 	ctx := context.Background()
 	host, err := pluginhost.New(ctx)
@@ -35,6 +35,15 @@ func BenchmarkLoad(b *testing.B) {
 		b.Fatal(err)
 	}
 	defer host.Close(ctx)
+	// Compiled once before what is measured, which is a load from what
+	// the process compiled: otherwise the compile is spread over however
+	// many rounds the machine runs, more allocations a load on a slower
+	// one.
+	warm, err := host.Load(ctx, module)
+	if err != nil {
+		b.Fatal(err)
+	}
+	_ = warm.Close(ctx)
 	for b.Loop() {
 		plugin, err := host.Load(ctx, module)
 		if err != nil {
