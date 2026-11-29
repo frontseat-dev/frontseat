@@ -23,7 +23,7 @@ func TestAGateCommandIsReadAsTheGateReadsIt(t *testing.T) {
 		{[]string{"test", "--only", "a", "--only=b"}, gatecommand.Command{Verb: "test", Only: []string{"a", "b"}}},
 		{[]string{"go-test", "-run", "X", "./p"}, gatecommand.Command{Verb: "go-test", Go: []string{"-run", "X", "./p"}}},
 		{[]string{"go-test", "-modules", "/m/../m", "-run", "X"}, gatecommand.Command{Verb: "go-test", Modules: "/m", Go: []string{"-run", "X"}}},
-		{[]string{"go-test", "--modules=/m", "./p"}, gatecommand.Command{Verb: "go-test", Modules: "/m", Go: []string{"./p"}}},
+		{[]string{"go-test", "-modules=/m", "./p"}, gatecommand.Command{Verb: "go-test", Go: []string{"-modules=/m", "./p"}}},
 		{[]string{"test", "-no-stack", "-modules", "/m", "--", "-race"}, gatecommand.Command{Verb: "test", NoStack: true, Modules: "/m", Go: []string{"-race"}}},
 		{[]string{"test", "--needs-stack", "-except", "specs/build", "--", "-race"}, gatecommand.Command{Verb: "test", NeedsStack: true, Except: []string{"specs/build"}, Go: []string{"-race"}}},
 		{[]string{"vet"}, gatecommand.Command{Verb: "vet"}},
@@ -35,7 +35,7 @@ func TestAGateCommandIsReadAsTheGateReadsIt(t *testing.T) {
 			t.Errorf("%q: read %+v (%v), want %+v", each.arguments, got, err, each.want)
 		}
 	}
-	for _, refused := range [][]string{nil, {"tests"}, {"vet", "./..."}, {"generated", "api"}, {"test", "-count=1"}, {"test", "-except", "a", "-only", "b"}, {"test", "-no-stack=maybe"}, {"test", "-no-stack", "-needs-stack"}, {"go-test", "-modules"}, {"go-test", "-modules="}, {"test", "-modules="}, {"chosen"}, {"chosen", "-no-stack", "-only", "a"}, {"chosen", "-except", "a"}} {
+	for _, refused := range [][]string{nil, {"tests"}, {"vet", "./..."}, {"generated", "api"}, {"test", "-count=1"}, {"test", "-except", "a", "-only", "b"}, {"test", "-no-stack=maybe"}, {"test", "-no-stack", "-needs-stack"}, {"go-test", "-modules"}, {"go-test", "-modules", ""}, {"test", "-modules="}, {"chosen"}, {"chosen", "-no-stack", "-only", "a"}, {"chosen", "-except", "a"}} {
 		if got, err := gatecommand.Parse(refused); err == nil {
 			t.Errorf("%q was read as %+v", refused, got)
 		}
