@@ -683,7 +683,10 @@ func writtenAgain(t *testing.T, file string, how func(t testing.TB, file string)
 	if err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(5 * time.Millisecond)
+	// Written once the disk's clock has passed when it was last
+	// written: on a system whose files are dated by a coarse clock, a
+	// write within the same tick would look as it did.
+	passed(t, file)
 	how(t, file)
 	now, err := os.Lstat(file)
 	if err != nil {
