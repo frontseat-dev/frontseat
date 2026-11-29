@@ -17,7 +17,7 @@ func crossplaneFixture(t *testing.T) conformance.Fixture {
 	context := &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT, Tools: map[string]string{"crossplane": "2.5.0"}}
 	excluded := []*pluginv1.Input{pluginhost.SourceInput("!**/testdata/**"), pluginhost.SourceInput("!**/catalog-info.yaml")}
 	return arrangingNothing(context, conformance.Fixture{
-		Name: "crossplane", ABI: 26, Description: &pluginv1.DescribeResponse{Name: "crossplane", Interests: []string{"**/crossplane.yaml", "!**/testdata/**"}},
+		Name: "crossplane", ABI: 27, Description: &pluginv1.DescribeResponse{Name: "crossplane", Interests: []string{"**/crossplane.yaml", "!**/testdata/**"}},
 		Source: fixtureSource(t, "crossplane", "valid"), Absent: files{}, Malformed: fixtureSource(t, "crossplane", "malformed"), ErrorCode: "INVALID_MANIFEST",
 		Analyze: &pluginv1.AnalyzeRequest{Context: context, Roots: []string{"app"}},
 		Projects: []*pluginv1.Project{{Root: "app", Name: "network", Kind: "crossplane-configuration", Manifest: "app/crossplane.yaml",

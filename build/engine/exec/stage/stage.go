@@ -185,6 +185,22 @@ func of(ctx context.Context, snapshot *source.Snapshot, action plan.Action, prov
 		}
 		written[at] = exec.Written{Content: file.GetContent(), Executable: file.GetExecutable()}
 	}
+	// A file the plugin wrote for the action is in its project, and never
+	// where what another action left it is, or beneath that: one would
+	// replace the other without a word.
+	for _, input := range action.Declared.GetInputs() {
+		file := input.GetFile()
+		if file == nil {
+			continue
+		}
+		at := Place(own, action.ProjectRoot, file.GetPath())
+		for dir := at; dir != "."; dir = path.Dir(dir) {
+			if _, over := left[dir]; over {
+				return exec.Action{}, fmt.Errorf("%s is given %s, which is where what another action left it is", action.Label, at)
+			}
+		}
+		written[at] = exec.Written{Content: file.GetContent(), Executable: file.GetExecutable()}
+	}
 	// Nothing written is put where a file of the source is: one would
 	// replace the other without a word.
 	for _, input := range inputs {

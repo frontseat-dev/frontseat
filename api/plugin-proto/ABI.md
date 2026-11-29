@@ -21,7 +21,7 @@ or host imports of its own.
 
 | Export | Signature | What it does |
 |---|---|---|
-| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 26. |
+| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 27. |
 | `frontseat_alloc` | `(size: i32) -> i32` | Returns the address of `size` bytes the host may write to. |
 | `frontseat_free` | `(ptr: i32, size: i32)` | Gives back what `frontseat_alloc` returned. |
 | `frontseat_call` | `(ptr: i32, size: i32) -> i64` | Takes a serialized `Call`, returns a serialized `Reply`. |
@@ -259,6 +259,12 @@ action reads, encoded as `Input` messages with an explicit `kind`:
 - `dependency`: a selection of all declared project requirements or one declared
   coordinate, with a required `into` placement. Transitive workspace handoffs
   are included; requirements with no workspace provider remain external.
+- `file`: a file the plugin wrote, with its content, at a path beneath its
+  project: what a tool reads that is no source and that the plugin knows whole
+  when it says the action. It is in the action's root before the action runs
+  and is part of what the action is. The files an action is given hold a
+  mebibyte together at most. One at the path of a source file the action reads,
+  or of what another action left it, is refused when the action is made ready.
 
 An input without a supported kind is refused. Input sets may contain only
 source and nested-set variants. Repeated transitive handoffs are included once;

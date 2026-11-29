@@ -146,7 +146,13 @@ func elsewhere(action *pluginv1.Action) string {
 			return "what it reads"
 		}
 	}
-	for _, file := range action.GetSharedFetch().GetFiles() {
+	given := action.GetSharedFetch().GetFiles()
+	for _, input := range action.GetInputs() {
+		if file := input.GetFile(); file != nil {
+			given = append(slices.Clip(given), file)
+		}
+	}
+	for _, file := range given {
 		if strings.Contains(file.GetPath(), begins) || bytes.Contains(file.GetContent(), beginning) {
 			return "a file it is given"
 		}

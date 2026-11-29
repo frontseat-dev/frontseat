@@ -89,6 +89,24 @@ impl Plugin for RuntimeInputs {
                     ..Default::default()
                 }];
             }
+            "written" => {
+                // What the manifest says is given to the action as a file
+                // the plugin wrote, which its command holds to a source.
+                let says = document
+                    .get("says")
+                    .and_then(|value| value.as_str())
+                    .unwrap_or("");
+                project.actions = vec![action(
+                    "compile",
+                    &["cmp", "written.txt", "expected.txt"],
+                    vec![
+                        Input::source("expected.txt"),
+                        Input::source("written.txt"),
+                        Input::file("written.txt", says),
+                    ],
+                    None,
+                )];
+            }
             "consumer" => {
                 project.requires = ["source", "runtime"]
                     .map(|name| Requirement {
@@ -123,7 +141,7 @@ impl Plugin for RuntimeInputs {
                 return Err(Error::new(
                     Code::FailedPrecondition,
                     "unknown-role",
-                    "expected source, runtime or consumer",
+                    "expected source, runtime, consumer or written",
                 )
                 .at(manifest))
             }
