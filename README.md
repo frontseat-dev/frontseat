@@ -6,7 +6,7 @@ Agents write code at machine speed. Your builds should keep up. Frontseat gives 
 
 - **Build less. Move faster.** Frontseat builds only what changed and shares results across your team. No duplicated work, no stale results. Just fast, correct builds that get smarter with every run.
 
-- **Your tools. Supercharged.** Keep your existing compilers, linters and test runners. Frontseat works with the project files you already have. No new build language, no migrations, no rewrites.
+- **Your tools. Supercharged.** Keep your existing compilers, linters and test runners. Frontseat works with the project files you already have, and asks your project's own tool what the project is made of where only that tool can say. No new build language, no migrations, no rewrites.
 
 - **One agent or a hundred.** Give every agent its own isolated workspace for any repository or branch. Run locally, in containers or virtual machines, with the same seamless experience everywhere. Everyone builds, tests and experiments independently, without getting in each other's way.
 
