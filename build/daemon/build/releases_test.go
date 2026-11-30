@@ -325,41 +325,6 @@ func TestWhatABuildReadsThatIsNotCommittedIsRefused(t *testing.T) {
 	}
 }
 
-// What a person's own excludes file names is not of the repository: a
-// file it names is refused as one not committed, and is released once
-// the repository's own ignore files name it, git's and frontseat's.
-func TestAFileAPersonsOwnExcludesNameIsNotTakenForCommitted(t *testing.T) {
-	s, _, clone := releasingDaemon(t, scripted{})
-	excludes := filepath.Join(t.TempDir(), "ignore")
-	if err := os.WriteFile(excludes, []byte("gen.go\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	global := filepath.Join(t.TempDir(), "gitconfig")
-	if err := os.WriteFile(global, []byte("[core]\n\texcludesFile = "+excludes+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("GIT_CONFIG_GLOBAL", global)
-	create := func() error {
-		planned, err := s.PlanRelease(context.Background(), releaseOf("greet"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, err = s.CreateRelease(context.Background(), &buildv1.CreateReleaseRequest{Entities: releaseOf("greet").GetEntities(), Etag: planned.GetPlan().GetEtag()})
-		return err
-	}
-	write(t, clone, "greet/gen.go", "package greet\n")
-	if err := create(); connect.CodeOf(err) != connect.CodeFailedPrecondition || !strings.Contains(err.Error(), "greet/gen.go") {
-		t.Errorf("a file the person's own excludes name, which a build reads, was released as %v", err)
-	}
-	write(t, clone, ".gitignore", "gen.go\n")
-	write(t, clone, ".frontseatignore", "gen.go\n")
-	commits.Git(t, clone, "add", ".gitignore", ".frontseatignore")
-	commits.Git(t, clone, "commit", "--quiet", "-m", "chore: ignore what is generated")
-	if err := create(); err != nil {
-		t.Errorf("a file the repository ignores refused the release: %v", err)
-	}
-}
-
 // remoteOf is where a daemon's clone was brought from.
 func remoteOf(t *testing.T, clone string) string {
 	t.Helper()

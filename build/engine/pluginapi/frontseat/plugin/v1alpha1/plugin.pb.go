@@ -2898,42 +2898,18 @@ func (*Input_Dependency) isInput_Kind() {}
 func (*Input_Repository) isInput_Kind() {}
 
 // WholeRepository is every file of the action's repository, with its
-// content, at its place beneath the action's root: each file version
-// control tracks, and each it does not that the repository does not
-// ignore (.gitignore, .frontseatignore), as a checkout holds them; and
-// a .git the host makes of the repository's: its HEAD, its refs and
-// packed-refs, its shallow list, its object store, and a config of
-// [core] alone, the common directory of a worktree resolved, so a tool
-// reads it as a plain checkout's. Its own config, hooks and logs are
-// never given: credentials stay outside. An observed action is kept only
-// by what its tool reads of it, as GitVersioning, MinVer and
-// git-commit-id read HEAD and the refs. Left out are the repository's .frontseat, every place an
-// action of the repository declares it leaves (Action.outputs), every
-// generated region (GeneratedSource), and the untracked files beneath
-// what exclude names: an action's result is read as what that action
-// left, never from the checkout. What version control tracks is part of
-// what a build read: a file added to it or taken out of it builds again,
-// and a watch waits on HEAD, the refs, packed-refs and the index.
+// content, at its place beneath the action's root, as every other action
+// sees the repository: what the repository's own ignore file
+// (.frontseatignore) names is none of it. Left out are the repository's
+// .frontseat, every place an action of the repository declares it leaves
+// (Action.outputs) and every generated region (GeneratedSource): an
+// action's result is read as what that action left, never from the
+// checkout. Nothing of the repository's version control is given: a
+// tool that reads its version from it is given none, and is told the
+// version where its command names it (Action.versioned). An observed
+// action is kept only by what its tool reads of it.
 type WholeRepository struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// Exclude are directories, each written plainly relative to the
-	// repository and never a pattern, where the build makes what a
-	// checkout may hold a stale copy of: each project's bin and obj
-	// ("app/bin", "app/obj"), a Maven module's target. Beneath an excluded
-	// directory, only the files version control does not track are left
-	// out: a tracked file there (a committed bin/README) is source, and is
-	// given as any other. A copy a developer's own build left is no source
-	// of the commit: given, it would be seen and kept by, and the plan
-	// would depend on one machine's leftovers.
-	//
-	// Where what is tracked cannot be told, as of a repository built with
-	// no history, an archive, the excluded directories are left out whole.
-	//
-	// The directories an evaluation's Plan says its project's actions
-	// leave are excluded too, by the same rule, so a tracked file there
-	// stays source: where one held an untracked file the evaluation was
-	// given, it is run again without it, until nothing more is left out.
-	Exclude       []string `protobuf:"bytes,1,rep,name=exclude,proto3" json:"exclude,omitempty"`
+	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2966,13 +2942,6 @@ func (x *WholeRepository) ProtoReflect() protoreflect.Message {
 // Deprecated: Use WholeRepository.ProtoReflect.Descriptor instead.
 func (*WholeRepository) Descriptor() ([]byte, []int) {
 	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{33}
-}
-
-func (x *WholeRepository) GetExclude() []string {
-	if x != nil {
-		return x.Exclude
-	}
-	return nil
 }
 
 // DependencyInput selects project requirements and places their workspace
@@ -4463,9 +4432,8 @@ const file_frontseat_plugin_v1alpha1_plugin_proto_rawDesc = "" +
 	"\n" +
 	"repository\x18\x05 \x01(\v2*.frontseat.plugin.v1alpha1.WholeRepositoryH\x00R\n" +
 	"repositoryB\x06\n" +
-	"\x04kind\"+\n" +
-	"\x0fWholeRepository\x12\x18\n" +
-	"\aexclude\x18\x01 \x03(\tR\aexclude\"\xbb\x01\n" +
+	"\x04kind\"\x11\n" +
+	"\x0fWholeRepository\"\xbb\x01\n" +
 	"\x0fDependencyInput\x12>\n" +
 	"\x03all\x18\x01 \x01(\v2*.frontseat.plugin.v1alpha1.AllRequirementsH\x00R\x03all\x12G\n" +
 	"\n" +

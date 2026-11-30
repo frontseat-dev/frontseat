@@ -2,14 +2,12 @@ package build
 
 import (
 	"context"
-	"github.com/frontseat-dev/frontseat/build/engine/engine/source"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 
 	"github.com/frontseat-dev/frontseat/build/engine/exec"
@@ -153,43 +151,40 @@ func TestTheDaemonTellsEveryPluginTheRootItsGridRunsAt(t *testing.T) {
 	}
 }
 
-// An evaluation given the whole of its repository is given what version
-// control says is source: beneath the directory it excludes (its
-// project's out), only what is not tracked is left out, and what version
-// control is told to ignore is not given. The control is the same files
-// in a directory that is no checkout, where what is tracked cannot be
-// told: the excluded directory is left out whole, and nothing is taken
-// to be ignored.
-func TestAnEvaluationIsGivenWhatVersionControlSaysIsSource(t *testing.T) {
+// An evaluation given the whole of its repository is given it as every
+// other action sees it, whatever its version control says: what the
+// repository's own ignore file names is not given, what git ignores and
+// what it does not track are, and nothing of .git is. The control is the
+// same files in a directory that is no checkout, given the same.
+func TestAnEvaluationIsGivenTheRepositoryAsEveryActionSeesIt(t *testing.T) {
 	files := map[string]string{
 		"app/evaluating.txt":  "build first.txt\n",
 		"app/first.txt":       "first\n",
-		"app/out/tracked.txt": "committed beneath the excluded directory\n",
-		".gitignore":          "node_modules/\n*.log\n",
+		".gitignore":          "*.log\n",
+		".frontseatignore":    "node_modules/\n",
 		"node_modules/a/a.js": "a dependency\n",
 		"debug.log":           "a log\n",
-		"scratch/notes.txt":   "untracked, and not ignored\n",
 	}
-	for name, c := range map[string]struct {
-		commit bool
-		given  map[string]bool
-	}{
-		"a checkout":               {true, map[string]bool{"app/out/tracked.txt": true, "app/out/stale.txt": false, "node_modules/a/a.js": false, "debug.log": false, "scratch/notes.txt": true, "app/first.txt": true}},
-		"the control: no checkout": {false, map[string]bool{"app/out/tracked.txt": false, "app/out/stale.txt": false, "node_modules/a/a.js": true, "debug.log": true, "scratch/notes.txt": true, "app/first.txt": true}},
-	} {
+	given := map[string]bool{"app/first.txt": true, "app/out/stale.txt": true, "debug.log": true, "scratch/notes.txt": true, "node_modules/a/a.js": false, ".git/HEAD": false}
+	for name, commit := range map[string]bool{"a checkout": true, "the control: no checkout": false} {
 		t.Run(name, func(t *testing.T) {
 			grid := &evaluatingGrid{}
-			daemon := evaluatingCheckout(t, files, c.commit, grid)
+			daemon := evaluatingCheckout(t, files, commit, grid)
 			// What a developer's own build left, after the commit.
 			write(t, daemon.daemon.runs.workspace.Root(), "app/out/stale.txt", "stale\n")
-			write(t, daemon.daemon.runs.workspace.Root(), "scratch/notes.txt", files["scratch/notes.txt"])
+			write(t, daemon.daemon.runs.workspace.Root(), "scratch/notes.txt", "untracked\n")
 			if ended := builtOf(t, daemon, "app/"); ended.GetExitCode() != exitSuccess {
 				t.Fatalf("the build ended %s: %s", ended.GetExitCode(), ended.GetFailure())
 			}
 			evaluation := grid.staged(t, "//app:evaluating.evaluate")
-			for file, want := range c.given {
+			for file, want := range given {
 				if got := slices.Contains(evaluation.Inputs, file); got != want {
 					t.Errorf("%s given: %v, want %v (given %v)", file, got, want, evaluation.Inputs)
+				}
+			}
+			for at := range evaluation.Written {
+				if strings.HasPrefix(at, ".git") {
+					t.Errorf("the evaluation is written %s", at)
 				}
 			}
 		})
@@ -269,62 +264,5 @@ func TestAReleasePlansFromWhatAPlanDeclares(t *testing.T) {
 	}
 	if after.Evaluations != before.Evaluations || after.Plans != before.Plans {
 		t.Errorf("a release planned again evaluated %d and planned %d times more; want what was planned kept", after.Evaluations-before.Evaluations, after.Plans-before.Plans)
-	}
-}
-
-// countingVersions is a repository's version control, counting each
-// question it is asked.
-type countingVersions struct {
-	source.Versions
-	asked *atomic.Int32
-}
-
-func (c countingVersions) Tracked(ctx context.Context, directory string) ([]string, error) {
-	c.asked.Add(1)
-	return c.Versions.Tracked(ctx, directory)
-}
-
-func (c countingVersions) Ignored(ctx context.Context, directory string) ([]string, error) {
-	c.asked.Add(1)
-	return c.Versions.Ignored(ctx, directory)
-}
-
-func (c countingVersions) Staged(ctx context.Context, directory string) (map[string][]byte, []string, string, []string, error) {
-	c.asked.Add(1)
-	return c.Versions.Staged(ctx, directory)
-}
-
-// What version control says of a repository is asked once of its .git
-// as it is: a build again with nothing changed asks git nothing, and
-// stages the same pack it made. The control is a commit, after which
-// git is asked again.
-func TestABuildOfTheSameGitAsksGitNothing(t *testing.T) {
-	grid := &evaluatingGrid{}
-	daemon := evaluatingCheckout(t, map[string]string{"app/evaluating.txt": "build first.txt\n", "app/first.txt": "first\n"}, true, grid)
-	asked := &atomic.Int32{}
-	daemon.daemon.runs.files.Versions = countingVersions{Versions: daemon.daemon.runs.workspace.Versions(t.TempDir()), asked: asked}
-	built := func() int32 {
-		t.Helper()
-		before := asked.Load()
-		if ended := builtOf(t, daemon, "app/"); ended.GetExitCode() != exitSuccess {
-			t.Fatalf("the build ended %s: %s", ended.GetExitCode(), ended.GetFailure())
-		}
-		return asked.Load() - before
-	}
-	if first := built(); first == 0 {
-		t.Fatal("the first build asked git nothing")
-	}
-	pack := grid.staged(t, "//app:evaluating.evaluate").Copies[".git/objects/pack"]
-	if again := built(); again != 0 {
-		t.Errorf("a build of the same .git asked git %d questions, want none", again)
-	}
-	if same := grid.staged(t, "//app:evaluating.evaluate").Copies[".git/objects/pack"]; same.From != pack.From || !slices.Equal(same.Files, pack.Files) {
-		t.Errorf("the pack staged is %v, then %v; want the one made", pack, same)
-	}
-	write(t, daemon.daemon.runs.workspace.Root(), "app/second.txt", "second\n")
-	commits.Git(t, daemon.daemon.runs.workspace.Root(), "add", "app/second.txt")
-	commits.Git(t, daemon.daemon.runs.workspace.Root(), "commit", "--quiet", "-m", "second")
-	if control := built(); control == 0 {
-		t.Errorf("the control: after a commit, git was asked nothing")
 	}
 }

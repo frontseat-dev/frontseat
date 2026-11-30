@@ -3,10 +3,7 @@
 // program chooses which it has.
 package vcs
 
-import (
-	"context"
-	"fmt"
-)
+import "context"
 
 // Source is a repository to bring, and what of it.
 type Source struct {
@@ -69,16 +66,6 @@ type History interface {
 	// not of the revision, and whoever reads the repository's files reads
 	// it all the same.
 	Ignored(ctx context.Context, directory string) ([]string, error)
-	// Tracked returns the files of a repository the system keeps, as it
-	// is told to keep them now (git's index), each by its path, there or
-	// not: what a build given the whole of a repository takes for source
-	// beneath a directory it otherwise leaves out.
-	Tracked(ctx context.Context, directory string) ([]string, error)
-	// Staged is the repository's version control as an action given the
-	// whole of the repository is given it (Staged), made beneath cache
-	// and kept there by what it holds: asked again of the same HEAD and
-	// tags, what was made is given and nothing is made again.
-	Staged(ctx context.Context, directory, cache string) (Staged, error)
 	// Tag names a revision by a tag, in the repository alone: nothing
 	// leaves it. A tag that names the revision already is left; one that
 	// names another is refused, and nothing is changed.
@@ -130,35 +117,3 @@ type Change struct {
 	// Time is when it was made, in seconds since the epoch.
 	Time int64
 }
-
-// Staged is a repository's version control as an action given the whole
-// of it is given it: what the action's own git reads of a checkout, and
-// nothing else. Written are its files by their paths beneath .git: HEAD,
-// a config of the repository's format alone, the refs of HEAD's branch
-// and of the tags (packed-refs), shallow where the repository is, and an
-// index made of HEAD's tree whose files say nothing of when or how large
-// each was, so that the action's git compares each by content. Pack is
-// the directory, beneath the cache, of the one pack of every object HEAD
-// and the tags reach, and its index, by their names (PackFiles), the
-// same bytes wherever the same objects are packed: no stash, no other
-// branch and no object nothing reaches is in it. Directories are those
-// beneath .git that are there though nothing may be in them, as git
-// needs of a repository.
-type Staged struct {
-	Written     map[string][]byte
-	Pack        string
-	PackFiles   []string
-	Directories []string
-}
-
-// NotRepository is a directory that is no repository of the system's:
-// what it tracks cannot be told. Any other failure of the system is its
-// own, and says why.
-type NotRepository struct{ Directory string }
-
-func (n NotRepository) Error() string {
-	return fmt.Sprintf("%s is no repository of its version control", n.Directory)
-}
-
-// Unversioned says what is tracked there cannot be told.
-func (NotRepository) Unversioned() bool { return true }

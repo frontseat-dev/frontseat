@@ -17,12 +17,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -318,13 +316,9 @@ func (System) TagName(ctx context.Context, name string) error {
 // the repository says of looking at them, and a file's mode, which a
 // repository can tell git to overlook. What a submodule's own files are
 // is not asked: git would ask it as a repository of its own, which runs
-// what its configuration names. What a person's own excludes file names
-// (git's core.excludesFile, else its file beneath XDG_CONFIG_HOME) is
-// not of the repository, and is not read: what is not committed and
-// what is ignored are said alike, as the repository says them alone.
+// what its configuration names.
 func status(ctx context.Context, g rungit.Git, more ...string) ([][2]string, error) {
-	told := []string{"-c", "core.excludesFile=" + os.DevNull}
-	args := append(append(told, "-c", "core.fileMode=true", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames", "--ignore-submodules=dirty"), more...)
+	args := append([]string{"-c", "core.fileMode=true", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames", "--ignore-submodules=dirty"}, more...)
 	listed, err := g.Run(ctx, args...)
 	if err != nil {
 		return nil, err
@@ -429,48 +423,11 @@ func something(at string) (bool, error) {
 	return true, nil
 }
 
-// Tracked asks the index for the files git keeps, each once: a file of
-// several stages, as in a merge, is one file. A directory that holds no
-// .git is no repository (vcs.NotRepository); any other failure is git's,
-// and says the directory and why.
-func (System) Tracked(ctx context.Context, directory string) ([]string, error) {
-	if err := repository(directory); err != nil {
-		return nil, err
-	}
-	listed, err := in(ctx, directory).Run(ctx, "ls-files", "--cached", "-z")
-	if err != nil {
-		return nil, fmt.Errorf("what %s tracks: %w", directory, err)
-	}
-	var paths []string
-	for _, file := range strings.Split(listed, "\x00") {
-		if file != "" {
-			paths = append(paths, file)
-		}
-	}
-	sort.Strings(paths)
-	return slices.Compact(paths), nil
-}
-
-// repository says where a directory is no repository of git's: it holds
-// no .git. One that does and that git cannot read is git's to say.
-func repository(directory string) error {
-	if _, err := os.Lstat(filepath.Join(directory, ".git")); errors.Is(err, fs.ErrNotExist) {
-		return vcs.NotRepository{Directory: directory}
-	} else if err != nil {
-		return err
-	}
-	return nil
-}
-
-// Ignored asks git status for what it ignores that is there, as the
-// repository says alone (status).
+// Ignored asks git status for what it ignores that is there.
 func (System) Ignored(ctx context.Context, directory string) ([]string, error) {
-	if err := repository(directory); err != nil {
-		return nil, err
-	}
 	entries, err := status(ctx, in(ctx, directory), "--ignored=matching")
 	if err != nil {
-		return nil, fmt.Errorf("what %s ignores: %w", directory, err)
+		return nil, err
 	}
 	var paths []string
 	for _, entry := range entries {

@@ -6,10 +6,9 @@ import (
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 )
 
-// wholeRepository is the input of the whole repository, less the
-// project's untracked build directories.
+// wholeRepository is the input of the whole repository.
 func wholeRepository() *pluginv1.Input {
-	return &pluginv1.Input{Kind: &pluginv1.Input_Repository{Repository: &pluginv1.WholeRepository{Exclude: []string{"app/bin", "app/obj"}}}}
+	return &pluginv1.Input{Kind: &pluginv1.Input_Repository{Repository: &pluginv1.WholeRepository{}}}
 }
 
 // evaluationProject is a project with a fetch of its lock, an observed
@@ -84,9 +83,6 @@ func TestAnEvaluationIsHeldToWhatAnEvaluationIs(t *testing.T) {
 		"what it prints, and an output": {func(a *pluginv1.Action) {
 			a.Kind = &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Stdout: true}}
 		}, `the evaluation evaluate leaves what it prints for its project, and declares an output for it`},
-		"a pattern excluded": {func(a *pluginv1.Action) {
-			a.Inputs[0] = &pluginv1.Input{Kind: &pluginv1.Input_Repository{Repository: &pluginv1.WholeRepository{Exclude: []string{"**/bin/**"}}}}
-		}, `the evaluation evaluate excludes "**/bin/**", which is no directory of the repository written plainly`},
 		"covering its own project": {covers(&pluginv1.Coverage{Root: "app", Output: "obj/app.json"}),
 			`the evaluation evaluate covers its own project app`},
 		"covering what is no directory of the repository": {covers(&pluginv1.Coverage{Root: "../elsewhere", Output: "obj/elsewhere.json"}),

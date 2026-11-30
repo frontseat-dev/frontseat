@@ -61,7 +61,7 @@ impl Plugin for Evaluating {
         let evaluate = Action::new(kinds::EVALUATE, Command::new(["sh", "-c", script.as_str()]))
             .evaluate()
             .printed()
-            .inputs([Input::whole_repository([join(root, "out")])]);
+            .inputs([Input::whole_repository()]);
         Ok(Analysis {
             projects: vec![Project {
                 root: root.into(),
@@ -154,7 +154,7 @@ impl Plugin for Evaluating {
             .output(Output::required("out/built.txt"));
         if observed {
             compile = compile
-                .inputs([Input::whole_repository([join(root, "out")])])
+                .inputs([Input::whole_repository()])
                 .observed();
         }
         Ok(Plan {

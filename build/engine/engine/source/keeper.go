@@ -37,15 +37,6 @@ import (
 // daemon ends (Save), and the daemon started after it knows what it
 // knew, as far as that says there.
 type Keeper struct {
-	// Versions is what a run asks of a repository's version control: what
-	// it tracks and is told to ignore (Snapshot.Tracked, Snapshot.Ignored).
-	// Nil, a run cannot tell, and says so (ErrUnversioned).
-	Versions Versions
-	// versions are what each repository's version control said, by the
-	// repository's directory, kept by how its .git was (versionsKept).
-	versionsMu sync.Mutex
-	versions   map[string]*versionsKept
-
 	// now is the time; time.Now unless a test says otherwise.
 	now func() time.Time
 	// file is where it is saved, so that what it knew outlives the

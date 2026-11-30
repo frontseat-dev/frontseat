@@ -184,10 +184,8 @@ type planner struct {
 	// and declared as when it ran.
 	ran map[model.Label]*ran
 	// further are the evaluations Plans declared, in the order of the
-	// rounds they were declared in, and excluded what each evaluation is
-	// to be given without, beyond what it excludes.
-	further  []model.Label
-	excluded map[model.Label][]string
+	// rounds they were declared in.
+	further []model.Label
 	// furtherRan are the further evaluations that ran, as they ran: each
 	// covers what it covers whether or not a later Plan declares it.
 	furtherRan map[model.Label]plan.Action
@@ -218,7 +216,7 @@ func newPlanner(src Source, plugins []*pluginhost.Plugin, answers asking, out *E
 	return &planner{
 		src: src, plugins: plugins, answers: answers, out: out, evaluate: evaluate, st: out.planning, listing: listing,
 		reached: map[model.ProjectRef]bool{}, plans: map[model.ProjectRef]*planAnswer{}, failed: map[model.ProjectRef]string{},
-		ran: map[model.Label]*ran{}, excluded: map[model.Label][]string{}, reads: map[model.ProjectRef][]pluginhost.Read{},
+		ran: map[model.Label]*ran{}, reads: map[model.ProjectRef][]pluginhost.Read{},
 		furtherRan: map[model.Label]plan.Action{},
 	}
 }
@@ -415,7 +413,7 @@ func givenKey(evaluation plan.Action) string {
 	var b strings.Builder
 	b.Write(encoded)
 	for _, group := range evaluation.Sources {
-		fmt.Fprintf(&b, "\x00%s\x00%s\x00\x00%s", group.Directory, strings.Join(group.Patterns, "\x00"), strings.Join(group.Except, "\x00"))
+		fmt.Fprintf(&b, "\x00%s\x00%s", group.Directory, strings.Join(group.Patterns, "\x00"))
 	}
 	return b.String()
 }
@@ -455,24 +453,13 @@ func (p *planner) fresh() (*Evaluation, error) {
 		if whole := p.st.wholes[ref.Repository]; whole != nil {
 			for _, added := range [][]plan.Action{e.Actions[before:], e.Evaluations[evaluations:]} {
 				for i := range added {
-					if given := pluginhost.WholeRepositoryOf(added[i].Declared); given != nil {
-						added[i].Sources = append(added[i].Sources, whole.group(given.GetExclude()))
+					if pluginhost.WholeRepositoryOf(added[i].Declared) != nil {
+						added[i].Sources = append(added[i].Sources, whole.group())
 					}
 				}
 			}
 		}
 		e.Projects[len(e.Projects)-1].Closed = planned.answer.GetRequires() != nil
-	}
-	// An evaluation given more to leave out is given what that leaves.
-	for i := range e.Evaluations {
-		evaluation := &e.Evaluations[i]
-		more := p.excluded[evaluation.Label]
-		whole := p.st.wholes[evaluation.Repository]
-		given := pluginhost.WholeRepositoryOf(evaluation.Declared)
-		if len(more) == 0 || whole == nil || given == nil || len(evaluation.Sources) == 0 {
-			continue
-		}
-		evaluation.Sources[len(evaluation.Sources)-1] = whole.group(given.GetExclude(), more)
 	}
 	for i := range e.Projects {
 		ref := e.Projects[i].Ref()
@@ -525,7 +512,6 @@ func (p *planner) plan(ctx context.Context, fresh *Evaluation) (bool, error) {
 			return false, err
 		}
 		p.plans[ref] = &planAnswer{request: encoded, answer: answer, merged: merged, touched: touched}
-		p.leaveOut(ref, covering, answer)
 		asked = true
 	}
 	return asked, nil
@@ -637,39 +623,6 @@ func (p *planner) declaredFurther(ref model.ProjectRef, covering []covers, answe
 		}
 	}
 	return nil
-}
-
-// leaveOut has each evaluation of a project given the whole repository
-// run again without what the project's actions, as its Plan says, leave,
-// where that holds a file version control does not track that it was
-// given: a tracked file there stays source. What the Plan of a project
-// another's evaluation covers says is no evaluation's own project's, and
-// leaves nothing out of it.
-func (p *planner) leaveOut(ref model.ProjectRef, covering []covers, answer *pluginv1.PlanResponse) {
-	whole := p.st.wholes[ref.Repository]
-	if whole == nil {
-		return
-	}
-	for _, action := range answer.GetActions() {
-		if action.GetEvaluate() != nil {
-			continue
-		}
-		for _, output := range action.GetOutputs() {
-			if strings.HasPrefix(output.GetPath(), "~/") {
-				continue
-			}
-			place := path.Join(ref.Root, strings.TrimSuffix(output.GetPath(), "/"))
-			for _, each := range covering {
-				evaluation := each.evaluation
-				if each.shard != "" || pluginhost.WholeRepositoryOf(evaluation.Declared) == nil || len(evaluation.Sources) == 0 || slices.Contains(p.excluded[evaluation.Label], place) {
-					continue
-				}
-				if whole.holdsUntracked(place, evaluation.Sources[len(evaluation.Sources)-1]) {
-					p.excluded[evaluation.Label] = append(p.excluded[evaluation.Label], place)
-				}
-			}
-		}
-	}
 }
 
 // reach follows what each reached project needs to the projects that
