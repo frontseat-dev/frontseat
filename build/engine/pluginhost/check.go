@@ -59,6 +59,14 @@ func checkDescription(d *pluginv1.DescribeResponse) error {
 			}
 		}
 	}
+	// The ecosystems its Plan may provide of are named, each once.
+	ecosystems := map[string]bool{}
+	for _, ecosystem := range d.GetPlanProvides() {
+		if !name.MatchString(ecosystem) || ecosystems[ecosystem] {
+			return fmt.Errorf("plugin %s says its Plan provides of %q: an ecosystem is lower-case [a-z0-9-], and is said once", d.GetName(), ecosystem)
+		}
+		ecosystems[ecosystem] = true
+	}
 	// What it starts is named as an entity names it, each name once.
 	services := map[string]bool{}
 	for _, as := range d.GetServices() {
@@ -121,6 +129,9 @@ func CheckAnalysis(plugin string, roots []string, a *pluginv1.AnalyzeResponse) e
 		for _, project := range analysis.GetProjects() {
 			if err := checkProject(plugin, analysis.GetRoot(), project, found); err != nil {
 				return err
+			}
+			if err := checkAnalyzedRequirements(project); err != nil {
+				return fmt.Errorf("plugin %s: project %s: %w", plugin, project.GetRoot(), err)
 			}
 		}
 		for _, entity := range analysis.GetEntities() {
@@ -213,6 +224,9 @@ func checkInput(what string, input *pluginv1.Input, sets map[string]bool) error 
 		if err := checkDependency(what, kind.Dependency); err != nil {
 			return err
 		}
+	case *pluginv1.Input_Repository:
+		// Who may be given it is the action's to say (checkObserved).
+		return nil
 	default:
 		return fmt.Errorf("%s has an input without a supported kind", what)
 	}
@@ -464,9 +478,17 @@ func checkProject(plugin, root string, project *pluginv1.Project, found map[stri
 	var required map[[2]string]bool
 	tested := map[bool]string{}
 	for _, action := range project.GetActions() {
+		if err := checkObserved(action); err != nil {
+			return wrong("%v", err)
+		}
+		if IsEvaluation(action) {
+			if err := checkEvaluation(project, action); err != nil {
+				return wrong("%v", err)
+			}
+		}
 		switch action.GetKind().(type) {
 		case nil:
-			return wrong("the action %q says no kind: an action is a step of a build, a test, a check, a fetch, a shared fetch, a program, a package or what publishes", action.GetName())
+			return wrong("the action %q says no kind: an action is a step of a build, a test, a check, a fetch, a shared fetch, an evaluation, a program, a package or what publishes", action.GetName())
 		case *pluginv1.Action_Program:
 			if err := checkProgram(action); err != nil {
 				return wrong("%v", err)
