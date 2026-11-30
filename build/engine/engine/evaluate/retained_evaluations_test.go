@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"sync"
 	"testing"
 
@@ -169,5 +170,35 @@ func TestADirectoryThatBecomesACheckoutIsEvaluatedAgain(t *testing.T) {
 	retainedWrite(t, root, ".git/HEAD", "ref: refs/heads/main\n")
 	if after, work := given(); !after || work.Retained {
 		t.Errorf("a directory that became a checkout: its tracked file beneath out given %v, the evaluation kept %v; want given, and evaluated again", after, work.Retained)
+	}
+}
+
+// A build asked to keep only an evaluation is refused by its own reason
+// before anything runs: the grid runs no evaluation for it. The control
+// is a build that keeps the compile, which runs the evaluation its plan
+// needs.
+func TestABuildOfOnlyAnEvaluationIsRefusedBeforeAnythingRuns(t *testing.T) {
+	plugins, err := evaluatingLoaded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	retainedWrite(t, root, "frontseat.yaml", "plugins: {evaluating: {}}\n")
+	retainedWrite(t, root, "app/evaluating.txt", "build first.txt\n")
+	retainedWrite(t, root, "app/first.txt", "first\n")
+	for name, c := range map[string]struct {
+		only   string
+		refuse bool
+	}{"evaluate": {"evaluate", true}, "the control: compile": {"compile", false}} {
+		t.Run(name, func(t *testing.T) {
+			grid := &printing{said: "build first.txt\n"}
+			engine := &retainedEngine{plugins: plugins, answers: &Answers{}, retention: RetentionLimits{Records: 1 << 20, WireBytes: 1 << 30}, grid: grid.run, root: "/slot/build/action/root"}
+			_, err := engine.operationSelected(t.Context(), retainedTake(t, &source.Keeper{}, root), typev1.Profile_PROFILE_DEVELOPMENT, []string{"app/"}, []string{c.only}, projectPlan, nil)
+			var mistake *model.Mistake
+			refused := errors.As(err, &mistake) && mistake.Reason == "EVALUATION_NOT_BUILT"
+			if refused != c.refuse || (c.refuse && grid.ran != 0) || (!c.refuse && (err != nil || grid.ran == 0)) {
+				t.Errorf("only %s: %v, the grid ran %d evaluations; want refused %v, with nothing run where refused", c.only, err, grid.ran, c.refuse)
+			}
+		})
 	}
 }

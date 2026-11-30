@@ -82,6 +82,11 @@ func (p *retainedEngine) operationSelected(ctx context.Context, src Source, prof
 			// Graph callers receive semantic facts, never stale per-run counters.
 			out.facts.Asked, out.facts.Again = 0, 0
 		}
+	case projectPlanned:
+		own = func(kept retainedResult, _ []plan.Action, out *projectionResult) {
+			out.facts = kept.evaluation.Clone()
+			out.facts.Asked, out.facts.Again = 0, 0
+		}
 	case projectPlan:
 		own = func(kept retainedResult, asked []plan.Action, out *projectionResult) {
 			out.plan = ownSelection(kept.actions, asked, kept.evaluation.Entities)
@@ -90,7 +95,7 @@ func (p *retainedEngine) operationSelected(ctx context.Context, src Source, prof
 	default:
 		return projectionResult{}, fmt.Errorf("evaluate: projection %d is not one the engine makes", kind)
 	}
-	return p.projected(ctx, src, profile, targets, only, supplied, kind == projectPlan, own)
+	return p.projected(ctx, src, profile, targets, only, supplied, kind == projectPlan || kind == projectPlanned, own)
 }
 
 // projected is one admitted request: it holds what is kept to src, or

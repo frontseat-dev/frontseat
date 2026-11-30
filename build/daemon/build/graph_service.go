@@ -8,13 +8,10 @@ import (
 
 	"github.com/frontseat-dev/frontseat/build/engine/engine/evaluate"
 	"github.com/frontseat-dev/frontseat/build/engine/engine/release"
-	"github.com/frontseat-dev/frontseat/build/engine/exec"
-	"github.com/frontseat-dev/frontseat/build/engine/exec/tools"
 	"github.com/frontseat-dev/frontseat/build/engine/model"
 	"github.com/frontseat-dev/frontseat/common/record"
 	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
 	"github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1/buildv1alpha1connect"
-	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
 	"github.com/frontseat-dev/frontseat/sdk/go/entity"
 )
 
@@ -31,17 +28,13 @@ var _ buildv1alpha1connect.GraphServiceHandler = (*graphService)(nil)
 // evaluated returns what there is to build in the workspace as it
 // stands: what a release plans from. Each project whose plugin asks its
 // own tool what it is made of is planned from what that left, run on the
-// grid as a build's evaluations are, so that what a Plan declares (an
-// action, what publishes) is what the release sees; nothing else is run.
-// A mistake in what a repository or an entity says, and an evaluation
-// that failed, are whoever asked's to hear of, as a precondition that
-// failed.
+// grid, as a build of the whole workspace plans it and kept as a build's
+// plan is, so that what a Plan declares (an action, what publishes) is
+// what the release sees. A mistake in what a repository or an entity
+// says, and an evaluation that failed, are whoever asked's to hear of,
+// as a precondition that failed.
 func (s *graphService) evaluated(ctx context.Context) (evaluate.Evaluation, error) {
-	src, entities, err := s.source(ctx)
-	if err != nil {
-		return evaluate.Evaluation{}, graphFailure(err)
-	}
-	evaluated, err := evaluate.Planned(ctx, src, s.runs.plugins, s.runs.answers, typev1.Profile_PROFILE_DEVELOPMENT, entities, exec.HeldRoot, tools.HeldTemporary, s.runs.evaluations, nil)
+	evaluated, err := s.session.Planned(ctx)
 	return evaluated, graphFailure(err)
 }
 

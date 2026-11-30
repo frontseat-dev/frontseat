@@ -2,12 +2,14 @@ package build
 
 import (
 	"context"
+	"github.com/frontseat-dev/frontseat/build/engine/engine/source"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/frontseat-dev/frontseat/build/engine/exec"
@@ -232,9 +234,8 @@ func TestAPlansRequirementOfASiblingIsHeldToWhatItsEvaluationRead(t *testing.T) 
 }
 
 // A release plans from what a build plans from: the compile a project's
-// Plan declares is among the actions a release sees. The control is the
-// workspace evaluated as it was before, which a release planned from:
-// the compile is not there.
+// Plan declares is among the actions a release sees, and what was planned
+// is kept for the next, as a build's is.
 func TestAReleasePlansFromWhatAPlanDeclares(t *testing.T) {
 	grid := &evaluatingGrid{}
 	daemon := evaluatingCheckout(t, map[string]string{"app/evaluating.txt": "build first.txt\n", "app/first.txt": "first\n"}, true, grid)
@@ -252,5 +253,78 @@ func TestAReleasePlansFromWhatAPlanDeclares(t *testing.T) {
 	}
 	if _, ran := grid.asked["//app:evaluating.evaluate"]; !ran {
 		t.Errorf("the project's evaluation was not run on the grid for the release")
+	}
+	// Planned again of the same workspace, what was planned is kept, as a
+	// build's is: nothing is evaluated or planned anew.
+	before, err := daemon.daemon.graph.session.Stats(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := daemon.daemon.graph.evaluated(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	after, err := daemon.daemon.graph.session.Stats(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Evaluations != before.Evaluations || after.Plans != before.Plans {
+		t.Errorf("a release planned again evaluated %d and planned %d times more; want what was planned kept", after.Evaluations-before.Evaluations, after.Plans-before.Plans)
+	}
+}
+
+// countingVersions is a repository's version control, counting each
+// question it is asked.
+type countingVersions struct {
+	source.Versions
+	asked *atomic.Int32
+}
+
+func (c countingVersions) Tracked(ctx context.Context, directory string) ([]string, error) {
+	c.asked.Add(1)
+	return c.Versions.Tracked(ctx, directory)
+}
+
+func (c countingVersions) Ignored(ctx context.Context, directory string) ([]string, error) {
+	c.asked.Add(1)
+	return c.Versions.Ignored(ctx, directory)
+}
+
+func (c countingVersions) Staged(ctx context.Context, directory string) (map[string][]byte, []string, string, []string, error) {
+	c.asked.Add(1)
+	return c.Versions.Staged(ctx, directory)
+}
+
+// What version control says of a repository is asked once of its .git
+// as it is: a build again with nothing changed asks git nothing, and
+// stages the same pack it made. The control is a commit, after which
+// git is asked again.
+func TestABuildOfTheSameGitAsksGitNothing(t *testing.T) {
+	grid := &evaluatingGrid{}
+	daemon := evaluatingCheckout(t, map[string]string{"app/evaluating.txt": "build first.txt\n", "app/first.txt": "first\n"}, true, grid)
+	asked := &atomic.Int32{}
+	daemon.daemon.runs.files.Versions = countingVersions{Versions: daemon.daemon.runs.workspace.Versions(t.TempDir()), asked: asked}
+	built := func() int32 {
+		t.Helper()
+		before := asked.Load()
+		if ended := builtOf(t, daemon, "app/"); ended.GetExitCode() != exitSuccess {
+			t.Fatalf("the build ended %s: %s", ended.GetExitCode(), ended.GetFailure())
+		}
+		return asked.Load() - before
+	}
+	if first := built(); first == 0 {
+		t.Fatal("the first build asked git nothing")
+	}
+	pack := grid.staged(t, "//app:evaluating.evaluate").Copies[".git/objects/pack"]
+	if again := built(); again != 0 {
+		t.Errorf("a build of the same .git asked git %d questions, want none", again)
+	}
+	if same := grid.staged(t, "//app:evaluating.evaluate").Copies[".git/objects/pack"]; same.From != pack.From || !slices.Equal(same.Files, pack.Files) {
+		t.Errorf("the pack staged is %v, then %v; want the one made", pack, same)
+	}
+	write(t, daemon.daemon.runs.workspace.Root(), "app/second.txt", "second\n")
+	commits.Git(t, daemon.daemon.runs.workspace.Root(), "add", "app/second.txt")
+	commits.Git(t, daemon.daemon.runs.workspace.Root(), "commit", "--quiet", "-m", "second")
+	if control := built(); control == 0 {
+		t.Errorf("the control: after a commit, git was asked nothing")
 	}
 }

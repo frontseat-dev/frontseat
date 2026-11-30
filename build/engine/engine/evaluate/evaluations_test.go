@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"path"
 	"slices"
 	"strings"
@@ -1099,5 +1100,32 @@ func TestARunAndAReleaseWorkOnWhatAPlanDeclares(t *testing.T) {
 	}
 	if _, _, err := plan.Program(plain.Actions, program); err == nil {
 		t.Errorf("the control: the program is there as Analyze left the workspace, want it planned by its project's Plan alone")
+	}
+}
+
+// What an action given the whole repository leaves out beneath a
+// directory it excludes, where version control tracks one file there,
+// is a set of the files it does not track (pattern.Group.Except): its
+// patterns are as many however many files are left out, so that what is
+// given is decided at a lookup a file. The control is the one tracked
+// file, which is given.
+func TestWhatIsLeftOutOfAnExcludedDirectoryIsASet(t *testing.T) {
+	patternsOf := func(untracked int) pattern.Group {
+		w := &wholeRepository{tracking: true, untracked: map[string]bool{}}
+		w.files = append(w.files, "app/out/.keep")
+		for i := range untracked {
+			file := fmt.Sprintf("app/out/stale-%05d.dll", i)
+			w.files = append(w.files, file)
+			w.untracked[file] = true
+		}
+		slices.Sort(w.files)
+		return w.group([]string{"app/out"})
+	}
+	few, many := patternsOf(10), patternsOf(10000)
+	if len(many.Patterns) != len(few.Patterns) || len(many.Except) != 10000 {
+		t.Errorf("leaving out 10000 files takes %d patterns and %d excepted, 10 files %d patterns; want as many patterns", len(many.Patterns), len(many.Except), len(few.Patterns))
+	}
+	if many.Accepts("app/out/stale-04242.dll") || !many.Accepts("app/out/.keep") {
+		t.Errorf("an untracked file is given, or the control, the tracked one, is not")
 	}
 }
