@@ -63,6 +63,7 @@ fn dispatched(
         "Analyze" => Some(analyze(plugin, &described, host, request)),
         "Arrange" => Some(arrange(plugin, &described, host, request)),
         "Report" => Some(report(plugin, &described, host, request)),
+        "Plan" => Some(plan(plugin, &described, host, request)),
         "Reconcile" => Some(reconcile(plugin, &described, host, request)),
         "Branch" => Some(branch(plugin, &described, request)),
         "Version" => Some(version(plugin, &described, request)),
@@ -101,8 +102,7 @@ fn describe(d: Description, request: &[u8]) -> Result<Vec<u8>, Error> {
             },
         ),
         services: d.services,
-        // What a Plan may provide is said once the SDK serves Plan.
-        plan_provides: Vec::new(),
+        plan_provides: d.plan_provides,
     }
     .encode_to_vec())
 }
@@ -141,6 +141,19 @@ fn arrange(
     repo.validate_context(&described.options)?;
     let files = plugin.arrange(&repo, &req.root, &req.actions, &req.handed)?;
     Ok(wire::ArrangeResponse { files }.encode_to_vec())
+}
+
+fn plan(
+    plugin: &dyn Plugin,
+    described: &Description,
+    host: &dyn Host,
+    request: &[u8],
+) -> Result<Vec<u8>, Error> {
+    let req = wire::PlanRequest::decode(request).map_err(invalid_request)?;
+    let repo = Repository::new(host, req.context);
+    repo.validate_context(&described.options)?;
+    let planned = plugin.plan(&repo, &req.root, &req.evaluations)?;
+    Ok(wire::PlanResponse::from(planned).encode_to_vec())
 }
 
 fn report(
@@ -313,6 +326,8 @@ mod guest {
         fn host_read(ptr: u32, size: u32) -> u64;
         #[link_name = "glob"]
         fn host_glob(ptr: u32, size: u32) -> u64;
+        #[link_name = "readevaluation"]
+        fn host_read_evaluation(ptr: u32, size: u32) -> u64;
     }
 
     /// The host, reached through the module's imports.
@@ -352,6 +367,23 @@ mod guest {
                 return Err(crate::repository::too_large(path));
             }
             Ok(response.found.then_some(response.content))
+        }
+
+        fn read_evaluation(
+            &self,
+            sha256: &str,
+            offset: u64,
+            length: u32,
+        ) -> Result<Vec<u8>, Error> {
+            let response: wire::ReadEvaluationResponse = ask(
+                host_read_evaluation,
+                &wire::ReadEvaluationRequest {
+                    sha256: sha256.into(),
+                    offset,
+                    length,
+                },
+            )?;
+            Ok(response.content)
         }
 
         fn glob(&self, directory: &str, patterns: &[&str]) -> Result<Vec<String>, Error> {

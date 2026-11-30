@@ -304,6 +304,43 @@ pub struct Description {
     /// lower-case `[a-z0-9-]`: "postgres". The host asks
     /// [`Plugin::service`] for each.
     pub services: Vec<String>,
+    /// The ecosystems ("maven", "nuget") whose coordinates its
+    /// [`Plugin::plan`] may say a project provides where its analysis did
+    /// not, as a Maven module's coordinate its parent gives.
+    pub plan_provides: Vec<String>,
+}
+
+/// What a plugin says of a project once its evaluations have run
+/// ([`Plugin::plan`]), added to what its analysis found.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Plan {
+    /// More of the project's actions, further evaluations among them,
+    /// each held as an action its analysis declares is. A path is
+    /// relative to the project: never one of the root an evaluation names.
+    pub actions: Vec<crate::Action>,
+    /// Where set, the whole of what the project needs, through other
+    /// projects too, as its tool resolved it, in place of what analysis
+    /// said: each requirement says whether the project's own files name
+    /// it (`direct`), and whether the tool resolved it from outside the
+    /// workspace though a project there provides it (`outside`).
+    pub requires: Option<Vec<crate::Requirement>>,
+    /// Where set, the whole of what the project provides, in place of
+    /// what analysis said.
+    pub provides: Option<Vec<crate::Provision>>,
+}
+
+impl From<Plan> for crate::wire::PlanResponse {
+    fn from(plan: Plan) -> Self {
+        Self {
+            actions: plan.actions,
+            requires: plan
+                .requires
+                .map(|requirements| crate::wire::Requirements { requirements }),
+            provides: plan
+                .provides
+                .map(|provisions| crate::wire::Provisions { provisions }),
+        }
+    }
 }
 
 /// An option a plugin takes: its name, and the value it has where nothing
@@ -445,6 +482,24 @@ pub trait Plugin {
     /// strategies, leaves this, and finds nothing under any root.
     fn analyze(&self, _repo: &Repository, _root: &str) -> Result<Analysis, Error> {
         Ok(Analysis::default())
+    }
+
+    /// Says what of a project only its own tool can say, once the
+    /// evaluations that cover it have run: from what each left for it
+    /// ([`crate::repository::Repository::evaluation`]), in the order the
+    /// host gives them. It finds no project. A plugin that declares no
+    /// evaluation leaves this, and plans nothing.
+    fn plan(
+        &self,
+        _repo: &Repository,
+        _root: &str,
+        _evaluations: &[crate::repository::Evaluation],
+    ) -> Result<Plan, Error> {
+        Err(Error::not_served(
+            "plan",
+            "this plugin declares no evaluation, and plans no project from one",
+        )
+        .help("Only a plugin that declares an evaluation plans the project it covers."))
     }
 
     /// Returns the files a project's tool needs in order to find what the

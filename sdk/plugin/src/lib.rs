@@ -63,13 +63,16 @@ pub use wire::{
 /// the host reads them: what a test of a plugin is answered
 /// (`frontseat-plugin-test`).
 pub use wire::{
-    AnalyzeResponse, ArrangeResponse, Context, DescribeResponse, ReconcileResponse, ReportResponse,
-    ServiceResponse,
+    AnalyzeResponse, ArrangeResponse, Context, DescribeResponse, PlanResponse, ReconcileResponse,
+    ReportResponse, ServiceResponse,
 };
 /// The kinds of an action ([`ActionKind`]), each with what only an
 /// action of that kind says: what an action's builder sets, and what a
 /// test of a plugin reads back.
-pub use wire::{Build, Check, Fetch, Package, Program, Publish, SharedFetch, Test};
+pub use wire::{
+    Build, Check, Coverage, Evaluate, Fetch, Package, Program, Publish, SharedFetch, Test,
+    WholeRepository,
+};
 
 /// The plugin ABI this SDK speaks.
 pub const ABI: u32 = 27;
@@ -82,8 +85,8 @@ pub mod kinds;
 pub mod placeholders;
 pub mod prelude;
 pub mod repository;
-pub use contract::{Description, Error, Plugin, PluginOption, Printed, Value};
-pub use repository::{Host, Repository};
+pub use contract::{Description, Error, Plan, Plugin, PluginOption, Printed, Value};
+pub use repository::{Evaluation, Host, Repository};
 
 /// Makes a plugin the one its wasm module answers with: in the module,
 /// the exports the ABI names; on the machine that builds it, `served()`,

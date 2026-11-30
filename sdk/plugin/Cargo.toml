@@ -38,6 +38,10 @@ crate-type = ["cdylib"]
 name = "runtime_inputs"
 crate-type = ["cdylib"]
 
+[[example]]
+name = "evaluating"
+crate-type = ["cdylib"]
+
 # The example a plugin's author starts from (README.md).
 [[example]]
 name = "make"
