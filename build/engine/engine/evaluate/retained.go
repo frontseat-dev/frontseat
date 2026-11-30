@@ -146,7 +146,7 @@ func (p *retainedEngine) projected(ctx context.Context, src Source, profile type
 		queries := &retainedAsking{Answers: p.answers, observed: observed}
 		result = retainedResult{}
 		p.evaluations++
-		result.evaluation, err = evaluate(ctx, observed, p.plugins, queries, profile, slices.Clone(supplied))
+		result.evaluation, err = evaluate(ctx, observed, p.plugins, queries, profile, slices.Clone(supplied), p.root, p.temporary)
 		measured := queries.measured()
 		out.work.Asked += measured.Asked
 		out.work.Again += measured.Again

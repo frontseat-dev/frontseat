@@ -58,7 +58,7 @@ func TestAGeneratedDestinationNeedsTheConsentOfItsComponent(t *testing.T) {
 	testforge.GeneratedElsewhere(t, r.root)
 	retainedWrite(t, r.root, "app/catalog-info.yaml", testforge.ConsentingComponent("app", ""))
 	evaluated := func(answers asking) (Evaluation, error) {
-		return evaluate(t.Context(), retainedTake(t, &source.Keeper{}, r.root), r.plugins, answers, typev1.Profile_PROFILE_DEVELOPMENT, nil)
+		return evaluate(t.Context(), retainedTake(t, &source.Keeper{}, r.root), r.plugins, answers, typev1.Profile_PROFILE_DEVELOPMENT, nil, "", "")
 	}
 	consented, err := evaluated(&Answers{})
 	if err != nil {

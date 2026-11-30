@@ -83,6 +83,12 @@ const Downloads = home + "/downloads"
 // repository's own stands in its place.
 const External = home + "/external"
 
+// HeldTemporary is the temporary directory (TMPDIR) of an action held to
+// the grid's root (exec.HeldRoot): the worker's one, beside the root and
+// emptied before each action, so that a value naming it is the same
+// wherever the action runs. Plugins are told it (Context.temporary).
+const HeldTemporary = confine.RootTemporary
+
 // Path is where the system's programs are found, on a worker and where
 // the daemon runs what it runs itself.
 const Path = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
