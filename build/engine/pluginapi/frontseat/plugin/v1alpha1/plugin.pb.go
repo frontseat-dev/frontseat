@@ -1779,16 +1779,12 @@ type Action struct {
 	// command's and the platform's, as for any action; the tools the
 	// repository pins are installed beneath its root, and so are seen.
 	//
-	// A test given services is kept by what it was seen to touch and by
-	// what its services are, as such a test is today: the services it
-	// reaches are kept by what they are, and the rest of the network and
-	// the time are no files, as before.
-	//
 	// Unset, an action is kept by all it is given, as before. An
-	// evaluation is always observed. A fetch, a shared fetch, a program and
-	// what publishes may not be observed, and are refused by name: a fetch
-	// reaches the network, which is no file, and a program and what
-	// publishes do not run on a worker. A check may be observed; its fix
+	// evaluation is always observed. A fetch, a shared fetch, a program,
+	// what publishes and a test given services may not be observed, and
+	// are refused by name: a fetch reaches the network, which is no file, a
+	// program and what publishes do not run on a worker, and a test given
+	// services runs beside its services where nothing is recorded. A check may be observed; its fix
 	// runs where the daemon is, and is not.
 	Observed      bool `protobuf:"varint,16,opt,name=observed,proto3" json:"observed,omitempty"`
 	unknownFields protoimpl.UnknownFields

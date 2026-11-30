@@ -663,7 +663,8 @@ the change that fixes it.
   the result it keeps; the asset service keeps its answers in a cache of
   its own. A record that cannot be read is no hit, and the action runs
   again. A grid with no worker that records is refused by name. A fetch,
-  a shared fetch, a program and what publishes are never observed. Held
+  a shared fetch, a program, what publishes and a test given services
+  are never observed. Held
   by: `TestAnObservedActionIsKeptByWhatItTouched`,
   `TestAKeptObservationIsChosenAmongTheFirstDozen`,
   `TestTheWeakKeyIsBuildbarnsAsItsDocumentSays`,
