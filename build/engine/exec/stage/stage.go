@@ -353,7 +353,35 @@ func of(ctx context.Context, snapshot *source.Snapshot, action plan.Action, prov
 		}
 		within[SourceVariable] = filepath.ToSlash(up)
 	}
-	return provisioner.Use(ctx, exec.Action{
+	// An action held to the grid's root (provisioner.Root), being
+	// observed or naming the root, says it in its platform, so in its key,
+	// and the confiner is told it, to run it nowhere else. A test given
+	// services and a program run where no root is fixed, and are refused
+	// where they name it.
+	heldTo := ""
+	if root := provisioner.Root; root != "" {
+		names := exec.NamesRoot(root, arguments, environment, within)
+		switch {
+		case names && (action.Beside != nil || program):
+			what := "a test given services, which runs in a build directory of its own"
+			if program {
+				what = "a program, which runs where no root is fixed"
+			}
+			return exec.Action{}, fmt.Errorf("%s names the grid's root %s, and is %s: it is held to no root", action.Label, root, what)
+		case action.Beside == nil && !program && (action.Declared.GetObserved() || names):
+			heldTo = root
+		}
+	}
+	if heldTo != "" || action.Declared.GetObserved() {
+		platform = maps.Clone(platform)
+		if heldTo != "" {
+			platform[exec.RootProperty] = heldTo
+		}
+		if action.Declared.GetObserved() {
+			platform[exec.ObserveProperty] = exec.ObserveVersion
+		}
+	}
+	staged, err = provisioner.Use(ctx, exec.Action{
 		Label: action.Label.String(),
 		// Its files are read from its repository's directory, and each
 		// sits at its path there in the root.
@@ -371,7 +399,13 @@ func of(ctx context.Context, snapshot *source.Snapshot, action plan.Action, prov
 		Environment:      environment,
 		Platform:         platform,
 		Fresh:            action.Fresh,
+		Observed:         action.Declared.GetObserved(),
 	}, own, action.Declared.GetTools(), network, within)
+	if err != nil || heldTo == "" {
+		return staged, err
+	}
+	staged.Arguments, err = confine.HeldTo(staged.Arguments, heldTo)
+	return staged, err
 }
 
 // own is where an action's own repository is in its root: at the top.

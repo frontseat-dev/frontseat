@@ -91,7 +91,9 @@ func (runner Runner) Run(ctx context.Context, snapshot *source.Snapshot, needed 
 		// Where its tools are is asked of the grid by this run, and held
 		// for as long as it runs: the next run asks again, the grid being
 		// free to let a tool go in between.
-		held := &tools.Provisioner{Executor: runner.Executor, Platform: runner.Platform}
+		// An action held to a root (observed, or naming it) is held to
+		// the grid's one root (exec.HeldRoot).
+		held := &tools.Provisioner{Executor: runner.Executor, Platform: runner.Platform, Root: exec.HeldRoot}
 		// A grid is free to let go of what it kept while the run is under
 		// way, too: a tool, or what one action left for another. The
 		// action handed it was not run. The run stops there and starts
