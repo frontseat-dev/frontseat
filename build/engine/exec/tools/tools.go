@@ -83,12 +83,6 @@ const Downloads = home + "/downloads"
 // repository's own stands in its place.
 const External = home + "/external"
 
-// HeldTemporary is the temporary directory (TMPDIR) of an action held to
-// the grid's root (exec.HeldRoot): the worker's one, beside the root and
-// emptied before each action, so that a value naming it is the same
-// wherever the action runs. Plugins are told it (Context.temporary).
-const HeldTemporary = confine.RootTemporary
-
 // Path is where the system's programs are found, on a worker and where
 // the daemon runs what it runs itself.
 const Path = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
@@ -192,8 +186,10 @@ func Within(label string, within map[string]string, mise []string, own ...map[st
 // just before the command runs: a repository's mise.toml says what a path holds
 // and what a variable is, and a plugin what its command is given, and
 // nothing either says reaches what confines the action, nor where that is
-// found.
-func command(own map[string]string, given []given, within map[string]string, network bool) (string, error) {
+// found. An action that reaches no network is held to the grid's root
+// (root), which the confiner is told, to run it nowhere else; one that
+// reaches it is held to none.
+func command(own map[string]string, given []given, within map[string]string, network bool, root string) (string, error) {
 	env := owned(own, len(given)+len(within))
 	for _, each := range given {
 		env = append(env, confine.Variable{Name: each.name, Parts: each.parts})
@@ -201,7 +197,10 @@ func command(own map[string]string, given []given, within map[string]string, net
 	for _, name := range sortedNames(within) {
 		env = append(env, confine.Variable{Name: name, Parts: []string{within[name]}})
 	}
-	return confine.Encode(confine.Spec{Home: Home, Temporary: temporary, Network: network, Environment: env})
+	if network {
+		root = ""
+	}
+	return confine.Encode(confine.Spec{Home: Home, Temporary: temporary, Network: network, Root: root, Environment: env})
 }
 
 // asking is how mise is asked for the environment of some tools and of
@@ -209,8 +208,10 @@ func command(own map[string]string, given []given, within map[string]string, net
 // the repository's directory, confined as an action is, with the
 // action's own environment (own), which a repository's mise.toml may
 // build on: the root it ran in, on its first line, then mise's answer.
-func asking(own map[string]string) (string, error) {
-	return confine.Encode(confine.Spec{Home: Home, Temporary: temporary, SayRoot: true, Environment: owned(own, 0)})
+// It reaches no network, so it is held to the grid's root (root) as
+// every such action is.
+func asking(own map[string]string, root string) (string, error) {
+	return confine.Encode(confine.Spec{Home: Home, Temporary: temporary, SayRoot: true, Root: root, Environment: owned(own, 0)})
 }
 
 // owned is what every command an action runs by is first given: the
@@ -269,11 +270,17 @@ type Provisioner struct {
 	Executor exec.Executor
 	// Platform is the platform of the workers the tools are for.
 	Platform map[string]string
-	// Root is the one absolute root the actions held to one run at on
-	// the grid (exec.RootProperty, exec.HeldRoot): an observed action, and
-	// one whose arguments or environment name it (stage). Empty, no action
-	// is held to one.
+	// Root is the one absolute root every action that reaches no network
+	// runs at on the grid (exec.HeldRoot), recorded (exec.Recorded): a
+	// step of a build (stage) and the ask of mise's environment alike.
+	// Empty, no action is held to one.
 	Root string
+
+	// recorded is Platform with what says an action runs at the root,
+	// recorded (exec.Recorded), made once for the run: every action that
+	// reaches no network is sent with it.
+	recorded     map[string]string
+	recordedOnce sync.Once
 
 	// installs are the trees of the tools installed for the run, each
 	// installed once however many actions ask for it at once, and none
@@ -292,6 +299,14 @@ type Provisioner struct {
 	// given are the pins each repository gives an action of some tools,
 	// made once for the run: the run's files do not change under it.
 	given map[string][2][]byte
+}
+
+// Recorded is the platform of every action that reaches no network,
+// which runs at the grid's root, recorded (exec.Recorded): one map for
+// the run, which no action changes.
+func (p *Provisioner) Recorded() map[string]string {
+	p.recordedOnce.Do(func() { p.recorded = exec.Recorded(p.Platform) })
+	return p.recorded
 }
 
 // Join stops whatever the provisioner still has the grid doing and
@@ -411,7 +426,7 @@ func (p *Provisioner) Use(ctx context.Context, action exec.Action, repository st
 		spec = given.fetch
 	}
 	if len(within) > 0 {
-		if spec, err = command(action.Environment, given.given, within, fetch); err != nil {
+		if spec, err = command(action.Environment, given.given, within, fetch, p.Root); err != nil {
 			return exec.Action{}, err
 		}
 	}
@@ -505,7 +520,7 @@ func (p *Provisioner) ask(ctx context.Context, root string, files exec.Files, re
 		if err != nil {
 			return commands{}, err
 		}
-		spec, err := asking(variables)
+		spec, err := asking(variables, p.Root)
 		if err != nil {
 			return commands{}, err
 		}
@@ -517,6 +532,11 @@ func (p *Provisioner) ask(ctx context.Context, root string, files exec.Files, re
 			WorkingDirectory: repository,
 			Arguments:        confine.Arguments(spec, filepath.ToSlash(up), []string{"mise", "env", "--json"}),
 			Platform:         p.Platform,
+		}
+		// It reaches no network, so it runs where every such action does:
+		// at the grid's root, recorded.
+		if p.Root != "" {
+			ask.Platform = p.Recorded()
 		}
 		for at, each := range installs {
 			ask.Held[at] = each
@@ -545,11 +565,11 @@ func (p *Provisioner) ask(ctx context.Context, root string, files exec.Files, re
 			}
 		}
 	}
-	run, err := command(variables, vars, nil, false)
+	run, err := command(variables, vars, nil, false, p.Root)
 	if err != nil {
 		return commands{}, err
 	}
-	fetch, err := command(variables, vars, nil, true)
+	fetch, err := command(variables, vars, nil, true, p.Root)
 	if err != nil {
 		return commands{}, err
 	}

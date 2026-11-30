@@ -25,41 +25,22 @@ const (
 	ObserveVersion  = "v1"
 )
 
-// RootProperty is the platform property that says the one root every
-// action on the grid runs at: part of every action's key, so a grid
-// whose root changes serves nothing made at another.
-const RootProperty = "root"
-
-// HeldRoot is the one root the actions held to one run at on the grid
-// (RootProperty): the worker's fixed action directory beneath its slot's
+// HeldRoot is the one root every action that reaches no network runs at
+// on the grid: the worker's fixed action directory beneath its slot's
 // build directory (/slot/build), which the runner sandbox holds at /slot.
 const HeldRoot = "/slot/build/action/root"
 
-// NamesRoot says whether a command's arguments or environments name a
-// root (HeldRoot) or the temporary directory an action held to it has
-// (temporary): either is the same place only on a worker that runs it
-// there, so such an action is held to the root, and one that runs where
-// no root is fixed is refused.
-func NamesRoot(root, temporary string, arguments []string, environments ...map[string]string) bool {
-	if root == "" {
-		return false
+// Recorded returns the platform of the workers that run an action at the
+// grid's root (HeldRoot) and record what it touches: platform with
+// ObserveProperty. Every action that reaches no network is sent there,
+// whether or not it is looked up by what it touched.
+func Recorded(platform map[string]string) map[string]string {
+	out := maps.Clone(platform)
+	if out == nil {
+		out = map[string]string{}
 	}
-	names := func(value string) bool {
-		return strings.Contains(value, root) || temporary != "" && strings.Contains(value, temporary)
-	}
-	for _, each := range arguments {
-		if names(each) {
-			return true
-		}
-	}
-	for _, environment := range environments {
-		for _, value := range environment {
-			if names(value) {
-				return true
-			}
-		}
-	}
-	return false
+	out[ObserveProperty] = ObserveVersion
+	return out
 }
 
 // Entry is a file as an observed action sees it: its content, and

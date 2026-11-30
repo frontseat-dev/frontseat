@@ -135,26 +135,6 @@ func ForProgram(arguments []string) ([]string, error) {
 	return out, nil
 }
 
-// HeldTo holds a prepared command to a root (Spec.Root): the confiner
-// runs it there alone.
-func HeldTo(arguments []string, root string) ([]string, error) {
-	if len(arguments) < 4 || arguments[0] != Confiner {
-		return nil, errors.New("the command has no confiner")
-	}
-	spec, err := read(arguments[1])
-	if err != nil {
-		return nil, err
-	}
-	spec.Root = root
-	encoded, err := Encode(spec)
-	if err != nil {
-		return nil, err
-	}
-	out := append([]string(nil), arguments...)
-	out[1] = encoded
-	return out, nil
-}
-
 // ProgramLayout validates a prepared program and returns its private writable
 // directories. The worker preserves any prepared files beneath Home.
 func ProgramLayout(arguments []string) (Spec, error) {

@@ -250,7 +250,7 @@ func evaluatedIn(t *testing.T, src Source, plan func(*pluginv1.PlanRequest) *plu
 	}
 	asked := &[]*pluginv1.PlanRequest{}
 	fake := planning{asking: &Answers{}, projects: projects, plan: plan, asked: asked}
-	out, err := evaluate(t.Context(), src, plugins, fake, typev1.Profile_PROFILE_DEVELOPMENT, nil, "", "")
+	out, err := evaluate(t.Context(), src, plugins, fake, typev1.Profile_PROFILE_DEVELOPMENT, nil, "")
 	return out, fake, asked, err
 }
 
@@ -950,22 +950,20 @@ func (a rootTelling) askObserved(ctx context.Context, plugin *pluginhost.Plugin,
 	return a.planning.askObserved(ctx, plugin, view, method, request, response)
 }
 
-// Every plugin is told the one root an action of the grid held to one
-// runs at, and the temporary directory such an action has, from Analyze
-// on, as its Plan is: what it declares names the root where its tool
-// needs where it runs. The control is an evaluation told none, as where
-// nothing runs on a grid, whose Analyze is told none.
+// Every plugin is told the one root every action of the grid runs at
+// from Analyze on, as its Plan is: what it declares names the root where
+// its tool needs where it runs. The control is an evaluation told none,
+// as where nothing runs on a grid, whose Analyze is told none.
 func TestEveryPluginIsToldTheRootFromAnalyzeOn(t *testing.T) {
-	const root, temporary = "/slot/build/action/root", "/tmp/frontseat-root"
-	for name, c := range map[string]struct{ root, temporary string }{
-		"told the root":             {root, temporary},
-		"the control: told no root": {"", ""},
+	for name, root := range map[string]string{
+		"told the root":             "/slot/build/action/root",
+		"the control: told no root": "",
 	} {
 		t.Run(name, func(t *testing.T) {
 			analyzed := &[]*pluginv1.AnalyzeRequest{}
 			fake := rootTelling{planning: planning{asking: &Answers{}, projects: map[string][]*pluginv1.Project{evaluating: {dotnet("app", "App", true)}}, asked: &[]*pluginv1.PlanRequest{}}, mu: &sync.Mutex{}, analyzed: analyzed}
 			plugins := []*pluginhost.Plugin{{Description: &pluginv1.DescribeResponse{Name: evaluating, Interests: []string{"**/*.csproj"}}}}
-			out, err := evaluate(t.Context(), workspaceOf(nil), plugins, fake, typev1.Profile_PROFILE_DEVELOPMENT, nil, c.root, c.temporary)
+			out, err := evaluate(t.Context(), workspaceOf(nil), plugins, fake, typev1.Profile_PROFILE_DEVELOPMENT, nil, root)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -973,12 +971,12 @@ func TestEveryPluginIsToldTheRootFromAnalyzeOn(t *testing.T) {
 				t.Fatal("Analyze was asked nothing")
 			}
 			for _, request := range *analyzed {
-				if got := request.GetContext(); got.GetRoot() != c.root || got.GetTemporary() != c.temporary {
-					t.Errorf("Analyze of %v was told the root %q and the temporary directory %q, want %q and %q", request.GetRoots(), got.GetRoot(), got.GetTemporary(), c.root, c.temporary)
+				if got := request.GetContext().GetRoot(); got != root {
+					t.Errorf("Analyze of %v was told the root %q, want %q", request.GetRoots(), got, root)
 				}
 			}
-			if out.Root != c.root || out.Temporary != c.temporary {
-				t.Errorf("the evaluation holds the root %q and %q, want %q and %q, which its Plans are told", out.Root, out.Temporary, c.root, c.temporary)
+			if out.Root != root {
+				t.Errorf("the evaluation holds the root %q, want %q, which its Plans are told", out.Root, root)
 			}
 		})
 	}
@@ -1012,7 +1010,7 @@ func TestARunAndAReleaseWorkOnWhatAPlanDeclares(t *testing.T) {
 		return grid.run(t.Context(), evaluations)
 	}
 	const program = "//app:" + evaluating + ".run/app"
-	out, err := plannedWhole(t.Context(), workspaceOf(nil), plugins, fake, typev1.Profile_PROFILE_DEVELOPMENT, nil, "/slot/build/action/root", "/tmp/frontseat-root", ran)
+	out, err := plannedWhole(t.Context(), workspaceOf(nil), plugins, fake, typev1.Profile_PROFILE_DEVELOPMENT, nil, "/slot/build/action/root", ran)
 	if err != nil {
 		t.Fatalf("what a run and a release work on was not planned: %v", err)
 	}
@@ -1025,7 +1023,7 @@ func TestARunAndAReleaseWorkOnWhatAPlanDeclares(t *testing.T) {
 	}
 
 	// The control: as Analyze left it, the program is not there.
-	plain, err := evaluate(t.Context(), workspaceOf(nil), plugins, fake, typev1.Profile_PROFILE_DEVELOPMENT, nil, "", "")
+	plain, err := evaluate(t.Context(), workspaceOf(nil), plugins, fake, typev1.Profile_PROFILE_DEVELOPMENT, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}

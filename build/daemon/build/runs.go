@@ -32,7 +32,6 @@ import (
 	"github.com/frontseat-dev/frontseat/build/engine/exec/download"
 	"github.com/frontseat-dev/frontseat/build/engine/exec/program"
 	runexec "github.com/frontseat-dev/frontseat/build/engine/exec/run"
-	"github.com/frontseat-dev/frontseat/build/engine/exec/tools"
 	"github.com/frontseat-dev/frontseat/build/engine/history"
 	"github.com/frontseat-dev/frontseat/build/engine/model"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
@@ -529,7 +528,7 @@ func (rs *builds) work(ctx context.Context, r *run) (code buildv1.ExitCode, fail
 		// What the workspace's projects are made of is planned as a
 		// build's is, from what their evaluations leave: a program a Plan
 		// declares is there, and what it needs is.
-		evaluated, err = evaluate.Planned(evaluating, snapshot, rs.plugins, rs.answers, r.base, entities, exec.HeldRoot, tools.HeldTemporary, rs.evaluations)
+		evaluated, err = evaluate.Planned(evaluating, snapshot, rs.plugins, rs.answers, r.base, entities, exec.HeldRoot, rs.evaluations)
 		evaluation.SetAttributes(attribute.Int("asked", evaluated.Asked), attribute.Int("again", evaluated.Again), attribute.Int("read", snapshot.Hashed()))
 		telemetry.End(evaluation, err)
 		if err == nil {

@@ -444,7 +444,7 @@ func (p *planner) request(ref model.ProjectRef, covering []covers) (*pluginv1.Pl
 	if context == nil {
 		context = &pluginv1.Context{}
 	}
-	context.Root, context.Temporary = p.out.Root, p.out.Temporary
+	context.Root = p.out.Root
 	request := &pluginv1.PlanRequest{Context: context, Root: ref.Root}
 	left := 0
 	touched := map[string]bool{}
@@ -564,7 +564,7 @@ func (p *planner) finish(ctx context.Context) error {
 	if err := assemble(ctx, p.src, p.plugins, p.answers, p.st.assembly, labels, e); err != nil {
 		return err
 	}
-	e.Root, e.Temporary, e.Asked, e.Again, e.planning = p.out.Root, p.out.Temporary, p.out.Asked, p.out.Again, p.out.planning
+	e.Root, e.Asked, e.Again, e.planning = p.out.Root, p.out.Asked, p.out.Again, p.out.planning
 	*p.out = *e
 	return nil
 }
@@ -614,21 +614,20 @@ func (p *planner) unplanned(e *Evaluation) {
 }
 
 // Planned evaluates a workspace as Evaluate does, every plugin told the
-// one root and temporary directory of an action held to the grid's root
-// (Context.root, Context.temporary), and plans each project with an
+// one root every action of the grid runs at (Context.root), and plans each project with an
 // evaluation from what its evaluations left, run on the grid. What a run
 // of a program and a release work on is planned as a build's is, so that
 // a program, an action or a member a Plan declares is there. An
 // evaluation that fails, or a workspace with evaluations and no grid to
 // run them on, fails it by name, as it fails a build. A workspace with
 // no evaluation is Evaluate's, at no cost more.
-func Planned(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers *Answers, profile typev1.Profile, entities []record.Located, root, temporary string, grid Grid) (Evaluation, error) {
-	return plannedWhole(ctx, src, plugins, answers, profile, entities, root, temporary, grid)
+func Planned(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers *Answers, profile typev1.Profile, entities []record.Located, root string, grid Grid) (Evaluation, error) {
+	return plannedWhole(ctx, src, plugins, answers, profile, entities, root, grid)
 }
 
 // plannedWhole is Planned, of whatever answers.
-func plannedWhole(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers asking, profile typev1.Profile, entities []record.Located, root, temporary string, grid Grid) (Evaluation, error) {
-	out, err := evaluate(ctx, src, plugins, answers, profile, entities, root, temporary)
+func plannedWhole(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers asking, profile typev1.Profile, entities []record.Located, root string, grid Grid) (Evaluation, error) {
+	out, err := evaluate(ctx, src, plugins, answers, profile, entities, root)
 	if err != nil || len(out.Evaluations) == 0 {
 		return out, err
 	}

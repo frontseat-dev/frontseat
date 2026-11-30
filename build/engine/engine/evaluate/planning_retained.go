@@ -62,7 +62,7 @@ func (p *retainedEngine) planEvaluations(ctx context.Context, src Source, result
 	}
 	p.reached = nil
 	e := result.evaluation.Clone()
-	e.Root, e.Temporary = p.root, p.temporary
+	e.Root = p.root
 	traced := &keptPlanning{targets: slices.Clone(targets), only: slices.Clone(only), listing: !build, left: map[model.Label][]string{}}
 	tracing := func(ctx context.Context, evaluations []plan.Action) map[model.Label]Evaluated {
 		left := evaluate(ctx, evaluations)

@@ -9,6 +9,16 @@ import (
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 )
 
+// modulesFetch is a fetch with a command of its own: Go's download of a
+// module's dependencies.
+func modulesFetch() plan.Action {
+	return plan.Action{Declared: &pluginv1.Action{
+		Name: "fetch/modules", Kind: &pluginv1.Action_Fetch{Fetch: &pluginv1.Fetch{}},
+		Command: &pluginv1.Command{Arguments: []string{"go", "mod", "download"}},
+		Outputs: []*pluginv1.Output{{Path: "~/go/pkg/mod/"}},
+	}}
+}
+
 // An action that reaches the network, a fetch with a command of its own,
 // is sent to the runner sandboxes whose policy lets them reach it, by the
 // platform property they advertise; an action that reaches nothing is
@@ -16,11 +26,7 @@ import (
 // own name for the property is tenant zero's (network=egress).
 func TestAnActionThatReachesTheNetworkIsSentWhereItMay(t *testing.T) {
 	snapshot := sourcetest.Taken(t, nil)
-	fetch := plan.Action{Declared: &pluginv1.Action{
-		Name: "fetch/modules", Kind: &pluginv1.Action_Fetch{Fetch: &pluginv1.Fetch{}},
-		Command: &pluginv1.Command{Arguments: []string{"go", "mod", "download"}},
-		Outputs: []*pluginv1.Output{{Path: "~/go/pkg/mod/"}},
-	}}
+	fetch := modulesFetch()
 	_, staged := fetching(t, snapshot, fetch)
 	if got := staged.Platform[exec.NetworkProperty]; got != exec.Egress {
 		t.Errorf("a fetch is sent with %s=%q, want %q", exec.NetworkProperty, got, exec.Egress)
