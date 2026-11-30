@@ -12,9 +12,9 @@ import (
 )
 
 // A project whose own tool says what it is made of is planned from what
-// that tool said, run on the grid: the plugin's evaluation prints the
-// project's file, and its Plan, reading what was printed, declares the
-// compile of the file it names (sdk/plugin/examples/evaluating.rs). The
+// that tool said, run on the grid: the plugin's evaluation writes the
+// project's file to the file it leaves, and its Plan, given what was
+// left, declares the compile of the file it names (sdk/plugin/examples/evaluating.rs). The
 // evaluation is no step of the build. The project's file changed to name
 // another file, the build compiles that one: the control that what the
 // compile reads is what the evaluation said, and nothing Analyze said.
@@ -59,7 +59,7 @@ func nonce(spec *scenario) string {
 }
 
 // A project's evaluation runs on a worker of the grid, at the one root
-// every action held to it runs at: what it printed, which says where it
+// every action held to it runs at: what it left, which says where it
 // ran, plans the compile that prints it again. The evaluation is of a
 // file no build before was given, so nothing kept answers it; the
 // compile, the same wherever the evaluation ran, may be.

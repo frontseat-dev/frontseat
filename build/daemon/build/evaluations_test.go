@@ -2,6 +2,9 @@ package build
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"os"
 	"path"
 	"path/filepath"
@@ -10,6 +13,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/frontseat-dev/frontseat/build/engine/engine/evaluate"
 	"github.com/frontseat-dev/frontseat/build/engine/exec"
 	"github.com/frontseat-dev/frontseat/build/engine/exec/tools/toolstest"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
@@ -30,18 +34,24 @@ var evaluatingPlugin = sync.OnceValues(func() ([]*pluginhost.Plugin, error) {
 })
 
 // evaluatingGrid is a grid that runs a project's evaluation as the
-// example's tool would, printing the project's evaluating.txt, and says
-// the worker saw it read what the files it names name (seen); every
-// other action passes. It keeps each action it was asked to run, by
-// label.
+// example's tool would, writing the project's evaluating.txt to the file
+// it leaves, which it holds by its digest, and says the worker saw it
+// read what the files it names name (seen); every other action passes.
+// It keeps each action it was asked to run, by label.
 type evaluatingGrid struct {
 	mu    sync.Mutex
 	asked map[string]exec.Action
+	// held are the files evaluations left, by digest.
+	held map[string][]byte
 	// seen are the files of its repository the worker saw an evaluation
 	// read, beside its project's evaluating.txt, by the evaluation's
 	// project; and unrecorded says it kept no record of what any read.
 	seen       map[string][]string
 	unrecorded bool
+	// claims, where it is set, is how many bytes the grid says the file
+	// an evaluation left holds; and brought counts the files it brought.
+	claims  int64
+	brought int
 }
 
 func (g *evaluatingGrid) Execute(_ context.Context, action exec.Action) (exec.Result, error) {
@@ -65,7 +75,22 @@ func (g *evaluatingGrid) Execute(_ context.Context, action exec.Action) (exec.Re
 	if err != nil {
 		return exec.Result{}, err
 	}
-	result := exec.Result{Stdout: printed}
+	sum := sha256.Sum256(printed)
+	digest := hex.EncodeToString(sum[:])
+	g.mu.Lock()
+	if g.held == nil {
+		g.held = map[string][]byte{}
+	}
+	g.held[digest] = printed
+	g.mu.Unlock()
+	result := exec.Result{Outputs: map[string]exec.Held{}}
+	for _, output := range action.Outputs {
+		size := int64(len(printed))
+		if g.claims != 0 {
+			size = g.claims
+		}
+		result.Outputs[output] = exec.Held{Digest: exec.Digest{Hash: digest, Size: size}}
+	}
 	if !g.unrecorded {
 		observation := &exec.Observation{Files: map[string]exec.Entry{path.Join(project, "evaluating.txt"): {}}}
 		for _, file := range g.seen[project] {
@@ -74,6 +99,25 @@ func (g *evaluatingGrid) Execute(_ context.Context, action exec.Action) (exec.Re
 		result.Observation = observation
 	}
 	return result, nil
+}
+
+// Materialize writes a file an evaluation left, as the grid brings it.
+func (g *evaluatingGrid) Materialize(_ context.Context, held exec.Held, into string) error {
+	g.mu.Lock()
+	content, there := g.held[held.Digest.Hash]
+	g.brought++
+	g.mu.Unlock()
+	if !there {
+		return fmt.Errorf("the grid holds nothing of %s", held.Digest.Hash)
+	}
+	return os.WriteFile(into, content, 0o644)
+}
+
+// bringing is how many files the grid has brought.
+func (g *evaluatingGrid) bringing() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.brought
 }
 
 // staged is what the grid was asked to run of an action.
@@ -223,6 +267,35 @@ func TestAPlansRequirementOfASiblingIsHeldToWhatItsEvaluationRead(t *testing.T) 
 			}
 			if c.exit == exitInternal && strings.Contains(ended.GetFailure(), "evaluating.txt") {
 				t.Errorf("a grid that kept no record blames the plugin's file: %q", ended.GetFailure())
+			}
+		})
+	}
+}
+
+// A file an evaluation left that is larger than a Plan is given
+// (evaluate.EvaluatedAtMost) is not brought from the grid: the build
+// fails, naming the project and how much was left, and nothing is cut.
+// The control is a file of exactly as much, brought and planned from.
+func TestAnEvaluationsFileLargerThanAPlanIsGivenIsNotBrought(t *testing.T) {
+	for name, c := range map[string]struct {
+		claims int64
+		fails  string
+	}{
+		"a file of 16 MiB and a byte":   {evaluate.EvaluatedAtMost + 1, "16777217 bytes"},
+		"the control: a file of 16 MiB": {evaluate.EvaluatedAtMost, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			grid := &evaluatingGrid{claims: c.claims}
+			daemon := evaluatingCheckout(t, map[string]string{"app/evaluating.txt": "build first.txt\n", "app/first.txt": "first\n"}, false, grid)
+			ended := builtOf(t, daemon, "app/")
+			if c.fails == "" {
+				if grid.bringing() != 1 {
+					t.Errorf("the control: the grid brought %d files, want the one the evaluation left", grid.bringing())
+				}
+				return
+			}
+			if ended.GetExitCode() != exitBuildFailure || !strings.Contains(ended.GetFailure(), c.fails) || !strings.Contains(ended.GetFailure(), "app") || !strings.Contains(ended.GetFailure(), "16 MiB") || grid.bringing() != 0 {
+				t.Errorf("the build ended %s: %q, the grid bringing %d files; want it failed saying %q and 16 MiB of app, nothing brought", ended.GetExitCode(), ended.GetFailure(), grid.bringing(), c.fails)
 			}
 		})
 	}

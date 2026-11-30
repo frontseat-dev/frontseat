@@ -12,15 +12,6 @@ import (
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 )
 
-// EvaluationReadAtMost is the most bytes of what an evaluation left a
-// plugin takes in one read (HostService.ReadEvaluation), and
-// EvaluationAtMost the most an evaluation may leave: a plugin reads it in
-// runs, as a module has 256 MiB of memory in all.
-const (
-	EvaluationReadAtMost = 4 << 20
-	EvaluationAtMost     = 64 << 20
-)
-
 // IsEvaluation reports whether an action asks its project's own tool what
 // the project is made of (pluginv1.Evaluate).
 func IsEvaluation(action *pluginv1.Action) bool { return action.GetEvaluate() != nil }
@@ -91,10 +82,10 @@ func checkObserved(action *pluginv1.Action) error {
 // checkEvaluation holds an evaluation to what one is: given the whole
 // repository and what a fetch of its project left, and nothing else
 // another action leaves nor anything its project is handed; leaving one
-// file beneath its project that it is sure to leave, or what it prints,
-// for its own project, and one for each other project it covers, each
-// covered once. Whether a covered project is one the plugin found is
-// known once every project of the repository is (evaluate).
+// file beneath its project that it is sure to leave for its own
+// project, and one for each other project it covers, each covered once.
+// Whether a covered project is one the plugin found is known once every
+// project of the repository is (evaluate).
 func checkEvaluation(project *pluginv1.Project, action *pluginv1.Action) error {
 	n := action.GetName()
 	what := "the evaluation " + n
@@ -157,10 +148,8 @@ func checkEvaluation(project *pluginv1.Project, action *pluginv1.Action) error {
 		}
 	}
 	switch {
-	case evaluate.GetStdout() && own > 0:
-		return fmt.Errorf("%s leaves what it prints for its project, and declares an output for it", what)
-	case !evaluate.GetStdout() && own == 0:
-		return fmt.Errorf("%s leaves nothing for its project", what)
+	case own == 0:
+		return fmt.Errorf("%s leaves nothing for its project: it leaves a file for it, which its Plan is given", what)
 	case own > 1:
 		return fmt.Errorf("%s leaves more than one file for its project: one is read by its Plan", what)
 	}
@@ -168,12 +157,8 @@ func checkEvaluation(project *pluginv1.Project, action *pluginv1.Action) error {
 }
 
 // EvaluationLeaves is the output an evaluation leaves for its own
-// project: its one output no project it covers is left, or "" where it
-// leaves what it prints.
+// project: its one output no project it covers is left.
 func EvaluationLeaves(action *pluginv1.Action) string {
-	if action.GetEvaluate().GetStdout() {
-		return ""
-	}
 	for _, output := range action.GetOutputs() {
 		if !slices.ContainsFunc(action.GetEvaluate().GetCovers(), func(c *pluginv1.Coverage) bool { return c.GetOutput() == output.GetPath() }) {
 			return output.GetPath()
@@ -200,7 +185,6 @@ func leaverOf(project *pluginv1.Project, named string) *pluginv1.Action {
 	}
 	return nil
 }
-
 
 // CheckPlan holds a Plan answer to the contract, for the project Analyze
 // found that it was asked of, and returns the project as it then is:

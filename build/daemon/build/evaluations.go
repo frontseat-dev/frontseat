@@ -26,18 +26,17 @@ import (
 
 // evaluationEnded is how an evaluation ended on the grid, as the runner says it.
 type evaluationEnded struct {
-	result         *buildv1.ActionResult
-	stdout, stderr []byte
-	touched        *exec.Observation
-	left           map[string]exec.Held
+	result  *buildv1.ActionResult
+	stderr  []byte
+	touched *exec.Observation
+	left    map[string]exec.Held
 }
 
 // evaluations runs a workspace's evaluations on the grid, as a run runs
 // its actions, with what each needs of the actions given (a fetch), over
 // the snapshot of the workspace's files a request reads, and says what
-// each left: what it printed, or the file it leaves for its own project,
-// and the file it leaves for each project it covers, each read whole
-// from the grid. One that did not pass, or did not run, failed, and says
+// each left: the file it leaves for its own project, and the file it
+// leaves for each project it covers, each read whole from the grid. One that did not pass, or did not run, failed, and says
 // why with the end of what it printed to standard error; nothing of it is
 // kept (evaluate.Evaluated). What the worker saw it read of its own
 // repository is said too (Evaluated.Touched): what a Plan's requirements
@@ -61,7 +60,7 @@ func (rs *builds) evaluations(ctx context.Context, src evaluate.Source, actions,
 		Evaluated: func(action plan.Action, result *buildv1.ActionResult, done exec.Result, left map[string]exec.Held) {
 			mu.Lock()
 			defer mu.Unlock()
-			ended[action.Label] = evaluationEnded{result: result, stdout: done.Stdout, stderr: done.Stderr, touched: done.Observation, left: left}
+			ended[action.Label] = evaluationEnded{result: result, stderr: done.Stderr, touched: done.Observation, left: left}
 		},
 	}
 	quiet := runexec.Events{
@@ -103,22 +102,17 @@ func (rs *builds) evaluated(ctx context.Context, tree source.Tree, evaluation pl
 		if !there {
 			return nil, fmt.Errorf("it left no %s", output)
 		}
+		// What its Plan could not be given is not brought.
 		if held.Digest.Size > evaluate.EvaluatedAtMost {
-			return nil, fmt.Errorf("it left %d bytes in %s, more than the 64 MiB a plugin reads; nothing is cut", held.Digest.Size, output)
+			return nil, fmt.Errorf("it left %d bytes in %s, more than the %d (16 MiB) a Plan is given; nothing is cut", held.Digest.Size, output, evaluate.EvaluatedAtMost)
 		}
 		return rs.brought(ctx, held)
 	}
-	var left evaluate.Evaluated
-	if evaluation.Declared.GetEvaluate().GetStdout() {
-		left.Content = ended.stdout
-	} else {
-		content, err := read(pluginhost.EvaluationLeaves(evaluation.Declared))
-		if err != nil {
-			return evaluate.Evaluated{Failed: err}
-		}
-		left.Content = content
+	content, err := read(pluginhost.EvaluationLeaves(evaluation.Declared))
+	if err != nil {
+		return evaluate.Evaluated{Failed: err}
 	}
-	left.SHA256 = digest(left.Content)
+	left := evaluate.Evaluated{Content: content, SHA256: digest(content)}
 	// What it touched is what a Plan's requirements of its repository are
 	// held to: a grid that kept no record of it ran it unobserved, which
 	// is the grid's failure and no mistake of the plugin's.

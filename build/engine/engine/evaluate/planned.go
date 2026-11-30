@@ -21,10 +21,11 @@ import (
 	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
 )
 
-// EvaluatedAtMost is the most an evaluation may leave, which a plugin
-// reads whole through the host: more fails the build by name, and
-// nothing is cut.
-const EvaluatedAtMost = pluginhost.EvaluationAtMost
+// EvaluatedAtMost is the most the evaluations that cover a project may
+// leave for it in all, which its Plan is given whole in its request
+// (EvaluationResult.content): more fails the build by name, and nothing
+// is cut.
+const EvaluatedAtMost = 16 << 20
 
 // Evaluated is what an evaluation left: the bytes of its one file, whole,
 // and their sha256, as the grid holds the file by; or why it failed.
@@ -484,7 +485,7 @@ func (p *planner) plan(ctx context.Context, fresh *Evaluation) (bool, error) {
 		if len(covering) == 0 || slices.ContainsFunc(covering, func(c covers) bool { return p.due(c.evaluation) }) {
 			continue
 		}
-		request, left, touched, err := p.request(ref, covering)
+		request, touched, err := p.request(ref, covering)
 		if err != nil {
 			if p.listing && errors.As(err, new(*failedEvaluation)) {
 				p.failed[ref] = err.Error()
@@ -492,14 +493,16 @@ func (p *planner) plan(ctx context.Context, fresh *Evaluation) (bool, error) {
 			}
 			return false, err
 		}
-		encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(request)
+		// What was asked is kept by its digests, not its files: a
+		// project's evaluations may leave it 16 MiB.
+		encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(keyOf(request))
 		if err != nil {
 			return false, err
 		}
 		if before := p.plans[ref]; before != nil && bytes.Equal(before.request, encoded) {
 			continue
 		}
-		answer, err := p.ask(ctx, ref, request, left)
+		answer, err := p.ask(ctx, ref, request)
 		if err != nil {
 			return false, err
 		}
@@ -525,9 +528,9 @@ type failedEvaluation struct{ *model.Mistake }
 func (f *failedEvaluation) Unwrap() error { return f.Mistake }
 
 // request is what Plan is asked of a project: the files the evaluations
-// that cover it left for it, by their digests, what each holds, and the
-// files they were seen to read.
-func (p *planner) request(ref model.ProjectRef, covering []covers) (*pluginv1.PlanRequest, map[string][]byte, map[string]bool, error) {
+// that cover it left for it, whole, with their digests, at most
+// EvaluatedAtMost of them in all; and the files they were seen to read.
+func (p *planner) request(ref model.ProjectRef, covering []covers) (*pluginv1.PlanRequest, map[string]bool, error) {
 	found := p.st.projects[ref]
 	context := proto.CloneOf(found.context)
 	if context == nil {
@@ -535,7 +538,7 @@ func (p *planner) request(ref model.ProjectRef, covering []covers) (*pluginv1.Pl
 	}
 	context.Root, context.Temporary = p.out.Root, p.out.Temporary
 	request := &pluginv1.PlanRequest{Context: context, Root: ref.Root}
-	left := map[string][]byte{}
+	left := 0
 	touched := map[string]bool{}
 	at := path.Join(ref.Repository, ref.Root)
 	if at == "" {
@@ -547,10 +550,10 @@ func (p *planner) request(ref model.ProjectRef, covering []covers) (*pluginv1.Pl
 	for _, each := range covering {
 		had := p.ran[each.evaluation.Label].left
 		if had.Failed != nil && had.Unrun {
-			return nil, nil, nil, fmt.Errorf("the project at %s cannot be planned: its evaluation %s could not be run on the grid: %w", at, each.evaluation.Label, had.Failed)
+			return nil, nil, fmt.Errorf("the project at %s cannot be planned: its evaluation %s could not be run on the grid: %w", at, each.evaluation.Label, had.Failed)
 		}
 		if had.Failed != nil {
-			return nil, nil, nil, failing("its evaluation %s failed: %v", each.evaluation.Label, had.Failed)
+			return nil, nil, failing("its evaluation %s failed: %v", each.evaluation.Label, had.Failed)
 		}
 		for _, file := range had.Touched {
 			touched[file] = true
@@ -559,27 +562,42 @@ func (p *planner) request(ref model.ProjectRef, covering []covers) (*pluginv1.Pl
 		if each.shard != "" {
 			file = had.Shards[each.shard]
 		}
-		switch {
-		case file.SHA256 == "":
-			return nil, nil, nil, failing("its evaluation %s left nothing for it", each.evaluation.Label)
-		case len(file.Content) > EvaluatedAtMost:
-			return nil, nil, nil, failing("its evaluation %s left %d bytes for it, more than the 64 MiB a plugin reads; nothing is cut", each.evaluation.Label, len(file.Content))
+		if file.SHA256 == "" {
+			return nil, nil, failing("its evaluation %s left nothing for it", each.evaluation.Label)
 		}
-		left[file.SHA256] = file.Content
+		left += len(file.Content)
 		request.Evaluations = append(request.Evaluations, &pluginv1.EvaluationResult{
-			Root: each.evaluation.ProjectRoot, Action: each.evaluation.Name(), Sha256: file.SHA256, Size: uint64(len(file.Content)),
+			Root: each.evaluation.ProjectRoot, Action: each.evaluation.Name(), Sha256: file.SHA256, Size: uint64(len(file.Content)), Content: file.Content,
 		})
 	}
-	return request, left, touched, nil
+	if left > EvaluatedAtMost {
+		return nil, nil, failing("its evaluations left %d bytes for it, more than the %d (16 MiB) its Plan is given; nothing is cut", left, EvaluatedAtMost)
+	}
+	return request, touched, nil
+}
+
+// keyOf is a Plan request as it is kept and known by: each file an
+// evaluation left by its digest alone, not its content, which the
+// digest says. Any other request is itself.
+func keyOf(request proto.Message) proto.Message {
+	planning, ok := request.(*pluginv1.PlanRequest)
+	if !ok {
+		return request
+	}
+	keyed := &pluginv1.PlanRequest{Context: planning.GetContext(), Root: planning.GetRoot()}
+	for _, each := range planning.GetEvaluations() {
+		keyed.Evaluations = append(keyed.Evaluations, &pluginv1.EvaluationResult{Root: each.GetRoot(), Action: each.GetAction(), Sha256: each.GetSha256(), Size: each.GetSize()})
+	}
+	return keyed
 }
 
 // ask asks a project's plugin to plan it.
-func (p *planner) ask(ctx context.Context, ref model.ProjectRef, request *pluginv1.PlanRequest, left map[string][]byte) (*pluginv1.PlanResponse, error) {
+func (p *planner) ask(ctx context.Context, ref model.ProjectRef, request *pluginv1.PlanRequest) (*pluginv1.PlanResponse, error) {
 	plugin := pluginhost.Named(p.st.plugins, ref.Plugin)
 	if plugin == nil {
 		return nil, fmt.Errorf("plugin %s, which found %s, is not loaded", ref.Plugin, ref)
 	}
-	view := repositoryView{source: evaluatedSource{Source: p.src, left: left}, repository: ref.Repository}
+	view := repositoryView{source: p.src, repository: ref.Repository}
 	answer := &pluginv1.PlanResponse{}
 	_, reads, err := p.answers.askObserved(ctx, plugin, view, "Plan", request, answer)
 	switch {
@@ -805,28 +823,6 @@ func (p *planner) unplanned(e *Evaluation) {
 			}
 		}
 	}
-}
-
-// evaluatedSource is a source with what evaluations left beside it: what
-// a plugin reads while it answers Plan (pluginhost.Evaluations).
-type evaluatedSource struct {
-	Source
-	left map[string][]byte
-}
-
-// Evaluation implements pluginhost.Evaluations.
-func (s evaluatedSource) Evaluation(sha256 string) ([]byte, bool) {
-	content, found := s.left[sha256]
-	return content, found
-}
-
-// Evaluation implements pluginhost.Evaluations for a plugin's view of a
-// repository, where its source holds what evaluations left.
-func (v repositoryView) Evaluation(sha256 string) ([]byte, bool) {
-	if left, ok := v.source.(pluginhost.Evaluations); ok {
-		return left.Evaluation(sha256)
-	}
-	return nil, false
 }
 
 // Planned evaluates a workspace as Evaluate does, every plugin told the

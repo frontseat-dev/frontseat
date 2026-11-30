@@ -77,9 +77,6 @@ func TestAnEvaluationIsHeldToWhatAnEvaluationIs(t *testing.T) {
 		change func(*pluginv1.Action)
 		says   string
 	}{
-		"what it prints, and an output": {func(a *pluginv1.Action) {
-			a.Kind = &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Stdout: true}}
-		}, `the evaluation evaluate leaves what it prints for its project, and declares an output for it`},
 		"covering its own project": {covers(&pluginv1.Coverage{Root: "app", Output: "obj/app.json"}),
 			`the evaluation evaluate covers its own project app`},
 		"covering what is no directory of the repository": {covers(&pluginv1.Coverage{Root: "../elsewhere", Output: "obj/elsewhere.json"}),
@@ -111,10 +108,6 @@ func TestAnEvaluationIsHeldToWhatAnEvaluationIs(t *testing.T) {
 	}
 	for name, change := range map[string]func(*pluginv1.Action){
 		"the control: an evaluation that leaves a file": func(*pluginv1.Action) {},
-		"the control: an evaluation of what it prints": func(a *pluginv1.Action) {
-			a.Outputs = nil
-			a.Kind = &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Stdout: true}}
-		},
 	} {
 		if err := CheckAnalysis("dotnet", []string{"app"}, analysis(change)); err != nil {
 			t.Errorf("%s: refused, %v", name, err)

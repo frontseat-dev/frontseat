@@ -353,15 +353,6 @@ func (p *Plugin) Call(ctx context.Context, src Source, method string, request, r
 		return nil, unanswered("%w", err)
 	}
 	state := &callState{source: src}
-	// Plan alone is given what evaluations left, and only what its
-	// request names.
-	if planned, ok := request.(*pluginv1.PlanRequest); ok && method == "Plan" {
-		state.named = make(map[string]bool, len(planned.GetEvaluations()))
-		for _, each := range planned.GetEvaluations() {
-			state.named[each.GetSha256()] = true
-		}
-		state.left, _ = src.(Evaluations)
-	}
 	ctx = context.WithValue(ctx, callKey{}, state)
 
 	stderr := &printed{}

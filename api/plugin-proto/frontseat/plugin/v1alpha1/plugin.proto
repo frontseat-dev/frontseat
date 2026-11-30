@@ -932,14 +932,14 @@ message Publish {
 // told (Context.platforms), each a piece of its own.
 //
 // What it leaves is one file for its own project, and one for each
-// project it covers: an output, beneath its project and not in its
-// home, that it is sure to leave; or, for its own project, where it says
-// so (stdout), what it printed to its standard output, as MSBuild prints
-// what -getProperty and -getItem ask for, with what it printed to its
-// standard error shown where it fails. Each project's Plan is told the
-// sha256 and size of its own file alone, and reads it through the host
-// (HostService.ReadEvaluation), at most 64 MiB. One that leaves more
-// fails the build, naming its project and how much it left; nothing is
+// project it covers: each an output, beneath its project and not in its
+// home, that it is sure to leave. A tool that prints what it says, as
+// MSBuild prints what -getProperty and -getItem ask for, has it written
+// to its file by its command; what it printed to its standard error is
+// shown where it fails. Each project's Plan is given the files left for
+// it alone, whole, in its request (EvaluationResult.content), at most 16
+// MiB (16777216 bytes) of them in all. Where they hold more, the build
+// fails, naming the project and how much was left for it; nothing is
 // cut. Its tool says there what it made of the project, in whatever form
 // the plugin reads.
 //
@@ -959,12 +959,8 @@ message Evaluate {
   // whose root declares it. Each is a project the same plugin found in
   // the repository, other than the one that declares it, named once. A
   // project is covered by its own evaluations and by those that name it
-  // here, and its Plan is told each one's file for it.
+  // here, and its Plan is given each one's file for it.
   repeated Coverage covers = 1;
-  // Stdout says what it leaves for its own project is what it printed to
-  // its standard output, in place of an output. What it printed is kept
-  // as an output is.
-  bool stdout = 2;
 }
 
 // Coverage is a project an evaluation covers, and the file it leaves for
@@ -1098,8 +1094,8 @@ message PlanRequest {
   repeated EvaluationResult evaluations = 3;
 }
 
-// EvaluationResult is the file an evaluation left, by its digest: the
-// plugin reads it through the host (HostService.ReadEvaluation).
+// EvaluationResult is the file an evaluation left for the project, whole,
+// with its digest.
 message EvaluationResult {
   // Root is the directory of the project that declares the evaluation,
   // relative to the repository.
@@ -1107,11 +1103,15 @@ message EvaluationResult {
   // Action is the evaluation's name in that project: "evaluate".
   string action = 2;
   // Sha256 is the hex sha256 of the file: the digest the grid keeps it
-  // by. The host keeps a Plan answer by the request it answers, so a
-  // request with the same digests is answered from what it kept.
+  // by. The host keeps a Plan answer by the request it answers, the
+  // file known by this digest, so a request with the same digests is
+  // answered from what it kept.
   string sha256 = 3;
   // Size is how many bytes the file holds.
   uint64 size = 4;
+  // Content is the file, whole. The files of one request hold at most
+  // 16 MiB (16777216 bytes) in all.
+  bytes content = 5;
 }
 
 // PlanResponse is what a project's evaluations say of it, added to what

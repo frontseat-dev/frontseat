@@ -264,22 +264,15 @@ impl Action {
     /// what the project is made of, for [`crate::Plugin::plan`] to read,
     /// and is no step of a build. It is observed, given the whole
     /// repository and what a fetch of its project left, and leaves one
-    /// file for its project ([`Output::required`]), or what it prints
-    /// ([`Action::printed`]). Name it [`crate::kinds::EVALUATE`].
+    /// file for its project ([`Output::required`]): a tool that prints
+    /// what it says has its command write it there. Name it
+    /// [`crate::kinds::EVALUATE`].
     #[must_use]
     pub fn evaluate(mut self) -> Self {
         if !matches!(self.kind, Some(ActionKind::Evaluate(_))) {
             self.kind = Some(ActionKind::Evaluate(Evaluate::default()));
         }
         self.observed = true;
-        self
-    }
-
-    /// The same evaluation, leaving for its project what its tool prints
-    /// to standard output, as MSBuild prints what `-getProperty` asks.
-    #[must_use]
-    pub fn printed(mut self) -> Self {
-        self.evaluation().stdout = true;
         self
     }
 
@@ -298,7 +291,7 @@ impl Action {
     }
 
     /// What the action says as an evaluation, where it is one: the
-    /// projects it covers, and whether it leaves what it prints.
+    /// projects it covers.
     pub fn as_evaluation(&self) -> Option<&Evaluate> {
         match &self.kind {
             Some(ActionKind::Evaluate(evaluate)) => Some(evaluate),
