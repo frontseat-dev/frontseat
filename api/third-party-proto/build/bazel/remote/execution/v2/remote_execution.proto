@@ -32,7 +32,6 @@ option java_outer_classname = "RemoteExecutionProto";
 option java_package = "build.bazel.remote.execution.v2";
 option objc_class_prefix = "REX";
 
-
 // The Remote Execution API is used to execute an
 // [Action][build.bazel.remote.execution.v2.Action] on the remote
 // workers.
@@ -116,7 +115,10 @@ service Execution {
   // multiple times, potentially in parallel. These redundant executions MAY
   // continue to run, even if the operation is completed.
   rpc Execute(ExecuteRequest) returns (stream google.longrunning.Operation) {
-    option (google.api.http) = { post: "/v2/{instance_name=**}/actions:execute" body: "*" };
+    option (google.api.http) = {
+      post: "/v2/{instance_name=**}/actions:execute"
+      body: "*"
+    };
   }
 
   // Wait for an execution operation to complete. When the client initially
@@ -134,7 +136,10 @@ service Execution {
   //   Operations API DeleteOperation method and it was called for the current
   //   execution. The client should call `Execute` to retry.
   rpc WaitExecution(WaitExecutionRequest) returns (stream google.longrunning.Operation) {
-    option (google.api.http) = { post: "/v2/{name=operations/**}:waitExecution" body: "*" };
+    option (google.api.http) = {
+      post: "/v2/{name=operations/**}:waitExecution"
+      body: "*"
+    };
   }
 }
 
@@ -168,7 +173,7 @@ service ActionCache {
   //
   // * `NOT_FOUND`: The requested `ActionResult` is not in the cache.
   rpc GetActionResult(GetActionResultRequest) returns (ActionResult) {
-    option (google.api.http) = { get: "/v2/{instance_name=**}/actionResults/{action_digest.hash}/{action_digest.size_bytes}" };
+    option (google.api.http) = {get: "/v2/{instance_name=**}/actionResults/{action_digest.hash}/{action_digest.size_bytes}"};
   }
 
   // Upload a new execution result.
@@ -191,7 +196,10 @@ service ActionCache {
   // * `RESOURCE_EXHAUSTED`: There is insufficient storage space to add the
   //   entry to the cache.
   rpc UpdateActionResult(UpdateActionResultRequest) returns (ActionResult) {
-    option (google.api.http) = { put: "/v2/{instance_name=**}/actionResults/{action_digest.hash}/{action_digest.size_bytes}" body: "action_result" };
+    option (google.api.http) = {
+      put: "/v2/{instance_name=**}/actionResults/{action_digest.hash}/{action_digest.size_bytes}"
+      body: "action_result"
+    };
   }
 }
 
@@ -358,7 +366,10 @@ service ContentAddressableStorage {
   //
   // There are no method-specific errors.
   rpc FindMissingBlobs(FindMissingBlobsRequest) returns (FindMissingBlobsResponse) {
-    option (google.api.http) = { post: "/v2/{instance_name=**}/blobs:findMissing" body: "*" };
+    option (google.api.http) = {
+      post: "/v2/{instance_name=**}/blobs:findMissing"
+      body: "*"
+    };
   }
 
   // Upload many blobs at once.
@@ -386,7 +397,10 @@ service ContentAddressableStorage {
   // [Digest][build.bazel.remote.execution.v2.Digest] does not match the
   // provided data.
   rpc BatchUpdateBlobs(BatchUpdateBlobsRequest) returns (BatchUpdateBlobsResponse) {
-    option (google.api.http) = { post: "/v2/{instance_name=**}/blobs:batchUpdate" body: "*" };
+    option (google.api.http) = {
+      post: "/v2/{instance_name=**}/blobs:batchUpdate"
+      body: "*"
+    };
   }
 
   // Download many blobs at once.
@@ -410,7 +424,10 @@ service ContentAddressableStorage {
   // Every error on individual read will be returned in the corresponding digest
   // status.
   rpc BatchReadBlobs(BatchReadBlobsRequest) returns (BatchReadBlobsResponse) {
-    option (google.api.http) = { post: "/v2/{instance_name=**}/blobs:batchRead" body: "*" };
+    option (google.api.http) = {
+      post: "/v2/{instance_name=**}/blobs:batchRead"
+      body: "*"
+    };
   }
 
   // Fetch the entire directory tree rooted at a node.
@@ -437,7 +454,7 @@ service ContentAddressableStorage {
   //
   // * `NOT_FOUND`: The requested tree root is not present in the CAS.
   rpc GetTree(GetTreeRequest) returns (stream GetTreeResponse) {
-    option (google.api.http) = { get: "/v2/{instance_name=**}/blobs/{root_digest.hash}/{root_digest.size_bytes}:getTree" };
+    option (google.api.http) = {get: "/v2/{instance_name=**}/blobs/{root_digest.hash}/{root_digest.size_bytes}:getTree"};
   }
 
   // SplitBlob retrieves information about how a blob is split into chunks.
@@ -497,7 +514,7 @@ service ContentAddressableStorage {
   // * `RESOURCE_EXHAUSTED`: There is insufficient disk quota to store the blob
   //   chunks.
   rpc SplitBlob(SplitBlobRequest) returns (SplitBlobResponse) {
-    option (google.api.http) = { get: "/v2/{instance_name=**}/blobs/{blob_digest.hash}/{blob_digest.size_bytes}:splitBlob" };
+    option (google.api.http) = {get: "/v2/{instance_name=**}/blobs/{blob_digest.hash}/{blob_digest.size_bytes}:splitBlob"};
   }
 
   // SpliceBlob tells the CAS how chunks can compose a blob.
@@ -556,7 +573,10 @@ service ContentAddressableStorage {
   //   call [SplitBlob][build.bazel.remote.execution.v2.ContentAddressableStorage.SplitBlob]
   //   to check what chunk mapping the server is using.
   rpc SpliceBlob(SpliceBlobRequest) returns (SpliceBlobResponse) {
-    option (google.api.http) = { post: "/v2/{instance_name=**}/blobs:spliceBlob" body: "*" };
+    option (google.api.http) = {
+      post: "/v2/{instance_name=**}/blobs:spliceBlob"
+      body: "*"
+    };
   }
 }
 
@@ -578,9 +598,7 @@ service Capabilities {
   //
   // There are no method-specific errors.
   rpc GetCapabilities(GetCapabilitiesRequest) returns (ServerCapabilities) {
-    option (google.api.http) = {
-      get: "/v2/{instance_name=**}/capabilities"
-    };
+    option (google.api.http) = {get: "/v2/{instance_name=**}/capabilities"};
   }
 }
 
@@ -741,7 +759,7 @@ message Command {
   // to execution, even if they are not explicitly part of the input root.
   //
   // DEPRECATED since v2.1: Use `output_paths` instead.
-  repeated string output_files = 3 [ deprecated = true ];
+  repeated string output_files = 3 [deprecated = true];
 
   // A list of the output directories that the client expects to retrieve from
   // the action. Only the listed directories will be returned (an entire
@@ -772,7 +790,7 @@ message Command {
   // if they are not explicitly part of the input root.
   //
   // DEPRECATED since 2.1: Use `output_paths` instead.
-  repeated string output_directories = 4 [ deprecated = true ];
+  repeated string output_directories = 4 [deprecated = true];
 
   // A list of the output paths that the client expects to retrieve from the
   // action. Only the listed paths will be returned to the client as output.
@@ -812,7 +830,7 @@ message Command {
   // DEPRECATED as of v2.2: platform properties are now specified directly in
   // the action. See documentation note in the
   // [Action][build.bazel.remote.execution.v2.Action] for migration.
-  Platform platform = 5 [ deprecated = true ];
+  Platform platform = 5 [deprecated = true];
 
   // The working directory, relative to the input root, for the command to run
   // in. It must be a directory which exists in the input tree. If it is left
@@ -1000,11 +1018,11 @@ message Directory {
 // responsible for specifying the property `name`s that it accepts. If
 // permitted by the server, the same `name` may occur multiple times.
 message NodeProperty {
-    // The property name.
-    string name = 1;
+  // The property name.
+  string name = 1;
 
-    // The property value.
-    string value = 2;
+  // The property value.
+  string value = 2;
 }
 
 // Node properties for [FileNodes][build.bazel.remote.execution.v2.FileNode],
@@ -1215,7 +1233,7 @@ message ActionResult {
   //
   // DEPRECATED as of v2.1. Servers that wish to be compatible with v2.0 API
   // should still populate this field in addition to `output_symlinks`.
-  repeated OutputSymlink output_file_symlinks = 10 [ deprecated = true ];
+  repeated OutputSymlink output_file_symlinks = 10 [deprecated = true];
 
   // New in v2.1: this field will only be populated if the command
   // `output_paths` field was used, and not the pre v2.1 `output_files` or
@@ -1315,7 +1333,7 @@ message ActionResult {
   //
   // DEPRECATED as of v2.1. Servers that wish to be compatible with v2.0 API
   // should still populate this field in addition to `output_symlinks`.
-  repeated OutputSymlink output_directory_symlinks = 11 [ deprecated = true ];
+  repeated OutputSymlink output_directory_symlinks = 11 [deprecated = true];
 
   // The exit code of the command.
   int32 exit_code = 4;
