@@ -72,21 +72,23 @@ func (v *versionsRead) same(ctx context.Context, src Source, repository string) 
 	if !ok || !tells {
 		return false, nil
 	}
+	// Whether the repository is versioned at all first: one that has
+	// become a checkout, or is one no longer, is given otherwise whatever
+	// else it says.
+	ignored, err := told.Ignored(ctx, repository)
+	switch {
+	case errors.Is(err, source.ErrUnversioned):
+		return v.unversioned, nil
+	case err != nil:
+		return false, err
+	case v.unversioned:
+		return false, nil
+	case v.askedIgnore && !slices.Equal(ignored, v.ignored):
+		return false, nil
+	}
 	for file, was := range v.tracked {
 		is, err := versioned.Tracked(ctx, repository, file)
-		if errors.Is(err, source.ErrUnversioned) {
-			return v.unversioned, nil
-		}
 		if err != nil || is != was {
-			return false, err
-		}
-	}
-	if v.askedIgnore {
-		ignored, err := told.Ignored(ctx, repository)
-		if errors.Is(err, source.ErrUnversioned) {
-			return v.unversioned, nil
-		}
-		if err != nil || !slices.Equal(ignored, v.ignored) {
 			return false, err
 		}
 	}

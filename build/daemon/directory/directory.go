@@ -238,13 +238,19 @@ func (d *Directory) Ignored(ctx context.Context, repository string) (paths []str
 }
 
 // Versions is what a build asks of a repository's version control, by
-// the repository's directory where the daemon runs: what it tracks and
-// what it is told to ignore (source.Versions).
-func (d *Directory) Versions() Versions { return Versions{system: d.system} }
+// the repository's directory where the daemon runs: what it tracks, what
+// it is told to ignore, and its version control as an action given the
+// whole of it is given it, made beneath cache and kept there
+// (source.Versions).
+func (d *Directory) Versions(cache string) Versions { return Versions{system: d.system, cache: cache} }
 
 // Versions asks a repository's version control what it tracks and is
-// told to ignore, by the repository's directory.
-type Versions struct{ system System }
+// told to ignore, and what an action given the whole of it is given of
+// it, by the repository's directory.
+type Versions struct {
+	system System
+	cache  string
+}
 
 // Tracked returns the files the repository's version control keeps.
 func (v Versions) Tracked(ctx context.Context, directory string) ([]string, error) {
@@ -255,6 +261,13 @@ func (v Versions) Tracked(ctx context.Context, directory string) ([]string, erro
 // told to ignore, a directory with a slash after it.
 func (v Versions) Ignored(ctx context.Context, directory string) ([]string, error) {
 	return v.system.Ignored(ctx, directory)
+}
+
+// Staged returns the repository's version control as an action given the
+// whole of it is given it (vcs.Staged).
+func (v Versions) Staged(ctx context.Context, directory string) (map[string][]byte, []string, string, []string, error) {
+	staged, err := v.system.Staged(ctx, directory, v.cache)
+	return staged.Written, staged.Directories, staged.Pack, staged.PackFiles, err
 }
 
 // Tag names a revision of one of the directory's repositories by a tag.

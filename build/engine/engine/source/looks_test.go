@@ -887,14 +887,20 @@ func TestBudgetOfWhatAWaitKeeps(t *testing.T) {
 // nothing is answered.
 func TestAWatchBuildsAgainWhenOnlyHeadMoves(t *testing.T) {
 	for name, tc := range map[string]gitWritten{
-		"HEAD moved":              {".git/HEAD", []string{".git/HEAD"}},
-		"a ref moved":             {".git/refs/heads/main", []string{".git/refs/heads/main"}},
-		"packed-refs written":     {".git/packed-refs", []string{".git/packed-refs"}},
-		"the index written":       {".git/index", []string{".git/index"}},
-		"the control: its config": {".git/config", nil},
+		"HEAD moved":               {".git/HEAD", []string{".git/HEAD"}},
+		"a ref moved":              {".git/refs/heads/main", []string{".git/refs/heads/main"}},
+		"packed-refs written":      {".git/packed-refs", []string{".git/packed-refs"}},
+		"the index written":        {".git/index", []string{".git/index"}},
+		"what it excludes written": {".git/info/exclude", []string{".git/info/exclude"}},
+		"what it excludes made":    {".git/info/exclude", []string{".git/info/exclude"}},
+		"the control: its config":  {".git/config", nil},
 	} {
 		t.Run(name, func(t *testing.T) {
-			tc.answered(t, name, []string{".git/HEAD", ".git/refs/heads/main", ".git/packed-refs", ".git/index", ".git/config", "app/main.go"})
+			before := []string{".git/HEAD", ".git/refs/heads/main", ".git/packed-refs", ".git/index", ".git/config", "app/main.go"}
+			if name == "what it excludes written" {
+				before = append(before, ".git/info/exclude")
+			}
+			tc.answered(t, name, before)
 		})
 	}
 }
