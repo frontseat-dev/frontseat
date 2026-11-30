@@ -162,6 +162,10 @@ type Copy struct {
 	// Files are the files, as paths relative to From. Each sits at the
 	// same path in the directory it is copied to.
 	Files []string
+	// AsItIs says its files are sent as they are when the action is,
+	// and not held to what the run read (Action.Files): what lies outside
+	// every repository, as the common directory of a worktree's .git.
+	AsItIs bool
 }
 
 // Written is a file written for an action.

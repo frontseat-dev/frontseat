@@ -722,7 +722,11 @@ func (g *Grid) rootAt(ctx context.Context, action exec.Action, depth int) (diges
 		held[at] = each
 	}
 	for _, at := range keys(action.Copies) {
-		copied, more, _, err := g.client.ComputeMerkleTree(ctx, action.Copies[at].From, "", "", &command.InputSpec{Inputs: action.Copies[at].Files}, files)
+		read := files
+		if action.Copies[at].AsItIs {
+			read = g.files
+		}
+		copied, more, _, err := g.client.ComputeMerkleTree(ctx, action.Copies[at].From, "", "", &command.InputSpec{Inputs: action.Copies[at].Files}, read)
 		if err != nil {
 			return digest.Digest{}, nil, fmt.Errorf("reapi: %s: what it is handed at %s: %w", action.Label, at, said(err))
 		}
