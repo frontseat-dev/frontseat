@@ -62,9 +62,13 @@ func checkObserved(action *pluginv1.Action) error {
 			return fmt.Errorf("the action %s is observed, and publishes: it runs where the daemon is", n)
 		}
 	}
-	what := "the action " + n
-	if IsEvaluation(action) {
-		what = "the evaluation " + n
+	// Named only where something is refused: most actions are given no
+	// whole repository, and nothing is made to look at them.
+	what := func() string {
+		if IsEvaluation(action) {
+			return "the evaluation " + n
+		}
+		return "the action " + n
 	}
 	given := 0
 	for _, input := range action.GetInputs() {
@@ -75,7 +79,7 @@ func checkObserved(action *pluginv1.Action) error {
 		given++
 		switch {
 		case given > 1:
-			return fmt.Errorf("%s is given the whole repository twice", what)
+			return fmt.Errorf("%s is given the whole repository twice", what())
 		case action.GetFetch() != nil || action.GetSharedFetch() != nil:
 			return fmt.Errorf("the action %s is given the whole repository: a fetch reads its lock and what restoring from it reads", n)
 		case !action.GetObserved() && !IsEvaluation(action):
@@ -84,10 +88,10 @@ func checkObserved(action *pluginv1.Action) error {
 		seen := map[string]bool{}
 		for _, excluded := range whole.GetExclude() {
 			if !plainDirectoryOf(excluded) {
-				return fmt.Errorf("%s excludes %q, which is no directory of the repository written plainly", what, excluded)
+				return fmt.Errorf("%s excludes %q, which is no directory of the repository written plainly", what(), excluded)
 			}
 			if seen[excluded] {
-				return fmt.Errorf("%s excludes %q twice", what, excluded)
+				return fmt.Errorf("%s excludes %q twice", what(), excluded)
 			}
 			seen[excluded] = true
 		}

@@ -13,6 +13,8 @@ use crate::wire;
 use crate::{Description, Error, Host, Plugin, Repository};
 
 #[cfg(target_arch = "wasm32")]
+pub(crate) use guest::read_evaluation;
+#[cfg(target_arch = "wasm32")]
 pub use guest::{alloc, call, free};
 
 /// A call the plugin cannot read: the host sent what is no request of
@@ -333,6 +335,26 @@ mod guest {
     /// The host, reached through the module's imports.
     struct WasmHost;
 
+    /// A run of what an evaluation left, asked of the host through its
+    /// own import: called only where a plugin reads one, so that a module
+    /// that never does imports nothing for it, and every call made of it
+    /// costs the host nothing more.
+    pub(crate) fn read_evaluation(
+        sha256: &str,
+        offset: u64,
+        length: u32,
+    ) -> Result<Vec<u8>, Error> {
+        let response: wire::ReadEvaluationResponse = ask(
+            host_read_evaluation,
+            &wire::ReadEvaluationRequest {
+                sha256: sha256.into(),
+                offset,
+                length,
+            },
+        )?;
+        Ok(response.content)
+    }
+
     /// Sends a request through an import and decodes what the host wrote back.
     /// A result of zero is an empty response.
     fn ask<Req: Message, Resp: Message + Default>(
@@ -367,23 +389,6 @@ mod guest {
                 return Err(crate::repository::too_large(path));
             }
             Ok(response.found.then_some(response.content))
-        }
-
-        fn read_evaluation(
-            &self,
-            sha256: &str,
-            offset: u64,
-            length: u32,
-        ) -> Result<Vec<u8>, Error> {
-            let response: wire::ReadEvaluationResponse = ask(
-                host_read_evaluation,
-                &wire::ReadEvaluationRequest {
-                    sha256: sha256.into(),
-                    offset,
-                    length,
-                },
-            )?;
-            Ok(response.content)
         }
 
         fn glob(&self, directory: &str, patterns: &[&str]) -> Result<Vec<String>, Error> {
