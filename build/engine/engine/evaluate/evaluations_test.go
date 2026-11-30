@@ -1084,11 +1084,6 @@ func (a rootTelling) askObserved(ctx context.Context, plugin *pluginhost.Plugin,
 	return a.planning.askObserved(ctx, plugin, view, method, request, response)
 }
 
-func (a rootTelling) ask(ctx context.Context, plugin *pluginhost.Plugin, view repositoryView, method string, request, response proto.Message) (bool, error) {
-	again, _, err := a.askObserved(ctx, plugin, view, method, request, response)
-	return again, err
-}
-
 // Every plugin is told the one root an action of the grid held to one
 // runs at, and the temporary directory such an action has, from Analyze
 // on, as its Plan is: what it declares names the root where its tool
