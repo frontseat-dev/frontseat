@@ -85,7 +85,9 @@ lets go of it.
   127.0.0.1:8984 --workers 26` says how many it has.
 - **A project planned from its own tool fails, naming its evaluation.**
   An evaluation runs on the grid before its project is planned, and is
-  no action of the build: `docker logs frontseat-stack` has what the
+  no action of the build. Every project with an evaluation is evaluated
+  whatever a build points at, so a broken one fails a build of another
+  project; `frontseat query` lists it with why. `docker logs frontseat-stack` has what the
   worker said, and a build that names the grid (it kept no record of
   what the evaluation touched) is the grid's failure, not the plugin's.
 - **A workspace is not what you expected.** `frontseat workspace list`
