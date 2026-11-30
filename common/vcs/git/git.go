@@ -318,17 +318,12 @@ func (System) TagName(ctx context.Context, name string) error {
 // the repository says of looking at them, and a file's mode, which a
 // repository can tell git to overlook. What a submodule's own files are
 // is not asked: git would ask it as a repository of its own, which runs
-// what its configuration names.
+// what its configuration names. What a person's own excludes file names
+// (git's core.excludesFile, else its file beneath XDG_CONFIG_HOME) is
+// not of the repository, and is not read: what is not committed and
+// what is ignored are said alike, as the repository says them alone.
 func status(ctx context.Context, g rungit.Git, more ...string) ([][2]string, error) {
-	return statusOf(ctx, g, nil, more...)
-}
-
-// statusOf is status, git told settings (each "name=value") beside.
-func statusOf(ctx context.Context, g rungit.Git, settings []string, more ...string) ([][2]string, error) {
-	var told []string
-	for _, setting := range settings {
-		told = append(told, "-c", setting)
-	}
+	told := []string{"-c", "core.excludesFile=" + os.DevNull}
 	args := append(append(told, "-c", "core.fileMode=true", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames", "--ignore-submodules=dirty"), more...)
 	listed, err := g.Run(ctx, args...)
 	if err != nil {
@@ -468,14 +463,12 @@ func repository(directory string) error {
 }
 
 // Ignored asks git status for what it ignores that is there, as the
-// repository says alone: what a person's own excludes file names (git's
-// core.excludesFile, else its file beneath XDG_CONFIG_HOME) is not of
-// the repository, and is not read.
+// repository says alone (status).
 func (System) Ignored(ctx context.Context, directory string) ([]string, error) {
 	if err := repository(directory); err != nil {
 		return nil, err
 	}
-	entries, err := statusOf(ctx, in(ctx, directory), []string{"core.excludesFile=" + os.DevNull}, "--ignored=matching")
+	entries, err := status(ctx, in(ctx, directory), "--ignored=matching")
 	if err != nil {
 		return nil, fmt.Errorf("what %s ignores: %w", directory, err)
 	}
