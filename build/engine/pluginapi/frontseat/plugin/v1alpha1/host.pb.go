@@ -83,121 +83,6 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// ReadEvaluationRequest names a run of the file an evaluation left.
-type ReadEvaluationRequest struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// Sha256 is its digest, as the Plan request names it.
-	Sha256 string `protobuf:"bytes,1,opt,name=sha256,proto3" json:"sha256,omitempty"`
-	// Offset is where the run starts, in bytes from the file's start.
-	Offset uint64 `protobuf:"varint,2,opt,name=offset,proto3" json:"offset,omitempty"`
-	// Length is how many bytes the plugin takes, more than none and at
-	// most 4 MiB (4194304); zero is 4 MiB. A plugin reads a file of up to
-	// 64 MiB in runs, as it parses it: a module has 256 MiB of memory in
-	// all, so one that holds a whole file and what it parses of it at once
-	// may run out of it.
-	Length        uint32 `protobuf:"varint,3,opt,name=length,proto3" json:"length,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ReadEvaluationRequest) Reset() {
-	*x = ReadEvaluationRequest{}
-	mi := &file_frontseat_plugin_v1alpha1_host_proto_msgTypes[0]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ReadEvaluationRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ReadEvaluationRequest) ProtoMessage() {}
-
-func (x *ReadEvaluationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_host_proto_msgTypes[0]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ReadEvaluationRequest.ProtoReflect.Descriptor instead.
-func (*ReadEvaluationRequest) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_host_proto_rawDescGZIP(), []int{0}
-}
-
-func (x *ReadEvaluationRequest) GetSha256() string {
-	if x != nil {
-		return x.Sha256
-	}
-	return ""
-}
-
-func (x *ReadEvaluationRequest) GetOffset() uint64 {
-	if x != nil {
-		return x.Offset
-	}
-	return 0
-}
-
-func (x *ReadEvaluationRequest) GetLength() uint32 {
-	if x != nil {
-		return x.Length
-	}
-	return 0
-}
-
-// ReadEvaluationResponse is a run of the file an evaluation left.
-type ReadEvaluationResponse struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	// Content is the bytes of the run: fewer than asked only at the
-	// file's end, none past it.
-	Content       []byte `protobuf:"bytes,1,opt,name=content,proto3" json:"content,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *ReadEvaluationResponse) Reset() {
-	*x = ReadEvaluationResponse{}
-	mi := &file_frontseat_plugin_v1alpha1_host_proto_msgTypes[1]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *ReadEvaluationResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*ReadEvaluationResponse) ProtoMessage() {}
-
-func (x *ReadEvaluationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_host_proto_msgTypes[1]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use ReadEvaluationResponse.ProtoReflect.Descriptor instead.
-func (*ReadEvaluationResponse) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_host_proto_rawDescGZIP(), []int{1}
-}
-
-func (x *ReadEvaluationResponse) GetContent() []byte {
-	if x != nil {
-		return x.Content
-	}
-	return nil
-}
-
 // ReadRequest names a file of the repository.
 type ReadRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -213,7 +98,7 @@ type ReadRequest struct {
 
 func (x *ReadRequest) Reset() {
 	*x = ReadRequest{}
-	mi := &file_frontseat_plugin_v1alpha1_host_proto_msgTypes[2]
+	mi := &file_frontseat_plugin_v1alpha1_host_proto_msgTypes[0]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -225,7 +110,7 @@ func (x *ReadRequest) String() string {
 func (*ReadRequest) ProtoMessage() {}
 
 func (x *ReadRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_host_proto_msgTypes[2]
+	mi := &file_frontseat_plugin_v1alpha1_host_proto_msgTypes[0]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -238,7 +123,7 @@ func (x *ReadRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadRequest.ProtoReflect.Descriptor instead.
 func (*ReadRequest) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_host_proto_rawDescGZIP(), []int{2}
+	return file_frontseat_plugin_v1alpha1_host_proto_rawDescGZIP(), []int{0}
 }
 
 func (x *ReadRequest) GetPath() string {
@@ -272,7 +157,7 @@ type ReadResponse struct {
 
 func (x *ReadResponse) Reset() {
 	*x = ReadResponse{}
-	mi := &file_frontseat_plugin_v1alpha1_host_proto_msgTypes[3]
+	mi := &file_frontseat_plugin_v1alpha1_host_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -284,7 +169,7 @@ func (x *ReadResponse) String() string {
 func (*ReadResponse) ProtoMessage() {}
 
 func (x *ReadResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_host_proto_msgTypes[3]
+	mi := &file_frontseat_plugin_v1alpha1_host_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -297,7 +182,7 @@ func (x *ReadResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadResponse.ProtoReflect.Descriptor instead.
 func (*ReadResponse) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_host_proto_rawDescGZIP(), []int{3}
+	return file_frontseat_plugin_v1alpha1_host_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *ReadResponse) GetFound() bool {
@@ -337,7 +222,7 @@ type GlobRequest struct {
 
 func (x *GlobRequest) Reset() {
 	*x = GlobRequest{}
-	mi := &file_frontseat_plugin_v1alpha1_host_proto_msgTypes[4]
+	mi := &file_frontseat_plugin_v1alpha1_host_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -349,7 +234,7 @@ func (x *GlobRequest) String() string {
 func (*GlobRequest) ProtoMessage() {}
 
 func (x *GlobRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_host_proto_msgTypes[4]
+	mi := &file_frontseat_plugin_v1alpha1_host_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -362,7 +247,7 @@ func (x *GlobRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GlobRequest.ProtoReflect.Descriptor instead.
 func (*GlobRequest) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_host_proto_rawDescGZIP(), []int{4}
+	return file_frontseat_plugin_v1alpha1_host_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *GlobRequest) GetPatterns() []string {
@@ -390,7 +275,7 @@ type GlobResponse struct {
 
 func (x *GlobResponse) Reset() {
 	*x = GlobResponse{}
-	mi := &file_frontseat_plugin_v1alpha1_host_proto_msgTypes[5]
+	mi := &file_frontseat_plugin_v1alpha1_host_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -402,7 +287,7 @@ func (x *GlobResponse) String() string {
 func (*GlobResponse) ProtoMessage() {}
 
 func (x *GlobResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_host_proto_msgTypes[5]
+	mi := &file_frontseat_plugin_v1alpha1_host_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -415,7 +300,7 @@ func (x *GlobResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GlobResponse.ProtoReflect.Descriptor instead.
 func (*GlobResponse) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_host_proto_rawDescGZIP(), []int{5}
+	return file_frontseat_plugin_v1alpha1_host_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *GlobResponse) GetPaths() []string {
@@ -429,13 +314,7 @@ var File_frontseat_plugin_v1alpha1_host_proto protoreflect.FileDescriptor
 
 const file_frontseat_plugin_v1alpha1_host_proto_rawDesc = "" +
 	"\n" +
-	"$frontseat/plugin/v1alpha1/host.proto\x12\x19frontseat.plugin.v1alpha1\"_\n" +
-	"\x15ReadEvaluationRequest\x12\x16\n" +
-	"\x06sha256\x18\x01 \x01(\tR\x06sha256\x12\x16\n" +
-	"\x06offset\x18\x02 \x01(\x04R\x06offset\x12\x16\n" +
-	"\x06length\x18\x03 \x01(\rR\x06length\"2\n" +
-	"\x16ReadEvaluationResponse\x12\x18\n" +
-	"\acontent\x18\x01 \x01(\fR\acontent\"@\n" +
+	"$frontseat/plugin/v1alpha1/host.proto\x12\x19frontseat.plugin.v1alpha1\"@\n" +
 	"\vReadRequest\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x1d\n" +
 	"\n" +
@@ -448,11 +327,10 @@ const file_frontseat_plugin_v1alpha1_host_proto_rawDesc = "" +
 	"\bpatterns\x18\x01 \x03(\tR\bpatterns\x12\x1c\n" +
 	"\tdirectory\x18\x02 \x01(\tR\tdirectory\"$\n" +
 	"\fGlobResponse\x12\x14\n" +
-	"\x05paths\x18\x01 \x03(\tR\x05paths2\xb6\x02\n" +
+	"\x05paths\x18\x01 \x03(\tR\x05paths2\xbf\x01\n" +
 	"\vHostService\x12W\n" +
 	"\x04Read\x12&.frontseat.plugin.v1alpha1.ReadRequest\x1a'.frontseat.plugin.v1alpha1.ReadResponse\x12W\n" +
-	"\x04Glob\x12&.frontseat.plugin.v1alpha1.GlobRequest\x1a'.frontseat.plugin.v1alpha1.GlobResponse\x12u\n" +
-	"\x0eReadEvaluation\x120.frontseat.plugin.v1alpha1.ReadEvaluationRequest\x1a1.frontseat.plugin.v1alpha1.ReadEvaluationResponseB\x94\x02\n" +
+	"\x04Glob\x12&.frontseat.plugin.v1alpha1.GlobRequest\x1a'.frontseat.plugin.v1alpha1.GlobResponseB\x94\x02\n" +
 	"\x1dcom.frontseat.plugin.v1alpha1B\tHostProtoP\x01Zbgithub.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1;pluginv1alpha1\xa2\x02\x03FPX\xaa\x02\x19Frontseat.Plugin.V1alpha1\xca\x02\x19Frontseat\\Plugin\\V1alpha1\xe2\x02%Frontseat\\Plugin\\V1alpha1\\GPBMetadata\xea\x02\x1bFrontseat::Plugin::V1alpha1b\x06proto3"
 
 var (
@@ -467,24 +345,20 @@ func file_frontseat_plugin_v1alpha1_host_proto_rawDescGZIP() []byte {
 	return file_frontseat_plugin_v1alpha1_host_proto_rawDescData
 }
 
-var file_frontseat_plugin_v1alpha1_host_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
+var file_frontseat_plugin_v1alpha1_host_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
 var file_frontseat_plugin_v1alpha1_host_proto_goTypes = []any{
-	(*ReadEvaluationRequest)(nil),  // 0: frontseat.plugin.v1alpha1.ReadEvaluationRequest
-	(*ReadEvaluationResponse)(nil), // 1: frontseat.plugin.v1alpha1.ReadEvaluationResponse
-	(*ReadRequest)(nil),            // 2: frontseat.plugin.v1alpha1.ReadRequest
-	(*ReadResponse)(nil),           // 3: frontseat.plugin.v1alpha1.ReadResponse
-	(*GlobRequest)(nil),            // 4: frontseat.plugin.v1alpha1.GlobRequest
-	(*GlobResponse)(nil),           // 5: frontseat.plugin.v1alpha1.GlobResponse
+	(*ReadRequest)(nil),  // 0: frontseat.plugin.v1alpha1.ReadRequest
+	(*ReadResponse)(nil), // 1: frontseat.plugin.v1alpha1.ReadResponse
+	(*GlobRequest)(nil),  // 2: frontseat.plugin.v1alpha1.GlobRequest
+	(*GlobResponse)(nil), // 3: frontseat.plugin.v1alpha1.GlobResponse
 }
 var file_frontseat_plugin_v1alpha1_host_proto_depIdxs = []int32{
-	2, // 0: frontseat.plugin.v1alpha1.HostService.Read:input_type -> frontseat.plugin.v1alpha1.ReadRequest
-	4, // 1: frontseat.plugin.v1alpha1.HostService.Glob:input_type -> frontseat.plugin.v1alpha1.GlobRequest
-	0, // 2: frontseat.plugin.v1alpha1.HostService.ReadEvaluation:input_type -> frontseat.plugin.v1alpha1.ReadEvaluationRequest
-	3, // 3: frontseat.plugin.v1alpha1.HostService.Read:output_type -> frontseat.plugin.v1alpha1.ReadResponse
-	5, // 4: frontseat.plugin.v1alpha1.HostService.Glob:output_type -> frontseat.plugin.v1alpha1.GlobResponse
-	1, // 5: frontseat.plugin.v1alpha1.HostService.ReadEvaluation:output_type -> frontseat.plugin.v1alpha1.ReadEvaluationResponse
-	3, // [3:6] is the sub-list for method output_type
-	0, // [0:3] is the sub-list for method input_type
+	0, // 0: frontseat.plugin.v1alpha1.HostService.Read:input_type -> frontseat.plugin.v1alpha1.ReadRequest
+	2, // 1: frontseat.plugin.v1alpha1.HostService.Glob:input_type -> frontseat.plugin.v1alpha1.GlobRequest
+	1, // 2: frontseat.plugin.v1alpha1.HostService.Read:output_type -> frontseat.plugin.v1alpha1.ReadResponse
+	3, // 3: frontseat.plugin.v1alpha1.HostService.Glob:output_type -> frontseat.plugin.v1alpha1.GlobResponse
+	2, // [2:4] is the sub-list for method output_type
+	0, // [0:2] is the sub-list for method input_type
 	0, // [0:0] is the sub-list for extension type_name
 	0, // [0:0] is the sub-list for extension extendee
 	0, // [0:0] is the sub-list for field type_name
@@ -501,7 +375,7 @@ func file_frontseat_plugin_v1alpha1_host_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_frontseat_plugin_v1alpha1_host_proto_rawDesc), len(file_frontseat_plugin_v1alpha1_host_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   6,
+			NumMessages:   4,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

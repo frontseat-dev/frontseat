@@ -18,36 +18,15 @@ pub fn too_large(path: &str) -> Error {
     )
 }
 
-/// The most bytes of what an evaluation left a plugin takes in one run
-/// ([`Repository::evaluation_run`]), and the most an evaluation may leave
-/// ([`Repository::evaluation`]): a module has 256 MiB of memory in all.
-pub const EVALUATION_RUN_AT_MOST: u32 = 4 * 1024 * 1024;
-/// The most an evaluation may leave, which a plugin reads in runs.
-pub const EVALUATION_AT_MOST: u64 = 64 * 1024 * 1024;
-
 /// What an evaluation left for the project a plugin is asked to plan:
-/// the evaluation's project and name, and the file's digest and size,
-/// read through [`Repository::evaluation`].
+/// the evaluation's project and name, and the file, whole (`content`),
+/// with its digest and size, as the host gives it in the Plan request.
 pub use crate::wire::EvaluationResult as Evaluation;
 
 /// What the host serves a plugin while it answers a call.
 pub trait Host {
     /// Returns a file of the repository, if it is there.
     fn read(&self, path: &str) -> Result<Option<Vec<u8>>, Error>;
-    /// Returns a run of the file an evaluation left, by its digest: up to
-    /// `length` bytes from `offset`, fewer only at its end. A host serves
-    /// it only while a plugin answers Plan, and only of a file the call
-    /// names. A module asks it of the host through an import of its own
-    /// (`readevaluation`), which only one that reads an evaluation has, so
-    /// this is a method of a host a test gives a plugin alone.
-    #[cfg(not(target_arch = "wasm32"))]
-    fn read_evaluation(&self, _sha256: &str, _offset: u64, _length: u32) -> Result<Vec<u8>, Error> {
-        Err(Error::new(
-            crate::Code::FailedPrecondition,
-            "no-evaluation",
-            "this host serves what an evaluation left only while a plugin answers Plan",
-        ))
-    }
     /// Returns repository-relative paths beneath a literal directory, sorted.
     /// Patterns are relative to that directory; empty directory means the root.
     fn glob(&self, directory: &str, patterns: &[&str]) -> Result<Vec<String>, Error>;
@@ -203,62 +182,6 @@ impl<'a> Repository<'a> {
     /// Returns repository-relative files selected beneath a literal directory.
     pub fn glob(&self, directory: &str, patterns: &[&str]) -> Result<Vec<String>, Error> {
         self.host.glob(directory, patterns)
-    }
-
-    /// Returns a run of what an evaluation left, while the plugin plans a
-    /// project ([`crate::Plugin::plan`]): up to `length` bytes, at most
-    /// [`EVALUATION_RUN_AT_MOST`], from `offset`; fewer only at its end.
-    /// A plugin that parses as it reads holds less at once than one that
-    /// reads the whole.
-    pub fn evaluation_run(
-        &self,
-        evaluation: &Evaluation,
-        offset: u64,
-        length: u32,
-    ) -> Result<Vec<u8>, Error> {
-        let length = length.min(EVALUATION_RUN_AT_MOST);
-        // In a module, through the host's import, which only a module
-        // that reads an evaluation imports; elsewhere, of the host given.
-        #[cfg(target_arch = "wasm32")]
-        {
-            crate::abi::read_evaluation(&evaluation.sha256, offset, length)
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.host
-                .read_evaluation(&evaluation.sha256, offset, length)
-        }
-    }
-
-    /// Returns the whole of what an evaluation left, read in runs, while
-    /// the plugin plans a project ([`crate::Plugin::plan`]). It is at most
-    /// [`EVALUATION_AT_MOST`]; the host fails a build whose evaluation
-    /// leaves more before it asks.
-    pub fn evaluation(&self, evaluation: &Evaluation) -> Result<Vec<u8>, Error> {
-        let size = evaluation.size.min(EVALUATION_AT_MOST);
-        let mut whole = Vec::with_capacity(usize::try_from(size).unwrap_or(0));
-        while (whole.len() as u64) < size {
-            let run =
-                self.evaluation_run(evaluation, whole.len() as u64, EVALUATION_RUN_AT_MOST)?;
-            if run.is_empty() {
-                break;
-            }
-            whole.extend_from_slice(&run);
-        }
-        if (whole.len() as u64) != evaluation.size {
-            return Err(Error::new(
-                crate::Code::Internal,
-                "evaluation-cut",
-                format!(
-                    "the evaluation {} of {:?} left {} bytes, and {} were read",
-                    evaluation.action,
-                    evaluation.root,
-                    evaluation.size,
-                    whole.len()
-                ),
-            ));
-        }
-        Ok(whole)
     }
 
     /// The one absolute root every action of the grid runs at, as the

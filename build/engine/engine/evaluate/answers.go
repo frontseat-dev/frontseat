@@ -154,11 +154,13 @@ func (a *Answers) askObserved(ctx context.Context, plugin *pluginhost.Plugin, vi
 }
 
 // answerObserved also returns what was asked, as bytes, and the answer that
-// is kept, for a session to hold an evaluation to its source by.
+// is kept, for a session to hold an evaluation to its source by. What
+// was asked is the request as it is kept by (keyOf): a Plan's files by
+// their digests.
 // The request bytes, response bytes and reads are immutable. Only last changes,
 // under Answers.mu. Callers still receive their own decoded response to modify.
 func (a *Answers) answerObserved(ctx context.Context, plugin *pluginhost.Plugin, view repositoryView, method string, request, response proto.Message) (again bool, asked []byte, value *answer, err error) {
-	asked, err = proto.MarshalOptions{Deterministic: true}.Marshal(request)
+	asked, err = proto.MarshalOptions{Deterministic: true}.Marshal(keyOf(request))
 	if err != nil {
 		return false, nil, nil, err
 	}

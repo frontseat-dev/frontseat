@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"path"
 	"slices"
 	"strings"
@@ -97,8 +98,9 @@ func dotnet(root, name string, evaluation bool) *pluginv1.Project {
 			Name:    "evaluate",
 			Command: &pluginv1.Command{Arguments: []string{"dotnet", "msbuild", root + ".csproj", "-getProperty:TargetPath", "-getItem:Compile;ProjectReference;PackageReference"}},
 			Inputs:  []*pluginv1.Input{whole(), pluginhosttest.OutputInput("fetch")},
+			Outputs: []*pluginv1.Output{{Path: "obj/evaluation.txt"}},
 			Tools:   []string{"dotnet"},
-			Kind:    &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Stdout: true}},
+			Kind:    &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{}},
 		})
 	}
 	return project
@@ -139,7 +141,6 @@ func compile(root string, arguments []string, inputs ...*pluginv1.Input) *plugin
 func requires(root, name string, outside bool) *pluginv1.Requirement {
 	return &pluginv1.Requirement{Coordinate: coordinate(name), Origin: &pluginv1.Origin{Path: root + "/packages.lock.json", Line: 1}, Version: "1.0.0", Outside: outside}
 }
-
 
 // needs is what a Plan says a project needs: the whole of it.
 func needs(requirements ...*pluginv1.Requirement) *pluginv1.Requirements {
@@ -573,7 +574,7 @@ func TestAPlanSaysTheWholeOfWhatItsProjectIsHanded(t *testing.T) {
 func TestWhatAProjectProvidesIsWhatItsPlanSays(t *testing.T) {
 	web := &pluginv1.Project{Root: "web", Kind: "npm-package", Name: "web", Manifest: "web/package.json",
 		Provides: []*pluginv1.Provision{{Coordinate: &pluginv1.Coordinate{Ecosystem: "npm", Name: "web"}}},
-		Actions:  []*pluginv1.Action{{Name: "evaluate", Command: &pluginv1.Command{Arguments: []string{"node", "evaluate.js"}}, Inputs: []*pluginv1.Input{whole()}, Kind: &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Stdout: true}}}}}
+		Actions:  []*pluginv1.Action{{Name: "evaluate", Command: &pluginv1.Command{Arguments: []string{"node", "evaluate.js"}}, Inputs: []*pluginv1.Input{whole()}, Outputs: []*pluginv1.Output{{Path: "obj/evaluation.txt"}}, Kind: &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{}}}}}
 	for name, c := range map[string]struct {
 		needs string
 		waits bool
@@ -693,7 +694,11 @@ func TestOneEvaluationCoversTheProjectsOfAReactor(t *testing.T) {
 // declares one further evaluation and then plans.
 func TestAPlanMayDeclareFurtherEvaluationsUntilNoneIsNew(t *testing.T) {
 	further := func(command string, covers ...*pluginv1.Coverage) *pluginv1.Action {
-		return &pluginv1.Action{Name: "evaluate/tests", Command: &pluginv1.Command{Arguments: []string{"dotnet", "msbuild", command}}, Inputs: []*pluginv1.Input{whole()}, Kind: &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Stdout: true, Covers: covers}}}
+		outputs := []*pluginv1.Output{{Path: "obj/tests.txt"}}
+		for _, cover := range covers {
+			outputs = append(outputs, &pluginv1.Output{Path: cover.GetOutput()})
+		}
+		return &pluginv1.Action{Name: "evaluate/tests", Command: &pluginv1.Command{Arguments: []string{"dotnet", "msbuild", command}}, Inputs: []*pluginv1.Input{whole()}, Outputs: outputs, Kind: &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Covers: covers}}}
 	}
 	for name, c := range map[string]struct {
 		plan   func(round int) *pluginv1.PlanResponse
@@ -742,7 +747,7 @@ func TestAPlanMayDeclareFurtherEvaluationsUntilNoneIsNew(t *testing.T) {
 // Analyze declared.
 func TestAPlanDeclaresTheFetchOfWhatItsProjectRestores(t *testing.T) {
 	packages := &pluginv1.Action{Name: "fetch/packages", Command: &pluginv1.Command{Arguments: []string{"dotnet", "restore", "--locked-mode"}}, Inputs: []*pluginv1.Input{pluginhost.SourceInput("app.csproj"), pluginhost.SourceInput("packages.lock.json"), pluginhost.SourceInput("../lib/lib.csproj")}, Outputs: []*pluginv1.Output{{Path: "~/.nuget/packages/"}}, Kind: &pluginv1.Action_Fetch{Fetch: &pluginv1.Fetch{}}}
-	restored := &pluginv1.Action{Name: "evaluate/restored", Command: &pluginv1.Command{Arguments: []string{"dotnet", "msbuild", "-graph", "-getItem:Compile"}}, Inputs: []*pluginv1.Input{whole(), pluginhosttest.OutputInput("fetch/packages")}, Kind: &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Stdout: true}}}
+	restored := &pluginv1.Action{Name: "evaluate/restored", Command: &pluginv1.Command{Arguments: []string{"dotnet", "msbuild", "-graph", "-getItem:Compile"}}, Inputs: []*pluginv1.Input{whole(), pluginhosttest.OutputInput("fetch/packages")}, Outputs: []*pluginv1.Output{{Path: "obj/evaluation.txt"}}, Kind: &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{}}}
 	round := 0
 	out, fake, _ := evaluated(t, func(asked *pluginv1.PlanRequest) *pluginv1.PlanResponse {
 		round++
@@ -830,24 +835,36 @@ func TestABuildEvaluatesWhatItReachesAndNothingElse(t *testing.T) {
 	}
 }
 
-// An evaluation that leaves more than EvaluatedAtMost, which a plugin
-// reads whole through the host, fails the build, naming its project and
-// how much it may leave, before Plan is asked; nothing is cut. The
-// control is one that leaves exactly as much.
-func TestAnEvaluationThatLeavesTooMuchFailsByName(t *testing.T) {
-	for _, size := range []int{EvaluatedAtMost, EvaluatedAtMost + 1} {
-		out, fake, asked := evaluated(t, compiles, dotnet("app", "App", true))
-		left := evaluatedOf("")
-		left.Content, left.SHA256 = bytes.Repeat([]byte("x"), size), strings.Repeat("a", 64)
-		_, err := plansApp(t, fake, &out, map[model.Label]Evaluated{label("app", "evaluate"): left})
-		if size == EvaluatedAtMost {
+// What the evaluations that cover a project left for it is given to its
+// Plan whole, in the request, at most EvaluatedAtMost (16 MiB) of it in
+// all: two evaluations of the project that leave more between them fail
+// the build, naming the project and how much they left, before Plan is
+// asked; nothing is cut. The control is two that leave exactly as much,
+// whose Plan is given each file whole.
+func TestWhatEvaluationsLeaveAProjectBeyondWhatItsPlanIsGivenFailsByName(t *testing.T) {
+	for _, extra := range []int{0, 1} {
+		app := dotnet("app", "App", true)
+		more := proto.CloneOf(app.GetActions()[1])
+		more.Name, more.Outputs = "evaluate/more", []*pluginv1.Output{{Path: "obj/more.txt"}}
+		app.Actions = append(app.Actions, more)
+		out, fake, asked := evaluated(t, compiles, app)
+		own, other := evaluatedOf(""), evaluatedOf("")
+		own.Content, own.SHA256 = bytes.Repeat([]byte("x"), EvaluatedAtMost/2), strings.Repeat("a", 64)
+		other.Content, other.SHA256 = bytes.Repeat([]byte("y"), EvaluatedAtMost/2+extra), strings.Repeat("b", 64)
+		_, err := plansApp(t, fake, &out, map[model.Label]Evaluated{label("app", "evaluate"): own, label("app", "evaluate/more"): other})
+		if extra == 0 {
 			if err != nil || len(*asked) != 1 {
-				t.Errorf("the control: an evaluation of %d bytes: %v, Plan asked %d times", size, err, len(*asked))
+				t.Fatalf("the control: evaluations of %d bytes in all: %v, Plan asked %d times", EvaluatedAtMost, err, len(*asked))
+			}
+			given := (*asked)[0].GetEvaluations()
+			if len(given) != 2 || !bytes.Equal(given[0].GetContent(), own.Content) || !bytes.Equal(given[1].GetContent(), other.Content) || given[1].GetSize() != uint64(len(other.Content)) {
+				t.Errorf("the control: the Plan was not given what each evaluation left whole")
 			}
 			continue
 		}
-		if err == nil || !strings.Contains(err.Error(), "app") || !strings.Contains(err.Error(), "64 MiB") || len(*asked) != 0 {
-			t.Errorf("an evaluation of %d bytes: %v, Plan asked %d times; want it refused naming app and 64 MiB, and Plan asked nothing", size, err, len(*asked))
+		left := fmt.Sprint(EvaluatedAtMost + extra)
+		if err == nil || !strings.Contains(err.Error(), "app") || !strings.Contains(err.Error(), left) || !strings.Contains(err.Error(), "16 MiB") || len(*asked) != 0 {
+			t.Errorf("evaluations of %s bytes in all: %v, Plan asked %d times; want it refused naming app, %s bytes and 16 MiB, and Plan asked nothing", left, err, len(*asked), left)
 		}
 	}
 }

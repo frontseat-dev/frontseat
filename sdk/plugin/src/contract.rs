@@ -485,9 +485,9 @@ pub trait Plugin {
     }
 
     /// Says what of a project only its own tool can say, once the
-    /// evaluations that cover it have run: from what each left for it
-    /// ([`crate::repository::Repository::evaluation`]), in the order the
-    /// host gives them. It finds no project. A plugin that declares no
+    /// evaluations that cover it have run: from what each left for it,
+    /// given whole ([`crate::repository::Evaluation`]'s `content`), in the
+    /// order the host gives them. It finds no project. A plugin that declares no
     /// evaluation leaves this, and plans nothing.
     fn plan(
         &self,

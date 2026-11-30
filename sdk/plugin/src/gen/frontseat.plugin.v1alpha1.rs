@@ -37,31 +37,6 @@ pub mod reply {
         Error(super::super::super::super::google::rpc::Status),
     }
 }
-/// ReadEvaluationRequest names a run of the file an evaluation left.
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct ReadEvaluationRequest {
-    /// Sha256 is its digest, as the Plan request names it.
-    #[prost(string, tag = "1")]
-    pub sha256: ::prost::alloc::string::String,
-    /// Offset is where the run starts, in bytes from the file's start.
-    #[prost(uint64, tag = "2")]
-    pub offset: u64,
-    /// Length is how many bytes the plugin takes, more than none and at
-    /// most 4 MiB (4194304); zero is 4 MiB. A plugin reads a file of up to
-    /// 64 MiB in runs, as it parses it: a module has 256 MiB of memory in
-    /// all, so one that holds a whole file and what it parses of it at once
-    /// may run out of it.
-    #[prost(uint32, tag = "3")]
-    pub length: u32,
-}
-/// ReadEvaluationResponse is a run of the file an evaluation left.
-#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct ReadEvaluationResponse {
-    /// Content is the bytes of the run: fewer than asked only at the
-    /// file's end, none past it.
-    #[prost(bytes = "vec", tag = "1")]
-    pub content: ::prost::alloc::vec::Vec<u8>,
-}
 /// ReadRequest names a file of the repository.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ReadRequest {
@@ -1179,14 +1154,14 @@ pub struct Publish {
 /// told (Context.platforms), each a piece of its own.
 ///
 /// What it leaves is one file for its own project, and one for each
-/// project it covers: an output, beneath its project and not in its
-/// home, that it is sure to leave; or, for its own project, where it says
-/// so (stdout), what it printed to its standard output, as MSBuild prints
-/// what -getProperty and -getItem ask for, with what it printed to its
-/// standard error shown where it fails. Each project's Plan is told the
-/// sha256 and size of its own file alone, and reads it through the host
-/// (HostService.ReadEvaluation), at most 64 MiB. One that leaves more
-/// fails the build, naming its project and how much it left; nothing is
+/// project it covers: each an output, beneath its project and not in its
+/// home, that it is sure to leave. A tool that prints what it says, as
+/// MSBuild prints what -getProperty and -getItem ask for, has it written
+/// to its file by its command; what it printed to its standard error is
+/// shown where it fails. Each project's Plan is given the files left for
+/// it alone, whole, in its request (EvaluationResult.content), at most 16
+/// MiB (16777216 bytes) of them in all. Where they hold more, the build
+/// fails, naming the project and how much was left for it; nothing is
 /// cut. Its tool says there what it made of the project, in whatever form
 /// the plugin reads.
 ///
@@ -1207,14 +1182,9 @@ pub struct Evaluate {
     /// whose root declares it. Each is a project the same plugin found in
     /// the repository, other than the one that declares it, named once. A
     /// project is covered by its own evaluations and by those that name it
-    /// here, and its Plan is told each one's file for it.
+    /// here, and its Plan is given each one's file for it.
     #[prost(message, repeated, tag = "1")]
     pub covers: ::prost::alloc::vec::Vec<Coverage>,
-    /// Stdout says what it leaves for its own project is what it printed to
-    /// its standard output, in place of an output. What it printed is kept
-    /// as an output is.
-    #[prost(bool, tag = "2")]
-    pub stdout: bool,
 }
 /// Coverage is a project an evaluation covers, and the file it leaves for
 /// that project.
@@ -1383,8 +1353,8 @@ pub struct PlanRequest {
     #[prost(message, repeated, tag = "3")]
     pub evaluations: ::prost::alloc::vec::Vec<EvaluationResult>,
 }
-/// EvaluationResult is the file an evaluation left, by its digest: the
-/// plugin reads it through the host (HostService.ReadEvaluation).
+/// EvaluationResult is the file an evaluation left for the project, whole,
+/// with its digest.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct EvaluationResult {
     /// Root is the directory of the project that declares the evaluation,
@@ -1395,13 +1365,18 @@ pub struct EvaluationResult {
     #[prost(string, tag = "2")]
     pub action: ::prost::alloc::string::String,
     /// Sha256 is the hex sha256 of the file: the digest the grid keeps it
-    /// by. The host keeps a Plan answer by the request it answers, so a
-    /// request with the same digests is answered from what it kept.
+    /// by. The host keeps a Plan answer by the request it answers, the
+    /// file known by this digest, so a request with the same digests is
+    /// answered from what it kept.
     #[prost(string, tag = "3")]
     pub sha256: ::prost::alloc::string::String,
     /// Size is how many bytes the file holds.
     #[prost(uint64, tag = "4")]
     pub size: u64,
+    /// Content is the file, whole. The files of one request hold at most
+    /// 16 MiB (16777216 bytes) in all.
+    #[prost(bytes = "vec", tag = "5")]
+    pub content: ::prost::alloc::vec::Vec<u8>,
 }
 /// PlanResponse is what a project's evaluations say of it, added to what
 /// Analyze found.

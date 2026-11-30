@@ -1,8 +1,14 @@
 package evaluate
 
 import (
+	"bytes"
+	"strings"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 )
 
 // An answer nothing asks for any more is let go, so that a daemon keeps
@@ -36,5 +42,29 @@ func TestAnAnswerNothingAsksForIsLetGo(t *testing.T) {
 		if _, there := answers.repositories[name]; there != kept {
 			t.Errorf("what the repository %s said: kept %v after four hours, want %v", name, there, kept)
 		}
+	}
+}
+
+// A Plan request is kept, and its answer known, by the digests of the
+// files evaluations left and not by the files, which a Plan is given
+// whole: what is kept of a request of a MiB is a few hundred bytes, and
+// the request the plugin is asked keeps its files. The control is a
+// request of another method, kept as it is.
+func TestAPlanRequestIsKeptByItsDigestsAndNotItsFiles(t *testing.T) {
+	left := bytes.Repeat([]byte("x"), 1<<20)
+	request := &pluginv1.PlanRequest{Root: "app", Evaluations: []*pluginv1.EvaluationResult{{Root: "app", Action: "evaluate", Sha256: strings.Repeat("a", 64), Size: uint64(len(left)), Content: left}}}
+	kept, err := proto.Marshal(keyOf(request))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(kept) > 1<<10 {
+		t.Errorf("a Plan request is kept as %d bytes, want its digests alone", len(kept))
+	}
+	if len(request.GetEvaluations()[0].GetContent()) != len(left) {
+		t.Errorf("keeping a Plan request took its files from what the plugin is asked")
+	}
+	analyze := &pluginv1.AnalyzeRequest{Roots: []string{"app"}}
+	if keyOf(analyze) != proto.Message(analyze) {
+		t.Errorf("the control: a request of another method is not kept as it is")
 	}
 }

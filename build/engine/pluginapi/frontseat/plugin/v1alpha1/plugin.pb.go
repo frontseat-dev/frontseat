@@ -2596,14 +2596,14 @@ func (x *Publish) GetEnvironment() []string {
 // told (Context.platforms), each a piece of its own.
 //
 // What it leaves is one file for its own project, and one for each
-// project it covers: an output, beneath its project and not in its
-// home, that it is sure to leave; or, for its own project, where it says
-// so (stdout), what it printed to its standard output, as MSBuild prints
-// what -getProperty and -getItem ask for, with what it printed to its
-// standard error shown where it fails. Each project's Plan is told the
-// sha256 and size of its own file alone, and reads it through the host
-// (HostService.ReadEvaluation), at most 64 MiB. One that leaves more
-// fails the build, naming its project and how much it left; nothing is
+// project it covers: each an output, beneath its project and not in its
+// home, that it is sure to leave. A tool that prints what it says, as
+// MSBuild prints what -getProperty and -getItem ask for, has it written
+// to its file by its command; what it printed to its standard error is
+// shown where it fails. Each project's Plan is given the files left for
+// it alone, whole, in its request (EvaluationResult.content), at most 16
+// MiB (16777216 bytes) of them in all. Where they hold more, the build
+// fails, naming the project and how much was left for it; nothing is
 // cut. Its tool says there what it made of the project, in whatever form
 // the plugin reads.
 //
@@ -2624,12 +2624,8 @@ type Evaluate struct {
 	// whose root declares it. Each is a project the same plugin found in
 	// the repository, other than the one that declares it, named once. A
 	// project is covered by its own evaluations and by those that name it
-	// here, and its Plan is told each one's file for it.
-	Covers []*Coverage `protobuf:"bytes,1,rep,name=covers,proto3" json:"covers,omitempty"`
-	// Stdout says what it leaves for its own project is what it printed to
-	// its standard output, in place of an output. What it printed is kept
-	// as an output is.
-	Stdout        bool `protobuf:"varint,2,opt,name=stdout,proto3" json:"stdout,omitempty"`
+	// here, and its Plan is given each one's file for it.
+	Covers        []*Coverage `protobuf:"bytes,1,rep,name=covers,proto3" json:"covers,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2669,13 +2665,6 @@ func (x *Evaluate) GetCovers() []*Coverage {
 		return x.Covers
 	}
 	return nil
-}
-
-func (x *Evaluate) GetStdout() bool {
-	if x != nil {
-		return x.Stdout
-	}
-	return false
 }
 
 // Coverage is a project an evaluation covers, and the file it leaves for
@@ -3311,8 +3300,8 @@ func (x *PlanRequest) GetEvaluations() []*EvaluationResult {
 	return nil
 }
 
-// EvaluationResult is the file an evaluation left, by its digest: the
-// plugin reads it through the host (HostService.ReadEvaluation).
+// EvaluationResult is the file an evaluation left for the project, whole,
+// with its digest.
 type EvaluationResult struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Root is the directory of the project that declares the evaluation,
@@ -3321,11 +3310,15 @@ type EvaluationResult struct {
 	// Action is the evaluation's name in that project: "evaluate".
 	Action string `protobuf:"bytes,2,opt,name=action,proto3" json:"action,omitempty"`
 	// Sha256 is the hex sha256 of the file: the digest the grid keeps it
-	// by. The host keeps a Plan answer by the request it answers, so a
-	// request with the same digests is answered from what it kept.
+	// by. The host keeps a Plan answer by the request it answers, the
+	// file known by this digest, so a request with the same digests is
+	// answered from what it kept.
 	Sha256 string `protobuf:"bytes,3,opt,name=sha256,proto3" json:"sha256,omitempty"`
 	// Size is how many bytes the file holds.
-	Size          uint64 `protobuf:"varint,4,opt,name=size,proto3" json:"size,omitempty"`
+	Size uint64 `protobuf:"varint,4,opt,name=size,proto3" json:"size,omitempty"`
+	// Content is the file, whole. The files of one request hold at most
+	// 16 MiB (16777216 bytes) in all.
+	Content       []byte `protobuf:"bytes,5,opt,name=content,proto3" json:"content,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3386,6 +3379,13 @@ func (x *EvaluationResult) GetSize() uint64 {
 		return x.Size
 	}
 	return 0
+}
+
+func (x *EvaluationResult) GetContent() []byte {
+	if x != nil {
+		return x.Content
+	}
+	return nil
 }
 
 // PlanResponse is what a project's evaluations say of it, added to what
@@ -4401,10 +4401,9 @@ const file_frontseat_plugin_v1alpha1_plugin_proto_rawDesc = "" +
 	"\aProgram\"\t\n" +
 	"\aPackage\"+\n" +
 	"\aPublish\x12 \n" +
-	"\venvironment\x18\x01 \x03(\tR\venvironment\"_\n" +
+	"\venvironment\x18\x01 \x03(\tR\venvironment\"G\n" +
 	"\bEvaluate\x12;\n" +
-	"\x06covers\x18\x01 \x03(\v2#.frontseat.plugin.v1alpha1.CoverageR\x06covers\x12\x16\n" +
-	"\x06stdout\x18\x02 \x01(\bR\x06stdout\"6\n" +
+	"\x06covers\x18\x01 \x03(\v2#.frontseat.plugin.v1alpha1.CoverageR\x06covers\"6\n" +
 	"\bCoverage\x12\x12\n" +
 	"\x04root\x18\x01 \x01(\tR\x04root\x12\x16\n" +
 	"\x06output\x18\x02 \x01(\tR\x06output\"\xfe\x01\n" +
@@ -4442,12 +4441,13 @@ const file_frontseat_plugin_v1alpha1_plugin_proto_rawDesc = "" +
 	"\vPlanRequest\x12<\n" +
 	"\acontext\x18\x01 \x01(\v2\".frontseat.plugin.v1alpha1.ContextR\acontext\x12\x12\n" +
 	"\x04root\x18\x02 \x01(\tR\x04root\x12M\n" +
-	"\vevaluations\x18\x03 \x03(\v2+.frontseat.plugin.v1alpha1.EvaluationResultR\vevaluations\"j\n" +
+	"\vevaluations\x18\x03 \x03(\v2+.frontseat.plugin.v1alpha1.EvaluationResultR\vevaluations\"\x84\x01\n" +
 	"\x10EvaluationResult\x12\x12\n" +
 	"\x04root\x18\x01 \x01(\tR\x04root\x12\x16\n" +
 	"\x06action\x18\x02 \x01(\tR\x06action\x12\x16\n" +
 	"\x06sha256\x18\x03 \x01(\tR\x06sha256\x12\x12\n" +
-	"\x04size\x18\x04 \x01(\x04R\x04size\"\xd3\x01\n" +
+	"\x04size\x18\x04 \x01(\x04R\x04size\x12\x18\n" +
+	"\acontent\x18\x05 \x01(\fR\acontent\"\xd3\x01\n" +
 	"\fPlanResponse\x12;\n" +
 	"\aactions\x18\x01 \x03(\v2!.frontseat.plugin.v1alpha1.ActionR\aactions\x12C\n" +
 	"\brequires\x18\x02 \x01(\v2'.frontseat.plugin.v1alpha1.RequirementsR\brequires\x12A\n" +

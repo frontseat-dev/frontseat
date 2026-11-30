@@ -41,7 +41,6 @@ lower case:
 |---|---|---|
 | `read` | `ReadRequest` | `ReadResponse` |
 | `glob` | `GlobRequest` | `GlobResponse` |
-| `readevaluation` | `ReadEvaluationRequest` | `ReadEvaluationResponse` |
 
 Each has the signature `(ptr: i32, size: i32) -> i64`: a serialized request
 in, a serialized response out, written by the host into memory it took
@@ -113,15 +112,15 @@ only to a worker that sees what it touches, and refused where none can. Where on
 project's own tool can say what the project is made of (MSBuild, Maven),
 `Analyze` declares an evaluation (`Action.evaluate`), always observed,
 which may cover other projects of the plugin's (`Evaluate.covers`, a
-Maven reactor) and leaves one file for each project it covers, or what
-it printed (`Evaluate.stdout`). An observed action, and one that names
+Maven reactor) and leaves one file, an output, for its own project and
+one for each project it covers. An observed action, and one that names
 the root, runs at one fixed root and temporary directory (`Context.root`,
 `Context.temporary`), part of its key and checked by the confiner, so what an evaluation leaves names paths beneath that
 root and is the same wherever it runs. Once the evaluations
 that cover a project have run, the host asks `Plan` of the project with
-its file's sha256 and size; the plugin reads the file through the host
-(`readevaluation`, in runs of at most 4 MiB of a file of at most 64 MiB,
-as a module has 256 MiB of memory in all). `Plan` answers the project's further
+the files they left for it, whole, in the request (`EvaluationResult.content`,
+beside each one's sha256 and size), at most 16 MiB of them in all: more
+fails the build, naming the project, and nothing is cut. `Plan` answers the project's further
 actions (further evaluations among them, round after round until none
 is new), and,
 where it says them, the whole of what it provides and its whole resolved
