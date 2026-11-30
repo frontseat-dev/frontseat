@@ -34,13 +34,15 @@ spec:
       # the repository's tool pins, which a fixture is pinned with; and
       # the plugins, by their crates, and their fixtures; and the
       # configuration reference, whose examples the configuration's
-      # reader is held to.
+      # reader is held to; and the stack's worker's configuration, which
+      # staging's routing is held to.
       inputs:
         - /docs/configuration.md
         - /sdk/go/go.mod
         - /sdk/go/go.sum
         - /mise.toml
         - /mise.lock
+        - /stack/image/rootfs/etc/frontseat/bb/worker.jsonnet
         - /plugins/*/Cargo.toml
         - /plugins/*/testdata/**
         - /sdk/plugin-test/testdata/**

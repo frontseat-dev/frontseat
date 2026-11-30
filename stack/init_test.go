@@ -137,16 +137,17 @@ func TestInitLaysOutTheStateForWhoKeepsEachPart(t *testing.T) {
 		t.Fatal(err)
 	}
 	for path, want := range map[string]*Owner{
-		"storage-cas/persistent_state": &i.BB,
-		"containers":                   &i.Frontseat,
-		"openshell":                    &i.Frontseat,
-		"controlplane":                 &i.Frontseat,
-		"portal":                       &i.Portal,
-		"portal/database":              &i.Portal,
-		"portal/dynamic-plugins-root":  &i.Portal,
-		"portal/techdocs":              &i.Portal,
-		"worker":                       nil,
-		"bb":                           nil,
+		"storage-cas/persistent_state":  &i.BB,
+		"assets-cache/persistent_state": &i.BB,
+		"containers":                    &i.Frontseat,
+		"openshell":                     &i.Frontseat,
+		"controlplane":                  &i.Frontseat,
+		"portal":                        &i.Portal,
+		"portal/database":               &i.Portal,
+		"portal/dynamic-plugins-root":   &i.Portal,
+		"portal/techdocs":               &i.Portal,
+		"worker":                        nil,
+		"bb":                            nil,
 	} {
 		at := filepath.Join(i.State, path)
 		if _, err := os.Stat(at); err != nil {

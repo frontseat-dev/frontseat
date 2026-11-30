@@ -165,6 +165,8 @@ func (i Init) layout() []struct {
 		{"storage-cas/persistent_state", &i.BB, 0o755},
 		{"storage-ac/persistent_state", &i.BB, 0o755},
 		{"storage-fsac/persistent_state", &i.BB, 0o755},
+		// The asset service's own cache of what it fetched.
+		{"assets-cache/persistent_state", &i.BB, 0o755},
 		{"worker-kept/cas/persistent_state", nil, 0o700},
 		// The worker's directory holds each slot's build directory and
 		// runner socket: root's, so that nothing but root makes or names
