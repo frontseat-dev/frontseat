@@ -39,6 +39,9 @@ type Project struct {
 	Name       string        `json:"name"`
 	Owner      string        `json:"owner,omitempty"`
 	Requires   []Requirement `json:"requires,omitempty"`
+	// Failure is why its evaluation failed, where a query of the whole
+	// graph evaluated it: it could not be planned.
+	Failure string `json:"failure,omitempty"`
 }
 
 // Requirement is one thing a project requires: what, where its
@@ -51,6 +54,9 @@ type Requirement struct {
 	// ecosystem spells it; empty where no lock says one.
 	Version  string `json:"version,omitempty"`
 	Provider string `json:"provider,omitempty"`
+	// Unresolved is why what provides it is not known: a project whose
+	// evaluation failed might provide it.
+	Unresolved string `json:"unresolved,omitempty"`
 }
 
 // Why is why one entity depends on another, or on what it requires from
@@ -127,10 +133,16 @@ func (p Printer) project(project Project, owned bool) {
 		line += "  " + short(project.Owner)
 	}
 	fmt.Fprintln(p.Out, line)
+	if project.Failure != "" {
+		fmt.Fprintf(p.Out, "    failed: %s\n", shown(project.Failure))
+	}
 	for _, r := range project.Requires {
 		line := fmt.Sprintf("    %s  %s%s", shown(r.Coordinate), shown(r.Origin), r.at())
-		if r.Provider != "" {
+		switch {
+		case r.Provider != "":
 			line += "  " + short(r.Provider)
+		case r.Unresolved != "":
+			line += "  unresolved: " + shown(r.Unresolved)
 		}
 		fmt.Fprintln(p.Out, line)
 	}

@@ -210,7 +210,7 @@ func (g graph) entity(e *buildv1.Entity, whole bool) plain.Entity {
 
 // project is a project as query answers it.
 func (g graph) project(p *buildv1.Project) plain.Project {
-	out := plain.Project{Repository: p.GetRef().GetRepository(), Root: p.GetRef().GetRoot(), Plugin: p.GetRef().GetPlugin(), Kind: p.GetKind(), Name: p.GetName()}
+	out := plain.Project{Repository: p.GetRef().GetRepository(), Root: p.GetRef().GetRoot(), Plugin: p.GetRef().GetPlugin(), Kind: p.GetKind(), Name: p.GetName(), Failure: p.GetFailure()}
 	if p.GetOwner() != nil {
 		out.Owner = full(p.GetOwner())
 	}
@@ -224,7 +224,7 @@ func (g graph) requirement(r *buildv1.ProjectRequirement) plain.Requirement {
 	// Where it is said is written from the workspace: its repository's
 	// name, the file, and the line.
 	origin := r.GetOrigin()
-	out := plain.Requirement{Coordinate: r.GetCoordinate(), Origin: fmt.Sprintf("%s:%d", path.Join(origin.GetRepository(), origin.GetPath()), origin.GetLine()), Version: r.GetVersion()}
+	out := plain.Requirement{Coordinate: r.GetCoordinate(), Origin: fmt.Sprintf("%s:%d", path.Join(origin.GetRepository(), origin.GetPath()), origin.GetLine()), Version: r.GetVersion(), Unresolved: r.GetUnresolved()}
 	if at := r.GetProviderProject(); at != nil {
 		out.Provider = g.owner[projectAt{at.GetRepository(), at.GetRoot(), at.GetPlugin()}]
 	}
