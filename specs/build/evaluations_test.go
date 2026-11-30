@@ -61,7 +61,8 @@ func nonce(spec *scenario) string {
 // A project's evaluation runs on a worker of the grid, at the one root
 // every action held to it runs at: what it printed, which says where it
 // ran, plans the compile that prints it again. The evaluation is of a
-// file no build before was given, so nothing kept answers it.
+// file no build before was given, so nothing kept answers it; the
+// compile, the same wherever the evaluation ran, may be.
 func TestAnEvaluationRunsOnAWorkerAtTheGridsRoot(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
@@ -69,7 +70,6 @@ func TestAnEvaluationRunsOnAWorkerAtTheGridsRoot(t *testing.T) {
 	workspace.write("app/evaluating.txt", "where\n# "+nonce(spec)+"\n")
 	build := workspace.build(of("app/")).succeeded()
 	spec.Expect(build.printed("//app:evaluating.compile")).To(Equal("/slot/build/action/root/app"), build.diagnostics())
-	spec.Expect(build.cameFrom("//app:evaluating.compile")).To(Equal("executed"))
 }
 
 // An observed compile is kept by what the worker saw it touch: built
