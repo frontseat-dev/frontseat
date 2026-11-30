@@ -16,8 +16,25 @@ ARG WOLFI=cgr.dev/chainguard/wolfi-base@sha256:e9b8c3739e5fb5fc778843a2ce74f8620
 FROM quay.io/ai-openshell/gateway:0.1.10@sha256:9ee945079d1f9b784d59232ba38e133b9b2797b821dc5cadb4abfccb51902f1d AS gateway
 FROM ghcr.io/buildbarn/bb-storage:20260906T092937Z-ae61334@sha256:05760070ed561be9090e9483c6ee0cf55e7f806cf7c28752f1301f31015002c7 AS storage
 FROM ghcr.io/buildbarn/bb-scheduler:20261008T101024Z-582d07f@sha256:3e61fd8824706c174b0c7e87ca02b5c1ae99ba27a1f586b2e1b3a0af909bb491 AS scheduler
-FROM ghcr.io/buildbarn/bb-worker:20261008T101024Z-582d07f@sha256:9188ee7ba21f78ecdfd8ee7304dba555af4bec6cc00b2fe12d11a31a0b7005c7 AS worker
 FROM ghcr.io/buildbarn/bb-remote-asset:20261008T155419Z-07cb3ab@sha256:e550abb1b3c46eafc82e985e589e24238a63f143caa3e3f899c0cb838e1b5e40 AS assets
+
+# The grid's worker, built from Buildbarn's source at the commit its
+# scheduler's release is of (582d07f) with the patches beside this file
+# (buildbarn/*.patch, Apache-2.0 as Buildbarn is), in order: a worker
+# that records what an action touched of its input root and indexes it
+# (observe=v1), and runs an action held to the root at one fixed
+# directory of its slot (bb/worker.jsonnet). By the Go this repository
+# pins (mise.toml); its modules are fetched by the source's go.sum, and
+# what is built is built the same each time.
+FROM golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e AS worker
+ARG TARGETARCH
+ADD https://github.com/buildbarn/bb-remote-execution.git#582d07ff2acc2faa91b3e875e62bf610b13d37b5 /src
+COPY buildbarn/ /patches/
+WORKDIR /src
+RUN for patch in /patches/*.patch; do git apply --whitespace=nowarn "$patch" || exit 1; done
+RUN --mount=type=cache,target=/root/go/pkg/mod \
+    CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOPATH=/root/go \
+    go build -trimpath -ldflags=-buildid= -o /app/bb_worker ./cmd/bb_worker
 
 # s6-overlay, by its release's checksums (ISC).
 FROM scratch AS s6-arm64

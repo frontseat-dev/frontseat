@@ -1,0 +1,1143 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jbadeau <152763+jbadeau@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 11:20:45 +0100
+Subject: [PATCH 4/5] Index recorded actions by a weak key in the Action Cache
+
+A client can only reuse the result of an action whose input root
+differs from what it observed if it can find that action. Add
+'maximum_weak_index_size' to InputRootAccessRecordingConfiguration.
+When nonzero, workers index every action whose input root accesses they
+recorded and whose result they stored in the Action Cache under a weak
+key: a digest derived from the action's Command digest, its platform,
+its instance name and the recorder version, but not its input root.
+
+The index is a buildbarn.inputrootaccess.WeakIndex message holding the
+most recent action digests, stored in the auxiliary metadata of an
+otherwise empty ActionResult under the weak key. Workers write it to the
+Action Cache directly, so where clients cannot write to the Action
+Cache, they can trust that it was written by a worker. Updates are not
+coordinated: two concurrent updates of one index lose one entry, and
+never add a wrong one. The record reference of each action holds its
+weak key, so that clients can check what an index names.
+
+The weak key's preimage is a zero byte, so that it never parses as an
+Action, followed by length-prefixed strings, as described with a worked
+example in doc/input_root_access_recording.md.
+---
+ cmd/bb_worker/main.go                         |   8 +
+ doc/input_root_access_recording.md            | 190 ++++++++++++++++++
+ pkg/builder/BUILD.bazel                       |   4 +
+ ...put_root_access_indexing_build_executor.go | 131 ++++++++++++
+ ...oot_access_indexing_build_executor_test.go | 174 ++++++++++++++++
+ pkg/builder/input_root_access_weak_key.go     |  82 ++++++++
+ .../input_root_access_weak_key_test.go        | 101 ++++++++++
+ pkg/builder/local_build_executor.go           |   5 +-
+ pkg/builder/local_build_executor_test.go      |   4 +
+ .../configuration/bb_worker/bb_worker.pb.go   |  13 +-
+ .../configuration/bb_worker/bb_worker.proto   |  19 ++
+ .../inputrootaccess/inputrootaccess.pb.go     | 116 ++++++++---
+ .../inputrootaccess/inputrootaccess.proto     |  30 +++
+ 13 files changed, 845 insertions(+), 32 deletions(-)
+ create mode 100644 doc/input_root_access_recording.md
+ create mode 100644 pkg/builder/input_root_access_indexing_build_executor.go
+ create mode 100644 pkg/builder/input_root_access_indexing_build_executor_test.go
+ create mode 100644 pkg/builder/input_root_access_weak_key.go
+ create mode 100644 pkg/builder/input_root_access_weak_key_test.go
+
+diff --git a/cmd/bb_worker/main.go b/cmd/bb_worker/main.go
+index e912e35..932ef11 100644
+--- a/cmd/bb_worker/main.go
++++ b/cmd/bb_worker/main.go
+@@ -538,6 +538,14 @@ func main() {
+ 						actionCache,
+ 						portalURL,
+ 					)
++					if runnerConfiguration.RecordInputRootAccesses && inputRootAccessRecording.MaximumWeakIndexSize > 0 {
++						buildExecutor = builder.NewInputRootAccessIndexingBuildExecutor(
++							buildExecutor,
++							actionCache,
++							int(inputRootAccessRecording.MaximumWeakIndexSize),
++							int(configuration.MaximumMessageSizeBytes),
++						)
++					}
+ 
+ 					for _, remoteCompletedActionLogger := range remoteCompletedActionLoggers {
+ 						buildExecutor = builder.NewCompletedActionLoggingBuildExecutor(
+diff --git a/doc/input_root_access_recording.md b/doc/input_root_access_recording.md
+new file mode 100644
+index 0000000..e8f9c1c
+--- /dev/null
++++ b/doc/input_root_access_recording.md
+@@ -0,0 +1,190 @@
++# Input root access recording
++
++bb_worker can record which parts of an action's input root the action
++observed while it ran, and index the actions it recorded by a *weak
++key* that leaves the input root out. A client can use this to reuse the
++result of an action whose input root differs from an earlier one only
++in parts the earlier action never looked at: a compiler given a whole
++repository, of which it reads a handful of files.
++
++This document describes the configuration, the record, where it is
++stored, and how a client computes the weak key under which the worker
++indexes actions.
++
++## Configuration
++
++Recording requires a virtual (FUSE or NFSv4) build directory:
++
++```jsonnet
++buildDirectories: [{
++  virtual: {
++    mount: {
++      mountPath: '/worker/build',
++      fuse: {
++        // Have the kernel resolve every name through LOOKUP, so that
++        // only the names an action resolves are recorded.
++        disableReaddirplus: true,
++        ...
++      },
++    },
++    inputRootAccessRecording: {
++      platformPropertyName: 'observe',
++      maximumWeakIndexSize: 12,
++    },
++    ...
++  },
++  runners: [{
++    // Runs actions whose platform says observe=v1, and records them.
++    recordInputRootAccesses: true,
++    platform: { properties: [{ name: 'OSFamily', value: 'linux' }] },
++    ...
++  }],
++}],
++```
++
++A runner that sets `recordInputRootAccesses` adds the configured
++property to its platform, with the version of the recorder as its value
++(`observe=v1` above). As bb_scheduler only sends an action to workers
++whose platform equals the action's, a client places that property in
++the platform of the actions it wants recorded, and leaves it out of all
++others: actions that are not recorded keep their platform, and so their
++digest, and are run by runners that do not add the property.
++
++Without `disableReaddirplus`, the kernel may learn the attributes of
++every entry of a directory it lists, and not resolve those names again.
++The recorder then records every entry of a listed directory as
++resolved, which is correct but makes records less precise.
++
++## The record
++
++The record is a `buildbarn.inputrootaccess.Record` message
++(`pkg/proto/inputrootaccess/inputrootaccess.proto`). It holds:
++
++- every name the action resolved, with what it resolved to: a file, with
++  its digest and whether it is executable; a directory; a symbolic link,
++  with its target in the form `readlink()` returned it; or nothing;
++- every directory the action listed, with the name and type of each of
++  its entries; an empty directory has none.
++
++Only the input root as it was when the action started is recorded. A
++name the action created, replaced or removed is not recorded once that
++happened, nor is anything the worker created in the input root before
++the action started (parent directories of outputs, `dev`). Paths are
++relative to the input root. Lookups and listings are sorted by path, and
++the entries of a listing by name, so that equal observations yield
++equal records.
++
++Recording starts once the input root is populated, and finishes once the
++runner reports that the command has finished. Anything the action
++started that is still running then is not recorded. The runner must
++therefore end everything the action started before it reports back,
++as bb_runner does with `cleanProcessTable`.
++
++## Where the record is stored
++
++The worker stores the record in the Content Addressable Storage, and
++attaches a `buildbarn.inputrootaccess.RecordReference` to the
++`auxiliary_metadata` of the `ExecutedActionMetadata` of the
++`ActionResult`. REv2 reserves that field for details specific to the
++kind of worker used. The `ActionResult` is the one the worker stores in
++the Action Cache under the action's digest, so where clients cannot
++write to the Action Cache, the reference was written by the worker that
++ran the action.
++
++The reference also holds the action's weak key, so that a client that
++finds the action through an index can check that it was indexed under
++the key it looked up.
++
++## The weak key
++
++The weak key identifies everything that determines what an action does
++except its input root: its `Command`, its platform, its instance name,
++and the version of the recorder. It is the digest, computed with the
++action's digest function, of the following *preimage*:
++
++1. a single zero byte, so that the preimage is never a valid Protobuf
++   message and no `Action` can have a weak key as its digest;
++2. followed by these strings, each prefixed by its length in bytes,
++   encoded as an unsigned varint (Protobuf's base 128 varint):
++   1. `buildbarn.inputrootaccess.WeakKey`;
++   2. the version of the recorder: `v1`;
++   3. the instance name the action was executed under, as the client
++      sent it (`frontseat/b`; empty for the default instance);
++   4. the name of the action's digest function, in lowercase, as REv2's
++      `DigestFunction.Value` names it (`sha256`, `sha256tree`, `blake3`);
++   5. the hash of the `Action`'s `command_digest`, in lowercase
++      hexadecimal;
++   6. the `size_bytes` of the `Action`'s `command_digest`, in decimal;
++   7. the number of properties of the `Action`'s `platform`, in decimal
++      (`0` if it has none);
++   8. for each property of the `Action`'s `platform`, in the order in
++      which they appear in the `Action` message (which REv2 requires to
++      be sorted), its name and then its value.
++
++The platform is the `Action`'s, not the `Command`'s. The size of the
++weak key is the length of the preimage. The worker stores the index
++under the weak key, under the action's instance name.
++
++### Example
++
++For an action under instance `frontseat/b`, using SHA-256, whose
++`command_digest` is `a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90`
++of 142 bytes, and whose platform is `OSFamily=linux`, `observe=v1`, the
++preimage is, in hexadecimal and split at each field:
++
++```
++00
++21 6275696c646261726e2e696e707574726f6f746163636573732e5765616b4b6579
++02 7631
++0b 66726f6e74736561742f62
++06 736861323536
++40 61316232633364346535663630373138323933613462356336643765386639
++   30613162326333643465356636303731383239336134623563366437653866
++   3930
++03 313432
++01 32
++08 4f5346616d696c79
++05 6c696e7578
++07 6f627365727665
++02 7631
++```
++
++It is 154 bytes long, and the weak key is
++`8da61aaaceb030c16877602970f5959427291c165c87dae1a680b34c436b790c-154`.
++`TestGetInputRootAccessWeakKey` in `pkg/builder` holds the code to this
++example.
++
++## The index
++
++When `maximumWeakIndexSize` is nonzero, the worker indexes each action
++it recorded whose result it stored in the Action Cache (the action may
++be cached and succeeded with exit code zero). It reads the
++`ActionResult` stored under the weak key, takes the
++`buildbarn.inputrootaccess.WeakIndex` from its auxiliary metadata,
++places the action's digest in front (removing it further down, if it
++was there), keeps at most `maximumWeakIndexSize` digests, and stores an
++`ActionResult` that holds nothing but the new index under the weak key.
++
++Workers update the index without coordinating: when two update the same
++index at once, one of the two actions is lost from it. An index only
++ever holds digests of actions that a worker indexed under that weak key,
++but the results of those actions may have been evicted from the Action
++Cache since. Failing to update the index does not fail the action.
++
++## What a client may trust
++
++A client that cannot write to the Action Cache can trust that:
++
++- an `ActionResult` it reads under an action's digest, and the record
++  it references, were written by a worker that ran that action;
++- a `WeakIndex` it reads under a weak key was written by a worker.
++
++It should still check, for each action an index names, that the record
++reference of its `ActionResult` holds the weak key it looked up, so
++that an index that was replaced by something else under the same key,
++however that happened, is not taken for the actions it names.
++
++What a client may not conclude from a record: anything about what the
++action read outside its input root (the system it ran on, which the
++platform identifies), the network, the time, or anything the action did
++after the runner reported it had finished.
+diff --git a/pkg/builder/BUILD.bazel b/pkg/builder/BUILD.bazel
+index 4d3ef79..3a833f1 100644
+--- a/pkg/builder/BUILD.bazel
++++ b/pkg/builder/BUILD.bazel
+@@ -14,6 +14,8 @@ go_library(
+         "completed_action_logging_build_executor.go",
+         "cost_computing_build_executor.go",
+         "file_pool_stats_build_executor.go",
++        "input_root_access_indexing_build_executor.go",
++        "input_root_access_weak_key.go",
+         "local_build_executor.go",
+         "logging_build_executor.go",
+         "metrics_build_executor.go",
+@@ -90,6 +92,8 @@ go_test(
+         "completed_action_logging_build_executor_test.go",
+         "cost_computing_build_executor_test.go",
+         "file_pool_stats_build_executor_test.go",
++        "input_root_access_indexing_build_executor_test.go",
++        "input_root_access_weak_key_test.go",
+         "local_build_executor_test.go",
+         "naive_build_directory_test.go",
+         "noop_build_executor_test.go",
+diff --git a/pkg/builder/input_root_access_indexing_build_executor.go b/pkg/builder/input_root_access_indexing_build_executor.go
+new file mode 100644
+index 0000000..6f698d5
+--- /dev/null
++++ b/pkg/builder/input_root_access_indexing_build_executor.go
+@@ -0,0 +1,131 @@
++package builder
++
++import (
++	"context"
++	"log"
++
++	remoteexecution "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
++	"github.com/buildbarn/bb-remote-execution/pkg/filesystem/access"
++	"github.com/buildbarn/bb-remote-execution/pkg/filesystem/pool"
++	"github.com/buildbarn/bb-remote-execution/pkg/proto/inputrootaccess"
++	"github.com/buildbarn/bb-remote-execution/pkg/proto/remoteworker"
++	"github.com/buildbarn/bb-storage/pkg/blobstore"
++	"github.com/buildbarn/bb-storage/pkg/blobstore/buffer"
++	"github.com/buildbarn/bb-storage/pkg/digest"
++	"github.com/buildbarn/bb-storage/pkg/util"
++
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/status"
++	"google.golang.org/protobuf/proto"
++	"google.golang.org/protobuf/types/known/anypb"
++)
++
++type inputRootAccessIndexingBuildExecutor struct {
++	BuildExecutor
++	actionCache             blobstore.BlobAccess
++	maximumIndexSize        int
++	maximumMessageSizeBytes int
++}
++
++// NewInputRootAccessIndexingBuildExecutor creates a decorator for
++// BuildExecutor that indexes actions whose input root accesses were
++// recorded, and whose results were stored in the Action Cache, by
++// their weak key. The index is an inputrootaccess.WeakIndex message,
++// stored in the Action Cache under the weak key, as part of the
++// auxiliary metadata of an otherwise empty ActionResult. It holds the
++// digests of up to maximumIndexSize actions, the most recently executed
++// first.
++//
++// This decorator should wrap the BuildExecutor created by
++// NewCachingBuildExecutor(), so that actions are only indexed after
++// their results have been stored in the Action Cache.
++//
++// Updates to the index are not atomic. If multiple workers update the
++// same index at the same time, some of their updates may get lost.
++// Failing to update the index does not cause the action to fail.
++func NewInputRootAccessIndexingBuildExecutor(base BuildExecutor, actionCache blobstore.BlobAccess, maximumIndexSize, maximumMessageSizeBytes int) BuildExecutor {
++	return &inputRootAccessIndexingBuildExecutor{
++		BuildExecutor:           base,
++		actionCache:             actionCache,
++		maximumIndexSize:        maximumIndexSize,
++		maximumMessageSizeBytes: maximumMessageSizeBytes,
++	}
++}
++
++func (be *inputRootAccessIndexingBuildExecutor) Execute(ctx context.Context, filePool pool.FilePool, monitor access.UnreadDirectoryMonitor, digestFunction digest.Function, request *remoteworker.DesiredState_Executing, executionStateUpdates chan<- *remoteworker.CurrentState_Executing) *remoteexecution.ExecuteResponse {
++	response := be.BuildExecutor.Execute(ctx, filePool, monitor, digestFunction, request, executionStateUpdates)
++
++	// Only index actions whose results were stored in the Action
++	// Cache, as clients can't use the index otherwise.
++	if action := request.Action; action == nil || action.DoNotCache || !executeResponseIsSuccessful(response) {
++		return response
++	}
++	for _, auxiliaryMetadata := range response.Result.GetExecutionMetadata().GetAuxiliaryMetadata() {
++		var recordReference inputrootaccess.RecordReference
++		if auxiliaryMetadata.MessageIs(&recordReference) {
++			if err := auxiliaryMetadata.UnmarshalTo(&recordReference); err != nil {
++				log.Printf("Failed to extract input root access record reference: %s", err)
++			} else if err := be.index(ctx, digestFunction, request.ActionDigest, recordReference.WeakKeyDigest); err != nil {
++				log.Printf("Failed to index action %s: %s", request.ActionDigest.GetHash(), err)
++			}
++		}
++	}
++	return response
++}
++
++func (be *inputRootAccessIndexingBuildExecutor) index(ctx context.Context, digestFunction digest.Function, actionDigest, weakKeyDigest *remoteexecution.Digest) error {
++	if _, err := digestFunction.NewDigestFromProto(actionDigest); err != nil {
++		return util.StatusWrap(err, "Invalid action digest")
++	}
++	weakKey, err := digestFunction.NewDigestFromProto(weakKeyDigest)
++	if err != nil {
++		return util.StatusWrap(err, "Invalid weak key")
++	}
++
++	// Obtain the existing index, if any. An entry under the weak key
++	// that is not an index is replaced.
++	var oldIndex inputrootaccess.WeakIndex
++	if actionResult, err := be.actionCache.Get(ctx, weakKey).ToProto(&remoteexecution.ActionResult{}, be.maximumMessageSizeBytes); err == nil {
++		for _, auxiliaryMetadata := range actionResult.(*remoteexecution.ActionResult).GetExecutionMetadata().GetAuxiliaryMetadata() {
++			if auxiliaryMetadata.MessageIs(&oldIndex) {
++				if err := auxiliaryMetadata.UnmarshalTo(&oldIndex); err != nil {
++					return util.StatusWrap(err, "Failed to extract existing index")
++				}
++				break
++			}
++		}
++	} else if status.Code(err) != codes.NotFound {
++		return util.StatusWrap(err, "Failed to obtain existing index")
++	}
++
++	// Place the action in front, removing any earlier occurrence of
++	// it, and discard the oldest actions.
++	newIndex := inputrootaccess.WeakIndex{
++		ActionDigests: []*remoteexecution.Digest{actionDigest},
++	}
++	for _, oldActionDigest := range oldIndex.ActionDigests {
++		if len(newIndex.ActionDigests) >= be.maximumIndexSize {
++			break
++		}
++		if !proto.Equal(oldActionDigest, actionDigest) {
++			newIndex.ActionDigests = append(newIndex.ActionDigests, oldActionDigest)
++		}
++	}
++	if len(oldIndex.ActionDigests) > 0 && proto.Equal(oldIndex.ActionDigests[0], actionDigest) && len(oldIndex.ActionDigests) == len(newIndex.ActionDigests) {
++		// The index would not change.
++		return nil
++	}
++
++	newIndexAny, err := anypb.New(&newIndex)
++	if err != nil {
++		return util.StatusWrap(err, "Failed to marshal index")
++	}
++	if err := be.actionCache.Put(ctx, weakKey, buffer.NewProtoBufferFromProto(&remoteexecution.ActionResult{
++		ExecutionMetadata: &remoteexecution.ExecutedActionMetadata{
++			AuxiliaryMetadata: []*anypb.Any{newIndexAny},
++		},
++	}, buffer.UserProvided)); err != nil {
++		return util.StatusWrap(err, "Failed to store index")
++	}
++	return nil
++}
+diff --git a/pkg/builder/input_root_access_indexing_build_executor_test.go b/pkg/builder/input_root_access_indexing_build_executor_test.go
+new file mode 100644
+index 0000000..2c536cb
+--- /dev/null
++++ b/pkg/builder/input_root_access_indexing_build_executor_test.go
+@@ -0,0 +1,174 @@
++package builder_test
++
++import (
++	"context"
++	"testing"
++
++	remoteexecution "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
++	"github.com/buildbarn/bb-remote-execution/internal/mock"
++	"github.com/buildbarn/bb-remote-execution/pkg/builder"
++	"github.com/buildbarn/bb-remote-execution/pkg/proto/inputrootaccess"
++	"github.com/buildbarn/bb-remote-execution/pkg/proto/remoteworker"
++	"github.com/buildbarn/bb-storage/pkg/blobstore/buffer"
++	"github.com/buildbarn/bb-storage/pkg/digest"
++	"github.com/buildbarn/bb-storage/pkg/testutil"
++	"github.com/stretchr/testify/require"
++
++	"google.golang.org/grpc/codes"
++	"google.golang.org/grpc/status"
++	"google.golang.org/protobuf/proto"
++	"google.golang.org/protobuf/types/known/anypb"
++
++	"go.uber.org/mock/gomock"
++)
++
++func inputRootAccessIndexingTestDigest(c byte) *remoteexecution.Digest {
++	hash := make([]byte, 64)
++	for i := range hash {
++		hash[i] = c
++	}
++	return &remoteexecution.Digest{Hash: string(hash), SizeBytes: 123}
++}
++
++func inputRootAccessIndexingTestAny(t *testing.T, m proto.Message) *anypb.Any {
++	a, err := anypb.New(m)
++	require.NoError(t, err)
++	return a
++}
++
++func inputRootAccessIndexingTestIndex(t *testing.T, actionDigests ...*remoteexecution.Digest) *remoteexecution.ActionResult {
++	return &remoteexecution.ActionResult{
++		ExecutionMetadata: &remoteexecution.ExecutedActionMetadata{
++			AuxiliaryMetadata: []*anypb.Any{
++				inputRootAccessIndexingTestAny(t, &inputrootaccess.WeakIndex{ActionDigests: actionDigests}),
++			},
++		},
++	}
++}
++
++func TestInputRootAccessIndexingBuildExecutor(t *testing.T) {
++	ctrl, ctx := gomock.WithContext(context.Background(), t)
++
++	baseBuildExecutor := mock.NewMockBuildExecutor(ctrl)
++	actionCache := mock.NewMockBlobAccess(ctrl)
++	buildExecutor := builder.NewInputRootAccessIndexingBuildExecutor(baseBuildExecutor, actionCache, 3, 10000)
++
++	digestFunction := digest.MustNewFunction("example", remoteexecution.DigestFunction_SHA256)
++	actionDigest := inputRootAccessIndexingTestDigest('a')
++	weakKeyDigest := inputRootAccessIndexingTestDigest('f')
++	weakKey := digest.MustNewDigest("example", remoteexecution.DigestFunction_SHA256, weakKeyDigest.Hash, weakKeyDigest.SizeBytes)
++	recordedResponse := func() *remoteexecution.ExecuteResponse {
++		return &remoteexecution.ExecuteResponse{
++			Result: &remoteexecution.ActionResult{
++				ExecutionMetadata: &remoteexecution.ExecutedActionMetadata{
++					AuxiliaryMetadata: []*anypb.Any{
++						inputRootAccessIndexingTestAny(t, &inputrootaccess.RecordReference{
++							RecordDigest:  inputRootAccessIndexingTestDigest('e'),
++							WeakKeyDigest: weakKeyDigest,
++						}),
++					},
++				},
++			},
++		}
++	}
++	request := &remoteworker.DesiredState_Executing{
++		ActionDigest: actionDigest,
++		Action:       &remoteexecution.Action{},
++	}
++	execute := func(request *remoteworker.DesiredState_Executing, response *remoteexecution.ExecuteResponse) {
++		metadata := make(chan *remoteworker.CurrentState_Executing, 10)
++		baseBuildExecutor.EXPECT().Execute(ctx, nil, nil, digestFunction, request, gomock.Any()).Return(response)
++		testutil.RequireEqualProto(t, response, buildExecutor.Execute(ctx, nil, nil, digestFunction, request, metadata))
++	}
++	expectIndex := func(want *remoteexecution.ActionResult) {
++		actionCache.EXPECT().Put(ctx, weakKey, gomock.Any()).DoAndReturn(
++			func(ctx context.Context, digest digest.Digest, b buffer.Buffer) error {
++				got, err := b.ToProto(&remoteexecution.ActionResult{}, 10000)
++				require.NoError(t, err)
++				testutil.RequireEqualProto(t, want, got)
++				return nil
++			},
++		)
++	}
++
++	t.Run("NewIndex", func(t *testing.T) {
++		actionCache.EXPECT().Get(ctx, weakKey).Return(buffer.NewBufferFromError(status.Error(codes.NotFound, "Object not found")))
++		expectIndex(inputRootAccessIndexingTestIndex(t, actionDigest))
++		execute(request, recordedResponse())
++	})
++
++	t.Run("ExistingIndex", func(t *testing.T) {
++		// The action is placed in front, and the oldest
++		// action is discarded.
++		actionCache.EXPECT().Get(ctx, weakKey).Return(buffer.NewProtoBufferFromProto(inputRootAccessIndexingTestIndex(
++			t,
++			inputRootAccessIndexingTestDigest('b'),
++			inputRootAccessIndexingTestDigest('c'),
++			inputRootAccessIndexingTestDigest('d'),
++		), buffer.UserProvided))
++		expectIndex(inputRootAccessIndexingTestIndex(
++			t,
++			actionDigest,
++			inputRootAccessIndexingTestDigest('b'),
++			inputRootAccessIndexingTestDigest('c'),
++		))
++		execute(request, recordedResponse())
++	})
++
++	t.Run("AlreadyIndexed", func(t *testing.T) {
++		// An action that is already indexed moves to the front.
++		actionCache.EXPECT().Get(ctx, weakKey).Return(buffer.NewProtoBufferFromProto(inputRootAccessIndexingTestIndex(
++			t,
++			inputRootAccessIndexingTestDigest('b'),
++			actionDigest,
++		), buffer.UserProvided))
++		expectIndex(inputRootAccessIndexingTestIndex(t, actionDigest, inputRootAccessIndexingTestDigest('b')))
++		execute(request, recordedResponse())
++
++		// If it is already in front, the index is left alone.
++		actionCache.EXPECT().Get(ctx, weakKey).Return(buffer.NewProtoBufferFromProto(inputRootAccessIndexingTestIndex(
++			t,
++			actionDigest,
++			inputRootAccessIndexingTestDigest('b'),
++		), buffer.UserProvided))
++		execute(request, recordedResponse())
++	})
++
++	t.Run("NotAnIndex", func(t *testing.T) {
++		// An entry under the weak key that is not an index is
++		// replaced.
++		actionCache.EXPECT().Get(ctx, weakKey).Return(buffer.NewProtoBufferFromProto(&remoteexecution.ActionResult{ExitCode: 1}, buffer.UserProvided))
++		expectIndex(inputRootAccessIndexingTestIndex(t, actionDigest))
++		execute(request, recordedResponse())
++	})
++
++	t.Run("IndexUnavailable", func(t *testing.T) {
++		// If the existing index cannot be read, it is not
++		// overwritten, and the action does not fail.
++		actionCache.EXPECT().Get(ctx, weakKey).Return(buffer.NewBufferFromError(status.Error(codes.Unavailable, "Server offline")))
++		execute(request, recordedResponse())
++	})
++
++	t.Run("NotCached", func(t *testing.T) {
++		// Actions whose results are not stored in the Action
++		// Cache are not indexed: failed ones, ones that exited
++		// with a nonzero exit code, and ones that may not be
++		// cached.
++		failed := recordedResponse()
++		failed.Status = status.New(codes.Internal, "Failed to store cached action result").Proto()
++		execute(request, failed)
++		exited := recordedResponse()
++		exited.Result.ExitCode = 1
++		execute(request, exited)
++		execute(&remoteworker.DesiredState_Executing{
++			ActionDigest: actionDigest,
++			Action:       &remoteexecution.Action{DoNotCache: true},
++		}, recordedResponse())
++	})
++
++	t.Run("NotRecorded", func(t *testing.T) {
++		// Actions whose input root accesses were not recorded
++		// are not indexed.
++		execute(request, &remoteexecution.ExecuteResponse{Result: &remoteexecution.ActionResult{}})
++	})
++}
+diff --git a/pkg/builder/input_root_access_weak_key.go b/pkg/builder/input_root_access_weak_key.go
+new file mode 100644
+index 0000000..6f27a34
+--- /dev/null
++++ b/pkg/builder/input_root_access_weak_key.go
+@@ -0,0 +1,82 @@
++package builder
++
++import (
++	"encoding/binary"
++	"strconv"
++	"strings"
++
++	remoteexecution "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
++	"github.com/buildbarn/bb-storage/pkg/digest"
++	"github.com/buildbarn/bb-storage/pkg/util"
++)
++
++// inputRootAccessWeakKeyDomain distinguishes the preimage of a weak key
++// from any other data that is hashed.
++const inputRootAccessWeakKeyDomain = "buildbarn.inputrootaccess.WeakKey"
++
++// GetInputRootAccessWeakKeyPreimage returns the data from which the
++// weak key of an action whose input root accesses are recorded is
++// computed. The weak key identifies everything that determines what
++// the action does, except its input root: its Command, its platform,
++// its instance name and the version of the recorder.
++//
++// The preimage is a zero byte, followed by the following strings, each
++// prefixed by its length in bytes, encoded as an unsigned varint:
++//
++//   - "buildbarn.inputrootaccess.WeakKey",
++//   - the version of the recorder (e.g., "v1"),
++//   - the instance name of the action,
++//   - the name of the digest function in lowercase (e.g., "sha256"),
++//   - the hash of the action's Command digest, in hexadecimal,
++//   - the size of the action's Command digest, in decimal,
++//   - the number of properties of the action's platform, in decimal,
++//   - the name and value of each property of the platform, in the
++//     order in which they appear in the Action message.
++//
++// The leading zero byte ensures that the preimage is never a valid
++// Protobuf message, so that no Action can have a weak key as its
++// digest.
++//
++// See doc/input_root_access_recording.md for a worked example.
++func GetInputRootAccessWeakKeyPreimage(digestFunction digest.Function, action *remoteexecution.Action, recorderVersion string) ([]byte, error) {
++	commandDigest, err := digestFunction.NewDigestFromProto(action.CommandDigest)
++	if err != nil {
++		return nil, util.StatusWrap(err, "Invalid command digest")
++	}
++	properties := action.GetPlatform().GetProperties()
++	fields := []string{
++		inputRootAccessWeakKeyDomain,
++		recorderVersion,
++		digestFunction.GetInstanceName().String(),
++		strings.ToLower(digestFunction.GetEnumValue().String()),
++		commandDigest.GetHashString(),
++		strconv.FormatInt(commandDigest.GetSizeBytes(), 10),
++		strconv.Itoa(len(properties)),
++	}
++	for _, property := range properties {
++		fields = append(fields, property.Name, property.Value)
++	}
++
++	preimage := []byte{0}
++	for _, field := range fields {
++		preimage = binary.AppendUvarint(preimage, uint64(len(field)))
++		preimage = append(preimage, field...)
++	}
++	return preimage, nil
++}
++
++// GetInputRootAccessWeakKey returns the weak key of an action whose
++// input root accesses are recorded: the digest of the preimage that is
++// returned by GetInputRootAccessWeakKeyPreimage(), computed using the
++// action's digest function.
++func GetInputRootAccessWeakKey(digestFunction digest.Function, action *remoteexecution.Action, recorderVersion string) (digest.Digest, error) {
++	preimage, err := GetInputRootAccessWeakKeyPreimage(digestFunction, action, recorderVersion)
++	if err != nil {
++		return digest.BadDigest, err
++	}
++	generator := digestFunction.NewGenerator(int64(len(preimage)))
++	if _, err := generator.Write(preimage); err != nil {
++		return digest.BadDigest, err
++	}
++	return generator.Sum(), nil
++}
+diff --git a/pkg/builder/input_root_access_weak_key_test.go b/pkg/builder/input_root_access_weak_key_test.go
+new file mode 100644
+index 0000000..56bc106
+--- /dev/null
++++ b/pkg/builder/input_root_access_weak_key_test.go
+@@ -0,0 +1,101 @@
++package builder_test
++
++import (
++	"encoding/hex"
++	"testing"
++
++	remoteexecution "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
++	"github.com/buildbarn/bb-remote-execution/pkg/builder"
++	"github.com/buildbarn/bb-storage/pkg/digest"
++	"github.com/stretchr/testify/require"
++
++	"google.golang.org/protobuf/proto"
++)
++
++func TestGetInputRootAccessWeakKey(t *testing.T) {
++	digestFunction := digest.MustNewFunction("frontseat/b", remoteexecution.DigestFunction_SHA256)
++	action := &remoteexecution.Action{
++		CommandDigest: &remoteexecution.Digest{
++			Hash:      "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90",
++			SizeBytes: 142,
++		},
++		InputRootDigest: &remoteexecution.Digest{
++			Hash:      "7777777777777777777777777777777777777777777777777777777777777777",
++			SizeBytes: 42,
++		},
++		Platform: &remoteexecution.Platform{
++			Properties: []*remoteexecution.Platform_Property{
++				{Name: "OSFamily", Value: "linux"},
++				{Name: "observe", Value: "v1"},
++			},
++		},
++	}
++
++	t.Run("Preimage", func(t *testing.T) {
++		// This is the example in
++		// doc/input_root_access_recording.md.
++		preimage, err := builder.GetInputRootAccessWeakKeyPreimage(digestFunction, action, "v1")
++		require.NoError(t, err)
++		require.Equal(
++			t,
++			"00"+
++				"21"+hex.EncodeToString([]byte("buildbarn.inputrootaccess.WeakKey"))+
++				"02"+hex.EncodeToString([]byte("v1"))+
++				"0b"+hex.EncodeToString([]byte("frontseat/b"))+
++				"06"+hex.EncodeToString([]byte("sha256"))+
++				"40"+hex.EncodeToString([]byte("a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"))+
++				"03"+hex.EncodeToString([]byte("142"))+
++				"01"+hex.EncodeToString([]byte("2"))+
++				"08"+hex.EncodeToString([]byte("OSFamily"))+
++				"05"+hex.EncodeToString([]byte("linux"))+
++				"07"+hex.EncodeToString([]byte("observe"))+
++				"02"+hex.EncodeToString([]byte("v1")),
++			hex.EncodeToString(preimage),
++		)
++
++		// The preimage can never be mistaken for an Action.
++		require.Error(t, proto.Unmarshal(preimage, &remoteexecution.Action{}))
++	})
++
++	weakKey, err := builder.GetInputRootAccessWeakKey(digestFunction, action, "v1")
++	require.NoError(t, err)
++
++	t.Run("Digest", func(t *testing.T) {
++		require.Equal(t, digest.MustNewDigest("frontseat/b", remoteexecution.DigestFunction_SHA256, "8da61aaaceb030c16877602970f5959427291c165c87dae1a680b34c436b790c", 154), weakKey)
++	})
++
++	t.Run("InputRootIgnored", func(t *testing.T) {
++		otherAction := proto.Clone(action).(*remoteexecution.Action)
++		otherAction.InputRootDigest.Hash = "8888888888888888888888888888888888888888888888888888888888888888"
++		otherWeakKey, err := builder.GetInputRootAccessWeakKey(digestFunction, otherAction, "v1")
++		require.NoError(t, err)
++		require.Equal(t, weakKey, otherWeakKey)
++	})
++
++	t.Run("Distinct", func(t *testing.T) {
++		// Changing the command, the platform, the instance
++		// name or the recorder version yields another weak key.
++		otherCommand := proto.Clone(action).(*remoteexecution.Action)
++		otherCommand.CommandDigest.SizeBytes = 143
++		otherPlatform := proto.Clone(action).(*remoteexecution.Action)
++		otherPlatform.Platform.Properties[0].Value = "windows"
++		for name, weakKeyOf := range map[string]func() (digest.Digest, error){
++			"Command": func() (digest.Digest, error) {
++				return builder.GetInputRootAccessWeakKey(digestFunction, otherCommand, "v1")
++			},
++			"Platform": func() (digest.Digest, error) {
++				return builder.GetInputRootAccessWeakKey(digestFunction, otherPlatform, "v1")
++			},
++			"InstanceName": func() (digest.Digest, error) {
++				return builder.GetInputRootAccessWeakKey(digest.MustNewFunction("frontseat/p", remoteexecution.DigestFunction_SHA256), action, "v1")
++			},
++			"RecorderVersion": func() (digest.Digest, error) {
++				return builder.GetInputRootAccessWeakKey(digestFunction, action, "v2")
++			},
++		} {
++			otherWeakKey, err := weakKeyOf()
++			require.NoError(t, err, name)
++			require.NotEqual(t, weakKey.GetHashString(), otherWeakKey.GetHashString(), name)
++		}
++	})
++}
+diff --git a/pkg/builder/local_build_executor.go b/pkg/builder/local_build_executor.go
+index 8e67ac9..253c3d9 100644
+--- a/pkg/builder/local_build_executor.go
++++ b/pkg/builder/local_build_executor.go
+@@ -332,8 +332,11 @@ func (be *localBuildExecutor) Execute(ctx context.Context, filePool pool.FilePoo
+ 	if inputRootAccessRecorder != nil {
+ 		if recordDigest, err := blobstore.CASPutProto(ctx, be.contentAddressableStorage, inputRootAccessRecorder.Finish(), digestFunction); err != nil {
+ 			attachErrorToExecuteResponse(response, util.StatusWrap(err, "Failed to store input root access record"))
++		} else if weakKey, err := GetInputRootAccessWeakKey(digestFunction, action, virtual.InputRootAccessRecorderVersion); err != nil {
++			attachErrorToExecuteResponse(response, util.StatusWrap(err, "Failed to compute input root access weak key"))
+ 		} else if recordReference, err := anypb.New(&inputrootaccess.RecordReference{
+-			RecordDigest: recordDigest.GetProto(),
++			RecordDigest:  recordDigest.GetProto(),
++			WeakKeyDigest: weakKey.GetProto(),
+ 		}); err != nil {
+ 			attachErrorToExecuteResponse(response, util.StatusWrap(err, "Failed to create input root access record reference"))
+ 		} else {
+diff --git a/pkg/builder/local_build_executor_test.go b/pkg/builder/local_build_executor_test.go
+index 23a483a..999e2fd 100644
+--- a/pkg/builder/local_build_executor_test.go
++++ b/pkg/builder/local_build_executor_test.go
+@@ -1337,6 +1337,10 @@ func TestLocalBuildExecutorInputRootAccessRecording(t *testing.T) {
+ 			Hash:      "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+ 			SizeBytes: 0,
+ 		},
++		WeakKeyDigest: &remoteexecution.Digest{
++			Hash:      "417c52c6a7f516509c9e01d31d2b9a923577cf4ad29ead1ab0f8913fe06ee79f",
++			SizeBytes: 127,
++		},
+ 	})
+ 	require.NoError(t, err)
+ 	testutil.RequireEqualProto(t, &remoteexecution.ExecuteResponse{
+diff --git a/pkg/proto/configuration/bb_worker/bb_worker.pb.go b/pkg/proto/configuration/bb_worker/bb_worker.pb.go
+index 18fdd7a..423c141 100644
+--- a/pkg/proto/configuration/bb_worker/bb_worker.pb.go
++++ b/pkg/proto/configuration/bb_worker/bb_worker.pb.go
+@@ -450,6 +450,7 @@ func (x *VirtualBuildDirectoryConfiguration) GetInputRootAccessRecording() *Inpu
+ type InputRootAccessRecordingConfiguration struct {
+ 	state                protoimpl.MessageState `protogen:"open.v1"`
+ 	PlatformPropertyName string                 `protobuf:"bytes,1,opt,name=platform_property_name,json=platformPropertyName,proto3" json:"platform_property_name,omitempty"`
++	MaximumWeakIndexSize uint32                 `protobuf:"varint,2,opt,name=maximum_weak_index_size,json=maximumWeakIndexSize,proto3" json:"maximum_weak_index_size,omitempty"`
+ 	unknownFields        protoimpl.UnknownFields
+ 	sizeCache            protoimpl.SizeCache
+ }
+@@ -491,6 +492,13 @@ func (x *InputRootAccessRecordingConfiguration) GetPlatformPropertyName() string
+ 	return ""
+ }
+ 
++func (x *InputRootAccessRecordingConfiguration) GetMaximumWeakIndexSize() uint32 {
++	if x != nil {
++		return x.MaximumWeakIndexSize
++	}
++	return 0
++}
++
+ type RunnerConfiguration struct {
+ 	state                                        protoimpl.MessageState                                  `protogen:"open.v1"`
+ 	Endpoint                                     *grpc.ClientConfiguration                               `protobuf:"bytes,1,opt,name=endpoint,proto3" json:"endpoint,omitempty"`
+@@ -877,9 +885,10 @@ const file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_w
+ 	"\x14hidden_files_pattern\x18\x04 \x01(\tR\x12hiddenFilesPattern\x12e\n" +
+ 	"\"maximum_writable_file_upload_delay\x18\x05 \x01(\v2\x19.google.protobuf.DurationR\x1emaximumWritableFileUploadDelay\x12)\n" +
+ 	"\x10case_insensitive\x18\x06 \x01(\bR\x0fcaseInsensitive\x12\x87\x01\n" +
+-	"\x1binput_root_access_recording\x18\a \x01(\v2H.buildbarn.configuration.bb_worker.InputRootAccessRecordingConfigurationR\x18inputRootAccessRecording\"]\n" +
++	"\x1binput_root_access_recording\x18\a \x01(\v2H.buildbarn.configuration.bb_worker.InputRootAccessRecordingConfigurationR\x18inputRootAccessRecording\"\x94\x01\n" +
+ 	"%InputRootAccessRecordingConfiguration\x124\n" +
+-	"\x16platform_property_name\x18\x01 \x01(\tR\x14platformPropertyName\"\x81\v\n" +
++	"\x16platform_property_name\x18\x01 \x01(\tR\x14platformPropertyName\x125\n" +
++	"\x17maximum_weak_index_size\x18\x02 \x01(\rR\x14maximumWeakIndexSize\"\x81\v\n" +
+ 	"\x13RunnerConfiguration\x12M\n" +
+ 	"\bendpoint\x18\x01 \x01(\v21.buildbarn.configuration.grpc.ClientConfigurationR\bendpoint\x12 \n" +
+ 	"\vconcurrency\x18\x02 \x01(\x04R\vconcurrency\x120\n" +
+diff --git a/pkg/proto/configuration/bb_worker/bb_worker.proto b/pkg/proto/configuration/bb_worker/bb_worker.proto
+index dc6e058..bd45465 100644
+--- a/pkg/proto/configuration/bb_worker/bb_worker.proto
++++ b/pkg/proto/configuration/bb_worker/bb_worker.proto
+@@ -326,6 +326,25 @@ message InputRootAccessRecordingConfiguration {
+   // that those actions are only executed by runners that record them,
+   // by a recorder of the version they expect.
+   string platform_property_name = 1;
++
++  // When nonzero, index the actions whose input root accesses are
++  // recorded and whose results are stored in the Action Cache by their
++  // weak key: a digest derived from everything that determines what
++  // the action does but its input root. The index is a
++  // buildbarn.inputrootaccess.WeakIndex message, which is stored in the
++  // Action Cache under the weak key, and holds the digests of up to
++  // this many actions, the most recently executed first. This allows
++  // clients to find actions that ran the same command on a different
++  // input root, and to reuse their results if the parts of the input
++  // root they observed are unchanged.
++  //
++  // As workers write the index to the Action Cache directly, clients
++  // can only trust it if they cannot write to the Action Cache
++  // themselves.
++  //
++  // See doc/input_root_access_recording.md for how the weak key is
++  // computed.
++  uint32 maximum_weak_index_size = 2;
+ }
+ 
+ message RunnerConfiguration {
+diff --git a/pkg/proto/inputrootaccess/inputrootaccess.pb.go b/pkg/proto/inputrootaccess/inputrootaccess.pb.go
+index 148ba41..be8e7ae 100644
+--- a/pkg/proto/inputrootaccess/inputrootaccess.pb.go
++++ b/pkg/proto/inputrootaccess/inputrootaccess.pb.go
+@@ -320,6 +320,7 @@ func (x *Listing) GetEntries() []*Listing_Entry {
+ type RecordReference struct {
+ 	state         protoimpl.MessageState `protogen:"open.v1"`
+ 	RecordDigest  *v2.Digest             `protobuf:"bytes,1,opt,name=record_digest,json=recordDigest,proto3" json:"record_digest,omitempty"`
++	WeakKeyDigest *v2.Digest             `protobuf:"bytes,2,opt,name=weak_key_digest,json=weakKeyDigest,proto3" json:"weak_key_digest,omitempty"`
+ 	unknownFields protoimpl.UnknownFields
+ 	sizeCache     protoimpl.SizeCache
+ }
+@@ -361,6 +362,57 @@ func (x *RecordReference) GetRecordDigest() *v2.Digest {
+ 	return nil
+ }
+ 
++func (x *RecordReference) GetWeakKeyDigest() *v2.Digest {
++	if x != nil {
++		return x.WeakKeyDigest
++	}
++	return nil
++}
++
++type WeakIndex struct {
++	state         protoimpl.MessageState `protogen:"open.v1"`
++	ActionDigests []*v2.Digest           `protobuf:"bytes,1,rep,name=action_digests,json=actionDigests,proto3" json:"action_digests,omitempty"`
++	unknownFields protoimpl.UnknownFields
++	sizeCache     protoimpl.SizeCache
++}
++
++func (x *WeakIndex) Reset() {
++	*x = WeakIndex{}
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[4]
++	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
++	ms.StoreMessageInfo(mi)
++}
++
++func (x *WeakIndex) String() string {
++	return protoimpl.X.MessageStringOf(x)
++}
++
++func (*WeakIndex) ProtoMessage() {}
++
++func (x *WeakIndex) ProtoReflect() protoreflect.Message {
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[4]
++	if x != nil {
++		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
++		if ms.LoadMessageInfo() == nil {
++			ms.StoreMessageInfo(mi)
++		}
++		return ms
++	}
++	return mi.MessageOf(x)
++}
++
++// Deprecated: Use WeakIndex.ProtoReflect.Descriptor instead.
++func (*WeakIndex) Descriptor() ([]byte, []int) {
++	return file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_rawDescGZIP(), []int{4}
++}
++
++func (x *WeakIndex) GetActionDigests() []*v2.Digest {
++	if x != nil {
++		return x.ActionDigests
++	}
++	return nil
++}
++
+ type Lookup_File struct {
+ 	state         protoimpl.MessageState `protogen:"open.v1"`
+ 	Digest        *v2.Digest             `protobuf:"bytes,1,opt,name=digest,proto3" json:"digest,omitempty"`
+@@ -371,7 +423,7 @@ type Lookup_File struct {
+ 
+ func (x *Lookup_File) Reset() {
+ 	*x = Lookup_File{}
+-	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[4]
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[5]
+ 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 	ms.StoreMessageInfo(mi)
+ }
+@@ -383,7 +435,7 @@ func (x *Lookup_File) String() string {
+ func (*Lookup_File) ProtoMessage() {}
+ 
+ func (x *Lookup_File) ProtoReflect() protoreflect.Message {
+-	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[4]
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[5]
+ 	if x != nil {
+ 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 		if ms.LoadMessageInfo() == nil {
+@@ -422,7 +474,7 @@ type Lookup_Symlink struct {
+ 
+ func (x *Lookup_Symlink) Reset() {
+ 	*x = Lookup_Symlink{}
+-	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[5]
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[6]
+ 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 	ms.StoreMessageInfo(mi)
+ }
+@@ -434,7 +486,7 @@ func (x *Lookup_Symlink) String() string {
+ func (*Lookup_Symlink) ProtoMessage() {}
+ 
+ func (x *Lookup_Symlink) ProtoReflect() protoreflect.Message {
+-	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[5]
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[6]
+ 	if x != nil {
+ 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 		if ms.LoadMessageInfo() == nil {
+@@ -467,7 +519,7 @@ type Listing_Entry struct {
+ 
+ func (x *Listing_Entry) Reset() {
+ 	*x = Listing_Entry{}
+-	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[6]
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[7]
+ 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 	ms.StoreMessageInfo(mi)
+ }
+@@ -479,7 +531,7 @@ func (x *Listing_Entry) String() string {
+ func (*Listing_Entry) ProtoMessage() {}
+ 
+ func (x *Listing_Entry) ProtoReflect() protoreflect.Message {
+-	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[6]
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[7]
+ 	if x != nil {
+ 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+ 		if ms.LoadMessageInfo() == nil {
+@@ -540,9 +592,12 @@ const file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_in
+ 	"\x04FILE\x10\x00\x12\r\n" +
+ 	"\tDIRECTORY\x10\x01\x12\v\n" +
+ 	"\aSYMLINK\x10\x02\x12\t\n" +
+-	"\x05OTHER\x10\x03\"_\n" +
++	"\x05OTHER\x10\x03\"\xb0\x01\n" +
+ 	"\x0fRecordReference\x12L\n" +
+-	"\rrecord_digest\x18\x01 \x01(\v2'.build.bazel.remote.execution.v2.DigestR\frecordDigestBDZBgithub.com/buildbarn/bb-remote-execution/pkg/proto/inputrootaccessb\x06proto3"
++	"\rrecord_digest\x18\x01 \x01(\v2'.build.bazel.remote.execution.v2.DigestR\frecordDigest\x12O\n" +
++	"\x0fweak_key_digest\x18\x02 \x01(\v2'.build.bazel.remote.execution.v2.DigestR\rweakKeyDigest\"[\n" +
++	"\tWeakIndex\x12N\n" +
++	"\x0eaction_digests\x18\x01 \x03(\v2'.build.bazel.remote.execution.v2.DigestR\ractionDigestsBDZBgithub.com/buildbarn/bb-remote-execution/pkg/proto/inputrootaccessb\x06proto3"
+ 
+ var (
+ 	file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_rawDescOnce sync.Once
+@@ -557,36 +612,39 @@ func file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inp
+ }
+ 
+ var file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+-var file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
++var file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes = make([]protoimpl.MessageInfo, 8)
+ var file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_goTypes = []any{
+ 	(Listing_Type)(0),       // 0: buildbarn.inputrootaccess.Listing.Type
+ 	(*Record)(nil),          // 1: buildbarn.inputrootaccess.Record
+ 	(*Lookup)(nil),          // 2: buildbarn.inputrootaccess.Lookup
+ 	(*Listing)(nil),         // 3: buildbarn.inputrootaccess.Listing
+ 	(*RecordReference)(nil), // 4: buildbarn.inputrootaccess.RecordReference
+-	(*Lookup_File)(nil),     // 5: buildbarn.inputrootaccess.Lookup.File
+-	(*Lookup_Symlink)(nil),  // 6: buildbarn.inputrootaccess.Lookup.Symlink
+-	(*Listing_Entry)(nil),   // 7: buildbarn.inputrootaccess.Listing.Entry
+-	(*emptypb.Empty)(nil),   // 8: google.protobuf.Empty
+-	(*v2.Digest)(nil),       // 9: build.bazel.remote.execution.v2.Digest
++	(*WeakIndex)(nil),       // 5: buildbarn.inputrootaccess.WeakIndex
++	(*Lookup_File)(nil),     // 6: buildbarn.inputrootaccess.Lookup.File
++	(*Lookup_Symlink)(nil),  // 7: buildbarn.inputrootaccess.Lookup.Symlink
++	(*Listing_Entry)(nil),   // 8: buildbarn.inputrootaccess.Listing.Entry
++	(*emptypb.Empty)(nil),   // 9: google.protobuf.Empty
++	(*v2.Digest)(nil),       // 10: build.bazel.remote.execution.v2.Digest
+ }
+ var file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_depIdxs = []int32{
+ 	2,  // 0: buildbarn.inputrootaccess.Record.lookups:type_name -> buildbarn.inputrootaccess.Lookup
+ 	3,  // 1: buildbarn.inputrootaccess.Record.listings:type_name -> buildbarn.inputrootaccess.Listing
+-	5,  // 2: buildbarn.inputrootaccess.Lookup.file:type_name -> buildbarn.inputrootaccess.Lookup.File
+-	8,  // 3: buildbarn.inputrootaccess.Lookup.directory:type_name -> google.protobuf.Empty
+-	6,  // 4: buildbarn.inputrootaccess.Lookup.symlink:type_name -> buildbarn.inputrootaccess.Lookup.Symlink
+-	8,  // 5: buildbarn.inputrootaccess.Lookup.absent:type_name -> google.protobuf.Empty
+-	8,  // 6: buildbarn.inputrootaccess.Lookup.other:type_name -> google.protobuf.Empty
+-	7,  // 7: buildbarn.inputrootaccess.Listing.entries:type_name -> buildbarn.inputrootaccess.Listing.Entry
+-	9,  // 8: buildbarn.inputrootaccess.RecordReference.record_digest:type_name -> build.bazel.remote.execution.v2.Digest
+-	9,  // 9: buildbarn.inputrootaccess.Lookup.File.digest:type_name -> build.bazel.remote.execution.v2.Digest
+-	0,  // 10: buildbarn.inputrootaccess.Listing.Entry.type:type_name -> buildbarn.inputrootaccess.Listing.Type
+-	11, // [11:11] is the sub-list for method output_type
+-	11, // [11:11] is the sub-list for method input_type
+-	11, // [11:11] is the sub-list for extension type_name
+-	11, // [11:11] is the sub-list for extension extendee
+-	0,  // [0:11] is the sub-list for field type_name
++	6,  // 2: buildbarn.inputrootaccess.Lookup.file:type_name -> buildbarn.inputrootaccess.Lookup.File
++	9,  // 3: buildbarn.inputrootaccess.Lookup.directory:type_name -> google.protobuf.Empty
++	7,  // 4: buildbarn.inputrootaccess.Lookup.symlink:type_name -> buildbarn.inputrootaccess.Lookup.Symlink
++	9,  // 5: buildbarn.inputrootaccess.Lookup.absent:type_name -> google.protobuf.Empty
++	9,  // 6: buildbarn.inputrootaccess.Lookup.other:type_name -> google.protobuf.Empty
++	8,  // 7: buildbarn.inputrootaccess.Listing.entries:type_name -> buildbarn.inputrootaccess.Listing.Entry
++	10, // 8: buildbarn.inputrootaccess.RecordReference.record_digest:type_name -> build.bazel.remote.execution.v2.Digest
++	10, // 9: buildbarn.inputrootaccess.RecordReference.weak_key_digest:type_name -> build.bazel.remote.execution.v2.Digest
++	10, // 10: buildbarn.inputrootaccess.WeakIndex.action_digests:type_name -> build.bazel.remote.execution.v2.Digest
++	10, // 11: buildbarn.inputrootaccess.Lookup.File.digest:type_name -> build.bazel.remote.execution.v2.Digest
++	0,  // 12: buildbarn.inputrootaccess.Listing.Entry.type:type_name -> buildbarn.inputrootaccess.Listing.Type
++	13, // [13:13] is the sub-list for method output_type
++	13, // [13:13] is the sub-list for method input_type
++	13, // [13:13] is the sub-list for extension type_name
++	13, // [13:13] is the sub-list for extension extendee
++	0,  // [0:13] is the sub-list for field type_name
+ }
+ 
+ func init() {
+@@ -609,7 +667,7 @@ func file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inp
+ 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
+ 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_rawDesc), len(file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_rawDesc)),
+ 			NumEnums:      1,
+-			NumMessages:   7,
++			NumMessages:   8,
+ 			NumExtensions: 0,
+ 			NumServices:   0,
+ 		},
+diff --git a/pkg/proto/inputrootaccess/inputrootaccess.proto b/pkg/proto/inputrootaccess/inputrootaccess.proto
+index 07c59b8..5dc2f69 100644
+--- a/pkg/proto/inputrootaccess/inputrootaccess.proto
++++ b/pkg/proto/inputrootaccess/inputrootaccess.proto
+@@ -108,4 +108,34 @@ message RecordReference {
+   // The digest of the Record. It uses the digest function of the
+   // action.
+   build.bazel.remote.execution.v2.Digest record_digest = 1;
++
++  // The weak key of the action: a digest that is derived from the
++  // action's Command digest, its platform, its instance name and the
++  // version of the recorder, but not from its input root. See
++  // doc/input_root_access_recording.md for how it is computed.
++  //
++  // A client that finds an action's digest in a WeakIndex should check
++  // that the weak key of that action's record is the one under which
++  // it looked up the WeakIndex.
++  build.bazel.remote.execution.v2.Digest weak_key_digest = 2;
++}
++
++// An index of actions whose input root accesses were recorded, that
++// share the same weak key.
++//
++// bb_worker stores this message in the auxiliary metadata of the
++// ExecutedActionMetadata of an otherwise empty ActionResult, which it
++// stores in the Action Cache under the weak key. This allows clients
++// to find actions that ran the same command on the same platform, but
++// on a different input root, and to reuse their results if the parts
++// of the input root they observed are unchanged.
++//
++// As multiple workers may update the same index concurrently without
++// coordination, an update may be lost. The index never refers to an
++// action that was not indexed under the weak key, but it may refer to
++// actions whose results are no longer present in the Action Cache.
++message WeakIndex {
++  // The digests of the actions, the most recently executed first. The
++  // digests use the digest function of the weak key.
++  repeated build.bazel.remote.execution.v2.Digest action_digests = 1;
+ }

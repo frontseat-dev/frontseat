@@ -1,0 +1,103 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jbadeau <152763+jbadeau@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 10:59:47 +0100
+Subject: [PATCH 1/5] Add an option to disable READDIRPLUS on FUSE mounts
+
+With READDIRPLUS the kernel populates its directory entry cache from
+directory listings, and stops calling LOOKUP for the children that were
+listed. Add disable_readdirplus to FUSEMountConfiguration, so that a
+mount can be configured to have the kernel resolve every name through
+LOOKUP. This is needed to precisely record which names an action
+resolved.
+---
+ .../virtual/configuration/fuse_mount_enabled.go   |  4 ++++
+ .../filesystem/virtual/virtual.pb.go              | 13 +++++++++++--
+ .../filesystem/virtual/virtual.proto              | 15 +++++++++++++++
+ 3 files changed, 30 insertions(+), 2 deletions(-)
+
+diff --git a/pkg/filesystem/virtual/configuration/fuse_mount_enabled.go b/pkg/filesystem/virtual/configuration/fuse_mount_enabled.go
+index 2a0d4aa..a68a5a0 100644
+--- a/pkg/filesystem/virtual/configuration/fuse_mount_enabled.go
++++ b/pkg/filesystem/virtual/configuration/fuse_mount_enabled.go
+@@ -68,6 +68,10 @@ func (m *fuseMount) Expose(terminationGroup program.Group, rootDirectory virtual
+ 		// Cap the FUSE asynchronous request queue. When zero,
+ 		// go-fuse falls back to its default of 12.
+ 		MaxBackground: int(m.configuration.MaximumBackgroundTasks),
++		// Make the kernel call LOOKUP for every name it
++		// resolves, instead of populating its directory entry
++		// cache through READDIRPLUS.
++		DisableReadDirPlus: m.configuration.DisableReaddirplus,
+ 	}
+ 
+ 	switch m.configuration.MountMethod {
+diff --git a/pkg/proto/configuration/filesystem/virtual/virtual.pb.go b/pkg/proto/configuration/filesystem/virtual/virtual.pb.go
+index 446336f..8ec4314 100644
+--- a/pkg/proto/configuration/filesystem/virtual/virtual.pb.go
++++ b/pkg/proto/configuration/filesystem/virtual/virtual.pb.go
+@@ -190,6 +190,7 @@ type FUSEMountConfiguration struct {
+ 	LinuxBackingDevInfoTunables                      map[string]string                  `protobuf:"bytes,9,rep,name=linux_backing_dev_info_tunables,json=linuxBackingDevInfoTunables,proto3" json:"linux_backing_dev_info_tunables,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+ 	MountMethod                                      FUSEMountConfiguration_MountMethod `protobuf:"varint,10,opt,name=mount_method,json=mountMethod,proto3,enum=buildbarn.configuration.filesystem.virtual.FUSEMountConfiguration_MountMethod" json:"mount_method,omitempty"`
+ 	MaximumBackgroundTasks                           uint32                             `protobuf:"varint,11,opt,name=maximum_background_tasks,json=maximumBackgroundTasks,proto3" json:"maximum_background_tasks,omitempty"`
++	DisableReaddirplus                               bool                               `protobuf:"varint,12,opt,name=disable_readdirplus,json=disableReaddirplus,proto3" json:"disable_readdirplus,omitempty"`
+ 	unknownFields                                    protoimpl.UnknownFields
+ 	sizeCache                                        protoimpl.SizeCache
+ }
+@@ -273,6 +274,13 @@ func (x *FUSEMountConfiguration) GetMaximumBackgroundTasks() uint32 {
+ 	return 0
+ }
+ 
++func (x *FUSEMountConfiguration) GetDisableReaddirplus() bool {
++	if x != nil {
++		return x.DisableReaddirplus
++	}
++	return false
++}
++
+ type NFSv4MountConfiguration struct {
+ 	state protoimpl.MessageState `protogen:"open.v1"`
+ 	// Types that are valid to be assigned to OperatingSystem:
+@@ -554,7 +562,7 @@ const file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_file
+ 	"\x04fuse\x18\x02 \x01(\v2B.buildbarn.configuration.filesystem.virtual.FUSEMountConfigurationH\x00R\x04fuse\x12[\n" +
+ 	"\x05nfsv4\x18\x03 \x01(\v2C.buildbarn.configuration.filesystem.virtual.NFSv4MountConfigurationH\x00R\x05nfsv4\x120\n" +
+ 	"\x06winfsp\x18\x04 \x01(\v2\x16.google.protobuf.EmptyH\x00R\x06winfspB\t\n" +
+-	"\abackend\"\x84\a\n" +
++	"\abackend\"\xb5\a\n" +
+ 	"\x16FUSEMountConfiguration\x12S\n" +
+ 	"\x18directory_entry_validity\x18\x02 \x01(\v2\x19.google.protobuf.DurationR\x16directoryEntryValidity\x12S\n" +
+ 	"\x18inode_attribute_validity\x18\x03 \x01(\v2\x19.google.protobuf.DurationR\x16inodeAttributeValidity\x12\x1f\n" +
+@@ -564,7 +572,8 @@ const file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_file
+ 	"\x1flinux_backing_dev_info_tunables\x18\t \x03(\v2c.buildbarn.configuration.filesystem.virtual.FUSEMountConfiguration.LinuxBackingDevInfoTunablesEntryR\x1blinuxBackingDevInfoTunables\x12q\n" +
+ 	"\fmount_method\x18\n" +
+ 	" \x01(\x0e2N.buildbarn.configuration.filesystem.virtual.FUSEMountConfiguration.MountMethodR\vmountMethod\x128\n" +
+-	"\x18maximum_background_tasks\x18\v \x01(\rR\x16maximumBackgroundTasks\x1aN\n" +
++	"\x18maximum_background_tasks\x18\v \x01(\rR\x16maximumBackgroundTasks\x12/\n" +
++	"\x13disable_readdirplus\x18\f \x01(\bR\x12disableReaddirplus\x1aN\n" +
+ 	" LinuxBackingDevInfoTunablesEntry\x12\x10\n" +
+ 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+ 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"D\n" +
+diff --git a/pkg/proto/configuration/filesystem/virtual/virtual.proto b/pkg/proto/configuration/filesystem/virtual/virtual.proto
+index 12f524e..f714e7f 100644
+--- a/pkg/proto/configuration/filesystem/virtual/virtual.proto
++++ b/pkg/proto/configuration/filesystem/virtual/virtual.proto
+@@ -190,6 +190,21 @@ message FUSEMountConfiguration {
+   // worker thread (e.g. 1024 for 8 threads); tune up if reads still
+   // stall under sustained concurrency.
+   uint32 maximum_background_tasks = 11;
++
++  // Disable READDIRPLUS, so that the kernel uses READDIR to list
++  // directories, and LOOKUP to resolve every name it is asked for.
++  //
++  // With READDIRPLUS enabled, the kernel creates directory entries
++  // and caches attributes for every child returned by a directory
++  // listing, after which it no longer calls LOOKUP for those names.
++  // This is faster for workloads that list directories and then stat
++  // their contents, but means that the file system can no longer tell
++  // which children of a listed directory were actually resolved. This
++  // option should be enabled when input root access recording is
++  // enabled (see bb_worker's InputRootAccessRecordingConfiguration),
++  // as that will otherwise conservatively treat every child of a
++  // listed directory as having been looked up.
++  bool disable_readdirplus = 12;
+ }
+ 
+ message NFSv4MountConfiguration {
