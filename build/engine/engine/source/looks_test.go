@@ -907,3 +907,81 @@ func TestAWatchBuildsAgainWhenOnlyHeadMoves(t *testing.T) {
 		})
 	}
 }
+
+// A ref made where there was none is part of what version control says
+// of the repository as much as one that moved, so a watch waits on it:
+// a branch made, a tag made, and a branch made in a directory of refs
+// made for it are each answered, the last by the directory, which the
+// listing of refs gains. The controls are what no build is given: a
+// reflog written for the new branch, and the repository's config.
+func TestAWatchBuildsAgainWhenARefIsMade(t *testing.T) {
+	for name, tc := range map[string]struct {
+		written string
+		want    []string
+	}{
+		"a branch made":                       {".git/refs/heads/feature", []string{".git/refs/heads/feature"}},
+		"a tag made":                          {".git/refs/tags/v1", []string{".git/refs/tags/v1"}},
+		"a branch made in a directory made":   {".git/refs/heads/topic/one", []string{".git/refs/heads/topic"}},
+		"the control: a reflog of the branch": {".git/logs/refs/heads/feature", nil},
+		"the control: its config":             {".git/config", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			for _, file := range []string{".git/HEAD", ".git/refs/heads/main", ".git/index", ".git/config", "app/main.go"} {
+				write(t, filepath.Join(root, filepath.FromSlash(file)), "before\n")
+			}
+			if err := os.MkdirAll(filepath.Join(root, ".git", "refs", "tags"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(50 * time.Millisecond)
+			looks := taken(t, source.Tree{Root: root, Paths: map[string]string{"": "."}}).Looks()
+			write(t, filepath.Join(root, filepath.FromSlash(tc.written)), "made\n")
+			answers(t, name, looks, time.Second, tc.want)
+		})
+	}
+}
+
+// A worktree's .git is a file that names its git directory elsewhere,
+// whose commondir names the repository's own: what version control says
+// of the worktree is there, and a watch waits on it as on a checkout's
+// own .git: its HEAD moved, its index written, a ref of the common
+// directory moved or made, and packed-refs written are each answered, by
+// where they are. The controls are what no build is given: the
+// worktree's reflog and the common directory's config.
+func TestAWatchOfAWorktreeWaitsOnItsGitDirectory(t *testing.T) {
+	for name, tc := range map[string]struct {
+		written string
+		want    bool
+	}{
+		"its HEAD moved":                   {".git/worktrees/wt/HEAD", true},
+		"its index written":                {".git/worktrees/wt/index", true},
+		"a ref of the common directory":    {".git/refs/heads/main", true},
+		"a ref made in the common one":     {".git/refs/heads/feature", true},
+		"packed-refs written":              {".git/packed-refs", true},
+		"the control: the worktree's logs": {".git/worktrees/wt/logs/HEAD", false},
+		"the control: the common config":   {".git/config", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			main, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, file := range []string{".git/HEAD", ".git/refs/heads/main", ".git/index", ".git/config", ".git/packed-refs", ".git/worktrees/wt/HEAD", ".git/worktrees/wt/index", ".git/worktrees/wt/logs/HEAD"} {
+				write(t, filepath.Join(main, filepath.FromSlash(file)), "before\n")
+			}
+			write(t, filepath.Join(main, ".git", "worktrees", "wt", "commondir"), "../..\n")
+			worktree := t.TempDir()
+			write(t, filepath.Join(worktree, ".git"), "gitdir: "+filepath.Join(main, ".git", "worktrees", "wt")+"\n")
+			write(t, filepath.Join(worktree, "app", "main.go"), "package main\n")
+			time.Sleep(50 * time.Millisecond)
+			looks := taken(t, source.Tree{Root: worktree, Paths: map[string]string{"": "."}}).Looks()
+			written := filepath.Join(main, filepath.FromSlash(tc.written))
+			write(t, written, "after\n")
+			var want []string
+			if tc.want {
+				want = []string{written}
+			}
+			answers(t, name, looks, time.Second, want)
+		})
+	}
+}
