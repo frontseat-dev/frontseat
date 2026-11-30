@@ -221,12 +221,19 @@ func TestAKeptObservationIsChosenAmongTheFirstDozen(t *testing.T) {
 					kept.kept(t, instance, action, candidate{record: readAs(content)})
 				}
 			}
-			got := executed(t, daemon, action)
-			_, ran, _ := grid.Asked()
-			if found := got.Cached && len(ran) == 0; found != c.found {
-				t.Errorf("found: %v (ran %v), want %v", found, ran, c.found)
-			}
+			foundAs(t, grid, daemon, action, c.found)
 		})
+	}
+}
+
+// foundAs holds an observed action, executed, to being found among what
+// was seen, and nothing run, or not.
+func foundAs(t *testing.T, grid *reapitest.Keeping, daemon *reapi.Grid, action exec.Action, want bool) {
+	t.Helper()
+	got := executed(t, daemon, action)
+	_, ran, _ := grid.Asked()
+	if found := got.Cached && len(ran) == 0; found != want {
+		t.Errorf("found: %v (ran %v), want %v", found, ran, want)
 	}
 }
 
@@ -305,11 +312,7 @@ func TestAnObservationOfNoProgramOrDirectoryIsNotBelieved(t *testing.T) {
 			recording(t, grid)
 			action := running(t, c.arguments...)
 			(&seeing{grid: grid}).kept(t, "frontseat/b", action, candidate{record: c.record})
-			got := executed(t, daemon, action)
-			_, ran, _ := grid.Asked()
-			if found := got.Cached && len(ran) == 0; found != c.found {
-				t.Errorf("found: %v (ran %v), want %v", found, ran, c.found)
-			}
+			foundAs(t, grid, daemon, action, c.found)
 		})
 	}
 }
@@ -343,11 +346,7 @@ func TestALinkIsHeldToItsTargetAsTheWorkerRecordsIt(t *testing.T) {
 			record := readAs("read")
 			record.Lookups = append(record.Lookups, &inputrootaccess.Lookup{Path: "links/link", Result: &inputrootaccess.Lookup_Symlink_{Symlink: &inputrootaccess.Lookup_Symlink{Target: c.recorded}}})
 			(&seeing{grid: grid}).kept(t, "frontseat/b", action, candidate{record: record})
-			got := executed(t, daemon, action)
-			_, ran, _ := grid.Asked()
-			if found := got.Cached && len(ran) == 0; found != c.found {
-				t.Errorf("found: %v (ran %v), want %v", found, ran, c.found)
-			}
+			foundAs(t, grid, daemon, action, c.found)
 		})
 	}
 }
