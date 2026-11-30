@@ -33,6 +33,7 @@ var refusing = map[string][]string{
 	"build/daemon/build":            {"frontseat.build.v1alpha1"},
 	"build/engine/wire":             {"frontseat.build.v1alpha1"},
 	"build/engine/engine/evaluate":  {"frontseat.build.v1alpha1"},
+	"build/engine/engine/plan":      {"frontseat.build.v1alpha1"},
 	"workspace/server/controlplane": {"frontseat.workspace.v1alpha1"},
 	"workspace/server/backstage":    {"frontseat.workspace.v1alpha1"},
 	"workspace/box/source":          {"frontseat.source.v1alpha1", "frontseat.workspace.v1alpha1"},
