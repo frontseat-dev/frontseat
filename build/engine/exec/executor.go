@@ -144,8 +144,7 @@ type Action struct {
 	// package it run so.
 	Fresh bool
 	// Observed says the action is kept by what the worker saw it touch
-	// (Observation), and is sent only to a worker that sees it. WIP
-	// (feat/plugin-evaluation, phase 1): drafted, not served.
+	// (Observation), and is sent only to a worker that sees it.
 	Observed bool
 }
 

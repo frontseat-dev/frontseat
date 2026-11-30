@@ -17,6 +17,7 @@ import (
 
 	"github.com/frontseat-dev/frontseat/build/engine/exec"
 	"github.com/frontseat-dev/frontseat/build/engine/exec/reapi/recordapi/buildbarn/inputrootaccess"
+	"github.com/frontseat-dev/frontseat/common/confine"
 )
 
 // What an observing worker writes, and the daemon reads (Action.observed
@@ -34,7 +35,7 @@ import (
 //     ran under and the recorder's version), a result that holds, among
 //     its auxiliary metadata, a WeakIndex: the exact keys of actions of
 //     that weak key, the most recent first. The daemon tries the first
-//     exec.ObservedAtMost of every instance it reads together.
+//     exec.ObservedAtMost of each instance it reads.
 //
 // A Record holds each name the action looked up, as what it found: a
 // file, by its digest and whether it may be run; a directory; a symbolic
@@ -44,9 +45,12 @@ import (
 // that names what an input root cannot hold (a thing of another kind), a
 // path that leaves the root, or a file by no digest, is not believed;
 // nor is one whose reference names another weak key than the one it was
-// found by, nor one the grid's storage no longer holds: the action is
-// run. What the action ran and where are its command's, which its key
-// holds.
+// found by, nor one the grid's storage no longer holds; nor one that
+// did not look up the directory the command runs in, and the program it
+// runs where the command names it by a path beneath the root, where the
+// root staged now holds them (saw): it saw less than the action did. The
+// action is then run. A link's target is held as the worker records it,
+// as Buildbarn's path resolver writes it (target).
 
 // The type of each message as auxiliary metadata names it.
 var (
@@ -83,45 +87,61 @@ func keep[K comparable, V any](kept *map[K]V, key K, value V) {
 	(*kept)[key] = value
 }
 
-// record is a record as it is held to a root: what was seen, or why it
-// is not believed.
+// record is a record as it is held to a root: what it says was
+// touched, and as a tree (seen), or why it is not believed.
 type record struct {
-	seen    *exec.Seen
-	refused error
+	observation exec.Observation
+	seen        *exec.Seen
+	refused     error
+}
+
+// recorded is the record a result references, read from the grid's
+// storage once for the daemon's life (memo): false where the result
+// holds no reference, or one of a record too large to be believed; an
+// error where the grid's storage does not give it, as one it let go of.
+func (g *Grid) recorded(ctx context.Context, reference *inputrootaccess.RecordReference) (record, bool, error) {
+	at, sound := digestOf(reference.GetRecordDigest())
+	if !sound || at.Size > recordAtMost {
+		return record{}, false, nil
+	}
+	g.memo.Lock()
+	kept, read := g.memo.records[at]
+	g.memo.Unlock()
+	if read {
+		return kept, true, nil
+	}
+	got := &inputrootaccess.Record{}
+	if _, err := g.client.ReadProto(ctx, at, got); err != nil {
+		return record{}, false, err
+	}
+	kept = parsed(got)
+	g.memo.Lock()
+	keep(&g.memo.records, at, kept)
+	g.memo.Unlock()
+	return kept, true, nil
 }
 
 // observed is a result kept of an action of the observed action's weak
 // key, in its own instance and then each it reads, among the first
-// exec.ObservedAtMost of them, whose record holds of what is staged for
+// exec.ObservedAtMost of each, whose record holds of what is staged for
 // it now (root, of which blobs are the directories made for it) and
 // whose files the grid holds under the daemon's own instance; nil where
 // none does. Running the action is always right: what an instance
 // answers other than a result, and a record that cannot be read or is
 // not believed, is taken for nothing kept.
 func (g *Grid) observed(ctx context.Context, action exec.Action, root digest.Digest, blobs []*uploadinfo.Entry) (*repb.ActionResult, error) {
-	// What it runs and where, as its command says.
-	ran := exec.Observation{WorkingDirectory: action.WorkingDirectory, Recorder: exec.ObserveVersion}
-	if len(action.Arguments) > 0 {
-		ran.Program = action.Arguments[0]
-	}
-	if ran.WorkingDirectory == "" {
-		ran.WorkingDirectory = "."
-	}
-	if ran.Usable() != nil {
-		return nil, nil
-	}
+	program, directory := ranBy(action)
 	staged := &stagedRoot{grid: g, ctx: ctx, made: map[digest.Digest]*uploadinfo.Entry{}}
 	for _, blob := range blobs {
 		if blob.IsBlob() {
 			staged.made[blob.Digest] = blob
 		}
 	}
+	// Each instance read is tried for its own first dozen: what is stale
+	// in one starves no other.
 	tried := 0
 	instances := append([]string{g.client.InstanceName}, g.reads...)
 	for i, instance := range instances {
-		if tried >= exec.ObservedAtMost {
-			break
-		}
 		weak, err := exec.WeakDigest(action, instance, exec.ObserveVersion)
 		if err != nil {
 			return nil, nil
@@ -140,8 +160,8 @@ func (g *Grid) observed(ctx context.Context, action exec.Action, root digest.Dig
 		if !auxiliary(found, indexType, index) {
 			continue
 		}
-		for _, candidate := range index.GetActionDigests() {
-			if tried >= exec.ObservedAtMost {
+		for n, candidate := range index.GetActionDigests() {
+			if n >= exec.ObservedAtMost {
 				break
 			}
 			tried++
@@ -152,7 +172,7 @@ func (g *Grid) observed(ctx context.Context, action exec.Action, root digest.Dig
 			done, err := once(ctx, g.client, instance, key.ToProto())
 			if err == nil {
 				var holds bool
-				if holds, err = g.holdsOf(ctx, done, weak, root, staged); err == nil && holds {
+				if holds, err = g.holdsOf(ctx, done, weak, root, staged, program, directory); err == nil && holds {
 					var whole bool
 					if whole, err = g.held(ctx, done); err == nil && whole {
 						trace.SpanFromContext(ctx).AddEvent("grid.observed", trace.WithAttributes(attribute.Int("tried", tried)))
@@ -181,8 +201,9 @@ func auxiliary(done *repb.ActionResult, kind string, into proto.Message) bool {
 }
 
 // holdsOf is whether the record a result kept of an observed action, of
-// the weak key it was found by, holds of the root staged for it now.
-func (g *Grid) holdsOf(ctx context.Context, done *repb.ActionResult, weak exec.Digest, root digest.Digest, staged *stagedRoot) (bool, error) {
+// the weak key it was found by, holds of the root staged for it now, and
+// saw the directory it ran in and the program it ran (saw).
+func (g *Grid) holdsOf(ctx context.Context, done *repb.ActionResult, weak exec.Digest, root digest.Digest, staged *stagedRoot, program, directory string) (bool, error) {
 	reference := &inputrootaccess.RecordReference{}
 	if !auxiliary(done, referenceType, reference) {
 		return false, nil
@@ -191,56 +212,118 @@ func (g *Grid) holdsOf(ctx context.Context, done *repb.ActionResult, weak exec.D
 	if said := reference.GetWeakKeyDigest(); said.GetHash() != weak.Hash || said.GetSizeBytes() != weak.Size {
 		return false, nil
 	}
-	at, sound := digestOf(reference.GetRecordDigest())
-	if !sound || at.Size > recordAtMost {
-		return false, nil
-	}
-	g.memo.Lock()
-	kept, read := g.memo.records[at]
-	g.memo.Unlock()
-	if !read {
-		// One the grid's storage let go of is a miss.
-		read := &inputrootaccess.Record{}
-		if _, err := g.client.ReadProto(ctx, at, read); err != nil {
-			return false, err
-		}
-		kept = parsed(read)
-		g.memo.Lock()
-		keep(&g.memo.records, at, kept)
-		g.memo.Unlock()
-	}
-	if kept.refused != nil {
-		return false, nil
+	kept, found, err := g.recorded(ctx, reference)
+	if err != nil || !found || kept.refused != nil {
+		return false, err
 	}
 	top, err := staged.directory(root)
 	if err != nil {
 		return false, err
 	}
+	if saw, err := saw(kept.observation, top, program, directory); err != nil || !saw {
+		return false, err
+	}
 	return kept.seen.Holds(top)
 }
 
+// ranBy is where an observed action's command runs, and the program it
+// runs where the command names it by a path beneath the root, each
+// relative to the root: "" where it runs in the root itself, or names
+// its program by no such path (a name its PATH finds, or a path of the
+// system's). The program is the command frontseat-confine is told to
+// run, where the confiner runs it: a path with a slash in it is found
+// from where the command runs, and one beneath the root the action is
+// held to is beneath the root.
+func ranBy(action exec.Action) (program, directory string) {
+	directory = path.Clean("/" + action.WorkingDirectory)[1:]
+	command := action.Arguments
+	if len(command) >= 4 && strings.HasPrefix(command[0], confine.Confiners) {
+		command = command[3:]
+	}
+	if len(command) == 0 {
+		return "", directory
+	}
+	word := command[0]
+	switch {
+	case strings.HasPrefix(word, exec.HeldRoot+"/"):
+		program = path.Clean(strings.TrimPrefix(word, exec.HeldRoot+"/"))
+	case path.IsAbs(word) || !strings.Contains(word, "/"):
+		return "", directory
+	default:
+		program = path.Join(directory, word)
+	}
+	if program == "." || !plainPath(program) {
+		return "", directory
+	}
+	return program, directory
+}
+
+// saw is whether a record looked up what the action's command could not
+// have run without, where the root staged now holds it: the directory it
+// ran in, a directory, and its program, a file or a link that leads to
+// one. One that did not saw less than the action did, as a recorder that
+// missed what it ran, and is not believed. What the root does not hold
+// now the worker made, or found elsewhere, and is not looked for.
+func saw(seen exec.Observation, top exec.Staged, program, directory string) (bool, error) {
+	if directory != "" {
+		thing, there, err := stagedAt(top, directory)
+		if err != nil {
+			return false, err
+		}
+		if there && thing.Kind == exec.Directory && !slices.Contains(seen.Directories, directory) {
+			return false, nil
+		}
+	}
+	if program != "" {
+		_, there, err := stagedAt(top, program)
+		if err != nil {
+			return false, err
+		}
+		_, file := seen.Files[program]
+		_, link := seen.Links[program]
+		if there && !file && !link {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// stagedAt is what a root staged holds at a path beneath it, each
+// directory on the way looked up; false where it holds nothing there.
+func stagedAt(top exec.Staged, at string) (exec.Thing, bool, error) {
+	dir := top
+	names := strings.Split(at, "/")
+	for i, name := range names {
+		thing, below, found, err := dir.Lookup(name)
+		if err != nil || !found {
+			return exec.Thing{}, false, err
+		}
+		if i == len(names)-1 {
+			return thing, true, nil
+		}
+		if below == nil {
+			return exec.Thing{}, false, nil
+		}
+		dir = below
+	}
+	return exec.Thing{}, false, nil
+}
+
 // observation is what the record an answer of an observed action holds
-// says the action touched, read from the grid's storage: nil where the
-// answer holds no reference, the grid's storage no longer holds the
-// record, or it is not believed. What was run and where are the
-// command's, and are not the record's to say.
+// says the action touched, read through the memo: nil where the answer
+// holds no reference, the grid's storage does not give the record, or
+// it is not believed. What was run and where are the command's, and are
+// not the record's to say.
 func (g *Grid) observation(ctx context.Context, done *repb.ActionResult) *exec.Observation {
 	reference := &inputrootaccess.RecordReference{}
 	if !auxiliary(done, referenceType, reference) {
 		return nil
 	}
-	at, sound := digestOf(reference.GetRecordDigest())
-	if !sound || at.Size > recordAtMost {
+	kept, found, err := g.recorded(ctx, reference)
+	if err != nil || !found || kept.refused != nil {
 		return nil
 	}
-	read := &inputrootaccess.Record{}
-	if _, err := g.client.ReadProto(ctx, at, read); err != nil {
-		return nil
-	}
-	observation, err := Observed(read)
-	if err != nil {
-		return nil
-	}
+	observation := kept.observation
 	return &observation
 }
 
@@ -250,7 +333,7 @@ func parsed(read *inputrootaccess.Record) record {
 	if err != nil {
 		return record{refused: err}
 	}
-	return record{seen: observation.Seen()}
+	return record{observation: observation, seen: observation.Seen()}
 }
 
 // Observed is what a record says an observed action touched, strictly:
@@ -369,7 +452,7 @@ func (d *stagedDirectory) Lookup(name string) (exec.Thing, exec.Staged, bool, er
 		return exec.Thing{Kind: exec.File, Entry: exec.Entry{Digest: exec.Digest{Hash: file.GetDigest().GetHash(), Size: file.GetDigest().GetSizeBytes()}, Executable: file.GetIsExecutable()}}, nil, true, nil
 	}
 	if i, found := slices.BinarySearchFunc(d.read.GetSymlinks(), name, func(l *repb.SymlinkNode, n string) int { return strings.Compare(l.GetName(), n) }); found {
-		return exec.Thing{Kind: exec.Link, Target: d.read.GetSymlinks()[i].GetTarget()}, nil, true, nil
+		return exec.Thing{Kind: exec.Link, Target: target(d.read.GetSymlinks()[i].GetTarget())}, nil, true, nil
 	}
 	if i, found := slices.BinarySearchFunc(d.read.GetDirectories(), name, func(c *repb.DirectoryNode, n string) int { return strings.Compare(c.GetName(), n) }); found {
 		at, err := digest.NewFromProto(d.read.GetDirectories()[i].GetDigest())
@@ -399,4 +482,45 @@ func (d *stagedDirectory) Members() ([]exec.Member, error) {
 	}
 	slices.SortFunc(out, func(a, b exec.Member) int { return strings.Compare(a.Name, b.Name) })
 	return out, nil
+}
+
+// target is a link's target as the worker records it, so that one
+// staged is held to one recorded alike: as Buildbarn's path resolver
+// writes a path it was given (bb-storage's path.Resolve into a Builder
+// joined to path.VoidScopeWalker, then GetUNIXString), which
+// InputRootAccessRecorder does of every link it records. Empty names
+// and "." are dropped, ".." is kept but at the top of a path from the
+// top, where it is dropped; a path that ends in a name and then a slash
+// or "." keeps a slash; and a path of nothing is ".", or "/" from the
+// top.
+func target(raw string) string {
+	top := strings.HasPrefix(raw, "/")
+	var names []string
+	trailing := false
+	for _, name := range strings.Split(raw, "/") {
+		switch name {
+		case "", ".":
+			trailing = true
+		case "..":
+			trailing = false
+			if top && len(names) == 0 {
+				continue
+			}
+			names = append(names, name)
+		default:
+			trailing = false
+			names = append(names, name)
+		}
+	}
+	out := strings.Join(names, "/")
+	switch {
+	case top:
+		out = "/" + out
+	case out == "":
+		return "."
+	}
+	if trailing && len(names) > 0 && names[len(names)-1] != ".." {
+		out += "/"
+	}
+	return out
 }
