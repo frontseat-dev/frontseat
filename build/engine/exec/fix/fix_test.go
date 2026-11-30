@@ -90,12 +90,7 @@ func TestAFixRunsWithWhatItsRepositorysMiseTomlPutsInTheEnvironment(t *testing.T
 	fixed := func(t *testing.T, config string) string {
 		t.Helper()
 		snapshot := sourcetest.Taken(t, map[string]string{"mise.toml": config, "app/f.txt": "before\n"})
-		action := plan.Action{
-			Label:       model.Label{Path: "app", Plugin: "custom", Name: "own"},
-			ProjectRoot: "app",
-			Sources:     []pattern.Group{{Directory: "app", Patterns: []string{"f.txt"}}},
-			Declared:    &pluginv1.Action{Name: "own", Kind: &pluginv1.Action_Check{Check: &pluginv1.Check{Fix: &pluginv1.Command{Arguments: []string{"sh", "-c", `printf '%s\n%s\n' "$FROM_THE_REPOSITORY" "$PATH" > f.txt`}}, Rewrites: []string{"f.txt"}}}, Inputs: []*pluginv1.Input{{Kind: &pluginv1.Input_Source{Source: "f.txt"}}}, Command: &pluginv1.Command{Arguments: []string{"true"}}},
-		}
+		action := appFix("sh", "-c", `printf '%s\n%s\n' "$FROM_THE_REPOSITORY" "$PATH" > f.txt`)
 		runner := fix.Runner{Tools: &tools.Provisioner{Executor: grid, Platform: testgrid.Platform()}, Kept: t.TempDir()}
 		changes, err := runner.Run(context.Background(), snapshot, action)
 		if err != nil {
@@ -139,5 +134,16 @@ func TestAFixIsNotGivenWhatMiseSets(t *testing.T) {
 	}
 	if changes, err := fixed(map[string]string{"FROM_THE_REPOSITORY": "configured"}); err == nil || !strings.Contains(err.Error(), "mise sets FROM_THE_REPOSITORY") {
 		t.Fatalf("given what mise sets, the fix ran: %+v, %v", changes, err)
+	}
+}
+
+// appFix is a check of app/f.txt, which may change it, whose fix runs
+// the arguments given.
+func appFix(arguments ...string) plan.Action {
+	return plan.Action{
+		Label:       model.Label{Path: "app", Plugin: "custom", Name: "own"},
+		ProjectRoot: "app",
+		Sources:     []pattern.Group{{Directory: "app", Patterns: []string{"f.txt"}}},
+		Declared:    &pluginv1.Action{Name: "own", Kind: &pluginv1.Action_Check{Check: &pluginv1.Check{Fix: &pluginv1.Command{Arguments: arguments}, Rewrites: []string{"f.txt"}}}, Inputs: []*pluginv1.Input{{Kind: &pluginv1.Input_Source{Source: "f.txt"}}}, Command: &pluginv1.Command{Arguments: []string{"true"}}},
 	}
 }
