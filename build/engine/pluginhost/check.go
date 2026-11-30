@@ -130,9 +130,6 @@ func CheckAnalysis(plugin string, roots []string, a *pluginv1.AnalyzeResponse) e
 			if err := checkProject(plugin, analysis.GetRoot(), project, found); err != nil {
 				return err
 			}
-			if err := checkAnalyzedRequirements(project); err != nil {
-				return fmt.Errorf("plugin %s: project %s: %w", plugin, project.GetRoot(), err)
-			}
 		}
 		for _, entity := range analysis.GetEntities() {
 			if err := checkEntity(analysis.GetRoot(), entity); err != nil {

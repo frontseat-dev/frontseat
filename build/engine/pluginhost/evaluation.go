@@ -201,17 +201,6 @@ func leaverOf(project *pluginv1.Project, named string) *pluginv1.Action {
 	return nil
 }
 
-// checkAnalyzedRequirements holds what Analyze says a project needs to
-// what Analyze may say: that a requirement is direct is a Plan's to say,
-// which says each of its closure, direct or not.
-func checkAnalyzedRequirements(project *pluginv1.Project) error {
-	for _, requirement := range project.GetRequires() {
-		if requirement.GetDirect() {
-			return fmt.Errorf("it requires %s, and says it is direct: that is a Plan's to say", requirement.GetCoordinate().GetName())
-		}
-	}
-	return nil
-}
 
 // CheckPlan holds a Plan answer to the contract, for the project Analyze
 // found that it was asked of, and returns the project as it then is:

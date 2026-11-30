@@ -173,7 +173,6 @@ fn role_line(text: &str) -> i32 {
 fn requirement(coordinate: Coordinate, manifest: &str, line: i32) -> Requirement {
     Requirement {
         outside: false,
-        direct: false,
         coordinate: Some(coordinate),
         origin: Some(Origin {
             path: manifest.into(),

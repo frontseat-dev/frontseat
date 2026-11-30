@@ -140,7 +140,6 @@ impl Plugin for GoPlugin {
                 .into_iter()
                 .map(|required| Requirement {
                     outside: false,
-                    direct: false,
                     coordinate: Some(Coordinate {
                         ecosystem: "go".into(),
                         name: required.path,

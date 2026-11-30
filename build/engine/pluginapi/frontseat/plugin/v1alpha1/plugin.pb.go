@@ -1550,13 +1550,7 @@ type Requirement struct {
 	// the coordinate: a Maven BOM that pins a released version of a
 	// sibling module. Nothing of the workspace is handed for it, and the
 	// project does not wait for the sibling.
-	Outside bool `protobuf:"varint,4,opt,name=outside,proto3" json:"outside,omitempty"`
-	// Direct says the project's own files name it, and it is not only
-	// needed through another project: what the graph shows as the
-	// project's own requirement. A Plan says each requirement of its
-	// closure, direct or not. Analyze's are all direct, and one that says
-	// so is refused: it is a Plan's to say.
-	Direct        bool `protobuf:"varint,5,opt,name=direct,proto3" json:"direct,omitempty"`
+	Outside       bool `protobuf:"varint,4,opt,name=outside,proto3" json:"outside,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1615,13 +1609,6 @@ func (x *Requirement) GetVersion() string {
 func (x *Requirement) GetOutside() bool {
 	if x != nil {
 		return x.Outside
-	}
-	return false
-}
-
-func (x *Requirement) GetDirect() bool {
-	if x != nil {
-		return x.Direct
 	}
 	return false
 }
@@ -4371,15 +4358,14 @@ const file_frontseat_plugin_v1alpha1_plugin_proto_rawDesc = "" +
 	"\tartifacts\x18\x03 \x03(\v2$.frontseat.plugin.v1alpha1.OutputRefR\tartifacts\";\n" +
 	"\tOutputRef\x12\x16\n" +
 	"\x06action\x18\x01 \x01(\tR\x06action\x12\x16\n" +
-	"\x06output\x18\x02 \x01(\tR\x06output\"\xdb\x01\n" +
+	"\x06output\x18\x02 \x01(\tR\x06output\"\xc3\x01\n" +
 	"\vRequirement\x12E\n" +
 	"\n" +
 	"coordinate\x18\x01 \x01(\v2%.frontseat.plugin.v1alpha1.CoordinateR\n" +
 	"coordinate\x129\n" +
 	"\x06origin\x18\x02 \x01(\v2!.frontseat.plugin.v1alpha1.OriginR\x06origin\x12\x18\n" +
 	"\aversion\x18\x03 \x01(\tR\aversion\x12\x18\n" +
-	"\aoutside\x18\x04 \x01(\bR\aoutside\x12\x16\n" +
-	"\x06direct\x18\x05 \x01(\bR\x06direct\"0\n" +
+	"\aoutside\x18\x04 \x01(\bR\aoutside\"0\n" +
 	"\x06Origin\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
 	"\x04line\x18\x02 \x01(\x05R\x04line\"\xde\x06\n" +

@@ -60,7 +60,6 @@ impl Plugin for JestPlugin {
         // of package.json says it, and it is said of the file, from 1.
         let requirement = Requirement {
             outside: false,
-            direct: false,
             coordinate: Some(installation.clone()),
             origin: Some(Origin {
                 path: manifest.clone(),

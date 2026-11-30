@@ -379,11 +379,6 @@ message CreateBuildRequest {
   // Only keeps the actions that have one of these names, such as
   // "lint", of whatever the targets point at. Empty keeps every action.
   // A name no action has fails the build, which says so in its failure.
-  // A name that is an evaluation's, by its kind or its kind and a piece
-  // ("evaluate", "evaluate/sdk"), and no action's, fails the build by
-  // its own reason (EVALUATION_NOT_BUILT, the rule
-  // plan/evaluation-not-built of its diagnostic): an evaluation is no
-  // step of a build, and runs whenever a build reaches its project.
   repeated string only = 4;
   // Tests keeps the actions that run tests, as the plugin that declared
   // each says (its test flag), of whatever the targets point at, and

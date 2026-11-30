@@ -48,9 +48,6 @@ type Requirement struct {
 	// workspace, though a project of the workspace provides it: nothing
 	// is handed for it, and nothing waits for that project.
 	Outside bool
-	// Direct says the project's own files name it, as its Plan says:
-	// Analyze says nothing of it.
-	Direct bool
 }
 
 // Project is one project of a workspace, as a plugin found it: a Go

@@ -109,7 +109,6 @@ impl Plugin for Evaluating {
                     path: manifest.clone(),
                     line: 1,
                 }),
-                direct: true,
                 ..Default::default()
             })
             .collect();

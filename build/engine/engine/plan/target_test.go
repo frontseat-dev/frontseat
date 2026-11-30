@@ -5,7 +5,6 @@ import "github.com/frontseat-dev/frontseat/common/record"
 import "github.com/frontseat-dev/frontseat/sdk/go/entity"
 
 import (
-	"errors"
 	"github.com/frontseat-dev/frontseat/build/engine/pattern"
 	"strings"
 	"testing"
@@ -378,35 +377,3 @@ func TestThePiecesOfAKindAreAskedForAndPointedAtTogether(t *testing.T) {
 	}
 }
 
-// A name of only that is an evaluation's, by its kind (evaluate) or a
-// kind and a piece (evaluate/sdk), is refused by its own reason: an
-// evaluation is no step of a build, and the build says so, never that no
-// action has the name. The controls: a name an action has is kept as
-// before, and one nothing has is refused as no action's.
-func TestOnlyAnEvaluationIsRefusedByItsOwnReason(t *testing.T) {
-	actions, _ := workspace()
-	evaluations := []Action{
-		{Label: model.Label{Path: "platform/gateway", Plugin: "dotnet", Name: "evaluate"}, Declared: &pluginv1.Action{Name: "evaluate", Kind: &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{}}}},
-		{Label: model.Label{Path: "platform/log", Plugin: "dotnet", Name: "evaluate/sdk"}, Declared: &pluginv1.Action{Name: "evaluate/sdk", Kind: &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{}}}},
-	}
-	for _, name := range []string{"evaluate", "evaluate/sdk"} {
-		err := Unbuilt(actions, evaluations, []string{"lint", name})
-		var mistake *model.Mistake
-		if !errors.As(err, &mistake) || mistake.Reason != "EVALUATION_NOT_BUILT" || !strings.Contains(err.Error(), "no step of a build") {
-			t.Errorf("only %s: %v, want it refused as EVALUATION_NOT_BUILT", name, err)
-		}
-	}
-	for _, name := range []string{"lint", "tset"} {
-		if err := Unbuilt(actions, evaluations, []string{name}); err != nil {
-			t.Errorf("only %s: refused %v, as an evaluation", name, err)
-		}
-	}
-	if _, err := Pointed(actions, nil, nil, []string{"tset"}); err == nil || !strings.HasPrefix(err.Error(), "no action is named tset") {
-		t.Errorf("only tset: %v, want it refused as no action's", err)
-	}
-	// An action of a build that is named as an evaluation is kept.
-	named := append(actions, Action{Label: model.Label{Path: "services/greet", Plugin: "go", Name: "evaluate"}, Declared: &pluginv1.Action{Name: "evaluate"}})
-	if err := Unbuilt(named, evaluations, []string{"evaluate"}); err != nil {
-		t.Errorf("only evaluate, where an action of the build is named so: %v", err)
-	}
-}

@@ -320,9 +320,9 @@ pub struct Plan {
     pub actions: Vec<crate::Action>,
     /// Where set, the whole of what the project needs, through other
     /// projects too, as its tool resolved it, in place of what analysis
-    /// said: each requirement says whether the project's own files name
-    /// it (`direct`), and whether the tool resolved it from outside the
-    /// workspace though a project there provides it (`outside`).
+    /// said: each requirement says whether the tool resolved it from
+    /// outside the workspace though a project there provides it
+    /// (`outside`).
     pub requires: Option<Vec<crate::Requirement>>,
     /// Where set, the whole of what the project provides, in place of
     /// what analysis said.

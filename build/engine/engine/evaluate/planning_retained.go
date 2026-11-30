@@ -40,14 +40,6 @@ type keptPlanning struct {
 // (planned), and for a query of the whole graph, every one (listedAll).
 // It gives what was kept for the same request where that still holds.
 func (p *retainedEngine) planEvaluations(ctx context.Context, src Source, result retainedResult, targets, only []string, build bool) (retainedResult, []plan.Action, bool, error) {
-	// A build asked to keep an evaluation is refused before anything
-	// runs, as analysis declared its evaluations; and again once it is
-	// planned, of what Plans declared.
-	if build {
-		if err := plan.Unbuilt(result.evaluation.Actions, result.evaluation.Evaluations, only); err != nil {
-			return retainedResult{}, nil, false, err
-		}
-	}
 	if p.grid == nil {
 		if build {
 			return retainedResult{}, nil, false, errNoGrid
@@ -102,9 +94,6 @@ func (p *retainedEngine) planEvaluations(ctx context.Context, src Source, result
 		}
 	}
 	if build {
-		if err := plan.Unbuilt(e.Actions, e.Evaluations, only); err != nil {
-			return retainedResult{}, nil, false, err
-		}
 		actions, asked, err := plan.Of(e.Actions, e.Entities, targets, only)
 		if err != nil {
 			return retainedResult{}, nil, false, err
