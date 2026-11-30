@@ -353,34 +353,23 @@ func of(ctx context.Context, snapshot *source.Snapshot, action plan.Action, prov
 		}
 		within[SourceVariable] = filepath.ToSlash(up)
 	}
-	// An action held to the grid's root (provisioner.Root), being
-	// observed or naming the root or its temporary directory, says it in
-	// its platform, so in its key, and the confiner is told it, to run it
-	// nowhere else. A test given
-	// services and a program run where no root is fixed, and are refused
-	// where they name it.
-	heldTo := ""
-	if root := provisioner.Root; root != "" {
-		names := exec.NamesRoot(root, tools.HeldTemporary, arguments, environment, within)
-		switch {
-		case names && (action.Beside != nil || program):
-			what := "a test given services, which runs in a build directory of its own"
-			if program {
-				what = "a program, which runs where no root is fixed"
-			}
-			return exec.Action{}, fmt.Errorf("%s names the grid's root %s, and is %s: it is held to no root", action.Label, root, what)
-		case action.Beside == nil && !program && (action.Declared.GetObserved() || names):
-			heldTo = root
-		}
+	// Every action that reaches no network runs at the grid's one root
+	// (provisioner.Root) and is recorded: it is sent to the workers that
+	// run there and record what it touches (exec.Recorded), so its
+	// platform says so, and its key, and the confiner is told the root,
+	// to run it nowhere else. What reaches the network, a fetch and a
+	// program, runs where no root is fixed and is never recorded. A test
+	// given services runs in a build directory of its own, two at once,
+	// where the root is no place it has, and is refused where it names it.
+	atRoot := provisioner.Root != "" && !network
+	if action.Beside != nil && namesRoot(provisioner.Root, arguments, environment, within) {
+		return exec.Action{}, fmt.Errorf("%s names the grid's root %s, and is a test given services, which runs in a build directory of its own: it is held to no root", action.Label, provisioner.Root)
 	}
-	if heldTo != "" || action.Declared.GetObserved() {
-		platform = maps.Clone(platform)
-		if heldTo != "" {
-			platform[exec.RootProperty] = heldTo
-		}
-		if action.Declared.GetObserved() {
-			platform[exec.ObserveProperty] = exec.ObserveVersion
-		}
+	switch {
+	case atRoot:
+		platform = provisioner.Recorded()
+	case action.Declared.GetObserved():
+		platform = exec.Recorded(platform)
 	}
 	staged, err = provisioner.Use(ctx, exec.Action{
 		Label: action.Label.String(),
@@ -402,11 +391,28 @@ func of(ctx context.Context, snapshot *source.Snapshot, action plan.Action, prov
 		Fresh:            action.Fresh,
 		Observed:         action.Declared.GetObserved(),
 	}, own, action.Declared.GetTools(), network, within)
-	if err != nil || heldTo == "" {
-		return staged, err
-	}
-	staged.Arguments, err = confine.HeldTo(staged.Arguments, heldTo)
+	// The confiner is told the root where the action reaches no network
+	// (tools.Provisioner.Use), to run it nowhere else.
 	return staged, err
+}
+
+// namesRoot says whether a command's arguments or environments name the
+// grid's root: a place only where the action runs at it.
+func namesRoot(root string, arguments []string, environments ...map[string]string) bool {
+	if root == "" {
+		return false
+	}
+	if slices.ContainsFunc(arguments, func(each string) bool { return strings.Contains(each, root) }) {
+		return true
+	}
+	for _, environment := range environments {
+		for _, value := range environment {
+			if strings.Contains(value, root) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // own is where an action's own repository is in its root: at the top.

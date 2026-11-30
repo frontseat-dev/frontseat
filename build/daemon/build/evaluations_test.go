@@ -173,15 +173,15 @@ func builtOf(t *testing.T, c clients, targets ...string) *buildv1.Build {
 	return wait(t, c.runs, created.GetBuild().GetId())
 }
 
-// The daemon tells every plugin the one root an action held to the
-// grid's root runs at: the example's Plan, told it, declares a compile
-// that prints it, which is held to it, its platform saying the root
-// (the confiner gives it the worker's one temporary directory). The
-// control is a compile that names no root, held to none.
+// The daemon tells every plugin the one root every action of its grid
+// runs at: the example's Plan, told it, declares a compile that prints
+// it. Every compile, which reaches no network, runs at that root,
+// recorded, its platform saying observe=v1 (and the confiner told the
+// root, which staging's specs hold). The control is a compile that names no root, run there alike.
 func TestTheDaemonTellsEveryPluginTheRootItsGridRunsAt(t *testing.T) {
 	for name, c := range map[string]struct {
-		said string
-		held bool
+		said  string
+		names bool
 	}{
 		"a compile that prints the root":            {"root\n", true},
 		"the control: a compile that names no root": {"build first.txt\n", false},
@@ -193,9 +193,11 @@ func TestTheDaemonTellsEveryPluginTheRootItsGridRunsAt(t *testing.T) {
 				t.Fatalf("the build ended %s: %s", ended.GetExitCode(), ended.GetFailure())
 			}
 			compile := grid.staged(t, "//app:evaluating.compile")
-			names := slices.Contains(compile.Arguments, exec.HeldRoot)
-			if names != c.held || (compile.Platform[exec.RootProperty] == exec.HeldRoot) != c.held {
-				t.Errorf("the compile runs %q on %v; held to the root: %v, want %v", compile.Arguments, compile.Platform, names, c.held)
+			if names := slices.Contains(compile.Arguments, exec.HeldRoot); names != c.names {
+				t.Errorf("the compile runs %q; names the root: %v, want %v", compile.Arguments, names, c.names)
+			}
+			if compile.Platform[exec.ObserveProperty] != exec.ObserveVersion {
+				t.Errorf("the compile runs on %v, want it at %s, recorded", compile.Platform, exec.HeldRoot)
 			}
 		})
 	}

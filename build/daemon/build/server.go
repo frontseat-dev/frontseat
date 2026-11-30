@@ -13,7 +13,6 @@ import (
 	"github.com/frontseat-dev/frontseat/build/engine/engine/source"
 	"github.com/frontseat-dev/frontseat/build/engine/exec"
 	"github.com/frontseat-dev/frontseat/build/engine/exec/download"
-	"github.com/frontseat-dev/frontseat/build/engine/exec/tools"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
 	"github.com/frontseat-dev/frontseat/core/telemetry"
 	"github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1/buildv1alpha1connect"
@@ -137,9 +136,9 @@ func newDaemon(config configuration) (*Daemon, error) {
 	}
 	// A project whose plugin asks its own tool what it is made of is
 	// planned from what that left, run on the grid as a run's actions
-	// are; and every plugin is told the root and temporary directory an
-	// action held to the grid's root runs with, from Analyze on.
-	graph.session.Evaluating(exec.HeldRoot, tools.HeldTemporary, runs.evaluations)
+	// are; and every plugin is told the root every action of the grid
+	// runs at, from Analyze on.
+	graph.session.Evaluating(exec.HeldRoot, runs.evaluations)
 	runs.evaluation = graph.session
 	buildv1alpha1connect.RegisterGraphServiceHandler(api, graph)
 	made := newReleases(graph)

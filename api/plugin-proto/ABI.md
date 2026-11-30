@@ -113,10 +113,11 @@ project's own tool can say what the project is made of (MSBuild, Maven),
 `Analyze` declares an evaluation (`Action.evaluate`), always observed,
 which may cover other projects of the plugin's (`Evaluate.covers`, a
 Maven reactor) and leaves one file, an output, for its own project and
-one for each project it covers. An observed action, and one that names
-the root, runs at one fixed root and temporary directory (`Context.root`,
-`Context.temporary`), part of its key and checked by the confiner, so what an evaluation leaves names paths beneath that
-root and is the same wherever it runs. Once the evaluations
+one for each project it covers. Every action that reaches no network and
+is no test given services runs at one fixed root (`Context.root`),
+recorded, and the confiner refuses to run it elsewhere, so what an
+evaluation leaves names paths beneath that root and is the same wherever
+it runs. Once the evaluations
 that cover a project have run, the host asks `Plan` of the project with
 the files they left for it, whole, in the request (`EvaluationResult.content`,
 beside each one's sha256 and size), at most 16 MiB of them in all: more

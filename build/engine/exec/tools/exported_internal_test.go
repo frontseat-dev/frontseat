@@ -17,7 +17,7 @@ import (
 // is given.
 func commanded(t *testing.T, own map[string]string, vars []given, within map[string]string, network bool) confine.Spec {
 	t.Helper()
-	encoded, err := command(own, vars, within, network)
+	encoded, err := command(own, vars, within, network, "")
 	if err != nil {
 		t.Fatal(err)
 	}

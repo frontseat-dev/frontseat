@@ -53,8 +53,8 @@ type retainedEngine struct {
 	// grid runs a workspace's evaluations, for a source, and root is the
 	// one root every action of the grid runs at (Context.root); nil, a
 	// workspace whose projects have evaluations is planned of nothing.
-	grid            Grid
-	root, temporary string
+	grid Grid
+	root string
 	// reached is what was planned of the evaluation kept for a request,
 	// kept while the evaluation is and what its evaluations left is the
 	// same (keptPlanning).
@@ -151,7 +151,7 @@ func (p *retainedEngine) projected(ctx context.Context, src Source, profile type
 		queries := &retainedAsking{Answers: p.answers, observed: observed}
 		result = retainedResult{}
 		p.evaluations++
-		result.evaluation, err = evaluate(ctx, observed, p.plugins, queries, profile, slices.Clone(supplied), p.root, p.temporary)
+		result.evaluation, err = evaluate(ctx, observed, p.plugins, queries, profile, slices.Clone(supplied), p.root)
 		measured := queries.measured()
 		out.work.Asked += measured.Asked
 		out.work.Again += measured.Again

@@ -271,39 +271,30 @@ pub struct Context {
     /// makes nothing of them.
     #[prost(string, repeated, tag = "4")]
     pub platforms: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
-    /// Root is the absolute directory an action on the grid runs at, where
-    /// it is held to one ("/slot/build/action/root"): its repository's files
-    /// at the top. An observed action is held to it, and so is one whose
-    /// arguments or environment hold it, as the host sees: such an action's
-    /// platform says it, which is part of its key, so a grid whose root
-    /// changes serves nothing made at another, and the confiner refuses to
-    /// run it anywhere else, so the root a key says is the root the worker
-    /// ran it at. Every other action runs and is keyed as before, wherever
-    /// its worker puts it. A plugin names the root plainly where its tool
-    /// needs where it runs, and where it reads what an evaluation left,
-    /// which names paths beneath it, it says each relative to the
-    /// repository.
+    /// Root is the absolute directory every action on the grid runs at
+    /// ("/slot/build/action/root"), its repository's files at the top,
+    /// unless it reaches the network or is a test given services. A worker
+    /// runs such an action there whatever slot it is given, records what it
+    /// touches, and refuses to run it anywhere else, so a tool that writes
+    /// where it ran into what it makes writes the same bytes on every slot.
+    /// A plugin names the root plainly where its tool needs where it runs,
+    /// and where it reads what an evaluation left, which names paths
+    /// beneath it, it says each relative to the repository.
     ///
-    /// A test given services runs in a build directory of its own, by a
-    /// name of its own, so that two run at once: it is held to no root, and
-    /// one whose arguments or environment name this root is refused by
-    /// name. So are a check whose fix names it, a program and what
-    /// publishes, which run where the daemon is.
+    /// An action that reaches the network, a fetch or a program, runs where
+    /// its worker puts it, and is not recorded. A test given services runs
+    /// in a build directory of its own, by a name of its own, so that two
+    /// run at once: one whose arguments or environment name this root is
+    /// refused by name.
     ///
     /// A worker runs one action at a time in its build directory, and ends
     /// everything an action started before what it left is kept and before
     /// the next action, so nothing of one action reaches another's tree.
-    /// The grids that build main and the branches hold their actions to the
-    /// same root, and their observing workers serve the same observe
-    /// property, so what one kept is what the other would make.
+    /// The grids that build main and the branches run their actions at the
+    /// same root, recorded alike, so what one kept is what the other would
+    /// make.
     #[prost(string, tag = "5")]
     pub root: ::prost::alloc::string::String,
-    /// Temporary is the absolute directory an action held to the root has as
-    /// its temporary directory (TMPDIR): one fixed directory of each worker,
-    /// emptied before each action, beside the root and not beneath it. A
-    /// worker that cannot empty it runs nothing.
-    #[prost(string, tag = "6")]
-    pub temporary: ::prost::alloc::string::String,
 }
 /// OptionDeclaration is an option a plugin takes: something a repository, or an
 /// entity, may set of how the plugin builds. The host checks what is set

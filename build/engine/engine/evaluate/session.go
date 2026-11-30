@@ -147,14 +147,13 @@ func (s *Session) Build(ctx context.Context, src Source, profile typev1.Profile,
 
 // Evaluating has the session run a workspace's evaluations (Evaluate)
 // on a grid, for the source of each request, at the one root every
-// action of the grid runs at and the temporary directory such an action
-// has, as Plan is told them (Context.root, Context.temporary). A
+// action of the grid runs at, as Plan is told it (Context.root). A
 // session told nothing plans no project whose plugin asks its own tool
 // what it is made of: a build of such a workspace fails saying so, and a
 // query lists each such project as Analyze found it. It is said before
 // the session is first asked anything.
-func (s *Session) Evaluating(root, temporary string, grid Grid) {
-	s.core.root, s.core.temporary, s.core.grid = root, temporary, grid
+func (s *Session) Evaluating(root string, grid Grid) {
+	s.core.root, s.core.grid = root, grid
 }
 
 // Close closes admission, cancels and joins source acquisition and evaluations,
