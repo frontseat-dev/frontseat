@@ -55,9 +55,9 @@ type retainedEngine struct {
 	// workspace whose projects have evaluations is planned of nothing.
 	grid            Grid
 	root, temporary string
-	// reached is what was planned of the evaluation kept for the projects
-	// a build reached, kept while the evaluation is and what its
-	// evaluations left is the same (keptPlanning).
+	// reached is what was planned of the evaluation kept for a request,
+	// kept while the evaluation is and what its evaluations left is the
+	// same (keptPlanning).
 	reached *keptPlanning
 }
 
@@ -170,7 +170,7 @@ func (p *retainedEngine) projected(ctx context.Context, src Source, profile type
 		p.planValid, p.asked, p.targets, p.only = false, nil, nil, nil
 	}
 	// A workspace whose projects have evaluations is planned from what
-	// they leave, for what a request reaches.
+	// they leave, every one of them, for any request.
 	if len(result.evaluation.Evaluations) > 0 {
 		if planned {
 			endEvaluation(nil)

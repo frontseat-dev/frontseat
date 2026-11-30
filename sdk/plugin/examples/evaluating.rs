@@ -14,9 +14,9 @@
 //! observed and given the whole repository, that runs the script with
 //! `sh -c` and prints and leaves what it printed.
 //!
-//! Each project provides itself, `evaluating:<directory>`, and its Plan
-//! says it requires the project of each line `requires <directory>`,
-//! whose file its evaluation read, and of each line `requires-unread
+//! Its Plan says each project provides itself, `evaluating:<directory>`,
+//! and requires the project of each line `requires <directory>`, whose
+//! file its evaluation read, and of each line `requires-unread
 //! <directory>`, whose file it did not.
 use frontseat_plugin::prelude::*;
 use frontseat_plugin::repository::join;
@@ -40,7 +40,6 @@ impl Plugin for Evaluating {
         Description {
             name: "evaluating".into(),
             interests: vec!["**/evaluating.txt".into()],
-            plan_provides: vec![ECOSYSTEM.into()],
             ..Default::default()
         }
     }
@@ -72,10 +71,6 @@ impl Plugin for Evaluating {
                     root.into()
                 },
                 kind: "evaluating-project".into(),
-                provides: vec![Provision {
-                    coordinate: Some(coordinate(root)),
-                    ..Default::default()
-                }],
                 manifest,
                 actions: vec![evaluate],
                 ..Default::default()
@@ -112,6 +107,10 @@ impl Plugin for Evaluating {
                 ..Default::default()
             })
             .collect();
+        let provides = vec![Provision {
+            coordinate: Some(coordinate(root)),
+            ..Default::default()
+        }];
         let mut sources: Vec<String> = Vec::new();
         let mut arguments: Vec<String> = vec!["cat".into()];
         let mut observed = false;
@@ -136,7 +135,8 @@ impl Plugin for Evaluating {
             }
             _ => {
                 return Ok(Plan {
-                    requires: Some(requires),
+                    requires,
+                    provides,
                     ..Default::default()
                 })
             }
@@ -156,8 +156,8 @@ impl Plugin for Evaluating {
         }
         Ok(Plan {
             actions: vec![compile],
-            requires: Some(requires),
-            ..Default::default()
+            requires,
+            provides,
         })
     }
 }

@@ -102,7 +102,6 @@ fn describe(d: Description, request: &[u8]) -> Result<Vec<u8>, Error> {
             },
         ),
         services: d.services,
-        plan_provides: d.plan_provides,
     }
     .encode_to_vec())
 }

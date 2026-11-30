@@ -41,7 +41,7 @@ func TestAPluginPlansFromWhatItsEvaluationLeftInItsRequest(t *testing.T) {
 		t.Fatalf("the Plan is %v, want a compile told the %d lines it read", answer.GetActions(), lines+1)
 	}
 	analyzed := &pluginv1.Project{Root: "app", Kind: "evaluating-project", Name: "app", Manifest: "app/evaluating.txt"}
-	if _, err := pluginhost.CheckPlan("evaluating", nil, analyzed, answer); err != nil {
+	if _, err := pluginhost.CheckPlan("evaluating", analyzed, answer); err != nil {
 		t.Errorf("the Plan is not held to the contract: %v", err)
 	}
 	// A plugin that declares no evaluation serves no Plan, for its own

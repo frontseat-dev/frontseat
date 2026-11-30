@@ -19,8 +19,8 @@ type Grid func(ctx context.Context, src Source, actions, evaluations []plan.Acti
 // engine that runs nothing on a grid.
 var errNoGrid = errors.New("the workspace's projects ask their own tools what they are made of, and nothing here runs those evaluations on a grid")
 
-// keptPlanning is what was planned of a kept evaluation for what a build
-// reached: the plan, and what holds it: each evaluation that ran, as it
+// keptPlanning is what was planned of a kept evaluation for a request:
+// the plan, and what holds it: each evaluation that ran, as it
 // was given, with the digests of what it left, and what each Plan read.
 // It is used again for the same request while the evaluation is kept and
 // each evaluation, run again, leaves the same; what failed is never kept.
@@ -35,9 +35,10 @@ type keptPlanning struct {
 	reads         map[model.ProjectRef][]pluginhost.Read
 }
 
-// planEvaluations plans a kept evaluation whose projects have
-// evaluations for a request: for a build, the projects its targets reach
-// (planned), and for a query of the whole graph, every one (listedAll).
+// planEvaluations plans every project of a kept evaluation that has an
+// evaluation, for a request: for a build, failing where an evaluation
+// fails (planned), and for a query of the whole graph, listing it
+// (listedAll).
 // It gives what was kept for the same request where that still holds.
 func (p *retainedEngine) planEvaluations(ctx context.Context, src Source, result retainedResult, targets, only []string, build bool) (retainedResult, []plan.Action, bool, error) {
 	if p.grid == nil {
@@ -45,7 +46,7 @@ func (p *retainedEngine) planEvaluations(ctx context.Context, src Source, result
 			return retainedResult{}, nil, false, errNoGrid
 		}
 		// A query asked where nothing runs evaluations lists what Analyze
-		// found: each project with an evaluation as a guess.
+		// found.
 		return result, nil, false, nil
 	}
 	var universe []plan.Action
@@ -76,13 +77,7 @@ func (p *retainedEngine) planEvaluations(ctx context.Context, src Source, result
 		}
 		return left
 	}
-	var err error
-	var reads map[model.ProjectRef][]pluginhost.Read
-	if build {
-		reads, err = plannedReads(ctx, src, p.plugins, p.answers, &e, targets, tracing, &universe)
-	} else {
-		reads, err = listedReads(ctx, src, p.plugins, p.answers, &e, tracing, &universe)
-	}
+	reads, err := plannedReads(ctx, src, p.plugins, p.answers, &e, tracing, &universe, !build)
 	if err != nil {
 		return retainedResult{}, nil, false, err
 	}

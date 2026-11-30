@@ -31,11 +31,6 @@ func Resolve(projects []Project) (*Graph, error) {
 			return nil, &model.Mistake{Message: fmt.Sprintf("project %s was declared twice", ref)}
 		}
 		seen[ref] = true
-		// What a project whose tool has not said what it is made of
-		// provides is a guess, and nothing is taken to be of it.
-		if project.Guessed {
-			continue
-		}
 		for _, provide := range project.Provides {
 			if first, taken := g.provider[provide.Coordinate]; taken {
 				return nil, &model.Mistake{Message: fmt.Sprintf("%s is provided by %s and %s", provide.Coordinate, projects[first].Ref(), project.Ref())}
