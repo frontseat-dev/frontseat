@@ -9,103 +9,47 @@ such as ones that embed it in debug information, can only be cached if
 that path is the same for every worker. Add 'fixed_action_directory' to
 BuildDirectoryConfiguration. When set, every action is executed in a
 subdirectory of that name, created by NewFixedBuildDirectoryCreator().
-Creating it fails if it already exists, so actions never share it.
-
-As a result, such a build directory executes at most one action at a
-time. To still let it serve actions of several platforms (e.g., ones
-that depend on the input root path and ones that do not), its runners
-share an ExecutionExclusion: NewExclusiveBuildExecutor() lets one of
-them execute an action at a time, and BuildClient stops asking the
-scheduler for work while another thread executes, cancelling a blocking
-Synchronize() when one starts. It keeps synchronizing without blocking
-every ten seconds meanwhile, to pick up an action that the scheduler
-assigned to it just before, which the scheduler hands out again.
-
-Add 'announce_fixed_input_root' to RunnerConfiguration, which adds the
-absolute path of the input root, as the runner sees it, to the runner's
-platform under a configured property name, so that clients can direct
-actions that depend on it to runners that run them there.
+Creating it fails if it already exists, so actions never share it, and
+such a build directory has one runner, of a concurrency of 1.
 ---
- cmd/bb_noop_worker/main.go                    |   1 +
- cmd/bb_worker/main.go                         |  52 +++-
- pkg/builder/BUILD.bazel                       |   4 +
- pkg/builder/build_client.go                   |  88 +++++-
- pkg/builder/build_client_test.go              |   2 +-
- pkg/builder/exclusive_build_executor.go       | 126 +++++++++
- pkg/builder/exclusive_build_executor_test.go  | 199 ++++++++++++++
+ cmd/bb_worker/main.go                         |  32 ++-
+ pkg/builder/BUILD.bazel                       |   2 +
  pkg/builder/fixed_build_directory_creator.go  |  40 +++
  .../fixed_build_directory_creator_test.go     |  64 +++++
  pkg/builder/shared_build_directory_creator.go |  10 +-
- .../configuration/bb_worker/bb_worker.pb.go   | 256 ++++++++++++------
- .../configuration/bb_worker/bb_worker.proto   |  44 +++
- 12 files changed, 787 insertions(+), 99 deletions(-)
- create mode 100644 pkg/builder/exclusive_build_executor.go
- create mode 100644 pkg/builder/exclusive_build_executor_test.go
+ .../configuration/bb_worker/bb_worker.pb.go   | 227 +++++++++++-------
+ .../configuration/bb_worker/bb_worker.proto   |  17 ++
+ 7 files changed, 298 insertions(+), 94 deletions(-)
  create mode 100644 pkg/builder/fixed_build_directory_creator.go
  create mode 100644 pkg/builder/fixed_build_directory_creator_test.go
 
-diff --git a/cmd/bb_noop_worker/main.go b/cmd/bb_noop_worker/main.go
-index 9a415ae..9d38c46 100644
---- a/cmd/bb_noop_worker/main.go
-+++ b/cmd/bb_noop_worker/main.go
-@@ -92,6 +92,7 @@ func main() {
- 			instanceNamePrefix,
- 			configuration.Platform,
- 			0,
-+			/* exclusion = */ nil,
- 		)
- 		builder.LaunchWorkerThread(siblingsGroup, buildClient, "noop")
- 
 diff --git a/cmd/bb_worker/main.go b/cmd/bb_worker/main.go
-index 932ef11..46c90ee 100644
+index 932ef11..13f0cc5 100644
 --- a/cmd/bb_worker/main.go
 +++ b/cmd/bb_worker/main.go
-@@ -325,6 +325,28 @@ func main() {
+@@ -325,6 +325,21 @@ func main() {
  			}
  
  			buildDirectoryIdleInvoker := cleaner.NewIdleInvoker(buildDirectoryCleaner)
 +
 +			// Build directories that execute every action in a
 +			// subdirectory of the same name execute one action
-+			// at a time.
++			// at a time, by one runner.
 +			var fixedActionDirectoryName path.Component
-+			var fixedInputRootPath string
-+			var executionExclusion *builder.ExecutionExclusion
 +			if fixedActionDirectory := buildDirectoryConfiguration.FixedActionDirectory; fixedActionDirectory != nil {
 +				var ok bool
 +				fixedActionDirectoryName, ok = path.NewComponent(fixedActionDirectory.Name)
 +				if !ok {
 +					return status.Errorf(codes.InvalidArgument, "Invalid fixed action directory name %#v", fixedActionDirectory.Name)
 +				}
-+				if p := fixedActionDirectory.RunnerBuildDirectoryPath; p != "" {
-+					inputRootPath, scopeWalker := path.EmptyBuilder.Join(path.NewAbsoluteScopeWalker(path.VoidComponentWalker))
-+					if err := path.Resolve(path.UNIXFormat.NewParser(p+"/"+fixedActionDirectoryName.String()+"/root"), scopeWalker); err != nil {
-+						return util.StatusWrapf(err, "Invalid runner build directory path %#v", p)
-+					}
-+					fixedInputRootPath = inputRootPath.GetUNIXString()
++				if len(buildDirectoryConfiguration.Runners) != 1 || buildDirectoryConfiguration.Runners[0].Concurrency != 1 {
++					return status.Error(codes.InvalidArgument, "A build directory with a fixed action directory can only have one runner, with a concurrency of 1")
 +				}
-+				executionExclusion = builder.NewExecutionExclusion()
 +			}
  			var sharedBuildDirectoryNextParallelActionID atomic.Uint64
  			if len(buildDirectoryConfiguration.Runners) == 0 {
  				return util.StatusWrap(err, "Cannot start worker without any runners")
-@@ -339,6 +361,15 @@ func main() {
- 				// follow from the configuration of its build
- 				// directory.
- 				platform := runnerConfiguration.Platform
-+				if runnerConfiguration.AnnounceFixedInputRoot {
-+					if fixedInputRootPath == "" {
-+						return status.Error(codes.InvalidArgument, "Runners can only announce the input root if the build directory has a fixed action directory with a runner build directory path")
-+					}
-+					platform, err = builder.AddPlatformProperty(platform, buildDirectoryConfiguration.FixedActionDirectory.InputRootPlatformPropertyName, fixedInputRootPath)
-+					if err != nil {
-+						return util.StatusWrap(err, "Failed to add input root path to runner platform")
-+					}
-+				}
- 				if runnerConfiguration.RecordInputRootAccesses {
- 					if inputRootAccessRecording == nil {
- 						return status.Error(codes.InvalidArgument, "Runners can only record input root accesses if the build directory is virtual and has input root access recording configured")
-@@ -455,18 +486,21 @@ func main() {
+@@ -455,18 +470,21 @@ func main() {
  					// Create a per-action subdirectory in
  					// the build directory named after the
  					// action digest, so that multiple
@@ -126,7 +70,7 @@ index 932ef11..46c90ee 100644
 +						builder.NewRootBuildDirectoryCreator(buildDirectory),
 +						buildDirectoryIdleInvoker,
  					)
-+					if executionExclusion != nil {
++					if buildDirectoryConfiguration.FixedActionDirectory != nil {
 +						buildDirectoryCreator = builder.NewFixedBuildDirectoryCreator(buildDirectoryCreator, fixedActionDirectoryName)
 +					} else {
 +						buildDirectoryCreator = builder.NewSharedBuildDirectoryCreator(buildDirectoryCreator, &sharedBuildDirectoryNextParallelActionID)
@@ -134,542 +78,29 @@ index 932ef11..46c90ee 100644
  
  					workerID := map[string]string{}
  					if runnerConfiguration.Concurrency > 1 {
-@@ -492,6 +526,9 @@ func main() {
- 						configuration.ForceUploadTreesAndDirectories,
- 						runnerConfiguration.RecordInputRootAccesses,
- 					)
-+					if executionExclusion != nil {
-+						buildExecutor = builder.NewExclusiveBuildExecutor(buildExecutor, executionExclusion)
-+					}
- 
- 					if prefetchingConfiguration != nil {
- 						buildExecutor = builder.NewPrefetchingBuildExecutor(
-@@ -582,6 +619,7 @@ func main() {
- 						instanceNamePrefix,
- 						platform,
- 						runnerConfiguration.SizeClass,
-+						executionExclusion,
- 					)
- 					builder.LaunchWorkerThread(siblingsGroup, buildClient, string(workerName))
- 				}
 diff --git a/pkg/builder/BUILD.bazel b/pkg/builder/BUILD.bazel
-index 3a833f1..2f3eb1a 100644
+index 3a833f1..2a46c19 100644
 --- a/pkg/builder/BUILD.bazel
 +++ b/pkg/builder/BUILD.bazel
-@@ -13,7 +13,9 @@ go_library(
-         "completed_action_logger.go",
+@@ -14,6 +14,7 @@ go_library(
          "completed_action_logging_build_executor.go",
          "cost_computing_build_executor.go",
-+        "exclusive_build_executor.go",
          "file_pool_stats_build_executor.go",
 +        "fixed_build_directory_creator.go",
          "input_root_access_indexing_build_executor.go",
          "input_root_access_weak_key.go",
          "local_build_executor.go",
-@@ -91,7 +93,9 @@ go_test(
-         "completed_action_logger_test.go",
+@@ -92,6 +93,7 @@ go_test(
          "completed_action_logging_build_executor_test.go",
          "cost_computing_build_executor_test.go",
-+        "exclusive_build_executor_test.go",
          "file_pool_stats_build_executor_test.go",
 +        "fixed_build_directory_creator_test.go",
          "input_root_access_indexing_build_executor_test.go",
          "input_root_access_weak_key_test.go",
          "local_build_executor_test.go",
-diff --git a/pkg/builder/build_client.go b/pkg/builder/build_client.go
-index 46ba745..cc517c4 100644
---- a/pkg/builder/build_client.go
-+++ b/pkg/builder/build_client.go
-@@ -32,6 +32,12 @@ type BuildClient struct {
- 	clock               clock.Clock
- 	instanceNamePrefix  digest.InstanceName
- 	instanceNamePatcher digest.InstanceNamePatcher
-+	exclusion           *ExecutionExclusion
-+
-+	// Set when a Synchronize() call was canceled because another
-+	// worker thread started executing an action in the build
-+	// directory, until the next call succeeds.
-+	synchronizeCanceled bool
- 
- 	// Mutable fields that are always set.
- 	request                         remoteworker.SynchronizeRequest
-@@ -43,9 +49,30 @@ type BuildClient struct {
- 	executionUpdates      <-chan *remoteworker.CurrentState_Executing
- }
- 
-+// exclusiveIdleSynchronizationInterval is how often a worker thread
-+// whose build directory is executing an action of another thread
-+// synchronizes with the scheduler. It needs to be well below the time
-+// after which the scheduler considers a worker that does not
-+// synchronize to be gone.
-+const exclusiveIdleSynchronizationInterval = 10 * time.Second
-+
-+// exclusiveCanceledSynchronizationRetryDelay is how long a worker
-+// thread waits before synchronizing again, if the scheduler still
-+// considers a call that it canceled to be in progress.
-+const exclusiveCanceledSynchronizationRetryDelay = 100 * time.Millisecond
-+
- // NewBuildClient creates a new BuildClient instance that is set to the
- // initial state (i.e., being idle).
--func NewBuildClient(scheduler remoteworker.OperationQueueClient, buildExecutor BuildExecutor, filePool pool.FilePool, clock clock.Clock, workerID map[string]string, instanceNamePrefix digest.InstanceName, platform *remoteexecution.Platform, sizeClass uint32) *BuildClient {
-+//
-+// If exclusion is not nil, the build directory is shared with other
-+// worker threads, and executes at most one action at a time (see
-+// NewExclusiveBuildExecutor()). While another thread executes an
-+// action, this thread does not ask the scheduler for work, so that it
-+// is not assigned an action it would have to wait to execute. It only
-+// synchronizes periodically, without blocking, to pick up an action
-+// that the scheduler assigned to it just before the other thread
-+// started executing.
-+func NewBuildClient(scheduler remoteworker.OperationQueueClient, buildExecutor BuildExecutor, filePool pool.FilePool, clock clock.Clock, workerID map[string]string, instanceNamePrefix digest.InstanceName, platform *remoteexecution.Platform, sizeClass uint32, exclusion *ExecutionExclusion) *BuildClient {
- 	return &BuildClient{
- 		scheduler:           scheduler,
- 		buildExecutor:       buildExecutor,
-@@ -53,6 +80,7 @@ func NewBuildClient(scheduler remoteworker.OperationQueueClient, buildExecutor B
- 		clock:               clock,
- 		instanceNamePrefix:  instanceNamePrefix,
- 		instanceNamePatcher: digest.NewInstanceNamePatcher(digest.EmptyInstanceName, instanceNamePrefix),
-+		exclusion:           exclusion,
- 
- 		request: remoteworker.SynchronizeRequest{
- 			WorkerId:           workerID,
-@@ -247,6 +275,39 @@ func (bc *BuildClient) Run(ctx context.Context) (bool, error) {
- 		panic("Unknown worker state")
- 	}
- 
-+	// If the build directory is shared with other worker threads,
-+	// don't ask for work while one of them is executing an action,
-+	// and stop asking as soon as one starts executing.
-+	synchronizeCtx := ctx
-+	if bc.exclusion != nil && !bc.request.PreferBeingIdle && !currentStateIsExecuting && ctx.Err() == nil {
-+		executing, executionStarted, executionCompleted := bc.exclusion.getExecutionState()
-+		if executing {
-+			timer, timerChannel := bc.clock.NewTimer(exclusiveIdleSynchronizationInterval)
-+			select {
-+			case <-timerChannel:
-+			case <-executionCompleted:
-+				timer.Stop()
-+			case <-ctx.Done():
-+				timer.Stop()
-+			}
-+			executing, executionStarted, _ = bc.exclusion.getExecutionState()
-+		}
-+		if executing || ctx.Err() != nil {
-+			bc.request.PreferBeingIdle = true
-+		} else {
-+			var cancelSynchronize context.CancelFunc
-+			synchronizeCtx, cancelSynchronize = context.WithCancel(ctx)
-+			defer cancelSynchronize()
-+			go func() {
-+				select {
-+				case <-executionStarted:
-+					cancelSynchronize()
-+				case <-synchronizeCtx.Done():
-+				}
-+			}()
-+		}
-+	}
-+
- 	// If we need to shut down, we should never be performing
- 	// blocking Synchronize() calls. We should still let the calls
- 	// go through, so that we can either finish the current action,
-@@ -254,20 +315,41 @@ func (bc *BuildClient) Run(ctx context.Context) (bool, error) {
- 	// state.
- 	if ctx.Err() != nil {
- 		bc.request.PreferBeingIdle = true
--		ctx = context.Background()
-+		synchronizeCtx = context.Background()
- 	}
- 
- 	// Inform scheduler of current worker state, potentially
- 	// requesting new work. If this fails, we might have lost an
- 	// execute request sent by the scheduler, so assume the
- 	// scheduler thinks we may be executing.
--	response, err := bc.scheduler.Synchronize(ctx, &bc.request)
-+	response, err := bc.scheduler.Synchronize(synchronizeCtx, &bc.request)
- 	if bc.schedulerMayThinkExecutingUntil == nil {
- 		bc.touchSchedulerMayThinkExecuting()
- 	}
- 	if err != nil {
-+		if synchronizeCtx.Err() != nil && ctx.Err() == nil {
-+			// Another worker thread started executing an
-+			// action in the build directory. The scheduler
-+			// may have assigned an action to this thread in
-+			// the meantime, which it hands out again the
-+			// next time this thread synchronizes.
-+			bc.synchronizeCanceled = true
-+			return false, nil
-+		}
-+		if bc.synchronizeCanceled && status.Code(err) == codes.ResourceExhausted {
-+			// The scheduler has not yet noticed that the
-+			// canceled call ended. Try again shortly.
-+			timer, timerChannel := bc.clock.NewTimer(exclusiveCanceledSynchronizationRetryDelay)
-+			select {
-+			case <-timerChannel:
-+			case <-ctx.Done():
-+				timer.Stop()
-+			}
-+			return false, nil
-+		}
- 		return false, util.StatusWrap(err, "Failed to synchronize with scheduler")
- 	}
-+	bc.synchronizeCanceled = false
- 
- 	// Determine when we should contact the scheduler again in case
- 	// of no activity.
-diff --git a/pkg/builder/build_client_test.go b/pkg/builder/build_client_test.go
-index 051f930..b110f17 100644
---- a/pkg/builder/build_client_test.go
-+++ b/pkg/builder/build_client_test.go
-@@ -37,7 +37,7 @@ func TestBuildClient(t *testing.T) {
- 			{Name: "os", Value: "linux"},
- 		},
- 	}
--	bc := builder.NewBuildClient(operationQueueClient, buildExecutor, filePool, clock, workerID, util.Must(digest.NewInstanceName("prefix")), platform, 4)
-+	bc := builder.NewBuildClient(operationQueueClient, buildExecutor, filePool, clock, workerID, util.Must(digest.NewInstanceName("prefix")), platform, 4, nil)
- 
- 	// If synchronizing against the scheduler doesn't yield any
- 	// action to run, the client should remain in the idle state.
-diff --git a/pkg/builder/exclusive_build_executor.go b/pkg/builder/exclusive_build_executor.go
-new file mode 100644
-index 0000000..cade363
---- /dev/null
-+++ b/pkg/builder/exclusive_build_executor.go
-@@ -0,0 +1,126 @@
-+package builder
-+
-+import (
-+	"context"
-+	"sync"
-+
-+	remoteexecution "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
-+	"github.com/buildbarn/bb-remote-execution/pkg/filesystem/access"
-+	"github.com/buildbarn/bb-remote-execution/pkg/filesystem/pool"
-+	"github.com/buildbarn/bb-remote-execution/pkg/proto/remoteworker"
-+	"github.com/buildbarn/bb-storage/pkg/digest"
-+	"github.com/buildbarn/bb-storage/pkg/util"
-+)
-+
-+// ExecutionExclusion is shared by the worker threads of a build
-+// directory that executes at most one action at a time. It is used by
-+// NewExclusiveBuildExecutor() to let a single thread execute an action
-+// at a time, and by BuildClient to let the other threads stop asking
-+// the scheduler for work while it does.
-+//
-+// This permits a build directory to be used by multiple runners, each
-+// advertising a different platform, while still executing at most one
-+// action at a time.
-+type ExecutionExclusion struct {
-+	slot chan struct{}
-+
-+	lock               sync.Mutex
-+	executing          bool
-+	executionStarted   chan struct{}
-+	executionCompleted chan struct{}
-+}
-+
-+// NewExecutionExclusion creates an ExecutionExclusion that is not held
-+// by any worker thread.
-+func NewExecutionExclusion() *ExecutionExclusion {
-+	return &ExecutionExclusion{
-+		slot:               make(chan struct{}, 1),
-+		executionStarted:   make(chan struct{}),
-+		executionCompleted: make(chan struct{}),
-+	}
-+}
-+
-+func (e *ExecutionExclusion) acquire(ctx context.Context, execution bool) error {
-+	select {
-+	case e.slot <- struct{}{}:
-+	case <-ctx.Done():
-+		return util.StatusFromContext(ctx)
-+	}
-+	if execution {
-+		e.lock.Lock()
-+		e.executing = true
-+		close(e.executionStarted)
-+		e.executionStarted = make(chan struct{})
-+		e.lock.Unlock()
-+	}
-+	return nil
-+}
-+
-+func (e *ExecutionExclusion) tryAcquire() bool {
-+	select {
-+	case e.slot <- struct{}{}:
-+		return true
-+	default:
-+		return false
-+	}
-+}
-+
-+func (e *ExecutionExclusion) release(execution bool) {
-+	if execution {
-+		e.lock.Lock()
-+		e.executing = false
-+		close(e.executionCompleted)
-+		e.executionCompleted = make(chan struct{})
-+		e.lock.Unlock()
-+	}
-+	<-e.slot
-+}
-+
-+// getExecutionState returns whether an action is being executed, and
-+// channels that are closed when the next execution starts, and when the
-+// current execution completes, respectively.
-+func (e *ExecutionExclusion) getExecutionState() (bool, <-chan struct{}, <-chan struct{}) {
-+	e.lock.Lock()
-+	defer e.lock.Unlock()
-+	return e.executing, e.executionStarted, e.executionCompleted
-+}
-+
-+type exclusiveBuildExecutor struct {
-+	BuildExecutor
-+	exclusion *ExecutionExclusion
-+}
-+
-+// NewExclusiveBuildExecutor creates a decorator for BuildExecutor that
-+// ensures that at most one of the BuildExecutors that share an
-+// ExecutionExclusion executes an action at a time. Readiness checks
-+// are not performed while an action is being executed, as they may
-+// also need exclusive access to the build directory.
-+//
-+// This decorator should be placed directly around the BuildExecutor
-+// created by NewLocalBuildExecutor(), so that it covers the entire
-+// lifetime of the action's build directory.
-+func NewExclusiveBuildExecutor(base BuildExecutor, exclusion *ExecutionExclusion) BuildExecutor {
-+	return &exclusiveBuildExecutor{
-+		BuildExecutor: base,
-+		exclusion:     exclusion,
-+	}
-+}
-+
-+func (be *exclusiveBuildExecutor) CheckReadiness(ctx context.Context) error {
-+	if !be.exclusion.tryAcquire() {
-+		// Another worker thread is using the build directory.
-+		return nil
-+	}
-+	defer be.exclusion.release(false)
-+	return be.BuildExecutor.CheckReadiness(ctx)
-+}
-+
-+func (be *exclusiveBuildExecutor) Execute(ctx context.Context, filePool pool.FilePool, monitor access.UnreadDirectoryMonitor, digestFunction digest.Function, request *remoteworker.DesiredState_Executing, executionStateUpdates chan<- *remoteworker.CurrentState_Executing) *remoteexecution.ExecuteResponse {
-+	if err := be.exclusion.acquire(ctx, true); err != nil {
-+		response := NewDefaultExecuteResponse(request)
-+		attachErrorToExecuteResponse(response, util.StatusWrap(err, "Failed to wait for another action in the build directory to complete"))
-+		return response
-+	}
-+	defer be.exclusion.release(true)
-+	return be.BuildExecutor.Execute(ctx, filePool, monitor, digestFunction, request, executionStateUpdates)
-+}
-diff --git a/pkg/builder/exclusive_build_executor_test.go b/pkg/builder/exclusive_build_executor_test.go
-new file mode 100644
-index 0000000..b21e39a
---- /dev/null
-+++ b/pkg/builder/exclusive_build_executor_test.go
-@@ -0,0 +1,199 @@
-+package builder_test
-+
-+import (
-+	"context"
-+	"testing"
-+	"time"
-+
-+	remoteexecution "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
-+	"github.com/buildbarn/bb-remote-execution/internal/mock"
-+	"github.com/buildbarn/bb-remote-execution/pkg/builder"
-+	"github.com/buildbarn/bb-remote-execution/pkg/filesystem/access"
-+	"github.com/buildbarn/bb-remote-execution/pkg/filesystem/pool"
-+	"github.com/buildbarn/bb-remote-execution/pkg/proto/remoteworker"
-+	"github.com/buildbarn/bb-storage/pkg/digest"
-+	"github.com/buildbarn/bb-storage/pkg/testutil"
-+	"github.com/buildbarn/bb-storage/pkg/util"
-+	"github.com/stretchr/testify/require"
-+
-+	"google.golang.org/grpc"
-+	"google.golang.org/grpc/codes"
-+	"google.golang.org/grpc/status"
-+	"google.golang.org/protobuf/types/known/emptypb"
-+	"google.golang.org/protobuf/types/known/timestamppb"
-+
-+	"go.uber.org/mock/gomock"
-+)
-+
-+// exclusiveBuildExecutorTestExecuting starts executing an action
-+// through a BuildExecutor in the background, which runs until the
-+// returned function is called.
-+func exclusiveBuildExecutorTestExecuting(ctx context.Context, t *testing.T, ctrl *gomock.Controller, exclusion *builder.ExecutionExclusion) func() {
-+	baseBuildExecutor := mock.NewMockBuildExecutor(ctrl)
-+	started := make(chan struct{})
-+	finish := make(chan struct{})
-+	baseBuildExecutor.EXPECT().Execute(gomock.Any(), nil, nil, gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
-+		func(ctx context.Context, filePool pool.FilePool, monitor access.UnreadDirectoryMonitor, digestFunction digest.Function, request *remoteworker.DesiredState_Executing, executionStateUpdates chan<- *remoteworker.CurrentState_Executing) *remoteexecution.ExecuteResponse {
-+			close(started)
-+			<-finish
-+			return &remoteexecution.ExecuteResponse{Result: &remoteexecution.ActionResult{}}
-+		},
-+	)
-+	done := make(chan struct{})
-+	go func() {
-+		builder.NewExclusiveBuildExecutor(baseBuildExecutor, exclusion).Execute(ctx, nil, nil, digest.MustNewFunction("", remoteexecution.DigestFunction_SHA256), &remoteworker.DesiredState_Executing{}, nil)
-+		close(done)
-+	}()
-+	<-started
-+	return func() {
-+		close(finish)
-+		<-done
-+	}
-+}
-+
-+func TestExclusiveBuildExecutor(t *testing.T) {
-+	ctrl, ctx := gomock.WithContext(context.Background(), t)
-+	exclusion := builder.NewExecutionExclusion()
-+	baseBuildExecutor := mock.NewMockBuildExecutor(ctrl)
-+	buildExecutor := builder.NewExclusiveBuildExecutor(baseBuildExecutor, exclusion)
-+
-+	t.Run("Idle", func(t *testing.T) {
-+		// Without other actions executing, readiness checks
-+		// and actions are forwarded.
-+		baseBuildExecutor.EXPECT().CheckReadiness(ctx)
-+		require.NoError(t, buildExecutor.CheckReadiness(ctx))
-+		response := &remoteexecution.ExecuteResponse{Result: &remoteexecution.ActionResult{ExitCode: 1}}
-+		baseBuildExecutor.EXPECT().Execute(ctx, nil, nil, gomock.Any(), gomock.Any(), gomock.Any()).Return(response)
-+		testutil.RequireEqualProto(t, response, buildExecutor.Execute(ctx, nil, nil, digest.MustNewFunction("", remoteexecution.DigestFunction_SHA256), &remoteworker.DesiredState_Executing{}, nil))
-+	})
-+
-+	t.Run("Busy", func(t *testing.T) {
-+		finish := exclusiveBuildExecutorTestExecuting(ctx, t, ctrl, exclusion)
-+
-+		// While another action executes, readiness checks
-+		// are skipped, and executing waits.
-+		require.NoError(t, buildExecutor.CheckReadiness(ctx))
-+		executed := make(chan struct{})
-+		baseBuildExecutor.EXPECT().Execute(ctx, nil, nil, gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
-+			func(ctx context.Context, filePool pool.FilePool, monitor access.UnreadDirectoryMonitor, digestFunction digest.Function, request *remoteworker.DesiredState_Executing, executionStateUpdates chan<- *remoteworker.CurrentState_Executing) *remoteexecution.ExecuteResponse {
-+				close(executed)
-+				return &remoteexecution.ExecuteResponse{Result: &remoteexecution.ActionResult{}}
-+			},
-+		)
-+		go buildExecutor.Execute(ctx, nil, nil, digest.MustNewFunction("", remoteexecution.DigestFunction_SHA256), &remoteworker.DesiredState_Executing{}, nil)
-+		select {
-+		case <-executed:
-+			t.Fatal("Two actions executed at once")
-+		case <-time.After(100 * time.Millisecond):
-+		}
-+		finish()
-+		<-executed
-+	})
-+
-+	t.Run("Canceled", func(t *testing.T) {
-+		finish := exclusiveBuildExecutorTestExecuting(ctx, t, ctrl, exclusion)
-+		defer finish()
-+
-+		canceledCtx, cancel := context.WithCancel(ctx)
-+		cancel()
-+		response := buildExecutor.Execute(canceledCtx, nil, nil, digest.MustNewFunction("", remoteexecution.DigestFunction_SHA256), &remoteworker.DesiredState_Executing{}, nil)
-+		testutil.RequireEqualStatus(t, status.Error(codes.Canceled, "Failed to wait for another action in the build directory to complete: context canceled"), status.ErrorProto(response.Status))
-+	})
-+}
-+
-+func TestBuildClientExclusion(t *testing.T) {
-+	ctrl, ctx := gomock.WithContext(context.Background(), t)
-+
-+	operationQueueClient := mock.NewMockOperationQueueClient(ctrl)
-+	buildExecutor := mock.NewMockBuildExecutor(ctrl)
-+	clock := mock.NewMockClock(ctrl)
-+	clock.EXPECT().Now().Return(time.Unix(1000, 0)).AnyTimes()
-+	workerID := map[string]string{"thread": "observe"}
-+	exclusion := builder.NewExecutionExclusion()
-+	bc := builder.NewBuildClient(operationQueueClient, buildExecutor, nil, clock, workerID, digest.EmptyInstanceName, nil, 0, exclusion)
-+	idleRequest := func(preferBeingIdle bool) *remoteworker.SynchronizeRequest {
-+		return &remoteworker.SynchronizeRequest{
-+			WorkerId: workerID,
-+			CurrentState: &remoteworker.CurrentState{
-+				WorkerState: &remoteworker.CurrentState_Idle{Idle: &emptypb.Empty{}},
-+			},
-+			PreferBeingIdle: preferBeingIdle,
-+		}
-+	}
-+	idleResponse := &remoteworker.SynchronizeResponse{
-+		NextSynchronizationAt: &timestamppb.Timestamp{Seconds: 1010},
-+	}
-+
-+	t.Run("Idle", func(t *testing.T) {
-+		// Without other actions executing, the client asks for
-+		// work as usual.
-+		buildExecutor.EXPECT().CheckReadiness(ctx)
-+		operationQueueClient.EXPECT().Synchronize(gomock.Any(), testutil.EqProto(t, idleRequest(false))).Return(idleResponse, nil)
-+		mayTerminate, err := bc.Run(ctx)
-+		require.True(t, mayTerminate)
-+		require.NoError(t, err)
-+	})
-+
-+	t.Run("Busy", func(t *testing.T) {
-+		// While another thread executes an action in the build
-+		// directory, the client waits, and then synchronizes
-+		// without asking for work.
-+		finish := exclusiveBuildExecutorTestExecuting(ctx, t, ctrl, exclusion)
-+		defer finish()
-+
-+		buildExecutor.EXPECT().CheckReadiness(ctx)
-+		timer := mock.NewMockTimer(ctrl)
-+		timerChannel := make(chan time.Time, 1)
-+		timerChannel <- time.Unix(1010, 0)
-+		clock.EXPECT().NewTimer(10*time.Second).Return(timer, timerChannel)
-+		operationQueueClient.EXPECT().Synchronize(gomock.Any(), testutil.EqProto(t, idleRequest(true))).Return(idleResponse, nil)
-+		mayTerminate, err := bc.Run(ctx)
-+		require.True(t, mayTerminate)
-+		require.NoError(t, err)
-+	})
-+
-+	t.Run("StartedWhileAsking", func(t *testing.T) {
-+		// If another thread starts executing an action while the
-+		// client asks for work, it stops asking.
-+		var finish func()
-+		buildExecutor.EXPECT().CheckReadiness(ctx)
-+		operationQueueClient.EXPECT().Synchronize(gomock.Any(), testutil.EqProto(t, idleRequest(false))).DoAndReturn(
-+			func(ctx context.Context, request *remoteworker.SynchronizeRequest, opts ...grpc.CallOption) (*remoteworker.SynchronizeResponse, error) {
-+				finish = exclusiveBuildExecutorTestExecuting(context.Background(), t, ctrl, exclusion)
-+				<-ctx.Done()
-+				return nil, util.StatusFromContext(ctx)
-+			},
-+		)
-+		mayTerminate, err := bc.Run(ctx)
-+		require.False(t, mayTerminate)
-+		require.NoError(t, err)
-+		finish()
-+
-+		// The scheduler may not have noticed yet that the
-+		// canceled call ended, in which case the client tries
-+		// again shortly. As the scheduler may think the client
-+		// is executing an action, it does not ask for work
-+		// until it has synchronized.
-+		operationQueueClient.EXPECT().Synchronize(gomock.Any(), testutil.EqProto(t, idleRequest(true))).
-+			Return(nil, status.Error(codes.ResourceExhausted, "A worker with the same worker ID is already synchronizing with the scheduler"))
-+		timer := mock.NewMockTimer(ctrl)
-+		timerChannel := make(chan time.Time, 1)
-+		timerChannel <- time.Unix(1000, 0)
-+		clock.EXPECT().NewTimer(100*time.Millisecond).Return(timer, timerChannel)
-+		mayTerminate, err = bc.Run(ctx)
-+		require.False(t, mayTerminate)
-+		require.NoError(t, err)
-+
-+		operationQueueClient.EXPECT().Synchronize(gomock.Any(), testutil.EqProto(t, idleRequest(true))).Return(idleResponse, nil)
-+		mayTerminate, err = bc.Run(ctx)
-+		require.True(t, mayTerminate)
-+		require.NoError(t, err)
-+
-+		// Once a call succeeded, the error is reported again.
-+		buildExecutor.EXPECT().CheckReadiness(ctx)
-+		operationQueueClient.EXPECT().Synchronize(gomock.Any(), testutil.EqProto(t, idleRequest(false))).
-+			Return(nil, status.Error(codes.ResourceExhausted, "A worker with the same worker ID is already synchronizing with the scheduler"))
-+		_, err = bc.Run(ctx)
-+		testutil.RequireEqualStatus(t, status.Error(codes.ResourceExhausted, "Failed to synchronize with scheduler: A worker with the same worker ID is already synchronizing with the scheduler"), err)
-+	})
-+}
 diff --git a/pkg/builder/fixed_build_directory_creator.go b/pkg/builder/fixed_build_directory_creator.go
 new file mode 100644
-index 0000000..95f9a88
+index 0000000..ebfd203
 --- /dev/null
 +++ b/pkg/builder/fixed_build_directory_creator.go
 @@ -0,0 +1,40 @@
@@ -696,7 +127,7 @@ index 0000000..95f9a88
 +//
 +// As only one action can use the subdirectory at a time, this adapter
 +// may only be used for build directories that execute at most one
-+// action at a time (see NewExclusiveBuildExecutor()). If a second
++// action at a time: one runner, of a concurrency of 1. If a second
 +// action were to be executed, creating the subdirectory fails, as it
 +// already exists. Actions never share a subdirectory.
 +func NewFixedBuildDirectoryCreator(base BuildDirectoryCreator, name path.Component) BuildDirectoryCreator {
@@ -805,9 +236,18 @@ index f665e7e..2040f91 100644
  	if err := parentDirectory.Mkdir(childDirectoryName, 0o777); err != nil {
  		parentDirectory.Close()
 diff --git a/pkg/proto/configuration/bb_worker/bb_worker.pb.go b/pkg/proto/configuration/bb_worker/bb_worker.pb.go
-index 423c141..3948396 100644
+index 423c141..0e4f8df 100644
 --- a/pkg/proto/configuration/bb_worker/bb_worker.pb.go
 +++ b/pkg/proto/configuration/bb_worker/bb_worker.pb.go
+@@ -1,7 +1,7 @@
+ // Code generated by protoc-gen-go. DO NOT EDIT.
+ // versions:
+ // 	protoc-gen-go v1.36.11-devel
+-// 	protoc        v7.35.0
++// 	protoc        v3.21.12
+ // source: github.com/buildbarn/bb-remote-execution/pkg/proto/configuration/bb_worker/bb_worker.proto
+ 
+ package bb_worker
 @@ -195,10 +195,11 @@ type BuildDirectoryConfiguration struct {
  	//
  	//	*BuildDirectoryConfiguration_Native
@@ -838,17 +278,15 @@ index 423c141..3948396 100644
  type isBuildDirectoryConfiguration_Backend interface {
  	isBuildDirectoryConfiguration_Backend()
  }
-@@ -279,6 +287,66 @@ func (*BuildDirectoryConfiguration_Native) isBuildDirectoryConfiguration_Backend
+@@ -279,6 +287,50 @@ func (*BuildDirectoryConfiguration_Native) isBuildDirectoryConfiguration_Backend
  
  func (*BuildDirectoryConfiguration_Virtual) isBuildDirectoryConfiguration_Backend() {}
  
 +type FixedActionDirectoryConfiguration struct {
-+	state                         protoimpl.MessageState `protogen:"open.v1"`
-+	Name                          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-+	RunnerBuildDirectoryPath      string                 `protobuf:"bytes,2,opt,name=runner_build_directory_path,json=runnerBuildDirectoryPath,proto3" json:"runner_build_directory_path,omitempty"`
-+	InputRootPlatformPropertyName string                 `protobuf:"bytes,3,opt,name=input_root_platform_property_name,json=inputRootPlatformPropertyName,proto3" json:"input_root_platform_property_name,omitempty"`
-+	unknownFields                 protoimpl.UnknownFields
-+	sizeCache                     protoimpl.SizeCache
++	state         protoimpl.MessageState `protogen:"open.v1"`
++	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
++	unknownFields protoimpl.UnknownFields
++	sizeCache     protoimpl.SizeCache
 +}
 +
 +func (x *FixedActionDirectoryConfiguration) Reset() {
@@ -888,24 +326,10 @@ index 423c141..3948396 100644
 +	return ""
 +}
 +
-+func (x *FixedActionDirectoryConfiguration) GetRunnerBuildDirectoryPath() string {
-+	if x != nil {
-+		return x.RunnerBuildDirectoryPath
-+	}
-+	return ""
-+}
-+
-+func (x *FixedActionDirectoryConfiguration) GetInputRootPlatformPropertyName() string {
-+	if x != nil {
-+		return x.InputRootPlatformPropertyName
-+	}
-+	return ""
-+}
-+
  type NativeBuildDirectoryConfiguration struct {
  	state                  protoimpl.MessageState          `protogen:"open.v1"`
  	BuildDirectoryPath     string                          `protobuf:"bytes,1,opt,name=build_directory_path,json=buildDirectoryPath,proto3" json:"build_directory_path,omitempty"`
-@@ -292,7 +360,7 @@ type NativeBuildDirectoryConfiguration struct {
+@@ -292,7 +344,7 @@ type NativeBuildDirectoryConfiguration struct {
  
  func (x *NativeBuildDirectoryConfiguration) Reset() {
  	*x = NativeBuildDirectoryConfiguration{}
@@ -914,7 +338,7 @@ index 423c141..3948396 100644
  	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
  	ms.StoreMessageInfo(mi)
  }
-@@ -304,7 +372,7 @@ func (x *NativeBuildDirectoryConfiguration) String() string {
+@@ -304,7 +356,7 @@ func (x *NativeBuildDirectoryConfiguration) String() string {
  func (*NativeBuildDirectoryConfiguration) ProtoMessage() {}
  
  func (x *NativeBuildDirectoryConfiguration) ProtoReflect() protoreflect.Message {
@@ -923,7 +347,7 @@ index 423c141..3948396 100644
  	if x != nil {
  		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
  		if ms.LoadMessageInfo() == nil {
-@@ -317,7 +385,7 @@ func (x *NativeBuildDirectoryConfiguration) ProtoReflect() protoreflect.Message
+@@ -317,7 +369,7 @@ func (x *NativeBuildDirectoryConfiguration) ProtoReflect() protoreflect.Message
  
  // Deprecated: Use NativeBuildDirectoryConfiguration.ProtoReflect.Descriptor instead.
  func (*NativeBuildDirectoryConfiguration) Descriptor() ([]byte, []int) {
@@ -932,7 +356,7 @@ index 423c141..3948396 100644
  }
  
  func (x *NativeBuildDirectoryConfiguration) GetBuildDirectoryPath() string {
-@@ -370,7 +438,7 @@ type VirtualBuildDirectoryConfiguration struct {
+@@ -370,7 +422,7 @@ type VirtualBuildDirectoryConfiguration struct {
  
  func (x *VirtualBuildDirectoryConfiguration) Reset() {
  	*x = VirtualBuildDirectoryConfiguration{}
@@ -941,7 +365,7 @@ index 423c141..3948396 100644
  	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
  	ms.StoreMessageInfo(mi)
  }
-@@ -382,7 +450,7 @@ func (x *VirtualBuildDirectoryConfiguration) String() string {
+@@ -382,7 +434,7 @@ func (x *VirtualBuildDirectoryConfiguration) String() string {
  func (*VirtualBuildDirectoryConfiguration) ProtoMessage() {}
  
  func (x *VirtualBuildDirectoryConfiguration) ProtoReflect() protoreflect.Message {
@@ -950,7 +374,7 @@ index 423c141..3948396 100644
  	if x != nil {
  		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
  		if ms.LoadMessageInfo() == nil {
-@@ -395,7 +463,7 @@ func (x *VirtualBuildDirectoryConfiguration) ProtoReflect() protoreflect.Message
+@@ -395,7 +447,7 @@ func (x *VirtualBuildDirectoryConfiguration) ProtoReflect() protoreflect.Message
  
  // Deprecated: Use VirtualBuildDirectoryConfiguration.ProtoReflect.Descriptor instead.
  func (*VirtualBuildDirectoryConfiguration) Descriptor() ([]byte, []int) {
@@ -959,7 +383,7 @@ index 423c141..3948396 100644
  }
  
  func (x *VirtualBuildDirectoryConfiguration) GetMount() *virtual.MountConfiguration {
-@@ -457,7 +525,7 @@ type InputRootAccessRecordingConfiguration struct {
+@@ -457,7 +509,7 @@ type InputRootAccessRecordingConfiguration struct {
  
  func (x *InputRootAccessRecordingConfiguration) Reset() {
  	*x = InputRootAccessRecordingConfiguration{}
@@ -968,7 +392,7 @@ index 423c141..3948396 100644
  	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
  	ms.StoreMessageInfo(mi)
  }
-@@ -469,7 +537,7 @@ func (x *InputRootAccessRecordingConfiguration) String() string {
+@@ -469,7 +521,7 @@ func (x *InputRootAccessRecordingConfiguration) String() string {
  func (*InputRootAccessRecordingConfiguration) ProtoMessage() {}
  
  func (x *InputRootAccessRecordingConfiguration) ProtoReflect() protoreflect.Message {
@@ -977,7 +401,7 @@ index 423c141..3948396 100644
  	if x != nil {
  		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
  		if ms.LoadMessageInfo() == nil {
-@@ -482,7 +550,7 @@ func (x *InputRootAccessRecordingConfiguration) ProtoReflect() protoreflect.Mess
+@@ -482,7 +534,7 @@ func (x *InputRootAccessRecordingConfiguration) ProtoReflect() protoreflect.Mess
  
  // Deprecated: Use InputRootAccessRecordingConfiguration.ProtoReflect.Descriptor instead.
  func (*InputRootAccessRecordingConfiguration) Descriptor() ([]byte, []int) {
@@ -986,14 +410,7 @@ index 423c141..3948396 100644
  }
  
  func (x *InputRootAccessRecordingConfiguration) GetPlatformPropertyName() string {
-@@ -516,13 +584,14 @@ type RunnerConfiguration struct {
- 	BuildDirectoryOwnerUserId                    uint32                                                  `protobuf:"varint,15,opt,name=build_directory_owner_user_id,json=buildDirectoryOwnerUserId,proto3" json:"build_directory_owner_user_id,omitempty"`
- 	BuildDirectoryOwnerGroupId                   uint32                                                  `protobuf:"varint,16,opt,name=build_directory_owner_group_id,json=buildDirectoryOwnerGroupId,proto3" json:"build_directory_owner_group_id,omitempty"`
- 	RecordInputRootAccesses                      bool                                                    `protobuf:"varint,17,opt,name=record_input_root_accesses,json=recordInputRootAccesses,proto3" json:"record_input_root_accesses,omitempty"`
-+	AnnounceFixedInputRoot                       bool                                                    `protobuf:"varint,18,opt,name=announce_fixed_input_root,json=announceFixedInputRoot,proto3" json:"announce_fixed_input_root,omitempty"`
- 	unknownFields                                protoimpl.UnknownFields
- 	sizeCache                                    protoimpl.SizeCache
- }
+@@ -522,7 +574,7 @@ type RunnerConfiguration struct {
  
  func (x *RunnerConfiguration) Reset() {
  	*x = RunnerConfiguration{}
@@ -1002,7 +419,7 @@ index 423c141..3948396 100644
  	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
  	ms.StoreMessageInfo(mi)
  }
-@@ -534,7 +603,7 @@ func (x *RunnerConfiguration) String() string {
+@@ -534,7 +586,7 @@ func (x *RunnerConfiguration) String() string {
  func (*RunnerConfiguration) ProtoMessage() {}
  
  func (x *RunnerConfiguration) ProtoReflect() protoreflect.Message {
@@ -1011,7 +428,7 @@ index 423c141..3948396 100644
  	if x != nil {
  		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
  		if ms.LoadMessageInfo() == nil {
-@@ -547,7 +616,7 @@ func (x *RunnerConfiguration) ProtoReflect() protoreflect.Message {
+@@ -547,7 +599,7 @@ func (x *RunnerConfiguration) ProtoReflect() protoreflect.Message {
  
  // Deprecated: Use RunnerConfiguration.ProtoReflect.Descriptor instead.
  func (*RunnerConfiguration) Descriptor() ([]byte, []int) {
@@ -1020,21 +437,7 @@ index 423c141..3948396 100644
  }
  
  func (x *RunnerConfiguration) GetEndpoint() *grpc.ClientConfiguration {
-@@ -655,6 +724,13 @@ func (x *RunnerConfiguration) GetRecordInputRootAccesses() bool {
- 	return false
- }
- 
-+func (x *RunnerConfiguration) GetAnnounceFixedInputRoot() bool {
-+	if x != nil {
-+		return x.AnnounceFixedInputRoot
-+	}
-+	return false
-+}
-+
- type CompletedActionLoggingConfiguration struct {
- 	state                 protoimpl.MessageState    `protogen:"open.v1"`
- 	Client                *grpc.ClientConfiguration `protobuf:"bytes,1,opt,name=client,proto3" json:"client,omitempty"`
-@@ -666,7 +742,7 @@ type CompletedActionLoggingConfiguration struct {
+@@ -666,7 +718,7 @@ type CompletedActionLoggingConfiguration struct {
  
  func (x *CompletedActionLoggingConfiguration) Reset() {
  	*x = CompletedActionLoggingConfiguration{}
@@ -1043,7 +446,7 @@ index 423c141..3948396 100644
  	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
  	ms.StoreMessageInfo(mi)
  }
-@@ -678,7 +754,7 @@ func (x *CompletedActionLoggingConfiguration) String() string {
+@@ -678,7 +730,7 @@ func (x *CompletedActionLoggingConfiguration) String() string {
  func (*CompletedActionLoggingConfiguration) ProtoMessage() {}
  
  func (x *CompletedActionLoggingConfiguration) ProtoReflect() protoreflect.Message {
@@ -1052,7 +455,7 @@ index 423c141..3948396 100644
  	if x != nil {
  		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
  		if ms.LoadMessageInfo() == nil {
-@@ -691,7 +767,7 @@ func (x *CompletedActionLoggingConfiguration) ProtoReflect() protoreflect.Messag
+@@ -691,7 +743,7 @@ func (x *CompletedActionLoggingConfiguration) ProtoReflect() protoreflect.Messag
  
  // Deprecated: Use CompletedActionLoggingConfiguration.ProtoReflect.Descriptor instead.
  func (*CompletedActionLoggingConfiguration) Descriptor() ([]byte, []int) {
@@ -1061,7 +464,7 @@ index 423c141..3948396 100644
  }
  
  func (x *CompletedActionLoggingConfiguration) GetClient() *grpc.ClientConfiguration {
-@@ -727,7 +803,7 @@ type PrefetchingConfiguration struct {
+@@ -727,7 +779,7 @@ type PrefetchingConfiguration struct {
  
  func (x *PrefetchingConfiguration) Reset() {
  	*x = PrefetchingConfiguration{}
@@ -1070,7 +473,7 @@ index 423c141..3948396 100644
  	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
  	ms.StoreMessageInfo(mi)
  }
-@@ -739,7 +815,7 @@ func (x *PrefetchingConfiguration) String() string {
+@@ -739,7 +791,7 @@ func (x *PrefetchingConfiguration) String() string {
  func (*PrefetchingConfiguration) ProtoMessage() {}
  
  func (x *PrefetchingConfiguration) ProtoReflect() protoreflect.Message {
@@ -1079,7 +482,7 @@ index 423c141..3948396 100644
  	if x != nil {
  		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
  		if ms.LoadMessageInfo() == nil {
-@@ -752,7 +828,7 @@ func (x *PrefetchingConfiguration) ProtoReflect() protoreflect.Message {
+@@ -752,7 +804,7 @@ func (x *PrefetchingConfiguration) ProtoReflect() protoreflect.Message {
  
  // Deprecated: Use PrefetchingConfiguration.ProtoReflect.Descriptor instead.
  func (*PrefetchingConfiguration) Descriptor() ([]byte, []int) {
@@ -1088,7 +491,7 @@ index 423c141..3948396 100644
  }
  
  func (x *PrefetchingConfiguration) GetFileSystemAccessCache() *blobstore.BlobAccessConfiguration {
-@@ -794,7 +870,7 @@ type HttpExecutionTimeoutCompensator struct {
+@@ -794,7 +846,7 @@ type HttpExecutionTimeoutCompensator struct {
  
  func (x *HttpExecutionTimeoutCompensator) Reset() {
  	*x = HttpExecutionTimeoutCompensator{}
@@ -1097,7 +500,7 @@ index 423c141..3948396 100644
  	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
  	ms.StoreMessageInfo(mi)
  }
-@@ -806,7 +882,7 @@ func (x *HttpExecutionTimeoutCompensator) String() string {
+@@ -806,7 +858,7 @@ func (x *HttpExecutionTimeoutCompensator) String() string {
  func (*HttpExecutionTimeoutCompensator) ProtoMessage() {}
  
  func (x *HttpExecutionTimeoutCompensator) ProtoReflect() protoreflect.Message {
@@ -1106,7 +509,7 @@ index 423c141..3948396 100644
  	if x != nil {
  		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
  		if ms.LoadMessageInfo() == nil {
-@@ -819,7 +895,7 @@ func (x *HttpExecutionTimeoutCompensator) ProtoReflect() protoreflect.Message {
+@@ -819,7 +871,7 @@ func (x *HttpExecutionTimeoutCompensator) ProtoReflect() protoreflect.Message {
  
  // Deprecated: Use HttpExecutionTimeoutCompensator.ProtoReflect.Descriptor instead.
  func (*HttpExecutionTimeoutCompensator) Descriptor() ([]byte, []int) {
@@ -1115,7 +518,7 @@ index 423c141..3948396 100644
  }
  
  func (x *HttpExecutionTimeoutCompensator) GetHttpClient() *client.Configuration {
-@@ -866,12 +942,17 @@ const file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_w
+@@ -866,12 +918,15 @@ const file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_w
  	"\x1ainput_download_concurrency\x18\x1c \x01(\x03R\x18inputDownloadConcurrency\x12\x91\x01\n" +
  	"#http_execution_timeout_compensators\x18\x1e \x03(\v2B.buildbarn.configuration.bb_worker.HttpExecutionTimeoutCompensatorR httpExecutionTimeoutCompensators\x12L\n" +
  	"\tzstd_pool\x18\x1f \x01(\v2/.buildbarn.configuration.zstd.PoolConfigurationR\bzstdPoolJ\x04\b\t\x10\n" +
@@ -1128,34 +531,13 @@ index 423c141..3948396 100644
 -	"\abackend\"\xed\x02\n" +
 +	"\arunners\x18\x03 \x03(\v26.buildbarn.configuration.bb_worker.RunnerConfigurationR\arunners\x12z\n" +
 +	"\x16fixed_action_directory\x18\x04 \x01(\v2D.buildbarn.configuration.bb_worker.FixedActionDirectoryConfigurationR\x14fixedActionDirectoryB\t\n" +
-+	"\abackend\"\xc0\x01\n" +
++	"\abackend\"7\n" +
 +	"!FixedActionDirectoryConfiguration\x12\x12\n" +
-+	"\x04name\x18\x01 \x01(\tR\x04name\x12=\n" +
-+	"\x1brunner_build_directory_path\x18\x02 \x01(\tR\x18runnerBuildDirectoryPath\x12H\n" +
-+	"!input_root_platform_property_name\x18\x03 \x01(\tR\x1dinputRootPlatformPropertyName\"\xed\x02\n" +
++	"\x04name\x18\x01 \x01(\tR\x04name\"\xed\x02\n" +
  	"!NativeBuildDirectoryConfiguration\x120\n" +
  	"\x14build_directory_path\x18\x01 \x01(\tR\x12buildDirectoryPath\x120\n" +
  	"\x14cache_directory_path\x18\x02 \x01(\tR\x12cacheDirectoryPath\x127\n" +
-@@ -888,7 +969,7 @@ const file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_w
- 	"\x1binput_root_access_recording\x18\a \x01(\v2H.buildbarn.configuration.bb_worker.InputRootAccessRecordingConfigurationR\x18inputRootAccessRecording\"\x94\x01\n" +
- 	"%InputRootAccessRecordingConfiguration\x124\n" +
- 	"\x16platform_property_name\x18\x01 \x01(\tR\x14platformPropertyName\x125\n" +
--	"\x17maximum_weak_index_size\x18\x02 \x01(\rR\x14maximumWeakIndexSize\"\x81\v\n" +
-+	"\x17maximum_weak_index_size\x18\x02 \x01(\rR\x14maximumWeakIndexSize\"\xbc\v\n" +
- 	"\x13RunnerConfiguration\x12M\n" +
- 	"\bendpoint\x18\x01 \x01(\v21.buildbarn.configuration.grpc.ClientConfigurationR\bendpoint\x12 \n" +
- 	"\vconcurrency\x18\x02 \x01(\x04R\vconcurrency\x120\n" +
-@@ -906,7 +987,8 @@ const file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_w
- 	"0maximum_consecutive_test_infrastructure_failures\x18\x0e \x01(\rR,maximumConsecutiveTestInfrastructureFailures\x12@\n" +
- 	"\x1dbuild_directory_owner_user_id\x18\x0f \x01(\rR\x19buildDirectoryOwnerUserId\x12B\n" +
- 	"\x1ebuild_directory_owner_group_id\x18\x10 \x01(\rR\x1abuildDirectoryOwnerGroupId\x12;\n" +
--	"\x1arecord_input_root_accesses\x18\x11 \x01(\bR\x17recordInputRootAccesses\x1a;\n" +
-+	"\x1arecord_input_root_accesses\x18\x11 \x01(\bR\x17recordInputRootAccesses\x129\n" +
-+	"\x19announce_fixed_input_root\x18\x12 \x01(\bR\x16announceFixedInputRoot\x1a;\n" +
- 	"\rWorkerIdEntry\x12\x10\n" +
- 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
- 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1ay\n" +
-@@ -945,67 +1027,69 @@ func file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_wo
+@@ -945,67 +1000,69 @@ func file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_wo
  	return file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_worker_bb_worker_proto_rawDescData
  }
  
@@ -1280,7 +662,7 @@ index 423c141..3948396 100644
  }
  
  func init() {
-@@ -1025,7 +1109,7 @@ func file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_wo
+@@ -1025,7 +1082,7 @@ func file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_wo
  			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
  			RawDescriptor: unsafe.Slice(unsafe.StringData(file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_worker_bb_worker_proto_rawDesc), len(file_github_com_buildbarn_bb_remote_execution_pkg_proto_configuration_bb_worker_bb_worker_proto_rawDesc)),
  			NumEnums:      0,
@@ -1290,10 +672,10 @@ index 423c141..3948396 100644
  			NumServices:   0,
  		},
 diff --git a/pkg/proto/configuration/bb_worker/bb_worker.proto b/pkg/proto/configuration/bb_worker/bb_worker.proto
-index bd45465..a4ad2d4 100644
+index bd45465..91b9b8d 100644
 --- a/pkg/proto/configuration/bb_worker/bb_worker.proto
 +++ b/pkg/proto/configuration/bb_worker/bb_worker.proto
-@@ -205,6 +205,41 @@ message BuildDirectoryConfiguration {
+@@ -205,6 +205,23 @@ message BuildDirectoryConfiguration {
  
    // Runners to which to send requests to invoke build action commands.
    repeated RunnerConfiguration runners = 3;
@@ -1306,11 +688,7 @@ index bd45465..a4ad2d4 100644
 +  // holding absolute paths).
 +  //
 +  // As actions cannot share the subdirectory, the build directory then
-+  // executes at most one action at a time, regardless of the number of
-+  // runners and their concurrency. This permits multiple runners, each
-+  // advertising a different platform, to share a build directory. While
-+  // one of them executes an action, the worker threads of the others
-+  // stop asking the scheduler for work.
++  // has one runner, of a concurrency of 1.
 +  FixedActionDirectoryConfiguration fixed_action_directory = 4;
 +}
 +
@@ -1318,36 +696,6 @@ index bd45465..a4ad2d4 100644
 +  // The name of the subdirectory in which actions are executed (e.g.,
 +  // "action").
 +  string name = 1;
-+
-+  // The absolute path at which the runners of this build directory
-+  // access it, which may differ from where bb_worker accesses it (e.g.,
-+  // because the runner runs in a container). The input root of every
-+  // action is then at "${runner_build_directory_path}/${name}/root".
-+  //
-+  // This option is only needed when runners set
-+  // 'announce_fixed_input_root'.
-+  string runner_build_directory_path = 2;
-+
-+  // The name of the platform property through which runners that set
-+  // 'announce_fixed_input_root' announce the absolute path of the input
-+  // root (e.g., "root").
-+  string input_root_platform_property_name = 3;
  }
  
  message NativeBuildDirectoryConfiguration {
-@@ -454,6 +489,15 @@ message RunnerConfiguration {
-   // 'clean_process_table' option, or to use a runner that otherwise
-   // ensures that nothing of an action outlives it.
-   bool record_input_root_accesses = 17;
-+
-+  // Add the platform property named by the build directory's
-+  // 'fixed_action_directory' to the platform of this runner, with the
-+  // absolute path of the input root as its value. Clients whose
-+  // actions depend on where they run place this property in the
-+  // platform of those actions, so that those actions are only executed
-+  // at that path, and their digests differ from those of actions
-+  // executed at another path.
-+  bool announce_fixed_input_root = 18;
- }
- 
- message CompletedActionLoggingConfiguration {

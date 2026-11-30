@@ -78,11 +78,9 @@ lets go of it.
   runs in its one container: `docker logs frontseat-stack` reads what
   they said.
 - **Builds wait for a worker after `mise start`.** Each slot of the
-  grid is three workers to its scheduler: one for an action as it is,
-  one for an action held to the grid's root, and, on a slot that
-  reaches no network, one for an observed action.
-  `docker exec frontseat-stack frontseat-runner ready --scheduler
-  127.0.0.1:8984 --workers 26` says how many it has.
+  grid is one worker to its scheduler, and each test with services
+  another. `docker exec frontseat-stack frontseat-runner ready
+  --scheduler 127.0.0.1:8984 --workers 12` says how many it has.
 - **A project planned from its own tool fails, naming its evaluation.**
   An evaluation runs on the grid before its project is planned, and is
   no action of the build. Every project with an evaluation is evaluated

@@ -80,12 +80,10 @@ func (r *runtime) docker(_ context.Context, arguments ...string) (string, error)
 }
 
 // ready is how the grid is asked whether it has its workers: the stack's
-// own program, in its container, of the scheduler there, for the
-// twenty-six the image's files say: for each of its eight slots, one for
-// an action as it is and one for an action held to the root, one more
-// for an observed action on each of the six that reach no network, and
-// one for each of the four tests with services.
-const ready = "frontseat-runner ready --scheduler 127.0.0.1:8984 --workers 26"
+// own program, in its container, of the scheduler there, for the twelve
+// the image's files say: one for each of its eight slots, which runs one
+// action at a time, and one for each of the four tests with services.
+const ready = "frontseat-runner ready --scheduler 127.0.0.1:8984 --workers 12"
 
 // The stack is up once its grid builds: bringing it up returns only when
 // the scheduler has every worker, asked again until it has, since one

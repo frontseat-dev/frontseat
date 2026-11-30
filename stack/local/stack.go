@@ -37,10 +37,8 @@ func Read(root string) (Files, error) {
 }
 
 // Workers returns how many workers the stack's grid has once it is up,
-// as the stack's image says: for each slot, one for an action as it is
-// and one for an action held to the root, and one for an observed
-// action where the slot reaches no network (bb/worker.jsonnet), each
-// running one action of the slot at a time; and one for each test with
+// as the stack's image says: one for each slot, running one action of
+// the slot at a time (bb/worker.jsonnet), and one for each test with
 // services it runs beside them.
 func Workers() (int, error) {
 	said := map[string]int{}
@@ -54,7 +52,7 @@ func Workers() (int, error) {
 	if said["egress"] > said["slots"] {
 		return 0, fmt.Errorf("the stack's image says %d of its %d slots reach the network", said["egress"], said["slots"])
 	}
-	return 3*said["slots"] - said["egress"] + said["services"], nil
+	return said["slots"] + said["services"], nil
 }
 
 // Container is the local stack's one container's name.
