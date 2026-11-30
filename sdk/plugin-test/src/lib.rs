@@ -293,6 +293,7 @@ impl Host for TestHost {
         Ok(found)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn read_evaluation(&self, sha256: &str, offset: u64, length: u32) -> Result<Vec<u8>, Error> {
         // As the host serves it (build/engine/pluginhost/imports.go).
         let refused = |reason: &str, message: &str| {

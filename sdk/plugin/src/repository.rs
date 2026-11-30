@@ -37,7 +37,10 @@ pub trait Host {
     /// Returns a run of the file an evaluation left, by its digest: up to
     /// `length` bytes from `offset`, fewer only at its end. A host serves
     /// it only while a plugin answers Plan, and only of a file the call
-    /// names.
+    /// names. A module asks it of the host through an import of its own
+    /// (`readevaluation`), which only one that reads an evaluation has, so
+    /// this is a method of a host a test gives a plugin alone.
+    #[cfg(not(target_arch = "wasm32"))]
     fn read_evaluation(&self, _sha256: &str, _offset: u64, _length: u32) -> Result<Vec<u8>, Error> {
         Err(Error::new(
             crate::Code::FailedPrecondition,
@@ -213,11 +216,18 @@ impl<'a> Repository<'a> {
         offset: u64,
         length: u32,
     ) -> Result<Vec<u8>, Error> {
-        self.host.read_evaluation(
-            &evaluation.sha256,
-            offset,
-            length.min(EVALUATION_RUN_AT_MOST),
-        )
+        let length = length.min(EVALUATION_RUN_AT_MOST);
+        // In a module, through the host's import, which only a module
+        // that reads an evaluation imports; elsewhere, of the host given.
+        #[cfg(target_arch = "wasm32")]
+        {
+            crate::abi::read_evaluation(&evaluation.sha256, offset, length)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.host
+                .read_evaluation(&evaluation.sha256, offset, length)
+        }
     }
 
     /// Returns the whole of what an evaluation left, read in runs, while
