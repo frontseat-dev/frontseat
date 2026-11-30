@@ -31,7 +31,7 @@ func (e Evaluation) ProjectList() *buildv1.ListProjectsResponse {
 	for p, project := range e.Projects {
 		ref := project.Ref()
 		listed := &projects[p]
-		listed.Ref, listed.Kind, listed.Name, listed.Manifest = wire.ProjectRefIn(&refs[p], ref), project.Kind, project.Name, project.Manifest
+		listed.Ref, listed.Kind, listed.Name, listed.Manifest, listed.Failure = wire.ProjectRefIn(&refs[p], ref), project.Kind, project.Name, project.Manifest, project.Failure
 		if owner, owned := graph.Owner(e.Entities, project.Path()); owned {
 			listed.Owner = entity.Proto(owner.Ref)
 		}
@@ -51,8 +51,10 @@ func (e Evaluation) ProjectList() *buildv1.ListProjectsResponse {
 			origin := &origins[next]
 			origin.Repository, origin.Path, origin.Line = ref.Repository, requirement.File, requirement.Line
 			requires := &required[next]
-			requires.Coordinate, requires.Version, requires.Origin = requirement.Coordinate.String(), requirement.Version, origin
-			if by, held := e.Graph.ProvidedBy(requirement.Coordinate); held {
+			requires.Coordinate, requires.Version, requires.Origin, requires.Unresolved = requirement.Coordinate.String(), requirement.Version, origin, requirement.Unresolved
+			// What the project's tool resolved from outside, and what is
+			// not known, is provided by no project of the workspace.
+			if by, held := e.Graph.ProvidedBy(requirement.Coordinate); held && !requirement.Outside && requirement.Unresolved == "" {
 				requires.ProviderProject = wire.ProjectRefIn(&refs[len(e.Projects)+next], by.Ref())
 			}
 			listed.Requires = append(listed.Requires, requires)

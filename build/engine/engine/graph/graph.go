@@ -31,6 +31,11 @@ func Resolve(projects []Project) (*Graph, error) {
 			return nil, &model.Mistake{Message: fmt.Sprintf("project %s was declared twice", ref)}
 		}
 		seen[ref] = true
+		// What a project whose tool has not said what it is made of
+		// provides is a guess, and nothing is taken to be of it.
+		if project.Guessed {
+			continue
+		}
 		for _, provide := range project.Provides {
 			if first, taken := g.provider[provide.Coordinate]; taken {
 				return nil, &model.Mistake{Message: fmt.Sprintf("%s is provided by %s and %s", provide.Coordinate, projects[first].Ref(), project.Ref())}
@@ -64,7 +69,10 @@ type Handover struct {
 // provides something it requires hands, and what the projects those
 // require hand in turn, each once, the nearest first. A
 // tool that is given a project it requires needs what that one requires
-// too.
+// too. What a project's tool resolved from outside is handed by no
+// project, and what a project requires as its Plan says (Closed) is the
+// whole of what it needs: what those projects require is not followed
+// for it.
 func (g *Graph) Handed(project Project) []Handover {
 	seen := map[model.Coordinate]bool{}
 	var out []Handover
@@ -72,7 +80,7 @@ func (g *Graph) Handed(project Project) []Handover {
 	follow = func(of Project) {
 		var next []Project
 		for _, requirement := range of.Requires {
-			if seen[requirement.Coordinate] {
+			if seen[requirement.Coordinate] || requirement.Outside {
 				continue
 			}
 			seen[requirement.Coordinate] = true
@@ -86,6 +94,9 @@ func (g *Graph) Handed(project Project) []Handover {
 				}
 			}
 			next = append(next, from)
+		}
+		if of.Closed {
+			return
 		}
 		for _, from := range next {
 			follow(from)

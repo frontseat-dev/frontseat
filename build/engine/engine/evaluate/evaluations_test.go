@@ -140,6 +140,15 @@ func requires(root, name string, outside bool) *pluginv1.Requirement {
 	return &pluginv1.Requirement{Coordinate: coordinate(name), Origin: &pluginv1.Origin{Path: root + "/packages.lock.json", Line: 1}, Version: "1.0.0", Outside: outside, Direct: true}
 }
 
+// analyzedAs are requirements as Analyze says them: never direct, which
+// is a Plan's to say.
+func analyzedAs(requirements ...*pluginv1.Requirement) []*pluginv1.Requirement {
+	for _, requirement := range requirements {
+		requirement.Direct = false
+	}
+	return requirements
+}
+
 // needs is what a Plan says a project needs: the whole of it.
 func needs(requirements ...*pluginv1.Requirement) *pluginv1.Requirements {
 	return &pluginv1.Requirements{Requirements: requirements}
@@ -525,7 +534,7 @@ func TestABuildFollowsWhatAProjectsPlanSaysItNeeds(t *testing.T) {
 		"the control: a sibling":      {nil, needs(requires("app", "Lib", false)), true},
 	} {
 		app := dotnet("app", "App", true)
-		app.Requires = c.analyzed
+		app.Requires = analyzedAs(c.analyzed...)
 		out, err := plannedNeeding(t, c.planned, app, built("lib", "Lib"))
 		if err != nil {
 			t.Errorf("%s: not planned: %v", name, err)
@@ -556,7 +565,7 @@ func TestAPlanSaysTheWholeOfWhatItsProjectIsHanded(t *testing.T) {
 		"the control: extra, through the lib":   {needs(requires("app", "Lib", false), throughLib), true},
 	} {
 		lib := built("lib", "Lib")
-		lib.Requires = []*pluginv1.Requirement{requires("lib", "Extra", false)}
+		lib.Requires = analyzedAs(requires("lib", "Extra", false))
 		out, err := plannedNeeding(t, c.planned, dotnet("app", "App", true), lib, built("extra", "Extra"))
 		if err != nil {
 			t.Errorf("%s: not planned: %v", name, err)
@@ -662,6 +671,8 @@ func TestOneEvaluationCoversTheProjectsOfAReactor(t *testing.T) {
 	evaluation := model.Label{Path: "", Plugin: evaluating, Name: "evaluate"}
 	out, fake, asked := evaluated(t, func(request *pluginv1.PlanRequest) *pluginv1.PlanResponse {
 		answer := compiles(request)
+		// A module has no fetch of its own: the reactor's root fetches.
+		answer.Actions[0].Inputs = answer.Actions[0].Inputs[:1]
 		if request.GetRoot() == "app" {
 			answer.Requires = needs(requires("app", "Lib", false))
 		}

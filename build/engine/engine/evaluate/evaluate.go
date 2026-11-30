@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 
 	"google.golang.org/protobuf/proto"
@@ -42,9 +43,10 @@ type Evaluation struct {
 	// runs, with what it reads of Actions, before its project is planned
 	// (planned).
 	Evaluations []plan.Action
-	// Root is the one root every action of the grid runs at, as plugins
-	// are told it (Context.root). WIP (feat/plugin-evaluation, phase 1).
-	Root string
+	// Root is the one root every action of the grid runs at, as Plan is
+	// told it (Context.root), and Temporary the temporary directory such
+	// an action has (Context.temporary).
+	Root, Temporary string
 	// Unplanned are the projects, by path, whose evaluation failed where
 	// a query of the whole graph evaluated every project, each with why.
 	Unplanned map[string]string
@@ -74,6 +76,9 @@ type Evaluation struct {
 	// shared are the shared actions taken so far, by label: where each
 	// is in Actions and which project declared it first.
 	shared map[model.Label]sharedAt
+	// planning is what is kept where an action is given the whole of its
+	// repository, or a project has evaluations; nil where none does.
+	planning *basis
 }
 
 // sharedAt is a shared action as it was first declared.
@@ -213,6 +218,13 @@ func evaluate(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 			declared[action.Label] = true
 			out.Actions = append(out.Actions, action)
 		}
+		// What an action given the whole repository is given of it is
+		// known once every action of the repository is.
+		if out.planning != nil && out.planning.wholeIn[repository] {
+			if err := givenWhole(ctx, src, repository, &out); err != nil {
+				return out, err
+			}
+		}
 		out.Releases = append(out.Releases, configured.Releases()...)
 		out.Listed[repository] = configured.Plugins()
 		claimed, err := claimants(repository, selected)
@@ -239,6 +251,14 @@ func evaluate(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 	labels := make(map[model.Label]bool, len(out.Actions))
 	if err := distinct(labels, out.Actions); err != nil {
 		return out, err
+	}
+	if len(out.Evaluations) > 0 {
+		if err := distinct(labels, out.Evaluations); err != nil {
+			return out, err
+		}
+		if err := covered(out); err != nil {
+			return out, err
+		}
 	}
 	var err error
 	known := make([]catalog.Entity, 0, len(entities))
@@ -268,42 +288,87 @@ func evaluate(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 	if err := consented(out, consents); err != nil {
 		return out, err
 	}
-	if out.Graph, err = hand(ctx, generatedView{Source: src, generated: out.Generated}, plugins, answers, profile, pinned, &out); err != nil {
+	built := &assembly{profile: profile, pinned: pinned, tests: tests, started: started, catalog: catalogGraph}
+	// What a project's evaluations leave plans it (planned): the
+	// evaluation as analysis left it is kept to be planned again from.
+	if out.planning != nil {
+		analyzed := out.Clone()
+		out.planning.analyzed, out.planning.assembly, out.planning.plugins = &analyzed, built, slices.Clone(plugins)
+	}
+	if err := assemble(ctx, src, plugins, answers, built, labels, &out); err != nil {
 		return out, err
+	}
+	return out, nil
+}
+
+// assembly is what an evaluation is assembled with, once its projects
+// and actions are known: what each repository pins and says of its tests
+// and services, and the catalog's graph.
+type assembly struct {
+	profile typev1.Profile
+	pinned  map[string]map[string]string
+	tests   map[string][]config.TestRuntime
+	started map[entity.Ref]config.Service
+	catalog *catalog.Graph
+}
+
+// assemble makes of an evaluation's projects and actions what is built:
+// what each action is handed and arranged, what it reads of the others
+// and waits for, what each entity depends on, the services of tests, and
+// the host's own actions over catalog files. labels holds the labels
+// taken so far, and is given those of what is added.
+func assemble(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers asking, a *assembly, labels map[model.Label]bool, out *Evaluation) error {
+	var err error
+	if out.Graph, err = hand(ctx, generatedView{Source: src, generated: out.Generated}, plugins, answers, a.profile, a.pinned, out); err != nil {
+		return err
 	}
 	// Consumer manifests and catalog configuration are protected too, including
 	// declarations synthesized without a direct read of their manifest.
-	if err := checkGenerationDiscovery(ctx, src, out); err != nil {
-		return out, err
+	if err := checkGenerationDiscovery(ctx, src, *out); err != nil {
+		return err
 	}
 	// What each action reads of others is what it needs: resolved among
 	// all of them, before generated source adds what its inputs select.
-	if err := testRuntimes(&out, tests, pinned); err != nil {
-		return out, err
+	if err := testRuntimes(out, a.tests, a.pinned); err != nil {
+		return err
 	}
-	if err := plan.Resolve(out.Actions); err != nil {
-		return out, err
+	if err := resolve(out); err != nil {
+		return err
 	}
 	if err := plan.BindProvided(out.Actions); err != nil {
-		return out, err
+		return err
 	}
 	if err := plan.BindGenerated(out.Actions, out.Generated); err != nil {
-		return out, err
+		return err
 	}
 	out.DependsOn = dependsOn(out.Graph, out.Projects, out.Entities, out.Actions)
-	out.Catalog = catalogGraph
-	if err := services(&out, started); err != nil {
-		return out, err
+	out.Catalog = a.catalog
+	if err := services(out, a.started); err != nil {
+		return err
 	}
-	inStep, err := kept(ctx, src, plugins, answers, out)
+	inStep, err := kept(ctx, src, plugins, answers, *out)
 	if err != nil {
-		return out, err
+		return err
 	}
 	if err := distinct(labels, inStep); err != nil {
-		return out, err
+		return err
 	}
 	out.Actions = append(out.Actions, inStep...)
-	return out, nil
+	return nil
+}
+
+// resolve resolves what each action reads of the others (plan.Resolve),
+// and what each evaluation reads of them, which is what a fetch left.
+func resolve(out *Evaluation) error {
+	if len(out.Evaluations) == 0 {
+		return plan.Resolve(out.Actions)
+	}
+	all := slices.Concat(out.Actions, out.Evaluations)
+	if err := plan.Resolve(all); err != nil {
+		return err
+	}
+	out.Actions, out.Evaluations = all[:len(out.Actions):len(out.Actions)], all[len(out.Actions):]
+	return nil
 }
 
 // distinct holds a label to one action, whatever declared each: a
@@ -852,6 +917,14 @@ func analyze(ctx context.Context, view repositoryView, plugin *pluginhost.Plugin
 	if err != nil {
 		return mistaken(view.repository, err)
 	}
+	evaluations := len(out.Evaluations)
+	defer func() {
+		// A plugin that declared an evaluation here has each project it
+		// found kept as it found it, to be planned from (Plan).
+		if len(out.Evaluations) > evaluations {
+			out.planningState().found(plugin, view.repository, requests, answered)
+		}
+	}()
 	for i, answer := range answered {
 		out.count(given[i])
 		if err := pluginhost.CheckAnalysis(name, requests[i].GetRoots(), answer); err != nil {
@@ -873,29 +946,6 @@ func analyze(ctx context.Context, view repositoryView, plugin *pluginhost.Plugin
 				if err != nil {
 					return err
 				}
-				sets := map[string][]*pluginv1.Input{}
-				declaredSets := map[string]*pluginv1.InputSet{}
-				for _, set := range project.GetInputSets() {
-					sets[set.GetName()] = set.GetInputs()
-					declaredSets[set.GetName()] = set
-				}
-				for _, generated := range project.GetGeneratedSources() {
-					if !plugin.Description.GetGeneratesSources() {
-						return fmt.Errorf("plugin %s declares generated sources without its capability", name)
-					}
-					// Where it goes: beneath its project, or a destination
-					// outside it, which only the Component there lets it
-					// go to (consented).
-					at := generated.GetDestination()
-					if at == "" {
-						at = path.Join(project.GetRoot(), generated.GetDirectory())
-					}
-					out.Generated = append(out.Generated, plan.GeneratedSource{
-						Repository: view.repository, ProjectRoot: project.GetRoot(),
-						Directory: at, Output: generated.GetOutput(), Patterns: generated.GetPatterns(),
-						Producer: model.Label{Path: path.Join(view.repository, project.GetRoot()), Plugin: name, Name: generated.GetAction()},
-					})
-				}
 				found := graph.Project{
 					Repository: view.repository,
 					Root:       project.GetRoot(),
@@ -908,91 +958,158 @@ func analyze(ctx context.Context, view repositoryView, plugin *pluginhost.Plugin
 
 					AlwaysArranged: project.GetAlwaysArranged(),
 				}
-				optional := map[string]map[string]bool{}
-				if slices.ContainsFunc(project.GetProvides(), func(p *pluginv1.Provision) bool { return len(p.GetArtifacts()) > 0 }) {
-					for _, declared := range project.GetActions() {
-						for _, output := range declared.GetOutputs() {
-							if output.GetOptional() {
-								if optional[declared.GetName()] == nil {
-									optional[declared.GetName()] = map[string]bool{}
-								}
-								optional[declared.GetName()][output.GetPath()] = true
-							}
-						}
-					}
-				}
-				for _, provide := range project.GetProvides() {
-					provided := graph.Provide{Coordinate: wire.ReadCoordinate(provide.GetCoordinate())}
-					for _, artifact := range provide.GetArtifacts() {
-						provided.Artifacts = append(provided.Artifacts, graph.Produced{Action: artifact.GetAction(), Output: artifact.GetOutput(), Optional: optional[artifact.GetAction()][artifact.GetOutput()]})
-					}
-					if set := provide.GetSources(); set != "" {
-						resolved, err := pluginhost.ResolveInputs([]*pluginv1.Input{pluginhost.SetInput(set)}, sets)
-						if err != nil {
-							return fmt.Errorf("plugin %s: %s: what it hands: %w", name, project.GetRoot(), err)
-						}
-						provided.Sources, _ = pluginhost.SplitInputs(resolved)
-						if provided.Generated, err = pluginhost.GeneratedInputs([]*pluginv1.Input{pluginhost.SetInput(set)}, declaredSets); err != nil {
-							return err
-						}
-					}
-					found.Provides = append(found.Provides, provided)
-				}
-				for _, requirement := range project.GetRequires() {
-					found.Requires = append(found.Requires, graph.Requirement{
-						Coordinate: wire.ReadCoordinate(requirement.GetCoordinate()),
-						File:       requirement.GetOrigin().GetPath(),
-						Line:       requirement.GetOrigin().GetLine(),
-						Version:    requirement.GetVersion(),
-					})
-				}
-				out.Projects = append(out.Projects, found)
-				for _, declared := range project.GetActions() {
-					if declared.GetSharedFetch() != nil {
-						if err := out.share(view.repository, name, project.GetRoot(), declared); err != nil {
-							return err
-						}
-						continue
-					}
-					inputs, err := pluginhost.ResolveInputs(declared.GetInputs(), sets)
-					if err != nil {
-						return fmt.Errorf("plugin %s: %s: action %s: %w", name, project.GetRoot(), declared.GetName(), err)
-					}
-					generatedInputs, err := pluginhost.GeneratedInputs(declared.GetInputs(), declaredSets)
-					if err != nil {
-						return err
-					}
-					at := path.Join(view.repository, project.GetRoot())
-					// What it names of other actions, ":what", is the
-					// plugin's own: an action of the project, or a shared
-					// one, which is the repository's whichever project
-					// declared it. It is resolved among the workspace's
-					// actions (plan.Resolve); the patterns stay inputs.
-					patterns, named := pluginhost.SplitInputs(inputs)
-					var references []plan.Reference
-					if len(named) > 0 {
-						references = make([]plan.Reference, 0, len(named))
-					}
-					for _, input := range named {
-						reference, err := model.ParseReference(view.repository, project.GetRoot(), input)
-						if err != nil {
-							return fmt.Errorf("plugin %s: %s: action %s: %w", name, project.GetRoot(), declared.GetName(), err)
-						}
-						references = append(references, plan.Reference{Reference: reference, Plugin: name, Shared: view.repository})
-					}
-					out.Actions = append(out.Actions, plan.Action{
-						Sources:        []pattern.Group{{Directory: project.GetRoot(), Patterns: patterns, Generated: generatedInputs}},
-						References:     references,
-						WorkspaceFiles: project.GetWorkspaceFiles(),
-						Label:          model.Label{Path: at, Plugin: name, Name: declared.GetName()},
-						Repository:     view.repository,
-						ProjectRoot:    project.GetRoot(),
-						Declared:       declared,
-						Context:        requests[i].GetContext(),
-					})
+				if err := admit(found, project, plugin.Description.GetGeneratesSources(), requests[i].GetContext(), out); err != nil {
+					return err
 				}
 			}
 		}
+	}
+	return nil
+}
+
+// admit takes a project a plugin found, or planned (Plan), into an
+// evaluation: what it provides and requires, its generated sources, and
+// its actions, each as the host addresses it. found is the project as
+// the host holds it, but for what it provides and requires; context is
+// what its plugin was told of where it is. An evaluation is taken apart
+// from the build's actions (Evaluations): it is what runs before its
+// project is planned, and it is always observed.
+func admit(found graph.Project, project *pluginv1.Project, generatesSources bool, context *pluginv1.Context, out *Evaluation) error {
+	name, repository := found.Plugin, found.Repository
+	sets := map[string][]*pluginv1.Input{}
+	declaredSets := map[string]*pluginv1.InputSet{}
+	for _, set := range project.GetInputSets() {
+		sets[set.GetName()] = set.GetInputs()
+		declaredSets[set.GetName()] = set
+	}
+	for _, generated := range project.GetGeneratedSources() {
+		if !generatesSources {
+			return fmt.Errorf("plugin %s declares generated sources without its capability", name)
+		}
+		// Where it goes: beneath its project, or a destination
+		// outside it, which only the Component there lets it
+		// go to (consented).
+		at := generated.GetDestination()
+		if at == "" {
+			at = path.Join(project.GetRoot(), generated.GetDirectory())
+		}
+		out.Generated = append(out.Generated, plan.GeneratedSource{
+			Repository: repository, ProjectRoot: project.GetRoot(),
+			Directory: at, Output: generated.GetOutput(), Patterns: generated.GetPatterns(),
+			Producer: model.Label{Path: path.Join(repository, project.GetRoot()), Plugin: name, Name: generated.GetAction()},
+		})
+	}
+	optional := map[string]map[string]bool{}
+	if slices.ContainsFunc(project.GetProvides(), func(p *pluginv1.Provision) bool { return len(p.GetArtifacts()) > 0 }) {
+		for _, declared := range project.GetActions() {
+			for _, output := range declared.GetOutputs() {
+				if output.GetOptional() {
+					if optional[declared.GetName()] == nil {
+						optional[declared.GetName()] = map[string]bool{}
+					}
+					optional[declared.GetName()][output.GetPath()] = true
+				}
+			}
+		}
+	}
+	for _, provide := range project.GetProvides() {
+		provided := graph.Provide{Coordinate: wire.ReadCoordinate(provide.GetCoordinate())}
+		for _, artifact := range provide.GetArtifacts() {
+			provided.Artifacts = append(provided.Artifacts, graph.Produced{Action: artifact.GetAction(), Output: artifact.GetOutput(), Optional: optional[artifact.GetAction()][artifact.GetOutput()]})
+		}
+		if set := provide.GetSources(); set != "" {
+			resolved, err := pluginhost.ResolveInputs([]*pluginv1.Input{pluginhost.SetInput(set)}, sets)
+			if err != nil {
+				return fmt.Errorf("plugin %s: %s: what it hands: %w", name, project.GetRoot(), err)
+			}
+			provided.Sources, _ = pluginhost.SplitInputs(resolved)
+			if provided.Generated, err = pluginhost.GeneratedInputs([]*pluginv1.Input{pluginhost.SetInput(set)}, declaredSets); err != nil {
+				return err
+			}
+		}
+		found.Provides = append(found.Provides, provided)
+	}
+	for _, requirement := range project.GetRequires() {
+		found.Requires = append(found.Requires, graph.Requirement{
+			Coordinate: wire.ReadCoordinate(requirement.GetCoordinate()),
+			File:       requirement.GetOrigin().GetPath(),
+			Line:       requirement.GetOrigin().GetLine(),
+			Version:    requirement.GetVersion(),
+			Outside:    requirement.GetOutside(),
+			Direct:     requirement.GetDirect(),
+		})
+	}
+	out.Projects = append(out.Projects, found)
+	for _, declared := range project.GetActions() {
+		if declared.GetSharedFetch() != nil {
+			if err := out.share(repository, name, project.GetRoot(), declared); err != nil {
+				return err
+			}
+			continue
+		}
+		inputs, err := pluginhost.ResolveInputs(declared.GetInputs(), sets)
+		if err != nil {
+			return fmt.Errorf("plugin %s: %s: action %s: %w", name, project.GetRoot(), declared.GetName(), err)
+		}
+		generatedInputs, err := pluginhost.GeneratedInputs(declared.GetInputs(), declaredSets)
+		if err != nil {
+			return err
+		}
+		at := path.Join(repository, project.GetRoot())
+		// What it names of other actions, ":what", is the
+		// plugin's own: an action of the project, or a shared
+		// one, which is the repository's whichever project
+		// declared it. It is resolved among the workspace's
+		// actions (plan.Resolve); the patterns stay inputs.
+		patterns, named := pluginhost.SplitInputs(inputs)
+		var references []plan.Reference
+		if len(named) > 0 {
+			references = make([]plan.Reference, 0, len(named))
+		}
+		for _, input := range named {
+			reference, err := model.ParseReference(repository, project.GetRoot(), input)
+			if err != nil {
+				return fmt.Errorf("plugin %s: %s: action %s: %w", name, project.GetRoot(), declared.GetName(), err)
+			}
+			references = append(references, plan.Reference{Reference: reference, Plugin: name, Shared: repository})
+		}
+		sources := []pattern.Group{{Directory: project.GetRoot(), Patterns: patterns, Generated: generatedInputs}}
+		// What a Plan's action reads above its project is a group of
+		// where it leads (pluginhost.Above), as CheckPlan held it.
+		for i := 0; i < len(sources[0].Patterns); i++ {
+			if selection := sources[0].Patterns[i]; strings.HasPrefix(selection, "../") {
+				if directory, rest, ok := pluginhost.Above(project.GetRoot(), selection); ok {
+					sources = append(sources, pattern.Group{Directory: directory, Patterns: []string{rest}})
+					sources[0].Patterns = slices.Delete(slices.Clone(sources[0].Patterns), i, i+1)
+					i--
+				}
+			}
+		}
+		action := plan.Action{
+			Sources:        sources,
+			References:     references,
+			WorkspaceFiles: project.GetWorkspaceFiles(),
+			Label:          model.Label{Path: at, Plugin: name, Name: declared.GetName()},
+			Repository:     repository,
+			ProjectRoot:    project.GetRoot(),
+			Declared:       declared,
+			Context:        context,
+		}
+		// Only an observed action, an evaluation among them, may be
+		// given the whole repository: what it is given of it is known
+		// once every action of the repository is (givenWhole).
+		if (declared.GetObserved() || declared.GetEvaluate() != nil) && pluginhost.WholeRepositoryOf(declared) != nil {
+			out.planningState().wholeIn[repository] = true
+		}
+		if declared.GetEvaluate() != nil {
+			if !declared.GetObserved() {
+				action.Declared = proto.CloneOf(declared)
+				action.Declared.Observed = true
+			}
+			out.Evaluations = append(out.Evaluations, action)
+			continue
+		}
+		out.Actions = append(out.Actions, action)
 	}
 	return nil
 }

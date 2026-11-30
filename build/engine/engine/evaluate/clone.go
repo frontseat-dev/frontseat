@@ -15,6 +15,10 @@ import (
 func (e Evaluation) Clone() Evaluation {
 	out := e
 	out.Actions = plan.CloneActions(e.Actions)
+	out.Evaluations = plan.CloneActions(e.Evaluations)
+	out.Unplanned = maps.Clone(e.Unplanned)
+	// What planning keeps is never changed once evaluate has returned,
+	// and is shared: what plans works on a copy of what it holds.
 	out.Projects = graph.CloneProjects(e.Projects)
 	out.Generated = plan.CloneGenerated(e.Generated)
 	out.producerReads = slices.Clone(e.producerReads)

@@ -26,6 +26,9 @@ func dependsOn(g *graph.Graph, projects []graph.Project, entities []record.Locat
 	}
 	for _, project := range projects {
 		for _, requirement := range project.Requires {
+			if requirement.Outside {
+				continue
+			}
 			if provider, held := g.ProvidedBy(requirement.Coordinate); held {
 				depend(project.Path(), provider.Path())
 			}

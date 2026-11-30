@@ -134,6 +134,12 @@ func newDaemon(config configuration) (*Daemon, error) {
 		runs.stop()
 		return nil, err
 	}
+	// A project whose plugin asks its own tool what it is made of is
+	// planned from what that left, run on the grid as a run's actions
+	// are. The root and temporary directory every such action runs at
+	// are exec.HeldRoot and confine.RootTemporary once those are served
+	// (feat/plugin-evaluation-exec); until then Plan is told none.
+	graph.session.Evaluating("", "", runs.evaluations)
 	runs.evaluation = graph.session
 	buildv1alpha1connect.RegisterGraphServiceHandler(api, graph)
 	made := newReleases(graph)
