@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -27,6 +28,7 @@ import (
 type evaluationEnded struct {
 	result         *buildv1.ActionResult
 	stdout, stderr []byte
+	touched        *exec.Observation
 	left           map[string]exec.Held
 }
 
@@ -37,10 +39,9 @@ type evaluationEnded struct {
 // and the file it leaves for each project it covers, each read whole
 // from the grid. One that did not pass, or did not run, failed, and says
 // why with the end of what it printed to standard error; nothing of it is
-// kept (evaluate.Evaluated).
-//
-// What the worker saw an evaluation read (Evaluated.Touched) is not said
-// yet: the grid's answer does not carry what it observed.
+// kept (evaluate.Evaluated). What the worker saw it read of its own
+// repository is said too (Evaluated.Touched): what a Plan's requirements
+// of the repository's projects are held to.
 func (rs *builds) evaluations(ctx context.Context, src evaluate.Source, actions, evaluations []plan.Action) map[model.Label]evaluate.Evaluated {
 	out := make(map[model.Label]evaluate.Evaluated, len(evaluations))
 	failAll := func(why error) map[model.Label]evaluate.Evaluated {
@@ -57,10 +58,10 @@ func (rs *builds) evaluations(ctx context.Context, src evaluate.Source, actions,
 	ended := map[model.Label]evaluationEnded{}
 	runner := runexec.Runner{
 		Executor: rs.executor, Answers: rs.answered, Downloads: rs.downloads, Platform: rs.platform, Kept: rs.tools,
-		Evaluated: func(action plan.Action, result *buildv1.ActionResult, stdout, stderr []byte, left map[string]exec.Held) {
+		Evaluated: func(action plan.Action, result *buildv1.ActionResult, done exec.Result, left map[string]exec.Held) {
 			mu.Lock()
 			defer mu.Unlock()
-			ended[action.Label] = evaluationEnded{result: result, stdout: stdout, stderr: stderr, left: left}
+			ended[action.Label] = evaluationEnded{result: result, stdout: done.Stdout, stderr: done.Stderr, touched: done.Observation, left: left}
 		},
 	}
 	quiet := runexec.Events{
@@ -118,6 +119,7 @@ func (rs *builds) evaluated(ctx context.Context, tree source.Tree, evaluation pl
 		left.Content = content
 	}
 	left.SHA256 = digest(left.Content)
+	left.Touched = touched(ended.touched)
 	for _, cover := range evaluation.Declared.GetEvaluate().GetCovers() {
 		content, err := read(cover.GetOutput())
 		if err != nil {
@@ -129,6 +131,26 @@ func (rs *builds) evaluated(ctx context.Context, tree source.Tree, evaluation pl
 		left.Shards[cover.GetRoot()] = evaluate.Evaluated{Content: content, SHA256: digest(content)}
 	}
 	return left
+}
+
+// touched are the files of its own repository the worker saw an
+// evaluation read, relative to the repository, sorted: its repository is
+// at the top of its root, and what is beneath .frontseat (another
+// repository's, its home) and .git is none of its files. Where the
+// worker said nothing it read, none.
+func touched(seen *exec.Observation) []string {
+	if seen == nil {
+		return nil
+	}
+	out := make([]string, 0, len(seen.Files))
+	for file := range seen.Files {
+		if top, _, _ := strings.Cut(file, "/"); top == ".frontseat" || top == ".git" {
+			continue
+		}
+		out = append(out, file)
+	}
+	slices.Sort(out)
+	return out
 }
 
 // brought is the bytes of a file the grid holds, brought to where the

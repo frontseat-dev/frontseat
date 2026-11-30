@@ -231,4 +231,9 @@ type Result struct {
 	// everything that decides its answer. Two actions with one digest are
 	// the same action.
 	Action Digest
+	// Observation is what the worker saw an observed action touch of
+	// what was staged for it, as the record it kept with the answer says;
+	// nil for an action that is not observed, and where the answer holds
+	// no record that can be read and believed.
+	Observation *Observation
 }

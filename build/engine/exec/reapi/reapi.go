@@ -353,6 +353,9 @@ func (g *Grid) Execute(ctx context.Context, action exec.Action) (result exec.Res
 	if result.Outputs, err = g.outputs(ctx, done); err != nil {
 		return exec.Result{}, fmt.Errorf("reapi: %s: its outputs: %w", action.Label, err)
 	}
+	if action.Observed {
+		result.Observation = g.observation(ctx, done)
+	}
 	result.Duration = time.Since(start)
 	return result, nil
 }
