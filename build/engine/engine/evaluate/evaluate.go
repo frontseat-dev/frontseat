@@ -145,11 +145,15 @@ func (e *Evaluation) count(again bool) {
 // A mistake in what a repository or an entity says, or two projects that
 // provide one coordinate, is a *model.Mistake.
 func Evaluate(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers *Answers, profile typev1.Profile, entities []record.Located) (Evaluation, error) {
-	return evaluate(ctx, src, plugins, answers, profile, entities)
+	return evaluate(ctx, src, plugins, answers, profile, entities, "", "")
 }
 
-func evaluate(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers asking, profile typev1.Profile, entities []record.Located) (Evaluation, error) {
-	out := Evaluation{Entities: entities, Listed: map[string][]string{}}
+// evaluate is Evaluate, with every plugin told the one root every action
+// of the grid held to one runs at and the temporary directory such an
+// action has (Context.root, Context.temporary), from Analyze on: what a
+// plugin declares names the root where its tool needs where it runs.
+func evaluate(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers asking, profile typev1.Profile, entities []record.Located, root, temporary string) (Evaluation, error) {
+	out := Evaluation{Entities: entities, Listed: map[string][]string{}, Root: root, Temporary: temporary}
 	started := map[entity.Ref]config.Service{}
 	tests := map[string][]config.TestRuntime{}
 	// What each repository's Components say others generate of them.
@@ -904,7 +908,7 @@ func analyze(ctx context.Context, view repositoryView, plugin *pluginhost.Plugin
 		for _, option := range options {
 			held[option.Name] = option.Value
 		}
-		requests[i] = &pluginv1.AnalyzeRequest{Context: &pluginv1.Context{Profile: profile, Options: held, Tools: pinned, Platforms: configured.Platforms(directory(root))}, Roots: []string{root}, Matched: matched[root]}
+		requests[i] = &pluginv1.AnalyzeRequest{Context: &pluginv1.Context{Profile: profile, Options: held, Tools: pinned, Platforms: configured.Platforms(directory(root)), Root: out.Root, Temporary: out.Temporary}, Roots: []string{root}, Matched: matched[root]}
 	}
 	answered := make([]*pluginv1.AnalyzeResponse, len(roots))
 	given := make([]bool, len(roots))

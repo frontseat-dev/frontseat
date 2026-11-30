@@ -18,6 +18,8 @@ import (
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
 	"github.com/frontseat-dev/frontseat/build/engine/wire"
+	"github.com/frontseat-dev/frontseat/common/record"
+	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
 )
 
 // EvaluatedAtMost is the most an evaluation may leave, which a plugin
@@ -893,4 +895,36 @@ func gitFor(dotgit string, read func(path string) ([]byte, bool), list func(dire
 		}
 	}
 	return out, nil
+}
+
+// Planned evaluates a workspace as Evaluate does, every plugin told the
+// one root and temporary directory of an action held to the grid's root
+// (Context.root, Context.temporary), and plans each project with an
+// evaluation that what it is pointed at reaches from what its
+// evaluations left, run on the grid: no target is every project. What a
+// run of a program and a release work on is planned as a build's is, so
+// that a program, an action or a member a Plan declares is there, and
+// nothing is taken of what Analyze guessed. An evaluation that fails, or
+// a workspace with evaluations and no grid to run them on, fails it by
+// name, as it fails a build. A workspace with no evaluation is
+// Evaluate's, at no cost more.
+func Planned(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers *Answers, profile typev1.Profile, entities []record.Located, root, temporary string, grid Grid, targets []string) (Evaluation, error) {
+	return plannedWhole(ctx, src, plugins, answers, profile, entities, root, temporary, grid, targets)
+}
+
+// plannedWhole is Planned, of whatever answers.
+func plannedWhole(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers asking, profile typev1.Profile, entities []record.Located, root, temporary string, grid Grid, targets []string) (Evaluation, error) {
+	out, err := evaluate(ctx, src, plugins, answers, profile, entities, root, temporary)
+	if err != nil || len(out.Evaluations) == 0 {
+		return out, err
+	}
+	if grid == nil {
+		return out, errNoGrid
+	}
+	var universe []plan.Action
+	evaluator := func(ctx context.Context, evaluations []plan.Action) map[model.Label]Evaluated {
+		return grid(ctx, src, universe, evaluations)
+	}
+	_, err = plannedReads(ctx, src, plugins, answers, &out, targets, evaluator, &universe)
+	return out, err
 }

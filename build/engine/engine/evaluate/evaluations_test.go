@@ -9,6 +9,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -270,7 +271,7 @@ func evaluatedIn(t *testing.T, src Source, plan func(*pluginv1.PlanRequest) *plu
 	}
 	asked := &[]*pluginv1.PlanRequest{}
 	fake := planning{asking: &Answers{}, projects: projects, plan: plan, asked: asked}
-	out, err := evaluate(t.Context(), src, plugins, fake, typev1.Profile_PROFILE_DEVELOPMENT, nil)
+	out, err := evaluate(t.Context(), src, plugins, fake, typev1.Profile_PROFILE_DEVELOPMENT, nil, "", "")
 	return out, fake, asked, err
 }
 
@@ -1064,5 +1065,114 @@ func TestAQueryOfTheWholeGraphListsAProjectWhoseEvaluationFailed(t *testing.T) {
 		if broken == provided || broken != strings.Contains(unresolved, "broken") {
 			t.Errorf("%s: what the app needs is provided %v, unresolved %q", name, provided, unresolved)
 		}
+	}
+}
+
+// rootTelling answers Analyze as planning does, keeping each request.
+type rootTelling struct {
+	planning
+	mu       *sync.Mutex
+	analyzed *[]*pluginv1.AnalyzeRequest
+}
+
+func (a rootTelling) askObserved(ctx context.Context, plugin *pluginhost.Plugin, view repositoryView, method string, request, response proto.Message) (bool, []pluginhost.Read, error) {
+	if asked, is := request.(*pluginv1.AnalyzeRequest); is {
+		a.mu.Lock()
+		*a.analyzed = append(*a.analyzed, asked)
+		a.mu.Unlock()
+	}
+	return a.planning.askObserved(ctx, plugin, view, method, request, response)
+}
+
+func (a rootTelling) ask(ctx context.Context, plugin *pluginhost.Plugin, view repositoryView, method string, request, response proto.Message) (bool, error) {
+	again, _, err := a.askObserved(ctx, plugin, view, method, request, response)
+	return again, err
+}
+
+// Every plugin is told the one root an action of the grid held to one
+// runs at, and the temporary directory such an action has, from Analyze
+// on, as its Plan is: what it declares names the root where its tool
+// needs where it runs. The control is an evaluation told none, as where
+// nothing runs on a grid, whose Analyze is told none.
+func TestEveryPluginIsToldTheRootFromAnalyzeOn(t *testing.T) {
+	const root, temporary = "/slot/build/action/root", "/tmp/frontseat-root"
+	for name, c := range map[string]struct{ root, temporary string }{
+		"told the root":             {root, temporary},
+		"the control: told no root": {"", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			analyzed := &[]*pluginv1.AnalyzeRequest{}
+			fake := rootTelling{planning: planning{asking: &Answers{}, projects: map[string][]*pluginv1.Project{evaluating: {dotnet("app", "App", true)}}, asked: &[]*pluginv1.PlanRequest{}}, mu: &sync.Mutex{}, analyzed: analyzed}
+			plugins := []*pluginhost.Plugin{{Description: &pluginv1.DescribeResponse{Name: evaluating, Interests: []string{"**/*.csproj"}}}}
+			out, err := evaluate(t.Context(), workspaceOf(nil), plugins, fake, typev1.Profile_PROFILE_DEVELOPMENT, nil, c.root, c.temporary)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(*analyzed) == 0 {
+				t.Fatal("Analyze was asked nothing")
+			}
+			for _, request := range *analyzed {
+				if got := request.GetContext(); got.GetRoot() != c.root || got.GetTemporary() != c.temporary {
+					t.Errorf("Analyze of %v was told the root %q and the temporary directory %q, want %q and %q", request.GetRoots(), got.GetRoot(), got.GetTemporary(), c.root, c.temporary)
+				}
+			}
+			if out.Root != c.root || out.Temporary != c.temporary {
+				t.Errorf("the evaluation holds the root %q and %q, want %q and %q, which its Plans are told", out.Root, out.Temporary, c.root, c.temporary)
+			}
+		})
+	}
+}
+
+// running is a Plan that declares a compile of its project and a
+// program that runs it, as a Plan of a project whose tool says what it
+// runs does.
+func running(asked *pluginv1.PlanRequest) *pluginv1.PlanResponse {
+	program := &pluginv1.Action{
+		Name:    "run/app",
+		Command: &pluginv1.Command{Arguments: []string{"bin/App"}},
+		Inputs:  []*pluginv1.Input{pluginhosttest.OutputInput("compile")},
+		Kind:    &pluginv1.Action_Program{Program: &pluginv1.Program{}},
+	}
+	return &pluginv1.PlanResponse{Actions: []*pluginv1.Action{compile(asked.GetRoot(), nil), program}}
+}
+
+// A run of a program and a release work on what a build would: a project
+// with an evaluation is planned from what it left, run on the grid, so
+// that a program and an action its Plan declares are there, with what
+// they need. The control is the evaluation as Analyze left it, which a
+// run and a release were given before: the program is not there, and
+// nothing is planned of the project.
+func TestARunAndAReleaseWorkOnWhatAPlanDeclares(t *testing.T) {
+	said := `{"Items":{"Compile":[{"Identity":"Program.cs"}]}}`
+	plugins := []*pluginhost.Plugin{{Description: &pluginv1.DescribeResponse{Name: evaluating, Interests: []string{"**/*.csproj"}, PlanProvides: []string{"nuget"}}}}
+	fake := planning{asking: &Answers{}, projects: map[string][]*pluginv1.Project{evaluating: {dotnet("app", "App", true)}}, plan: running, asked: &[]*pluginv1.PlanRequest{}}
+	grid := &leaving{left: map[model.Label]Evaluated{label("app", "evaluate"): evaluatedOf(said)}}
+	ran := func(_ context.Context, _ Source, _, evaluations []plan.Action) map[model.Label]Evaluated {
+		return grid.run(t.Context(), evaluations)
+	}
+	const program = "//app:" + evaluating + ".run/app"
+	for name, targets := range map[string][]string{"a run of the program": {program}, "a release, of the whole workspace": nil} {
+		t.Run(name, func(t *testing.T) {
+			out, err := plannedWhole(t.Context(), workspaceOf(nil), plugins, fake, typev1.Profile_PROFILE_DEVELOPMENT, nil, "/slot/build/action/root", "/tmp/frontseat-root", ran, targets)
+			if err != nil {
+				t.Fatalf("what a run and a release work on was not planned: %v", err)
+			}
+			needed, _, err := plan.Program(out.Actions, program)
+			if err != nil {
+				t.Fatalf("the program the Plan declares is not there to run: %v", err)
+			}
+			if !slices.Contains(labels(needed), label("app", "compile")) {
+				t.Errorf("the program needs %v, want the compile the Plan declares", labels(needed))
+			}
+		})
+	}
+
+	// The control: as Analyze left it, the program is not there.
+	plain, err := evaluate(t.Context(), workspaceOf(nil), plugins, fake, typev1.Profile_PROFILE_DEVELOPMENT, nil, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := plan.Program(plain.Actions, program); err == nil {
+		t.Errorf("the control: the program is there as Analyze left the workspace, want it planned by its project's Plan alone")
 	}
 }
