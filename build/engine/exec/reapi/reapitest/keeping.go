@@ -43,6 +43,10 @@ type Keeping struct {
 	// past its time (DEADLINE_EXCEEDED), saying how the run went all the
 	// same, as Buildbarn does.
 	Failing bool
+	// Attached, where set before it serves, is put among the auxiliary
+	// metadata of every result of an action it runs, as an observing
+	// worker attaches the reference of its record.
+	Attached []*anypb.Any
 
 	mu sync.Mutex
 	// refuses is what its cache answers when asked of an instance, by
@@ -89,6 +93,7 @@ func (k *Keeping) Execute(request *repb.ExecuteRequest, stream repb.Execution_Ex
 		InputFetchStartTimestamp: stamp(1), InputFetchCompletedTimestamp: stamp(2),
 		ExecutionStartTimestamp: stamp(2), ExecutionCompletedTimestamp: stamp(3),
 		OutputUploadStartTimestamp: stamp(3), OutputUploadCompletedTimestamp: stamp(4),
+		AuxiliaryMetadata: k.Attached,
 	}}
 	k.mu.Lock()
 	k.executed = append(k.executed, request)

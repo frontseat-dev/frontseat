@@ -129,6 +129,21 @@ func unbelieved() *inputrootaccess.Record {
 		{Path: "fifo", Result: &inputrootaccess.Lookup_Other{Other: &emptypb.Empty{}}}}}
 }
 
+// recording has a grid, served, record what an observed action touches
+// as an observing worker does: every result of an action it runs holds
+// the reference of a record of reading read.txt as it holds "read",
+// which its storage holds.
+func recording(t *testing.T, grid *reapitest.Keeping) {
+	t.Helper()
+	ran := readAs("read")
+	ran.Lookups = append(ran.Lookups, &inputrootaccess.Lookup{Path: "maybe.txt", Result: &inputrootaccess.Lookup_Absent{Absent: &emptypb.Empty{}}})
+	encoded, err := proto.Marshal(ran)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grid.Attached = []*anypb.Any{anyOf(t, &inputrootaccess.RecordReference{RecordDigest: grid.Holds(encoded), WeakKeyDigest: &repb.Digest{Hash: hashOf("any"), SizeBytes: 1}})}
+}
+
 // keptOfItsWeakKey is a grid that kept a candidate of the observed
 // action's weak key under frontseat/b, a daemon of it, and the action:
 // given read.txt, which it reads, and other.txt, which it does not.
@@ -136,6 +151,7 @@ func keptOfItsWeakKey(t *testing.T, c candidate) (*reapitest.Keeping, *reapi.Gri
 	t.Helper()
 	grid := &reapitest.Keeping{}
 	daemon := served(t, grid)("frontseat/b")
+	recording(t, grid)
 	action := compiling(t, map[string]string{"read.txt": "read", "other.txt": "changed"})
 	(&seeing{grid: grid}).kept(t, "frontseat/b", action, c)
 	return grid, daemon, action
@@ -188,6 +204,7 @@ func TestWhatWasSeenIsLookedForAmongTheFirstDozen(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			grid := &reapitest.Keeping{}
 			daemon := served(t, grid)("frontseat/p", "frontseat/b")
+			recording(t, grid)
 			action := compiling(t, map[string]string{"read.txt": "read"})
 			kept := &seeing{grid: grid}
 			for i := range c.holding + 1 {
@@ -215,6 +232,7 @@ func TestWhatWasSeenIsLookedForAmongTheFirstDozen(t *testing.T) {
 func TestAnObservedActionIsLookedUpAgainFromWhatWasRemembered(t *testing.T) {
 	grid := &reapitest.Keeping{}
 	daemon := served(t, grid)("frontseat/b")
+	recording(t, grid)
 	action := compiling(t, map[string]string{"read.txt": "read"})
 	record := readAs("read")
 	record.Listings = []*inputrootaccess.Listing{{Path: "", Entries: []*inputrootaccess.Listing_Entry{{Name: "read.txt", Type: inputrootaccess.Listing_FILE}}}}
@@ -306,21 +324,23 @@ func TestARecordIsReadStrictly(t *testing.T) {
 
 // An observed action's answer says what the worker saw it touch, as the
 // record kept with the answer says: what a Plan's guard holds a project's
-// requirements to (Evaluated.Touched). One whose record the grid's
-// storage let go of, or that is not believed, says nothing. The control
-// is the same answer of an action that is not observed, which says
-// nothing of what it touched.
+// requirements to (Evaluated.Touched). One kept whose record the grid's
+// storage let go of, or that is not believed, is a miss: the action is
+// run again, and its answer says what that run touched, never nothing.
+// The control is the same answer of an action that is not observed,
+// which says nothing of what it touched.
 func TestAnObservedActionsAnswerSaysWhatItTouched(t *testing.T) {
 	other := unbelieved()
 	for name, c := range map[string]struct {
 		candidate
 		observed bool
 		touched  []string
+		run      bool
 	}{
-		"it read read.txt":                           {candidate{record: readAs("read")}, true, []string{"read.txt"}},
-		"the grid let go of its record":              {candidate{record: readAs("read"), letGo: true}, true, nil},
-		"its record holds what an input root cannot": {candidate{record: other}, true, nil},
-		"the control: the action is not observed":    {candidate{record: readAs("read")}, false, nil},
+		"it read read.txt":                           {candidate{record: readAs("read")}, true, []string{"read.txt"}, false},
+		"the grid let go of its record":              {candidate{record: readAs("read"), letGo: true}, true, []string{"read.txt"}, true},
+		"its record holds what an input root cannot": {candidate{record: other}, true, []string{"read.txt"}, true},
+		"the control: the action is not observed":    {candidate{record: readAs("read")}, false, nil, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			kept := &repb.ActionResult{}
@@ -344,6 +364,9 @@ func TestAnObservedActionsAnswerSaysWhatItTouched(t *testing.T) {
 			}
 			if !reflect.DeepEqual(touched, c.touched) {
 				t.Errorf("the answer says it touched %v, want %v", touched, c.touched)
+			}
+			if _, ran, _ := grid.Asked(); (len(ran) > 0) != c.run {
+				t.Errorf("the grid ran %v; want it run again: %v", ran, c.run)
 			}
 		})
 	}

@@ -46,7 +46,7 @@ func (rs *builds) evaluations(ctx context.Context, src evaluate.Source, actions,
 	out := make(map[model.Label]evaluate.Evaluated, len(evaluations))
 	failAll := func(why error) map[model.Label]evaluate.Evaluated {
 		for _, evaluation := range evaluations {
-			out[evaluation.Label] = evaluate.Evaluated{Failed: why}
+			out[evaluation.Label] = evaluate.Evaluated{Failed: why, Unrun: true}
 		}
 		return out
 	}
@@ -119,6 +119,12 @@ func (rs *builds) evaluated(ctx context.Context, tree source.Tree, evaluation pl
 		left.Content = content
 	}
 	left.SHA256 = digest(left.Content)
+	// What it touched is what a Plan's requirements of its repository are
+	// held to: a grid that kept no record of it ran it unobserved, which
+	// is the grid's failure and no mistake of the plugin's.
+	if ended.touched == nil {
+		return evaluate.Evaluated{Failed: fmt.Errorf("the grid kept no record of what it touched: %w", exec.ErrUnobserved), Unrun: true}
+	}
 	left.Touched = touched(ended.touched)
 	for _, cover := range evaluation.Declared.GetEvaluate().GetCovers() {
 		content, err := read(cover.GetOutput())
@@ -139,9 +145,6 @@ func (rs *builds) evaluated(ctx context.Context, tree source.Tree, evaluation pl
 // repository's, its home) and .git is none of its files. Where the
 // worker said nothing it read, none.
 func touched(seen *exec.Observation) []string {
-	if seen == nil {
-		return nil
-	}
 	out := make([]string, 0, len(seen.Files))
 	for file := range seen.Files {
 		if top, _, _ := strings.Cut(file, "/"); top == ".frontseat" || top == ".git" {

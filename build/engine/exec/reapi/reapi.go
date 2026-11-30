@@ -327,12 +327,26 @@ func (g *Grid) Execute(ctx context.Context, action exec.Action) (result exec.Res
 		}
 	}
 	cached := done != nil
+	// An observed action's answer says what it touched by a record the
+	// grid's storage holds: one kept whose record cannot be read, or was
+	// let go of, is a miss, and the action is run again.
+	var seen *exec.Observation
+	if done != nil && action.Observed {
+		if seen = g.observation(ctx, done); seen == nil {
+			done, cached = nil, false
+		}
+	}
 	if done == nil {
 		running, ran := telemetry.Start(ctx, "grid.run")
 		done, cached, err = g.run(running, action.Label, actionEntry.Digest, action.Fresh)
 		telemetry.End(ran, err)
 		if err != nil {
 			return exec.Result{}, exec.Observable(action, err)
+		}
+		if action.Observed {
+			if seen = g.observation(ctx, done); seen == nil {
+				return exec.Result{}, fmt.Errorf("reapi: %s: the grid ran it observed and kept no record of what it touched that can be read: %w", action.Label, exec.ErrUnobserved)
+			}
 		}
 	}
 	span.SetAttributes(attribute.Bool("cached", cached))
@@ -356,9 +370,7 @@ func (g *Grid) Execute(ctx context.Context, action exec.Action) (result exec.Res
 	if result.Outputs, err = g.outputs(ctx, done); err != nil {
 		return exec.Result{}, fmt.Errorf("reapi: %s: its outputs: %w", action.Label, err)
 	}
-	if action.Observed {
-		result.Observation = g.observation(ctx, done)
-	}
+	result.Observation = seen
 	result.Duration = time.Since(start)
 	return result, nil
 }

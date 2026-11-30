@@ -60,6 +60,11 @@ func (c *Clash) Error() string { return "two different things at " + c.Path }
 // ErrNotKept is content a store does not hold.
 var ErrNotKept = errors.New("the grid keeps nothing under that digest")
 
+// ErrUnobserved is an observed action the grid ran and kept no record of
+// what it touched that can be read: the grid's failure, never the
+// action's author's.
+var ErrUnobserved = errors.New("the grid kept no record of what an observed action touched")
+
 // NetworkProperty is the platform property an action that reaches the
 // network is sent by, and Egress its value: the runner sandboxes whose
 // policy lets them reach it advertise it, as tenant zero's do; every other
