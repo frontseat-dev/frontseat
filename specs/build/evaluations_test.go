@@ -106,8 +106,10 @@ func TestAnObservedCompileIsKeptByWhatItTouched(t *testing.T) {
 
 // What an action held to the grid's root makes is the same wherever it
 // runs: compiles that print where they run and what a file holds, each
-// another action by a word they do not print, leave the same bytes,
-// whichever slot of the grid each ran on.
+// another action by a word they do not print, leave the same bytes. Each
+// runs for seconds, so that they run at once: a slot runs one action at
+// a time, so two whose runs overlap, as their workers say, ran on two
+// slots.
 func TestWhatAnActionHeldToTheRootMakesIsTheSameOnEverySlot(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
@@ -116,19 +118,33 @@ func TestWhatAnActionHeldToTheRootMakesIsTheSameOnEverySlot(t *testing.T) {
 	workspace.write("shared.txt", "shared\n")
 	const projects = 6
 	for i := range projects {
-		workspace.write(fmt.Sprintf("p%d/evaluating.txt", i), fmt.Sprintf("run cd .. && pwd && cat shared.txt # %s %d\n", word, i))
+		workspace.write(fmt.Sprintf("p%d/evaluating.txt", i), fmt.Sprintf("run sleep 4 && cd .. && pwd && cat shared.txt # %s %d\n", word, i))
 	}
 	build := workspace.build().succeeded()
+	type ran struct{ from, to time.Time }
 	var printed []string
+	var runs []ran
 	digests := map[string]bool{}
 	for i := range projects {
 		label := fmt.Sprintf("//p%d:evaluating.compile", i)
 		spec.Expect(build.cameFrom(label)).To(Equal("executed"), build.diagnostics())
+		result := build.result(label)
 		printed = append(printed, build.printed(label))
-		digests[build.result(label).GetStdout().GetHash()] = true
+		digests[result.GetStdout().GetHash()] = true
+		from := result.GetStartTime().AsTime()
+		runs = append(runs, ran{from, from.Add(result.GetWorkerTime().AsDuration())})
 	}
 	spec.Expect(strings.TrimSpace(printed[0])).To(Equal("/slot/build/action/root\nshared"))
 	spec.Expect(digests).To(HaveLen(1), "the compiles printed %q", printed)
+	apart := 0
+	for i := range runs {
+		for j := i + 1; j < len(runs); j++ {
+			if runs[i].from.Before(runs[j].to) && runs[j].from.Before(runs[i].to) {
+				apart++
+			}
+		}
+	}
+	spec.Expect(apart).To(BeNumerically(">", 0), "no two compiles ran at once, so none is known to have run on another slot: %v", runs)
 }
 
 // A project's Plan that says it requires a project of the same

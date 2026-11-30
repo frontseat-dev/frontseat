@@ -77,6 +77,17 @@ lets go of it.
 - **Something in the stack misbehaves.** Every service of the stack
   runs in its one container: `docker logs frontseat-stack` reads what
   they said.
+- **Builds wait for a worker after `mise start`.** Each slot of the
+  grid is three workers to its scheduler: one for an action as it is,
+  one for an action held to the grid's root, and, on a slot that
+  reaches no network, one for an observed action.
+  `docker exec frontseat-stack frontseat-runner ready --scheduler
+  127.0.0.1:8984 --workers 26` says how many it has.
+- **A project planned from its own tool fails, naming its evaluation.**
+  An evaluation runs on the grid before its project is planned, and is
+  no action of the build: `docker logs frontseat-stack` has what the
+  worker said, and a build that names the grid (it kept no record of
+  what the evaluation touched) is the grid's failure, not the plugin's.
 - **A workspace is not what you expected.** `frontseat workspace list`
   lists yours, `frontseat workspace describe NAME` says what
   one holds, and `frontseat workspace delete NAME` ends one.
