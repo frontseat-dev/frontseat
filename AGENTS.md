@@ -562,7 +562,11 @@ the change that fixes it.
   devices that keep nothing and a temporary directory of its own (its
   `TMPDIR`, in the slot's `/tmp`, a directory of the stack's disk the pool
   binds there, since the worker's mount keeps no file's mode; the runner
-  clears every action's before and after each run), and nothing else of
+  clears every action's before and after each run; an action held to
+  the grid's root has instead the worker's one, `/tmp/frontseat-confine-root`
+  (`confine.RootTemporary`), emptied before and after each action and
+  refused where it cannot be, so that a value naming it is the same on
+  every slot), and nothing else of
   the slot, and is not run where the kernel has no Landlock. It reads the rest of the system,
   the slot too. What runs in each runner sandbox is Frontseat's runner
   (`frontseat-runner serve`), in bb_runner's place, over Buildbarn's
@@ -609,6 +613,95 @@ the change that fixes it.
   a connection's ancestors through /proc and refuses what it cannot
   read: what an action could do to its confiner's other threads through
   /proc is held by the kernel's ptrace rules alone.
+- **An action held to the root runs at one root on every slot.** An
+  observed action, and one whose arguments or environment name
+  `/slot/build/action/root` (`exec.HeldRoot`), runs there on every slot
+  of every worker: its platform says `root=`, so its key does, and the
+  confiner refuses to run it anywhere else (`confine.Spec.Root`). So a
+  tool that writes where it ran into what it makes writes the same bytes
+  wherever it ran. Every plugin is told the root and the temporary
+  directory from Analyze on (`Context.root`, `Context.temporary`). A
+  test given services, a program, a fix and what publishes are held to
+  no root, and are refused by name where they name it; every other
+  action is staged and keyed as before. The worker is Buildbarn's,
+  built with Frontseat's patches (`stack/image/buildbarn`), which give
+  each slot's build directory one action directory of a fixed name, one
+  action at a time. Held by: `TestAnActionRunsOnlyAtTheRootItsKeySays`,
+  `TestAnActionHeldToTheRootSaysItInItsKey`,
+  `TestATestGivenServicesIsHeldToNoRoot`,
+  `TestEveryPluginIsToldTheRootFromAnalyzeOn`,
+  `TestTheDaemonTellsEveryPluginTheRootItsGridRunsAt`,
+  `TestTheRunnerRunsNothingWhereItCannotEmptyTheTemporaryDirectory`,
+  `TestTheStacksWorkerServesTheRootAndObservationStagingSays` and the
+  stack spec of compiles on several slots leaving the same bytes. Not
+  held: a root another grid runs at serves nothing kept at this one, and
+  main's and the branches' workers must share it.
+- **An observed action is kept by what it touched.** An action that says
+  it is observed (`Action.observed`) is sent only to the workers that
+  record what it touches of its input root (`observe=v1`): every file it
+  read by content and mode, every name it looked for and did not find,
+  every directory it listed by its members and their kinds, every link.
+  It is looked up by its exact key, then among the first dozen actions
+  the workers kept under its weak key (its command, platform, instance
+  and the recorder's version) in each instance it reads, and used where
+  what the worker recorded holds of what would be staged now and the
+  grid holds every file it names under the build's own instance. A fresh
+  action is looked up neither way. Only a worker writes the Action
+  Cache, the record beside the result it keeps; the asset service keeps
+  its answers in a cache of its own. A record that cannot be read is no
+  hit, and the action runs again. A grid with no worker that records is
+  refused by name. A fetch, a shared fetch, a program and what publishes
+  are never observed. Held by: `TestAnObservedActionIsKeptByWhatItTouched`,
+  `TestAKeptObservationIsChosenAmongTheFirstDozen`,
+  `TestTheWeakKeyIsBuildbarnsAsItsDocumentSays`,
+  `TestAFreshObservedActionIsLookedForInNeitherWay`,
+  `TestAnObservationOfNoProgramOrDirectoryIsNotBelieved`,
+  `TestAnObservedActionIsRefusedWhereNoWorkerSeesWhatItTouches`,
+  `TestAnObservedActionsAnswerSaysWhatItTouched`,
+  `TestOnlyAnActionThatReadsFilesOnAWorkerIsObserved`,
+  `TestOnlyAWorkerWritesTheActionCache` and the stack spec
+  `TestAnObservedCompileIsKeptByWhatItTouched`. Not held: what an action
+  reads outside its root is kept by its command and platform alone; the
+  trust that only a worker writes the Action Cache is the grid's
+  configuration.
+- **A project only its tool can say is planned from what its tool
+  said.** An evaluation (the action kind `Evaluate`) is no step of a
+  build: it runs on the grid, observed, when a build, a run of a program
+  or a release reaches its project, and its project is planned from what
+  it left (`Plan`), which adds actions and what the project provides and
+  needs and finds no project. It is given the whole repository, less what
+  version control ignores and does not track and the untracked files
+  beneath what it excludes, and a `.git` its version control makes
+  (`vcs.History.Staged`): HEAD, the refs of HEAD's branch and the tags, a
+  config of the repository's format alone, an index of HEAD's tree with
+  zeroed stat data, and one pack of every object HEAD and the tags reach,
+  the same bytes wherever the same objects are packed; never its own
+  config, hooks, logs or index, a stash, another branch or an object
+  nothing reaches; its home is given a git config that trusts the root.
+  A git failure fails the run, naming the repository; only a directory
+  that is no repository is unversioned. A Plan's requirement of a project
+  of the same repository is held to what the worker saw the evaluation
+  read. `--only evaluate` is refused before anything runs,
+  `EVALUATION_NOT_BUILT`. Held by: the specs of
+  `build/engine/engine/evaluate/evaluations_test.go` and
+  `build/engine/pluginhost/evaluation_test.go`,
+  `TestOnlyWhatHEADAndTheTagsReachIsStaged`,
+  `TestAReferenceCloneIsStagedWholeAndAMissingObjectIsRefused`,
+  `TestWhatIsStagedIsTheSameBytesEachTime`,
+  `TestTheStagedIndexIsCleanWhereTheFilesAreHEADs`,
+  `TestAGitFailureIsSaidAndOnlyNoRepositoryIsUnversioned`,
+  `TestWhatVersionControlFailsToSayFailsTheRunAndIsAskedAgain`,
+  `TestADirectoryThatBecomesACheckoutIsEvaluatedAgain`,
+  `TestABuildOfOnlyAnEvaluationIsRefusedBeforeAnythingRuns`,
+  `TestARunAndAReleaseWorkOnWhatAPlanDeclares`,
+  `TestAWatchBuildsAgainWhenOnlyHeadMoves`,
+  `TestAWatchBuildsAgainWhenARefIsMade` and the stack specs
+  `TestAnEvaluationRunsOnAWorkerAtTheGridsRoot` and
+  `TestAPlansRequirementOfASiblingIsHeldToWhatTheWorkerSawRead`. Not
+  held: that an evaluation walks everything that decides its project's
+  closure, and which ecosystems a plugin says its Plans provide, are the
+  plugin's word; a pack is made anew for each new HEAD and tags, which
+  costs what a repack does and is not budgeted.
 - **Main reuses what branches built, and runs fresh only the actions
   that carry the version or package it, of a unit the release moves.**
   A build looks an action up in the grid's instance it is told
