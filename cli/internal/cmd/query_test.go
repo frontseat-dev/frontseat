@@ -24,6 +24,9 @@ type graphed struct {
 	buildv1alpha1connect.UnimplementedBuildServiceHandler
 	workspacev1alpha1connect.UnimplementedWorkspaceServiceHandler
 	built []*buildv1.CreateBuildRequest
+	// failed has money's evaluation fail: it is listed with why, and
+	// what ledger requires of it is unresolved for that reason.
+	failed bool
 }
 
 func component(name string) *typev1.EntityRef {
@@ -39,7 +42,17 @@ func (g *graphed) ListEntities(context.Context, *buildv1.ListEntitiesRequest) (*
 }
 
 func (g *graphed) ListProjects(context.Context, *buildv1.ListProjectsRequest) (*buildv1.ListProjectsResponse, error) {
-	return &buildv1.ListProjectsResponse{Projects: []*buildv1.Project{
+	listed := g.projects()
+	if g.failed {
+		listed[1].Requires[0].ProviderProject, listed[1].Requires[0].Unresolved = nil, "libs/money might provide it, and its evaluation failed: it exited 1"
+		listed[2].Failure, listed[2].Requires = "its evaluation //libs/money:go.evaluate failed: it exited 1", nil
+	}
+	return &buildv1.ListProjectsResponse{Projects: listed}, nil
+}
+
+// projects are the graphed daemon's projects, as it lists them.
+func (g *graphed) projects() []*buildv1.Project {
+	return []*buildv1.Project{
 		{Ref: &buildv1.ProjectRef{Repository: "platform", Root: "gateway", Plugin: "go"}, Kind: "go-module", Name: "example.com/gateway", Owner: component("gateway"), Requires: []*buildv1.ProjectRequirement{
 			{Coordinate: "go:example.com/ledger", Origin: &typev1.SourceLocation{Repository: "platform", Path: "gateway/go.mod", Line: 5}, ProviderProject: &buildv1.ProjectRef{Repository: "platform", Root: "ledger", Plugin: "go"}},
 			{Coordinate: "go:github.com/spf13/cobra", Origin: &typev1.SourceLocation{Repository: "platform", Path: "gateway/go.mod", Line: 6}, Version: "v1.9.1"},
@@ -50,7 +63,7 @@ func (g *graphed) ListProjects(context.Context, *buildv1.ListProjectsRequest) (*
 		{Ref: &buildv1.ProjectRef{Repository: "libs", Root: "money", Plugin: "go"}, Kind: "go-module", Name: "example.com/money", Owner: component("money"), Requires: []*buildv1.ProjectRequirement{
 			{Coordinate: "go:github.com/spf13/cobra", Origin: &typev1.SourceLocation{Repository: "libs", Path: "money/go.mod", Line: 3}, Version: "v1.8.0"},
 		}},
-	}}, nil
+	}
 }
 
 func (g *graphed) CreateBuild(_ context.Context, request *buildv1.CreateBuildRequest) (*buildv1.CreateBuildResponse, error) {
@@ -96,6 +109,27 @@ func TestQueryOfAnEntitySaysWhatItNeedsAndWhatNeedsIt(t *testing.T) {
 	printed, _, err = asking(t, &graphed{}, "query", "libs/")
 	if want := "  go-module example.com/money  libs/money  money\n    go:github.com/spf13/cobra  libs/money/go.mod:3 at v1.8.0\n"; err != nil || printed != want {
 		t.Errorf("query of a path: %v, printing\n%s\nwant\n%s", err, printed, want)
+	}
+}
+
+// query says of a project whose evaluation failed why, where a query of
+// the whole graph evaluated it, and of what another requires that it
+// might provide that it is unresolved, and why; the control is the same
+// workspace with nothing failed, which says neither.
+func TestQuerySaysWhyAProjectCouldNotBePlannedAndWhatIsUnresolvedByIt(t *testing.T) {
+	printed, code, err := asking(t, &graphed{failed: true}, "query", "ledger")
+	want := "ledger  platform  ledger\n  depends on money\n  needed by gateway\n" +
+		"  go-module example.com/ledger  platform/ledger\n    go:example.com/money  platform/ledger/go.mod:4  unresolved: libs/money might provide it, and its evaluation failed: it exited 1\n"
+	if err != nil || code != 0 || printed != want {
+		t.Errorf("query ledger ended %d, %v, printing\n%s\nwant\n%s", code, err, printed, want)
+	}
+	printed, _, err = asking(t, &graphed{failed: true}, "query", "libs/")
+	if want := "  go-module example.com/money  libs/money  money\n    failed: its evaluation //libs/money:go.evaluate failed: it exited 1\n"; err != nil || printed != want {
+		t.Errorf("query of a path: %v, printing\n%s\nwant\n%s", err, printed, want)
+	}
+	printed, _, err = asking(t, &graphed{}, "query", "libs/")
+	if strings.Contains(printed, "failed:") || strings.Contains(printed, "unresolved:") || err != nil {
+		t.Errorf("a query of nothing that failed says something failed: %v\n%s", err, printed)
 	}
 }
 
