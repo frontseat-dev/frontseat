@@ -708,9 +708,7 @@ the change that fixes it.
   `TestABuildOfOnlyAnEvaluationIsRefusedBeforeAnythingRuns`,
   `TestARunAndAReleaseWorkOnWhatAPlanDeclares`,
   `TestAWatchBuildsAgainWhenOnlyHeadMoves`,
-  `TestAWatchBuildsAgainWhenARefIsMade`,
-  `TestWhatAReftableRepositorysVersionControlSaidIsAskedAgainWhenARefMoves`,
-  `TestAWatchOfAReftableRepositoryWaitsOnItsRefs` and the stack specs
+  `TestAWatchBuildsAgainWhenARefIsMade` and the stack specs
   `TestAnEvaluationRunsOnAWorkerAtTheGridsRoot` and
   `TestAPlansRequirementOfASiblingIsHeldToWhatTheWorkerSawRead`. Not
   held: that an evaluation walks everything that decides its project's
