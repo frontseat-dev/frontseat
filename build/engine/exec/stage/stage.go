@@ -362,6 +362,9 @@ func of(ctx context.Context, snapshot *source.Snapshot, action plan.Action, prov
 	// given services runs in a build directory of its own, two at once,
 	// where the root is no place it has, and is refused where it names it.
 	atRoot := provisioner.Root != "" && !network
+	if action.Beside != nil && action.Declared.GetObserved() {
+		return exec.Action{}, fmt.Errorf("%s is observed and a test given services, whose runner records nothing of what it touches: it may not be observed", action.Label)
+	}
 	if action.Beside != nil && namesRoot(provisioner.Root, arguments, environment, within) {
 		return exec.Action{}, fmt.Errorf("%s names the grid's root %s, and is a test given services, which runs in a build directory of its own: it is held to no root", action.Label, provisioner.Root)
 	}

@@ -109,6 +109,11 @@ func TestATestGivenServicesIsHeldToNoRoot(t *testing.T) {
 	if _, observed := platform[exec.ObserveProperty]; observed || told != "" {
 		t.Errorf("the control: a test given services is staged on %v and told the root %q, want no observe=v1 and no root: two run at once", platform, told)
 	}
+	observed := served("-v")
+	observed.Declared.Observed = true
+	if _, _, _, err := heldAt(t, observed, fixedRoot); err == nil || !strings.Contains(err.Error(), "observed") {
+		t.Errorf("an observed test given services: %v, want it refused by name: its runner records nothing", err)
+	}
 }
 
 // An action that says it is observed is staged as observed, and carries
