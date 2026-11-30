@@ -1,0 +1,35 @@
+# What an observing worker of the grid writes of an action
+# (buildbarn.inputrootaccess, Buildbarn's input root access recording,
+# copied into third-party-proto), in Go, for the daemon alone: it reads
+# the record a worker kept of what an observed action touched, and the
+# index of a weak key. It is served by nothing, so it has messages and no
+# Connect. It is generated into the daemon's grid client
+# (build/engine/exec/reapi/recordapi); the Remote Execution API's types it
+# names are the Go its owners publish. Generated, never edited, and held
+# to what this writes now by `mise run check`. Frontseat builds it as
+# //api:buf.generate/observe, into the server, which says so in its
+# catalog file (spec.frontseat.generated).
+version: v2
+# What it writes into is its own: emptied first, so that what a proto no
+# longer gives is gone.
+clean: true
+managed:
+  enabled: true
+  override:
+    - path: buildbarn
+      file_option: go_package_prefix
+      value: github.com/frontseat-dev/frontseat/build/engine/exec/reapi/recordapi
+  disable:
+    # The copied-in protos keep the Go packages their owners publish.
+    - path: google
+      file_option: go_package_prefix
+    - path: build/bazel
+      file_option: go_package_prefix
+plugins:
+  - local: protoc-gen-go
+    out: ../build/engine/exec/reapi/recordapi
+    opt: paths=source_relative
+inputs:
+  - directory: .
+    paths:
+      - third-party-proto/buildbarn

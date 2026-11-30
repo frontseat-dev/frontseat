@@ -7,16 +7,20 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/bazelbuild/remote-apis-sdks/go/pkg/digest"
 	repb "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
+	"google.golang.org/protobuf/types/known/emptypb"
 
 	"github.com/frontseat-dev/frontseat/build/engine/exec"
 	"github.com/frontseat-dev/frontseat/build/engine/exec/reapi"
 	"github.com/frontseat-dev/frontseat/build/engine/exec/reapi/reapitest"
+	"github.com/frontseat-dev/frontseat/build/engine/exec/reapi/recordapi/buildbarn/inputrootaccess"
 )
 
 // compiling is an observed action given two files, of which it reads
@@ -43,77 +47,109 @@ func hashOf(content string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// seeing has the grid keep, under an instance, a result of an action of
-// the observed action's weak key, as an observing worker writes it, whose
-// record is the lines given after its first; it returns the result's
-// key. The index of the weak key lists the keys kept so far.
+// candidate is a result an observing worker kept of an action of the
+// observed action's weak key: its record, and how it is kept.
+type candidate struct {
+	record *inputrootaccess.Record
+	// result is the result kept, what the record's reference is added to.
+	result *repb.ActionResult
+	// otherWeak is whether its reference names another weak key, of the
+	// same size, than the one it is indexed under.
+	otherWeak bool
+	// letGo is whether the grid's storage let go of its record.
+	letGo bool
+}
+
+// seeing has the grid keep, under an instance, results of actions of the
+// observed action's weak key as observing workers write them, and the
+// index of the weak key, which lists them in the order they were kept.
 type seeing struct {
 	grid  *reapitest.Keeping
 	index map[string][]*repb.Digest
 }
 
-func (s *seeing) kept(t *testing.T, instance string, action exec.Action, result *repb.ActionResult, header string, lines ...string) {
+func (s *seeing) kept(t *testing.T, instance string, action exec.Action, c candidate) {
 	t.Helper()
-	record := s.grid.Holds([]byte(strings.Join(append([]string{header}, lines...), "\n") + "\n"))
-	named, err := proto.Marshal(record)
+	weak, err := exec.WeakDigest(action, instance, exec.ObserveVersion)
 	if err != nil {
 		t.Fatal(err)
 	}
+	encoded, err := proto.Marshal(c.record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := digest.NewFromBlob(encoded).ToProto()
+	if !c.letGo {
+		record = s.grid.Holds(encoded)
+	}
+	said := &repb.Digest{Hash: weak.Hash, SizeBytes: weak.Size}
+	if c.otherWeak {
+		said = &repb.Digest{Hash: hashOf("another"), SizeBytes: weak.Size}
+	}
+	result := c.result
 	if result == nil {
 		result = &repb.ActionResult{}
 	}
-	result.ExecutionMetadata = &repb.ExecutedActionMetadata{AuxiliaryMetadata: []*anypb.Any{{TypeUrl: reapi.RecordType, Value: named}}}
+	result.ExecutionMetadata = &repb.ExecutedActionMetadata{AuxiliaryMetadata: []*anypb.Any{anyOf(t, &inputrootaccess.RecordReference{RecordDigest: record, WeakKeyDigest: said})}}
 	key := s.grid.Holds(fmt.Appendf(nil, "an action of the weak key, %d", len(s.index[instance])))
 	s.grid.Keep(instance, key.GetHash(), result)
 	if s.index == nil {
 		s.index = map[string][]*repb.Digest{}
 	}
 	s.index[instance] = append(s.index[instance], key)
-	index := &repb.ActionResult{}
-	for i, each := range s.index[instance] {
-		index.OutputFiles = append(index.OutputFiles, &repb.OutputFile{Path: fmt.Sprint(i), Digest: each})
-	}
-	weak, err := exec.WeakDigest(action, instance, exec.ObserveVersion)
-	if err != nil {
-		t.Fatal(err)
-	}
+	index := &repb.ActionResult{ExecutionMetadata: &repb.ExecutedActionMetadata{AuxiliaryMetadata: []*anypb.Any{anyOf(t, &inputrootaccess.WeakIndex{ActionDigests: s.index[instance]})}}}
 	s.grid.Keep(instance, weak.Hash, index)
 }
 
-const told = `{"recorder":"v1","program":"bin/compile","directory":"."}`
+// anyOf is a message as auxiliary metadata holds it.
+func anyOf(t *testing.T, message proto.Message) *anypb.Any {
+	t.Helper()
+	held, err := anypb.New(message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return held
+}
 
-// readOf is the line of a record that says the action read read.txt as
-// it held content.
-func readOf(content string) string {
-	return fmt.Sprintf(`{"path":"read.txt","kind":"file","digest":"%s/%d"}`, hashOf(content), len(content))
+// fileOf is a lookup that found a file holding content.
+func fileOf(at, content string) *inputrootaccess.Lookup {
+	return &inputrootaccess.Lookup{Path: at, Result: &inputrootaccess.Lookup_File_{File: &inputrootaccess.Lookup_File{
+		Digest: &repb.Digest{Hash: hashOf(content), SizeBytes: int64(len(content))}}}}
+}
+
+// readAs is a record of an action that read read.txt as it held content.
+func readAs(content string) *inputrootaccess.Record {
+	return &inputrootaccess.Record{Lookups: []*inputrootaccess.Lookup{fileOf("read.txt", content)}}
 }
 
 // An observed action whose exact key the grid kept nothing of is found
 // among what was seen of actions of its weak key: a file it did not
-// read changed, and nothing is run. A file it read changed, and it is
-// run; so is one whose record does not say its program, and one whose
-// result names a file the grid does not hold. The control is the same
-// action not observed, which is run.
+// read changed, and nothing is run. It is run where a file it read
+// changed; where the reference of the result it is found by names
+// another weak key; where the grid's storage let go of the record; where
+// the record holds what an input root cannot; and where the result names
+// a file the grid does not hold. The control is the same action not
+// observed, which is run.
 func TestAnObservedActionIsFoundByWhatItWasSeenToRead(t *testing.T) {
+	other := &inputrootaccess.Record{Lookups: []*inputrootaccess.Lookup{fileOf("read.txt", "read"),
+		{Path: "fifo", Result: &inputrootaccess.Lookup_Other{Other: &emptypb.Empty{}}}}}
 	for name, c := range map[string]struct {
-		read     string
-		header   string
-		result   *repb.ActionResult
-		observed bool
-		found    bool
+		candidate
+		observed, found bool
 	}{
-		"a file it did not read changed":          {"read", told, nil, true, true},
-		"a file it read changed":                  {"was", told, nil, true, false},
-		"its record says no program":              {"read", `{"recorder":"v1","program":"","directory":"."}`, nil, true, false},
-		"its record is of another recorder":       {"read", `{"recorder":"v2","program":"bin/compile","directory":"."}`, nil, true, false},
-		"its result names a file the grid lacks":  {"read", told, &repb.ActionResult{OutputFiles: []*repb.OutputFile{{Path: "out", Digest: &repb.Digest{Hash: hashOf("not held"), SizeBytes: 8}}}}, true, false},
-		"the control: the action is not observed": {"read", told, nil, false, false},
+		"a file it did not read changed":             {candidate{record: readAs("read")}, true, true},
+		"a file it read changed":                     {candidate{record: readAs("was")}, true, false},
+		"its reference names another weak key":       {candidate{record: readAs("read"), otherWeak: true}, true, false},
+		"the grid let go of its record":              {candidate{record: readAs("read"), letGo: true}, true, false},
+		"its record holds what an input root cannot": {candidate{record: other}, true, false},
+		"its result names a file the grid lacks":     {candidate{record: readAs("read"), result: &repb.ActionResult{OutputFiles: []*repb.OutputFile{{Path: "out", Digest: &repb.Digest{Hash: hashOf("not held"), SizeBytes: 8}}}}}, true, false},
+		"the control: the action is not observed":    {candidate{record: readAs("read")}, false, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			grid := &reapitest.Keeping{}
 			daemon := served(t, grid)("frontseat/b")
 			action := compiling(t, map[string]string{"read.txt": "read", "other.txt": "changed"})
-			(&seeing{grid: grid}).kept(t, "frontseat/b", action, c.result, c.header, readOf(c.read))
+			(&seeing{grid: grid}).kept(t, "frontseat/b", action, c.candidate)
 			action.Observed = c.observed
 			got := executed(t, daemon, action)
 			_, ran, _ := grid.Asked()
@@ -147,7 +183,7 @@ func TestWhatWasSeenIsLookedForAmongTheFirstDozen(t *testing.T) {
 				if i == c.holding {
 					content = "read"
 				}
-				kept.kept(t, instance, action, nil, told, readOf(content))
+				kept.kept(t, instance, action, candidate{record: readAs(content)})
 			}
 			got := executed(t, daemon, action)
 			_, ran, _ := grid.Asked()
@@ -158,15 +194,16 @@ func TestWhatWasSeenIsLookedForAmongTheFirstDozen(t *testing.T) {
 	}
 }
 
-// An observed action found once is found again, from what was
-// remembered of its record and its root, each by its digest. The control
-// is another root, whose directory the action listed holds more, which
-// is decided anew and does not hold.
+// An observed action found once is found again. The control is another
+// root, whose directory the action listed holds more, which does not
+// hold.
 func TestAnObservedActionIsLookedUpAgainFromWhatWasRemembered(t *testing.T) {
 	grid := &reapitest.Keeping{}
 	daemon := served(t, grid)("frontseat/b")
 	action := compiling(t, map[string]string{"read.txt": "read"})
-	(&seeing{grid: grid}).kept(t, "frontseat/b", action, nil, told, readOf("read"), `{"path":"","kind":"directory","members":[{"name":"read.txt","kind":"file"}]}`)
+	record := readAs("read")
+	record.Listings = []*inputrootaccess.Listing{{Path: "", Entries: []*inputrootaccess.Listing_Entry{{Name: "read.txt", Type: inputrootaccess.Listing_FILE}}}}
+	(&seeing{grid: grid}).kept(t, "frontseat/b", action, candidate{record: record})
 	for range 2 {
 		if got := executed(t, daemon, action); !got.Cached {
 			t.Fatal("an observed action whose record holds was run")
@@ -200,33 +237,53 @@ func TestAnObservedActionTheGridHasNoWorkerForIsRefusedByName(t *testing.T) {
 	}
 }
 
-// A record is read strictly: a line it does not know, a path that leaves
-// the root, a digest that is none, or a field it does not know is an
-// error. The control is a record of each thing a worker writes.
+// A record is read strictly: a lookup or a listing of what an input root
+// cannot hold, a path that leaves the root, a file of no digest, or an
+// entry that is a path is an error. The control is a record of each
+// thing a worker writes, read as Buildbarn's document says: a symbolic
+// link as a link, a directory looked up as one, a listing by each
+// entry's kind, an empty directory listing none.
 func TestARecordIsReadStrictly(t *testing.T) {
-	control := strings.Join([]string{told, readOf("read"),
-		`{"path":"missing","kind":"absent"}`,
-		`{"path":"link","kind":"link","target":"read.txt"}`,
-		fmt.Sprintf(`{"path":"tools","kind":"directory","digest":"%s/12"}`, hashOf("tools")),
-		`{"path":"","kind":"directory","members":[{"name":"read.txt","kind":"file"},{"name":"tools","kind":"directory"}]}`}, "\n")
-	read, err := reapi.Parse([]byte(control))
+	entry := func(name string, kind inputrootaccess.Listing_Type) *inputrootaccess.Listing_Entry {
+		return &inputrootaccess.Listing_Entry{Name: name, Type: kind}
+	}
+	control := &inputrootaccess.Record{
+		Lookups: []*inputrootaccess.Lookup{
+			fileOf("read.txt", "read"),
+			{Path: "missing", Result: &inputrootaccess.Lookup_Absent{Absent: &emptypb.Empty{}}},
+			{Path: "link", Result: &inputrootaccess.Lookup_Symlink_{Symlink: &inputrootaccess.Lookup_Symlink{Target: "read.txt"}}},
+			{Path: "tools", Result: &inputrootaccess.Lookup_Directory{Directory: &emptypb.Empty{}}},
+		},
+		Listings: []*inputrootaccess.Listing{
+			{Path: "", Entries: []*inputrootaccess.Listing_Entry{entry("link", inputrootaccess.Listing_SYMLINK), entry("read.txt", inputrootaccess.Listing_FILE), entry("tools", inputrootaccess.Listing_DIRECTORY)}},
+			{Path: "tools"},
+		},
+	}
+	read, err := reapi.Observed(control)
 	if err != nil {
 		t.Fatalf("the control: %v", err)
 	}
-	if read.Files["read.txt"].Digest.Hash != hashOf("read") || len(read.Absent) != 1 || read.Links["link"] != "read.txt" || read.Directories["tools"].Size != 12 || len(read.Listings[""]) != 2 || read.Program != "bin/compile" {
-		t.Errorf("the control was read as %+v", read)
+	want := exec.Observation{
+		Files:       map[string]exec.Entry{"read.txt": {Digest: exec.Digest{Hash: hashOf("read"), Size: 4}}},
+		Absent:      []string{"missing"},
+		Links:       map[string]string{"link": "read.txt"},
+		Directories: []string{"tools"},
+		Listings:    map[string][]exec.Member{"": {{Name: "link", Kind: exec.Link}, {Name: "read.txt", Kind: exec.File}, {Name: "tools", Kind: exec.Directory}}, "tools": {}},
 	}
-	for name, line := range map[string]string{
-		"a kind it does not know":   `{"path":"x","kind":"socket"}`,
-		"a path that leaves":        `{"path":"../x","kind":"absent"}`,
-		"a path from the top":       `{"path":"/x","kind":"absent"}`,
-		"a digest that is none":     `{"path":"x","kind":"file","digest":"abc/3"}`,
-		"a field it does not know":  `{"path":"x","kind":"absent","more":1}`,
-		"a member of no kind known": `{"path":"","kind":"directory","members":[{"name":"x","kind":"pipe"}]}`,
-		"a member that is a path":   `{"path":"","kind":"directory","members":[{"name":"x/y","kind":"file"}]}`,
-		"two objects on a line":     `{"path":"x","kind":"absent"}{"path":"y","kind":"absent"}`,
+	if !reflect.DeepEqual(read, want) {
+		t.Errorf("the control was read as %+v, want %+v", read, want)
+	}
+	for name, record := range map[string]*inputrootaccess.Record{
+		"a lookup of another kind":   {Lookups: []*inputrootaccess.Lookup{{Path: "x", Result: &inputrootaccess.Lookup_Other{Other: &emptypb.Empty{}}}}},
+		"a lookup of nothing said":   {Lookups: []*inputrootaccess.Lookup{{Path: "x"}}},
+		"a path that leaves":         {Lookups: []*inputrootaccess.Lookup{fileOf("../x", "x")}},
+		"a path from the top":        {Lookups: []*inputrootaccess.Lookup{fileOf("/x", "x")}},
+		"a file of no digest":        {Lookups: []*inputrootaccess.Lookup{{Path: "x", Result: &inputrootaccess.Lookup_File_{File: &inputrootaccess.Lookup_File{}}}}},
+		"a listing of another kind":  {Listings: []*inputrootaccess.Listing{{Path: "", Entries: []*inputrootaccess.Listing_Entry{entry("x", inputrootaccess.Listing_OTHER)}}}},
+		"an entry that is a path":    {Listings: []*inputrootaccess.Listing{{Path: "", Entries: []*inputrootaccess.Listing_Entry{entry("x/y", inputrootaccess.Listing_FILE)}}}},
+		"a listing that leaves root": {Listings: []*inputrootaccess.Listing{{Path: ".."}}},
 	} {
-		if _, err := reapi.Parse([]byte(told + "\n" + line)); err == nil {
+		if _, err := reapi.Observed(record); err == nil {
 			t.Errorf("a record with %s was read", name)
 		}
 	}
