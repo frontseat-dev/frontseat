@@ -132,7 +132,7 @@ fn an_evaluation_is_observed_given_the_whole_repository_and_leaves_what_it_print
     let evaluate = Action::new(kinds::EVALUATE, Command::new(["dotnet", "msbuild"]))
         .evaluate()
         .printed()
-        .inputs([Input::whole_repository(["app/bin", "app/obj"])]);
+        .inputs([Input::whole_repository()]);
     assert!(evaluate.observed);
     assert!(evaluate.as_evaluation().is_some_and(|e| e.stdout));
     let reactor = Action::new(kinds::EVALUATE, Command::new(["mvn", "-o"]))

@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"path"
 	"slices"
 	"strings"
@@ -62,10 +61,9 @@ func (p planning) ask(ctx context.Context, plugin *pluginhost.Plugin, view repos
 	return again, err
 }
 
-// whole is the input of the whole repository, less the directories
-// where the build makes what a checkout may hold a stale copy of.
-func whole(excluded ...string) *pluginv1.Input {
-	return &pluginv1.Input{Kind: &pluginv1.Input_Repository{Repository: &pluginv1.WholeRepository{Exclude: excluded}}}
+// whole is the input of the whole repository.
+func whole() *pluginv1.Input {
+	return &pluginv1.Input{Kind: &pluginv1.Input_Repository{Repository: &pluginv1.WholeRepository{}}}
 }
 
 // coordinate is the coordinate a project of these workspaces is
@@ -98,7 +96,7 @@ func dotnet(root, name string, evaluation bool) *pluginv1.Project {
 		project.Actions = append(project.Actions, &pluginv1.Action{
 			Name:    "evaluate",
 			Command: &pluginv1.Command{Arguments: []string{"dotnet", "msbuild", root + ".csproj", "-getProperty:TargetPath", "-getItem:Compile;ProjectReference;PackageReference"}},
-			Inputs:  []*pluginv1.Input{whole(root+"/bin", root+"/obj"), pluginhosttest.OutputInput("fetch")},
+			Inputs:  []*pluginv1.Input{whole(), pluginhosttest.OutputInput("fetch")},
 			Tools:   []string{"dotnet"},
 			Kind:    &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Stdout: true}},
 		})
@@ -130,7 +128,7 @@ func compile(root string, arguments []string, inputs ...*pluginv1.Input) *plugin
 		Name:     "compile",
 		Observed: true,
 		Command:  &pluginv1.Command{Arguments: append([]string{"dotnet", "build", "--no-restore"}, arguments...)},
-		Inputs:   append([]*pluginv1.Input{whole(root+"/bin", root+"/obj"), pluginhosttest.OutputInput("fetch")}, inputs...),
+		Inputs:   append([]*pluginv1.Input{whole(), pluginhosttest.OutputInput("fetch")}, inputs...),
 		Outputs:  []*pluginv1.Output{{Path: "bin/"}},
 		Tools:    []string{"dotnet"},
 		Kind:     &pluginv1.Action_Build{Build: &pluginv1.Build{}},
@@ -234,23 +232,11 @@ var files = map[string]string{
 	"app/pom.xml":            "<project/>\n",
 	"lib/pom.xml":            "<project/>\n",
 	"web/package.json":       "{}\n",
-	".git/HEAD":              "ref: refs/heads/main\n",
-	"scratch/notes.txt":      "an untracked file the repository does not ignore\n",
+	"scratch/notes.txt":      "a file no project names\n",
 }
 
-// trackedFiles is a workspace whose version control says which of its
-// files it tracks: these, all but what a build left.
-type trackedFiles struct {
-	*counted
-	untracked map[string]bool
-}
-
-func (f trackedFiles) Tracked(_ context.Context, _, file string) (bool, error) {
-	return !f.untracked[file], nil
-}
-
-// workspaceOf is the workspace of files, its builds' leftovers untracked.
-func workspaceOf(more map[string]string) trackedFiles {
+// workspaceOf is the workspace of files, and more.
+func workspaceOf(more map[string]string) *counted {
 	all := map[string]string{}
 	for at, content := range files {
 		all[at] = content
@@ -258,7 +244,7 @@ func workspaceOf(more map[string]string) trackedFiles {
 	for at, content := range more {
 		all[at] = content
 	}
-	return trackedFiles{counted: &counted{files: all}, untracked: map[string]bool{"app/bin/App.dll": true, "app/out/stale.dll": true, "lib/bin/Lib.dll": true, "scratch/notes.txt": true}}
+	return &counted{files: all}
 }
 
 // evaluatedIn is src, whose plugins found projects, by plugin, evaluated,
@@ -387,11 +373,10 @@ func TestAProjectIsPlannedFromWhatItsEvaluationLeft(t *testing.T) {
 // An evaluation is given the whole repository, with its content: what an
 // Exists-guarded import above the project names, what a wildcard include
 // beyond it selects, a file whose content a property function reads, and
-// every other file, untracked ones the repository does not ignore among
-// them, and its .git, as GitVersioning reads HEAD; it is kept by what it
-// reads of them. Left out are
-// what an action leaves and the untracked files beneath what it
-// excludes, a developer's own stale build. The fetch it reads reads its
+// every other file, one no project names and a build's leftover no
+// action declares among them, as every other action sees the
+// repository; it is kept by what it reads of them. Left out is what an
+// action leaves. The fetch it reads reads its
 // lock and what restoring reads. The control is a compile, given what it
 // names alone.
 func TestAnEvaluationIsGivenTheWholeRepositoryAndItsFetchTheLock(t *testing.T) {
@@ -399,12 +384,12 @@ func TestAnEvaluationIsGivenTheWholeRepositoryAndItsFetchTheLock(t *testing.T) {
 	if len(out.Evaluations) != 1 {
 		t.Fatalf("the evaluations are %v, want the app's", labels(out.Evaluations))
 	}
-	for _, file := range []string{"Directory.Build.props", "version.json", "shared/Extra.cs", "README.md", "app/app.csproj", "app/Program.cs", "lib/Lib.cs", ".git/HEAD", "scratch/notes.txt"} {
+	for _, file := range []string{"Directory.Build.props", "version.json", "shared/Extra.cs", "README.md", "app/app.csproj", "app/Program.cs", "lib/Lib.cs", "scratch/notes.txt", "app/bin/App.dll"} {
 		if !given(out.Evaluations[0], file) {
 			t.Errorf("the evaluation is not given %s, a file of its repository", file)
 		}
 	}
-	for _, file := range []string{"lib/bin/Lib.dll", "app/bin/App.dll"} {
+	for _, file := range []string{"lib/bin/Lib.dll"} {
 		if given(out.Evaluations[0], file) {
 			t.Errorf("the evaluation is given %s from the checkout, where a build left it", file)
 		}
@@ -663,7 +648,7 @@ func TestOneEvaluationCoversTheProjectsOfAReactor(t *testing.T) {
 		}
 		root := &pluginv1.Project{Root: "", Kind: "maven-reactor", Name: "reactor", Manifest: "pom.xml", Actions: []*pluginv1.Action{
 			{Name: "fetch", Command: &pluginv1.Command{Arguments: []string{"mvn", "dependency:go-offline"}}, Inputs: []*pluginv1.Input{pluginhost.SourceInput("**/pom.xml")}, Outputs: []*pluginv1.Output{{Path: "~/.m2/repository/"}}, Kind: &pluginv1.Action_Fetch{Fetch: &pluginv1.Fetch{}}},
-			{Name: "evaluate", Command: &pluginv1.Command{Arguments: []string{"mvn", "-o", "io.mojo:graph"}}, Inputs: []*pluginv1.Input{whole("target", "app/target", "lib/target"), pluginhosttest.OutputInput("fetch")}, Outputs: outputs, Kind: &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Covers: coverage}}},
+			{Name: "evaluate", Command: &pluginv1.Command{Arguments: []string{"mvn", "-o", "io.mojo:graph"}}, Inputs: []*pluginv1.Input{whole(), pluginhosttest.OutputInput("fetch")}, Outputs: outputs, Kind: &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Covers: coverage}}},
 		}}
 		module := func(dir, name string) *pluginv1.Project {
 			return &pluginv1.Project{Root: dir, Kind: "maven-module", Name: name, Manifest: dir + "/pom.xml", Provides: []*pluginv1.Provision{{Coordinate: coordinate(name)}}}
@@ -717,7 +702,7 @@ func TestOneEvaluationCoversTheProjectsOfAReactor(t *testing.T) {
 // declares one further evaluation and then plans.
 func TestAPlanMayDeclareFurtherEvaluationsUntilNoneIsNew(t *testing.T) {
 	further := func(command string, covers ...*pluginv1.Coverage) *pluginv1.Action {
-		return &pluginv1.Action{Name: "evaluate/tests", Command: &pluginv1.Command{Arguments: []string{"dotnet", "msbuild", command}}, Inputs: []*pluginv1.Input{whole("app/bin", "app/obj")}, Kind: &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Stdout: true, Covers: covers}}}
+		return &pluginv1.Action{Name: "evaluate/tests", Command: &pluginv1.Command{Arguments: []string{"dotnet", "msbuild", command}}, Inputs: []*pluginv1.Input{whole()}, Kind: &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Stdout: true, Covers: covers}}}
 	}
 	for name, c := range map[string]struct {
 		plan   func(round int) *pluginv1.PlanResponse
@@ -766,7 +751,7 @@ func TestAPlanMayDeclareFurtherEvaluationsUntilNoneIsNew(t *testing.T) {
 // Analyze declared.
 func TestAPlanDeclaresTheFetchOfWhatItsProjectRestores(t *testing.T) {
 	packages := &pluginv1.Action{Name: "fetch/packages", Command: &pluginv1.Command{Arguments: []string{"dotnet", "restore", "--locked-mode"}}, Inputs: []*pluginv1.Input{pluginhost.SourceInput("app.csproj"), pluginhost.SourceInput("packages.lock.json"), pluginhost.SourceInput("../lib/lib.csproj")}, Outputs: []*pluginv1.Output{{Path: "~/.nuget/packages/"}}, Kind: &pluginv1.Action_Fetch{Fetch: &pluginv1.Fetch{}}}
-	restored := &pluginv1.Action{Name: "evaluate/restored", Command: &pluginv1.Command{Arguments: []string{"dotnet", "msbuild", "-graph", "-getItem:Compile"}}, Inputs: []*pluginv1.Input{whole("app/bin", "app/obj"), pluginhosttest.OutputInput("fetch/packages")}, Kind: &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Stdout: true}}}
+	restored := &pluginv1.Action{Name: "evaluate/restored", Command: &pluginv1.Command{Arguments: []string{"dotnet", "msbuild", "-graph", "-getItem:Compile"}}, Inputs: []*pluginv1.Input{whole(), pluginhosttest.OutputInput("fetch/packages")}, Kind: &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Stdout: true}}}
 	round := 0
 	out, fake, _ := evaluated(t, func(asked *pluginv1.PlanRequest) *pluginv1.PlanResponse {
 		round++
@@ -872,83 +857,6 @@ func TestAnEvaluationThatLeavesTooMuchFailsByName(t *testing.T) {
 		}
 		if err == nil || !strings.Contains(err.Error(), "app") || !strings.Contains(err.Error(), "64 MiB") || len(*asked) != 0 {
 			t.Errorf("an evaluation of %d bytes: %v, Plan asked %d times; want it refused naming app and 64 MiB, and Plan asked nothing", size, err, len(*asked))
-		}
-	}
-}
-
-// A directory an evaluation excludes leaves out only what version
-// control does not track beneath it: a stale, untracked build is left
-// out, and a tracked file there is source, given as any other. Where
-// what is tracked cannot be told, as of an archive, the excluded
-// directories are left out whole. The control is the same workspace
-// with nothing excluded, where both are given.
-func TestAnExcludedDirectoryLeavesOutOnlyWhatIsNotTracked(t *testing.T) {
-	for name, c := range map[string]struct {
-		src     Source
-		exclude bool
-		given   map[string]bool
-		refused bool
-	}{
-		"app/bin excluded":               {workspaceOf(map[string]string{"app/bin/Keep.props": "<Project/>\n"}), true, map[string]bool{"app/bin/Keep.props": true, "app/bin/App.dll": false}, false},
-		"what is tracked cannot be told": {workspaceOf(map[string]string{"app/bin/Keep.props": "<Project/>\n"}).counted, true, map[string]bool{"app/bin/Keep.props": false, "app/bin/App.dll": false}, false},
-		"the control: nothing excluded":  {workspaceOf(map[string]string{"app/bin/Keep.props": "<Project/>\n"}), false, map[string]bool{"app/bin/Keep.props": true, "app/bin/App.dll": true}, false},
-	} {
-		app := dotnet("app", "App", true)
-		if !c.exclude {
-			app.Actions[1].Inputs[0] = whole()
-		}
-		out, _, _, err := evaluatedIn(t, c.src, compiles, map[string][]*pluginv1.Project{evaluating: {app}})
-		if c.refused {
-			if err == nil || !strings.Contains(err.Error(), "tracked") {
-				t.Errorf("%s: %v, want it refused, naming the repository", name, err)
-			}
-			continue
-		}
-		if err != nil || len(out.Evaluations) != 1 {
-			t.Errorf("%s: not evaluated: %v", name, err)
-			continue
-		}
-		for file, want := range c.given {
-			if got := given(out.Evaluations[0], file); got != want {
-				t.Errorf("%s: the evaluation is given %s: %v, want %v", name, file, got, want)
-			}
-		}
-	}
-}
-
-// What a Plan says its project's actions leave is excluded from what its
-// evaluation is given too, by the same rule: where that held an
-// untracked file the evaluation was given, the evaluation is run again
-// without it, until nothing more is left out, and a tracked file there
-// stays source. The control is a Plan whose actions leave only what was
-// excluded already, evaluated once.
-func TestAnEvaluationIsRunAgainWithoutWhatItsPlansActionsLeave(t *testing.T) {
-	for name, c := range map[string]struct {
-		leaves string
-		rounds int
-	}{
-		"out/, which held a stale build": {"out/", 2},
-		"the control: bin/, excluded":    {"bin/", 1},
-	} {
-		out, fake, _, err := evaluatedIn(t, workspaceOf(map[string]string{"app/out/Keep.props": "<Project/>\n"}), func(*pluginv1.PlanRequest) *pluginv1.PlanResponse {
-			action := compile("app", nil)
-			action.Outputs = []*pluginv1.Output{{Path: c.leaves}}
-			return &pluginv1.PlanResponse{Actions: []*pluginv1.Action{action}}
-		}, map[string][]*pluginv1.Project{evaluating: {dotnet("app", "App", true)}})
-		if err != nil {
-			t.Fatalf("%s: not evaluated: %v", name, err)
-		}
-		grid, err := plansApp(t, fake, &out, map[model.Label]Evaluated{label("app", "evaluate"): evaluatedOf("{}")})
-		if err != nil || len(grid.rounds) != c.rounds {
-			t.Errorf("%s: %v, evaluated %v, want %d rounds", name, err, grid.labelled(), c.rounds)
-			continue
-		}
-		last := grid.rounds[len(grid.rounds)-1][0]
-		if given(last, "app/out/stale.dll") == (c.rounds == 2) {
-			t.Errorf("%s: the last evaluation is given app/out/stale.dll: %v", name, given(last, "app/out/stale.dll"))
-		}
-		if !given(last, "app/out/Keep.props") {
-			t.Errorf("%s: the last evaluation is not given app/out/Keep.props, which version control tracks", name)
 		}
 	}
 }
@@ -1103,29 +1011,3 @@ func TestARunAndAReleaseWorkOnWhatAPlanDeclares(t *testing.T) {
 	}
 }
 
-// What an action given the whole repository leaves out beneath a
-// directory it excludes, where version control tracks one file there,
-// is a set of the files it does not track (pattern.Group.Except): its
-// patterns are as many however many files are left out, so that what is
-// given is decided at a lookup a file. The control is the one tracked
-// file, which is given.
-func TestWhatIsLeftOutOfAnExcludedDirectoryIsASet(t *testing.T) {
-	patternsOf := func(untracked int) pattern.Group {
-		w := &wholeRepository{tracking: true, untracked: map[string]bool{}}
-		w.files = append(w.files, "app/out/.keep")
-		for i := range untracked {
-			file := fmt.Sprintf("app/out/stale-%05d.dll", i)
-			w.files = append(w.files, file)
-			w.untracked[file] = true
-		}
-		slices.Sort(w.files)
-		return w.group([]string{"app/out"})
-	}
-	few, many := patternsOf(10), patternsOf(10000)
-	if len(many.Patterns) != len(few.Patterns) || len(many.Except) != 10000 {
-		t.Errorf("leaving out 10000 files takes %d patterns and %d excepted, 10 files %d patterns; want as many patterns", len(many.Patterns), len(many.Except), len(few.Patterns))
-	}
-	if many.Accepts("app/out/stale-04242.dll") || !many.Accepts("app/out/.keep") {
-		t.Errorf("an untracked file is given, or the control, the tracked one, is not")
-	}
-}

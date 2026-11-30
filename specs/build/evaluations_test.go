@@ -179,25 +179,3 @@ func TestAPlansRequirementOfASiblingIsHeldToWhatTheWorkerSawRead(t *testing.T) {
 		})
 	}
 }
-
-// An observed compile given the whole of its repository runs git there
-// as in a checkout of HEAD: git describe says the tag, clean where the
-// files are HEAD's, and dirty where a tracked file differs. The control
-// is the same compile after a tracked file is changed and not committed.
-func TestGitInAnActionGivenTheWholeRepositoryIsCleanWhereItsFilesAreHEADs(t *testing.T) {
-	t.Parallel()
-	spec := newScenario(t)
-	workspace := evaluatingWorkspace(spec)
-	workspace.write("app/evaluating.txt", "run git describe --tags --dirty # "+nonce(spec)+"\n")
-	workspace.write("app/a.txt", "a\n")
-	workspace.write(".gitignore", "out/\n")
-	for _, args := range [][]string{{"init", "--quiet", "--initial-branch", "main"}, {"add", "--all"}, {"-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "--quiet", "-m", "first"}, {"tag", "v1"}} {
-		spec.git(workspace.directory, args...)
-	}
-	const compile = "//app:evaluating.compile"
-	clean := workspace.build(of("app/")).succeeded()
-	spec.Expect(strings.TrimSpace(clean.printed(compile))).To(Equal("v1"), clean.diagnostics())
-	workspace.write("app/a.txt", "a, changed\n")
-	dirty := workspace.build(of("app/")).succeeded()
-	spec.Expect(strings.TrimSpace(dirty.printed(compile))).To(Equal("v1-dirty"), dirty.diagnostics())
-}

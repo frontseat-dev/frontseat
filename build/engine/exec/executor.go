@@ -166,12 +166,6 @@ type Copy struct {
 	// Files are the files, as paths relative to From. Each sits at the
 	// same path in the directory it is copied to.
 	Files []string
-	// Kept says its files lie outside every repository and are never
-	// written again once made, as the pack of a repository's objects the
-	// daemon makes of it: they are not held to what the run read
-	// (Action.Files), and what each holds is read once for the daemon's
-	// life, by its path.
-	Kept bool
 }
 
 // Written is a file written for an action.

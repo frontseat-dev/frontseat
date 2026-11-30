@@ -76,9 +76,6 @@ type Grid struct {
 	// after the client's own.
 	reads []string
 	files filemetadata.Cache
-	// unchanging is what each file of a copy that is never written again holds
-	// (exec.Copy.Kept), read once by its path.
-	unchanging filemetadata.Cache
 	// access is how the grid is asked: its token's file is named where
 	// the grid stops admitting the daemon.
 	access access.Config
@@ -137,7 +134,7 @@ func Dial(ctx context.Context, config Config) (*Grid, error) {
 	// and a digest remembered by a file's path would be sent for the file
 	// after it changed: the build would be of source that is no longer
 	// there.
-	return &Grid{client: c, reads: slices.Clone(config.Reads), files: filemetadata.NewNoopCache(), unchanging: filemetadata.NewSingleFlightCache(), access: config.Access, log: config.Log, told: make([]bool, len(config.Reads))}, nil
+	return &Grid{client: c, reads: slices.Clone(config.Reads), files: filemetadata.NewNoopCache(), access: config.Access, log: config.Log, told: make([]bool, len(config.Reads))}, nil
 }
 
 // nothing is the digest of bytes that are no Action message, and so of
@@ -755,11 +752,7 @@ func (g *Grid) rootAt(ctx context.Context, action exec.Action, depth int) (diges
 		held[at] = each
 	}
 	for _, at := range keys(action.Copies) {
-		read := files
-		if action.Copies[at].Kept {
-			read = g.unchanging
-		}
-		copied, more, _, err := g.client.ComputeMerkleTree(ctx, action.Copies[at].From, "", "", &command.InputSpec{Inputs: action.Copies[at].Files}, read)
+		copied, more, _, err := g.client.ComputeMerkleTree(ctx, action.Copies[at].From, "", "", &command.InputSpec{Inputs: action.Copies[at].Files}, files)
 		if err != nil {
 			return digest.Digest{}, nil, fmt.Errorf("reapi: %s: what it is handed at %s: %w", action.Label, at, said(err))
 		}

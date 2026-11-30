@@ -185,14 +185,6 @@ func of(ctx context.Context, snapshot *source.Snapshot, action plan.Action, prov
 		}
 		written[at] = exec.Written{Content: file.GetContent(), Executable: file.GetExecutable()}
 	}
-	// An action given the whole of its repository is given its .git,
-	// made to hold no credential and run nothing (gitOf).
-	var gitDirectories []string
-	if action.GivenWholeRepository() && !action.IsShared() {
-		if inputs, gitDirectories, err = gitOf(ctx, snapshot, action, inputs, written, copies); err != nil {
-			return exec.Action{}, fmt.Errorf("%s: its repository's .git: %w", action.Label, err)
-		}
-	}
 	// Nothing written is put where a file of the source is: one would
 	// replace the other without a word.
 	for _, input := range inputs {
@@ -362,8 +354,9 @@ func of(ctx context.Context, snapshot *source.Snapshot, action plan.Action, prov
 		within[SourceVariable] = filepath.ToSlash(up)
 	}
 	// An action held to the grid's root (provisioner.Root), being
-	// observed or naming the root or its temporary directory, says it in its platform, so in its key,
-	// and the confiner is told it, to run it nowhere else. A test given
+	// observed or naming the root or its temporary directory, says it in
+	// its platform, so in its key, and the confiner is told it, to run it
+	// nowhere else. A test given
 	// services and a program run where no root is fixed, and are refused
 	// where they name it.
 	heldTo := ""
@@ -393,14 +386,13 @@ func of(ctx context.Context, snapshot *source.Snapshot, action plan.Action, prov
 		Label: action.Label.String(),
 		// Its files are read from its repository's directory, and each
 		// sits at its path there in the root.
-		Root:        snapshot.Directory(action.Repository),
-		Inputs:      inputs,
-		Files:       snapshot,
-		Held:        held,
-		Copies:      copies,
-		Written:     written,
-		Directories: gitDirectories,
-		Outputs:     outputs,
+		Root:    snapshot.Directory(action.Repository),
+		Inputs:  inputs,
+		Files:   snapshot,
+		Held:    held,
+		Copies:  copies,
+		Written: written,
+		Outputs: outputs,
 		// In its project's directory, or beneath it where its command
 		// says so, which the plugin host held to the project.
 		WorkingDirectory: path.Join(own, action.ProjectRoot, action.Declared.GetCommand().GetDirectory()),

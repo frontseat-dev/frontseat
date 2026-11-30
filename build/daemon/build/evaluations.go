@@ -142,12 +142,12 @@ func (rs *builds) evaluated(ctx context.Context, tree source.Tree, evaluation pl
 // touched are the files of its own repository the worker saw an
 // evaluation read, relative to the repository, sorted: its repository is
 // at the top of its root, and what is beneath .frontseat (another
-// repository's, its home) and .git is none of its files. Where the
+// repository's, its home) is none of its files. Where the
 // worker said nothing it read, none.
 func touched(seen *exec.Observation) []string {
 	out := make([]string, 0, len(seen.Files))
 	for file := range seen.Files {
-		if top, _, _ := strings.Cut(file, "/"); top == ".frontseat" || top == ".git" {
+		if top, _, _ := strings.Cut(file, "/"); top == ".frontseat" {
 			continue
 		}
 		out = append(out, file)

@@ -202,17 +202,6 @@ func (a Action) IsProgram() bool { return a.Declared.GetProgram() != nil }
 // shipped: no step of a build, which a release runs where the daemon is.
 func (a Action) IsPublish() bool { return a.Declared.GetPublish() != nil }
 
-// GivenWholeRepository reports whether the action is given the whole of
-// its repository (pluginv1.WholeRepository), its .git among it.
-func (a Action) GivenWholeRepository() bool {
-	for _, input := range a.Declared.GetInputs() {
-		if input.GetRepository() != nil {
-			return true
-		}
-	}
-	return false
-}
-
 // Built reports whether the action is a step of a build: neither a
 // program to run nor what publishes a release.
 func (a Action) Built() bool { return !a.IsProgram() && !a.IsPublish() }

@@ -225,9 +225,7 @@ func evaluate(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 		// What an action given the whole repository is given of it is
 		// known once every action of the repository is.
 		if out.planning != nil && out.planning.wholeIn[repository] {
-			if err := givenWhole(ctx, src, repository, &out); err != nil {
-				return out, err
-			}
+			givenWhole(repository, &out)
 		}
 		out.Releases = append(out.Releases, configured.Releases()...)
 		out.Listed[repository] = configured.Plugins()

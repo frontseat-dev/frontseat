@@ -72,8 +72,7 @@ func checkObserved(action *pluginv1.Action) error {
 	}
 	given := 0
 	for _, input := range action.GetInputs() {
-		whole := input.GetRepository()
-		if whole == nil {
+		if input.GetRepository() == nil {
 			continue
 		}
 		given++
@@ -84,16 +83,6 @@ func checkObserved(action *pluginv1.Action) error {
 			return fmt.Errorf("the action %s is given the whole repository: a fetch reads its lock and what restoring from it reads", n)
 		case !action.GetObserved() && !IsEvaluation(action):
 			return fmt.Errorf("the action %s is given the whole repository and is not observed", n)
-		}
-		seen := map[string]bool{}
-		for _, excluded := range whole.GetExclude() {
-			if !plainDirectoryOf(excluded) {
-				return fmt.Errorf("%s excludes %q, which is no directory of the repository written plainly", what(), excluded)
-			}
-			if seen[excluded] {
-				return fmt.Errorf("%s excludes %q twice", what(), excluded)
-			}
-			seen[excluded] = true
 		}
 	}
 	return nil

@@ -436,20 +436,6 @@ func TestWhatIsNotCommittedIsSaid(t *testing.T) {
 	if got, err := (git.System{}).Ignored(ctx, dir); err != nil || len(got) != 0 {
 		t.Errorf("a repository that ignores nothing has %q ignored, %v", got, err)
 	}
-	// What it keeps is what its index says, staged or committed, there
-	// or not; never what is there and not kept, nor what it ignores.
-	tracked, err := (git.System{}).Tracked(ctx, dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for file, want := range map[string]bool{"greet/greet.go": true, "log/log.go": true, "staged.txt": true, "new dir/a new file.txt": false} {
-		if slices.Contains(tracked, file) != want {
-			t.Errorf("%s tracked: %v, want %v (tracked %q)", file, !want, want, tracked)
-		}
-	}
-	if tracked, err := (git.System{}).Tracked(ctx, clean); err != nil || slices.Contains(tracked, "a.secret") || slices.Contains(tracked, "out/built.bin") || !slices.Contains(tracked, ".gitignore") {
-		t.Errorf("tracked are %q, %v; want .gitignore and nothing it ignores", tracked, err)
-	}
 }
 
 // What git is told not to look at cannot be said to be as its commit has

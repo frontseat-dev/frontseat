@@ -21,7 +21,6 @@ func CloneGroups(groups []Group) []Group {
 	for i := range out {
 		out[i].Patterns = slices.Clone(out[i].Patterns)
 		out[i].Generated = CloneSelections(out[i].Generated)
-		out[i].Except = slices.Clone(out[i].Except)
 	}
 	return out
 }
