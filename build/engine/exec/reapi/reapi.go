@@ -85,6 +85,8 @@ type Grid struct {
 	log  io.Writer
 	mu   sync.Mutex
 	told []bool
+	// memo is what the grid keeps of observed actions (observed).
+	memo memo
 }
 
 var _ exec.Executor = (*Grid)(nil)
@@ -229,7 +231,7 @@ var _ exec.Keyed = (*Grid)(nil)
 // asked of the grid, and no file is read that the action's files
 // already answer for.
 func (g *Grid) Key(ctx context.Context, action exec.Action) (string, error) {
-	described, _, _, err := g.described(ctx, action)
+	described, _, _, _, err := g.described(ctx, action)
 	if err != nil {
 		return "", err
 	}
@@ -237,35 +239,27 @@ func (g *Grid) Key(ctx context.Context, action exec.Action) (string, error) {
 }
 
 // described returns an action as the grid is sent it, the command it
-// names, and everything else the grid must hold for it.
-func (g *Grid) described(ctx context.Context, action exec.Action) (described, named *uploadinfo.Entry, blobs []*uploadinfo.Entry, err error) {
-	root, blobs, err := g.root(ctx, action)
+// names, everything else the grid must hold for it, and its root's
+// digest.
+func (g *Grid) described(ctx context.Context, action exec.Action) (described, named *uploadinfo.Entry, blobs []*uploadinfo.Entry, root digest.Digest, err error) {
+	root, blobs, err = g.root(ctx, action)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, root, err
 	}
-	cmd := &repb.Command{
-		Arguments:        action.Arguments,
-		WorkingDirectory: action.WorkingDirectory,
-		OutputPaths:      sorted(action.Outputs),
-	}
-	for _, name := range keys(action.Environment) {
-		cmd.EnvironmentVariables = append(cmd.EnvironmentVariables, &repb.Command_EnvironmentVariable{Name: name, Value: action.Environment[name]})
-	}
-	if named, err = uploadinfo.EntryFromProto(cmd); err != nil {
-		return nil, nil, nil, err
+	// The command and the platform are said as the weak key of an
+	// observed action names them (exec.WeakDigest).
+	if named, err = uploadinfo.EntryFromProto(action.Command()); err != nil {
+		return nil, nil, nil, root, err
 	}
 	act := &repb.Action{
 		CommandDigest:   named.Digest.ToProto(),
 		InputRootDigest: root.ToProto(),
-		Platform:        &repb.Platform{},
-	}
-	for _, name := range keys(action.Platform) {
-		act.Platform.Properties = append(act.Platform.Properties, &repb.Platform_Property{Name: name, Value: action.Platform[name]})
+		Platform:        action.PlatformMessage(),
 	}
 	if described, err = uploadinfo.EntryFromProto(act); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, root, err
 	}
-	return described, named, blobs, nil
+	return described, named, blobs, root, nil
 }
 
 // Execute implements exec.Executor.
@@ -280,7 +274,7 @@ func (g *Grid) Execute(ctx context.Context, action exec.Action) (result exec.Res
 		telemetry.End(span, err)
 	}()
 	rooting, rooted := telemetry.Start(ctx, "grid.root")
-	actionEntry, commandEntry, blobs, err := g.described(rooting, action)
+	actionEntry, commandEntry, blobs, root, err := g.described(rooting, action)
 	rooted.SetAttributes(attribute.Int("blobs", len(blobs)))
 	telemetry.End(rooted, err)
 	if err != nil {
@@ -314,9 +308,18 @@ func (g *Grid) Execute(ctx context.Context, action exec.Action) (result exec.Res
 	// Buildbarn's scheduler does not read, since it looks in no cache;
 	// it may join the action to a run of the same digest under the same
 	// instance that is under way, which is a run of it all the same.
+	//
+	// An observed action not kept by its exact key is looked for among
+	// what was seen of actions of its weak key (observed).
 	var done *repb.ActionResult
-	if !action.Fresh {
+	exact, observed := exec.Lookups(action)
+	if exact {
 		if done, err = g.kept(ctx, actionEntry.Digest); err != nil {
+			return exec.Result{}, fmt.Errorf("reapi: %s: %w", action.Label, err)
+		}
+	}
+	if done == nil && observed {
+		if done, err = g.observed(ctx, action, root, blobs); err != nil {
 			return exec.Result{}, fmt.Errorf("reapi: %s: %w", action.Label, err)
 		}
 	}
@@ -326,7 +329,7 @@ func (g *Grid) Execute(ctx context.Context, action exec.Action) (result exec.Res
 		done, cached, err = g.run(running, action.Label, actionEntry.Digest, action.Fresh)
 		telemetry.End(ran, err)
 		if err != nil {
-			return exec.Result{}, err
+			return exec.Result{}, exec.Observable(action, err)
 		}
 	}
 	span.SetAttributes(attribute.Bool("cached", cached))
@@ -566,6 +569,16 @@ func (g *Grid) run(ctx context.Context, label string, action digest.Digest, fres
 		SkipCacheLookup: fresh,
 	})
 	if err != nil {
+		// A scheduler with no worker for the action's platform refuses
+		// the call itself, before any operation, as a precondition that
+		// failed and names nothing missing: Buildbarn's in-memory build
+		// queue ("No workers exist for instance name prefix … platform
+		// …", bb-remote-execution at 582d07f), once the grace it gives
+		// workers to connect after it starts has passed (Unavailable
+		// until then, which is asked again).
+		if said, is := status.FromError(err); is && said.Code() == codes.FailedPrecondition && !gone(said) {
+			return nil, false, fmt.Errorf("reapi: %s: %w: %w", label, exec.ErrNoWorkers, err)
+		}
 		return nil, false, fmt.Errorf("reapi: %s: %w", label, err)
 	}
 	response := &repb.ExecuteResponse{}
@@ -1071,8 +1084,4 @@ func keys[V any](m map[string]V) []string {
 	return out
 }
 
-func sorted(values []string) []string {
-	out := append([]string(nil), values...)
-	sort.Strings(out)
-	return out
-}
+

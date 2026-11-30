@@ -263,9 +263,10 @@ type Provisioner struct {
 	Executor exec.Executor
 	// Platform is the platform of the workers the tools are for.
 	Platform map[string]string
-	// Root is the one absolute root every action of the grid runs at
-	// (exec.RootProperty). WIP (feat/plugin-evaluation, phase 1):
-	// drafted, not served.
+	// Root is the one absolute root the actions held to one run at on
+	// the grid (exec.RootProperty, exec.HeldRoot): an observed action, and
+	// one whose arguments or environment name it (stage). Empty, no action
+	// is held to one.
 	Root string
 
 	// installs are the trees of the tools installed for the run, each

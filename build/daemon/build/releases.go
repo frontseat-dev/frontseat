@@ -16,6 +16,7 @@ import (
 	"github.com/frontseat-dev/frontseat/build/engine/engine/plan"
 	"github.com/frontseat-dev/frontseat/build/engine/engine/release"
 	"github.com/frontseat-dev/frontseat/build/engine/engine/source"
+	"github.com/frontseat-dev/frontseat/build/engine/exec"
 	"github.com/frontseat-dev/frontseat/build/engine/exec/publish"
 	"github.com/frontseat-dev/frontseat/build/engine/exec/tools"
 	"github.com/frontseat-dev/frontseat/build/engine/model"
@@ -507,7 +508,7 @@ func (rs *releases) publish(ctx context.Context, m *made, planned *release.Plann
 		return nil, false
 	}
 	runs := rs.graph.runs
-	runner := publish.Runner{Grid: runs.answered, Tools: &tools.Provisioner{Executor: runs.executor, Platform: runs.platform}, Kept: runs.tools, Given: runs.given}
+	runner := publish.Runner{Grid: runs.answered, Tools: &tools.Provisioner{Executor: runs.executor, Platform: runs.platform, Root: exec.HeldRoot}, Kept: runs.tools, Given: runs.given}
 	// Publishing is over once nothing of it still asks the grid.
 	defer runner.Tools.Join()
 	units := map[string]*buildv1.ReleaseUnit{}

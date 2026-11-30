@@ -34,6 +34,11 @@ type Keeping struct {
 	// is sent to run as one it answered from its cache (cached_result),
 	// whatever it was told.
 	Cached bool
+	// Unworked, where set before it serves, has it refuse every action
+	// it is sent to run as Buildbarn's scheduler refuses one of a
+	// platform no worker serves: the call itself, FailedPrecondition,
+	// naming nothing missing.
+	Unworked bool
 	// Failing, where set before it serves, has every action it runs end
 	// past its time (DEADLINE_EXCEEDED), saying how the run went all the
 	// same, as Buildbarn does.
@@ -88,6 +93,9 @@ func (k *Keeping) Execute(request *repb.ExecuteRequest, stream repb.Execution_Ex
 	k.mu.Lock()
 	k.executed = append(k.executed, request)
 	k.mu.Unlock()
+	if k.Unworked {
+		return status.Errorf(codes.FailedPrecondition, "No workers exist for instance name prefix %q platform {}", request.GetInstanceName())
+	}
 	k.Keep(request.GetInstanceName(), request.GetActionDigest().GetHash(), result)
 	answer := &repb.ExecuteResponse{Result: result, CachedResult: k.Cached}
 	if k.Failing {
