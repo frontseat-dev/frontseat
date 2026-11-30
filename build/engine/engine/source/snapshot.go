@@ -1026,10 +1026,14 @@ func (u until) Read(p []byte) (int, error) {
 // versionedFiles are the files of a git directory that say what its
 // version control holds, beside its refs: where HEAD stands, what is
 // tracked (the index), the refs packed together, and what it is told
-// to exclude beside the ignore files (info/exclude). Of a worktree, HEAD
-// and the index are its own git directory's, and packed-refs, the refs
-// and info/exclude its common directory's.
-var versionedFiles = []string{"HEAD", "index", "packed-refs", "info/exclude"}
+// to exclude beside the ignore files (info/exclude), and, of a
+// repository that keeps its refs in a reftable (git's
+// extensions.refStorage), the list of its tables, which every change of
+// a ref writes again, naming a table written for it (reftable/tables.list;
+// a table is never written again). Of a worktree, HEAD, the index and a
+// reftable of its own are its own git directory's, and packed-refs, the
+// refs, the reftable and info/exclude its common directory's.
+var versionedFiles = []string{"HEAD", "index", "packed-refs", "info/exclude", "reftable/tables.list"}
 
 // gitLooks is how what a repository's version control says of it looked:
 // of a checkout whose .git is a directory, each of versionedFiles there
@@ -1114,7 +1118,7 @@ func worktreeGit(root *os.Root, directory string) gitLooks {
 		common = resolved(gitdir, strings.TrimSpace(string(said)))
 	}
 	g := gitLooks{beside: map[string]looked{}, besideEntries: map[string]looked{}}
-	for _, at := range []string{path.Join(gitdir, "HEAD"), path.Join(gitdir, "index"), path.Join(common, "packed-refs"), path.Join(common, "info", "exclude")} {
+	for _, at := range slices.Compact([]string{path.Join(gitdir, "HEAD"), path.Join(gitdir, "index"), path.Join(common, "packed-refs"), path.Join(common, "info", "exclude"), path.Join(common, "reftable", "tables.list"), path.Join(gitdir, "reftable", "tables.list")}) {
 		file := filepath.FromSlash(at)
 		if as, there := named(os.Stat(file)); there {
 			g.beside[file] = as

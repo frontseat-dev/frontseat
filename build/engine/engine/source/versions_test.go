@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/frontseat-dev/frontseat/build/engine/engine/source"
+	"github.com/frontseat-dev/frontseat/testsupport/commits"
 	"github.com/frontseat-dev/frontseat/testsupport/testfiles"
 )
 
@@ -133,4 +134,44 @@ func BenchmarkAskingVersionControlAgain(b *testing.B) {
 // allocations a tenth more.
 func TestBudgetOfAskingVersionControlAgain(t *testing.T) {
 	testbudget.Hold(t, testbudget.Budget{Time: 1700 * time.Microsecond, Allocs: 110}, BenchmarkAskingVersionControlAgain)
+}
+
+// A repository that keeps its refs in a reftable (git 2.45 and later,
+// extensions.refStorage) changes a ref by writing a table and the list
+// of its tables, and leaves HEAD, the index and .git/refs alone: what
+// its version control said is asked again once a tag is made or its
+// branch moves to a commit that leaves the index alone. The control is
+// the same repository with nothing changed, which is not asked again.
+func TestWhatAReftableRepositorysVersionControlSaidIsAskedAgainWhenARefMoves(t *testing.T) {
+	root := reftable(t)
+	var fails error
+	asked := 0
+	keeper := &source.Keeper{Versions: failing{fails: &fails, asked: &asked}}
+	tree := source.Tree{Root: root, Paths: map[string]string{"": "."}}
+	ask := func() {
+		t.Helper()
+		snapshot, err := keeper.Take(t.Context(), tree)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := snapshot.Tracked(t.Context(), "", "a.txt"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ask()
+	ask()
+	if asked != 1 {
+		t.Fatalf("the control: a repository with nothing changed was asked %d times, want once", asked)
+	}
+	for name, change := range map[string][]string{
+		"a tag made":       {"tag", "v1"},
+		"its branch moved": {"update-ref", "refs/heads/main", commits.Git(t, root, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "second")},
+	} {
+		before := asked
+		commits.Git(t, root, change...)
+		ask()
+		if asked != before+1 {
+			t.Errorf("%s: what version control said was asked again %d times, want once", name, asked-before)
+		}
+	}
 }
