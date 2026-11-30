@@ -219,6 +219,31 @@ func (g *Grid) holdsOf(ctx context.Context, done *repb.ActionResult, weak exec.D
 	return kept.seen.Holds(top)
 }
 
+// observation is what the record an answer of an observed action holds
+// says the action touched, read from the grid's storage: nil where the
+// answer holds no reference, the grid's storage no longer holds the
+// record, or it is not believed. What was run and where are the
+// command's, and are not the record's to say.
+func (g *Grid) observation(ctx context.Context, done *repb.ActionResult) *exec.Observation {
+	reference := &inputrootaccess.RecordReference{}
+	if !auxiliary(done, referenceType, reference) {
+		return nil
+	}
+	at, sound := digestOf(reference.GetRecordDigest())
+	if !sound || at.Size > recordAtMost {
+		return nil
+	}
+	read := &inputrootaccess.Record{}
+	if _, err := g.client.ReadProto(ctx, at, read); err != nil {
+		return nil
+	}
+	observation, err := Observed(read)
+	if err != nil {
+		return nil
+	}
+	return &observation
+}
+
 // parsed is a record read as what was seen, or why it is not believed.
 func parsed(read *inputrootaccess.Record) record {
 	observation, err := Observed(read)

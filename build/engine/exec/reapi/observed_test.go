@@ -288,3 +288,52 @@ func TestARecordIsReadStrictly(t *testing.T) {
 		}
 	}
 }
+
+// An observed action's answer says what the worker saw it touch, as the
+// record kept with the answer says: what a Plan's guard holds a project's
+// requirements to (Evaluated.Touched). One whose record the grid's
+// storage let go of, or that is not believed, says nothing. The control
+// is the same answer of an action that is not observed, which says
+// nothing of what it touched.
+func TestAnObservedActionsAnswerSaysWhatItTouched(t *testing.T) {
+	other := &inputrootaccess.Record{Lookups: []*inputrootaccess.Lookup{fileOf("read.txt", "read"),
+		{Path: "fifo", Result: &inputrootaccess.Lookup_Other{Other: &emptypb.Empty{}}}}}
+	for name, c := range map[string]struct {
+		candidate
+		observed bool
+		touched  []string
+	}{
+		"it read read.txt":                           {candidate{record: readAs("read")}, true, []string{"read.txt"}},
+		"the grid let go of its record":              {candidate{record: readAs("read"), letGo: true}, true, nil},
+		"its record holds what an input root cannot": {candidate{record: other}, true, nil},
+		"the control: the action is not observed":    {candidate{record: readAs("read")}, false, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			grid := &reapitest.Keeping{}
+			daemon := served(t, grid)("frontseat/b")
+			action := compiling(t, map[string]string{"read.txt": "read", "other.txt": "changed"})
+			kept := &repb.ActionResult{}
+			c.result = kept
+			(&seeing{grid: grid}).kept(t, "frontseat/b", action, c.candidate)
+			// Kept under its exact key too, as the worker that ran it
+			// keeps it: the answer is what a run of it would say.
+			key, err := daemon.Key(t.Context(), action)
+			if err != nil {
+				t.Fatal(err)
+			}
+			hash, _, _ := strings.Cut(key, "-")
+			grid.Keep("frontseat/b", hash, kept)
+			action.Observed = c.observed
+			got := executed(t, daemon, action)
+			var touched []string
+			if got.Observation != nil {
+				for file := range got.Observation.Files {
+					touched = append(touched, file)
+				}
+			}
+			if !reflect.DeepEqual(touched, c.touched) {
+				t.Errorf("the answer says it touched %v, want %v", touched, c.touched)
+			}
+		})
+	}
+}
