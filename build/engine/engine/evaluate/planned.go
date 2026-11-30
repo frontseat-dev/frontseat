@@ -32,6 +32,10 @@ type Evaluated struct {
 	Content []byte
 	SHA256  string
 	Failed  error
+	// Unrun says it failed for want of the grid, not of its tool: it did
+	// not run, or the grid kept no record of what it touched. That is no
+	// mistake of the plugin's, and fails the build as the grid's.
+	Unrun bool
 	// Shards are what it left for each project it covers, by the
 	// project's directory.
 	Shards map[string]Evaluated
@@ -556,6 +560,9 @@ func (p *planner) request(ref model.ProjectRef, covering []covers) (*pluginv1.Pl
 	}
 	for _, each := range covering {
 		had := p.ran[each.evaluation.Label].left
+		if had.Failed != nil && had.Unrun {
+			return nil, nil, nil, fmt.Errorf("the project at %s cannot be planned: its evaluation %s could not be run on the grid: %w", at, each.evaluation.Label, had.Failed)
+		}
 		if had.Failed != nil {
 			return nil, nil, nil, failing("its evaluation %s failed: %v", each.evaluation.Label, had.Failed)
 		}

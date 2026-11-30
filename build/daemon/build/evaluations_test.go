@@ -39,8 +39,9 @@ type evaluatingGrid struct {
 	asked map[string]exec.Action
 	// seen are the files of its repository the worker saw an evaluation
 	// read, beside its project's evaluating.txt, by the evaluation's
-	// project; nil, the worker said nothing of what it read.
-	seen map[string][]string
+	// project; and unrecorded says it kept no record of what any read.
+	seen       map[string][]string
+	unrecorded bool
 }
 
 func (g *evaluatingGrid) Execute(_ context.Context, action exec.Action) (exec.Result, error) {
@@ -65,9 +66,9 @@ func (g *evaluatingGrid) Execute(_ context.Context, action exec.Action) (exec.Re
 		return exec.Result{}, err
 	}
 	result := exec.Result{Stdout: printed}
-	if seen, said := g.seen[project]; said {
+	if !g.unrecorded {
 		observation := &exec.Observation{Files: map[string]exec.Entry{path.Join(project, "evaluating.txt"): {}}}
-		for _, file := range seen {
+		for _, file := range g.seen[project] {
 			observation.Files[file] = exec.Entry{}
 		}
 		result.Observation = observation
@@ -196,8 +197,9 @@ func TestAnEvaluationIsGivenWhatVersionControlSaysIsSource(t *testing.T) {
 // A project's Plan that says it requires a project of the same
 // repository is held to what the worker saw its evaluation read: where
 // it read that project's file, the build goes on; where it did not, the
-// build fails, naming the file no evaluation read. The worker's answer
-// says what it read in production as in a test.
+// build fails, naming the file no evaluation read. A grid that kept no
+// record of what the evaluation read fails the build as the grid's, and
+// blames no plugin.
 func TestAPlansRequirementOfASiblingIsHeldToWhatItsEvaluationRead(t *testing.T) {
 	files := map[string]string{
 		"app/evaluating.txt": "build first.txt\nrequires lib\n",
@@ -206,22 +208,24 @@ func TestAPlansRequirementOfASiblingIsHeldToWhatItsEvaluationRead(t *testing.T) 
 		"lib/lib.txt":        "lib\n",
 	}
 	for name, c := range map[string]struct {
-		seen  map[string][]string
-		fails string
+		seen       map[string][]string
+		unrecorded bool
+		exit       buildv1.ExitCode
+		fails      string
 	}{
-		"its evaluation read the sibling's file":               {map[string][]string{"app": {"lib/evaluating.txt"}, "lib": nil}, ""},
-		"the control: its evaluation did not read it":          {map[string][]string{"app": nil, "lib": nil}, "lib/evaluating.txt no evaluation of it was seen to read"},
-		"the control: the worker said nothing of what it read": {nil, "lib/evaluating.txt no evaluation of it was seen to read"},
+		"its evaluation read the sibling's file":      {map[string][]string{"app": {"lib/evaluating.txt"}}, false, exitSuccess, ""},
+		"the control: its evaluation did not read it": {nil, false, exitBuildFailure, "lib/evaluating.txt no evaluation of it was seen to read"},
+		"the grid kept no record of what it read":     {nil, true, exitInternal, "kept no record of what it touched"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			grid := &evaluatingGrid{seen: c.seen}
+			grid := &evaluatingGrid{seen: c.seen, unrecorded: c.unrecorded}
 			daemon := evaluatingCheckout(t, files, false, grid)
 			ended := builtOf(t, daemon, "app/")
-			switch {
-			case c.fails == "" && ended.GetExitCode() != exitSuccess:
-				t.Errorf("the build ended %s: %s; want it built, the sibling's file having been read", ended.GetExitCode(), ended.GetFailure())
-			case c.fails != "" && (ended.GetExitCode() != exitBuildFailure || !strings.Contains(ended.GetFailure(), c.fails)):
-				t.Errorf("the build ended %s: %q; want it failed, saying %q", ended.GetExitCode(), ended.GetFailure(), c.fails)
+			if ended.GetExitCode() != c.exit || !strings.Contains(ended.GetFailure(), c.fails) {
+				t.Errorf("the build ended %s: %q; want %s, saying %q", ended.GetExitCode(), ended.GetFailure(), c.exit, c.fails)
+			}
+			if c.exit == exitInternal && strings.Contains(ended.GetFailure(), "evaluating.txt") {
+				t.Errorf("a grid that kept no record blames the plugin's file: %q", ended.GetFailure())
 			}
 		})
 	}
