@@ -52,9 +52,9 @@ type Snapshot struct {
 
 	mu           sync.Mutex
 	repositories map[string]*taken
-	// versions are what each repository's version control said of it,
-	// asked once, where a run asks.
-	versions map[string]*toldVersions
+	// gitStates are how each repository's .git was when the run first
+	// asked its version control anything (gitState), read once.
+	gitStates map[string]string
 }
 
 // taken is one repository of a snapshot. What is listed, what is held
@@ -1022,10 +1022,11 @@ func (u until) Read(p []byte) (int, error) {
 
 // versionedFiles are the files of a git directory that say what its
 // version control holds, beside its refs: where HEAD stands, what is
-// tracked (the index) and the refs packed together. Of a worktree, HEAD
-// and the index are its own git directory's, and packed-refs and the
-// refs its common directory's.
-var versionedFiles = []string{"HEAD", "index", "packed-refs"}
+// tracked (the index), the refs packed together, and what it is told
+// to exclude beside the ignore files (info/exclude). Of a worktree, HEAD
+// and the index are its own git directory's, and packed-refs, the refs
+// and info/exclude its common directory's.
+var versionedFiles = []string{"HEAD", "index", "packed-refs", "info/exclude"}
 
 // gitLooks is how what a repository's version control says of it looked:
 // of a checkout whose .git is a directory, each of versionedFiles there
@@ -1110,7 +1111,7 @@ func worktreeGit(root *os.Root, directory string) gitLooks {
 		common = resolved(gitdir, strings.TrimSpace(string(said)))
 	}
 	g := gitLooks{beside: map[string]looked{}, besideEntries: map[string]looked{}}
-	for _, at := range []string{path.Join(gitdir, "HEAD"), path.Join(gitdir, "index"), path.Join(common, "packed-refs")} {
+	for _, at := range []string{path.Join(gitdir, "HEAD"), path.Join(gitdir, "index"), path.Join(common, "packed-refs"), path.Join(common, "info", "exclude")} {
 		file := filepath.FromSlash(at)
 		if as, there := named(os.Stat(file)); there {
 			g.beside[file] = as

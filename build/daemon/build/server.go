@@ -3,6 +3,7 @@ package build
 import (
 	"io"
 	"net/http"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -128,7 +129,10 @@ func newDaemon(config configuration) (*Daemon, error) {
 	}
 	// What a repository's version control tracks and is told to ignore
 	// is asked of it, for what an action given the whole of it is given.
-	runs.files.Versions = held.Versions()
+	// What an action given the whole of a repository is given of its .git
+	// is made beside the builds the daemon keeps, and kept there by what
+	// it is made of.
+	runs.files.Versions = held.Versions(filepath.Join(config.Builds, "git"))
 	buildv1alpha1connect.RegisterBuildServiceHandler(api, &buildService{runs: runs})
 	graph := &graphService{runs: runs}
 	// What the daemon keeps of an evaluation, and how many graph requests

@@ -13,7 +13,6 @@ import (
 
 	"github.com/frontseat-dev/frontseat/build/engine/engine/graph"
 	"github.com/frontseat-dev/frontseat/build/engine/engine/plan"
-	"github.com/frontseat-dev/frontseat/build/engine/engine/source"
 	"github.com/frontseat-dev/frontseat/build/engine/model"
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
@@ -868,33 +867,6 @@ func (v repositoryView) Evaluation(sha256 string) ([]byte, bool) {
 		return left.Evaluation(sha256)
 	}
 	return nil, false
-}
-
-// gitFor is the .git an action given the whole repository is staged with,
-// made of the repository's (dotgit, as the checkout holds it: a
-// directory, or a file naming one, as a worktree's does), each file of it
-// read by read and each directory listed by list (the files beneath it),
-// at its absolute path, as source.GitOf lays it out; paths of what it
-// answers are beneath ".git/".
-func gitFor(dotgit string, read func(path string) ([]byte, bool), list func(directory string) []string) (map[string][]byte, error) {
-	laid, err := source.GitOf(dotgit, read, list)
-	if err != nil {
-		return nil, err
-	}
-	out := map[string][]byte{}
-	for at, content := range laid.Written {
-		out[path.Join(".git", at)] = content
-	}
-	for at, directory := range laid.Copied {
-		for _, file := range directory.Files {
-			content, found := read(path.Join(directory.From, file))
-			if !found {
-				return nil, fmt.Errorf("%s was listed and cannot be read", path.Join(directory.From, file))
-			}
-			out[path.Join(".git", at, file)] = content
-		}
-	}
-	return out, nil
 }
 
 // Planned evaluates a workspace as Evaluate does, every plugin told the

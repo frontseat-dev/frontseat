@@ -187,8 +187,9 @@ func of(ctx context.Context, snapshot *source.Snapshot, action plan.Action, prov
 	}
 	// An action given the whole of its repository is given its .git,
 	// made to hold no credential and run nothing (gitOf).
+	var gitDirectories []string
 	if action.GivenWholeRepository() && !action.IsShared() {
-		if inputs, err = gitOf(snapshot, action, inputs, written, copies); err != nil {
+		if inputs, gitDirectories, err = gitOf(ctx, snapshot, action, inputs, written, copies); err != nil {
 			return exec.Action{}, fmt.Errorf("%s: its repository's .git: %w", action.Label, err)
 		}
 	}
@@ -392,13 +393,14 @@ func of(ctx context.Context, snapshot *source.Snapshot, action plan.Action, prov
 		Label: action.Label.String(),
 		// Its files are read from its repository's directory, and each
 		// sits at its path there in the root.
-		Root:    snapshot.Directory(action.Repository),
-		Inputs:  inputs,
-		Files:   snapshot,
-		Held:    held,
-		Copies:  copies,
-		Written: written,
-		Outputs: outputs,
+		Root:        snapshot.Directory(action.Repository),
+		Inputs:      inputs,
+		Files:       snapshot,
+		Held:        held,
+		Copies:      copies,
+		Written:     written,
+		Directories: gitDirectories,
+		Outputs:     outputs,
 		// In its project's directory, or beneath it where its command
 		// says so, which the plugin host held to the project.
 		WorkingDirectory: path.Join(own, action.ProjectRoot, action.Declared.GetCommand().GetDirectory()),

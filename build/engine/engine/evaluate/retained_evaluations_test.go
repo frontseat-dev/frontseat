@@ -116,3 +116,58 @@ func TestAKeptPlanIsGivenAgainWhileItsEvaluationsLeaveTheSame(t *testing.T) {
 		})
 	}
 }
+
+// trackingAll is a version control that tracks every file it is told.
+type trackingAll struct{ files []string }
+
+func (v trackingAll) Tracked(context.Context, string) ([]string, error) { return v.files, nil }
+func (trackingAll) Ignored(context.Context, string) ([]string, error)   { return nil, nil }
+func (trackingAll) Staged(context.Context, string) (map[string][]byte, []string, string, []string, error) {
+	return nil, nil, "", nil, nil
+}
+
+// What a session kept of an evaluation is held to whether its repository
+// is versioned: a directory that becomes a checkout has its evaluation
+// given what version control now says is source (a tracked file beneath
+// what it excludes), and is not given what it was given before. The
+// control is the same directory asked again unchanged, whose evaluation
+// is kept.
+func TestADirectoryThatBecomesACheckoutIsEvaluatedAgain(t *testing.T) {
+	plugins, err := evaluatingLoaded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	retainedWrite(t, root, "frontseat.yaml", "plugins: {evaluating: {}}\n")
+	retainedWrite(t, root, "app/evaluating.txt", "build first.txt\n")
+	retainedWrite(t, root, "app/first.txt", "first\n")
+	retainedWrite(t, root, "app/out/tracked.txt", "committed beneath out\n")
+	grid := &printing{said: "build first.txt\n"}
+	engine := &retainedEngine{plugins: plugins, answers: &Answers{}, retention: RetentionLimits{Records: 1 << 20, WireBytes: 1 << 30}, grid: grid.run, root: "/slot/build/action/root"}
+	files := &source.Keeper{Versions: trackingAll{files: []string{"frontseat.yaml", "app/evaluating.txt", "app/first.txt", "app/out/tracked.txt"}}}
+	given := func() (bool, Work) {
+		t.Helper()
+		out, err := engine.operationSelected(t.Context(), retainedTake(t, files, root), typev1.Profile_PROFILE_DEVELOPMENT, []string{"app/"}, nil, projectPlan, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, evaluation := range engine.result.evaluation.Evaluations {
+			for _, group := range evaluation.Sources {
+				if group.Accepts("app/out/tracked.txt") {
+					return true, out.work
+				}
+			}
+		}
+		return false, out.work
+	}
+	if before, _ := given(); before {
+		t.Fatalf("a directory that is no checkout gave its evaluation what is beneath out, which it excludes")
+	}
+	if _, again := given(); !again.Retained {
+		t.Errorf("the control: asked again unchanged, the evaluation is not kept: %+v", again)
+	}
+	retainedWrite(t, root, ".git/HEAD", "ref: refs/heads/main\n")
+	if after, work := given(); !after || work.Retained {
+		t.Errorf("a directory that became a checkout: its tracked file beneath out given %v, the evaluation kept %v; want given, and evaluated again", after, work.Retained)
+	}
+}
