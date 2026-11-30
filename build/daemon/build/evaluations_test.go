@@ -52,6 +52,9 @@ type evaluatingGrid struct {
 	// an evaluation left holds; and brought counts the files it brought.
 	claims  int64
 	brought int
+	// broken is the project whose evaluation exits 1, saying its tool
+	// could not load it.
+	broken string
 }
 
 func (g *evaluatingGrid) Execute(_ context.Context, action exec.Action) (exec.Result, error) {
@@ -71,6 +74,9 @@ func (g *evaluatingGrid) Execute(_ context.Context, action exec.Action) (exec.Re
 		return exec.Result{Stdout: []byte("ok\n"), Outputs: left(action)}, nil
 	}
 	project := path.Clean(action.WorkingDirectory)
+	if project == g.broken {
+		return exec.Result{ExitCode: 1, Stderr: []byte("MSB4025: the project file could not be loaded\n")}, nil
+	}
 	printed, err := os.ReadFile(filepath.Join(action.Root, filepath.FromSlash(project), "evaluating.txt"))
 	if err != nil {
 		return exec.Result{}, err
@@ -337,5 +343,47 @@ func TestAReleasePlansFromWhatAPlanDeclares(t *testing.T) {
 	}
 	if after.Evaluations != before.Evaluations || after.Plans != before.Plans {
 		t.Errorf("a release planned again evaluated %d and planned %d times more; want what was planned kept", after.Evaluations-before.Evaluations, after.Plans-before.Plans)
+	}
+}
+
+// Whatever needs the graph evaluates every project with an evaluation,
+// as Nx computes its whole project graph: a build pointed at the app
+// fails where the evaluation of a project nothing it builds needs fails,
+// naming that project and why; and a query lists that project with why,
+// and the app as usual. The control is the same workspace whose
+// evaluations all pass, built.
+func TestAnEvaluationThatFailsWhereABuildDoesNotPointFailsItByName(t *testing.T) {
+	files := map[string]string{
+		"app/evaluating.txt":    "build first.txt\n",
+		"app/first.txt":         "first\n",
+		"broken/evaluating.txt": "build broken.txt\n",
+		"broken/broken.txt":     "broken\n",
+	}
+	for name, broken := range map[string]string{"a broken project the build does not point at": "broken", "the control: none broken": ""} {
+		t.Run(name, func(t *testing.T) {
+			grid := &evaluatingGrid{broken: broken}
+			daemon := evaluatingCheckout(t, files, false, grid)
+			ended := builtOf(t, daemon, "app/")
+			if broken == "" {
+				if ended.GetExitCode() != exitSuccess {
+					t.Errorf("the control: the build ended %s: %s", ended.GetExitCode(), ended.GetFailure())
+				}
+				return
+			}
+			if ended.GetExitCode() != exitBuildFailure || !strings.Contains(ended.GetFailure(), "broken") || !strings.Contains(ended.GetFailure(), "MSB4025") {
+				t.Errorf("the build ended %s: %q; want it failed naming broken and why", ended.GetExitCode(), ended.GetFailure())
+			}
+			listed, err := daemon.graph.ListProjects(t.Context(), &buildv1.ListProjectsRequest{})
+			if err != nil {
+				t.Fatalf("the query failed: %v, want the rest answered", err)
+			}
+			failures := map[string]string{}
+			for _, project := range listed.GetProjects() {
+				failures[project.GetRef().GetRoot()] = project.GetFailure()
+			}
+			if why, app := failures["broken"], failures["app"]; !strings.Contains(why, "MSB4025") || app != "" || len(failures) != 2 {
+				t.Errorf("the query listed %q; want broken with why, and the app as usual", failures)
+			}
+		})
 	}
 }

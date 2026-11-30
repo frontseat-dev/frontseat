@@ -526,10 +526,10 @@ func (rs *builds) work(ctx context.Context, r *run) (code buildv1.ExitCode, fail
 	} else {
 		evaluating, evaluation := telemetry.Start(ctx, "evaluate")
 		var evaluated evaluate.Evaluation
-		// What the program's project and what it reaches are made of is
-		// planned as a build's is, from what their evaluations leave: a
-		// program a Plan declares is there, and what it needs is.
-		evaluated, err = evaluate.Planned(evaluating, snapshot, rs.plugins, rs.answers, r.base, entities, exec.HeldRoot, tools.HeldTemporary, rs.evaluations, r.state.GetTargets()[:1])
+		// What the workspace's projects are made of is planned as a
+		// build's is, from what their evaluations leave: a program a Plan
+		// declares is there, and what it needs is.
+		evaluated, err = evaluate.Planned(evaluating, snapshot, rs.plugins, rs.answers, r.base, entities, exec.HeldRoot, tools.HeldTemporary, rs.evaluations)
 		evaluation.SetAttributes(attribute.Int("asked", evaluated.Asked), attribute.Int("again", evaluated.Again), attribute.Int("read", snapshot.Hashed()))
 		telemetry.End(evaluation, err)
 		if err == nil {

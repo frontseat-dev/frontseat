@@ -40,10 +40,6 @@ type Requirement struct {
 	// Version is what the project's lock resolves it to, as the plugin
 	// read it; empty where no lock says one.
 	Version string
-	// Unresolved is why what provides it is not known: a project whose
-	// evaluation failed might provide it. It is then neither provided by
-	// a project nor from outside.
-	Unresolved string
 	// Outside says the project's own tool resolved it from outside the
 	// workspace, though a project of the workspace provides it: nothing
 	// is handed for it, and nothing waits for that project.
@@ -75,16 +71,13 @@ type Project struct {
 	// AlwaysArranged is whether its plugin arranges it before every run,
 	// handed something or not.
 	AlwaysArranged bool
-	// Guessed says what it provides is what Analyze said of a project
-	// whose own tool says what it is made of (Plan), and that tool has
-	// not said it yet: no requirement is taken to be of it.
-	Guessed bool
 	// Closed says what it requires is the whole of what it needs, as its
 	// Plan says, through other projects too: what those require is not
 	// followed for it.
 	Closed bool
 	// Failure is why its evaluation failed, where a query of the whole
-	// graph evaluated it; empty otherwise.
+	// graph evaluated it, which then says it provides and requires
+	// nothing; empty otherwise.
 	Failure string
 }
 

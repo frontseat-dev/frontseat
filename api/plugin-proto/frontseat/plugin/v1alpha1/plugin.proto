@@ -72,54 +72,37 @@ service PluginService {
   // what it answers is kept by its request and those reads, as Analyze's
   // is.
   //
-  // It says, of a project Analyze found, its further actions, and what it
-  // provides and needs, of the world and of other projects of the
-  // workspace, as the tool resolved them, in place of what Analyze said:
-  // a Maven BOM decides whether a dependency is a sibling module, a
-  // module's coordinate comes from its parent, MSBuild computes a
-  // ProjectReference. A requirement of a project of the workspace whose
-  // manifest no evaluation that covers this project was seen to read is
-  // refused by name, as is a coordinate it provides of an ecosystem its
-  // plugin does not say its Plan provides (plan_provides). What it needs
-  // is the whole of what the tool resolved, what it needs through other projects too: the host hands
-  // the project that and nothing else, and follows no other project's
-  // requirements for it. It finds no project and no entity: what
-  // projects and entities a workspace holds is known without running
-  // anything. What one project needs of another is known once their
-  // evaluations have run, so what a build reaches, what the graph says
-  // and what a change affects run them on the grid where they are not
-  // kept.
+  // It says, of a project Analyze found, its further actions, and the
+  // whole of what it provides and needs, of the world and of other
+  // projects of the workspace, as the tool resolved them, in place of
+  // what Analyze said, which is not taken: a Maven BOM decides whether a
+  // dependency is a sibling module, a module's coordinate comes from its
+  // parent, MSBuild computes a ProjectReference. A requirement of a
+  // project of the workspace whose manifest no evaluation that covers
+  // this project was seen to read is refused by name. What it needs is
+  // the whole of what the tool resolved, what it needs through other
+  // projects too: the host hands the project that and nothing else, and
+  // follows no other project's requirements for it. It finds no project
+  // and no entity: what projects and entities a workspace holds is known
+  // without running anything.
   //
   // Its actions may be further evaluations, of the same project or of
   // projects the evaluation that led to this Plan covers, and no other;
   // they run, and Plan is asked again with what they left, round after
-  // round until a round adds no evaluation that has not run, or Plan
-  // answers as it did the round before. One the same as one that ran,
-  // whatever it is named, is not run again, so the rounds end. One that would ask for itself, of the name of an
-  // evaluation that led to it and declared otherwise, is refused by name.
-  // Its actions may not publish.
+  // round until a round runs no evaluation that has not run as it is
+  // declared now. Evaluations run in at most four rounds, the first of
+  // them Analyze's: a fifth is refused, naming each project whose Plan
+  // declared what it would run. Its actions may not publish.
   //
-  // A build evaluates the projects of what it was pointed at, then the
-  // projects those need, as Analyze and their Plans say, until nothing
-  // new is reached; it evaluates no other project, and an evaluation that
-  // fails fails the build only where it was reached. What Analyze says a
-  // project with an evaluation provides is a guess until its Plan
-  // answers: a requirement is taken to be of such a project only once
-  // its Plan says it provides it. A requirement no planned project
-  // provides may be of a project whose Plan would say so: every project
-  // with an evaluation, not yet planned, of a plugin that says its Plan
-  // provides that requirement's ecosystem (DescribeResponse.plan_provides),
-  // is then evaluated, before the requirement is taken to come from
-  // outside; one of them whose evaluation fails fails the build, naming
-  // its project, as the requirement cannot be told without it. A
-  // query of the whole graph evaluates every project, lists one whose
-  // evaluation failed with why, and answers the rest; a requirement such
-  // a project might provide is said to be unresolved, for that reason,
-  // and never provided or from outside.
-  //
-  // What a build plans is kept for the projects it reached, and for no
-  // other. An evaluation the grid failed to run, rather than its tool, is
-  // never kept: it is asked again.
+  // Whatever needs the graph, a build, a run of a program, a release's
+  // plan and a query, evaluates every project with an evaluation and
+  // plans it, as Nx computes its whole project graph: what is kept of an
+  // evaluation and of a Plan's answer makes that cheap after the first
+  // time. An evaluation that fails fails a build, naming its project and
+  // why; a query lists the project with why, providing and needing
+  // nothing, and the rest as usual. An
+  // evaluation the grid failed to run, rather than its tool, is never
+  // kept: it is asked again.
   //
   // A plugin that declares no evaluation need not serve it, and answers
   // UNIMPLEMENTED for the reason PLAN_NOT_SERVED. One that declares an
@@ -279,12 +262,6 @@ message DescribeResponse {
   // service names what it is, lower-case [a-z0-9-]: "postgres". The
   // host refuses a name two plugins of a repository claim.
   repeated string services = 6;
-  // Plan_provides are the ecosystems ("maven", "nuget") whose coordinates
-  // its Plan may say a project provides where its Analyze did not, as a
-  // Maven module's coordinate its parent gives. A requirement of such a
-  // coordinate that nothing planned provides has the projects of the
-  // plugins that name its ecosystem here evaluated (Plan), and no others.
-  repeated string plan_provides = 7;
 }
 
 // ServiceRequest asks how a service of a name the plugin claims is
@@ -949,8 +926,8 @@ message Publish {
 //
 // It is no step of a build: no run points at it, and nothing but Plan
 // reads what it left. One that fails, or does not leave its files,
-// fails a build that reached a project it covers, naming the project,
-// and nothing is planned of the projects it covers. It is never
+// fails a build, naming a project it covers, whatever the build points
+// at, and nothing is planned of the projects it covers. It is never
 // versioned. Plugins name it "evaluate", or "evaluate", a slash and what
 // piece of the project it evaluates.
 message Evaluate {
@@ -1087,10 +1064,7 @@ message PlanRequest {
   // Analyze found, that an evaluation covers.
   string root = 2;
   // Evaluations are the files the evaluations that cover the project left
-  // for it: its own first, in the order Analyze declared them; then those
-  // of other projects that cover it, by those projects' directories in
-  // order, each project's in the order it declared them; then those its
-  // Plans declared, in the order of the rounds they ran in.
+  // for it, sorted by each evaluation's label.
   repeated EvaluationResult evaluations = 3;
 }
 
@@ -1129,34 +1103,20 @@ message PlanResponse {
   // action: one that is absolute, as a path of the root an evaluation
   // left, is refused.
   repeated Action actions = 1;
-  // Requires, where set, are the whole of what the project needs, of the
-  // world and of other projects of the workspace, as the tool resolved
-  // it, through other projects too, each with where the ecosystem's own
-  // files say so (Requirement.origin): they replace every requirement
-  // Analyze said, and an empty list says it needs nothing. Unset, what
-  // Analyze said holds. Where the tool resolved a coordinate a sibling
+  // Requires are the whole of what the project needs, of the world and
+  // of other projects of the workspace, as the tool resolved it, through
+  // other projects too, each with where the ecosystem's own files say so
+  // (Requirement.origin): none says it needs nothing, and nothing Analyze
+  // said of it is taken. Where the tool resolved a coordinate a sibling
   // provides from outside, it says so (Requirement.outside), and the
   // build follows the tool.
-  Requirements requires = 2;
-  // Provides, where set, are the whole of what the project provides, as
-  // the tool says it, in place of what Analyze said: a Maven module's
-  // coordinate, whose group and version its parent may give. Each is held
-  // as Analyze's are, and names the project's own actions, Plan's among
-  // them. An empty list says it provides nothing; unset, what Analyze
-  // said holds.
-  Provisions provides = 3;
-}
-
-// Requirements are what a project needs, as a Plan says them.
-message Requirements {
-  // Requirements are each thing it needs.
-  repeated Requirement requirements = 1;
-}
-
-// Provisions are what a project provides, as a Plan says them.
-message Provisions {
-  // Provisions are each thing it provides.
-  repeated Provision provisions = 1;
+  repeated Requirement requires = 2;
+  // Provides are the whole of what the project provides, as the tool
+  // says it: a Maven module's coordinate, whose group and version its
+  // parent may give. Each is held as Analyze's are, and names the
+  // project's own actions, Plan's among them. None says it provides
+  // nothing, and nothing Analyze said of it is taken.
+  repeated Provision provides = 3;
 }
 
 // ReportRequest asks what a check found.

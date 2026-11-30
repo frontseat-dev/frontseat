@@ -304,10 +304,6 @@ pub struct Description {
     /// lower-case `[a-z0-9-]`: "postgres". The host asks
     /// [`Plugin::service`] for each.
     pub services: Vec<String>,
-    /// The ecosystems ("maven", "nuget") whose coordinates its
-    /// [`Plugin::plan`] may say a project provides where its analysis did
-    /// not, as a Maven module's coordinate its parent gives.
-    pub plan_provides: Vec<String>,
 }
 
 /// What a plugin says of a project once its evaluations have run
@@ -318,27 +314,23 @@ pub struct Plan {
     /// each held as an action its analysis declares is. A path is
     /// relative to the project: never one of the root an evaluation names.
     pub actions: Vec<crate::Action>,
-    /// Where set, the whole of what the project needs, through other
-    /// projects too, as its tool resolved it, in place of what analysis
-    /// said: each requirement says whether the tool resolved it from
-    /// outside the workspace though a project there provides it
-    /// (`outside`).
-    pub requires: Option<Vec<crate::Requirement>>,
-    /// Where set, the whole of what the project provides, in place of
-    /// what analysis said.
-    pub provides: Option<Vec<crate::Provision>>,
+    /// The whole of what the project needs, through other projects too,
+    /// as its tool resolved it: what analysis said of it is not taken, and
+    /// none says it needs nothing. Each requirement says whether the tool
+    /// resolved it from outside the workspace though a project there
+    /// provides it (`outside`).
+    pub requires: Vec<crate::Requirement>,
+    /// The whole of what the project provides: what analysis said of it
+    /// is not taken, and none says it provides nothing.
+    pub provides: Vec<crate::Provision>,
 }
 
 impl From<Plan> for crate::wire::PlanResponse {
     fn from(plan: Plan) -> Self {
         Self {
             actions: plan.actions,
-            requires: plan
-                .requires
-                .map(|requirements| crate::wire::Requirements { requirements }),
-            provides: plan
-                .provides
-                .map(|provisions| crate::wire::Provisions { provisions }),
+            requires: plan.requires,
+            provides: plan.provides,
         }
     }
 }
@@ -486,9 +478,10 @@ pub trait Plugin {
 
     /// Says what of a project only its own tool can say, once the
     /// evaluations that cover it have run: from what each left for it,
-    /// given whole ([`crate::repository::Evaluation`]'s `content`), in the
-    /// order the host gives them. It finds no project. A plugin that declares no
-    /// evaluation leaves this, and plans nothing.
+    /// given whole ([`crate::repository::Evaluation`]'s `content`), sorted
+    /// by each evaluation's label. It says the whole of what the project
+    /// provides and requires, and finds no project. A plugin that declares
+    /// no evaluation leaves this, and plans nothing.
     fn plan(
         &self,
         _repo: &Repository,

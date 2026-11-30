@@ -120,15 +120,16 @@ root and is the same wherever it runs. Once the evaluations
 that cover a project have run, the host asks `Plan` of the project with
 the files they left for it, whole, in the request (`EvaluationResult.content`,
 beside each one's sha256 and size), at most 16 MiB of them in all: more
-fails the build, naming the project, and nothing is cut. `Plan` answers the project's further
-actions (further evaluations among them, round after round until none
-is new), and,
-where it says them, the whole of what it provides and its whole resolved
-closure of requirements, in place of what `Analyze` said; it finds no
-project and no entity. A build evaluates the projects it was pointed at,
-then those they need, until nothing new is reached; a plugin whose
-Plan may provide coordinates its Analyze did not says of which
-ecosystems (`DescribeResponse.plan_provides`). An action's arguments
+fails the build, naming the project, and nothing is cut; they are given
+sorted by their labels. `Plan` answers the project's further actions
+(further evaluations among them, run in at most four rounds, the first
+Analyze's: a fifth is refused by name), and always the whole of what it
+provides and its whole resolved closure of requirements, in place of
+what `Analyze` said, which is not taken; it finds no project and no
+entity. Whatever needs the graph (a build, a run, a release's plan, a
+query) evaluates every project with an evaluation, as Nx computes its
+whole project graph: an evaluation that fails fails a build, naming its
+project, and a query lists the project with why. An action's arguments
 name the fixed root plainly where its tool needs it.
 
 The shared SDK encodes each failure with `google.rpc.ErrorInfo` and

@@ -143,8 +143,8 @@ func requires(root, name string, outside bool) *pluginv1.Requirement {
 }
 
 // needs is what a Plan says a project needs: the whole of it.
-func needs(requirements ...*pluginv1.Requirement) *pluginv1.Requirements {
-	return &pluginv1.Requirements{Requirements: requirements}
+func needs(requirements ...*pluginv1.Requirement) []*pluginv1.Requirement {
+	return requirements
 }
 
 // evaluatedOf is what an evaluation left of content, having been seen to
@@ -246,8 +246,7 @@ func evaluatedIn(t *testing.T, src Source, plan func(*pluginv1.PlanRequest) *plu
 	t.Helper()
 	var plugins []*pluginhost.Plugin
 	for name := range projects {
-		provides := map[string][]string{evaluating: {"nuget"}, "npm-evaluating": {"npm"}}[name]
-		plugins = append(plugins, &pluginhost.Plugin{Description: &pluginv1.DescribeResponse{Name: name, Interests: []string{"**/*.csproj", "**/pom.xml", "**/package.json"}, PlanProvides: provides}})
+		plugins = append(plugins, &pluginhost.Plugin{Description: &pluginv1.DescribeResponse{Name: name, Interests: []string{"**/*.csproj", "**/pom.xml", "**/package.json"}}})
 	}
 	asked := &[]*pluginv1.PlanRequest{}
 	fake := planning{asking: &Answers{}, projects: projects, plan: plan, asked: asked}
@@ -266,12 +265,12 @@ func evaluated(t *testing.T, plan func(*pluginv1.PlanRequest) *pluginv1.PlanResp
 	return out, fake, asked
 }
 
-// plansApp plans out from what each evaluation left, for a build
-// pointed at the app, and says what was evaluated.
-func plansApp(t *testing.T, fake planning, out *Evaluation, left map[model.Label]Evaluated) (*leaving, error) {
+// plansBuild plans out from what each evaluation left, for a build, and
+// says what was evaluated.
+func plansBuild(t *testing.T, fake planning, out *Evaluation, left map[model.Label]Evaluated) (*leaving, error) {
 	t.Helper()
 	grid := &leaving{left: left}
-	return grid, planned(t.Context(), nil, nil, fake, out, []string{"app/"}, grid.run)
+	return grid, planned(t.Context(), nil, nil, fake, out, grid.run)
 }
 
 // answeredAs holds what a planning answered to what says names: a
@@ -324,7 +323,7 @@ func TestAProjectIsPlannedFromWhatItsEvaluationLeft(t *testing.T) {
 		t.Errorf("the evaluation is among the build's actions %v: it is no step of a build", labels(out.Actions))
 	}
 	out.Root = "/slot/build/action/root"
-	if _, err := plansApp(t, fake, &out, map[model.Label]Evaluated{label("app", "evaluate"): evaluatedOf(said)}); err != nil {
+	if _, err := plansBuild(t, fake, &out, map[model.Label]Evaluated{label("app", "evaluate"): evaluatedOf(said)}); err != nil {
 		t.Fatalf("the project was not planned from what its evaluation left: %v", err)
 	}
 	if len(*asked) != 1 {
@@ -354,7 +353,7 @@ func TestAProjectIsPlannedFromWhatItsEvaluationLeft(t *testing.T) {
 		return &pluginv1.PlanResponse{}
 	}, dotnet("app", "App", false))
 	before := labels(plain.Actions)
-	none, err := plansApp(t, fake, &plain, nil)
+	none, err := plansBuild(t, fake, &plain, nil)
 	if err != nil {
 		t.Fatalf("the control: a project with no evaluation was not planned: %v", err)
 	}
@@ -407,7 +406,7 @@ func TestAPlanIsAskedByWhatItsEvaluationsLeft(t *testing.T) {
 	asks := func(content string) []byte {
 		t.Helper()
 		out, fake, asked := evaluated(t, compiles, dotnet("app", "App", true))
-		if _, err := plansApp(t, fake, &out, map[model.Label]Evaluated{label("app", "evaluate"): evaluatedOf(content)}); err != nil {
+		if _, err := plansBuild(t, fake, &out, map[model.Label]Evaluated{label("app", "evaluate"): evaluatedOf(content)}); err != nil {
 			t.Fatalf("not planned: %v", err)
 		}
 		if len(*asked) != 1 {
@@ -463,7 +462,7 @@ func TestAPlanAddsToItsProjectAndReadsNoAbsolutePath(t *testing.T) {
 	} {
 		out, fake, _ := evaluated(t, func(*pluginv1.PlanRequest) *pluginv1.PlanResponse { return c.answer }, dotnet("app", "App", true), built("lib", "Lib"))
 		projects := len(out.Projects)
-		_, err := plansApp(t, fake, &out, map[model.Label]Evaluated{label("app", "evaluate"): evaluatedOf("{}")})
+		_, err := plansBuild(t, fake, &out, map[model.Label]Evaluated{label("app", "evaluate"): evaluatedOf("{}")})
 		if answeredAs(t, name, err, c.says) && len(out.Projects) != projects {
 			t.Errorf("%s: the workspace has %d projects after Plan, and had %d", name, len(out.Projects), projects)
 		}
@@ -483,14 +482,14 @@ func waitsFor(t *testing.T, out Evaluation, action model.Label) bool {
 
 // plannedNeeding is the workspace of projects, the app's Plan declaring
 // a compile handed all it needs and saying it needs planned, planned for
-// a build pointed at the app.
-func plannedNeeding(t *testing.T, planned *pluginv1.Requirements, projects ...*pluginv1.Project) (Evaluation, error) {
+// a build.
+func plannedNeeding(t *testing.T, planned []*pluginv1.Requirement, projects ...*pluginv1.Project) (Evaluation, error) {
 	t.Helper()
 	all := &pluginv1.Input{Kind: &pluginv1.Input_Dependency{Dependency: &pluginv1.DependencyInput{Selection: &pluginv1.DependencyInput_All{All: &pluginv1.AllRequirements{}}, Into: ".deps/{name}"}}}
 	out, fake, _ := evaluated(t, func(*pluginv1.PlanRequest) *pluginv1.PlanResponse {
 		return &pluginv1.PlanResponse{Actions: []*pluginv1.Action{compile("app", nil, all)}, Requires: planned}
 	}, projects...)
-	_, err := plansApp(t, fake, &out, map[model.Label]Evaluated{label("app", "evaluate"): evaluatedOf("{}")})
+	_, err := plansBuild(t, fake, &out, map[model.Label]Evaluated{label("app", "evaluate"): evaluatedOf("{}")})
 	return out, err
 }
 
@@ -498,19 +497,19 @@ func plannedNeeding(t *testing.T, planned *pluginv1.Requirements, projects ...*p
 // it, and the whole of it: where Analyze would have the app built
 // against its sibling and the tool resolved that coordinate from
 // outside, as a Maven BOM that pins a released version does, the build
-// follows the tool; and where the Plan says the app needs nothing, it
-// needs nothing. Where the Plan says nothing of what the app needs,
-// Analyze's word holds. The control is a Plan that says the app needs
-// the sibling where Analyze said nothing.
+// follows the tool; and where the Plan says the app needs nothing, or
+// says nothing of what it needs, it needs nothing: Analyze's word is not
+// taken. The control is a Plan that says the app needs the sibling where
+// Analyze said nothing.
 func TestABuildFollowsWhatAProjectsPlanSaysItNeeds(t *testing.T) {
 	for name, c := range map[string]struct {
 		analyzed []*pluginv1.Requirement
-		planned  *pluginv1.Requirements
+		planned  []*pluginv1.Requirement
 		waits    bool
 	}{
 		"resolved from outside":       {[]*pluginv1.Requirement{requires("app", "Lib", false)}, needs(requires("app", "Lib", true)), false},
 		"the Plan says it needs none": {[]*pluginv1.Requirement{requires("app", "Lib", false)}, needs(), false},
-		"the Plan says nothing of it": {[]*pluginv1.Requirement{requires("app", "Lib", false)}, nil, true},
+		"the Plan says nothing of it": {[]*pluginv1.Requirement{requires("app", "Lib", false)}, nil, false},
 		"the control: a sibling":      {nil, needs(requires("app", "Lib", false)), true},
 	} {
 		app := dotnet("app", "App", true)
@@ -537,7 +536,7 @@ func TestABuildFollowsWhatAProjectsPlanSaysItNeeds(t *testing.T) {
 func TestAPlanSaysTheWholeOfWhatItsProjectIsHanded(t *testing.T) {
 	throughLib := requires("app", "Extra", false)
 	for name, c := range map[string]struct {
-		planned *pluginv1.Requirements
+		planned []*pluginv1.Requirement
 		waits   bool
 	}{
 		"what the tool resolved, without extra": {needs(requires("app", "Lib", false)), false},
@@ -559,64 +558,43 @@ func TestAPlanSaysTheWholeOfWhatItsProjectIsHanded(t *testing.T) {
 	}
 }
 
-// What a project provides is what its Plan says, where it says it: a
+// What a project provides is what its Plan says, the whole of it: a
 // Maven module whose coordinate its parent gives is required by that
-// coordinate, which Analyze could not read. A requirement no planned
-// project provides has every project with an evaluation not yet
-// planned, of a plugin that says its Plan provides that requirement's
-// ecosystem, evaluated before it is taken to come from outside: so the
-// app, which needs Lib.Real, has the lib evaluated, and not the web
-// project of a plugin that says it provides npm; and where the lib's
-// evaluation fails, the build fails naming it, as the requirement cannot
-// be told without it. The control is the app needing
-// the coordinate Analyze said, which the lib's Plan no longer provides:
-// it comes from outside, and nothing waits.
+// coordinate, which Analyze could not read, and what Analyze said of it
+// is not taken, where its Plan says it provides nothing too. Every
+// project with an evaluation is evaluated, at once. The control is the
+// app needing the coordinate Analyze said, which the lib's Plan does not
+// provide: it comes from outside, and nothing waits.
 func TestWhatAProjectProvidesIsWhatItsPlanSays(t *testing.T) {
-	web := &pluginv1.Project{Root: "web", Kind: "npm-package", Name: "web", Manifest: "web/package.json",
-		Provides: []*pluginv1.Provision{{Coordinate: &pluginv1.Coordinate{Ecosystem: "npm", Name: "web"}}},
-		Actions:  []*pluginv1.Action{{Name: "evaluate", Command: &pluginv1.Command{Arguments: []string{"node", "evaluate.js"}}, Inputs: []*pluginv1.Input{whole()}, Outputs: []*pluginv1.Output{{Path: "obj/evaluation.txt"}}, Kind: &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{}}}}}
 	for name, c := range map[string]struct {
-		needs string
-		waits bool
-		fails bool
+		needs    string
+		provides bool
+		waits    bool
 	}{
-		"what the tool says it provides":     {"Lib.Real", true, false},
-		"a project the scan reached, broken": {"Lib.Real", false, true},
-		"the control: what Analyze said":     {"Lib", false, false},
+		"what the tool says it provides":    {"Lib.Real", true, true},
+		"a Plan that says it provides none": {"Lib", false, false},
+		"the control: what Analyze said":    {"Lib", true, false},
 	} {
-		out, fake, _, err := evaluatedIn(t, workspaceOf(nil), func(asked *pluginv1.PlanRequest) *pluginv1.PlanResponse {
+		out, fake, _ := evaluated(t, func(asked *pluginv1.PlanRequest) *pluginv1.PlanResponse {
 			if asked.GetRoot() == "lib" {
-				return &pluginv1.PlanResponse{
-					Actions:  []*pluginv1.Action{compile("lib", nil)},
-					Provides: &pluginv1.Provisions{Provisions: []*pluginv1.Provision{{Coordinate: coordinate("Lib.Real"), Artifacts: []*pluginv1.OutputRef{{Action: "compile", Output: "bin/"}}}}},
+				answer := &pluginv1.PlanResponse{Actions: []*pluginv1.Action{compile("lib", nil)}}
+				if c.provides {
+					answer.Provides = []*pluginv1.Provision{{Coordinate: coordinate("Lib.Real"), Artifacts: []*pluginv1.OutputRef{{Action: "compile", Output: "bin/"}}}}
 				}
+				return answer
 			}
 			return &pluginv1.PlanResponse{
 				Actions:  []*pluginv1.Action{compile("app", nil, pluginhost.DependencyInput(coordinate(c.needs), ".deps/{name}"))},
 				Requires: needs(requires("app", c.needs, false)),
 			}
-		}, map[string][]*pluginv1.Project{evaluating: {dotnet("app", "App", true), dotnet("lib", "Lib", true)}, "npm-evaluating": {web}})
-		if err != nil {
-			t.Errorf("%s: not evaluated: %v", name, err)
-			continue
-		}
-		lib := evaluatedOf("{}")
-		if c.fails {
-			lib = Evaluated{Failed: errors.New("MSB4025: the project file could not be loaded")}
-		}
-		grid, err := plansApp(t, fake, &out, map[model.Label]Evaluated{label("app", "evaluate"): evaluatedOf("{}"), label("lib", "evaluate"): lib})
-		if c.fails {
-			if err == nil || !strings.Contains(err.Error(), "lib") {
-				t.Errorf("%s: %v, want the build failed naming lib", name, err)
-			}
-			continue
-		}
+		}, dotnet("app", "App", true), dotnet("lib", "Lib", true))
+		grid, err := plansBuild(t, fake, &out, map[model.Label]Evaluated{label("app", "evaluate"): evaluatedOf("{}"), label("lib", "evaluate"): evaluatedOf("{}")})
 		if err != nil {
 			t.Errorf("%s: not planned: %v", name, err)
 			continue
 		}
-		if want := [][]model.Label{{label("app", "evaluate")}, {label("lib", "evaluate")}}; !slices.EqualFunc(grid.labelled(), want, slices.Equal) {
-			t.Errorf("%s: evaluated %v, want %v, and never the web project of another ecosystem", name, grid.labelled(), want)
+		if want := [][]model.Label{{label("app", "evaluate"), label("lib", "evaluate")}}; !slices.EqualFunc(grid.labelled(), want, slices.Equal) {
+			t.Errorf("%s: evaluated %v, want %v", name, grid.labelled(), want)
 		}
 		if waits := waitsFor(t, out, label("lib", "compile")); waits != c.waits {
 			t.Errorf("%s: the app's compile waits for the lib's: %v, want %v", name, waits, c.waits)
@@ -625,8 +603,8 @@ func TestWhatAProjectProvidesIsWhatItsPlanSays(t *testing.T) {
 }
 
 // One evaluation may cover several projects the plugin found, as a Maven
-// reactor's root evaluates its modules at once: it is run once, for
-// whichever of them a build reaches, and leaves a file for each, and
+// reactor's root evaluates its modules at once: it is run once, and
+// leaves a file for each, and
 // each covered project's Plan is told its own file alone, so a change
 // to one module re-plans that module. A project it says it covers that
 // the plugin did not find is refused by name.
@@ -659,7 +637,7 @@ func TestOneEvaluationCoversTheProjectsOfAReactor(t *testing.T) {
 	}, reactor("app", "lib")...)
 	left := evaluatedOf(`{"reactor":{}}`)
 	left.Shards = map[string]Evaluated{"app": evaluatedOf(`{"app":{}}`), "lib": evaluatedOf(`{"lib":{}}`)}
-	grid, err := plansApp(t, fake, &out, map[model.Label]Evaluated{evaluation: left})
+	grid, err := plansBuild(t, fake, &out, map[model.Label]Evaluated{evaluation: left})
 	if err != nil {
 		t.Fatalf("the reactor was not planned: %v", err)
 	}
@@ -674,8 +652,8 @@ func TestOneEvaluationCoversTheProjectsOfAReactor(t *testing.T) {
 		}
 		shards[request.GetRoot()] = request.GetEvaluations()[0].GetSha256()
 	}
-	if shards["app"] != left.Shards["app"].SHA256 || shards["lib"] != left.Shards["lib"].SHA256 || len(shards) != 2 {
-		t.Errorf("the Plans were told %v, want app and lib each its own file", shards)
+	if shards[""] != left.SHA256 || shards["app"] != left.Shards["app"].SHA256 || shards["lib"] != left.Shards["lib"].SHA256 || len(shards) != 3 {
+		t.Errorf("the Plans were told %v, want the reactor, app and lib each its own file", shards)
 	}
 
 	_, _, _, err = evaluatedIn(t, workspaceOf(nil), compiles, map[string][]*pluginv1.Project{evaluating: reactor("app", "nowhere")})
@@ -684,57 +662,113 @@ func TestOneEvaluationCoversTheProjectsOfAReactor(t *testing.T) {
 	}
 }
 
+// The evaluations that cover a project are given to its Plan sorted by
+// their labels, whichever project declared each: a reactor's at the
+// repository's root, which covers the app, comes before the app's own.
+// The control is the reactor's Plan, given its own alone.
+func TestAPlanIsGivenWhatCoversItsProjectByLabel(t *testing.T) {
+	root := &pluginv1.Project{Root: "", Kind: "maven-reactor", Name: "reactor", Manifest: "pom.xml", Actions: []*pluginv1.Action{
+		{Name: "evaluate", Command: &pluginv1.Command{Arguments: []string{"mvn", "-o", "io.mojo:graph"}}, Inputs: []*pluginv1.Input{whole()}, Outputs: []*pluginv1.Output{{Path: "target/evaluation.json"}, {Path: "target/app.json"}}, Kind: &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Covers: []*pluginv1.Coverage{{Root: "app", Output: "target/app.json"}}}}},
+	}}
+	out, fake, asked := evaluated(t, func(request *pluginv1.PlanRequest) *pluginv1.PlanResponse {
+		answer := compiles(request)
+		if request.GetRoot() == "" {
+			// The reactor's root has no fetch of its own.
+			answer.Actions[0].Inputs = answer.Actions[0].Inputs[:1]
+		}
+		return answer
+	}, dotnet("app", "App", true), root)
+	reactor := evaluatedOf(`{"reactor":{}}`)
+	reactor.Shards = map[string]Evaluated{"app": evaluatedOf(`{"app":{}}`)}
+	if _, err := plansBuild(t, fake, &out, map[model.Label]Evaluated{label("", "evaluate"): reactor, label("app", "evaluate"): evaluatedOf("{}")}); err != nil {
+		t.Fatalf("not planned: %v", err)
+	}
+	given := map[string][]string{}
+	for _, request := range *asked {
+		for _, each := range request.GetEvaluations() {
+			given[request.GetRoot()] = append(given[request.GetRoot()], each.GetRoot())
+		}
+	}
+	if want := []string{"", "app"}; !slices.Equal(given["app"], want) {
+		t.Errorf("the app's Plan was given the evaluations of %q, want %q, by their labels", given["app"], want)
+	}
+	if want := []string{""}; !slices.Equal(given[""], want) {
+		t.Errorf("the control: the reactor's Plan was given the evaluations of %q, want %q", given[""], want)
+	}
+}
+
 // A Plan may declare further evaluations, of its project or of projects
 // the evaluation that led to it covers: each runs, and Plan is asked
-// again with what it left, round after round until a round adds no
-// evaluation that has not run, so a Plan that declares the same one
-// again ends the rounds. One that covers a project the first does not,
-// and one that would ask for itself, of the name of one that ran and
-// declared otherwise, are refused by name. The control is a Plan that
-// declares one further evaluation and then plans.
-func TestAPlanMayDeclareFurtherEvaluationsUntilNoneIsNew(t *testing.T) {
-	further := func(command string, covers ...*pluginv1.Coverage) *pluginv1.Action {
+// again with what it left, round after round until a round runs no
+// evaluation that has not run as it is declared now, so a Plan that
+// declares the same one again ends the rounds. Evaluations run in at
+// most EvaluationRounds (4) rounds: a Plan that declares a new one each
+// round, or the same one otherwise each round, is refused by name at the
+// fifth, which runs nothing. One that covers a project the first does
+// not is refused by name. The controls are a Plan that declares one
+// further evaluation and then plans, and one that declares a new one in
+// each of three rounds, which run in four.
+func TestAPlanMayDeclareFurtherEvaluationsForFourRounds(t *testing.T) {
+	further := func(name, command string, covers ...*pluginv1.Coverage) *pluginv1.Action {
 		outputs := []*pluginv1.Output{{Path: "obj/tests.txt"}}
 		for _, cover := range covers {
 			outputs = append(outputs, &pluginv1.Output{Path: cover.GetOutput()})
 		}
-		return &pluginv1.Action{Name: "evaluate/tests", Command: &pluginv1.Command{Arguments: []string{"dotnet", "msbuild", command}}, Inputs: []*pluginv1.Input{whole()}, Outputs: outputs, Kind: &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Covers: covers}}}
+		return &pluginv1.Action{Name: name, Command: &pluginv1.Command{Arguments: []string{"dotnet", "msbuild", command}}, Inputs: []*pluginv1.Input{whole()}, Outputs: outputs, Kind: &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Covers: covers}}}
+	}
+	// declaring declares a new further evaluation in each round to the
+	// last of them, and then plans.
+	declaring := func(last int) func(round int) *pluginv1.PlanResponse {
+		return func(round int) *pluginv1.PlanResponse {
+			if round > last {
+				return compiles(&pluginv1.PlanRequest{Root: "app"})
+			}
+			return &pluginv1.PlanResponse{Actions: []*pluginv1.Action{further(fmt.Sprintf("evaluate/tests-%d", round), "-getItem:Test")}}
+		}
 	}
 	for name, c := range map[string]struct {
 		plan   func(round int) *pluginv1.PlanResponse
 		rounds int
 		fails  string
 	}{
-		"the control: one further evaluation": {func(round int) *pluginv1.PlanResponse {
-			if round == 1 {
-				return &pluginv1.PlanResponse{Actions: []*pluginv1.Action{further("-getItem:Test")}}
-			}
-			return compiles(&pluginv1.PlanRequest{Root: "app"})
-		}, 2, ""},
+		"the control: one further evaluation": {declaring(1), 2, ""},
+		"the control: four rounds":            {declaring(3), 4, ""},
 		"the same one declared again": {func(int) *pluginv1.PlanResponse {
 			answer := compiles(&pluginv1.PlanRequest{Root: "app"})
-			answer.Actions = append(answer.Actions, further("-getItem:Test"))
+			answer.Actions = append(answer.Actions, further("evaluate/tests", "-getItem:Test"))
 			return answer
 		}, 2, ""},
+		"a new one in a fifth round": {declaring(4), 4, "evaluate/tests-4"},
+		"one declared otherwise each round": {func(round int) *pluginv1.PlanResponse {
+			return &pluginv1.PlanResponse{Actions: []*pluginv1.Action{further("evaluate/tests", "-getItem:Test"+strings.Repeat(";Test", round))}}
+		}, 4, "evaluate/tests"},
 		"one that covers what the first does not": {func(int) *pluginv1.PlanResponse {
-			return &pluginv1.PlanResponse{Actions: []*pluginv1.Action{further("-getItem:Test", &pluginv1.Coverage{Root: "lib", Output: "lib.json"})}}
-		}, 0, "lib"},
-		"one that would ask for itself": {func(round int) *pluginv1.PlanResponse {
-			return &pluginv1.PlanResponse{Actions: []*pluginv1.Action{further("-getItem:Test" + strings.Repeat(";Test", round))}}
-		}, 0, "evaluate/tests"},
+			return &pluginv1.PlanResponse{Actions: []*pluginv1.Action{further("evaluate/tests", "-getItem:Test", &pluginv1.Coverage{Root: "lib", Output: "lib.json"})}}
+		}, 1, "lib"},
 	} {
 		round := 0
 		out, fake, _ := evaluated(t, func(*pluginv1.PlanRequest) *pluginv1.PlanResponse {
 			round++
 			return c.plan(round)
 		}, dotnet("app", "App", true), dotnet("lib", "Lib", false))
-		left := map[model.Label]Evaluated{label("app", "evaluate"): evaluatedOf("{}"), label("app", "evaluate/tests"): evaluatedOf("{}")}
-		grid, err := plansApp(t, fake, &out, left)
+		// Each evaluation leaves what its command says, so one declared
+		// otherwise leaves another file.
+		var rounds [][]model.Label
+		err := planned(t.Context(), nil, nil, fake, &out, func(_ context.Context, evaluations []plan.Action) map[model.Label]Evaluated {
+			rounds = append(rounds, labels(evaluations))
+			left := map[model.Label]Evaluated{}
+			for _, each := range evaluations {
+				left[each.Label] = evaluatedOf(strings.Join(each.Declared.GetCommand().GetArguments(), " "))
+			}
+			return left
+		})
 		switch {
-		case c.fails == "" && (err != nil || len(grid.rounds) != c.rounds || !slices.Contains(labels(out.Actions), label("app", "compile"))):
-			t.Errorf("%s: %v, evaluated %v, actions %v; want %d rounds and the compile", name, err, grid.labelled(), labels(out.Actions), c.rounds)
-		case c.fails != "" && (err == nil || !strings.Contains(err.Error(), c.fails)):
-			t.Errorf("%s: %v, want it refused naming %s", name, err, c.fails)
+		case len(rounds) != c.rounds:
+			t.Errorf("%s: evaluated %v, want %d rounds", name, rounds, c.rounds)
+		case c.fails == "" && (err != nil || !slices.Contains(labels(out.Actions), label("app", "compile"))):
+			t.Errorf("%s: %v, actions %v; want the compile", name, err, labels(out.Actions))
+		case c.fails != "" && (err == nil || !strings.Contains(err.Error(), c.fails) || !strings.Contains(err.Error(), "app")):
+			t.Errorf("%s: %v, want it refused naming %s and its project", name, err, c.fails)
 		}
 	}
 }
@@ -756,7 +790,7 @@ func TestAPlanDeclaresTheFetchOfWhatItsProjectRestores(t *testing.T) {
 		}
 		return compiles(asked)
 	}, dotnet("app", "App", true), dotnet("lib", "Lib", false))
-	grid, err := plansApp(t, fake, &out, map[model.Label]Evaluated{label("app", "evaluate"): evaluatedOf("{}"), label("app", "evaluate/restored"): evaluatedOf("{}")})
+	grid, err := plansBuild(t, fake, &out, map[model.Label]Evaluated{label("app", "evaluate"): evaluatedOf("{}"), label("app", "evaluate/restored"): evaluatedOf("{}")})
 	if err != nil || len(grid.rounds) != 2 {
 		t.Fatalf("%v, evaluated %v, want two rounds", err, grid.labelled())
 	}
@@ -769,11 +803,9 @@ func TestAPlanDeclaresTheFetchOfWhatItsProjectRestores(t *testing.T) {
 }
 
 // What a Plan says of the workspace is held to what its evaluation was
-// seen to read and to what its plugin says its Plan provides: a
-// requirement of a project whose manifest no evaluation covering this
-// one read is refused by name, as is a coordinate of an ecosystem the
-// plugin does not say its Plan provides. The controls are the same Plan
-// where the evaluation read the lib's project file, and providing nuget.
+// seen to read: a requirement of a project whose manifest no evaluation
+// covering this one read is refused by name. The control is the same
+// Plan where the evaluation read the lib's project file.
 func TestWhatAPlanSaysOfTheWorkspaceIsHeldToWhatItsEvaluationSaw(t *testing.T) {
 	blind := evaluatedOf("{}")
 	blind.Touched = slices.DeleteFunc(slices.Clone(blind.Touched), func(file string) bool { return file == "lib/lib.csproj" })
@@ -783,54 +815,42 @@ func TestWhatAPlanSaysOfTheWorkspaceIsHeldToWhatItsEvaluationSaw(t *testing.T) {
 		says   string
 	}{
 		"a project it did not see":      {blind, &pluginv1.PlanResponse{Actions: []*pluginv1.Action{compile("app", nil)}, Requires: needs(requires("app", "Lib", false))}, "lib"},
-		"another ecosystem":             {evaluatedOf("{}"), &pluginv1.PlanResponse{Actions: []*pluginv1.Action{compile("app", nil)}, Provides: &pluginv1.Provisions{Provisions: []*pluginv1.Provision{{Coordinate: &pluginv1.Coordinate{Ecosystem: "npm", Name: "app"}}}}}, "npm"},
 		"the control: a project it saw": {evaluatedOf("{}"), &pluginv1.PlanResponse{Actions: []*pluginv1.Action{compile("app", nil)}, Requires: needs(requires("app", "Lib", false))}, ""},
-		"the control: nuget":            {evaluatedOf("{}"), &pluginv1.PlanResponse{Actions: []*pluginv1.Action{compile("app", nil)}, Provides: &pluginv1.Provisions{Provisions: []*pluginv1.Provision{{Coordinate: coordinate("App.Real")}}}}, ""},
 	} {
 		out, fake, _ := evaluated(t, func(*pluginv1.PlanRequest) *pluginv1.PlanResponse { return c.answer }, dotnet("app", "App", true), built("lib", "Lib"))
-		_, err := plansApp(t, fake, &out, map[model.Label]Evaluated{label("app", "evaluate"): c.left})
+		_, err := plansBuild(t, fake, &out, map[model.Label]Evaluated{label("app", "evaluate"): c.left})
 		answeredAs(t, name, err, c.says)
 	}
 }
 
-// A build evaluates the projects it was pointed at, then the projects
-// they need, as their Plans say, round by round until nothing new is
-// reached, and no other: an evaluation that fails where no target
-// reaches it fails nothing. One that fails where it is reached fails the
-// build, naming its project; so does a target's own.
-func TestABuildEvaluatesWhatItReachesAndNothingElse(t *testing.T) {
-	failed := Evaluated{Failed: errors.New("MSB4025: the project file could not be loaded")}
-	for name, c := range map[string]struct {
-		targets []string
-		needs   string
-		rounds  [][]model.Label
-		fails   string
-	}{
-		"the target and what it needs": {[]string{"app/"}, "Lib", [][]model.Label{{label("app", "evaluate")}, {label("lib", "evaluate")}}, ""},
-		"a broken project reached":     {[]string{"app/"}, "Broken", [][]model.Label{{label("app", "evaluate")}, {label("broken", "evaluate")}}, "broken"},
-		"the control: a broken target": {[]string{"broken/"}, "", [][]model.Label{{label("broken", "evaluate")}}, "broken"},
-	} {
+// A build evaluates every project with an evaluation, as a graph of the
+// whole workspace is computed, whatever it is pointed at and whatever
+// its projects need: so an evaluation that fails fails the build, naming
+// its project and why, though nothing the build is pointed at needs it.
+// The control is the same workspace whose evaluations all pass, every
+// one evaluated in one round.
+func TestABuildEvaluatesEveryProjectWithAnEvaluation(t *testing.T) {
+	for name, broken := range map[string]bool{"a project nothing needs, broken": true, "the control: none broken": false} {
 		out, fake, _ := evaluated(t, func(asked *pluginv1.PlanRequest) *pluginv1.PlanResponse {
 			answer := compiles(asked)
-			if asked.GetRoot() == "app" && c.needs != "" {
-				answer.Requires = needs(requires("app", c.needs, false))
+			if asked.GetRoot() == "app" {
+				answer.Requires = needs(requires("app", "Lib", false))
 			}
 			return answer
 		}, dotnet("app", "App", true), dotnet("lib", "Lib", true), dotnet("broken", "Broken", true))
-		grid := &leaving{left: map[model.Label]Evaluated{
-			label("app", "evaluate"):    evaluatedOf("{}"),
-			label("lib", "evaluate"):    evaluatedOf("{}"),
-			label("broken", "evaluate"): failed,
-		}}
-		err := planned(t.Context(), nil, nil, fake, &out, c.targets, grid.run)
-		if !slices.EqualFunc(grid.labelled(), c.rounds, slices.Equal) {
-			t.Errorf("%s: evaluated %v, want %v", name, grid.labelled(), c.rounds)
+		left := map[model.Label]Evaluated{label("app", "evaluate"): evaluatedOf("{}"), label("lib", "evaluate"): evaluatedOf("{}"), label("broken", "evaluate"): evaluatedOf("{}")}
+		if broken {
+			left[label("broken", "evaluate")] = Evaluated{Failed: errors.New("MSB4025: the project file could not be loaded")}
+		}
+		grid, err := plansBuild(t, fake, &out, left)
+		if want := [][]model.Label{{label("app", "evaluate"), label("broken", "evaluate"), label("lib", "evaluate")}}; !slices.EqualFunc(grid.labelled(), want, slices.Equal) {
+			t.Errorf("%s: evaluated %v, want %v", name, grid.labelled(), want)
 		}
 		switch {
-		case c.fails == "" && err != nil:
+		case broken && (err == nil || !strings.Contains(err.Error(), "broken") || !strings.Contains(err.Error(), "MSB4025")):
+			t.Errorf("%s: %v, want the build failed naming broken and why", name, err)
+		case !broken && err != nil:
 			t.Errorf("%s: failed: %v", name, err)
-		case c.fails != "" && (err == nil || !strings.Contains(err.Error(), c.fails)):
-			t.Errorf("%s: %v, want the build failed naming %s", name, err, c.fails)
 		}
 	}
 }
@@ -851,7 +871,7 @@ func TestWhatEvaluationsLeaveAProjectBeyondWhatItsPlanIsGivenFailsByName(t *test
 		own, other := evaluatedOf(""), evaluatedOf("")
 		own.Content, own.SHA256 = bytes.Repeat([]byte("x"), EvaluatedAtMost/2), strings.Repeat("a", 64)
 		other.Content, other.SHA256 = bytes.Repeat([]byte("y"), EvaluatedAtMost/2+extra), strings.Repeat("b", 64)
-		_, err := plansApp(t, fake, &out, map[model.Label]Evaluated{label("app", "evaluate"): own, label("app", "evaluate/more"): other})
+		_, err := plansBuild(t, fake, &out, map[model.Label]Evaluated{label("app", "evaluate"): own, label("app", "evaluate/more"): other})
 		if extra == 0 {
 			if err != nil || len(*asked) != 1 {
 				t.Fatalf("the control: evaluations of %d bytes in all: %v, Plan asked %d times", EvaluatedAtMost, err, len(*asked))
@@ -871,11 +891,10 @@ func TestWhatEvaluationsLeaveAProjectBeyondWhatItsPlanIsGivenFailsByName(t *test
 
 // A query of the whole graph evaluates every project, lists one whose
 // evaluation failed with why, and answers the rest: the app is planned,
-// and the broken project is kept with its tool's words. What the app
-// needs that the broken project might provide is said to be unresolved
-// for that reason, and is neither provided nor from outside. The control
-// is a workspace whose evaluations all pass, where the broken project
-// provides it.
+// and the broken project is kept with its tool's words, providing and
+// requiring nothing, which only its tool could say: what the app needs
+// of it is provided by no project. The control is a workspace whose
+// evaluations all pass, where the broken project provides it.
 func TestAQueryOfTheWholeGraphListsAProjectWhoseEvaluationFailed(t *testing.T) {
 	for name, broken := range map[string]bool{"one broken": true, "the control: none broken": false} {
 		out, fake, _ := evaluated(t, func(asked *pluginv1.PlanRequest) *pluginv1.PlanResponse {
@@ -884,7 +903,7 @@ func TestAQueryOfTheWholeGraphListsAProjectWhoseEvaluationFailed(t *testing.T) {
 			case "app":
 				answer.Requires = needs(requires("app", "Broken", false))
 			case "broken":
-				answer.Provides = &pluginv1.Provisions{Provisions: []*pluginv1.Provision{{Coordinate: coordinate("Broken")}}}
+				answer.Provides = []*pluginv1.Provision{{Coordinate: coordinate("Broken")}}
 			}
 			return answer
 		}, dotnet("app", "App", true), dotnet("broken", "Broken", true))
@@ -908,9 +927,9 @@ func TestAQueryOfTheWholeGraphListsAProjectWhoseEvaluationFailed(t *testing.T) {
 			continue
 		}
 		_, provided := out.Graph.ProvidedBy(out.Projects[app].Requires[need].Coordinate)
-		unresolved := out.Projects[app].Requires[need].Unresolved
-		if broken == provided || broken != strings.Contains(unresolved, "broken") {
-			t.Errorf("%s: what the app needs is provided %v, unresolved %q", name, provided, unresolved)
+		failed := slices.IndexFunc(out.Projects, func(p graph.Project) bool { return p.Root == "broken" })
+		if broken == provided || (broken && (len(out.Projects[failed].Provides) != 0 || !strings.Contains(out.Projects[failed].Failure, "MSB4025"))) {
+			t.Errorf("%s: what the app needs is provided %v; the broken project provides %v, failed %q", name, provided, out.Projects[failed].Provides, out.Projects[failed].Failure)
 		}
 	}
 }
@@ -986,27 +1005,23 @@ func running(asked *pluginv1.PlanRequest) *pluginv1.PlanResponse {
 // nothing is planned of the project.
 func TestARunAndAReleaseWorkOnWhatAPlanDeclares(t *testing.T) {
 	said := `{"Items":{"Compile":[{"Identity":"Program.cs"}]}}`
-	plugins := []*pluginhost.Plugin{{Description: &pluginv1.DescribeResponse{Name: evaluating, Interests: []string{"**/*.csproj"}, PlanProvides: []string{"nuget"}}}}
+	plugins := []*pluginhost.Plugin{{Description: &pluginv1.DescribeResponse{Name: evaluating, Interests: []string{"**/*.csproj"}}}}
 	fake := planning{asking: &Answers{}, projects: map[string][]*pluginv1.Project{evaluating: {dotnet("app", "App", true)}}, plan: running, asked: &[]*pluginv1.PlanRequest{}}
 	grid := &leaving{left: map[model.Label]Evaluated{label("app", "evaluate"): evaluatedOf(said)}}
 	ran := func(_ context.Context, _ Source, _, evaluations []plan.Action) map[model.Label]Evaluated {
 		return grid.run(t.Context(), evaluations)
 	}
 	const program = "//app:" + evaluating + ".run/app"
-	for name, targets := range map[string][]string{"a run of the program": {program}, "a release, of the whole workspace": nil} {
-		t.Run(name, func(t *testing.T) {
-			out, err := plannedWhole(t.Context(), workspaceOf(nil), plugins, fake, typev1.Profile_PROFILE_DEVELOPMENT, nil, "/slot/build/action/root", "/tmp/frontseat-root", ran, targets)
-			if err != nil {
-				t.Fatalf("what a run and a release work on was not planned: %v", err)
-			}
-			needed, _, err := plan.Program(out.Actions, program)
-			if err != nil {
-				t.Fatalf("the program the Plan declares is not there to run: %v", err)
-			}
-			if !slices.Contains(labels(needed), label("app", "compile")) {
-				t.Errorf("the program needs %v, want the compile the Plan declares", labels(needed))
-			}
-		})
+	out, err := plannedWhole(t.Context(), workspaceOf(nil), plugins, fake, typev1.Profile_PROFILE_DEVELOPMENT, nil, "/slot/build/action/root", "/tmp/frontseat-root", ran)
+	if err != nil {
+		t.Fatalf("what a run and a release work on was not planned: %v", err)
+	}
+	needed, _, err := plan.Program(out.Actions, program)
+	if err != nil {
+		t.Fatalf("the program the Plan declares is not there to run: %v", err)
+	}
+	if !slices.Contains(labels(needed), label("app", "compile")) {
+		t.Errorf("the program needs %v, want the compile the Plan declares", labels(needed))
 	}
 
 	// The control: as Analyze left it, the program is not there.

@@ -442,10 +442,7 @@ type Project struct {
 	// Failure is why the project's own evaluation failed, where its plugin
 	// asks its own tool what it is made of and the tool could not say;
 	// empty otherwise. A project whose evaluation failed is listed with
-	// what Analyze found of it, which may not be what its tool would say:
-	// its requires are empty, and its provides are Analyze's. What another
-	// project needs that it might provide is said on that requirement
-	// (ProjectRequirement.unresolved), never here.
+	// neither provides nor requires, which only its tool could say.
 	Failure       string `protobuf:"bytes,9,opt,name=failure,proto3" json:"failure,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -560,12 +557,7 @@ type ProjectRequirement struct {
 	// the plugin that found the project read it; empty where they say
 	// none. Where provider_project is set, what is built is that
 	// project's source, whatever this says.
-	Version string `protobuf:"bytes,4,opt,name=version,proto3" json:"version,omitempty"`
-	// Unresolved is why what provides it is not known, where a project
-	// whose evaluation failed might provide it (Project.failure): it is
-	// then neither provided by a project nor from outside, and
-	// provider_project is unset. Empty where it is resolved.
-	Unresolved    string `protobuf:"bytes,5,opt,name=unresolved,proto3" json:"unresolved,omitempty"`
+	Version       string `protobuf:"bytes,4,opt,name=version,proto3" json:"version,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -624,13 +616,6 @@ func (x *ProjectRequirement) GetProviderProject() *ProjectRef {
 func (x *ProjectRequirement) GetVersion() string {
 	if x != nil {
 		return x.Version
-	}
-	return ""
-}
-
-func (x *ProjectRequirement) GetUnresolved() string {
-	if x != nil {
-		return x.Unresolved
 	}
 	return ""
 }
@@ -1039,17 +1024,14 @@ const file_frontseat_build_v1alpha1_graph_proto_rawDesc = "" +
 	"\aoptions\x18\x06 \x03(\v2'.frontseat.build.v1alpha1.ProjectOptionB\x04\xe2A\x01\x03R\aoptions\x12 \n" +
 	"\bprovides\x18\a \x03(\tB\x04\xe2A\x01\x03R\bprovides\x12N\n" +
 	"\brequires\x18\b \x03(\v2,.frontseat.build.v1alpha1.ProjectRequirementB\x04\xe2A\x01\x03R\brequires\x12\x1e\n" +
-	"\afailure\x18\t \x01(\tB\x04\xe2A\x01\x03R\afailure\"\x9e\x02\n" +
+	"\afailure\x18\t \x01(\tB\x04\xe2A\x01\x03R\afailure\"\xf8\x01\n" +
 	"\x12ProjectRequirement\x12$\n" +
 	"\n" +
 	"coordinate\x18\x01 \x01(\tB\x04\xe2A\x01\x03R\n" +
 	"coordinate\x12E\n" +
 	"\x06origin\x18\x02 \x01(\v2'.frontseat.type.v1alpha1.SourceLocationB\x04\xe2A\x01\x03R\x06origin\x12U\n" +
 	"\x10provider_project\x18\x03 \x01(\v2$.frontseat.build.v1alpha1.ProjectRefB\x04\xe2A\x01\x03R\x0fproviderProject\x12\x1e\n" +
-	"\aversion\x18\x04 \x01(\tB\x04\xe2A\x01\x03R\aversion\x12$\n" +
-	"\n" +
-	"unresolved\x18\x05 \x01(\tB\x04\xe2A\x01\x03R\n" +
-	"unresolved\"j\n" +
+	"\aversion\x18\x04 \x01(\tB\x04\xe2A\x01\x03R\aversion\"j\n" +
 	"\n" +
 	"ProjectRef\x12$\n" +
 	"\n" +

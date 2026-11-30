@@ -59,14 +59,6 @@ func checkDescription(d *pluginv1.DescribeResponse) error {
 			}
 		}
 	}
-	// The ecosystems its Plan may provide of are named, each once.
-	ecosystems := map[string]bool{}
-	for _, ecosystem := range d.GetPlanProvides() {
-		if !name.MatchString(ecosystem) || ecosystems[ecosystem] {
-			return fmt.Errorf("plugin %s says its Plan provides of %q: an ecosystem is lower-case [a-z0-9-], and is said once", d.GetName(), ecosystem)
-		}
-		ecosystems[ecosystem] = true
-	}
 	// What it starts is named as an entity names it, each name once.
 	services := map[string]bool{}
 	for _, as := range d.GetServices() {

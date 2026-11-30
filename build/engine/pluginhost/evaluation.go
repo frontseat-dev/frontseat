@@ -188,16 +188,15 @@ func leaverOf(project *pluginv1.Project, named string) *pluginv1.Action {
 
 // CheckPlan holds a Plan answer to the contract, for the project Analyze
 // found that it was asked of, and returns the project as it then is:
-// Analyze's, with the Plan's actions added and, where the Plan says them,
-// its requirements and what it provides in place of Analyze's. Each
-// action is held as one Analyze declares is; one of a name the project
-// has already, a shared fetch and what publishes are refused, and so is
-// a path that is absolute, where one is read or left. What it provides
-// of an ecosystem its plugin does not say its Plan provides
-// (planProvides) is refused. Which projects of the workspace it may
-// name, and which further evaluations it may declare, are held where
-// the workspace is known (evaluate).
-func CheckPlan(plugin string, planProvides []string, analyzed *pluginv1.Project, answer *pluginv1.PlanResponse) (*pluginv1.Project, error) {
+// Analyze's, with the Plan's actions added, and the Plan's requirements
+// and what it provides in place of Analyze's, which are not taken: a
+// Plan that says none provides and requires none. Each action is held as
+// one Analyze declares is; one of a name the project has already, a
+// shared fetch and what publishes are refused, and so is a path that is
+// absolute, where one is read or left. Which projects of the workspace
+// it may name, and which further evaluations it may declare, are held
+// where the workspace is known (evaluate).
+func CheckPlan(plugin string, analyzed *pluginv1.Project, answer *pluginv1.PlanResponse) (*pluginv1.Project, error) {
 	at := analyzed.GetRoot()
 	if at == "" {
 		at = "at the repository's root"
@@ -211,11 +210,6 @@ func CheckPlan(plugin string, planProvides []string, analyzed *pluginv1.Project,
 			return nil, wrong("the action %s is a shared fetch: a Plan declares none, as the repository's lock says them", action.GetName())
 		case action.GetPublish() != nil:
 			return nil, wrong("the action %s publishes: a Plan's actions may not publish", action.GetName())
-		}
-	}
-	for _, provision := range answer.GetProvides().GetProvisions() {
-		if ecosystem := provision.GetCoordinate().GetEcosystem(); !slices.Contains(planProvides, ecosystem) {
-			return nil, wrong("it provides %s of %s, an ecosystem plugin %s does not say its Plan provides (plan_provides)", provision.GetCoordinate().GetName(), ecosystem, plugin)
 		}
 	}
 	// What a Plan's action reads above its project, as a fetch reads the
@@ -244,15 +238,9 @@ func CheckPlan(plugin string, planProvides []string, analyzed *pluginv1.Project,
 	merged := &pluginv1.Project{
 		Root: analyzed.GetRoot(), Kind: analyzed.GetKind(), Name: analyzed.GetName(), Manifest: analyzed.GetManifest(),
 		InputSets: analyzed.GetInputSets(), GeneratedSources: analyzed.GetGeneratedSources(), WorkspaceFiles: analyzed.GetWorkspaceFiles(),
-		Provides: analyzed.GetProvides(), Requires: analyzed.GetRequires(), AlwaysArranged: analyzed.GetAlwaysArranged(),
+		Provides: answer.GetProvides(), Requires: answer.GetRequires(), AlwaysArranged: analyzed.GetAlwaysArranged(),
 	}
 	merged.Actions = append(slices.Clip(analyzed.GetActions()), answer.GetActions()...)
-	if answer.GetRequires() != nil {
-		merged.Requires = answer.GetRequires().GetRequirements()
-	}
-	if answer.GetProvides() != nil {
-		merged.Provides = answer.GetProvides().GetProvisions()
-	}
 	held := merged
 	if cloned {
 		held = proto.CloneOf(merged)

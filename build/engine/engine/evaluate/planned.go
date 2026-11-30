@@ -16,7 +16,6 @@ import (
 	"github.com/frontseat-dev/frontseat/build/engine/model"
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
-	"github.com/frontseat-dev/frontseat/build/engine/wire"
 	"github.com/frontseat-dev/frontseat/common/record"
 	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
 )
@@ -26,6 +25,12 @@ import (
 // (EvaluationResult.content): more fails the build by name, and nothing
 // is cut.
 const EvaluatedAtMost = 16 << 20
+
+// EvaluationRounds is the most rounds evaluations run in, the first of
+// them Analyze's and each after it of what Plans declared: a fifth is
+// refused by name, as a Plan that declares evaluations for ever would
+// never end.
+const EvaluationRounds = 4
 
 // Evaluated is what an evaluation left: the bytes of its one file, whole,
 // and their sha256, as the grid holds the file by; or why it failed.
@@ -62,10 +67,7 @@ type basis struct {
 	wholes   map[string]*wholeRepository
 	projects map[model.ProjectRef]foundProject
 	// order is the order the projects of projects were found in.
-	order []model.ProjectRef
-	// provides are the ecosystems each plugin says its Plan may provide
-	// of (DescribeResponse.plan_provides), and plugins the plugins.
-	provides map[string][]string
+	order    []model.ProjectRef
 	plugins  []*pluginhost.Plugin
 	analyzed *Evaluation
 	assembly *assembly
@@ -82,7 +84,7 @@ type foundProject struct {
 // planningState is the evaluation's planning, made where there is none.
 func (e *Evaluation) planningState() *basis {
 	if e.planning == nil {
-		e.planning = &basis{wholeIn: map[string]bool{}, wholes: map[string]*wholeRepository{}, projects: map[model.ProjectRef]foundProject{}, provides: map[string][]string{}}
+		e.planning = &basis{wholeIn: map[string]bool{}, wholes: map[string]*wholeRepository{}, projects: map[model.ProjectRef]foundProject{}}
 	}
 	return e.planning
 }
@@ -91,7 +93,6 @@ func (e *Evaluation) planningState() *basis {
 // it.
 func (p *basis) found(plugin *pluginhost.Plugin, repository string, requests []*pluginv1.AnalyzeRequest, answered []*pluginv1.AnalyzeResponse) {
 	name := plugin.Description.GetName()
-	p.provides[name] = plugin.Description.GetPlanProvides()
 	for i, answer := range answered {
 		for _, analysis := range answer.GetAnalyses() {
 			for _, project := range analysis.GetProjects() {
@@ -119,51 +120,38 @@ func covered(out Evaluation) error {
 	return nil
 }
 
-// planned evaluates the projects of what a build was pointed at
-// (targets), plans each from what its evaluations left (Plan), follows
-// what each then needs, as Analyze and its Plan say, to the projects
-// reached, and evaluates and plans those, until nothing new is reached.
-// What a Plan answers is added to out: its actions, resolved among the
-// others, and its requirements, which replace what Analyze said of the
-// same coordinates. A file the tool says it read that its evaluation was
-// not given, a path of the worker's in the answer, and an evaluation that
-// failed or left more than EvaluatedAtMost, each fail the plan by name,
-// where they were reached. A workspace with no evaluation is left as it
-// is, at no cost.
-func planned(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers asking, out *Evaluation, targets []string, evaluate Evaluator) error {
-	_, err := plannedReads(ctx, src, plugins, answers, out, targets, evaluate, nil)
+// planned evaluates every project with an evaluation, for a build, a run
+// of a program or a release, plans each from what its evaluations left
+// (Plan), and adds what each Plan answers to out: its actions, resolved
+// among the others, and what its project requires and provides, in place
+// of what Analyze said. A file the tool says it read that its evaluation
+// was not given, a path of the worker's in the answer, an evaluation
+// that failed or left more than EvaluatedAtMost, and a fifth round of
+// evaluations, each fail the plan by name. A workspace with no
+// evaluation is left as it is, at no cost.
+func planned(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers asking, out *Evaluation, evaluate Evaluator) error {
+	_, err := plannedReads(ctx, src, plugins, answers, out, evaluate, nil, false)
 	return err
 }
 
-// plannedReads is planned, and says what each Plan read of the
-// repository, by which what was planned is held to a later source.
-func plannedReads(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers asking, out *Evaluation, targets []string, evaluate Evaluator, universe *[]plan.Action) (map[model.ProjectRef][]pluginhost.Read, error) {
-	if len(out.Evaluations) == 0 {
-		return nil, nil
-	}
-	p := newPlanner(src, plugins, answers, out, evaluate, false)
-	p.universe = universe
-	return p.reads, p.run(ctx, p.pointed(targets))
-}
-
-// listedAll evaluates every project with an evaluation, for a query of
-// the whole graph, and plans each it can: a project whose evaluation
-// failed is kept in out.Unplanned, by its path, with why, and the rest
-// are answered.
+// listedAll is planned, for a query of the whole graph: a project whose
+// evaluation failed is kept in out.Unplanned, by its path, with why, and
+// the rest are answered.
 func listedAll(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers asking, out *Evaluation, evaluate Evaluator) error {
-	_, err := listedReads(ctx, src, plugins, answers, out, evaluate, nil)
+	_, err := plannedReads(ctx, src, plugins, answers, out, evaluate, nil, true)
 	return err
 }
 
-// listedReads is listedAll, and says what each Plan read of the
-// repository.
-func listedReads(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers asking, out *Evaluation, evaluate Evaluator, universe *[]plan.Action) (map[model.ProjectRef][]pluginhost.Read, error) {
+// plannedReads is planned, or listedAll where it is listing, and says
+// what each Plan read of the repository, by which what was planned is
+// held to a later source.
+func plannedReads(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers asking, out *Evaluation, evaluate Evaluator, universe *[]plan.Action, listing bool) (map[model.ProjectRef][]pluginhost.Read, error) {
 	if len(out.Evaluations) == 0 {
 		return nil, nil
 	}
-	p := newPlanner(src, plugins, answers, out, evaluate, true)
+	p := newPlanner(src, plugins, answers, out, evaluate, listing)
 	p.universe = universe
-	return p.reads, p.run(ctx, p.everyCovered())
+	return p.reads, p.run(ctx)
 }
 
 // planner plans the projects of one evaluation, round by round.
@@ -178,16 +166,13 @@ type planner struct {
 	// evaluation that failed is listed and the rest answered.
 	listing bool
 
-	reached map[model.ProjectRef]bool
-	plans   map[model.ProjectRef]*planAnswer
-	failed  map[model.ProjectRef]string
+	plans  map[model.ProjectRef]*planAnswer
+	failed map[model.ProjectRef]string
 	// ran is what each evaluation left, by label, with what it was given
-	// and declared as when it ran.
+	// when it ran.
 	ran map[model.Label]*ran
-	// further are the evaluations Plans declared, in the order of the
-	// rounds they were declared in.
-	further []model.Label
-	// furtherRan are the further evaluations that ran, as they ran: each
+	// furtherRan are the evaluations Plans declared that ran, as they
+	// ran: each
 	// covers what it covers whether or not a later Plan declares it.
 	furtherRan map[model.Label]plan.Action
 	// reads are what each Plan read of the repository.
@@ -205,97 +190,20 @@ type planAnswer struct {
 	touched map[string]bool
 }
 
-// ran is an evaluation as it ran: what it was declared as, what it was
-// given (by the key of both), and what it left.
+// ran is an evaluation as it ran: what it was declared as and given, by
+// one key, and what it left.
 type ran struct {
-	declared *pluginv1.Action
-	given    string
-	left     Evaluated
+	given string
+	left  Evaluated
 }
 
 func newPlanner(src Source, plugins []*pluginhost.Plugin, answers asking, out *Evaluation, evaluate Evaluator, listing bool) *planner {
 	return &planner{
 		src: src, plugins: plugins, answers: answers, out: out, evaluate: evaluate, st: out.planning, listing: listing,
-		reached: map[model.ProjectRef]bool{}, plans: map[model.ProjectRef]*planAnswer{}, failed: map[model.ProjectRef]string{},
+		plans: map[model.ProjectRef]*planAnswer{}, failed: map[model.ProjectRef]string{},
 		ran: map[model.Label]*ran{}, reads: map[model.ProjectRef][]pluginhost.Read{},
 		furtherRan: map[model.Label]plan.Action{},
 	}
-}
-
-// pointed are the projects what a build was pointed at is of: those at
-// or beneath a directory, the deepest above a file, those of an entity,
-// and that of an action; every project where it was pointed at nothing.
-// What points at nothing is said so once planned (plan.Of).
-func (p *planner) pointed(targets []string) []model.ProjectRef {
-	projects := p.st.analyzed.Projects
-	var out []model.ProjectRef
-	add := func(match func(graph.Project) bool) bool {
-		matched := false
-		for _, project := range projects {
-			if match(project) {
-				out, matched = append(out, project.Ref()), true
-			}
-		}
-		return matched
-	}
-	beneath := func(directory string) func(graph.Project) bool {
-		return func(project graph.Project) bool {
-			at := project.Path()
-			return directory == "" || at == directory || strings.HasPrefix(at, directory+"/")
-		}
-	}
-	if len(targets) == 0 {
-		add(func(graph.Project) bool { return true })
-		return out
-	}
-	for _, target := range targets {
-		switch {
-		case strings.HasPrefix(target, "//"):
-			if label, err := model.ParseLabel(target); err == nil {
-				add(func(project graph.Project) bool {
-					return project.Path() == label.Path && project.Plugin == label.Plugin
-				})
-			}
-		case isDirectory(target):
-			at, _ := plan.Directory(target)
-			if add(beneath(at)) {
-				continue
-			}
-			deepest := ""
-			for _, project := range projects {
-				if strings.HasPrefix(at, project.Path()+"/") && len(project.Path()) > len(deepest) {
-					deepest = project.Path()
-				}
-			}
-			if deepest != "" {
-				add(beneath(deepest))
-			}
-		default:
-			for _, entity := range p.out.Entities {
-				if entity.Ref.Name == target || entity.Ref.String() == target {
-					add(beneath(entity.Path()))
-				}
-			}
-		}
-	}
-	return out
-}
-
-// isDirectory says whether a target is a path (plan.Directory).
-func isDirectory(target string) bool {
-	_, is := plan.Directory(target)
-	return is
-}
-
-// everyCovered is every project an evaluation covers.
-func (p *planner) everyCovered() []model.ProjectRef {
-	var out []model.ProjectRef
-	for _, ref := range p.st.order {
-		if len(p.covering(ref, p.st.analyzed)) > 0 {
-			out = append(out, ref)
-		}
-	}
-	return out
 }
 
 // covers is an evaluation that covers a project, and the file it leaves
@@ -305,15 +213,15 @@ type covers struct {
 	shard      string
 }
 
-// covering are the evaluations that cover a project, as of e: its own
-// Analyze declared first, in their order; then those of other projects
-// of its plugin that cover it, by their directories in order; then those
-// Plans declared, in the order of the rounds they were declared in.
+// covering are the evaluations that cover a project, as of e, sorted by
+// their labels: those its plugin declared of it, and those of other
+// projects of its plugin that say they cover it, Analyze's, those Plans
+// declare now and those Plans declared that ran.
 func (p *planner) covering(ref model.ProjectRef, e *Evaluation) []covers {
-	var own, others, later []covers
+	var out []covers
 	candidates := e.Evaluations
-	for _, label := range p.further {
-		if had, ran := p.furtherRan[label]; ran && !slices.ContainsFunc(e.Evaluations, func(a plan.Action) bool { return a.Label == label }) {
+	for label, had := range p.furtherRan {
+		if !slices.ContainsFunc(e.Evaluations, func(a plan.Action) bool { return a.Label == label }) {
 			candidates = append(slices.Clip(candidates), had)
 		}
 	}
@@ -321,41 +229,29 @@ func (p *planner) covering(ref model.ProjectRef, e *Evaluation) []covers {
 		if evaluation.Repository != ref.Repository || evaluation.Label.Plugin != ref.Plugin {
 			continue
 		}
-		root := model.NewProjectRef(evaluation.Repository, evaluation.ProjectRoot, ref.Plugin).Root
 		at := covers{evaluation: evaluation}
-		if root != ref.Root {
+		if root := model.NewProjectRef(evaluation.Repository, evaluation.ProjectRoot, ref.Plugin).Root; root != ref.Root {
 			if !slices.ContainsFunc(evaluation.Declared.GetEvaluate().GetCovers(), func(c *pluginv1.Coverage) bool { return c.GetRoot() == ref.Root }) {
 				continue
 			}
 			at.shard = ref.Root
 		}
-		switch {
-		case slices.Contains(p.further, evaluation.Label):
-			later = append(later, at)
-		case root == ref.Root:
-			own = append(own, at)
-		default:
-			others = append(others, at)
-		}
+		out = append(out, at)
 	}
-	slices.SortStableFunc(others, func(a, b covers) int { return strings.Compare(a.evaluation.ProjectRoot, b.evaluation.ProjectRoot) })
-	slices.SortStableFunc(later, func(a, b covers) int {
-		return slices.Index(p.further, a.evaluation.Label) - slices.Index(p.further, b.evaluation.Label)
+	slices.SortFunc(out, func(a, b covers) int {
+		return strings.Compare(a.evaluation.Label.String(), b.evaluation.Label.String())
 	})
-	return slices.Concat(own, others, later)
+	return out
 }
 
-// run plans the projects reached from those given, round by round: each
-// round runs the evaluations of the reached projects that have not run
-// with what they are given now, asks Plan of each reached project whose
-// evaluations have all run where what they left is not what its Plan
-// was asked with, and follows what each then needs; until a round runs
-// nothing, plans nothing anew and reaches nothing new.
-func (p *planner) run(ctx context.Context, from []model.ProjectRef) error {
-	for _, ref := range from {
-		p.reached[ref] = true
-	}
-	for {
+// run plans every project an evaluation covers, round by round: each
+// round runs the evaluations that have not run with what they are given
+// now, and asks Plan of each project whose evaluations have all run
+// where what they left is not what its Plan was asked with; until a
+// round runs nothing and plans nothing anew. A fifth round that would
+// run evaluations is refused by name.
+func (p *planner) run(ctx context.Context) error {
+	for round := 0; ; {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -365,7 +261,7 @@ func (p *planner) run(ctx context.Context, from []model.ProjectRef) error {
 		}
 		var due []plan.Action
 		for _, ref := range p.st.order {
-			if !p.reached[ref] || p.failed[ref] != "" {
+			if p.failed[ref] != "" {
 				continue
 			}
 			for _, each := range p.covering(ref, fresh) {
@@ -375,13 +271,16 @@ func (p *planner) run(ctx context.Context, from []model.ProjectRef) error {
 			}
 		}
 		if len(due) > 0 {
+			if round++; round > EvaluationRounds {
+				return endless(due)
+			}
 			if p.universe != nil {
 				*p.universe = fresh.Actions
 			}
 			left := p.evaluate(ctx, due)
 			for _, evaluation := range due {
-				p.ran[evaluation.Label] = &ran{declared: evaluation.Declared, given: givenKey(evaluation), left: left[evaluation.Label]}
-				if slices.Contains(p.further, evaluation.Label) {
+				p.ran[evaluation.Label] = &ran{given: givenKey(evaluation), left: left[evaluation.Label]}
+				if !slices.ContainsFunc(p.st.analyzed.Evaluations, func(a plan.Action) bool { return a.Label == evaluation.Label }) {
 					p.furtherRan[evaluation.Label] = evaluation
 				}
 			}
@@ -390,12 +289,21 @@ func (p *planner) run(ctx context.Context, from []model.ProjectRef) error {
 		if err != nil {
 			return err
 		}
-		more := p.reach()
-		if len(due) == 0 && !asked && !more {
+		if len(due) == 0 && !asked {
 			break
 		}
 	}
 	return p.finish(ctx)
+}
+
+// endless refuses evaluations that would run in a round past the last
+// (EvaluationRounds), naming each and its project.
+func endless(due []plan.Action) error {
+	named := make([]string, 0, len(due))
+	for _, evaluation := range due {
+		named = append(named, fmt.Sprintf("%s, of %s", evaluation.Label, path.Join(evaluation.Repository, evaluation.ProjectRoot)))
+	}
+	return &model.Mistake{Repository: due[0].Repository, Message: fmt.Sprintf("Plans declared evaluations to run in a round past the %d there are, and are refused: %s", EvaluationRounds, strings.Join(named, "; "))}
 }
 
 // due says whether an evaluation is to run: it has not, or not given
@@ -423,7 +331,7 @@ func givenKey(evaluation plan.Action) string {
 // so far as its Plan says: its actions, what it requires and provides,
 // and what each action given the whole repository is given; with what
 // each reads of the others resolved. A project an evaluation covers that
-// is not planned provides what Analyze said as a guess.
+// is not planned provides and requires nothing: only its Plan says.
 func (p *planner) fresh() (*Evaluation, error) {
 	e := p.st.analyzed.Clone()
 	for _, ref := range p.st.order {
@@ -460,11 +368,12 @@ func (p *planner) fresh() (*Evaluation, error) {
 				}
 			}
 		}
-		e.Projects[len(e.Projects)-1].Closed = planned.answer.GetRequires() != nil
+		e.Projects[len(e.Projects)-1].Closed = true
 	}
 	for i := range e.Projects {
-		ref := e.Projects[i].Ref()
-		e.Projects[i].Guessed = p.plans[ref] == nil && len(p.covering(ref, &e)) > 0
+		if ref := e.Projects[i].Ref(); p.plans[ref] == nil && len(p.covering(ref, &e)) > 0 {
+			e.Projects[i].Provides, e.Projects[i].Requires = nil, nil
+		}
 	}
 	if err := resolve(&e); err != nil {
 		return nil, err
@@ -472,13 +381,13 @@ func (p *planner) fresh() (*Evaluation, error) {
 	return &e, nil
 }
 
-// plan asks Plan of each reached project whose evaluations have all run
+// plan asks Plan of each project whose evaluations have all run
 // where what they left is not what its Plan was last asked with, and
 // says whether it asked any.
 func (p *planner) plan(ctx context.Context, fresh *Evaluation) (bool, error) {
 	asked := false
 	for _, ref := range p.st.order {
-		if !p.reached[ref] || p.failed[ref] != "" {
+		if p.failed[ref] != "" {
 			continue
 		}
 		covering := p.covering(ref, fresh)
@@ -507,7 +416,7 @@ func (p *planner) plan(ctx context.Context, fresh *Evaluation) (bool, error) {
 			return false, err
 		}
 		found := p.st.projects[ref]
-		merged, err := pluginhost.CheckPlan(ref.Plugin, p.st.provides[ref.Plugin], found.project, answer)
+		merged, err := pluginhost.CheckPlan(ref.Plugin, found.project, answer)
 		if err != nil {
 			return false, err
 		}
@@ -521,8 +430,7 @@ func (p *planner) plan(ctx context.Context, fresh *Evaluation) (bool, error) {
 }
 
 // failedEvaluation is an evaluation that failed, or left what no Plan
-// reads, where a project it covers was reached: the author's mistake,
-// which fails the build.
+// reads: the author's mistake, which fails the build.
 type failedEvaluation struct{ *model.Mistake }
 
 func (f *failedEvaluation) Unwrap() error { return f.Mistake }
@@ -612,8 +520,7 @@ func (p *planner) ask(ctx context.Context, ref model.ProjectRef, request *plugin
 
 // declaredFurther holds the evaluations a Plan declares to what it may:
 // of its project, covering only projects the evaluations that led to it
-// cover; and none of the name of one that ran and declared otherwise,
-// which would ask for itself. Each new one runs in the next round.
+// cover. Each new one runs in the next round.
 func (p *planner) declaredFurther(ref model.ProjectRef, covering []covers, answer *pluginv1.PlanResponse) error {
 	led := map[string]bool{}
 	for _, each := range covering {
@@ -622,117 +529,20 @@ func (p *planner) declaredFurther(ref model.ProjectRef, covering []covers, answe
 		}
 	}
 	for _, action := range answer.GetActions() {
-		if action.GetEvaluate() == nil {
-			continue
-		}
-		label := model.Label{Path: path.Join(ref.Repository, ref.Root), Plugin: ref.Plugin, Name: action.GetName()}
 		for _, cover := range action.GetEvaluate().GetCovers() {
 			if !led[cover.GetRoot()] {
+				label := model.Label{Path: path.Join(ref.Repository, ref.Root), Plugin: ref.Plugin, Name: action.GetName()}
 				return &model.Mistake{Repository: ref.Repository, Message: fmt.Sprintf("the Plan of %s declares %s, which covers %s: no evaluation that led to it covers %s", ref, label, cover.GetRoot(), cover.GetRoot())}
 			}
-		}
-		declared := proto.CloneOf(action)
-		declared.Observed = true
-		if had := p.ran[label]; had != nil && !proto.Equal(had.declared, declared) {
-			return &model.Mistake{Repository: ref.Repository, Message: fmt.Sprintf("the Plan of %s declares %s otherwise than it ran: an evaluation that asks for itself again would never end", ref, label)}
-		}
-		if !slices.Contains(p.further, label) {
-			p.further = append(p.further, label)
 		}
 	}
 	return nil
 }
 
-// reach follows what each reached project needs to the projects that
-// provide it, and says whether it reached any it had not: what a project
-// a Plan answered needs is what that Plan says, and what a project an
-// evaluation covers needs is not known until it is planned. What no
-// planned project provides is taken to be of a project not planned whose
-// Analyze says it provides it; and where none does, of every project not
-// planned of a plugin whose Plan may provide of its ecosystem; and only
-// where there is none of either, from outside.
-func (p *planner) reach() bool {
-	more := false
-	for again := true; again; {
-		again = false
-		for _, project := range p.st.analyzed.Projects {
-			ref := project.Ref()
-			if !p.reached[ref] || p.failed[ref] != "" {
-				continue
-			}
-			requires, known := p.requires(ref, project)
-			if !known {
-				continue
-			}
-			for _, requirement := range requires {
-				if requirement.Outside {
-					continue
-				}
-				for _, provider := range p.providers(requirement.Coordinate) {
-					if !p.reached[provider] {
-						p.reached[provider], again, more = true, true, true
-					}
-				}
-			}
-		}
-	}
-	return more
-}
-
-// requires is what a project needs as it is known now, and whether it is.
-func (p *planner) requires(ref model.ProjectRef, project graph.Project) ([]graph.Requirement, bool) {
-	if planned := p.plans[ref]; planned != nil {
-		if planned.answer.GetRequires() == nil {
-			return project.Requires, true
-		}
-		out := make([]graph.Requirement, 0, len(planned.answer.GetRequires().GetRequirements()))
-		for _, requirement := range planned.answer.GetRequires().GetRequirements() {
-			out = append(out, graph.Requirement{Coordinate: wire.ReadCoordinate(requirement.GetCoordinate()), Outside: requirement.GetOutside()})
-		}
-		return out, true
-	}
-	return project.Requires, len(p.covering(ref, p.st.analyzed)) == 0
-}
-
-// providers are the projects that provide a coordinate as far as is
-// known: one that provides it for certain; or else those whose Analyze
-// guesses they do; or else those whose Plan may provide of its
-// ecosystem, not yet planned.
-func (p *planner) providers(coordinate model.Coordinate) []model.ProjectRef {
-	var guessed, scanned []model.ProjectRef
-	for _, project := range p.st.analyzed.Projects {
-		ref := project.Ref()
-		evaluated := len(p.covering(ref, p.st.analyzed)) > 0
-		planned := p.plans[ref]
-		if planned != nil && planned.answer.GetProvides() != nil {
-			if slices.ContainsFunc(planned.answer.GetProvides().GetProvisions(), func(provision *pluginv1.Provision) bool {
-				return wire.ReadCoordinate(provision.GetCoordinate()) == coordinate
-			}) {
-				return []model.ProjectRef{ref}
-			}
-			continue
-		}
-		says := slices.ContainsFunc(project.Provides, func(provide graph.Provide) bool { return provide.Coordinate == coordinate })
-		switch {
-		case says && (!evaluated || planned != nil):
-			return []model.ProjectRef{ref}
-		case !evaluated || planned != nil || p.failed[ref] != "":
-		case says:
-			guessed = append(guessed, ref)
-		case slices.Contains(p.st.provides[ref.Plugin], coordinate.Ecosystem):
-			scanned = append(scanned, ref)
-		}
-	}
-	if len(guessed) > 0 {
-		return guessed
-	}
-	return scanned
-}
-
 // finish makes out of what was planned: each project planned as its Plan
 // says, held to what its evaluations were seen to read; a project whose
-// evaluation failed, where a query listed it, with why, and what it
-// might provide unresolved for that reason; and the whole assembled.
+// evaluation failed, where a query listed it, with why; and the whole
+// assembled.
 func (p *planner) finish(ctx context.Context) error {
 	e, err := p.fresh()
 	if err != nil {
@@ -769,7 +579,7 @@ func (p *planner) seen(e *Evaluation) error {
 	}
 	for _, project := range e.Projects {
 		planned := p.plans[project.Ref()]
-		if planned == nil || planned.answer.GetRequires() == nil {
+		if planned == nil {
 			continue
 		}
 		for _, requirement := range project.Requires {
@@ -787,40 +597,18 @@ func (p *planner) seen(e *Evaluation) error {
 	return nil
 }
 
-// unplanned lists each project whose evaluation failed with why, with no
-// requirement, and has what another project needs that it might provide
-// said to be unresolved, for that reason.
+// unplanned lists each project whose evaluation failed with why, and as
+// providing and requiring nothing, which only its tool could say.
 func (p *planner) unplanned(e *Evaluation) {
 	if len(p.failed) == 0 {
 		return
 	}
 	e.Unplanned = map[string]string{}
-	var failed []graph.Project
 	for i := range e.Projects {
 		project := &e.Projects[i]
 		if why := p.failed[project.Ref()]; why != "" {
-			project.Failure, project.Requires = why, nil
+			project.Failure, project.Provides, project.Requires = why, nil, nil
 			e.Unplanned[project.Path()] = why
-			failed = append(failed, *project)
-		}
-	}
-	resolved, err := graph.Resolve(e.Projects)
-	if err != nil {
-		return
-	}
-	for i := range e.Projects {
-		for j := range e.Projects[i].Requires {
-			requirement := &e.Projects[i].Requires[j]
-			if _, held := resolved.ProvidedBy(requirement.Coordinate); held || requirement.Outside {
-				continue
-			}
-			for _, each := range failed {
-				says := slices.ContainsFunc(each.Provides, func(provide graph.Provide) bool { return provide.Coordinate == requirement.Coordinate })
-				if says || slices.Contains(p.st.provides[each.Plugin], requirement.Coordinate.Ecosystem) {
-					requirement.Unresolved = fmt.Sprintf("%s might provide it, and its evaluation failed: %s", each.Path(), each.Failure)
-					break
-				}
-			}
 		}
 	}
 }
@@ -828,20 +616,18 @@ func (p *planner) unplanned(e *Evaluation) {
 // Planned evaluates a workspace as Evaluate does, every plugin told the
 // one root and temporary directory of an action held to the grid's root
 // (Context.root, Context.temporary), and plans each project with an
-// evaluation that what it is pointed at reaches from what its
-// evaluations left, run on the grid: no target is every project. What a
-// run of a program and a release work on is planned as a build's is, so
-// that a program, an action or a member a Plan declares is there, and
-// nothing is taken of what Analyze guessed. An evaluation that fails, or
-// a workspace with evaluations and no grid to run them on, fails it by
-// name, as it fails a build. A workspace with no evaluation is
-// Evaluate's, at no cost more.
-func Planned(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers *Answers, profile typev1.Profile, entities []record.Located, root, temporary string, grid Grid, targets []string) (Evaluation, error) {
-	return plannedWhole(ctx, src, plugins, answers, profile, entities, root, temporary, grid, targets)
+// evaluation from what its evaluations left, run on the grid. What a run
+// of a program and a release work on is planned as a build's is, so that
+// a program, an action or a member a Plan declares is there. An
+// evaluation that fails, or a workspace with evaluations and no grid to
+// run them on, fails it by name, as it fails a build. A workspace with
+// no evaluation is Evaluate's, at no cost more.
+func Planned(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers *Answers, profile typev1.Profile, entities []record.Located, root, temporary string, grid Grid) (Evaluation, error) {
+	return plannedWhole(ctx, src, plugins, answers, profile, entities, root, temporary, grid)
 }
 
 // plannedWhole is Planned, of whatever answers.
-func plannedWhole(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers asking, profile typev1.Profile, entities []record.Located, root, temporary string, grid Grid, targets []string) (Evaluation, error) {
+func plannedWhole(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers asking, profile typev1.Profile, entities []record.Located, root, temporary string, grid Grid) (Evaluation, error) {
 	out, err := evaluate(ctx, src, plugins, answers, profile, entities, root, temporary)
 	if err != nil || len(out.Evaluations) == 0 {
 		return out, err
@@ -853,6 +639,6 @@ func plannedWhole(ctx context.Context, src Source, plugins []*pluginhost.Plugin,
 	evaluator := func(ctx context.Context, evaluations []plan.Action) map[model.Label]Evaluated {
 		return grid(ctx, src, universe, evaluations)
 	}
-	_, err = plannedReads(ctx, src, plugins, answers, &out, targets, evaluator, &universe)
+	_, err = plannedReads(ctx, src, plugins, answers, &out, evaluator, &universe, false)
 	return out, err
 }

@@ -224,7 +224,7 @@ func (g graph) requirement(r *buildv1.ProjectRequirement) plain.Requirement {
 	// Where it is said is written from the workspace: its repository's
 	// name, the file, and the line.
 	origin := r.GetOrigin()
-	out := plain.Requirement{Coordinate: r.GetCoordinate(), Origin: fmt.Sprintf("%s:%d", path.Join(origin.GetRepository(), origin.GetPath()), origin.GetLine()), Version: r.GetVersion(), Unresolved: r.GetUnresolved()}
+	out := plain.Requirement{Coordinate: r.GetCoordinate(), Origin: fmt.Sprintf("%s:%d", path.Join(origin.GetRepository(), origin.GetPath()), origin.GetLine()), Version: r.GetVersion()}
 	if at := r.GetProviderProject(); at != nil {
 		out.Provider = g.owner[projectAt{at.GetRepository(), at.GetRoot(), at.GetPlugin()}]
 	}

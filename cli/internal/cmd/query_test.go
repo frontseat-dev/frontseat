@@ -25,7 +25,7 @@ type graphed struct {
 	workspacev1alpha1connect.UnimplementedWorkspaceServiceHandler
 	built []*buildv1.CreateBuildRequest
 	// failed has money's evaluation fail: it is listed with why, and
-	// what ledger requires of it is unresolved for that reason.
+	// provides nothing, so what ledger requires of it is from outside.
 	failed bool
 }
 
@@ -44,7 +44,7 @@ func (g *graphed) ListEntities(context.Context, *buildv1.ListEntitiesRequest) (*
 func (g *graphed) ListProjects(context.Context, *buildv1.ListProjectsRequest) (*buildv1.ListProjectsResponse, error) {
 	listed := g.projects()
 	if g.failed {
-		listed[1].Requires[0].ProviderProject, listed[1].Requires[0].Unresolved = nil, "libs/money might provide it, and its evaluation failed: it exited 1"
+		listed[1].Requires[0].ProviderProject = nil
 		listed[2].Failure, listed[2].Requires = "its evaluation //libs/money:go.evaluate failed: it exited 1", nil
 	}
 	return &buildv1.ListProjectsResponse{Projects: listed}, nil
@@ -113,13 +113,13 @@ func TestQueryOfAnEntitySaysWhatItNeedsAndWhatNeedsIt(t *testing.T) {
 }
 
 // query says of a project whose evaluation failed why, where a query of
-// the whole graph evaluated it, and of what another requires that it
-// might provide that it is unresolved, and why; the control is the same
-// workspace with nothing failed, which says neither.
-func TestQuerySaysWhyAProjectCouldNotBePlannedAndWhatIsUnresolvedByIt(t *testing.T) {
+// the whole graph evaluated it, and lists the others as usual: what
+// another requires of it is provided by no project. The control is the
+// same workspace with nothing failed, which says nothing failed.
+func TestQuerySaysWhyAProjectCouldNotBePlanned(t *testing.T) {
 	printed, code, err := asking(t, &graphed{failed: true}, "query", "ledger")
 	want := "ledger  platform  ledger\n  depends on money\n  needed by gateway\n" +
-		"  go-module example.com/ledger  platform/ledger\n    go:example.com/money  platform/ledger/go.mod:4  unresolved: libs/money might provide it, and its evaluation failed: it exited 1\n"
+		"  go-module example.com/ledger  platform/ledger\n    go:example.com/money  platform/ledger/go.mod:4\n"
 	if err != nil || code != 0 || printed != want {
 		t.Errorf("query ledger ended %d, %v, printing\n%s\nwant\n%s", code, err, printed, want)
 	}
@@ -128,7 +128,7 @@ func TestQuerySaysWhyAProjectCouldNotBePlannedAndWhatIsUnresolvedByIt(t *testing
 		t.Errorf("query of a path: %v, printing\n%s\nwant\n%s", err, printed, want)
 	}
 	printed, _, err = asking(t, &graphed{}, "query", "libs/")
-	if strings.Contains(printed, "failed:") || strings.Contains(printed, "unresolved:") || err != nil {
+	if strings.Contains(printed, "failed:") || err != nil {
 		t.Errorf("a query of nothing that failed says something failed: %v\n%s", err, printed)
 	}
 }

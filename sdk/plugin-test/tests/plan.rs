@@ -4,7 +4,8 @@ use frontseat_plugin::prelude::*;
 use frontseat_plugin::{kinds, Evaluation, Plan};
 use frontseat_plugin_test::{TestHost, TestPlugin};
 
-/// Plans a compile of what its evaluation wrote.
+/// Plans a compile of what its evaluation wrote, and says the project
+/// provides itself and requires nothing.
 struct Planning;
 
 impl Plugin for Planning {
@@ -12,7 +13,6 @@ impl Plugin for Planning {
         Description {
             name: "planning".into(),
             interests: vec!["**/plan.txt".into()],
-            plan_provides: vec!["planning".into()],
             ..Default::default()
         }
     }
@@ -29,6 +29,13 @@ impl Plugin for Planning {
                 Action::new(kinds::COMPILE, Command::new(["cp", said.trim(), "out/"]))
                     .output(Output::required("out/")),
             ],
+            provides: vec![Provision {
+                coordinate: Some(Coordinate {
+                    ecosystem: "planning".into(),
+                    name: "app".into(),
+                }),
+                ..Default::default()
+            }],
             ..Default::default()
         })
     }
@@ -57,7 +64,13 @@ fn a_plugin_plans_from_what_its_evaluation_left_given_in_its_request() {
     let arguments = &planned.actions[0].command.as_ref().unwrap().arguments;
     assert_eq!(arguments, &["cp", "src/main.c", "out/"]);
     assert!(host.reads().is_empty(), "it read {:?}", host.reads());
-    assert_eq!(plugin.describe().plan_provides, ["planning"]);
+    let provided: Vec<_> = planned
+        .provides
+        .iter()
+        .map(|p| p.coordinate.as_ref().unwrap().name.as_str())
+        .collect();
+    assert_eq!(provided, ["app"]);
+    assert!(planned.requires.is_empty());
 }
 
 #[test]

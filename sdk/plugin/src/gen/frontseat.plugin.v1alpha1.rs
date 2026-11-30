@@ -417,13 +417,6 @@ pub struct DescribeResponse {
     /// host refuses a name two plugins of a repository claim.
     #[prost(string, repeated, tag = "6")]
     pub services: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
-    /// Plan_provides are the ecosystems ("maven", "nuget") whose coordinates
-    /// its Plan may say a project provides where its Analyze did not, as a
-    /// Maven module's coordinate its parent gives. A requirement of such a
-    /// coordinate that nothing planned provides has the projects of the
-    /// plugins that name its ecosystem here evaluated (Plan), and no others.
-    #[prost(string, repeated, tag = "7")]
-    pub plan_provides: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// ServiceRequest asks how a service of a name the plugin claims is
 /// started.
@@ -1171,8 +1164,8 @@ pub struct Publish {
 ///
 /// It is no step of a build: no run points at it, and nothing but Plan
 /// reads what it left. One that fails, or does not leave its files,
-/// fails a build that reached a project it covers, naming the project,
-/// and nothing is planned of the projects it covers. It is never
+/// fails a build, naming a project it covers, whatever the build points
+/// at, and nothing is planned of the projects it covers. It is never
 /// versioned. Plugins name it "evaluate", or "evaluate", a slash and what
 /// piece of the project it evaluates.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -1346,10 +1339,7 @@ pub struct PlanRequest {
     #[prost(string, tag = "2")]
     pub root: ::prost::alloc::string::String,
     /// Evaluations are the files the evaluations that cover the project left
-    /// for it: its own first, in the order Analyze declared them; then those
-    /// of other projects that cover it, by those projects' directories in
-    /// order, each project's in the order it declared them; then those its
-    /// Plans declared, in the order of the rounds they ran in.
+    /// for it, sorted by each evaluation's label.
     #[prost(message, repeated, tag = "3")]
     pub evaluations: ::prost::alloc::vec::Vec<EvaluationResult>,
 }
@@ -1395,38 +1385,22 @@ pub struct PlanResponse {
     /// left, is refused.
     #[prost(message, repeated, tag = "1")]
     pub actions: ::prost::alloc::vec::Vec<Action>,
-    /// Requires, where set, are the whole of what the project needs, of the
-    /// world and of other projects of the workspace, as the tool resolved
-    /// it, through other projects too, each with where the ecosystem's own
-    /// files say so (Requirement.origin): they replace every requirement
-    /// Analyze said, and an empty list says it needs nothing. Unset, what
-    /// Analyze said holds. Where the tool resolved a coordinate a sibling
+    /// Requires are the whole of what the project needs, of the world and
+    /// of other projects of the workspace, as the tool resolved it, through
+    /// other projects too, each with where the ecosystem's own files say so
+    /// (Requirement.origin): none says it needs nothing, and nothing Analyze
+    /// said of it is taken. Where the tool resolved a coordinate a sibling
     /// provides from outside, it says so (Requirement.outside), and the
     /// build follows the tool.
-    #[prost(message, optional, tag = "2")]
-    pub requires: ::core::option::Option<Requirements>,
-    /// Provides, where set, are the whole of what the project provides, as
-    /// the tool says it, in place of what Analyze said: a Maven module's
-    /// coordinate, whose group and version its parent may give. Each is held
-    /// as Analyze's are, and names the project's own actions, Plan's among
-    /// them. An empty list says it provides nothing; unset, what Analyze
-    /// said holds.
-    #[prost(message, optional, tag = "3")]
-    pub provides: ::core::option::Option<Provisions>,
-}
-/// Requirements are what a project needs, as a Plan says them.
-#[derive(Clone, PartialEq, ::prost::Message)]
-pub struct Requirements {
-    /// Requirements are each thing it needs.
-    #[prost(message, repeated, tag = "1")]
-    pub requirements: ::prost::alloc::vec::Vec<Requirement>,
-}
-/// Provisions are what a project provides, as a Plan says them.
-#[derive(Clone, PartialEq, ::prost::Message)]
-pub struct Provisions {
-    /// Provisions are each thing it provides.
-    #[prost(message, repeated, tag = "1")]
-    pub provisions: ::prost::alloc::vec::Vec<Provision>,
+    #[prost(message, repeated, tag = "2")]
+    pub requires: ::prost::alloc::vec::Vec<Requirement>,
+    /// Provides are the whole of what the project provides, as the tool
+    /// says it: a Maven module's coordinate, whose group and version its
+    /// parent may give. Each is held as Analyze's are, and names the
+    /// project's own actions, Plan's among them. None says it provides
+    /// nothing, and nothing Analyze said of it is taken.
+    #[prost(message, repeated, tag = "3")]
+    pub provides: ::prost::alloc::vec::Vec<Provision>,
 }
 /// ReportRequest asks what a check found.
 #[derive(Clone, PartialEq, ::prost::Message)]
