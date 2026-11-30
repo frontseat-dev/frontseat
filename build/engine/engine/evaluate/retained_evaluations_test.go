@@ -34,6 +34,21 @@ var evaluatingLoaded = sync.OnceValues(func() ([]*pluginhost.Plugin, error) {
 	return []*pluginhost.Plugin{plugin}, nil
 })
 
+// evaluatingRoot is the evaluating example, loaded, and a repository of
+// one project it plans, whose evaluation names first.txt.
+func evaluatingRoot(t *testing.T) ([]*pluginhost.Plugin, string) {
+	t.Helper()
+	plugins, err := evaluatingLoaded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	retainedWrite(t, root, "frontseat.yaml", "plugins: {evaluating: {}}\n")
+	retainedWrite(t, root, "app/evaluating.txt", "build first.txt\n")
+	retainedWrite(t, root, "app/first.txt", "first\n")
+	return plugins, root
+}
+
 // printing is a grid whose evaluations print what it says (said), each
 // time it is asked, and that counts the evaluations it ran.
 type printing struct {
@@ -134,14 +149,7 @@ func (trackingAll) Staged(context.Context, string) (map[string][]byte, []string,
 // control is the same directory asked again unchanged, whose evaluation
 // is kept.
 func TestADirectoryThatBecomesACheckoutIsEvaluatedAgain(t *testing.T) {
-	plugins, err := evaluatingLoaded()
-	if err != nil {
-		t.Fatal(err)
-	}
-	root := t.TempDir()
-	retainedWrite(t, root, "frontseat.yaml", "plugins: {evaluating: {}}\n")
-	retainedWrite(t, root, "app/evaluating.txt", "build first.txt\n")
-	retainedWrite(t, root, "app/first.txt", "first\n")
+	plugins, root := evaluatingRoot(t)
 	retainedWrite(t, root, "app/out/tracked.txt", "committed beneath out\n")
 	grid := &printing{said: "build first.txt\n"}
 	engine := &retainedEngine{plugins: plugins, answers: &Answers{}, retention: RetentionLimits{Records: 1 << 20, WireBytes: 1 << 30}, grid: grid.run, root: "/slot/build/action/root"}
@@ -178,14 +186,7 @@ func TestADirectoryThatBecomesACheckoutIsEvaluatedAgain(t *testing.T) {
 // is a build that keeps the compile, which runs the evaluation its plan
 // needs.
 func TestABuildOfOnlyAnEvaluationIsRefusedBeforeAnythingRuns(t *testing.T) {
-	plugins, err := evaluatingLoaded()
-	if err != nil {
-		t.Fatal(err)
-	}
-	root := t.TempDir()
-	retainedWrite(t, root, "frontseat.yaml", "plugins: {evaluating: {}}\n")
-	retainedWrite(t, root, "app/evaluating.txt", "build first.txt\n")
-	retainedWrite(t, root, "app/first.txt", "first\n")
+	plugins, root := evaluatingRoot(t)
 	for name, c := range map[string]struct {
 		only   string
 		refuse bool
