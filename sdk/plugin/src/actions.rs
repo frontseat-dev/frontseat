@@ -11,6 +11,7 @@
 //! assert_eq!(install.tools, ["node"]);
 //! ```
 use crate::{
+    wire::{Coverage, Evaluate},
     Action, ActionKind, Build, Check, Command, Download, Fetch, File, Input, Output, Package,
     Program, Publish, SharedFetch, Test,
 };
@@ -245,6 +246,75 @@ impl Action {
         match self.kind.as_mut() {
             Some(ActionKind::SharedFetch(shared)) => shared,
             _ => unreachable!("the action was made a shared fetch"),
+        }
+    }
+
+    /// The same action, kept by what its tool is seen to read of what it
+    /// is given, and not by all it is given: for a tool that reads what
+    /// only it knows, given the whole repository
+    /// ([`Input::whole_repository`]). A fetch, a program and what
+    /// publishes are never observed.
+    #[must_use]
+    pub fn observed(mut self) -> Self {
+        self.observed = true;
+        self
+    }
+
+    /// The same action, as an evaluation: it asks the project's own tool
+    /// what the project is made of, for [`crate::Plugin::plan`] to read,
+    /// and is no step of a build. It is observed, given the whole
+    /// repository and what a fetch of its project left, and leaves one
+    /// file for its project ([`Output::required`]), or what it prints
+    /// ([`Action::printed`]). Name it [`crate::kinds::EVALUATE`].
+    #[must_use]
+    pub fn evaluate(mut self) -> Self {
+        if !matches!(self.kind, Some(ActionKind::Evaluate(_))) {
+            self.kind = Some(ActionKind::Evaluate(Evaluate::default()));
+        }
+        self.observed = true;
+        self
+    }
+
+    /// The same evaluation, leaving for its project what its tool prints
+    /// to standard output, as MSBuild prints what `-getProperty` asks.
+    #[must_use]
+    pub fn printed(mut self) -> Self {
+        self.evaluation().stdout = true;
+        self
+    }
+
+    /// The same evaluation, covering another project the plugin found
+    /// (`root`, relative to the repository), for which it leaves
+    /// `output`, beneath its own project: a Maven reactor's module.
+    #[must_use]
+    pub fn covers(mut self, root: impl Into<String>, output: impl Into<String>) -> Self {
+        let output = output.into();
+        self.outputs.push(Output::required(output.clone()));
+        self.evaluation().covers.push(Coverage {
+            root: root.into(),
+            output,
+        });
+        self
+    }
+
+    /// What the action says as an evaluation, where it is one: the
+    /// projects it covers, and whether it leaves what it prints.
+    pub fn as_evaluation(&self) -> Option<&Evaluate> {
+        match &self.kind {
+            Some(ActionKind::Evaluate(evaluate)) => Some(evaluate),
+            _ => None,
+        }
+    }
+
+    /// The action's evaluation, made one where it was not.
+    fn evaluation(&mut self) -> &mut Evaluate {
+        if !matches!(self.kind, Some(ActionKind::Evaluate(_))) {
+            self.kind = Some(ActionKind::Evaluate(Evaluate::default()));
+            self.observed = true;
+        }
+        match self.kind.as_mut() {
+            Some(ActionKind::Evaluate(evaluate)) => evaluate,
+            _ => unreachable!("the action was made an evaluation"),
         }
     }
 

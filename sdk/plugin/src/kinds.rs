@@ -13,6 +13,9 @@
 
 /// What fetches what a project's lock names from outside.
 pub const FETCH: &str = "fetch";
+/// What asks a project's own tool what the project is made of, for
+/// [`crate::Plugin::plan`] to read: no step of a build.
+pub const EVALUATE: &str = "evaluate";
 /// What checks the source for what its tool finds.
 pub const LINT: &str = "lint";
 /// What checks the source is formatted as its tool formats it.

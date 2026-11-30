@@ -52,13 +52,14 @@
 mod glob;
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use frontseat_plugin::{
     wire, AnalyzeResponse, ArrangeResponse, BranchRequest, BranchResponse, Code, DescribeResponse,
-    EntityDependencies, Error, Handoff, Host, Plugin, Printed, Profile, ReconcileResponse,
-    ReportResponse, Repository, Service, ServiceResponse, Value, VersionRequest, VersionResponse,
+    EntityDependencies, Error, Evaluation, Handoff, Host, PlanResponse, Plugin, Printed, Profile,
+    ReconcileResponse, ReportResponse, Repository, Service, ServiceResponse, Value, VersionRequest,
+    VersionResponse,
 };
 use prost::Message;
 
@@ -166,6 +167,10 @@ pub struct TestHost {
     globs_failing: BTreeMap<String, Error>,
     reads: RefCell<Vec<Read>>,
     failed: RefCell<Option<Error>>,
+    /// What evaluations left, by digest, and the digests the Plan being
+    /// asked names: none outside a Plan, which alone reads them.
+    evaluations: BTreeMap<String, Vec<u8>>,
+    planning: RefCell<Option<BTreeSet<String>>>,
 }
 
 impl TestHost {
@@ -203,6 +208,24 @@ impl TestHost {
     #[must_use]
     pub fn fail_everything(mut self, error: Error) -> Self {
         self.everything = Some(error);
+        self
+    }
+
+    /// A host holding what an evaluation left, by the digest `evaluation`
+    /// names, for [`TestPlugin::plan`] to read as the host serves it: in
+    /// runs of at most 4 MiB, only while the plugin plans, and only of
+    /// what the Plan it is asked names.
+    #[must_use]
+    pub fn evaluated(mut self, evaluation: &Evaluation, content: impl Into<Vec<u8>>) -> Self {
+        let content = content.into();
+        assert_eq!(
+            evaluation.size,
+            content.len() as u64,
+            "the evaluation says it left {} bytes, and holds {}",
+            evaluation.size,
+            content.len()
+        );
+        self.evaluations.insert(evaluation.sha256.clone(), content);
         self
     }
 
@@ -268,6 +291,50 @@ impl Host for TestHost {
             return Err(frontseat_plugin::repository::too_large(path));
         }
         Ok(found)
+    }
+
+    fn read_evaluation(&self, sha256: &str, offset: u64, length: u32) -> Result<Vec<u8>, Error> {
+        // As the host serves it (build/engine/pluginhost/imports.go).
+        let refused = |reason: &str, message: &str| {
+            Err(self.fail(Error::new(Code::FailedPrecondition, reason, message)))
+        };
+        let named = self.planning.borrow();
+        let Some(named) = named.as_ref() else {
+            return refused(
+                "evaluation-outside-plan",
+                "the plugin read what an evaluation left outside Plan",
+            );
+        };
+        if !named.contains(sha256) {
+            return refused(
+                "evaluation-not-named",
+                "the plugin read what an evaluation left that its Plan request does not name",
+            );
+        }
+        let most = frontseat_plugin::repository::EVALUATION_RUN_AT_MOST;
+        let length = match length {
+            0 => most,
+            length if length > most => {
+                return refused(
+                    "evaluation-run-too-long",
+                    "a read of what an evaluation left asks for more than 4 MiB at once",
+                )
+            }
+            length => length,
+        };
+        let Some(content) = self.evaluations.get(sha256) else {
+            return refused(
+                "evaluation-not-held",
+                "the test host holds nothing an evaluation left of that digest",
+            );
+        };
+        let start = usize::try_from(offset)
+            .unwrap_or(usize::MAX)
+            .min(content.len());
+        let end = start
+            .saturating_add(usize::try_from(length).unwrap_or(usize::MAX))
+            .min(content.len());
+        Ok(content[start..end].to_vec())
     }
 
     fn glob(&self, directory: &str, patterns: &[&str]) -> Result<Vec<String>, Error> {
@@ -444,6 +511,7 @@ impl<T> Answer<T> {
         // The reason the host reads as the method unserved, of each
         // method a plugin may leave (build/engine/pluginhost/error.go).
         let reason = match self.method.as_str() {
+            "Plan" => "plan-not-served",
             "Report" => "report-not-served",
             "Reconcile" => "reconcile-not-served",
             "Service" => "service-not-served",
@@ -669,6 +737,29 @@ impl<P: Plugin> TestPlugin<P> {
                 handed: handed.to_vec(),
             },
         )
+    }
+
+    /// Asks Plan of a project, with what the evaluations that cover it
+    /// left ([`TestHost::evaluated`]), which it reads while it answers.
+    pub fn plan(
+        &self,
+        host: &TestHost,
+        context: &TestContext,
+        root: &str,
+        evaluations: &[Evaluation],
+    ) -> Answer<PlanResponse> {
+        *host.planning.borrow_mut() = Some(evaluations.iter().map(|e| e.sha256.clone()).collect());
+        let answer = self.ask(
+            host,
+            "Plan",
+            wire::PlanRequest {
+                context: Some(context.0.clone()),
+                root: root.into(),
+                evaluations: evaluations.to_vec(),
+            },
+        );
+        host.planning.borrow_mut().take();
+        answer
     }
 
     /// Asks Report of what a project's check printed.
