@@ -34,7 +34,8 @@ func heldAt(t *testing.T, action plan.Action, root string) (string, map[string]s
 }
 
 // An action held to the grid's root, being observed or naming the root
-// in its arguments or environment, says the root in its platform, which
+// or the temporary directory an action held to it has in its arguments
+// or environment, says the root in its platform, which
 // is part of its key, so a grid whose root changes serves nothing made
 // at another; and the confiner is told it, to refuse to run it anywhere
 // else. Every other action, as a Go compile, is staged as before: its
@@ -44,7 +45,9 @@ func TestAnActionHeldToTheRootSaysItInItsKey(t *testing.T) {
 	observed.Declared.Observed = true
 	naming := greetTest("")
 	naming.Declared.Command.Arguments = append(naming.Declared.Command.Arguments, "-trimpath-map="+fixedRoot+"=/_")
-	for name, action := range map[string]plan.Action{"an observed action": observed, "an action that names the root": naming} {
+	temporary := greetTest("")
+	temporary.Declared.Command.Arguments = append(temporary.Declared.Command.Arguments, "-trimpath-map="+tools.HeldTemporary+"=/_")
+	for name, action := range map[string]plan.Action{"an observed action": observed, "an action that names the root": naming, "an action that names its temporary directory": temporary} {
 		key, platform, told, err := heldAt(t, action, fixedRoot)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)

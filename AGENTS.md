@@ -615,7 +615,8 @@ the change that fixes it.
   /proc is held by the kernel's ptrace rules alone.
 - **An action held to the root runs at one root on every slot.** An
   observed action, and one whose arguments or environment name
-  `/slot/build/action/root` (`exec.HeldRoot`), runs there on every slot
+  `/slot/build/action/root` (`exec.HeldRoot`) or the temporary
+  directory such an action has (`tools.HeldTemporary`), runs there on every slot
   of every worker: its platform says `root=`, so its key does, and the
   confiner refuses to run it anywhere else (`confine.Spec.Root`). So a
   tool that writes where it ran into what it makes writes the same bytes

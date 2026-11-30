@@ -156,6 +156,7 @@ would not make the mistake.
 | The dozen observations tried of a weak key were one budget across every instance read, so a dozen stale in main's own instance starved the branches'. | A dozen of each instance (`TestAKeptObservationIsChosenAmongTheFirstDozen`). |
 | A link staged was held to the target the worker recorded as its bytes stood (`./a`, `a//b`), and the worker records one as Buildbarn's path resolver writes it, so such a link never held. | A staged link's target is said as the worker writes it (`target`, `TestALinksTargetIsSaidAsTheWorkerRecordsIt`, its table taken from bb-storage itself; `TestALinkIsHeldToItsTargetAsTheWorkerRecordsIt`). |
 | A record found through the memo was read from the grid again for the answer, so a record the grid then failed to give turned a hit into a run. | The answer reads the record through the memo (`TestARecordIsReadOnceForTheDaemonsLife`). |
+| An action that named the temporary directory every action held to the root has (`Context.temporary`), and not the root, was held to no root, and ran with a temporary directory of its own name, so what it made named another place on every slot. | `exec.NamesRoot` holds an action to the root where it names either (the temporary case of `TestAnActionHeldToTheRootSaysItInItsKey`). |
 
 ## Releases
 

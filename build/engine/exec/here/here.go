@@ -133,7 +133,7 @@ func (r Runner) Ready(ctx context.Context, snapshot *source.Snapshot, asked Aske
 	}
 	// It runs where the daemon is, where no root is fixed: one that names
 	// the grid's (exec.HeldRoot) is refused.
-	if exec.NamesRoot(r.Tools.Root, command.GetArguments(), command.GetEnvironment(), asked.Given) {
+	if exec.NamesRoot(r.Tools.Root, tools.HeldTemporary, command.GetArguments(), command.GetEnvironment(), asked.Given) {
 		return nil, "", fmt.Errorf("%s names the grid's root %s, and runs where the daemon is, where no root is fixed: it is held to no root", asked.What, r.Tools.Root)
 	}
 	program, err = found(command.GetArguments()[0], env, data, len(named) > 0)

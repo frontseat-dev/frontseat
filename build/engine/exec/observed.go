@@ -37,20 +37,25 @@ const RootProperty = "root"
 const HeldRoot = "/slot/build/action/root"
 
 // NamesRoot says whether a command's arguments or environments name a
-// root (HeldRoot): such an action is held to it, and one that runs where
+// root (HeldRoot) or the temporary directory an action held to it has
+// (temporary): either is the same place only on a worker that runs it
+// there, so such an action is held to the root, and one that runs where
 // no root is fixed is refused.
-func NamesRoot(root string, arguments []string, environments ...map[string]string) bool {
+func NamesRoot(root, temporary string, arguments []string, environments ...map[string]string) bool {
 	if root == "" {
 		return false
 	}
+	names := func(value string) bool {
+		return strings.Contains(value, root) || temporary != "" && strings.Contains(value, temporary)
+	}
 	for _, each := range arguments {
-		if strings.Contains(each, root) {
+		if names(each) {
 			return true
 		}
 	}
 	for _, environment := range environments {
 		for _, value := range environment {
-			if strings.Contains(value, root) {
+			if names(value) {
 				return true
 			}
 		}

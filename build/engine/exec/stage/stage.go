@@ -362,13 +362,13 @@ func of(ctx context.Context, snapshot *source.Snapshot, action plan.Action, prov
 		within[SourceVariable] = filepath.ToSlash(up)
 	}
 	// An action held to the grid's root (provisioner.Root), being
-	// observed or naming the root, says it in its platform, so in its key,
+	// observed or naming the root or its temporary directory, says it in its platform, so in its key,
 	// and the confiner is told it, to run it nowhere else. A test given
 	// services and a program run where no root is fixed, and are refused
 	// where they name it.
 	heldTo := ""
 	if root := provisioner.Root; root != "" {
-		names := exec.NamesRoot(root, arguments, environment, within)
+		names := exec.NamesRoot(root, tools.HeldTemporary, arguments, environment, within)
 		switch {
 		case names && (action.Beside != nil || program):
 			what := "a test given services, which runs in a build directory of its own"
