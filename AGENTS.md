@@ -644,9 +644,14 @@ the change that fixes it.
   It is looked up by its exact key, then among the first dozen actions
   the workers kept under its weak key (its command, platform, instance
   and the recorder's version) in each instance it reads, and used where
-  what the worker recorded holds of what would be staged now and the
-  grid holds every file it names under the build's own instance. A fresh
-  action is looked up neither way. Only a worker writes the Action
+  what the worker recorded holds of what would be staged now, a link by
+  its target as the worker writes one, and the grid holds every file it
+  names under the build's own instance. A record that did not look up
+  the directory the command runs in, or the program it runs where the
+  command names it by a path beneath the root, saw less than the action
+  did and is not believed. A record is read once for the daemon's life.
+  An observed action that carries a salt is refused by name: the weak
+  key does not hold it. A fresh action is looked up neither way. Only a worker writes the Action
   Cache, the record beside the result it keeps; the asset service keeps
   its answers in a cache of its own. A record that cannot be read is no
   hit, and the action runs again. A grid with no worker that records is
@@ -656,6 +661,10 @@ the change that fixes it.
   `TestTheWeakKeyIsBuildbarnsAsItsDocumentSays`,
   `TestAFreshObservedActionIsLookedForInNeitherWay`,
   `TestAnObservationOfNoProgramOrDirectoryIsNotBelieved`,
+  `TestALinkIsHeldToItsTargetAsTheWorkerRecordsIt`,
+  `TestALinksTargetIsSaidAsTheWorkerRecordsIt`,
+  `TestARecordIsReadOnceForTheDaemonsLife`,
+  `TestAnObservedActionThatCarriesASaltIsRefused`,
   `TestAnObservedActionIsRefusedWhereNoWorkerSeesWhatItTouches`,
   `TestAnObservedActionsAnswerSaysWhatItTouched`,
   `TestOnlyAnActionThatReadsFilesOnAWorkerIsObserved`,
@@ -663,7 +672,10 @@ the change that fixes it.
   `TestAnObservedCompileIsKeptByWhatItTouched`. Not held: what an action
   reads outside its root is kept by its command and platform alone; the
   trust that only a worker writes the Action Cache is the grid's
-  configuration.
+  configuration; Buildbarn's weak key leaves out `Action.salt`, which
+  is Buildbarn's to mend upstream: the daemon sends no salt, and
+  another client of the grid that salts its actions is found by the
+  same weak key.
 - **A project only its tool can say is planned from what its tool
   said.** An evaluation (the action kind `Evaluate`) is no step of a
   build: it runs on the grid, observed, when a build, a run of a program

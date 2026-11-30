@@ -259,10 +259,28 @@ func (g *Grid) described(ctx context.Context, action exec.Action) (described, na
 		InputRootDigest: root.ToProto(),
 		Platform:        action.PlatformMessage(),
 	}
+	if err := unsalted(act, action.Observed); err != nil {
+		return nil, nil, nil, root, fmt.Errorf("reapi: %s: %w", action.Label, err)
+	}
 	if described, err = uploadinfo.EntryFromProto(act); err != nil {
 		return nil, nil, nil, root, err
 	}
 	return described, named, blobs, root, nil
+}
+
+// ErrSalted is how the daemon refuses an observed action that carries a
+// salt (Action.salt): Buildbarn's weak key, which what was seen of an
+// action is found by, holds its command and platform and not its salt,
+// so a salt would part its exact key and not what it is found by. The
+// daemon sends none.
+var ErrSalted = errors.New("an observed action carries a salt, which the weak key it is found by does not hold: it is not sent")
+
+// unsalted refuses an observed action that carries a salt (ErrSalted).
+func unsalted(act *repb.Action, observed bool) error {
+	if observed && len(act.GetSalt()) > 0 {
+		return ErrSalted
+	}
+	return nil
 }
 
 // Execute implements exec.Executor.

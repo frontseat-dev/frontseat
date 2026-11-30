@@ -13,6 +13,7 @@ import (
 
 	"github.com/bazelbuild/remote-apis-sdks/go/pkg/digest"
 	repb "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
 	"google.golang.org/protobuf/types/known/emptypb"
@@ -21,6 +22,7 @@ import (
 	"github.com/frontseat-dev/frontseat/build/engine/exec/reapi"
 	"github.com/frontseat-dev/frontseat/build/engine/exec/reapi/reapitest"
 	"github.com/frontseat-dev/frontseat/build/engine/exec/reapi/recordapi/buildbarn/inputrootaccess"
+	"github.com/frontseat-dev/frontseat/common/confine"
 )
 
 // compiling is an observed action given two files, of which it reads
@@ -191,31 +193,33 @@ func TestAnObservedActionIsFoundByWhatItWasSeenToRead(t *testing.T) {
 	}
 }
 
-// What was seen is looked for in the daemon's own instance, then in each
-// it reads, among the first dozen results of the weak key in all: the
-// thirteenth that holds is not reached, and the action is run. The
-// control is the twelfth, which is found, kept under an instance the
-// daemon reads.
-func TestWhatWasSeenIsLookedForAmongTheFirstDozen(t *testing.T) {
+// Among what was seen of actions of its weak key, a build takes the
+// first that holds of what would be staged now among the first dozen of
+// each instance it reads, its own first: a dozen that do not hold in its
+// own instance leave the first of the instance it reads tried, and the
+// twelfth of either is found. The thirteenth of an instance is not
+// reached, and the action is run.
+func TestAKeptObservationIsChosenAmongTheFirstDozen(t *testing.T) {
 	for name, c := range map[string]struct {
-		holding int
-		found   bool
-	}{"the twelfth": {exec.ObservedAtMost - 1, true}, "the thirteenth": {exec.ObservedAtMost, false}} {
+		own, read []string
+		found     bool
+	}{
+		"a dozen stale in its own, the first it reads holds": {stale(exec.ObservedAtMost), []string{"read"}, true},
+		"the twelfth of its own":                             {append(stale(exec.ObservedAtMost-1), "read"), nil, true},
+		"the twelfth of the instance it reads":               {stale(exec.ObservedAtMost), append(stale(exec.ObservedAtMost-1), "read"), true},
+		"the thirteenth of its own":                          {append(stale(exec.ObservedAtMost), "read"), nil, false},
+		"the thirteenth of the instance it reads":            {nil, append(stale(exec.ObservedAtMost), "read"), false},
+	} {
 		t.Run(name, func(t *testing.T) {
 			grid := &reapitest.Keeping{}
 			daemon := served(t, grid)("frontseat/p", "frontseat/b")
 			recording(t, grid)
 			action := compiling(t, map[string]string{"read.txt": "read"})
 			kept := &seeing{grid: grid}
-			for i := range c.holding + 1 {
-				instance, content := "frontseat/p", "other"
-				if i >= 6 {
-					instance = "frontseat/b"
+			for instance, contents := range map[string][]string{"frontseat/p": c.own, "frontseat/b": c.read} {
+				for _, content := range contents {
+					kept.kept(t, instance, action, candidate{record: readAs(content)})
 				}
-				if i == c.holding {
-					content = "read"
-				}
-				kept.kept(t, instance, action, candidate{record: readAs(content)})
 			}
 			got := executed(t, daemon, action)
 			_, ran, _ := grid.Asked()
@@ -223,6 +227,157 @@ func TestWhatWasSeenIsLookedForAmongTheFirstDozen(t *testing.T) {
 				t.Errorf("found: %v (ran %v), want %v", found, ran, c.found)
 			}
 		})
+	}
+}
+
+// stale is so many records of reading read.txt as it held otherwise.
+func stale(many int) []string {
+	out := make([]string, many)
+	for i := range out {
+		out[i] = fmt.Sprintf("other %d", i)
+	}
+	return out
+}
+
+// running is an observed action that runs in app, given app/read.txt,
+// which it reads, and the program it runs, app/tools/compile; named as
+// arguments name it.
+func running(t *testing.T, arguments ...string) exec.Action {
+	t.Helper()
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "app", "tools"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "app", "read.txt"), []byte("read"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "app", "tools", "compile"), []byte("compile"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return exec.Action{
+		Label: "//app:compile", Root: root, Inputs: []string{"app/read.txt", "app/tools/compile"}, Arguments: arguments, WorkingDirectory: "app",
+		Platform: map[string]string{exec.ObserveProperty: exec.ObserveVersion}, Observed: true,
+	}
+}
+
+// ranAs is a record of an action that read app/read.txt, and looked up
+// what else is named: each a directory, but the program, which it ran.
+func ranAs(looked ...string) *inputrootaccess.Record {
+	record := &inputrootaccess.Record{Lookups: []*inputrootaccess.Lookup{fileOf("app/read.txt", "read")}}
+	for _, at := range looked {
+		if at == "app/tools/compile" {
+			program := fileOf(at, "compile")
+			program.GetFile().IsExecutable = true
+			record.Lookups = append(record.Lookups, program)
+			continue
+		}
+		record.Lookups = append(record.Lookups, &inputrootaccess.Lookup{Path: at, Result: &inputrootaccess.Lookup_Directory{Directory: &emptypb.Empty{}}})
+	}
+	return record
+}
+
+// A record that did not look up the directory the command ran in, or
+// the program it ran where the command names it by a path beneath the
+// root, saw less than the action did, and is not believed: the action is
+// run. The controls are the same record of both, found; and records of
+// neither, found where the command runs a program its PATH finds or one
+// of the system's, which the root does not hold.
+func TestAnObservationOfNoProgramOrDirectoryIsNotBelieved(t *testing.T) {
+	confined := func(program string) []string { return confine.Arguments("{}", "..", []string{program, "--out", "bin"}) }
+	for name, c := range map[string]struct {
+		arguments []string
+		record    *inputrootaccess.Record
+		found     bool
+	}{
+		"the control: it looked up both":              {confined("tools/compile"), ranAs("app", "app/tools", "app/tools/compile"), true},
+		"the control: both, named from the root":      {confined(exec.HeldRoot + "/app/tools/compile"), ranAs("app", "app/tools", "app/tools/compile"), true},
+		"the control: a program its PATH finds":       {confined("compile"), ranAs("app"), true},
+		"the control: a program of the system's":      {[]string{"/bin/compile"}, ranAs("app"), true},
+		"no directory it ran in":                      {confined("tools/compile"), ranAs("app/tools", "app/tools/compile"), false},
+		"no program it ran":                           {confined("tools/compile"), ranAs("app", "app/tools"), false},
+		"no program it ran, named from the root":      {confined(exec.HeldRoot + "/app/tools/compile"), ranAs("app", "app/tools"), false},
+		"no directory, for a program its PATH finds":  {confined("compile"), ranAs(), false},
+		"no program it ran, named outside a confiner": {[]string{"tools/compile"}, ranAs("app", "app/tools"), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			grid := &reapitest.Keeping{}
+			daemon := served(t, grid)("frontseat/b")
+			recording(t, grid)
+			action := running(t, c.arguments...)
+			(&seeing{grid: grid}).kept(t, "frontseat/b", action, candidate{record: c.record})
+			got := executed(t, daemon, action)
+			_, ran, _ := grid.Asked()
+			if found := got.Cached && len(ran) == 0; found != c.found {
+				t.Errorf("found: %v (ran %v), want %v", found, ran, c.found)
+			}
+		})
+	}
+}
+
+// A link staged is held to one recorded as the worker records a link's
+// target, which Buildbarn's path resolver writes plainly: a link staged
+// as ./read.txt or tools//compile is found where the worker recorded
+// read.txt and tools/compile. The control is a link that leads
+// elsewhere, which is not.
+func TestALinkIsHeldToItsTargetAsTheWorkerRecordsIt(t *testing.T) {
+	for name, c := range map[string]struct {
+		staged, recorded string
+		found            bool
+	}{
+		"./read.txt":                      {"./read.txt", "read.txt", true},
+		"tools//compile":                  {"tools//compile", "tools/compile", true},
+		"../a/./b/":                       {"../a/./b/", "../a/b/", true},
+		"the control: it leads elsewhere": {"./other.txt", "read.txt", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			grid := &reapitest.Keeping{}
+			daemon := served(t, grid)("frontseat/b")
+			recording(t, grid)
+			linked, err := proto.Marshal(&repb.Directory{Symlinks: []*repb.SymlinkNode{{Name: "link", Target: c.staged}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			held := grid.Holds(linked)
+			action := compiling(t, map[string]string{"read.txt": "read"})
+			action.Held = map[string]exec.Held{"links": {Digest: exec.Digest{Hash: held.GetHash(), Size: held.GetSizeBytes()}, Directory: true}}
+			record := readAs("read")
+			record.Lookups = append(record.Lookups, &inputrootaccess.Lookup{Path: "links/link", Result: &inputrootaccess.Lookup_Symlink_{Symlink: &inputrootaccess.Lookup_Symlink{Target: c.recorded}}})
+			(&seeing{grid: grid}).kept(t, "frontseat/b", action, candidate{record: record})
+			got := executed(t, daemon, action)
+			_, ran, _ := grid.Asked()
+			if found := got.Cached && len(ran) == 0; found != c.found {
+				t.Errorf("found: %v (ran %v), want %v", found, ran, c.found)
+			}
+		})
+	}
+}
+
+// A record is read from the grid's storage once for the daemon's life:
+// an observed action found again is answered by what was read of its
+// record, though the grid's storage now fails to give it. The control
+// is a daemon that never read it, for which the same failure is a miss,
+// and the action is run.
+func TestARecordIsReadOnceForTheDaemonsLife(t *testing.T) {
+	grid := &reapitest.Keeping{}
+	dial := served(t, grid)
+	daemon := dial("frontseat/b")
+	recording(t, grid)
+	action := compiling(t, map[string]string{"read.txt": "read"})
+	record := readAs("read")
+	(&seeing{grid: grid}).kept(t, "frontseat/b", action, candidate{record: record})
+	if got := executed(t, daemon, action); !got.Cached {
+		t.Fatal("an observed action whose record holds was run")
+	}
+	encoded, err := proto.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grid.FailReading(digest.NewFromBlob(encoded).ToProto(), codes.Unavailable)
+	if got := executed(t, daemon, action); !got.Cached || got.Observation == nil {
+		t.Errorf("found again, its record was read again: cached %v, saying %v", got.Cached, got.Observation)
+	}
+	if got := executed(t, dial("frontseat/b"), action); got.Cached {
+		t.Error("the control: a daemon that never read the record found the action")
 	}
 }
 

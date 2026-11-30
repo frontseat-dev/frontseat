@@ -35,8 +35,8 @@ func staged() Cone {
 
 // seen is what the worker saw the compile touch of it: the files it
 // read, the referenced project its graph read, the import MSBuild looked
-// for and did not find, the directory its wildcard listed, the link it
-// followed, and its program and where it ran.
+// for and did not find, the directory its wildcard listed and the link
+// it followed.
 func seen() Observation {
 	return Observation{
 		Files: map[string]Entry{
@@ -47,12 +47,9 @@ func seen() Observation {
 			"lib/lib.csproj":        file("lib"),
 			"tools/run.sh":          {Digest: Digest{Hash: "script", Size: 6}, Executable: true},
 		},
-		Absent:           []string{"Directory.Packages.props", "app/Generated"},
-		Listings:         map[string][]Member{"shared": {{"Extra.cs", File}, {"empty", Directory}}},
-		Links:            map[string]string{"app/link.props": "../Directory.Build.props"},
-		Program:          ".frontseat/mise/installs/dotnet/10.0.403/dotnet",
-		WorkingDirectory: "app",
-		Recorder:         ObserveVersion,
+		Absent:   []string{"Directory.Packages.props", "app/Generated"},
+		Listings: map[string][]Member{"shared": {{"Extra.cs", File}, {"empty", Directory}}},
+		Links:    map[string]string{"app/link.props": "../Directory.Build.props"},
 	}
 }
 
@@ -119,54 +116,6 @@ func TestAnEvaluationRunsAgainWhenAProjectItsGraphReachesChanges(t *testing.T) {
 	}
 	if !seen().Holds(changed(func(c *Cone) { c.Files["lib/Lib.cs"] = file("edited") })) {
 		t.Error("the control: an edit to a source of the lib ran the app's evaluation again")
-	}
-}
-
-// An observation that does not hold the command's program and the
-// directory it ran in saw less than the action did, and is not
-// believed. The control is one that holds both.
-func TestAnObservationOfNoProgramOrDirectoryIsNotBelieved(t *testing.T) {
-	for name, change := range map[string]func(*Observation){
-		"no program":   func(o *Observation) { o.Program = "" },
-		"no directory": func(o *Observation) { o.WorkingDirectory = "" },
-	} {
-		o := seen()
-		change(&o)
-		if o.Usable() == nil {
-			t.Errorf("an observation of %s was believed", name)
-		}
-	}
-	if err := seen().Usable(); err != nil {
-		t.Errorf("the control: an observation of both was not believed: %v", err)
-	}
-}
-
-// Among what was seen of actions of one weak key, a build takes the
-// first observation that holds of what would be staged now, among the
-// first dozen, and runs the action where none of those does.
-func TestAKeptObservationIsChosenAmongTheFirstDozen(t *testing.T) {
-	other := seen()
-	other.Files = maps.Clone(other.Files)
-	other.Files["app/Program.cs"] = file("another")
-	kept := func(holding int) []Observation {
-		out := make([]Observation, ObservedAtMost+1)
-		for i := range out {
-			out[i] = other
-		}
-		out[holding] = seen()
-		return out
-	}
-	for name, c := range map[string]struct {
-		holding, want int
-		found         bool
-	}{
-		"the first":      {0, 0, true},
-		"the twelfth":    {ObservedAtMost - 1, ObservedAtMost - 1, true},
-		"the thirteenth": {ObservedAtMost, -1, false},
-	} {
-		if at, found := Choose(kept(c.holding), staged()); at != c.want || found != c.found {
-			t.Errorf("%s holds: chose %d (%v), want %d (%v)", name, at, found, c.want, c.found)
-		}
 	}
 }
 

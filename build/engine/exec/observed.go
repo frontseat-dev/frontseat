@@ -85,21 +85,15 @@ type Member struct {
 // was staged for it, as the action began to: each file it read, by what
 // it held then; each name it looked for that was not there; each
 // directory it listed, by the names in it, sorted, an empty one among
-// them; and each link, by where it led. Program and WorkingDirectory are
-// the command's program and the directory it ran in, as the worker saw
-// them looked up; Recorder is the version of what recorded it. Paths are
-// relative to the action's root, the root itself being "". Only a worker
-// writes one.
+// them; and each link, by where it led. Paths are relative to the
+// action's root, the root itself being "". Only a worker writes one.
 type Observation struct {
 	Files    map[string]Entry
 	Absent   []string
 	Listings map[string][]Member
 	Links    map[string]string
 	// Directories are the names it looked up that were directories.
-	Directories      []string
-	Program          string
-	WorkingDirectory string
-	Recorder         string
+	Directories []string
 }
 
 // Cone is what would be staged for an observed action now: each file by
@@ -111,26 +105,10 @@ type Cone struct {
 	Directories []string
 }
 
-// ObservedAtMost is how many observations kept of one weak key are held
-// to the cone before a build runs the action: BuildXL's bound on the
-// candidates of one weak fingerprint.
+// ObservedAtMost is how many observations kept of one weak key, in each
+// instance a build reads, are held to what is staged before it runs the
+// action: BuildXL's bound on the candidates of one weak fingerprint.
 const ObservedAtMost = 12
-
-// Usable says whether an observation may be believed at all: one that
-// does not hold the command's program and the directory it ran in saw
-// less than the action did, and one of another recorder is not read as
-// this daemon reads one.
-func (o Observation) Usable() error {
-	switch {
-	case o.Program == "":
-		return errors.New("the observation holds no program: it saw less than the action did, and is not believed")
-	case o.WorkingDirectory == "":
-		return errors.New("the observation holds no directory the action ran in: it saw less than the action did, and is not believed")
-	case o.Recorder != ObserveVersion:
-		return fmt.Errorf("the observation was recorded by another recorder than %s, which this daemon reads alone", ObserveVersion)
-	}
-	return nil
-}
 
 // Holds is whether what an observed action was seen to touch is the same
 // in cone: every file it read holds the same content and may be run as
@@ -139,22 +117,6 @@ func (o Observation) Usable() error {
 func (o Observation) Holds(cone Cone) bool {
 	holds, err := o.Seen().Holds(cone.Staged())
 	return err == nil && holds
-}
-
-// Choose is the first of the observations kept under an observed
-// action's weak key, in the order they were kept, that is usable and
-// holds in cone, among the first ObservedAtMost; false where none does.
-func Choose(kept []Observation, cone Cone) (int, bool) {
-	staged := cone.Staged()
-	for i, each := range kept[:min(len(kept), ObservedAtMost)] {
-		if each.Usable() != nil {
-			continue
-		}
-		if holds, err := each.Seen().Holds(staged); err == nil && holds {
-			return i, true
-		}
-	}
-	return -1, false
 }
 
 // Weak is the key an observed action's observations are kept under: its
