@@ -33,12 +33,18 @@ local common = import 'common.libsonnet';
     actionCache: {
       completenessChecking: {
         backend: {
+          // As the bb-storage bb_remote_asset is built with says a local
+          // store (027bd797, which moved the key-location map's options
+          // into keyLocationMap), and not as the grid's own storage, of
+          // an older bb-storage, says it.
           'local': {
-            keyLocationMapOnBlockDevice: {
-              file: { path: '/var/lib/frontseat/assets-cache/key_location_map', sizeBytes: 16 * 1024 * 1024 },
+            keyLocationMap: {
+              onBlockDevice: {
+                file: { path: '/var/lib/frontseat/assets-cache/key_location_map', sizeBytes: 16 * 1024 * 1024 },
+              },
+              maximumGetAttempts: 16,
+              maximumPutAttempts: 64,
             },
-            keyLocationMapMaximumGetAttempts: 16,
-            keyLocationMapMaximumPutAttempts: 64,
             oldBlocks: 8,
             currentBlocks: 24,
             newBlocks: 1,
