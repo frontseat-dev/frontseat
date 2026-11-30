@@ -2,8 +2,16 @@
 //
 // A plugin is a wasm module. It reads the repository only through the host
 // (host.proto), so the host sees every read; the same reads and the same
-// request give the same answer. It runs nothing: it declares actions, and
-// the host runs them on the grid.
+// request give the same answer. It runs nothing itself: it declares
+// actions, and the host runs them on the grid. Where only a project's own
+// tool can say what the project is made of, the plugin declares an
+// evaluation (Evaluate): an action the host runs on the grid as it runs
+// any other, before it asks the plugin to plan the project from what the
+// evaluation left (Plan).
+//
+// What this file says of evaluations, Plan and observed actions holds
+// from the change that serves it, host and contract together, and never
+// before.
 //
 // This file, host.proto, release.proto, abi.proto and the ABI document
 // beside them (ABI.md) are the whole contract. A plugin in any language
@@ -11,15 +19,17 @@
 // over the types generated from these files.
 //
 // A plugin says what it is (Describe), and serves what of the rest it is
-// for: it finds projects and declares their actions (Analyze), tells its
-// tool what they were handed (Arrange) and says what a check of its found
-// (Report); it finds catalog entities (Analyze) and says what their files
-// should say (Reconcile); it says how a service is started for a test
-// (Service); it is a release strategy (Branch, Version). Every plugin
-// serves Describe, Analyze and Arrange. A method it does not serve it
-// answers UNIMPLEMENTED, for the method's own reason: REPORT_NOT_SERVED,
-// RECONCILE_NOT_SERVED and SERVICE_NOT_SERVED, the method's name in
-// capitals; BRANCHING_STRATEGY_NOT_SERVED and
+// for: it finds projects and declares their actions (Analyze), declares
+// what only its tool can say of a project once the tool has said it
+// (Plan), tells its tool what they were handed (Arrange) and says what a
+// check of its found (Report); it finds catalog entities (Analyze) and
+// says what their files should say (Reconcile); it says how a service is
+// started for a test (Service); it is a release strategy (Branch,
+// Version). Every plugin serves Describe, Analyze and Arrange. A method
+// it does not serve it answers UNIMPLEMENTED, for the method's own
+// reason: PLAN_NOT_SERVED, REPORT_NOT_SERVED, RECONCILE_NOT_SERVED and
+// SERVICE_NOT_SERVED, the method's name in capitals;
+// BRANCHING_STRATEGY_NOT_SERVED and
 // VERSIONING_STRATEGY_NOT_SERVED, the kind of strategy, which is also
 // the answer for a strategy, or a service, it does not claim. A name here
 // is lower-case words of [a-z0-9] joined by single hyphens.
@@ -53,6 +63,69 @@ service PluginService {
   // file), the plugin writes that file here. It is asked only of
   // actions that were handed something.
   rpc Arrange(ArrangeRequest) returns (ArrangeResponse);
+
+  // Plan declares what of a project only its own tool can say, once the
+  // tool has said it: from the file each evaluation that covers the
+  // project left (Evaluate). It is asked of a project an evaluation
+  // covers, once every evaluation that covers it has run, and of no
+  // other. It reads the repository through the host as Analyze does, and
+  // what it answers is kept by its request and those reads, as Analyze's
+  // is.
+  //
+  // It says, of a project Analyze found, its further actions, and what it
+  // provides and needs, of the world and of other projects of the
+  // workspace, as the tool resolved them, in place of what Analyze said:
+  // a Maven BOM decides whether a dependency is a sibling module, a
+  // module's coordinate comes from its parent, MSBuild computes a
+  // ProjectReference. A requirement of a project of the workspace whose
+  // manifest no evaluation that covers this project was seen to read is
+  // refused by name, as is a coordinate it provides of an ecosystem its
+  // plugin does not say its Plan provides (plan_provides). What it needs
+  // is the whole of what the tool resolved, what it needs through other projects too: the host hands
+  // the project that and nothing else, and follows no other project's
+  // requirements for it. It finds no project and no entity: what
+  // projects and entities a workspace holds is known without running
+  // anything. What one project needs of another is known once their
+  // evaluations have run, so what a build reaches, what the graph says
+  // and what a change affects run them on the grid where they are not
+  // kept.
+  //
+  // Its actions may be further evaluations, of the same project or of
+  // projects the evaluation that led to this Plan covers, and no other;
+  // they run, and Plan is asked again with what they left, round after
+  // round until a round adds no evaluation that has not run, or Plan
+  // answers as it did the round before. One the same as one that ran,
+  // whatever it is named, is not run again, so the rounds end. One that would ask for itself, of the name of an
+  // evaluation that led to it and declared otherwise, is refused by name.
+  // Its actions may not publish.
+  //
+  // A build evaluates the projects of what it was pointed at, then the
+  // projects those need, as Analyze and their Plans say, until nothing
+  // new is reached; it evaluates no other project, and an evaluation that
+  // fails fails the build only where it was reached. What Analyze says a
+  // project with an evaluation provides is a guess until its Plan
+  // answers: a requirement is taken to be of such a project only once
+  // its Plan says it provides it. A requirement no planned project
+  // provides may be of a project whose Plan would say so: every project
+  // with an evaluation, not yet planned, of a plugin that says its Plan
+  // provides that requirement's ecosystem (DescribeResponse.plan_provides),
+  // is then evaluated, before the requirement is taken to come from
+  // outside; one of them whose evaluation fails fails the build, naming
+  // its project, as the requirement cannot be told without it. A
+  // query of the whole graph evaluates every project, lists one whose
+  // evaluation failed with why, and answers the rest; a requirement such
+  // a project might provide is said to be unresolved, for that reason,
+  // and never provided or from outside.
+  //
+  // What a build plans is kept for the projects it reached, and for no
+  // other. An evaluation the grid failed to run, rather than its tool, is
+  // never kept: it is asked again.
+  //
+  // A plugin that declares no evaluation need not serve it, and answers
+  // UNIMPLEMENTED for the reason PLAN_NOT_SERVED. One that declares an
+  // evaluation and does not serve Plan fails the build, naming the
+  // project.
+  rpc Plan(PlanRequest) returns (PlanResponse);
 
   // Report says what a check found, from what it printed: findings a
   // client need not parse. It is asked of each check that ran, once it
@@ -112,6 +185,37 @@ message Context {
   // none; a plugin whose tool makes what is the same on every platform
   // makes nothing of them.
   repeated string platforms = 4;
+  // Root is the absolute directory an action on the grid runs at, where
+  // it is held to one ("/slot/build/action/root"): its repository's files
+  // at the top. An observed action is held to it, and so is one whose
+  // arguments or environment hold it, as the host sees: such an action's
+  // platform says it, which is part of its key, so a grid whose root
+  // changes serves nothing made at another, and the confiner refuses to
+  // run it anywhere else, so the root a key says is the root the worker
+  // ran it at. Every other action runs and is keyed as before, wherever
+  // its worker puts it. A plugin names the root plainly where its tool
+  // needs where it runs, and where it reads what an evaluation left,
+  // which names paths beneath it, it says each relative to the
+  // repository.
+  //
+  // A test given services runs in a build directory of its own, by a
+  // name of its own, so that two run at once: it is held to no root, and
+  // one whose arguments or environment name this root is refused by
+  // name. So are a check whose fix names it, a program and what
+  // publishes, which run where the daemon is.
+  //
+  // A worker runs one action at a time in its build directory, and ends
+  // everything an action started before what it left is kept and before
+  // the next action, so nothing of one action reaches another's tree.
+  // The grids that build main and the branches hold their actions to the
+  // same root, and their observing workers serve the same observe
+  // property, so what one kept is what the other would make.
+  string root = 5;
+  // Temporary is the absolute directory an action held to the root has as
+  // its temporary directory (TMPDIR): one fixed directory of each worker,
+  // emptied before each action, beside the root and not beneath it. A
+  // worker that cannot empty it runs nothing.
+  string temporary = 6;
 }
 
 // OptionDeclaration is an option a plugin takes: something a repository, or an
@@ -165,7 +269,9 @@ message DescribeResponse {
   // Generates_sources says Analyze declares generated source regions from
   // committed manifests. The host asks these plugins before other plugins and
   // refuses discovery that reads any generated region. No action runs during
-  // analysis; generated files cannot supply analysis metadata.
+  // analysis; generated files cannot supply analysis metadata. An
+  // evaluation (Evaluate) runs after analysis, and reads no generated
+  // file either: what it reads is the repository, and what a fetch left.
   bool generates_sources = 4;
   // Release is what it serves of releasing; unset, nothing.
   ReleaseRoles release = 5;
@@ -173,6 +279,12 @@ message DescribeResponse {
   // service names what it is, lower-case [a-z0-9-]: "postgres". The
   // host refuses a name two plugins of a repository claim.
   repeated string services = 6;
+  // Plan_provides are the ecosystems ("maven", "nuget") whose coordinates
+  // its Plan may say a project provides where its Analyze did not, as a
+  // Maven module's coordinate its parent gives. A requirement of such a
+  // coordinate that nothing planned provides has the projects of the
+  // plugins that name its ecosystem here evaluated (Plan), and no others.
+  repeated string plan_provides = 7;
 }
 
 // ServiceRequest asks how a service of a name the plugin claims is
@@ -378,7 +490,10 @@ message Provision {
   // over, as they are. No action runs to hand them over. Empty for a
   // project that hands nothing.
   string sources = 2;
-  // Artifacts are exact outputs of this project's own finite actions.
+  // Artifacts are exact outputs of this project's own finite actions,
+  // those Analyze declares and, for a project with an evaluation, those
+  // its Plan declares: the host holds such a name to the project's
+  // actions once Plan has answered.
   // Each is handed by digest, retaining its path beneath the provider root,
   // under the consumer's dependency input placement. They are never source globs.
   // Output.optional is inherited: a missing required output fails, while
@@ -411,8 +526,20 @@ message Requirement {
   // ecosystem spells it: v1.2.3 for Go (its go.mod, whose versions the
   // go.sum locks), 1.2.3 for Cargo (Cargo.lock). Empty where they say
   // none. Where the workspace provides it, what is built is the
-  // provider's source, whatever this says.
+  // provider's source, whatever this says, unless it is outside.
   string version = 3;
+  // Outside says the ecosystem's tool resolved it from outside the
+  // workspace, at version, though a project of the workspace provides
+  // the coordinate: a Maven BOM that pins a released version of a
+  // sibling module. Nothing of the workspace is handed for it, and the
+  // project does not wait for the sibling.
+  bool outside = 4;
+  // Direct says the project's own files name it, and it is not only
+  // needed through another project: what the graph shows as the
+  // project's own requirement. A Plan says each requirement of its
+  // closure, direct or not. Analyze's are all direct, and one that says
+  // so is refused: it is a Plan's to say.
+  bool direct = 5;
 }
 
 // Origin is a place in a file of the repository.
@@ -431,12 +558,16 @@ message Action {
   // of that kind it is, in letters, digits and "._~+@-/", written one
   // way: compile, generate/sdk, package/greet-linux-amd64,
   // fetch/github.com/spf13/cobra@v1.8.1. Plugins use the same kinds for
-  // the same things: fetch, lint, format, compile, test, package, run,
-  // publish, generate (the Rust SDK's `kinds`). A run asked for a kind
-  // is asked for every action of it, whole or a piece, whichever plugin
-  // declared it, and the label that ends in a kind points at every
-  // piece of it of that project. The host reads nothing more of a name,
-  // but what follows of tests.
+  // the same things: fetch, evaluate, lint, format, compile, test,
+  // package, run, publish, generate (the Rust SDK's `kinds`). A run
+  // asked for a kind is asked for every action of it, whole or a piece,
+  // whichever plugin declared it, and the label that ends in a kind
+  // points at every piece of it of that project; no run is asked for an
+  // evaluation, which runs as its project is planned, and one asked for
+  // the kind evaluate (--only evaluate) is refused by name: evaluate is a
+  // kind so that every plugin names its evaluations alike, and what one
+  // left is read by Plan alone, never handed to a build. The host reads
+  // nothing more of a name, but what follows of tests.
   //
   // A project's tests may be several actions, each a piece of them the
   // project's tool tests by itself: test/internal/ledger for a package
@@ -485,12 +616,14 @@ message Action {
   // or machine is ever filled in: the build a release makes of a commit
   // is the same wherever it is made.
   //
-  // Whatever begins "{frontseat." is the host's to read: one in an action
-  // that does not say it is versioned, one the host does not fill or
-  // that does not close, and one anywhere but an argument or a value of
-  // the environment, are refused. A versioned action names at least one.
-  // A fetch, a shared fetch, a program and what publishes are never
-  // versioned: what publishes is filled whether or not it says so.
+  // Whatever begins "{frontseat." is the host's to read: one of these in
+  // an action that does not say it is versioned, one the host does not
+  // fill or that does not close, and one anywhere but an argument or a
+  // value of the environment, are refused. A versioned action names at
+  // least one of the version's.
+  // A fetch, a shared fetch, an evaluation, a program and what publishes
+  // are never versioned: what publishes is filled whether or not it says
+  // so.
   //
   // What is filled in is data: give it to a tool as an argument or a
   // value of its own, never inside text a shell reads as a program.
@@ -517,7 +650,66 @@ message Action {
     Package package = 13;
     // Publish publishes what a release shipped.
     Publish publish = 14;
+    // Evaluate asks the project's own tool what the project is made of,
+    // for Plan to read.
+    Evaluate evaluate = 15;
   }
+  // Observed says the action is kept by what it is seen to read, and not
+  // by all it is given: for a tool that reads what only it knows, as
+  // MSBuild follows imports, wildcards and Exists conditions and reads
+  // files by property functions. Its inputs then say what is staged for
+  // it, as any action's do, and may be more than it reads: the whole
+  // repository (Input.repository), what it is handed, what a fetch left,
+  // what Arrange writes. What it is kept by is what was seen of it
+  // touching that, as it began to: each file it read, by its content,
+  // its kind and whether it may be run; each name it looked for that was
+  // not there; each directory it listed, by the names in it, an empty one
+  // among them; and each link, by where it leads. A change to anything
+  // else it was given is not a change to it. A directory it listed is kept
+  // by the name and the kind (a file, a directory, a link) of each thing
+  // in it. What sees it is the worker's
+  // own file system beneath its root, and the worker writes what it saw,
+  // into the result it keeps under the action's exact key;
+  // the confiner, which runs the command, sees nothing of it. An
+  // observation that does not hold at least the command's program and
+  // the directory it ran in is not believed.
+  //
+  // It is sent only to workers that see what it touches: its platform
+  // holds a property that only such workers serve (observe, with the
+  // version of what records it), which is part of what the action is. A
+  // grid with no such worker refuses the first such action it is asked to
+  // run, as it refuses any action of a platform no worker serves; the
+  // build then refuses the action by name, and never runs it unobserved.
+  //
+  // A build looks for an observed action first as it looks for any,
+  // then among what was seen of actions of the same command (as the
+  // grid holds it: its arguments, environment, directory and outputs),
+  // platform, instance and recorder, in its own instance and in each
+  // instance it reads: each held to what would be staged for it now, a
+  // dozen at most. What indexes them by that holds only the exact keys of
+  // results, and what was seen is read only from a result a worker wrote
+  // under its exact key: nothing a client can write is believed, so the
+  // index lives where only the grid's workers write (not the asset
+  // service, which any daemon may push to). Two writers of the index at
+  // once lose an entry at worst, never make a wrong one. What another
+  // instance kept is used only where the build's own instance holds its
+  // files, as for any action. An action a release builds fresh is looked for in
+  // neither way. What it reads outside its root, the system's, is the
+  // command's and the platform's, as for any action; the tools the
+  // repository pins are installed beneath its root, and so are seen.
+  //
+  // A test given services is kept by what it was seen to touch and by
+  // what its services are, as such a test is today: the services it
+  // reaches are kept by what they are, and the rest of the network and
+  // the time are no files, as before.
+  //
+  // Unset, an action is kept by all it is given, as before. An
+  // evaluation is always observed. A fetch, a shared fetch, a program and
+  // what publishes may not be observed, and are refused by name: a fetch
+  // reaches the network, which is no file, and a program and what
+  // publishes do not run on a worker. A check may be observed; its fix
+  // runs where the daemon is, and is not.
+  bool observed = 16;
 }
 
 // Build is the kind of an ordinary step of a build. It says nothing more.
@@ -572,6 +764,27 @@ message Check {
 // that reaches outside its sandbox: the worker points its tool at the
 // proxy. It reads what it is given and nothing else, so that only a
 // change to the lock fetches again.
+//
+// A fetch reads its project's lock and what restoring from it reads, as
+// its inputs name them, and no more: never the whole repository. What
+// restoring reads only the tool can say, so a plugin of such a tool
+// declares the fetch from its Plan, from the restore graph an
+// evaluation said, in a round (Plan); its Analyze declares, read from
+// the files as they stand, the fetch of what evaluating itself resolves
+// (MSBuild SDKs named by a project's Sdk attribute or global.json, a
+// Maven parent POM by its coordinates). A fetch is kept by its inputs,
+// so it is right only where what it fetches follows from them alone. A
+// project with no lock has its fetch write the graph it resolved beside
+// what it fetched, and fail by name on any version that floats or
+// ranges; NuGet's transitive minimums resolve to the lowest version that
+// applies, which follows from the inputs, and are allowed. A dependency on a SNAPSHOT another
+// repository of the workspace builds is refused by name: it is no
+// version a fetch can hold.
+//
+// It also brings what evaluating a project resolves from outside: the
+// MSBuild SDKs a project names (MSTest.Sdk, from NuGet), the remote
+// parent POMs and BOMs a Maven module inherits. An evaluation has no
+// network, and one whose tool cannot resolve them fails.
 message Fetch {}
 
 // SharedFetch is the kind of a fetch that belongs to no project: a fetch
@@ -688,6 +901,89 @@ message Publish {
   repeated string environment = 1;
 }
 
+// Evaluate is the kind of an action that asks a project's own tool what
+// the project is made of, where only the tool can say: MSBuild evaluating
+// a project file with all it imports, Maven making the effective POMs of
+// a reactor. The projects it covers are then planned from what it left
+// (Plan).
+//
+// It runs on the grid as any action does, confined and with no network,
+// and is always observed (Action.observed): it is given the whole of its
+// repository (Input.repository), which it must name, and what a fetch
+// or a shared fetch of the repository left (Input.output names it),
+// which runs before it; and it is kept by what it was seen to read of
+// them, so it runs again only where that changed. It is given nothing
+// else another action leaves, no generated file and no dependency input:
+// each would have a build run before the workspace is planned.
+//
+// It traverses everything that decides its project's closure, so that
+// what it was seen to read is all a change to its closure can touch: an
+// evaluation of a .NET project evaluates its graph of project references
+// (MSBuild's -graph, or the restore graph), and one of a Maven module its
+// reactor. An evaluation of one project file alone would not run again
+// when a project it references comes to reference another, and its plan
+// would be wrong. A plugin author holds this; the host cannot.
+//
+// Its tool resolves nothing from another repository of the workspace,
+// which is not in its root: a plugin refuses, by name, a project whose
+// tool would, as the tool would otherwise resolve something else: a
+// Maven parent by its relativePath, or the implicit ../pom.xml where
+// that file exists there and is the declared parent (its group,
+// artifact and version are the parent's), and an MSBuild import above
+// the repository.
+//
+// It is of the profile its project was analyzed in (Context.profile);
+// a plugin whose tool evaluates per platform, as .NET per
+// RuntimeIdentifier, declares one evaluation for each platform it is
+// told (Context.platforms), each a piece of its own.
+//
+// What it leaves is one file for its own project, and one for each
+// project it covers: an output, beneath its project and not in its
+// home, that it is sure to leave; or, for its own project, where it says
+// so (stdout), what it printed to its standard output, as MSBuild prints
+// what -getProperty and -getItem ask for, with what it printed to its
+// standard error shown where it fails. Each project's Plan is told the
+// sha256 and size of its own file alone, and reads it through the host
+// (HostService.ReadEvaluation), at most 64 MiB. One that leaves more
+// fails the build, naming its project and how much it left; nothing is
+// cut. Its tool says there what it made of the project, in whatever form
+// the plugin reads.
+//
+// What it leaves names paths beneath the one root every action runs at
+// (Context.root), so it is the same wherever it runs; Plan is told that
+// root, and says what it declares relative to the repository.
+//
+// It is no step of a build: no run points at it, and nothing but Plan
+// reads what it left. One that fails, or does not leave its files,
+// fails a build that reached a project it covers, naming the project,
+// and nothing is planned of the projects it covers. It is never
+// versioned. Plugins name it "evaluate", or "evaluate", a slash and what
+// piece of the project it evaluates.
+message Evaluate {
+  // Covers are the other projects it says what they are made of, each
+  // with the file it leaves for it: the modules of the Maven reactor
+  // whose root declares it. Each is a project the same plugin found in
+  // the repository, other than the one that declares it, named once. A
+  // project is covered by its own evaluations and by those that name it
+  // here, and its Plan is told each one's file for it.
+  repeated Coverage covers = 1;
+  // Stdout says what it leaves for its own project is what it printed to
+  // its standard output, in place of an output. What it printed is kept
+  // as an output is.
+  bool stdout = 2;
+}
+
+// Coverage is a project an evaluation covers, and the file it leaves for
+// that project.
+message Coverage {
+  // Root is the project's directory, relative to the repository.
+  string root = 1;
+  // Output is the file it leaves for it: one of the evaluation's
+  // outputs, and like them beneath the project that declares the
+  // evaluation, relative to it.
+  string output = 2;
+}
+
 // Input is one selection of files an action reads. A kind must be set.
 // Input sets may contain only source patterns and other input sets.
 message Input {
@@ -707,7 +1003,50 @@ message Input {
     string output = 3;
     // Dependency selects the handoffs of declared project requirements.
     DependencyInput dependency = 4;
+    // Repository selects the whole of the action's repository, every file
+    // with its content, but what no action may read as source: see
+    // WholeRepository. Only an observed action (Action.observed) is given
+    // it, and only by its own inputs: an input set never holds it.
+    WholeRepository repository = 5;
   }
+}
+
+// WholeRepository is every file of the action's repository, with its
+// content, at its place beneath the action's root: each file version
+// control tracks, and each it does not that the repository does not
+// ignore (.gitignore, .frontseatignore), as a checkout holds them; and
+// a .git the host makes of the repository's: its HEAD, its refs and
+// packed-refs, its shallow list, its object store, and a config of
+// [core] alone, the common directory of a worktree resolved, so a tool
+// reads it as a plain checkout's. Its own config, hooks and logs are
+// never given: credentials stay outside. An observed action is kept only
+// by what its tool reads of it, as GitVersioning, MinVer and
+// git-commit-id read HEAD and the refs. Left out are the repository's .frontseat, every place an
+// action of the repository declares it leaves (Action.outputs), every
+// generated region (GeneratedSource), and the untracked files beneath
+// what exclude names: an action's result is read as what that action
+// left, never from the checkout. What version control tracks is part of
+// what a build read: a file added to it or taken out of it builds again,
+// and a watch waits on HEAD, the refs, packed-refs and the index.
+message WholeRepository {
+  // Exclude are directories, each written plainly relative to the
+  // repository and never a pattern, where the build makes what a
+  // checkout may hold a stale copy of: each project's bin and obj
+  // ("app/bin", "app/obj"), a Maven module's target. Beneath an excluded
+  // directory, only the files version control does not track are left
+  // out: a tracked file there (a committed bin/README) is source, and is
+  // given as any other. A copy a developer's own build left is no source
+  // of the commit: given, it would be seen and kept by, and the plan
+  // would depend on one machine's leftovers.
+  //
+  // Where what is tracked cannot be told, as of a repository built with
+  // no history, an archive, the excluded directories are left out whole.
+  //
+  // The directories an evaluation's Plan says its project's actions
+  // leave are excluded too, by the same rule, so a tracked file there
+  // stays source: where one held an untracked file the evaluation was
+  // given, it is run again without it, until nothing more is left out.
+  repeated string exclude = 1;
 }
 
 // DependencyInput selects project requirements and places their workspace
@@ -774,6 +1113,83 @@ message Part {
   string path = 5;
 }
 
+// PlanRequest asks what a project's evaluations say of it.
+message PlanRequest {
+  // Context is what holds where the project is, as for the Analyze that
+  // found it.
+  Context context = 1;
+  // Root is the project's directory, relative to the repository: one
+  // Analyze found, that an evaluation covers.
+  string root = 2;
+  // Evaluations are the files the evaluations that cover the project left
+  // for it: its own first, in the order Analyze declared them; then those
+  // of other projects that cover it, by those projects' directories in
+  // order, each project's in the order it declared them; then those its
+  // Plans declared, in the order of the rounds they ran in.
+  repeated EvaluationResult evaluations = 3;
+}
+
+// EvaluationResult is the file an evaluation left, by its digest: the
+// plugin reads it through the host (HostService.ReadEvaluation).
+message EvaluationResult {
+  // Root is the directory of the project that declares the evaluation,
+  // relative to the repository.
+  string root = 1;
+  // Action is the evaluation's name in that project: "evaluate".
+  string action = 2;
+  // Sha256 is the hex sha256 of the file: the digest the grid keeps it
+  // by. The host keeps a Plan answer by the request it answers, so a
+  // request with the same digests is answered from what it kept.
+  string sha256 = 3;
+  // Size is how many bytes the file holds.
+  uint64 size = 4;
+}
+
+// PlanResponse is what a project's evaluations say of it, added to what
+// Analyze found.
+message PlanResponse {
+  // Actions are more of the project's actions, held to what an action is
+  // as those Analyze declares are, and named in the same way: they may
+  // name the project's input sets and its other actions, as Analyze's
+  // may. A plugin whose tool reads what only it knows declares them
+  // observed (Action.observed), given the whole repository. One of a name
+  // the project has already, a shared fetch and what publishes are
+  // refused. A further evaluation is run, and Plan asked again (see Plan).
+  //
+  // An input or an output is a path relative to the project, as for any
+  // action: one that is absolute, as a path of the root an evaluation
+  // left, is refused.
+  repeated Action actions = 1;
+  // Requires, where set, are the whole of what the project needs, of the
+  // world and of other projects of the workspace, as the tool resolved
+  // it, through other projects too, each with where the ecosystem's own
+  // files say so (Requirement.origin): they replace every requirement
+  // Analyze said, and an empty list says it needs nothing. Unset, what
+  // Analyze said holds. Where the tool resolved a coordinate a sibling
+  // provides from outside, it says so (Requirement.outside), and the
+  // build follows the tool.
+  Requirements requires = 2;
+  // Provides, where set, are the whole of what the project provides, as
+  // the tool says it, in place of what Analyze said: a Maven module's
+  // coordinate, whose group and version its parent may give. Each is held
+  // as Analyze's are, and names the project's own actions, Plan's among
+  // them. An empty list says it provides nothing; unset, what Analyze
+  // said holds.
+  Provisions provides = 3;
+}
+
+// Requirements are what a project needs, as a Plan says them.
+message Requirements {
+  // Requirements are each thing it needs.
+  repeated Requirement requirements = 1;
+}
+
+// Provisions are what a project provides, as a Plan says them.
+message Provisions {
+  // Provisions are each thing it provides.
+  repeated Provision provisions = 1;
+}
+
 // ReportRequest asks what a check found.
 message ReportRequest {
   // Context is what holds where the project is: its options and tools.
@@ -803,7 +1219,8 @@ message ReportResponse {
 // Command is a command line.
 message Command {
   // Arguments are the program and its arguments. The program is found on
-  // the action's tools.
+  // the action's tools. An action runs at one fixed root (Context.root),
+  // which an argument names plainly where its tool needs it.
   repeated string arguments = 1;
   // Environment is its environment. It sees nothing else of the worker's.
   map<string, string> environment = 2;

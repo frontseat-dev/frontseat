@@ -956,3 +956,31 @@ func TestARefusalRepeatsNothingTheConfinerWasTold(t *testing.T) {
 		t.Errorf("a way up that is none: %v", err)
 	}
 }
+
+// An action held to a root runs only at that root: the confiner, finding
+// its root from where it runs, refuses one whose spec says another, so
+// the root the action's key says is the root its worker ran it at. The
+// controls are the spec saying the root it is at, and one held to no
+// root, which runs where it is.
+func TestAnActionRunsOnlyAtTheRootItsKeySays(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", "/usr/bin:/bin")
+	t.Chdir(root)
+	at := func(held string) error {
+		spec := valid()
+		spec.Root = held
+		_, err := prepare([]string{encoded(t, spec), ".", "/usr/bin/true"})
+		return err
+	}
+	if err := at("/slot/build/action/root"); err == nil || !strings.Contains(err.Error(), "/slot/build/action/root") {
+		t.Errorf("an action held to another root ran at %s: %v, want it refused naming the root it is held to", root, err)
+	}
+	for name, held := range map[string]string{"the control: its own root": root, "the control: no root": ""} {
+		if err := at(held); err != nil {
+			t.Errorf("%s: refused, %v", name, err)
+		}
+	}
+}

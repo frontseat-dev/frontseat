@@ -80,6 +80,10 @@ type Spec struct {
 	// before the command runs: what asks mise for an environment reads
 	// where the root was, to cut it out of mise's answer.
 	SayRoot bool `json:"say_root,omitempty"`
+	// Root is the absolute root the action is held to, where it is held to
+	// one: it runs nowhere else. Empty, it runs where its worker puts it.
+	// WIP (feat/plugin-evaluation, phase 1): drafted, not served.
+	Root string `json:"root,omitempty"`
 	// Environment is set, in order, after HOME and TMPDIR: a later one of
 	// a name replaces an earlier.
 	Environment []Variable `json:"environment,omitempty"`

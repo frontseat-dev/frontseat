@@ -71,6 +71,32 @@ service HostService {
 
   // Glob returns the paths of the repository's files that match patterns.
   rpc Glob(GlobRequest) returns (GlobResponse);
+  // ReadEvaluation returns the file an evaluation left, by its digest:
+  // only while the plugin answers Plan, and only one the Plan request
+  // names (EvaluationResult.sha256). The digest is in the request, so
+  // what Plan answers is kept by it.
+  rpc ReadEvaluation(ReadEvaluationRequest) returns (ReadEvaluationResponse);
+}
+
+// ReadEvaluationRequest names a run of the file an evaluation left.
+message ReadEvaluationRequest {
+  // Sha256 is its digest, as the Plan request names it.
+  string sha256 = 1;
+  // Offset is where the run starts, in bytes from the file's start.
+  uint64 offset = 2;
+  // Length is how many bytes the plugin takes, more than none and at
+  // most 4 MiB (4194304); zero is 4 MiB. A plugin reads a file of up to
+  // 64 MiB in runs, as it parses it: a module has 256 MiB of memory in
+  // all, so one that holds a whole file and what it parses of it at once
+  // may run out of it.
+  uint32 length = 3;
+}
+
+// ReadEvaluationResponse is a run of the file an evaluation left.
+message ReadEvaluationResponse {
+  // Content is the bytes of the run: fewer than asked only at the
+  // file's end, none past it.
+  bytes content = 1;
 }
 
 // ReadRequest names a file of the repository.

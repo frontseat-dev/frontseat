@@ -40,6 +40,10 @@ type Requirement struct {
 	// Version is what the project's lock resolves it to, as the plugin
 	// read it; empty where no lock says one.
 	Version string
+	// Unresolved is why what provides it is not known: a project whose
+	// evaluation failed might provide it. WIP (feat/plugin-evaluation,
+	// phase 1): drafted, not served.
+	Unresolved string
 }
 
 // Project is one project of a workspace, as a plugin found it: a Go

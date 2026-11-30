@@ -44,6 +44,8 @@ impl Plugin for HelmPlugin {
             .local
             .iter()
             .map(|local| Requirement {
+                outside: false,
+                direct: false,
                 coordinate: Some(coordinate_of(&local.directory)),
                 origin: Some(local.origin.clone()),
                 version: local.version.clone(),
@@ -225,6 +227,8 @@ mod analysis_tests {
         assert_eq!(
             project.requires,
             [Requirement {
+                outside: false,
+                direct: false,
                 coordinate: Some(Coordinate {
                     ecosystem: "helm".into(),
                     name: "library".into()

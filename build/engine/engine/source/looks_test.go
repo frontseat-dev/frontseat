@@ -877,3 +877,33 @@ func TestBudgetOfAnIdleWait(t *testing.T) {
 func TestBudgetOfWhatAWaitKeeps(t *testing.T) {
 	testbudget.Hold(t, testbudget.Budget{Time: 71 * time.Millisecond, Allocs: 27000, Most: map[string]float64{"kept-bytes/run": 1049900, "kept-bytes/wait": 324500}}, BenchmarkWhatAWaitKeeps)
 }
+
+// What a repository's version control says of it is part of what a build
+// read, so a watch waits on it: HEAD moved, a ref moved, packed-refs and
+// the index written again (a file added to or taken out of what is
+// tracked) are each answered, whatever the run read of the rest. The
+// control is the repository's own config, which no build is given, and
+// nothing is answered.
+func TestAWatchBuildsAgainWhenOnlyHeadMoves(t *testing.T) {
+	for name, tc := range map[string]struct {
+		written string
+		want    []string
+	}{
+		"HEAD moved":              {".git/HEAD", []string{".git/HEAD"}},
+		"a ref moved":             {".git/refs/heads/main", []string{".git/refs/heads/main"}},
+		"packed-refs written":     {".git/packed-refs", []string{".git/packed-refs"}},
+		"the index written":       {".git/index", []string{".git/index"}},
+		"the control: its config": {".git/config", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			for _, file := range []string{".git/HEAD", ".git/refs/heads/main", ".git/packed-refs", ".git/index", ".git/config", "app/main.go"} {
+				write(t, filepath.Join(root, filepath.FromSlash(file)), "before\n")
+			}
+			time.Sleep(50 * time.Millisecond)
+			looks := taken(t, source.Tree{Root: root, Paths: map[string]string{"": "."}}).Looks()
+			write(t, filepath.Join(root, filepath.FromSlash(tc.written)), "after\n")
+			answers(t, name, looks, time.Second, tc.want)
+		})
+	}
+}

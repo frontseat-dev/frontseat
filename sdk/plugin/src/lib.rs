@@ -72,7 +72,7 @@ pub use wire::{
 pub use wire::{Build, Check, Fetch, Package, Program, Publish, SharedFetch, Test};
 
 /// The plugin ABI this SDK speaks.
-pub const ABI: u32 = 26;
+pub const ABI: u32 = 27;
 
 mod actions;
 mod contract;

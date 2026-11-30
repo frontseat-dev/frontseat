@@ -175,6 +175,14 @@ message Project {
   // Requires are what it requires: what its ecosystem's own files say it
   // needs, each with where that is said and what provides it.
   repeated ProjectRequirement requires = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Failure is why the project's own evaluation failed, where its plugin
+  // asks its own tool what it is made of and the tool could not say;
+  // empty otherwise. A project whose evaluation failed is listed with
+  // what Analyze found of it, which may not be what its tool would say:
+  // its requires are empty, and its provides are Analyze's. What another
+  // project needs that it might provide is said on that requirement
+  // (ProjectRequirement.unresolved), never here.
+  string failure = 9 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
 // ProjectRequirement is one thing a project requires. Nobody writes it:
@@ -193,6 +201,11 @@ message ProjectRequirement {
   // none. Where provider_project is set, what is built is that
   // project's source, whatever this says.
   string version = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Unresolved is why what provides it is not known, where a project
+  // whose evaluation failed might provide it (Project.failure): it is
+  // then neither provided by a project nor from outside, and
+  // provider_project is unset. Empty where it is resolved.
+  string unresolved = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
 // ProjectRef names one project: a repository, a directory and the plugin

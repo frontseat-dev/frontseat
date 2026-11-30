@@ -101,6 +101,8 @@ fn describe(d: Description, request: &[u8]) -> Result<Vec<u8>, Error> {
             },
         ),
         services: d.services,
+        // What a Plan may provide is said once the SDK serves Plan.
+        plan_provides: Vec::new(),
     }
     .encode_to_vec())
 }

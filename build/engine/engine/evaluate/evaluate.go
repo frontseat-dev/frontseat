@@ -37,6 +37,17 @@ type Evaluation struct {
 	// plugins and the plugins' projects gave them, and after those the
 	// host's own.
 	Actions []plan.Action
+	// Evaluations are the actions that ask a project's own tool what the
+	// project is made of (pluginv1.Evaluate): no step of a build, but what
+	// runs, with what it reads of Actions, before its project is planned
+	// (planned).
+	Evaluations []plan.Action
+	// Root is the one root every action of the grid runs at, as plugins
+	// are told it (Context.root). WIP (feat/plugin-evaluation, phase 1).
+	Root string
+	// Unplanned are the projects, by path, whose evaluation failed where
+	// a query of the whole graph evaluated every project, each with why.
+	Unplanned map[string]string
 	// Projects are its projects, each with the options it is built with.
 	Projects []graph.Project
 	// Generated sources are discovered before consumer analysis.
