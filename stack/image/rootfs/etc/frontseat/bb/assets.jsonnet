@@ -3,9 +3,9 @@ local common = import 'common.libsonnet';
 // The asset service: what a daemon asks for a download, a URL and the
 // sha256 of what it serves, through the Remote Asset API. It fetches the
 // URL once, over HTTP, checks the sha256 before it keeps anything, puts
-// the content in the grid's store and remembers the answer in the grid's
-// action cache by URL and checksum: every repository and daemon of the
-// grid shares one download. There is no proxy: it fetches a URL from where
+// the content in the grid's store and remembers the answer in a cache of
+// its own by URL and checksum: every repository and daemon of the grid
+// shares one download. There is no proxy: it fetches a URL from where
 // the URL says. It shares the container's loopback with the stack's
 // other services, so a URL that names the loopback reaches them; what
 // answers there without a credential (the gateway's health) can be read
@@ -23,9 +23,41 @@ local common = import 'common.libsonnet';
     authenticationPolicy: { allow: {} },
   }],
   contentAddressableStorage: common.blobstore.contentAddressableStorage,
-  // Over the completeness-checking action cache, so that an answer that
-  // names content the store has let go is a miss, and fetched again.
-  assetCache: { actionCache: common.blobstore.actionCache },
+  // What it fetched is remembered in an action cache of its own, which
+  // this process alone holds, on the stack's volume: never the grid's,
+  // which only a worker writes, since what the asset service writes
+  // there any client of it has it write. Over completeness checking of
+  // the grid's store, so that an answer that names content the store
+  // has let go is a miss, and fetched again.
+  assetCache: {
+    actionCache: {
+      completenessChecking: {
+        backend: {
+          'local': {
+            keyLocationMapOnBlockDevice: {
+              file: { path: '/var/lib/frontseat/assets-cache/key_location_map', sizeBytes: 16 * 1024 * 1024 },
+            },
+            keyLocationMapMaximumGetAttempts: 16,
+            keyLocationMapMaximumPutAttempts: 64,
+            oldBlocks: 8,
+            currentBlocks: 24,
+            newBlocks: 1,
+            blocksOnBlockDevice: {
+              source: {
+                file: { path: '/var/lib/frontseat/assets-cache/blocks', sizeBytes: 64 * 1024 * 1024 },
+              },
+              spareBlocks: 3,
+            },
+            persistent: {
+              stateDirectoryPath: '/var/lib/frontseat/assets-cache/persistent_state',
+              minimumEpochInterval: '300s',
+            },
+          },
+        },
+        maximumTotalTreeSizeBytes: 64 * 1024 * 1024,
+      },
+    },
+  },
   fetcher: { http: {} },
   fetchAuthorizer: { allow: {} },
   pushAuthorizer: { allow: {} },
