@@ -680,8 +680,9 @@ func TestATestFileNamedForAnOccasionIsFound(t *testing.T) {
 
 // What this repository must say twice, because a tool reads it where it
 // is and nowhere else, says the same: Rust and the wasm standard library
-// it links are one release, every go directive is the Go mise pins, and
-// the TechDocs image is one image wherever a task runs it.
+// it links are one release, every go directive and the Go image the
+// stack's worker is built with are the Go mise pins, and the TechDocs
+// image is one image wherever a task runs it.
 func TestWhatIsSaidTwiceAgrees(t *testing.T) {
 	root := repositoryRoot(t)
 	cmd := exec.Command("mise", "ls", "--current", "--json")
@@ -736,6 +737,42 @@ func TestWhatIsSaidTwiceAgrees(t *testing.T) {
 	}
 	for _, missing := range downloadedOtherwise(string(lock), string(dockerfile)) {
 		t.Errorf("stack/image/Dockerfile does not download %s as mise.lock records it", missing)
+	}
+	for _, other := range goOtherwise(string(dockerfile), golang) {
+		t.Errorf("stack/image/Dockerfile builds with the Go image golang:%s, and mise pins %s", other, golang)
+	}
+}
+
+// goOtherwise returns each tag of the Go image a Dockerfile builds from
+// (FROM golang:<tag>) that is not the Go mise pins, and "none" where it
+// builds from none: the worker it builds is Go, built by the Go of this
+// repository.
+func goOtherwise(dockerfile, golang string) []string {
+	images := regexp.MustCompile(`(?m)^FROM golang:([^@\s]+)`).FindAllStringSubmatch(dockerfile, -1)
+	if len(images) == 0 {
+		return []string{"none"}
+	}
+	var out []string
+	for _, image := range images {
+		if image[1] != golang {
+			out = append(out, image[1])
+		}
+	}
+	return out
+}
+
+// The control: a Dockerfile that builds with another Go than mise pins
+// is found, and one that builds with the same is not.
+func TestAGoImageTheStackSaysOtherwiseThanMiseIsFound(t *testing.T) {
+	const same = "FROM golang:1.27.3@sha256:abc AS worker\n"
+	if got := goOtherwise(same, "1.27.3"); len(got) != 0 {
+		t.Errorf("a Dockerfile of the Go mise pins is found to build with %v", got)
+	}
+	if got := goOtherwise(strings.Replace(same, "1.27.3", "1.27.2", 1), "1.27.3"); !slices.Equal(got, []string{"1.27.2"}) {
+		t.Errorf("a Dockerfile of another Go is found to build with %v", got)
+	}
+	if got := goOtherwise("FROM scratch\n", "1.27.3"); !slices.Equal(got, []string{"none"}) {
+		t.Errorf("a Dockerfile of no Go is found to build with %v", got)
 	}
 }
 
