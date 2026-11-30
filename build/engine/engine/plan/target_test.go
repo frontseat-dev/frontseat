@@ -376,4 +376,3 @@ func TestThePiecesOfAKindAreAskedForAndPointedAtTogether(t *testing.T) {
 		}
 	}
 }
-
