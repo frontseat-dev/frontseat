@@ -49,6 +49,16 @@ type retainedEngine struct {
 	// source, and times everything kept was dropped at a limit. Nothing
 	// is decided by them; Session.Stats and the engine's tests read them.
 	evaluations, plans, reasked, evictions int
+
+	// grid runs a workspace's evaluations, for a source, and root is the
+	// one root every action of the grid runs at (Context.root); nil, a
+	// workspace whose projects have evaluations is planned of nothing.
+	grid            Grid
+	root, temporary string
+	// reached is what was planned of the evaluation kept for the projects
+	// a build reached, kept while the evaluation is and what its
+	// evaluations left is the same (keptPlanning).
+	reached *keptPlanning
 }
 
 // operationSelected admits one request, and gives it its own copy of the
@@ -153,6 +163,28 @@ func (p *retainedEngine) projected(ctx context.Context, src Source, profile type
 		p.trace = &retainedTrace{structural: observed.reads(), queries: queries.queries, rested: queries.rested, repositories: queries.repositories}
 		p.valid, p.profile, p.supplied, p.result = true, profile, slices.Clone(supplied), result
 		p.planValid, p.asked, p.targets, p.only = false, nil, nil, nil
+	}
+	// A workspace whose projects have evaluations is planned from what
+	// they leave, for what a request reaches.
+	if len(result.evaluation.Evaluations) > 0 {
+		if planned {
+			endEvaluation(nil)
+			_, planning = telemetry.Start(parent, "plan")
+		}
+		if !same {
+			p.reached = nil
+		}
+		var kept retainedResult
+		var asked []plan.Action
+		kept, asked, out.work.PlanRetained, err = p.planEvaluations(ctx, src, result, targets, only, planned)
+		if err != nil {
+			return out, err
+		}
+		if err = ctx.Err(); err != nil {
+			return out, err
+		}
+		own(kept, asked, &out)
+		return out, ctx.Err()
 	}
 	if planned {
 		endEvaluation(nil)

@@ -84,6 +84,7 @@ func (p *retainedEngine) forget(ctx context.Context) error {
 func (p *retainedEngine) discardDerived() {
 	p.valid, p.trace, p.result, p.targets = false, nil, retainedResult{}, nil
 	p.planValid, p.asked, p.profile, p.supplied, p.only = false, nil, 0, nil, nil
+	p.reached = nil
 }
 
 func (p *retainedEngine) discardAll() {

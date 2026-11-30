@@ -80,6 +80,11 @@ type Runner struct {
 	// each thing sits in the workspace, once it has passed: what a
 	// release ships. Nil, nobody is told.
 	Packaged func(action plan.Action, left map[string]exec.Held)
+	// Evaluated is told how an evaluation ended (the action kind
+	// Evaluate), what it printed and what it left, by where each thing
+	// sits in the workspace: what its project is planned from. Nil,
+	// nobody is told.
+	Evaluated func(action plan.Action, result *buildv1.ActionResult, stdout, stderr []byte, left map[string]exec.Held)
 }
 
 // Run executes the plan, retrying once if the grid has discarded inputs.
@@ -612,6 +617,9 @@ func (runner Runner) run(ctx context.Context, events Events, snapshot *source.Sn
 
 	if runner.Packaged != nil && action.Declared.GetPackage() != nil && result.GetOutcome() == buildv1.Outcome_OUTCOME_PASSED {
 		runner.Packaged(action, left)
+	}
+	if runner.Evaluated != nil && action.Declared.GetEvaluate() != nil {
+		runner.Evaluated(action, result, done.Stdout, done.Stderr, left)
 	}
 	events.Finished(result)
 	return result.GetOutcome(), left, err
