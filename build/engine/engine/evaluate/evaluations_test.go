@@ -1010,4 +1010,3 @@ func TestARunAndAReleaseWorkOnWhatAPlanDeclares(t *testing.T) {
 		t.Errorf("the control: the program is there as Analyze left the workspace, want it planned by its project's Plan alone")
 	}
 }
-
