@@ -1,21 +1,45 @@
 //! Contract fixture: a project planned from what its own tool says of
 //! it. Wherever `evaluating.txt` is, a project is found whose evaluation
-//! prints that file, given the whole repository; its Plan reads what was
-//! printed, in runs, and declares a compile of each file the first line
-//! names after `build`, printing them and leaving them in `out/built.txt`. A line `lines` is
-//! answered by a compile that says how many lines were read, so that a
-//! test sees a file of many runs read whole.
+//! prints that file, given the whole repository, and reads the file of
+//! each project a line `requires <directory>` names, as a tool reads the
+//! projects its project names; its Plan reads what was printed, in runs,
+//! and declares a compile of each file the first line names after
+//! `build`, printing them and leaving them in `out/built.txt`. A line
+//! `lines` is answered by a compile that says how many lines were read,
+//! so that a test sees a file of many runs read whole; a line `root` by
+//! one that prints the root the host said every action runs at; a line
+//! `where` by one that prints where the evaluation ran, which it prints
+//! after the file; and a line `run <script>` by a compile, observed and given the whole
+//! repository, that runs the script with `sh -c` and prints and leaves
+//! what it printed.
+//!
+//! Each project provides itself, `evaluating:<directory>`, and its Plan
+//! says it requires the project of each line `requires <directory>`,
+//! whose file its evaluation read, and of each line `requires-unread
+//! <directory>`, whose file it did not.
 use frontseat_plugin::prelude::*;
 use frontseat_plugin::repository::join;
 use frontseat_plugin::{kinds, Evaluation, Plan};
 
 struct Evaluating;
 
+/// The ecosystem of what a project of this plugin provides.
+const ECOSYSTEM: &str = "evaluating";
+
+/// The coordinate of the project at a directory.
+fn coordinate(directory: &str) -> Coordinate {
+    Coordinate {
+        ecosystem: ECOSYSTEM.into(),
+        name: directory.into(),
+    }
+}
+
 impl Plugin for Evaluating {
     fn describe(&self) -> Description {
         Description {
             name: "evaluating".into(),
             interests: vec!["**/evaluating.txt".into()],
+            plan_provides: vec![ECOSYSTEM.into()],
             ..Default::default()
         }
     }
@@ -25,7 +49,16 @@ impl Plugin for Evaluating {
         if repo.read(&manifest)?.is_none() {
             return Ok(Analysis::default());
         }
-        let evaluate = Action::new(kinds::EVALUATE, Command::new(["cat", "evaluating.txt"]))
+        // The repository's top, from the project's directory.
+        let top = if root.is_empty() {
+            String::new()
+        } else {
+            "../".repeat(root.split('/').count())
+        };
+        let script = format!(
+            "cat evaluating.txt && echo \"evaluated-at $PWD\" && sed -n 's/^requires //p' evaluating.txt | while read -r d; do cat \"{top}$d/evaluating.txt\" >/dev/null; done"
+        );
+        let evaluate = Action::new(kinds::EVALUATE, Command::new(["sh", "-c", script.as_str()]))
             .evaluate()
             .printed()
             .inputs([Input::whole_repository([join(root, "out")])]);
@@ -38,6 +71,10 @@ impl Plugin for Evaluating {
                     root.into()
                 },
                 kind: "evaluating-project".into(),
+                provides: vec![Provision {
+                    coordinate: Some(coordinate(root)),
+                    ..Default::default()
+                }],
                 manifest,
                 actions: vec![evaluate],
                 ..Default::default()
@@ -49,7 +86,7 @@ impl Plugin for Evaluating {
     fn plan(
         &self,
         repo: &Repository,
-        _root: &str,
+        root: &str,
         evaluations: &[Evaluation],
     ) -> Result<Plan, Error> {
         let Some(evaluation) = evaluations.first() else {
@@ -59,15 +96,51 @@ impl Plugin for Evaluating {
         let text = String::from_utf8_lossy(&printed);
         let mut lines = text.lines();
         let first = lines.next().unwrap_or_default();
+        let manifest = join(root, "evaluating.txt");
+        let requires: Vec<Requirement> = text
+            .lines()
+            .filter_map(|line| {
+                line.strip_prefix("requires ")
+                    .or_else(|| line.strip_prefix("requires-unread "))
+            })
+            .map(|directory| Requirement {
+                coordinate: Some(coordinate(directory.trim())),
+                origin: Some(Origin {
+                    path: manifest.clone(),
+                    line: 1,
+                }),
+                direct: true,
+                ..Default::default()
+            })
+            .collect();
         let mut sources: Vec<String> = Vec::new();
         let mut arguments: Vec<String> = vec!["cat".into()];
+        let mut observed = false;
         match first.split_whitespace().collect::<Vec<_>>().as_slice() {
             ["build", named @ ..] => {
                 sources = named.iter().map(|s| s.to_string()).collect();
                 arguments.extend(sources.iter().cloned());
             }
             ["lines"] => arguments = vec!["echo".into(), format!("{}", 1 + lines.count())],
-            _ => return Ok(Plan::default()),
+            ["root"] => arguments = vec!["echo".into(), repo.root().into()],
+            ["where"] => {
+                let at = text
+                    .lines()
+                    .find_map(|line| line.strip_prefix("evaluated-at "))
+                    .unwrap_or_default();
+                arguments = vec!["echo".into(), at.into()];
+            }
+            ["run", ..] => {
+                let script = first.trim_start().trim_start_matches("run").trim();
+                arguments = vec!["sh".into(), "-c".into(), script.into()];
+                observed = true;
+            }
+            _ => {
+                return Ok(Plan {
+                    requires: Some(requires),
+                    ..Default::default()
+                })
+            }
         }
         let script = [
             "sh",
@@ -76,11 +149,17 @@ impl Plugin for Evaluating {
             "compile",
         ];
         let command = Command::new(script.iter().map(|s| s.to_string()).chain(arguments));
-        let compile = Action::new(kinds::COMPILE, command)
+        let mut compile = Action::new(kinds::COMPILE, command)
             .inputs(sources.iter().map(Input::source))
             .output(Output::required("out/built.txt"));
+        if observed {
+            compile = compile
+                .inputs([Input::whole_repository([join(root, "out")])])
+                .observed();
+        }
         Ok(Plan {
             actions: vec![compile],
+            requires: Some(requires),
             ..Default::default()
         })
     }
