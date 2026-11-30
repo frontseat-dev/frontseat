@@ -275,12 +275,6 @@ func CheckPlan(plugin string, planProvides []string, analyzed *pluginv1.Project,
 			checked[i].Inputs[j] = SourceInput(rest)
 		}
 	}
-	held := &pluginv1.Project{
-		Root: analyzed.GetRoot(), Kind: analyzed.GetKind(), Name: analyzed.GetName(), Manifest: analyzed.GetManifest(),
-		InputSets: analyzed.GetInputSets(), GeneratedSources: analyzed.GetGeneratedSources(), WorkspaceFiles: analyzed.GetWorkspaceFiles(),
-		Provides: analyzed.GetProvides(), Requires: analyzed.GetRequires(), AlwaysArranged: analyzed.GetAlwaysArranged(),
-		Actions: append(slices.Clip(analyzed.GetActions()), checked...),
-	}
 	merged := &pluginv1.Project{
 		Root: analyzed.GetRoot(), Kind: analyzed.GetKind(), Name: analyzed.GetName(), Manifest: analyzed.GetManifest(),
 		InputSets: analyzed.GetInputSets(), GeneratedSources: analyzed.GetGeneratedSources(), WorkspaceFiles: analyzed.GetWorkspaceFiles(),
@@ -293,7 +287,11 @@ func CheckPlan(plugin string, planProvides []string, analyzed *pluginv1.Project,
 	if answer.GetProvides() != nil {
 		merged.Provides = answer.GetProvides().GetProvisions()
 	}
-	held.Requires, held.Provides = merged.GetRequires(), merged.GetProvides()
+	held := merged
+	if cloned {
+		held = proto.CloneOf(merged)
+		held.Actions = append(slices.Clip(analyzed.GetActions()), checked...)
+	}
 	if err := checkProject(plugin, analyzed.GetRoot(), held, map[string]bool{}); err != nil {
 		return nil, wrong("%v", err)
 	}
