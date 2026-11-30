@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/frontseat-dev/frontseat/build/engine/engine/source"
 	"github.com/frontseat-dev/frontseat/build/engine/engine/source/sourcetest"
+	"github.com/frontseat-dev/frontseat/testsupport/commits"
 	"github.com/frontseat-dev/frontseat/testsupport/testbudget"
 	"github.com/frontseat-dev/frontseat/testsupport/testfiles"
 )
@@ -992,6 +994,61 @@ func TestAWatchOfAWorktreeWaitsOnItsGitDirectory(t *testing.T) {
 			var want []string
 			if tc.want {
 				want = []string{written}
+			}
+			answers(t, name, looks, time.Second, want)
+		})
+	}
+}
+
+// reftable is a repository that keeps its refs in a reftable, with one
+// commit on main of a.txt. A test of one is skipped, saying so, where
+// the git it is given is older than 2.45, which made the reftable.
+func reftable(t *testing.T) string {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	said, err := exec.Command("git", "version").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var major, minor int
+	if _, err := fmt.Sscanf(strings.TrimPrefix(string(said), "git version "), "%d.%d", &major, &minor); err != nil {
+		t.Fatalf("git says its version as %q", said)
+	}
+	if major < 2 || major == 2 && minor < 45 {
+		t.Skipf("git %d.%d keeps no reftable: 2.45 made it", major, minor)
+	}
+	commits.Git(t, root, "init", "--quiet", "--initial-branch", "main", "--ref-format=reftable")
+	write(t, filepath.Join(root, "a.txt"), "a\n")
+	commits.Git(t, root, "add", "a.txt")
+	commits.Git(t, root, "commit", "--quiet", "-m", "first")
+	return root
+}
+
+// A repository that keeps its refs in a reftable changes a ref by
+// writing a table and the list of its tables, and leaves HEAD, the index
+// and .git/refs alone: a watch is answered by the list once a tag is
+// made, or its branch moves to a commit that leaves the index alone. The
+// control is its config written, which no build is given.
+func TestAWatchOfAReftableRepositoryWaitsOnItsRefs(t *testing.T) {
+	for name, change := range map[string]func(root string) []string{
+		"a tag made": func(root string) []string { return []string{"tag", "v1"} },
+		"its branch moved": func(root string) []string {
+			return []string{"update-ref", "refs/heads/main", commits.Git(t, root, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "second")}
+		},
+		"the control: its config": func(string) []string { return []string{"config", "user.name", "another"} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := reftable(t)
+			args := change(root)
+			time.Sleep(50 * time.Millisecond)
+			looks := taken(t, source.Tree{Root: root, Paths: map[string]string{"": "."}}).Looks()
+			commits.Git(t, root, args...)
+			var want []string
+			if !strings.HasPrefix(name, "the control") {
+				want = []string{".git/reftable/tables.list"}
 			}
 			answers(t, name, looks, time.Second, want)
 		})

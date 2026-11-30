@@ -210,7 +210,9 @@ func (s *Snapshot) listing(ctx context.Context, repository string) string {
 // gitState is a digest of what git says of a repository by, read where
 // it is: of its .git, or of the git directory a worktree's .git names
 // and the common directory beside, HEAD, the index, packed-refs,
-// shallow, config, info/exclude, and every ref; "" where the repository
+// shallow, config, info/exclude, every ref, and the list of tables of a
+// reftable (reftable/tables.list), which every change of a ref writes
+// again, naming a table written for it; "" where the repository
 // holds no .git. Its objects are not read: what HEAD and the refs name
 // is what they hold.
 func gitState(directory string) (string, error) {
@@ -250,7 +252,7 @@ func gitState(directory string) (string, error) {
 		sum.Write(content)
 		return nil
 	}
-	for _, at := range []string{filepath.Join(gitdir, "HEAD"), filepath.Join(gitdir, "index"), filepath.Join(common, "packed-refs"), filepath.Join(common, "shallow"), filepath.Join(common, "config"), filepath.Join(common, "info", "exclude")} {
+	for _, at := range slices.Compact([]string{filepath.Join(gitdir, "HEAD"), filepath.Join(gitdir, "index"), filepath.Join(common, "packed-refs"), filepath.Join(common, "shallow"), filepath.Join(common, "config"), filepath.Join(common, "info", "exclude"), filepath.Join(common, "reftable", "tables.list"), filepath.Join(gitdir, "reftable", "tables.list")}) {
 		if err := add(at); err != nil {
 			return "", err
 		}
