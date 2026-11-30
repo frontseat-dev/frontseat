@@ -126,6 +126,9 @@ func newDaemon(config configuration) (*Daemon, error) {
 		// where it ended as a daemon ends. No run has begun yet.
 		runs.files = source.OpenKeeper(config.Files, config.Program)
 	}
+	// What a repository's version control tracks and is told to ignore
+	// is asked of it, for what an action given the whole of it is given.
+	runs.files.Versions = held.Versions()
 	buildv1alpha1connect.RegisterBuildServiceHandler(api, &buildService{runs: runs})
 	graph := &graphService{runs: runs}
 	// What the daemon keeps of an evaluation, and how many graph requests

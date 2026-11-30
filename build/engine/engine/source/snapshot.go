@@ -52,6 +52,9 @@ type Snapshot struct {
 
 	mu           sync.Mutex
 	repositories map[string]*taken
+	// versions are what each repository's version control said of it,
+	// asked once, where a run asks.
+	versions map[string]*toldVersions
 }
 
 // taken is one repository of a snapshot. What is listed, what is held

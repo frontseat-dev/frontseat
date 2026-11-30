@@ -237,6 +237,26 @@ func (d *Directory) Ignored(ctx context.Context, repository string) (paths []str
 	return paths, directory, err
 }
 
+// Versions is what a build asks of a repository's version control, by
+// the repository's directory where the daemon runs: what it tracks and
+// what it is told to ignore (source.Versions).
+func (d *Directory) Versions() Versions { return Versions{system: d.system} }
+
+// Versions asks a repository's version control what it tracks and is
+// told to ignore, by the repository's directory.
+type Versions struct{ system System }
+
+// Tracked returns the files the repository's version control keeps.
+func (v Versions) Tracked(ctx context.Context, directory string) ([]string, error) {
+	return v.system.Tracked(ctx, directory)
+}
+
+// Ignored returns what is in the repository that its version control is
+// told to ignore, a directory with a slash after it.
+func (v Versions) Ignored(ctx context.Context, directory string) ([]string, error) {
+	return v.system.Ignored(ctx, directory)
+}
+
 // Tag names a revision of one of the directory's repositories by a tag.
 func (d *Directory) Tag(ctx context.Context, repository, name, revision string) error {
 	directory, _, err := d.repository(repository)

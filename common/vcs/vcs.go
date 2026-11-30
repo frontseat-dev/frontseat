@@ -66,6 +66,11 @@ type History interface {
 	// not of the revision, and whoever reads the repository's files reads
 	// it all the same.
 	Ignored(ctx context.Context, directory string) ([]string, error)
+	// Tracked returns the files of a repository the system keeps, as it
+	// is told to keep them now (git's index), each by its path, there or
+	// not: what a build given the whole of a repository takes for source
+	// beneath a directory it otherwise leaves out.
+	Tracked(ctx context.Context, directory string) ([]string, error)
 	// Tag names a revision by a tag, in the repository alone: nothing
 	// leaves it. A tag that names the revision already is left; one that
 	// names another is refused, and nothing is changed.

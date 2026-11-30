@@ -21,6 +21,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -421,6 +422,23 @@ func something(at string) (bool, error) {
 		return false, err
 	}
 	return true, nil
+}
+
+// Tracked asks the index for the files git keeps, each once: a file of
+// several stages, as in a merge, is one file.
+func (System) Tracked(ctx context.Context, directory string) ([]string, error) {
+	listed, err := in(ctx, directory).Run(ctx, "ls-files", "--cached", "-z")
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, file := range strings.Split(listed, "\x00") {
+		if file != "" {
+			paths = append(paths, file)
+		}
+	}
+	sort.Strings(paths)
+	return slices.Compact(paths), nil
 }
 
 // Ignored asks git status for what it ignores that is there.
