@@ -92,8 +92,13 @@ func (r *Confined) Run(ctx context.Context, request *bbrunner.RunRequest) (*bbru
 	defer r.one.Unlock()
 	// What an action before it left, were the runner ever to have been
 	// left anything, is ended before it starts, and so is what it leaves.
-	r.clear()
-	defer r.clear()
+	// Where what it left in the temporary directories cannot be removed,
+	// nothing is run: the next action would read it. What this action
+	// leaves that cannot be removed is found so before the next.
+	if err := r.clear(); err != nil {
+		return nil, status.Error(codes.FailedPrecondition, err.Error())
+	}
+	defer func() { _ = r.clear() }()
 	root, err := r.within(request.GetInputRootDirectory())
 	if err != nil {
 		return nil, err
@@ -151,14 +156,14 @@ func (r *Confined) Run(ctx context.Context, request *bbrunner.RunRequest) (*bbru
 // clear ends every process an action left, and then removes every
 // action's temporary directory: one action runs at a time, so none is a
 // running action's, and one a killed action could not empty is not read
-// by the next.
-func (r *Confined) clear() {
+// by the next. What it could not remove it says, by the directory.
+func (r *Confined) clear() error {
 	end()
 	temporaries := r.Temporaries
 	if temporaries == "" {
 		temporaries = confine.Temporaries
 	}
-	confine.Clear(temporaries)
+	return confine.Clear(temporaries)
 }
 
 // confined returns why a command is not one the runner runs: one that
