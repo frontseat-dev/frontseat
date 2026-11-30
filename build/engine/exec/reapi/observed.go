@@ -1,16 +1,10 @@
 package reapi
 
 import (
-	"bufio"
-	"bytes"
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"path"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 
@@ -22,50 +16,43 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/frontseat-dev/frontseat/build/engine/exec"
+	"github.com/frontseat-dev/frontseat/build/engine/exec/reapi/recordapi/buildbarn/inputrootaccess"
 )
 
 // What an observing worker writes, and the daemon reads (Action.observed
-// in the plugin contract), in the grid's action cache:
+// in the plugin contract), is Buildbarn's input root access recording
+// (doc/input_root_access_recording.md, bb-remote-execution at
+// frontseat/observe; its messages, buildbarn.inputrootaccess, are copied
+// into api/third-party-proto):
 //
-//   - Under an observed action's exact key, its result, as any worker
-//     writes one, whose execution metadata holds, among its auxiliary
-//     metadata, an Any of the type RecordType whose value is a Digest
-//     message (build.bazel.remote.execution.v2.Digest, encoded): the
-//     digest of the record of what the worker saw the action touch, which
-//     the grid's storage holds.
+//   - Under an observed action's exact key, in the grid's action cache,
+//     its result, as any worker writes one, whose execution metadata
+//     holds, among its auxiliary metadata, a RecordReference: the digest
+//     of the Record of what the worker saw the action touch, which the
+//     grid's storage holds, and the action's weak key.
 //   - Under the action's weak key (exec.WeakDigest, for the instance it
-//     ran under and the recorder's version), an index: an ActionResult
-//     whose output files are the exact keys of the results written of
-//     actions of that weak key, each as its digest, in the order they
-//     are to be tried (the most recent first); the daemon tries the
-//     first exec.ObservedAtMost of every instance it reads together.
-//     Their paths say nothing. Each digest names an Action message the
-//     grid's storage holds, so a cache that checks a result's files are
-//     held keeps the index.
+//     ran under and the recorder's version), a result that holds, among
+//     its auxiliary metadata, a WeakIndex: the exact keys of actions of
+//     that weak key, the most recent first. The daemon tries the first
+//     exec.ObservedAtMost of every instance it reads together.
 //
-// The record is JSON, one object a line: its first line says what
-// recorded it and the command, as the worker saw them,
-//
-//	{"recorder":"v1","program":"<path>","directory":"<path>"}
-//
-// the directory "." where the action ran at its root, and each other
-// line one thing it saw of what was staged for the
-// action, by its path relative to the action's root ("" the root
-// itself), every path clean, relative and never leaving the root:
-//
-//	{"path":"<path>","kind":"file","digest":"<hash>/<size>","executable":true}
-//	{"path":"<path>","kind":"absent"}
-//	{"path":"<path>","kind":"link","target":"<target>"}
-//	{"path":"<path>","kind":"directory","digest":"<hash>/<size>"}
-//	{"path":"<path>","kind":"directory","members":[{"name":"<name>","kind":"file"}]}
-//
-// a file read, by its content and whether it may be run; a name looked up
-// and not there; a link, by where it led; a directory looked up, by its
-// digest as it was staged where the worker gives it; a directory listed,
-// by each thing in it, its name and its kind (file, directory or link).
-// A record that is not so, a line or a field the daemon does not know
-// among it, is not believed, and its action is run.
-const RecordType = "type.googleapis.com/frontseat.observe.v1.Record"
+// A Record holds each name the action looked up, as what it found: a
+// file, by its digest and whether it may be run; a directory; a symbolic
+// link (a link), by its target; or nothing. And each directory it listed,
+// by each thing in it, its name and its kind; an empty one lists none.
+// Paths are relative to the action's root, "" the root itself. A record
+// that names what an input root cannot hold (a thing of another kind), a
+// path that leaves the root, or a file by no digest, is not believed;
+// nor is one whose reference names another weak key than the one it was
+// found by, nor one the grid's storage no longer holds: the action is
+// run. What the action ran and where are its command's, which its key
+// holds.
+
+// The type of each message as auxiliary metadata names it.
+var (
+	referenceType = "type.googleapis.com/" + string((&inputrootaccess.RecordReference{}).ProtoReflect().Descriptor().FullName())
+	indexType     = "type.googleapis.com/" + string((&inputrootaccess.WeakIndex{}).ProtoReflect().Descriptor().FullName())
+)
 
 // recordAtMost is the most a record is read of: an observation larger is
 // not believed.
@@ -78,12 +65,12 @@ const remembered = 1 << 14
 
 // memo is what a grid keeps of observed actions for as long as the
 // daemon runs, each by digest, so none changes: each record as a tree
-// (exec.Seen) or why it is not believed, each verdict of a record held to
-// a root, and each directory of a root read from the grid's storage.
+// (exec.Seen), which keeps what it found of each directory staged, or
+// why it is not believed; and each directory of a root read from the
+// grid's storage.
 type memo struct {
 	sync.Mutex
 	records     map[digest.Digest]record
-	verdicts    map[[2]digest.Digest]bool
 	directories map[digest.Digest]*repb.Directory
 }
 
@@ -112,6 +99,17 @@ type record struct {
 // answers other than a result, and a record that cannot be read or is
 // not believed, is taken for nothing kept.
 func (g *Grid) observed(ctx context.Context, action exec.Action, root digest.Digest, blobs []*uploadinfo.Entry) (*repb.ActionResult, error) {
+	// What it runs and where, as its command says.
+	ran := exec.Observation{WorkingDirectory: action.WorkingDirectory, Recorder: exec.ObserveVersion}
+	if len(action.Arguments) > 0 {
+		ran.Program = action.Arguments[0]
+	}
+	if ran.WorkingDirectory == "" {
+		ran.WorkingDirectory = "."
+	}
+	if ran.Usable() != nil {
+		return nil, nil
+	}
 	staged := &stagedRoot{grid: g, ctx: ctx, made: map[digest.Digest]*uploadinfo.Entry{}}
 	for _, blob := range blobs {
 		if blob.IsBlob() {
@@ -128,7 +126,7 @@ func (g *Grid) observed(ctx context.Context, action exec.Action, root digest.Dig
 		if err != nil {
 			return nil, nil
 		}
-		index, err := once(ctx, g.client, instance, &repb.Digest{Hash: weak.Hash, SizeBytes: weak.Size})
+		found, err := once(ctx, g.client, instance, &repb.Digest{Hash: weak.Hash, SizeBytes: weak.Size})
 		if err != nil {
 			if i > 0 {
 				g.missed(ctx, i, err)
@@ -138,39 +136,32 @@ func (g *Grid) observed(ctx context.Context, action exec.Action, root digest.Dig
 			}
 			continue
 		}
-		for _, candidate := range index.GetOutputFiles() {
+		index := &inputrootaccess.WeakIndex{}
+		if !auxiliary(found, indexType, index) {
+			continue
+		}
+		for _, candidate := range index.GetActionDigests() {
 			if tried >= exec.ObservedAtMost {
 				break
 			}
 			tried++
-			key, sound := digestOf(candidate.GetDigest())
+			key, sound := digestOf(candidate)
 			if !sound {
 				continue
 			}
 			done, err := once(ctx, g.client, instance, key.ToProto())
-			if err != nil {
-				if ctx.Err() != nil {
-					return nil, ctx.Err()
+			if err == nil {
+				var holds bool
+				if holds, err = g.holdsOf(ctx, done, weak, root, staged); err == nil && holds {
+					var whole bool
+					if whole, err = g.held(ctx, done); err == nil && whole {
+						trace.SpanFromContext(ctx).AddEvent("grid.observed", trace.WithAttributes(attribute.Int("tried", tried)))
+						return done, nil
+					}
 				}
-				continue
 			}
-			holds, err := g.holdsOf(ctx, done, root, staged)
-			if err != nil {
-				if ctx.Err() != nil {
-					return nil, ctx.Err()
-				}
-				continue
-			}
-			if !holds {
-				continue
-			}
-			whole, err := g.held(ctx, done)
-			if err != nil && ctx.Err() != nil {
+			if ctx.Err() != nil {
 				return nil, ctx.Err()
-			}
-			if err == nil && whole {
-				trace.SpanFromContext(ctx).AddEvent("grid.observed", trace.WithAttributes(attribute.Int("tried", tried)))
-				return done, nil
 			}
 		}
 	}
@@ -178,27 +169,42 @@ func (g *Grid) observed(ctx context.Context, action exec.Action, root digest.Dig
 	return nil, nil
 }
 
-// holdsOf is whether the record a result kept of an observed action holds
-// of the root staged for it now: remembered by the record's digest and
-// the root's, which say all of either.
-func (g *Grid) holdsOf(ctx context.Context, done *repb.ActionResult, root digest.Digest, staged *stagedRoot) (bool, error) {
-	at, found := recordOf(done)
-	if !found {
+// auxiliary reads the message of a type a result holds among its
+// auxiliary metadata, and says whether it holds one.
+func auxiliary(done *repb.ActionResult, kind string, into proto.Message) bool {
+	for _, each := range done.GetExecutionMetadata().GetAuxiliaryMetadata() {
+		if each.GetTypeUrl() == kind {
+			return proto.Unmarshal(each.GetValue(), into) == nil
+		}
+	}
+	return false
+}
+
+// holdsOf is whether the record a result kept of an observed action, of
+// the weak key it was found by, holds of the root staged for it now.
+func (g *Grid) holdsOf(ctx context.Context, done *repb.ActionResult, weak exec.Digest, root digest.Digest, staged *stagedRoot) (bool, error) {
+	reference := &inputrootaccess.RecordReference{}
+	if !auxiliary(done, referenceType, reference) {
+		return false, nil
+	}
+	// Found by another weak key than its own, it is not this action's.
+	if said := reference.GetWeakKeyDigest(); said.GetHash() != weak.Hash || said.GetSizeBytes() != weak.Size {
+		return false, nil
+	}
+	at, sound := digestOf(reference.GetRecordDigest())
+	if !sound || at.Size > recordAtMost {
 		return false, nil
 	}
 	g.memo.Lock()
-	verdict, known := g.memo.verdicts[[2]digest.Digest{at, root}]
 	kept, read := g.memo.records[at]
 	g.memo.Unlock()
-	if known {
-		return verdict, nil
-	}
 	if !read {
-		blob, _, err := g.client.ReadBlob(ctx, at)
-		if err != nil {
+		// One the grid's storage let go of is a miss.
+		read := &inputrootaccess.Record{}
+		if _, err := g.client.ReadProto(ctx, at, read); err != nil {
 			return false, err
 		}
-		kept = parsed(blob)
+		kept = parsed(read)
 		g.memo.Lock()
 		keep(&g.memo.records, at, kept)
 		g.memo.Unlock()
@@ -210,159 +216,74 @@ func (g *Grid) holdsOf(ctx context.Context, done *repb.ActionResult, root digest
 	if err != nil {
 		return false, err
 	}
-	holds, err := kept.seen.Holds(top)
-	if err != nil {
-		return false, err
-	}
-	g.memo.Lock()
-	keep(&g.memo.verdicts, [2]digest.Digest{at, root}, holds)
-	g.memo.Unlock()
-	return holds, nil
+	return kept.seen.Holds(top)
 }
 
-// recordOf is the digest of the record a result names (RecordType).
-func recordOf(done *repb.ActionResult) (digest.Digest, bool) {
-	for _, each := range done.GetExecutionMetadata().GetAuxiliaryMetadata() {
-		if each.GetTypeUrl() != RecordType {
-			continue
-		}
-		named := &repb.Digest{}
-		if proto.Unmarshal(each.GetValue(), named) != nil {
-			return digest.Digest{}, false
-		}
-		at, sound := digestOf(named)
-		return at, sound && at.Size <= recordAtMost
-	}
-	return digest.Digest{}, false
-}
-
-// header is a record's first line.
-type header struct {
-	Recorder  string `json:"recorder"`
-	Program   string `json:"program"`
-	Directory string `json:"directory"`
-}
-
-// fact is a record's every other line.
-type fact struct {
-	Path       string   `json:"path"`
-	Kind       string   `json:"kind"`
-	Digest     string   `json:"digest"`
-	Executable bool     `json:"executable"`
-	Target     string   `json:"target"`
-	Members    []member `json:"members"`
-}
-
-type member struct {
-	Name string `json:"name"`
-	Kind string `json:"kind"`
-}
-
-// kinds are the kinds of thing a record names.
-var kinds = map[string]exec.Kind{"file": exec.File, "directory": exec.Directory, "link": exec.Link}
-
-// parsed is a record read (RecordType) as what was seen, or why it is not
-// believed.
-func parsed(blob []byte) record {
-	observation, err := Parse(blob)
-	if err == nil {
-		err = observation.Usable()
-	}
+// parsed is a record read as what was seen, or why it is not believed.
+func parsed(read *inputrootaccess.Record) record {
+	observation, err := Observed(read)
 	if err != nil {
 		return record{refused: err}
 	}
 	return record{seen: observation.Seen()}
 }
 
-// Parse reads a record of what a worker saw an observed action touch,
-// written as RecordType says, strictly: anything else is an error.
-func Parse(blob []byte) (exec.Observation, error) {
-	lines := bufio.NewScanner(bytes.NewReader(blob))
-	lines.Buffer(nil, recordAtMost)
-	strict := func(line []byte, into any) error {
-		decoder := json.NewDecoder(bytes.NewReader(line))
-		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(into); err != nil {
-			return err
+// Observed is what a record says an observed action touched, strictly:
+// what an input root cannot hold, a path that leaves the root and a file
+// of no digest are errors. What it ran, where, and what recorded it are
+// not the record's to say, and are left out.
+func Observed(read *inputrootaccess.Record) (exec.Observation, error) {
+	out := exec.Observation{Files: map[string]exec.Entry{}, Links: map[string]string{}, Listings: map[string][]exec.Member{}}
+	for n, lookup := range read.GetLookups() {
+		at := lookup.GetPath()
+		if !plainPath(at) {
+			return exec.Observation{}, fmt.Errorf("the record's lookup %d names no plain path of the root", n+1)
 		}
-		if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
-			return errors.New("more than one object on a line")
-		}
-		return nil
-	}
-	if !lines.Scan() {
-		return exec.Observation{}, errors.New("the record is empty")
-	}
-	var said header
-	if err := strict(lines.Bytes(), &said); err != nil {
-		return exec.Observation{}, fmt.Errorf("the record's first line: %w", err)
-	}
-	out := exec.Observation{Recorder: said.Recorder, Program: said.Program, WorkingDirectory: said.Directory,
-		Files: map[string]exec.Entry{}, Links: map[string]string{}, Listings: map[string][]exec.Member{}, Directories: map[string]exec.Digest{}}
-	for n := 2; lines.Scan(); n++ {
-		var each fact
-		if err := strict(lines.Bytes(), &each); err != nil {
-			return exec.Observation{}, fmt.Errorf("the record's line %d: %w", n, err)
-		}
-		if !plainPath(each.Path) {
-			return exec.Observation{}, fmt.Errorf("the record's line %d names no plain path of the root", n)
-		}
-		sound := true
-		switch each.Kind {
-		case "file":
-			var at exec.Digest
-			at, sound = digestNamed(each.Digest)
-			out.Files[each.Path] = exec.Entry{Digest: at, Executable: each.Executable}
-		case "absent":
-			out.Absent = append(out.Absent, each.Path)
-		case "link":
-			sound = each.Target != ""
-			out.Links[each.Path] = each.Target
-		case "directory":
-			if each.Members != nil {
-				members := make([]exec.Member, 0, len(each.Members))
-				for _, m := range each.Members {
-					kind, known := kinds[m.Kind]
-					sound = sound && known && m.Name != "" && !strings.ContainsAny(m.Name, "/\x00") && m.Name != "." && m.Name != ".."
-					members = append(members, exec.Member{Name: m.Name, Kind: kind})
-				}
-				out.Listings[each.Path] = members
+		switch result := lookup.GetResult().(type) {
+		case *inputrootaccess.Lookup_File_:
+			file, sound := digestOf(result.File.GetDigest())
+			if !sound {
+				return exec.Observation{}, fmt.Errorf("the record's lookup %d is of a file of no digest", n+1)
 			}
-			var at exec.Digest
-			if each.Digest != "" {
-				at, sound = digestNamed(each.Digest)
-			}
-			if _, there := out.Directories[each.Path]; !there || at.Hash != "" {
-				out.Directories[each.Path] = at
-			}
+			out.Files[at] = exec.Entry{Digest: exec.Digest{Hash: file.Hash, Size: file.Size}, Executable: result.File.GetIsExecutable()}
+		case *inputrootaccess.Lookup_Directory:
+			out.Directories = append(out.Directories, at)
+		case *inputrootaccess.Lookup_Symlink_:
+			out.Links[at] = result.Symlink.GetTarget()
+		case *inputrootaccess.Lookup_Absent:
+			out.Absent = append(out.Absent, at)
 		default:
-			sound = false
-		}
-		if !sound {
-			return exec.Observation{}, fmt.Errorf("the record's line %d is no thing it knows", n)
+			return exec.Observation{}, fmt.Errorf("the record's lookup %d found what an input root cannot hold", n+1)
 		}
 	}
-	if err := lines.Err(); err != nil {
-		return exec.Observation{}, err
-	}
-	if out.WorkingDirectory != "." && !plainPath(out.WorkingDirectory) {
-		return exec.Observation{}, errors.New("the record's directory is no plain path of the root")
+	for n, listing := range read.GetListings() {
+		if !plainPath(listing.GetPath()) {
+			return exec.Observation{}, fmt.Errorf("the record's listing %d names no plain path of the root", n+1)
+		}
+		members := make([]exec.Member, 0, len(listing.GetEntries()))
+		for _, entry := range listing.GetEntries() {
+			kind, known := kinds[entry.GetType()]
+			if name := entry.GetName(); !known || name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\x00") {
+				return exec.Observation{}, fmt.Errorf("the record's listing %d holds what an input root cannot", n+1)
+			}
+			members = append(members, exec.Member{Name: entry.GetName(), Kind: kind})
+		}
+		out.Listings[listing.GetPath()] = members
 	}
 	return out, nil
+}
+
+// kinds are the kinds of thing a listing names that an input root holds.
+var kinds = map[inputrootaccess.Listing_Type]exec.Kind{
+	inputrootaccess.Listing_FILE:      exec.File,
+	inputrootaccess.Listing_DIRECTORY: exec.Directory,
+	inputrootaccess.Listing_SYMLINK:   exec.Link,
 }
 
 // plainPath is whether a record's path is one of the root: "" or clean,
 // relative and within it.
 func plainPath(at string) bool {
 	return at == "" || path.Clean(at) == at && at != "." && !path.IsAbs(at) && at != ".." && !strings.HasPrefix(at, "../")
-}
-
-// digestNamed is a digest as a record says one, "<hash>/<size>".
-func digestNamed(said string) (exec.Digest, bool) {
-	hash, size, found := strings.Cut(said, "/")
-	n, err := strconv.ParseInt(size, 10, 64)
-	at := exec.Digest{Hash: hash, Size: n}
-	return at, found && err == nil && n >= 0 && at.Valid()
 }
 
 // stagedRoot is the root staged for an action, as an observation is held

@@ -2,6 +2,7 @@ package exec
 
 import (
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	repb "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
 	"google.golang.org/protobuf/proto"
@@ -93,12 +95,8 @@ type Observation struct {
 	Absent   []string
 	Listings map[string][]Member
 	Links    map[string]string
-	// Directories are the directories it looked up, by the digest of
-	// each as it was staged where the worker said it, a zero digest
-	// where it did not. A directory staged now by the same digest holds
-	// all that was seen beneath it, which is then not looked at: the
-	// coarse pre-hash.
-	Directories      map[string]Digest
+	// Directories are the names it looked up that were directories.
+	Directories      []string
 	Program          string
 	WorkingDirectory string
 	Recorder         string
@@ -175,29 +173,46 @@ func Weak(action Action, instance, recorder string) string {
 
 // WeakDigest is the digest the grid keeps an observed action's
 // observations under (Weak), which its workers write and the daemon
-// reads: the SHA-256 of an Action message, as the Remote Execution API
-// encodes one, that names the action's command by its digest, holds its
-// platform, its properties sorted by name, and, as its salt, "frontseat
-// observe", the recorder's version and the instance, each ended by a
-// NUL; it names no input root, as no action that runs does, so it is the
-// key of no action's own result.
+// reads: Buildbarn's weak key of an action whose input root accesses
+// were recorded (doc/input_root_access_recording.md, bb-remote-execution
+// at frontseat/observe), of the action's command as the grid is sent it
+// (Command), by SHA-256, and its platform (PlatformMessage).
 func WeakDigest(action Action, instance, recorder string) (Digest, error) {
 	command, err := proto.Marshal(action.Command())
 	if err != nil {
 		return Digest{}, err
 	}
-	commandDigest := sha256.Sum256(command)
-	weak := &repb.Action{
-		CommandDigest: &repb.Digest{Hash: hex.EncodeToString(commandDigest[:]), SizeBytes: int64(len(command))},
-		Platform:      action.PlatformMessage(),
-		Salt:          []byte("frontseat observe\x00" + recorder + "\x00" + instance + "\x00"),
+	sum := sha256.Sum256(command)
+	return weakKey(instance, recorder, "sha256", Digest{Hash: hex.EncodeToString(sum[:]), Size: int64(len(command))}, action.PlatformMessage()), nil
+}
+
+// weakKey is Buildbarn's weak key: the SHA-256 of its preimage, which is
+// a zero byte, so that no Action message is it, then each of these, its
+// length in bytes before it as an unsigned varint: the key's domain
+// (buildbarn.inputrootaccess.WeakKey), the recorder's version, the
+// instance, the digest function's name, the command's digest's hash and
+// its size in decimal, the number of the platform's properties in
+// decimal, and each property's name and value, in the platform's order;
+// its size is the preimage's length.
+func weakKey(instance, recorder, function string, command Digest, platform *repb.Platform) Digest {
+	preimage := []byte{0}
+	field := func(value string) {
+		preimage = binary.AppendUvarint(preimage, uint64(len(value)))
+		preimage = append(preimage, value...)
 	}
-	encoded, err := proto.Marshal(weak)
-	if err != nil {
-		return Digest{}, err
+	field("buildbarn.inputrootaccess.WeakKey")
+	field(recorder)
+	field(instance)
+	field(function)
+	field(command.Hash)
+	field(strconv.FormatInt(command.Size, 10))
+	field(strconv.Itoa(len(platform.GetProperties())))
+	for _, property := range platform.GetProperties() {
+		field(property.GetName())
+		field(property.GetValue())
 	}
-	sum := sha256.Sum256(encoded)
-	return Digest{Hash: hex.EncodeToString(sum[:]), Size: int64(len(encoded))}, nil
+	sum := sha256.Sum256(preimage)
+	return Digest{Hash: hex.EncodeToString(sum[:]), Size: int64(len(preimage))}
 }
 
 // Command is the action's command as the grid is sent it: its arguments,
@@ -292,10 +307,12 @@ type Staged interface {
 }
 
 // Seen is an observation as a tree of the directories it touched, held
-// to what is staged a directory at a time: a directory staged by the
-// digest it was seen at holds everything seen beneath it, which is then
-// not looked at (the coarse pre-hash). It is made once, and held to as
-// many stagings as there are.
+// to what is staged a directory at a time. Each directory of it keeps
+// what it was found of the directories staged at its path, by their
+// digests: a directory staged by a digest it was held to before is not
+// looked into again, however the root around it changed (the coarse
+// pre-hash). It is made once, and held to as many stagings as there are,
+// at once.
 type Seen struct {
 	root *touched
 }
@@ -309,8 +326,10 @@ type touched struct {
 	file, link, absent, directory, looked bool
 	entry                                 Entry
 	target                                string
-	// digest is a directory's as it was staged, where the worker said.
-	digest Digest
+	// decided is what was found of the directories staged at the path,
+	// by digest, under mu.
+	mu      sync.Mutex
+	decided map[Digest]bool
 	// listed is what a directory listed held, where it was listed.
 	listed   []Member
 	isListed bool
@@ -352,9 +371,9 @@ func (o Observation) Seen() *Seen {
 		node := at(path)
 		node.link, node.target = true, target
 	}
-	for path, digest := range o.Directories {
+	for _, path := range o.Directories {
 		node := at(path)
-		node.directory, node.looked, node.digest = true, true, digest
+		node.directory, node.looked = true, true
 	}
 	for path, members := range o.Listings {
 		node := at(path)
@@ -376,11 +395,34 @@ func (s *Seen) Holds(root Staged) (bool, error) {
 // holdsIn is whether what was seen in a directory, and beneath it, holds
 // in the directory staged at its path.
 func (n *touched) holdsIn(dir Staged) (bool, error) {
-	if n.digest.Hash != "" {
-		if now, known := dir.Digest(); known && now == n.digest {
-			return true, nil
+	at, known := dir.Digest()
+	if known {
+		n.mu.Lock()
+		holds, decided := n.decided[at]
+		n.mu.Unlock()
+		if decided {
+			return holds, nil
 		}
 	}
+	holds, err := n.lookedInto(dir)
+	if err == nil && known {
+		n.mu.Lock()
+		if n.decided == nil || len(n.decided) >= decidedAtMost {
+			n.decided = map[Digest]bool{}
+		}
+		n.decided[at] = holds
+		n.mu.Unlock()
+	}
+	return holds, err
+}
+
+// decidedAtMost is how many staged directories a directory of what was
+// seen keeps what it found of: when it is full, it is let go of whole.
+const decidedAtMost = 16
+
+// lookedInto is whether what was seen in a directory, and beneath it,
+// holds in the directory staged at its path, looked into.
+func (n *touched) lookedInto(dir Staged) (bool, error) {
 	if n.isListed {
 		members, err := dir.Members()
 		if err != nil {

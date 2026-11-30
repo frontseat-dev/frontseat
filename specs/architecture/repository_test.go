@@ -152,6 +152,14 @@ var namedElsewhere = map[string][]string{
 	// The portal's state on the local stack's volume, which init lays
 	// out beneath /var/lib/frontseat, and no directory of the portal.
 	"stack/init.go": {"portal/"},
+	// The Remote Execution API's protos, copied in, and what names them:
+	// by their path in the Buf module of copied-in protos
+	// (api/third-party-proto), not in this repository; and the instance
+	// name of the API's own example.
+	"api/buf.gen.observe.yaml":        {"build/bazel"},
+	"api/third-party-proto/README.md": {"build/bazel/remote/execution/v2/remote_execution.proto", "build/bazel/semver/semver.proto"},
+	"api/third-party-proto/build/bazel/remote/execution/v2/remote_execution.proto": {"build/bazel/semver/semver.proto", "server/instance"},
+	"api/third-party-proto/buildbarn/inputrootaccess/inputrootaccess.proto":        {"build/bazel/remote/execution/v2/remote_execution.proto"},
 	// GitHub's command line, as mise's lock names where it comes from.
 	"mise.lock": {"cli/cli"},
 }

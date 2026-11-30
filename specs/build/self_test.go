@@ -45,7 +45,7 @@ func TestBuildsThisRepositorySModulesAndAPIFromItsCommittedConfiguration(t *test
 		"//cmd/frontseat-box:go.compile", "//cmd/frontseat-confine:go.compile",
 		"//stack:go.compile",
 		"//sdk/go:go.compile", "//sdk/go:go.lint",
-		"//api:buf.lint", "//api:buf.generate/sdk", "//api:buf.generate/daemon", "//api:buf.generate/runner", "//api:buf.generate/source", "//api:buf.generate/sandbox",
+		"//api:buf.lint", "//api:buf.generate/sdk", "//api:buf.generate/daemon", "//api:buf.generate/runner", "//api:buf.generate/source", "//api:buf.generate/sandbox", "//api:buf.generate/observe",
 		"//sdk/plugin:cargo.compile", "//sdk/plugin:cargo.lint",
 		"//plugins/go:cargo.compile", "//plugins/go:cargo.package/wasm32-wasip1", "//plugins/cargo:cargo.package/wasm32-wasip1",
 		"//plugins/npm:cargo.compile", "//plugins/npm:cargo.package/wasm32-wasip1",

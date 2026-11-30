@@ -17,6 +17,8 @@ spec:
     generated:
       - directory: pluginapi
         by: component:api
+      - directory: exec/reapi/recordapi
+        by: component:api
     # The plugin host's tests, and those that load a plugin, run each
     # plugin's wasm module, from where its crate's wasm action left it
     # (testsupport/testmodule), against each plugin's fixtures; the

@@ -31,7 +31,9 @@ plugins:
     out: ../sdk/go/api
     opt: paths=source_relative
 # Every module of the workspace (buf.yaml), but the protos copied in from
-# googleapis, whose Go their owners publish, the plugin contract, whose
+# googleapis and the Remote Execution API, whose Go their owners publish,
+# Buildbarn's record of what an observed action touched, whose Go is the
+# daemon's alone (buf.gen.observe.yaml), the plugin contract, whose
 # Go is the daemon's alone (buf.gen.daemon.yaml), and what the runner is
 # told, the supervisor's internal API and the sandbox API, whose Go is the
 # server's alone (buf.gen.runner.yaml, buf.gen.source.yaml,
@@ -40,6 +42,8 @@ inputs:
   - directory: .
     exclude_paths:
       - third-party-proto/google
+      - third-party-proto/build
+      - third-party-proto/buildbarn
       - plugin-proto/frontseat
       - runner-proto/frontseat
       - source-proto/frontseat

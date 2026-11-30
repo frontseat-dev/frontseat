@@ -172,6 +172,10 @@ var policies = []policy{
 	// from the contracts (api/buf.gen.runner.yaml): no API, the server's
 	// own.
 	{"common/runner/runnerapi/**", []string{"sdk/go/api/**"}},
+	// Buildbarn's record of what an observed action touched, generated
+	// from the copy of its proto (api/buf.gen.observe.yaml) for the
+	// daemon's grid client alone.
+	{"build/engine/exec/reapi/recordapi/**", []string{}},
 	// The supervisor's internal API, generated from the contracts
 	// (api/buf.gen.source.yaml): the supervisor serves it and the control
 	// plane alone asks it, through the one translation between it and
@@ -200,7 +204,7 @@ var policies = []policy{
 	// How a grid that asks who a daemon is, is asked: one answer, for the
 	// grid's dial and its asset service's, and for nothing else.
 	{"build/engine/exec/access", []string{}},
-	{"build/engine/exec/reapi", []string{"core/telemetry", "build/engine/exec", "build/engine/exec/access", "common/confine"}},
+	{"build/engine/exec/reapi", []string{"core/telemetry", "build/engine/exec", "build/engine/exec/access", "build/engine/exec/reapi/recordapi/**", "common/confine"}},
 	{"build/engine/exec/download", []string{"core/telemetry", "build/engine/exec", "build/engine/exec/access"}},
 	{"build/engine/exec/tools", []string{"core/telemetry", "build/engine/exec", "build/engine/pins", "common/runner/testservice", "common/confine"}},
 	{"build/engine/exec/tools/toolstest", []string{"build/engine/exec"}},

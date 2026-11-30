@@ -1,0 +1,141 @@
+syntax = "proto3";
+
+package buildbarn.inputrootaccess;
+
+import "build/bazel/remote/execution/v2/remote_execution.proto";
+import "google/protobuf/empty.proto";
+
+option go_package = "github.com/buildbarn/bb-remote-execution/pkg/proto/inputrootaccess";
+
+// A record of the parts of an action's input root that the action
+// observed through the virtual file system while it ran.
+//
+// Only the contents of the input root as they were when the action
+// started are recorded: a name that the action itself created,
+// replaced or removed before it was looked up is not recorded. Each
+// fact is recorded once, however often the action observed it.
+//
+// The record is canonical: lookups and listings are sorted by path,
+// and the entries of each listing by name, all compared as byte
+// strings, so that equal observations yield equal records.
+message Record {
+  // Every name the action resolved, together with what it resolved to.
+  repeated Lookup lookups = 1;
+
+  // Every directory whose contents the action listed.
+  repeated Listing listings = 2;
+}
+
+// A name that was resolved, and what it resolved to in the input root.
+message Lookup {
+  // The path of the name, relative to the input root, with its
+  // components separated by slashes (e.g., "src/main.c").
+  string path = 1;
+
+  message File {
+    // The digest of the file's contents.
+    build.bazel.remote.execution.v2.Digest digest = 1;
+
+    // Whether the file is executable.
+    bool is_executable = 2;
+  }
+
+  message Symlink {
+    // The target of the symbolic link, in the form in which readlink()
+    // returns it to the action.
+    string target = 1;
+  }
+
+  oneof result {
+    // The name resolved to a regular file.
+    File file = 2;
+
+    // The name resolved to a directory.
+    google.protobuf.Empty directory = 3;
+
+    // The name resolved to a symbolic link.
+    Symlink symlink = 4;
+
+    // The name did not exist.
+    google.protobuf.Empty absent = 5;
+
+    // The name resolved to a file of another type. Input roots cannot
+    // contain these, so this is never expected to be recorded.
+    google.protobuf.Empty other = 6;
+  }
+}
+
+// A directory whose contents were listed.
+message Listing {
+  // The path of the directory, relative to the input root, with its
+  // components separated by slashes. The input root itself has the
+  // empty path.
+  string path = 1;
+
+  enum Type {
+    // A regular file.
+    FILE = 0;
+
+    // A directory.
+    DIRECTORY = 1;
+
+    // A symbolic link.
+    SYMLINK = 2;
+
+    // A file of another type.
+    OTHER = 3;
+  }
+
+  message Entry {
+    // The name of the entry.
+    string name = 1;
+
+    // The type of the entry.
+    Type type = 2;
+  }
+
+  // The entries of the directory, sorted by name. A directory that was
+  // empty has none.
+  repeated Entry entries = 2;
+}
+
+// A reference to a Record that is stored in the Content Addressable
+// Storage. bb_worker attaches this message to the auxiliary metadata of
+// the ExecutedActionMetadata of every action whose input root accesses
+// it recorded, meaning that it is part of the ActionResult that is
+// stored in the Action Cache.
+message RecordReference {
+  // The digest of the Record. It uses the digest function of the
+  // action.
+  build.bazel.remote.execution.v2.Digest record_digest = 1;
+
+  // The weak key of the action: a digest that is derived from the
+  // action's Command digest, its platform, its instance name and the
+  // version of the recorder, but not from its input root. See
+  // doc/input_root_access_recording.md for how it is computed.
+  //
+  // A client that finds an action's digest in a WeakIndex should check
+  // that the weak key of that action's record is the one under which
+  // it looked up the WeakIndex.
+  build.bazel.remote.execution.v2.Digest weak_key_digest = 2;
+}
+
+// An index of actions whose input root accesses were recorded, that
+// share the same weak key.
+//
+// bb_worker stores this message in the auxiliary metadata of the
+// ExecutedActionMetadata of an otherwise empty ActionResult, which it
+// stores in the Action Cache under the weak key. This allows clients
+// to find actions that ran the same command on the same platform, but
+// on a different input root, and to reuse their results if the parts
+// of the input root they observed are unchanged.
+//
+// As multiple workers may update the same index concurrently without
+// coordination, an update may be lost. The index never refers to an
+// action that was not indexed under the weak key, but it may refer to
+// actions whose results are no longer present in the Action Cache.
+message WeakIndex {
+  // The digests of the actions, the most recently executed first. The
+  // digests use the digest function of the weak key.
+  repeated build.bazel.remote.execution.v2.Digest action_digests = 1;
+}
