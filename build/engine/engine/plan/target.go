@@ -135,11 +135,8 @@ func pointed(actions []Action, entities []record.Located, target string) ([]int,
 		}
 		return nil, &model.Mistake{Message: "there is no action " + target, Help: nearest(target, labels)}
 
-	case target == "." || strings.Contains(target, "/") && !strings.Contains(target, ":"):
-		at := strings.Trim(path.Clean(target), "/")
-		if at == "." {
-			at = ""
-		}
+	case isPath(target):
+		at, _ := Directory(target)
 		if under := beneath(actions, at); len(under) > 0 {
 			return under, nil
 		}
@@ -205,6 +202,26 @@ func pointed(actions []Action, entities []record.Located, target string) ([]int,
 		return nil, &model.Mistake{Message: fmt.Sprintf("nothing is built for %s, at %s", target, strings.Join(paths, " and "))}
 	}
 	return nil, &model.Mistake{Message: fmt.Sprintf("there is no entity %s in the workspace", target), Help: nearest(target, names)}
+}
+
+// Directory is the directory of the workspace a target that is a path
+// points at, "" for the workspace's own; nil for a target that is no
+// path, a name or an action ("//…"), which it says.
+func Directory(target string) (string, bool) {
+	if strings.HasPrefix(target, "//") || target != "." && (!strings.Contains(target, "/") || strings.Contains(target, ":")) {
+		return "", false
+	}
+	at := strings.Trim(path.Clean(target), "/")
+	if at == "." {
+		at = ""
+	}
+	return at, true
+}
+
+// isPath says whether a target is a path.
+func isPath(target string) bool {
+	_, is := Directory(target)
+	return is
 }
 
 // beneath returns the actions of the projects at or under a directory of

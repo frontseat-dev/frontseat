@@ -252,11 +252,8 @@ func (p *planner) pointed(targets []string) []model.ProjectRef {
 					return project.Path() == label.Path && project.Plugin == label.Plugin
 				})
 			}
-		case target == "." || strings.Contains(target, "/") && !strings.Contains(target, ":"):
-			at := strings.Trim(path.Clean(target), "/")
-			if at == "." {
-				at = ""
-			}
+		case isDirectory(target):
+			at, _ := plan.Directory(target)
 			if add(beneath(at)) {
 				continue
 			}
@@ -278,6 +275,12 @@ func (p *planner) pointed(targets []string) []model.ProjectRef {
 		}
 	}
 	return out
+}
+
+// isDirectory says whether a target is a path (plan.Directory).
+func isDirectory(target string) bool {
+	_, is := plan.Directory(target)
+	return is
 }
 
 // everyCovered is every project an evaluation covers.
