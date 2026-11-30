@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -885,10 +886,7 @@ func TestBudgetOfWhatAWaitKeeps(t *testing.T) {
 // control is the repository's own config, which no build is given, and
 // nothing is answered.
 func TestAWatchBuildsAgainWhenOnlyHeadMoves(t *testing.T) {
-	for name, tc := range map[string]struct {
-		written string
-		want    []string
-	}{
+	for name, tc := range map[string]gitWritten{
 		"HEAD moved":              {".git/HEAD", []string{".git/HEAD"}},
 		"a ref moved":             {".git/refs/heads/main", []string{".git/refs/heads/main"}},
 		"packed-refs written":     {".git/packed-refs", []string{".git/packed-refs"}},
@@ -896,16 +894,37 @@ func TestAWatchBuildsAgainWhenOnlyHeadMoves(t *testing.T) {
 		"the control: its config": {".git/config", nil},
 	} {
 		t.Run(name, func(t *testing.T) {
-			root := t.TempDir()
-			for _, file := range []string{".git/HEAD", ".git/refs/heads/main", ".git/packed-refs", ".git/index", ".git/config", "app/main.go"} {
-				write(t, filepath.Join(root, filepath.FromSlash(file)), "before\n")
-			}
-			time.Sleep(50 * time.Millisecond)
-			looks := taken(t, source.Tree{Root: root, Paths: map[string]string{"": "."}}).Looks()
-			write(t, filepath.Join(root, filepath.FromSlash(tc.written)), "after\n")
-			answers(t, name, looks, time.Second, tc.want)
+			tc.answered(t, name, []string{".git/HEAD", ".git/refs/heads/main", ".git/packed-refs", ".git/index", ".git/config", "app/main.go"})
 		})
 	}
+}
+
+// gitWritten is a file of a repository's .git written after a look was
+// taken of the repository, and what a wait on that look is answered by.
+type gitWritten struct {
+	written string
+	want    []string
+}
+
+// answered writes each file before (a directory, where it ends in a
+// slash, is made), takes a look of the repository, writes the file
+// written and holds what a wait on the look is answered by.
+func (tc gitWritten) answered(t *testing.T, name string, before []string) {
+	t.Helper()
+	root := t.TempDir()
+	for _, file := range before {
+		if directory, is := strings.CutSuffix(file, "/"); is {
+			if err := os.MkdirAll(filepath.Join(root, filepath.FromSlash(directory)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		write(t, filepath.Join(root, filepath.FromSlash(file)), "before\n")
+	}
+	time.Sleep(50 * time.Millisecond)
+	looks := taken(t, source.Tree{Root: root, Paths: map[string]string{"": "."}}).Looks()
+	write(t, filepath.Join(root, filepath.FromSlash(tc.written)), "after\n")
+	answers(t, name, looks, time.Second, tc.want)
 }
 
 // A ref made where there was none is part of what version control says
@@ -915,10 +934,7 @@ func TestAWatchBuildsAgainWhenOnlyHeadMoves(t *testing.T) {
 // listing of refs gains. The controls are what no build is given: a
 // reflog written for the new branch, and the repository's config.
 func TestAWatchBuildsAgainWhenARefIsMade(t *testing.T) {
-	for name, tc := range map[string]struct {
-		written string
-		want    []string
-	}{
+	for name, tc := range map[string]gitWritten{
 		"a branch made":                       {".git/refs/heads/feature", []string{".git/refs/heads/feature"}},
 		"a tag made":                          {".git/refs/tags/v1", []string{".git/refs/tags/v1"}},
 		"a branch made in a directory made":   {".git/refs/heads/topic/one", []string{".git/refs/heads/topic"}},
@@ -926,17 +942,7 @@ func TestAWatchBuildsAgainWhenARefIsMade(t *testing.T) {
 		"the control: its config":             {".git/config", nil},
 	} {
 		t.Run(name, func(t *testing.T) {
-			root := t.TempDir()
-			for _, file := range []string{".git/HEAD", ".git/refs/heads/main", ".git/index", ".git/config", "app/main.go"} {
-				write(t, filepath.Join(root, filepath.FromSlash(file)), "before\n")
-			}
-			if err := os.MkdirAll(filepath.Join(root, ".git", "refs", "tags"), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			time.Sleep(50 * time.Millisecond)
-			looks := taken(t, source.Tree{Root: root, Paths: map[string]string{"": "."}}).Looks()
-			write(t, filepath.Join(root, filepath.FromSlash(tc.written)), "made\n")
-			answers(t, name, looks, time.Second, tc.want)
+			tc.answered(t, name, []string{".git/HEAD", ".git/refs/heads/main", ".git/index", ".git/config", "app/main.go", ".git/refs/tags/"})
 		})
 	}
 }

@@ -122,6 +122,25 @@ func readAs(content string) *inputrootaccess.Record {
 	return &inputrootaccess.Record{Lookups: []*inputrootaccess.Lookup{fileOf("read.txt", content)}}
 }
 
+// unbelieved is a record that holds what an input root cannot: a thing
+// of another kind.
+func unbelieved() *inputrootaccess.Record {
+	return &inputrootaccess.Record{Lookups: []*inputrootaccess.Lookup{fileOf("read.txt", "read"),
+		{Path: "fifo", Result: &inputrootaccess.Lookup_Other{Other: &emptypb.Empty{}}}}}
+}
+
+// keptOfItsWeakKey is a grid that kept a candidate of the observed
+// action's weak key under frontseat/b, a daemon of it, and the action:
+// given read.txt, which it reads, and other.txt, which it does not.
+func keptOfItsWeakKey(t *testing.T, c candidate) (*reapitest.Keeping, *reapi.Grid, exec.Action) {
+	t.Helper()
+	grid := &reapitest.Keeping{}
+	daemon := served(t, grid)("frontseat/b")
+	action := compiling(t, map[string]string{"read.txt": "read", "other.txt": "changed"})
+	(&seeing{grid: grid}).kept(t, "frontseat/b", action, c)
+	return grid, daemon, action
+}
+
 // An observed action whose exact key the grid kept nothing of is found
 // among what was seen of actions of its weak key: a file it did not
 // read changed, and nothing is run. It is run where a file it read
@@ -131,8 +150,7 @@ func readAs(content string) *inputrootaccess.Record {
 // a file the grid does not hold. The control is the same action not
 // observed, which is run.
 func TestAnObservedActionIsFoundByWhatItWasSeenToRead(t *testing.T) {
-	other := &inputrootaccess.Record{Lookups: []*inputrootaccess.Lookup{fileOf("read.txt", "read"),
-		{Path: "fifo", Result: &inputrootaccess.Lookup_Other{Other: &emptypb.Empty{}}}}}
+	other := unbelieved()
 	for name, c := range map[string]struct {
 		candidate
 		observed, found bool
@@ -146,10 +164,7 @@ func TestAnObservedActionIsFoundByWhatItWasSeenToRead(t *testing.T) {
 		"the control: the action is not observed":    {candidate{record: readAs("read")}, false, false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			grid := &reapitest.Keeping{}
-			daemon := served(t, grid)("frontseat/b")
-			action := compiling(t, map[string]string{"read.txt": "read", "other.txt": "changed"})
-			(&seeing{grid: grid}).kept(t, "frontseat/b", action, c.candidate)
+			grid, daemon, action := keptOfItsWeakKey(t, c.candidate)
 			action.Observed = c.observed
 			got := executed(t, daemon, action)
 			_, ran, _ := grid.Asked()
@@ -296,8 +311,7 @@ func TestARecordIsReadStrictly(t *testing.T) {
 // is the same answer of an action that is not observed, which says
 // nothing of what it touched.
 func TestAnObservedActionsAnswerSaysWhatItTouched(t *testing.T) {
-	other := &inputrootaccess.Record{Lookups: []*inputrootaccess.Lookup{fileOf("read.txt", "read"),
-		{Path: "fifo", Result: &inputrootaccess.Lookup_Other{Other: &emptypb.Empty{}}}}}
+	other := unbelieved()
 	for name, c := range map[string]struct {
 		candidate
 		observed bool
@@ -309,12 +323,9 @@ func TestAnObservedActionsAnswerSaysWhatItTouched(t *testing.T) {
 		"the control: the action is not observed":    {candidate{record: readAs("read")}, false, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
-			grid := &reapitest.Keeping{}
-			daemon := served(t, grid)("frontseat/b")
-			action := compiling(t, map[string]string{"read.txt": "read", "other.txt": "changed"})
 			kept := &repb.ActionResult{}
 			c.result = kept
-			(&seeing{grid: grid}).kept(t, "frontseat/b", action, c.candidate)
+			grid, daemon, action := keptOfItsWeakKey(t, c.candidate)
 			// Kept under its exact key too, as the worker that ran it
 			// keeps it: the answer is what a run of it would say.
 			key, err := daemon.Key(t.Context(), action)
