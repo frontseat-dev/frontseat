@@ -81,8 +81,10 @@ type Spec struct {
 	// where the root was, to cut it out of mise's answer.
 	SayRoot bool `json:"say_root,omitempty"`
 	// Root is the absolute root the action is held to, where it is held to
-	// one: it runs nowhere else. Empty, it runs where its worker puts it.
-	// WIP (feat/plugin-evaluation, phase 1): drafted, not served.
+	// one: it runs nowhere else, and its temporary directory is the one
+	// fixed directory of its worker's (RootTemporary), so that what names
+	// either names the same place wherever it runs. Empty, it runs where
+	// its worker puts it, with a temporary directory of its own.
 	Root string `json:"root,omitempty"`
 	// Environment is set, in order, after HOME and TMPDIR: a later one of
 	// a name replaces an earlier.
@@ -124,6 +126,26 @@ func ForProgram(arguments []string) ([]string, error) {
 		return nil, err
 	}
 	spec.Program, spec.Network = true, true
+	encoded, err := Encode(spec)
+	if err != nil {
+		return nil, err
+	}
+	out := append([]string(nil), arguments...)
+	out[1] = encoded
+	return out, nil
+}
+
+// HeldTo holds a prepared command to a root (Spec.Root): the confiner
+// runs it there alone.
+func HeldTo(arguments []string, root string) ([]string, error) {
+	if len(arguments) < 4 || arguments[0] != Confiner {
+		return nil, errors.New("the command has no confiner")
+	}
+	spec, err := read(arguments[1])
+	if err != nil {
+		return nil, err
+	}
+	spec.Root = root
 	encoded, err := Encode(spec)
 	if err != nil {
 		return nil, err
@@ -318,7 +340,7 @@ func start(args []string) error {
 	// action runs, and what an action killed before it could remove its
 	// own left is removed first.
 	sweep(temporaries, time.Now())
-	if a.temporary, err = os.MkdirTemp(temporaries, TemporaryPrefix); err != nil {
+	if a.temporary, err = temporaryOf(a.heldTo); err != nil {
 		return err
 	}
 	if a.held, err = hold(a.temporary); err != nil {
@@ -526,6 +548,8 @@ func statOf(stat []byte) (state byte, parent, group, started int, ok bool) {
 // command and its environment.
 type prepared struct {
 	root, program string
+	// heldTo is the root the action is held to, or empty.
+	heldTo string
 	command       []string
 	environment   []string
 	// made are the directories the action keeps, made in its root once
@@ -580,6 +604,11 @@ func prepare(args []string) (prepared, error) {
 		return prepared{}, err
 	}
 	root := filepath.Join(here, up)
+	// An action held to a root runs there alone: its key says the root,
+	// and what it was made at is what the key says.
+	if spec.Root != "" && root != spec.Root {
+		return prepared{}, fmt.Errorf("the action is held to the root %s, and it is not there: it is not run", spec.Root)
+	}
 	if spec.SayRoot {
 		if _, err := fmt.Fprintln(os.Stdout, root); err != nil {
 			return prepared{}, err
@@ -630,7 +659,7 @@ func prepare(args []string) (prepared, error) {
 		}
 		program = plain
 	}
-	return prepared{root: root, program: program, command: command, environment: env.list(),
+	return prepared{root: root, heldTo: spec.Root, program: program, command: command, environment: env.list(),
 		made: []string{filepath.Join(root, spec.Home), filepath.Join(root, spec.Temporary)}}, nil
 }
 
@@ -813,6 +842,9 @@ func read(given string) (Spec, error) {
 			return Spec{}, errors.New("the spec names its home or its temporary directory by what is not a directory beneath the root")
 		}
 	}
+	if spec.Root != "" && (!filepath.IsAbs(spec.Root) || filepath.Clean(spec.Root) != spec.Root || spec.Root == "/") {
+		return Spec{}, errors.New("the spec holds the action to a root that is no plain absolute directory")
+	}
 	return spec, nil
 }
 
@@ -895,6 +927,42 @@ var temporaries = Temporaries
 // makes every directory so named, and nothing else does.
 const TemporaryPrefix = "frontseat-confine-"
 
+// RootTemporary is the temporary directory of every action held to a
+// root (Spec.Root): one fixed directory of each worker, so that a value
+// that names it is the same wherever the action runs. It is named as
+// every action's temporary directory is, so what clears those between two
+// actions (Clear) empties it too; a runner runs one action at a time.
+const RootTemporary = Temporaries + "/" + TemporaryPrefix + "root"
+
+// temporaryOf makes an action's temporary directory: one of its own, or,
+// for an action held to a root, the fixed one (RootTemporary), which
+// must be empty, as what ran before left it: one that is not is another
+// action's, and the action is not run.
+func temporaryOf(heldTo string) (string, error) {
+	if heldTo == "" {
+		return os.MkdirTemp(temporaries, TemporaryPrefix)
+	}
+	at := filepath.Join(temporaries, TemporaryPrefix+"root")
+	if err := os.Mkdir(at, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return "", err
+	}
+	info, err := os.Lstat(at)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("%s, the temporary directory of an action held to a root, is no directory: it is not run", at)
+	}
+	entries, err := os.ReadDir(at)
+	if err != nil {
+		return "", err
+	}
+	if len(entries) > 0 {
+		return "", fmt.Errorf("%s, the temporary directory of an action held to a root, holds what another action left: it is not run", at)
+	}
+	return at, nil
+}
+
 // fresh is how long after it was made an action's temporary directory
 // is left alone whether or not it is held: what made it may not have
 // taken hold of it yet.
@@ -947,14 +1015,34 @@ func sweep(dir string, now time.Time) {
 // killed before it could empty its own, is read by the next. They are
 // its caller's to delete: each is named as a confiner names an action's
 // own, in the directory the caller's actions alone are given theirs in.
-func Clear(dir string) {
+// What it could not remove is an error that names the directory: the
+// next action would read it, the fixed one of an action held to a root
+// (RootTemporary) above all, and is not to be run.
+func Clear(dir string) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("clearing %s: %w", dir, err)
 	}
+	var kept error
 	for _, entry := range entries {
-		if entry.IsDir() && strings.HasPrefix(entry.Name(), TemporaryPrefix) {
-			_ = os.RemoveAll(filepath.Join(dir, entry.Name()))
+		if strings.HasPrefix(entry.Name(), TemporaryPrefix) {
+			if err := os.RemoveAll(filepath.Join(dir, entry.Name())); err != nil && kept == nil {
+				kept = fmt.Errorf("%s holds what an action left, which could not be removed: %w", dir, cause(err))
+			}
 		}
 	}
+	return kept
+}
+
+// cause is why the system refused a path, without the path, which the
+// error that carries it names otherwise.
+func cause(err error) error {
+	var at *fs.PathError
+	if errors.As(err, &at) {
+		return at.Err
+	}
+	return err
 }

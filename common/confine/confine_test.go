@@ -104,6 +104,18 @@ func TestASpecThatIsNotWhatTheDaemonWritesIsRefused(t *testing.T) {
 			}
 		}
 	}
+	for _, root := range []string{"slot/root", "/", "/slot/../root", "/slot/root/"} {
+		held := valid()
+		held.Root = root
+		if _, err := read(encoded(t, held)); err == nil {
+			t.Errorf("a spec held to the root %q is read", root)
+		}
+	}
+	held := valid()
+	held.Root = "/slot/build/action/root"
+	if _, err := read(encoded(t, held)); err != nil {
+		t.Errorf("the control: a spec held to a plain absolute root is refused: %v", err)
+	}
 }
 
 // The way up to the root is up and nothing else: one that goes down,
@@ -982,5 +994,54 @@ func TestAnActionRunsOnlyAtTheRootItsKeySays(t *testing.T) {
 		if err := at(held); err != nil {
 			t.Errorf("%s: refused, %v", name, err)
 		}
+	}
+}
+
+// An action held to a root has the one fixed temporary directory of its
+// worker, so that what names it names the same place wherever it runs,
+// and it is not run where another action left something there. The
+// controls are the same directory empty, which it is given, and an
+// action held to no root, which is given a directory of its own.
+func TestAnActionHeldToARootHasTheFixedTemporaryDirectory(t *testing.T) {
+	was := temporaries
+	temporaries = t.TempDir()
+	t.Cleanup(func() { temporaries = was })
+	fixed := filepath.Join(temporaries, TemporaryPrefix+"root")
+	if got, err := temporaryOf("/slot/build/action/root"); err != nil || got != fixed {
+		t.Fatalf("an action held to a root was given %q (%v), want %s", got, err, fixed)
+	}
+	if filepath.Base(RootTemporary) != filepath.Base(fixed) || filepath.Dir(RootTemporary) != Temporaries {
+		t.Errorf("the fixed directory is said as %s, and made at %s", RootTemporary, fixed)
+	}
+	if err := os.WriteFile(filepath.Join(fixed, "left"), []byte("another action's"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := temporaryOf("/slot/build/action/root"); err == nil || !strings.Contains(err.Error(), fixed) {
+		t.Errorf("an action held to a root was given a temporary directory another left something in: %v", err)
+	}
+	if got, err := temporaryOf(""); err != nil || got == fixed || !strings.HasPrefix(filepath.Base(got), TemporaryPrefix) {
+		t.Errorf("the control: an action held to no root was given %q (%v), want a directory of its own", got, err)
+	}
+}
+
+// An action held to the root it runs at is run, with the fixed temporary
+// directory of its worker as its TMPDIR, which it writes and which is
+// emptied once it ends. The control is the same action held to no root,
+// which is given a directory of its own.
+func TestAnActionHeldToItsRootRunsWithTheFixedTemporaryDirectory(t *testing.T) {
+	root := actionRoot(t)
+	held := valid()
+	held.Root = root
+	fixed := filepath.Join(temporaries, TemporaryPrefix+"root")
+	t.Cleanup(func() { _ = os.RemoveAll(fixed) })
+	got, err := running(t, root, encoded(t, held), ".", "/bin/sh", "-c", `echo x > "$TMPDIR/mine" && echo "$TMPDIR"`)
+	if err != nil || got != fixed {
+		t.Fatalf("an action held to its root: %q %v, want it run with the TMPDIR %s", got, err, fixed)
+	}
+	if left, err := os.ReadDir(fixed); err != nil || len(left) != 0 {
+		t.Errorf("the fixed temporary directory holds %v after the action ended: %v", left, err)
+	}
+	if got, err := running(t, root, encoded(t, valid()), ".", "/bin/sh", "-c", `echo "$TMPDIR"`); err != nil || got == fixed {
+		t.Errorf("the control: an action held to no root ran with %q (%v)", got, err)
 	}
 }
