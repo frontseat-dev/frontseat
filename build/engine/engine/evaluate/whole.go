@@ -2,11 +2,13 @@ package evaluate
 
 import (
 	"context"
+	"errors"
 	"path"
 	"slices"
 	"strings"
 
 	"github.com/frontseat-dev/frontseat/build/engine/engine/plan"
+	"github.com/frontseat-dev/frontseat/build/engine/engine/source"
 	"github.com/frontseat-dev/frontseat/build/engine/pattern"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
 )
@@ -55,10 +57,17 @@ func wholeOf(ctx context.Context, src Source, repository string, out *Evaluation
 		return nil, err
 	}
 	w := &wholeRepository{files: files}
+	// Where the repository's version control cannot say what it tracks
+	// (source.ErrUnversioned), nothing is taken to be: each excluded
+	// directory is left out whole, and nothing more is ignored.
 	if versioned, ok := src.(tracked); ok {
 		w.tracking, w.untracked = true, map[string]bool{}
 		for _, file := range files {
 			is, err := versioned.Tracked(ctx, repository, file)
+			if errors.Is(err, source.ErrUnversioned) {
+				w.tracking, w.untracked = false, nil
+				break
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -68,7 +77,10 @@ func wholeOf(ctx context.Context, src Source, repository string, out *Evaluation
 		}
 	}
 	if told, ok := src.(ignoring); ok {
-		if w.ignored, err = told.Ignored(ctx, repository); err != nil {
+		if w.ignored, err = told.Ignored(ctx, repository); errors.Is(err, source.ErrUnversioned) {
+			w.ignored, err = nil, nil
+		}
+		if err != nil {
 			return nil, err
 		}
 	}
