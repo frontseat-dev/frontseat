@@ -51,9 +51,6 @@ const (
 	ReasonEtagMismatch = "ETAG_MISMATCH"
 	// ReasonEtagMissing: a release is asked for with no plan's etag.
 	ReasonEtagMissing = "ETAG_MISSING"
-	// ReasonEvaluationNotBuilt: a build was asked to keep the actions of
-	// a name that is an evaluation's, which is no step of a build.
-	ReasonEvaluationNotBuilt = "EVALUATION_NOT_BUILT"
 	// ReasonFetchNotServed: a repository is to be fetched and the
 	// control plane was told of no version control system.
 	ReasonFetchNotServed = "FETCH_NOT_SERVED"

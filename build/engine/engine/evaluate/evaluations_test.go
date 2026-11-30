@@ -137,17 +137,9 @@ func compile(root string, arguments []string, inputs ...*pluginv1.Input) *plugin
 
 // requires is a requirement of name as a project's lock says it.
 func requires(root, name string, outside bool) *pluginv1.Requirement {
-	return &pluginv1.Requirement{Coordinate: coordinate(name), Origin: &pluginv1.Origin{Path: root + "/packages.lock.json", Line: 1}, Version: "1.0.0", Outside: outside, Direct: true}
+	return &pluginv1.Requirement{Coordinate: coordinate(name), Origin: &pluginv1.Origin{Path: root + "/packages.lock.json", Line: 1}, Version: "1.0.0", Outside: outside}
 }
 
-// analyzedAs are requirements as Analyze says them: never direct, which
-// is a Plan's to say.
-func analyzedAs(requirements ...*pluginv1.Requirement) []*pluginv1.Requirement {
-	for _, requirement := range requirements {
-		requirement.Direct = false
-	}
-	return requirements
-}
 
 // needs is what a Plan says a project needs: the whole of it.
 func needs(requirements ...*pluginv1.Requirement) *pluginv1.Requirements {
@@ -521,7 +513,7 @@ func TestABuildFollowsWhatAProjectsPlanSaysItNeeds(t *testing.T) {
 		"the control: a sibling":      {nil, needs(requires("app", "Lib", false)), true},
 	} {
 		app := dotnet("app", "App", true)
-		app.Requires = analyzedAs(c.analyzed...)
+		app.Requires = c.analyzed
 		out, err := plannedNeeding(t, c.planned, app, built("lib", "Lib"))
 		if err != nil {
 			t.Errorf("%s: not planned: %v", name, err)
@@ -543,7 +535,6 @@ func TestABuildFollowsWhatAProjectsPlanSaysItNeeds(t *testing.T) {
 // for.
 func TestAPlanSaysTheWholeOfWhatItsProjectIsHanded(t *testing.T) {
 	throughLib := requires("app", "Extra", false)
-	throughLib.Direct = false
 	for name, c := range map[string]struct {
 		planned *pluginv1.Requirements
 		waits   bool
@@ -552,7 +543,7 @@ func TestAPlanSaysTheWholeOfWhatItsProjectIsHanded(t *testing.T) {
 		"the control: extra, through the lib":   {needs(requires("app", "Lib", false), throughLib), true},
 	} {
 		lib := built("lib", "Lib")
-		lib.Requires = analyzedAs(requires("lib", "Extra", false))
+		lib.Requires = []*pluginv1.Requirement{requires("lib", "Extra", false)}
 		out, err := plannedNeeding(t, c.planned, dotnet("app", "App", true), lib, built("extra", "Extra"))
 		if err != nil {
 			t.Errorf("%s: not planned: %v", name, err)

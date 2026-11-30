@@ -410,7 +410,7 @@ func (s *stagedRoot) directory(at digest.Digest) (exec.Staged, error) {
 		if err := proto.Unmarshal(blob.Contents, read); err != nil {
 			return nil, err
 		}
-		return &stagedDirectory{root: s, at: at, read: read}, nil
+		return &stagedDirectory{root: s, read: read}, nil
 	}
 	s.grid.memo.Lock()
 	read, there := s.grid.memo.directories[at]
@@ -429,19 +429,13 @@ func (s *stagedRoot) directory(at digest.Digest) (exec.Staged, error) {
 		keep(&s.grid.memo.directories, at, read)
 		s.grid.memo.Unlock()
 	}
-	return &stagedDirectory{root: s, at: at, read: read}, nil
+	return &stagedDirectory{root: s, read: read}, nil
 }
 
 // stagedDirectory is a directory of a root staged for an action.
 type stagedDirectory struct {
 	root *stagedRoot
-	at   digest.Digest
 	read *repb.Directory
-}
-
-// Digest implements exec.Staged.
-func (d *stagedDirectory) Digest() (exec.Digest, bool) {
-	return exec.Digest{Hash: d.at.Hash, Size: d.at.Size}, true
 }
 
 // Lookup implements exec.Staged: a directory lists each kind of thing

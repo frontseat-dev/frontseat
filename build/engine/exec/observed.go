@@ -11,7 +11,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 
 	repb "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
 	"google.golang.org/protobuf/proto"
@@ -262,9 +261,6 @@ type Thing struct {
 // Staged is a directory of what would be staged for an action now, as
 // an observation is held to it.
 type Staged interface {
-	// Digest is the directory's digest as the grid holds it, where it is
-	// known.
-	Digest() (Digest, bool)
 	// Lookup is what the directory holds by a name, and, where that is a
 	// directory, the directory; false where it holds nothing by it.
 	Lookup(name string) (Thing, Staged, bool, error)
@@ -274,12 +270,8 @@ type Staged interface {
 }
 
 // Seen is an observation as a tree of the directories it touched, held
-// to what is staged a directory at a time. Each directory of it keeps
-// what it was found of the directories staged at its path, by their
-// digests: a directory staged by a digest it was held to before is not
-// looked into again, however the root around it changed (the coarse
-// pre-hash). It is made once, and held to as many stagings as there are,
-// at once.
+// to what is staged a directory at a time. It is made once, and held to
+// as many stagings as there are, at once.
 type Seen struct {
 	root *touched
 }
@@ -293,10 +285,6 @@ type touched struct {
 	file, link, absent, directory, looked bool
 	entry                                 Entry
 	target                                string
-	// decided is what was found of the directories staged at the path,
-	// by digest, under mu.
-	mu      sync.Mutex
-	decided map[Digest]bool
 	// listed is what a directory listed held, where it was listed.
 	listed   []Member
 	isListed bool
@@ -356,36 +344,8 @@ func (o Observation) Seen() *Seen {
 // Holds is whether everything seen holds in what is staged, the root of
 // it given.
 func (s *Seen) Holds(root Staged) (bool, error) {
-	return s.root.holdsIn(root)
+	return s.root.lookedInto(root)
 }
-
-// holdsIn is whether what was seen in a directory, and beneath it, holds
-// in the directory staged at its path.
-func (n *touched) holdsIn(dir Staged) (bool, error) {
-	at, known := dir.Digest()
-	if known {
-		n.mu.Lock()
-		holds, decided := n.decided[at]
-		n.mu.Unlock()
-		if decided {
-			return holds, nil
-		}
-	}
-	holds, err := n.lookedInto(dir)
-	if err == nil && known {
-		n.mu.Lock()
-		if n.decided == nil || len(n.decided) >= decidedAtMost {
-			n.decided = map[Digest]bool{}
-		}
-		n.decided[at] = holds
-		n.mu.Unlock()
-	}
-	return holds, err
-}
-
-// decidedAtMost is how many staged directories a directory of what was
-// seen keeps what it found of: when it is full, it is let go of whole.
-const decidedAtMost = 16
 
 // lookedInto is whether what was seen in a directory, and beneath it,
 // holds in the directory staged at its path, looked into.
@@ -428,7 +388,7 @@ func (n *touched) holds(thing Thing, below Staged, found bool) (bool, error) {
 		if thing.Kind != Directory || below == nil {
 			return false, nil
 		}
-		return n.holdsIn(below)
+		return n.lookedInto(below)
 	}
 }
 
@@ -501,9 +461,6 @@ func (d *coneDirectory) put(name string, thing coneThing) {
 	}
 	d.things[name] = thing
 }
-
-// Digest implements Staged: a cone says none.
-func (d *coneDirectory) Digest() (Digest, bool) { return Digest{}, false }
 
 // Lookup implements Staged.
 func (d *coneDirectory) Lookup(name string) (Thing, Staged, bool, error) {

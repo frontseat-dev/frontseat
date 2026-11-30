@@ -1038,7 +1038,6 @@ func admit(found graph.Project, project *pluginv1.Project, generatesSources bool
 			Line:       requirement.GetOrigin().GetLine(),
 			Version:    requirement.GetVersion(),
 			Outside:    requirement.GetOutside(),
-			Direct:     requirement.GetDirect(),
 		})
 	}
 	out.Projects = append(out.Projects, found)

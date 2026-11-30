@@ -749,13 +749,6 @@ pub struct Requirement {
     /// project does not wait for the sibling.
     #[prost(bool, tag = "4")]
     pub outside: bool,
-    /// Direct says the project's own files name it, and it is not only
-    /// needed through another project: what the graph shows as the
-    /// project's own requirement. A Plan says each requirement of its
-    /// closure, direct or not. Analyze's are all direct, and one that says
-    /// so is refused: it is a Plan's to say.
-    #[prost(bool, tag = "5")]
-    pub direct: bool,
 }
 /// Origin is a place in a file of the repository.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

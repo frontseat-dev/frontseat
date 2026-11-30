@@ -83,36 +83,6 @@ func Pointed(actions []Action, entities []record.Located, targets, only []string
 	return out, nil
 }
 
-// Unbuilt refuses, by its own reason (EVALUATION_NOT_BUILT), a name of
-// only that is an evaluation's, by its name or its kind (evaluate,
-// evaluate/<piece>), and no action of the build's: an evaluation asks a
-// project's own tool what the project is made of, before it is planned,
-// and is no step of a build, so no build keeps it.
-func Unbuilt(actions, evaluations []Action, only []string) error {
-	if len(only) == 0 || len(evaluations) == 0 {
-		return nil
-	}
-	built := map[string]bool{}
-	for _, action := range actions {
-		if action.Built() {
-			built[action.Name()], built[kindOf(action.Name())] = true, true
-		}
-	}
-	for _, name := range only {
-		if built[name] {
-			continue
-		}
-		for _, evaluation := range evaluations {
-			if evaluation.Name() == name || kindOf(evaluation.Name()) == name {
-				return &model.Mistake{Rule: "plan/evaluation-not-built", Reason: "EVALUATION_NOT_BUILT",
-					Message: fmt.Sprintf("%s names an evaluation, which is no step of a build: it asks a project's own tool what the project is made of, and runs as the project is planned", name),
-					Help:    "Keep the actions of a name a build runs (frontseat query says a project's); an evaluation runs whenever a build reaches its project."}
-			}
-		}
-	}
-	return nil
-}
-
 // asked reports whether a run asked for these names is asked for an
 // action: by its own name, or by its kind, the part of its name before
 // the first slash, so that whoever asks for "test" is given every piece

@@ -70,9 +70,6 @@ func TestAnEvaluationIsHeldToWhatAnEvaluationIs(t *testing.T) {
 		"the whole repository given an action that is not observed": {func(p *pluginv1.Project) {
 			p.Actions[1].Observed = false
 		}, `the action compile is given the whole repository and is not observed`},
-		"a requirement Analyze says is direct": {func(p *pluginv1.Project) {
-			p.Requires[0].Direct = true
-		}, `it requires Lib, and says it is direct: that is a Plan's to say`},
 	} {
 		refusedAs(t, name, CheckAnalysis("dotnet", []string{"app"}, analysis(plain, c.project)), c.says)
 	}

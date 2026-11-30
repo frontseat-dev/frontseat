@@ -4,7 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
+	"strings"
 	"sync"
 	"testing"
 
@@ -133,11 +133,11 @@ func TestAKeptPlanIsGivenAgainWhileItsEvaluationsLeaveTheSame(t *testing.T) {
 	}
 }
 
-// A build asked to keep only an evaluation is refused by its own reason
-// before anything runs: the grid runs no evaluation for it. The control
-// is a build that keeps the compile, which runs the evaluation its plan
-// needs.
-func TestABuildOfOnlyAnEvaluationIsRefusedBeforeAnythingRuns(t *testing.T) {
+// A build asked to keep only an evaluation is refused as one asked to
+// keep a name no action has: an evaluation is no step of a build. The
+// control is a build that keeps the compile, which runs the evaluation
+// its plan needs.
+func TestABuildOfOnlyAnEvaluationIsRefusedAsNoActions(t *testing.T) {
 	plugins, root := evaluatingRoot(t)
 	for name, c := range map[string]struct {
 		only   string
@@ -147,10 +147,9 @@ func TestABuildOfOnlyAnEvaluationIsRefusedBeforeAnythingRuns(t *testing.T) {
 			grid := &printing{said: "build first.txt\n"}
 			engine := &retainedEngine{plugins: plugins, answers: &Answers{}, retention: RetentionLimits{Records: 1 << 20, WireBytes: 1 << 30}, grid: grid.run, root: "/slot/build/action/root"}
 			_, err := engine.operationSelected(t.Context(), retainedTake(t, &source.Keeper{}, root), typev1.Profile_PROFILE_DEVELOPMENT, []string{"app/"}, []string{c.only}, projectPlan, nil)
-			var mistake *model.Mistake
-			refused := errors.As(err, &mistake) && mistake.Reason == "EVALUATION_NOT_BUILT"
-			if refused != c.refuse || (c.refuse && grid.ran != 0) || (!c.refuse && (err != nil || grid.ran == 0)) {
-				t.Errorf("only %s: %v, the grid ran %d evaluations; want refused %v, with nothing run where refused", c.only, err, grid.ran, c.refuse)
+			refused := err != nil && strings.Contains(err.Error(), "no action is named evaluate")
+			if refused != c.refuse || (!c.refuse && (err != nil || grid.ran == 0)) {
+				t.Errorf("only %s: %v, the grid ran %d evaluations; want refused %v", c.only, err, grid.ran, c.refuse)
 			}
 		})
 	}
