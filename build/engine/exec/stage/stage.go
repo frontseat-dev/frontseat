@@ -185,6 +185,13 @@ func of(ctx context.Context, snapshot *source.Snapshot, action plan.Action, prov
 		}
 		written[at] = exec.Written{Content: file.GetContent(), Executable: file.GetExecutable()}
 	}
+	// An action given the whole of its repository is given its .git,
+	// made to hold no credential and run nothing (gitOf).
+	if action.GivenWholeRepository() && !action.IsShared() {
+		if inputs, err = gitOf(snapshot, action, inputs, written, copies); err != nil {
+			return exec.Action{}, fmt.Errorf("%s: its repository's .git: %w", action.Label, err)
+		}
+	}
 	// Nothing written is put where a file of the source is: one would
 	// replace the other without a word.
 	for _, input := range inputs {
