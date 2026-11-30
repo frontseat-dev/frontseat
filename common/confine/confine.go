@@ -549,9 +549,9 @@ func statOf(stat []byte) (state byte, parent, group, started int, ok bool) {
 type prepared struct {
 	root, program string
 	// heldTo is the root the action is held to, or empty.
-	heldTo string
-	command       []string
-	environment   []string
+	heldTo      string
+	command     []string
+	environment []string
 	// made are the directories the action keeps, made in its root once
 	// it is confined.
 	made []string

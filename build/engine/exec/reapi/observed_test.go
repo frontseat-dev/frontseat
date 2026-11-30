@@ -102,11 +102,11 @@ func TestAnObservedActionIsFoundByWhatItWasSeenToRead(t *testing.T) {
 		observed bool
 		found    bool
 	}{
-		"a file it did not read changed":           {"read", told, nil, true, true},
-		"a file it read changed":                   {"was", told, nil, true, false},
-		"its record says no program":               {"read", `{"recorder":"v1","program":"","directory":"."}`, nil, true, false},
-		"its record is of another recorder":        {"read", `{"recorder":"v2","program":"bin/compile","directory":"."}`, nil, true, false},
-		"its result names a file the grid lacks":   {"read", told, &repb.ActionResult{OutputFiles: []*repb.OutputFile{{Path: "out", Digest: &repb.Digest{Hash: hashOf("not held"), SizeBytes: 8}}}}, true, false},
+		"a file it did not read changed":          {"read", told, nil, true, true},
+		"a file it read changed":                  {"was", told, nil, true, false},
+		"its record says no program":              {"read", `{"recorder":"v1","program":"","directory":"."}`, nil, true, false},
+		"its record is of another recorder":       {"read", `{"recorder":"v2","program":"bin/compile","directory":"."}`, nil, true, false},
+		"its result names a file the grid lacks":  {"read", told, &repb.ActionResult{OutputFiles: []*repb.OutputFile{{Path: "out", Digest: &repb.Digest{Hash: hashOf("not held"), SizeBytes: 8}}}}, true, false},
 		"the control: the action is not observed": {"read", told, nil, false, false},
 	} {
 		t.Run(name, func(t *testing.T) {

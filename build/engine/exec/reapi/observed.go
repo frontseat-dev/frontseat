@@ -87,6 +87,15 @@ type memo struct {
 	directories map[digest.Digest]*repb.Directory
 }
 
+// keep keeps a thing in one of a memo's maps, its lock held: one that is
+// full is let go of whole first.
+func keep[K comparable, V any](kept *map[K]V, key K, value V) {
+	if *kept == nil || len(*kept) >= remembered {
+		*kept = make(map[K]V)
+	}
+	(*kept)[key] = value
+}
+
 // record is a record as it is held to a root: what was seen, or why it
 // is not believed.
 type record struct {
@@ -191,13 +200,7 @@ func (g *Grid) holdsOf(ctx context.Context, done *repb.ActionResult, root digest
 		}
 		kept = parsed(blob)
 		g.memo.Lock()
-		if len(g.memo.records) >= remembered {
-			g.memo.records = nil
-		}
-		if g.memo.records == nil {
-			g.memo.records = map[digest.Digest]record{}
-		}
-		g.memo.records[at] = kept
+		keep(&g.memo.records, at, kept)
 		g.memo.Unlock()
 	}
 	if kept.refused != nil {
@@ -212,13 +215,7 @@ func (g *Grid) holdsOf(ctx context.Context, done *repb.ActionResult, root digest
 		return false, err
 	}
 	g.memo.Lock()
-	if len(g.memo.verdicts) >= remembered {
-		g.memo.verdicts = nil
-	}
-	if g.memo.verdicts == nil {
-		g.memo.verdicts = map[[2]digest.Digest]bool{}
-	}
-	g.memo.verdicts[[2]digest.Digest{at, root}] = holds
+	keep(&g.memo.verdicts, [2]digest.Digest{at, root}, holds)
 	g.memo.Unlock()
 	return holds, nil
 }
@@ -400,13 +397,7 @@ func (s *stagedRoot) directory(at digest.Digest) (exec.Staged, error) {
 			return nil, err
 		}
 		s.grid.memo.Lock()
-		if len(s.grid.memo.directories) >= remembered {
-			s.grid.memo.directories = nil
-		}
-		if s.grid.memo.directories == nil {
-			s.grid.memo.directories = map[digest.Digest]*repb.Directory{}
-		}
-		s.grid.memo.directories[at] = read
+		keep(&s.grid.memo.directories, at, read)
 		s.grid.memo.Unlock()
 	}
 	return &stagedDirectory{root: s, at: at, read: read}, nil

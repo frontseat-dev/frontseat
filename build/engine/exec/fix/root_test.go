@@ -5,14 +5,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/frontseat-dev/frontseat/build/engine/engine/plan"
 	"github.com/frontseat-dev/frontseat/build/engine/engine/source/sourcetest"
 	"github.com/frontseat-dev/frontseat/build/engine/exec"
 	"github.com/frontseat-dev/frontseat/build/engine/exec/fix"
 	"github.com/frontseat-dev/frontseat/build/engine/exec/tools"
-	"github.com/frontseat-dev/frontseat/build/engine/model"
-	"github.com/frontseat-dev/frontseat/build/engine/pattern"
-	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 )
 
 // A fix runs where the daemon is, where no root is fixed: one whose
@@ -21,13 +17,7 @@ import (
 func TestAFixThatNamesTheGridsRootIsRefused(t *testing.T) {
 	fixed := func(arguments ...string) error {
 		snapshot := sourcetest.Taken(t, map[string]string{"app/f.txt": "before\n"})
-		action := plan.Action{
-			Label:       model.Label{Path: "app", Plugin: "custom", Name: "own"},
-			ProjectRoot: "app",
-			Sources:     []pattern.Group{{Directory: "app", Patterns: []string{"f.txt"}}},
-			Declared:    &pluginv1.Action{Name: "own", Kind: &pluginv1.Action_Check{Check: &pluginv1.Check{Fix: &pluginv1.Command{Arguments: arguments}, Rewrites: []string{"f.txt"}}}, Command: &pluginv1.Command{Arguments: []string{"true"}}},
-		}
-		_, err := fix.Runner{Tools: &tools.Provisioner{Root: exec.HeldRoot}, Kept: t.TempDir()}.Run(context.Background(), snapshot, action)
+		_, err := fix.Runner{Tools: &tools.Provisioner{Root: exec.HeldRoot}, Kept: t.TempDir()}.Run(context.Background(), snapshot, appFix(arguments...))
 		return err
 	}
 	if err := fixed("sh", "-c", "echo "+exec.HeldRoot+" > f.txt"); err == nil || !strings.Contains(err.Error(), exec.HeldRoot) {
