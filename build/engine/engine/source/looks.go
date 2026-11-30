@@ -91,6 +91,11 @@ type Looks struct {
 	tree   Tree
 	named  map[string][]string
 	beside []string
+	// dirs is, of each repository, the directories beneath it whose
+	// listing is held, every entry of each, files and directories alike,
+	// by its path and as it is and not where a link leads: the refs of
+	// its .git, so that a ref made where there was none is answered.
+	dirs map[string][]string
 	// lists is each directory beside whose listing is held, by how the
 	// names held of it end (Lists).
 	lists map[string]string
@@ -332,7 +337,7 @@ func (l *Looks) steady() bool { return !l.waits }
 // it, is not there: it looks otherwise than where it could be. It fails
 // only where the context ends.
 func (l *Looks) lookAt(ctx context.Context, now time.Time) (*Looks, error) {
-	seen := &Looks{at: now.UnixNano(), files: map[string]looked{}, links: map[string]looked{}, tree: l.tree, named: l.named, beside: l.beside, lists: l.lists, now: l.now}
+	seen := &Looks{at: now.UnixNano(), files: map[string]looked{}, links: map[string]looked{}, tree: l.tree, named: l.named, dirs: l.dirs, beside: l.beside, lists: l.lists, now: l.now}
 	for _, repository := range l.tree.Repositories() {
 		t, err := l.tree.list(ctx, repository, true)
 		if err := ctx.Err(); err != nil {
@@ -370,6 +375,30 @@ func (l *Looks) lookAt(ctx context.Context, now time.Time) (*Looks, error) {
 		if err == nil {
 			_ = root.Close()
 		}
+	}
+	for repository, directories := range l.dirs {
+		_, directory := l.tree.where(repository)
+		root, err := os.OpenRoot(directory)
+		if err != nil {
+			for _, listed := range directories {
+				seen.files[path.Join(repository, listed)] = unlooked
+			}
+			continue
+		}
+		for _, listed := range directories {
+			entries, err := fs.ReadDir(root.FS(), listed)
+			if err != nil {
+				seen.files[path.Join(repository, listed)] = unlooked
+				continue
+			}
+			for _, entry := range entries {
+				name := path.Join(listed, entry.Name())
+				if as, there := named(root.Lstat(filepath.FromSlash(name))); there {
+					seen.files[path.Join(repository, name)] = as
+				}
+			}
+		}
+		_ = root.Close()
 	}
 	for _, file := range l.beside {
 		if as, there := named(os.Stat(file)); there {
@@ -484,18 +513,44 @@ func (s *Snapshot) Looks(beside ...*Looks) *Looks {
 		}
 		// What version control says of the repository, as it looked when
 		// the run began, by name: what a run asked for of it by name
-		// stays as the run held it.
-		for name, as := range t.versioned {
+		// stays as the run held it. Each entry of a listing of refs is
+		// held as the listing found it, and a worktree's git directory,
+		// outside the repository, by its absolute paths.
+		g := t.versioned
+		for name, as := range g.files {
 			if t.asked(name) {
 				continue
 			}
 			l.named[repository] = append(l.named[repository], name)
 			l.files[path.Join(repository, name)] = as
 		}
-		for _, name := range t.unversioned {
+		for _, name := range g.absent {
 			if !t.asked(name) {
 				l.named[repository] = append(l.named[repository], name)
 			}
+		}
+		for name, as := range g.entries {
+			if !t.asked(name) {
+				l.files[path.Join(repository, name)] = as
+			}
+		}
+		if len(g.lists) > 0 {
+			if l.dirs == nil {
+				l.dirs = map[string][]string{}
+			}
+			l.dirs[repository] = g.lists
+		}
+		for file, as := range g.beside {
+			l.beside = append(l.beside, file)
+			l.files[file] = as
+		}
+		l.beside = append(l.beside, g.besideAbsent...)
+		maps.Copy(l.files, g.besideEntries)
+		for _, directory := range g.besideLists {
+			if l.lists == nil {
+				l.lists = map[string]string{}
+			}
+			l.lists[directory] = ""
 		}
 	}
 	s.mu.Unlock()
@@ -556,7 +611,7 @@ func (l *Looks) With(beside ...*Looks) *Looks {
 	of := &Looks{files: map[string]looked{}, links: map[string]looked{}}
 	if l != nil {
 		l.mu.Lock()
-		of.at, of.tree, of.named, of.doubted, of.now = l.at, l.tree, l.named, slices.Clone(l.doubted), l.now
+		of.at, of.tree, of.named, of.dirs, of.doubted, of.now = l.at, l.tree, l.named, l.dirs, slices.Clone(l.doubted), l.now
 		of.beside = slices.Clone(l.beside)
 		of.lists = maps.Clone(l.lists)
 		maps.Copy(of.files, l.files)

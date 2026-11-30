@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -84,13 +85,11 @@ type taken struct {
 	// ignores is what the repository's ignore file names.
 	ignores ignores
 	// versioned is how what the repository's version control says of it
-	// looked when the run began, where it is watched and its .git holds
-	// a HEAD: each of HEAD, the index, packed-refs and the refs by its
-	// path, and none of those that were not there. What is tracked is
-	// part of what a build reads (an action given the whole repository),
-	// so a wait is answered when any of it changes.
-	versioned   map[string]looked
-	unversioned []string
+	// looked when the run began, where it is watched and its .git holds,
+	// or names, a HEAD (gitLooks): what is tracked is part of what a
+	// build reads (an action given the whole repository), so a wait is
+	// answered when any of it changes.
+	versioned gitLooks
 }
 
 // held is what a file held.
@@ -154,7 +153,7 @@ func list(ctx context.Context, at, directory string, watched bool) (*taken, erro
 		return nil, err
 	}
 	if watched {
-		t.versioned, t.unversioned = versioned(root)
+		t.versioned = versioned(root, directory)
 	}
 	if ignoreFile != nil {
 		t.held[IgnoreFile] = *ignoreFile
@@ -1018,39 +1017,161 @@ func (u until) Read(p []byte) (int, error) {
 	return u.from.Read(p)
 }
 
-// versionedFiles are the files of a repository's .git that say what its
+// versionedFiles are the files of a git directory that say what its
 // version control holds, beside its refs: where HEAD stands, what is
-// tracked (the index) and the refs packed together.
-var versionedFiles = []string{".git/HEAD", ".git/index", ".git/packed-refs"}
+// tracked (the index) and the refs packed together. Of a worktree, HEAD
+// and the index are its own git directory's, and packed-refs and the
+// refs its common directory's.
+var versionedFiles = []string{"HEAD", "index", "packed-refs"}
 
-// versioned is how what a repository's version control says of it
-// looks, where its .git is a directory that holds a HEAD: each of
-// versionedFiles and each ref beneath .git/refs, by its path, and those
-// of versionedFiles that are not there. Nothing else of .git is looked
-// at: its config, hooks and logs are no part of what a build reads. A
-// ref made where there was none, and a worktree's .git, which is a file
-// naming a directory elsewhere, are not looked at.
-func versioned(root *os.Root) (map[string]looked, []string) {
-	if info, err := root.Stat(".git/HEAD"); err != nil || !info.Mode().IsRegular() {
-		return nil, nil
+// gitLooks is how what a repository's version control says of it looked:
+// of a checkout whose .git is a directory, each of versionedFiles there
+// by its path in the repository (files), those that were not there
+// (absent), and every directory beneath .git/refs (lists), each of
+// whose entries, files and directories alike, is held by its path in
+// the repository (entries), so that a ref made where there was none,
+// and a directory of refs made for one, are answered by the listing
+// that gains it. Of a worktree, whose .git is a file naming its git
+// directory elsewhere, the same of that directory and of the common
+// directory its commondir names, by their absolute paths (beside,
+// besideAbsent, besideLists, besideEntries): no repository's root
+// reaches them. Nothing else of a git directory is looked at: its
+// config, hooks and logs are no part of what a build reads.
+type gitLooks struct {
+	files   map[string]looked
+	absent  []string
+	lists   []string
+	entries map[string]looked
+
+	beside        map[string]looked
+	besideAbsent  []string
+	besideLists   []string
+	besideEntries map[string]looked
+}
+
+// versioned is how what a repository's version control says of it looks
+// (gitLooks), where its .git is a directory that holds a HEAD, or a file
+// naming one that does; nothing where it is neither. directory is where
+// the repository's files are, root opened over it.
+func versioned(root *os.Root, directory string) gitLooks {
+	info, err := root.Lstat(".git")
+	switch {
+	case err != nil:
+		return gitLooks{}
+	case info.IsDir():
+		return ownGit(root)
+	case info.Mode().IsRegular():
+		return worktreeGit(root, directory)
 	}
-	seen := map[string]looked{}
-	var absent []string
+	return gitLooks{}
+}
+
+// ownGit is gitLooks of a .git directory, through the repository's root.
+func ownGit(root *os.Root) gitLooks {
+	if info, err := root.Stat(".git/HEAD"); err != nil || !info.Mode().IsRegular() {
+		return gitLooks{}
+	}
+	g := gitLooks{files: map[string]looked{}, entries: map[string]looked{}}
 	for _, name := range versionedFiles {
-		if as, there := named(root.Stat(filepath.FromSlash(name))); there {
-			seen[name] = as
+		at := path.Join(".git", name)
+		if as, there := named(root.Stat(filepath.FromSlash(at))); there {
+			g.files[at] = as
 		} else {
-			absent = append(absent, name)
+			g.absent = append(g.absent, at)
 		}
 	}
-	_ = fs.WalkDir(root.FS(), ".git/refs", func(at string, entry fs.DirEntry, err error) error {
-		if err != nil || entry.IsDir() {
+	g.lists = listedBeneath(root, ".git/refs", ".git/refs", g.entries)
+	return g
+}
+
+// worktreeGit is gitLooks of a worktree's .git file, which names its git
+// directory, by absolute paths: its HEAD and index, and its common
+// directory's packed-refs and refs (commondir, where it says one; its
+// own directory where it does not), and a refs directory of its own
+// where it has one.
+func worktreeGit(root *os.Root, directory string) gitLooks {
+	said, err := root.ReadFile(".git")
+	if err != nil {
+		return gitLooks{}
+	}
+	told, ok := strings.CutPrefix(strings.TrimSpace(string(said)), "gitdir:")
+	if !ok {
+		return gitLooks{}
+	}
+	gitdir := resolved(filepath.ToSlash(directory), strings.TrimSpace(told))
+	if info, err := os.Stat(filepath.FromSlash(path.Join(gitdir, "HEAD"))); err != nil || !info.Mode().IsRegular() {
+		return gitLooks{}
+	}
+	common := gitdir
+	if said, err := os.ReadFile(filepath.FromSlash(path.Join(gitdir, "commondir"))); err == nil {
+		common = resolved(gitdir, strings.TrimSpace(string(said)))
+	}
+	g := gitLooks{beside: map[string]looked{}, besideEntries: map[string]looked{}}
+	for _, at := range []string{path.Join(gitdir, "HEAD"), path.Join(gitdir, "index"), path.Join(common, "packed-refs")} {
+		file := filepath.FromSlash(at)
+		if as, there := named(os.Stat(file)); there {
+			g.beside[file] = as
+		} else {
+			g.besideAbsent = append(g.besideAbsent, file)
+		}
+	}
+	refs := []string{path.Join(common, "refs")}
+	if gitdir != common {
+		refs = append(refs, path.Join(gitdir, "refs"))
+	}
+	for _, at := range refs {
+		opened, err := os.OpenRoot(filepath.FromSlash(at))
+		if err != nil {
+			continue
+		}
+		within := map[string]looked{}
+		g.besideLists = append(g.besideLists, listedBeneath(opened, ".", filepath.FromSlash(at), within)...)
+		maps.Copy(g.besideEntries, within)
+		_ = opened.Close()
+	}
+	return g
+}
+
+// listedBeneath lists, through a root, a directory and every directory
+// beneath it, not following links, and holds how each entry of each
+// looks (Lstat) in entries by its name: from, joined with its path
+// beneath the directory, as is each directory listed, which it returns.
+// What cannot be listed is not.
+func listedBeneath(root *os.Root, directory, from string, entries map[string]looked) []string {
+	var lists []string
+	_ = fs.WalkDir(root.FS(), directory, func(at string, entry fs.DirEntry, err error) error {
+		if err != nil {
 			return nil
 		}
-		if as, there := named(root.Stat(filepath.FromSlash(at))); there {
-			seen[at] = as
+		name := joined(from, directory, at)
+		if at != directory {
+			if as, there := named(root.Lstat(filepath.FromSlash(at))); there {
+				entries[name] = as
+			}
+		}
+		if entry.IsDir() {
+			lists = append(lists, name)
 		}
 		return nil
 	})
-	return seen, absent
+	return lists
+}
+
+// joined is a path beneath a directory, named from from: the directory's
+// name for itself.
+func joined(from, directory, at string) string {
+	rel := at
+	switch {
+	case at == directory:
+		rel = ""
+	case directory != ".":
+		rel = strings.TrimPrefix(at, directory+"/")
+	}
+	if rel == "" {
+		return from
+	}
+	if strings.HasPrefix(from, "/") || filepath.IsAbs(from) {
+		return filepath.Join(from, filepath.FromSlash(rel))
+	}
+	return path.Join(from, rel)
 }
