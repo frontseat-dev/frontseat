@@ -94,6 +94,9 @@ func (p *retainedEngine) planEvaluations(ctx context.Context, src Source, result
 		}
 	}
 	if build {
+		if err := plan.Unbuilt(e.Actions, e.Evaluations, only); err != nil {
+			return retainedResult{}, nil, false, err
+		}
 		actions, asked, err := plan.Of(e.Actions, e.Entities, targets, only)
 		if err != nil {
 			return retainedResult{}, nil, false, err
