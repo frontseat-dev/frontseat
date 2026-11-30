@@ -482,6 +482,21 @@ func (s *Snapshot) Looks(beside ...*Looks) *Looks {
 			l.named[repository] = append(l.named[repository], name)
 			l.files[path.Join(repository, name)] = as
 		}
+		// What version control says of the repository, as it looked when
+		// the run began, by name: what a run asked for of it by name
+		// stays as the run held it.
+		for name, as := range t.versioned {
+			if t.asked(name) {
+				continue
+			}
+			l.named[repository] = append(l.named[repository], name)
+			l.files[path.Join(repository, name)] = as
+		}
+		for _, name := range t.unversioned {
+			if !t.asked(name) {
+				l.named[repository] = append(l.named[repository], name)
+			}
+		}
 	}
 	s.mu.Unlock()
 	sort.Strings(l.doubted)
@@ -901,4 +916,12 @@ func (as readAs) open() (*os.File, fs.FileInfo, error) {
 	}
 	defer root.Close()
 	return opened(root, as.name)
+}
+
+// asked says whether the run asked for a file of the repository by name:
+// read it, found it not there, or could not read it.
+func (t *taken) asked(name string) bool {
+	_, held := t.held[name]
+	_, unread := t.unread[name]
+	return held || unread || t.absent[name]
 }

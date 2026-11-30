@@ -83,6 +83,14 @@ type taken struct {
 	unread map[string]looked
 	// ignores is what the repository's ignore file names.
 	ignores ignores
+	// versioned is how what the repository's version control says of it
+	// looked when the run began, where it is watched and its .git holds
+	// a HEAD: each of HEAD, the index, packed-refs and the refs by its
+	// path, and none of those that were not there. What is tracked is
+	// part of what a build reads (an action given the whole repository),
+	// so a wait is answered when any of it changes.
+	versioned   map[string]looked
+	unversioned []string
 }
 
 // held is what a file held.
@@ -144,6 +152,9 @@ func list(ctx context.Context, at, directory string, watched bool) (*taken, erro
 	var ignoreFile *kept
 	if t.ignores, ignoreFile, err = readIgnores(root); err != nil {
 		return nil, err
+	}
+	if watched {
+		t.versioned, t.unversioned = versioned(root)
 	}
 	if ignoreFile != nil {
 		t.held[IgnoreFile] = *ignoreFile
@@ -1005,4 +1016,41 @@ func (u until) Read(p []byte) (int, error) {
 		return 0, err
 	}
 	return u.from.Read(p)
+}
+
+// versionedFiles are the files of a repository's .git that say what its
+// version control holds, beside its refs: where HEAD stands, what is
+// tracked (the index) and the refs packed together.
+var versionedFiles = []string{".git/HEAD", ".git/index", ".git/packed-refs"}
+
+// versioned is how what a repository's version control says of it
+// looks, where its .git is a directory that holds a HEAD: each of
+// versionedFiles and each ref beneath .git/refs, by its path, and those
+// of versionedFiles that are not there. Nothing else of .git is looked
+// at: its config, hooks and logs are no part of what a build reads. A
+// ref made where there was none, and a worktree's .git, which is a file
+// naming a directory elsewhere, are not looked at.
+func versioned(root *os.Root) (map[string]looked, []string) {
+	if info, err := root.Stat(".git/HEAD"); err != nil || !info.Mode().IsRegular() {
+		return nil, nil
+	}
+	seen := map[string]looked{}
+	var absent []string
+	for _, name := range versionedFiles {
+		if as, there := named(root.Stat(filepath.FromSlash(name))); there {
+			seen[name] = as
+		} else {
+			absent = append(absent, name)
+		}
+	}
+	_ = fs.WalkDir(root.FS(), ".git/refs", func(at string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return nil
+		}
+		if as, there := named(root.Stat(filepath.FromSlash(at))); there {
+			seen[at] = as
+		}
+		return nil
+	})
+	return seen, absent
 }
