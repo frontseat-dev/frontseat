@@ -1,0 +1,118 @@
+package evaluate
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"sync"
+	"testing"
+
+	"github.com/frontseat-dev/frontseat/build/engine/engine/plan"
+	"github.com/frontseat-dev/frontseat/build/engine/engine/source"
+	"github.com/frontseat-dev/frontseat/build/engine/model"
+	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
+	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
+	"github.com/frontseat-dev/frontseat/testsupport/testmodule"
+)
+
+// evaluatingLoaded is the SDK's example of a plugin that plans a project
+// from what its own tool says of it, compiled once.
+var evaluatingLoaded = sync.OnceValues(func() ([]*pluginhost.Plugin, error) {
+	host, err := pluginhost.New(context.Background())
+	if err != nil {
+		return nil, err
+	}
+	module, err := testmodule.SDKExample("evaluating")
+	if err != nil {
+		return nil, err
+	}
+	plugin, err := host.Load(context.Background(), module)
+	if err != nil {
+		return nil, err
+	}
+	return []*pluginhost.Plugin{plugin}, nil
+})
+
+// printing is a grid whose evaluations print what it says (said), each
+// time it is asked, and that counts the evaluations it ran.
+type printing struct {
+	mu   sync.Mutex
+	said string
+	ran  int
+}
+
+func (g *printing) run(_ context.Context, _ Source, _, evaluations []plan.Action) map[model.Label]Evaluated {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	out := map[model.Label]Evaluated{}
+	for _, evaluation := range evaluations {
+		g.ran++
+		sum := sha256.Sum256([]byte(g.said))
+		out[evaluation.Label] = Evaluated{Content: []byte(g.said), SHA256: hex.EncodeToString(sum[:])}
+	}
+	return out
+}
+
+// A session keeps what it planned of a workspace whose projects have
+// evaluations, and gives it again for the same request while each
+// evaluation, run again, leaves the same and nothing the plan read
+// changed: the Plan is not asked again. Where an evaluation leaves
+// something else, the project is planned again from it. The control is
+// a session that keeps nothing (its limits zero), which plans every
+// request anew.
+func TestAKeptPlanIsGivenAgainWhileItsEvaluationsLeaveTheSame(t *testing.T) {
+	plugins, err := evaluatingLoaded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		limits RetentionLimits
+		kept   bool
+	}{
+		"kept":                                 {RetentionLimits{Records: 1 << 20, WireBytes: 1 << 30}, true},
+		"the control: a session keeps nothing": {RetentionLimits{}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			retainedWrite(t, root, "frontseat.yaml", "plugins: {evaluating: {}}\n")
+			retainedWrite(t, root, "app/evaluating.txt", "build first.txt\n")
+			retainedWrite(t, root, "app/first.txt", "first\n")
+			retainedWrite(t, root, "app/second.txt", "second\n")
+			grid := &printing{said: "build first.txt\n"}
+			engine := &retainedEngine{plugins: plugins, answers: &Answers{}, retention: c.limits, grid: grid.run, root: "/slot/build/action/root"}
+			files := &source.Keeper{}
+			planned := func() (projectionResult, int) {
+				t.Helper()
+				before := engine.plans
+				out, err := engine.operationSelected(t.Context(), retainedTake(t, files, root), typev1.Profile_PROFILE_DEVELOPMENT, []string{"app/"}, nil, projectPlan, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return out, engine.plans - before
+			}
+			compiles := func(out projectionResult) string {
+				for _, action := range out.plan.Needed {
+					if action.Label.Name == "evaluating.compile" || action.Name() == "compile" {
+						return action.Declared.GetCommand().GetArguments()[len(action.Declared.GetCommand().GetArguments())-1]
+					}
+				}
+				return ""
+			}
+			if first, plans := planned(); plans != 1 || compiles(first) != "first.txt" {
+				t.Fatalf("the first request made %d plans, compiling %q; want one, compiling first.txt", plans, compiles(first))
+			}
+			again, plans := planned()
+			if got := again.work.PlanRetained; got != c.kept || (plans == 0) != c.kept {
+				t.Errorf("the same request again: plan kept %v, %d plans made; want kept %v", got, plans, c.kept)
+			}
+			if grid.ran != 2 {
+				t.Errorf("the grid ran %d evaluations, want the first and the one run again to hold what was kept to it", grid.ran)
+			}
+			grid.said = "build second.txt\n"
+			moved, plans := planned()
+			if moved.work.PlanRetained || plans != 1 || compiles(moved) != "second.txt" {
+				t.Errorf("with the evaluation leaving something else: plan kept %v, %d plans, compiling %q; want it planned again, compiling second.txt", moved.work.PlanRetained, plans, compiles(moved))
+			}
+		})
+	}
+}
