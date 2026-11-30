@@ -3,8 +3,10 @@ package source_test
 import (
 	"context"
 	"errors"
+	"github.com/frontseat-dev/frontseat/testsupport/testbudget"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/frontseat-dev/frontseat/build/engine/engine/source"
 	"github.com/frontseat-dev/frontseat/testsupport/testfiles"
@@ -82,4 +84,53 @@ func TestWhatVersionControlFailsToSayFailsTheRunAndIsAskedAgain(t *testing.T) {
 	if _, err := other.Tracked(t.Context(), "", "a.txt"); !errors.Is(err, source.ErrUnversioned) {
 		t.Errorf("a repository version control says is none is told as %v, want unversioned", err)
 	}
+}
+
+// answering is a version control that answers at once, as one whose
+// answer is kept would.
+type answering struct{}
+
+func (answering) Tracked(context.Context, string) ([]string, error) { return []string{"a"}, nil }
+func (answering) Ignored(context.Context, string) ([]string, error) { return nil, nil }
+func (answering) Staged(context.Context, string) (map[string][]byte, []string, string, []string, error) {
+	return nil, nil, "", nil, nil
+}
+
+// BenchmarkAskingVersionControlAgain is what a run of a repository of a
+// thousand files, whose .git is as it was, costs to be told what its
+// version control said before: how its .git is, read once a run, and
+// what it listed, against what is kept. Taking the snapshot is not
+// measured.
+func BenchmarkAskingVersionControlAgain(b *testing.B) {
+	root := thousandFiles(b)
+	index := make([]byte, 64<<10)
+	testfiles.Tree(b, root, map[string]string{".git/HEAD": "ref: refs/heads/main\n", ".git/index": string(index), ".git/refs/heads/main": "1111\n", ".git/refs/tags/v1": "2222\n", ".git/info/exclude": "out/\n"})
+	keeper := &source.Keeper{Versions: answering{}}
+	tree := source.Tree{Root: root, Paths: map[string]string{"": "."}}
+	ctx := context.Background()
+	b.ReportAllocs()
+	for b.Loop() {
+		b.StopTimer()
+		snapshot, err := keeper.TakeUnwatched(ctx, tree)
+		if err != nil {
+			b.Fatal(err)
+		}
+		b.StartTimer()
+		if _, err := snapshot.Ignored(ctx, ""); err != nil {
+			b.Fatal(err)
+		}
+		if _, err := snapshot.Tracked(ctx, "", "module000/file0.go"); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+// Measured 2026-11-30 on an Apple M-series laptop, three runs of
+// `go test -run '^$' -bench BenchmarkAskingVersionControlAgain
+// -benchtime 200x -count 3 ./engine/source/`: 169 to 172 µs and 100
+// allocations, a .git of a 64 KiB index read and the listing of a
+// thousand files hashed. The time allowed is ten times that, the
+// allocations a tenth more.
+func TestBudgetOfAskingVersionControlAgain(t *testing.T) {
+	testbudget.Hold(t, testbudget.Budget{Time: 1700 * time.Microsecond, Allocs: 110}, BenchmarkAskingVersionControlAgain)
 }

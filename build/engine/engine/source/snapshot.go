@@ -354,14 +354,17 @@ func (s *Snapshot) Within(_ context.Context, repository, directory string, patte
 // Keeping each literal directory apart from its patterns prevents directory
 // names containing glob characters from selecting a neighbour's files.
 func (s *Snapshot) Select(ctx context.Context, repository string, groups []pattern.Group) ([]string, error) {
-	if len(groups) == 1 {
-		return s.Within(ctx, repository, groups[0].Directory, groups[0].Patterns)
-	}
 	var out []string
 	for _, group := range groups {
 		files, err := s.Within(ctx, repository, group.Directory, group.Patterns)
 		if err != nil {
 			return nil, err
+		}
+		if len(group.Except) > 0 {
+			files = slices.DeleteFunc(files, group.Excepts)
+		}
+		if len(groups) == 1 {
+			return files, nil
 		}
 		out = append(out, files...)
 	}

@@ -123,6 +123,15 @@ func (s *Session) Facts(ctx context.Context) (Evaluation, error) {
 	return out.facts, err
 }
 
+// Planned returns the facts of the whole workspace as a build of all of
+// it plans them, kept as a build's are: each project with an evaluation
+// planned from what it left, run on the grid, and an evaluation that
+// fails failing it. A release plans from it.
+func (s *Session) Planned(ctx context.Context) (Evaluation, error) {
+	out, err := s.operation(ctx, projectPlanned)
+	return out.facts, err
+}
+
 // Build plans from the caller's run-owned snapshot, which execution continues
 // to use after this method returns. Source acquisition belongs to run lifetime.
 // No mutable retained value or snapshot escapes from the engine.

@@ -7,6 +7,7 @@
 package pattern
 
 import (
+	"slices"
 	"path"
 	"path/filepath"
 	"sort"
@@ -122,10 +123,22 @@ type Group struct {
 	Patterns  []string
 	Generated []Selection
 	Committed bool
+	// Except are files, by their paths relative to the repository and
+	// sorted, the group does not select whatever its patterns say: a set
+	// left out as it is, which costs a lookup however many it holds.
+	Except []string
 }
 
 // Accepts reports whether this group selects a repository-relative file.
-func (g Group) Accepts(file string) bool { return Within(g.Directory, file, g.Patterns) }
+func (g Group) Accepts(file string) bool {
+	return !g.Excepts(file) && Within(g.Directory, file, g.Patterns)
+}
+
+// Excepts reports whether a file is one the group leaves out as it is.
+func (g Group) Excepts(file string) bool {
+	_, found := slices.BinarySearch(g.Except, file)
+	return found
+}
 
 // Accepts reports whether all the scopes accept a relative path.
 func (s Selection) Accepts(file string) bool {

@@ -415,7 +415,7 @@ func givenKey(evaluation plan.Action) string {
 	var b strings.Builder
 	b.Write(encoded)
 	for _, group := range evaluation.Sources {
-		fmt.Fprintf(&b, "\x00%s\x00%s", group.Directory, strings.Join(group.Patterns, "\x00"))
+		fmt.Fprintf(&b, "\x00%s\x00%s\x00\x00%s", group.Directory, strings.Join(group.Patterns, "\x00"), strings.Join(group.Except, "\x00"))
 	}
 	return b.String()
 }

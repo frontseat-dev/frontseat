@@ -18,6 +18,10 @@ const (
 	projectProjects projectionKind = iota + 1
 	projectPlan
 	projectFacts
+	// projectPlanned is the facts of the whole workspace as a build of it
+	// plans them: each project with an evaluation planned from what it
+	// left, an evaluation that fails failing it.
+	projectPlanned
 )
 
 // Work belongs to one operation, never to a retained evaluation. Counters are

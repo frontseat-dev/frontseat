@@ -110,28 +110,36 @@ func wholeOf(ctx context.Context, src Source, repository string, out *Evaluation
 // out, exclude and more each excluded by the rule above.
 func (w *wholeRepository) group(exclude ...[]string) pattern.Group {
 	patterns := []string{"**", "!.frontseat/**", "!.frontseat"}
+	var except []string
 	for _, ignored := range w.ignored {
 		if directory, is := strings.CutSuffix(ignored, "/"); is {
 			patterns = append(patterns, "!"+literal(directory)+"/**")
 			continue
 		}
-		patterns = append(patterns, "!"+literal(ignored))
+		except = append(except, ignored)
 	}
 	for _, place := range slices.Concat(w.left, w.generated) {
 		patterns = append(patterns, "!"+literal(place), "!"+literal(place)+"/**")
 	}
 	for _, directories := range exclude {
 		for _, directory := range directories {
-			patterns = append(patterns, w.excluded(directory)...)
+			whole, files := w.excluded(directory)
+			if whole {
+				patterns = append(patterns, "!"+literal(directory)+"/**")
+			}
+			except = append(except, files...)
 		}
 	}
-	return pattern.Group{Patterns: patterns}
+	slices.Sort(except)
+	return pattern.Group{Patterns: patterns, Except: slices.Compact(except)}
 }
 
 // excluded leaves out what is beneath a directory and not tracked: the
 // directory whole where nothing there is tracked, or where what is
-// tracked cannot be told, and otherwise each file that is not.
-func (w *wholeRepository) excluded(directory string) []string {
+// tracked cannot be told, and otherwise each file that is not, as a set
+// (pattern.Group.Except), so that what is left out costs a lookup
+// however many files it holds.
+func (w *wholeRepository) excluded(directory string) (whole bool, files []string) {
 	beneath := w.beneath(directory)
 	var untracked []string
 	for _, file := range beneath {
@@ -140,13 +148,9 @@ func (w *wholeRepository) excluded(directory string) []string {
 		}
 	}
 	if !w.tracking || len(untracked) == len(beneath) {
-		return []string{"!" + literal(directory) + "/**"}
+		return true, nil
 	}
-	out := make([]string, 0, len(untracked))
-	for _, file := range untracked {
-		out = append(out, "!"+literal(file))
-	}
-	return out
+	return false, untracked
 }
 
 // beneath are the files listed beneath a directory, sorted.
