@@ -190,3 +190,40 @@ func TestWhereAnActionRunsIsWhatTheRunnerChecked(t *testing.T) {
 		t.Error("an action whose directory is reached through a link ran")
 	}
 }
+
+// An action held to a root has one temporary directory of its worker,
+// emptied before it runs: a runner that cannot empty it runs nothing, and
+// says so by the directory, so no action reads what another left. The
+// control is a leftover it can remove, after which the action runs.
+func TestTheRunnerRunsNothingWhereItCannotEmptyTheTemporaryDirectory(t *testing.T) {
+	r, confiner := runningOn(t)
+	if os.Geteuid() == 0 {
+		t.Skip("root removes what a mode keeps from others, so nothing here is left")
+	}
+	left := filepath.Join(r.Temporaries, confine.TemporaryPrefix+"left", "kept")
+	if err := os.MkdirAll(left, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(left, "file"), []byte("another action's"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run := func() error {
+		_, err := r.Run(context.Background(), &bbrunner.RunRequest{
+			Arguments: []string{confiner, "{}", ".", "/bin/true"}, InputRootDirectory: "x/root", StdoutPath: "x/out", StderrPath: "x/err",
+		})
+		return err
+	}
+	if err := os.Chmod(left, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(left, 0o755) })
+	if err := run(); err == nil || !strings.Contains(err.Error(), r.Temporaries) {
+		t.Errorf("an action ran where another's file was left in the temporary directory: %v, want it refused naming the directory", err)
+	}
+	if err := os.Chmod(left, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(); err != nil {
+		t.Errorf("the control: an action was refused where what was left could be removed: %v", err)
+	}
+}

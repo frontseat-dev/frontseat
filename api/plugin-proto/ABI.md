@@ -21,7 +21,7 @@ or host imports of its own.
 
 | Export | Signature | What it does |
 |---|---|---|
-| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 26. |
+| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 27. |
 | `frontseat_alloc` | `(size: i32) -> i32` | Returns the address of `size` bytes the host may write to. |
 | `frontseat_free` | `(ptr: i32, size: i32)` | Gives back what `frontseat_alloc` returned. |
 | `frontseat_call` | `(ptr: i32, size: i32) -> i64` | Takes a serialized `Call`, returns a serialized `Reply`. |
@@ -41,6 +41,7 @@ lower case:
 |---|---|---|
 | `read` | `ReadRequest` | `ReadResponse` |
 | `glob` | `GlobRequest` | `GlobResponse` |
+| `readevaluation` | `ReadEvaluationRequest` | `ReadEvaluationResponse` |
 
 Each has the signature `(ptr: i32, size: i32) -> i64`: a serialized request
 in, a serialized response out, written by the host into memory it took
@@ -73,8 +74,9 @@ and patterns when deciding whether a previously computed answer still holds.
 2. It writes it into the module and calls `frontseat_call`.
 3. The module answers with a `Reply`: the response or a `google.rpc.Status`
    failure. A method it does not serve returns `UNIMPLEMENTED` for the
-   method's own reason: `REPORT_NOT_SERVED`, `RECONCILE_NOT_SERVED` and
-   `SERVICE_NOT_SERVED`, the method's name in capitals;
+   method's own reason: `PLAN_NOT_SERVED`, `REPORT_NOT_SERVED`,
+   `RECONCILE_NOT_SERVED` and `SERVICE_NOT_SERVED`, the method's name in
+   capitals;
    `BRANCHING_STRATEGY_NOT_SERVED` for `Branch` and
    `VERSIONING_STRATEGY_NOT_SERVED` for `Version`, the kind of strategy.
    The same reason answers a strategy or a service the plugin does not
@@ -84,8 +86,8 @@ and patterns when deciding whether a previously computed answer still holds.
    SDK answers a method it does not know `UNIMPLEMENTED` for the reason
    `METHOD_NOT_SERVED`, which the host reads alike.
 
-The methods are `Describe`, `Analyze`, `Arrange`, `Report`, `Reconcile`,
-`Service`, `Branch` and `Version`. `Analyze` is told, beside its roots,
+The methods are `Describe`, `Analyze`, `Plan`, `Arrange`, `Report`,
+`Reconcile`, `Service`, `Branch` and `Version`. `Analyze` is told, beside its roots,
 the files the plugin's interests selected directly in them (`matched`):
 a plugin learns from them whether a file it looks for is at a root
 without reading it, and a file read by name, there or not, is asked of
@@ -100,6 +102,35 @@ grid. What a check's fix may change is declared on the action
 (`rewrites`); the fix runs where the checkout is, over a copy, and the
 host compares the copy with what the run read. A plugin writes nothing
 itself.
+
+A plugin runs nothing itself, while it analyzes or ever. An action may
+be observed (`Action.observed`): its inputs say what is staged for it,
+the whole repository among them, and it is kept by what the worker saw
+it touch of that (files by content, names looked for and not there,
+directories by what they list, links by where they lead), found again
+among what the grid kept of the same command and platform; it is sent
+only to a worker that sees what it touches, and refused where none can. Where only a
+project's own tool can say what the project is made of (MSBuild, Maven),
+`Analyze` declares an evaluation (`Action.evaluate`), always observed,
+which may cover other projects of the plugin's (`Evaluate.covers`, a
+Maven reactor) and leaves one file for each project it covers, or what
+it printed (`Evaluate.stdout`). An observed action, and one that names
+the root, runs at one fixed root and temporary directory (`Context.root`,
+`Context.temporary`), part of its key and checked by the confiner, so what an evaluation leaves names paths beneath that
+root and is the same wherever it runs. Once the evaluations
+that cover a project have run, the host asks `Plan` of the project with
+its file's sha256 and size; the plugin reads the file through the host
+(`readevaluation`, in runs of at most 4 MiB of a file of at most 64 MiB,
+as a module has 256 MiB of memory in all). `Plan` answers the project's further
+actions (further evaluations among them, round after round until none
+is new), and,
+where it says them, the whole of what it provides and its whole resolved
+closure of requirements, in place of what `Analyze` said; it finds no
+project and no entity. A build evaluates the projects it was pointed at,
+then those they need, until nothing new is reached; a plugin whose
+Plan may provide coordinates its Analyze did not says of which
+ecosystems (`DescribeResponse.plan_provides`). An action's arguments
+name the fixed root plainly where its tool needs it.
 
 The shared SDK encodes each failure with `google.rpc.ErrorInfo` and
 `frontseat.type.v1alpha1.Diagnostic`. The reason is upper snake case in the

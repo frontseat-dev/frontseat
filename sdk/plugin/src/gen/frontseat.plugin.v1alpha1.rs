@@ -37,6 +37,31 @@ pub mod reply {
         Error(super::super::super::super::google::rpc::Status),
     }
 }
+/// ReadEvaluationRequest names a run of the file an evaluation left.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ReadEvaluationRequest {
+    /// Sha256 is its digest, as the Plan request names it.
+    #[prost(string, tag = "1")]
+    pub sha256: ::prost::alloc::string::String,
+    /// Offset is where the run starts, in bytes from the file's start.
+    #[prost(uint64, tag = "2")]
+    pub offset: u64,
+    /// Length is how many bytes the plugin takes, more than none and at
+    /// most 4 MiB (4194304); zero is 4 MiB. A plugin reads a file of up to
+    /// 64 MiB in runs, as it parses it: a module has 256 MiB of memory in
+    /// all, so one that holds a whole file and what it parses of it at once
+    /// may run out of it.
+    #[prost(uint32, tag = "3")]
+    pub length: u32,
+}
+/// ReadEvaluationResponse is a run of the file an evaluation left.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ReadEvaluationResponse {
+    /// Content is the bytes of the run: fewer than asked only at the
+    /// file's end, none past it.
+    #[prost(bytes = "vec", tag = "1")]
+    pub content: ::prost::alloc::vec::Vec<u8>,
+}
 /// ReadRequest names a file of the repository.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ReadRequest {
@@ -271,6 +296,39 @@ pub struct Context {
     /// makes nothing of them.
     #[prost(string, repeated, tag = "4")]
     pub platforms: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// Root is the absolute directory an action on the grid runs at, where
+    /// it is held to one ("/slot/build/action/root"): its repository's files
+    /// at the top. An observed action is held to it, and so is one whose
+    /// arguments or environment hold it, as the host sees: such an action's
+    /// platform says it, which is part of its key, so a grid whose root
+    /// changes serves nothing made at another, and the confiner refuses to
+    /// run it anywhere else, so the root a key says is the root the worker
+    /// ran it at. Every other action runs and is keyed as before, wherever
+    /// its worker puts it. A plugin names the root plainly where its tool
+    /// needs where it runs, and where it reads what an evaluation left,
+    /// which names paths beneath it, it says each relative to the
+    /// repository.
+    ///
+    /// A test given services runs in a build directory of its own, by a
+    /// name of its own, so that two run at once: it is held to no root, and
+    /// one whose arguments or environment name this root is refused by
+    /// name. So are a check whose fix names it, a program and what
+    /// publishes, which run where the daemon is.
+    ///
+    /// A worker runs one action at a time in its build directory, and ends
+    /// everything an action started before what it left is kept and before
+    /// the next action, so nothing of one action reaches another's tree.
+    /// The grids that build main and the branches hold their actions to the
+    /// same root, and their observing workers serve the same observe
+    /// property, so what one kept is what the other would make.
+    #[prost(string, tag = "5")]
+    pub root: ::prost::alloc::string::String,
+    /// Temporary is the absolute directory an action held to the root has as
+    /// its temporary directory (TMPDIR): one fixed directory of each worker,
+    /// emptied before each action, beside the root and not beneath it. A
+    /// worker that cannot empty it runs nothing.
+    #[prost(string, tag = "6")]
+    pub temporary: ::prost::alloc::string::String,
 }
 /// OptionDeclaration is an option a plugin takes: something a repository, or an
 /// entity, may set of how the plugin builds. The host checks what is set
@@ -371,7 +429,9 @@ pub struct DescribeResponse {
     /// Generates_sources says Analyze declares generated source regions from
     /// committed manifests. The host asks these plugins before other plugins and
     /// refuses discovery that reads any generated region. No action runs during
-    /// analysis; generated files cannot supply analysis metadata.
+    /// analysis; generated files cannot supply analysis metadata. An
+    /// evaluation (Evaluate) runs after analysis, and reads no generated
+    /// file either: what it reads is the repository, and what a fetch left.
     #[prost(bool, tag = "4")]
     pub generates_sources: bool,
     /// Release is what it serves of releasing; unset, nothing.
@@ -382,6 +442,13 @@ pub struct DescribeResponse {
     /// host refuses a name two plugins of a repository claim.
     #[prost(string, repeated, tag = "6")]
     pub services: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// Plan_provides are the ecosystems ("maven", "nuget") whose coordinates
+    /// its Plan may say a project provides where its Analyze did not, as a
+    /// Maven module's coordinate its parent gives. A requirement of such a
+    /// coordinate that nothing planned provides has the projects of the
+    /// plugins that name its ecosystem here evaluated (Plan), and no others.
+    #[prost(string, repeated, tag = "7")]
+    pub plan_provides: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// ServiceRequest asks how a service of a name the plugin claims is
 /// started.
@@ -631,7 +698,10 @@ pub struct Provision {
     /// project that hands nothing.
     #[prost(string, tag = "2")]
     pub sources: ::prost::alloc::string::String,
-    /// Artifacts are exact outputs of this project's own finite actions.
+    /// Artifacts are exact outputs of this project's own finite actions,
+    /// those Analyze declares and, for a project with an evaluation, those
+    /// its Plan declares: the host holds such a name to the project's
+    /// actions once Plan has answered.
     /// Each is handed by digest, retaining its path beneath the provider root,
     /// under the consumer's dependency input placement. They are never source globs.
     /// Output.optional is inherited: a missing required output fails, while
@@ -669,9 +739,23 @@ pub struct Requirement {
     /// ecosystem spells it: v1.2.3 for Go (its go.mod, whose versions the
     /// go.sum locks), 1.2.3 for Cargo (Cargo.lock). Empty where they say
     /// none. Where the workspace provides it, what is built is the
-    /// provider's source, whatever this says.
+    /// provider's source, whatever this says, unless it is outside.
     #[prost(string, tag = "3")]
     pub version: ::prost::alloc::string::String,
+    /// Outside says the ecosystem's tool resolved it from outside the
+    /// workspace, at version, though a project of the workspace provides
+    /// the coordinate: a Maven BOM that pins a released version of a
+    /// sibling module. Nothing of the workspace is handed for it, and the
+    /// project does not wait for the sibling.
+    #[prost(bool, tag = "4")]
+    pub outside: bool,
+    /// Direct says the project's own files name it, and it is not only
+    /// needed through another project: what the graph shows as the
+    /// project's own requirement. A Plan says each requirement of its
+    /// closure, direct or not. Analyze's are all direct, and one that says
+    /// so is refused: it is a Plan's to say.
+    #[prost(bool, tag = "5")]
+    pub direct: bool,
 }
 /// Origin is a place in a file of the repository.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -692,12 +776,16 @@ pub struct Action {
     /// of that kind it is, in letters, digits and "._~+@-/", written one
     /// way: compile, generate/sdk, package/greet-linux-amd64,
     /// fetch/github.com/spf13/cobra@v1.8.1. Plugins use the same kinds for
-    /// the same things: fetch, lint, format, compile, test, package, run,
-    /// publish, generate (the Rust SDK's `kinds`). A run asked for a kind
-    /// is asked for every action of it, whole or a piece, whichever plugin
-    /// declared it, and the label that ends in a kind points at every
-    /// piece of it of that project. The host reads nothing more of a name,
-    /// but what follows of tests.
+    /// the same things: fetch, evaluate, lint, format, compile, test,
+    /// package, run, publish, generate (the Rust SDK's `kinds`). A run
+    /// asked for a kind is asked for every action of it, whole or a piece,
+    /// whichever plugin declared it, and the label that ends in a kind
+    /// points at every piece of it of that project; no run is asked for an
+    /// evaluation, which runs as its project is planned, and one asked for
+    /// the kind evaluate (--only evaluate) is refused by name: evaluate is a
+    /// kind so that every plugin names its evaluations alike, and what one
+    /// left is read by Plan alone, never handed to a build. The host reads
+    /// nothing more of a name, but what follows of tests.
     ///
     /// A project's tests may be several actions, each a piece of them the
     /// project's tool tests by itself: test/internal/ledger for a package
@@ -751,21 +839,80 @@ pub struct Action {
     /// or machine is ever filled in: the build a release makes of a commit
     /// is the same wherever it is made.
     ///
-    /// Whatever begins "{frontseat." is the host's to read: one in an action
-    /// that does not say it is versioned, one the host does not fill or
-    /// that does not close, and one anywhere but an argument or a value of
-    /// the environment, are refused. A versioned action names at least one.
-    /// A fetch, a shared fetch, a program and what publishes are never
-    /// versioned: what publishes is filled whether or not it says so.
+    /// Whatever begins "{frontseat." is the host's to read: one of these in
+    /// an action that does not say it is versioned, one the host does not
+    /// fill or that does not close, and one anywhere but an argument or a
+    /// value of the environment, are refused. A versioned action names at
+    /// least one of the version's.
+    /// A fetch, a shared fetch, an evaluation, a program and what publishes
+    /// are never versioned: what publishes is filled whether or not it says
+    /// so.
     ///
     /// What is filled in is data: give it to a tool as an argument or a
     /// value of its own, never inside text a shell reads as a program.
     #[prost(bool, tag = "6")]
     pub versioned: bool,
+    /// Observed says the action is kept by what it is seen to read, and not
+    /// by all it is given: for a tool that reads what only it knows, as
+    /// MSBuild follows imports, wildcards and Exists conditions and reads
+    /// files by property functions. Its inputs then say what is staged for
+    /// it, as any action's do, and may be more than it reads: the whole
+    /// repository (Input.repository), what it is handed, what a fetch left,
+    /// what Arrange writes. What it is kept by is what was seen of it
+    /// touching that, as it began to: each file it read, by its content,
+    /// its kind and whether it may be run; each name it looked for that was
+    /// not there; each directory it listed, by the names in it, an empty one
+    /// among them; and each link, by where it leads. A change to anything
+    /// else it was given is not a change to it. A directory it listed is kept
+    /// by the name and the kind (a file, a directory, a link) of each thing
+    /// in it. What sees it is the worker's
+    /// own file system beneath its root, and the worker writes what it saw,
+    /// into the result it keeps under the action's exact key;
+    /// the confiner, which runs the command, sees nothing of it. An
+    /// observation that does not hold at least the command's program and
+    /// the directory it ran in is not believed.
+    ///
+    /// It is sent only to workers that see what it touches: its platform
+    /// holds a property that only such workers serve (observe, with the
+    /// version of what records it), which is part of what the action is. A
+    /// grid with no such worker refuses the first such action it is asked to
+    /// run, as it refuses any action of a platform no worker serves; the
+    /// build then refuses the action by name, and never runs it unobserved.
+    ///
+    /// A build looks for an observed action first as it looks for any,
+    /// then among what was seen of actions of the same command (as the
+    /// grid holds it: its arguments, environment, directory and outputs),
+    /// platform, instance and recorder, in its own instance and in each
+    /// instance it reads: each held to what would be staged for it now, a
+    /// dozen at most. What indexes them by that holds only the exact keys of
+    /// results, and what was seen is read only from a result a worker wrote
+    /// under its exact key: nothing a client can write is believed, so the
+    /// index lives where only the grid's workers write (not the asset
+    /// service, which any daemon may push to). Two writers of the index at
+    /// once lose an entry at worst, never make a wrong one. What another
+    /// instance kept is used only where the build's own instance holds its
+    /// files, as for any action. An action a release builds fresh is looked for in
+    /// neither way. What it reads outside its root, the system's, is the
+    /// command's and the platform's, as for any action; the tools the
+    /// repository pins are installed beneath its root, and so are seen.
+    ///
+    /// A test given services is kept by what it was seen to touch and by
+    /// what its services are, as such a test is today: the services it
+    /// reaches are kept by what they are, and the rest of the network and
+    /// the time are no files, as before.
+    ///
+    /// Unset, an action is kept by all it is given, as before. An
+    /// evaluation is always observed. A fetch, a shared fetch, a program and
+    /// what publishes may not be observed, and are refused by name: a fetch
+    /// reaches the network, which is no file, and a program and what
+    /// publishes do not run on a worker. A check may be observed; its fix
+    /// runs where the daemon is, and is not.
+    #[prost(bool, tag = "16")]
+    pub observed: bool,
     /// Kind is what the action is to a build, and is required: the host
     /// refuses an action that says none. What only one kind of action says,
     /// it says in its kind.
-    #[prost(oneof = "action::Kind", tags = "7, 8, 9, 10, 11, 12, 13, 14")]
+    #[prost(oneof = "action::Kind", tags = "7, 8, 9, 10, 11, 12, 13, 14, 15")]
     pub kind: ::core::option::Option<action::Kind>,
 }
 /// Nested message and enum types in `Action`.
@@ -801,6 +948,10 @@ pub mod action {
         /// Publish publishes what a release shipped.
         #[prost(message, tag = "14")]
         Publish(super::Publish),
+        /// Evaluate asks the project's own tool what the project is made of,
+        /// for Plan to read.
+        #[prost(message, tag = "15")]
+        Evaluate(super::Evaluate),
     }
 }
 /// Build is the kind of an ordinary step of a build. It says nothing more.
@@ -858,6 +1009,27 @@ pub struct Check {
 /// that reaches outside its sandbox: the worker points its tool at the
 /// proxy. It reads what it is given and nothing else, so that only a
 /// change to the lock fetches again.
+///
+/// A fetch reads its project's lock and what restoring from it reads, as
+/// its inputs name them, and no more: never the whole repository. What
+/// restoring reads only the tool can say, so a plugin of such a tool
+/// declares the fetch from its Plan, from the restore graph an
+/// evaluation said, in a round (Plan); its Analyze declares, read from
+/// the files as they stand, the fetch of what evaluating itself resolves
+/// (MSBuild SDKs named by a project's Sdk attribute or global.json, a
+/// Maven parent POM by its coordinates). A fetch is kept by its inputs,
+/// so it is right only where what it fetches follows from them alone. A
+/// project with no lock has its fetch write the graph it resolved beside
+/// what it fetched, and fail by name on any version that floats or
+/// ranges; NuGet's transitive minimums resolve to the lowest version that
+/// applies, which follows from the inputs, and are allowed. A dependency on a SNAPSHOT another
+/// repository of the workspace builds is refused by name: it is no
+/// version a fetch can hold.
+///
+/// It also brings what evaluating a project resolves from outside: the
+/// MSBuild SDKs a project names (MSTest.Sdk, from NuGet), the remote
+/// parent POMs and BOMs a Maven module inherits. An evaluation has no
+/// network, and one whose tool cannot resolve them fails.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Fetch {}
 /// SharedFetch is the kind of a fetch that belongs to no project: a fetch
@@ -977,12 +1149,99 @@ pub struct Publish {
     #[prost(string, repeated, tag = "1")]
     pub environment: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
+/// Evaluate is the kind of an action that asks a project's own tool what
+/// the project is made of, where only the tool can say: MSBuild evaluating
+/// a project file with all it imports, Maven making the effective POMs of
+/// a reactor. The projects it covers are then planned from what it left
+/// (Plan).
+///
+/// It runs on the grid as any action does, confined and with no network,
+/// and is always observed (Action.observed): it is given the whole of its
+/// repository (Input.repository), which it must name, and what a fetch
+/// or a shared fetch of the repository left (Input.output names it),
+/// which runs before it; and it is kept by what it was seen to read of
+/// them, so it runs again only where that changed. It is given nothing
+/// else another action leaves, no generated file and no dependency input:
+/// each would have a build run before the workspace is planned.
+///
+/// It traverses everything that decides its project's closure, so that
+/// what it was seen to read is all a change to its closure can touch: an
+/// evaluation of a .NET project evaluates its graph of project references
+/// (MSBuild's -graph, or the restore graph), and one of a Maven module its
+/// reactor. An evaluation of one project file alone would not run again
+/// when a project it references comes to reference another, and its plan
+/// would be wrong. A plugin author holds this; the host cannot.
+///
+/// Its tool resolves nothing from another repository of the workspace,
+/// which is not in its root: a plugin refuses, by name, a project whose
+/// tool would, as the tool would otherwise resolve something else: a
+/// Maven parent by its relativePath, or the implicit ../pom.xml where
+/// that file exists there and is the declared parent (its group,
+/// artifact and version are the parent's), and an MSBuild import above
+/// the repository.
+///
+/// It is of the profile its project was analyzed in (Context.profile);
+/// a plugin whose tool evaluates per platform, as .NET per
+/// RuntimeIdentifier, declares one evaluation for each platform it is
+/// told (Context.platforms), each a piece of its own.
+///
+/// What it leaves is one file for its own project, and one for each
+/// project it covers: an output, beneath its project and not in its
+/// home, that it is sure to leave; or, for its own project, where it says
+/// so (stdout), what it printed to its standard output, as MSBuild prints
+/// what -getProperty and -getItem ask for, with what it printed to its
+/// standard error shown where it fails. Each project's Plan is told the
+/// sha256 and size of its own file alone, and reads it through the host
+/// (HostService.ReadEvaluation), at most 64 MiB. One that leaves more
+/// fails the build, naming its project and how much it left; nothing is
+/// cut. Its tool says there what it made of the project, in whatever form
+/// the plugin reads.
+///
+/// What it leaves names paths beneath the one root every action runs at
+/// (Context.root), so it is the same wherever it runs; Plan is told that
+/// root, and says what it declares relative to the repository.
+///
+/// It is no step of a build: no run points at it, and nothing but Plan
+/// reads what it left. One that fails, or does not leave its files,
+/// fails a build that reached a project it covers, naming the project,
+/// and nothing is planned of the projects it covers. It is never
+/// versioned. Plugins name it "evaluate", or "evaluate", a slash and what
+/// piece of the project it evaluates.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct Evaluate {
+    /// Covers are the other projects it says what they are made of, each
+    /// with the file it leaves for it: the modules of the Maven reactor
+    /// whose root declares it. Each is a project the same plugin found in
+    /// the repository, other than the one that declares it, named once. A
+    /// project is covered by its own evaluations and by those that name it
+    /// here, and its Plan is told each one's file for it.
+    #[prost(message, repeated, tag = "1")]
+    pub covers: ::prost::alloc::vec::Vec<Coverage>,
+    /// Stdout says what it leaves for its own project is what it printed to
+    /// its standard output, in place of an output. What it printed is kept
+    /// as an output is.
+    #[prost(bool, tag = "2")]
+    pub stdout: bool,
+}
+/// Coverage is a project an evaluation covers, and the file it leaves for
+/// that project.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Coverage {
+    /// Root is the project's directory, relative to the repository.
+    #[prost(string, tag = "1")]
+    pub root: ::prost::alloc::string::String,
+    /// Output is the file it leaves for it: one of the evaluation's
+    /// outputs, and like them beneath the project that declares the
+    /// evaluation, relative to it.
+    #[prost(string, tag = "2")]
+    pub output: ::prost::alloc::string::String,
+}
 /// Input is one selection of files an action reads. A kind must be set.
 /// Input sets may contain only source patterns and other input sets.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Input {
     /// Kind distinguishes source selection from produced files and dependencies.
-    #[prost(oneof = "input::Kind", tags = "1, 2, 3, 4")]
+    #[prost(oneof = "input::Kind", tags = "1, 2, 3, 4, 5")]
     pub kind: ::core::option::Option<input::Kind>,
 }
 /// Nested message and enum types in `Input`.
@@ -1008,7 +1267,52 @@ pub mod input {
         /// Dependency selects the handoffs of declared project requirements.
         #[prost(message, tag = "4")]
         Dependency(super::DependencyInput),
+        /// Repository selects the whole of the action's repository, every file
+        /// with its content, but what no action may read as source: see
+        /// WholeRepository. Only an observed action (Action.observed) is given
+        /// it, and only by its own inputs: an input set never holds it.
+        #[prost(message, tag = "5")]
+        Repository(super::WholeRepository),
     }
+}
+/// WholeRepository is every file of the action's repository, with its
+/// content, at its place beneath the action's root: each file version
+/// control tracks, and each it does not that the repository does not
+/// ignore (.gitignore, .frontseatignore), as a checkout holds them; and
+/// a .git the host makes of the repository's: its HEAD, its refs and
+/// packed-refs, its shallow list, its object store, and a config of
+/// \[core\] alone, the common directory of a worktree resolved, so a tool
+/// reads it as a plain checkout's. Its own config, hooks and logs are
+/// never given: credentials stay outside. An observed action is kept only
+/// by what its tool reads of it, as GitVersioning, MinVer and
+/// git-commit-id read HEAD and the refs. Left out are the repository's .frontseat, every place an
+/// action of the repository declares it leaves (Action.outputs), every
+/// generated region (GeneratedSource), and the untracked files beneath
+/// what exclude names: an action's result is read as what that action
+/// left, never from the checkout. What version control tracks is part of
+/// what a build read: a file added to it or taken out of it builds again,
+/// and a watch waits on HEAD, the refs, packed-refs and the index.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct WholeRepository {
+    /// Exclude are directories, each written plainly relative to the
+    /// repository and never a pattern, where the build makes what a
+    /// checkout may hold a stale copy of: each project's bin and obj
+    /// ("app/bin", "app/obj"), a Maven module's target. Beneath an excluded
+    /// directory, only the files version control does not track are left
+    /// out: a tracked file there (a committed bin/README) is source, and is
+    /// given as any other. A copy a developer's own build left is no source
+    /// of the commit: given, it would be seen and kept by, and the plan
+    /// would depend on one machine's leftovers.
+    ///
+    /// Where what is tracked cannot be told, as of a repository built with
+    /// no history, an archive, the excluded directories are left out whole.
+    ///
+    /// The directories an evaluation's Plan says its project's actions
+    /// leave are excluded too, by the same rule, so a tracked file there
+    /// stays source: where one held an untracked file the evaluation was
+    /// given, it is run again without it, until nothing more is left out.
+    #[prost(string, repeated, tag = "1")]
+    pub exclude: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// DependencyInput selects project requirements and places their workspace
 /// handoffs. Transitive requirements are included. Requirements without a
@@ -1093,6 +1397,95 @@ pub struct Part {
     #[prost(string, tag = "5")]
     pub path: ::prost::alloc::string::String,
 }
+/// PlanRequest asks what a project's evaluations say of it.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct PlanRequest {
+    /// Context is what holds where the project is, as for the Analyze that
+    /// found it.
+    #[prost(message, optional, tag = "1")]
+    pub context: ::core::option::Option<Context>,
+    /// Root is the project's directory, relative to the repository: one
+    /// Analyze found, that an evaluation covers.
+    #[prost(string, tag = "2")]
+    pub root: ::prost::alloc::string::String,
+    /// Evaluations are the files the evaluations that cover the project left
+    /// for it: its own first, in the order Analyze declared them; then those
+    /// of other projects that cover it, by those projects' directories in
+    /// order, each project's in the order it declared them; then those its
+    /// Plans declared, in the order of the rounds they ran in.
+    #[prost(message, repeated, tag = "3")]
+    pub evaluations: ::prost::alloc::vec::Vec<EvaluationResult>,
+}
+/// EvaluationResult is the file an evaluation left, by its digest: the
+/// plugin reads it through the host (HostService.ReadEvaluation).
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct EvaluationResult {
+    /// Root is the directory of the project that declares the evaluation,
+    /// relative to the repository.
+    #[prost(string, tag = "1")]
+    pub root: ::prost::alloc::string::String,
+    /// Action is the evaluation's name in that project: "evaluate".
+    #[prost(string, tag = "2")]
+    pub action: ::prost::alloc::string::String,
+    /// Sha256 is the hex sha256 of the file: the digest the grid keeps it
+    /// by. The host keeps a Plan answer by the request it answers, so a
+    /// request with the same digests is answered from what it kept.
+    #[prost(string, tag = "3")]
+    pub sha256: ::prost::alloc::string::String,
+    /// Size is how many bytes the file holds.
+    #[prost(uint64, tag = "4")]
+    pub size: u64,
+}
+/// PlanResponse is what a project's evaluations say of it, added to what
+/// Analyze found.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct PlanResponse {
+    /// Actions are more of the project's actions, held to what an action is
+    /// as those Analyze declares are, and named in the same way: they may
+    /// name the project's input sets and its other actions, as Analyze's
+    /// may. A plugin whose tool reads what only it knows declares them
+    /// observed (Action.observed), given the whole repository. One of a name
+    /// the project has already, a shared fetch and what publishes are
+    /// refused. A further evaluation is run, and Plan asked again (see Plan).
+    ///
+    /// An input or an output is a path relative to the project, as for any
+    /// action: one that is absolute, as a path of the root an evaluation
+    /// left, is refused.
+    #[prost(message, repeated, tag = "1")]
+    pub actions: ::prost::alloc::vec::Vec<Action>,
+    /// Requires, where set, are the whole of what the project needs, of the
+    /// world and of other projects of the workspace, as the tool resolved
+    /// it, through other projects too, each with where the ecosystem's own
+    /// files say so (Requirement.origin): they replace every requirement
+    /// Analyze said, and an empty list says it needs nothing. Unset, what
+    /// Analyze said holds. Where the tool resolved a coordinate a sibling
+    /// provides from outside, it says so (Requirement.outside), and the
+    /// build follows the tool.
+    #[prost(message, optional, tag = "2")]
+    pub requires: ::core::option::Option<Requirements>,
+    /// Provides, where set, are the whole of what the project provides, as
+    /// the tool says it, in place of what Analyze said: a Maven module's
+    /// coordinate, whose group and version its parent may give. Each is held
+    /// as Analyze's are, and names the project's own actions, Plan's among
+    /// them. An empty list says it provides nothing; unset, what Analyze
+    /// said holds.
+    #[prost(message, optional, tag = "3")]
+    pub provides: ::core::option::Option<Provisions>,
+}
+/// Requirements are what a project needs, as a Plan says them.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct Requirements {
+    /// Requirements are each thing it needs.
+    #[prost(message, repeated, tag = "1")]
+    pub requirements: ::prost::alloc::vec::Vec<Requirement>,
+}
+/// Provisions are what a project provides, as a Plan says them.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct Provisions {
+    /// Provisions are each thing it provides.
+    #[prost(message, repeated, tag = "1")]
+    pub provisions: ::prost::alloc::vec::Vec<Provision>,
+}
 /// ReportRequest asks what a check found.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ReportRequest {
@@ -1132,7 +1525,8 @@ pub struct ReportResponse {
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Command {
     /// Arguments are the program and its arguments. The program is found on
-    /// the action's tools.
+    /// the action's tools. An action runs at one fixed root (Context.root),
+    /// which an argument names plainly where its tool needs it.
     #[prost(string, repeated, tag = "1")]
     pub arguments: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
     /// Environment is its environment. It sees nothing else of the worker's.

@@ -202,6 +202,8 @@ impl Plugin for CargoPlugin {
             .path_dependencies(ws.as_ref().map(|ws| &ws.workspace))
             .into_iter()
             .map(|dependency| Requirement {
+                outside: false,
+                direct: false,
                 // The version the lock holds the package at, which is the
                 // one built.
                 version: lock

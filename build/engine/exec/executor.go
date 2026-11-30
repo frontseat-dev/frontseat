@@ -138,6 +138,10 @@ type Action struct {
 	// build has the actions of a unit it moves that carry its version or
 	// package it run so.
 	Fresh bool
+	// Observed says the action is kept by what the worker saw it touch
+	// (Observation), and is sent only to a worker that sees it. WIP
+	// (feat/plugin-evaluation, phase 1): drafted, not served.
+	Observed bool
 }
 
 // Files says what the files where the daemon runs held at one moment.
