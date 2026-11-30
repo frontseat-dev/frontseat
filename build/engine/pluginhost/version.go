@@ -182,6 +182,8 @@ func CheckVersion(what string, action *pluginv1.Action) error {
 			kind = "a shared fetch"
 		case *pluginv1.Action_Program:
 			kind = "a program to run"
+		case *pluginv1.Action_Evaluate:
+			kind = "an evaluation"
 		}
 		if kind != "" {
 			return fmt.Errorf("%s is versioned, and is %s: only a step of a build is given the version", what, kind)

@@ -168,6 +168,20 @@ type callState struct {
 	source Source
 	reads  []Read
 	err    error
+	// named are the files evaluations left that a Plan request names,
+	// by their sha256, and left what they hold: nil in any other call,
+	// which reads none.
+	named map[string]bool
+	left  Evaluations
+}
+
+// Evaluations is what evaluations left, by the sha256 the grid keeps each
+// file by: what a plugin reads while it answers Plan
+// (HostService.ReadEvaluation), and only then.
+type Evaluations interface {
+	// Evaluation returns the file an evaluation left of a digest, and
+	// whether there is one.
+	Evaluation(sha256 string) ([]byte, bool)
 }
 
 func (s *callState) record(imp, argument string, content []byte, found bool) {
@@ -260,6 +274,50 @@ func serveImports(ctx context.Context, rt wazero.Runtime) error {
 			s.reads = append(s.reads, globbed(req.GetDirectory(), strings.Join(req.GetPatterns(), between), paths))
 			return &pluginv1.GlobResponse{Paths: paths}, nil
 		})
+	serve("readevaluation", func() proto.Message { return &pluginv1.ReadEvaluationRequest{} },
+		func(_ context.Context, s *callState, m proto.Message) (proto.Message, error) {
+			req := m.(*pluginv1.ReadEvaluationRequest)
+			return readEvaluation(s, req)
+		})
 	_, err := b.Instantiate(ctx)
 	return err
+}
+
+// readEvaluation answers a run of a file an evaluation left: only while a
+// plugin answers Plan, and only of a file its request names, at most
+// EvaluationReadAtMost bytes at once of a file of at most
+// EvaluationAtMost. What it reads is the request's, by its digest, so it
+// is not noted as a read of the repository: the answer is kept by the
+// request.
+func readEvaluation(s *callState, req *pluginv1.ReadEvaluationRequest) (*pluginv1.ReadEvaluationResponse, error) {
+	if s.named == nil {
+		return nil, errors.New("the plugin read what an evaluation left outside Plan, which alone is given it")
+	}
+	if !s.named[req.GetSha256()] {
+		return nil, fmt.Errorf("the plugin read what an evaluation left by %.64q, which its Plan request does not name", req.GetSha256())
+	}
+	length := int(req.GetLength())
+	switch {
+	case length == 0:
+		length = EvaluationReadAtMost
+	case length > EvaluationReadAtMost:
+		return nil, fmt.Errorf("a read of what an evaluation left asks for %d bytes, more than the %d a plugin may take at once", length, EvaluationReadAtMost)
+	}
+	var content []byte
+	found := false
+	if s.left != nil {
+		content, found = s.left.Evaluation(req.GetSha256())
+	}
+	switch {
+	case !found:
+		return nil, fmt.Errorf("the host does not hold what the evaluation of %s left", req.GetSha256())
+	case len(content) > EvaluationAtMost:
+		return nil, fmt.Errorf("what the evaluation of %s left is %d bytes, more than the %d a plugin reads", req.GetSha256(), len(content), EvaluationAtMost)
+	}
+	offset := req.GetOffset()
+	if offset >= uint64(len(content)) {
+		return &pluginv1.ReadEvaluationResponse{}, nil
+	}
+	end := min(uint64(len(content)), offset+uint64(length))
+	return &pluginv1.ReadEvaluationResponse{Content: content[offset:end]}, nil
 }
