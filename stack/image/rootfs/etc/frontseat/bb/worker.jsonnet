@@ -114,39 +114,34 @@ local runner = {
             allowOther: true,
             mountMethod: 'DIRECT',
             // The kernel looks every name up, and learns none from a
-            // listing, so that what an observed action is seen to
-            // touch is what it resolved and no more.
+            // listing, so that what an action is seen to touch is what
+            // it resolved and no more.
             disableReaddirplus: !egressing,
           },
         },
       } + (if egressing then {} else {
-        // What an observed action touches of its root is recorded
-        // into the result kept under its key (observe=v1), and the
-        // last twelve of each weak key are indexed there too
-        // (exec.ObservedAtMost).
+        // What an action touches of its root is recorded into the
+        // result kept under its key (observe=v1), and the last twelve
+        // of each weak key are indexed there too (exec.ObservedAtMost).
         inputRootAccessRecording: {
           platformPropertyName: 'observe',
           maximumWeakIndexSize: 12,
         },
       }),
-      // Every action of a slot runs in its one directory, action, so
-      // that an action held to the root runs at the same path in every
-      // slot: /slot/build/action/root, where the slot's sandbox sees its
-      // build directory (exec.HeldRoot). One action runs at a time.
-      fixedActionDirectory: {
-        name: 'action',
-        runnerBuildDirectoryPath: '/slot/build',
-        inputRootPlatformPropertyName: 'root',
-      },
-      // A slot serves an action of each platform it may be asked for,
-      // one at a time: as it was (the platform alone); held to the
-      // root (root=/slot/build/action/root); and, where it reaches no
-      // network, held to the root and observed (observe=v1 too), since
-      // the scheduler sends an action only to a runner of exactly its
-      // platform. An action that fetches is never observed.
+      // A slot runs one action at a time, by one runner. Where it reaches
+      // no network, every action runs in its one directory, action, so
+      // that it runs at the same path in every slot:
+      // /slot/build/action/root, where the slot's sandbox sees its build
+      // directory (exec.HeldRoot), and what it touches is recorded, its
+      // platform saying so (observe=v1). Where it reaches the network,
+      // an action runs as Buildbarn runs one, at a directory of its own
+      // name, and nothing is recorded: an action that fetches is held
+      // to no root and never observed.
+    } + (if egressing then {} else { fixedActionDirectory: { name: 'action' } }) + {
       runners: [
         runner {
           concurrency: 1,
+          // The recorder adds observe=v1 to its runner's platform itself.
           platform+: if egressing then { properties+: [{ name: 'network', value: 'egress' }] } else {},
           // What reaches the network from a sandbox goes through OpenShell's
           // proxy, which inspects it with an authority of its own: an action
@@ -163,11 +158,9 @@ local runner = {
             YARN_NPM_REGISTRY_SERVER: 'https://registry.npmjs.org',
           } else {},
           endpoint: { address: 'unix:///var/lib/frontseat/worker/runners/%d' % slot },
-          workerId: { host: 'worker', slot: std.toString(slot), serves: kind },
-          announceFixedInputRoot: kind != 'plain',
-          recordInputRootAccesses: kind == 'observed',
-        }
-        for kind in ['plain', 'held'] + (if egressing then [] else ['observed'])
+          workerId: { host: 'worker', slot: std.toString(slot) },
+          recordInputRootAccesses: !egressing,
+        },
       ],
     }
     for slot in std.range(1, concurrency)

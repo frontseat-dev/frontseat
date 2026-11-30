@@ -26,9 +26,9 @@ var Slots []byte
 var Services []byte
 
 // Egress is the file that says how many of the slots reach the network
-// (rootfs/etc/frontseat/egress): each is a worker to the scheduler for
-// an action as it is and one held to the root, and each other slot one
-// observed too (bb/worker.jsonnet).
+// (rootfs/etc/frontseat/egress): each runs an action as Buildbarn runs
+// one, and each other slot at the grid's one root, recording what the
+// action touches (bb/worker.jsonnet).
 //
 //go:embed rootfs/etc/frontseat/egress
 var Egress []byte
