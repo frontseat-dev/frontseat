@@ -162,6 +162,14 @@ var namedElsewhere = map[string][]string{
 	"api/third-party-proto/buildbarn/inputrootaccess/inputrootaccess.proto":        {"build/bazel/remote/execution/v2/remote_execution.proto"},
 	// GitHub's command line, as mise's lock names where it comes from.
 	"mise.lock": {"cli/cli"},
+	// Buildbarn's files, of the source the stack's worker is built from
+	// and of the patches it is built with, and the directory its worker
+	// runs an action in, beneath a slot's build directory.
+	"stack/image/Dockerfile": {"cmd/bb_worker"},
+	"stack/image/buildbarn/0002-Record-which-parts-of-an-input-root-an-action-observ.patch": {"build/bazel/remote/execution/v2/remote_execution.proto"},
+	"stack/image/buildbarn/0003-Let-bb_worker-attach-input-root-access-records-to-ac.patch": {"cmd/bb_worker/main.go"},
+	"stack/image/buildbarn/0004-Index-recorded-actions-by-a-weak-key-in-the-Action-C.patch": {"cmd/bb_worker/main.go"},
+	"stack/image/buildbarn/0005-Let-build-directories-run-every-action-in-a-director.patch": {"cmd/bb_noop_worker/main.go", "cmd/bb_worker/main.go", "build/action"},
 }
 
 // N3: every path of this repository that a file names is there: a doc, a

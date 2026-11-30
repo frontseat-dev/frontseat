@@ -1,0 +1,1604 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jbadeau <152763+jbadeau@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 11:05:59 +0100
+Subject: [PATCH 2/5] Record which parts of an input root an action observes
+
+Add InputRootAccessRecorder, which records the names an action resolves
+through the virtual file system and what they resolve to (a file with
+its digest and whether it is executable, a directory, a symbolic link
+with its target, or nothing), and the directories it lists, with the
+name and type of each entry. Only the initial contents of the input
+root are recorded: once the action creates, replaces or removes a name,
+what that name refers to tells nothing about the input root anymore.
+
+Recording is attached to an InMemoryPrepopulatedDirectory through the
+new PrepopulatedDirectory.RecordInputRootAccesses(), and propagates to
+child directories as their contents are initialized. Every operation
+that tells the caller whether a name exists records it, as NFSv4 clients
+create, remove and rename names without looking them up first. Removing
+a directory records it as listed, as it tells whether it was empty. If a
+listing returns attributes beyond those needed for a directory entry,
+the caller may use them in place of resolving the entries (READDIRPLUS),
+so all entries are then recorded as resolved.
+
+The record is a buildbarn.inputrootaccess.Record message, sorted by
+path, so that equal observations yield equal records.
+---
+ pkg/filesystem/virtual/BUILD.bazel            |   6 +
+ .../in_memory_prepopulated_directory.go       |  78 +++
+ .../virtual/input_root_access_recorder.go     | 266 ++++++++
+ .../input_root_access_recorder_test.go        | 320 ++++++++++
+ .../virtual/prepopulated_directory.go         |   9 +
+ pkg/proto/inputrootaccess/BUILD.bazel         |  29 +
+ .../inputrootaccess/inputrootaccess.pb.go     | 576 ++++++++++++++++++
+ .../inputrootaccess/inputrootaccess.proto     | 100 +++
+ 8 files changed, 1384 insertions(+)
+ create mode 100644 pkg/filesystem/virtual/input_root_access_recorder.go
+ create mode 100644 pkg/filesystem/virtual/input_root_access_recorder_test.go
+ create mode 100644 pkg/proto/inputrootaccess/BUILD.bazel
+ create mode 100644 pkg/proto/inputrootaccess/inputrootaccess.pb.go
+ create mode 100644 pkg/proto/inputrootaccess/inputrootaccess.proto
+
+diff --git a/pkg/filesystem/virtual/BUILD.bazel b/pkg/filesystem/virtual/BUILD.bazel
+index a446fa5..440428a 100644
+--- a/pkg/filesystem/virtual/BUILD.bazel
++++ b/pkg/filesystem/virtual/BUILD.bazel
+@@ -24,6 +24,7 @@ go_library(
+         "in_memory_named_attributes_factory.go",
+         "in_memory_prepopulated_directory.go",
+         "initial_contents_fetcher.go",
++        "input_root_access_recorder.go",
+         "leaf.go",
+         "linkable_leaf.go",
+         "named_attributes_factory.go",
+@@ -52,6 +53,7 @@ go_library(
+         "//pkg/filesystem/pool",
+         "//pkg/proto/bazeloutputservice",
+         "//pkg/proto/bazeloutputservice/rev2",
++        "//pkg/proto/inputrootaccess",
+         "//pkg/proto/outputpathpersistency",
+         "//pkg/proto/tmp_installer",
+         "//pkg/sync",
+@@ -84,6 +86,7 @@ go_test(
+         "character_device_factory_test.go",
+         "fuse_handle_allocator_test.go",
+         "in_memory_prepopulated_directory_test.go",
++        "input_root_access_recorder_test.go",
+         "nfs_handle_allocator_test.go",
+         "pool_backed_file_allocator_test.go",
+         "stateless_handle_allocating_cas_file_factory_test.go",
+@@ -96,6 +99,7 @@ go_test(
+         "//pkg/filesystem/pool",
+         "//pkg/proto/bazeloutputservice",
+         "//pkg/proto/bazeloutputservice/rev2",
++        "//pkg/proto/inputrootaccess",
+         "//pkg/proto/outputpathpersistency",
+         "//pkg/proto/tmp_installer",
+         "@bazel_remote_apis//build/bazel/remote/execution/v2:remote_execution_go_proto",
+@@ -106,12 +110,14 @@ go_test(
+         "@com_github_buildbarn_bb_storage//pkg/filesystem",
+         "@com_github_buildbarn_bb_storage//pkg/filesystem/path",
+         "@com_github_buildbarn_bb_storage//pkg/proto/auth",
++        "@com_github_buildbarn_bb_storage//pkg/random",
+         "@com_github_buildbarn_bb_storage//pkg/testutil",
+         "@com_github_buildbarn_bb_storage//pkg/util",
+         "@com_github_stretchr_testify//require",
+         "@org_golang_google_grpc//codes",
+         "@org_golang_google_grpc//status",
+         "@org_golang_google_protobuf//types/known/anypb",
++        "@org_golang_google_protobuf//types/known/emptypb",
+         "@org_golang_google_protobuf//types/known/structpb",
+         "@org_uber_go_mock//gomock",
+     ],
+diff --git a/pkg/filesystem/virtual/in_memory_prepopulated_directory.go b/pkg/filesystem/virtual/in_memory_prepopulated_directory.go
+index a77c926..d282b16 100644
+--- a/pkg/filesystem/virtual/in_memory_prepopulated_directory.go
++++ b/pkg/filesystem/virtual/in_memory_prepopulated_directory.go
+@@ -284,6 +284,10 @@ type inMemoryPrepopulatedDirectory struct {
+ 	lock                   sync.Mutex
+ 	initialContentsFetcher InitialContentsFetcher
+ 	contents               inMemoryDirectoryContents
++
++	// Set if the directory is part of the initial contents of an
++	// input root whose accesses are recorded.
++	inputRootAccessRecording *inputRootAccessRecordingState
+ }
+ 
+ // NewInMemoryPrepopulatedDirectory creates a new PrepopulatedDirectory
+@@ -307,10 +311,63 @@ func (i *inMemoryPrepopulatedDirectory) getContents() (*inMemoryDirectoryContent
+ 		i.initialContentsFetcher = nil
+ 		i.contents.initialize()
+ 		i.contents.createChildren(i.subtree, children)
++		if s := i.inputRootAccessRecording; s != nil {
++			s.start(&i.contents)
++		}
+ 	}
+ 	return &i.contents, nil
+ }
+ 
++// RecordInputRootAccesses causes the names in this directory and in
++// its descendants that are resolved or listed through the virtual file
++// system to be recorded, insofar they are part of the directory's
++// current contents. The directory is considered to be the root of the
++// input root.
++func (i *inMemoryPrepopulatedDirectory) RecordInputRootAccesses(recorder *InputRootAccessRecorder) error {
++	i.lock.Lock()
++	defer i.lock.Unlock()
++
++	if _, err := i.getContents(); err != nil {
++		return err
++	}
++	i.startRecordingInputRootAccesses(&inputRootAccessRecordingState{recorder: recorder})
++	return nil
++}
++
++// startRecordingInputRootAccesses records accesses to the directory
++// and those of its descendants that are part of its initial contents.
++// If the directory's contents have not been initialized yet, recording
++// starts when they are. The caller must either hold the directory's
++// lock, or ensure that nothing else can access the directory yet.
++func (i *inMemoryPrepopulatedDirectory) startRecordingInputRootAccesses(s *inputRootAccessRecordingState) {
++	if i.inputRootAccessRecording != nil {
++		panic("Input root accesses of this directory are already being recorded")
++	}
++	i.inputRootAccessRecording = s
++	if i.initialContentsFetcher == nil {
++		s.start(&i.contents)
++	}
++}
++
++// recordInputRootAccessLookup records that a name in the directory was
++// resolved, if accesses to the directory are recorded. The caller must
++// hold the directory's lock.
++func (i *inMemoryPrepopulatedDirectory) recordInputRootAccessLookup(ctx context.Context, contents *inMemoryDirectoryContents, normalizedName NormalizedComponent, name path.Component) {
++	if s := i.inputRootAccessRecording; s != nil {
++		s.recordLookup(ctx, normalizedName, name, contents.entriesMap[normalizedName])
++	}
++}
++
++// recordInputRootAccessListing records that the contents of the
++// directory were listed, or that the action otherwise learned whether
++// the directory is empty, if accesses to the directory are recorded.
++// The caller must hold the directory's lock.
++func (i *inMemoryPrepopulatedDirectory) recordInputRootAccessListing(ctx context.Context) {
++	if s := i.inputRootAccessRecording; s != nil {
++		s.recordListing(ctx, i.subtree.filesystem.hiddenFilesMatcher)
++	}
++}
++
+ func (i *inMemoryPrepopulatedDirectory) markDeleted() {
+ 	if !i.contents.isDeleted {
+ 		if i.initialContentsFetcher != nil || !i.contents.isDeletable(i.subtree.filesystem.hiddenFilesMatcher) {
+@@ -691,6 +748,7 @@ func (i *inMemoryPrepopulatedDirectory) VirtualOpenChild(ctx context.Context, na
+ 	}
+ 
+ 	normalizedName := i.subtree.filesystem.normalizer.Normalize(name)
++	i.recordInputRootAccessLookup(ctx, contents, normalizedName, name)
+ 	if entry, ok := contents.entriesMap[normalizedName]; ok {
+ 		// File already exists.
+ 		if existingOptions == nil {
+@@ -797,6 +855,7 @@ func (i *inMemoryPrepopulatedDirectory) VirtualLink(ctx context.Context, name pa
+ 	}
+ 
+ 	normalizedName := i.subtree.filesystem.normalizer.Normalize(name)
++	i.recordInputRootAccessLookup(ctx, contents, normalizedName, name)
+ 	if s := contents.virtualMayAttach(normalizedName); s != StatusOK {
+ 		return ChangeInfo{}, s
+ 	}
+@@ -828,6 +887,7 @@ func (i *inMemoryPrepopulatedDirectory) VirtualLookup(ctx context.Context, name
+ 	// into VirtualGetAttributes() on the child directory, as that
+ 	// might cause a deadlock.
+ 	normalizedName := i.subtree.filesystem.normalizer.Normalize(name)
++	i.recordInputRootAccessLookup(ctx, contents, normalizedName, name)
+ 	if requested&inMemoryPrepopulatedDirectoryLockedAttributesMask != 0 {
+ 		if entry, ok := contents.getAndLockIfDirectory(normalizedName, &lockPile); ok {
+ 			directory, leaf := entry.child.GetPair()
+@@ -863,6 +923,7 @@ func (i *inMemoryPrepopulatedDirectory) VirtualMkdir(ctx context.Context, name p
+ 	}
+ 
+ 	normalizedName := i.subtree.filesystem.normalizer.Normalize(name)
++	i.recordInputRootAccessLookup(ctx, contents, normalizedName, name)
+ 	if s := contents.virtualMayAttach(normalizedName); s != StatusOK {
+ 		return nil, ChangeInfo{}, s
+ 	}
+@@ -889,6 +950,7 @@ func (i *inMemoryPrepopulatedDirectory) VirtualMknod(ctx context.Context, name p
+ 	}
+ 
+ 	normalizedName := i.subtree.filesystem.normalizer.Normalize(name)
++	i.recordInputRootAccessLookup(ctx, contents, normalizedName, name)
+ 	if s := contents.virtualMayAttach(normalizedName); s != StatusOK {
+ 		return nil, ChangeInfo{}, s
+ 	}
+@@ -942,7 +1004,18 @@ func (i *inMemoryPrepopulatedDirectory) VirtualReadDir(ctx context.Context, firs
+ 		return s
+ 	}
+ 
++	// If attributes beyond those needed to list the directory are
++	// requested, the caller may use them to populate its directory
++	// entry cache, as Linux does for FUSE_READDIRPLUS. It will then
++	// no longer resolve these names through VirtualLookup(), meaning
++	// that every entry returned needs to be recorded as resolved.
++	recordInputRootAccessLookups := i.inputRootAccessRecording != nil && requested&^(AttributesMaskFileType|AttributesMaskInodeNumber) != 0
++	i.recordInputRootAccessListing(ctx)
++
+ 	for entry := contents.getEntryAtCookie(firstCookie); entry != &contents.entriesList; {
++		if _, leaf := entry.child.GetPair(); recordInputRootAccessLookups && (leaf == nil || !i.subtree.filesystem.hiddenFilesMatcher(entry.name.String())) {
++			i.inputRootAccessRecording.recordLookup(ctx, entry.normalizedName, entry.name, entry)
++		}
+ 		if directory, leaf := entry.child.GetPair(); directory != nil {
+ 			var attributes Attributes
+ 			directory.virtualGetAttributesUnlocked(requested, &attributes)
+@@ -1005,6 +1078,8 @@ func (i *inMemoryPrepopulatedDirectory) VirtualRename(ctx context.Context, oldNa
+ 	newChangeIDBefore := newContents.changeID
+ 	normalizedOldName := iOld.subtree.filesystem.normalizer.Normalize(oldName)
+ 	normalizedNewName := i.subtree.filesystem.normalizer.Normalize(newName)
++	iOld.recordInputRootAccessLookup(ctx, oldContents, normalizedOldName, oldName)
++	iNew.recordInputRootAccessLookup(ctx, newContents, normalizedNewName, newName)
+ 	if newEntry, ok := newContents.getAndLockIfDirectory(normalizedNewName, &lockPile); ok {
+ 		oldEntry, ok := oldContents.entriesMap[normalizedOldName]
+ 		if !ok {
+@@ -1029,6 +1104,7 @@ func (i *inMemoryPrepopulatedDirectory) VirtualRename(ctx context.Context, oldNa
+ 				if s != StatusOK {
+ 					return ChangeInfo{}, ChangeInfo{}, s
+ 				}
++				newDirectory.recordInputRootAccessListing(ctx)
+ 				if !newChildContents.isDeletable(i.subtree.filesystem.hiddenFilesMatcher) {
+ 					return ChangeInfo{}, ChangeInfo{}, StatusErrNotEmpty
+ 				}
+@@ -1095,6 +1171,7 @@ func (i *inMemoryPrepopulatedDirectory) VirtualRemove(ctx context.Context, name
+ 	}
+ 
+ 	normalizedName := i.subtree.filesystem.normalizer.Normalize(name)
++	i.recordInputRootAccessLookup(ctx, contents, normalizedName, name)
+ 	if entry, ok := contents.getAndLockIfDirectory(normalizedName, &lockPile); ok {
+ 		if directory, leaf := entry.child.GetPair(); directory != nil {
+ 			if !removeDirectory {
+@@ -1104,6 +1181,7 @@ func (i *inMemoryPrepopulatedDirectory) VirtualRemove(ctx context.Context, name
+ 			if s != StatusOK {
+ 				return ChangeInfo{}, s
+ 			}
++			directory.recordInputRootAccessListing(ctx)
+ 			if !childContents.isDeletable(i.subtree.filesystem.hiddenFilesMatcher) {
+ 				return ChangeInfo{}, StatusErrNotEmpty
+ 			}
+diff --git a/pkg/filesystem/virtual/input_root_access_recorder.go b/pkg/filesystem/virtual/input_root_access_recorder.go
+new file mode 100644
+index 0000000..f70c9ce
+--- /dev/null
++++ b/pkg/filesystem/virtual/input_root_access_recorder.go
+@@ -0,0 +1,266 @@
++package virtual
++
++import (
++	"context"
++	"slices"
++	"strings"
++	"sync"
++
++	remoteexecution "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
++	"github.com/buildbarn/bb-remote-execution/pkg/proto/inputrootaccess"
++	"github.com/buildbarn/bb-storage/pkg/filesystem"
++	"github.com/buildbarn/bb-storage/pkg/filesystem/path"
++
++	"google.golang.org/protobuf/types/known/emptypb"
++)
++
++// InputRootAccessRecorderVersion is the version of the facts that
++// InputRootAccessRecorder records, and of the way in which it records
++// them. It is to be changed whenever a change to the recorder may cause
++// it to record different facts for the same execution of an action.
++const InputRootAccessRecorderVersion = "v1"
++
++// InputRootAccessRecorder records which parts of the initial contents
++// of an input root an action observes through the virtual file system:
++// every name it resolves, and what that name resolves to, and every
++// directory it lists, and what that directory contains.
++//
++// Only the initial contents of the input root are recorded. Names that
++// the action itself creates, replaces or removes are not recorded once
++// that has happened, as they no longer tell anything about the input
++// root. Files and directories that are created by the worker before
++// the action starts (e.g., parent directories of outputs) are not part
++// of the initial contents either.
++//
++// Recording is attached to a directory through
++// InMemoryPrepopulatedDirectory's RecordInputRootAccesses(), which
++// causes the directory and all of its descendants that are part of its
++// initial contents to be recorded.
++type InputRootAccessRecorder struct {
++	lock     sync.Mutex
++	finished bool
++	lookups  map[string]*inputrootaccess.Lookup
++	listings map[string]*inputrootaccess.Listing
++}
++
++// NewInputRootAccessRecorder creates an InputRootAccessRecorder that
++// has recorded nothing yet.
++func NewInputRootAccessRecorder() *InputRootAccessRecorder {
++	return &InputRootAccessRecorder{
++		lookups:  map[string]*inputrootaccess.Lookup{},
++		listings: map[string]*inputrootaccess.Listing{},
++	}
++}
++
++func (r *InputRootAccessRecorder) addLookup(lookup *inputrootaccess.Lookup) {
++	r.lock.Lock()
++	defer r.lock.Unlock()
++	if !r.finished {
++		if _, ok := r.lookups[lookup.Path]; !ok {
++			r.lookups[lookup.Path] = lookup
++		}
++	}
++}
++
++func (r *InputRootAccessRecorder) hasListing(p string) bool {
++	r.lock.Lock()
++	defer r.lock.Unlock()
++	_, ok := r.listings[p]
++	return ok || r.finished
++}
++
++func (r *InputRootAccessRecorder) addListing(listing *inputrootaccess.Listing) {
++	r.lock.Lock()
++	defer r.lock.Unlock()
++	if !r.finished {
++		if _, ok := r.listings[listing.Path]; !ok {
++			r.listings[listing.Path] = listing
++		}
++	}
++}
++
++// Finish recording, and return what was recorded in canonical form.
++// Accesses that happen after this method is called are not recorded.
++// It should therefore only be called once nothing of the action that
++// could still access the input root is running.
++func (r *InputRootAccessRecorder) Finish() *inputrootaccess.Record {
++	r.lock.Lock()
++	defer r.lock.Unlock()
++	r.finished = true
++
++	record := &inputrootaccess.Record{
++		Lookups:  make([]*inputrootaccess.Lookup, 0, len(r.lookups)),
++		Listings: make([]*inputrootaccess.Listing, 0, len(r.listings)),
++	}
++	for _, lookup := range r.lookups {
++		record.Lookups = append(record.Lookups, lookup)
++	}
++	slices.SortFunc(record.Lookups, func(a, b *inputrootaccess.Lookup) int {
++		return strings.Compare(a.Path, b.Path)
++	})
++	for _, listing := range r.listings {
++		record.Listings = append(record.Listings, listing)
++	}
++	slices.SortFunc(record.Listings, func(a, b *inputrootaccess.Listing) int {
++		return strings.Compare(a.Path, b.Path)
++	})
++	return record
++}
++
++// inputRootAccessRecordingState is attached to an
++// inMemoryPrepopulatedDirectory that is part of the initial contents of
++// an input root whose accesses are recorded. It is only accessed while
++// the directory's lock is held.
++type inputRootAccessRecordingState struct {
++	recorder *InputRootAccessRecorder
++	path     string
++
++	// The children the directory had when recording started, which
++	// is when the directory's contents were initialized. Nil if the
++	// directory has not been initialized yet.
++	initialChildren map[NormalizedComponent]inputRootAccessRecordingInitialChild
++}
++
++type inputRootAccessRecordingInitialChild struct {
++	name  path.Component
++	child inMemoryDirectoryChild
++}
++
++func (s *inputRootAccessRecordingState) childPath(name path.Component) string {
++	if s.path == "" {
++		return name.String()
++	}
++	return s.path + "/" + name.String()
++}
++
++// start recording accesses to a directory, whose contents have just
++// been initialized. All child directories that are part of the initial
++// contents are recorded as well.
++func (s *inputRootAccessRecordingState) start(contents *inMemoryDirectoryContents) {
++	s.initialChildren = make(map[NormalizedComponent]inputRootAccessRecordingInitialChild, len(contents.entriesMap))
++	for normalizedName, entry := range contents.entriesMap {
++		s.initialChildren[normalizedName] = inputRootAccessRecordingInitialChild{
++			name:  entry.name,
++			child: entry.child,
++		}
++		if directory, _ := entry.child.GetPair(); directory != nil {
++			directory.startRecordingInputRootAccesses(&inputRootAccessRecordingState{
++				recorder: s.recorder,
++				path:     s.childPath(entry.name),
++			})
++		}
++	}
++}
++
++// recordLookup records that a name in the directory was resolved,
++// given the entry the directory currently has under that name, if any.
++// Nothing is recorded if the name now refers to something other than
++// what was part of the initial contents.
++func (s *inputRootAccessRecordingState) recordLookup(ctx context.Context, normalizedName NormalizedComponent, name path.Component, entry *inMemoryDirectoryEntry) {
++	initialChild, isInitial := s.initialChildren[normalizedName]
++	lookup := inputrootaccess.Lookup{Path: s.childPath(name)}
++	if isInitial {
++		if entry == nil || entry.child != initialChild.child {
++			// The action removed or replaced the initial
++			// child. What it now resolves to tells
++			// nothing about the input root.
++			return
++		}
++		describeInputRootAccessLookup(ctx, initialChild.child, &lookup)
++	} else {
++		if entry != nil {
++			// The name was created after the action
++			// started, by the action or by the worker.
++			return
++		}
++		lookup.Result = &inputrootaccess.Lookup_Absent{Absent: &emptypb.Empty{}}
++	}
++	s.recorder.addLookup(&lookup)
++}
++
++// recordListing records the initial contents of the directory, as its
++// contents were listed.
++func (s *inputRootAccessRecordingState) recordListing(ctx context.Context, hiddenFilesMatcher StringMatcher) {
++	if s.recorder.hasListing(s.path) {
++		return
++	}
++	listing := inputrootaccess.Listing{
++		Path:    s.path,
++		Entries: make([]*inputrootaccess.Listing_Entry, 0, len(s.initialChildren)),
++	}
++	for _, initialChild := range s.initialChildren {
++		entryType := inputrootaccess.Listing_DIRECTORY
++		if _, leaf := initialChild.child.GetPair(); leaf != nil {
++			if hiddenFilesMatcher(initialChild.name.String()) {
++				continue
++			}
++			var attributes Attributes
++			leaf.VirtualGetAttributes(ctx, AttributesMaskFileType, &attributes)
++			switch attributes.GetFileType() {
++			case filesystem.FileTypeRegularFile:
++				entryType = inputrootaccess.Listing_FILE
++			case filesystem.FileTypeSymlink:
++				entryType = inputrootaccess.Listing_SYMLINK
++			default:
++				entryType = inputrootaccess.Listing_OTHER
++			}
++		}
++		listing.Entries = append(listing.Entries, &inputrootaccess.Listing_Entry{
++			Name: initialChild.name.String(),
++			Type: entryType,
++		})
++	}
++	slices.SortFunc(listing.Entries, func(a, b *inputrootaccess.Listing_Entry) int {
++		return strings.Compare(a.Name, b.Name)
++	})
++	s.recorder.addListing(&listing)
++}
++
++// inputRootAccessRecordingAttributesMask is the set of attributes that
++// is needed to describe what a name resolved to.
++const inputRootAccessRecordingAttributesMask = AttributesMaskFileType | AttributesMaskPermissions | AttributesMaskSymlinkTarget
++
++func describeInputRootAccessLookup(ctx context.Context, child inMemoryDirectoryChild, lookup *inputrootaccess.Lookup) {
++	_, leaf := child.GetPair()
++	if leaf == nil {
++		lookup.Result = &inputrootaccess.Lookup_Directory{Directory: &emptypb.Empty{}}
++		return
++	}
++
++	var attributes Attributes
++	leaf.VirtualGetAttributes(ctx, inputRootAccessRecordingAttributesMask, &attributes)
++	switch attributes.GetFileType() {
++	case filesystem.FileTypeRegularFile:
++		file := &inputrootaccess.Lookup_File{}
++		if permissions, ok := attributes.GetPermissions(); ok {
++			file.IsExecutable = permissions&PermissionsExecute != 0
++		}
++		// Files that are part of the initial contents of an
++		// input root are backed by exactly one object in the
++		// Content Addressable Storage. Leave the digest unset
++		// if that is not the case, so that the record cannot
++		// be mistaken to hold for any contents.
++		getContainingDigests := ApplyGetContainingDigests{Context: ctx}
++		if leaf.VirtualApply(&getContainingDigests) && getContainingDigests.Err == nil {
++			if digests := getContainingDigests.ContainingDigests.Items(); len(digests) == 1 {
++				file.Digest = &remoteexecution.Digest{
++					Hash:      digests[0].GetHashString(),
++					SizeBytes: digests[0].GetSizeBytes(),
++				}
++			}
++		}
++		lookup.Result = &inputrootaccess.Lookup_File_{File: file}
++	case filesystem.FileTypeSymlink:
++		symlink := &inputrootaccess.Lookup_Symlink{}
++		if target, ok := attributes.GetSymlinkTarget(); ok {
++			// Record the target as readlink() returns it.
++			targetPath, scopeWalker := path.EmptyBuilder.Join(path.VoidScopeWalker)
++			if err := path.Resolve(target, scopeWalker); err == nil {
++				symlink.Target = targetPath.GetUNIXString()
++			}
++		}
++		lookup.Result = &inputrootaccess.Lookup_Symlink_{Symlink: symlink}
++	default:
++		lookup.Result = &inputrootaccess.Lookup_Other{Other: &emptypb.Empty{}}
++	}
++}
+diff --git a/pkg/filesystem/virtual/input_root_access_recorder_test.go b/pkg/filesystem/virtual/input_root_access_recorder_test.go
+new file mode 100644
+index 0000000..92e146b
+--- /dev/null
++++ b/pkg/filesystem/virtual/input_root_access_recorder_test.go
+@@ -0,0 +1,320 @@
++package virtual_test
++
++import (
++	"context"
++	"sort"
++	"testing"
++
++	remoteexecution "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
++	"github.com/buildbarn/bb-remote-execution/internal/mock"
++	"github.com/buildbarn/bb-remote-execution/pkg/filesystem/virtual"
++	"github.com/buildbarn/bb-remote-execution/pkg/proto/inputrootaccess"
++	"github.com/buildbarn/bb-storage/pkg/clock"
++	"github.com/buildbarn/bb-storage/pkg/digest"
++	"github.com/buildbarn/bb-storage/pkg/filesystem"
++	"github.com/buildbarn/bb-storage/pkg/filesystem/path"
++	"github.com/buildbarn/bb-storage/pkg/random"
++	"github.com/buildbarn/bb-storage/pkg/testutil"
++	"github.com/stretchr/testify/require"
++
++	"google.golang.org/protobuf/types/known/emptypb"
++
++	"go.uber.org/mock/gomock"
++)
++
++// inputRootAccessRecorderTestFetcher is an InitialContentsFetcher that
++// yields a fixed set of children.
++type inputRootAccessRecorderTestFetcher map[path.Component]virtual.InitialChild
++
++func (f inputRootAccessRecorderTestFetcher) FetchContents(fileReadMonitorFactory virtual.FileReadMonitorFactory) (map[path.Component]virtual.InitialChild, error) {
++	return f, nil
++}
++
++func (inputRootAccessRecorderTestFetcher) VirtualApply(data any) bool {
++	return false
++}
++
++// inputRootAccessRecorderTestReporter is a DirectoryEntryReporter that
++// accepts all entries.
++type inputRootAccessRecorderTestReporter struct{}
++
++func (inputRootAccessRecorderTestReporter) ReportEntry(nextCookie uint64, name path.Component, child virtual.DirectoryChild, attributes *virtual.Attributes) bool {
++	return true
++}
++
++var (
++	inputRootAccessRecorderTestHello  = digest.MustNewDigest("example", remoteexecution.DigestFunction_SHA256, "5891b5b522d5df086d0ff0b110fbd9d21bb4fc7163af34d08286a2e846f6be03", 6)
++	inputRootAccessRecorderTestOther  = digest.MustNewDigest("example", remoteexecution.DigestFunction_SHA256, "7e4fa2eb8c7ac089739d5defc4489fad68a100d92082ca35c6b40a4524821f87", 6)
++	inputRootAccessRecorderTestScript = digest.MustNewDigest("example", remoteexecution.DigestFunction_SHA256, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", 0)
++)
++
++// newInputRootAccessRecorderTestRoot creates an input root, as
++// bb_worker would populate it, with accesses to it being recorded. It
++// contains:
++//
++//	a.txt          "hello\n"
++//	b.txt          "hello\n"
++//	c.txt          "other\n"
++//	tool           executable
++//	d/c.txt        "other\n"
++//	d/sub/x        "hello\n"
++//	e/             empty
++//	lf ->          d/c.txt
++func newInputRootAccessRecorderTestRoot(ctx context.Context, t *testing.T) (virtual.PrepopulatedDirectory, *virtual.InputRootAccessRecorder) {
++	ctrl := gomock.NewController(t)
++	errorLogger := mock.NewMockErrorLogger(ctrl)
++	handleAllocator := virtual.NewFUSEHandleAllocator(random.FastThreadSafeGenerator)
++	symlinkFactory := virtual.NewHandleAllocatingSymlinkFactory(
++		virtual.NewBaseSymlinkFactory(func(requested virtual.AttributesMask, attributes *virtual.Attributes) {}),
++		handleAllocator.New(),
++		path.UNIXFormat,
++	)
++	casFileFactory := virtual.NewStatelessHandleAllocatingCASFileFactory(
++		virtual.NewBlobAccessCASFileFactory(ctx, mock.NewMockBlobAccess(ctrl), errorLogger),
++		handleAllocator.New(),
++	)
++	root := virtual.NewInMemoryPrepopulatedDirectory(
++		mock.NewMockFileAllocator(ctrl),
++		symlinkFactory,
++		errorLogger,
++		handleAllocator,
++		sort.Sort,
++		func(string) bool { return false },
++		clock.SystemClock,
++		virtual.CaseSensitiveComponentNormalizer,
++		func(requested virtual.AttributesMask, attributes *virtual.Attributes) {},
++		virtual.NoNamedAttributesFactory,
++	)
++
++	file := func(d digest.Digest, isExecutable bool) virtual.InitialChild {
++		return virtual.InitialChild{}.FromLeaf(casFileFactory.LookupFile(d, isExecutable, nil))
++	}
++	link, err := symlinkFactory.LookupSymlink(path.UNIXFormat.NewParser("d/c.txt"))
++	require.NoError(t, err)
++	require.NoError(t, root.CreateChildren(map[path.Component]virtual.InitialChild{
++		path.MustNewComponent("a.txt"): file(inputRootAccessRecorderTestHello, false),
++		path.MustNewComponent("b.txt"): file(inputRootAccessRecorderTestHello, false),
++		path.MustNewComponent("c.txt"): file(inputRootAccessRecorderTestOther, false),
++		path.MustNewComponent("tool"):  file(inputRootAccessRecorderTestScript, true),
++		path.MustNewComponent("d"): virtual.InitialChild{}.FromDirectory(inputRootAccessRecorderTestFetcher{
++			path.MustNewComponent("c.txt"): file(inputRootAccessRecorderTestOther, false),
++			path.MustNewComponent("sub"): virtual.InitialChild{}.FromDirectory(inputRootAccessRecorderTestFetcher{
++				path.MustNewComponent("x"): file(inputRootAccessRecorderTestHello, false),
++			}),
++		}),
++		path.MustNewComponent("e"):  virtual.InitialChild{}.FromDirectory(virtual.EmptyInitialContentsFetcher),
++		path.MustNewComponent("lf"): virtual.InitialChild{}.FromLeaf(link),
++	}, false))
++
++	recorder := virtual.NewInputRootAccessRecorder()
++	require.NoError(t, root.RecordInputRootAccesses(recorder))
++	return root, recorder
++}
++
++func inputRootAccessRecorderTestLookup(ctx context.Context, t *testing.T, d virtual.Directory, name string) virtual.DirectoryChild {
++	var out virtual.Attributes
++	child, _ := d.VirtualLookup(ctx, path.MustNewComponent(name), virtual.AttributesMaskFileType, &out)
++	return child
++}
++
++func inputRootAccessRecorderTestEnter(ctx context.Context, t *testing.T, d virtual.Directory, name string) virtual.Directory {
++	directory, _ := inputRootAccessRecorderTestLookup(ctx, t, d, name).GetPair()
++	require.NotNil(t, directory)
++	return directory
++}
++
++func inputRootAccessRecorderTestFile(d digest.Digest, isExecutable bool) *inputrootaccess.Lookup_File_ {
++	return &inputrootaccess.Lookup_File_{
++		File: &inputrootaccess.Lookup_File{
++			Digest:       d.GetProto(),
++			IsExecutable: isExecutable,
++		},
++	}
++}
++
++var (
++	inputRootAccessRecorderTestAbsent    = &inputrootaccess.Lookup_Absent{Absent: &emptypb.Empty{}}
++	inputRootAccessRecorderTestDirectory = &inputrootaccess.Lookup_Directory{Directory: &emptypb.Empty{}}
++)
++
++func TestInputRootAccessRecorderLookups(t *testing.T) {
++	ctx := context.Background()
++	root, recorder := newInputRootAccessRecorderTestRoot(ctx, t)
++
++	// A file resolved many times is recorded once, with its digest.
++	// Two files of the same contents are each recorded.
++	inputRootAccessRecorderTestLookup(ctx, t, root, "a.txt")
++	inputRootAccessRecorderTestLookup(ctx, t, root, "a.txt")
++	inputRootAccessRecorderTestLookup(ctx, t, root, "b.txt")
++	// Whether a file is executable is recorded.
++	inputRootAccessRecorderTestLookup(ctx, t, root, "tool")
++	// Names that do not exist are recorded as absent, also in
++	// directories that have not been initialized before.
++	inputRootAccessRecorderTestLookup(ctx, t, root, "missing")
++	d := inputRootAccessRecorderTestEnter(ctx, t, root, "d")
++	inputRootAccessRecorderTestLookup(ctx, t, d, "c.txt")
++	inputRootAccessRecorderTestLookup(ctx, t, d, "missing")
++	sub := inputRootAccessRecorderTestEnter(ctx, t, d, "sub")
++	inputRootAccessRecorderTestLookup(ctx, t, sub, "x")
++	// Symbolic links are recorded with their targets. Following them
++	// is up to the caller, which then resolves the target's names.
++	inputRootAccessRecorderTestLookup(ctx, t, root, "lf")
++	// Names that are opened instead of looked up are recorded as well.
++	_, _, _, s := root.VirtualOpenChild(ctx, path.MustNewComponent("opened"), virtual.ShareMaskRead, nil, &virtual.OpenExistingOptions{}, 0, &virtual.Attributes{})
++	require.Equal(t, virtual.StatusErrNoEnt, s)
++
++	// c.txt, e and the contents of a directory that was resolved
++	// but never listed (d) are not recorded.
++	testutil.RequireEqualProto(t, &inputrootaccess.Record{
++		Lookups: []*inputrootaccess.Lookup{
++			{Path: "a.txt", Result: inputRootAccessRecorderTestFile(inputRootAccessRecorderTestHello, false)},
++			{Path: "b.txt", Result: inputRootAccessRecorderTestFile(inputRootAccessRecorderTestHello, false)},
++			{Path: "d", Result: inputRootAccessRecorderTestDirectory},
++			{Path: "d/c.txt", Result: inputRootAccessRecorderTestFile(inputRootAccessRecorderTestOther, false)},
++			{Path: "d/missing", Result: inputRootAccessRecorderTestAbsent},
++			{Path: "d/sub", Result: inputRootAccessRecorderTestDirectory},
++			{Path: "d/sub/x", Result: inputRootAccessRecorderTestFile(inputRootAccessRecorderTestHello, false)},
++			{Path: "lf", Result: &inputrootaccess.Lookup_Symlink_{Symlink: &inputrootaccess.Lookup_Symlink{Target: "d/c.txt"}}},
++			{Path: "missing", Result: inputRootAccessRecorderTestAbsent},
++			{Path: "opened", Result: inputRootAccessRecorderTestAbsent},
++			{Path: "tool", Result: inputRootAccessRecorderTestFile(inputRootAccessRecorderTestScript, true)},
++		},
++		Listings: []*inputrootaccess.Listing{},
++	}, recorder.Finish())
++}
++
++func TestInputRootAccessRecorderListings(t *testing.T) {
++	ctx := context.Background()
++
++	t.Run("ReadDir", func(t *testing.T) {
++		// Listing a directory records its entries with their
++		// types, but not as resolved: a plain directory listing
++		// does not tell what the entries contain. An empty
++		// directory is recorded as such.
++		root, recorder := newInputRootAccessRecorderTestRoot(ctx, t)
++		d := inputRootAccessRecorderTestEnter(ctx, t, root, "d")
++		require.Equal(t, virtual.StatusOK, d.VirtualReadDir(ctx, 0, virtual.AttributesMaskFileType|virtual.AttributesMaskInodeNumber, inputRootAccessRecorderTestReporter{}))
++		require.Equal(t, virtual.StatusOK, d.VirtualReadDir(ctx, 0, virtual.AttributesMaskFileType|virtual.AttributesMaskInodeNumber, inputRootAccessRecorderTestReporter{}))
++		e := inputRootAccessRecorderTestEnter(ctx, t, root, "e")
++		require.Equal(t, virtual.StatusOK, e.VirtualReadDir(ctx, 0, virtual.AttributesMaskFileType|virtual.AttributesMaskInodeNumber, inputRootAccessRecorderTestReporter{}))
++		require.Equal(t, virtual.StatusOK, root.VirtualReadDir(ctx, 0, virtual.AttributesMaskFileType|virtual.AttributesMaskInodeNumber, inputRootAccessRecorderTestReporter{}))
++
++		testutil.RequireEqualProto(t, &inputrootaccess.Record{
++			Lookups: []*inputrootaccess.Lookup{
++				{Path: "d", Result: inputRootAccessRecorderTestDirectory},
++				{Path: "e", Result: inputRootAccessRecorderTestDirectory},
++			},
++			Listings: []*inputrootaccess.Listing{
++				{Path: "", Entries: []*inputrootaccess.Listing_Entry{
++					{Name: "a.txt", Type: inputrootaccess.Listing_FILE},
++					{Name: "b.txt", Type: inputrootaccess.Listing_FILE},
++					{Name: "c.txt", Type: inputrootaccess.Listing_FILE},
++					{Name: "d", Type: inputrootaccess.Listing_DIRECTORY},
++					{Name: "e", Type: inputrootaccess.Listing_DIRECTORY},
++					{Name: "lf", Type: inputrootaccess.Listing_SYMLINK},
++					{Name: "tool", Type: inputrootaccess.Listing_FILE},
++				}},
++				{Path: "d", Entries: []*inputrootaccess.Listing_Entry{
++					{Name: "c.txt", Type: inputrootaccess.Listing_FILE},
++					{Name: "sub", Type: inputrootaccess.Listing_DIRECTORY},
++				}},
++				{Path: "e", Entries: []*inputrootaccess.Listing_Entry{}},
++			},
++		}, recorder.Finish())
++	})
++
++	t.Run("ReadDirPlus", func(t *testing.T) {
++		// When the attributes of the entries are requested as
++		// well, the caller may cache them in place of resolving
++		// the entries' names. Every entry is then recorded as
++		// resolved.
++		root, recorder := newInputRootAccessRecorderTestRoot(ctx, t)
++		d := inputRootAccessRecorderTestEnter(ctx, t, root, "d")
++		require.Equal(t, virtual.StatusOK, d.VirtualReadDir(ctx, 0, virtual.AttributesMaskFileType|virtual.AttributesMaskInodeNumber|virtual.AttributesMaskSizeBytes, inputRootAccessRecorderTestReporter{}))
++
++		testutil.RequireEqualProto(t, &inputrootaccess.Record{
++			Lookups: []*inputrootaccess.Lookup{
++				{Path: "d", Result: inputRootAccessRecorderTestDirectory},
++				{Path: "d/c.txt", Result: inputRootAccessRecorderTestFile(inputRootAccessRecorderTestOther, false)},
++				{Path: "d/sub", Result: inputRootAccessRecorderTestDirectory},
++			},
++			Listings: []*inputrootaccess.Listing{
++				{Path: "d", Entries: []*inputrootaccess.Listing_Entry{
++					{Name: "c.txt", Type: inputrootaccess.Listing_FILE},
++					{Name: "sub", Type: inputrootaccess.Listing_DIRECTORY},
++				}},
++			},
++		}, recorder.Finish())
++	})
++
++	t.Run("RemoveDirectory", func(t *testing.T) {
++		// Removing a directory tells whether it was empty,
++		// which is recorded as a listing.
++		root, recorder := newInputRootAccessRecorderTestRoot(ctx, t)
++		_, s := root.VirtualRemove(ctx, path.MustNewComponent("d"), true, false)
++		require.Equal(t, virtual.StatusErrNotEmpty, s)
++		_, s = root.VirtualRemove(ctx, path.MustNewComponent("e"), true, false)
++		require.Equal(t, virtual.StatusOK, s)
++
++		testutil.RequireEqualProto(t, &inputrootaccess.Record{
++			Lookups: []*inputrootaccess.Lookup{
++				{Path: "d", Result: inputRootAccessRecorderTestDirectory},
++				{Path: "e", Result: inputRootAccessRecorderTestDirectory},
++			},
++			Listings: []*inputrootaccess.Listing{
++				{Path: "d", Entries: []*inputrootaccess.Listing_Entry{
++					{Name: "c.txt", Type: inputrootaccess.Listing_FILE},
++					{Name: "sub", Type: inputrootaccess.Listing_DIRECTORY},
++				}},
++				{Path: "e", Entries: []*inputrootaccess.Listing_Entry{}},
++			},
++		}, recorder.Finish())
++	})
++}
++
++func TestInputRootAccessRecorderChangesByAction(t *testing.T) {
++	ctx := context.Background()
++	root, recorder := newInputRootAccessRecorderTestRoot(ctx, t)
++
++	// A directory that the action creates is recorded as absent at
++	// the time of its creation. Neither it nor its contents are
++	// recorded afterwards, as they are not part of the input root.
++	var out virtual.Attributes
++	newDirectory, _, s := root.VirtualMkdir(ctx, path.MustNewComponent("newdir"), &virtual.Attributes{}, virtual.AttributesMaskFileType, &out)
++	require.Equal(t, virtual.StatusOK, s)
++	inputRootAccessRecorderTestLookup(ctx, t, root, "newdir")
++	_, _, s = newDirectory.VirtualMkdir(ctx, path.MustNewComponent("inner"), &virtual.Attributes{}, virtual.AttributesMaskFileType, &out)
++	require.Equal(t, virtual.StatusOK, s)
++	inputRootAccessRecorderTestLookup(ctx, t, newDirectory, "inner")
++	require.Equal(t, virtual.StatusOK, newDirectory.VirtualReadDir(ctx, 0, virtual.AttributesMaskFileType, inputRootAccessRecorderTestReporter{}))
++
++	// A file of the input root that the action removes is recorded
++	// as it was before it was removed. A file the action creates in
++	// its place afterwards is not recorded.
++	_, s = root.VirtualRemove(ctx, path.MustNewComponent("b.txt"), false, true)
++	require.Equal(t, virtual.StatusOK, s)
++	_, _, s = root.VirtualMknod(ctx, path.MustNewComponent("b.txt"), (&virtual.Attributes{}).SetFileType(filesystem.FileTypeSymlink).SetSymlinkTarget(path.UNIXFormat.NewParser("a.txt")), virtual.AttributesMaskFileType, &out)
++	require.Equal(t, virtual.StatusOK, s)
++	inputRootAccessRecorderTestLookup(ctx, t, root, "b.txt")
++
++	// Renaming resolves both names. A name the action already
++	// resolved keeps what it first resolved to.
++	_, _, s = root.VirtualRename(ctx, path.MustNewComponent("newdir"), root, path.MustNewComponent("renamed"))
++	require.Equal(t, virtual.StatusOK, s)
++	inputRootAccessRecorderTestLookup(ctx, t, root, "renamed")
++
++	// Accesses after recording finished are not recorded.
++	record := recorder.Finish()
++	inputRootAccessRecorderTestLookup(ctx, t, root, "c.txt")
++	require.Equal(t, virtual.StatusOK, root.VirtualReadDir(ctx, 0, virtual.AttributesMaskFileType, inputRootAccessRecorderTestReporter{}))
++
++	testutil.RequireEqualProto(t, &inputrootaccess.Record{
++		Lookups: []*inputrootaccess.Lookup{
++			{Path: "b.txt", Result: inputRootAccessRecorderTestFile(inputRootAccessRecorderTestHello, false)},
++			{Path: "newdir", Result: inputRootAccessRecorderTestAbsent},
++			{Path: "renamed", Result: inputRootAccessRecorderTestAbsent},
++		},
++		Listings: []*inputrootaccess.Listing{},
++	}, record)
++	testutil.RequireEqualProto(t, record, recorder.Finish())
++}
+diff --git a/pkg/filesystem/virtual/prepopulated_directory.go b/pkg/filesystem/virtual/prepopulated_directory.go
+index 8686c53..3228e03 100644
+--- a/pkg/filesystem/virtual/prepopulated_directory.go
++++ b/pkg/filesystem/virtual/prepopulated_directory.go
+@@ -110,6 +110,15 @@ type PrepopulatedDirectory interface {
+ 	// directories that are no longer present in the Content
+ 	// Addressable Storage at the start of the build.
+ 	FilterChildren(childFilter ChildFilter) error
++	// RecordInputRootAccesses() causes the names in this directory
++	// hierarchy that are resolved or listed through the virtual file
++	// system to be recorded, insofar they are part of its current
++	// contents. The directory is considered to be the root of an
++	// input root.
++	//
++	// This function can be used by bb_worker to record which parts
++	// of its input root a build action observed.
++	RecordInputRootAccesses(recorder *InputRootAccessRecorder) error
+ 
+ 	// Functions inherited from filesystem.Directory.
+ 	ReadDir() ([]filesystem.FileInfo, error)
+diff --git a/pkg/proto/inputrootaccess/BUILD.bazel b/pkg/proto/inputrootaccess/BUILD.bazel
+new file mode 100644
+index 0000000..2241927
+--- /dev/null
++++ b/pkg/proto/inputrootaccess/BUILD.bazel
+@@ -0,0 +1,29 @@
++load("@protobuf//bazel:proto_library.bzl", "proto_library")
++load("@rules_go//go:def.bzl", "go_library")
++load("@rules_go//proto:def.bzl", "go_proto_library")
++
++proto_library(
++    name = "inputrootaccess_proto",
++    srcs = ["inputrootaccess.proto"],
++    import_prefix = "github.com/buildbarn/bb-remote-execution",
++    visibility = ["//visibility:public"],
++    deps = [
++        "@bazel_remote_apis//build/bazel/remote/execution/v2:remote_execution_proto",
++        "@protobuf//:empty_proto",
++    ],
++)
++
++go_proto_library(
++    name = "inputrootaccess_go_proto",
++    importpath = "github.com/buildbarn/bb-remote-execution/pkg/proto/inputrootaccess",
++    proto = ":inputrootaccess_proto",
++    visibility = ["//visibility:public"],
++    deps = ["@bazel_remote_apis//build/bazel/remote/execution/v2:remote_execution_go_proto"],
++)
++
++go_library(
++    name = "inputrootaccess",
++    embed = [":inputrootaccess_go_proto"],
++    importpath = "github.com/buildbarn/bb-remote-execution/pkg/proto/inputrootaccess",
++    visibility = ["//visibility:public"],
++)
+diff --git a/pkg/proto/inputrootaccess/inputrootaccess.pb.go b/pkg/proto/inputrootaccess/inputrootaccess.pb.go
+new file mode 100644
+index 0000000..9b4d99f
+--- /dev/null
++++ b/pkg/proto/inputrootaccess/inputrootaccess.pb.go
+@@ -0,0 +1,576 @@
++// Code generated by protoc-gen-go. DO NOT EDIT.
++// versions:
++// 	protoc-gen-go v1.36.11-devel
++// 	protoc        v7.35.0
++// source: github.com/buildbarn/bb-remote-execution/pkg/proto/inputrootaccess/inputrootaccess.proto
++
++package inputrootaccess
++
++import (
++	v2 "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
++	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
++	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
++	emptypb "google.golang.org/protobuf/types/known/emptypb"
++	reflect "reflect"
++	sync "sync"
++	unsafe "unsafe"
++)
++
++const (
++	// Verify that this generated code is sufficiently up-to-date.
++	_ = protoimpl.EnforceVersion(20 - protoimpl.MinVersion)
++	// Verify that runtime/protoimpl is sufficiently up-to-date.
++	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
++)
++
++type Listing_Type int32
++
++const (
++	Listing_FILE      Listing_Type = 0
++	Listing_DIRECTORY Listing_Type = 1
++	Listing_SYMLINK   Listing_Type = 2
++	Listing_OTHER     Listing_Type = 3
++)
++
++// Enum value maps for Listing_Type.
++var (
++	Listing_Type_name = map[int32]string{
++		0: "FILE",
++		1: "DIRECTORY",
++		2: "SYMLINK",
++		3: "OTHER",
++	}
++	Listing_Type_value = map[string]int32{
++		"FILE":      0,
++		"DIRECTORY": 1,
++		"SYMLINK":   2,
++		"OTHER":     3,
++	}
++)
++
++func (x Listing_Type) Enum() *Listing_Type {
++	p := new(Listing_Type)
++	*p = x
++	return p
++}
++
++func (x Listing_Type) String() string {
++	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
++}
++
++func (Listing_Type) Descriptor() protoreflect.EnumDescriptor {
++	return file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_enumTypes[0].Descriptor()
++}
++
++func (Listing_Type) Type() protoreflect.EnumType {
++	return &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_enumTypes[0]
++}
++
++func (x Listing_Type) Number() protoreflect.EnumNumber {
++	return protoreflect.EnumNumber(x)
++}
++
++// Deprecated: Use Listing_Type.Descriptor instead.
++func (Listing_Type) EnumDescriptor() ([]byte, []int) {
++	return file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_rawDescGZIP(), []int{2, 0}
++}
++
++type Record struct {
++	state         protoimpl.MessageState `protogen:"open.v1"`
++	Lookups       []*Lookup              `protobuf:"bytes,1,rep,name=lookups,proto3" json:"lookups,omitempty"`
++	Listings      []*Listing             `protobuf:"bytes,2,rep,name=listings,proto3" json:"listings,omitempty"`
++	unknownFields protoimpl.UnknownFields
++	sizeCache     protoimpl.SizeCache
++}
++
++func (x *Record) Reset() {
++	*x = Record{}
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[0]
++	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
++	ms.StoreMessageInfo(mi)
++}
++
++func (x *Record) String() string {
++	return protoimpl.X.MessageStringOf(x)
++}
++
++func (*Record) ProtoMessage() {}
++
++func (x *Record) ProtoReflect() protoreflect.Message {
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[0]
++	if x != nil {
++		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
++		if ms.LoadMessageInfo() == nil {
++			ms.StoreMessageInfo(mi)
++		}
++		return ms
++	}
++	return mi.MessageOf(x)
++}
++
++// Deprecated: Use Record.ProtoReflect.Descriptor instead.
++func (*Record) Descriptor() ([]byte, []int) {
++	return file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_rawDescGZIP(), []int{0}
++}
++
++func (x *Record) GetLookups() []*Lookup {
++	if x != nil {
++		return x.Lookups
++	}
++	return nil
++}
++
++func (x *Record) GetListings() []*Listing {
++	if x != nil {
++		return x.Listings
++	}
++	return nil
++}
++
++type Lookup struct {
++	state protoimpl.MessageState `protogen:"open.v1"`
++	Path  string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
++	// Types that are valid to be assigned to Result:
++	//
++	//	*Lookup_File_
++	//	*Lookup_Directory
++	//	*Lookup_Symlink_
++	//	*Lookup_Absent
++	//	*Lookup_Other
++	Result        isLookup_Result `protobuf_oneof:"result"`
++	unknownFields protoimpl.UnknownFields
++	sizeCache     protoimpl.SizeCache
++}
++
++func (x *Lookup) Reset() {
++	*x = Lookup{}
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[1]
++	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
++	ms.StoreMessageInfo(mi)
++}
++
++func (x *Lookup) String() string {
++	return protoimpl.X.MessageStringOf(x)
++}
++
++func (*Lookup) ProtoMessage() {}
++
++func (x *Lookup) ProtoReflect() protoreflect.Message {
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[1]
++	if x != nil {
++		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
++		if ms.LoadMessageInfo() == nil {
++			ms.StoreMessageInfo(mi)
++		}
++		return ms
++	}
++	return mi.MessageOf(x)
++}
++
++// Deprecated: Use Lookup.ProtoReflect.Descriptor instead.
++func (*Lookup) Descriptor() ([]byte, []int) {
++	return file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_rawDescGZIP(), []int{1}
++}
++
++func (x *Lookup) GetPath() string {
++	if x != nil {
++		return x.Path
++	}
++	return ""
++}
++
++func (x *Lookup) GetResult() isLookup_Result {
++	if x != nil {
++		return x.Result
++	}
++	return nil
++}
++
++func (x *Lookup) GetFile() *Lookup_File {
++	if x != nil {
++		if x, ok := x.Result.(*Lookup_File_); ok {
++			return x.File
++		}
++	}
++	return nil
++}
++
++func (x *Lookup) GetDirectory() *emptypb.Empty {
++	if x != nil {
++		if x, ok := x.Result.(*Lookup_Directory); ok {
++			return x.Directory
++		}
++	}
++	return nil
++}
++
++func (x *Lookup) GetSymlink() *Lookup_Symlink {
++	if x != nil {
++		if x, ok := x.Result.(*Lookup_Symlink_); ok {
++			return x.Symlink
++		}
++	}
++	return nil
++}
++
++func (x *Lookup) GetAbsent() *emptypb.Empty {
++	if x != nil {
++		if x, ok := x.Result.(*Lookup_Absent); ok {
++			return x.Absent
++		}
++	}
++	return nil
++}
++
++func (x *Lookup) GetOther() *emptypb.Empty {
++	if x != nil {
++		if x, ok := x.Result.(*Lookup_Other); ok {
++			return x.Other
++		}
++	}
++	return nil
++}
++
++type isLookup_Result interface {
++	isLookup_Result()
++}
++
++type Lookup_File_ struct {
++	File *Lookup_File `protobuf:"bytes,2,opt,name=file,proto3,oneof"`
++}
++
++type Lookup_Directory struct {
++	Directory *emptypb.Empty `protobuf:"bytes,3,opt,name=directory,proto3,oneof"`
++}
++
++type Lookup_Symlink_ struct {
++	Symlink *Lookup_Symlink `protobuf:"bytes,4,opt,name=symlink,proto3,oneof"`
++}
++
++type Lookup_Absent struct {
++	Absent *emptypb.Empty `protobuf:"bytes,5,opt,name=absent,proto3,oneof"`
++}
++
++type Lookup_Other struct {
++	Other *emptypb.Empty `protobuf:"bytes,6,opt,name=other,proto3,oneof"`
++}
++
++func (*Lookup_File_) isLookup_Result() {}
++
++func (*Lookup_Directory) isLookup_Result() {}
++
++func (*Lookup_Symlink_) isLookup_Result() {}
++
++func (*Lookup_Absent) isLookup_Result() {}
++
++func (*Lookup_Other) isLookup_Result() {}
++
++type Listing struct {
++	state         protoimpl.MessageState `protogen:"open.v1"`
++	Path          string                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
++	Entries       []*Listing_Entry       `protobuf:"bytes,2,rep,name=entries,proto3" json:"entries,omitempty"`
++	unknownFields protoimpl.UnknownFields
++	sizeCache     protoimpl.SizeCache
++}
++
++func (x *Listing) Reset() {
++	*x = Listing{}
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[2]
++	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
++	ms.StoreMessageInfo(mi)
++}
++
++func (x *Listing) String() string {
++	return protoimpl.X.MessageStringOf(x)
++}
++
++func (*Listing) ProtoMessage() {}
++
++func (x *Listing) ProtoReflect() protoreflect.Message {
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[2]
++	if x != nil {
++		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
++		if ms.LoadMessageInfo() == nil {
++			ms.StoreMessageInfo(mi)
++		}
++		return ms
++	}
++	return mi.MessageOf(x)
++}
++
++// Deprecated: Use Listing.ProtoReflect.Descriptor instead.
++func (*Listing) Descriptor() ([]byte, []int) {
++	return file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_rawDescGZIP(), []int{2}
++}
++
++func (x *Listing) GetPath() string {
++	if x != nil {
++		return x.Path
++	}
++	return ""
++}
++
++func (x *Listing) GetEntries() []*Listing_Entry {
++	if x != nil {
++		return x.Entries
++	}
++	return nil
++}
++
++type Lookup_File struct {
++	state         protoimpl.MessageState `protogen:"open.v1"`
++	Digest        *v2.Digest             `protobuf:"bytes,1,opt,name=digest,proto3" json:"digest,omitempty"`
++	IsExecutable  bool                   `protobuf:"varint,2,opt,name=is_executable,json=isExecutable,proto3" json:"is_executable,omitempty"`
++	unknownFields protoimpl.UnknownFields
++	sizeCache     protoimpl.SizeCache
++}
++
++func (x *Lookup_File) Reset() {
++	*x = Lookup_File{}
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[3]
++	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
++	ms.StoreMessageInfo(mi)
++}
++
++func (x *Lookup_File) String() string {
++	return protoimpl.X.MessageStringOf(x)
++}
++
++func (*Lookup_File) ProtoMessage() {}
++
++func (x *Lookup_File) ProtoReflect() protoreflect.Message {
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[3]
++	if x != nil {
++		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
++		if ms.LoadMessageInfo() == nil {
++			ms.StoreMessageInfo(mi)
++		}
++		return ms
++	}
++	return mi.MessageOf(x)
++}
++
++// Deprecated: Use Lookup_File.ProtoReflect.Descriptor instead.
++func (*Lookup_File) Descriptor() ([]byte, []int) {
++	return file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_rawDescGZIP(), []int{1, 0}
++}
++
++func (x *Lookup_File) GetDigest() *v2.Digest {
++	if x != nil {
++		return x.Digest
++	}
++	return nil
++}
++
++func (x *Lookup_File) GetIsExecutable() bool {
++	if x != nil {
++		return x.IsExecutable
++	}
++	return false
++}
++
++type Lookup_Symlink struct {
++	state         protoimpl.MessageState `protogen:"open.v1"`
++	Target        string                 `protobuf:"bytes,1,opt,name=target,proto3" json:"target,omitempty"`
++	unknownFields protoimpl.UnknownFields
++	sizeCache     protoimpl.SizeCache
++}
++
++func (x *Lookup_Symlink) Reset() {
++	*x = Lookup_Symlink{}
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[4]
++	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
++	ms.StoreMessageInfo(mi)
++}
++
++func (x *Lookup_Symlink) String() string {
++	return protoimpl.X.MessageStringOf(x)
++}
++
++func (*Lookup_Symlink) ProtoMessage() {}
++
++func (x *Lookup_Symlink) ProtoReflect() protoreflect.Message {
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[4]
++	if x != nil {
++		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
++		if ms.LoadMessageInfo() == nil {
++			ms.StoreMessageInfo(mi)
++		}
++		return ms
++	}
++	return mi.MessageOf(x)
++}
++
++// Deprecated: Use Lookup_Symlink.ProtoReflect.Descriptor instead.
++func (*Lookup_Symlink) Descriptor() ([]byte, []int) {
++	return file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_rawDescGZIP(), []int{1, 1}
++}
++
++func (x *Lookup_Symlink) GetTarget() string {
++	if x != nil {
++		return x.Target
++	}
++	return ""
++}
++
++type Listing_Entry struct {
++	state         protoimpl.MessageState `protogen:"open.v1"`
++	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
++	Type          Listing_Type           `protobuf:"varint,2,opt,name=type,proto3,enum=buildbarn.inputrootaccess.Listing_Type" json:"type,omitempty"`
++	unknownFields protoimpl.UnknownFields
++	sizeCache     protoimpl.SizeCache
++}
++
++func (x *Listing_Entry) Reset() {
++	*x = Listing_Entry{}
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[5]
++	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
++	ms.StoreMessageInfo(mi)
++}
++
++func (x *Listing_Entry) String() string {
++	return protoimpl.X.MessageStringOf(x)
++}
++
++func (*Listing_Entry) ProtoMessage() {}
++
++func (x *Listing_Entry) ProtoReflect() protoreflect.Message {
++	mi := &file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[5]
++	if x != nil {
++		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
++		if ms.LoadMessageInfo() == nil {
++			ms.StoreMessageInfo(mi)
++		}
++		return ms
++	}
++	return mi.MessageOf(x)
++}
++
++// Deprecated: Use Listing_Entry.ProtoReflect.Descriptor instead.
++func (*Listing_Entry) Descriptor() ([]byte, []int) {
++	return file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_rawDescGZIP(), []int{2, 0}
++}
++
++func (x *Listing_Entry) GetName() string {
++	if x != nil {
++		return x.Name
++	}
++	return ""
++}
++
++func (x *Listing_Entry) GetType() Listing_Type {
++	if x != nil {
++		return x.Type
++	}
++	return Listing_FILE
++}
++
++var File_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto protoreflect.FileDescriptor
++
++const file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_rawDesc = "" +
++	"\n" +
++	"Xgithub.com/buildbarn/bb-remote-execution/pkg/proto/inputrootaccess/inputrootaccess.proto\x12\x19buildbarn.inputrootaccess\x1a6build/bazel/remote/execution/v2/remote_execution.proto\x1a\x1bgoogle/protobuf/empty.proto\"\x85\x01\n" +
++	"\x06Record\x12;\n" +
++	"\alookups\x18\x01 \x03(\v2!.buildbarn.inputrootaccess.LookupR\alookups\x12>\n" +
++	"\blistings\x18\x02 \x03(\v2\".buildbarn.inputrootaccess.ListingR\blistings\"\xd6\x03\n" +
++	"\x06Lookup\x12\x12\n" +
++	"\x04path\x18\x01 \x01(\tR\x04path\x12<\n" +
++	"\x04file\x18\x02 \x01(\v2&.buildbarn.inputrootaccess.Lookup.FileH\x00R\x04file\x126\n" +
++	"\tdirectory\x18\x03 \x01(\v2\x16.google.protobuf.EmptyH\x00R\tdirectory\x12E\n" +
++	"\asymlink\x18\x04 \x01(\v2).buildbarn.inputrootaccess.Lookup.SymlinkH\x00R\asymlink\x120\n" +
++	"\x06absent\x18\x05 \x01(\v2\x16.google.protobuf.EmptyH\x00R\x06absent\x12.\n" +
++	"\x05other\x18\x06 \x01(\v2\x16.google.protobuf.EmptyH\x00R\x05other\x1al\n" +
++	"\x04File\x12?\n" +
++	"\x06digest\x18\x01 \x01(\v2'.build.bazel.remote.execution.v2.DigestR\x06digest\x12#\n" +
++	"\ris_executable\x18\x02 \x01(\bR\fisExecutable\x1a!\n" +
++	"\aSymlink\x12\x16\n" +
++	"\x06target\x18\x01 \x01(\tR\x06targetB\b\n" +
++	"\x06result\"\xf4\x01\n" +
++	"\aListing\x12\x12\n" +
++	"\x04path\x18\x01 \x01(\tR\x04path\x12B\n" +
++	"\aentries\x18\x02 \x03(\v2(.buildbarn.inputrootaccess.Listing.EntryR\aentries\x1aX\n" +
++	"\x05Entry\x12\x12\n" +
++	"\x04name\x18\x01 \x01(\tR\x04name\x12;\n" +
++	"\x04type\x18\x02 \x01(\x0e2'.buildbarn.inputrootaccess.Listing.TypeR\x04type\"7\n" +
++	"\x04Type\x12\b\n" +
++	"\x04FILE\x10\x00\x12\r\n" +
++	"\tDIRECTORY\x10\x01\x12\v\n" +
++	"\aSYMLINK\x10\x02\x12\t\n" +
++	"\x05OTHER\x10\x03BDZBgithub.com/buildbarn/bb-remote-execution/pkg/proto/inputrootaccessb\x06proto3"
++
++var (
++	file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_rawDescOnce sync.Once
++	file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_rawDescData []byte
++)
++
++func file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_rawDescGZIP() []byte {
++	file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_rawDescOnce.Do(func() {
++		file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_rawDescData = protoimpl.X.CompressGZIP(unsafe.Slice(unsafe.StringData(file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_rawDesc), len(file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_rawDesc)))
++	})
++	return file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_rawDescData
++}
++
++var file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
++var file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
++var file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_goTypes = []any{
++	(Listing_Type)(0),      // 0: buildbarn.inputrootaccess.Listing.Type
++	(*Record)(nil),         // 1: buildbarn.inputrootaccess.Record
++	(*Lookup)(nil),         // 2: buildbarn.inputrootaccess.Lookup
++	(*Listing)(nil),        // 3: buildbarn.inputrootaccess.Listing
++	(*Lookup_File)(nil),    // 4: buildbarn.inputrootaccess.Lookup.File
++	(*Lookup_Symlink)(nil), // 5: buildbarn.inputrootaccess.Lookup.Symlink
++	(*Listing_Entry)(nil),  // 6: buildbarn.inputrootaccess.Listing.Entry
++	(*emptypb.Empty)(nil),  // 7: google.protobuf.Empty
++	(*v2.Digest)(nil),      // 8: build.bazel.remote.execution.v2.Digest
++}
++var file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_depIdxs = []int32{
++	2,  // 0: buildbarn.inputrootaccess.Record.lookups:type_name -> buildbarn.inputrootaccess.Lookup
++	3,  // 1: buildbarn.inputrootaccess.Record.listings:type_name -> buildbarn.inputrootaccess.Listing
++	4,  // 2: buildbarn.inputrootaccess.Lookup.file:type_name -> buildbarn.inputrootaccess.Lookup.File
++	7,  // 3: buildbarn.inputrootaccess.Lookup.directory:type_name -> google.protobuf.Empty
++	5,  // 4: buildbarn.inputrootaccess.Lookup.symlink:type_name -> buildbarn.inputrootaccess.Lookup.Symlink
++	7,  // 5: buildbarn.inputrootaccess.Lookup.absent:type_name -> google.protobuf.Empty
++	7,  // 6: buildbarn.inputrootaccess.Lookup.other:type_name -> google.protobuf.Empty
++	6,  // 7: buildbarn.inputrootaccess.Listing.entries:type_name -> buildbarn.inputrootaccess.Listing.Entry
++	8,  // 8: buildbarn.inputrootaccess.Lookup.File.digest:type_name -> build.bazel.remote.execution.v2.Digest
++	0,  // 9: buildbarn.inputrootaccess.Listing.Entry.type:type_name -> buildbarn.inputrootaccess.Listing.Type
++	10, // [10:10] is the sub-list for method output_type
++	10, // [10:10] is the sub-list for method input_type
++	10, // [10:10] is the sub-list for extension type_name
++	10, // [10:10] is the sub-list for extension extendee
++	0,  // [0:10] is the sub-list for field type_name
++}
++
++func init() {
++	file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_init()
++}
++func file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_init() {
++	if File_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto != nil {
++		return
++	}
++	file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes[1].OneofWrappers = []any{
++		(*Lookup_File_)(nil),
++		(*Lookup_Directory)(nil),
++		(*Lookup_Symlink_)(nil),
++		(*Lookup_Absent)(nil),
++		(*Lookup_Other)(nil),
++	}
++	type x struct{}
++	out := protoimpl.TypeBuilder{
++		File: protoimpl.DescBuilder{
++			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
++			RawDescriptor: unsafe.Slice(unsafe.StringData(file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_rawDesc), len(file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_rawDesc)),
++			NumEnums:      1,
++			NumMessages:   6,
++			NumExtensions: 0,
++			NumServices:   0,
++		},
++		GoTypes:           file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_goTypes,
++		DependencyIndexes: file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_depIdxs,
++		EnumInfos:         file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_enumTypes,
++		MessageInfos:      file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_msgTypes,
++	}.Build()
++	File_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto = out.File
++	file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_goTypes = nil
++	file_github_com_buildbarn_bb_remote_execution_pkg_proto_inputrootaccess_inputrootaccess_proto_depIdxs = nil
++}
+diff --git a/pkg/proto/inputrootaccess/inputrootaccess.proto b/pkg/proto/inputrootaccess/inputrootaccess.proto
+new file mode 100644
+index 0000000..b2f9fab
+--- /dev/null
++++ b/pkg/proto/inputrootaccess/inputrootaccess.proto
+@@ -0,0 +1,100 @@
++syntax = "proto3";
++
++package buildbarn.inputrootaccess;
++
++import "build/bazel/remote/execution/v2/remote_execution.proto";
++import "google/protobuf/empty.proto";
++
++option go_package = "github.com/buildbarn/bb-remote-execution/pkg/proto/inputrootaccess";
++
++// A record of the parts of an action's input root that the action
++// observed through the virtual file system while it ran.
++//
++// Only the contents of the input root as they were when the action
++// started are recorded: a name that the action itself created,
++// replaced or removed before it was looked up is not recorded. Each
++// fact is recorded once, however often the action observed it.
++//
++// The record is canonical: lookups and listings are sorted by path,
++// and the entries of each listing by name, all compared as byte
++// strings, so that equal observations yield equal records.
++message Record {
++  // Every name the action resolved, together with what it resolved to.
++  repeated Lookup lookups = 1;
++
++  // Every directory whose contents the action listed.
++  repeated Listing listings = 2;
++}
++
++// A name that was resolved, and what it resolved to in the input root.
++message Lookup {
++  // The path of the name, relative to the input root, with its
++  // components separated by slashes (e.g., "src/main.c").
++  string path = 1;
++
++  message File {
++    // The digest of the file's contents.
++    build.bazel.remote.execution.v2.Digest digest = 1;
++
++    // Whether the file is executable.
++    bool is_executable = 2;
++  }
++
++  message Symlink {
++    // The target of the symbolic link, in the form in which readlink()
++    // returns it to the action.
++    string target = 1;
++  }
++
++  oneof result {
++    // The name resolved to a regular file.
++    File file = 2;
++
++    // The name resolved to a directory.
++    google.protobuf.Empty directory = 3;
++
++    // The name resolved to a symbolic link.
++    Symlink symlink = 4;
++
++    // The name did not exist.
++    google.protobuf.Empty absent = 5;
++
++    // The name resolved to a file of another type. Input roots cannot
++    // contain these, so this is never expected to be recorded.
++    google.protobuf.Empty other = 6;
++  }
++}
++
++// A directory whose contents were listed.
++message Listing {
++  // The path of the directory, relative to the input root, with its
++  // components separated by slashes. The input root itself has the
++  // empty path.
++  string path = 1;
++
++  enum Type {
++    // A regular file.
++    FILE = 0;
++
++    // A directory.
++    DIRECTORY = 1;
++
++    // A symbolic link.
++    SYMLINK = 2;
++
++    // A file of another type.
++    OTHER = 3;
++  }
++
++  message Entry {
++    // The name of the entry.
++    string name = 1;
++
++    // The type of the entry.
++    Type type = 2;
++  }
++
++  // The entries of the directory, sorted by name. A directory that was
++  // empty has none.
++  repeated Entry entries = 2;
++}

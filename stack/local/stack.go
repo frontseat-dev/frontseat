@@ -37,18 +37,24 @@ func Read(root string) (Files, error) {
 }
 
 // Workers returns how many workers the stack's grid has once it is up,
-// as the stack's image says: one for each action it runs at once, and
-// one for each test with services it runs beside them.
+// as the stack's image says: for each slot, one for an action as it is
+// and one for an action held to the root, and one for an observed
+// action where the slot reaches no network (bb/worker.jsonnet), each
+// running one action of the slot at a time; and one for each test with
+// services it runs beside them.
 func Workers() (int, error) {
-	total := 0
-	for name, said := range map[string][]byte{"slots": image.Slots, "services": image.Services} {
-		count, err := strconv.Atoi(strings.TrimSpace(string(said)))
+	said := map[string]int{}
+	for name, file := range map[string][]byte{"slots": image.Slots, "services": image.Services, "egress": image.Egress} {
+		count, err := strconv.Atoi(strings.TrimSpace(string(file)))
 		if err != nil || count < 0 {
-			return 0, fmt.Errorf("the stack's image says %q for its %s, which is no count", strings.TrimSpace(string(said)), name)
+			return 0, fmt.Errorf("the stack's image says %q for its %s, which is no count", strings.TrimSpace(string(file)), name)
 		}
-		total += count
+		said[name] = count
 	}
-	return total, nil
+	if said["egress"] > said["slots"] {
+		return 0, fmt.Errorf("the stack's image says %d of its %d slots reach the network", said["egress"], said["slots"])
+	}
+	return 3*said["slots"] - said["egress"] + said["services"], nil
 }
 
 // Container is the local stack's one container's name.

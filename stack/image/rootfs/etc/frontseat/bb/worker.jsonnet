@@ -100,41 +100,78 @@ local runner = {
   // one bound into its sandbox, and each sandbox a runner of one action at
   // a time: an action sees its own directory and no other (frontseat-runner
   // makes the pool, at /var/lib/frontseat/worker/<slot>).
-  buildDirectories: [{
-    virtual: {
-      maximumExecutionTimeoutCompensation: '3600s',
-      maximumWritableFileUploadDelay: '60s',
-      mount: {
-        mountPath: '/var/lib/frontseat/worker/%d/build' % slot,
-        fuse: {
-          directoryEntryValidity: '300s',
-          inodeAttributeValidity: '300s',
-          allowOther: true,
-          mountMethod: 'DIRECT',
+  buildDirectories: [
+    local egressing = slot > concurrency - egress;
+    {
+      virtual: {
+        maximumExecutionTimeoutCompensation: '3600s',
+        maximumWritableFileUploadDelay: '60s',
+        mount: {
+          mountPath: '/var/lib/frontseat/worker/%d/build' % slot,
+          fuse: {
+            directoryEntryValidity: '300s',
+            inodeAttributeValidity: '300s',
+            allowOther: true,
+            mountMethod: 'DIRECT',
+            // The kernel looks every name up, and learns none from a
+            // listing, so that what an observed action is seen to
+            // touch is what it resolved and no more.
+            disableReaddirplus: !egressing,
+          },
         },
+      } + (if egressing then {} else {
+        // What an observed action touches of its root is recorded
+        // into the result kept under its key (observe=v1), and the
+        // last twelve of each weak key are indexed there too
+        // (exec.ObservedAtMost).
+        inputRootAccessRecording: {
+          platformPropertyName: 'observe',
+          maximumWeakIndexSize: 12,
+        },
+      }),
+      // Every action of a slot runs in its one directory, action, so
+      // that an action held to the root runs at the same path in every
+      // slot: /slot/build/action/root, where the slot's sandbox sees its
+      // build directory (exec.HeldRoot). One action runs at a time.
+      fixedActionDirectory: {
+        name: 'action',
+        runnerBuildDirectoryPath: '/slot/build',
+        inputRootPlatformPropertyName: 'root',
       },
-    },
-    runners: [runner {
-      concurrency: 1,
-      platform+: if slot > concurrency - egress then { properties+: [{ name: 'network', value: 'egress' }] } else {},
-      // What reaches the network from a sandbox goes through OpenShell's
-      // proxy, which inspects it with an authority of its own: an action
-      // there is told where that authority is, as the sandbox's first
-      // process is; and Yarn, which names no registry of its own, is told
-      // npm's, the one the sandbox reaches (egress-hosts), as a grid with
-      // a mirror tells it the mirror. The worker's own, in no action's key.
-      environmentVariables+: if slot > concurrency - egress then {
-        SSL_CERT_FILE: '/run/openshell-supervisor-ca/material/ca-bundle.crt',
-        CURL_CA_BUNDLE: '/run/openshell-supervisor-ca/material/ca-bundle.crt',
-        GIT_SSL_CAINFO: '/run/openshell-supervisor-ca/material/ca-bundle.crt',
-        REQUESTS_CA_BUNDLE: '/run/openshell-supervisor-ca/material/ca-bundle.crt',
-        NODE_EXTRA_CA_CERTS: '/run/openshell-supervisor-ca/material/ca.crt',
-        YARN_NPM_REGISTRY_SERVER: 'https://registry.npmjs.org',
-      } else {},
-      endpoint: { address: 'unix:///var/lib/frontseat/worker/runners/%d' % slot },
-      workerId: { host: 'worker', slot: std.toString(slot) },
-    }],
-  } for slot in std.range(1, concurrency)] + [{
+      // A slot serves an action of each platform it may be asked for,
+      // one at a time: as it was (the platform alone); held to the
+      // root (root=/slot/build/action/root); and, where it reaches no
+      // network, held to the root and observed (observe=v1 too), since
+      // the scheduler sends an action only to a runner of exactly its
+      // platform. An action that fetches is never observed.
+      runners: [
+        runner {
+          concurrency: 1,
+          platform+: if egressing then { properties+: [{ name: 'network', value: 'egress' }] } else {},
+          // What reaches the network from a sandbox goes through OpenShell's
+          // proxy, which inspects it with an authority of its own: an action
+          // there is told where that authority is, as the sandbox's first
+          // process is; and Yarn, which names no registry of its own, is told
+          // npm's, the one the sandbox reaches (egress-hosts), as a grid with
+          // a mirror tells it the mirror. The worker's own, in no action's key.
+          environmentVariables+: if egressing then {
+            SSL_CERT_FILE: '/run/openshell-supervisor-ca/material/ca-bundle.crt',
+            CURL_CA_BUNDLE: '/run/openshell-supervisor-ca/material/ca-bundle.crt',
+            GIT_SSL_CAINFO: '/run/openshell-supervisor-ca/material/ca-bundle.crt',
+            REQUESTS_CA_BUNDLE: '/run/openshell-supervisor-ca/material/ca-bundle.crt',
+            NODE_EXTRA_CA_CERTS: '/run/openshell-supervisor-ca/material/ca.crt',
+            YARN_NPM_REGISTRY_SERVER: 'https://registry.npmjs.org',
+          } else {},
+          endpoint: { address: 'unix:///var/lib/frontseat/worker/runners/%d' % slot },
+          workerId: { host: 'worker', slot: std.toString(slot), serves: kind },
+          announceFixedInputRoot: kind != 'plain',
+          recordInputRootAccesses: kind == 'observed',
+        }
+        for kind in ['plain', 'held'] + (if egressing then [] else ['observed'])
+      ],
+    }
+    for slot in std.range(1, concurrency)
+  ] + [{
     // Tests with services: the services runner (frontseat-runner) makes a
     // sandbox for each service a test names and one for the test, over
     // the test's directory of this build directory alone, and an action
