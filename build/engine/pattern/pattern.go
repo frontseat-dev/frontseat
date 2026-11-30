@@ -7,9 +7,9 @@
 package pattern
 
 import (
-	"slices"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
