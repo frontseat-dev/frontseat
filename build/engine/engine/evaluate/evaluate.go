@@ -288,14 +288,14 @@ func evaluate(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 	if err := consented(out, consents); err != nil {
 		return out, err
 	}
-	built := &assembly{profile: profile, pinned: pinned, tests: tests, started: started, catalog: catalogGraph}
+	built := assembly{profile: profile, pinned: pinned, tests: tests, started: started, catalog: catalogGraph}
 	// What a project's evaluations leave plans it (planned): the
 	// evaluation as analysis left it is kept to be planned again from.
 	if out.planning != nil {
-		analyzed := out.Clone()
-		out.planning.analyzed, out.planning.assembly, out.planning.plugins = &analyzed, built, slices.Clone(plugins)
+		analyzed, kept := out.Clone(), built
+		out.planning.analyzed, out.planning.assembly, out.planning.plugins = &analyzed, &kept, slices.Clone(plugins)
 	}
-	if err := assemble(ctx, src, plugins, answers, built, labels, &out); err != nil {
+	if err := assemble(ctx, src, plugins, answers, &built, labels, &out); err != nil {
 		return out, err
 	}
 	return out, nil
