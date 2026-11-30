@@ -80,7 +80,7 @@ func TestAnActionGivenTheWholeRepositoryIsGivenTheGitItsVersionControlMakes(t *t
 	if asked != 1 {
 		t.Errorf("version control was asked %d times for two actions of one run, want once", asked)
 	}
-	for _, at := range []string{".git/HEAD", ".git/config", ".git/packed-refs", ".git/index"} {
+	for _, at := range []string{".git/HEAD", ".git/config", ".git/packed-refs", ".git/index", ".frontseat/home/.gitconfig"} {
 		if _, there := staged.Written[at]; !there {
 			t.Errorf("%s is not written", at)
 		}

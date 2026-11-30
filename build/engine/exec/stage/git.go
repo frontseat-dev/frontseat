@@ -10,7 +10,12 @@ import (
 	"github.com/frontseat-dev/frontseat/build/engine/engine/plan"
 	"github.com/frontseat-dev/frontseat/build/engine/engine/source"
 	"github.com/frontseat-dev/frontseat/build/engine/exec"
+	"github.com/frontseat-dev/frontseat/build/engine/exec/tools"
 )
+
+// trusted is the global config of git in an action's home, which says
+// the repository staged is the action's own (safe.directory).
+var trusted = path.Join(tools.Home, ".gitconfig")
 
 // gitOf stages the .git an action given the whole of its repository
 // (pluginv1.WholeRepository) is given, as the repository's version
@@ -35,6 +40,13 @@ func gitOf(ctx context.Context, snapshot *source.Snapshot, action plan.Action, i
 	inputs = slices.DeleteFunc(inputs, func(input string) bool { return input == at || strings.HasPrefix(input, at+"/") })
 	for name, content := range staged.Written {
 		written[path.Join(at, name)] = exec.Written{Content: content}
+	}
+	// The action's root is not of the user the action runs as, as git
+	// holds a repository to its user: its git is told the repository is
+	// its own where git reads that alone, its global config, in the
+	// action's home.
+	if _, said := written[trusted]; !said {
+		written[trusted] = exec.Written{Content: []byte("[safe]\n\tdirectory = *\n")}
 	}
 	var directories []string
 	for _, name := range staged.Directories {
