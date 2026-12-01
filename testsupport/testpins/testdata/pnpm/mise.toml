@@ -1,0 +1,8 @@
+# A pin for tests alone: pnpm, its project's own release held to its
+# checksum, for the pnpm plugin's fixtures. mise names pnpm by its aqua
+# backend here, whose release archives have checksums.
+[tools.pnpm]
+version = "10.34.9"
+
+[tool_alias]
+pnpm = "aqua:pnpm/pnpm"

@@ -115,6 +115,7 @@ spec:
     - ./plugins/helm/catalog-info.yaml
     - ./plugins/jest/catalog-info.yaml
     - ./plugins/npm/catalog-info.yaml
+    - ./plugins/pnpm/catalog-info.yaml
     - ./plugins/yarn/catalog-info.yaml
     - ./portal/catalog-info.yaml
     - ./portal/packages/app/catalog-info.yaml

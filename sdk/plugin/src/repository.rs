@@ -238,6 +238,18 @@ impl<'a> Repository<'a> {
     }
 }
 
+/// What a project at `root` is named: the name its manifest says, or,
+/// where it says none, its directory (`.` at the repository's root), as
+/// Nx names a project that says no name.
+#[must_use]
+pub fn named(root: &str, name: Option<&str>) -> String {
+    match (name, root) {
+        (Some(name), _) => name.into(),
+        (None, "") => ".".into(),
+        (None, root) => root.into(),
+    }
+}
+
 /// The pattern that leaves every fixture out: a `testdata` directory
 /// holds fixtures, to every plugin, and what is in one is no project.
 /// The SDK adds it to every plugin's interests; a plugin writes it where

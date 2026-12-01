@@ -63,6 +63,37 @@ use frontseat_plugin::{
 };
 use prost::Message;
 
+/// What a project says it is: its root, its name and its kind.
+pub fn said(project: &frontseat_plugin::Project) -> (&str, &str, &str) {
+    (&project.root, &project.name, &project.kind)
+}
+
+/// The two actions of a project that fetches and then installs what it
+/// fetched: the fetch, which reaches the network, and the install.
+#[track_caller]
+pub fn fetch_and_install(
+    project: &frontseat_plugin::Project,
+) -> (&frontseat_plugin::Action, &frontseat_plugin::Action) {
+    let [fetch, install] = &project.actions[..] else {
+        panic!("not a fetch and an install: {:?}", project.actions)
+    };
+    assert!(fetch.is_fetch(), "{fetch:?}");
+    (fetch, install)
+}
+
+/// The patterns of the repository's files an action reads (its source
+/// inputs), in the order it declares them.
+pub fn sources(action: &frontseat_plugin::Action) -> Vec<&str> {
+    action
+        .inputs
+        .iter()
+        .filter_map(|input| match input.kind.as_ref() {
+            Some(frontseat_plugin::wire::input::Kind::Source(pattern)) => Some(pattern.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
 /// A repository held in memory: each file's bytes by its path relative
 /// to the root, with slashes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -621,6 +652,21 @@ impl<P: Plugin> TestPlugin<P> {
                 .collect(),
             ..Default::default()
         })
+    }
+
+    /// Asks Analyze of these roots of `files`, in development, the
+    /// repository pinning each of `tools` at its version.
+    pub fn analyze_pinning(
+        &self,
+        files: Files,
+        tools: &[(&str, &str)],
+        roots: &[&str],
+    ) -> Answer<AnalyzeResponse> {
+        let context = tools.iter().fold(
+            self.context(Profile::Development),
+            |context, (tool, version)| context.tool(tool, version),
+        );
+        self.analyze(&TestHost::new(files), &context, roots)
     }
 
     /// Asks Analyze of these roots.

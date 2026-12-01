@@ -39,7 +39,8 @@ the plugin SDK says which install serves a package). The actions of an install i
 
 The install provides `javascript-install:<root package name>` with the
 root's `node_modules/` and each workspace's, as the npm plugin provides an
-npm package's.
+npm package's. A root that says no name is named by its directory (`.` at
+the repository's root), as Nx names a project with no name.
 
 ## How Yarn is run
 

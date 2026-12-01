@@ -124,6 +124,12 @@ func Dotnet(t testing.TB, dir string) {
 	add(t, dir, "dotnet", `[tools."http:dotnet"`)
 }
 
+// Pnpm adds the pinned pnpm, its project's own release held to its
+// checksum, beside Node, which runs what it installs.
+func Pnpm(t testing.TB, dir string) {
+	add(t, dir, "pnpm", "[tools.pnpm")
+}
+
 // otherPins are the pins of the other ecosystems' tools, held by this
 // package: they are built into it, and are not looked for.
 //
