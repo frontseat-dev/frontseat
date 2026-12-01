@@ -1,0 +1,202 @@
+//! A `uv.lock`, read as uv writes it (`crates/uv-lock/src/lock/serialize.rs`
+//! in uv's source): its version, and each package with where it comes
+//! from and the archives it may be installed from. Only what the plugin
+//! holds the lock to is read; uv reads the rest.
+
+use frontseat_plugin::prelude::*;
+use frontseat_plugin::repository::{join, resolve};
+use serde::Deserialize;
+
+/// The index every package of a registry must come from: PyPI's, which
+/// the grid's fetch reaches.
+pub(super) const PYPI: &str = "https://pypi.org/simple";
+
+const HELP: &str = "Lock every dependency with `uv lock`: packages of PyPI, each archive with its sha256, and the workspace's own projects beneath its root.";
+
+#[derive(Deserialize)]
+struct Lock {
+    version: u32,
+    #[serde(default, rename = "package")]
+    packages: Vec<Package>,
+}
+
+#[derive(Deserialize)]
+struct Package {
+    name: String,
+    source: Source,
+    sdist: Option<Archive>,
+    #[serde(default)]
+    wheels: Vec<Archive>,
+}
+
+/// Where uv takes a package from: one key of the inline table uv writes.
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
+struct Source {
+    registry: Option<String>,
+    editable: Option<String>,
+    #[serde(rename = "virtual")]
+    virtual_: Option<String>,
+    directory: Option<String>,
+    git: Option<String>,
+    url: Option<String>,
+    path: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Archive {
+    url: Option<String>,
+    hash: Option<String>,
+}
+
+/// A project of the workspace that uv takes from the checkout: its
+/// directory relative to the workspace's root, and whether uv builds it
+/// (an editable or a directory project), which reads its whole directory,
+/// or only reads its manifest (a virtual one).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Member {
+    pub(super) directory: String,
+    pub(super) built: bool,
+}
+
+/// The projects of the workspace the lock at `root` installs, sorted,
+/// after holding every package to what the fetch can check: from PyPI
+/// with a sha256 for each archive, or one of the workspace's own projects
+/// beneath its root. What uv would take from elsewhere is refused by name.
+pub(super) fn members(repo: &Repository, root: &str) -> Result<Option<Vec<Member>>, Error> {
+    let path = join(root, "uv.lock");
+    let Some(lock) = repo.toml::<Lock>(&path)?.map(|document| document.value) else {
+        return Ok(None);
+    };
+    if lock.version != 1 {
+        return Err(Error::invalid(
+            "invalid-lock",
+            &path,
+            "the lock is of a version uv 0.5 and later do not write",
+            HELP,
+        ));
+    }
+    let mut members = Vec::new();
+    for package in lock.packages {
+        let source = package.source;
+        let local = [
+            (source.editable.as_deref(), true),
+            (source.directory.as_deref(), true),
+            (source.virtual_.as_deref(), false),
+        ]
+        .into_iter()
+        .find_map(|(directory, built)| directory.map(|directory| (directory, built)));
+        if let Some((directory, built)) = local {
+            // A project beyond the workspace's root is read from where no
+            // action of the workspace is given it.
+            let Some(directory) = resolve("", directory).filter(|d| !d.starts_with("..")) else {
+                return Err(not_served(
+                    &path,
+                    &package.name,
+                    "a project beyond the workspace's root",
+                ));
+            };
+            members.push(Member { directory, built });
+            continue;
+        }
+        if source.git.is_some() || source.url.is_some() || source.path.is_some() {
+            return Err(not_served(
+                &path,
+                &package.name,
+                "a git repository, an address or a file",
+            ));
+        }
+        match source.registry.as_deref() {
+            Some(PYPI) => {}
+            Some(_) => {
+                return Err(Error::not_served(
+                    "registry",
+                    format!(
+                        "package {} is locked from an index other than PyPI's",
+                        package.name
+                    ),
+                )
+                .at(&path)
+                .help(HELP))
+            }
+            None => {
+                return Err(Error::invalid(
+                    "invalid-lock",
+                    &path,
+                    format!("package {} says no source", package.name),
+                    HELP,
+                ))
+            }
+        }
+        let archives: Vec<&Archive> = package.sdist.iter().chain(&package.wheels).collect();
+        let checked = |archive: &&Archive| {
+            archive.url.is_some()
+                && archive.hash.as_deref().is_some_and(|hash| {
+                    hash.strip_prefix("sha256:").is_some_and(|hex| {
+                        hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit())
+                    })
+                })
+        };
+        if archives.is_empty() || !archives.iter().all(checked) {
+            return Err(Error::invalid(
+                "invalid-lock",
+                &path,
+                format!(
+                    "package {} is locked with an archive that has no address or no sha256",
+                    package.name
+                ),
+                HELP,
+            ));
+        }
+    }
+    members.sort_by(|a, b| a.directory.cmp(&b.directory));
+    Ok(Some(members))
+}
+
+fn not_served(path: &str, package: &str, from: &str) -> Error {
+    Error::not_served(
+        "resolution",
+        format!("package {package} is locked from {from}, which the fetch cannot bring"),
+    )
+    .at(path)
+    .help(HELP)
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    /// A workspace's lock as uv 0.13 writes it: a virtual root, a member
+    /// built from its directory, and one package of PyPI.
+    pub(crate) const LOCK: &str = r#"version = 1
+revision = 5
+requires-python = ">=3.12"
+
+[manifest]
+members = [
+    "app",
+    "lib",
+]
+
+[[package]]
+name = "app"
+version = "0.1.0"
+source = { virtual = "." }
+dependencies = [
+    { name = "idna" },
+    { name = "lib" },
+]
+
+[[package]]
+name = "idna"
+version = "3.10"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/f1/70/7703c29685631f5a7590aa73f1f1d3fa9a380e654b86af429e0934a32f7d/idna-3.10.tar.gz", hash = "sha256:12f65c9b470abda6dc35cf8e63cc574b1c52b11df2c86030af0ac09b01b13ea9", size = 190490, upload-time = "2024-09-15T18:07:39.745Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/76/c6/c88e154df9c4e1a2a66ccf0005a88dfb2650c1dffb6f5ce603dfbd452ce3/idna-3.10-py3-none-any.whl", hash = "sha256:946d195a0d259cbba61165e88e65941f16e9b36ea6ddb97f00452bae8b1287d3", size = 70442, upload-time = "2024-09-15T18:07:37.964Z" },
+]
+
+[[package]]
+name = "lib"
+version = "0.1.0"
+source = { editable = "packages/lib" }
+"#;
+}
