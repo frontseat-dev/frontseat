@@ -28,6 +28,19 @@ pub(crate) const EVALUATE_RESTORE: &str = "evaluate/restore";
 /// The evaluation of the project as it builds, once restored.
 pub(crate) const EVALUATE_BUILD: &str = "evaluate/build";
 
+/// The TRX report a test of Microsoft.Testing.Platform writes, by its
+/// name, in the directory of its results.
+const REPORT: &str = "test.trx";
+
+/// Where a test of Microsoft.Testing.Platform writes its results, for a
+/// framework where the project builds for several.
+fn results(piece: Option<&str>) -> String {
+    match piece {
+        Some(framework) => format!("{KEPT}/results/{framework}"),
+        None => format!("{KEPT}/results"),
+    }
+}
+
 /// What the SDK fetch leaves: a packages folder of the SDKs alone.
 pub(crate) fn sdks() -> String {
     format!("{KEPT}/sdks/")
@@ -144,6 +157,9 @@ fn offline(mut command: Command, at: &At, fetched: &Fetched) -> Command {
         format!("-p:RestorePackagesPath={restored}"),
         format!("-p:RestoreSources={}", sources.join("%3B")),
         "-p:RestoreLockedMode=true".to_string(),
+        // NuGet resolves again what a lock holds where the project asks it
+        // to (RestoreForceEvaluate), and the lock no longer holds it.
+        "-p:RestoreForceEvaluate=false".to_string(),
         "-p:UseSharedCompilation=false".to_string(),
         "-p:UseAppHost=false".to_string(),
     ]);
@@ -314,7 +330,7 @@ const ONE_NODE: &str = "-maxCpuCount:1";
 const ERRORS_TO_STDERR: &str = "-flp:LogFile=/dev/stderr;ErrorsOnly";
 
 /// What the build's evaluation asks MSBuild of the project once restored.
-pub(crate) const PROPERTIES: [&str; 7] = [
+pub(crate) const PROPERTIES: [&str; 11] = [
     "TargetFramework",
     "TargetPath",
     "TargetDir",
@@ -322,8 +338,18 @@ pub(crate) const PROPERTIES: [&str; 7] = [
     "OutputType",
     "IsTestProject",
     "IsTestingPlatformApplication",
+    "RunCommand",
+    "RunArguments",
+    "RunWorkingDirectory",
+    "AppDesignerFolder",
 ];
-pub(crate) const ITEMS: [&str; 4] = ["ProjectReference", "Compile", "Content", "None"];
+pub(crate) const ITEMS: [&str; 5] = [
+    "ProjectReference",
+    "Compile",
+    "Content",
+    "None",
+    "TestingPlatformBuilderHook",
+];
 
 /// The evaluation of the project as it builds for a framework (one of
 /// its restore graph's): an offline restore, then what MSBuild says of
@@ -351,8 +377,11 @@ pub(crate) fn evaluate_build(
         ERRORS_TO_STDERR.into(),
         "-restore".into(),
         // The cheapest target that runs once the project is restored, so
-        // that what follows is said of the project restored.
-        "-t:GetTargetPath".into(),
+        // that what follows is said of the project restored, and the one
+        // that says how `dotnet test` runs a program of
+        // Microsoft.Testing.Platform (RunCommand, RunArguments,
+        // RunWorkingDirectory).
+        "-t:GetTargetPath;ComputeRunArguments".into(),
         format!("-p:Configuration={}", configuration(repo.profile()?)),
         // What MSBuild says of a framework's build: a project that names
         // its frameworks says nothing of an output of its own.
@@ -403,10 +432,12 @@ pub(crate) struct Built<'a> {
     pub(crate) piece: Option<String>,
     pub(crate) output: String,
     pub(crate) intermediates: String,
-    /// The file MSBuild builds, in `output`: what a test of
-    /// Microsoft.Testing.Platform runs.
-    pub(crate) program: String,
     pub(crate) test: Option<Runner>,
+    /// How a test of Microsoft.Testing.Platform runs, as `dotnet test`
+    /// runs it: its program and arguments (RunCommand, RunArguments) and
+    /// where, beneath the project (RunWorkingDirectory; the project's own
+    /// directory, where `dotnet test` is run, where it says none).
+    pub(crate) run: Option<(Vec<String>, String)>,
 }
 
 /// The test runner a project's tests run on: VSTest, or
@@ -427,12 +458,15 @@ pub(crate) enum Runner {
 /// A test of VSTest runs as `dotnet test --no-build` runs it, a run that
 /// discovers no test failing (`RunConfiguration.TreatNoTestsAsError`, as
 /// Microsoft.Testing.Platform fails one, exit code 8). A test of
-/// Microsoft.Testing.Platform is its own program, which that `dotnet
-/// test` runs as `dotnet exec <program> --no-banner` in the directory of
-/// its output, adding only how it reports back to it: a pipe beneath
+/// Microsoft.Testing.Platform is its own program, which `dotnet test`
+/// runs as the project says (RunCommand, RunArguments,
+/// RunWorkingDirectory), adding how it reports back to it: a pipe beneath
 /// /tmp, which its command line names and an action may not write. So
 /// the program is run as that, and passes or fails by its own exit code,
-/// as `dotnet test` reads it.
+/// as `dotnet test` reads it; and since `dotnet test` fails a run whose
+/// session never ended (an `Environment.Exit(0)` in a test), it writes
+/// its TRX report, which it writes once its session ends, and the action
+/// fails where it left none.
 pub(crate) fn built(
     repo: &Repository,
     root: &str,
@@ -478,12 +512,17 @@ pub(crate) fn built(
     if let Some(runner) = built.test {
         let command = match runner {
             Runner::Platform => {
-                let program = built
-                    .program
-                    .rsplit_once('/')
-                    .map_or(built.program.as_str(), |(_, name)| name);
-                Command::new([DOTNET, "exec", program, "--no-banner"])
-                    .directory(built.output.trim_end_matches('/'))
+                let (arguments, directory) = built.run.clone().unwrap_or_default();
+                let mut command = Command::new(arguments);
+                command.arguments.extend([
+                    "--no-banner".to_string(),
+                    "--results-directory".to_string(),
+                    at.root(&results(piece)),
+                    "--report-trx".to_string(),
+                    "--report-trx-filename".to_string(),
+                    REPORT.to_string(),
+                ]);
+                command.directory(directory)
             }
             Runner::VsTest => Command::new([
                 DOTNET,
@@ -503,14 +542,16 @@ pub(crate) fn built(
         // A test runs what the compile left and restores nothing; a
         // program of Microsoft.Testing.Platform hands on what it does not
         // know of its command line, so neither is told more.
-        actions.push(
-            given(Action::new(
-                named(kinds::TEST, piece),
-                held(command, &at, fetched),
-            ))
-            .inputs([Input::output(compile_name)])
-            .test(),
-        );
+        let mut test = given(Action::new(
+            named(kinds::TEST, piece),
+            held(command, &at, fetched),
+        ))
+        .inputs([Input::output(compile_name)])
+        .test();
+        if runner == Runner::Platform {
+            test = test.output(Output::required(join(&results(piece), REPORT)));
+        }
+        actions.push(test);
     }
     Ok(actions)
 }

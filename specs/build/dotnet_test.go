@@ -229,3 +229,122 @@ func TestAVSTestProjectRunsItsTestsAndOneOfNoTestFails(t *testing.T) {
 	spec.Expect(none.outcomeOf(label)).To(Equal("failed"), none.diagnostics())
 	spec.Expect(none.printed(label)).To(ContainSubstring("No test is available"))
 }
+
+// .NET projects / A test project of VSTest under the Microsoft.Testing.Platform runner is refused by name, as dotnet test refuses it.
+func TestAVSTestProjectUnderTheTestingPlatformRunnerIsRefused(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	workspace := spec.dotnetFixture("dotnet-vstest")
+	const compile = "//tests/V.Tests:dotnet.compile"
+	// The control: under VSTest, which its global.json chooses, it is
+	// planned and compiled.
+	spec.Expect(workspace.build(of(compile)).succeeded().outcomeOf(compile)).To(Equal("passed"))
+
+	workspace.write("global.json", `{
+  "sdk": { "version": "10.0.403" },
+  "test": { "runner": "Microsoft.Testing.Platform" }
+}`)
+	refused := workspace.build(of(compile))
+	spec.Expect(refused.outcome()).To(Equal("BUILD_FAILURE"), refused.diagnostics())
+	spec.Expect(refused.rules()).To(ContainElement("dotnet/vstest-project-under-testing-platform"), refused.diagnostics())
+}
+
+// .NET projects / A test of Microsoft.Testing.Platform that ends its process before its session ends fails, and one that ends its session passes.
+func TestATestThatExitsBeforeItsSessionEndsFails(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	workspace := spec.dotnetWorkspace()
+	workspace.write("tests/Lib.Tests/ExitTests.cs", `using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace Lib.Tests;
+
+[TestClass]
+public sealed class ExitTests
+{
+    [TestMethod]
+    public void Exits() => System.Environment.Exit(0);
+}
+`)
+	exited := workspace.build(testsOnly())
+	spec.Expect(exited.outcomeOf(dotnetTest)).To(Equal("failed"), exited.diagnostics())
+
+	// The control: without it, the session ends, and the test passes.
+	workspace.remove("tests/Lib.Tests/ExitTests.cs")
+	tested := workspace.build(testsOnly()).succeeded()
+	spec.Expect(tested.outcomeOf(dotnetTest)).To(Equal("passed"), tested.diagnostics())
+}
+
+// .NET projects / A lock is held to whatever a project says of re-evaluating it.
+func TestALockIsHeldToWhateverAProjectSaysOfReevaluatingIt(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	workspace := spec.dotnetWorkspace()
+	const lock = "tests/Lib.Tests/packages.lock.json"
+	const hash = "JG78yapjF3r3GUj5UWv3m6r4L5hhdusumlhSoO+bkUakMW4kAInn4q3ulnNy1tqNLiwfumFoukdd+NVGbC3A7g=="
+	held := workspace.file(lock)
+	props := workspace.file("Directory.Build.props")
+	workspace.write("Directory.Build.props", strings.Replace(props, "</RestorePackagesWithLockFile>", "</RestorePackagesWithLockFile>\n    <RestoreForceEvaluate>true</RestoreForceEvaluate>", 1))
+	workspace.write(lock, strings.Replace(held, hash, "AAAA"+hash[4:], 1))
+	refused := workspace.build(testsOnly())
+	spec.Expect(refused.outcome()).To(Equal("BUILD_FAILURE"), refused.diagnostics())
+	spec.Expect(refused.says()).To(ContainSubstring("NU1403"))
+
+	// The control: the lock as NuGet wrote it.
+	workspace.write(lock, held)
+	tested := workspace.build(testsOnly()).succeeded()
+	spec.Expect(tested.outcomeOf(dotnetTest)).To(Equal("passed"), tested.diagnostics())
+}
+
+// .NET projects / A project whose NuGet audit would fail its restore is refused by name, since no audit is made offline, and one whose audit only warns is built.
+func TestAProjectWhoseAuditWouldFailItsRestoreIsRefused(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	workspace := spec.dotnetWorkspace()
+	props := workspace.file("Directory.Build.props")
+	workspace.write("Directory.Build.props", strings.Replace(props, "</RestorePackagesWithLockFile>", "</RestorePackagesWithLockFile>\n    <WarningsAsErrors>NU1903</WarningsAsErrors>", 1))
+	refused := workspace.build(testsOnly())
+	spec.Expect(refused.outcome()).To(Equal("BUILD_FAILURE"), refused.diagnostics())
+	spec.Expect(refused.rules()).To(ContainElement("dotnet/audit-not-served"), refused.diagnostics())
+
+	// The control: a warning that is no audit's made an error, and the
+	// audit's warnings stay warnings.
+	workspace.write("Directory.Build.props", strings.Replace(props, "</RestorePackagesWithLockFile>", "</RestorePackagesWithLockFile>\n    <WarningsAsErrors>NU1603</WarningsAsErrors>", 1))
+	tested := workspace.build(testsOnly()).succeeded()
+	spec.Expect(tested.outcomeOf(dotnetTest)).To(Equal("passed"), tested.diagnostics())
+}
+
+// .NET projects / A test of Microsoft.Testing.Platform is run with the arguments the project gives it, as dotnet test runs it, and one with launch settings is refused by name.
+func TestATestIsRunWithTheArgumentsItsProjectGivesIt(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	workspace := spec.dotnetWorkspace()
+	project := workspace.file("tests/Lib.Tests/Lib.Tests.csproj")
+	expecting := func(tests string) string {
+		return strings.Replace(project, "<ItemGroup>", "<PropertyGroup><StartArguments>--minimum-expected-tests "+tests+"</StartArguments></PropertyGroup>\n  <ItemGroup>", 1)
+	}
+	// The project has one test, and asks for two.
+	workspace.write("tests/Lib.Tests/Lib.Tests.csproj", expecting("2"))
+	few := workspace.build(testsOnly())
+	spec.Expect(few.outcomeOf(dotnetTest)).To(Equal("failed"), few.diagnostics())
+
+	// The control: asked for one, it passes.
+	workspace.write("tests/Lib.Tests/Lib.Tests.csproj", expecting("1"))
+	tested := workspace.build(testsOnly()).succeeded()
+	spec.Expect(tested.outcomeOf(dotnetTest)).To(Equal("passed"), tested.diagnostics())
+
+	// What launch settings would give it is not served.
+	workspace.write("tests/Lib.Tests/Properties/launchSettings.json", `{ "profiles": { "Lib.Tests": { "commandName": "Project", "commandLineArgs": "--minimum-expected-tests 2" } } }`)
+	refused := workspace.build(testsOnly())
+	spec.Expect(refused.outcome()).To(Equal("BUILD_FAILURE"), refused.diagnostics())
+	spec.Expect(refused.rules()).To(ContainElement("dotnet/launch-settings-not-served"), refused.diagnostics())
+}
+
+// rules are the rules of what a build was refused for, as its plugins
+// named them.
+func (b *Build) rules() []string {
+	var rules []string
+	for _, diagnostic := range b.run.GetDiagnostics() {
+		rules = append(rules, diagnostic.GetRuleId())
+	}
+	return rules
+}
