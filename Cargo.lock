@@ -365,6 +365,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "frontseat-plugin-uv"
+version = "0.0.0"
+dependencies = [
+ "frontseat-plugin",
+ "frontseat-plugin-test",
+ "serde",
+]
+
+[[package]]
 name = "frontseat-plugin-yarn"
 version = "0.0.0"
 dependencies = [

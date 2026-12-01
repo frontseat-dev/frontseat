@@ -17,3 +17,5 @@ mise-versions.jdx.dev:443
 cli.crossplane.io:443
 api.nuget.org:443
 builds.dotnet.microsoft.com:443
+pypi.org:443
+files.pythonhosted.org:443

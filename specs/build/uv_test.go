@@ -1,0 +1,51 @@
+package build_test
+
+import (
+	"strings"
+	"testing"
+
+	. "github.com/onsi/gomega"
+)
+
+// uv / A workspace is installed offline from what its fetch kept, as one
+// project, and a file none of its projects holds runs nothing again.
+func TestAUvWorkspaceIsInstalledOfflineFromWhatItsFetchKept(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	// A uv workspace of a virtual root and two projects, as uv 0.13 wrote
+	// its lock: lib, which uv builds itself (uv_build), and hlib, built by
+	// hatchling, which no lock pins, depending on idna 3.10 of PyPI.
+	workspace := spec.uvWorkspace("uv: {}", "uv", "uv")
+	var kinds []string
+	for _, project := range workspace.projects() {
+		kinds = append(kinds, project.GetKind())
+	}
+	spec.Expect(kinds).To(ConsistOf("uv-workspace"))
+	const fetch, install = "//:uv.fetch", "//:uv.install"
+	built := workspace.build(of(install))
+	spec.Expect(built.outcome()).To(Equal("SUCCESS"), "%s\n%s\n%s", built.diagnostics(), built.printed(fetch), built.printed(install))
+	spec.Expect(built.printed(install)).To(SatisfyAll(ContainSubstring("+ hlib==0.1.0"), ContainSubstring("+ idna==3.10"), ContainSubstring("+ lib==0.1.0")))
+	// Built again with nothing changed, nothing is installed again.
+	spec.Expect(workspace.build(of(install)).cameFrom(install)).NotTo(Equal("executed"))
+
+	// A file the workspace's projects do not hold changed, by a word no
+	// build saw: nothing runs again.
+	workspace.write("docs/notes.md", "# Notes\n\nChanged, and read by nothing of the build: "+nonce(spec)+"\n")
+	unrelated := workspace.build(of(install)).succeeded()
+	spec.Expect(unrelated.ranOnAWorker()).To(BeZero(), unrelated.diagnostics())
+
+	// The control: an editable project's source changed, the install runs
+	// again, since uv builds the project from its directory.
+	workspace.write("packages/hlib/src/hlib/__init__.py", workspace.file("packages/hlib/src/hlib/__init__.py")+"\nWORD = \""+nonce(spec)+"\"\n")
+	edited := workspace.build(of(install)).succeeded()
+	spec.Expect(edited.cameFrom(install)).To(Equal("executed"), edited.diagnostics())
+
+	// A manifest the lock no longer matches is refused by uv, as a
+	// developer's `uv sync --locked` refuses it, and nothing is installed.
+	workspace.write("packages/lib/pyproject.toml", strings.Replace(workspace.file("packages/lib/pyproject.toml"), `version = "0.1.0"`, `version = "0.2.0"`, 1))
+	stale := workspace.build(of(install))
+	spec.Expect(stale.outcome()).To(Equal("BUILD_FAILURE"), stale.diagnostics())
+	spec.Expect(stale.printed(fetch)).To(ContainSubstring("--locked"))
+	spec.Expect(stale.outcomeOf(install)).To(Equal("skipped"))
+}

@@ -1,0 +1,13 @@
+# A pin for tests alone: uv and the Python it installs with, each its
+# project's own release archive held to its checksum, for the uv and
+# pytest plugins' fixtures. This repository holds no Python project, and
+# pins neither. uv is named by its archive, so that where its program is
+# in it is said here, for every platform.
+[tools.python]
+version = "3.13.18"
+
+[tools."http:uv"]
+version = "0.13.10"
+url = 'https://github.com/astral-sh/uv/releases/download/{{ version }}/uv-{{ arch(arm64="aarch64", x64="x86_64") }}-{{ os(macos="apple-darwin", linux="unknown-linux-gnu") }}.tar.gz'
+strip_components = 1
+bin_path = "."

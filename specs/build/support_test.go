@@ -2549,6 +2549,25 @@ func (spec *scenario) dotnetFixture(fixtures ...string) *Workspace {
 	return &Workspace{scenario: spec, directory: directory, at: buildtest.MountedWith(spec.TB, directory, buildtest.Options{Plugins: [][]byte{module}, Rewrites: spec.rewrites})}
 }
 
+// uvWorkspace is a checkout that pins uv and Python and lists the
+// plugins named, given the modules of those named, holding a fixture of
+// testdata byte for byte: a lock is held to what uv wrote.
+func (spec *scenario) uvWorkspace(plugins, fixture string, modules ...string) *Workspace {
+	spec.Helper()
+	root := spec.TB.TempDir()
+	testpins.Uv(spec.TB, root)
+	var given [][]byte
+	for _, name := range modules {
+		module, err := testmodule.Plugin(name)
+		spec.Expect(err).NotTo(HaveOccurred())
+		given = append(given, module)
+	}
+	w := &Workspace{scenario: spec, directory: root, at: buildtest.MountedWith(spec.TB, root, buildtest.Options{Plugins: given})}
+	w.write("frontseat.yaml", "plugins: {"+plugins+"}\n")
+	spec.copied(path.Join("testdata", fixture), root)
+	return w
+}
+
 // pnpmWorkspace is a checkout that pins Node and pnpm and lists the
 // plugins named, holding the pnpm fixture of testdata byte for byte: a
 // lock is held to what pnpm wrote.
