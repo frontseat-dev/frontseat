@@ -55,6 +55,11 @@ func (rs *builds) evaluations(ctx context.Context, src evaluate.Source, actions,
 	}
 	var mu sync.Mutex
 	ended := map[model.Label]evaluationEnded{}
+	// How every action of the run ended, and what each printed, by its
+	// digest: what an evaluation that did not run says of the action
+	// that stopped it, which no build lists.
+	finished := map[string]*buildv1.ActionResult{}
+	printed := map[string][]byte{}
 	runner := runexec.Runner{
 		Executor: rs.executor, Answers: rs.answered, Downloads: rs.downloads, Platform: rs.platform, Kept: rs.tools,
 		Evaluated: func(action plan.Action, result *buildv1.ActionResult, done exec.Result, left map[string]exec.Held) {
@@ -64,16 +69,90 @@ func (rs *builds) evaluations(ctx context.Context, src evaluate.Source, actions,
 		},
 	}
 	quiet := runexec.Events{
-		Planned: func() {}, Restarted: func(string, string) {}, Started: func(plan.Action) {}, Finished: func(*buildv1.ActionResult) {},
-		Entity: func(string) *typev1.EntityRef { return nil }, Print: func([]byte) *buildv1.Digest { return nil }, Patched: func(string, []string) {},
+		Planned: func() {}, Restarted: func(string, string) {}, Started: func(plan.Action) {},
+		Entity: func(string) *typev1.EntityRef { return nil }, Patched: func(string, []string) {},
+		Finished: func(result *buildv1.ActionResult) {
+			mu.Lock()
+			defer mu.Unlock()
+			finished[result.GetLabel()] = result
+		},
+		Print: func(output []byte) *buildv1.Digest {
+			if len(output) == 0 {
+				return nil
+			}
+			hash := digest(output)
+			mu.Lock()
+			defer mu.Unlock()
+			printed[hash] = output
+			return &buildv1.Digest{Hash: hash, SizeBytes: int64(len(output))}
+		},
 	}
 	if err := runner.Run(ctx, snapshot, plan.With(actions, evaluations), quiet); err != nil {
 		return failAll(err)
 	}
 	for _, evaluation := range evaluations {
-		out[evaluation.Label] = rs.evaluated(ctx, snapshot.Tree, evaluation, ended[evaluation.Label])
+		evaluated := rs.evaluated(ctx, snapshot.Tree, evaluation, ended[evaluation.Label])
+		if _, ran := ended[evaluation.Label]; !ran {
+			evaluated.Failed = unrunBecause(evaluation.Label.String(), finished, printed)
+		}
+		out[evaluation.Label] = evaluated
 	}
 	return out
+}
+
+// saidOf is the end of what an action printed to a stream, as a
+// failure says it, or nothing where it printed nothing there.
+func saidOf(stream string, printed []byte) string {
+	text := strings.TrimSpace(string(printed))
+	if text == "" {
+		return ""
+	}
+	const most = 4 << 10
+	if len(text) > most {
+		text = text[len(text)-most:]
+	}
+	return ", and printed to " + stream + ": " + text
+}
+
+// unrunBecause is why an evaluation did not run: the action it reads that
+// did not pass, followed through each that was not run for another, and
+// how that one ended, with the end of what it printed, as a failed
+// evaluation says it.
+func unrunBecause(label string, finished map[string]*buildv1.ActionResult, printed map[string][]byte) error {
+	const unsaid = "it did not run: an action it reads did not pass"
+	for range len(finished) + 1 {
+		result := finished[label]
+		if result == nil {
+			return errors.New(unsaid)
+		}
+		if result.GetOutcome() != buildv1.Outcome_OUTCOME_SKIPPED {
+			break
+		}
+		stopper, _, _ := strings.Cut(strings.TrimPrefix(result.GetMessage(), "not run: "), " ")
+		if stopper == "" || stopper == label {
+			return errors.New(unsaid)
+		}
+		label = stopper
+	}
+	result := finished[label]
+	if result == nil || result.GetOutcome() == buildv1.Outcome_OUTCOME_SKIPPED {
+		return errors.New(unsaid)
+	}
+	why := result.GetMessage()
+	if why == "" {
+		why = fmt.Sprintf("it exited %d", result.GetExitCode())
+	}
+	why = fmt.Sprintf("it did not run: %s, which it reads, did not pass: %s", label, why)
+	for _, stream := range []struct {
+		name   string
+		digest *buildv1.Digest
+	}{{"standard error", result.GetStderr()}, {"standard output", result.GetStdout()}} {
+		if said := saidOf(stream.name, printed[stream.digest.GetHash()]); said != "" {
+			why += said
+			break
+		}
+	}
+	return errors.New(why)
 }
 
 // evaluated is what one evaluation left, as it ended.
@@ -86,13 +165,7 @@ func (rs *builds) evaluated(ctx context.Context, tree source.Tree, evaluation pl
 		if why == "" {
 			why = fmt.Sprintf("it exited %d", ended.result.GetExitCode())
 		}
-		if printed := strings.TrimSpace(string(ended.stderr)); printed != "" {
-			const most = 4 << 10
-			if len(printed) > most {
-				printed = printed[len(printed)-most:]
-			}
-			why += ", and printed to standard error: " + printed
-		}
+		why += saidOf("standard error", ended.stderr)
 		return evaluate.Evaluated{Failed: errors.New(why)}
 	}
 	read := func(output string) ([]byte, error) {
