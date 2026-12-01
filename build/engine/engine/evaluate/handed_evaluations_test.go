@@ -4,6 +4,9 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/frontseat-dev/frontseat/build/engine/engine/plan"
+	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
+
 	"github.com/frontseat-dev/frontseat/build/engine/model"
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
@@ -67,5 +70,40 @@ func TestAnEvaluationIsHandedOnlyWhatIsBuiltBeforePlanning(t *testing.T) {
 	} {
 		_, _, _, err := evaluatedIn(t, workspaceOf(nil), compiles, map[string][]*pluginv1.Project{evaluating: c.projects})
 		answeredAs(t, name, err, c.says)
+	}
+}
+
+// A catalog file's action that reads what a plugin's Plan declares of an
+// evaluated project is resolved once that project is planned: before, the
+// action is not there to name. The control: one that reads an action no
+// Plan declares is still refused by name, once the project is planned.
+func TestACatalogActionReadsWhatAPlanDeclaresOnceItsProjectIsPlanned(t *testing.T) {
+	for name, c := range map[string]struct {
+		reads, says string
+	}{
+		"what the Plan declares": {":evaluating.compile", ""},
+		"what no Plan declares":  {":evaluating.absent", "reads :evaluating.absent, which names no action and nothing an action leaves"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			src := workspaceOf(map[string]string{
+				"frontseat.yaml":        "plugins: {" + evaluating + ": {}, backstage: {}}\n",
+				"app/catalog-info.yaml": "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata: {name: app}\nspec:\n  type: service\n  lifecycle: production\n  owner: team\n  frontseat:\n    actions:\n      bundled:\n        command: [dotnet, --info]\n        tools: [dotnet]\n        inputs: [\"" + c.reads + "\"]\n",
+			})
+			plugins := []*pluginhost.Plugin{loadedPlugin(t, "backstage"), {Description: &pluginv1.DescribeResponse{Name: evaluating, Interests: []string{"**/*.csproj"}}}}
+			asked := &[]*pluginv1.PlanRequest{}
+			fake := planning{asking: &Answers{}, projects: map[string][]*pluginv1.Project{evaluating: {dotnet("app", "App", true)}}, plan: compiles, asked: asked}
+			out, err := evaluate(t.Context(), src, plugins, fake, typev1.Profile_PROFILE_DEVELOPMENT, nil, "")
+			if err != nil {
+				t.Fatalf("refused before its project was planned: %v", err)
+			}
+			_, err = plansBuild(t, fake, &out, map[model.Label]Evaluated{label("app", "evaluate"): evaluatedOf("planned")})
+			if !answeredAs(t, name, err, c.says) || c.says != "" {
+				return
+			}
+			bundled := slices.IndexFunc(out.Actions, func(a plan.Action) bool { return a.Label.Name == "bundled" })
+			if bundled < 0 || !slices.Contains(out.Actions[bundled].Needs, label("app", "compile")) {
+				t.Errorf("the catalog's action does not wait for the compile its Plan declared")
+			}
+		})
 	}
 }
