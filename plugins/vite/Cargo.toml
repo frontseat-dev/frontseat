@@ -1,0 +1,16 @@
+[package]
+name = "frontseat-plugin-vite"
+version = "0.0.0"
+edition.workspace = true
+license.workspace = true
+description = "The Vite plugin: builds a package as vite build does and tests it as Vitest does."
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+frontseat-plugin = { path = "../../sdk/plugin" }
+
+[dev-dependencies]
+frontseat-plugin-test = { path = "../../sdk/plugin-test" }
