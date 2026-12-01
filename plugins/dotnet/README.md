@@ -1,0 +1,183 @@
+# .NET plugin
+
+Builds and tests .NET projects with the .NET SDK, planned from what MSBuild
+says each project is made of. The Rust plugin reads nothing of MSBuild's
+rules itself: what a project imports, what its wildcards and conditions
+take, what it references and where it writes are said by MSBuild, in two
+evaluations on the grid (the contract's action kind `Evaluate`), and the
+project is planned from what they left (`Plan`). `project.rs` reads what the
+plugin must know before any tool has run (the MSBuild SDKs a project file
+names, global.json, NuGet's configuration files); `plan.rs` reads what the
+evaluations left; `actions.rs` declares the actions; `plugin.rs` implements
+discovery. The common real-Wasm conformance harness uses independent
+fixtures under `testdata/`.
+
+## What it builds
+
+A directory that holds a C# or F# project file (`*.csproj`, `*.fsproj`) is a
+project of kind `dotnet-project`, named as the file is without its
+extension. Every action runs the .NET SDK the repository pins in mise
+(`dotnet`), which the repository must pin; a directory of two project files
+is refused by name.
+
+A project is planned in three rounds, the first two of them evaluations:
+
+1. **Analyze** declares
+   - `fetch/sdk`, where the project names an MSBuild SDK that NuGet serves
+     (`Sdk="MSTest.Sdk/4.5.3"`, an `<Sdk>` or an `Import` of one with a
+     version, or one global.json's `msbuild-sdks` gives a version), it or a
+     project it references by a literal path: `dotnet package download
+     <name>@<version>…` into the project's packages folder of SDKs, a
+     fetch, reading the NuGet configuration files beside and above the
+     project;
+   - `evaluate/restore`, an evaluation: `dotnet msbuild <project>
+     -t:GenerateRestoreGraphFile`, which writes the restore graph NuGet
+     would restore, every project the project references among it, each
+     with where its lock is, its NuGet configuration and what it downloads
+     whole, without restoring. It is given the whole repository and the
+     SDKs fetched, and is kept by what MSBuild was seen to read.
+2. **Plan**, given the restore graph, declares
+   - `fetch/packages`, a fetch: `dotnet package download` of every package
+     the lock of each project of the graph pins, each package MSBuild
+     downloads whole (`PackageDownload`, a targeting pack of an older
+     framework among them) at its one version, and each SDK, into the
+     project's packages folder, reading those locks and the NuGet
+     configuration the graph names. What it brings follows from them
+     alone. A project of the graph that has packages and no
+     `packages.lock.json` is refused by name (`no-lock`), with how to write
+     one: set `RestorePackagesWithLockFile` to `true` and restore once;
+   - `evaluate/build`, an evaluation: `dotnet msbuild <project> -restore
+     -t:GetTargetPath -getProperty:… -getItem:… -getResultOutputFile:…`,
+     which restores the project offline from what was fetched, held to
+     its lock, and then says what MSBuild makes of it restored: its output
+     (`TargetDir`, `TargetPath`) and intermediates, whether it tests
+     (`IsTestProject`, or `IsTestingPlatformApplication`, which a package's
+     or an SDK's props set), and what it compiles and references.
+3. **Plan**, given both, declares what the project builds:
+   - `compile`: `dotnet build <project> -c Debug` (`Release` for the
+     production profile), which restores offline first and builds the
+     project and each project it references, as `dotnet build` does; it
+     leaves the project's output and intermediates;
+   - `test`, for a test project. On VSTest, `dotnet test <project> -c …
+     --no-build`. Where the nearest global.json chooses
+     Microsoft.Testing.Platform (`"test": {"runner":
+     "Microsoft.Testing.Platform"}`), the test project is a program of its
+     own, which that `dotnet test` runs as `dotnet exec <program>
+     --no-banner`, adding a pipe it reports back by, beneath /tmp, where an
+     action may not write: so the program is run as that, from what the
+     compile left, and passes or fails by its own exit code.
+
+   It says the whole of what the project provides, its project file
+   (`msbuild:<path>`, so that two projects of one package id are two), and
+   requires: each project of its restore graph, at the
+   line of the project file that references it, and each package its lock
+   pins, from outside, at its version and the lock's line.
+
+Every action but a fetch runs at the grid's one root, observed and given the
+whole repository (`Input.repository`): it is kept by what MSBuild read of
+it, an import a condition guards, a wildcard above the project and a file
+it looked for and did not find among it, so a change to anything else runs
+nothing again. Each runs offline: the packages fetched are NuGet's packages
+folder and its only source, and what is restored is held to each project's
+lock (`RestoreLockedMode`), so a package whose content is not what the lock
+says fails the restore (NU1403). These are MSBuild's global properties
+(`-p:`), which no project file, Directory.Build.props or response file
+overrides; what keeps the SDK quiet and leaves no MSBuild node behind it is
+given in the environment. The root is the same on every slot, so a
+compile writes the same bytes wherever it runs, with no path mapped. An
+evaluation writes MSBuild's errors to standard error by MSBuild's own file
+logger, which is what is said where it fails.
+
+No apphost is written beside a program (`UseAppHost=false`): the SDK writes
+one through memory it maps by `shm_open`, beneath `/dev/shm`, which an
+action may not write, and the build would fail (MSB4018).
+
+What the plugin keeps beneath a project is in `.frontseat-dotnet/` (its
+packages folders, its restore graph) and `.frontseat-dotnet.evaluation.json`,
+which MSBuild's default items leave out, as they leave out every directory
+whose name begins with a dot; the build's evaluation writes its file into
+the project's own directory, as MSBuild writes what it was asked only into a
+directory that is there.
+
+## Options
+
+None. The plugin is listed with nothing set, and an option written for
+it is refused by name.
+
+```yaml
+# frontseat.yaml
+plugins:
+  dotnet: {}
+```
+
+## Catalog keys
+
+None: nothing a catalog file says reaches the plugin.
+
+## Refused by name
+
+- `unpinned-tool`: the repository pins no `dotnet`.
+- `several-projects-not-served`: a directory holds more than one project
+  file.
+- `invalid-manifest`: a project file that is not MSBuild's XML, or names an
+  SDK by what is no NuGet package's name and version.
+- `no-lock`: a project of the restore graph has packages and no lock, or the
+  project has none and a project it references has packages. A project
+  whose graph has no package needs none.
+- `ranged-download-not-served`: MSBuild downloads a package whole at a range
+  of versions.
+- `multi-targeting-not-served`: a project builds for several frameworks
+  (`TargetFrameworks`).
+- `output-outside-the-project-not-served`: MSBuild writes the project's
+  output or intermediates outside its directory (`UseArtifactsOutput`, an
+  `OutDir` above it).
+- `outside-the-repository-not-served`: the project compiles or references a
+  file outside its repository, or MSBuild names one in its restore graph.
+
+## Licence of what a repository locks
+
+The .NET SDK, MSBuild, Roslyn and NuGet are MIT-licensed, and so are
+MSTest, Microsoft.Testing.Platform and its TRX report. `MSTest.Sdk` adds
+`Microsoft.Testing.Extensions.CodeCoverage` to a test project by default,
+which is under Microsoft's proprietary licence ("MICROSOFT SOFTWARE LICENSE
+TERMS, MICROSOFT .NET LIBRARY"). The plugin neither ships nor refuses it: a
+repository that locks it uses it under that licence.
+
+## Not built yet
+
+- `TargetFrameworks` of one framework is refused as several frameworks are
+  (`multi-targeting-not-served`).
+- An MSBuild SDK named in `Directory.Build.props` or `.targets`, or by a
+  project referenced through a property, is not fetched, and the restore
+  graph's evaluation fails with MSBuild's MSB4236; a global.json with
+  comments is refused as JSON (`invalid-json`); a feed named by a
+  referenced project's own NuGet configuration, or by `RestoreSources` in a
+  project, is not read by the fetch.
+
+- A format check. `dotnet format` cannot run on the grid's workers: on a
+  project it loads it in a process of its own, which it reaches by a pipe
+  beneath /tmp, where an action may not write; on a folder it lists every
+  directory above it for `.editorconfig`, `/` among them, which the
+  worker's sandbox lets no action list.
+- Packaging (`dotnet pack`, `dotnet publish`) and publishing to a feed; a
+  project of several frameworks; the artifacts layout; a project with
+  packages and no lock where every version is exact; handing a referenced
+  project's build to the project that references it (each compile builds
+  what it references itself).
+- A test of Microsoft.Testing.Platform runs in the project's directory,
+  where `dotnet test` runs it in its output's: the host places no
+  directory an action runs in where another action's output is held.
+- Each fetch downloads the packages of its own project's graph: two
+  projects that lock one package fetch it twice.
+
+## Prior art
+
+Nx's `@nx/dotnet` evaluates each project with MSBuild's own API and plans
+`dotnet build` and `dotnet test` from what MSBuild said, never from a guess;
+here MSBuild is asked by its command line on the grid, and an evaluation is
+kept by what it read. rules_dotnet downloads each package a lock pins
+(Paket's) by itself; here NuGet's own lock, and `dotnet package download`.
+The frontseat archive's .NET plugin chose Microsoft.Testing.Platform by the
+nearest global.json, restored offline with `RestoreLockedMode` from a store
+of the packages each lock pins, and kept the SDK quiet by its environment;
+here its own MSBuild evaluator is replaced by MSBuild's.

@@ -15,3 +15,5 @@ static.rust-lang.org:443
 packages.wolfi.dev:443
 mise-versions.jdx.dev:443
 cli.crossplane.io:443
+api.nuget.org:443
+builds.dotnet.microsoft.com:443

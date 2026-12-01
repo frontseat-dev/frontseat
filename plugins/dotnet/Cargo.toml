@@ -1,0 +1,21 @@
+[package]
+name = "frontseat-plugin-dotnet"
+version = "0.0.0"
+edition.workspace = true
+license.workspace = true
+description = "The .NET plugin: builds and tests .NET projects as MSBuild says they are made."
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+frontseat-plugin = { path = "../../sdk/plugin" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", default-features = false, features = ["std"] }
+# A project file is MSBuild's XML: read by a strict XML reader, never by
+# hand, for the SDKs it names and the projects it references literally.
+roxmltree = "0.21"
+
+[dev-dependencies]
+frontseat-plugin-test = { path = "../../sdk/plugin-test" }

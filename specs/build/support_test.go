@@ -382,7 +382,15 @@ func (spec *scenario) yarnWorkspace(plugins, fixture, directory string) *Workspa
 	testpins.Yarn(spec.TB, root)
 	w := &Workspace{scenario: spec, directory: root, at: buildtest.Mounted(spec.TB, root)}
 	w.write("frontseat.yaml", "plugins: {"+plugins+"}\n")
-	from := filepath.Join("testdata", fixture)
+	spec.copied(filepath.Join("testdata", fixture), filepath.Join(w.directory, directory))
+	return w
+}
+
+// copied copies a fixture of this package's testdata into a directory,
+// each file byte for byte: a lock is held to what its tool writes, and a
+// line added at its end is a change Yarn refuses (write adds one).
+func (spec *scenario) copied(from, into string) {
+	spec.Helper()
 	err := filepath.WalkDir(from, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
 			return err
@@ -395,16 +403,13 @@ func (spec *scenario) yarnWorkspace(plugins, fixture, directory string) *Workspa
 		if err != nil {
 			return err
 		}
-		// Each byte for byte: a lock is held to what its tool writes, and
-		// a line added at its end is a change Yarn refuses (write adds one).
-		at := filepath.Join(w.directory, directory, relative)
+		at := filepath.Join(into, relative)
 		if err := os.MkdirAll(filepath.Dir(at), 0o755); err != nil {
 			return err
 		}
 		return os.WriteFile(at, content, 0o644)
 	})
 	spec.Expect(err).NotTo(HaveOccurred())
-	return w
 }
 
 func (spec *scenario) addJestSuite(w *Workspace) {
@@ -2513,4 +2518,22 @@ func TestTheDatabaseAnswers(t *testing.T) {
 }
 `)
 	return workspace
+}
+
+// dotnetWorkspace is a checkout that pins the .NET SDK (testpins.Dotnet)
+// and lists the .NET plugin, holding the fixture of testdata/dotnet byte
+// for byte: the library src/Lib, which compiles shared/*.cs from above
+// its directory with EXTRA defined by eng/Extra.props, which
+// Directory.Build.props imports where it is there; and tests/Lib.Tests,
+// of MSTest.Sdk on Microsoft.Testing.Platform (global.json), which
+// references it. Each project's lock is committed.
+func (spec *scenario) dotnetWorkspace() *Workspace {
+	spec.Helper()
+	directory := spec.TB.TempDir()
+	testpins.Dotnet(spec.TB, directory)
+	module, err := testmodule.Plugin("dotnet")
+	spec.Expect(err).NotTo(HaveOccurred())
+	spec.Expect(os.WriteFile(filepath.Join(directory, "frontseat.yaml"), []byte("plugins:\n  dotnet: {}\n"), 0o644)).To(Succeed())
+	spec.copied(filepath.Join("testdata", "dotnet"), directory)
+	return &Workspace{scenario: spec, directory: directory, at: buildtest.MountedWith(spec.TB, directory, buildtest.Options{Plugins: [][]byte{module}, Rewrites: spec.rewrites})}
 }

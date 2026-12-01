@@ -117,6 +117,13 @@ func Helm(t testing.TB, dir string) {
 	add(t, dir, "helm", "[tools.helm")
 }
 
+// Dotnet adds the pinned .NET SDK, Microsoft's own archive held to its
+// checksum, for the .NET plugin's specs: this repository holds no .NET
+// project, and pins no SDK of its own.
+func Dotnet(t testing.TB, dir string) {
+	add(t, dir, "dotnet", `[tools."http:dotnet"`)
+}
+
 // otherPins are the pins of the other ecosystems' tools, held by this
 // package: they are built into it, and are not looked for.
 //

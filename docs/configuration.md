@@ -64,7 +64,7 @@ reads it is listed:
 | `container` | A service written `as: container`. |
 | `postgres` | A service written `as: postgres`. |
 | `release` | Releases: a repository that does not list it releases nothing, and says so. Its strategies are the defaults of `versioning` and `branching`. |
-| `go`, `cargo`, `npm`, `yarn`, `jest`, `buf`, `helm`, `apko`, `crossplane`, `github` | The projects and actions of their ecosystems, as each plugin's README says. |
+| `go`, `cargo`, `npm`, `yarn`, `jest`, `buf`, `helm`, `apko`, `crossplane`, `dotnet`, `github` | The projects and actions of their ecosystems, as each plugin's README says. |
 
 ### Plugin options
 
