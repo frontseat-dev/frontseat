@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use frontseat_plugin::prelude::*;
-use frontseat_plugin::repository::{join, resolve};
+use frontseat_plugin::repository::resolve;
 use serde::Deserialize;
 
 /// The test runner global.json chooses by name: Microsoft.Testing.Platform's
@@ -39,6 +39,10 @@ impl Sdk {
 pub(crate) struct ProjectFile {
     pub(crate) sdks: Vec<(String, Option<String>)>,
     pub(crate) references: Vec<String>,
+    /// The files it imports by a path MSBuild needs nothing to expand but
+    /// the file's own directory (`$(MSBuildThisFileDirectory)`), relative
+    /// to the repository.
+    pub(crate) imports: Vec<String>,
 }
 
 /// global.json as the .NET SDK reads it: what this plugin reads of it.
@@ -78,25 +82,111 @@ pub(crate) fn upwards(directory: &str) -> Vec<String> {
 pub(crate) fn global_json(
     repo: &Repository,
     directory: &str,
+    above: &mut Above,
 ) -> Result<Option<(String, GlobalJson)>, Error> {
-    for at in upwards(directory) {
-        let path = join(&at, "global.json");
-        if let Some(read) = repo.json::<GlobalJson>(&path)? {
-            return Ok(Some((path, read.value)));
-        }
-    }
-    Ok(None)
+    let nearest = above
+        .at(repo, directory)?
+        .into_iter()
+        .find(|file| file == "global.json" || file.ends_with("/global.json"));
+    let Some(path) = nearest else {
+        return Ok(None);
+    };
+    let Some(text) = repo.text(&path)? else {
+        return Ok(None);
+    };
+    Ok(Some((path.clone(), read_global_json(&path, &text)?)))
 }
 
-/// The NuGet configuration files at and above a directory, each as the
-/// repository names it: NuGet reads every one of them, from where it
-/// runs up to the file system's root.
-pub(crate) fn nuget_configs(repo: &Repository, directory: &str) -> Result<Vec<String>, Error> {
-    let mut found = Vec::new();
-    for at in upwards(directory) {
-        found.extend(repo.glob(&at, &NUGET_CONFIGS)?);
+/// global.json as the .NET SDK reads it: JSON with comments, which
+/// System.Text.Json skips for the SDK, and nothing looser. A trailing
+/// comma is refused, as the SDK refuses it ("The JSON object contains a
+/// trailing comma at the end which is not supported").
+fn read_global_json(path: &str, text: &str) -> Result<GlobalJson, Error> {
+    let options = jsonc_parser::ParseOptions {
+        allow_comments: true,
+        allow_trailing_commas: false,
+        allow_loose_object_property_names: false,
+        allow_missing_commas: false,
+        allow_single_quoted_strings: false,
+        allow_hexadecimal_numbers: false,
+        allow_unary_plus_numbers: false,
+        allow_bare_decimal_point_numbers: false,
+        allow_non_finite_numbers: false,
+        allow_extended_string_escapes: false,
+    };
+    jsonc_parser::parse_to_serde_value(text, &options).map_err(|error| {
+        Error::invalid(
+            "invalid-json",
+            path,
+            error.to_string(),
+            "Correct global.json: the .NET SDK reads JSON with comments, and no trailing comma.",
+        )
+    })
+}
+
+/// The files the .NET SDK and NuGet look for by name in each directory
+/// above a project: NuGet's configuration files, and what MSBuild imports
+/// of every project beneath (`Directory.Build.props`, `.targets`).
+const LOOKED_FOR: [&str; 6] = [
+    NUGET_CONFIGS[0],
+    NUGET_CONFIGS[1],
+    NUGET_CONFIGS[2],
+    "Directory.Build.props",
+    "Directory.Build.targets",
+    "global.json",
+];
+
+/// What is in each directory, of the files looked for above projects
+/// (and global.json, which the .NET SDK finds from where it runs):
+/// each directory asked of the host once, whichever project asks.
+#[derive(Default)]
+pub(crate) struct Above {
+    listed: BTreeMap<String, Vec<String>>,
+}
+
+impl Above {
+    /// The files looked for at and above a directory, the nearest first.
+    fn at(&mut self, repo: &Repository, directory: &str) -> Result<Vec<String>, Error> {
+        let mut found = Vec::new();
+        for at in upwards(directory) {
+            if !self.listed.contains_key(&at) {
+                let listed = repo.glob(&at, &LOOKED_FOR)?;
+                self.listed.insert(at.clone(), listed);
+            }
+            found.extend(self.listed[&at].iter().cloned());
+        }
+        Ok(found)
     }
-    Ok(found)
+
+    /// NuGet's configuration files at and above a directory, each as the
+    /// repository names it: NuGet reads every one of them, from where it
+    /// runs up to the file system's root.
+    pub(crate) fn nuget_configs(
+        &mut self,
+        repo: &Repository,
+        directory: &str,
+    ) -> Result<Vec<String>, Error> {
+        Ok(self
+            .at(repo, directory)?
+            .into_iter()
+            .filter(|file| NUGET_CONFIGS.iter().any(|name| file.ends_with(name)))
+            .collect())
+    }
+
+    /// The Directory.Build.props and .targets at and above a directory.
+    fn imported_by_name(
+        &mut self,
+        repo: &Repository,
+        directory: &str,
+    ) -> Result<Vec<String>, Error> {
+        Ok(self
+            .at(repo, directory)?
+            .into_iter()
+            .filter(|file| {
+                file.ends_with("Directory.Build.props") || file.ends_with("Directory.Build.targets")
+            })
+            .collect())
+    }
 }
 
 /// Whether a name is one NuGet gives a package or a version: letters,
@@ -157,7 +247,20 @@ pub(crate) fn read(repo: &Repository, path: &str) -> Result<Option<ProjectFile>,
         named(spelled);
     }
     let mut references = Vec::new();
+    let mut imports = Vec::new();
     for node in project.descendants().filter(roxmltree::Node::is_element) {
+        if node.tag_name().name() == "Import" && node.attribute("Sdk").is_none() {
+            let written = node
+                .attribute("Project")
+                .unwrap_or_default()
+                .replace("$(MSBuildThisFileDirectory)", "")
+                .replace('\\', "/");
+            if !written.is_empty() && !written.contains(['$', '@', '%', '*', '?']) {
+                if let Some(at) = resolve(directory, &written) {
+                    imports.push(at);
+                }
+            }
+        }
         match node.tag_name().name() {
             "Sdk" | "Import" => {
                 let name = node.attribute(if node.tag_name().name() == "Sdk" {
@@ -193,13 +296,24 @@ pub(crate) fn read(repo: &Repository, path: &str) -> Result<Option<ProjectFile>,
             _ => {}
         }
     }
-    Ok(Some(ProjectFile { sdks, references }))
+    Ok(Some(ProjectFile {
+        sdks,
+        references,
+        imports,
+    }))
 }
 
 /// The SDKs evaluating a project resolves from NuGet: those the project
-/// file names, and those of each project it references literally, and
-/// theirs, each with its version, from the file or from the nearest
-/// global.json's msbuild-sdks. An SDK named with no version that
+/// file names, those of each project it references literally, and
+/// theirs, and those of every file MSBuild imports for them before it
+/// could say anything: each `Directory.Build.props` and
+/// `Directory.Build.targets` above a project, which the .NET SDK imports
+/// by name (each of every directory, so that one that imports its
+/// parent's is read too), and what those import by a path; each with its
+/// version, from the file or from the nearest global.json's msbuild-sdks.
+/// MSBuild cannot say them itself: an evaluation that lacks an SDK fails
+/// at its import (MSB4236), and its command line ignores no missing
+/// import. An SDK named with no version that
 /// global.json does not name either is one the .NET SDK holds itself.
 /// A name or version NuGet gives none is refused at the file that says
 /// it.
@@ -207,10 +321,14 @@ pub(crate) fn sdks_of(
     repo: &Repository,
     projects: &[String],
     global: Option<&(String, GlobalJson)>,
+    above: &mut Above,
 ) -> Result<BTreeSet<Sdk>, Error> {
     let mut found = BTreeSet::new();
     let mut seen = BTreeSet::new();
     let mut pending: Vec<String> = projects.to_vec();
+    for project in projects {
+        pending.extend(above.imported_by_name(repo, directory_of(project))?);
+    }
     while let Some(path) = pending.pop() {
         if !seen.insert(path.clone()) {
             continue;
@@ -232,7 +350,11 @@ pub(crate) fn sdks_of(
             }
             found.insert(Sdk { name, version });
         }
+        for reference in &file.references {
+            pending.extend(above.imported_by_name(repo, directory_of(reference))?);
+        }
         pending.extend(file.references);
+        pending.extend(file.imports);
     }
     Ok(found)
 }

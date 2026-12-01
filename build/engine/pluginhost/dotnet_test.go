@@ -56,11 +56,9 @@ func dotnetFixture(t *testing.T) conformance.Fixture {
 		}},
 		Reads: []conformance.Observation{
 			{Import: "glob", Argument: "*.csproj\x00*.fsproj", Directory: "app", Found: true},
-			{Import: "read", Argument: "app/global.json"},
-			{Import: "read", Argument: "global.json"},
 			{Import: "read", Argument: "app/app.csproj", Found: true},
-			{Import: "glob", Argument: "nuget.config\x00NuGet.config\x00NuGet.Config", Directory: "app", Found: true},
-			{Import: "glob", Argument: "nuget.config\x00NuGet.config\x00NuGet.Config", Found: true},
+			{Import: "glob", Argument: "nuget.config\x00NuGet.config\x00NuGet.Config\x00Directory.Build.props\x00Directory.Build.targets\x00global.json", Directory: "app", Found: true},
+			{Import: "glob", Argument: "nuget.config\x00NuGet.config\x00NuGet.Config\x00Directory.Build.props\x00Directory.Build.targets\x00global.json", Found: true},
 		},
 	})
 }

@@ -16,6 +16,10 @@ serde_json = { version = "1", default-features = false, features = ["std"] }
 # A project file is MSBuild's XML: read by a strict XML reader, never by
 # hand, for the SDKs it names and the projects it references literally.
 roxmltree = "0.21"
+# global.json is JSON with comments, as the .NET SDK reads it
+# (System.Text.Json, which refuses a trailing comma); serde_json refuses
+# comments.
+jsonc-parser = { version = "0.34", default-features = false, features = ["serde"] }
 
 [dev-dependencies]
 frontseat-plugin-test = { path = "../../sdk/plugin-test" }

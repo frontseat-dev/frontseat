@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net10.0": {
+      "Frontseat.Fixture.Tiny": {
+        "type": "Direct",
+        "requested": "[1.0.0, )",
+        "resolved": "1.0.0",
+        "contentHash": "DVSxP0oA/fI8CypvcfzKQDwfnbZXB0BF1SMLld/Y1zSP9tZ3p2VcD9DhpvKuHGukLT7IyXQVCWxagKRFnjgCDw=="
+      }
+    }
+  }
+}

@@ -115,3 +115,117 @@ func TestAPackageWhoseContentIsNotWhatTheLockSaysFailsTheRestore(t *testing.T) {
 	tested := workspace.build(testsOnly()).succeeded()
 	spec.Expect(tested.outcomeOf(dotnetTest)).To(Equal("passed"), tested.diagnostics())
 }
+
+// .NET projects / A project that names its one framework by TargetFrameworks is built and tested for it.
+func TestAProjectThatNamesItsOneFrameworkByTargetFrameworksIsTested(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	workspace := spec.dotnetWorkspace()
+	workspace.write("tests/Lib.Tests/Lib.Tests.csproj", `<Project Sdk="MSTest.Sdk/4.5.3">
+  <PropertyGroup>
+    <TargetFramework></TargetFramework>
+    <TargetFrameworks>net10.0</TargetFrameworks>
+  </PropertyGroup>
+  <ItemGroup><ProjectReference Include="../../src/Lib/Lib.csproj" /></ItemGroup>
+</Project>`)
+	tested := workspace.build(testsOnly()).succeeded()
+	spec.Expect(tested.outcomeOf(dotnetTest)).To(Equal("passed"), tested.diagnostics())
+}
+
+// .NET projects / A project of several frameworks is compiled and tested for each, as a piece of each action.
+func TestAProjectOfSeveralFrameworksIsCompiledAndTestedForEach(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	// Both the library and its tests build for net8.0 and net10.0; the
+	// tests run on the newest runtime there is (RollForward), as the
+	// pinned SDK holds .NET 10's alone.
+	workspace := spec.dotnetWorkspace("dotnet-frameworks")
+	tested := workspace.build(testsOnly()).succeeded()
+	for _, framework := range []string{"net8.0", "net10.0"} {
+		label := "//tests/Lib.Tests:dotnet.test/" + framework
+		spec.Expect(tested.outcomeOf(label)).To(Equal("passed"), tested.diagnostics())
+		spec.Expect(tested.printed(label)).To(ContainSubstring("bin/Debug/" + framework + "/Lib.Tests.dll"))
+	}
+	compiled := workspace.build(of("//src/Lib:dotnet.compile/net8.0", "//src/Lib:dotnet.compile/net10.0")).succeeded()
+	spec.Expect(compiled.outcomeOf("//src/Lib:dotnet.compile/net8.0")).To(Equal("passed"), compiled.diagnostics())
+	spec.Expect(compiled.outcomeOf("//src/Lib:dotnet.compile/net10.0")).To(Equal("passed"), compiled.diagnostics())
+}
+
+// .NET projects / A global.json with comments is read as the SDK reads it, and one with a trailing comma, which the SDK refuses, or that is no JSON is refused by name.
+func TestAGlobalJsonWithCommentsIsReadAsTheSDKReadsIt(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	workspace := spec.dotnetWorkspace()
+	workspace.write("global.json", `{
+  // The SDK this repository builds with.
+  "sdk": { "version": "10.0.403" },
+  /* Tests run on Microsoft.Testing.Platform. */
+  "test": { "runner": "Microsoft.Testing.Platform" }
+}`)
+	tested := workspace.build(testsOnly()).succeeded()
+	spec.Expect(tested.outcomeOf(dotnetTest)).To(Equal("passed"), tested.diagnostics())
+
+	// The controls: a trailing comma, which the SDK refuses, and what is
+	// no JSON even so are refused, by name.
+	workspace.write("global.json", `{
+  // The SDK this repository builds with.
+  "sdk": { "version": "10.0.403" },
+}`)
+	spec.Expect(workspace.build(testsOnly()).says()).To(ContainSubstring("global.json"))
+	workspace.write("global.json", `{ "test": , }`)
+	spec.Expect(workspace.build(testsOnly()).says()).To(ContainSubstring("global.json"))
+}
+
+// .NET projects / An MSBuild SDK that Directory.Build.props imports is fetched before the project is evaluated.
+func TestAnMSBuildSDKThatDirectoryBuildPropsImportsIsFetched(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	workspace := spec.dotnetWorkspace()
+	props := workspace.file("Directory.Build.props")
+	imported := strings.Replace(props, "  <Import Project=\"eng/Extra.props\"", "  <Import Project=\"Sdk.props\" Sdk=\"Microsoft.Build.Artifacts\" Version=\"6.2.1\" />\n  <Import Project=\"eng/Extra.props\"", 1)
+	spec.Expect(imported).NotTo(Equal(props))
+	workspace.write("Directory.Build.props", imported)
+	tested := workspace.build(testsOnly()).succeeded()
+	spec.Expect(tested.outcomeOf(dotnetTest)).To(Equal("passed"), tested.diagnostics())
+
+	// The control: an SDK named with no version, which nothing says one
+	// of, is no SDK NuGet serves, and MSBuild cannot resolve it.
+	workspace.write("Directory.Build.props", strings.Replace(imported, " Version=\"6.2.1\"", "", 1))
+	unresolved := workspace.build(testsOnly())
+	spec.Expect(unresolved.outcome()).To(Equal("BUILD_FAILURE"), unresolved.diagnostics())
+	spec.Expect(unresolved.says()).To(ContainSubstring("Microsoft.Build.Artifacts"))
+}
+
+// .NET projects / A project referenced is restored from the feed its own NuGet configuration names, as NuGet restores it.
+func TestAReferencedProjectIsRestoredFromItsOwnFeed(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	// The library uses a package only a folder of its own holds, which
+	// its nuget.config names and the test project's does not.
+	workspace := spec.dotnetWorkspace("dotnet-feed")
+	tested := workspace.build(testsOnly()).succeeded()
+	spec.Expect(tested.outcomeOf(dotnetTest)).To(Equal("passed"), tested.diagnostics())
+
+	// The control: without the library's own configuration, nothing
+	// serves the package, as NuGet would find nothing.
+	workspace.remove("src/Lib/nuget.config")
+	unserved := workspace.build(testsOnly())
+	spec.Expect(unserved.outcome()).To(Equal("BUILD_FAILURE"), unserved.diagnostics())
+	spec.Expect(unserved.says()).To(ContainSubstring("Frontseat.Fixture.Tiny"))
+}
+
+// .NET projects / A VSTest project's tests run on the grid, and one that discovers none fails, as on Microsoft.Testing.Platform.
+func TestAVSTestProjectRunsItsTestsAndOneOfNoTestFails(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	workspace := spec.dotnetFixture("dotnet-vstest")
+	const label = "//tests/V.Tests:dotnet.test"
+	tested := workspace.build(testsOnly()).succeeded()
+	spec.Expect(tested.outcomeOf(label)).To(Equal("passed"), tested.diagnostics())
+	spec.Expect(tested.printed(label)).To(ContainSubstring("Passed!"))
+
+	workspace.write("tests/V.Tests/SumTests.cs", "namespace V.Tests;\n\npublic sealed class SumTests\n{\n}")
+	none := workspace.build(testsOnly())
+	spec.Expect(none.outcomeOf(label)).To(Equal("failed"), none.diagnostics())
+	spec.Expect(none.printed(label)).To(ContainSubstring("No test is available"))
+}
