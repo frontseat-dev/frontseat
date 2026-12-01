@@ -2,6 +2,8 @@
 mod actions;
 mod build_file;
 mod plugin;
+#[cfg(test)]
+mod tests;
 
 frontseat_plugin::serve!(plugin::GibPlugin);
 

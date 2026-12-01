@@ -1,19 +1,54 @@
-//! The action of an image: gib building it from its build file into a
+//! The actions of an image: crane pulling the image it starts from, where
+//! that is a registry's, and gib building it from its build file into a
 //! tarball, which is what its project ships.
 
 use frontseat_plugin::kinds;
 use frontseat_plugin::prelude::*;
-use frontseat_plugin::repository::literal;
+use frontseat_plugin::repository::{join, literal};
 
-use crate::build_file::{BuildFile, FILE};
+use crate::build_file::{Base, BuildFile, Read, FILE};
 
 /// The tool every image is built with: the gib the repository pins.
 pub(crate) const TOOL: &str = "gib";
+
+/// The tool a base image of a registry is pulled with: the crane the
+/// repository pins.
+pub(crate) const PULL: &str = "crane";
 
 /// The name the tarball gives its image, which gib requires of a
 /// tarball: the same for every image, so that nothing of where the
 /// image is built is in it.
 const NAME: &str = "image";
+
+/// The fetch of the image a build starts from.
+const FETCH: &str = "fetch/base";
+
+/// Where the fetch leaves the base it pulled: in its home, which the
+/// build that reads it is given as its own, so that no layer of the
+/// image copies it.
+const PULLED: &str = "gib-base.tar";
+
+/// An action's home, from the top of its root, where its repository is:
+/// a tool that is told a path, and reads no `HOME`, is told it from its
+/// project's directory through this.
+const HOME: &str = ".frontseat/home";
+
+/// The pulled base, from the image's directory, as crane writes it and
+/// gib reads it: each of them is told a path, and neither reads `~`.
+fn pulled(root: &str) -> String {
+    let up = root
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .map(|_| "../")
+        .collect::<String>();
+    format!("{up}{HOME}/{PULLED}")
+}
+
+/// What a file another action leaves is required by: its path from the
+/// repository's root. An image provides its tarball so, and requires so
+/// each path it reads that is beside its directory and not of the
+/// checkout.
+const LEFT: &str = "file";
 
 /// The tarball an image is written to: named for its directory from the
 /// repository's root, each "/" a "-", so that two images of a release
@@ -26,54 +61,147 @@ pub(crate) fn tarball(root: &str) -> String {
     format!("{}.tar", root.replace('/', "-"))
 }
 
-/// The build of an image, from its directory, offline: gib reads the
-/// build file, the tarball the image starts from and each file or
-/// directory a layer copies, and writes the image into a tarball. What a
-/// layer copies is read whole, whatever its includes and excludes keep
-/// of it, so an action is never kept for less than gib read.
-/// The tarball is written where the build reads nothing: one the build
-/// file names, as its base or what a layer copies, is refused by name.
-pub(crate) fn package(root: &str, build_file: &BuildFile, path: &str) -> Result<Action, Error> {
+/// What another project's action leaves at a path of the repository,
+/// as an image requires it and provides its own tarball.
+pub(crate) fn left(path: &str) -> Coordinate {
+    Coordinate {
+        ecosystem: LEFT.into(),
+        name: path.into(),
+    }
+}
+
+/// An image: its actions, what it requires of other projects and what
+/// it provides them.
+pub(crate) struct Image {
+    pub(crate) actions: Vec<Action>,
+    pub(crate) requires: Vec<Requirement>,
+    pub(crate) provides: Vec<Provision>,
+}
+
+/// The actions of an image. Its build runs in its directory, offline:
+/// gib reads the build file, what the image starts from and each file
+/// or directory a layer copies, and writes the image into a tarball. A
+/// path of the directory is read as the checkout holds it, whole,
+/// whatever a layer's includes and excludes keep of it, so the build is
+/// never kept for less than gib read. A path beside the directory that
+/// the checkout does not hold (`given`) is required by its path, and
+/// handed to the image where it is, built first, where a project of the
+/// repository provides it: another image's tarball. Nothing else provides
+/// one yet, and one nothing provides is not there when gib runs. A base of a registry is pulled by its digest, for the platform gib
+/// builds for, by a fetch, the one action that reaches the network, and
+/// the build reads the tarball it pulled in its place.
+pub(crate) fn image(
+    repo: &Repository,
+    root: &str,
+    build_file: &BuildFile,
+    given: &[&Read],
+) -> Result<Image, Error> {
+    let manifest = join(root, FILE);
     let tarball = tarball(root);
-    if build_file
-        .base
-        .iter()
-        .chain(&build_file.sources)
-        .any(|read| *read == tarball)
+    if let Some(read) = build_file
+        .reads()
+        .find(|read| read.path == join(root, &tarball))
     {
         return Err(Error::not_served(
             "read-tarball",
-            format!("the build file reads {tarball:?}, the tarball the image is written to"),
+            format!(
+                "the build file reads {:?}, the tarball the image is written to",
+                read.path
+            ),
         )
-        .at(path));
+        .at_line(&manifest, read.line));
     }
     let target = format!("tar://{tarball}");
-    let command = Command::new([
-        TOOL,
-        "build",
-        "--build-file",
-        FILE,
-        "--target",
-        &target,
-        "--name",
-        NAME,
-    ]);
-    let mut patterns = vec![FILE.to_string()];
-    patterns.extend(build_file.base.iter().map(|base| literal(base)));
-    // A path is a file or a directory, and the build file does not say
-    // which: "a/**" is a itself and whatever is beneath it.
-    patterns.extend(build_file.sources.iter().map(|source| {
-        if source.is_empty() {
-            "**".to_string()
-        } else {
-            format!("{}/**", literal(source))
+    let mut arguments = vec![
+        TOOL.to_string(),
+        "build".into(),
+        "--build-file".into(),
+        FILE.into(),
+        "--target".into(),
+        target,
+        "--name".into(),
+        NAME.into(),
+    ];
+    let mut inputs = vec![FILE.to_string()];
+    let mut dependencies: Vec<Input> = Vec::new();
+    let mut requires: Vec<Requirement> = Vec::new();
+    let mut actions = Vec::new();
+    if let Base::Registry {
+        reference,
+        platform,
+    } = &build_file.base
+    {
+        repo.pinned(PULL, &manifest)?;
+        let pulled = pulled(root);
+        arguments.extend(["--from".into(), format!("tar://{pulled}")]);
+        actions.push(
+            Action::new(
+                FETCH,
+                Command::new([
+                    PULL,
+                    "pull",
+                    "--platform",
+                    platform,
+                    "--",
+                    reference,
+                    &pulled,
+                ]),
+            )
+            .tool(PULL)
+            .output(Output::required(format!("~/{PULLED}")))
+            .fetch(),
+        );
+        dependencies.push(Input::output(FETCH));
+    }
+    for read in build_file.reads() {
+        if given.contains(&read) {
+            let coordinate = left(&read.path);
+            if requires
+                .iter()
+                .any(|required| required.coordinate.as_ref() == Some(&coordinate))
+            {
+                continue;
+            }
+            requires.push(Requirement {
+                coordinate: Some(coordinate.clone()),
+                origin: Some(Origin {
+                    path: manifest.clone(),
+                    line: read.line,
+                }),
+                version: String::new(),
+                outside: false,
+            });
+            dependencies.push(Input::dependency(coordinate, "{root}"));
+            continue;
         }
-    }));
+        // A path is a file or a directory, and the build file does not
+        // say which: "a/**" is a itself and whatever is beneath it. A
+        // tarball is a file.
+        inputs.push(match (&build_file.base, read.relative.as_str()) {
+            (Base::Tarball(base), _) if base == read => literal(&read.relative),
+            (_, "") => "**".into(),
+            (_, relative) => format!("{}/**", literal(relative)),
+        });
+    }
     let mut seen = std::collections::BTreeSet::new();
-    patterns.retain(|pattern| seen.insert(pattern.clone()));
-    Ok(Action::new(kinds::PACKAGE, command)
-        .tool(TOOL)
-        .inputs(patterns.into_iter().map(Input::source))
-        .output(Output::required(tarball))
-        .package())
+    inputs.retain(|pattern| seen.insert(pattern.clone()));
+    actions.push(
+        Action::new(kinds::PACKAGE, Command::new(arguments))
+            .tool(TOOL)
+            .inputs(inputs.into_iter().map(Input::source).chain(dependencies))
+            .output(Output::required(tarball.clone()))
+            .package(),
+    );
+    Ok(Image {
+        actions,
+        requires,
+        provides: vec![Provision {
+            coordinate: Some(left(&join(root, &tarball))),
+            sources: String::new(),
+            artifacts: vec![OutputRef {
+                action: kinds::PACKAGE.into(),
+                output: tarball,
+            }],
+        }],
+    })
 }

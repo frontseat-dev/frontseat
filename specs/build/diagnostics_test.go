@@ -63,16 +63,8 @@ func TestAPluginFailureRetainsStructuredDetailsThroughTheGraphAPI(t *testing.T) 
 // refused for a reason of a domain, and what it found there.
 func (w *Workspace) projectRefused(reason, domain string) (*statuspb.Status, *typev1.Diagnostic) {
 	w.scenario.Helper()
-	return w.projectRefusedAs(codes.FailedPrecondition, reason, domain)
-}
-
-// projectRefusedAs is the failure of the graph's projects, held to be
-// refused with a code, for a reason of a domain, and what was found
-// there: what a plugin does not serve yet is refused Unimplemented.
-func (w *Workspace) projectRefusedAs(code codes.Code, reason, domain string) (*statuspb.Status, *typev1.Diagnostic) {
-	w.scenario.Helper()
 	failure := w.projectFailure()
-	w.scenario.Expect(failure.GetCode()).To(Equal(int32(code)))
+	w.scenario.Expect(failure.GetCode()).To(Equal(int32(codes.FailedPrecondition)))
 	w.scenario.Expect(failure.GetDetails()).To(HaveLen(2))
 	info := new(errdetails.ErrorInfo)
 	w.scenario.Expect(failure.GetDetails()[0].UnmarshalTo(info)).To(Succeed())

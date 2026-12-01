@@ -16,7 +16,6 @@ import (
 
 	"github.com/frontseat-dev/frontseat/testsupport/testpins"
 	. "github.com/onsi/gomega"
-	"google.golang.org/grpc/codes"
 )
 
 // A Jib build file, jib.yaml, describes a container image: what it starts
@@ -24,8 +23,9 @@ import (
 // directory. gib builds it there, with the gib the repository pins, into a
 // tarball named for the directory, which is what its project ships. It
 // reads the build file, the tarball it starts from and what its layers
-// copy, and reaches nothing: an image from a registry's base is refused by
-// name, since nothing fetches one yet.
+// copy, and reaches nothing: a base of a registry, named by its digest, is
+// pulled by crane in a fetch, and what another image leaves beside it is
+// handed to it, built first.
 
 // The fixture's action, and the Component's own action that prints the
 // tarball's digest and what it holds, which reads what the package left.
@@ -115,21 +115,71 @@ func TestAnImageStartsFromATarballTheRepositoryHolds(t *testing.T) {
 	spec.Expect(tarballDigest(again.printed(gibDigest))).NotTo(Equal(tarballDigest(held)))
 }
 
-// Images built by gib / A base image from a registry is refused by name, and one from scratch is built.
-func TestABaseImageFromARegistryIsRefusedByName(t *testing.T) {
+// busybox is a public image of Docker Hub's, named by the digest of its
+// index, and online is the sha256 of the tarball `gib build` writes of
+// the fixture on it, run with the network on this machine (gib 0.5.0,
+// 2026-12-01): what the grid builds offline is held to it.
+const (
+	busybox = "docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec"
+	online  = "1404aa75115e08b94a23850a5b9ea41954217d60ce055a0864411c6043992a31"
+)
+
+// Images built by gib / An image on a base of a registry, named by its digest, is the image gib builds online, built offline of what its fetch pulled.
+func TestAnImageOnABaseOfARegistryIsBuiltOfflineOfWhatItsFetchPulled(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	workspace := spec.gibWorkspace()
+	workspace.write("app/jib.yaml", strings.Replace(workspace.file("app/jib.yaml"), "image: scratch", "image: "+busybox, 1))
+	built := workspace.build(of(gibDigest)).succeeded()
+	spec.Expect(built.needsOf(gibPackage)).To(ContainElement("//app:gib.fetch/base"))
+	spec.Expect(tarballDigest(built.printed(gibDigest))).To(Equal(online))
+}
+
+// Images built by gib / A base image of a registry named by a tag is refused by name, with how to pin it, and one named by its digest is built.
+func TestABaseImageNamedByATagIsRefusedByName(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
 
 	workspace := spec.gibWorkspace()
 	written := workspace.file("app/jib.yaml")
-	workspace.write("app/jib.yaml", strings.Replace(written, "image: scratch", "image: docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec", 1))
-	_, finding := workspace.projectRefusedAs(codes.Unimplemented, "REGISTRY_BASE_NOT_SERVED", "gib.plugins.frontseat.dev")
+	workspace.write("app/jib.yaml", strings.Replace(written, "image: scratch", "image: docker.io/library/busybox:1.37", 1))
+	_, finding := workspace.projectRefused("UNPINNED_BASE", "gib.plugins.frontseat.dev")
 	spec.Expect(finding.GetSourceLocation().GetPath()).To(Equal("app/jib.yaml"))
+	spec.Expect(finding.GetHelp()).To(ContainSubstring("<image>@sha256:<digest>"))
 	spec.Expect(workspace.build().outcome()).To(Equal("BUILD_FAILURE"))
 
-	// The control: the same file, from scratch, is built.
-	workspace.write("app/jib.yaml", written)
+	// The control: the same image, named by its digest, is built.
+	workspace.write("app/jib.yaml", strings.Replace(written, "image: scratch", "image: "+busybox, 1))
 	workspace.build(of(gibPackage)).succeeded()
+}
+
+// Images built by gib / An image reads the tarball another image leaves beside it, built first and again where that changes, and fails where nothing leaves it.
+func TestAnImageReadsTheTarballAnotherImageLeaves(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	workspace := spec.gibWorkspace()
+	workspace.write("base/base.txt", fmt.Sprintf("base, at %d", time.Now().UnixNano()))
+	workspace.write("base/jib.yaml", "apiVersion: jib/v1alpha1\nkind: BuildFile\nlayers:\n  entries:\n    - name: base\n      files:\n        - src: base.txt\n          dest: /base.txt")
+	written := workspace.file("app/jib.yaml")
+	workspace.write("app/jib.yaml", strings.Replace(written, "image: scratch", "image: tar://../base/base.tar", 1))
+	built := workspace.build(of(gibDigest)).succeeded()
+	spec.Expect(built.needsOf(gibPackage)).To(ContainElement(ContainSubstring("base:gib.package")))
+	// The base's layer and the image's own.
+	spec.Expect(strings.Count(built.printed(gibDigest), ".tar.gz")).To(Equal(2), built.printed(gibDigest))
+
+	// Another base is another image, built again.
+	workspace.write("base/base.txt", fmt.Sprintf("another base, at %d", time.Now().UnixNano()))
+	again := workspace.build(of(gibDigest)).succeeded()
+	spec.Expect(again.cameFrom(gibPackage)).To(Equal("executed"))
+	spec.Expect(tarballDigest(again.printed(gibDigest))).NotTo(Equal(tarballDigest(built.printed(gibDigest))))
+
+	// The control: where no image leaves it, gib finds no base.
+	workspace.remove("base/jib.yaml")
+	failed := workspace.build(of(gibPackage))
+	spec.Expect(failed.outcomeOf(gibPackage)).To(Equal("failed"))
+	spec.Expect(failed.printed(gibPackage)).To(ContainSubstring("base.tar"))
 }
 
 // Images built by gib / A layer that copies what is not there fails the image, as gib fails it.
@@ -162,6 +212,7 @@ func (spec *scenario) gibWorkspace() *Workspace {
 	// pins have already, and it needs none of them.
 	workspace.remove("mise.toml").remove("mise.lock")
 	testpins.Gib(spec.TB, workspace.directory)
+	testpins.Crane(spec.TB, workspace.directory)
 	return workspace.write("app/catalog-info.yaml", "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata:\n  name: app\nspec:\n  type: service\n  lifecycle: production\n  owner: team\n  frontseat:\n    actions:\n      digest:\n        command: [sh, -c, 'sha256sum app.tar && tar -tf app.tar']\n        inputs: [\":gib.package\"]\n")
 }
 

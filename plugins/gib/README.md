@@ -4,8 +4,9 @@ Builds container images with [gib](https://github.com/jbadeau/gib), a
 daemonless builder that reads Jib CLI's build file, `jib.yaml`, as Jib does.
 The Rust plugin uses the shared SDK for strict YAML, source tracking, errors
 and the plugin ABI. `build_file.rs` reads what a build file names;
-`actions.rs` declares the build; `plugin.rs` implements discovery. The common
-real-Wasm conformance harness uses independent fixtures under `testdata/`.
+`actions.rs` declares the fetch and the build; `plugin.rs` implements
+discovery. The common real-Wasm conformance harness uses independent fixtures
+under `testdata/`.
 
 ## What it builds
 
@@ -13,7 +14,7 @@ A directory that holds `jib.yaml`, the build file gib reads where it is told
 none, is a project of kind `jib-image`. A build file of another name is not
 looked for.
 
-It has one action, `package`, which runs, in the directory,
+Its action `package` runs, in the directory,
 
 ```
 gib build --build-file jib.yaml --target tar://<tarball> --name image
@@ -27,36 +28,75 @@ says `format: OCI`, as gib writes them. It is what the project ships (the
 contract's action kind `Package`): a release lists the tarball as one of its
 artifacts. The image in the tarball is named `image` whatever the directory.
 
-The build reaches nothing. It reads the build file, the tarball the image
-starts from (`from.image: tar://<path>`) and every file and directory a
-layer copies (`layers.entries[].files[].src`), each relative to the
-directory. A directory a layer copies is read whole, whatever its `includes`
-and `excludes` keep of it, so a change to any file beneath it builds the
-image again, and a change to nothing it names builds nothing. Jib's
-defaults make the image the same for the same files: every file dated one
-second after the epoch, the image created at the epoch. Whatever else the
-build file says is gib's to read, and gib fails the build where it would
-fail: a layer that names a path that is not there, an archive layer, a
-property it refuses, two `from.platforms`.
+The build reaches nothing. It reads the build file, what the image starts
+from (`from.image`) and every file and directory a layer copies
+(`layers.entries[].files[].src`), each relative to the directory. A path of
+the directory is read as the checkout holds it; a directory a layer copies is
+read whole, whatever its `includes` and `excludes` keep of it, so a change to
+any file beneath it builds the image again, and a change to nothing it names
+builds nothing. Jib's defaults make the image the same for the same files:
+every file dated one second after the epoch, the image created at the epoch.
+Whatever else the build file says is gib's to read, and gib fails the build
+where it would fail: a layer that names a path that is not there, an archive
+layer, a property it refuses.
 
-The build file is read by the SDK's strict YAML reader, which refuses, as
-`invalid-yaml`, some YAML gib reads: a flow list closed at its key's
-indentation, a second document, a tag of its own. Write the list on one line
-or as a block.
+### A base of a registry
+
+A base image of a registry is named by its digest
+(`<image>@sha256:<digest>`), so that it is the same bytes every time. A fetch,
+`fetch/base`, the one action of the image that reaches the network, runs
+
+```
+crane pull --platform <platform> <image>@sha256:<digest> <tarball>
+```
+
+with the crane the repository pins, for the platform gib builds for: the
+first of the build file's `from.platforms`, or Jib's `linux/amd64`. Of an
+index, it is the index's image for that platform. It leaves the base in its
+home, and the build reads it there in place of the registry
+(`gib build --from tar://<tarball>`): gib makes the same image of the same
+bytes, whether it pulled them or was given them. Only public images are
+pulled: no credential is given to the fetch. A worker that pulls one reaches
+the registry's hosts only where the grid lets its egress slots reach them
+(the local stack: Docker Hub alone); a base of another registry fails its
+fetch there, unreached.
+
+### What another image leaves
+
+A path beside the directory (`../base/base.tar`) that the checkout does not
+hold is what another project's action leaves there. The image requires it by
+its path from the repository's root (`file:base/base.tar`), at the line the
+build file names it on, and is handed it where it is, built after it. Each
+image provides its tarball so, and one image is built from another, or
+copies it into a layer, by naming its tarball. A path beside the directory
+that the checkout holds is refused by name; one that nothing leaves is not
+there when gib runs, and the build fails as gib fails it. A path written
+through `..` back into the directory (`../app/static` in `app`) is read as
+the directory's own.
+
+### Pins
 
 Pin gib by its own release archives, held to the checksums of
-`checksums.txt` beside them, under its own name:
+`checksums.txt` beside them, under its own name, and crane, where a base is
+pulled, as mise names it:
 
 ```toml
 # mise.toml
 [tools]
-gib = "0.4.0"
+gib = "0.5.0"
+crane = "0.22.1"
 
 [tool_alias]
 gib = "github:jbadeau/gib"
 ```
 
-A repository that pins no tool named `gib` is refused (`unpinned-tool`).
+A repository that pins no tool named `gib`, or no `crane` where a base is
+pulled, is refused (`unpinned-tool`).
+
+The build file is read by the SDK's strict YAML reader, which refuses, as
+`invalid-yaml`, some YAML gib reads: a flow list closed at its key's
+indentation, a second document, a tag of its own. Write the list on one line
+or as a block.
 
 ## Options
 
@@ -73,37 +113,37 @@ plugins:
 
 None: nothing a catalog file says reaches the plugin.
 
-## Not served yet, each refused by name
+## Refused by name
 
-What a build file says that is valid and not built yet is refused
-`UNIMPLEMENTED`, each by a reason of its own:
-
-- A base image from a registry, named by tag or by digest
-  (`registry-base-not-served`): nothing fetches one yet. An image starts from
-  `scratch`, from no `from` at all, or from a tarball the repository holds
-  (`tar://`).
+- A base image of a registry named by a tag (`unpinned-base`): a tag moves.
+  The refusal says how to pin it.
 - A base image from a Docker daemon (`docker://`, `docker-base-not-served`).
 - A parameter (`${...}` anywhere in the file, comments too,
   `parameters-not-served`), which gib fills from its command line, and which
-  no action is given. A `$${...}`, which gib reads as the text `${...}`, is
-  refused alike.
-- A path that is absolute or has a `..` part (`path-outside-project-not-served`),
-  which reads what is not beneath the directory.
+  no action is given. A `${name:-default}` and a `$${...}`, which gib reads
+  without one, are refused alike.
+- A path that is absolute, that climbs after it descends (`a/../b`), or that
+  leaves the repository (`path-outside-repository-not-served`).
+- A path beside the directory that the checkout holds
+  (`path-outside-project-not-served`): an action is given no file of the
+  checkout outside its project.
 - A layer of the repository's root, or of `.frontseat` there
   (`repository-root-layer-not-served`): an action's root holds Frontseat's
   tools and home there, and no version control, so gib would copy otherwise
   than in the checkout.
 - A base or a layer that is the tarball the image is written to
   (`read-tarball-not-served`).
+- Several `from.platforms` (`platforms-not-served`): gib writes no tarball of
+  an image for several platforms.
 
 ## What is not built
 
-- An image from what another action builds: a layer copies files of the
-  checkout, and a path another action writes, a program another plugin
-  compiles, is not there when gib runs, so the build fails.
-- An image for several platforms: gib writes no tarball of one (a build file
-  that names two `from.platforms` fails the build, as gib fails it), and the
-  plugin builds no image for each platform a catalog names.
+- A program another plugin builds, copied into a layer: no other plugin
+  provides what it leaves by its path yet.
+- An image for each platform a catalog names.
+- Two repositories of one workspace whose images are at one path: each
+  provides its tarball by its path from its repository's root, and a
+  coordinate two projects provide refuses the workspace.
 - Pushing an image to a registry.
 - An empty directory beneath what a layer copies: only files are given to
   the build, so gib on the grid copies no entry for it, where gib in the
