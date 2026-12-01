@@ -1,0 +1,11 @@
+{
+  "name": "frontseat-esbuild-fixture",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "build": "esbuild src/index.ts --bundle --platform=node --outfile=dist/index.js"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}
