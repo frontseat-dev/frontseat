@@ -60,8 +60,8 @@ may write elsewhere than its options say: a quoted `--define` among it (`build-s
 (`build-hooks-not-served`); and `--watch`, `--serve` or `--servedir`, a
 build that never ends (`watch-not-served`). The compile requires the
 package's own installation at its own root (`missing-installation`); a
-`packageManager` the package names is refused as for Jest
-(`package-manager-not-served`).
+`packageManager` that names another manager than npm is refused as for
+Jest (`package-manager-not-served`).
 
 ## Prior art
 

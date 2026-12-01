@@ -58,13 +58,7 @@ pub(super) fn read(repo: &Repository, root: &str) -> Result<Option<Package>, Err
             "npm workspaces are not built yet",
         ));
     }
-    if package.package_manager.is_some() {
-        return Err(not_served(
-            "package-manager",
-            &path,
-            "a packageManager the package names is not served yet",
-        ));
-    }
+    package.managed_by_npm(&path)?;
     for hook in [
         "preinstall",
         "install",
@@ -217,6 +211,12 @@ mod tests {
             );
         }
         analyze(package.clone().without("app/package-lock.json")).refused("invalid-manifest");
+        // npm named in packageManager, as ng new names it, is npm's, at
+        // whatever version: npm reads nothing of it; yarn and pnpm, the
+        // other managers, are refused above.
+        for npm in ["npm@11.19.1", "npm@10.9.2+sha512.abc", "npm"] {
+            analyze(saying(&format!(r#""packageManager":"{npm}""#))).answered();
+        }
         let unnamed = PACKAGE.replace(r#""name":"web""#, r#""name":" ""#);
         analyze(package.with("app/package.json", unnamed)).refused("invalid-json");
     }
