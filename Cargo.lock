@@ -197,6 +197,7 @@ name = "frontseat-plugin"
 version = "0.0.0"
 dependencies = [
  "base64",
+ "jsonc-parser",
  "prost",
  "prost-types",
  "serde",
@@ -383,6 +384,15 @@ dependencies = [
  "regex-automata",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "frontseat-plugin-typescript"
+version = "0.0.0"
+dependencies = [
+ "frontseat-plugin",
+ "frontseat-plugin-test",
+ "serde",
 ]
 
 [[package]]

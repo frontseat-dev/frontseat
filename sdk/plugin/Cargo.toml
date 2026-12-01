@@ -19,6 +19,9 @@ toml = { version = "1.2.1", default-features = false, features = ["parse", "disp
 serde = { version = "1", features = ["derive"] }
 serde-saphyr = { version = "2.1.1", default-features = false, features = ["deserialize"] }
 serde_json = { version = "1", default-features = false, features = ["std"] }
+# JavaScript tools read their JSON configuration with comments and
+# trailing commas (tsconfig.json, angular.json); serde_json refuses both.
+jsonc-parser = { version = "0.34", default-features = false, features = ["serde"] }
 # Native lock checksums are decoded once for the ecosystem plugins.
 base64 = { version = "0.23", default-features = false, features = ["alloc"] }
 

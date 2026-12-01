@@ -386,6 +386,22 @@ func (spec *scenario) yarnWorkspace(plugins, fixture, directory string) *Workspa
 	return w
 }
 
+// npmWorkspace is a workspace pinned with Node, listing the plugins
+// named, that holds what testdata/<fixture> holds at its root, byte for
+// byte: a JavaScript package installed by npm, whose tools come from its
+// own lock. Its daemon loads the plugin the fixture is named for beside
+// those every daemon of a test loads.
+func (spec *scenario) npmWorkspace(plugins, fixture string) *Workspace {
+	spec.Helper()
+	root := spec.TB.TempDir()
+	testpins.Node(spec.TB, root)
+	module, err := testmodule.Plugin(fixture)
+	spec.Expect(err).NotTo(HaveOccurred())
+	spec.Expect(os.WriteFile(filepath.Join(root, "frontseat.yaml"), []byte("plugins: {"+plugins+"}\n"), 0o644)).To(Succeed())
+	spec.copied(filepath.Join("testdata", fixture), root)
+	return &Workspace{scenario: spec, directory: root, at: buildtest.MountedWith(spec.TB, root, buildtest.Options{Plugins: [][]byte{module}})}
+}
+
 // copied copies a fixture of this package's testdata into a directory,
 // each file byte for byte: a lock is held to what its tool writes, and a
 // line added at its end is a change Yarn refuses (write adds one).

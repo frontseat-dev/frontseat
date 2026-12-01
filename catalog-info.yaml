@@ -126,6 +126,7 @@ spec:
     - ./plugins/postgres/catalog-info.yaml
     - ./plugins/github/catalog-info.yaml
     - ./plugins/release/catalog-info.yaml
+    - ./plugins/typescript/catalog-info.yaml
     - ./sdk/go/catalog-info.yaml
     - ./sdk/plugin/catalog-info.yaml
     - ./sdk/plugin-test/catalog-info.yaml

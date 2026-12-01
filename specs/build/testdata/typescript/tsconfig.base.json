@@ -1,0 +1,11 @@
+{
+  // What every package of the repository compiles with: each writes into
+  // its own dist.
+  "compilerOptions": {
+    "outDir": "${configDir}/dist",
+    "rootDir": "${configDir}/src",
+    "strict": true,
+    "target": "es2022",
+    "module": "nodenext",
+  },
+}
