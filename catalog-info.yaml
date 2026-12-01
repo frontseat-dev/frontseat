@@ -111,6 +111,7 @@ spec:
     - ./plugins/container/catalog-info.yaml
     - ./plugins/crossplane/catalog-info.yaml
     - ./plugins/dotnet/catalog-info.yaml
+    - ./plugins/gib/catalog-info.yaml
     - ./plugins/go/catalog-info.yaml
     - ./plugins/helm/catalog-info.yaml
     - ./plugins/jest/catalog-info.yaml

@@ -1,0 +1,14 @@
+apiVersion: jib/v1alpha1
+kind: BuildFile
+
+from:
+  image: scratch
+
+entrypoint: ["/static/hello.txt"]
+
+layers:
+  entries:
+    - name: static
+      files:
+        - src: static
+          dest: /static
