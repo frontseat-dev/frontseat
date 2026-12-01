@@ -49,17 +49,17 @@ pub(super) fn read(repo: &Repository, root: &str) -> Result<Option<Install>, Err
         return Ok(None);
     };
     let path = join(root, "package.json");
-    // pnpm 11 and later take a lock in the store before they read it, and
-    // an install is handed the store the fetch kept to read and not to
-    // write; a store of pnpm before 9 is not of the lock this reads.
+    // pnpm 12's fetch fails on the grid, taking a lock in its store where
+    // it may not (`pnpm-store-operation-locks`), which is not understood
+    // yet; a store of pnpm before 9 is not of the lock this reads.
     match pnpm.split('.').next().and_then(|major| major.parse::<u64>().ok()) {
-        Some(9 | 10) => {}
+        Some(9..=11) => {}
         Some(_) => {
             return Err(Error::invalid(
                 "unsupported-pnpm",
                 &path,
-                "the repository pins a pnpm other than 9 or 10: pnpm 11 and later write a lock into the store an install is handed only to read",
-                "Pin pnpm 10 in mise.toml.",
+                "the repository pins a pnpm other than 9, 10 or 11: pnpm 12's fetch fails taking a lock in its store, and a store before pnpm 9 is not of the lock this reads",
+                "Pin pnpm 11 in mise.toml.",
             ))
         }
         None => {
@@ -67,7 +67,7 @@ pub(super) fn read(repo: &Repository, root: &str) -> Result<Option<Install>, Err
                 "inexact-pnpm",
                 &path,
                 "the repository pins pnpm by no version whose major can be read",
-                "Pin pnpm at an exact version, 10.x, in mise.toml.",
+                "Pin pnpm at an exact version, 11.x, in mise.toml.",
             ))
         }
     }
