@@ -207,6 +207,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "frontseat-plugin-angular"
+version = "0.0.0"
+dependencies = [
+ "frontseat-plugin",
+ "frontseat-plugin-test",
+ "serde",
+]
+
+[[package]]
 name = "frontseat-plugin-apko"
 version = "0.0.0"
 dependencies = [
