@@ -472,6 +472,105 @@ pub fn observed(
         .inputs([crate::Input::whole_repository(), package.installed()])
 }
 
+/// The evaluation of a package by a JavaScript tool its installation
+/// holds, as Nx loads a tool's configuration to learn where it writes:
+/// `program`, an ES module Node runs in the package's directory, loads
+/// the configuration with the tool's own API and writes, into the file
+/// its first argument names, `{"outDirs": [...]}`, each directory the
+/// tool writes into, as the tool resolved it. It is given the whole
+/// repository and the package's installation, and leaves `file` for
+/// [`written`] to read.
+pub fn evaluation(file: &str, program: &str, package: &Package) -> crate::Action {
+    crate::Action::new(
+        crate::kinds::EVALUATE,
+        crate::Command::new(["node", "--input-type=module", "-e", program, file]),
+    )
+    .tool("node")
+    .evaluate()
+    .inputs([crate::Input::whole_repository(), package.installed()])
+    .output(crate::Output::required(file))
+}
+
+/// The directories an [`evaluation`] said its tool writes into, beneath
+/// the package at `root`, relative to it and each ending in a slash: one
+/// out of the package, or in its installation, is written and not kept.
+/// What the evaluation left that is not what it writes is refused by
+/// name (`invalid-evaluation`).
+pub fn written(
+    repo: &crate::Repository,
+    root: &str,
+    evaluations: &[crate::Evaluation],
+) -> Result<Vec<String>, Error> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Said {
+        out_dirs: Vec<String>,
+    }
+    let mut places = Vec::new();
+    for evaluation in evaluations {
+        let said: Said = serde_json::from_slice(&evaluation.content).map_err(|error| {
+            Error::new(
+                crate::Code::InvalidArgument,
+                "invalid-evaluation",
+                format!("the evaluation left no list of the directories its tool writes: {error}"),
+            )
+            .at(crate::repository::join(root, "package.json"))
+        })?;
+        for place in said.out_dirs {
+            let Some(within) = place
+                .strip_prefix(repo.root())
+                .map(|place| place.trim_start_matches('/'))
+                .and_then(|place| crate::repository::beneath(root, place))
+            else {
+                continue;
+            };
+            let installed = within == "node_modules" || within.starts_with("node_modules/");
+            let place = format!("{}/", within.trim_end_matches('/'));
+            if !installed && !places.contains(&place) {
+                places.push(place);
+            }
+        }
+    }
+    Ok(places)
+}
+
+/// The compile of a package that runs `command`, observed, leaving each
+/// directory of `written`, required: what the tool writes there, as its
+/// evaluation said ([`written`]).
+pub fn compile(command: crate::Command, package: &Package, written: &[String]) -> crate::Action {
+    written.iter().fold(
+        observed(crate::kinds::COMPILE, command, package),
+        |action, place| action.output(crate::Output::required(place.clone())),
+    )
+}
+
+/// The Plan of a package an [`evaluation`] covers: its compile, running
+/// `command` and leaving where the evaluation said the tool writes
+/// ([`compile`]); the whole of what it requires, its own installation;
+/// and nothing it provides.
+pub fn planned(
+    repo: &crate::Repository,
+    root: &str,
+    package: &Package,
+    evaluations: &[crate::Evaluation],
+    command: crate::Command,
+) -> Result<crate::Plan, Error> {
+    let written = written(repo, root, evaluations)?;
+    Ok(crate::Plan {
+        actions: vec![compile(command, package, &written)],
+        requires: vec![
+            package.requires_installation(&crate::repository::join(root, "package.json"))
+        ],
+        provides: Vec::new(),
+    })
+}
+
+/// What plans a package from what its evaluations left
+/// ([`crate::Plugin::plan`]): the package at a root, read as
+/// [`Runner`] reads it.
+pub type Planner =
+    fn(&crate::Repository, &str, &Package, &[crate::Evaluation]) -> Result<crate::Plan, Error>;
+
 /// A plugin of a JavaScript tool that runs from each package's own
 /// installation: a package is its project where `actions` gives it any,
 /// found as [`runs_installed`] finds one, and arranged once what its
@@ -490,6 +589,9 @@ pub struct Runner {
     /// The actions of the package at a root, read through the
     /// repository: none where the package is not the plugin's.
     pub actions: fn(&crate::Repository, &str, &Package) -> Result<Vec<crate::Action>, Error>,
+    /// What the package's evaluations say of it, where its actions hold
+    /// one (`Action::evaluate`): none where they hold none.
+    pub plan: Option<Planner>,
 }
 
 impl crate::Plugin for Runner {
@@ -543,6 +645,27 @@ impl crate::Plugin for Runner {
         handed: &[crate::Handoff],
     ) -> Result<Vec<crate::File>, Error> {
         arranged(repo, root, handed, (self.tool, self.name))
+    }
+
+    fn plan(
+        &self,
+        repo: &crate::Repository,
+        root: &str,
+        evaluations: &[crate::Evaluation],
+    ) -> Result<crate::Plan, Error> {
+        let manifest = crate::repository::join(root, "package.json");
+        let (Some(plan), Some(package)) = (
+            self.plan,
+            repo.json::<Package>(&manifest)?
+                .map(|document| document.value),
+        ) else {
+            return Err(Error::not_served(
+                "plan",
+                "this plugin declares no evaluation of the package, and plans nothing of it",
+            )
+            .help("Only a plugin that declares an evaluation plans the project it covers."));
+        };
+        plan(repo, root, &package, evaluations)
     }
 }
 

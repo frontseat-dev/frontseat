@@ -36,11 +36,12 @@ func TestAPackageIsBundledAsTsdownBundlesItAndKeptByWhatItsConfigurationRead(t *
 	spec.Expect(unrelated.ranOnAWorker()).To(BeZero(), unrelated.diagnostics())
 
 	// The control: the base above the package, which the configuration
-	// imports, changed to an entry that is not there, fails the compile,
-	// as tsdown fails it.
+	// imports, changed to an entry that is not there, fails the build, as
+	// tsdown fails it: tsdown, loading the configuration to say where it
+	// writes, finds no entry, and the package is not planned.
 	base := workspace.file("shared/tsdown.base.ts")
 	workspace.write("shared/tsdown.base.ts", strings.Replace(base, "src/index.ts", "src/absent.ts", 1)+"\n// "+nonce(spec)+"\n")
 	missing := workspace.build(of(tsdownCompile))
-	spec.Expect(missing.cameFrom(tsdownCompile)).To(Equal("executed"))
 	spec.Expect(missing.outcome()).To(Equal("BUILD_FAILURE"), missing.diagnostics())
+	spec.Expect(missing.says()).To(ContainSubstring("tsdown.evaluate"), missing.diagnostics())
 }
