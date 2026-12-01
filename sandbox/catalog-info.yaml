@@ -10,7 +10,7 @@ spec:
   owner: jbadeau
   system: workspaces
   providesApis: [api:sandbox-api]
-  dependsOn: [component:api, component:apko-plugin, component:backstage-plugin, component:buf-plugin, component:cargo-plugin, component:confine, component:container-plugin, component:crossplane-plugin, component:dotnet-plugin, component:gib-plugin, component:core, component:github-plugin, component:go-plugin, component:go-sdk, component:helm-plugin, component:jest-plugin, component:stack, component:npm-plugin, component:yarn-plugin, component:plugin-sdk, component:postgres-plugin, component:record, component:release-plugin, component:testsupport, component:told, component:pnpm-plugin, component:uv-plugin]
+  dependsOn: [component:api, component:apko-plugin, component:backstage-plugin, component:buf-plugin, component:cargo-plugin, component:confine, component:container-plugin, component:crossplane-plugin, component:dotnet-plugin, component:gib-plugin, component:core, component:github-plugin, component:go-plugin, component:go-sdk, component:helm-plugin, component:jest-plugin, component:stack, component:npm-plugin, component:yarn-plugin, component:plugin-sdk, component:postgres-plugin, component:record, component:release-plugin, component:testsupport, component:told, component:pnpm-plugin, component:uv-plugin, component:pytest-plugin]
   frontseat:
     # Generated here by the contracts' Buf workspace (api/buf.gen.*.yaml),
     # and nowhere else of this Component.
@@ -56,6 +56,7 @@ spec:
         - //plugins/jest:cargo.package/wasm32-wasip1
         - //plugins/npm:cargo.package/wasm32-wasip1
         - //plugins/pnpm:cargo.package/wasm32-wasip1
+        - //plugins/pytest:cargo.package/wasm32-wasip1
         - //plugins/uv:cargo.package/wasm32-wasip1
         - //plugins/yarn:cargo.package/wasm32-wasip1
         - //plugins/postgres:cargo.package/wasm32-wasip1
