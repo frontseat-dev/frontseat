@@ -21,6 +21,7 @@ const (
 func TestAnApplicationIsBuiltAndTestedByTheAngularCLIEachKeptByWhatItRead(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
+	// The workspace as ng new writes it, npm named its package manager.
 	workspace := spec.npmWorkspace("npm: {}, angular: {}, backstage: {}", "angular")
 	// What this run reads is its own, so that its first build runs.
 	workspace.write("shared/greeting.ts", workspace.file("shared/greeting.ts")+"\n// "+nonce(spec)+"\n")

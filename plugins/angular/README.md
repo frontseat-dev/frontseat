@@ -72,8 +72,7 @@ links) fetches them, and fails on a worker, which reaches no network; this
 was not tried.
 
 A workspace `ng new` writes names npm in `packageManager`, which the `npm`
-plugin refuses (`package-manager-not-served`): leave it out to install the
-workspace with that plugin.
+plugin takes for npm's, and installs.
 
 ## Prior art
 

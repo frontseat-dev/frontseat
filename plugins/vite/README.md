@@ -60,7 +60,8 @@ Refused `UNIMPLEMENTED` by name: a `pretest` or `posttest` hook, which npm
 runs around the test script (`test-hooks-not-served`); a test script that
 runs more than one vitest command, an operator or a redirection among it
 (`test-script-not-served`); and a
-`packageManager` the package names (`package-manager-not-served`), as for
+`packageManager` that names another manager than npm
+(`package-manager-not-served`), as for
 Jest. The actions require the package's own installation at its own root
 (`missing-installation`). A package whose test script runs something else
 (`"test:unit": "vitest"` beside it among them) is tested by none of this
