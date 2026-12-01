@@ -12,6 +12,7 @@ pub(crate) const ANGULAR: Runner = Runner {
     kind: "angular-workspace",
     uses: &["@angular/cli"],
     actions,
+    plan: None,
 };
 
 /// The builders of an application the plugin builds: Angular's own, by

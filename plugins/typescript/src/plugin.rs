@@ -9,6 +9,7 @@ pub(crate) const TYPESCRIPT: Runner = Runner {
     kind: "typescript-project",
     uses: &["typescript"],
     actions,
+    plan: None,
 };
 
 /// Whether one of the package's scripts runs `tsc`: what says the

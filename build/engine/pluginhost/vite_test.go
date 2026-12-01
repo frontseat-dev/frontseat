@@ -9,6 +9,10 @@ import (
 	"github.com/frontseat-dev/frontseat/testsupport/testbudget"
 )
 
+// viteResolve is the program the Vite plugin's evaluation runs: Vite's
+// own resolveConfig, as vite build resolves its configuration.
+const viteResolve = `const {resolveConfig} = await import("vite"); const {resolve} = await import("node:path"); const config = await resolveConfig({}, "build", "production"); await (await import("node:fs/promises")).writeFile(process.argv[1], JSON.stringify({outDirs: [resolve(config.root, config.build.outDir)]}));`
+
 // viteSource is a package that Vite builds and Vitest tests.
 func viteSource() files {
 	return files{
@@ -25,7 +29,7 @@ func viteFixture() conformance.Fixture {
 			{Import: "read", Argument: "app/package.json", Found: true},
 			{Import: "glob", Argument: "vite.config.js\x00vite.config.mjs\x00vite.config.ts\x00vite.config.cjs\x00vite.config.mts\x00vite.config.cts\x00index.html", Directory: "app", Found: true},
 		},
-		asBuild(observedAction("compile", "npm", "exec", "--offline", "--", "vite", "build"), &pluginv1.Output{Path: "dist/", Optional: true}),
+		asEvaluation(observedAction("evaluate", "node", "--input-type=module", "-e", viteResolve, ".frontseat-vite.json"), ".frontseat-vite.json"),
 		asTest(observedAction("test", "npm", "run", "test", "--", "--run")))
 }
 

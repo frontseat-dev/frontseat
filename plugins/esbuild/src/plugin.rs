@@ -10,6 +10,7 @@ pub(crate) const ESBUILD: Runner = Runner {
     kind: "esbuild-package",
     uses: &["esbuild"],
     actions,
+    plan: None,
 };
 
 /// What the shell that npm runs a script with reads otherwise than as

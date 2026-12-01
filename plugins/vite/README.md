@@ -22,7 +22,8 @@ are:
 
 | Action | What it does |
 |---|---|
-| `//web:vite.compile` | `npm exec --offline -- vite build`, where the package has Vite and its configuration |
+| `//web:vite.evaluate` | Vite's own `resolveConfig`, run by Node from the package's installation as `vite build` resolves the configuration, in production, saying where it writes; where the package has Vite and its configuration (an evaluation, run as the package is planned) |
+| `//web:vite.compile` | `npm exec --offline -- vite build`, where the package has Vite and its configuration (declared by the package's Plan, from what the evaluation said) or an `index.html` and no configuration |
 | `//web:vite.test` | `npm run test -- --run`, with `CI=true`: the test script, as npm runs it, once, never watching, and in CI, where the package has Vitest |
 
 A package whose build script also type-checks (`tsc -b && vite build`, as
@@ -44,11 +45,13 @@ in `.config/`): what a tool would read there it does not find.
 
 ## What it keeps
 
-`dist/`, where `vite build` writes unless the configuration says otherwise,
-is an optional output. Where a configuration names another `build.outDir`,
-Vite writes there and the compile passes or fails as Vite does, but what it
-wrote is not kept: what a program configures is known only by running it,
-and an evaluation, which would, is given no installation to run Vite from.
+Where the configuration's `build.outDir` leads, resolved by Vite from its
+`root`, as the evaluation said, is a required output: a computed one too,
+since Vite computed it. With no configuration, `dist/` is. A directory out
+of the package, or in its `node_modules`, is written and not kept. The
+evaluation is given the whole repository and the package's installation,
+which is built before the package is planned, and is kept by what Vite
+read; the package's Plan requires its installation and provides nothing.
 The test leaves nothing; it passes or fails by Vitest's exit code, and one
 that finds no test fails, as Vitest does. Vitest runs in CI (`CI`, the
 variable it reads for it): elsewhere it writes a snapshot that is not
@@ -56,7 +59,8 @@ there and passes, and what it wrote on a worker would be kept nowhere.
 
 ## What is refused
 
-Refused `UNIMPLEMENTED` by name: a `pretest` or `posttest` hook, which npm
+An evaluation that leaves no list of the directories its tool writes is
+refused as `invalid-evaluation`. Refused `UNIMPLEMENTED` by name: a `pretest` or `posttest` hook, which npm
 runs around the test script (`test-hooks-not-served`); a test script that
 runs more than one vitest command, an operator or a redirection among it
 (`test-script-not-served`); and a
