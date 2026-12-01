@@ -2,7 +2,9 @@ package evaluate
 
 import (
 	"fmt"
+	"github.com/frontseat-dev/frontseat/build/engine/engine/plan"
 	"path"
+	"slices"
 
 	"github.com/frontseat-dev/frontseat/build/engine/engine/graph"
 	"github.com/frontseat-dev/frontseat/build/engine/model"
@@ -128,4 +130,87 @@ func handoffPlacement(project graph.Project, handed graph.Handover, into string)
 		return "", err
 	}
 	return path.Clean(placed), nil
+}
+
+// handedBeforePlanning holds what each evaluation is handed to what can
+// be built before anything is planned (Evaluate): a project of its own
+// repository that no evaluation covers, whose handoff is left by actions
+// its Analyze declared that read no generated file and are handed
+// nothing themselves. An evaluation that asks for a requirement that no
+// such provider answers, one outside, or one of no project of the
+// workspace, is refused by name.
+func handedBeforePlanning(out *Evaluation) error {
+	if !slices.ContainsFunc(out.Evaluations, func(evaluation plan.Action) bool {
+		return len(evaluation.Handed) > 0 || len(pluginhost.Dependencies(evaluation.Declared.GetInputs())) > 0
+	}) {
+		return nil
+	}
+	byLabel := make(map[model.Label]plan.Action, len(out.Actions))
+	for _, action := range out.Actions {
+		byLabel[action.Label] = action
+	}
+	generators := map[model.Label]bool{}
+	for _, generated := range out.Generated {
+		generators[generated.Producer] = true
+	}
+	refused := func(evaluation plan.Action, why string) error {
+		return &model.Mistake{Repository: evaluation.Repository, Message: fmt.Sprintf("%s is handed %s: an evaluation is handed only what is built before the workspace is planned", evaluation.Label, why)}
+	}
+	for _, evaluation := range out.Evaluations {
+		if len(pluginhost.Dependencies(evaluation.Declared.GetInputs())) == 0 {
+			continue
+		}
+		if len(evaluation.Handed) == 0 {
+			return refused(evaluation, "nothing: what its project requires is provided by no project of the workspace, or is outside")
+		}
+		for _, handed := range evaluation.Handed {
+			if handed.Repository != evaluation.Repository {
+				return refused(evaluation, fmt.Sprintf("what a project of the repository %s provides", handed.Repository))
+			}
+			for _, artifact := range handed.Artifacts {
+				if coveredBy(out.Evaluations, handed.Repository, handed.Root, artifact.From.Plugin) {
+					return refused(evaluation, fmt.Sprintf("what %s provides, which an evaluation covers", path.Join(handed.Repository, handed.Root)))
+				}
+				seen := map[model.Label]bool{}
+				for next := []model.Label{artifact.From}; len(next) > 0; {
+					label := next[len(next)-1]
+					next = next[:len(next)-1]
+					if seen[label] {
+						continue
+					}
+					seen[label] = true
+					producer, found := byLabel[label]
+					switch {
+					case !found:
+						return refused(evaluation, fmt.Sprintf("what %s leaves, which no action Analyze declared leaves", label))
+					case generators[label]:
+						return refused(evaluation, fmt.Sprintf("what %s leaves, which generates source", label))
+					case len(producer.Handed) > 0:
+						return refused(evaluation, fmt.Sprintf("what %s leaves, which is handed what another project provides", label))
+					}
+					next = append(next, producer.Needs...)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// coveredBy says whether an evaluation of the plugin covers the project at
+// root of the repository: its own, or one it says it covers.
+func coveredBy(evaluations []plan.Action, repository, root, plugin string) bool {
+	for _, evaluation := range evaluations {
+		if evaluation.Repository != repository || evaluation.Label.Plugin != plugin {
+			continue
+		}
+		if model.NewProjectRef(repository, evaluation.ProjectRoot, plugin).Root == model.NewProjectRef(repository, root, plugin).Root {
+			return true
+		}
+		for _, cover := range evaluation.Declared.GetEvaluate().GetCovers() {
+			if cover.GetRoot() == root {
+				return true
+			}
+		}
+	}
+	return false
 }

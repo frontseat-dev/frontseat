@@ -40,16 +40,18 @@ func evaluationProject(change func(evaluation *pluginv1.Action), more ...func(*p
 	return project
 }
 
-// An evaluation is given the whole repository and what a fetch left, and
-// nothing else of what actions leave: what it reads must be there before
-// the workspace is planned, with nothing of a build run. Only an
+// An evaluation is given the whole repository, what a fetch left and
+// what one coordinate its project requires hands, and nothing else of
+// what actions leave: what it reads must be there before the workspace
+// is planned. Only an
 // observed action is given the whole repository, and a fetch reads its
 // lock and what restoring reads, never the whole repository. An
 // evaluation leaves one file for its own project, beneath it, that it is
 // sure to leave, or what it prints, and is given no version; it may
 // cover other projects, each once and with a file of its own, and never
 // its own project. The controls are the evaluation as a plugin for
-// MSBuild declares it, and one of what it prints.
+// MSBuild declares it, one of what it prints, and one handed what one
+// coordinate names.
 func TestAnEvaluationIsHeldToWhatAnEvaluationIs(t *testing.T) {
 	analysis := func(change func(*pluginv1.Action), more ...func(*pluginv1.Project)) *pluginv1.AnalyzeResponse {
 		return &pluginv1.AnalyzeResponse{Analyses: []*pluginv1.Analysis{{Root: "app", Projects: []*pluginv1.Project{evaluationProject(change, more...)}}}}
@@ -96,9 +98,9 @@ func TestAnEvaluationIsHeldToWhatAnEvaluationIs(t *testing.T) {
 		"what a compile left": {func(a *pluginv1.Action) {
 			a.Inputs = append(a.Inputs, &pluginv1.Input{Kind: &pluginv1.Input_Output{Output: "compile"}})
 		}, `the evaluation evaluate reads what compile leaves: an evaluation is given the repository and what a fetch left`},
-		"what it is handed": {func(a *pluginv1.Action) {
-			a.Inputs = append(a.Inputs, DependencyInput(&pluginv1.Coordinate{Ecosystem: "nuget", Name: "Lib"}, ".deps/{name}"))
-		}, `the evaluation evaluate reads what its project is handed: an evaluation is given the repository and what a fetch left`},
+		"all it is handed": {func(a *pluginv1.Action) {
+			a.Inputs = append(a.Inputs, &pluginv1.Input{Kind: &pluginv1.Input_Dependency{Dependency: &pluginv1.DependencyInput{Selection: &pluginv1.DependencyInput_All{All: &pluginv1.AllRequirements{}}, Into: ".deps/{name}"}}})
+		}, `the evaluation evaluate reads all its project is handed: an evaluation is handed what one coordinate its project requires names`},
 		"versioned": {func(a *pluginv1.Action) {
 			a.Versioned = true
 			a.Command.Arguments = append(a.Command.Arguments, "-p:Version={frontseat.version}")
@@ -106,10 +108,20 @@ func TestAnEvaluationIsHeldToWhatAnEvaluationIs(t *testing.T) {
 	} {
 		refusedAs(t, name, CheckAnalysis("dotnet", []string{"app"}, analysis(c.change)), c.says)
 	}
-	for name, change := range map[string]func(*pluginv1.Action){
-		"the control: an evaluation that leaves a file": func(*pluginv1.Action) {},
+	installation := &pluginv1.Coordinate{Ecosystem: "javascript-install", Name: "web"}
+	requiring := func(p *pluginv1.Project) {
+		p.Requires = append(p.Requires, &pluginv1.Requirement{Coordinate: installation, Origin: &pluginv1.Origin{Path: p.GetManifest(), Line: 1}})
+	}
+	for name, c := range map[string]struct {
+		change func(*pluginv1.Action)
+		more   []func(*pluginv1.Project)
+	}{
+		"the control: an evaluation that leaves a file": {change: func(*pluginv1.Action) {}},
+		"the control: an evaluation handed what one coordinate its project requires names": {change: func(a *pluginv1.Action) {
+			a.Inputs = append(a.Inputs, DependencyInput(installation, "{root}"))
+		}, more: []func(*pluginv1.Project){requiring}},
 	} {
-		if err := CheckAnalysis("dotnet", []string{"app"}, analysis(change)); err != nil {
+		if err := CheckAnalysis("dotnet", []string{"app"}, analysis(c.change, c.more...)); err != nil {
 			t.Errorf("%s: refused, %v", name, err)
 		}
 	}

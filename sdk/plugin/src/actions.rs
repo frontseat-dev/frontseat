@@ -276,7 +276,10 @@ impl Action {
     /// The same action, as an evaluation: it asks the project's own tool
     /// what the project is made of, for [`crate::Plugin::plan`] to read,
     /// and is no step of a build. It is observed, given the whole
-    /// repository and what a fetch of its project left, and leaves one
+    /// repository, what a fetch of its project left and what one
+    /// requirement of its project's hands where its provider is built
+    /// before anything is planned (a package's installation, from which a
+    /// JavaScript tool loads its configuration), and leaves one
     /// file for its project ([`Output::required`]): a tool that prints
     /// what it says has its command write it there. Name it
     /// [`crate::kinds::EVALUATE`].
