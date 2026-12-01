@@ -1,0 +1,92 @@
+# Vite
+
+The `vite` plugin builds a package as `vite build` builds it, and tests it
+as Vitest, Vite's test runner, tests it, with the Vite and Vitest the
+package's own installation holds. Node is a mise tool; Vite, Vitest,
+Rolldown and the native bindings of the worker's platform come from the
+package's lock, installed by a package-manager plugin (`npm`, or `yarn` for
+a workspace's root).
+
+```yaml
+plugins:
+  npm: {}
+  vite: {}
+```
+
+A package whose `package.json` names `vite` among its own dependencies and
+that holds a Vite configuration file (`vite.config.js`, `.mjs`, `.ts`,
+`.cjs`, `.mts` or `.cts`) or an `index.html`, or names `vitest` and whose
+`scripts.test` is a `vitest` command (`vitest`, `vitest run --coverage`),
+is a project of kind `vite-project`. Its actions
+are:
+
+| Action | What it does |
+|---|---|
+| `//web:vite.compile` | `npm exec --offline -- vite build`, where the package has Vite and its configuration |
+| `//web:vite.test` | `npm run test -- --run`, with `CI=true`: the test script, as npm runs it, once, never watching, and in CI, where the package has Vitest |
+
+A package whose build script also type-checks (`tsc -b && vite build`, as
+Vite's templates write) is type-checked by the `typescript` plugin, listed
+beside this one: its `tsconfig.json` makes it a TypeScript project too.
+
+## What it reads
+
+A Vite configuration is a program: it may import anything, read any file
+and load plugins, and Vite and Vitest then read `index.html`, what it and
+the tests import, the `tsconfig.json` and PostCSS configuration they find,
+`.env` files and what is installed. Each action is therefore given the
+whole repository and the package's installation, and is observed: it is
+kept by what Vite or Vitest was seen to read, the configuration and
+whatever it loaded among it, and runs again only where one of those
+changed. Nothing of a directory whose name begins with a dot is in the repository an
+action is given (a `.well-known` among public files, a configuration kept
+in `.config/`): what a tool would read there it does not find.
+
+## What it keeps
+
+`dist/`, where `vite build` writes unless the configuration says otherwise,
+is an optional output. Where a configuration names another `build.outDir`,
+Vite writes there and the compile passes or fails as Vite does, but what it
+wrote is not kept: what a program configures is known only by running it,
+and an evaluation, which would, is given no installation to run Vite from.
+The test leaves nothing; it passes or fails by Vitest's exit code, and one
+that finds no test fails, as Vitest does. Vitest runs in CI (`CI`, the
+variable it reads for it): elsewhere it writes a snapshot that is not
+there and passes, and what it wrote on a worker would be kept nowhere.
+
+## What is refused
+
+Refused `UNIMPLEMENTED` by name: a `pretest` or `posttest` hook, which npm
+runs around the test script (`test-hooks-not-served`); a test script that
+runs more than one vitest command, an operator or a redirection among it
+(`test-script-not-served`); and a
+`packageManager` the package names (`package-manager-not-served`), as for
+Jest. The actions require the package's own installation at its own root
+(`missing-installation`). A package whose test script runs something else
+(`"test:unit": "vitest"` beside it among them) is tested by none of this
+plugin's actions. Not served by the host:
+a test given services is not observed, so a Vitest test of a Component that
+consumes an API is refused by the host.
+
+## Prior art
+
+Nx's `@nx/vite/plugin` infers `build` and `test` targets from each Vite
+configuration file, which it loads with Vite to learn `build.outDir`, and
+hashes the project's files; `rules_js` runs Vite with a declared output
+directory and declared sources. Here the configuration file says a package
+is Vite's, and what Vite read is seen rather than hashed or declared.
+
+## Options
+
+None. The plugin is listed with nothing set, and an option written for
+it is refused by name.
+
+```yaml
+# frontseat.yaml
+plugins:
+  vite: {}
+```
+
+## Catalog keys
+
+None: nothing a catalog file says reaches the plugin.
