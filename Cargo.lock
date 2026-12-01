@@ -343,6 +343,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "frontseat-plugin-pytest"
+version = "0.0.0"
+dependencies = [
+ "frontseat-plugin",
+ "frontseat-plugin-test",
+ "serde",
+]
+
+[[package]]
 name = "frontseat-plugin-release"
 version = "0.0.0"
 dependencies = [
