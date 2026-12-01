@@ -39,6 +39,7 @@ spec:
         - //plugins/jest:cargo.package/wasm32-wasip1
         - //plugins/npm:cargo.package/wasm32-wasip1
         - //plugins/pnpm:cargo.package/wasm32-wasip1
+        - //plugins/uv:cargo.package/wasm32-wasip1
         - //plugins/yarn:cargo.package/wasm32-wasip1
         - //plugins/postgres:cargo.package/wasm32-wasip1
         - //plugins/release:cargo.package/wasm32-wasip1

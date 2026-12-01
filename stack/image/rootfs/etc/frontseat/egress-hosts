@@ -31,3 +31,5 @@ cdn03.quay.io:443
 cgr.dev:443
 9236a389bd48b984df91adc1bc924620.r2.cloudflarestorage.com:443
 gcr.io:443
+pypi.org:443
+files.pythonhosted.org:443

@@ -1,0 +1,159 @@
+package pluginhost_test
+
+import (
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
+	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
+	"github.com/frontseat-dev/frontseat/build/engine/pluginhost/conformance"
+	"github.com/frontseat-dev/frontseat/build/engine/pluginhost/pluginhosttest"
+	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
+	"github.com/frontseat-dev/frontseat/testsupport/testbudget"
+)
+
+const uvRoot = "[project]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\"lib\", \"idna==3.10\"]\n\n[tool.uv.sources]\nlib = { workspace = true }\n\n[tool.uv.workspace]\nmembers = [\"packages/*\"]\n"
+
+// uvLock is a workspace's lock as uv 0.13 writes it: a virtual root, a
+// member built from its directory, and one package of PyPI.
+const uvLock = `version = 1
+revision = 5
+requires-python = ">=3.12"
+
+[manifest]
+members = [
+    "app",
+    "lib",
+]
+
+[[package]]
+name = "app"
+version = "0.1.0"
+source = { virtual = "." }
+dependencies = [
+    { name = "idna" },
+    { name = "lib" },
+]
+
+[[package]]
+name = "idna"
+version = "3.10"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/f1/70/7703c29685631f5a7590aa73f1f1d3fa9a380e654b86af429e0934a32f7d/idna-3.10.tar.gz", hash = "sha256:12f65c9b470abda6dc35cf8e63cc574b1c52b11df2c86030af0ac09b01b13ea9", size = 190490, upload-time = "2024-09-15T18:07:39.745Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/76/c6/c88e154df9c4e1a2a66ccf0005a88dfb2650c1dffb6f5ce603dfbd452ce3/idna-3.10-py3-none-any.whl", hash = "sha256:946d195a0d259cbba61165e88e65941f16e9b36ea6ddb97f00452bae8b1287d3", size = 70442, upload-time = "2024-09-15T18:07:37.964Z" },
+]
+
+[[package]]
+name = "lib"
+version = "0.1.0"
+source = { editable = "packages/lib" }
+`
+
+// uvLaunch is how the install starts uv: the pinned Python copies the
+// cache the fetch kept, each file writable, and runs uv over the copy.
+const uvLaunch = `import os, shutil, sys, tempfile
+def copied(source, target):
+    shutil.copy2(source, target)
+    os.chmod(target, os.stat(target).st_mode | 0o200)
+cache = os.path.expanduser("~/.cache/uv")
+copy = os.path.join(tempfile.mkdtemp(), "uv")
+if os.path.isdir(cache):
+    shutil.copytree(cache, copy, symlinks=True, copy_function=copied)
+os.execvp(sys.argv[1], sys.argv[1:] + ["--cache-dir", copy])
+`
+
+func uvContext() *pluginv1.Context {
+	return &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT, Tools: map[string]string{"uv": "0.13.10", "python": "3.13.18"}}
+}
+
+func uvSource() files {
+	return files{
+		"app/pyproject.toml":              uvRoot,
+		"app/uv.lock":                     uvLock,
+		"app/.python-version":             "3.13\n",
+		"app/packages/lib/pyproject.toml": "[project]\nname = \"lib\"\nversion = \"0.1.0\"\n",
+		"app/packages/lib/conftest.py":    "raise RuntimeError('analysis must never execute Python')\n",
+	}
+}
+
+func uvFixture() conformance.Fixture {
+	context := uvContext()
+	sync := func(offline bool) *pluginv1.Command {
+		arguments := []string{"uv", "sync", "--locked", "--all-packages"}
+		if offline {
+			// Offline, uv is started by the pinned Python, which copies
+			// the handed cache into the action's own temporary directory.
+			arguments = append([]string{"python", "-c", uvLaunch}, append(arguments, "--offline")...)
+		}
+		return &pluginv1.Command{Arguments: append(arguments, "--python", "python", "--no-python-downloads")}
+	}
+	read := []*pluginv1.Input{
+		pluginhost.SourceInput("pyproject.toml"), pluginhost.SourceInput("uv.lock"),
+		pluginhost.SourceInput(".python-version"), pluginhost.SourceInput("packages/lib/**"),
+	}
+	malformed := uvSource()
+	malformed["app/uv.lock"] = strings.Replace(uvLock, "hash = \"sha256:946d", "hash = \"md5:946d", 1)
+	return arrangingNothing(context, conformance.Fixture{
+		Name: "uv",
+		ABI:  27, Description: &pluginv1.DescribeResponse{Name: "uv", Interests: []string{"**/pyproject.toml", "!**/.venv/**", "!**/testdata/**"}},
+		Source: uvSource(),
+		Absent: files{"app/pyproject.toml": "[tool.ruff]\n"}, Malformed: malformed, ErrorCode: "INVALID_LOCK",
+		Analyze: &pluginv1.AnalyzeRequest{Context: context, Roots: []string{"app"}},
+		Projects: []*pluginv1.Project{{Root: "app", Name: "app", Kind: "uv-workspace", Manifest: "app/pyproject.toml", Provides: []*pluginv1.Provision{{Coordinate: &pluginv1.Coordinate{Ecosystem: "python-install", Name: "app"}, Artifacts: []*pluginv1.OutputRef{{Action: "install", Output: ".venv/"}}}}, Actions: []*pluginv1.Action{
+			{Name: "fetch", Command: sync(false), Inputs: read, Outputs: []*pluginv1.Output{{Path: "~/.cache/uv/", Optional: true}}, Tools: []string{"uv", "python"}, Kind: &pluginv1.Action_Fetch{Fetch: &pluginv1.Fetch{}}},
+			{Name: "install", Command: sync(true), Inputs: append(append([]*pluginv1.Input{}, read...), pluginhosttest.OutputInput("fetch")), Outputs: []*pluginv1.Output{{Path: ".venv/"}}, Tools: []string{"uv", "python"}, Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}}},
+		}}},
+		Reads: []conformance.Observation{
+			{Import: "read", Argument: "app/pyproject.toml", Found: true},
+			{Import: "read", Argument: "app/uv.lock", Found: true},
+			{Import: "glob", Argument: ".python-version\x00uv.toml", Directory: "app", Found: true},
+		},
+	})
+}
+
+// What the fetch cannot bring as the lock says is refused by its own
+// reason through the real module; the control is the workspace, which is
+// built.
+func TestUvRefusesWhatItsFetchCannotBring(t *testing.T) {
+	uv := conformance.Plugin(t, "uv")
+	analyze := func(s files) error {
+		var answer pluginv1.AnalyzeResponse
+		_, err := uv.Call(t.Context(), s, "Analyze", &pluginv1.AnalyzeRequest{Roots: []string{"app"}, Context: uvContext()}, &answer)
+		return err
+	}
+	if err := analyze(uvSource()); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct{ from, to, reason string }{
+		"another index": {"https://pypi.org/simple", "https://example.com/simple", "REGISTRY_NOT_SERVED"},
+		"git":           {`{ registry = "https://pypi.org/simple" }`, `{ git = "https://github.com/kjd/idna?tag=v3.10" }`, "RESOLUTION_NOT_SERVED"},
+		"beyond root":   {`{ editable = "packages/lib" }`, `{ editable = "../lib" }`, "RESOLUTION_NOT_SERVED"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			source := uvSource()
+			source["app/uv.lock"] = strings.Replace(uvLock, c.from, c.to, 1)
+			var failure *pluginhost.Error
+			if err := analyze(source); !errors.As(err, &failure) || failure.Reason != c.reason {
+				t.Fatalf("not refused by %s: %v", c.reason, err)
+			}
+		})
+	}
+}
+
+func BenchmarkUvAnalyze(b *testing.B) {
+	plugin := conformance.Plugin(b, "uv")
+	request := &pluginv1.AnalyzeRequest{Roots: []string{"app"}, Context: uvContext()}
+	benchmarkAnalysis(b, plugin, "uv", uvSource(), request)
+}
+
+// `go test -run '^$' -bench '^BenchmarkUvAnalyze$' -benchmem -count=3
+// ./pluginhost` (in build/engine) measured 316–345 us and 781 allocations
+// on 2026-12-01: the manifest and the lock read as TOML, the settings
+// beside them globbed, and two actions held by the host. npm's, beside
+// it, measured 123–129 us and 596.
+func TestBudgetOfUvAnalysis(t *testing.T) {
+	testbudget.Hold(t, testbudget.Budget{Time: 1500 * time.Microsecond, Allocs: 820}, BenchmarkUvAnalyze)
+}

@@ -124,6 +124,14 @@ func Dotnet(t testing.TB, dir string) {
 	add(t, dir, "dotnet", `[tools."http:dotnet"`)
 }
 
+// Uv adds the pinned uv and the Python it installs with, each its
+// project's own release archive held to its checksum, for the uv and
+// pytest plugins' specs: this repository holds no Python project, and
+// pins neither.
+func Uv(t testing.TB, dir string) {
+	add(t, dir, "uv", `[tools."http:uv"`)
+}
+
 // Pnpm adds the pinned pnpm, its project's own release held to its
 // checksum, beside Node, which runs what it installs.
 func Pnpm(t testing.TB, dir string) {
