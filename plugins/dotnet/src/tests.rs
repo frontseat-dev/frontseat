@@ -326,6 +326,13 @@ fn evaluated(properties: &[(&str, &str)], compile: &[&str]) -> Vec<u8> {
         ("OutputType", "Exe"),
         ("IsTestProject", ""),
         ("IsTestingPlatformApplication", "true"),
+        ("RunCommand", "dotnet"),
+        (
+            "RunArguments",
+            "exec \"/slot/build/action/root/tests/Lib.Tests/bin/Debug/net10.0/Lib.Tests.dll\"",
+        ),
+        ("RunWorkingDirectory", ""),
+        ("AppDesignerFolder", "Properties"),
     ]
     .iter()
     .map(|(k, v)| (k.to_string(), serde_json::json!(v)))
@@ -337,8 +344,14 @@ fn evaluated(properties: &[(&str, &str)], compile: &[&str]) -> Vec<u8> {
         .iter()
         .map(|path| serde_json::json!({"Identity": path, "FullPath": path}))
         .collect();
-    serde_json::to_vec(&serde_json::json!({"Properties": all, "Items": {"Compile": compile}}))
-        .unwrap()
+    // The TRX report's hook, as Microsoft.Testing.Extensions.TrxReport's
+    // props add it.
+    let hooks = serde_json::json!([{"Identity": "2006B3F7-93D2-4D9C-9C69-F41A1F21C9C7"}]);
+    serde_json::to_vec(&serde_json::json!({
+        "Properties": all,
+        "Items": {"Compile": compile, "TestingPlatformBuilderHook": hooks}
+    }))
+    .unwrap()
 }
 
 /// Once its restore graph is said, a project fetches each package the
@@ -412,6 +425,8 @@ fn the_restore_graph_says_what_the_fetch_brings_and_the_build_is_evaluated() {
         "-p:RestorePackagesPath=/slot/build/action/root/tests/Lib.Tests/.frontseat-dotnet/restored",
         "-p:RestoreFallbackFolders=/slot/build/action/root/tests/Lib.Tests/.frontseat-dotnet/sdks%3B/slot/build/action/root/tests/Lib.Tests/.frontseat-dotnet/packages/0",
         "-p:RestoreLockedMode=true",
+        "-p:RestoreForceEvaluate=false",
+        "-rp:RestoreForceEvaluate=false",
     ] {
         assert!(
             command.arguments.contains(&property.to_string()),
@@ -566,6 +581,7 @@ fn a_project_restored_is_compiled_and_tested() {
             "-p:RestorePackagesPath=/slot/build/action/root/tests/Lib.Tests/.frontseat-dotnet/restored",
             "-p:RestoreSources=/slot/build/action/root/tests/Lib.Tests/.frontseat-dotnet/restored",
             "-p:RestoreLockedMode=true",
+            "-p:RestoreForceEvaluate=false",
             "-p:UseSharedCompilation=false",
             "-p:UseAppHost=false",
             "-p:RestoreFallbackFolders=/slot/build/action/root/tests/Lib.Tests/.frontseat-dotnet/sdks%3B/slot/build/action/root/tests/Lib.Tests/.frontseat-dotnet/packages/0"
@@ -589,14 +605,26 @@ fn a_project_restored_is_compiled_and_tested() {
     );
     let test = named(&planned.actions, "test");
     assert!(test.as_test().is_some() && test.observed);
-    // Run as dotnet test runs it: in the directory of its output.
+    // Run as dotnet test runs it: its RunCommand and RunArguments, where
+    // dotnet test runs, writing its TRX report, which it must leave.
     assert_eq!(
         arguments(test),
-        ["dotnet", "exec", "Lib.Tests.dll", "--no-banner"]
+        [
+            "dotnet",
+            "exec",
+            "/slot/build/action/root/tests/Lib.Tests/bin/Debug/net10.0/Lib.Tests.dll",
+            "--no-banner",
+            "--results-directory",
+            "/slot/build/action/root/tests/Lib.Tests/.frontseat-dotnet/results",
+            "--report-trx",
+            "--report-trx-filename",
+            "test.trx"
+        ]
     );
+    assert_eq!(test.command.as_ref().unwrap().directory, "");
     assert_eq!(
-        test.command.as_ref().unwrap().directory,
-        "bin/Debug/net10.0"
+        test.outputs,
+        [Output::required(".frontseat-dotnet/results/test.trx")]
     );
     assert!(test.inputs.contains(&Input::output("compile")));
     assert_eq!(
@@ -819,7 +847,12 @@ fn a_project_of_several_frameworks_is_built_and_tested_for_each() {
     assert_eq!(compile.outputs[0], Output::required("bin/Debug/net8.0/"));
     let test = named(&planned.actions, "test/net8.0");
     assert!(test.inputs.contains(&Input::output("compile/net8.0")));
-    assert_eq!(test.command.as_ref().unwrap().directory, "bin/Debug/net8.0");
+    assert_eq!(
+        test.outputs,
+        [Output::required(
+            ".frontseat-dotnet/results/net8.0/test.trx"
+        )]
+    );
     assert!(!planned.requires.is_empty());
 }
 
@@ -989,4 +1022,154 @@ fn a_referenced_project_is_fetched_from_its_own_sources() {
             &[left("tests/Lib.Tests", "evaluate/restore", outside)],
         )
         .refused("local-source-outside-the-repository-not-served");
+}
+
+/// A test of Microsoft.Testing.Platform runs as `dotnet test` runs it: the
+/// project's RunCommand and its RunArguments, split as .NET splits a
+/// process's arguments, in its RunWorkingDirectory; and what `dotnet
+/// test` refuses, or would run otherwise, is refused by name.
+#[test]
+fn a_test_of_the_testing_platform_runs_as_dotnet_test_runs_it() {
+    let plugin = TestPlugin::new(crate::served());
+    let context = context(&plugin);
+    let host = TestHost::new(repository());
+    let planned = planned_whole(
+        &host,
+        &context,
+        evaluated(
+            &[
+                (
+                    "RunArguments",
+                    "exec \"/slot/build/action/root/tests/Lib.Tests/bin/a b.dll\" --minimum-expected-tests 2 \"c\\\"d\" e\\\\f \"g\"\"h\"",
+                ),
+                (
+                    "RunWorkingDirectory",
+                    "/slot/build/action/root/tests/Lib.Tests/bin/Debug/net10.0/",
+                ),
+            ],
+            &[],
+        ),
+    )
+    .answered();
+    let test = named(&planned.actions, "test");
+    assert_eq!(
+        arguments(test)[..8],
+        [
+            "dotnet",
+            "exec",
+            "/slot/build/action/root/tests/Lib.Tests/bin/a b.dll",
+            "--minimum-expected-tests",
+            "2",
+            "c\"d",
+            "e\\\\f",
+            "g\"h"
+        ]
+    );
+    assert_eq!(
+        test.command.as_ref().unwrap().directory,
+        "bin/Debug/net10.0"
+    );
+    // A directory to run in outside the project is no action's.
+    planned_whole(
+        &host,
+        &context,
+        evaluated(
+            &[("RunWorkingDirectory", "/slot/build/action/root/src")],
+            &[],
+        ),
+    )
+    .refused("output-outside-the-project-not-served");
+    // A project that names no program, or a .dll, is none dotnet test runs.
+    for command in ["", "Lib.Tests.dll"] {
+        planned_whole(&host, &context, evaluated(&[("RunCommand", command)], &[]))
+            .refused("unrunnable-test-application");
+    }
+    // Launch settings, which dotnet test applies, are not served, in the
+    // folder the project says (AppDesignerFolder) or flat.
+    for profile in [
+        "tests/Lib.Tests/Properties/launchSettings.json",
+        "tests/Lib.Tests/Lib.Tests.run.json",
+    ] {
+        let launched = TestHost::new(repository().with(profile, "{\"profiles\":{}}"));
+        planned_whole(&launched, &context, evaluated(&[], &[]))
+            .refused("launch-settings-not-served");
+    }
+    let elsewhere = TestHost::new(repository().with(
+        "tests/Lib.Tests/Here/launchSettings.json",
+        "{\"profiles\":{}}",
+    ));
+    planned_whole(
+        &elsewhere,
+        &context,
+        evaluated(&[("AppDesignerFolder", "Here")], &[]),
+    )
+    .refused("launch-settings-not-served");
+    // The control: a launchSettings.json in another folder than the
+    // project's is none of its.
+    planned_whole(&elsewhere, &context, evaluated(&[], &[])).answered();
+    let mut without: serde_json::Value = serde_json::from_slice(&evaluated(&[], &[])).unwrap();
+    without["Items"]["TestingPlatformBuilderHook"] =
+        serde_json::json!([{"Identity": "11111111-2222-3333-4444-555555555555"}]);
+    planned_whole(&host, &context, serde_json::to_vec(&without).unwrap())
+        .refused("testing-platform-without-trx-report-not-served");
+    // A project of VSTest under this runner, which dotnet test refuses;
+    // the control: under VSTest, it is planned.
+    let vstest = evaluated(
+        &[
+            ("IsTestProject", "true"),
+            ("IsTestingPlatformApplication", "false"),
+        ],
+        &[],
+    );
+    planned_whole(&host, &context, vstest.clone()).refused("vstest-project-under-testing-platform");
+    let chosen = TestHost::new(repository().with("global.json", "{}"));
+    let planned = planned_whole(&chosen, &context, vstest).answered();
+    assert_eq!(arguments(named(&planned.actions, "test"))[1], "test");
+}
+
+/// A project of the graph whose NuGet audit would fail its restore, which
+/// a restore offline does not audit, is refused by name, as NuGet makes a
+/// warning an error; one whose audit only warns is planned.
+#[test]
+fn a_project_whose_audit_would_fail_its_restore_is_refused_by_name() {
+    let plugin = TestPlugin::new(crate::served());
+    let context = context(&plugin);
+    let host = TestHost::new(repository());
+    let plan = |warnings: serde_json::Value, audit: serde_json::Value| {
+        let graph = tweaked(tests_graph(), "src/Lib/Lib.csproj", |p| {
+            p["restore"]["warningProperties"] = warnings.clone();
+            p["restore"]["restoreAuditProperties"] = audit.clone();
+        });
+        plugin.plan(
+            &host,
+            &context,
+            "tests/Lib.Tests",
+            &[left("tests/Lib.Tests", "evaluate/restore", graph)],
+        )
+    };
+    let on = serde_json::json!({"enableAudit": "true"});
+    plan(serde_json::json!({"allWarningsAsErrors": true}), on.clone()).refused("audit-not-served");
+    plan(
+        serde_json::json!({"warnAsError": ["NU1904"]}),
+        serde_json::json!({}),
+    )
+    .refused("audit-not-served");
+    // Planned: audit off, the audit's warnings left warnings, left out, or
+    // below the level, and another warning made an error.
+    plan(
+        serde_json::json!({"allWarningsAsErrors": true}),
+        serde_json::json!({"enableAudit": "false"}),
+    )
+    .answered();
+    plan(
+        serde_json::json!({"allWarningsAsErrors": true, "warnNotAsError": ["NU1901", "NU1902", "NU1903", "NU1904"]}),
+        on.clone(),
+    )
+    .answered();
+    plan(
+        serde_json::json!({"warnAsError": ["NU1901", "NU1903"], "noWarn": ["NU1903"]}),
+        serde_json::json!({"enableAudit": "true", "auditLevel": "moderate"}),
+    )
+    .answered();
+    plan(serde_json::json!({"warnAsError": ["NU1603"]}), on).answered();
 }

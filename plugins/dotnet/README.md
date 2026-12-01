@@ -47,7 +47,8 @@ A project is planned in three rounds, the first two of them evaluations:
      `packages.lock.json` is refused by name (`no-lock`), with how to write
      one: set `RestorePackagesWithLockFile` to `true` and restore once;
    - `evaluate/build`, an evaluation: `dotnet msbuild <project> -restore
-     -t:GetTargetPath -getProperty:… -getItem:… -getResultOutputFile:…`,
+     -t:GetTargetPath;ComputeRunArguments -getProperty:… -getItem:…
+     -getResultOutputFile:…`,
      which restores the project offline from what was fetched, held to
      its lock, and then says what MSBuild makes of it restored: its output
      (`TargetDir`, `TargetPath`) and intermediates, whether it tests
@@ -62,10 +63,12 @@ A project is planned in three rounds, the first two of them evaluations:
      --no-build`. Where the nearest global.json chooses
      Microsoft.Testing.Platform (`"test": {"runner":
      "Microsoft.Testing.Platform"}`), the test project is a program of its
-     own, which that `dotnet test` runs as `dotnet exec <program>
-     --no-banner`, adding a pipe it reports back by, beneath /tmp, where an
-     action may not write: so the program is run as that, from what the
-     compile left, and passes or fails by its own exit code.
+     own, which that `dotnet test` runs as the project says (`RunCommand`,
+     `RunArguments`, in `RunWorkingDirectory`), adding a pipe it reports
+     back by, beneath /tmp, where an action may not write: so the program
+     is run as that, from what the compile left, and passes or fails by its
+     own exit code, and by the TRX report it writes once its session ends,
+     which it must leave (`dotnet test` fails a session that never ended).
 
    It says the whole of what the project provides, its project file
    (`msbuild:<path>`, so that two projects of one package id are two), and
@@ -79,7 +82,7 @@ it, an import a condition guards, a wildcard above the project and a file
 it looked for and did not find among it, so a change to anything else runs
 nothing again. Each runs offline: the packages fetched are NuGet's packages
 folder and its only source, and what is restored is held to each project's
-lock (`RestoreLockedMode`), so a package whose content is not what the lock
+lock (`RestoreLockedMode`, and `RestoreForceEvaluate` false), so a package whose content is not what the lock
 says fails the restore (NU1403). These are MSBuild's global properties
 (`-p:`), which no project file, Directory.Build.props or response file
 overrides; what keeps the SDK quiet and leaves no MSBuild node behind it is
@@ -133,6 +136,17 @@ None: nothing a catalog file says reaches the plugin.
   `OutDir` above it).
 - `outside-the-repository-not-served`: the project compiles or references a
   file outside its repository, or MSBuild names one in its restore graph.
+- `audit-not-served`: a project of the restore graph whose NuGet audit would
+  make one of its warnings (NU1901 to NU1904) an error.
+- `vstest-project-under-testing-platform`: a test project of VSTest where
+  global.json chooses Microsoft.Testing.Platform.
+- `unrunnable-test-application`: a test of Microsoft.Testing.Platform whose
+  RunCommand is none or a .dll.
+- `launch-settings-not-served`: a test of Microsoft.Testing.Platform with a
+  launch profile (`Properties/launchSettings.json`, `<project>.run.json`).
+- `testing-platform-without-trx-report-not-served`: a test of
+  Microsoft.Testing.Platform with no TRX report
+  (Microsoft.Testing.Extensions.TrxReport).
 
 ## Licence of what a repository locks
 

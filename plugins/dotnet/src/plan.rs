@@ -60,6 +60,16 @@ struct GraphRestore {
     sources: BTreeMap<String, serde_json::Value>,
     #[serde(default)]
     frameworks: BTreeMap<String, GraphReferences>,
+    /// How NuGet reads the project's warnings: which it makes errors and
+    /// which it leaves out (TreatWarningsAsErrors, WarningsAsErrors,
+    /// WarningsNotAsErrors, NoWarn), as it read them: `allWarningsAsErrors`,
+    /// `noWarn`, `warnAsError` and `warnNotAsError`.
+    #[serde(rename = "warningProperties", default)]
+    warnings: serde_json::Value,
+    /// The project's NuGet audit (NuGetAudit, NuGetAuditLevel), as
+    /// `enableAudit` and `auditLevel`.
+    #[serde(rename = "restoreAuditProperties", default)]
+    audit: serde_json::Value,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -115,6 +125,8 @@ struct Evaluated {
 
 #[derive(Debug, Deserialize)]
 struct Item {
+    #[serde(rename = "Identity", default)]
+    identity: String,
     #[serde(rename = "FullPath", default)]
     full_path: String,
 }
@@ -470,6 +482,71 @@ fn normal_version(version: &str) -> Option<String> {
     })
 }
 
+/// A project of the graph whose NuGet audit would fail its restore is
+/// refused by name: an offline restore reaches no source that says what
+/// is vulnerable, so it audits nothing, and would pass where a restore
+/// online fails. Its audit fails the restore where it is on (NuGetAudit,
+/// which NuGet takes for on unless it says false or disable) and one of
+/// its warnings, NU1901 (low) to NU1904 (critical), at or above its level
+/// (NuGetAuditLevel, low where it says none), is one NuGet makes an
+/// error: not left out (NoWarn), and every warning made one
+/// (TreatWarningsAsErrors) but those that are not (WarningsNotAsErrors),
+/// or it among WarningsAsErrors (NuGet's `WarningPropertiesCollection`).
+/// Where its audit only warns, nothing of it fails the restore.
+fn audited(member: &Member) -> Result<(), Error> {
+    let restore = &member.graph.restore;
+    fn said<'a>(of: &'a serde_json::Value, name: &str) -> Option<&'a str> {
+        of.get(name).and_then(|v| v.as_str())
+    }
+    let enabled = said(&restore.audit, "enableAudit").is_none_or(|said| {
+        !said.eq_ignore_ascii_case("false") && !said.eq_ignore_ascii_case("disable")
+    });
+    if !enabled {
+        return Ok(());
+    }
+    let level = match said(&restore.audit, "auditLevel").map(str::trim) {
+        Some(level) if level.eq_ignore_ascii_case("moderate") => 1,
+        Some(level) if level.eq_ignore_ascii_case("high") => 2,
+        Some(level) if level.eq_ignore_ascii_case("critical") => 3,
+        _ => 0,
+    };
+    let warnings = &restore.warnings;
+    let among = |list: &str, code: &str| {
+        warnings
+            .get(list)
+            .and_then(|v| v.as_array())
+            .is_some_and(|codes| {
+                codes
+                    .iter()
+                    .any(|c| c.as_str().is_some_and(|c| c.eq_ignore_ascii_case(code)))
+            })
+    };
+    let all = warnings
+        .get("allWarningsAsErrors")
+        .and_then(|v| v.as_bool())
+        == Some(true);
+    let failing: Vec<&str> = ["NU1901", "NU1902", "NU1903", "NU1904"]
+        .into_iter()
+        .skip(level)
+        .filter(|code| {
+            !among("noWarn", code)
+                && ((all && !among("warnNotAsError", code)) || among("warnAsError", code))
+        })
+        .collect();
+    if failing.is_empty() {
+        return Ok(());
+    }
+    Err(Error::not_served(
+        "audit",
+        format!(
+            "NuGet's audit would fail the project's restore ({} made errors), and a restore offline audits nothing",
+            failing.join(", ")
+        ),
+    )
+    .at(&member.manifest)
+    .help("Leave NuGet's audit warnings warnings (WarningsNotAsErrors NU1901 to NU1904), or set NuGetAudit to false and audit apart."))
+}
+
 /// The line of a file where it first holds `needle`, or its first.
 fn line_in(repo: &Repository, path: &str, needle: &str) -> Result<i32, Error> {
     let text = repo.text(path)?.unwrap_or_default();
@@ -515,6 +592,9 @@ pub(crate) fn plan(
                 "the graph does not hold the project",
             )
         })?;
+    for member in &graph.members {
+        audited(member)?;
+    }
     let Restored { downloads, folders } = restored(repo, root, manifest, &graph)?;
     let mut fetched = Fetched {
         sources: folders.into_iter().collect(),
@@ -712,15 +792,13 @@ fn built<'a>(
         }
     };
     let output = beneath_project("output", &absolute(property("TargetDir")))?;
-    let program = beneath_project("program", &absolute(property("TargetPath")))?
-        .trim_end_matches('/')
-        .to_string();
+    beneath_project("program", &absolute(property("TargetPath")))?;
     let intermediates = beneath_project(
         "intermediates",
         &absolute(property("BaseIntermediateOutputPath")),
     )?;
-    let tests = property("IsTestProject").eq_ignore_ascii_case("true")
-        || property("IsTestingPlatformApplication").eq_ignore_ascii_case("true");
+    let is = |name: &str| property(name).eq_ignore_ascii_case("true");
+    let tests = is("IsTestProject") || is("IsTestingPlatformApplication");
     let test = if tests {
         let platform = project::global_json(repo, root, &mut project::Above::default())?
             .and_then(|(_, json)| json.test.and_then(|t| t.runner))
@@ -733,13 +811,177 @@ fn built<'a>(
     } else {
         None
     };
+    let run = match test {
+        Some(Runner::Platform) => Some(run_of(repo, manifest, evaluated, &beneath_project)?),
+        _ => None,
+    };
     Ok(Built {
         manifest,
         framework,
         piece,
         output,
         intermediates,
-        program,
         test,
+        run,
     })
+}
+
+/// The well-known extension point by which Microsoft.Testing.Platform's
+/// TRX report registers itself with a test program
+/// (`TestingPlatformBuilderHook`, in the props of
+/// Microsoft.Testing.Extensions.TrxReport).
+const TRX_REPORT: &str = "2006B3F7-93D2-4D9C-9C69-F41A1F21C9C7";
+
+/// How `dotnet test` runs a test project under Microsoft.Testing.Platform
+/// (its `TestApplication`): the project's RunCommand with its
+/// RunArguments, split as .NET splits a process's arguments, in its
+/// RunWorkingDirectory, or where `dotnet test` runs where it says none,
+/// with what a launch profile adds. Refused by name: a project of VSTest,
+/// which `dotnet test` refuses under this runner
+/// (CmdUnsupportedVSTestTestApplicationsDescription); one it cannot run
+/// (no RunCommand, or a .dll); one with launch settings, whose profile
+/// `dotnet test` applies; one with no TRX report, by which a session that
+/// never ended is known; and one that runs outside its directory.
+fn run_of(
+    repo: &Repository,
+    manifest: &str,
+    evaluated: &Evaluated,
+    beneath_project: impl Fn(&str, &str) -> Result<String, Error>,
+) -> Result<(Vec<String>, String), Error> {
+    let property = |name: &str| {
+        evaluated
+            .properties
+            .get(name)
+            .map(String::as_str)
+            .unwrap_or_default()
+    };
+    if !property("IsTestingPlatformApplication").eq_ignore_ascii_case("true") {
+        return Err(Error::invalid(
+            "vstest-project-under-testing-platform",
+            manifest,
+            "the project tests on VSTest, and global.json chooses Microsoft.Testing.Platform, which `dotnet test` refuses",
+            "Make the project a Microsoft.Testing.Platform application (MSTest.Sdk, or EnableMSTestRunner), or choose no runner in global.json.",
+        ));
+    }
+    let command = property("RunCommand");
+    if command.is_empty() || command.to_ascii_lowercase().ends_with(".dll") {
+        return Err(Error::invalid(
+            "unrunnable-test-application",
+            manifest,
+            format!("the project's RunCommand is {command:?}, which `dotnet test` cannot run"),
+            "Leave RunCommand to the .NET SDK, or name a program.",
+        ));
+    }
+    let directory = directory_of(manifest);
+    let name = manifest
+        .rsplit('/')
+        .next()
+        .unwrap_or(manifest)
+        .rsplit_once('.')
+        .map_or(manifest, |(stem, _)| stem);
+    let designer = property("AppDesignerFolder").replace('\\', "/");
+    let designer = if designer.starts_with('/') {
+        of_repository(repo, manifest, &designer)?
+    } else {
+        join(directory, &designer)
+    };
+    let profiles = [
+        join(&designer, "launchSettings.json"),
+        join(directory, &format!("{name}.run.json")),
+    ];
+    for profile in profiles {
+        if repo.read(&profile)?.is_some() {
+            return Err(Error::not_served(
+                "launch-settings",
+                format!("`dotnet test` applies the launch profile in {profile} to the project's tests"),
+            )
+            .at(manifest)
+            .help("Give the tests what they need by the project (StartArguments, RunArguments), and remove the launch settings."));
+        }
+    }
+    let hooks = evaluated.items.get("TestingPlatformBuilderHook");
+    if !hooks
+        .into_iter()
+        .flatten()
+        .any(|hook| hook.identity.eq_ignore_ascii_case(TRX_REPORT))
+    {
+        return Err(Error::not_served(
+            "testing-platform-without-trx-report",
+            "the project has no TRX report, by which a test session that never ended is known",
+        )
+        .at(manifest)
+        .help("Reference Microsoft.Testing.Extensions.TrxReport, as MSTest.Sdk does by default."));
+    }
+    let mut arguments = vec![command.to_string()];
+    arguments.extend(process_arguments(property("RunArguments")));
+    let working = property("RunWorkingDirectory");
+    let at = if working.is_empty() {
+        String::new()
+    } else {
+        beneath_project("working directory", working)?
+            .trim_end_matches('/')
+            .to_string()
+    };
+    Ok((arguments, at))
+}
+
+/// A process's arguments, split from one string as .NET splits
+/// `ProcessStartInfo.Arguments` on Unix (`Process.Unix.cs`,
+/// `ParseArgumentsIntoList`), which `dotnet test` hands RunArguments as:
+/// apart by spaces and tabs outside double quotes; a quote that is
+/// doubled within quotes is one; backslashes are literal unless before a
+/// quote, where each pair is one and one left over makes the quote
+/// literal.
+fn process_arguments(text: &str) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        while i < chars.len() && (chars[i] == ' ' || chars[i] == '\t') {
+            i += 1;
+        }
+        if i == chars.len() {
+            break;
+        }
+        let mut current = String::new();
+        let mut quoted = false;
+        while i < chars.len() {
+            let mut slashes = 0;
+            while i < chars.len() && chars[i] == '\\' {
+                i += 1;
+                slashes += 1;
+            }
+            if slashes > 0 {
+                if i >= chars.len() || chars[i] != '"' {
+                    current.extend(std::iter::repeat_n('\\', slashes));
+                } else {
+                    current.extend(std::iter::repeat_n('\\', slashes / 2));
+                    if slashes % 2 != 0 {
+                        current.push('"');
+                        i += 1;
+                    }
+                }
+                continue;
+            }
+            let c = chars[i];
+            if c == '"' {
+                if quoted && i + 1 < chars.len() && chars[i + 1] == '"' {
+                    current.push('"');
+                    i += 1;
+                } else {
+                    quoted = !quoted;
+                }
+                i += 1;
+                continue;
+            }
+            if (c == ' ' || c == '\t') && !quoted {
+                break;
+            }
+            current.push(c);
+            i += 1;
+        }
+        out.push(current);
+        i += 1;
+    }
+    out
 }
