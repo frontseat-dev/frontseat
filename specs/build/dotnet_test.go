@@ -97,12 +97,26 @@ func TestAGuardedImportAndAWildcardAboveTheProjectAreReadAsMSBuildReadsThem(t *t
 func TestAPackageWhoseContentIsNotWhatTheLockSaysFailsTheRestore(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
-	workspace := spec.dotnetWorkspace()
+	spec.heldToItsLock(spec.dotnetWorkspace())
+}
+
+// dotnetProperty sets a property for every project, in the fixture's
+// Directory.Build.props, as it was given it.
+func dotnetProperty(workspace *Workspace, property string) {
+	const after = "</RestorePackagesWithLockFile>"
+	props := workspace.file("Directory.Build.props")
+	workspace.write("Directory.Build.props", strings.Replace(props, after, after+"\n    "+property, 1))
+}
+
+// heldToItsLock fails the spec unless a package hash changed in the test
+// project's lock fails the restore (NU1403), and the lock as NuGet wrote
+// it, the control, passes the test.
+func (spec *scenario) heldToItsLock(workspace *Workspace) {
+	spec.Helper()
 	const lock = "tests/Lib.Tests/packages.lock.json"
 	const hash = "JG78yapjF3r3GUj5UWv3m6r4L5hhdusumlhSoO+bkUakMW4kAInn4q3ulnNy1tqNLiwfumFoukdd+NVGbC3A7g=="
 	held := workspace.file(lock)
 	spec.Expect(held).To(ContainSubstring(hash))
-
 	// The lock is written as NuGet writes it, with no line at its end,
 	// beside what write adds: what NuGet holds to is the content.
 	workspace.write(lock, strings.Replace(held, hash, "AAAA"+hash[4:], 1))
@@ -279,20 +293,8 @@ func TestALockIsHeldToWhateverAProjectSaysOfReevaluatingIt(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
 	workspace := spec.dotnetWorkspace()
-	const lock = "tests/Lib.Tests/packages.lock.json"
-	const hash = "JG78yapjF3r3GUj5UWv3m6r4L5hhdusumlhSoO+bkUakMW4kAInn4q3ulnNy1tqNLiwfumFoukdd+NVGbC3A7g=="
-	held := workspace.file(lock)
-	props := workspace.file("Directory.Build.props")
-	workspace.write("Directory.Build.props", strings.Replace(props, "</RestorePackagesWithLockFile>", "</RestorePackagesWithLockFile>\n    <RestoreForceEvaluate>true</RestoreForceEvaluate>", 1))
-	workspace.write(lock, strings.Replace(held, hash, "AAAA"+hash[4:], 1))
-	refused := workspace.build(testsOnly())
-	spec.Expect(refused.outcome()).To(Equal("BUILD_FAILURE"), refused.diagnostics())
-	spec.Expect(refused.says()).To(ContainSubstring("NU1403"))
-
-	// The control: the lock as NuGet wrote it.
-	workspace.write(lock, held)
-	tested := workspace.build(testsOnly()).succeeded()
-	spec.Expect(tested.outcomeOf(dotnetTest)).To(Equal("passed"), tested.diagnostics())
+	dotnetProperty(workspace, "<RestoreForceEvaluate>true</RestoreForceEvaluate>")
+	spec.heldToItsLock(workspace)
 }
 
 // .NET projects / A project whose NuGet audit would fail its restore is refused by name, since no audit is made offline, and one whose audit only warns is built.
@@ -301,14 +303,15 @@ func TestAProjectWhoseAuditWouldFailItsRestoreIsRefused(t *testing.T) {
 	spec := newScenario(t)
 	workspace := spec.dotnetWorkspace()
 	props := workspace.file("Directory.Build.props")
-	workspace.write("Directory.Build.props", strings.Replace(props, "</RestorePackagesWithLockFile>", "</RestorePackagesWithLockFile>\n    <WarningsAsErrors>NU1903</WarningsAsErrors>", 1))
+	dotnetProperty(workspace, "<WarningsAsErrors>NU1903</WarningsAsErrors>")
 	refused := workspace.build(testsOnly())
 	spec.Expect(refused.outcome()).To(Equal("BUILD_FAILURE"), refused.diagnostics())
 	spec.Expect(refused.rules()).To(ContainElement("dotnet/audit-not-served"), refused.diagnostics())
 
 	// The control: a warning that is no audit's made an error, and the
 	// audit's warnings stay warnings.
-	workspace.write("Directory.Build.props", strings.Replace(props, "</RestorePackagesWithLockFile>", "</RestorePackagesWithLockFile>\n    <WarningsAsErrors>NU1603</WarningsAsErrors>", 1))
+	workspace.write("Directory.Build.props", props)
+	dotnetProperty(workspace, "<WarningsAsErrors>NU1603</WarningsAsErrors>")
 	tested := workspace.build(testsOnly()).succeeded()
 	spec.Expect(tested.outcomeOf(dotnetTest)).To(Equal("passed"), tested.diagnostics())
 }

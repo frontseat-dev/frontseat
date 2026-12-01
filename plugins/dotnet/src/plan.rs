@@ -812,7 +812,7 @@ fn built<'a>(
         None
     };
     let run = match test {
-        Some(Runner::Platform) => Some(run_of(repo, manifest, evaluated, &beneath_project)?),
+        Some(Runner::Platform) => Some(run_of(repo, manifest, evaluated, beneath_project)?),
         _ => None,
     };
     Ok(Built {
