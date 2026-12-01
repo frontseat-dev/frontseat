@@ -413,6 +413,233 @@ pub fn installed_by_another(install: &Install, listed: &str) -> Error {
         ))
 }
 
+/// The command that runs a program the package's installation holds, as
+/// npm runs one (`npm exec`): from the package's own `node_modules/.bin`,
+/// with the environment npm gives a script, and offline, so that a
+/// program the installation does not hold is not fetched.
+pub fn exec<A: Into<String>>(
+    program: &str,
+    arguments: impl IntoIterator<Item = A>,
+) -> crate::Command {
+    crate::Command::new(
+        ["npm", "exec", "--offline", "--", program]
+            .into_iter()
+            .map(String::from)
+            .chain(arguments.into_iter().map(Into::into)),
+    )
+}
+
+/// What a plugin that runs what a package's own installation holds
+/// finds at `root`: one project, of the plugin's `kind`, named for the
+/// package, requiring its installation and arranged whether or not
+/// anything is handed, so that one listed without what installs it is
+/// refused by name (see [`arranged`]).
+pub fn runs_installed(
+    root: &str,
+    package: Package,
+    kind: &str,
+    actions: Vec<crate::Action>,
+) -> crate::Analysis {
+    let manifest = crate::repository::join(root, "package.json");
+    crate::Analysis {
+        projects: vec![crate::Project {
+            root: root.into(),
+            requires: vec![package.requires_installation(&manifest)],
+            name: package.name.clone().unwrap_or_default(),
+            kind: kind.into(),
+            manifest,
+            always_arranged: true,
+            actions,
+            ..Default::default()
+        }],
+        ..Default::default()
+    }
+}
+
+/// An action of a package that runs what the package's installation
+/// holds, given the whole repository and the installation, and kept by
+/// what its tool was seen to read ([`crate::Action::observed`]): for a
+/// tool whose configuration is a program, or that reads what only it
+/// knows.
+pub fn observed(
+    name: impl Into<String>,
+    command: crate::Command,
+    package: &Package,
+) -> crate::Action {
+    crate::Action::new(name, command)
+        .tool("node")
+        .observed()
+        .inputs([crate::Input::whole_repository(), package.installed()])
+}
+
+/// A plugin of a JavaScript tool that runs from each package's own
+/// installation: a package is its project where `actions` gives it any,
+/// found as [`runs_installed`] finds one, and arranged once what its
+/// actions were handed is the package's own installation at its own root.
+pub struct Runner {
+    /// The plugin's name, as it is listed: "typescript".
+    pub name: &'static str,
+    /// The tool, as people say it, in a refusal: "TypeScript".
+    pub tool: &'static str,
+    /// The kind of project it finds: "typescript-project".
+    pub kind: &'static str,
+    /// The packages a package names among its own dependencies where it
+    /// may be the plugin's ("typescript"): one that names none is no
+    /// project, and is read no further, whatever else its manifest says.
+    pub uses: &'static [&'static str],
+    /// The actions of the package at a root, read through the
+    /// repository: none where the package is not the plugin's.
+    pub actions: fn(&crate::Repository, &str, &Package) -> Result<Vec<crate::Action>, Error>,
+}
+
+impl crate::Plugin for Runner {
+    fn describe(&self) -> crate::Description {
+        description(self.name)
+    }
+
+    fn analyze(&self, repo: &crate::Repository, root: &str) -> Result<crate::Analysis, Error> {
+        /// What a manifest depends on, read before anything else of it:
+        /// a package of another tool's, or a marker that says only
+        /// `{"type": "module"}`, is none of the plugin's, named or not.
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Depends {
+            #[serde(default)]
+            dependencies: std::collections::BTreeMap<String, IgnoredAny>,
+            #[serde(default)]
+            dev_dependencies: std::collections::BTreeMap<String, IgnoredAny>,
+        }
+        let manifest = crate::repository::join(root, "package.json");
+        let uses = |depends: &Depends| {
+            self.uses.iter().any(|name| {
+                depends.dependencies.contains_key(*name)
+                    || depends.dev_dependencies.contains_key(*name)
+            })
+        };
+        if !repo
+            .json::<Depends>(&manifest)?
+            .is_some_and(|document| uses(&document.value))
+        {
+            return Ok(crate::Analysis::default());
+        }
+        let Some(package) = repo
+            .json::<Package>(&manifest)?
+            .map(|document| document.value.at(root))
+        else {
+            return Ok(crate::Analysis::default());
+        };
+        let actions = (self.actions)(repo, root, &package)?;
+        if actions.is_empty() {
+            return Ok(crate::Analysis::default());
+        }
+        Ok(runs_installed(root, package, self.kind, actions))
+    }
+
+    fn arrange(
+        &self,
+        repo: &crate::Repository,
+        root: &str,
+        _actions: &[String],
+        handed: &[crate::Handoff],
+    ) -> Result<Vec<crate::File>, Error> {
+        arranged(repo, root, handed, (self.tool, self.name))
+    }
+}
+
+/// What a project [`runs_installed`] found is arranged with: nothing,
+/// once what its actions were handed is the package's own installation
+/// at its own root ([`handed_own_installation`]).
+fn arranged(
+    repo: &crate::Repository,
+    root: &str,
+    handed: &[crate::Handoff],
+    names: (&str, &str),
+) -> Result<Vec<crate::File>, Error> {
+    let manifest = crate::repository::join(root, "package.json");
+    let package = repo
+        .json::<Package>(&manifest)?
+        .map(|document| document.value.at(root))
+        .ok_or_else(|| {
+            Error::invalid(
+                "invalid-manifest",
+                &manifest,
+                "the package is missing",
+                "Arrange only a package the plugin found.",
+            )
+        })?;
+    handed_own_installation(&package, &manifest, handed, names)?;
+    Ok(Vec::new())
+}
+
+/// Holds what an action of the package at `manifest` was handed to the
+/// package's own installation, placed at the package's own root, which a
+/// plugin of `tool` (its name as people say it, "Jest") listed as
+/// `listed` runs what it holds from; refusing anything else by name
+/// (`missing-installation`). `{root}` is resolved by the host: another
+/// repository is refused there, another directory is no `.` here. A name
+/// alone cannot stand in for an installation made from a different
+/// manifest, lock or tool pin.
+pub fn handed_own_installation(
+    package: &Package,
+    manifest: &str,
+    handed: &[crate::Handoff],
+    (tool, listed): (&str, &str),
+) -> Result<(), Error> {
+    if handed.len() == 1
+        && handed[0].coordinate.as_ref() == Some(&package.own_installation())
+        && handed[0].into == "."
+    {
+        return Ok(());
+    }
+    Err(Error::invalid(
+        "missing-installation",
+        manifest,
+        format!("{tool} requires the installed dependencies of this package at its own root"),
+        format!("List beside {listed} the plugin that installs this package at its own root: npm for a package of its own lock, yarn for a Yarn workspace's root; a member of a workspace is not served yet."),
+    ))
+}
+
+/// A JavaScript tool's configuration in JSON at `path`, read as
+/// TypeScript reads `tsconfig.json` and the Angular CLI `angular.json`:
+/// JSON with comments and trailing commas, and nothing looser; a file
+/// that is no such JSON, or holds a value of another type than `T`
+/// asks, is refused (`invalid-json`), without repeating what is
+/// written.
+pub fn jsonc<T: serde::de::DeserializeOwned>(
+    repo: &crate::Repository,
+    path: &str,
+) -> Result<Option<T>, Error> {
+    let Some(text) = repo.text(path)? else {
+        return Ok(None);
+    };
+    // TypeScript and the Angular CLI read past the byte-order mark an
+    // editor may write first; the parser does not.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    let options = jsonc_parser::ParseOptions {
+        allow_comments: true,
+        allow_trailing_commas: true,
+        allow_loose_object_property_names: false,
+        allow_missing_commas: false,
+        allow_single_quoted_strings: false,
+        allow_hexadecimal_numbers: false,
+        allow_unary_plus_numbers: false,
+        allow_bare_decimal_point_numbers: false,
+        allow_non_finite_numbers: false,
+        allow_extended_string_escapes: false,
+    };
+    let invalid = |message: String| {
+        Error::invalid(
+            "invalid-json",
+            path,
+            message,
+            "Correct the JSON: comments and trailing commas are read, and nothing looser.",
+        )
+    };
+    jsonc_parser::parse_to_serde_value::<T>(text, &options)
+        .map(Some)
+        .map_err(|error| invalid(error.kind().to_string()))
+}
+
 /// Reads a package's name, refusing one that is empty or white space
 /// alone as a mistake of the file, without repeating what was written.
 /// The line said is where the JSON reader stopped: the name's own where
@@ -458,6 +685,60 @@ impl Package {
     /// that says no name.
     pub fn install_name(&self, root: &str) -> String {
         crate::repository::named(root, self.name.as_deref())
+    }
+
+    /// The package as a plugin that runs what its installation holds
+    /// finds it at `root`: named as its install is
+    /// ([`Package::install_name`]), its own name or, for the root of a
+    /// workspace that says none, its directory.
+    pub fn at(mut self, root: &str) -> Self {
+        self.name = Some(self.install_name(root));
+        self
+    }
+
+    /// The installation of the package, by the name [`Package::at`]
+    /// gave it.
+    fn own_installation(&self) -> Coordinate {
+        installation(self.name.as_deref().unwrap_or_default())
+    }
+
+    /// What a project that runs what this package's installation holds
+    /// requires: the installation, which no lock gives a version. The
+    /// host requires a requirement to say the line it is said on; no line
+    /// of `package.json` says it, and it is said of the file, from 1.
+    pub fn requires_installation(&self, manifest: &str) -> crate::Requirement {
+        crate::Requirement {
+            outside: false,
+            coordinate: Some(self.own_installation()),
+            origin: Some(crate::Origin {
+                path: manifest.into(),
+                line: 1,
+            }),
+            version: String::new(),
+        }
+    }
+
+    /// The input that hands an action the package's installation, at
+    /// the package's own root: where its tool is found.
+    pub fn installed(&self) -> crate::Input {
+        crate::Input::dependency(self.own_installation(), "{root}")
+    }
+
+    /// Refuses, by name (`<script>-hooks-not-served`), a hook npm runs
+    /// around one of its scripts (`pretest`, `posttest`), which a plugin
+    /// that runs the script does not run yet; `help` says what to write.
+    pub fn unhooked(&self, manifest: &str, script: &str, help: &str) -> Result<(), Error> {
+        for hook in [format!("pre{script}"), format!("post{script}")] {
+            if self.scripts.contains_key(&hook) {
+                return Err(Error::not_served(
+                    &format!("{script}-hooks"),
+                    format!("the {hook} lifecycle is not run yet"),
+                )
+                .at(manifest)
+                .help(help));
+            }
+        }
+        Ok(())
     }
 
     /// A dependency declared directly by the native package manifest.

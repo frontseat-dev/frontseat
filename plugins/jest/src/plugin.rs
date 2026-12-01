@@ -44,15 +44,7 @@ impl Plugin for JestPlugin {
         if package.scripts.get("test").map(String::as_str) != Some("jest") {
             return Err(invalid(&manifest, "scripts.test must be jest; arbitrary scripts and command-line options are not supported"));
         }
-        for hook in ["pretest", "posttest"] {
-            if package.scripts.contains_key(hook) {
-                return Err(not_served(
-                    "test-hooks",
-                    &manifest,
-                    format!("the {hook} lifecycle is not run yet"),
-                ));
-            }
-        }
+        package.unhooked(&manifest, "test", HELP)?;
         let script = package.script(&manifest, "test", &["--ci"])?;
         let name = package.named(&manifest)?.to_string();
         let installation = frontseat_plugin::javascript::installation(&name);
