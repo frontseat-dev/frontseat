@@ -1,0 +1,65 @@
+# pytest
+
+The `pytest` plugin runs a uv workspace's tests with pytest, over the
+environment the uv plugin's install leaves, as the jest plugin runs a
+package's over what npm, Yarn or pnpm installs. uv and Python come from
+the repository's `mise.toml` and checked `mise.lock`; pytest comes from
+`uv.lock`.
+
+```yaml
+# frontseat.yaml
+plugins:
+  uv: {}
+  pytest: {}
+```
+
+A suite is a uv workspace, a `uv.lock` beside a `pyproject.toml`, whose
+lock locks pytest: a project of the workspace names it in a default
+dependency group, as uv writes it with `uv add --dev pytest`. The
+inferred `//py:pytest.test` action runs, at the workspace's root,
+
+```
+uv run --frozen --no-sync --offline --no-python-downloads pytest
+```
+
+given the whole repository and the workspace's install,
+`python-install:<name>`, which the uv plugin provides, at its own root.
+uv runs pytest in that environment as it was installed: it syncs nothing
+and reaches no network. The test is observed: it is kept by what pytest
+is seen to read, and a change to a file it never touches does not run it again. What
+pytest walks as it collects is what it touches, so a workspace whose
+tests are beneath a few directories says so (`testpaths`), and a change
+elsewhere runs nothing again.
+
+pytest owns discovery, its configuration (`[tool.pytest.ini_options]`,
+`pytest.ini`), conftest files and fixtures. Python runs only on the
+worker. pytest's exit status decides the outcome: one that collected no
+test (5) fails, as it fails a developer's run. Reports are not
+normalized.
+
+The install must be the workspace's own, at its own root: one of another
+workspace, or none, is refused (`missing-installation`); an unpinned uv
+or Python as `unpinned-tool`. An observed test runs beside no services,
+since nothing is recorded where it runs beside them: a suite whose
+Component is given services is refused when it is staged.
+
+Not served yet: a suite smaller than the workspace, a configuration file
+above the workspace's root, and a test framework other than pytest.
+
+## Options
+
+None. The plugin is listed with nothing set, and an option written for
+it is refused by name. A suite's own options are in its native pytest
+configuration.
+
+```yaml
+# frontseat.yaml
+plugins:
+  pytest: {}
+```
+
+## Catalog keys
+
+| Key | Read by | What it does |
+|---|---|---|
+| `spec.frontseat.test` | the host | What the Component's tests are given beyond what the plugin gives them: `inputs` (files, each relative to the catalog file, or from the repository's root written `/…`), `tools` (pinned tools) and `environment` (variables). |
