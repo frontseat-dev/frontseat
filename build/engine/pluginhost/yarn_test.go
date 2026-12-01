@@ -19,7 +19,7 @@ const yarnLock = "__metadata:\n  version: 8\n  cacheKey: 10c0\n\n" +
 
 // yarnLaunch is how the install starts Yarn, telling node-gyp the pinned
 // Node's directory: the one above the program that runs.
-const yarnLaunch = "const {spawnSync} = require(\"node:child_process\"); const {dirname} = require(\"node:path\"); const run = spawnSync(\"yarn\", process.argv.slice(1), {stdio: \"inherit\", env: {...process.env, npm_config_nodedir: dirname(dirname(process.execPath))}}); if (run.error) { console.error(`yarn could not be started: ${run.error.message}`); process.exit(127); } if (run.signal) { process.kill(process.pid, run.signal); } process.exit(run.status);"
+const yarnLaunch = "const {spawnSync} = require(\"node:child_process\"); const {dirname} = require(\"node:path\"); const run = spawnSync(process.argv[1], process.argv.slice(2), {stdio: \"inherit\", env: {...process.env, npm_config_nodedir: dirname(dirname(process.execPath))}}); if (run.error) { console.error(`${process.argv[1]} could not be started: ${run.error.message}`); process.exit(127); } if (run.signal) { process.kill(process.pid, run.signal); } process.exit(run.status);"
 
 func yarnContext() *pluginv1.Context {
 	return &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT, Tools: map[string]string{"yarn": "4.19.0"}}
@@ -52,7 +52,7 @@ func yarnFixture() conformance.Fixture {
 		// node-gyp where its own headers are.
 		environment["YARN_ENABLE_NETWORK"] = "false"
 		environment["npm_config_build_from_source"] = "true"
-		return &pluginv1.Command{Arguments: append([]string{"node", "-e", yarnLaunch}, arguments...), Environment: environment}
+		return &pluginv1.Command{Arguments: append([]string{"node", "-e", yarnLaunch, "yarn"}, arguments...), Environment: environment}
 	}
 	read := []*pluginv1.Input{
 		pluginhost.SourceInput("package.json"), pluginhost.SourceInput("yarn.lock"), pluginhost.SourceInput(".yarn/patches/**"),

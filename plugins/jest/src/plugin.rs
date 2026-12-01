@@ -54,40 +54,24 @@ impl Plugin for JestPlugin {
             }
         }
         let script = package.script(&manifest, "test", &["--ci"])?;
-        let installation = package.installation();
-        // Its own installation, which no lock gives a version. The host
-        // requires a requirement to say the line it is said on; no line
-        // of package.json says it, and it is said of the file, from 1.
-        let requirement = Requirement {
-            outside: false,
-            coordinate: Some(installation.clone()),
-            origin: Some(Origin {
-                path: manifest.clone(),
-                line: 1,
-            }),
-            version: String::new(),
-        };
+        let name = package.named(&manifest)?.to_string();
+        let installation = frontseat_plugin::javascript::installation(&name);
         let test = Action::new(TEST, Command::new(script))
             .tool("node")
             .inputs([
                 Input::source("**"),
                 Input::source("!node_modules/**"),
-                Input::dependency(installation, "{root}"),
+                Input::dependency(installation.clone(), "{root}"),
             ])
             .test();
-        Ok(Analysis {
-            projects: vec![Project {
-                root: root.into(),
-                name: package.name,
-                kind: "jest-suite".into(),
-                manifest,
-                requires: vec![requirement],
-                always_arranged: true,
-                actions: vec![test],
-                ..Default::default()
-            }],
-            ..Default::default()
-        })
+        Ok(frontseat_plugin::suite::over(
+            root,
+            name,
+            "jest-suite",
+            manifest,
+            installation,
+            test,
+        ))
     }
 
     fn arrange(
@@ -102,19 +86,11 @@ impl Plugin for JestPlugin {
             .json::<Package>(&manifest)?
             .map(|document| document.value)
             .ok_or_else(|| invalid(&manifest, "the Jest package is missing"))?;
-        if actions != [TEST] {
-            return Err(invalid(
-                &manifest,
-                "only the declared Jest test action can be arranged",
-            ));
-        }
         // {root} is resolved by the host: another repository is refused there,
         // another directory is non-dot here. A name alone cannot substitute an
         // installation made from a different manifest, lock or tool pin.
-        if handed.len() != 1
-            || handed[0].coordinate.as_ref() != Some(&package.installation())
-            || handed[0].into != "."
-        {
+        let installation = frontseat_plugin::javascript::installation(package.named(&manifest)?);
+        if !frontseat_plugin::suite::handed_its_own(actions, handed, &installation) {
             return Err(Error::invalid("missing-installation", &manifest,
                 "Jest requires the installed dependencies of this package at its own root",
                 "Enable the npm plugin beside jest; the current adapter serves standalone npm installations."));

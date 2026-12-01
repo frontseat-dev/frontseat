@@ -11,21 +11,18 @@ impl Plugin for YarnPlugin {
         let Some(install) = crate::manifest::read(repo, root)? else {
             return Ok(Analysis::default());
         };
-        Ok(frontseat_plugin::javascript::installs(
+        Ok(frontseat_plugin::javascript::installs_workspace(
             root,
             &install.package,
             "yarn-install",
-            (
-                crate::actions::INSTALL,
-                &crate::actions::installed(&install),
-            ),
+            &crate::actions::installed(&install),
             crate::actions::of(&install),
         ))
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use frontseat_plugin::prelude::*;
     use frontseat_plugin_test::{Files, TestHost, TestPlugin};
 
@@ -33,7 +30,7 @@ mod tests {
     const APP: &str = r#"{"name":"app","dependencies":{"@scope/is-number":"7.0.0"}}"#;
     const RC: &str = "nodeLinker: node-modules\n";
 
-    fn workspace() -> Files {
+    pub(crate) fn workspace() -> Files {
         Files::new()
             .with("js/package.json", ROOT)
             .with("js/yarn.lock", crate::lock::tests::LOCK)
@@ -99,7 +96,7 @@ mod tests {
         assert!(command.arguments[2].contains("npm_config_nodedir"));
         assert_eq!(
             command.arguments[3..],
-            ["install", "--immutable", "--immutable-cache"]
+            ["yarn", "install", "--immutable", "--immutable-cache"]
         );
         for (name, value) in [
             ("YARN_ENABLE_NETWORK", "false"),

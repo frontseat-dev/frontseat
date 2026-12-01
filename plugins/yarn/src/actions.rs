@@ -4,9 +4,8 @@ use frontseat_plugin::repository::join;
 
 /// The action that fills Yarn's cache, which the install reads.
 const FETCH: &str = frontseat_plugin::kinds::FETCH;
-/// The action that installs the workspace, and the directory it leaves
-/// at its root: what the install provides.
-pub(super) const INSTALL: &str = "install";
+/// The directory the install leaves at the workspace's root: what the
+/// install provides.
 pub(super) const INSTALLED: &str = "node_modules/";
 /// Yarn's cache, in the install's own directory rather than the user's.
 const CACHE: &str = ".yarn/cache/";
@@ -50,20 +49,6 @@ pub(super) fn installed(install: &Install) -> Vec<String> {
         .collect()
 }
 
-/// How the install starts Yarn: by the Node mise.toml pins, which tells
-/// node-gyp where that Node's own headers are (`npm_config_nodedir`), the
-/// directory above the program that runs. With no network, node-gyp could
-/// download none, nor `prebuild-install` a module built elsewhere, so a
-/// native module is built from the source its checked archive holds
-/// (`npm_config_build_from_source`), with the worker's C toolchain.
-const LAUNCH: &str = "const {spawnSync} = require(\"node:child_process\"); \
-const {dirname} = require(\"node:path\"); \
-const run = spawnSync(\"yarn\", process.argv.slice(1), {stdio: \"inherit\", \
-env: {...process.env, npm_config_nodedir: dirname(dirname(process.execPath))}}); \
-if (run.error) { console.error(`yarn could not be started: ${run.error.message}`); process.exit(127); } \
-if (run.signal) { process.kill(process.pid, run.signal); } \
-process.exit(run.status);";
-
 pub(super) fn of(install: &Install) -> Vec<Action> {
     // What Yarn reads to install: the manifests, the lock, its settings
     // and the patches a patch: resolution applies.
@@ -90,20 +75,16 @@ pub(super) fn of(install: &Install) -> Vec<Action> {
     // longer matches the manifests and a cache that would change. Yarn
     // owns the layout and what it builds; a workspace keeps the packages
     // Yarn could not hoist in a node_modules of its own.
-    let mut offline = yarn(&["install", "--immutable", "--immutable-cache"])
-        .env("YARN_ENABLE_NETWORK", "false")
-        .env("npm_config_build_from_source", "true");
-    offline.arguments = ["node", "-e", LAUNCH]
-        .into_iter()
-        .map(String::from)
-        .chain(offline.arguments.into_iter().skip(1))
-        .collect();
-    let install = installed(install).into_iter().fold(
-        Action::new(INSTALL, offline)
-            .tool("node")
-            .tool("yarn")
-            .inputs(read.into_iter().chain([Input::output(FETCH)])),
-        |action, output| action.output(Output::optional(output)),
+    // Yarn is started by the pinned Node, so that node-gyp builds a
+    // native module offline against that Node's own headers.
+    let offline = frontseat_plugin::javascript::with_node_headers(
+        yarn(&["install", "--immutable", "--immutable-cache"]).env("YARN_ENABLE_NETWORK", "false"),
+    );
+    let install = frontseat_plugin::javascript::install_action(
+        offline,
+        &["node", "yarn"],
+        read,
+        installed(install),
     );
     vec![fetch, install]
 }

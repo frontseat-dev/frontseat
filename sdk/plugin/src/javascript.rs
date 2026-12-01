@@ -21,10 +21,11 @@ pub fn description(name: &str) -> crate::Description {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Package {
-    /// The package's name: text other than white space, as npm requires
-    /// one.
-    #[serde(deserialize_with = "named")]
-    pub name: String,
+    /// The package's name, where it says one: text other than white
+    /// space. npm requires one ([`Package::named`]); the root of a Yarn or
+    /// pnpm workspace may say none ([`Package::install_name`]).
+    #[serde(default, deserialize_with = "named")]
+    pub name: Option<String>,
     /// Its scripts, each by its name: `"test": "jest"`.
     #[serde(default)]
     pub scripts: BTreeMap<String, String>,
@@ -96,7 +97,7 @@ impl Workspaces {
 /// each of `installed`.
 pub fn installs(
     root: &str,
-    package: &Package,
+    name: &str,
     kind: &str,
     (install, installed): (&str, &[String]),
     actions: Vec<crate::Action>,
@@ -104,7 +105,7 @@ pub fn installs(
     let project = crate::Project {
         root: root.into(),
         provides: vec![crate::Provision {
-            coordinate: Some(package.installation()),
+            coordinate: Some(installation(name)),
             artifacts: installed
                 .iter()
                 .map(|output| crate::OutputRef {
@@ -114,7 +115,7 @@ pub fn installs(
                 .collect(),
             ..Default::default()
         }],
-        name: package.name.clone(),
+        name: name.into(),
         kind: kind.into(),
         manifest: crate::repository::join(root, "package.json"),
         actions,
@@ -124,6 +125,154 @@ pub fn installs(
         projects: vec![project],
         ..Default::default()
     }
+}
+
+/// How a package manager is started where it builds native modules
+/// offline: by the Node `mise.toml` pins, which tells node-gyp where that
+/// Node's own headers are (`npm_config_nodedir`), the directory above the
+/// program that runs. With no network, node-gyp could download none, nor
+/// `prebuild-install` a module built elsewhere, so a native module is
+/// built from the source its checked archive holds
+/// (`npm_config_build_from_source`), with the worker's C toolchain. The
+/// command's first argument is the package manager's program.
+pub fn with_node_headers(command: crate::Command) -> crate::Command {
+    const LAUNCH: &str = "const {spawnSync} = require(\"node:child_process\"); \
+const {dirname} = require(\"node:path\"); \
+const run = spawnSync(process.argv[1], process.argv.slice(2), {stdio: \"inherit\", \
+env: {...process.env, npm_config_nodedir: dirname(dirname(process.execPath))}}); \
+if (run.error) { console.error(`${process.argv[1]} could not be started: ${run.error.message}`); process.exit(127); } \
+if (run.signal) { process.kill(process.pid, run.signal); } \
+process.exit(run.status);";
+    let mut command = command.env("npm_config_build_from_source", "true");
+    command.arguments = ["node", "-e", LAUNCH]
+        .into_iter()
+        .map(String::from)
+        .chain(std::mem::take(&mut command.arguments))
+        .collect();
+    command
+}
+
+/// Whether the package at `root` is the root of the install of `manager`
+/// (true), or a package of one above (false); a package another manager
+/// installs is refused by that manager's name, one with npm's lock as
+/// npm's, and one no lock serves as `invalid-lock`, each saying which
+/// plugin to list. A repository installs with one of npm, Yarn and pnpm,
+/// and lists the one plugin.
+pub fn installs_at(repo: &crate::Repository, root: &str, manager: Manager) -> Result<bool, Error> {
+    use crate::repository::join;
+    let listed = manager.name();
+    match install_of(repo, root)? {
+        Some(install) if install.manager != manager => Err(installed_by_another(&install, listed)),
+        Some(install) => Ok(install.root == root),
+        None => {
+            let npm = join(root, "package-lock.json");
+            if repo.read(&npm)?.is_some() {
+                return Err(
+                    Error::not_served("npm", "this package is installed with npm")
+                        .at(npm)
+                        .help(format!(
+                            "List the npm plugin in frontseat.yaml in place of {listed}."
+                        )),
+                );
+            }
+            Err(Error::invalid(
+                "invalid-lock",
+                &join(root, "package.json"),
+                format!("no {} serves this package: none is beside it, and none above serves it", manager.lock()),
+                format!("Run `{listed} install` where the package is, or make it a package of the workspace above."),
+            ))
+        }
+    }
+}
+
+/// The root package of the install of `manager` at `root`, and the
+/// version the repository pins `manager` at; none where `root` is no
+/// such install's root (see [`installs_at`]), a package of an install
+/// above among them.
+pub fn install_root<'r>(
+    repo: &'r crate::Repository,
+    root: &str,
+    manager: Manager,
+) -> Result<Option<(Package, &'r str)>, Error> {
+    if !installs_at(repo, root, manager)? {
+        return Ok(None);
+    }
+    let path = crate::repository::join(root, "package.json");
+    let Some(package) = repo.json::<Package>(&path)?.map(|document| document.value) else {
+        return Ok(None);
+    };
+    Ok(Some((package, repo.pinned(manager.name(), &path)?)))
+}
+
+/// Refuses a package whose `packageManager` names another than the
+/// `manager` the repository pins at `pinned`, which whatever starts it
+/// would otherwise switch to.
+pub fn held_to_pin(
+    package: &Package,
+    manager: Manager,
+    pinned: &str,
+    manifest: &str,
+) -> Result<(), Error> {
+    let Some(written) = &package.package_manager else {
+        return Ok(());
+    };
+    let name = manager.name();
+    let named = written
+        .strip_prefix(&format!("{name}@"))
+        .map(|version| version.split('+').next().unwrap_or(version));
+    if named == Some(pinned) {
+        return Ok(());
+    }
+    Err(Error::invalid(
+        "invalid-package-manager",
+        manifest,
+        format!("packageManager names another package manager than the {name} mise.toml pins"),
+        format!("Write \"packageManager\": \"{name}@{pinned}\", or leave it out."),
+    ))
+}
+
+/// What a plugin that installs a workspace from its root finds at `root`,
+/// whose package is `package`: one project of the plugin's `kind`, named
+/// as [`Package::install_name`] says, whose action `install` leaves each
+/// of `installed`.
+pub fn installs_workspace(
+    root: &str,
+    package: &Package,
+    kind: &str,
+    installed: &[String],
+    actions: Vec<crate::Action>,
+) -> crate::Analysis {
+    installs(
+        root,
+        &package.install_name(root),
+        kind,
+        ("install", installed),
+        actions,
+    )
+}
+
+/// The action `install` of a workspace: `command`, run with `tools`,
+/// reading `read` and what the action `fetch` kept, and leaving each of
+/// `installed`, each optional, since a package manager writes none where
+/// there is nothing to install.
+pub fn install_action(
+    command: crate::Command,
+    tools: &[&str],
+    read: Vec<crate::Input>,
+    installed: Vec<String>,
+) -> crate::Action {
+    let action = tools
+        .iter()
+        .fold(crate::Action::new("install", command), |action, tool| {
+            action.tool(*tool)
+        })
+        .inputs(
+            read.into_iter()
+                .chain([crate::Input::output(crate::kinds::FETCH)]),
+        );
+    installed.into_iter().fold(action, |action, output| {
+        action.output(crate::Output::optional(output))
+    })
 }
 
 /// The lockfile of a Yarn install, beside the root's `package.json`.
@@ -254,26 +403,47 @@ pub fn installed_by_another(install: &Install, listed: &str) -> Error {
 /// alone as a mistake of the file, without repeating what was written.
 /// The line said is where the JSON reader stopped: the name's own where
 /// a key follows it.
-fn named<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+fn named<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
     let name = String::deserialize(deserializer)?;
     if name.trim().is_empty() {
         return Err(serde::de::Error::custom(
             "the package's name is empty: name it, as npm requires",
         ));
     }
-    Ok(name)
+    Ok(Some(name))
+}
+
+/// The installed environment of the package of a name: what the plugin
+/// that installs it provides, and a framework that runs it requires,
+/// placed at this package's own root. Its ecosystem,
+/// `javascript-install`, is the one these plugins agree on.
+pub fn installation(name: &str) -> Coordinate {
+    Coordinate {
+        ecosystem: "javascript-install".into(),
+        name: name.into(),
+    }
 }
 
 impl Package {
-    /// The installed environment of this package: what the plugin that
-    /// installs it provides, and a framework that runs it requires,
-    /// placed at this package's own root. Its ecosystem,
-    /// `javascript-install`, is the one these plugins agree on.
-    pub fn installation(&self) -> Coordinate {
-        Coordinate {
-            ecosystem: "javascript-install".into(),
-            name: self.name.clone(),
-        }
+    /// Its name, which npm requires of a package it installs or runs, or
+    /// a refusal of the manifest at `manifest` that says none.
+    pub fn named(&self, manifest: &str) -> Result<&str, Error> {
+        self.name.as_deref().ok_or_else(|| {
+            Error::invalid(
+                "invalid-json",
+                manifest,
+                "the package has no name: name it, as npm requires",
+                "Write a \"name\" in package.json.",
+            )
+        })
+    }
+
+    /// What the install of a workspace whose root is this package, at
+    /// `root`, is named: its name, or, for a root that says none, its
+    /// directory (`.` at the repository's root), as Nx names a project
+    /// that says no name.
+    pub fn install_name(&self, root: &str) -> String {
+        crate::repository::named(root, self.name.as_deref())
     }
 
     /// A dependency declared directly by the native package manifest.
@@ -323,7 +493,10 @@ mod tests {
             ))
         };
         assert_eq!(
-            package("web").map(|package| package.name).ok().as_deref(),
+            package("web")
+                .ok()
+                .and_then(|package| package.name)
+                .as_deref(),
             Some("web")
         );
         for blank in ["", " \\t\\n "] {
@@ -336,5 +509,22 @@ mod tests {
                 "{refused}"
             );
         }
+    }
+
+    /// A package that says no name is read, refused where npm requires
+    /// one, and its install named by its directory, `.` at the
+    /// repository's root; the control: one with a name is named by it.
+    #[test]
+    fn a_workspace_root_with_no_name_is_named_by_its_directory() {
+        let nameless: Package = serde_json::from_str(r#"{"private":true}"#).expect("read");
+        assert_eq!(nameless.install_name("js"), "js");
+        assert_eq!(nameless.install_name(""), ".");
+        assert_eq!(
+            nameless.named("js/package.json").map_err(|e| e.reason),
+            Err("invalid-json".to_string())
+        );
+        let named: Package = serde_json::from_str(r#"{"name":"portal"}"#).expect("read");
+        assert_eq!(named.install_name("js"), "portal");
+        assert_eq!(named.named("js/package.json").ok(), Some("portal"));
     }
 }
