@@ -2548,3 +2548,19 @@ func (spec *scenario) dotnetFixture(fixtures ...string) *Workspace {
 	}
 	return &Workspace{scenario: spec, directory: directory, at: buildtest.MountedWith(spec.TB, directory, buildtest.Options{Plugins: [][]byte{module}, Rewrites: spec.rewrites})}
 }
+
+// pnpmWorkspace is a checkout that pins Node and pnpm and lists the
+// plugins named, holding the pnpm fixture of testdata byte for byte: a
+// lock is held to what pnpm wrote.
+func (spec *scenario) pnpmWorkspace(plugins string) *Workspace {
+	spec.Helper()
+	root := spec.TB.TempDir()
+	testpins.Node(spec.TB, root)
+	testpins.Pnpm(spec.TB, root)
+	module, err := testmodule.Plugin("pnpm")
+	spec.Expect(err).NotTo(HaveOccurred())
+	w := &Workspace{scenario: spec, directory: root, at: buildtest.MountedWith(spec.TB, root, buildtest.Options{Plugins: [][]byte{module}})}
+	w.write("frontseat.yaml", "plugins: {"+plugins+"}\n")
+	spec.copied(path.Join("testdata", "pnpm"), root)
+	return w
+}

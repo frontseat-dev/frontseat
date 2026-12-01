@@ -30,6 +30,7 @@ func pluginFixtures(t *testing.T) map[string]conformance.Fixture {
 		"crossplane": crossplaneFixture(t),
 		"dotnet":     dotnetFixture(t),
 		"gib":        gibFixture(t),
+		"pnpm":       pnpmFixture(),
 		"postgres":   postgresFixture(t),
 		"npm":        npmFixture(),
 		"jest":       jestFixture(),
@@ -189,7 +190,7 @@ func fixtureSource(t testing.TB, plugin, name string) files {
 }
 func TestConformanceInventoryRejectsMissingPluginsAndMethods(t *testing.T) {
 	fixtures := pluginFixtures(t)
-	if err := conformance.ValidateFixtures([]string{"go", "backstage", "buf", "cargo", "release", "apko", "container", "crossplane", "postgres", "npm", "yarn", "jest", "github", "helm", "dotnet", "gib"}, fixtures); err != nil {
+	if err := conformance.ValidateFixtures([]string{"go", "backstage", "buf", "cargo", "release", "apko", "container", "crossplane", "postgres", "npm", "yarn", "jest", "github", "helm", "dotnet", "gib", "pnpm"}, fixtures); err != nil {
 		t.Fatal(err)
 	}
 	for _, names := range [][]string{{"go", "unregistered"}, {"unregistered"}, nil} {

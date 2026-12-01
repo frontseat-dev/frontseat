@@ -93,40 +93,19 @@ pub(super) fn read(repo: &Repository, root: &str) -> Result<Option<Install>, Err
     // of its own. A package no Yarn install serves is pnpm's, npm's, or no
     // one's: a repository installs with one of npm, Yarn and pnpm, and
     // lists the one plugin.
-    use frontseat_plugin::javascript::{install_of, installed_by_another, Manager};
-    match install_of(repo, root)? {
-        Some(install) if install.manager != Manager::Yarn => {
-            return Err(installed_by_another(&install, "yarn"));
-        }
-        Some(install) if install.root == root => {}
-        Some(_) => return Ok(None),
-        None => {
-            let npm = join(root, "package-lock.json");
-            if repo.read(&npm)?.is_some() {
-                return Err(not_served(
-                    "npm",
-                    &npm,
-                    "this package is installed with npm",
-                    "List the npm plugin in frontseat.yaml in place of yarn.",
-                ));
-            }
-            return Err(Error::invalid(
-                "invalid-lock",
-                &join(root, "package.json"),
-                "no yarn.lock serves this package: none is beside it, and the nearest above does not list it among its workspaces",
-                "Run `yarn install` where the package is, or list it among the workspaces of the root above.",
-            ));
-        }
-    }
+    let Some((package, yarn)) = frontseat_plugin::javascript::install_root(
+        repo,
+        root,
+        frontseat_plugin::javascript::Manager::Yarn,
+    )?
+    else {
+        return Ok(None);
+    };
+    let path = join(root, "package.json");
     let lock = join(root, YARN_LOCK);
     let Some(text) = repo.read(&lock)? else {
         return Ok(None);
     };
-    let path = join(root, "package.json");
-    let Some(package) = repo.json::<Package>(&path)?.map(|document| document.value) else {
-        return Ok(None);
-    };
-    let yarn = repo.pinned("yarn", &path)?;
     if yarn.starts_with("1.") {
         return Err(not_served(
             "yarn-classic",
@@ -151,21 +130,12 @@ pub(super) fn read(repo: &Repository, root: &str) -> Result<Option<Install>, Err
             "Pin Yarn 4.18.1 or later in mise.toml.",
         ));
     }
-    if let Some(manager) = &package.package_manager {
-        // Yarn itself is pinned in mise.toml. A packageManager that names
-        // another would be run by whatever starts Yarn otherwise.
-        let named = manager
-            .strip_prefix("yarn@")
-            .map(|version| version.split('+').next().unwrap_or(version));
-        if named != Some(yarn) {
-            return Err(Error::invalid(
-                "invalid-package-manager",
-                &path,
-                "packageManager names another package manager than the Yarn mise.toml pins",
-                format!("Write \"packageManager\": \"yarn@{yarn}\", or leave it out."),
-            ));
-        }
-    }
+    frontseat_plugin::javascript::held_to_pin(
+        &package,
+        frontseat_plugin::javascript::Manager::Yarn,
+        yarn,
+        &path,
+    )?;
     let text = String::from_utf8(text).map_err(|_| {
         Error::invalid(
             "invalid-lock",
@@ -281,4 +251,39 @@ fn hooks(package: &Package, manifest: &str) -> Result<(), Error> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::plugin::tests::workspace;
+    use frontseat_plugin::prelude::*;
+    use frontseat_plugin_test::{Files, TestHost, TestPlugin};
+
+    /// A workspace's root that says no name is installed all the same,
+    /// named by its directory, as Nx names a project that says none; the
+    /// control: a root with a name is named by it.
+    #[test]
+    fn a_root_with_no_name_is_named_by_its_directory() {
+        let plugin = TestPlugin::new(crate::served());
+        let context = plugin.context(Profile::Development).tool("yarn", "4.19.0");
+        let name = |files: Files| {
+            let projects = plugin
+                .analyze(&TestHost::new(files), &context, &["js"])
+                .projects();
+            let provided = projects[0].provides[0]
+                .coordinate
+                .clone()
+                .expect("a coordinate");
+            (projects[0].name.clone(), provided.name)
+        };
+        let nameless = workspace().with(
+            "js/package.json",
+            r#"{"private":true,"workspaces":["packages/*"]}"#,
+        );
+        assert_eq!(name(nameless), ("js".to_string(), "js".to_string()));
+        assert_eq!(
+            name(workspace()),
+            ("portal".to_string(), "portal".to_string())
+        );
+    }
 }

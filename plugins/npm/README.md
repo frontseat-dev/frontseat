@@ -56,8 +56,8 @@ lockfile above it, a workspace the root's `package.json` lists (Yarn) or
 any package (pnpm, whose `pnpm-workspace.yaml` is not read: YAML costs
 every call), is refused by that manager's name
 (`yarn-not-served`, `pnpm-not-served`, at its lockfile), saying which
-plugin to list in place of npm (`plugins/yarn`; no pnpm plugin is built yet).
-A pnpm adapter, private registries, npm workspaces and generated application
+plugin to list in place of npm (`plugins/yarn`, `plugins/pnpm`).
+Private registries, npm workspaces and generated application
 builds remain unimplemented. See `plugins/jest/README.md` for tests.
 
 ## Options

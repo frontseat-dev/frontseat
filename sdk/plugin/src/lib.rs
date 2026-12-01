@@ -91,6 +91,7 @@ pub mod kinds;
 pub mod placeholders;
 pub mod prelude;
 pub mod repository;
+pub mod suite;
 pub use contract::{Description, Error, Plan, Plugin, PluginOption, Printed, Value};
 pub use repository::{Evaluation, Host, Repository};
 
