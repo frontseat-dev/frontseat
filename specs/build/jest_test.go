@@ -172,3 +172,23 @@ func TestNpmRefusesARegistryArchiveWhoseBytesDifferFromTheCommittedLock(t *testi
 	spec.Expect(refused.printed(label)).To(ContainSubstring("EINTEGRITY"))
 	spec.Expect(refused.outcomeOf("//web:jest.test")).To(Equal("skipped"))
 }
+
+// Jest test atoms / npm installs a package that names npm as its package manager, as npm itself does, and refuses one that names another.
+func TestNpmInstallsAPackageThatNamesNpmAsItsPackageManager(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	workspace := spec.jestWorkspace()
+	package_ := workspace.file("web/package.json")
+	// As ng new writes it: npm, at a version other than the one pinned
+	// Node brings, which npm reads nothing of.
+	workspace.write("web/package.json", strings.Replace(package_, `"private": true,`, `"private": true, "packageManager": "npm@10.9.2",`, 1))
+	installed := workspace.build(of("//web:jest.test"))
+	spec.Expect(installed.says()).To(BeEmpty())
+	spec.Expect(installed.outcome()).To(Equal("SUCCESS"), "%s\n%s", installed.diagnostics(), installed.printed("//web:npm.install"))
+
+	// The control: another manager named, the package is refused by name.
+	workspace.write("web/package.json", strings.Replace(package_, `"private": true,`, `"private": true, "packageManager": "yarn@4.19.0",`, 1))
+	refused := workspace.build(of("//web:npm.install"))
+	spec.Expect(refused.says()).To(ContainSubstring("is not npm, which is the one served"))
+}

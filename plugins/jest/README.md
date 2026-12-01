@@ -32,8 +32,9 @@ refuses a test script that is not `jest`, or that passes arguments
 (`invalid-manifest`), and a `package.json` whose name is missing, empty or
 blank (`invalid-json`). Valid and not run yet, and refused `UNIMPLEMENTED` by
 name: pretest/posttest hooks (`test-hooks-not-served`), npm workspaces
-(`workspaces-not-served`) and an explicit `packageManager` selection
-(`package-manager-not-served`). pnpm, Yarn, JUnit and Playwright adapters and
+(`workspaces-not-served`) and a `packageManager` that names another
+manager than npm (`package-manager-not-served`); one that names npm is
+npm's. pnpm, Yarn, JUnit and Playwright adapters and
 smaller Jest pieces remain unimplemented.
 
 ## Options

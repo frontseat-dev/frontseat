@@ -32,11 +32,16 @@ and Frontseat's archive download contract does not yet support npm's SHA-512
 tarball handoff. This costs extraction twice and invalidates acquisition when
 the lock changes.
 
+A `packageManager` that names npm, at whatever version (`npm@11.19.1`, as
+`ng new` writes it), is npm's: the npm the pinned Node brings installs the
+package, and reads nothing of the field, as npm itself does; only Corepack
+holds a package to it.
+
 The first adapter accepts npm v3 locks of SHA-512-locked archives from
 `registry.npmjs.org`. What npm reads and the plugin does not build yet is
 refused `UNIMPLEMENTED`, each by its own reason: npm workspaces
-(`workspaces-not-served`), a `packageManager` selection
-(`package-manager-not-served`), root install hooks
+(`workspaces-not-served`), a `packageManager` that names another manager
+than npm (`package-manager-not-served`), root install hooks
 (`install-hooks-not-served`), a shrinkwrap (`shrinkwrap-not-served`), a
 package Yarn or pnpm installs (`yarn-not-served`, `pnpm-not-served`),
 `.npmrc`

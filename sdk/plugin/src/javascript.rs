@@ -746,25 +746,39 @@ impl Package {
         self.dependencies.contains_key(name) || self.dev_dependencies.contains_key(name)
     }
 
+    /// Refuses, by name (`package-manager-not-served`), a package whose
+    /// `packageManager` names another manager than npm: one that names
+    /// npm, at whatever version, is npm's, run by the npm the pinned Node
+    /// brings, which reads nothing of the field, as npm itself does (only
+    /// Corepack holds a package to it).
+    pub fn managed_by_npm(&self, manifest: &str) -> Result<(), Error> {
+        let npm = self
+            .package_manager
+            .as_deref()
+            .is_none_or(|manager| manager == "npm" || manager.starts_with("npm@"));
+        if npm {
+            return Ok(());
+        }
+        Err(Error::not_served(
+            "package-manager",
+            "the packageManager the package names is not npm, which is the one served",
+        )
+        .at(manifest)
+        .help("Name npm in packageManager, or leave it out: the npm pinned Node brings runs the package."))
+    }
+
     /// The command that runs one of its scripts with arguments, as its
     /// package manager runs it, keeping the script's environment and the
-    /// package's own programs; or a refusal where it names a package
-    /// manager, since npm, which pinned Node brings, is the only one
-    /// served.
+    /// package's own programs; or a refusal where it names another
+    /// package manager than npm ([`Package::managed_by_npm`]), since npm,
+    /// which pinned Node brings, is the only one served.
     pub fn script(
         &self,
         manifest: &str,
         name: &str,
         arguments: &[&str],
     ) -> Result<Vec<String>, Error> {
-        if self.package_manager.is_some() {
-            return Err(Error::not_served(
-                "package-manager",
-                "a packageManager the package names is not served yet",
-            )
-            .at(manifest)
-            .help("Leave packageManager out: the npm pinned Node brings runs the package."));
-        }
+        self.managed_by_npm(manifest)?;
         Ok(["npm", "run", name, "--"]
             .into_iter()
             .chain(arguments.iter().copied())
