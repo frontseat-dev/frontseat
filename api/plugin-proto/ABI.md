@@ -113,7 +113,11 @@ project's own tool can say what the project is made of (MSBuild, Maven),
 `Analyze` declares an evaluation (`Action.evaluate`), always observed,
 which may cover other projects of the plugin's (`Evaluate.covers`, a
 Maven reactor) and leaves one file, an output, for its own project and
-one for each project it covers. Every action that reaches no network and
+one for each project it covers. It may be handed what its project's
+`Analyze` requires of a provider that has no evaluation and whose
+handoff its own `Analyze` actions leave (`Input.dependency`, a
+JavaScript package's installation, which runs Vite or tsdown to load
+their configuration); that is built before anything is planned. Every action that reaches no network and
 is no test given services runs at one fixed root (`Context.root`),
 recorded, and the confiner refuses to run it elsewhere, so what an
 evaluation leaves names paths beneath that root and is the same wherever

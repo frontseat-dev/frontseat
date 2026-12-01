@@ -33,6 +33,13 @@ func asBuild(action *pluginv1.Action, outputs ...*pluginv1.Output) *pluginv1.Act
 	return action
 }
 
+// asEvaluation is an action that evaluates its project, leaving file.
+func asEvaluation(action *pluginv1.Action, file string) *pluginv1.Action {
+	action.Kind = &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{}}
+	action.Outputs = []*pluginv1.Output{{Path: file}}
+	return action
+}
+
 // asTest is an observed action that tests, in CI.
 func asTest(action *pluginv1.Action) *pluginv1.Action {
 	action.Kind = &pluginv1.Action_Test{Test: &pluginv1.Test{}}
@@ -50,7 +57,7 @@ func installedFixture(name, kind string, source, absent, malformed files, reads 
 		names = append(names, action.GetName())
 	}
 	return conformance.Fixture{
-		Name: name, ABI: 27, Description: &pluginv1.DescribeResponse{Name: name, Interests: []string{"**/package.json", "!**/node_modules/**", "!**/testdata/**"}},
+		Name: name, ABI: 28, Description: &pluginv1.DescribeResponse{Name: name, Interests: []string{"**/package.json", "!**/node_modules/**", "!**/testdata/**"}},
 		Source: source, Absent: absent, Malformed: malformed, ErrorCode: "INVALID_JSON",
 		Analyze: &pluginv1.AnalyzeRequest{Context: context, Roots: []string{"app"}},
 		Projects: []*pluginv1.Project{{Root: "app", Name: "web", Kind: kind, Manifest: "app/package.json", AlwaysArranged: true,

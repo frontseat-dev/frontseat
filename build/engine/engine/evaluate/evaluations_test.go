@@ -30,8 +30,8 @@ import (
 const evaluating = "evaluating"
 
 // planning answers each plugin's analysis with the projects of its name
-// at the root it was asked about, and its Plan with what plan says of
-// the request, keeping each Plan request.
+// at the root it was asked about, its Plan with what plan says of the
+// request, keeping each Plan request, and its Arrange with no file.
 type planning struct {
 	asking
 	projects map[string][]*pluginv1.Project
@@ -47,6 +47,8 @@ func (p planning) askObserved(ctx context.Context, plugin *pluginhost.Plugin, vi
 			return path.Clean(project.GetRoot()) != path.Clean(root)
 		})
 		response.(*pluginv1.AnalyzeResponse).Analyses = []*pluginv1.Analysis{{Root: root, Projects: found}}
+	case "Arrange":
+		// What a project is handed its tool is told of by nothing more.
 	case "Plan":
 		asked := request.(*pluginv1.PlanRequest)
 		*p.asked = append(*p.asked, asked)

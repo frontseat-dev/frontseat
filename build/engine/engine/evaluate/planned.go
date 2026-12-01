@@ -259,6 +259,9 @@ func (p *planner) run(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		if err := handEvaluations(ctx, p.src, p.plugins, p.answers, p.st.assembly, fresh); err != nil {
+			return err
+		}
 		var due []plan.Action
 		for _, ref := range p.st.order {
 			if p.failed[ref] != "" {
@@ -375,7 +378,7 @@ func (p *planner) fresh() (*Evaluation, error) {
 			e.Projects[i].Provides, e.Projects[i].Requires = nil, nil
 		}
 	}
-	if err := resolve(&e); err != nil {
+	if err := resolve(&e, true); err != nil {
 		return nil, err
 	}
 	return &e, nil

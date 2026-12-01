@@ -294,6 +294,7 @@ func evaluate(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 	// evaluation as analysis left it is kept to be planned again from.
 	if out.planning != nil {
 		analyzed, kept := out.Clone(), built
+		kept.analyzed = analyzed.Projects
 		out.planning.analyzed, out.planning.assembly, out.planning.plugins = &analyzed, &kept, slices.Clone(plugins)
 	}
 	if err := assemble(ctx, src, plugins, answers, &built, labels, &out); err != nil {
@@ -311,6 +312,10 @@ type assembly struct {
 	tests   map[string][]config.TestRuntime
 	started map[entity.Ref]config.Service
 	catalog *catalog.Graph
+	// analyzed are the projects as analysis found them, where a project
+	// has evaluations: what an evaluation is handed is what its
+	// project's Analyze requires.
+	analyzed []graph.Project
 }
 
 // assemble makes of an evaluation's projects and actions what is built:
@@ -320,7 +325,7 @@ type assembly struct {
 // taken so far, and is given those of what is added.
 func assemble(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers asking, a *assembly, labels map[model.Label]bool, out *Evaluation) error {
 	var err error
-	if out.Graph, err = hand(ctx, generatedView{Source: src, generated: out.Generated}, plugins, answers, a.profile, a.pinned, out); err != nil {
+	if out.Graph, err = hand(ctx, generatedView{Source: src, generated: out.Generated}, plugins, answers, a, out); err != nil {
 		return err
 	}
 	// Consumer manifests and catalog configuration are protected too, including
@@ -333,13 +338,18 @@ func assemble(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 	if err := testRuntimes(out, a.tests, a.pinned); err != nil {
 		return err
 	}
-	if err := resolve(out); err != nil {
+	// Until each project is planned, what reads an action of a project an
+	// evaluation covers waits for its Plan, which declares that action.
+	if err := resolve(out, a.analyzed == nil); err != nil {
 		return err
 	}
-	if err := plan.BindProvided(out.Actions); err != nil {
+	if err := bindProvided(out); err != nil {
 		return err
 	}
 	if err := plan.BindGenerated(out.Actions, out.Generated); err != nil {
+		return err
+	}
+	if err := handedBeforePlanning(out); err != nil {
 		return err
 	}
 	out.DependsOn = dependsOn(out.Graph, out.Projects, out.Entities, out.Actions)
@@ -360,12 +370,70 @@ func assemble(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 
 // resolve resolves what each action reads of the others (plan.Resolve),
 // and what each evaluation reads of them, which is what a fetch left.
-func resolve(out *Evaluation) error {
+// Where unplanned, what a catalog file names of a project an evaluation
+// covers is left to be resolved once its Plan has declared its actions.
+func resolve(out *Evaluation, unplanned bool) error {
 	if len(out.Evaluations) == 0 {
 		return plan.Resolve(out.Actions)
 	}
 	all := slices.Concat(out.Actions, out.Evaluations)
+	var waiting map[int][]plan.Reference
+	if unplanned {
+		waiting = map[int][]plan.Reference{}
+		for i := range all {
+			kept := all[i].References[:0:0]
+			for _, ref := range all[i].References {
+				if evaluatedAt(out.Evaluations, ref) {
+					waiting[i] = append(waiting[i], ref)
+				} else {
+					kept = append(kept, ref)
+				}
+			}
+			if len(waiting[i]) > 0 {
+				all[i].References = kept
+			}
+		}
+	}
 	if err := plan.Resolve(all); err != nil {
+		return err
+	}
+	for i, refs := range waiting {
+		all[i].References = append(all[i].References, refs...)
+	}
+	out.Actions, out.Evaluations = all[:len(out.Actions):len(out.Actions)], all[len(out.Actions):]
+	return nil
+}
+
+// evaluatedAt says whether ref, written in a catalog file, names what
+// the plugin of an evaluation declares of a project the evaluation
+// covers ("plugin.name"): what its Plan may declare. A plugin names its
+// own project's actions, which its Analyze and its Plan declare alike.
+func evaluatedAt(evaluations []plan.Action, ref plan.Reference) bool {
+	for _, evaluation := range evaluations {
+		plugin := evaluation.Label.Plugin
+		if ref.Plugin != "" || !strings.HasPrefix(ref.Rest, plugin+".") {
+			continue
+		}
+		if evaluation.Label.Path == ref.Path {
+			return true
+		}
+		for _, cover := range evaluation.Declared.GetEvaluate().GetCovers() {
+			if path.Join(evaluation.Repository, cover.GetRoot()) == ref.Path {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// bindProvided schedules what each action and each evaluation is handed
+// (plan.BindProvided), among all of them.
+func bindProvided(out *Evaluation) error {
+	if len(out.Evaluations) == 0 {
+		return plan.BindProvided(out.Actions)
+	}
+	all := slices.Concat(out.Actions, out.Evaluations)
+	if err := plan.BindProvided(all); err != nil {
 		return err
 	}
 	out.Actions, out.Evaluations = all[:len(out.Actions):len(out.Actions)], all[len(out.Actions):]
@@ -646,7 +714,28 @@ func tools(ctx context.Context, repository string, files config.Reader) (map[str
 // provide and its own does not, and a project that would be handed one
 // coordinate twice or what it provides itself are a *model.Mistake. It
 // returns what provides what.
-func hand(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers asking, profile typev1.Profile, pinned map[string]map[string]string, out *Evaluation) (*graph.Graph, error) {
+func hand(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers asking, a *assembly, out *Evaluation) (*graph.Graph, error) {
+	return handFrom(ctx, src, plugins, answers, a, out, 0)
+}
+
+// handEvaluations is hand of the evaluations alone: what a round of
+// planning runs, before its actions are known (Evaluate).
+func handEvaluations(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers asking, a *assembly, out *Evaluation) error {
+	if _, err := handFrom(ctx, src, plugins, answers, a, out, len(out.Actions)); err != nil {
+		return err
+	}
+	if err := bindProvided(out); err != nil {
+		return err
+	}
+	return handedBeforePlanning(out)
+}
+
+// handFrom is hand of the actions and evaluations numbered from first,
+// the actions first and the evaluations after them. An evaluation is
+// handed what its project's Analyze requires, of the projects as
+// analysis found them (assembly.analyzed), whatever its Plan says since.
+func handFrom(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers asking, a *assembly, out *Evaluation, first int) (*graph.Graph, error) {
+	profile, pinned := a.profile, a.pinned
 	resolved, err := graph.Resolve(out.Projects)
 	if err != nil {
 		return nil, err
@@ -654,6 +743,16 @@ func hand(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers
 	projects := map[model.ProjectRef]graph.Project{}
 	for _, project := range out.Projects {
 		projects[project.Ref()] = project
+	}
+	analyzedGraph, analyzedProjects := resolved, projects
+	if a.analyzed != nil {
+		if analyzedGraph, err = graph.Resolve(a.analyzed); err != nil {
+			return nil, err
+		}
+		analyzedProjects = map[model.ProjectRef]graph.Project{}
+		for _, project := range a.analyzed {
+			analyzedProjects[project.Ref()] = project
+		}
 	}
 	// Actions of a project that were handed the same things are arranged
 	// together: the plugin is asked once for them.
@@ -668,14 +767,28 @@ func hand(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers
 	}
 	var order []arrangementKey
 	together := map[arrangementKey]*arranging{}
-	for i, action := range out.Actions {
-		project := projects[model.NewProjectRef(action.Repository, action.ProjectRoot, action.Label.Plugin)]
+	// An evaluation is handed what its project's Analyze requires, as an
+	// action is (handedBeforePlanning holds what it is handed): it is
+	// numbered after the actions.
+	at := func(i int) *plan.Action {
+		if i < len(out.Actions) {
+			return &out.Actions[i]
+		}
+		return &out.Evaluations[i-len(out.Actions)]
+	}
+	for i := first; i < len(out.Actions)+len(out.Evaluations); i++ {
+		action := *at(i)
+		inGraph, of := resolved, projects
+		if i >= len(out.Actions) {
+			inGraph, of = analyzedGraph, analyzedProjects
+		}
+		project := of[model.NewProjectRef(action.Repository, action.ProjectRoot, action.Label.Plugin)]
 		dependencies := pluginhost.Dependencies(action.Declared.GetInputs())
 		if len(dependencies) == 0 {
 			continue
 		}
 		var handed []*pluginv1.Handoff
-		selections, err := selectedHandoffs(resolved, project, dependencies)
+		selections, err := selectedHandoffs(inGraph, project, dependencies)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", action.Label, err)
 		}
@@ -692,7 +805,7 @@ func hand(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers
 			for _, produced := range each.Provide.Artifacts {
 				artifacts = append(artifacts, plan.Read{From: model.Label{Path: each.From.Path(), Plugin: each.From.Plugin, Name: produced.Action}, Repository: each.From.Repository, ProjectRoot: each.From.Root, Output: produced.Output, Optional: produced.Optional})
 			}
-			out.Actions[i].Handed = append(out.Actions[i].Handed, plan.Handed{
+			at(i).Handed = append(at(i).Handed, plan.Handed{
 				Repository: each.From.Repository,
 				Root:       each.From.Root,
 				Patterns:   each.Provide.Sources,
@@ -709,7 +822,7 @@ func hand(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers
 		if len(handed) == 0 && !project.AlwaysArranged {
 			continue
 		}
-		if err := plan.CheckHanded(out.Actions[i]); err != nil {
+		if err := plan.CheckHanded(*at(i)); err != nil {
 			return nil, err
 		}
 		encoded, err := proto.Marshal(&pluginv1.ArrangeRequest{Handed: handed})
@@ -744,7 +857,7 @@ func hand(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers
 			Handed:  group.handed,
 		}
 		for _, i := range group.actions {
-			requests[n].Actions = append(requests[n].Actions, out.Actions[i].Name())
+			requests[n].Actions = append(requests[n].Actions, at(i).Name())
 		}
 	}
 	failed := make([]error, len(order))
@@ -774,7 +887,7 @@ func hand(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers
 		}
 		for _, i := range group.actions {
 			for _, file := range answered[n].GetFiles() {
-				out.Actions[i].Arranged = append(out.Actions[i].Arranged, plan.Arranged{Path: file.GetPath(), Content: file.GetContent(), Executable: file.GetExecutable()})
+				at(i).Arranged = append(at(i).Arranged, plan.Arranged{Path: file.GetPath(), Content: file.GetContent(), Executable: file.GetExecutable()})
 			}
 		}
 	}

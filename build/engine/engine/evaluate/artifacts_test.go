@@ -28,7 +28,7 @@ func TestProvidedArtifactsUseTheExistingGraphAndRootPlacement(t *testing.T) {
 				{Label: model.Label{Path: provider.Path(), Plugin: "prepare", Name: "install"}, Repository: tc.repo, ProjectRoot: tc.root, Declared: &pluginv1.Action{Name: "install"}},
 				{Label: model.Label{Path: "app", Plugin: "framework", Name: "test"}, ProjectRoot: "app", Declared: &pluginv1.Action{Name: "test", Inputs: append([]*pluginv1.Input{}, pluginhosttest.AllDependencies("{root}"))}},
 			}}
-			_, err := hand(t.Context(), nil, nil, nil, typev1.Profile_PROFILE_DEVELOPMENT, nil, &out)
+			_, err := hand(t.Context(), nil, nil, nil, &assembly{profile: typev1.Profile_PROFILE_DEVELOPMENT}, &out)
 			if tc.refused {
 				if err == nil || !strings.Contains(err.Error(), "another repository") {
 					t.Fatalf("foreign root: %v", err)
