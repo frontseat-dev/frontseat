@@ -59,7 +59,7 @@ snapshots:
 `
 
 func pnpmContext() *pluginv1.Context {
-	return &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT, Tools: map[string]string{"pnpm": "10.34.9"}}
+	return &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT, Tools: map[string]string{"pnpm": "11.29.0"}}
 }
 
 func pnpmSource() files {
