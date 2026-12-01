@@ -395,6 +395,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "frontseat-plugin-tsdown"
+version = "0.0.0"
+dependencies = [
+ "frontseat-plugin",
+ "frontseat-plugin-test",
+]
+
+[[package]]
 name = "frontseat-plugin-typescript"
 version = "0.0.0"
 dependencies = [
