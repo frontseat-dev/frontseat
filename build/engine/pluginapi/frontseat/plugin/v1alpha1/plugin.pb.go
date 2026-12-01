@@ -2555,9 +2555,25 @@ func (x *Publish) GetEnvironment() []string {
 // repository (Input.repository), which it must name, and what a fetch
 // or a shared fetch of the repository left (Input.output names it),
 // which runs before it; and it is kept by what it was seen to read of
-// them, so it runs again only where that changed. It is given nothing
-// else another action leaves, no generated file and no dependency input:
-// each would have a build run before the workspace is planned.
+// them, so it runs again only where that changed.
+//
+// It may also be given what its project is handed by a provider whose
+// tool the evaluation runs (Input.dependency, of one coordinate its
+// project's Analyze requires): a JavaScript package's installation, from
+// which Vite or tsdown is run to load its configuration, as Nx loads a
+// Vite configuration to learn where it writes. The provider is a project
+// of the same repository, of a plugin that declares no evaluation for
+// it, and what it hands over is left by actions its Analyze declared,
+// none of them reading a generated file or what another project is
+// handed: what is handed is built before the workspace is planned, and
+// so is known without planning anything. A requirement that no such
+// provider answers, one of another repository's, and one that is
+// outside, are refused by name; the requirement is Analyze's, which the
+// project's Plan answers anew, as for any requirement. What the
+// evaluation is handed is placed as for any action (DependencyInput.into)
+// and arranged (Arrange) as for any action. It is given nothing else
+// another action leaves and no generated file: each would have a build of
+// the workspace run before it is planned.
 //
 // It traverses everything that decides its project's closure, so that
 // what it was seen to read is all a change to its closure can touch: an
@@ -2837,6 +2853,8 @@ type Input_Output struct {
 
 type Input_Dependency struct {
 	// Dependency selects the handoffs of declared project requirements.
+	// An evaluation is given one only of a requirement its project's
+	// Analyze declares, of a provider built before planning (Evaluate).
 	Dependency *DependencyInput `protobuf:"bytes,4,opt,name=dependency,proto3,oneof"`
 }
 

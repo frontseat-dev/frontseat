@@ -80,8 +80,9 @@ func checkObserved(action *pluginv1.Action) error {
 }
 
 // checkEvaluation holds an evaluation to what one is: given the whole
-// repository and what a fetch of its project left, and nothing else
-// another action leaves nor anything its project is handed; leaving one
+// repository, what a fetch of its project left and what one coordinate
+// its project requires hands, and nothing else another action leaves;
+// leaving one
 // file beneath its project that it is sure to leave for its own
 // project, and one for each other project it covers, each covered once.
 // Whether a covered project is one the plugin found is known once every
@@ -96,7 +97,12 @@ func checkEvaluation(project *pluginv1.Project, action *pluginv1.Action) error {
 		case *pluginv1.Input_Repository:
 			given = true
 		case *pluginv1.Input_Dependency:
-			return fmt.Errorf("%s reads what its project is handed: an evaluation is given the repository and what a fetch left", what)
+			// What a provider built before planning hands (Evaluate), by
+			// one coordinate: which provider it is the host knows once
+			// every project is found.
+			if kind.Dependency.GetCoordinate() == nil {
+				return fmt.Errorf("%s reads all its project is handed: an evaluation is handed what one coordinate its project requires names", what)
+			}
 		case *pluginv1.Input_Output:
 			if leaver := leaverOf(project, kind.Output); leaver != nil && leaver.GetFetch() == nil && leaver.GetSharedFetch() == nil {
 				return fmt.Errorf("%s reads what %s leaves: an evaluation is given the repository and what a fetch left", what, leaver.GetName())

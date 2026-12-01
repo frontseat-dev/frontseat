@@ -44,7 +44,7 @@ func TestTypedInputsSelectOnlyTheDependencyTheirActionReads(t *testing.T) {
 		action("test", `[{"dependency":{"coordinate":{"ecosystem":"wasm","name":"fixture"},"into":"runtime/{name}"}}]`),
 		action("lint", `[{"dependency":{"all":{},"into":"all/{name}"}}]`),
 	}}
-	if _, err := hand(t.Context(), nil, nil, nil, typev1.Profile_PROFILE_DEVELOPMENT, nil, &out); err != nil {
+	if _, err := hand(t.Context(), nil, nil, nil, &assembly{profile: typev1.Profile_PROFILE_DEVELOPMENT}, &out); err != nil {
 		t.Fatal(err)
 	}
 	if err := plan.BindProvided(out.Actions); err != nil {
