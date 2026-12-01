@@ -712,8 +712,9 @@ func (g *Grid) rootAt(ctx context.Context, action exec.Action, depth int) (diges
 		inputs.VirtualInputs = append(inputs.VirtualInputs, &command.VirtualInput{Path: at, Contents: action.Written[at].Content, IsExecutable: action.Written[at].Executable})
 	}
 	// Where its command runs is there whether or not an input is: a worker
-	// makes no directory of the root's for it.
-	if action.WorkingDirectory != "" {
+	// makes no directory of the root's for it. Where what is held is
+	// there, or above it, that is what is there.
+	if action.WorkingDirectory != "" && !beneathPlaced(action, action.WorkingDirectory) {
 		inputs.VirtualInputs = append(inputs.VirtualInputs, &command.VirtualInput{Path: action.WorkingDirectory, IsEmptyDirectory: true})
 	}
 	files := g.files
@@ -781,6 +782,21 @@ func (g *Grid) rootAt(ctx context.Context, action exec.Action, depth int) (diges
 		return digest.Digest{}, nil, err
 	}
 	return entry.Digest, append(append(blobs, made.entries...), entry), nil
+}
+
+// beneathPlaced says whether at is, or is beneath, a path where the root
+// places what the grid holds, a copy or a prepared root.
+func beneathPlaced(action exec.Action, at string) bool {
+	at = path.Clean(at)
+	for _, places := range [][]string{keys(action.Held), keys(action.Copies), keys(action.Prepared)} {
+		for _, place := range places {
+			place = path.Clean(place)
+			if at == place || strings.HasPrefix(at, place+"/") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // held answers what a file holds from what an action's files held when

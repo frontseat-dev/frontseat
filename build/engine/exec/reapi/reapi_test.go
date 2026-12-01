@@ -139,8 +139,10 @@ func TestAnActionThatFailsIsAResult(t *testing.T) {
 	}
 }
 
-func TestADirectoryAnActionLeftIsATreeOfTheNext(t *testing.T) {
-	grid := dial(t)
+// leftATool runs an action that leaves a directory, out/bin/tool, and
+// returns what the grid holds of it.
+func leftATool(t *testing.T, grid confining) exec.Held {
+	t.Helper()
 	makes := shell(root(t, map[string]string{}), "mkdir -p out/bin && cp nonce out/bin/tool")
 	makes.Outputs = []string{"out"}
 	made, err := grid.Execute(context.Background(), makes)
@@ -148,9 +150,15 @@ func TestADirectoryAnActionLeftIsATreeOfTheNext(t *testing.T) {
 		t.Fatal(err)
 	}
 	tree, ok := made.Outputs["out"]
-	if !ok {
+	if !ok || !tree.Directory {
 		t.Fatalf("outputs = %v, stderr %s", made.Outputs, made.Stderr)
 	}
+	return tree
+}
+
+func TestADirectoryAnActionLeftIsATreeOfTheNext(t *testing.T) {
+	grid := dial(t)
+	tree := leftATool(t, grid)
 
 	dir := root(t, map[string]string{"src/main.txt": "source\n"})
 	uses := shell(dir, "cat src/main.txt && test -s .tools/kept/bin/tool && echo found the tool")
@@ -174,6 +182,20 @@ func TestWhatAnActionLeftSitsBesideTheInputsOfTheNext(t *testing.T) {
 	uses := shell(dir, "cat src/main.txt src/deep/other.txt && test -s src/made/bin/tool && test -s src/deep/word.txt && echo found both")
 	uses.Held = map[string]exec.Held{"src/made": made.Outputs["out"], "src/deep/word.txt": made.Outputs["word.txt"]}
 	succeedsSaying(t, grid, uses, "found both")
+}
+
+// An action may run in a directory another action left, or beneath one:
+// what is held there is where its command runs, and no empty directory
+// the root makes for it sits in its way.
+func TestAnActionRunsInADirectoryAnotherActionLeft(t *testing.T) {
+	grid := dial(t)
+	tree := leftATool(t, grid)
+	for _, at := range []string{"src/made", "src/made/bin"} {
+		uses := shell(root(t, map[string]string{"src/main.txt": "source\n"}), "test -s ./bin/tool -o -s ./tool && echo ran where it was left")
+		uses.Held = map[string]exec.Held{"src/made": tree}
+		uses.WorkingDirectory = at
+		succeedsSaying(t, grid, uses, "ran where it was left")
+	}
 }
 
 func TestWhatIsHeldDoesNotSitWhereAnInputDoes(t *testing.T) {
