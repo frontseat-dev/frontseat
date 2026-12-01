@@ -128,6 +128,7 @@ spec:
     - ./plugins/release/catalog-info.yaml
     - ./plugins/typescript/catalog-info.yaml
     - ./plugins/esbuild/catalog-info.yaml
+    - ./plugins/tsdown/catalog-info.yaml
     - ./sdk/go/catalog-info.yaml
     - ./sdk/plugin/catalog-info.yaml
     - ./sdk/plugin-test/catalog-info.yaml
