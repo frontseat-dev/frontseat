@@ -33,9 +33,18 @@ pub(crate) fn sdks() -> String {
     format!("{KEPT}/sdks/")
 }
 
-/// What the packages fetch leaves: the project's packages folder.
-pub(crate) fn packages() -> String {
-    format!("{KEPT}/packages/")
+/// What a fetch of packages leaves: a folder of packages of its own,
+/// one for each set of sources its project's restore graph reads, the
+/// project's own the first.
+pub(crate) fn packages(group: usize) -> String {
+    format!("{KEPT}/packages/{group}/")
+}
+
+/// The packages folder an offline restore extracts into: the action's
+/// own, which a restore whose packages are all in the folders fetched
+/// leaves empty.
+fn restored() -> String {
+    format!("{KEPT}/restored")
 }
 
 /// The file the restore graph's evaluation leaves.
@@ -43,13 +52,27 @@ pub(crate) fn restore_graph() -> String {
     format!("{KEPT}/restore.json")
 }
 
-/// The file the build's evaluation leaves: in the project's own
-/// directory, as MSBuild writes what it was asked into a directory that is
-/// there, and fails where none is (`-getResultOutputFile`); a project
-/// that has no package to fetch has nothing of the plugin's beneath it
-/// before.
-pub(crate) fn evaluation() -> String {
-    format!("{KEPT}.evaluation.json")
+/// The file the build's evaluation of a framework leaves: in the
+/// project's own directory, as MSBuild writes what it was asked into a
+/// directory that is there, and fails where none is
+/// (`-getResultOutputFile`); a project that has no package to fetch has
+/// nothing of the plugin's beneath it before. A project of one framework
+/// has one, whichever way it names it.
+pub(crate) fn evaluation(framework: Option<&str>) -> String {
+    match framework {
+        Some(framework) => format!("{KEPT}.evaluation.{framework}.json"),
+        None => format!("{KEPT}.evaluation.json"),
+    }
+}
+
+/// An action's name for a framework of a project: the kind alone where
+/// the project builds for one, a piece of it for each where it builds for
+/// several.
+pub(crate) fn named(kind: &str, framework: Option<&str>) -> String {
+    match framework {
+        Some(framework) => format!("{kind}/{framework}"),
+        None => kind.to_string(),
+    }
 }
 
 /// The configuration a profile builds: Debug to develop, Release for
@@ -78,39 +101,86 @@ fn quiet(command: Command) -> Command {
         .env("NUGET_CERT_REVOCATION_MODE", "offline")
 }
 
-/// The same command, offline, for a command that runs MSBuild: the
-/// packages folder at `folder`, beneath the root, is NuGet's packages
-/// folder and its only source, and what is restored is held to each
-/// project's lock. These are global properties (`-p:`), which no project
-/// file, Directory.Build.props or response file sets otherwise; the
-/// compiler runs in the build's own process.
+/// What a project's fetches left, each a folder of packages beneath it:
+/// the folders, and the fetches that left them.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Fetched {
+    pub(crate) folders: Vec<String>,
+    pub(crate) fetches: Vec<String>,
+    /// The folders of the repository, relative to it, that another
+    /// project's sources name: read where they are, as NuGet reads a
+    /// local source, since a fetch can name none of them.
+    pub(crate) sources: Vec<String>,
+}
+
+/// The same command, offline, for a command that runs MSBuild: what was
+/// fetched is NuGet's fallback folders, which it reads in place, and no
+/// source is reached but the folders of the repository another project's
+/// sources name; what is restored is held to each project's lock.
+/// These are global properties (`-p:`), which no project file,
+/// Directory.Build.props or response file sets otherwise; the compiler
+/// runs in the build's own process.
 ///
 /// No apphost is written beside a program: the SDK writes one through
 /// memory it maps by shm_open, beneath /dev/shm, which the confiner gives
 /// an action no write to, and the build fails (MSB4018, "Access to the
 /// path is denied"). A test runs its program with `dotnet exec` instead.
-fn offline(mut command: Command, folder: &str) -> Command {
+fn offline(mut command: Command, at: &At, fetched: &Fetched) -> Command {
+    let restored = at.root(&restored());
+    // The sources: the folders of the repository another project's
+    // sources name, where there are any, else the restore's own folder,
+    // which names no source of the repository's configuration and is
+    // read for nothing. A property's value names several apart by ";",
+    // which MSBuild's command line takes for another property unescaped.
+    let mut sources: Vec<String> = fetched
+        .sources
+        .iter()
+        .map(|folder| join(at.top, folder))
+        .collect();
+    if sources.is_empty() {
+        sources.push(restored.clone());
+    }
     command.arguments.extend([
-        format!("-p:RestorePackagesPath={folder}"),
-        format!("-p:RestoreSources={folder}"),
+        format!("-p:RestorePackagesPath={restored}"),
+        format!("-p:RestoreSources={}", sources.join("%3B")),
         "-p:RestoreLockedMode=true".to_string(),
         "-p:UseSharedCompilation=false".to_string(),
         "-p:UseAppHost=false".to_string(),
     ]);
-    held(command, folder)
+    if !fetched.folders.is_empty() {
+        let folders: Vec<String> = fetched.folders.iter().map(|f| at.root(f)).collect();
+        command
+            .arguments
+            .push(format!("-p:RestoreFallbackFolders={}", folders.join("%3B")));
+    }
+    held(command, at, fetched)
 }
 
 /// The same command, told where the packages are: NuGet, and the SDK
-/// resolver MSBuild finds a NuGet SDK by, read the packages folder from
-/// the environment.
-fn held(command: Command, folder: &str) -> Command {
-    quiet(command).env("NUGET_PACKAGES", folder)
+/// resolver MSBuild finds a NuGet SDK by, read its packages folder and
+/// its fallback folders from the environment.
+fn held(command: Command, at: &At, fetched: &Fetched) -> Command {
+    let folders: Vec<String> = fetched.folders.iter().map(|f| at.root(f)).collect();
+    let command = quiet(command).env("NUGET_PACKAGES", at.root(&restored()));
+    if folders.is_empty() {
+        command
+    } else {
+        command.env("NUGET_FALLBACK_PACKAGES", folders.join(";"))
+    }
 }
 
-/// Where a folder the plugin keeps beneath a project is, beneath the
-/// grid's root, as an action held to the root names it.
-fn at_root(repo: &Repository, root: &str, kept: &str) -> String {
-    join(repo.root(), &join(root, kept.trim_end_matches('/')))
+/// A project as an action held to the grid's root names what is beneath
+/// it.
+pub(crate) struct At<'a> {
+    pub(crate) top: &'a str,
+    pub(crate) project: &'a str,
+}
+
+impl At<'_> {
+    /// Where something beneath the project is, beneath the root.
+    fn root(&self, kept: &str) -> String {
+        join(self.top, &join(self.project, kept.trim_end_matches('/')))
+    }
 }
 
 /// The file name of a project's file, which every command names.
@@ -131,18 +201,45 @@ pub(crate) fn fetch_sdks(sdks: &BTreeSet<crate::project::Sdk>, sources: &[String
     )
 }
 
-/// The fetch of every package restoring the project brings: each its
-/// lock pins, of it and of every project it references, each package an
-/// SDK the project imports reads, and each one MSBuild asks to download
-/// whole (`PackageDownload`), named exactly by the restore graph its
-/// evaluation said.
-pub(crate) fn fetch_packages(packages: &BTreeSet<String>, inputs: &[String]) -> Action {
-    download(
-        FETCH_PACKAGES,
-        packages.iter().cloned(),
-        &self::packages(),
-        inputs,
-    )
+/// A fetch of packages restoring the project brings: those of the
+/// projects of its restore graph that read one set of sources, each its
+/// lock pins and each one MSBuild asks to download whole
+/// (`PackageDownload`), named exactly by the restore graph its evaluation
+/// said. The project's own set is read as NuGet reads it, from the
+/// configuration files above the project; another, as the restore graph
+/// says NuGet reads it for those projects (`-s`), since NuGet restores
+/// each project from its own sources.
+pub(crate) struct Download {
+    pub(crate) group: usize,
+    pub(crate) packages: BTreeSet<String>,
+    pub(crate) sources: Option<Vec<String>>,
+    pub(crate) inputs: Vec<String>,
+}
+
+impl Download {
+    /// The fetch's name: the project's own, and a piece for each other.
+    pub(crate) fn name(&self) -> String {
+        match self.group {
+            0 => FETCH_PACKAGES.to_string(),
+            group => format!("{FETCH_PACKAGES}/{group}"),
+        }
+    }
+}
+
+/// The fetch of a group of packages.
+pub(crate) fn fetch_packages(download: &Download) -> Action {
+    let mut action = self::download(
+        &download.name(),
+        download.packages.iter().cloned(),
+        &packages(download.group),
+        &download.inputs,
+    );
+    if let (Some(sources), Some(command)) = (&download.sources, action.command.as_mut()) {
+        for source in sources {
+            command.arguments.extend(["-s".to_string(), source.clone()]);
+        }
+    }
+    action
 }
 
 fn download(
@@ -166,14 +263,18 @@ fn download(
 
 /// The evaluation of the project's restore graph: MSBuild writes the
 /// graph NuGet would restore, every project it references among it, each
-/// with its lock, its sources and what it downloads, without restoring.
+/// with its lock, its sources, its frameworks and what it downloads,
+/// without restoring.
 pub(crate) fn evaluate_restore(
     repo: &Repository,
     root: &str,
     manifest: &str,
     fetched: bool,
 ) -> Result<Action, Error> {
-    let graph = at_root(repo, root, &restore_graph());
+    let at = At {
+        top: repo.root(),
+        project: root,
+    };
     let command = Command::new([
         DOTNET.to_string(),
         "msbuild".into(),
@@ -185,10 +286,10 @@ pub(crate) fn evaluate_restore(
         "-fl".into(),
         ERRORS_TO_STDERR.into(),
         "-t:GenerateRestoreGraphFile".into(),
-        format!("-p:RestoreGraphOutputPath={graph}"),
+        format!("-p:RestoreGraphOutputPath={}", at.root(&restore_graph())),
         format!("-p:Configuration={}", configuration(repo.profile()?)),
     ]);
-    let command = quiet(command).env("NUGET_PACKAGES", at_root(repo, root, &sdks()));
+    let command = quiet(command).env("NUGET_PACKAGES", at.root(&sdks()));
     let mut action = Action::new(EVALUATE_RESTORE, command)
         .tool(DOTNET)
         .evaluate()
@@ -200,14 +301,21 @@ pub(crate) fn evaluate_restore(
     Ok(action)
 }
 
+/// MSBuild in its own process alone: `dotnet build` and `dotnet test`
+/// ask it for a node of each processor, and MSBuild reaches a node of
+/// another process by a socket it binds beneath /tmp whatever `TMPDIR`
+/// says (`NamedPipeUtil.GetPlatformSpecificPipeName`), where an action may
+/// not write: the build waits for that node for ever. `dotnet msbuild`
+/// builds in one node already.
+const ONE_NODE: &str = "-maxCpuCount:1";
+
 /// MSBuild's file logger, told to write each error, and nothing else, to
 /// standard error.
 const ERRORS_TO_STDERR: &str = "-flp:LogFile=/dev/stderr;ErrorsOnly";
 
 /// What the build's evaluation asks MSBuild of the project once restored.
-pub(crate) const PROPERTIES: [&str; 8] = [
+pub(crate) const PROPERTIES: [&str; 7] = [
     "TargetFramework",
-    "TargetFrameworks",
     "TargetPath",
     "TargetDir",
     "BaseIntermediateOutputPath",
@@ -217,23 +325,28 @@ pub(crate) const PROPERTIES: [&str; 8] = [
 ];
 pub(crate) const ITEMS: [&str; 4] = ["ProjectReference", "Compile", "Content", "None"];
 
-/// The evaluation of the project as it builds: an offline restore, then
-/// what MSBuild says of the project as restored (its output, whether it
-/// is a test and what it references), written whole to a file.
+/// The evaluation of the project as it builds for a framework (one of
+/// its restore graph's): an offline restore, then what MSBuild says of
+/// the project restored, built for that framework (its output, whether
+/// it is a test and what it references), written whole to a file.
+/// `piece` is the framework where the project builds for several.
 pub(crate) fn evaluate_build(
     repo: &Repository,
     root: &str,
     manifest: &str,
-    fetched: bool,
+    framework: &str,
+    piece: Option<&str>,
+    fetched: &Fetched,
 ) -> Result<Action, Error> {
+    let at = At {
+        top: repo.root(),
+        project: root,
+    };
     let mut arguments: Vec<String> = vec![
         DOTNET.into(),
         "msbuild".into(),
         file_name(manifest).into(),
         "-nologo".into(),
-        // MSBuild prints what went wrong where it prints the rest; its
-        // own file logger writes the errors alone to standard error,
-        // which is what is said where an evaluation fails.
         "-fl".into(),
         ERRORS_TO_STDERR.into(),
         "-restore".into(),
@@ -241,36 +354,59 @@ pub(crate) fn evaluate_build(
         // that what follows is said of the project restored.
         "-t:GetTargetPath".into(),
         format!("-p:Configuration={}", configuration(repo.profile()?)),
+        // What MSBuild says of a framework's build: a project that names
+        // its frameworks says nothing of an output of its own.
+        format!("-p:TargetFramework={framework}"),
     ];
     arguments.extend(PROPERTIES.iter().map(|p| format!("-getProperty:{p}")));
     arguments.extend(ITEMS.iter().map(|i| format!("-getItem:{i}")));
     arguments.push(format!(
         "-getResultOutputFile:{}",
-        at_root(repo, root, &evaluation())
+        at.root(&evaluation(piece))
     ));
-    let command = offline(Command::new(arguments), &at_root(repo, root, &packages()));
-    let mut action = Action::new(EVALUATE_BUILD, command)
+    let mut command = offline(Command::new(arguments), &at, fetched);
+    restore_whole(&mut command);
+    Ok(Action::new(named(EVALUATE_BUILD, piece), command)
         .tool(DOTNET)
         .evaluate()
         .inputs([Input::whole_repository()])
-        .output(Output::required(evaluation()));
-    if fetched {
-        action = action.inputs([Input::output(FETCH_PACKAGES)]);
-    }
-    Ok(action)
+        .inputs(fetched.fetches.iter().map(Input::output))
+        .output(Output::required(evaluation(piece))))
 }
 
-/// What a project builds, as its evaluation said it: where its output and
-/// its intermediates are, beneath it, and how it tests.
+/// The restore of a command that builds one framework, told every global
+/// property but the framework (`-restoreProperty`, which MSBuild's restore
+/// takes in place of the global properties wherever one is given): NuGet
+/// restores the project whole, every framework of it, as its lock holds
+/// them, and a restore of one framework of several is refused against the
+/// lock (NU1004). The .NET SDK does the same: `dotnet build -f` restores
+/// apart, without `TargetFramework` (`RestoringCommand`'s
+/// `PropertiesToExcludeFromRestore`).
+fn restore_whole(command: &mut Command) {
+    let restored: Vec<String> = command
+        .arguments
+        .iter()
+        .filter_map(|argument| argument.strip_prefix("-p:"))
+        .filter(|property| !property.starts_with("TargetFramework="))
+        .map(|property| format!("-rp:{property}"))
+        .collect();
+    command.arguments.extend(restored);
+}
+
+/// What a project builds for a framework, as its evaluation said it:
+/// where its output and its intermediates are, beneath it, and how it
+/// tests.
 pub(crate) struct Built<'a> {
     pub(crate) manifest: &'a str,
+    pub(crate) framework: String,
+    /// The framework, where the project builds for several.
+    pub(crate) piece: Option<String>,
     pub(crate) output: String,
     pub(crate) intermediates: String,
-    /// The file MSBuild builds, relative to the project: what a test of
+    /// The file MSBuild builds, in `output`: what a test of
     /// Microsoft.Testing.Platform runs.
     pub(crate) program: String,
     pub(crate) test: Option<Runner>,
-    pub(crate) fetched: bool,
 }
 
 /// The test runner a project's tests run on: VSTest, or
@@ -281,41 +417,59 @@ pub(crate) enum Runner {
     Platform,
 }
 
-/// The project's compile and test: each observed, given the whole
-/// repository and the packages fetched. The compile builds the project
-/// and each project it references, as `dotnet build` does, restoring
-/// offline first, and leaves the project's output and intermediates; the
-/// test runs what the compile left.
+/// The project's compile and test for a framework: each observed, given
+/// the whole repository and the packages fetched. The compile builds the
+/// project for the framework, and each project it references, as `dotnet
+/// build -f` does, restoring offline first, and leaves the framework's
+/// output and the project's intermediates; the test runs what the
+/// compile left.
 ///
-/// A test of VSTest runs as `dotnet test --no-build` runs it. A test of
-/// Microsoft.Testing.Platform is its own program, which that `dotnet test`
-/// runs as `dotnet exec <program> --no-banner`, adding only how it reports
-/// back to it: a pipe beneath /tmp, which its command line names and an
-/// action may not write. So the program is run as that, and passes or
-/// fails by its own exit code, as `dotnet test` reads it. It runs in the
-/// project's directory, where `dotnet test` runs it in its output's: the
-/// host places no directory an action runs in where another action's
-/// output is held.
-pub(crate) fn built(repo: &Repository, root: &str, built: &Built) -> Result<Vec<Action>, Error> {
+/// A test of VSTest runs as `dotnet test --no-build` runs it, a run that
+/// discovers no test failing (`RunConfiguration.TreatNoTestsAsError`, as
+/// Microsoft.Testing.Platform fails one, exit code 8). A test of
+/// Microsoft.Testing.Platform is its own program, which that `dotnet
+/// test` runs as `dotnet exec <program> --no-banner` in the directory of
+/// its output, adding only how it reports back to it: a pipe beneath
+/// /tmp, which its command line names and an action may not write. So
+/// the program is run as that, and passes or fails by its own exit code,
+/// as `dotnet test` reads it.
+pub(crate) fn built(
+    repo: &Repository,
+    root: &str,
+    built: &Built,
+    fetched: &Fetched,
+) -> Result<Vec<Action>, Error> {
     let configuration = configuration(repo.profile()?);
-    let folder = at_root(repo, root, &packages());
+    let at = At {
+        top: repo.root(),
+        project: root,
+    };
     let file = file_name(built.manifest);
+    let piece = built.piece.as_deref();
     let given = |action: Action| {
-        let action = action
+        action
             .tool(DOTNET)
             .observed()
-            .inputs([Input::whole_repository()]);
-        if built.fetched {
-            action.inputs([Input::output(FETCH_PACKAGES)])
-        } else {
-            action
-        }
+            .inputs([Input::whole_repository()])
+            .inputs(fetched.fetches.iter().map(Input::output))
     };
+    let compile_name = named(kinds::COMPILE, piece);
     let compile = given(Action::new(
-        kinds::COMPILE,
+        compile_name.clone(),
         offline(
-            Command::new([DOTNET, "build", file, "-c", configuration, "-nologo"]),
-            &folder,
+            Command::new([
+                DOTNET,
+                "build",
+                file,
+                "-c",
+                configuration,
+                "-f",
+                built.framework.as_str(),
+                "-nologo",
+                ONE_NODE,
+            ]),
+            &at,
+            fetched,
         ),
     ))
     .output(Output::required(built.output.clone()))
@@ -324,7 +478,12 @@ pub(crate) fn built(repo: &Repository, root: &str, built: &Built) -> Result<Vec<
     if let Some(runner) = built.test {
         let command = match runner {
             Runner::Platform => {
-                Command::new([DOTNET, "exec", built.program.as_str(), "--no-banner"])
+                let program = built
+                    .program
+                    .rsplit_once('/')
+                    .map_or(built.program.as_str(), |(_, name)| name);
+                Command::new([DOTNET, "exec", program, "--no-banner"])
+                    .directory(built.output.trim_end_matches('/'))
             }
             Runner::VsTest => Command::new([
                 DOTNET,
@@ -333,16 +492,24 @@ pub(crate) fn built(repo: &Repository, root: &str, built: &Built) -> Result<Vec<
                 "-nologo",
                 "-c",
                 configuration,
+                "-f",
+                built.framework.as_str(),
                 "--no-build",
+                ONE_NODE,
+                "--",
+                "RunConfiguration.TreatNoTestsAsError=true",
             ]),
         };
         // A test runs what the compile left and restores nothing; a
         // program of Microsoft.Testing.Platform hands on what it does not
         // know of its command line, so neither is told more.
         actions.push(
-            given(Action::new(kinds::TEST, held(command, &folder)))
-                .inputs([Input::output(kinds::COMPILE)])
-                .test(),
+            given(Action::new(
+                named(kinds::TEST, piece),
+                held(command, &at, fetched),
+            ))
+            .inputs([Input::output(compile_name)])
+            .test(),
         );
     }
     Ok(actions)

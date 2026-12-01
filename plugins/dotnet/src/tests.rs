@@ -262,6 +262,7 @@ fn graph(projects: &[Member]) -> Vec<u8> {
                     "projectPath": at(directory, file),
                     "configFilePaths": [format!("{ROOT}/nuget.config"), format!("{ROOT}/.frontseat/home/.nuget/NuGet/NuGet.Config")],
                     "restoreLockProperties": {"restorePackagesWithLockFile": "true"},
+                    "sources": {"https://api.nuget.org/v3/index.json": {}},
                     "frameworks": {"net10.0": {"projectReferences": references}},
                 },
                 "frameworks": {"net10.0": {"dependencies": dependencies, "downloadDependencies": downloads}},
@@ -270,6 +271,14 @@ fn graph(projects: &[Member]) -> Vec<u8> {
     }
     serde_json::to_vec(&serde_json::json!({"format": 1, "restore": restore, "projects": all}))
         .unwrap()
+}
+
+/// The same restore graph, its project at `project` (its file, relative
+/// to the repository) changed as `change` says.
+fn tweaked(graph: Vec<u8>, project: &str, change: impl Fn(&mut serde_json::Value)) -> Vec<u8> {
+    let mut read: serde_json::Value = serde_json::from_slice(&graph).unwrap();
+    change(&mut read["projects"][format!("{ROOT}/{project}")]);
+    serde_json::to_vec(&read).unwrap()
 }
 
 fn left(root: &str, action: &str, content: Vec<u8>) -> Evaluation {
@@ -333,10 +342,11 @@ fn evaluated(properties: &[(&str, &str)], compile: &[&str]) -> Vec<u8> {
 }
 
 /// Once its restore graph is said, a project fetches each package the
-/// lock of every project of the graph pins, each MSBuild downloads whole
-/// and each SDK they name, reading those locks and the NuGet
-/// configuration the graph names of the repository; and its build is
-/// evaluated, offline from what was fetched. Nothing is built before.
+/// lock of every project of the graph pins and each MSBuild downloads
+/// whole, reading those locks and the NuGet configuration the graph names
+/// of the repository; and its build is evaluated, offline: what was
+/// fetched, and the SDKs, are NuGet's fallback folders. Nothing is built
+/// before.
 #[test]
 fn the_restore_graph_says_what_the_fetch_brings_and_the_build_is_evaluated() {
     let plugin = TestPlugin::new(crate::served());
@@ -366,12 +376,11 @@ fn the_restore_graph_says_what_the_fetch_brings_and_the_build_is_evaluated() {
             "dotnet",
             "package",
             "download",
-            "MSTest.Sdk@4.5.3",
             "MSTest.TestFramework@4.5.3",
             "Microsoft.AspNetCore.App.Ref@8.0.11",
             "Microsoft.NETCore.App.Ref@8.0.11",
             "-o",
-            ".frontseat-dotnet/packages",
+            ".frontseat-dotnet/packages/0",
         ]
     );
     assert_eq!(
@@ -386,14 +395,22 @@ fn the_restore_graph_says_what_the_fetch_brings_and_the_build_is_evaluated() {
     assert!(evaluate.as_evaluation().is_some());
     assert_eq!(
         evaluate.inputs,
-        [Input::whole_repository(), Input::output("fetch/packages")]
+        [
+            Input::whole_repository(),
+            Input::output("fetch/sdk"),
+            Input::output("fetch/packages")
+        ]
     );
     let command = evaluate.command.as_ref().unwrap();
     assert!(command.arguments.contains(&"-restore".to_string()));
+    assert!(command
+        .arguments
+        .contains(&"-p:TargetFramework=net10.0".to_string()));
     // Global properties, which nothing the repository writes overrides.
     for property in [
-        "-p:RestoreSources=/slot/build/action/root/tests/Lib.Tests/.frontseat-dotnet/packages",
-        "-p:RestorePackagesPath=/slot/build/action/root/tests/Lib.Tests/.frontseat-dotnet/packages",
+        "-p:RestoreSources=/slot/build/action/root/tests/Lib.Tests/.frontseat-dotnet/restored",
+        "-p:RestorePackagesPath=/slot/build/action/root/tests/Lib.Tests/.frontseat-dotnet/restored",
+        "-p:RestoreFallbackFolders=/slot/build/action/root/tests/Lib.Tests/.frontseat-dotnet/sdks%3B/slot/build/action/root/tests/Lib.Tests/.frontseat-dotnet/packages/0",
         "-p:RestoreLockedMode=true",
     ] {
         assert!(
@@ -402,6 +419,10 @@ fn the_restore_graph_says_what_the_fetch_brings_and_the_build_is_evaluated() {
         );
     }
     assert!(!command.environment.contains_key("RestoreLockedMode"));
+    assert_eq!(
+        command.environment.get("NUGET_FALLBACK_PACKAGES").map(String::as_str),
+        Some("/slot/build/action/root/tests/Lib.Tests/.frontseat-dotnet/sdks;/slot/build/action/root/tests/Lib.Tests/.frontseat-dotnet/packages/0")
+    );
     assert!(planned.requires.is_empty() && planned.provides.is_empty());
 }
 
@@ -538,18 +559,26 @@ fn a_project_restored_is_compiled_and_tested() {
             "Lib.Tests.csproj",
             "-c",
             "Debug",
+            "-f",
+            "net10.0",
             "-nologo",
-            "-p:RestorePackagesPath=/slot/build/action/root/tests/Lib.Tests/.frontseat-dotnet/packages",
-            "-p:RestoreSources=/slot/build/action/root/tests/Lib.Tests/.frontseat-dotnet/packages",
+            "-maxCpuCount:1",
+            "-p:RestorePackagesPath=/slot/build/action/root/tests/Lib.Tests/.frontseat-dotnet/restored",
+            "-p:RestoreSources=/slot/build/action/root/tests/Lib.Tests/.frontseat-dotnet/restored",
             "-p:RestoreLockedMode=true",
             "-p:UseSharedCompilation=false",
-            "-p:UseAppHost=false"
+            "-p:UseAppHost=false",
+            "-p:RestoreFallbackFolders=/slot/build/action/root/tests/Lib.Tests/.frontseat-dotnet/sdks%3B/slot/build/action/root/tests/Lib.Tests/.frontseat-dotnet/packages/0"
         ]
     );
     assert!(compile.observed);
     assert_eq!(
         compile.inputs,
-        [Input::whole_repository(), Input::output("fetch/packages")]
+        [
+            Input::whole_repository(),
+            Input::output("fetch/sdk"),
+            Input::output("fetch/packages")
+        ]
     );
     assert_eq!(
         compile.outputs,
@@ -560,16 +589,15 @@ fn a_project_restored_is_compiled_and_tested() {
     );
     let test = named(&planned.actions, "test");
     assert!(test.as_test().is_some() && test.observed);
+    // Run as dotnet test runs it: in the directory of its output.
     assert_eq!(
         arguments(test),
-        [
-            "dotnet",
-            "exec",
-            "bin/Debug/net10.0/Lib.Tests.dll",
-            "--no-banner"
-        ]
+        ["dotnet", "exec", "Lib.Tests.dll", "--no-banner"]
     );
-    assert_eq!(test.command.as_ref().unwrap().directory, "");
+    assert_eq!(
+        test.command.as_ref().unwrap().directory,
+        "bin/Debug/net10.0"
+    );
     assert!(test.inputs.contains(&Input::output("compile")));
     assert_eq!(
         planned.provides,
@@ -611,7 +639,8 @@ fn a_project_restored_is_compiled_and_tested() {
     );
 
     // On VSTest, where global.json chooses no runner: the project named
-    // as VSTest's dotnet test names it.
+    // as VSTest's dotnet test names it, a run that finds no test failing,
+    // as one of Microsoft.Testing.Platform fails.
     let vstest = TestHost::new(repository().with("global.json", "{}"));
     let planned = planned_whole(
         &vstest,
@@ -634,7 +663,12 @@ fn a_project_restored_is_compiled_and_tested() {
             "-nologo",
             "-c",
             "Debug",
-            "--no-build"
+            "-f",
+            "net10.0",
+            "--no-build",
+            "-maxCpuCount:1",
+            "--",
+            "RunConfiguration.TreatNoTestsAsError=true"
         ]
     );
     // A project that is no test's has no test.
@@ -653,9 +687,8 @@ fn a_project_restored_is_compiled_and_tested() {
     assert!(library.actions.iter().all(|a| a.name != "test"));
 }
 
-/// A project MSBuild builds for several frameworks, one whose output is
-/// not beneath it and one that compiles a file outside the repository are
-/// refused by name; the control is the same project as the .NET SDK
+/// A project whose output is not beneath it and one that compiles a file
+/// outside the repository are refused by name; the control is the same project as the .NET SDK
 /// builds it by default, compiling a file of the repository above it.
 #[test]
 fn what_the_plugin_does_not_build_yet_is_refused_by_name() {
@@ -672,18 +705,6 @@ fn what_the_plugin_does_not_build_yet_is_refused_by_name() {
         &host,
         &context,
         evaluated(
-            &[
-                ("TargetFramework", ""),
-                ("TargetFrameworks", "net8.0;net10.0"),
-            ],
-            &[],
-        ),
-    )
-    .refused("multi-targeting-not-served");
-    planned_whole(
-        &host,
-        &context,
-        evaluated(
             &[(
                 "TargetDir",
                 "/slot/build/action/root/artifacts/bin/Lib.Tests/debug/",
@@ -694,4 +715,278 @@ fn what_the_plugin_does_not_build_yet_is_refused_by_name() {
     .refused("output-outside-the-project-not-served");
     planned_whole(&host, &context, evaluated(&[], &["/elsewhere/Shared.cs"]))
         .refused("outside-the-repository-not-served");
+}
+
+/// What MSBuild says of the test project built for a framework.
+fn evaluated_for(framework: &str) -> Vec<u8> {
+    evaluated(
+        &[
+            ("TargetFramework", framework),
+            (
+                "TargetPath",
+                &format!(
+                    "/slot/build/action/root/tests/Lib.Tests/bin/Debug/{framework}/Lib.Tests.dll"
+                ),
+            ),
+            (
+                "TargetDir",
+                &format!("/slot/build/action/root/tests/Lib.Tests/bin/Debug/{framework}/"),
+            ),
+        ],
+        &[],
+    )
+}
+
+/// A project NuGet restores for several frameworks is evaluated, compiled
+/// and tested for each, each a piece of its actions, the compile of each
+/// leaving its own output; one of one framework, whether it names it by
+/// TargetFramework or TargetFrameworks, has the actions whole (the
+/// control, above).
+#[test]
+fn a_project_of_several_frameworks_is_built_and_tested_for_each() {
+    let plugin = TestPlugin::new(crate::served());
+    let context = context(&plugin);
+    let host = TestHost::new(repository());
+    let graph = tweaked(tests_graph(), "tests/Lib.Tests/Lib.Tests.csproj", |p| {
+        p["frameworks"]["net8.0"] = serde_json::json!({});
+    });
+    let first = plugin
+        .plan(
+            &host,
+            &context,
+            "tests/Lib.Tests",
+            &[left("tests/Lib.Tests", "evaluate/restore", graph.clone())],
+        )
+        .answered();
+    let names: Vec<&str> = first.actions.iter().map(|a| a.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "fetch/packages",
+            "evaluate/build/net10.0",
+            "evaluate/build/net8.0"
+        ]
+    );
+    let evaluate = named(&first.actions, "evaluate/build/net8.0");
+    assert!(arguments(evaluate).contains(&"-p:TargetFramework=net8.0"));
+    // Its restore is of the project whole, every framework its lock
+    // holds, as `dotnet build -f` restores: told every global property
+    // but the framework.
+    assert!(arguments(evaluate).contains(&"-rp:RestoreLockedMode=true"));
+    assert!(arguments(evaluate).contains(&"-rp:Configuration=Debug"));
+    assert!(!arguments(evaluate)
+        .iter()
+        .any(|argument| argument.starts_with("-rp:TargetFramework")));
+    assert_eq!(
+        evaluate.outputs,
+        [Output::required(".frontseat-dotnet.evaluation.net8.0.json")]
+    );
+    let planned = plugin
+        .plan(
+            &host,
+            &context,
+            "tests/Lib.Tests",
+            &[
+                left(
+                    "tests/Lib.Tests",
+                    "evaluate/build/net10.0",
+                    evaluated_for("net10.0"),
+                ),
+                left(
+                    "tests/Lib.Tests",
+                    "evaluate/build/net8.0",
+                    evaluated_for("net8.0"),
+                ),
+                left("tests/Lib.Tests", "evaluate/restore", graph),
+            ],
+        )
+        .answered();
+    let names: Vec<&str> = planned.actions.iter().map(|a| a.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "fetch/packages",
+            "evaluate/build/net10.0",
+            "evaluate/build/net8.0",
+            "compile/net10.0",
+            "test/net10.0",
+            "compile/net8.0",
+            "test/net8.0"
+        ]
+    );
+    let compile = named(&planned.actions, "compile/net8.0");
+    assert!(arguments(compile).windows(2).any(|w| w == ["-f", "net8.0"]));
+    assert_eq!(compile.outputs[0], Output::required("bin/Debug/net8.0/"));
+    let test = named(&planned.actions, "test/net8.0");
+    assert!(test.inputs.contains(&Input::output("compile/net8.0")));
+    assert_eq!(test.command.as_ref().unwrap().directory, "bin/Debug/net8.0");
+    assert!(!planned.requires.is_empty());
+}
+
+/// global.json is read as the .NET SDK reads it, comments among it; a
+/// trailing comma is refused, as the SDK refuses it, and so is what is no
+/// JSON even so.
+#[test]
+fn global_json_is_read_with_its_comments() {
+    let plugin = TestPlugin::new(crate::served());
+    let context = context(&plugin);
+    let commented = TestHost::new(repository().with(
+        "global.json",
+        "{\n  // the runner\n  \"test\": { \"runner\": \"Microsoft.Testing.Platform\" },\n  /* pinned */ \"sdk\": { \"version\": \"10.0.403\" }\n}\n",
+    ));
+    let planned = planned_whole(&commented, &context, evaluated(&[], &[])).answered();
+    assert_eq!(arguments(named(&planned.actions, "test"))[1], "exec");
+    for trailing in [
+        "{\n  // the runner\n  \"test\": { \"runner\": \"Microsoft.Testing.Platform\", }\n}\n",
+        "{ \"test\": { \"runner\": \"Microsoft.Testing.Platform\" }, }",
+        "{ \"sdk\": { \"version\": \"10.0.403\" }, \"x\": [1,] }",
+    ] {
+        let refused = TestHost::new(repository().with("global.json", trailing));
+        plugin
+            .analyze(&refused, &context, &["tests/Lib.Tests"])
+            .refused("invalid-json");
+    }
+    let broken = TestHost::new(repository().with("global.json", "{ \"test\": ,}"));
+    plugin
+        .analyze(&broken, &context, &["tests/Lib.Tests"])
+        .refused("invalid-json");
+}
+
+/// The MSBuild SDKs a Directory.Build.props or .targets above a project
+/// imports, and what they import by a path, are fetched before the
+/// project is evaluated, as the project's own are; a Directory.Build.props
+/// that names none fetches none (the control).
+#[test]
+fn the_sdks_the_files_msbuild_imports_name_are_fetched() {
+    let plugin = TestPlugin::new(crate::served());
+    let context = context(&plugin);
+    let none = TestHost::new(repository().with("Directory.Build.props", "<Project />\n"));
+    let analysis = plugin.analyze(&none, &context, &["src/Lib"]).answered();
+    assert!(analysis.analyses[0].projects[0]
+        .actions
+        .iter()
+        .all(|a| a.name != "fetch/sdk"));
+    let named_above = TestHost::new(
+        repository()
+            .with(
+                "Directory.Build.props",
+                "<Project>\n  <Import Project=\"$(MSBuildThisFileDirectory)eng/Sdks.props\" />\n</Project>\n",
+            )
+            .with(
+                "eng/Sdks.props",
+                "<Project>\n  <Import Project=\"Sdk.props\" Sdk=\"Microsoft.Build.Artifacts\" Version=\"6.2.1\" />\n</Project>\n",
+            )
+            .with(
+                "src/Directory.Build.targets",
+                "<Project>\n  <Sdk Name=\"Microsoft.Build.NoTargets\" Version=\"3.7.0\" />\n</Project>\n",
+            ),
+    );
+    let analysis = plugin
+        .analyze(&named_above, &context, &["src/Lib"])
+        .answered();
+    let fetch = named(&analysis.analyses[0].projects[0].actions, "fetch/sdk");
+    assert_eq!(
+        arguments(fetch)[3..5],
+        [
+            "Microsoft.Build.Artifacts@6.2.1",
+            "Microsoft.Build.NoTargets@3.7.0"
+        ]
+    );
+}
+
+/// NuGet restores each project of the graph from its own sources: a
+/// project referenced whose sources are not the project's has what its
+/// lock pins fetched from its feeds, and what a folder of the repository
+/// among them holds read where it is by the restore, as NuGet reads a
+/// local source, since a fetch can name no folder (`dotnet package
+/// download` takes a source by its address alone); one of the project's
+/// sources is fetched with it (the control, above).
+#[test]
+fn a_referenced_project_is_fetched_from_its_own_sources() {
+    let plugin = TestPlugin::new(crate::served());
+    let context = context(&plugin);
+    let lock = "{\"version\":1,\"dependencies\":{\"net10.0\":{\"Tiny\":{\"type\":\"Direct\",\"resolved\":\"1.0.0\"},\"Other\":{\"type\":\"Direct\",\"resolved\":\"2.0.0\"}}}}";
+    let graph = tweaked(tests_graph(), "src/Lib/Lib.csproj", |p| {
+        p["restore"]["sources"] = serde_json::json!({
+            "https://api.nuget.org/v3/index.json": {},
+            "/slot/build/action/root/src/Lib/feed/": {}
+        });
+        p["frameworks"]["net10.0"]["dependencies"] = serde_json::json!({
+            "Tiny": {"target": "Package", "version": "[1.0.0, )"},
+            "Other": {"target": "Package", "version": "[2.0.0, )"}
+        });
+    });
+    let plan = |host: &TestHost, graph: Vec<u8>| {
+        plugin
+            .plan(
+                host,
+                &context,
+                "tests/Lib.Tests",
+                &[left("tests/Lib.Tests", "evaluate/restore", graph)],
+            )
+            .answered()
+    };
+    // The folder holds Tiny, flat, by a name of another case and a
+    // version written short, as NuGet finds it all the same.
+    let flat = TestHost::new(
+        repository()
+            .with("src/Lib/packages.lock.json", lock)
+            .with("src/Lib/feed/tiny.1.0.nupkg", "a package"),
+    );
+    let planned = plan(&flat, graph.clone());
+    let own = named(&planned.actions, "fetch/packages");
+    assert!(!arguments(own).contains(&"Tiny@1.0.0"));
+    assert!(!arguments(own).contains(&"-s"));
+    let lib = named(&planned.actions, "fetch/packages/1");
+    assert_eq!(
+        arguments(lib),
+        [
+            "dotnet",
+            "package",
+            "download",
+            "Other@2.0.0",
+            "-o",
+            ".frontseat-dotnet/packages/1",
+            "-s",
+            "https://api.nuget.org/v3/index.json"
+        ]
+    );
+    let evaluate = named(&planned.actions, "evaluate/build");
+    assert!(evaluate.inputs.contains(&Input::output("fetch/packages/1")));
+    assert!(arguments(evaluate).contains(&"-p:RestoreSources=/slot/build/action/root/src/Lib/feed"));
+    // Held in NuGet's own layout too, both packages: nothing is fetched
+    // for the project referenced.
+    let layout = TestHost::new(
+        repository()
+            .with("src/Lib/packages.lock.json", lock)
+            .with("src/Lib/feed/tiny/1.0.0/tiny.1.0.0.nupkg", "a package")
+            .with("src/Lib/feed/Other.2.0.0.nupkg", "a package"),
+    );
+    let planned = plan(&layout, graph.clone());
+    assert!(!planned.actions.iter().any(|a| a.name == "fetch/packages/1"));
+    // The control: a folder that holds neither, nor a package whose name
+    // only begins as Tiny's, has both fetched from the feed.
+    let empty = TestHost::new(
+        repository()
+            .with("src/Lib/packages.lock.json", lock)
+            .with("src/Lib/feed/Tiny.Extra.1.0.0.nupkg", "another package"),
+    );
+    let planned = plan(&empty, graph);
+    let lib = named(&planned.actions, "fetch/packages/1");
+    assert!(arguments(lib).contains(&"Tiny@1.0.0"));
+    assert!(arguments(lib).contains(&"Other@2.0.0"));
+    // A folder outside the repository is no source of the repository's.
+    let outside = tweaked(tests_graph(), "src/Lib/Lib.csproj", |p| {
+        p["restore"]["sources"] = serde_json::json!({"/home/someone/feed": {}});
+        p["frameworks"]["net10.0"]["dependencies"] =
+            serde_json::json!({"Tiny": {"target": "Package", "version": "[1.0.0, )"}});
+    });
+    plugin
+        .plan(
+            &empty,
+            &context,
+            "tests/Lib.Tests",
+            &[left("tests/Lib.Tests", "evaluate/restore", outside)],
+        )
+        .refused("local-source-outside-the-repository-not-served");
 }

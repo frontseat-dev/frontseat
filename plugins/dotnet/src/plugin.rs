@@ -39,12 +39,18 @@ impl Plugin for DotnetPlugin {
             )),
         };
         repo.pinned(DOTNET, &manifest)?;
-        let global = project::global_json(repo, root)?;
-        let sdks = project::sdks_of(repo, std::slice::from_ref(&manifest), global.as_ref())?;
+        let mut looked = project::Above::default();
+        let global = project::global_json(repo, root, &mut looked)?;
+        let sdks = project::sdks_of(
+            repo,
+            std::slice::from_ref(&manifest),
+            global.as_ref(),
+            &mut looked,
+        )?;
         // What the .NET SDK and NuGet read above the project, from where it
         // runs: staged for each of its actions where it is. What is beside
         // the project is an input of its fetch.
-        let mut above = project::nuget_configs(repo, root)?;
+        let mut above = looked.nuget_configs(repo, root)?;
         above.extend(global.as_ref().map(|(path, _)| path.clone()));
         let (own, above): (Vec<String>, Vec<String>) = above
             .into_iter()

@@ -126,8 +126,8 @@ None: nothing a catalog file says reaches the plugin.
   whose graph has no package needs none.
 - `ranged-download-not-served`: MSBuild downloads a package whole at a range
   of versions.
-- `multi-targeting-not-served`: a project builds for several frameworks
-  (`TargetFrameworks`).
+- `local-source-outside-the-repository-not-served`: a NuGet folder source
+  outside the repository.
 - `output-outside-the-project-not-served`: MSBuild writes the project's
   output or intermediates outside its directory (`UseArtifactsOutput`, an
   `OutDir` above it).
@@ -145,28 +145,20 @@ repository that locks it uses it under that licence.
 
 ## Not built yet
 
-- `TargetFrameworks` of one framework is refused as several frameworks are
-  (`multi-targeting-not-served`).
-- An MSBuild SDK named in `Directory.Build.props` or `.targets`, or by a
-  project referenced through a property, is not fetched, and the restore
-  graph's evaluation fails with MSBuild's MSB4236; a global.json with
-  comments is refused as JSON (`invalid-json`); a feed named by a
-  referenced project's own NuGet configuration, or by `RestoreSources` in a
-  project, is not read by the fetch.
+- An MSBuild SDK named by a project referenced through a property is not
+  fetched (MSB4236).
+- VSTest projects: OpenShell refuses testhost's loopback connection.
 
 - A format check. `dotnet format` cannot run on the grid's workers: on a
   project it loads it in a process of its own, which it reaches by a pipe
   beneath /tmp, where an action may not write; on a folder it lists every
   directory above it for `.editorconfig`, `/` among them, which the
   worker's sandbox lets no action list.
-- Packaging (`dotnet pack`, `dotnet publish`) and publishing to a feed; a
-  project of several frameworks; the artifacts layout; a project with
+- Packaging (`dotnet pack`, `dotnet publish`) and publishing to a feed;
+  the artifacts layout; a project with
   packages and no lock where every version is exact; handing a referenced
   project's build to the project that references it (each compile builds
   what it references itself).
-- A test of Microsoft.Testing.Platform runs in the project's directory,
-  where `dotnet test` runs it in its output's: the host places no
-  directory an action runs in where another action's output is held.
 - Each fetch downloads the packages of its own project's graph: two
   projects that lock one package fetch it twice.
 

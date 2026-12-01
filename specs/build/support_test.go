@@ -2526,14 +2526,25 @@ func TestTheDatabaseAnswers(t *testing.T) {
 // its directory with EXTRA defined by eng/Extra.props, which
 // Directory.Build.props imports where it is there; and tests/Lib.Tests,
 // of MSTest.Sdk on Microsoft.Testing.Platform (global.json), which
-// references it. Each project's lock is committed.
-func (spec *scenario) dotnetWorkspace() *Workspace {
+// references it. Each project's lock is committed. The fixtures named
+// over it (testdata/dotnet-*) change some of its files.
+func (spec *scenario) dotnetWorkspace(over ...string) *Workspace {
+	spec.Helper()
+	return spec.dotnetFixture(append([]string{"dotnet"}, over...)...)
+}
+
+// dotnetFixture is a checkout that pins the .NET SDK and lists the .NET
+// plugin, holding each fixture of testdata named, one over another,
+// byte for byte.
+func (spec *scenario) dotnetFixture(fixtures ...string) *Workspace {
 	spec.Helper()
 	directory := spec.TB.TempDir()
 	testpins.Dotnet(spec.TB, directory)
 	module, err := testmodule.Plugin("dotnet")
 	spec.Expect(err).NotTo(HaveOccurred())
 	spec.Expect(os.WriteFile(filepath.Join(directory, "frontseat.yaml"), []byte("plugins:\n  dotnet: {}\n"), 0o644)).To(Succeed())
-	spec.copied(filepath.Join("testdata", "dotnet"), directory)
+	for _, fixture := range fixtures {
+		spec.copied(filepath.Join("testdata", fixture), directory)
+	}
 	return &Workspace{scenario: spec, directory: directory, at: buildtest.MountedWith(spec.TB, directory, buildtest.Options{Plugins: [][]byte{module}, Rewrites: spec.rewrites})}
 }

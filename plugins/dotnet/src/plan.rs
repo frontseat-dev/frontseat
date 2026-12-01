@@ -10,7 +10,7 @@ use frontseat_plugin::prelude::*;
 use frontseat_plugin::repository::{beneath, join};
 use serde::Deserialize;
 
-use crate::actions::{self, Built, Runner};
+use crate::actions::{self, Built, Download, Fetched, Runner};
 use crate::project::{self, directory_of, package_word};
 
 /// The coordinate of a package NuGet serves, by its id.
@@ -54,6 +54,10 @@ struct GraphRestore {
     config_file_paths: Vec<String>,
     #[serde(rename = "restoreLockProperties", default)]
     lock: LockProperties,
+    /// The sources NuGet restores the project from, as its configuration
+    /// files and properties say them.
+    #[serde(default)]
+    sources: BTreeMap<String, serde_json::Value>,
     #[serde(default)]
     frameworks: BTreeMap<String, GraphReferences>,
 }
@@ -75,11 +79,11 @@ struct GraphFramework {
     #[serde(default)]
     dependencies: BTreeMap<String, serde_json::Value>,
     #[serde(rename = "downloadDependencies", default)]
-    downloads: Vec<Download>,
+    downloads: Vec<Downloaded>,
 }
 
 #[derive(Debug, Deserialize)]
-struct Download {
+struct Downloaded {
     name: String,
     version: String,
 }
@@ -235,20 +239,27 @@ fn locked(repo: &Repository, lock: &str) -> Result<Option<BTreeMap<String, Strin
 }
 
 /// What restoring the project brings, as its restore graph says it: each
-/// package the lock of every project of the graph pins, each package
-/// MSBuild downloads whole, at its one version, and each MSBuild SDK the
-/// graph's projects name; and the files the fetch reads: those locks and
-/// the NuGet configuration files restoring the project reads. A project
-/// of the graph with packages and no lock is refused by name: what it
-/// would restore floats, and only a lock holds it.
+/// package the lock of every project of the graph pins and each package
+/// MSBuild downloads whole, at its one version, fetched with the sources
+/// NuGet restores that project from: the project's own, read as NuGet
+/// reads them from where it runs, and each other set as the graph names
+/// it. Each fetch reads the locks of its projects, the project's NuGet
+/// configuration files and each folder of the repository a source names.
+/// A project of the graph with packages and no lock, and the project
+/// with none where a project it references has packages, are refused by
+/// name: what they would restore floats, and only a lock holds it.
+///
+/// `dotnet package download` takes a source by its address alone, which
+/// a folder of the repository has none of where a fetch runs: so a
+/// folder another project's sources name is read where it is by the
+/// restore (`folders`), as NuGet reads a local source, and only what no
+/// such folder holds is fetched, from that project's feeds.
 fn restored(
     repo: &Repository,
     root: &str,
     manifest: &str,
     graph: &Graph,
-) -> Result<(BTreeSet<String>, Vec<String>), Error> {
-    let mut packages = BTreeSet::new();
-    let mut inputs = BTreeSet::new();
+) -> Result<Restored, Error> {
     // A project restores the packages of every project it references too:
     // its own lock holds them, and without one nothing does.
     let any_packages = graph.members.iter().any(|m| {
@@ -257,7 +268,24 @@ fn restored(
             .values()
             .any(|f| !f.dependencies.is_empty())
     });
+    let own_sources = graph
+        .members
+        .iter()
+        .find(|m| m.manifest == manifest)
+        .map(|m| m.graph.restore.sources.keys().cloned().collect::<Vec<_>>())
+        .unwrap_or_default();
+    let mut groups: Vec<(Vec<String>, BTreeSet<String>, BTreeSet<String>)> =
+        vec![(own_sources, BTreeSet::new(), BTreeSet::new())];
     for member in &graph.members {
+        let sources: Vec<String> = member.graph.restore.sources.keys().cloned().collect();
+        let at = match groups.iter().position(|(said, _, _)| *said == sources) {
+            Some(at) => at,
+            None => {
+                groups.push((sources, BTreeSet::new(), BTreeSet::new()));
+                groups.len() - 1
+            }
+        };
+        let (_, packages, inputs) = &mut groups[at];
         let lock = lock_of(repo, member)?;
         let frameworks = member.graph.frameworks.values();
         match locked(repo, &lock)? {
@@ -304,23 +332,142 @@ fn restored(
             }
         }
     }
-    let manifests: Vec<String> = graph.members.iter().map(|m| m.manifest.clone()).collect();
-    let global = project::global_json(repo, root)?;
-    for sdk in project::sdks_of(repo, &manifests, global.as_ref())? {
-        packages.insert(sdk.package());
-    }
     // NuGet reads the configuration files from where it runs up; those of
     // the repository are the project's, the rest the action's own home's.
+    let mut configs = BTreeSet::new();
     if let Some(own) = graph.members.iter().find(|m| m.manifest == manifest) {
         for config in &own.graph.restore.config_file_paths {
             if let Ok(at) = of_repository(repo, manifest, config) {
                 if !at.starts_with(".frontseat/") {
-                    inputs.insert(at);
+                    configs.insert(at);
                 }
             }
         }
     }
-    Ok((packages, inputs.into_iter().collect()))
+    let mut restored = Restored::default();
+    for (group, (sources, mut packages, locks)) in groups.into_iter().enumerate() {
+        if packages.is_empty() {
+            continue;
+        }
+        let mut inputs: BTreeSet<String> = locks;
+        let mut feeds = Vec::new();
+        for source in &sources {
+            if source.starts_with("https://") || source.starts_with("http://") {
+                feeds.push(source.clone());
+                continue;
+            }
+            // A folder of the repository: read where it is.
+            let folder = of_repository(repo, manifest, source.trim_end_matches('/'))
+                .map_err(|_| {
+                    Error::not_served(
+                        "local-source-outside-the-repository",
+                        format!("NuGet restores a project of the graph from {source}, a folder outside the repository"),
+                    )
+                    .at(manifest)
+                    .help("Name a feed by its address, or keep a folder of packages within the repository.")
+                })?;
+            if group == 0 {
+                // The project's own configuration names it, which the
+                // fetch reads where it runs.
+                inputs.insert(format!("{folder}/**"));
+            } else {
+                let held = held_in(repo, &folder)?;
+                packages.retain(|package| !holds(&held, package));
+                restored.folders.insert(folder);
+            }
+        }
+        if group == 0 {
+            inputs.extend(configs.iter().cloned());
+        } else if feeds.is_empty() {
+            // Nothing but folders serves these: what they do not hold,
+            // the restore finds nowhere, and says so (NU1101).
+            continue;
+        }
+        if packages.is_empty() {
+            continue;
+        }
+        restored.downloads.push(Download {
+            group,
+            packages,
+            // The project's own sources are what NuGet reads where it runs:
+            // its configuration, credentials and mappings among them.
+            sources: (group != 0).then_some(feeds),
+            inputs: inputs.iter().map(|path| from_project(root, path)).collect(),
+        });
+    }
+    Ok(restored)
+}
+
+/// What restoring the project brings: the fetches, and the folders of
+/// the repository another project's sources name, which its restore
+/// reads where they are.
+#[derive(Default)]
+struct Restored {
+    downloads: Vec<Download>,
+    folders: BTreeSet<String>,
+}
+
+/// The packages of a folder of the repository, as NuGet finds a package
+/// in a local source: by its file, `<id>.<version>.nupkg`, in the folder
+/// (a flat feed) or beneath it (NuGet's `<id>/<version>/` layout, and
+/// `<id>.<version>/`), its id in any case and its version read as a
+/// version. Each is the file's name without `.nupkg`, in lower case.
+fn held_in(repo: &Repository, folder: &str) -> Result<Vec<String>, Error> {
+    Ok(repo
+        .glob(folder, &["*.nupkg", "*/*.nupkg", "*/*/*.nupkg"])?
+        .iter()
+        .filter_map(|file| {
+            let name = file.rsplit('/').next().unwrap_or(file).to_ascii_lowercase();
+            name.strip_suffix(".nupkg").map(String::from)
+        })
+        .collect())
+}
+
+/// Whether a package, `id@version`, is one of those a folder holds.
+fn holds(held: &[String], package: &str) -> bool {
+    let Some((id, version)) = package.split_once('@') else {
+        return false;
+    };
+    let (id, version) = (
+        id.to_ascii_lowercase(),
+        normal_version(&version.to_ascii_lowercase()),
+    );
+    held.iter().any(|stem| {
+        stem.strip_prefix(&id)
+            .and_then(|rest| rest.strip_prefix('.'))
+            .is_some_and(|rest| version.is_some() && normal_version(rest) == version)
+    })
+}
+
+/// A version in NuGet's normal form (`NuGetVersion.ToNormalizedString`):
+/// three numbers at least, a fourth only where it is not 0, its release
+/// label kept and its metadata dropped; None where it is no version.
+fn normal_version(version: &str) -> Option<String> {
+    let version = version.split_once('+').map_or(version, |(v, _)| v);
+    let (numbers, label) = match version.split_once('-') {
+        Some((numbers, label)) => (numbers, Some(label)),
+        None => (version, None),
+    };
+    let mut parts: Vec<u64> = Vec::new();
+    for part in numbers.split('.') {
+        if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        parts.push(part.parse().ok()?);
+    }
+    if parts.is_empty() || parts.len() > 4 {
+        return None;
+    }
+    parts.resize(parts.len().max(3), 0);
+    if parts.len() == 4 && parts[3] == 0 {
+        parts.pop();
+    }
+    let numbers: Vec<String> = parts.iter().map(u64::to_string).collect();
+    Some(match label {
+        Some(label) if !label.is_empty() => format!("{}-{label}", numbers.join(".")),
+        Some(_) => return None,
+        None => numbers.join("."),
+    })
 }
 
 /// The line of a file where it first holds `needle`, or its first.
@@ -334,10 +481,11 @@ fn line_in(repo: &Repository, path: &str, needle: &str) -> Result<i32, Error> {
 }
 
 /// Plans a project from what its evaluations left: after the restore
-/// graph's, the fetch of what restoring it brings and the evaluation of
-/// it restored; after both, its compile, test and format, what it
-/// provides (its package id) and the whole of what it requires: every
-/// project its restore graph holds and every package its lock pins.
+/// graph's, the fetches of what restoring it brings and the evaluation of
+/// it restored, for each framework the graph says it builds for; after
+/// those, its compile and test for each, what it provides (its file) and
+/// the whole of what it requires: every project its restore graph holds
+/// and every package its lock pins.
 pub(crate) fn plan(
     repo: &Repository,
     root: &str,
@@ -356,25 +504,6 @@ pub(crate) fn plan(
     let graph: RestoreGraph = serde_json::from_slice(graph)
         .map_err(|error| unread(manifest, actions::EVALUATE_RESTORE, &error.to_string()))?;
     let graph = graph_of(repo, manifest, &graph)?;
-    let (packages, inputs) = restored(repo, root, manifest, &graph)?;
-    let fetched = !packages.is_empty();
-    let inputs: Vec<String> = inputs.iter().map(|path| from_project(root, path)).collect();
-    let mut actions = Vec::new();
-    if fetched {
-        actions.push(actions::fetch_packages(&packages, &inputs));
-    }
-    actions.push(actions::evaluate_build(repo, root, manifest, fetched)?);
-    let Some(evaluated) = left(actions::EVALUATE_BUILD) else {
-        return Ok(frontseat_plugin::Plan {
-            actions,
-            ..Default::default()
-        });
-    };
-    let evaluated: Evaluated = serde_json::from_slice(evaluated)
-        .map_err(|error| unread(manifest, actions::EVALUATE_BUILD, &error.to_string()))?;
-    let built = built(repo, root, manifest, &evaluated, fetched)?;
-    actions.extend(actions::built(repo, root, &built)?);
-
     let own = graph
         .members
         .iter()
@@ -386,6 +515,86 @@ pub(crate) fn plan(
                 "the graph does not hold the project",
             )
         })?;
+    let Restored { downloads, folders } = restored(repo, root, manifest, &graph)?;
+    let mut fetched = Fetched {
+        sources: folders.into_iter().collect(),
+        ..Fetched::default()
+    };
+    let mut looked = project::Above::default();
+    let global = project::global_json(repo, root, &mut looked)?;
+    if !project::sdks_of(
+        repo,
+        std::slice::from_ref(&manifest.to_string()),
+        global.as_ref(),
+        &mut looked,
+    )?
+    .is_empty()
+    {
+        fetched.folders.push(actions::sdks());
+        fetched.fetches.push(actions::FETCH_SDKS.to_string());
+    }
+    let mut actions = Vec::new();
+    for download in &downloads {
+        fetched.folders.push(actions::packages(download.group));
+        fetched.fetches.push(download.name());
+        actions.push(actions::fetch_packages(download));
+    }
+    // The frameworks the project builds for, as NuGet restores it: one,
+    // whether it names it by TargetFramework or TargetFrameworks, or
+    // several, each a piece of its actions.
+    let frameworks: Vec<&String> = own.graph.frameworks.keys().collect();
+    if frameworks.is_empty() {
+        return Err(unread(
+            manifest,
+            actions::EVALUATE_RESTORE,
+            "the graph says no framework of the project",
+        ));
+    }
+    for framework in &frameworks {
+        if !framework
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b".-_+".contains(&b))
+        {
+            return Err(unread(
+                manifest,
+                actions::EVALUATE_RESTORE,
+                &format!("the framework {framework:?} is no name of one"),
+            ));
+        }
+    }
+    let piece = |framework: &str| (frameworks.len() > 1).then(|| framework.to_string());
+    let mut built_for = Vec::new();
+    for framework in &frameworks {
+        let piece = piece(framework);
+        actions.push(actions::evaluate_build(
+            repo,
+            root,
+            manifest,
+            framework,
+            piece.as_deref(),
+            &fetched,
+        )?);
+        built_for.push((framework.to_string(), piece));
+    }
+    let mut every = true;
+    for (framework, piece) in built_for {
+        let name = actions::named(actions::EVALUATE_BUILD, piece.as_deref());
+        let Some(evaluated) = left(&name) else {
+            every = false;
+            continue;
+        };
+        let evaluated: Evaluated = serde_json::from_slice(evaluated)
+            .map_err(|error| unread(manifest, &name, &error.to_string()))?;
+        let built = built(repo, root, manifest, &evaluated, framework, piece)?;
+        actions.extend(actions::built(repo, root, &built, &fetched)?);
+    }
+    if !every {
+        return Ok(frontseat_plugin::Plan {
+            actions,
+            ..Default::default()
+        });
+    }
+
     let mut requires = Vec::new();
     for member in graph.members.iter().filter(|m| m.manifest != manifest) {
         // Where a project of the graph references it, the nearer first.
@@ -452,17 +661,17 @@ fn unread(manifest: &str, evaluation: &str, why: &str) -> Error {
     .help("Run the evaluation's command in the project's directory to see what MSBuild says.")
 }
 
-/// What the project builds, from what MSBuild said of it restored: its
-/// output and intermediates beneath it, and whether it tests, on which
-/// runner. A project that builds for several frameworks, one whose output
-/// is not beneath it, and one that reads a file outside the repository,
-/// are refused by name.
+/// What the project builds for a framework, from what MSBuild said of it
+/// restored: its output and intermediates beneath it, and whether it
+/// tests, on which runner. A project whose output is not beneath it, and
+/// one that reads a file outside the repository, are refused by name.
 fn built<'a>(
     repo: &Repository,
     root: &str,
     manifest: &'a str,
     evaluated: &Evaluated,
-    fetched: bool,
+    framework: String,
+    piece: Option<String>,
 ) -> Result<Built<'a>, Error> {
     let property = |name: &str| {
         evaluated
@@ -471,16 +680,6 @@ fn built<'a>(
             .map(String::as_str)
             .unwrap_or_default()
     };
-    if property("TargetFramework").is_empty() && !property("TargetFrameworks").is_empty() {
-        return Err(Error::not_served(
-            "multi-targeting",
-            format!(
-                "the project builds for several frameworks ({})",
-                property("TargetFrameworks")
-            ),
-        )
-        .at(manifest));
-    }
     // What the project compiles and references is of its repository;
     // what else it names, its SDK's files and its packages', need not be.
     for kind in ["Compile", "ProjectReference"] {
@@ -523,7 +722,7 @@ fn built<'a>(
     let tests = property("IsTestProject").eq_ignore_ascii_case("true")
         || property("IsTestingPlatformApplication").eq_ignore_ascii_case("true");
     let test = if tests {
-        let platform = project::global_json(repo, root)?
+        let platform = project::global_json(repo, root, &mut project::Above::default())?
             .and_then(|(_, json)| json.test.and_then(|t| t.runner))
             .is_some_and(|runner| runner == project::PLATFORM_RUNNER);
         Some(if platform {
@@ -536,10 +735,11 @@ fn built<'a>(
     };
     Ok(Built {
         manifest,
+        framework,
+        piece,
         output,
         intermediates,
         program,
         test,
-        fetched,
     })
 }
