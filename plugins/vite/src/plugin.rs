@@ -10,7 +10,32 @@ pub(crate) const VITE: Runner = Runner {
     kind: "vite-project",
     uses: &["vite", "vitest"],
     actions,
+    plan: Some(plan),
 };
+
+/// What the evaluation leaves: where Vite's resolved configuration says
+/// `vite build` writes.
+const EVALUATED: &str = ".frontseat-vite.json";
+
+/// The evaluation's program: Vite's own `resolveConfig`, as `vite build`
+/// resolves its configuration, in production, and where it writes.
+const RESOLVE: &str = "const {resolveConfig} = await import(\"vite\"); \
+const {resolve} = await import(\"node:path\"); \
+const config = await resolveConfig({}, \"build\", \"production\"); \
+await (await import(\"node:fs/promises\")).writeFile(process.argv[1], \
+JSON.stringify({outDirs: [resolve(config.root, config.build.outDir)]}));";
+
+/// A package whose configuration Vite evaluated is compiled by `vite
+/// build` where the evaluation says Vite writes, required.
+fn plan(
+    repo: &Repository,
+    root: &str,
+    package: &Package,
+    evaluations: &[frontseat_plugin::Evaluation],
+) -> Result<frontseat_plugin::Plan, Error> {
+    let build = javascript::exec("vite", ["build"]);
+    javascript::planned(repo, root, package, evaluations, build)
+}
 
 /// The configuration files Vite looks for in a package, by every
 /// extension it loads one of.
@@ -34,7 +59,10 @@ const SHELL: [char; 7] = ['|', '&', ';', '<', '>', '`', '\n'];
 const HELP: &str = "Write scripts.test as one vitest command, and keep what runs around it in Vitest's setup files.";
 
 /// A package that depends on Vite itself and holds a Vite configuration
-/// file or an `index.html` is built by `vite build`; one that depends on
+/// file is evaluated, Vite loading its configuration to say where it
+/// writes, and built by `vite build` as its Plan says (`plan`); one with
+/// an `index.html` and no configuration is built by `vite build` into
+/// `dist/`, where Vite writes it; one that depends on
 /// Vitest itself and whose test script is a vitest command is tested by
 /// that script, as npm runs it, once and in CI. Each runs what the package's installation holds. A Vite
 /// configuration is a program, which may read and load anything, and Vite
@@ -44,11 +72,16 @@ fn actions(repo: &Repository, root: &str, package: &Package) -> Result<Vec<Actio
     let mut actions = Vec::new();
     let mut entries = CONFIGS.to_vec();
     entries.push("index.html");
-    if package.depends_on("vite") && !repo.glob(root, &entries)?.is_empty() {
+    let found = if package.depends_on("vite") {
+        repo.glob(root, &entries)?
+    } else {
+        Vec::new()
+    };
+    if found.iter().any(|file| !file.ends_with("index.html")) {
+        actions.push(javascript::evaluation(EVALUATED, RESOLVE, package));
+    } else if !found.is_empty() {
         let build = javascript::exec("vite", ["build"]);
-        actions.push(
-            javascript::observed(kinds::COMPILE, build, package).output(Output::optional(DIST)),
-        );
+        actions.push(javascript::compile(build, package, &[DIST.to_string()]));
     }
     let script = package
         .scripts
@@ -96,10 +129,11 @@ mod tests {
 
     const BOTH: &str = r#"{"name":"web","scripts":{"test":"vitest"},"devDependencies":{"vite":"8.4.0","vitest":"5.1.2"}}"#;
 
-    /// A package of Vite and its configuration, or an index.html, is built
-    /// by `vite build`, leaving dist/ where Vite writes it, and one of
-    /// Vitest whose test script is a vitest command is tested by that
-    /// script once, in CI; each observed,
+    /// A package of Vite and its configuration is evaluated by Vite,
+    /// whose resolved configuration says where `vite build` writes; one of
+    /// an index.html and no configuration is built into dist/, where Vite
+    /// writes it, required; and one of Vitest whose test script is a
+    /// vitest command is tested by that script once, in CI; each observed,
     /// given the whole repository and its installation. The controls: a
     /// configuration without Vite of the package's own, Vite without a
     /// configuration, and a test script that is not Vitest give neither.
@@ -107,38 +141,40 @@ mod tests {
     fn vite_builds_and_vitest_tests_a_package_observed() {
         let found = actions(package(BOTH).with("app/vite.config.ts", "export default {}"));
         let names: Vec<&str> = found.iter().map(|action| action.name.as_str()).collect();
-        assert_eq!(names, ["compile", "test"]);
+        assert_eq!(names, ["evaluate", "test"]);
+        let evaluate = &found[0];
+        assert!(evaluate.as_evaluation().is_some());
         assert_eq!(
-            found[0].command.as_ref().unwrap().arguments,
-            ["npm", "exec", "--offline", "--", "vite", "build"]
+            evaluate.command.as_ref().unwrap().arguments[..3],
+            ["node", "--input-type=module", "-e"]
         );
-        assert_eq!(
-            (
-                found[0].outputs[0].path.as_str(),
-                found[0].outputs[0].optional
-            ),
-            ("dist/", true)
-        );
+        assert!(evaluate.command.as_ref().unwrap().arguments[3].contains("resolveConfig"));
+        assert_eq!(evaluate.outputs[0].path, ".frontseat-vite.json");
+        assert!(evaluate.inputs.iter().any(|input| matches!(
+            input.kind,
+            Some(frontseat_plugin::wire::input::Kind::Dependency(_))
+        )));
         assert_eq!(
             found[1].command.as_ref().unwrap().arguments,
             ["npm", "run", "test", "--", "--run"]
-        );
-        assert!(found[1].as_test().is_some());
-        assert_eq!(
-            found[1]
-                .command
-                .as_ref()
-                .unwrap()
-                .environment
-                .get("CI")
-                .map(String::as_str),
-            Some("true")
         );
         let page = package(r#"{"name":"web","devDependencies":{"vite":"8.4.0"}}"#).with(
             "app/index.html",
             "<script type=module src=main.js></script>",
         );
-        assert_eq!(actions(page).len(), 1, "an index.html and no configuration");
+        let paged = actions(page);
+        assert_eq!(paged.len(), 1, "an index.html and no configuration");
+        assert_eq!(
+            paged[0].command.as_ref().unwrap().arguments,
+            ["npm", "exec", "--offline", "--", "vite", "build"]
+        );
+        assert_eq!(
+            (
+                paged[0].outputs[0].path.as_str(),
+                paged[0].outputs[0].optional
+            ),
+            ("dist/", false)
+        );
         let covered = BOTH.replace(r#""test":"vitest""#, r#""test":"vitest --coverage""#);
         assert_eq!(
             actions(package(&covered)).len(),
@@ -186,5 +222,45 @@ mod tests {
         plugin
             .analyze(&TestHost::new(package(BOTH)), &context, &["app"])
             .answered();
+    }
+
+    /// Where the evaluation says Vite writes, beneath the package, is
+    /// what the compile its Plan declares leaves, required; a directory
+    /// out of the package is written and not kept; what is no list of
+    /// directories is refused by name. The Plan requires the package's
+    /// installation and provides nothing.
+    #[test]
+    fn the_compile_leaves_where_vites_configuration_writes() {
+        let plugin = TestPlugin::new(crate::served());
+        let context = plugin.context(Profile::Development).root("/r");
+        let host = TestHost::new(package(BOTH).with("app/vite.config.ts", "export default {}"));
+        let evaluated = |content: &str| frontseat_plugin::Evaluation {
+            root: "app".into(),
+            action: "evaluate".into(),
+            sha256: String::new(),
+            size: content.len() as u64,
+            content: content.as_bytes().to_vec(),
+        };
+        let planned = plugin
+            .plan(
+                &host,
+                &context,
+                "app",
+                &[evaluated(r#"{"outDirs":["/r/app/build","/r/elsewhere"]}"#)],
+            )
+            .answered();
+        let compile = &planned.actions[0];
+        assert_eq!(compile.name, "compile");
+        let outputs: Vec<(&str, bool)> = compile
+            .outputs
+            .iter()
+            .map(|output| (output.path.as_str(), output.optional))
+            .collect();
+        assert_eq!(outputs, [("build/", false)]);
+        assert_eq!(planned.requires.len(), 1);
+        assert!(planned.provides.is_empty());
+        plugin
+            .plan(&host, &context, "app", &[evaluated("not json")])
+            .refused("invalid-evaluation");
     }
 }

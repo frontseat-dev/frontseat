@@ -9,6 +9,11 @@ import (
 	"github.com/frontseat-dev/frontseat/testsupport/testbudget"
 )
 
+// tsdownResolve is the program the tsdown plugin's evaluation runs:
+// tsdown's own build, writing nothing, saying where each configuration
+// writes.
+const tsdownResolve = `const {build} = await import("tsdown"); const outDirs = []; await build({write: false, logLevel: "silent", hooks: {"build:prepare": (context) => { outDirs.push(context.options.outDir); }}}); await (await import("node:fs/promises")).writeFile(process.argv[1], JSON.stringify({outDirs}));`
+
 // tsdownSource is a package that bundles itself with tsdown.
 func tsdownSource() files {
 	return files{
@@ -25,7 +30,7 @@ func tsdownFixture() conformance.Fixture {
 			{Import: "read", Argument: "app/package.json", Found: true},
 			{Import: "glob", Argument: "tsdown.config.ts\x00tsdown.config.mts\x00tsdown.config.cts\x00tsdown.config.js\x00tsdown.config.mjs\x00tsdown.config.cjs\x00tsdown.config.json", Directory: "app", Found: true},
 		},
-		asBuild(observedAction("compile", "npm", "exec", "--offline", "--", "tsdown"), &pluginv1.Output{Path: "dist/", Optional: true}))
+		asEvaluation(observedAction("evaluate", "node", "--input-type=module", "-e", tsdownResolve, ".frontseat-tsdown.json"), ".frontseat-tsdown.json"))
 }
 
 func BenchmarkTsdownAnalyze(b *testing.B) {

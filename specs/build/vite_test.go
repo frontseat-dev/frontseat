@@ -1,6 +1,7 @@
 package build_test
 
 import (
+	"strings"
 	"testing"
 
 	. "github.com/onsi/gomega"
@@ -70,4 +71,27 @@ func TestASnapshotThatIsNotThereFailsAVitestTest(t *testing.T) {
 	workspace.write("web/src/__snapshots__/snapshot.test.ts.snap", "// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html\n\nexports[`is held to its snapshot 1`] = `\n{\n  \"greeting\": \"hello\",\n}\n`;\n")
 	held := workspace.build(of(viteTest))
 	spec.Expect(held.outcome()).To(Equal("SUCCESS"), "%s\n%s", held.diagnostics(), held.printed(viteTest))
+}
+
+// Vite / What vite build writes where a computed configuration says is what an action that reads the compile is given, and so is dist/ where the configuration says nothing.
+func TestWhatViteBuildWritesWhereItsConfigurationSaysIsReadByWhatReadsTheCompile(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	for _, c := range []struct{ name, outDir, place string }{
+		// The control: nothing said, Vite writes dist/.
+		{"the default", "", "dist"},
+		// A program's own computation, which no reading of its text knows.
+		{"a computed directory", `outDir: ["bu", "ild"].join(""),`, "build"},
+	} {
+		workspace := spec.npmWorkspace("npm: {}, vite: {}, backstage: {}", "vite")
+		config := workspace.file("web/vite.config.ts")
+		workspace.write("web/vite.config.ts", strings.Replace(config, "build: {", "build: {\n    "+c.outDir+" // "+nonce(spec), 1))
+		// What reads the compile: the Component's own action, which
+		// fails where the bundle Vite wrote is not where it is given.
+		workspace.write("web/catalog-info.yaml", "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata: {name: web}\nspec:\n  type: service\n  lifecycle: production\n  owner: team\n  frontseat:\n    actions:\n      bundled:\n        command: [node, -e, \"require('node:fs').accessSync('"+c.place+"/greet.js')\"]\n        tools: [node]\n        inputs: [\":vite.compile\"]\n")
+		const bundled = "//web:custom.bundled"
+		built := workspace.build(of(bundled))
+		spec.Expect(built.says()).To(BeEmpty(), c.name)
+		spec.Expect(built.outcome()).To(Equal("SUCCESS"), "%s: %s\n%s\n%s", c.name, built.diagnostics(), built.printed(viteCompile), built.printed(bundled))
+	}
 }

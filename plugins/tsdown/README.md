@@ -20,7 +20,8 @@ a project of kind
 
 | Action | What it does |
 |---|---|
-| `//web:tsdown.compile` | `npm exec --offline -- tsdown`: bundles the package as its configuration says |
+| `//web:tsdown.evaluate` | tsdown's own build, run by Node from the package's installation, writing nothing, saying where each of its configurations writes (an evaluation, run as the package is planned) |
+| `//web:tsdown.compile` | `npm exec --offline -- tsdown`: bundles the package as its configuration says (declared by the package's Plan, from what the evaluation said) |
 
 ## What it reads
 
@@ -36,16 +37,17 @@ in `.config/`): what a tool would read there it does not find.
 
 ## What it keeps
 
-`dist/`, where tsdown writes unless its configuration says otherwise, is an
-optional output. Where a package's configuration names another `outDir`,
-tsdown writes there and the compile passes or fails as tsdown does, but
-what it wrote is not kept: what a program configures is known only by
-running it, and an evaluation, which would, is given no installation to
-run tsdown from.
+Each configuration's `outDir`, as tsdown resolved it in the evaluation, a
+computed one too, is a required output. A directory out of the package, or
+in its `node_modules`, is written and not kept. The evaluation is given the
+whole repository and the package's installation, which is built before the
+package is planned, and is kept by what tsdown read; the package's Plan
+requires its installation and provides nothing.
 
 ## What is refused
 
-The compile requires the package's own installation at its own root
+An evaluation that leaves no list of the directories its tool writes is
+refused as `invalid-evaluation`. The compile requires the package's own installation at its own root
 (`missing-installation`). A `package.json` whose name is missing, empty or
 blank is refused as `invalid-json`, once it names tsdown among its
 dependencies.
