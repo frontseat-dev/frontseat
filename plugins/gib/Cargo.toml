@@ -1,0 +1,17 @@
+[package]
+name = "frontseat-plugin-gib"
+version = "0.0.0"
+edition.workspace = true
+license.workspace = true
+description = "The gib plugin: builds a container image from a Jib build file."
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+frontseat-plugin = { path = "../../sdk/plugin" }
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+frontseat-plugin-test = { path = "../../sdk/plugin-test" }

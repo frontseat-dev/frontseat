@@ -282,6 +282,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "frontseat-plugin-gib"
+version = "0.0.0"
+dependencies = [
+ "frontseat-plugin",
+ "frontseat-plugin-test",
+ "serde",
+]
+
+[[package]]
 name = "frontseat-plugin-github"
 version = "0.0.0"
 dependencies = [

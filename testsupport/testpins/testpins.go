@@ -156,3 +156,11 @@ func add(t testing.TB, dir, tool, marker string) {
 		testfiles.Write(t, filepath.Join(dir, file), string(existing)+"\n"+string(pinned))
 	}
 }
+
+// Gib pins gib for the gib plugin's specs, by its own release archives
+// under the name its actions run it by. It names where gib comes from in
+// a [tool_alias] table of its own, so it pins a fixture that pins nothing
+// else: this repository's pins have that table already.
+func Gib(t testing.TB, dir string) {
+	add(t, dir, "gib", "gib =")
+}
