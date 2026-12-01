@@ -49,7 +49,7 @@ mod tests {
         files: Files,
         roots: &[&str],
     ) -> frontseat_plugin_test::Answer<frontseat_plugin::AnalyzeResponse> {
-        TestPlugin::new(crate::served()).analyze_pinning(files, &[("pnpm", "10.34.9")], roots)
+        TestPlugin::new(crate::served()).analyze_pinning(files, &[("pnpm", "11.29.0")], roots)
     }
 
     /// An install is a project at its lock that fetches into pnpm's store
@@ -220,10 +220,9 @@ mod tests {
                 &["js"],
             )
             .refused("unpinned-tool");
-        // pnpm 11 and later lock the store an install only reads, and a pin
-        // that says no major is no version; the control is pnpm 10 and 9.
+        // pnpm 12's fetch fails taking a lock in its store, and a pin that
+        // says no major is no version; the control is pnpm 11, 10 and 9.
         for (pnpm, reason) in [
-            ("11.29.0", "unsupported-pnpm"),
             ("12.25.1", "unsupported-pnpm"),
             ("8.15.9", "unsupported-pnpm"),
             ("latest", "inexact-pnpm"),
@@ -232,12 +231,14 @@ mod tests {
                 .analyze_pinning(workspace(), &[("pnpm", pnpm)], &["js"])
                 .refused(reason);
         }
-        TestPlugin::new(crate::served())
-            .analyze_pinning(workspace(), &[("pnpm", "9.15.9")], &["js"])
-            .answered();
+        for pnpm in ["9.15.9", "10.34.9", "11.29.0"] {
+            TestPlugin::new(crate::served())
+                .analyze_pinning(workspace(), &[("pnpm", pnpm)], &["js"])
+                .answered();
+        }
         let named = workspace().with(
             "js/package.json",
-            r#"{"name":"portal","packageManager":"pnpm@10.34.9"}"#,
+            r#"{"name":"portal","packageManager":"pnpm@11.29.0"}"#,
         );
         analyzed(named, &["js"]).answered();
     }

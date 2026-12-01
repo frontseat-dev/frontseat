@@ -9,7 +9,7 @@ aqua backend records:
 # mise.toml
 [tools]
 node = "24.22.3"
-pnpm = "10.34.9"
+pnpm = "11.29.0"
 
 [tool_alias]
 pnpm = "aqua:pnpm/pnpm"
@@ -71,10 +71,10 @@ and a package locked from a tarball, a git repository, a directory or a
 file, or beyond the workspace's root (`resolution-not-served`). A lock of
 another version than 9.0, and a package locked with no integrity, are
 refused as `invalid-lock`; a `packageManager` naming another than the
-pinned pnpm as `invalid-package-manager`; a pinned pnpm other than 9 or
-10 as `unsupported-pnpm`: pnpm 11 and later take a lock in the store
-before reading it, and the install is handed the store the fetch kept to
-read, not to write; a pin with no major as `inexact-pnpm`; and an
+pinned pnpm as `invalid-package-manager`; a pinned pnpm other than 9, 10 or
+11 as `unsupported-pnpm`: pnpm 12's fetch fails on the grid taking a
+lock in its store (`pnpm-store-operation-locks`), which is not
+understood yet; a pin with no major as `inexact-pnpm`; and an
 unpinned pnpm as `unpinned-tool`. A refusal of the lock names its line and never repeats
 what is written there.
 
