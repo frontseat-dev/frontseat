@@ -332,6 +332,15 @@ impl TestContext {
         self
     }
 
+    /// Tells the plugin the one root every action of the grid runs at, as
+    /// the host does from Analyze on (`Context.root`): what an
+    /// evaluation's tool names its files beneath.
+    #[must_use]
+    pub fn root(mut self, root: &str) -> Self {
+        self.0.root = root.into();
+        self
+    }
+
     /// The repository a plugin's own functions are given, read through
     /// this host with this context, for a test of what the plugin does
     /// below its calls.
