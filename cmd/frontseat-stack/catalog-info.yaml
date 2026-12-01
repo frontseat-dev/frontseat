@@ -59,4 +59,5 @@ spec:
         - //plugins/postgres:cargo.package/wasm32-wasip1
         - //plugins/release:cargo.package/wasm32-wasip1
         - //plugins/typescript:cargo.package/wasm32-wasip1
+        - //plugins/esbuild:cargo.package/wasm32-wasip1
         - //sdk/plugin:cargo.compile/wasm32-wasip1-examples
