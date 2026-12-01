@@ -4,11 +4,14 @@
 //! read, and to refuse.
 
 use frontseat_plugin::prelude::*;
-use frontseat_plugin::repository::join;
+use frontseat_plugin::repository::{beneath, join, resolve};
 use serde::Deserialize;
 
 /// The build file gib reads where it is told none: `<context>/jib.yaml`.
 pub(crate) const FILE: &str = "jib.yaml";
+
+/// The platform gib builds for where the build file names none, as Jib.
+const PLATFORM: &str = "linux/amd64";
 
 #[derive(Deserialize)]
 struct Written {
@@ -19,6 +22,13 @@ struct Written {
 #[derive(Deserialize)]
 struct From {
     image: Option<String>,
+    platforms: Option<Vec<Platform>>,
+}
+
+#[derive(Deserialize)]
+struct Platform {
+    os: Option<String>,
+    architecture: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -36,19 +46,52 @@ struct Copy {
     src: Option<String>,
 }
 
-/// A build file as its build reads it: the tarball its image starts
-/// from, where it starts from one, and the file or directory each copy
-/// of a layer names, each relative to the file's directory, "" being the
-/// directory itself.
+/// A path the build file names, as gib reads it: from the repository's
+/// root (`path`); from the file's directory (`relative`, "" for the
+/// directory itself), where it is beneath that directory (`within`); and
+/// the line it is written on.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Read {
+    pub(crate) relative: String,
+    pub(crate) path: String,
+    pub(crate) within: bool,
+    pub(crate) line: i32,
+}
+
+/// What an image starts from.
+pub(crate) enum Base {
+    /// Nothing: `scratch`, or no `from` at all.
+    Scratch,
+    /// A tarball, `tar://`.
+    Tarball(Read),
+    /// An image of a registry, named by its digest, pulled for the
+    /// platform gib builds for.
+    Registry { reference: String, platform: String },
+}
+
+/// A build file as its build reads it: what its image starts from, and
+/// the file or directory each copy of a layer names.
 pub(crate) struct BuildFile {
-    pub(crate) base: Option<String>,
-    pub(crate) sources: Vec<String>,
+    pub(crate) base: Base,
+    pub(crate) sources: Vec<Read>,
+}
+
+impl BuildFile {
+    /// Every path of the repository the build reads.
+    pub(crate) fn reads(&self) -> impl Iterator<Item = &Read> {
+        let base = match &self.base {
+            Base::Tarball(read) => Some(read),
+            _ => None,
+        };
+        base.into_iter().chain(&self.sources)
+    }
 }
 
 /// Reads the build file of a directory, where it has one, and refuses by
 /// name what it says that no action is given: a parameter, filled from
-/// gib's command line; a base from a registry or a Docker daemon; a path
-/// that is not beneath its directory.
+/// gib's command line; a base named by a tag, which moves, or read from
+/// a Docker daemon; a path that is absolute, leaves the repository or is
+/// where frontseat places what an action is given.
 pub(crate) fn read(repo: &Repository, root: &str) -> Result<Option<BuildFile>, Error> {
     let path = join(root, FILE);
     let Some(document) = repo.yaml::<Written>(&path)? else {
@@ -63,13 +106,37 @@ pub(crate) fn read(repo: &Repository, root: &str) -> Result<Option<BuildFile>, E
         )
         .at(&path));
     }
-    let written = document.value;
-    let base = match written.from.and_then(|from| from.image) {
-        None => None,
-        Some(image) => base(&image, &path)?,
+    let text = document.text;
+    let at = |written: &str| place(root, written, &path, line(&text, written));
+    let from = document.value.from;
+    let platforms = from.as_ref().and_then(|from| from.platforms.as_ref());
+    // gib writes no tarball of an image for several platforms, and fails
+    // such a build whatever it starts from.
+    if platforms.is_some_and(|platforms| platforms.len() > 1) {
+        return Err(Error::not_served(
+            "platforms",
+            "the build file names several from.platforms, and gib writes no tarball of an image for several",
+        )
+        .at(&path)
+        .help("Name one platform in from.platforms, or none for linux/amd64, in each build file."));
+    }
+    let platform = platforms
+        .and_then(|platforms| platforms.first())
+        .map(|first| {
+            format!(
+                "{}/{}",
+                first.os.as_deref().unwrap_or_default(),
+                first.architecture.as_deref().unwrap_or_default()
+            )
+        })
+        .unwrap_or_else(|| PLATFORM.into());
+    let base = match from.and_then(|from| from.image) {
+        None => Base::Scratch,
+        Some(image) => base(&image, platform, &path, &at)?,
     };
     let mut sources = Vec::new();
-    for copy in written
+    for copy in document
+        .value
         .layers
         .and_then(|layers| layers.entries)
         .into_iter()
@@ -77,72 +144,120 @@ pub(crate) fn read(repo: &Repository, root: &str) -> Result<Option<BuildFile>, E
         .flat_map(|entry| entry.files.unwrap_or_default())
     {
         if let Some(src) = copy.src {
-            sources.push(beneath(&src, &path)?);
+            sources.push(at(&src)?);
         }
-    }
-    // What frontseat places in an action's root, its tools and its home,
-    // is beneath .frontseat at the repository's root, and a checkout's
-    // version control beside it is not in the root at all: a layer of the
-    // repository's root, or of .frontseat, would copy what gib in the
-    // checkout would not.
-    if let Some(read) = base
-        .iter()
-        .chain(&sources)
-        .map(|read| join(root, read))
-        .find(|read| read.is_empty() || read == ".frontseat" || read.starts_with(".frontseat/"))
-    {
-        let what = if read.is_empty() {
-            "the repository's root"
-        } else {
-            read.as_str()
-        };
-        return Err(Error::not_served(
-            "repository-root-layer",
-            format!("the build file reads {what}, where an action is given what gib in the checkout is not"),
-        )
-        .at(&path));
     }
     Ok(Some(BuildFile { base, sources }))
 }
 
-/// The tarball an image starts from, or none where it starts from
-/// nothing; a base gib would bring from elsewhere is refused by name.
-fn base(image: &str, path: &str) -> Result<Option<String>, Error> {
+/// What an image starts from; a base that is not the same bytes every
+/// time, or that no action has, is refused by name.
+fn base(
+    image: &str,
+    platform: String,
+    path: &str,
+    at: &dyn Fn(&str) -> Result<Read, Error>,
+) -> Result<Base, Error> {
     if let Some(tarball) = image.strip_prefix("tar://") {
-        return beneath(tarball, path).map(Some);
+        return at(tarball).map(Base::Tarball);
     }
+    let pin = "A tag moves: pin the base as <image>@sha256:<digest>, the digest `crane digest <image>` says.";
     if image.starts_with("docker://") {
         return Err(Error::not_served(
             "docker-base",
             format!("the base image {image:?} is read from a Docker daemon, which no action has"),
         )
-        .at(path));
+        .at(path)
+        .help(pin));
     }
-    if image.strip_prefix("registry://").unwrap_or(image) == "scratch" {
-        return Ok(None);
+    let reference = image.strip_prefix("registry://").unwrap_or(image);
+    if reference == "scratch" {
+        return Ok(Base::Scratch);
     }
-    Err(Error::not_served(
-        "registry-base",
-        format!("the base image {image:?} is pulled from a registry, and no action fetches one yet; build from scratch or from a tarball the repository holds (tar://)"),
-    )
-    .at(path))
+    if !pinned(reference) {
+        return Err(Error::invalid(
+            "unpinned-base",
+            path,
+            format!("the base image {image:?} is named by a tag, and a tag moves"),
+            pin,
+        ));
+    }
+    Ok(Base::Registry {
+        reference: reference.into(),
+        platform,
+    })
 }
 
-/// A path the build file names, as it is beneath the file's directory:
-/// its "." and empty parts left out. One that is absolute, or that has a
-/// ".." part, reads what is not beneath the directory, which no action
-/// is given, and is refused by name.
-fn beneath(written: &str, path: &str) -> Result<String, Error> {
+/// Whether a reference names its image by a sha256 digest.
+fn pinned(reference: &str) -> bool {
+    reference
+        .rsplit_once("@sha256:")
+        .is_some_and(|(name, hex)| {
+            !name.is_empty()
+                && hex.len() == 64
+                && hex
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        })
+}
+
+/// A path the build file names, from its directory and from the
+/// repository's root, its "." and empty parts left out. One that is
+/// absolute, that climbs after it descends (gib reads `a/../b` only where
+/// `a` is there), that leaves the repository, or that is the
+/// repository's root or `.frontseat` there, where frontseat places what
+/// an action is given, is refused by name.
+fn place(root: &str, written: &str, path: &str, line: i32) -> Result<Read, Error> {
     let parts: Vec<&str> = written
         .split('/')
         .filter(|part| !part.is_empty() && *part != ".")
         .collect();
-    if written.starts_with('/') || parts.contains(&"..") {
+    let climbs = parts.iter().take_while(|part| **part == "..").count();
+    let relative = parts.join("/");
+    let resolved = if written.starts_with('/') || parts[climbs..].contains(&"..") {
+        None
+    } else {
+        resolve(root, &relative)
+    };
+    let Some(resolved) = resolved else {
         return Err(Error::not_served(
-            "path-outside-project",
-            format!("the build file names {written:?}, which is not beneath its directory, and an action is given only what is"),
+            "path-outside-repository",
+            format!("the build file names {written:?}, which is no path of the repository written plainly, and an action is given only what is"),
         )
-        .at(path));
+        .at_line(path, line));
+    };
+    if resolved.is_empty() || resolved == ".frontseat" || resolved.starts_with(".frontseat/") {
+        let what = if resolved.is_empty() {
+            "the repository's root"
+        } else {
+            resolved.as_str()
+        };
+        return Err(Error::not_served(
+            "repository-root-layer",
+            format!("the build file reads {what}, where an action is given what gib in the checkout is not"),
+        )
+        .at_line(path, line));
     }
-    Ok(parts.join("/"))
+    // A path written through "..", back into the directory, is read as the
+    // path of the directory it is.
+    let within = root.is_empty() || resolved == root || resolved.starts_with(&format!("{root}/"));
+    let relative = if within {
+        beneath(root, &resolved).unwrap_or_default().to_string()
+    } else {
+        relative
+    };
+    Ok(Read {
+        relative,
+        path: resolved,
+        within,
+        line,
+    })
+}
+
+/// The line a value is first written on, or the first.
+fn line(text: &str, written: &str) -> i32 {
+    text.lines()
+        .position(|line| line.contains(written))
+        .and_then(|index| i32::try_from(index + 1).ok())
+        .unwrap_or(1)
 }

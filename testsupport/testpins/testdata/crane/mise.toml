@@ -1,0 +1,6 @@
+# A pin for tests alone: crane, which pulls the base image of a registry
+# the gib plugin's fixtures build on (plugins/gib), by its digest. It is
+# go-containerregistry's own release archive, held to its checksum. This
+# repository holds no image of its own, and pins none.
+[tools.crane]
+version = "0.22.1"

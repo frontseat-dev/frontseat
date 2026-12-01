@@ -12,7 +12,7 @@ import (
 )
 
 func gibContext() *pluginv1.Context {
-	return &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT, Tools: map[string]string{"gib": "0.4.0"}}
+	return &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT, Tools: map[string]string{"gib": "0.5.0"}}
 }
 
 // gibFixture is an image from scratch of one layer, static/: gib builds
@@ -28,6 +28,8 @@ func gibFixture(t *testing.T) conformance.Fixture {
 			Actions: []*pluginv1.Action{{Name: "package", Command: &pluginv1.Command{Arguments: []string{"gib", "build", "--build-file", "jib.yaml", "--target", "tar://app.tar", "--name", "image"}},
 				Inputs: []*pluginv1.Input{pluginhost.SourceInput("jib.yaml"), pluginhost.SourceInput("static/**")}, Tools: []string{"gib"},
 				Outputs: []*pluginv1.Output{{Path: "app.tar"}}, Kind: &pluginv1.Action_Package{Package: &pluginv1.Package{}}}},
+			// What it ships, another image may read by the tarball's path.
+			Provides: []*pluginv1.Provision{{Coordinate: &pluginv1.Coordinate{Ecosystem: "file", Name: "app/app.tar"}, Artifacts: []*pluginv1.OutputRef{{Action: "package", Output: "app.tar"}}}},
 		}},
 		Reads: []conformance.Observation{{Import: "read", Argument: "app/jib.yaml", Found: true}},
 	})

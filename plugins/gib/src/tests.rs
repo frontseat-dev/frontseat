@@ -1,0 +1,386 @@
+use frontseat_plugin::prelude::*;
+use frontseat_plugin_test::{Files, TestContext, TestHost, TestPlugin};
+
+const BUSYBOX: &str = "docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec";
+
+fn fixture() -> Files {
+    Files::from_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/valid")).unwrap()
+}
+
+fn plugin() -> (TestPlugin<impl Plugin>, TestContext) {
+    let plugin = TestPlugin::new(crate::served());
+    let context = plugin
+        .context(Profile::Development)
+        .tool("gib", "0.5.0")
+        .tool("crane", "0.22.1")
+        .root("/slot/build/action/root");
+    (plugin, context)
+}
+
+fn projects(files: Files, roots: &[&str]) -> Vec<Project> {
+    let (plugin, context) = plugin();
+    plugin
+        .analyze(&TestHost::new(files), &context, roots)
+        .answered()
+        .analyses
+        .into_iter()
+        .flat_map(|analysis| analysis.projects)
+        .collect()
+}
+
+/// The inputs of source patterns, in order.
+fn sources(patterns: &[&str]) -> Vec<Input> {
+    patterns
+        .iter()
+        .map(|pattern| Input::source(*pattern))
+        .collect()
+}
+
+fn with_build_file(content: &str) -> Files {
+    fixture().with("app/jib.yaml", content)
+}
+
+fn layer(src: &str) -> String {
+    format!("layers:\n  entries:\n    - name: all\n      files:\n        - src: {src}\n          dest: /app\n")
+}
+
+fn file(path: &str) -> Coordinate {
+    Coordinate {
+        ecosystem: "file".into(),
+        name: path.into(),
+    }
+}
+
+/// A directory that holds jib.yaml is an image, built by gib into a
+/// tarball named for the directory, which is what its project ships, and
+/// which another image may read by its path; it reads the build file and
+/// what each layer copies, and nothing else.
+#[test]
+fn a_build_file_is_an_image_built_into_a_tarball_named_for_its_directory() {
+    let found = projects(fixture(), &["app"]);
+    assert_eq!(found.len(), 1);
+    let project = &found[0];
+    assert_eq!(
+        (
+            project.kind.as_str(),
+            project.name.as_str(),
+            project.manifest.as_str()
+        ),
+        ("jib-image", "app", "app/jib.yaml")
+    );
+    assert_eq!(
+        project.actions,
+        [Action::new(
+            "package",
+            Command::new([
+                "gib",
+                "build",
+                "--build-file",
+                "jib.yaml",
+                "--target",
+                "tar://app.tar",
+                "--name",
+                "image"
+            ])
+        )
+        .tool("gib")
+        .inputs(sources(&["jib.yaml", "static/**"]))
+        .output(Output::required("app.tar"))
+        .package()]
+    );
+    assert_eq!(
+        project.provides,
+        [Provision {
+            coordinate: Some(file("app/app.tar")),
+            sources: String::new(),
+            artifacts: vec![OutputRef {
+                action: "package".into(),
+                output: "app.tar".into()
+            }]
+        }]
+    );
+    assert!(project.requires.is_empty());
+}
+
+/// An image's tarball is named for its directory from the repository's
+/// root, so that two images of one release are two artifacts; one at the
+/// repository's root is named image, and so is its tarball. A layer of
+/// the repository's root, or of .frontseat, where an action's root holds
+/// what frontseat places there, is refused by name; the same layer of a
+/// directory beneath is built.
+#[test]
+fn an_image_is_written_to_a_tarball_named_for_its_directory_from_the_root() {
+    let found = projects(
+        Files::new().with("svc/image/jib.yaml", layer(".")),
+        &["svc/image"],
+    );
+    assert_eq!(
+        found[0].actions[0].outputs,
+        [Output::required("svc-image.tar")]
+    );
+    assert_eq!(found[0].actions[0].inputs, sources(&["jib.yaml", "**"]));
+    let found = projects(Files::new().with("jib.yaml", layer("static")), &[""]);
+    assert_eq!(found[0].name, "image");
+    assert_eq!(found[0].actions[0].outputs, [Output::required("image.tar")]);
+    let (plugin, context) = plugin();
+    for src in [".", "./", ".frontseat/home"] {
+        let refused = plugin
+            .analyze(
+                &TestHost::new(Files::new().with("jib.yaml", layer(src))),
+                &context,
+                &[""],
+            )
+            .refused("repository-root-layer-not-served");
+        assert_eq!(
+            (refused.code, refused.path.as_str()),
+            (Code::Unimplemented, "jib.yaml"),
+            "{src}"
+        );
+    }
+}
+
+/// The tarball is written where the build reads nothing: a build file
+/// that reads it, as its base or a layer, is refused by name, and one
+/// that reads a tarball of another name is built.
+#[test]
+fn a_build_file_that_reads_the_tarball_it_is_written_to_is_refused() {
+    let (plugin, context) = plugin();
+    let analyzed = |content: &str| {
+        plugin.analyze(&TestHost::new(with_build_file(content)), &context, &["app"])
+    };
+    analyzed("from:\n  image: tar://base.tar\n").answered();
+    analyzed("from:\n  image: tar://app.tar\n").refused("read-tarball-not-served");
+    analyzed(&layer("./app.tar")).refused("read-tarball-not-served");
+}
+
+/// What a build file names is read beneath its directory, written plainly
+/// and as a pattern of itself alone: a tarball it starts from, a path
+/// with "." and empty parts, a name that holds what a pattern reads, and
+/// one path named twice, read once.
+#[test]
+fn what_a_build_file_names_is_read_as_the_path_it_is() {
+    let found = projects(
+        with_build_file(
+            "from:\n  image: tar://base/base.tar\nlayers:\n  entries:\n    - name: a\n      files:\n        - src: ./static//\n          dest: /static\n        - src: static\n          dest: /again\n        - src: '[odd]*.txt'\n          dest: /odd\n",
+        ),
+        &["app"],
+    );
+    assert_eq!(
+        found[0].actions[0].inputs,
+        sources(&[
+            "jib.yaml",
+            "base/base.tar",
+            "static/**",
+            "\\[odd\\]\\*.txt/**"
+        ])
+    );
+}
+
+/// A path written through "..", back into the image's directory, is read
+/// as the path of the directory it is, from the checkout.
+#[test]
+fn a_path_back_into_the_directory_is_read_from_the_checkout() {
+    let found = projects(with_build_file(&layer("../app/static")), &["app"]);
+    assert_eq!(
+        found[0].actions[0].inputs,
+        sources(&["jib.yaml", "static/**"])
+    );
+    assert!(found[0].requires.is_empty());
+}
+
+/// A directory with no build file is no image.
+#[test]
+fn a_directory_with_no_build_file_is_no_image() {
+    assert!(projects(fixture(), &["app/static"]).is_empty());
+}
+
+/// A base of a registry, named by its digest, is pulled by crane in a
+/// fetch, for the platform gib builds for, the first the build file names
+/// or Jib's linux/amd64, into the fetch's home; the build reads that
+/// tarball in its place, through its home, and reaches
+/// nothing. A repository that pins no crane is refused before anything
+/// runs.
+#[test]
+fn a_base_of_a_registry_is_pulled_by_its_digest_and_built_from_offline() {
+    let arm = format!(
+        "from:\n  image: registry://{BUSYBOX}\n  platforms:\n    - os: linux\n      architecture: arm64\n"
+    );
+    for (from, platform) in [
+        (format!("from:\n  image: {BUSYBOX}\n"), "linux/amd64"),
+        (arm, "linux/arm64"),
+    ] {
+        let found = projects(with_build_file(&from), &["app"]);
+        let fetch = Action::new(
+            "fetch/base",
+            Command::new([
+                "crane",
+                "pull",
+                "--platform",
+                platform,
+                "--",
+                BUSYBOX,
+                "../.frontseat/home/gib-base.tar",
+            ]),
+        )
+        .tool("crane")
+        .output(Output::required("~/gib-base.tar"))
+        .fetch();
+        assert_eq!(found[0].actions[0], fetch);
+        let package = &found[0].actions[1];
+        let arguments = &package.command.as_ref().unwrap().arguments;
+        assert_eq!(
+            arguments[arguments.len() - 2..],
+            ["--from", "tar://../.frontseat/home/gib-base.tar"]
+        );
+        assert_eq!(
+            package.inputs,
+            [Input::source("jib.yaml"), Input::output("fetch/base")]
+        );
+    }
+    let plugin = TestPlugin::new(crate::served());
+    let context = plugin.context(Profile::Development).tool("gib", "0.5.0");
+    plugin
+        .analyze(
+            &TestHost::new(with_build_file(&format!("from:\n  image: {BUSYBOX}\n"))),
+            &context,
+            &["app"],
+        )
+        .refused("unpinned-tool");
+}
+
+/// A path beside the image's directory that the checkout does not hold is
+/// what another project's action leaves there: the image requires it by
+/// its path, at the line it is written on, and is handed it where it is.
+/// One the checkout holds is refused by name.
+#[test]
+fn what_another_action_leaves_beside_the_image_is_required_by_its_path() {
+    let content = "from:\n  image: tar://../base/base.tar\nlayers:\n  entries:\n    - name: a\n      files:\n        - src: ../program/greeter\n          dest: /greeter\n";
+    let found = projects(with_build_file(content), &["app"]);
+    let required = |path: &str, line: i32| Requirement {
+        coordinate: Some(file(path)),
+        origin: Some(Origin {
+            path: "app/jib.yaml".into(),
+            line,
+        }),
+        version: String::new(),
+        outside: false,
+    };
+    assert_eq!(
+        found[0].requires,
+        [required("base/base.tar", 2), required("program/greeter", 7)]
+    );
+    assert_eq!(
+        found[0].actions[0].inputs,
+        [
+            Input::source("jib.yaml"),
+            Input::dependency(file("base/base.tar"), "{root}"),
+            Input::dependency(file("program/greeter"), "{root}")
+        ]
+    );
+    let (plugin, context) = plugin();
+    let refused = plugin
+        .analyze(
+            &TestHost::new(with_build_file(content).with("program/greeter", "#!/bin/sh\n")),
+            &context,
+            &["app"],
+        )
+        .refused("path-outside-project-not-served");
+    assert_eq!((refused.code, refused.line), (Code::Unimplemented, 7));
+}
+
+/// What a build file names that no action is given is refused by name,
+/// each beside a control that is built: a base from a registry by a tag,
+/// or from a Docker daemon; a parameter; a path that is absolute, climbs
+/// after it descends or leaves the repository.
+#[test]
+fn what_no_action_is_given_is_refused_by_name_beside_what_is_built() {
+    let (plugin, context) = plugin();
+    let analyzed = |content: &str| {
+        plugin.analyze(&TestHost::new(with_build_file(content)), &context, &["app"])
+    };
+    for control in [
+        "from:\n  image: scratch\n".to_string(),
+        "from:\n  image: registry://scratch\n".into(),
+        "from:\n  image: tar://base.tar\n".into(),
+        format!("from:\n  image: {BUSYBOX}\n"),
+        layer("static"),
+        layer("a..b"),
+        "from:\n  image: scratch\n  platforms:\n    - os: linux\n      architecture: arm64\n"
+            .into(),
+        "from:\n  image: scratch\n# $version\n".into(),
+    ] {
+        analyzed(&control).answered();
+    }
+    let unserved = Code::Unimplemented;
+    for (content, reason, code) in [
+        (
+            "from:\n  image: busybox:1.37\n".to_string(),
+            "unpinned-base",
+            Code::FailedPrecondition,
+        ),
+        (
+            "from:\n  image: busybox@sha256:abc\n".into(),
+            "unpinned-base",
+            Code::FailedPrecondition,
+        ),
+        (
+            "from:\n  image: docker://alpine\n".into(),
+            "docker-base-not-served",
+            unserved,
+        ),
+        (
+            "from:\n  image: scratch\n# ${version}\n".into(),
+            "parameters-not-served",
+            unserved,
+        ),
+        // gib reads both without a parameter given; refused alike.
+        (
+            "from:\n  image: scratch\n# ${version:-1}\n".into(),
+            "parameters-not-served",
+            unserved,
+        ),
+        (
+            "from:\n  image: scratch\n# $${version}\n".into(),
+            "parameters-not-served",
+            unserved,
+        ),
+        (
+            "from:\n  image: tar://../../base.tar\n".into(),
+            "path-outside-repository-not-served",
+            unserved,
+        ),
+        (
+            layer("/opt/outside"),
+            "path-outside-repository-not-served",
+            unserved,
+        ),
+        (
+            layer("static/../static"),
+            "path-outside-repository-not-served",
+            unserved,
+        ),
+        // gib writes no tarball of an image for several platforms.
+        (
+            "from:\n  image: scratch\n  platforms:\n    - os: linux\n      architecture: amd64\n    - os: linux\n      architecture: arm64\n".into(),
+            "platforms-not-served",
+            unserved,
+        ),
+    ] {
+        let refused = analyzed(&content).refused(reason);
+        assert_eq!(
+            (refused.code, refused.path.as_str()),
+            (code, "app/jib.yaml"),
+            "{content}"
+        );
+    }
+}
+
+/// A repository that pins no gib is refused before anything is built.
+#[test]
+fn a_repository_that_pins_no_gib_is_refused() {
+    let plugin = TestPlugin::new(crate::served());
+    let context = plugin.context(Profile::Development);
+    plugin
+        .analyze(&TestHost::new(fixture()), &context, &["app"])
+        .refused("unpinned-tool");
+}

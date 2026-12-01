@@ -164,3 +164,9 @@ func add(t testing.TB, dir, tool, marker string) {
 func Gib(t testing.TB, dir string) {
 	add(t, dir, "gib", "gib =")
 }
+
+// Crane adds crane, which pulls a base image of a registry for the gib
+// plugin's specs, beside gib's pins.
+func Crane(t testing.TB, dir string) {
+	add(t, dir, "crane", "[tools.crane")
+}

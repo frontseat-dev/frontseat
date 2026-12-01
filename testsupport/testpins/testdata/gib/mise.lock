@@ -3,30 +3,30 @@
 lockfile_version = 4
 
 [[tools.gib]]
-version = "0.4.0"
+version = "0.5.0"
 backend = "github:jbadeau/gib"
-specifiers = ["0.4.0"]
+specifiers = ["0.5.0"]
 
 [tools.gib."platforms.linux-arm64"]
-checksum = "sha256:526279562880e0cf1a429d8f22101f963398d2e7a50541add4706eebdf2de8a6"
+checksum = "sha256:56154a3242df9fbad18f68a78b9949c80e9af62ade590b96783c808db64a55b5"
 checksum_source = "mise-versions"
-url = "https://github.com/jbadeau/gib/releases/download/v0.4.0/gib_0.4.0_linux_arm64.tar.gz"
-url_api = "https://api.github.com/repos/jbadeau/gib/releases/assets/630224774"
+url = "https://github.com/jbadeau/gib/releases/download/v0.5.0/gib_0.5.0_linux_arm64.tar.gz"
+url_api = "https://api.github.com/repos/jbadeau/gib/releases/assets/818119343"
 
 [tools.gib."platforms.linux-x64"]
-checksum = "sha256:25872f59bae0ce431c79553c8512cf1185b0c9256d5801ab37fd98963d0eaace"
+checksum = "sha256:b099b40c46a82ae1568b87ebc2e242025fb9a88cb882212de65173e08235cb1b"
 checksum_source = "mise-versions"
-url = "https://github.com/jbadeau/gib/releases/download/v0.4.0/gib_0.4.0_linux_amd64.tar.gz"
-url_api = "https://api.github.com/repos/jbadeau/gib/releases/assets/630224805"
+url = "https://github.com/jbadeau/gib/releases/download/v0.5.0/gib_0.5.0_linux_amd64.tar.gz"
+url_api = "https://api.github.com/repos/jbadeau/gib/releases/assets/818119390"
 
 [tools.gib."platforms.macos-arm64"]
-checksum = "sha256:990e1f7867607e3b47433245900aa367f6c092ffae723bbc64ad2fad27c86f6c"
+checksum = "sha256:bfd3b4fd974b4ad8df19b959cebddfcea18e43be14168ccde3b952187087a233"
 checksum_source = "mise-versions"
-url = "https://github.com/jbadeau/gib/releases/download/v0.4.0/gib_0.4.0_darwin_arm64.tar.gz"
-url_api = "https://api.github.com/repos/jbadeau/gib/releases/assets/630224776"
+url = "https://github.com/jbadeau/gib/releases/download/v0.5.0/gib_0.5.0_darwin_arm64.tar.gz"
+url_api = "https://api.github.com/repos/jbadeau/gib/releases/assets/818119397"
 
 [tools.gib."platforms.macos-x64"]
-checksum = "sha256:cfa648998a65df609883fde9fb6662b0b694234594ef9184220f447e06504dab"
+checksum = "sha256:3a6d4459809b6590b2c84a6432bc4900439f6d698eb82cb9c7302d2aa589b59e"
 checksum_source = "mise-versions"
-url = "https://github.com/jbadeau/gib/releases/download/v0.4.0/gib_0.4.0_darwin_amd64.tar.gz"
-url_api = "https://api.github.com/repos/jbadeau/gib/releases/assets/630224803"
+url = "https://github.com/jbadeau/gib/releases/download/v0.5.0/gib_0.5.0_darwin_amd64.tar.gz"
+url_api = "https://api.github.com/repos/jbadeau/gib/releases/assets/818119342"

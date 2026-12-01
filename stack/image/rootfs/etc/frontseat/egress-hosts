@@ -17,3 +17,7 @@ mise-versions.jdx.dev:443
 cli.crossplane.io:443
 api.nuget.org:443
 builds.dotnet.microsoft.com:443
+index.docker.io:443
+auth.docker.io:443
+production.cloudfront.docker.com:443
+production.cloudflare.docker.com:443
