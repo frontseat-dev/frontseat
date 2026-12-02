@@ -2,13 +2,14 @@
 name = "workspace"
 version = "0.1.0"
 requires-python = ">=3.13"
-dependencies = ["app"]
+dependencies = ["app", "other"]
 
 [dependency-groups]
 dev = ["pytest==8.4.2"]
 
 [tool.uv.sources]
 app = { workspace = true }
+other = { workspace = true }
 
 [tool.uv.workspace]
 members = ["packages/*"]

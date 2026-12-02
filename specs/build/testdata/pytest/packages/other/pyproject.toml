@@ -1,0 +1,11 @@
+[project]
+name = "other"
+version = "0.1.0"
+requires-python = ">=3.13"
+
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+python_functions = "check_*"

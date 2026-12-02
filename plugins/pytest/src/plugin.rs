@@ -1,13 +1,14 @@
 use frontseat_plugin::prelude::*;
 use frontseat_plugin::python::{installation, workspace as named};
-use frontseat_plugin::repository::{join, resolve};
+use frontseat_plugin::repository::{beneath, join, resolve, NOT_FIXTURES};
 use frontseat_plugin::toml::{Table, Value};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
 pub(crate) struct PytestPlugin;
 
-/// The one action of a suite: its tests, which are what is arranged.
+/// The kind of every action of a suite: its tests, which are what is
+/// arranged, each a piece of it named for the project it runs in.
 const TEST: &str = frontseat_plugin::kinds::TEST;
 
 /// What the plugin reads of a workspace's `pyproject.toml`: its name, and
@@ -176,6 +177,41 @@ fn installs_pytest(lock: &Lock, groups: &Groups) -> bool {
     false
 }
 
+/// The names pytest collects a test module by, where nothing configures
+/// another, `test_*.py` and `*_test.py`, beneath no fixture; one beneath
+/// a virtual environment or node_modules is left out as it is listed
+/// (`suites`).
+const MODULES: [&str; 3] = ["**/test_*.py", "**/*_test.py", NOT_FIXTURES];
+
+/// The directories of the workspace at `root`, relative to it, that
+/// hold a test module, sorted: the root's, `""`, and each project's. A
+/// module is its nearest project's, or the root's where no project holds
+/// it; one beneath a virtual environment or node_modules is no one's.
+fn suites(repo: &Repository, root: &str, members: &[String]) -> Result<Vec<String>, Error> {
+    let mut suites: Vec<String> = Vec::new();
+    for file in repo.glob(root, &MODULES)? {
+        let Some(file) = beneath(root, &file) else {
+            continue;
+        };
+        if file
+            .split('/')
+            .any(|part| part == ".venv" || part == "node_modules")
+        {
+            continue;
+        }
+        let nearest = members
+            .iter()
+            .filter(|member| beneath(member, file).is_some())
+            .max_by_key(|member| member.len())
+            .map_or("", String::as_str);
+        if !suites.iter().any(|suite| suite == nearest) {
+            suites.push(nearest.to_string());
+        }
+    }
+    suites.sort();
+    Ok(suites)
+}
+
 /// What the workspace at `root` is named, as the uv plugin names it.
 fn workspace(repo: &Repository, root: &str) -> Result<Option<(String, Manifest)>, Error> {
     let path = join(root, "pyproject.toml");
@@ -192,19 +228,72 @@ fn workspace(repo: &Repository, root: &str) -> Result<Option<(String, Manifest)>
     Ok(Some((name, manifest)))
 }
 
+/// The test of the project in `directory` of the workspace: pytest, run
+/// through uv in the workspace's install as it was installed (syncing
+/// nothing, reaching no network, with the Python the install was made
+/// with), in the project's own directory, so that pytest reads its own
+/// configuration and finds its own tests, leaving out each project of the
+/// workspace beneath it, which runs its own. pytest writes no cache into
+/// the checkout (`-pno:cacheprovider`, `-p`'s value given in the same
+/// argument, as pytest reads it, and each `--ignore=` so).
+fn test(directory: &str, members: &[String], name: &str) -> Action {
+    let mut arguments: Vec<String> = [
+        "uv",
+        "run",
+        "--frozen",
+        "--no-sync",
+        "--offline",
+        "--no-python-downloads",
+        "--python",
+        "python",
+        "pytest",
+        "-pno:cacheprovider",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
+    for nested in members {
+        if let Some(inner) = beneath(directory, nested).filter(|inner| !inner.is_empty()) {
+            arguments.push(format!("--ignore={inner}"));
+        }
+    }
+    // A piece of the suite's tests, named for its project's directory:
+    // the root's is `.`, as the Go plugin names a module's own package.
+    let piece = format!(
+        "{TEST}/{}",
+        if directory.is_empty() { "." } else { directory }
+    );
+    Action::new(&piece, Command::new(arguments).directory(directory))
+        .tool("uv")
+        .tool("python")
+        .inputs([
+            Input::whole_repository(),
+            Input::dependency(installation(name), "{root}"),
+        ])
+        .test()
+        // pytest exits 5 where it collected no test: a run of none.
+        .idle_exit_codes(&[5])
+        // Kept by what pytest is seen to read of the workspace, and not by
+        // all of it: pytest finds its tests, its conftest files and its
+        // configuration itself, and a file it never reads runs nothing
+        // again.
+        .observed()
+}
+
 impl Plugin for PytestPlugin {
     fn describe(&self) -> Description {
         Description {
             name: "pytest".into(),
-            interests: vec!["**/uv.lock".into(), "!**/.venv/**".into()],
+            interests: frontseat_plugin::python::interests("uv.lock"),
             ..Default::default()
         }
     }
 
     fn analyze(&self, repo: &Repository, root: &str) -> Result<Analysis, Error> {
-        // A suite is a uv workspace whose install installs pytest: its tests are
-        // run as a developer runs them, `uv run pytest` at its root, over
-        // the environment the workspace's install leaves.
+        // A suite is a uv workspace whose install installs pytest: its
+        // tests are run as a developer runs them, `uv run pytest` in each
+        // of its projects that holds tests, over the environment the
+        // workspace's install leaves.
         let lock = join(root, "uv.lock");
         let Some(locked) = repo.toml::<Lock>(&lock)?.map(|document| document.value) else {
             return Ok(Analysis::default());
@@ -219,57 +308,31 @@ impl Plugin for PytestPlugin {
         let Some((name, manifest)) = workspace(repo, root)? else {
             return Ok(Analysis::default());
         };
-        // pytest locked where the install does not install it, for an
-        // extra nothing asks for or a group not installed by default,
-        // would leave a test that could not start.
         if !installs_pytest(&locked, &Groups::of(&manifest)) {
             return Ok(Analysis::default());
         }
-        let manifest = join(root, "pyproject.toml");
-        repo.pinned("uv", &manifest)?;
-        repo.pinned("python", &manifest)?;
-        // pytest finds the tests, reads its configuration and the
-        // conftest files, and decides the outcome by its exit status: one
-        // that collected no test (5) ran none, and is idle.
-        // uv runs it in the environment as it was installed, syncing
-        // nothing, reaching no network, and with the Python the install
-        // was made with, the pinned one, whatever `.python-version` says.
-        let test = Action::new(
-            TEST,
-            Command::new([
-                "uv",
-                "run",
-                "--frozen",
-                "--no-sync",
-                "--offline",
-                "--no-python-downloads",
-                "--python",
-                "python",
-                "pytest",
-            ]),
-        )
-        .tool("uv")
-        .tool("python")
-        .inputs([
-            Input::whole_repository(),
-            Input::dependency(installation(&name), "{root}"),
-        ])
-        .test()
-        // pytest exits 5 where it collected no test: a run of none.
-        .idle_exit_codes(&[5])
-        // Kept by what pytest is seen to read of the workspace, and not by
-        // all of it: pytest finds its tests, its conftest files and its
-        // configuration itself, and a file it never reads runs nothing
-        // again.
-        .observed();
-        let installed = installation(&name);
+        let path = join(root, "pyproject.toml");
+        repo.pinned("uv", &path)?;
+        repo.pinned("python", &path)?;
+        let members: Vec<String> = locked.packages.iter().filter_map(Locked::member).collect();
+        // Each project of the workspace that holds a test module is
+        // tested, and the root where it holds one, leaving out the
+        // projects beneath it: one whose modules collect no test is idle,
+        // pytest exiting 5. A workspace that holds none is no suite.
+        let tests: Vec<Action> = suites(repo, root, &members)?
+            .iter()
+            .map(|directory| test(directory, &members, &name))
+            .collect();
+        if tests.is_empty() {
+            return Ok(Analysis::default());
+        }
         Ok(frontseat_plugin::suite::over(
             root,
-            name,
+            name.clone(),
             "pytest-suite",
-            manifest,
-            installed,
-            test,
+            path,
+            installation(&name),
+            tests,
         ))
     }
 
@@ -303,14 +366,23 @@ mod tests {
     use frontseat_plugin::prelude::*;
     use frontseat_plugin_test::{sources, Files, TestHost, TestPlugin};
 
-    /// A workspace's lock: a virtual root whose dev group holds pytest,
-    /// which uv installs by default, and pytest.
-    const LOCK: &str = "version = 1\nrevision = 5\n\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\nsource = { virtual = \".\" }\n\n[package.dev-dependencies]\ndev = [\n    { name = \"pytest\" },\n]\n\n[[package]]\nname = \"lib\"\nversion = \"0.1.0\"\nsource = { editable = \"packages/lib\" }\n\n[[package]]\nname = \"pytest\"\nversion = \"8.4.2\"\nsource = { registry = \"https://pypi.org/simple\" }\n";
+    /// A workspace's lock: a virtual root whose dev group holds pytest, a
+    /// project uv builds, and pytest.
+    const LOCK: &str = "version = 1\nrevision = 5\n\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\nsource = { virtual = \".\" }\ndependencies = [\n    { name = \"lib\" },\n]\n\n[package.dev-dependencies]\ndev = [\n    { name = \"pytest\" },\n]\n\n[[package]]\nname = \"lib\"\nversion = \"0.1.0\"\nsource = { editable = \"packages/lib\" }\n\n[[package]]\nname = \"pytest\"\nversion = \"8.4.2\"\nsource = { registry = \"https://pypi.org/simple\" }\n";
 
     fn workspace() -> Files {
         Files::new()
             .with("py/pyproject.toml", "[project]\nname = \"app\"\n")
             .with("py/uv.lock", LOCK)
+            .with("py/tests/test_root.py", "def test_root(): pass\n")
+            .with(
+                "py/packages/lib/pyproject.toml",
+                "[project]\nname = \"lib\"\n",
+            )
+            .with(
+                "py/packages/lib/tests/test_lib.py",
+                "def test_lib(): pass\n",
+            )
     }
 
     /// What the plugin answers of the workspace at py, uv and Python
@@ -323,12 +395,23 @@ mod tests {
         )
     }
 
-    /// A workspace whose lock locks pytest is a suite, whose one test runs
-    /// pytest through uv in the workspace's install, at its root, with
-    /// every file of the workspace but its environment; the control: one
-    /// whose lock locks no pytest is no suite.
+    /// The tests of the workspace's suite, by name.
+    fn tests(files: Files) -> Vec<String> {
+        analyzed(files)
+            .projects()
+            .iter()
+            .flat_map(|project| project.actions.iter().map(|action| action.name.clone()))
+            .collect()
+    }
+
+    /// A workspace whose install installs pytest is a suite, with one test
+    /// for its root and each of its projects, run in that project's
+    /// directory through uv in the workspace's install, with the pinned
+    /// Python, leaving out the projects beneath it, which run their own,
+    /// and idle where pytest collects no test (5), each that holds a test
+    /// module.
     #[test]
-    fn a_workspace_whose_lock_locks_pytest_is_a_suite() {
+    fn each_project_of_the_workspace_that_holds_tests_is_tested_in_its_own_directory() {
         let projects = analyzed(workspace()).projects();
         let project = &projects[0];
         assert_eq!(
@@ -342,81 +425,69 @@ mod tests {
                 .map(|c| (c.ecosystem.as_str(), c.name.as_str())),
             Some(("python-install", "app"))
         );
-        let test = &project.actions[0];
+        let run = [
+            "uv",
+            "run",
+            "--frozen",
+            "--no-sync",
+            "--offline",
+            "--no-python-downloads",
+            "--python",
+            "python",
+            "pytest",
+            "-pno:cacheprovider",
+        ];
+        let said: Vec<(&str, &str, Vec<&str>)> = project
+            .actions
+            .iter()
+            .map(|action| {
+                let command = action.command.as_ref().unwrap();
+                (
+                    action.name.as_str(),
+                    command.directory.as_str(),
+                    command.arguments.iter().map(String::as_str).collect(),
+                )
+            })
+            .collect();
+        let root: Vec<&str> = run
+            .iter()
+            .copied()
+            .chain(["--ignore=packages/lib"])
+            .collect();
         assert_eq!(
-            test.as_test().map(|test| test.idle_exit_codes.as_slice()),
-            Some(&[5][..])
-        );
-        assert_eq!(
-            test.command.as_ref().unwrap().arguments,
+            said,
             [
-                "uv",
-                "run",
-                "--frozen",
-                "--no-sync",
-                "--offline",
-                "--no-python-downloads",
-                "--python",
-                "python",
-                "pytest"
+                ("test/.", "", root),
+                ("test/packages/lib", "packages/lib", run.to_vec())
             ]
         );
-        let read = sources(test);
-        assert!(read.is_empty(), "{read:?}");
-        assert!(test.observed);
-        let without = workspace().with("py/uv.lock", LOCK.replace("pytest", "idna"));
-        assert!(analyzed(without).projects().is_empty());
+        for test in &project.actions {
+            assert_eq!(
+                test.as_test().map(|test| test.idle_exit_codes.as_slice()),
+                Some(&[5][..])
+            );
+            assert!(test.observed);
+            assert!(sources(test).is_empty());
+        }
+        // A project is tested where it holds a test module by pytest's own
+        // names, test_*.py or *_test.py, and not otherwise: one beneath a
+        // virtual environment, node_modules or a fixture is no one's, and
+        // one beneath no project is the root's. A workspace that holds
+        // none is no suite.
+        let elsewhere = workspace()
+            .without("py/tests/test_root.py")
+            .with("py/.venv/lib/python3.13/site-packages/x/test_x.py", "")
+            .with("py/node_modules/y/test_y.py", "")
+            .with("py/testdata/z/test_z.py", "");
+        assert_eq!(tests(elsewhere.clone()), ["test/packages/lib"]);
+        assert_eq!(
+            tests(elsewhere.clone().with("py/scripts/check_test.py", "")),
+            ["test/.", "test/packages/lib"]
+        );
+        let untested = elsewhere.without("py/packages/lib/tests/test_lib.py");
+        assert!(tests(untested).is_empty());
         let nameless = workspace().with("py/pyproject.toml", "[tool.uv.workspace]\nmembers = []\n");
         assert_eq!(analyzed(nameless).projects()[0].name, "py");
-    }
-
-    /// The suite is arranged only with the workspace's own install at its
-    /// root; another, or none, is refused by name; and an unpinned uv or
-    /// Python.
-    #[test]
-    fn a_suite_needs_its_workspaces_own_install() {
-        let plugin = TestPlugin::new(crate::served());
-        let context = plugin
-            .context(Profile::Development)
-            .tool("uv", "0.13.10")
-            .tool("python", "3.13.18");
-        let host = TestHost::new(workspace());
-        let handed = |name: &str, into: &str| Handoff {
-            coordinate: Some(Coordinate {
-                ecosystem: "python-install".into(),
-                name: name.into(),
-            }),
-            into: into.into(),
-        };
-        let test = ["test"];
-        plugin
-            .arrange(&host, &context, "py", &test, &[handed("app", ".")])
-            .answered();
-        for given in [
-            vec![handed("other", ".")],
-            vec![handed("app", "lib")],
-            vec![],
-        ] {
-            plugin
-                .arrange(&host, &context, "py", &test, &given)
-                .refused("missing-installation");
-        }
-        plugin
-            .analyze(
-                &host,
-                &plugin
-                    .context(Profile::Development)
-                    .tool("python", "3.13.18"),
-                &["py"],
-            )
-            .refused("unpinned-tool");
-        plugin
-            .analyze(
-                &host,
-                &plugin.context(Profile::Development).tool("uv", "0.13.10"),
-                &["py"],
-            )
-            .refused("unpinned-tool");
     }
 
     /// pytest is tested only where the workspace's install installs it:
@@ -432,15 +503,6 @@ mod tests {
         );
         let lint = LOCK.replace("dev = [", "lint = [");
         let root = |more: &str| format!("[project]\nname = \"app\"\n{more}");
-        let tests = |lock: String, manifest: String| {
-            analyzed(
-                workspace()
-                    .with("py/uv.lock", lock)
-                    .with("py/pyproject.toml", manifest),
-            )
-            .projects()
-            .len()
-        };
         for (lock, manifest) in [
             (extra.clone(), root("")),
             (lint.clone(), root("")),
@@ -449,16 +511,20 @@ mod tests {
                 root("\n[tool.uv]\ndefault-groups = [\"dev\"]\n"),
             ),
         ] {
-            assert_eq!(tests(lock, manifest), 0);
+            let files = workspace()
+                .with("py/uv.lock", lock)
+                .with("py/pyproject.toml", manifest);
+            assert!(tests(files).is_empty());
         }
-        let asked = extra.replace(
-            "source = { editable = \"packages/lib\" }\n",
-            "source = { editable = \"packages/lib\" }\ndependencies = [\n    { name = \"app\", extra = [\"test\"] },\n]\n",
-        );
+        let asked = extra
+            .replace(
+                "name = \"lib\"\nversion = \"0.1.0\"\nsource = { editable = \"packages/lib\" }\n",
+                "name = \"lib\"\nversion = \"0.1.0\"\nsource = { editable = \"packages/lib\" }\ndependencies = [\n    { name = \"app\", extra = [\"test\"] },\n]\n",
+            );
         let dependency = LOCK
             .replace(
-                "source = { virtual = \".\" }\n",
-                "source = { virtual = \".\" }\ndependencies = [\n    { name = \"pytest\" },\n]\n",
+                "dependencies = [\n    { name = \"lib\" },\n]",
+                "dependencies = [\n    { name = \"lib\" },\n    { name = \"pytest\" },\n]",
             )
             .replace("dev = [\n    { name = \"pytest\" },\n]", "dev = []");
         for (lock, manifest) in [
@@ -471,7 +537,10 @@ mod tests {
             (lint, root("\n[tool.uv]\ndefault-groups = \"all\"\n")),
             (dependency, root("")),
         ] {
-            assert_eq!(tests(lock, manifest), 1);
+            let files = workspace()
+                .with("py/uv.lock", lock)
+                .with("py/pyproject.toml", manifest);
+            assert_eq!(tests(files).len(), 2);
         }
         // A virtual root's own groups are the lock's manifest's, as uv
         // writes them for a root that is no project; a group of them not
@@ -484,7 +553,62 @@ mod tests {
             .replace("[package.dev-dependencies]\ndev = [\n    { name = \"pytest\" },\n]\n", "")
         };
         let members = "[tool.uv.workspace]\nmembers = [\"packages/*\"]\n".to_string();
-        assert_eq!(tests(virtual_root("dev"), members.clone()), 1);
-        assert_eq!(tests(virtual_root("lint"), members), 0);
+        let suite = |group: &str| {
+            tests(
+                workspace()
+                    .with("py/uv.lock", virtual_root(group))
+                    .with("py/pyproject.toml", members.clone()),
+            )
+        };
+        assert_eq!(suite("dev").len(), 2);
+        assert!(suite("lint").is_empty());
+    }
+
+    /// The suite is arranged only with the workspace's own install at its
+    /// root, whichever of its tests is arranged; another, or none, is
+    /// refused by name; and an unpinned uv or Python.
+    #[test]
+    fn a_suite_needs_its_workspaces_own_install() {
+        let plugin = TestPlugin::new(crate::served());
+        let context = plugin
+            .context(Profile::Development)
+            .tool("uv", "0.13.10")
+            .tool("python", "3.13.18");
+        let host = TestHost::new(workspace());
+        let handed = |name: &str, into: &str| Handoff {
+            coordinate: Some(Coordinate {
+                ecosystem: "python-install".into(),
+                name: name.into(),
+            }),
+            into: into.into(),
+        };
+        for test in [vec!["test/."], vec!["test/.", "test/packages/lib"]] {
+            plugin
+                .arrange(&host, &context, "py", &test, &[handed("app", ".")])
+                .answered();
+        }
+        let test = ["test/."];
+        for given in [
+            vec![handed("other", ".")],
+            vec![handed("app", "lib")],
+            vec![],
+        ] {
+            plugin
+                .arrange(&host, &context, "py", &test, &given)
+                .refused("missing-installation");
+        }
+        plugin
+            .arrange(&host, &context, "py", &["testing"], &[handed("app", ".")])
+            .refused("missing-installation");
+        for context in [
+            plugin
+                .context(Profile::Development)
+                .tool("python", "3.13.18"),
+            plugin.context(Profile::Development).tool("uv", "0.13.10"),
+        ] {
+            plugin
+                .analyze(&host, &context, &["py"])
+                .refused("unpinned-tool");
+        }
     }
 }

@@ -1,5 +1,6 @@
 //! A uv workspace's install as the uv plugin provides it and a test
-//! framework's plugin over it requires it: its name and its coordinate.
+//! framework's plugin over it requires it: its name and its coordinate,
+//! and the files each is interested in.
 
 use crate::Coordinate;
 
@@ -20,6 +21,18 @@ pub fn installation(name: &str) -> Coordinate {
         ecosystem: "python-install".into(),
         name: name.into(),
     }
+}
+
+/// The interests of a plugin of uv workspaces: `file` anywhere, beneath
+/// no virtual environment and no node_modules, whose files are no
+/// workspace's own.
+#[must_use]
+pub fn interests(file: &str) -> Vec<String> {
+    vec![
+        format!("**/{file}"),
+        "!**/.venv/**".into(),
+        "!**/node_modules/**".into(),
+    ]
 }
 
 #[cfg(test)]

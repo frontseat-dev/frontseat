@@ -70,7 +70,7 @@ impl Plugin for JestPlugin {
             "jest-suite",
             manifest,
             installation,
-            test,
+            vec![test],
         ))
     }
 

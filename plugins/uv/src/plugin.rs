@@ -11,11 +11,7 @@ impl Plugin for UvPlugin {
     fn describe(&self) -> Description {
         Description {
             name: "uv".into(),
-            interests: vec![
-                "**/pyproject.toml".into(),
-                "!**/.venv/**".into(),
-                "!**/node_modules/**".into(),
-            ],
+            interests: frontseat_plugin::python::interests("pyproject.toml"),
             ..Default::default()
         }
     }
