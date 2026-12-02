@@ -31,7 +31,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/frontseat-dev/frontseat/stack/internal/poll"
+	"github.com/frontseat-dev/frontseat/core/poll"
 	"github.com/frontseat-dev/frontseat/stack/local"
 )
 

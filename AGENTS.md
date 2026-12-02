@@ -1549,7 +1549,7 @@ mise run docs:serve       # serve the TechDocs site on http://localhost:8000
 | `core/secretfile` | A secret read from a file and a directory that are the server's alone |
 | `workspace/server/backstage` | The Backstage catalog the control plane resolves entities through |
 | `core/refusal` | A refusal by name: its code, `ErrorInfo` reason and the domain of each service |
-| `core/poll` | Asking again at an interval until what is asked is done (`Until`): the server's and its test support's one loop of it |
+| `core/poll` | Asking again at an interval until what is asked is done (`Until`), or so many times (`Tries`): the server's, the stack's and their test support's one loop of it |
 | `core/keyed` | A lock for each key, kept while anyone holds it or waits for it and let go of after (`Locks`): the control plane's making of a workspace by its name, and the build daemon's bringing of a tool's tree |
 | `core/page` | A List cut into pages, by `page_size` and `page_token`, and every page of another's List gathered (`All`) |
 | `common/vcs`, `.../vcs/chosen` | What a workspace asks of a version control system, and the one that is used |
@@ -1557,7 +1557,6 @@ mise run docs:serve       # serve the TechDocs site on http://localhost:8000
 | `build/daemon/directory` | A directory as a build reads it: what its manifest records, and its repositories' history |
 | `common/told` | What a box's supervisor is told of what a workspace is asked for |
 | `stack/local` | What the local stack is, read from its files: the workers' image and platform, what a sandbox is told; the checkout a program is started at (`Checkout`); the directory the command line keeps what it keeps in, and the owner's token and server files beneath it (`Config`, `TokenFile`, `ServerFile`); the container runtime's architecture (`Architecture`, `GOARCH`) and the stack's Podman (`Podman`), each asked one way |
-| `stack/internal/poll` | Asking again until the stack's container comes to something (`Tries`): the box's build's and the stack's |
 | `core/ports` | Every port a box and the local stack are reached on, and where a box's sandbox keeps its lock, its build settings and its build daemons' state |
 | `testsupport/*` | Test facilities: pins, Wasm modules, fixtures (`testfiles`, `testforge`, `commits`), budgets |
 | `stack/testsupport/*` | The local stack's test facilities: the box, the gateway, the grid and the owner's token a test is given |
