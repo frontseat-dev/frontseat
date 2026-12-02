@@ -343,6 +343,7 @@ dependencies = [
  "frontseat-plugin",
  "frontseat-plugin-test",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

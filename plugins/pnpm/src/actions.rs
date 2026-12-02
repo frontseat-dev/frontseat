@@ -12,13 +12,18 @@ pub(super) const INSTALLED: &str = "node_modules/";
 const STORE: &str = ".pnpm-store";
 const CACHE: &str = ".pnpm-cache";
 
-/// pnpm, as every action runs it: its store and cache beside the install.
+/// The registry every action is held to on its command line, which wins
+/// over every file of settings pnpm reads.
+const REGISTRY: &str = "--config.registry=https://registry.npmjs.org/";
+
+/// pnpm, as every action runs it: held to npm's registry, its store and
+/// cache beside the install.
 fn pnpm(arguments: &[&str]) -> Command {
     Command::new(
         ["pnpm"]
             .into_iter()
             .chain(arguments.iter().copied())
-            .chain(["--store-dir", STORE, "--cache-dir", CACHE]),
+            .chain([REGISTRY, "--store-dir", STORE, "--cache-dir", CACHE]),
     )
 }
 
