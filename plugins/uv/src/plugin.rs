@@ -29,7 +29,7 @@ impl Plugin for UvPlugin {
         // above, which is that workspace's to install, or no project of
         // uv's at all: one another tool builds, a fixture, a member a
         // workspace excludes. It is left alone, as uv leaves it.
-        let Some(members) = crate::lock::members(repo, root)? else {
+        let Some(crate::lock::Locked { members, wheels }) = crate::lock::read(repo, root)? else {
             return Ok(Analysis::default());
         };
         repo.pinned("uv", &path)?;
@@ -78,7 +78,7 @@ impl Plugin for UvPlugin {
                 ..Default::default()
             }],
             actions: crate::actions::of(
-                crate::actions::read(&present, &members, &held.beyond),
+                crate::actions::read(&present, &wheels, &members, &held.beyond),
                 &held.building,
             ),
             ..Default::default()
@@ -342,6 +342,58 @@ mod tests {
         assert!(analyzed(workspace(), &["py/packages/lib"])
             .projects()
             .is_empty());
+    }
+
+    /// A wheel beneath the workspace's root that a project depends on by
+    /// path, its sha256 in the lock, is given to the fetch and the install,
+    /// which each check it by that. One beyond the root and an sdist, which
+    /// uv would build as it fetches, are refused by name, and so is a wheel
+    /// the lock holds no sha256 of.
+    #[test]
+    fn a_wheel_of_the_workspace_is_given_to_the_actions_that_check_it() {
+        let wheel = r#"[[package]]
+name = "thing"
+version = "1.0.0"
+source = { path = "vendor/thing-1.0.0-py3-none-any.whl" }
+wheels = [
+    { filename = "thing-1.0.0-py3-none-any.whl", hash = "sha256:0ad069606dd2c22aa4f51596ab4a0050cf18d15ad08b77c072a4d13f437f613c" },
+]
+"#;
+        let locked = |package: &str| {
+            workspace().with(
+                "py/uv.lock",
+                format!("{}\n{package}", crate::lock::tests::LOCK),
+            )
+        };
+        let project = &analyzed(locked(wheel), &["py"]).projects()[0];
+        let (fetch, install) = fetch_and_install(project);
+        for action in [fetch, install] {
+            assert!(
+                sources(action).contains(&"vendor/thing-1.0.0-py3-none-any.whl"),
+                "{action:?}"
+            );
+        }
+        for (from, to, reason) in [
+            (
+                "path = \"vendor/",
+                "path = \"../example.com/",
+                "resolution-not-served",
+            ),
+            (
+                "wheels = [",
+                "sdist = { hash = \"sha256:2eafd351f28b9a2aedd4743135706569958a86084fad0ca1a7933ea06c4907b5\" }\nwheels = [",
+                "resolution-not-served",
+            ),
+            ("hash = \"sha256:0ad0", "hash = \"md5:0ad0", "invalid-lock"),
+            (
+                "{ filename",
+                "{ url = \"https://example.com/thing.whl\", filename",
+                "invalid-lock",
+            ),
+        ] {
+            let refused = analyzed(locked(&wheel.replacen(from, to, 1)), &["py"]).refused(reason);
+            assert!(!refused.message.contains("example.com"), "{refused:?}");
+        }
     }
 
     /// A `pyproject.toml` no uv lock claims is not uv's, and is left alone
