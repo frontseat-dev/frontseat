@@ -414,3 +414,37 @@ fn a_repository_that_pins_no_gib_is_refused() {
         .analyze(&TestHost::new(fixture()), &context, &["app"])
         .refused("unpinned-tool");
 }
+
+/// What a build file names is said at the line of the file it is written
+/// on: not the first line that holds the same text, as a comment does,
+/// and, where filling a parameter took a line out, the file's line and
+/// not the filled text's; so is a YAML error after such a parameter.
+#[test]
+fn what_a_build_file_names_is_said_at_the_line_of_the_file_it_is_on() {
+    let required_at = |content: &str| {
+        projects(with_build_file(content), &["app"])[0]
+            .requires
+            .iter()
+            .map(|required| required.origin.as_ref().unwrap().line)
+            .collect::<Vec<_>>()
+    };
+    let base = "from:\n  image: tar://../base/base.tar\n";
+    // The control: the path on the second line, said there.
+    assert_eq!(required_at(base), [2]);
+    assert_eq!(required_at(&format!("# ../base/base.tar\n{base}")), [3]);
+    // A parameter whose name holds a line break fills two lines as one.
+    let joined = "# ${a\nb:-}\n";
+    assert_eq!(required_at(&format!("{joined}{base}")), [4]);
+    let (plugin, context) = plugin();
+    let twice = "from:\n  image: scratch\nfrom:\n  image: scratch\n";
+    for (content, line) in [(twice.to_string(), 3), (format!("{joined}{twice}"), 5)] {
+        let refused = plugin
+            .analyze(
+                &TestHost::new(with_build_file(&content)),
+                &context,
+                &["app"],
+            )
+            .refused("invalid-yaml");
+        assert_eq!(refused.line, line, "{content}");
+    }
+}

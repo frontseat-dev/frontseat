@@ -39,6 +39,12 @@ pub mod javascript;
 /// The TOML library the SDK reads TOML with ([`Repository::toml`]),
 /// for a plugin that names its types: `toml::Spanned`, `toml::Value`.
 pub use toml;
+/// The YAML library's own types for a plugin that says where a value of
+/// a document the SDK read ([`Repository::yaml`]) is written:
+/// `yaml::Spanned` and the `Location` it holds.
+pub mod yaml {
+    pub use serde_saphyr::{Location, Spanned};
+}
 
 /// The contract's messages as they are generated from
 /// `api/plugin-proto`: what each call's request and response are on the
