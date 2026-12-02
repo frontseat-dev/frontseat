@@ -79,8 +79,12 @@ func Spelled(p string) bool {
 // Spelling keeps of patterns those that are Spelled, in their order: as
 // a list, they select what they selected, since one that is not selects
 // nothing and decides nothing.
-// Where every pattern is Spelled, the list itself is returned.
+// Where every pattern is Spelled, the list itself is returned; where
+// there is none, an empty list, never nil.
 func Spelling(patterns []string) []string {
+	if patterns == nil {
+		return []string{}
+	}
 	for i, p := range patterns {
 		if Spelled(strings.TrimPrefix(p, "!")) {
 			continue

@@ -35,3 +35,16 @@ func TestAReferenceIsToldFromAPattern(t *testing.T) {
 		}
 	}
 }
+
+// What the contract's language spells of no patterns is an empty list,
+// as it is of patterns none of which it spells: a list, never nil.
+func TestTheSpellingOfNoPatternsIsAnEmptyList(t *testing.T) {
+	for _, patterns := range [][]string{nil, {}, {"a/[b"}} {
+		if got := Spelling(patterns); got == nil || len(got) != 0 {
+			t.Errorf("the spelling of %q is %#v, want an empty list", patterns, got)
+		}
+	}
+	if got := Spelling([]string{"**/*.go"}); len(got) != 1 {
+		t.Errorf("the spelling of a pattern it spells is %#v", got)
+	}
+}
