@@ -43,7 +43,8 @@ fn commands(script: &str) -> Vec<Vec<String>> {
 
 /// The options of npm, pnpm and Yarn that have them run a script of
 /// other packages (`--filter`, `--workspaces`, `--prefix`, `--cwd`), each
-/// manager's, as it reads its options.
+/// manager's, as it reads its options: pnpm's `--parallel` is its
+/// `--recursive` (`@pnpm/plugin-commands-script-runners`, its `shorthands`).
 const ELSEWHERE: [(&str, &[&str]); 3] = [
     (
         "npm",
@@ -51,7 +52,15 @@ const ELSEWHERE: [(&str, &[&str]); 3] = [
     ),
     (
         "pnpm",
-        &["--filter", "-F", "--dir", "-C", "--recursive", "-r"],
+        &[
+            "--filter",
+            "-F",
+            "--dir",
+            "-C",
+            "--recursive",
+            "-r",
+            "--parallel",
+        ],
     ),
     ("yarn", &["--cwd"]),
 ];
@@ -118,6 +127,7 @@ fn run(words: &[String]) -> Option<Ran<'_>> {
         .unwrap_or(rest.len());
     let mut own = ends;
     let mut sub = None;
+    let mut executes = false;
     let mut valued = false;
     for (n, word) in rest[..ends].iter().enumerate() {
         if word.starts_with('-') {
@@ -128,12 +138,31 @@ fn run(words: &[String]) -> Option<Ran<'_>> {
             continue;
         }
         let word = word.as_str();
+        if executes {
+            continue;
+        }
         if sub.is_none() && ["run", "run-script"].contains(&word) {
             sub = Some(n);
             continue;
         }
         if sub.is_none() && EXEC.contains(&word) {
-            own = n;
+            match runner {
+                // npm reads its options wherever they are before `--`,
+                // after `exec` too (`npm exec -ws -- tsc`).
+                "npm" => {
+                    executes = true;
+                    continue;
+                }
+                // pnpm reads its options between `exec` and the command
+                // (`pnpm exec -r tsc`).
+                "pnpm" => {
+                    own = rest[n + 1..ends]
+                        .iter()
+                        .position(|word| !word.starts_with('-'))
+                        .map_or(ends, |command| n + 1 + command);
+                }
+                _ => own = n,
+            }
             break;
         }
         if runner == "yarn" && sub.is_none() && ["workspace", "workspaces"].contains(&word) {
@@ -158,6 +187,9 @@ fn run(words: &[String]) -> Option<Ran<'_>> {
         if options.contains(&name) && !here {
             return Some(Ran::Elsewhere);
         }
+    }
+    if executes {
+        return None;
     }
     let after = match sub {
         Some(run) => &rest[run + 1..],
@@ -874,8 +906,17 @@ mod tests {
             "yarn workspace foo run lib",
             "yarn workspaces foreach -A run lib",
             "yarn workspaces foreach --all run lib",
+            "pnpm --parallel run lib",
+            "npm exec --workspaces -- tsc -p lib",
+            "npm exec -ws -- tsc -p lib",
+            "npm exec -w foo -- tsc -p lib",
+            "npm x -ws tsc -p lib",
+            "pnpm exec -r tsc -p lib",
+            "pnpm exec --parallel tsc -p lib",
+            "pnpm exec --filter foo tsc -p lib",
         ] {
             let read = running(script).unwrap().unwrap();
+            assert!(!read.runs("tsc"), "{script}");
             assert!(read.values("tsc", &["-p"], false).is_empty(), "{script}");
             assert!(!read.runs("lib") && !read.runs("foo"), "{script}");
         }
