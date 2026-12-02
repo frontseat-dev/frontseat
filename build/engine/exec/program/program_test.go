@@ -471,3 +471,23 @@ func TestALongLineIsCutBetweenCharacters(t *testing.T) {
 		t.Errorf("it said %d lines, of %d bytes before the last, want the line of %d bytes and next", len(said.out), len(strings.Join(said.out[:max(0, len(said.out)-1)], "")), len(wide))
 	}
 }
+
+// A program that could not be started, for want of the pipes its output
+// is read through, leaves nothing of what was brought. The control is
+// the same program started, which runs.
+func TestAProgramWhosePipesCouldNotBeMadeLeavesNothing(t *testing.T) {
+	b, brought := hello(t, greeter)
+	put := program.PipesFail(errors.New("too many open files"))
+	_, err := brought.Start(nil, func(bool, []byte, bool) {})
+	put()
+	if err == nil {
+		t.Fatal("a program whose pipes could not be made was started")
+	}
+	if left := kept(t, b); len(left) != 0 {
+		t.Errorf("a program that could not be started left %v", left)
+	}
+	_, again := hello(t, greeter)
+	if said := saying(t, again); len(said.out) == 0 {
+		t.Error("the control: a program started said nothing")
+	}
+}
