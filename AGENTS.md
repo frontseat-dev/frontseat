@@ -652,7 +652,9 @@ the change that fixes it.
   name it looked for and did not find, every directory it listed by its
   members and their kinds, every link. An action that says it is
   observed (`Action.observed`) is looked up by it: by its exact key,
-  then among the first dozen actions the workers kept under its weak key
+  then among the actions of its weak key the daemon ran or found
+  itself, a dozen of each, the most recent first, whatever the grid's
+  index lists since, then among the first dozen actions the workers kept under its weak key
   (its command, platform, instance and the recorder's version) in each
   instance it reads, and used where what the worker recorded holds of
   what would be staged now, a link by its target as the worker writes
@@ -669,6 +671,7 @@ the change that fixes it.
   are never observed. Held
   by: `TestAnObservedActionIsKeptByWhatItTouched`,
   `TestAKeptObservationIsChosenAmongTheFirstDozen`,
+  `TestAnObservedActionADaemonFoundIsFoundAgainByItWhateverTheIndexListsSince`,
   `TestTheWeakKeyIsBuildbarnsAsItsDocumentSays`,
   `TestAFreshObservedActionIsLookedForInNeitherWay`,
   `TestAnObservationOfNoProgramOrDirectoryIsNotBelieved`,
@@ -687,7 +690,9 @@ the change that fixes it.
   another client of the grid that salts its actions is found by the
   same weak key; two workers that index one weak key at once may lose
   one's entry, since the Action Cache has no compare-and-swap: that
-  action is run once more and indexed again, never answered wrongly.
+  action is run once more by a daemon that neither ran nor found it,
+  and indexed again, never answered wrongly; what a daemon knows of
+  what it ran or found is let go of with its memory of records.
 - **A project only its tool can say is planned from what its tool
   said.** An evaluation (the action kind `Evaluate`) is no step of a
   build: it runs on the grid, observed, for every project with an

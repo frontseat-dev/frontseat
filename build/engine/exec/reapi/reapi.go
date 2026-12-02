@@ -344,6 +344,10 @@ func (g *Grid) Execute(ctx context.Context, action exec.Action) (result exec.Res
 			if seen = g.observation(ctx, done); seen == nil {
 				return exec.Result{}, fmt.Errorf("reapi: %s: the grid ran it observed and kept no record of what it touched that can be read: %w", action.Label, exec.ErrUnobserved)
 			}
+			// What it ran is kept under its own instance, by its exact key.
+			if own, err := exec.WeakDigest(action, g.client.InstanceName, exec.ObserveVersion); err == nil {
+				g.knows(own, known{instance: g.client.InstanceName, weak: own, key: actionEntry.Digest})
+			}
 		}
 	}
 	span.SetAttributes(attribute.Bool("cached", cached))
