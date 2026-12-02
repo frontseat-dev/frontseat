@@ -45,3 +45,27 @@ func TestAPackageIsBundledAsTsdownBundlesItAndKeptByWhatItsConfigurationRead(t *
 	spec.Expect(missing.outcome()).To(Equal("BUILD_FAILURE"), missing.diagnostics())
 	spec.Expect(missing.says()).To(ContainSubstring("tsdown.evaluate"), missing.diagnostics())
 }
+
+// tsdown / A package whose build script runs tsdown is bundled as that script runs it, where its arguments say it writes, and what reads the compile is given that.
+func TestAPackageIsBundledAsItsBuildScriptRunsTsdownWhereItsArgumentsSay(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	for _, c := range []struct{ name, script, place string }{
+		// The control: no argument says where, tsdown writes dist/.
+		{"the default", "tsdown --minify", "dist"},
+		// An argument the build script gives, which no configuration says.
+		{"an output directory the script names", "tsdown --minify -d lib", "lib"},
+	} {
+		workspace := spec.npmWorkspace("npm: {}, tsdown: {}, backstage: {}", "tsdown")
+		manifest := workspace.file("web/package.json")
+		workspace.write("web/package.json", strings.Replace(manifest, `"private": true,`, `"private": true,`+"\n  \"scripts\": {\"build\": \""+c.script+"\"},", 1))
+		workspace.write("web/src/index.ts", workspace.file("web/src/index.ts")+"\n// "+nonce(spec)+"\n")
+		// What reads the compile: the Component's own action, which
+		// fails where the bundle tsdown wrote is not where it is given.
+		workspace.write("web/catalog-info.yaml", "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata: {name: web}\nspec:\n  type: service\n  lifecycle: production\n  owner: team\n  frontseat:\n    actions:\n      bundled:\n        command: [node, -e, \"require('node:fs').accessSync('"+c.place+"/index.mjs')\"]\n        tools: [node]\n        inputs: [\":tsdown.compile\"]\n")
+		const bundled = "//web:custom.bundled"
+		built := workspace.build(of(bundled))
+		spec.Expect(built.says()).To(BeEmpty(), c.name)
+		spec.Expect(built.outcome()).To(Equal("SUCCESS"), "%s: %s\n%s\n%s", c.name, built.diagnostics(), built.printed(tsdownCompile), built.printed(bundled))
+	}
+}

@@ -23,7 +23,15 @@ are:
 | Action | What it does |
 |---|---|
 | `//web:vite.evaluate` | Vite's own `resolveConfig`, run by Node from the package's installation as `vite build` resolves the configuration, in production, saying where it writes; where the package has Vite and its configuration (an evaluation, run as the package is planned) |
-| `//web:vite.compile` | `npm exec --offline -- vite build`, where the package has Vite and its configuration (declared by the package's Plan, from what the evaluation said) or an `index.html` and no configuration |
+| `//web:vite.compile` | `npm exec --offline -- vite build`, where the package has Vite and its configuration and `vite build` builds something (declared by the package's Plan, from what the evaluation said) or an `index.html` and no configuration |
+
+`vite build` builds the client, or the server where `build.ssr` says so,
+and every environment where the configuration has a `builder`; an
+environment builds something where it names a library (`build.lib`), a
+server entry, or the input of its bundle (`rollupOptions.input`,
+`rolldownOptions.input`), or, the client, where the package's root holds
+an `index.html`. Where none does, as a configuration of Vitest's alone
+(`test`), `vite build` would fail, and the package has no compile.
 | `//web:vite.test` | `npm run test -- --run`, with `CI=true`: the test script, as npm runs it, once, never watching, and in CI, where the package has Vitest |
 
 A package whose build script also type-checks (`tsc -b && vite build`, as
@@ -47,9 +55,8 @@ in `.config/`): what a tool would read there it does not find.
 
 Where the configuration's `build.outDir` leads, resolved by Vite from its
 `root`, as the evaluation said, is a required output: a computed one too,
-since Vite computed it. With no configuration, `dist/` is. A directory out
-of the package, or in its `node_modules`, is written and not kept. The
-evaluation is given the whole repository and the package's installation,
+since Vite computed it, and that of every environment built. With no
+configuration, `dist/` is. The evaluation is given the whole repository and the package's installation,
 which is built before the package is planned, and is kept by what Vite
 read; the package's Plan requires its installation and provides nothing.
 The test leaves nothing; it passes or fails by Vitest's exit code, and one
@@ -60,7 +67,10 @@ there and passes, and what it wrote on a worker would be kept nowhere.
 ## What is refused
 
 An evaluation that leaves no list of the directories its tool writes is
-refused as `invalid-evaluation`. Refused `UNIMPLEMENTED` by name: a `pretest` or `posttest` hook, which npm
+refused as `invalid-evaluation`. Refused `UNIMPLEMENTED` by name: an
+output directory out of the package, the package's own directory or one in
+its `node_modules`, where nothing Vite leaves would be kept
+(`output-outside-not-served`); a `pretest` or `posttest` hook, which npm
 runs around the test script (`test-hooks-not-served`); a test script that
 runs more than one vitest command, an operator or a redirection among it
 (`test-script-not-served`); and a

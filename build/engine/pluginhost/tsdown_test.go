@@ -10,9 +10,9 @@ import (
 )
 
 // tsdownResolve is the program the tsdown plugin's evaluation runs:
-// tsdown's own build, writing nothing, saying where each configuration
-// writes.
-const tsdownResolve = `const {build} = await import("tsdown"); const outDirs = []; await build({write: false, logLevel: "silent", hooks: {"build:prepare": (context) => { outDirs.push(context.options.outDir); }}}); await (await import("node:fs/promises")).writeFile(process.argv[1], JSON.stringify({outDirs}));`
+// tsdown's own build, stopped once each configuration is resolved,
+// saying where each writes.
+const tsdownResolve = `const {build} = await import("tsdown"); const stop = new Error("frontseat: resolved"); const outDirs = []; const plugin = {name: "frontseat-resolved", tsdownConfigResolved(config) { outDirs.push(config.outDir); config.hooks = {"build:prepare": () => { throw stop; }}; }}; try { await build({...JSON.parse(process.argv[2] ?? "{}"), logLevel: "silent", plugins: [plugin]}); } catch (error) { if (error !== stop) throw error; } await (await import("node:fs/promises")).writeFile(process.argv[1], JSON.stringify({outDirs}));`
 
 // tsdownSource is a package that bundles itself with tsdown.
 func tsdownSource() files {

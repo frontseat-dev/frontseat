@@ -18,15 +18,30 @@ pub(crate) const VITE: Runner = Runner {
 const EVALUATED: &str = ".frontseat-vite.json";
 
 /// The evaluation's program: Vite's own `resolveConfig`, as `vite build`
-/// resolves its configuration, in production, and where it writes.
+/// resolves its configuration, in production, and where it writes: what
+/// each environment `vite build` builds writes into, of those that build
+/// anything. Without a `builder` in its configuration, `vite build`
+/// builds the client, or the server where `build.ssr` says so; with one,
+/// every environment. An environment builds where it names a library, a
+/// server entry or the input of its bundle, or, the client, where the
+/// package's root holds an `index.html`, as Vite finds what it builds;
+/// where none does, `vite build` fails, and nothing is built: a package
+/// whose configuration only tests (`test`) is no build's.
 const RESOLVE: &str = "const {resolveConfig} = await import(\"vite\"); \
 const {resolve} = await import(\"node:path\"); \
+const {existsSync} = await import(\"node:fs\"); \
 const config = await resolveConfig({}, \"build\", \"production\"); \
+const builds = (name) => { const build = config.environments[name].build; \
+const input = build.rolldownOptions?.input ?? build.rollupOptions?.input; \
+return Boolean(build.lib) || typeof build.ssr === \"string\" || input != null \
+|| (name === \"client\" && existsSync(resolve(config.root, \"index.html\"))); }; \
+const names = config.builder ? Object.keys(config.environments) : [config.build.ssr ? \"ssr\" : \"client\"]; \
 await (await import(\"node:fs/promises\")).writeFile(process.argv[1], \
-JSON.stringify({outDirs: [resolve(config.root, config.build.outDir)]}));";
+JSON.stringify({outDirs: names.filter(builds).map((name) => resolve(config.root, config.environments[name].build.outDir))}));";
 
 /// A package whose configuration Vite evaluated is compiled by `vite
-/// build` where the evaluation says Vite writes, required.
+/// build` where the evaluation says Vite writes, required, and not at all
+/// where it says Vite builds nothing.
 fn plan(
     repo: &Repository,
     root: &str,
@@ -34,7 +49,7 @@ fn plan(
     evaluations: &[frontseat_plugin::Evaluation],
 ) -> Result<frontseat_plugin::Plan, Error> {
     let build = javascript::exec("vite", ["build"]);
-    javascript::planned(repo, root, package, evaluations, build)
+    javascript::planned(repo, root, (package, "Vite"), evaluations, build)
 }
 
 /// The configuration files Vite looks for in a package, by every
@@ -78,7 +93,7 @@ fn actions(repo: &Repository, root: &str, package: &Package) -> Result<Vec<Actio
         Vec::new()
     };
     if found.iter().any(|file| !file.ends_with("index.html")) {
-        actions.push(javascript::evaluation(EVALUATED, RESOLVE, package));
+        actions.push(javascript::evaluation(EVALUATED, (RESOLVE, &[]), package));
     } else if !found.is_empty() {
         let build = javascript::exec("vite", ["build"]);
         actions.push(javascript::compile(build, package, &[DIST.to_string()]));
@@ -226,9 +241,11 @@ mod tests {
 
     /// Where the evaluation says Vite writes, beneath the package, is
     /// what the compile its Plan declares leaves, required; a directory
-    /// out of the package is written and not kept; what is no list of
-    /// directories is refused by name. The Plan requires the package's
-    /// installation and provides nothing.
+    /// out of the package is refused by name, since what Vite left there
+    /// would not be kept; where it says Vite builds nothing (a
+    /// configuration of Vitest's alone, no index.html), no compile is
+    /// declared; what is no list of directories is refused by name. The
+    /// Plan requires the package's installation and provides nothing.
     #[test]
     fn the_compile_leaves_where_vites_configuration_writes() {
         let plugin = TestPlugin::new(crate::served());
@@ -241,14 +258,8 @@ mod tests {
             size: content.len() as u64,
             content: content.as_bytes().to_vec(),
         };
-        let planned = plugin
-            .plan(
-                &host,
-                &context,
-                "app",
-                &[evaluated(r#"{"outDirs":["/r/app/build","/r/elsewhere"]}"#)],
-            )
-            .answered();
+        let plan = |content: &str| plugin.plan(&host, &context, "app", &[evaluated(content)]);
+        let planned = plan(r#"{"outDirs":["/r/app/build","/r/app/dist/server"]}"#).answered();
         let compile = &planned.actions[0];
         assert_eq!(compile.name, "compile");
         let outputs: Vec<(&str, bool)> = compile
@@ -256,11 +267,13 @@ mod tests {
             .iter()
             .map(|output| (output.path.as_str(), output.optional))
             .collect();
-        assert_eq!(outputs, [("build/", false)]);
+        assert_eq!(outputs, [("build/", false), ("dist/server/", false)]);
         assert_eq!(planned.requires.len(), 1);
         assert!(planned.provides.is_empty());
-        plugin
-            .plan(&host, &context, "app", &[evaluated("not json")])
-            .refused("invalid-evaluation");
+        let nothing = plan(r#"{"outDirs":[]}"#).answered();
+        assert!(nothing.actions.is_empty(), "{nothing:?}");
+        assert_eq!(nothing.requires.len(), 1);
+        plan(r#"{"outDirs":["/r/app/build","/r/elsewhere"]}"#).refused("output-outside-not-served");
+        plan("not json").refused("invalid-evaluation");
     }
 }

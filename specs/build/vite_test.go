@@ -1,6 +1,7 @@
 package build_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -93,5 +94,32 @@ func TestWhatViteBuildWritesWhereItsConfigurationSaysIsReadByWhatReadsTheCompile
 		built := workspace.build(of(bundled))
 		spec.Expect(built.says()).To(BeEmpty(), c.name)
 		spec.Expect(built.outcome()).To(Equal("SUCCESS"), "%s: %s\n%s\n%s", c.name, built.diagnostics(), built.printed(viteCompile), built.printed(bundled))
+	}
+}
+
+// Vite / A package whose configuration only tests is tested by Vitest and given no vite build, which would fail it, and one with a page to build is built.
+func TestAPackageWhoseViteConfigurationOnlyTestsIsGivenNoBuild(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	for _, c := range []struct {
+		name  string
+		page  bool
+		built bool
+	}{
+		// Vitest's settings alone: no library, no input and no
+		// index.html, of which vite build builds nothing and fails.
+		{"a configuration that only tests", false, false},
+		// The control: an index.html, which vite build builds.
+		{"a page to build", true, true},
+	} {
+		workspace := spec.npmWorkspace("npm: {}, vite: {}, backstage: {}", "vite")
+		workspace.write("web/vite.config.ts", "import { defineConfig } from \"vite\";\n\nexport default defineConfig({ define: { __GREETING__: JSON.stringify(\"hello\") }, test: { environment: \"node\" } });\n// "+nonce(spec)+"\n")
+		if c.page {
+			workspace.write("web/index.html", "<script type=\"module\" src=\"/src/greet.ts\"></script>\n")
+		}
+		built := workspace.build()
+		spec.Expect(built.outcome()).To(Equal("SUCCESS"), "%s: %s\n%s", c.name, built.diagnostics(), built.printed(viteTest))
+		spec.Expect(built.outcomeOf(viteTest)).To(Equal("passed"), c.name)
+		spec.Expect(slices.Contains(built.actions(), viteCompile)).To(Equal(c.built), "%s: %v", c.name, built.actions())
 	}
 }
