@@ -502,7 +502,7 @@ mod tests {
             TestHost::new(package(&nameless).with("app/vite.config.ts", "export default {}"));
         let analyzed = plugin.analyze(&host, &context, &["app"]).projects();
         let required = analyzed[0].requires[0].coordinate.clone().unwrap();
-        assert_eq!(required.name, "app");
+        assert_eq!(required.name, "./app");
         let planned = planned(&host, r#"{"outDirs":["/r/app/dist"]}"#);
         assert_eq!(planned.requires[0].coordinate.as_ref(), Some(&required));
         let handed: Vec<_> = planned.actions[0]

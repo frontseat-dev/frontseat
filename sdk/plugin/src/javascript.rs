@@ -949,15 +949,19 @@ pub fn jsonc<T: serde::de::DeserializeOwned>(
         .map_err(|error| invalid(error.kind().to_string()))
 }
 
-/// Reads a package's name, refusing one that is empty or white space
-/// alone as a mistake of the file, without repeating what was written.
+/// Reads a package's name: an empty one is none, as npm takes it
+/// (`pkg.name || nameFromFolder(path)`); one of white space alone is
+/// refused as a mistake of the file, without repeating what was written.
 /// The line said is where the JSON reader stopped: the name's own where
 /// a key follows it.
 fn named<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
     let name = String::deserialize(deserializer)?;
+    if name.is_empty() {
+        return Ok(None);
+    }
     if name.trim().is_empty() {
         return Err(serde::de::Error::custom(
-            "the package's name is empty: name it, as npm requires",
+            "the package's name is white space alone: name it, or say none",
         ));
     }
     Ok(Some(name))
@@ -976,11 +980,17 @@ pub fn installation(name: &str) -> Coordinate {
 
 impl Package {
     /// What the install of this package, at `root`, is named: its name,
-    /// or, for a package that says none, its directory (`.` at the
-    /// repository's root), as npm names a package of no name by its
-    /// folder and Nx a project that says none.
+    /// or, for a package that says none, its directory as no package can
+    /// be named (`./docs`, `.` at the repository's root), as npm names a
+    /// package of no name by its folder (`@npmcli/name-from-folder`),
+    /// which another package may be named too: npm takes the two for two.
+    /// No package's name begins with `.`.
     pub fn install_name(&self, root: &str) -> String {
-        crate::repository::named(root, self.name.as_deref())
+        match (self.name.as_deref(), root) {
+            (Some(name), _) => name.into(),
+            (None, "") => ".".into(),
+            (None, root) => format!("./{root}"),
+        }
     }
 
     /// The package as a plugin that runs what its installation holds
@@ -1104,27 +1114,33 @@ mod tests {
                 .as_deref(),
             Some("web")
         );
-        for blank in ["", " \\t\\n "] {
+        for blank in [" ", " \\t\\n "] {
             let refused = package(blank).expect_err("a blank name is refused");
             assert_eq!(refused.line(), 2, "{blank:?}");
             assert!(
                 refused
                     .to_string()
-                    .starts_with("the package's name is empty"),
+                    .starts_with("the package's name is white space alone"),
                 "{refused}"
             );
         }
     }
 
-    /// A package that says no name is read, and its install named by its
-    /// directory, `.` at the repository's root; the control: one with a
-    /// name is named by it.
+    /// A package that says no name, or an empty one, which npm takes for
+    /// none, is read, and its install named by its directory as no
+    /// package can be named (`./js`; `.` at the repository's root), so
+    /// that a package named as its directory is (`js`) is another. The
+    /// control: one with a name is named by it.
     #[test]
     fn a_package_of_no_name_is_named_by_its_directory() {
-        let nameless: Package = serde_json::from_str(r#"{"private":true}"#).expect("read");
-        assert_eq!(nameless.install_name("js"), "js");
-        assert_eq!(nameless.install_name(""), ".");
+        for manifest in [r#"{"private":true}"#, r#"{"name":"","private":true}"#] {
+            let nameless: Package = serde_json::from_str(manifest).expect("read");
+            assert_eq!(nameless.install_name("js"), "./js", "{manifest}");
+            assert_eq!(nameless.install_name(""), ".", "{manifest}");
+        }
         let named: Package = serde_json::from_str(r#"{"name":"portal"}"#).expect("read");
         assert_eq!(named.install_name("js"), "portal");
+        let named: Package = serde_json::from_str(r#"{"name":"js"}"#).expect("read");
+        assert_eq!(named.install_name("site"), "js");
     }
 }

@@ -144,7 +144,7 @@ mod tests {
         }
         analyze(PACKAGE.replace(r#""test":"jest""#, r#""test":"jest --ci""#))
             .refused("invalid-manifest");
-        analyze(PACKAGE.replace(r#""name":"web""#, r#""name":"""#)).refused("invalid-json");
+        analyze(PACKAGE.replace(r#""name":"web""#, r#""name":" ""#)).refused("invalid-json");
         assert!(plugin.describe().options.is_empty());
         let host = TestHost::new(Files::new().with("app/package.json", PACKAGE));
         plugin
