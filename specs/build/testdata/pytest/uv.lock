@@ -81,12 +81,18 @@ wheels = [
 ]
 
 [[package]]
+name = "vendored"
+version = "0.1.0"
+source = { virtual = "vendored" }
+
+[[package]]
 name = "workspace"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
     { name = "app" },
     { name = "other" },
+    { name = "vendored" },
 ]
 
 [package.dev-dependencies]
@@ -98,6 +104,7 @@ dev = [
 requires-dist = [
     { name = "app", editable = "packages/app" },
     { name = "other", editable = "packages/other" },
+    { name = "vendored", virtual = "vendored" },
 ]
 
 [package.metadata.requires-dev]

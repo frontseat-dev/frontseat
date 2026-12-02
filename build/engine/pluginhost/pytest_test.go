@@ -50,9 +50,10 @@ func BenchmarkPytestAnalyze(b *testing.B) {
 }
 
 // `go test -run '^$' -bench '^BenchmarkPytestAnalyze$' -benchmem -count=3
-// ./pluginhost` (in build/engine) measured 293–369 us and 706–707
-// allocations on 2026-12-01: the lock and the manifest read as TOML, and
-// one test held by the host.
+// -benchtime=2000x ./pluginhost` (in build/engine) measured 362–371 us
+// and 739 allocations on 2026-12-02: the lock and the manifest read as
+// TOML, one look for pytest's configuration, the conftests and the test
+// modules, the one conftest read, and one test held by the host.
 func TestBudgetOfPytestAnalysis(t *testing.T) {
 	testbudget.Hold(t, testbudget.Budget{Time: 1500 * time.Microsecond, Allocs: 745}, BenchmarkPytestAnalyze)
 }

@@ -24,25 +24,53 @@ no suite. A marker on what locks pytest is not read: a suite declared
 where pytest is locked only for another platform fails loudly, uv
 finding no pytest to run, and never passes wrongly.
 
-The suite has one test for the workspace's root and one for each of its
-projects that holds a test module by pytest's own names (`test_*.py`,
-`*_test.py`), beneath no virtual environment, node_modules or fixture:
-`//py:pytest.test/.` for the root's, `//py:pytest.test/packages/app` for
-the project in `packages/app`. A module is its nearest project's, or the
-root's. A project whose test modules are named otherwise
-(`python_files`), and hold none by pytest's own names, is not found.
-pytest decides what each collects, and one that collects none is idle.
-Each runs, in its project's own directory,
+The suite tests what one run of the whole workspace, `uv run pytest` at
+its root, collects, cut by project: one test for the root and one for
+each project of the workspace (a member its lock names; a path
+dependency is none, and its tests are the root's) that holds a test
+module that run collects, `//py:pytest.test/.` for the root's,
+`//py:pytest.test/packages/app` for the project in `packages/app`. A
+module is its nearest project's, or the root's. Which modules that run
+collects is read from the configuration pytest takes at the root, as
+pytest finds it there (`pytest.toml`, `pytest.ini`, `pyproject.toml`'s
+`[tool.pytest]` or `[tool.pytest.ini_options]`, `tox.ini`'s `[pytest]`,
+`setup.cfg`'s `[tool:pytest]`), without running Python: the names of a
+test module (`python_files`, by default `test_*.py` and `*_test.py`)
+and of a text of doctests (`test*.txt`), where it looks (`testpaths`),
+the directories it does not look into (`norecursedirs`) and the paths
+`addopts` leaves out (`--ignore`). A module beneath a virtual
+environment, node_modules or a fixture is no one's. A project the
+configuration leaves out has no test, and one whose modules collect no
+test is idle. Each test runs at the workspace's root,
 
 ```
-uv run --frozen --no-sync --offline --no-python-downloads --python python pytest -pno:cacheprovider [--ignore=PROJECT]...
+uv run --frozen --no-sync --offline --no-python-downloads --python python pytest -pno:cacheprovider [--config-file=FILE PATH...] [--ignore=PROJECT]...
 ```
 
-leaving out each project of the workspace beneath it, which runs its
-own. So each project's tests are collected with its own configuration,
-or the nearest above it, as a developer's `uv run pytest` in that
-directory collects them, and two projects' test modules of one name do
-not meet. pytest writes no cache into the checkout. Each is given the whole repository and the workspace's install,
+the root's told no path, a project's told the configuration the root's
+run takes (`--config-file`) and the paths of the project that run looks
+in, each leaving out every project beneath it, which runs its own. So
+every test is rooted where the whole workspace's run is, with its
+configuration and every conftest between the root and the tests, as
+that run collects them: a project's own configuration is not pytest's.
+pytest writes no cache into the checkout.
+
+Where what that run collects cannot be read without running Python,
+the workspace is tested whole, by one test, `//py:pytest.test`, which
+runs pytest at the root told nothing, so that no test is left out: a
+plugin of pytest locked that may collect other files (one other than
+those known to leave collection alone, as `pytest-cov`, `pytest-xdist`
+or `pytest-asyncio`), a conftest that changes what is collected or
+loads a plugin (`pytest_ignore_collect`, `collect_ignore`, a collection
+hook, `pytest_plugins`), an `addopts` that names a path, loads a plugin,
+roots or configures pytest otherwise or collects otherwise
+(`--doctest-modules`, `--ignore-glob`), or names an option not known to
+leave collection alone with a value of its own, a value quoted, a
+`testpaths` of a pattern, a `python_files` of a path, a configuration
+pytest would refuse, and one above the workspace's root, which pytest
+takes where the root has none.
+
+Each test is given the whole repository and the workspace's install,
 `python-install:<name>`, which the uv plugin provides, at its own root.
 uv runs pytest in that environment as it was installed: it syncs nothing,
 reaches no network, and runs the Python the install was made with, the
@@ -63,9 +91,8 @@ tests are in a directory of their own with no `__init__.py`, as
 since pytest puts the directory above the package first on the path,
 as it does for a developer.
 
-pytest owns discovery within a project, its configuration
-(`[tool.pytest.ini_options]`, `pytest.ini`), conftest files and
-fixtures. Python runs only on the
+pytest owns discovery within what each test is told, conftest files
+and fixtures. Python runs only on the
 worker. pytest's exit status decides the outcome: one that collected no
 test (5) ran none, and the test ends idle, which fails nothing
 (`Test.idle_exit_codes`); a `frontseat test` whose every test ended so
@@ -77,10 +104,6 @@ workspace, or none, is refused (`missing-installation`); an unpinned uv
 or Python as `unpinned-tool`. An observed test runs beside no services,
 since nothing is recorded where it runs beside them: a suite whose
 Component is given services is refused when it is staged.
-
-A configuration file above the workspace's root is read as pytest finds
-it, walking up from where it runs, since the test is given the whole
-repository and is kept by what pytest is seen to read.
 
 Not served yet: a test framework other than pytest.
 
