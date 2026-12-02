@@ -32,10 +32,6 @@ await (await import(\"node:fs/promises\")).writeFile(process.argv[1], JSON.strin
 
 const HELP: &str = "Write the build script as one tsdown command, with no shell operator or expansion, and what tsdown builds in its configuration or by tsdown's options.";
 
-fn not_served(what: &str, manifest: &str, message: &str) -> Error {
-    Error::not_served(what, message).at(manifest).help(HELP)
-}
-
 /// A package whose configuration tsdown evaluated is compiled as its
 /// build script runs tsdown, as npm runs it, or by `tsdown` where it has
 /// none, where the evaluation says tsdown writes, required.
@@ -71,8 +67,22 @@ const CONFIGS: [&str; 7] = [
 /// an option's names, the shortest, camel-cased, so that a name of more
 /// than one word (`--fail-on-warn`) is none of them.
 const BOOLEANS: [&str; 16] = [
-    "clean", "minify", "devtools", "failOnWarn", "write", "treeshake", "sourcemap", "shims", "dts",
-    "publint", "attw", "unused", "report", "unbundle", "exe", "exports",
+    "clean",
+    "minify",
+    "devtools",
+    "failOnWarn",
+    "write",
+    "treeshake",
+    "sourcemap",
+    "shims",
+    "dts",
+    "publint",
+    "attw",
+    "unused",
+    "report",
+    "unbundle",
+    "exe",
+    "exports",
 ];
 
 /// The short names of tsdown's options, and the long name each is.
@@ -90,8 +100,22 @@ const SHORT: [(&str, &str); 7] = [
 /// (`-d, --out-dir <dir>`), which cac fails the command of where it is
 /// given none.
 const VALUED: [&str; 16] = [
-    "config", "configLoader", "format", "deps", "target", "logLevel", "outDir", "ignoreWatch",
-    "env", "envFile", "envPrefix", "onSuccess", "copy", "tsconfig", "root", "concurrency",
+    "config",
+    "configLoader",
+    "format",
+    "deps",
+    "target",
+    "logLevel",
+    "outDir",
+    "ignoreWatch",
+    "env",
+    "envFile",
+    "envPrefix",
+    "onSuccess",
+    "copy",
+    "tsconfig",
+    "root",
+    "concurrency",
 ];
 
 /// What an option of tsdown's command line is given, as cac gives it.
@@ -264,18 +288,18 @@ fn inline(manifest: &str, arguments: &[String]) -> Result<String, Error> {
             Some((name, _)) => (name, None),
             None => (written, None),
         };
-        let value = given.or_else(|| {
-            words
-                .next_if(|next| !next.starts_with('-'))
-                .cloned()
-        });
+        let value = given.or_else(|| words.next_if(|next| !next.starts_with('-')).cloned());
         let names: Vec<String> = if dashes == 2 {
             vec![name.to_string()]
         } else {
             name.chars().map(String::from).collect()
         };
         for (i, flag) in names.iter().enumerate() {
-            let given = if i + 1 < names.len() { None } else { value.clone() };
+            let given = if i + 1 < names.len() {
+                None
+            } else {
+                value.clone()
+            };
             let long = SHORT
                 .iter()
                 .find_map(|(short, long)| (short == flag).then_some(*long));
@@ -299,20 +323,27 @@ fn inline(manifest: &str, arguments: &[String]) -> Result<String, Error> {
     }
     for (key, value) in &fields {
         if key == "watch" && value.truthy() {
-            return Err(not_served("watch", manifest, "a build that watches never ends"));
+            return Err(javascript::not_served(
+                "watch",
+                manifest,
+                "a build that watches never ends",
+                HELP,
+            ));
         }
         if ["workspace", "exe"].contains(&key.as_str()) && value.truthy() {
-            return Err(not_served(
+            return Err(javascript::not_served(
                 "build-arguments",
                 manifest,
                 "the build script has tsdown build what no output of the package keeps: a workspace's packages, or an executable",
+                HELP,
             ));
         }
         if VALUED.contains(&key.as_str()) && matches!(value, Value::Bool(true)) {
-            return Err(not_served(
+            return Err(javascript::not_served(
                 "build-arguments",
                 manifest,
                 "the build script names no value after an option of tsdown's that takes one",
+                HELP,
             ));
         }
     }
@@ -335,7 +366,13 @@ fn path(name: &str) -> Vec<String> {
     let first = camel(keys.next().unwrap_or_default());
     let verbatim = ["alias", "define", "entry", "env", "loader"].contains(&first.as_str());
     std::iter::once(first)
-        .chain(keys.map(|key| if verbatim { key.to_string() } else { camel(key) }))
+        .chain(keys.map(|key| {
+            if verbatim {
+                key.to_string()
+            } else {
+                camel(key)
+            }
+        }))
         .collect()
 }
 
@@ -355,7 +392,10 @@ fn actions(repo: &Repository, root: &str, package: &Package) -> Result<Vec<Actio
         None if repo.glob(root, &CONFIGS)?.is_empty() => return Ok(Vec::new()),
         None => (String::new(), Vec::new()),
     };
-    let arguments: Vec<String> = Some(arguments).filter(|set| !set.is_empty()).into_iter().collect();
+    let arguments: Vec<String> = Some(arguments)
+        .filter(|set| !set.is_empty())
+        .into_iter()
+        .collect();
     let mut evaluation = javascript::evaluation(EVALUATED, (RESOLVE, &arguments), package);
     if let Some(command) = evaluation.command.take() {
         evaluation.command = Some(
@@ -555,7 +595,10 @@ mod tests {
             ("tsdown -W packages", "build-arguments-not-served"),
             ("tsdown --exe", "build-arguments-not-served"),
             ("tsdown -d", "build-arguments-not-served"),
-            ("tsdown --config-loader --minify", "build-arguments-not-served"),
+            (
+                "tsdown --config-loader --minify",
+                "build-arguments-not-served",
+            ),
         ] {
             analyzed(&scripted(script)).refused(reason);
         }
