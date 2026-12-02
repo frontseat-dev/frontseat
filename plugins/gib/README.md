@@ -32,10 +32,13 @@ artifacts. The image in the tarball is named `image` whatever the directory.
 The build reaches nothing. It reads the build file, what the image starts
 from (`from.image`) and every file and directory a layer copies
 (`layers.entries[].files[].src`), each relative to the directory. A path of
-the directory is read as the checkout holds it; a directory a layer copies is
-read whole, whatever its `includes` and `excludes` keep of it, so a change to
-any file beneath it builds the image again, and a change to nothing it names
-builds nothing. Jib's defaults make the image the same for the same files:
+the directory is read as the checkout lists it: a directory a layer copies is
+read with every file the checkout lists beneath it, whatever its `includes`
+and `excludes` keep of it, so a change to any such file builds the image
+again, and a change to nothing it names builds nothing. The checkout lists
+no hidden directory (one whose name begins with `.`), no file or directory
+its ignore files ignore and no empty directory, and the build is given
+none of them. Jib's defaults make the image the same for the same files:
 every file dated one second after the epoch, the image created at the epoch.
 Whatever else the build file says is gib's to read, and gib fails the build
 where it would fail: a layer that names a path that is not there, an archive
@@ -149,6 +152,9 @@ None: nothing a catalog file says reaches the plugin.
   than in the checkout.
 - A base or a layer that is the tarball the image is written to
   (`read-tarball-not-served`).
+- A layer or a base that is a hidden directory, or beneath one
+  (`hidden-path-not-served`): the checkout lists none, so an action is given
+  none. A hidden file the checkout lists is read.
 - Several `from.platforms` (`platforms-not-served`): gib writes no tarball of
   an image for several platforms.
 
@@ -164,6 +170,10 @@ never what is written there.
   provides its tarball by its path from its repository's root, and a
   coordinate two projects provide refuses the workspace.
 - Pushing an image to a registry.
-- An empty directory beneath what a layer copies: only files are given to
-  the build, so gib on the grid copies no entry for it, where gib in the
-  checkout does.
+- What the checkout lists nothing of, beneath what a layer copies: a hidden
+  directory (`static/.well-known`), an ignored file or directory, and an
+  empty directory. gib on the grid copies none of them, where gib in the
+  checkout does, and the plugin, which sees only what the checkout lists,
+  cannot see them to refuse them. A layer or a base that names a hidden
+  directory, or a path beneath one, is refused (`hidden-path-not-served`);
+  one that names an ignored path is not given it, and gib fails there.

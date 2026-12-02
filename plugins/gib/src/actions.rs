@@ -81,9 +81,11 @@ pub(crate) struct Image {
 /// The actions of an image. Its build runs in its directory, offline:
 /// gib reads the build file, what the image starts from and each file
 /// or directory a layer copies, and writes the image into a tarball. A
-/// path of the directory is read as the checkout holds it, whole,
-/// whatever a layer's includes and excludes keep of it, so the build is
-/// never kept for less than gib read. A path beside the directory that
+/// path of the directory is read as the checkout lists it, every file
+/// beneath a directory a layer copies, whatever a layer's includes and
+/// excludes keep of it, so the build is never kept for less than gib
+/// read; the checkout lists no hidden directory, ignored path or empty
+/// directory, and gib on the grid copies none. A path beside the directory that
 /// the checkout does not hold (`given`) is required by its path, and
 /// handed to the image where it is, built first, where a project of the
 /// repository provides it: another image's tarball. Nothing else provides
