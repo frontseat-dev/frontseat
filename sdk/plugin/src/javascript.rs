@@ -26,8 +26,8 @@ pub fn description(name: &str) -> crate::Description {
 #[serde(rename_all = "camelCase")]
 pub struct Package {
     /// The package's name, where it says one: text other than white
-    /// space. npm requires one ([`Package::named`]); the root of a Yarn or
-    /// pnpm workspace may say none ([`Package::install_name`]).
+    /// space. A package may say none, as npm, Yarn and pnpm install one
+    /// ([`Package::install_name`]).
     #[serde(default, deserialize_with = "named")]
     pub name: Option<String>,
     /// Its scripts, each by its name: `"test": "jest"`.
@@ -975,31 +975,18 @@ pub fn installation(name: &str) -> Coordinate {
 }
 
 impl Package {
-    /// Its name, which npm requires of a package it installs or runs, or
-    /// a refusal of the manifest at `manifest` that says none.
-    pub fn named(&self, manifest: &str) -> Result<&str, Error> {
-        self.name.as_deref().ok_or_else(|| {
-            Error::invalid(
-                "invalid-json",
-                manifest,
-                "the package has no name: name it, as npm requires",
-                "Write a \"name\" in package.json.",
-            )
-        })
-    }
-
-    /// What the install of a workspace whose root is this package, at
-    /// `root`, is named: its name, or, for a root that says none, its
-    /// directory (`.` at the repository's root), as Nx names a project
-    /// that says no name.
+    /// What the install of this package, at `root`, is named: its name,
+    /// or, for a package that says none, its directory (`.` at the
+    /// repository's root), as npm names a package of no name by its
+    /// folder and Nx a project that says none.
     pub fn install_name(&self, root: &str) -> String {
         crate::repository::named(root, self.name.as_deref())
     }
 
     /// The package as a plugin that runs what its installation holds
     /// finds it at `root`: named as its install is
-    /// ([`Package::install_name`]), its own name or, for the root of a
-    /// workspace that says none, its directory.
+    /// ([`Package::install_name`]), its own name or, for a package that
+    /// says none, its directory.
     pub fn at(mut self, root: &str) -> Self {
         self.name = Some(self.install_name(root));
         self
@@ -1129,20 +1116,15 @@ mod tests {
         }
     }
 
-    /// A package that says no name is read, refused where npm requires
-    /// one, and its install named by its directory, `.` at the
-    /// repository's root; the control: one with a name is named by it.
+    /// A package that says no name is read, and its install named by its
+    /// directory, `.` at the repository's root; the control: one with a
+    /// name is named by it.
     #[test]
-    fn a_workspace_root_with_no_name_is_named_by_its_directory() {
+    fn a_package_of_no_name_is_named_by_its_directory() {
         let nameless: Package = serde_json::from_str(r#"{"private":true}"#).expect("read");
         assert_eq!(nameless.install_name("js"), "js");
         assert_eq!(nameless.install_name(""), ".");
-        assert_eq!(
-            nameless.named("js/package.json").map_err(|e| e.reason),
-            Err("invalid-json".to_string())
-        );
         let named: Package = serde_json::from_str(r#"{"name":"portal"}"#).expect("read");
         assert_eq!(named.install_name("js"), "portal");
-        assert_eq!(named.named("js/package.json").ok(), Some("portal"));
     }
 }
