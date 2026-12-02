@@ -118,6 +118,10 @@ type Handover struct {
 	From Project
 	// Provide is what it hands.
 	Provide Provide
+	// By is the project whose requirement brings it, the project handed
+	// it or one that project is handed, and Requirement that requirement.
+	By          model.ProjectRef
+	Requirement Requirement
 }
 
 // Handed returns what a project is handed: what each project that
@@ -156,7 +160,7 @@ func (g *Graph) Handed(project Project) []Handover {
 			}
 			for _, provide := range from.Provides {
 				if provide.Coordinate == requirement.Coordinate {
-					out = append(out, Handover{From: from, Provide: provide})
+					out = append(out, Handover{From: from, Provide: provide, By: of.Ref(), Requirement: requirement})
 				}
 			}
 			next = append(next, from)
