@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -11,7 +12,9 @@ import (
 	"time"
 
 	bbrunner "github.com/buildbarn/bb-remote-execution/pkg/proto/runner"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 
 	"github.com/frontseat-dev/frontseat/common/confine"
@@ -226,4 +229,48 @@ func TestTheRunnerRunsNothingWhereItCannotEmptyTheTemporaryDirectory(t *testing.
 	if err := run(); err != nil {
 		t.Errorf("the control: an action was refused where what was left could be removed: %v", err)
 	}
+}
+
+// A runner that is ending returns only once every action it was running
+// has returned, whatever cleaning up after it had to be done: the
+// command that serves it does not end beneath one. The control is the
+// action let go of, after which it returns.
+func TestARunnerEndsOnlyOnceTheActionItRanHasReturned(t *testing.T) {
+	r := &Confined{Build: t.TempDir(), Temporaries: t.TempDir()}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, end := context.WithCancel(context.Background())
+	defer end()
+	served := make(chan error, 1)
+	go func() { served <- serveConfined(ctx, listener, r) }()
+	conn, err := grpc.NewClient(listener.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	// The action is held where it begins, as one under way is.
+	r.one.Lock()
+	asked := make(chan struct{})
+	go func() {
+		defer close(asked)
+		_, _ = bbrunner.NewRunnerClient(conn).Run(context.Background(), &bbrunner.RunRequest{InputRootDirectory: "x/root"})
+	}()
+	// The action is asked for before the runner is told to end.
+	time.Sleep(200 * time.Millisecond)
+	end()
+	select {
+	case err := <-served:
+		r.one.Unlock()
+		t.Fatalf("the runner ended, %v, while the action it ran had not returned", err)
+	case <-time.After(500 * time.Millisecond):
+	}
+	r.one.Unlock()
+	select {
+	case <-served:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the control: the action returned, and the runner did not end")
+	}
+	<-asked
 }

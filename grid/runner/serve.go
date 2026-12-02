@@ -61,13 +61,26 @@ func ServeConfined(ctx context.Context, listen string, r *Confined) error {
 	if err != nil {
 		return err
 	}
-	server := grpc.NewServer()
+	return serveConfined(ctx, l, r)
+}
+
+// serveConfined serves the runner on a listener until ctx ends, and
+// returns once every action it was running has returned: what it cleans
+// up after one is done before the command that serves it ends.
+func serveConfined(ctx context.Context, l net.Listener, r *Confined) error {
+	server := grpc.NewServer(grpc.WaitForHandlers(true))
 	bbrunner.RegisterRunnerServer(server, r)
+	serving, stop := context.WithCancel(ctx)
+	stopped := make(chan struct{})
 	go func() {
-		<-ctx.Done()
+		defer close(stopped)
+		<-serving.Done()
 		server.Stop()
 	}()
-	return server.Serve(l)
+	err := server.Serve(l)
+	stop()
+	<-stopped
+	return err
 }
 
 // CheckReadiness answers that a path of the build directory the worker
