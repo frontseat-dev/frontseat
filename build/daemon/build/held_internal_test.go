@@ -22,14 +22,14 @@ import (
 
 // begun is a run under way, as create makes one, with its record in a
 // directory.
-func begun(t *testing.T, kept *history.Store, id string) *run {
+func begun(t *testing.T, kept *history.Store, id string) *build {
 	t.Helper()
 	made := &buildv1.Build{Id: id, State: buildv1.Build_STATE_RUNNING, CreateTime: timestamppb.Now(), Counts: &buildv1.Counts{}, Cost: &buildv1.Cost{}}
 	record, err := kept.Begin(made)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &run{cancel: func() {}, changed: make(chan struct{}), done: make(chan struct{}), state: made, results: map[string]*buildv1.ActionResult{}, tests: map[string]bool{}, record: record}
+	return &build{cancel: func() {}, changed: make(chan struct{}), done: make(chan struct{}), state: made, results: map[string]*buildv1.ActionResult{}, tests: map[string]bool{}, record: record}
 }
 
 // opened is the history kept in a directory, held until the test ends.
@@ -43,9 +43,9 @@ func opened(t *testing.T, dir string) *history.Store {
 	return kept
 }
 
-// readRuns is what a daemon that starts over a directory of runs, and
+// readBuilds is what a daemon that starts over a directory of runs, and
 // is given nothing else, makes of them.
-func readRuns(t *testing.T, dir string) *builds {
+func readBuilds(t *testing.T, dir string) *builds {
 	t.Helper()
 	rs, err := newBuilds(nil, nil, nil, nil, nil, nil, dir, nil)
 	if err != nil {
@@ -79,7 +79,7 @@ func plannedOf(actions int) *buildv1.BuildEvent {
 }
 
 // reloaded is what the daemon that comes after says of the one run kept.
-func reloaded(t *testing.T, kept *history.Store) *run {
+func reloaded(t *testing.T, kept *history.Store) *build {
 	t.Helper()
 	all, err := kept.All()
 	if err != nil {
@@ -224,7 +224,7 @@ func TestLettingARunGoRemovesOnlyThatRun(t *testing.T) {
 			crafted(t, dir, oldest, whole(oldest, 0, named)...)
 			endedRuns(t, dir, 1, endedKept)
 
-			rs := readRuns(t, dir)
+			rs := readBuilds(t, dir)
 
 			for _, file := range []string{beside, notes} {
 				if _, err := os.Stat(file); err != nil {
@@ -345,8 +345,8 @@ func TestWhatARecordNamesAsPrintedIsADigestOrNothing(t *testing.T) {
 	}
 	planned := &buildv1.BuildEvent{Sequence: 1, Event: &buildv1.BuildEvent_Planned_{Planned: &buildv1.BuildEvent_Planned{Actions: []*buildv1.BuildEvent_PlannedAction{{Label: "//a:path"}, {Label: "//a:never"}}}}}
 	crafted(t, dir, id, made, planned, result(2, "//a:path", "../../../secret"), result(3, "//a:never", never), last)
-	rs := readRuns(t, dir)
-	service := &buildService{runs: rs}
+	rs := readBuilds(t, dir)
+	service := &buildService{builds: rs}
 	for _, label := range []string{"//a:path", "//a:never"} {
 		var got []*buildv1.StreamBuildLogsResponse
 		err := service.logs(t.Context(), &buildv1.StreamBuildLogsRequest{BuildId: id, Label: label}, func(part *buildv1.StreamBuildLogsResponse) error {
@@ -384,7 +384,7 @@ func TestARecordOutOfOrderIsTheEventsBeforeTheGap(t *testing.T) {
 			dir := t.TempDir()
 			crafted(t, dir, id, c.messages...)
 			for range 2 {
-				rs := readRuns(t, dir)
+				rs := readBuilds(t, dir)
 				if len(rs.list()) != c.runs {
 					t.Fatalf("%d runs, want %d", len(rs.list()), c.runs)
 				}
@@ -434,7 +434,7 @@ func TestWaitingOnARunARecordSaysEndedReturns(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			crafted(t, dir, id, messages...)
-			service := &buildService{runs: readRuns(t, dir)}
+			service := &buildService{builds: readBuilds(t, dir)}
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
 			got, err := service.WaitBuild(ctx, &buildv1.WaitBuildRequest{BuildId: id})

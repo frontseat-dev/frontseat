@@ -13,11 +13,11 @@ import (
 
 func retainedRun(t *testing.T, c clients, request *buildv1.CreateBuildRequest) *buildv1.Build {
 	t.Helper()
-	made, err := c.runs.CreateBuild(t.Context(), request)
+	made, err := c.builds.CreateBuild(t.Context(), request)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := wait(t, c.runs, made.Build.Id)
+	got := wait(t, c.builds, made.Build.Id)
 	if got.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS {
 		t.Fatalf("run failed: %v", got.GetFailure())
 	}
@@ -67,7 +67,7 @@ func TestRetainedRunShutdownClosesRunAdmissionBeforeJoiningGraph(t *testing.T) {
 	c, g := serveWithGraph(t, configuration{Workspace: oneModule(t), Mounted: true, Executor: scripted{}})
 	c.daemon.graph.session.Close()
 	entered, cancelled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	session, err := evaluate.NewSession(c.daemon.runs.plugins, evaluate.RetentionLimits{Records: retainedRecords, WireBytes: retainedWireBytes}, graphRequestsAdmitted, &evaluate.Answers{}, func(ctx context.Context) (evaluate.Source, []record.Located, error) {
+	session, err := evaluate.NewSession(c.daemon.builds.plugins, evaluate.RetentionLimits{Records: retainedRecords, WireBytes: retainedWireBytes}, graphRequestsAdmitted, &evaluate.Answers{}, func(ctx context.Context) (evaluate.Source, []record.Located, error) {
 		close(entered)
 		<-ctx.Done()
 		close(cancelled)
@@ -77,7 +77,7 @@ func TestRetainedRunShutdownClosesRunAdmissionBeforeJoiningGraph(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.daemon.graph.session, c.daemon.runs.evaluation = session, session
+	c.daemon.graph.session, c.daemon.builds.evaluation = session, session
 	query := make(chan error, 1)
 	go func() { _, err := g.ListProjects(t.Context(), &buildv1.ListProjectsRequest{}); query <- err }()
 	<-entered
@@ -89,7 +89,7 @@ func TestRetainedRunShutdownClosesRunAdmissionBeforeJoiningGraph(t *testing.T) {
 		close(release)
 		t.Fatal("graph did not cancel")
 	}
-	_, err = c.runs.CreateBuild(t.Context(), &buildv1.CreateBuildRequest{})
+	_, err = c.builds.CreateBuild(t.Context(), &buildv1.CreateBuildRequest{})
 	close(release)
 	select {
 	case <-ended:

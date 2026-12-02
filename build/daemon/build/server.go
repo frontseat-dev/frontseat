@@ -71,12 +71,12 @@ type Daemon struct {
 	// nothing else: what a client asks, through the control plane or on
 	// the daemon's own port inside its sandbox.
 	Handler http.Handler
-	runs    *builds
+	builds  *builds
 	graph   *graphService
-	// releases are stopped before the runs they wait on, and the
-	// programs run too, which end with the daemon.
+	// releases are stopped before the builds they wait on, and the
+	// runs too, whose programs end with the daemon.
 	releases *releases
-	programs *runs
+	runs     *runs
 	once     sync.Once
 	release  func()
 	// Plugins lists the loaded plugin names in configuration order.
@@ -90,8 +90,8 @@ func (d *Daemon) Close() {
 	d.once.Do(func() {
 		// A release waits on a run, so it is stopped before the runs are.
 		d.releases.stop()
-		d.programs.stop()
 		d.runs.stop()
+		d.builds.stop()
 		// Cancel run-owned contexts before ending their shared evaluation owner.
 		d.graph.session.Close()
 		if d.release != nil {
@@ -105,7 +105,7 @@ func (d *Daemon) Close() {
 // answered later, with no call waiting on it meanwhile, so a daemon that
 // ends itself when it has nothing to do asks this first.
 func (d *Daemon) Busy() bool {
-	return d.runs.busy() || d.programs.busy() || d.releases.busy()
+	return d.builds.busy() || d.runs.busy() || d.releases.busy()
 }
 
 // newDaemon composes the APIs over the supplied services. Close it when done.
@@ -125,8 +125,8 @@ func newDaemon(config configuration) (*Daemon, error) {
 		// where it ended as a daemon ends. No run has begun yet.
 		runs.files = source.OpenKeeper(config.Files, config.Program)
 	}
-	buildv1alpha1connect.RegisterBuildServiceHandler(api, &buildService{runs: runs})
-	graph := &graphService{runs: runs}
+	buildv1alpha1connect.RegisterBuildServiceHandler(api, &buildService{builds: runs})
+	graph := &graphService{builds: runs}
 	// What the daemon keeps of an evaluation, and how many graph requests
 	// own source at once (retained.go).
 	graph.session, err = evaluate.NewSession(config.Plugins, evaluate.RetentionLimits{Records: retainedRecords, WireBytes: retainedWireBytes}, graphRequestsAdmitted, runs.answers, graph.source)
@@ -144,8 +144,8 @@ func newDaemon(config configuration) (*Daemon, error) {
 	made := newReleases(graph)
 	buildv1alpha1connect.RegisterReleaseServiceHandler(api, &releaseService{graph: graph, releases: made})
 	programs := newRuns(runs)
-	buildv1alpha1connect.RegisterRunServiceHandler(api, &runService{programs: programs})
+	buildv1alpha1connect.RegisterRunServiceHandler(api, &runService{runs: programs})
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, api)
-	return &Daemon{Handler: config.Telemetry.Handler(mux, "build API"), runs: runs, graph: graph, releases: made, programs: programs}, nil
+	return &Daemon{Handler: config.Telemetry.Handler(mux, "build API"), builds: runs, graph: graph, releases: made, runs: programs}, nil
 }

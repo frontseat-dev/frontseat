@@ -41,6 +41,6 @@ func Holding(t *testing.T) (daemon *Daemon, hold *atomic.Bool) {
 	}
 	hold = &atomic.Bool{}
 	c := serveWith(t, configuration{Workspace: workspace, Mounted: true, Executor: holding{hold: hold}}, plugins)
-	c.daemon.runs.every = time.Millisecond
+	c.daemon.builds.every = time.Millisecond
 	return c.daemon, hold
 }

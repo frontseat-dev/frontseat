@@ -90,7 +90,7 @@ func costing(t *testing.T, workspace string) (func() cost, *tracetest.SpanRecord
 	c := serveAs(t, configuration{Workspace: workspace, Mounted: true, Executor: asking{edited: &sync.Once{}}, Telemetry: signals})
 	return func() cost {
 		t.Helper()
-		succeeded(t, c, create(t, c.runs))
+		succeeded(t, c, create(t, c.builds))
 		return costOf(t, recorder)
 	}, recorder
 }
@@ -99,7 +99,7 @@ func costing(t *testing.T, workspace string) (func() cost, *tracetest.SpanRecord
 // well, saying how each of its actions ended where it did not.
 func succeeded(t *testing.T, c clients, created *buildv1.Build) *buildv1.Build {
 	t.Helper()
-	run := wait(t, c.runs, created.GetId())
+	run := wait(t, c.builds, created.GetId())
 	if run.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS {
 		for label, action := range actions(t, c, run) {
 			t.Logf("%s: %s %s", label, action.GetOutcome(), action.GetMessage())
@@ -199,7 +199,7 @@ func TestARunAsksTheGridOnlyAboutTheActionsThatChanged(t *testing.T) {
 	c := serve(t, asking{edited: &sync.Once{}, ran: asked}, workspace, true)
 	built := func() *buildv1.Build {
 		t.Helper()
-		return succeeded(t, c, create(t, c.runs))
+		return succeeded(t, c, create(t, c.builds))
 	}
 
 	built()
@@ -251,14 +251,14 @@ func TestARunThatStartsOverAsksTheGridAboutEverything(t *testing.T) {
 	workspace := twoModules(t)
 	asked, lost := &ran{}, &atomic.Bool{}
 	c := serve(t, losing{asking: asking{edited: &sync.Once{}, ran: asked}, lost: lost}, workspace, true)
-	if run := wait(t, c.runs, create(t, c.runs).GetId()); run.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS {
+	if run := wait(t, c.builds, create(t, c.builds).GetId()); run.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS {
 		t.Fatalf("the first run ended %s", run.GetExitCode())
 	}
 	asked.since()
 
 	write(t, workspace, "hello/main.go", "package main\n\nfunc main() { println() }\n")
 	lost.Store(true)
-	run := succeeded(t, c, create(t, c.runs))
+	run := succeeded(t, c, create(t, c.builds))
 
 	if over, _ := startedOver(t, c, run.GetId()); len(over) != 1 {
 		t.Errorf("the run started over %d times; want once", len(over))
@@ -323,7 +323,7 @@ func TestARunAsksTheGridAboutEveryActionThatIsReady(t *testing.T) {
 	grid := &crowded{together: make(chan struct{}), want: 15}
 	c := serve(t, grid, workspace, true)
 
-	if run := wait(t, c.runs, create(t, c.runs).GetId()); run.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS {
+	if run := wait(t, c.builds, create(t, c.builds).GetId()); run.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS {
 		t.Fatalf("the run ended %s: %s", run.GetExitCode(), run.GetFailure())
 	}
 
@@ -350,7 +350,7 @@ func TestADaemonStartedAgainReadsNoFileTheOneBeforeItKnew(t *testing.T) {
 		t.Helper()
 		c := serveAs(t, configuration{Workspace: workspace, Mounted: true, Builds: filepath.Join(state, "builds"), Files: files, Executor: asking{edited: &sync.Once{}}, Telemetry: signals})
 		defer c.daemon.Close()
-		succeeded(t, c, create(t, c.runs))
+		succeeded(t, c, create(t, c.builds))
 		run := costOf(t, recorder)
 		return run.readEvaluating + run.readRunning
 	}

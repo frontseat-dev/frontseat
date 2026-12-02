@@ -15,11 +15,11 @@ func TestRetainedRunFiltersAndGlobalRefusalThroughAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, only := range [][]string{{"compile"}, {"format"}, {"compile", "compile"}, nil, {"unknown"}, {"lint"}} {
-		made, err := c.runs.CreateBuild(t.Context(), &buildv1.CreateBuildRequest{Targets: []string{"hello/"}, Only: only})
+		made, err := c.builds.CreateBuild(t.Context(), &buildv1.CreateBuildRequest{Targets: []string{"hello/"}, Only: only})
 		if err != nil {
 			t.Fatal(err)
 		}
-		got := wait(t, c.runs, made.Build.Id)
+		got := wait(t, c.builds, made.Build.Id)
 		listed := actions(t, c, got)
 		if len(only) > 0 && only[0] == "unknown" {
 			if got.GetExitCode() != buildv1.ExitCode_EXIT_CODE_BUILD_FAILURE || len(listed) != 0 {
@@ -50,11 +50,11 @@ func TestRetainedRunFiltersAndGlobalRefusalThroughAPI(t *testing.T) {
 	if _, err := g.ListProjects(t.Context(), &buildv1.ListProjectsRequest{}); err != nil {
 		t.Fatalf("graph query incorrectly planned cycle: %v", err)
 	}
-	made, err := c.runs.CreateBuild(t.Context(), &buildv1.CreateBuildRequest{Targets: []string{"hello/"}, Only: []string{"compile"}})
+	made, err := c.builds.CreateBuild(t.Context(), &buildv1.CreateBuildRequest{Targets: []string{"hello/"}, Only: []string{"compile"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := wait(t, c.runs, made.Build.Id)
+	got := wait(t, c.builds, made.Build.Id)
 	if got.GetExitCode() != buildv1.ExitCode_EXIT_CODE_BUILD_FAILURE || len(actions(t, c, got)) != 0 {
 		t.Fatal("retained filtered run hid invalid actions outside target")
 	}

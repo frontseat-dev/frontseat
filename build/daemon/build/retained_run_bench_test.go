@@ -52,15 +52,15 @@ func BenchmarkRetainedRunAPI(b *testing.B) {
 				request.Targets = []string{scenario.target}
 			}
 			run := func() error {
-				created, err := clients.runs.CreateBuild(ctx, request)
+				created, err := clients.builds.CreateBuild(ctx, request)
 				if err != nil {
 					return fmt.Errorf("CreateBuild: %w", err)
 				}
-				finished := wait(b, clients.runs, created.GetBuild().GetId())
+				finished := wait(b, clients.builds, created.GetBuild().GetId())
 				if finished.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS {
 					return fmt.Errorf("run ended %s: %s", finished.GetExitCode(), finished.GetFailure())
 				}
-				listed, err := clients.runs.ListBuildActions(ctx, &buildv1.ListBuildActionsRequest{BuildId: finished.GetId()})
+				listed, err := clients.builds.ListBuildActions(ctx, &buildv1.ListBuildActionsRequest{BuildId: finished.GetId()})
 				if err != nil {
 					return fmt.Errorf("ListBuildActions: %w", err)
 				}

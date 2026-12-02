@@ -72,7 +72,7 @@ func TestRunsAndGraphQueriesAtOnce(t *testing.T) {
 				if i%2 == 1 {
 					profile = typev1.Profile_PROFILE_PRODUCTION
 				}
-				run := wait(t, c.runs, createAs(t, c.runs, profile).GetId())
+				run := wait(t, c.builds, createAs(t, c.builds, profile).GetId())
 				if run.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS {
 					t.Errorf("round %d: a run ended %s: %s", round, run.GetExitCode(), run.GetFailure())
 				}
@@ -104,7 +104,7 @@ func TestAModuleThatComesWhereThePluginLookedIsFound(t *testing.T) {
 	if got := projectsOf(t, graph); fmt.Sprint(got) != "[hello]" {
 		t.Fatalf("the control: the projects are %v; want only hello", got)
 	}
-	if run := wait(t, c.runs, create(t, c.runs).GetId()); run.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS {
+	if run := wait(t, c.builds, create(t, c.builds).GetId()); run.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS {
 		t.Fatalf("the first run ended %s: %s", run.GetExitCode(), run.GetFailure())
 	}
 
@@ -113,7 +113,7 @@ func TestAModuleThatComesWhereThePluginLookedIsFound(t *testing.T) {
 	if got := projectsOf(t, graph); fmt.Sprint(got) != "[hello tools/gen]" {
 		t.Errorf("with a go.mod come where the plugin had looked for one, the projects are %v; want hello and tools/gen", got)
 	}
-	run := wait(t, c.runs, create(t, c.runs).GetId())
+	run := wait(t, c.builds, create(t, c.builds).GetId())
 	if _, built := actions(t, c, run)["//tools/gen:go.compile"]; !built {
 		t.Errorf("the run after did not build the module that came: %v", run.GetCounts())
 	}
@@ -129,7 +129,7 @@ func TestAnAnswerAskedForInEveryBuildIsKept(t *testing.T) {
 	recorder, signals := recording(t)
 	c := serveAs(t, configuration{Workspace: workspace, Mounted: true, Executor: asking{edited: &sync.Once{}}, Telemetry: signals})
 	for build := 1; build <= 12; build++ {
-		run := wait(t, c.runs, create(t, c.runs).GetId())
+		run := wait(t, c.builds, create(t, c.builds).GetId())
 		if run.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS {
 			t.Fatalf("build %d ended %s: %s", build, run.GetExitCode(), run.GetFailure())
 		}
@@ -150,11 +150,11 @@ func TestARunCancelledWhileEvaluatingLeavesTheNextOneWhole(t *testing.T) {
 	c, graph := serveWithGraph(t, configuration{Workspace: workspace, Mounted: true, Executor: asking{edited: &sync.Once{}}})
 
 	for range 5 {
-		going := create(t, c.runs)
-		if _, err := c.runs.CancelBuild(context.Background(), &buildv1.CancelBuildRequest{BuildId: going.GetId()}); err != nil {
+		going := create(t, c.builds)
+		if _, err := c.builds.CancelBuild(context.Background(), &buildv1.CancelBuildRequest{BuildId: going.GetId()}); err != nil {
 			t.Fatal(err)
 		}
-		wait(t, c.runs, going.GetId())
+		wait(t, c.builds, going.GetId())
 	}
 	// A question of the graph whose asker goes away.
 	for range 3 {
@@ -168,7 +168,7 @@ func TestARunCancelledWhileEvaluatingLeavesTheNextOneWhole(t *testing.T) {
 		<-done
 	}
 
-	run := wait(t, c.runs, create(t, c.runs).GetId())
+	run := wait(t, c.builds, create(t, c.builds).GetId())
 	if run.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS || run.GetCounts().GetPassed() != 903 {
 		t.Errorf("the run after ended %s with %v: %s; want SUCCESS and 903 actions passed", run.GetExitCode(), run.GetCounts(), run.GetFailure())
 	}
@@ -185,18 +185,18 @@ func TestABrokenManifestIsRefusedThoughItWasAnsweredForBefore(t *testing.T) {
 	c := serve(t, asking{edited: &sync.Once{}, ran: asked}, workspace, true)
 	good := "module example.com/hello\n\ngo 1.27\n"
 
-	if run := wait(t, c.runs, create(t, c.runs).GetId()); run.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS {
+	if run := wait(t, c.builds, create(t, c.builds).GetId()); run.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS {
 		t.Fatalf("the first run ended %s: %s", run.GetExitCode(), run.GetFailure())
 	}
 	write(t, workspace, "hello/go.mod", good+"\nnonsense here\n")
 	for range 2 {
-		if run := wait(t, c.runs, create(t, c.runs).GetId()); run.GetExitCode() != buildv1.ExitCode_EXIT_CODE_BUILD_FAILURE || !strings.Contains(run.GetFailure(), "hello/go.mod") {
+		if run := wait(t, c.builds, create(t, c.builds).GetId()); run.GetExitCode() != buildv1.ExitCode_EXIT_CODE_BUILD_FAILURE || !strings.Contains(run.GetFailure(), "hello/go.mod") {
 			t.Errorf("with a broken go.mod the run ended %s: %s; want BUILD_FAILURE naming the file", run.GetExitCode(), run.GetFailure())
 		}
 	}
 	asked.since()
 	write(t, workspace, "hello/go.mod", good)
-	if run := wait(t, c.runs, create(t, c.runs).GetId()); run.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS {
+	if run := wait(t, c.builds, create(t, c.builds).GetId()); run.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS {
 		t.Errorf("mended, the run ended %s: %s", run.GetExitCode(), run.GetFailure())
 	}
 }
@@ -209,7 +209,7 @@ func TestAnOptionThatChangesChangesTheActions(t *testing.T) {
 	c := serve(t, asking{edited: &sync.Once{}, ran: asked}, workspace, true)
 	built := func() []string {
 		t.Helper()
-		succeeded(t, c, create(t, c.runs))
+		succeeded(t, c, create(t, c.builds))
 		return asked.since()
 	}
 	if first := built(); len(first) != 6 {
@@ -309,7 +309,7 @@ func TestWhatARememberedActionLeftIsMadeAgainWhenALaterActionNeedsIt(t *testing.
 	c := serve(t, grid, workspace, true)
 	built := func() (*buildv1.Build, []string) {
 		t.Helper()
-		return succeeded(t, c, create(t, c.runs)), grid.ran.since()
+		return succeeded(t, c, create(t, c.builds)), grid.ran.since()
 	}
 	first, asked := built()
 	if first.GetCounts().GetPassed() != 4 {
@@ -355,7 +355,7 @@ func TestAskingTheGraphDoesNotLetGoOfWhatABuildOfAnotherProfileLearned(t *testin
 	c, graph := serveWithGraph(t, configuration{Workspace: workspace, Mounted: true, Executor: asking{edited: &sync.Once{}}, Telemetry: signals})
 	shipped := func() cost {
 		t.Helper()
-		succeeded(t, c, createAs(t, c.runs, typev1.Profile_PROFILE_PRODUCTION))
+		succeeded(t, c, createAs(t, c.builds, typev1.Profile_PROFILE_PRODUCTION))
 		return costOf(t, recorder)
 	}
 	first := shipped()
@@ -386,7 +386,7 @@ func TestOnTheRealGridARunAsksOnlyAboutWhatChanged(t *testing.T) {
 	seen := 0
 	built := func() (asked []string, run *buildv1.Build) {
 		t.Helper()
-		run = succeeded(t, c, create(t, c.runs))
+		run = succeeded(t, c, create(t, c.builds))
 		ended := recorder.Ended()
 		for _, span := range ended[seen:] {
 			if span.Name() != "grid" {

@@ -60,7 +60,7 @@ type made struct {
 	etag string
 	// build is the production build made with it, nil where it builds
 	// nothing; cancelled says CancelRelease stopped it, under mu.
-	build     *run
+	build     *build
 	cancelled bool
 }
 
@@ -173,8 +173,8 @@ func (rs *releases) create(ctx context.Context, request *buildv1.CreateReleaseRe
 	if err != nil {
 		return nil, err
 	}
-	workspace := rs.graph.runs.workspace
-	planned, err := release.Prepare(ctx, releasing(evaluated), strategies(rs.graph.runs.plugins), workspace, &buildv1.PlanReleaseRequest{Entities: request.GetEntities()})
+	workspace := rs.graph.builds.workspace
+	planned, err := release.Prepare(ctx, releasing(evaluated), strategies(rs.graph.builds.plugins), workspace, &buildv1.PlanReleaseRequest{Entities: request.GetEntities()})
 	if err != nil {
 		return nil, err
 	}
@@ -238,15 +238,15 @@ func (rs *releases) create(ctx context.Context, request *buildv1.CreateReleaseRe
 		etag: request.GetEtag(),
 		lasting: lasting[*buildv1.Release]{ended: make(chan struct{}), state: &buildv1.Release{
 			Id: id, Plan: planned.Plan, State: buildv1.Release_STATE_BUILDING,
-			CreateTime: timestamppb.New(rs.graph.runs.clock()),
+			CreateTime: timestamppb.New(rs.graph.builds.clock()),
 		}},
 	}
 	// What moves is built for production by a run made with the release,
 	// so that whoever made it follows the build by the run it is answered
 	// with.
-	var built *run
+	var built *build
 	if len(targets) > 0 {
-		if built, err = rs.graph.runs.create(rs.ctx, typev1.Profile_PROFILE_PRODUCTION, targets, nil, false, false, nil, versionsOf(planned.Plan)); err != nil {
+		if built, err = rs.graph.builds.create(rs.ctx, typev1.Profile_PROFILE_PRODUCTION, targets, nil, false, false, nil, versionsOf(planned.Plan)); err != nil {
 			return nil, err
 		}
 		m.state.BuildId = built.snapshot().GetId()
@@ -286,7 +286,7 @@ func versionsOf(planned *buildv1.ReleasePlan) *versions {
 // uncommitted, or cannot say is committed, and nothing that system
 // ignores that a run would read all the same.
 func (rs *releases) committed(ctx context.Context, repository string) error {
-	workspace := rs.graph.runs.workspace
+	workspace := rs.graph.builds.workspace
 	uncommitted, err := workspace.Uncommitted(ctx, repository)
 	if err != nil {
 		return fmt.Errorf("the history of %s could not be read: %w", repository, err)
@@ -321,9 +321,9 @@ const pushWithin = 5 * time.Minute
 
 // carryOut builds a plan's units, tags those that move, and pushes the
 // tags.
-func (rs *releases) carryOut(m *made, planned *release.Planned, built *run) {
+func (rs *releases) carryOut(m *made, planned *release.Planned, built *build) {
 	end := func(state buildv1.Release_State, failure string) {
-		now := rs.graph.runs.clock()
+		now := rs.graph.builds.clock()
 		m.change(func(r *buildv1.Release) {
 			r.State, r.Failure, r.EndTime = state, failure, timestamppb.New(now)
 		})
@@ -333,7 +333,7 @@ func (rs *releases) carryOut(m *made, planned *release.Planned, built *run) {
 		end(buildv1.Release_STATE_FAILED, fmt.Sprintf(format, a...))
 	}
 	ctx := rs.ctx
-	workspace := rs.graph.runs.workspace
+	workspace := rs.graph.builds.workspace
 	planning := planned.Plan
 	commit := map[string]string{}
 	for _, at := range planning.GetCommits() {
@@ -499,7 +499,7 @@ func (rs *releases) carryOut(m *made, planned *release.Planned, built *run) {
 // publish runs what publishes each unit a release tagged, and notes on
 // the unit what became of each. It returns which failed, each as the
 // action and its unit; the release says why on the unit.
-func (rs *releases) publish(ctx context.Context, m *made, planned *release.Planned, built *run, commit map[string]string, shipped map[string][]artifact) (failed []string, stopped bool) {
+func (rs *releases) publish(ctx context.Context, m *made, planned *release.Planned, built *build, commit map[string]string, shipped map[string][]artifact) (failed []string, stopped bool) {
 	if built == nil {
 		return nil, false
 	}
@@ -507,7 +507,7 @@ func (rs *releases) publish(ctx context.Context, m *made, planned *release.Plann
 	if with == nil || len(with.actions) == 0 {
 		return nil, false
 	}
-	runs := rs.graph.runs
+	runs := rs.graph.builds
 	runner := publish.Runner{Grid: runs.answered, Tools: &tools.Provisioner{Executor: runs.executor, Platform: runs.platform, Root: exec.HeldRoot}, Kept: runs.tools, Given: runs.given}
 	// Publishing is over once nothing of it still asks the grid.
 	defer runner.Tools.Join()

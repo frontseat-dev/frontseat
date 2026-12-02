@@ -113,7 +113,7 @@ func TestAReleaseBuildsAProgramForEachPlatformItsEntityShipsFor(t *testing.T) {
 	} {
 		release := releaseEnded(t, s, releaseBegun(t, s, unit).GetId())
 		if release.GetState() != buildv1.Release_STATE_SUCCEEDED || len(release.GetUnits()) != 1 {
-			built, _ := c.runs.DescribeBuild(context.Background(), &buildv1.DescribeBuildRequest{BuildId: release.GetBuildId()})
+			built, _ := c.builds.DescribeBuild(context.Background(), &buildv1.DescribeBuildRequest{BuildId: release.GetBuildId()})
 			t.Fatalf("the release of %s ended %v (%s) with %v; its build: %s", unit, release.GetState(), release.GetFailure(), release.GetUnits(), built.GetBuild().GetFailure())
 		}
 		var listed []string

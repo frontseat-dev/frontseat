@@ -21,7 +21,7 @@ import (
 func TestABuildIsOfWhatItsDirectoryHoldsWhoeverFilledIt(t *testing.T) {
 	workspace := t.TempDir()
 	c := serve(t, scripted{}, workspace, false)
-	if _, err := c.runs.CreateBuild(context.Background(), &buildv1.CreateBuildRequest{}); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+	if _, err := c.builds.CreateBuild(context.Background(), &buildv1.CreateBuildRequest{}); connect.CodeOf(err) != connect.CodeFailedPrecondition {
 		t.Fatalf("a build of a directory that holds nothing: %v; want it refused", err)
 	}
 
@@ -52,7 +52,7 @@ func TestABuildIsOfWhatItsDirectoryHoldsWhoeverFilledIt(t *testing.T) {
 		if err := manifest.Write(workspace, held); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := c.runs.CreateBuild(context.Background(), &buildv1.CreateBuildRequest{}); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		if _, err := c.builds.CreateBuild(context.Background(), &buildv1.CreateBuildRequest{}); connect.CodeOf(err) != connect.CodeFailedPrecondition {
 			t.Errorf("a build of a directory whose manifest says %q: %v; want it refused", state, err)
 		}
 	}

@@ -22,7 +22,7 @@ func TestRetainedSessionDaemonJoinsGraphBeforeReleasingDependencies(t *testing.T
 	c.daemon.graph.session.Close()
 	entered, cancelled, cleanup, released := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
 	var providerCalls atomic.Int32
-	session, err := evaluate.NewSession(c.daemon.runs.plugins, evaluate.RetentionLimits{Records: retainedRecords, WireBytes: retainedWireBytes}, graphRequestsAdmitted, &evaluate.Answers{}, func(ctx context.Context) (evaluate.Source, []record.Located, error) {
+	session, err := evaluate.NewSession(c.daemon.builds.plugins, evaluate.RetentionLimits{Records: retainedRecords, WireBytes: retainedWireBytes}, graphRequestsAdmitted, &evaluate.Answers{}, func(ctx context.Context) (evaluate.Source, []record.Located, error) {
 		providerCalls.Add(1)
 		close(entered)
 		<-ctx.Done()
@@ -100,7 +100,7 @@ func TestRetainedSessionSourceStageErrorsKeepCanonicalCodeAndDetails(t *testing.
 	}
 	var failure error
 	var failureMu sync.Mutex
-	session, err := evaluate.NewSession(c.daemon.runs.plugins, evaluate.RetentionLimits{Records: retainedRecords, WireBytes: retainedWireBytes}, graphRequestsAdmitted, &evaluate.Answers{}, func(ctx context.Context) (evaluate.Source, []record.Located, error) {
+	session, err := evaluate.NewSession(c.daemon.builds.plugins, evaluate.RetentionLimits{Records: retainedRecords, WireBytes: retainedWireBytes}, graphRequestsAdmitted, &evaluate.Answers{}, func(ctx context.Context) (evaluate.Source, []record.Located, error) {
 		failureMu.Lock()
 		current := failure
 		failureMu.Unlock()

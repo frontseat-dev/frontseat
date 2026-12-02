@@ -34,8 +34,8 @@ func TestAnActionsTimesAreTheWorkersAndACachedOneHasNone(t *testing.T) {
 	started := time.Date(2026, 11, 5, 12, 0, 0, 0, time.UTC)
 
 	ran := serve(t, answering{as: func(r *exec.Result) { r.Started, r.Worked, r.Duration = started, 2*time.Second, time.Minute }}, oneModule(t), true)
-	run := wait(t, ran.runs, create(t, ran.runs).GetId())
-	listed, err := ran.runs.ListBuildActions(context.Background(), &buildv1.ListBuildActionsRequest{BuildId: run.GetId()})
+	run := wait(t, ran.builds, create(t, ran.builds).GetId())
+	listed, err := ran.builds.ListBuildActions(context.Background(), &buildv1.ListBuildActionsRequest{BuildId: run.GetId()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,8 +54,8 @@ func TestAnActionsTimesAreTheWorkersAndACachedOneHasNone(t *testing.T) {
 	}
 
 	kept := serve(t, answering{as: func(r *exec.Result) { r.Cached = true }}, oneModule(t), true)
-	run = wait(t, kept.runs, create(t, kept.runs).GetId())
-	listed, err = kept.runs.ListBuildActions(context.Background(), &buildv1.ListBuildActionsRequest{BuildId: run.GetId()})
+	run = wait(t, kept.builds, create(t, kept.builds).GetId())
+	listed, err = kept.builds.ListBuildActions(context.Background(), &buildv1.ListBuildActionsRequest{BuildId: run.GetId()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,9 +74,9 @@ func TestAnActionsTimesAreTheWorkersAndACachedOneHasNone(t *testing.T) {
 func TestALineOfAnyLengthIsReturnedWithAllThatFollowsIt(t *testing.T) {
 	long := strings.Repeat("x", 3<<19)
 	c := serve(t, answering{as: func(r *exec.Result) { r.Stdout = []byte("first\n" + long + "\nlast\nno newline at the end") }}, oneModule(t), true)
-	run := wait(t, c.runs, create(t, c.runs).GetId())
+	run := wait(t, c.builds, create(t, c.builds).GetId())
 
-	logs, err := logsOf(c.runs, run.GetId(), "//hello:go.lint")
+	logs, err := logsOf(c.builds, run.GetId(), "//hello:go.lint")
 
 	if err != nil {
 		t.Fatal(err)
@@ -107,7 +107,7 @@ func (r refusing) Execute(ctx context.Context, action exec.Action) (exec.Result,
 // actions returns a run's actions by label.
 func actions(t *testing.T, c clients, run *buildv1.Build) map[string]*buildv1.ActionResult {
 	t.Helper()
-	listed, err := c.runs.ListBuildActions(context.Background(), &buildv1.ListBuildActionsRequest{BuildId: run.GetId()})
+	listed, err := c.builds.ListBuildActions(context.Background(), &buildv1.ListBuildActionsRequest{BuildId: run.GetId()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +153,7 @@ func TestWhatTheDaemonDoesItselfIsNoWorkersWork(t *testing.T) {
 func TestAnActionThatCouldNotBeRunWasRunByNoWorker(t *testing.T) {
 	c := serve(t, refusing{}, oneModule(t), true)
 
-	run := wait(t, c.runs, create(t, c.runs).GetId())
+	run := wait(t, c.builds, create(t, c.builds).GetId())
 
 	by := actions(t, c, run)
 	if len(by) != 3 {

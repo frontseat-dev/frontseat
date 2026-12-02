@@ -83,7 +83,7 @@ func load(modules ...[]byte) ([]*pluginhost.Plugin, error) {
 // mounted, and returns a client of its runs.
 func daemon(t *testing.T, executor exec.Executor) buildv1alpha1connect.BuildServiceClient {
 	t.Helper()
-	return serve(t, executor, oneModule(t), true).runs
+	return serve(t, executor, oneModule(t), true).builds
 }
 
 // oneModule is a directory that holds one Go module, which has no
@@ -100,10 +100,10 @@ func oneModule(t *testing.T) string {
 // clients are one daemon and the clients of it.
 type clients struct {
 	daemon *Daemon
-	runs   buildv1alpha1connect.BuildServiceClient
+	builds buildv1alpha1connect.BuildServiceClient
 	graph  buildv1alpha1connect.GraphServiceClient
-	// programs is the run service's: the programs a workspace runs.
-	programs buildv1alpha1connect.RunServiceClient
+	// runs is the run service's: the programs a workspace runs.
+	runs buildv1alpha1connect.RunServiceClient
 	// releases is the release service's.
 	releases buildv1alpha1connect.ReleaseServiceClient
 }
@@ -149,7 +149,7 @@ func serveWith(t testing.TB, config configuration, plugins []*pluginhost.Plugin)
 	srv := httptest.NewServer(served.Handler)
 	t.Cleanup(srv.Close)
 	api := connect.NewClient(connecthttp.NewTransport(srv.Client(), srv.URL))
-	return clients{daemon: served, runs: buildv1alpha1connect.NewBuildServiceClient(api), graph: buildv1alpha1connect.NewGraphServiceClient(api), programs: buildv1alpha1connect.NewRunServiceClient(api), releases: buildv1alpha1connect.NewReleaseServiceClient(api)}
+	return clients{daemon: served, builds: buildv1alpha1connect.NewBuildServiceClient(api), graph: buildv1alpha1connect.NewGraphServiceClient(api), runs: buildv1alpha1connect.NewRunServiceClient(api), releases: buildv1alpha1connect.NewReleaseServiceClient(api)}
 }
 
 // write writes a file of a workspace, named by its path beneath root
@@ -291,7 +291,7 @@ func (w watched) Execute(ctx context.Context, action exec.Action) (exec.Result, 
 func TestADaemonThatEndsLeavesNoRunGoing(t *testing.T) {
 	executor := watched{scripted: scripted{hang: true}, began: make(chan struct{}, 1), running: new(atomic.Int32)}
 	served := serve(t, executor, oneModule(t), true)
-	going := create(t, served.runs)
+	going := create(t, served.builds)
 	select {
 	case <-executor.began:
 	case <-time.After(30 * time.Second):
@@ -303,14 +303,14 @@ func TestADaemonThatEndsLeavesNoRunGoing(t *testing.T) {
 	if still := executor.running.Load(); still != 0 {
 		t.Errorf("%d actions still run after the daemon ended", still)
 	}
-	described, err := served.runs.DescribeBuild(context.Background(), &buildv1.DescribeBuildRequest{BuildId: going.GetId()})
+	described, err := served.builds.DescribeBuild(context.Background(), &buildv1.DescribeBuildRequest{BuildId: going.GetId()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := described.GetBuild().GetState(); got != buildv1.Build_STATE_CANCELLED {
 		t.Errorf("the run is %v after the daemon ended, want cancelled", got)
 	}
-	_, err = served.runs.CreateBuild(context.Background(), &buildv1.CreateBuildRequest{})
+	_, err = served.builds.CreateBuild(context.Background(), &buildv1.CreateBuildRequest{})
 	if connect.CodeOf(err) != connect.CodeUnavailable {
 		t.Errorf("a run asked of a daemon that ended: %v, want unavailable", err)
 	}
@@ -402,7 +402,7 @@ spec:
         command: ["true"]
         inputs: [":custom.first"]
 `)
-	client := serve(t, scripted{hang: true}, workspace, true).runs
+	client := serve(t, scripted{hang: true}, workspace, true).builds
 	run := create(t, client)
 	// The first is running once the run says it started one: its fourth
 	// event, after two stages and its plan.
@@ -468,7 +468,7 @@ func TestARunExecutesItsActionsOnTheGridAndTheNextIsAnsweredFromWhatItKept(t *te
 	write(t, workspace, "hello/go.mod", "module example.com/hello\n\ngo 1.27\n")
 	write(t, workspace, "hello/main.go", fmt.Sprintf("package main\n\nfunc main() { println(%d) }\n", time.Now().UnixNano()))
 	testpins.Go(t, workspace)
-	client := serve(t, grid, workspace, true).runs
+	client := serve(t, grid, workspace, true).builds
 
 	first := wait(t, client, create(t, client).GetId())
 	if first.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS {

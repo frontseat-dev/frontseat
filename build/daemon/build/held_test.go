@@ -28,7 +28,7 @@ func TestARunIsEndedOnlyByTheDaemonThatRunsIt(t *testing.T) {
 			workspace, kept := oneModule(t), t.TempDir()
 			gate := make(chan struct{})
 			first := serveAs(t, configuration{Workspace: workspace, Mounted: true, Executor: scripted{gate: gate}, Builds: kept})
-			id := create(t, first.runs).GetId()
+			id := create(t, first.builds).GetId()
 			// The run is under way and its first events are in its record.
 			time.Sleep(time.Second)
 
@@ -47,14 +47,14 @@ func TestARunIsEndedOnlyByTheDaemonThatRunsIt(t *testing.T) {
 			}
 
 			close(gate)
-			ended := wait(t, first.runs, id)
+			ended := wait(t, first.builds, id)
 			if ended.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS {
 				t.Fatalf("the daemon that ran it says it ended %s (%s)", ended.GetExitCode(), ended.GetFailure())
 			}
 			first.daemon.Close()
 
 			after := serveAs(t, configuration{Workspace: workspace, Mounted: true, Executor: scripted{}, Builds: kept})
-			said, err := after.runs.DescribeBuild(context.Background(), &buildv1.DescribeBuildRequest{BuildId: id})
+			said, err := after.builds.DescribeBuild(context.Background(), &buildv1.DescribeBuildRequest{BuildId: id})
 			if err != nil {
 				t.Fatalf("the daemon after has no such run: %v", err)
 			}
@@ -80,14 +80,14 @@ func TestWhoeverMadeARunLearnsHowItEnded(t *testing.T) {
 			lost := map[string]error{}
 			for range clientsAtOnce {
 				all.Go(func() {
-					created, err := c.runs.CreateBuild(context.Background(), &buildv1.CreateBuildRequest{})
+					created, err := c.builds.CreateBuild(context.Background(), &buildv1.CreateBuildRequest{})
 					if err != nil {
 						t.Error(err)
 						return
 					}
 					id := created.GetBuild().GetId()
 					// What the command line does next: follow the run to its end.
-					if _, err := c.runs.WaitBuild(context.Background(), &buildv1.WaitBuildRequest{BuildId: id}); connect.CodeOf(err) == connect.CodeNotFound {
+					if _, err := c.builds.WaitBuild(context.Background(), &buildv1.WaitBuildRequest{BuildId: id}); connect.CodeOf(err) == connect.CodeNotFound {
 						mu.Lock()
 						lost[id] = err
 						mu.Unlock()
@@ -109,7 +109,7 @@ func TestWhoeverMadeARunLearnsHowItEnded(t *testing.T) {
 					if run.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS {
 						t.Errorf("%s ended %s (%s)", run.GetId(), run.GetExitCode(), run.GetFailure())
 					}
-					printed, err := logsOf(c.runs, run.GetId(), "//hello:go.lint")
+					printed, err := logsOf(c.builds, run.GetId(), "//hello:go.lint")
 					if err != nil || len(printed) != 3 {
 						t.Errorf("the logs of %s, a run that is listed: %d lines, %v", run.GetId(), len(printed), err)
 					}
@@ -131,7 +131,7 @@ func onePassed(t *testing.T, c clients, id string) {
 	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
 	for {
-		described, err := c.runs.DescribeBuild(context.Background(), &buildv1.DescribeBuildRequest{BuildId: id})
+		described, err := c.builds.DescribeBuild(context.Background(), &buildv1.DescribeBuildRequest{BuildId: id})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -148,7 +148,7 @@ func onePassed(t *testing.T, c clients, id string) {
 // listedRuns are the runs a daemon lists.
 func listedRuns(t *testing.T, c clients) []*buildv1.Build {
 	t.Helper()
-	listed, err := c.runs.ListBuilds(context.Background(), &buildv1.ListBuildsRequest{})
+	listed, err := c.builds.ListBuilds(context.Background(), &buildv1.ListBuildsRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +160,7 @@ func listedRuns(t *testing.T, c clients) []*buildv1.Build {
 func TestADaemonClosedAtOnceKeepsEveryEvent(t *testing.T) {
 	workspace, kept := oneModule(t), t.TempDir()
 	c := serveAs(t, configuration{Workspace: workspace, Mounted: true, Executor: halting{}, Builds: kept})
-	id := create(t, c.runs).GetId()
+	id := create(t, c.builds).GetId()
 	onePassed(t, c, id)
 	c.daemon.Close()
 	want := tellOf(t, c, id)
@@ -186,10 +186,10 @@ func TestAnActionThatPrintsALotIsReadBackWhole(t *testing.T) {
 			printed = append(printed, "the last line has no end"...)
 			config := configuration{Workspace: oneModule(t), Mounted: true, Builds: t.TempDir(), Executor: answering{as: func(r *exec.Result) { r.Stdout = printed }}}
 			c := serveAs(t, config)
-			id := wait(t, c.runs, create(t, c.runs).GetId()).GetId()
+			id := wait(t, c.builds, create(t, c.builds).GetId()).GetId()
 			check := func(c clients) {
 				t.Helper()
-				got, err := logsOf(c.runs, id, "//hello:go.lint")
+				got, err := logsOf(c.builds, id, "//hello:go.lint")
 				if err != nil {
 					t.Errorf("what the lint printed: %v", err)
 					return
@@ -223,12 +223,12 @@ func TestADirectoryThatCannotBeWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer os.Chmod(kept, 0o700)
-	_, err := c.runs.CreateBuild(context.Background(), &buildv1.CreateBuildRequest{})
+	_, err := c.builds.CreateBuild(context.Background(), &buildv1.CreateBuildRequest{})
 	if err == nil {
 		t.Fatal("a run was made with nowhere to keep it")
 	}
 	t.Logf("a run asked of a daemon that cannot keep it: %v", err)
-	listed, _ := c.runs.ListBuilds(context.Background(), &buildv1.ListBuildsRequest{})
+	listed, _ := c.builds.ListBuilds(context.Background(), &buildv1.ListBuildsRequest{})
 	if len(listed.GetBuilds()) != 0 {
 		t.Errorf("the daemon lists %d runs", len(listed.GetBuilds()))
 	}

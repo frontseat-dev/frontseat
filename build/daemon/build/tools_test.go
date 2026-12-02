@@ -75,13 +75,13 @@ func TestEveryRunAsksTheGridWhereItsToolsAre(t *testing.T) {
 	grid := &forgetful{}
 	c := serve(t, grid, oneModule(t), true)
 
-	first := wait(t, c.runs, create(t, c.runs).GetId())
+	first := wait(t, c.builds, create(t, c.builds).GetId())
 	trees, installs := grid.took()
 	if first.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS || len(trees) != 1 || trees[0] != fmt.Sprintf("%064d", 1) || installs != 1 {
 		t.Fatalf("the first run ended %s, its actions handed Go at %v after %d installs; want all of them handed the one tree the grid installed, once", first.GetExitCode(), trees, installs)
 	}
 
-	second := wait(t, c.runs, create(t, c.runs).GetId())
+	second := wait(t, c.builds, create(t, c.builds).GetId())
 	trees, installs = grid.took()
 	if second.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS || len(trees) != 1 || trees[0] != fmt.Sprintf("%064d", 2) || installs != 2 {
 		t.Errorf("the second run ended %s, its actions handed Go at %v after %d installs in all; want it to have asked the grid again, and all of them handed where Go is now", second.GetExitCode(), trees, installs)
@@ -114,7 +114,7 @@ func (d *dropping) Execute(ctx context.Context, action exec.Action) (exec.Result
 // the labels it planned after the last of them.
 func startedOver(t *testing.T, c clients, run string) (over []*buildv1.BuildEvent_StartedOver, planned []string) {
 	t.Helper()
-	for _, event := range events(t, c.runs, run, 0) {
+	for _, event := range events(t, c.builds, run, 0) {
 		if again := event.GetStartedOver(); again != nil {
 			over, planned = append(over, again), nil
 		}
@@ -132,7 +132,7 @@ func startedOver(t *testing.T, c clients, run string) (over []*buildv1.BuildEven
 func TestARunStartsOverWhenTheGridLetGoOfWhatAnActionWasHanded(t *testing.T) {
 	c := serve(t, &dropping{times: 1}, oneModule(t), true)
 
-	run := wait(t, c.runs, create(t, c.runs).GetId())
+	run := wait(t, c.builds, create(t, c.builds).GetId())
 
 	if run.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS || run.GetCounts().GetPassed() != 3 || run.GetCounts().GetErrored() != 0 || run.GetCounts().GetTotal() != 3 {
 		t.Errorf("the run ended %s with %v; want SUCCESS, its three actions passed and none in error", run.GetExitCode(), run.GetCounts())
@@ -156,7 +156,7 @@ func TestARunStartsOverWhenTheGridLetGoOfWhatAnActionWasHanded(t *testing.T) {
 func TestARunStartsOverNoMoreThanOnce(t *testing.T) {
 	c := serve(t, &dropping{times: 5}, oneModule(t), true)
 
-	run := wait(t, c.runs, create(t, c.runs).GetId())
+	run := wait(t, c.builds, create(t, c.builds).GetId())
 
 	over, _ := startedOver(t, c, run.GetId())
 	if len(over) != 1 {

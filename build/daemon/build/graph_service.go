@@ -19,7 +19,7 @@ import (
 // of it.
 type graphService struct {
 	buildv1alpha1connect.UnimplementedGraphServiceHandler
-	runs    *builds
+	builds  *builds
 	session *evaluate.Session
 }
 
@@ -44,11 +44,11 @@ type graphSourceError struct {
 }
 
 func (s *graphService) source(ctx context.Context) (evaluate.Source, []record.Located, error) {
-	tree, entities, err := sourceOf(s.runs.workspace, nil)
+	tree, entities, err := sourceOf(s.builds.workspace, nil)
 	if err != nil {
 		return nil, nil, &graphSourceError{err, codes.FailedPrecondition}
 	}
-	held, err := s.runs.files.TakeUnwatched(ctx, tree)
+	held, err := s.builds.files.TakeUnwatched(ctx, tree)
 	if err != nil {
 		return nil, nil, &graphSourceError{err, codes.Internal}
 	}
@@ -102,7 +102,7 @@ func (s *graphService) ListEntities(ctx context.Context, req *buildv1.ListEntiti
 	}
 	// Where each repository stands, as the directory's manifest records
 	// it of what was brought: a checkout the daemon was given has none.
-	held, err := s.runs.workspace.Holds()
+	held, err := s.builds.workspace.Holds()
 	if err != nil {
 		return nil, graphFailure(&graphSourceError{err, codes.FailedPrecondition})
 	}
