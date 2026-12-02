@@ -86,12 +86,15 @@ const HELP: &str = "Write scripts.test as one vitest command, and keep what runs
 /// after another (`tsc -b && vite build`); or, a script that is not read
 /// as such commands, names it.
 fn builds(package: &Package) -> bool {
-    package.scripts.values().any(|text| match script::commands(text) {
-        Ok(commands) => commands
-            .iter()
-            .any(|run| run.program == "vite" && run.arguments.first().map(String::as_str) == Some("build")),
-        Err(_) => text.contains("vite build"),
-    })
+    package
+        .scripts
+        .values()
+        .any(|text| match script::commands(text) {
+            Ok(commands) => commands.iter().any(|run| {
+                run.program == "vite" && run.arguments.first().map(String::as_str) == Some("build")
+            }),
+            Err(_) => text.contains("vite build"),
+        })
 }
 
 /// A package that depends on Vite itself and holds a Vite configuration
@@ -114,11 +117,22 @@ fn actions(repo: &Repository, root: &str, package: &Package) -> Result<Vec<Actio
         Vec::new()
     };
     if found.iter().any(|file| !file.ends_with("index.html")) {
-        let declared: Vec<String> = builds(package).then(|| "declared".into()).into_iter().collect();
-        actions.push(javascript::evaluation(EVALUATED, (RESOLVE, &declared), package));
+        let declared: Vec<String> = builds(package)
+            .then(|| "declared".into())
+            .into_iter()
+            .collect();
+        actions.push(javascript::evaluation(
+            EVALUATED,
+            (RESOLVE, &declared),
+            package,
+        ));
     } else if !found.is_empty() {
         let build = javascript::exec("vite", ["build"]);
-        actions.push(javascript::compile(build, package, &[Output::required(DIST)]));
+        actions.push(javascript::compile(
+            build,
+            package,
+            &[Output::required(DIST)],
+        ));
     }
     let script = package
         .scripts
@@ -309,8 +323,9 @@ mod tests {
         assert_eq!(outputs, [("build/", false), ("dist/server/", false)]);
         assert_eq!(planned.requires.len(), 1);
         assert!(planned.provides.is_empty());
-        let own = plan(r#"{"outDirs":[],"optionalOutDirs":["/r/app/dist/client","/r/app/dist/server"]}"#)
-            .answered();
+        let own =
+            plan(r#"{"outDirs":[],"optionalOutDirs":["/r/app/dist/client","/r/app/dist/server"]}"#)
+                .answered();
         let outputs: Vec<(&str, bool)> = own.actions[0]
             .outputs
             .iter()

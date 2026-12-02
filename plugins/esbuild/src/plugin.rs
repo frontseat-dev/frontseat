@@ -15,10 +15,6 @@ pub(crate) const ESBUILD: Runner = Runner {
 
 const HELP: &str = "Write the build script as one esbuild command, each option as --name=value, with no shell operator or expansion, writing into a directory beneath the package.";
 
-fn not_served(what: &str, manifest: &str, message: &str) -> Error {
-    Error::not_served(what, message).at(manifest).help(HELP)
-}
-
 /// The value of the last of the command's options of `name`
 /// (`--outdir=dist`), as esbuild takes the last one given.
 fn option<'a>(words: &'a [String], name: &str) -> Option<&'a str> {
@@ -49,13 +45,15 @@ fn written(root: &str, manifest: &str, words: &[String]) -> Result<Vec<Output>, 
     let mut outputs = Vec::new();
     match (outdir, outfile) {
         (Some(directory), _) => {
-            let at_package = repository::resolve(root, directory)
-                .is_some_and(|resolved| resolved.trim_end_matches('/') == root.trim_end_matches('/'));
+            let at_package = repository::resolve(root, directory).is_some_and(|resolved| {
+                resolved.trim_end_matches('/') == root.trim_end_matches('/')
+            });
             if at_package {
-                return Err(not_served(
+                return Err(javascript::not_served(
                     "output-at-package",
                     manifest,
                     "esbuild writes into the package's own directory, beside its sources, by names its entry points and options give: what it writes cannot be listed from its command",
+                    HELP,
                 ));
             }
             outputs.push(Output::required(format!("{}/", place(directory)?)));
@@ -65,10 +63,11 @@ fn written(root: &str, manifest: &str, words: &[String]) -> Result<Vec<Output>, 
                 word.starts_with("--loader:")
                     && (word.ends_with("=file") || word.ends_with("=copy"))
             }) {
-                return Err(not_served(
+                return Err(javascript::not_served(
                     "output-assets",
                     manifest,
                     "esbuild writes what a file or copy loader loads beside its --outfile, by names it hashes, which cannot be listed from its command",
+                    HELP,
                 ));
             }
             let file = place(file)?;
@@ -132,10 +131,11 @@ fn actions(_repo: &Repository, root: &str, package: &Package) -> Result<Vec<Acti
         .iter()
         .any(|word| word.starts_with("--watch") || word.starts_with("--serve"))
     {
-        return Err(not_served(
+        return Err(javascript::not_served(
             "watch",
             &manifest,
             "a build that watches or serves never ends",
+            HELP,
         ));
     }
     let command = Command::new(package.script(&manifest, "build", &[])?);

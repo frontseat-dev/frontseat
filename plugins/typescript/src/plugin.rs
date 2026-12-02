@@ -31,7 +31,9 @@ fn value<'a>(words: &'a [String], names: &[&str]) -> Option<&'a str> {
 
 /// Whether a tsc command watches, which never ends.
 fn watches(run: &Run) -> bool {
-    run.arguments.iter().any(|word| named(word, &["-w", "--watch"]))
+    run.arguments
+        .iter()
+        .any(|word| named(word, &["-w", "--watch"]))
 }
 
 const HELP: &str = "Run tsc in a script as commands joined by &&, not watching, with no shell operator or expansion.";
@@ -46,9 +48,8 @@ const HELP: &str = "Run tsc in a script as commands joined by &&, not watching, 
 /// watches where none other is: nothing that runs tsc is passed over in
 /// silence. None where no script names tsc.
 fn invocations(manifest: &str, package: &Package) -> Result<Option<Vec<Run>>, Error> {
-    let refused = |what: &str, message: String| {
-        Err(Error::not_served(what, message).at(manifest).help(HELP))
-    };
+    let refused =
+        |what: &str, message: String| Err(javascript::not_served(what, manifest, message, HELP));
     let scripts = package
         .scripts
         .get_key_value("build")
@@ -68,14 +69,20 @@ fn invocations(manifest: &str, package: &Package) -> Result<Option<Vec<Run>>, Er
                     .collect();
                 if runs.iter().any(|run| !watches(run)) {
                     if runs.iter().any(watches) {
-                        return refused("watch", format!("the {name} script runs tsc watching, which never ends"));
+                        return refused(
+                            "watch",
+                            format!("the {name} script runs tsc watching, which never ends"),
+                        );
                     }
                     return Ok(Some(runs));
                 }
                 if runs.is_empty() {
                     format!("the {name} script names tsc as no command it runs")
                 } else {
-                    passed.get_or_insert(("watch", format!("the {name} script runs tsc watching, which never ends")));
+                    passed.get_or_insert((
+                        "watch",
+                        format!("the {name} script runs tsc watching, which never ends"),
+                    ));
                     continue;
                 }
             }
@@ -109,9 +116,11 @@ struct Compile {
 fn compile(repo: &Repository, root: &str, package: &Package, run: Run) -> Result<Compile, Error> {
     let manifest = repository::join(root, "package.json");
     let refused =
-        |what: &str, message: &str| Err(Error::not_served(what, message).at(&manifest).help(HELP));
+        |what: &str, message: &str| Err(javascript::not_served(what, &manifest, message, HELP));
     let words = &run.arguments;
-    let built = words.iter().position(|word| named(word, &["-b", "--build"]));
+    let built = words
+        .iter()
+        .position(|word| named(word, &["-b", "--build"]));
     let project = match built {
         Some(at) => {
             let named: Vec<&str> = words[at + 1..]
@@ -171,12 +180,10 @@ fn compile(repo: &Repository, root: &str, package: &Package, run: Run) -> Result
     if built.is_some() {
         arguments.push("--force".into());
     }
-    let command = run
-        .environment
-        .into_iter()
-        .fold(javascript::exec("tsc", arguments), |command, (name, value)| {
-            command.env(name, value)
-        });
+    let command = run.environment.into_iter().fold(
+        javascript::exec("tsc", arguments),
+        |command, (name, value)| command.env(name, value),
+    );
     let action = javascript::observed(kinds::COMPILE, command, package);
     let configured = emitted.is_some();
     let action = match emitted {
@@ -221,7 +228,9 @@ fn actions(repo: &Repository, root: &str, package: &Package) -> Result<Vec<Actio
         return Ok(compiles.into_iter().map(|compile| compile.action).collect());
     }
     let distinct = compiles.iter().enumerate().all(|(i, compile)| {
-        compiles[..i].iter().all(|other| other.piece != compile.piece)
+        compiles[..i]
+            .iter()
+            .all(|other| other.piece != compile.piece)
             && compile
                 .piece
                 .chars()
@@ -478,7 +487,11 @@ mod tests {
             .into_iter()
             .map(|action| {
                 let command = action.command.unwrap().arguments[4..].to_vec();
-                let kept = action.outputs.into_iter().map(|output| output.path).collect();
+                let kept = action
+                    .outputs
+                    .into_iter()
+                    .map(|output| output.path)
+                    .collect();
                 (action.name, command, kept)
             })
             .collect()
@@ -500,14 +513,30 @@ mod tests {
     /// compile.
     #[test]
     fn each_tsc_a_script_runs_is_a_compile_of_its_own() {
-        let dual = scripted(r#""build":"rimraf dist && tsc -p tsconfig.esm.json && tsc -p tsconfig.cjs.json""#)
-            .with("app/tsconfig.esm.json", r#"{"compilerOptions":{"outDir":"dist/esm"}}"#)
-            .with("app/tsconfig.cjs.json", r#"{"compilerOptions":{"outDir":"dist/cjs"}}"#);
+        let dual = scripted(
+            r#""build":"rimraf dist && tsc -p tsconfig.esm.json && tsc -p tsconfig.cjs.json""#,
+        )
+        .with(
+            "app/tsconfig.esm.json",
+            r#"{"compilerOptions":{"outDir":"dist/esm"}}"#,
+        )
+        .with(
+            "app/tsconfig.cjs.json",
+            r#"{"compilerOptions":{"outDir":"dist/cjs"}}"#,
+        );
         assert_eq!(
             compiles(dual),
             [
-                compiled("compile/tsconfig.esm", &["tsc", "-p", "tsconfig.esm.json"], &["dist/esm/"]),
-                compiled("compile/tsconfig.cjs", &["tsc", "-p", "tsconfig.cjs.json"], &["dist/cjs/"]),
+                compiled(
+                    "compile/tsconfig.esm",
+                    &["tsc", "-p", "tsconfig.esm.json"],
+                    &["dist/esm/"]
+                ),
+                compiled(
+                    "compile/tsconfig.cjs",
+                    &["tsc", "-p", "tsconfig.cjs.json"],
+                    &["dist/cjs/"]
+                ),
             ]
         );
         let one_project = package("{}").with(
@@ -517,7 +546,11 @@ mod tests {
         assert_eq!(
             compiles(one_project),
             [
-                compiled("compile/1", &["tsc", "--outDir", "dist/esm"], &["dist/esm/"]),
+                compiled(
+                    "compile/1",
+                    &["tsc", "--outDir", "dist/esm"],
+                    &["dist/esm/"]
+                ),
                 compiled(
                     "compile/2",
                     &["tsc", "--module", "commonjs", "--outDir", "dist/cjs"],
@@ -525,8 +558,10 @@ mod tests {
                 ),
             ]
         );
-        let once = scripted(r#""build":"rimraf dist && tsc""#)
-            .with("app/tsconfig.json", r#"{"compilerOptions":{"outDir":"dist"}}"#);
+        let once = scripted(r#""build":"rimraf dist && tsc""#).with(
+            "app/tsconfig.json",
+            r#"{"compilerOptions":{"outDir":"dist"}}"#,
+        );
         assert_eq!(compiles(once), [compiled("compile", &["tsc"], &["dist/"])]);
     }
 
@@ -541,8 +576,14 @@ mod tests {
     fn a_tsc_is_found_as_its_script_runs_it() {
         let configured = |scripts: &str| {
             scripted(scripts)
-                .with("app/tsconfig.json", r#"{"compilerOptions":{"outDir":"dist"}}"#)
-                .with("app/tsconfig.build.json", r#"{"compilerOptions":{"outDir":"build"}}"#)
+                .with(
+                    "app/tsconfig.json",
+                    r#"{"compilerOptions":{"outDir":"dist"}}"#,
+                )
+                .with(
+                    "app/tsconfig.build.json",
+                    r#"{"compilerOptions":{"outDir":"build"}}"#,
+                )
         };
         for (scripts, command, kept) in [
             (
@@ -557,13 +598,21 @@ mod tests {
             ),
             (r#""build":"npx tsc""#, vec!["tsc"], vec!["dist/"]),
             (r#""build":"pnpm exec tsc""#, vec!["tsc"], vec!["dist/"]),
-            (r#""build":"yarn tsc --NoEmit""#, vec!["tsc", "--NoEmit"], vec![]),
+            (
+                r#""build":"yarn tsc --NoEmit""#,
+                vec!["tsc", "--NoEmit"],
+                vec![],
+            ),
             (
                 r#""build":"npx tsc -p \"tsconfig.build.json\"""#,
                 vec!["tsc", "-p", "tsconfig.build.json"],
                 vec!["build/"],
             ),
-            (r#""build":"tsc --outdir lib""#, vec!["tsc", "--outdir", "lib"], vec!["lib/"]),
+            (
+                r#""build":"tsc --outdir lib""#,
+                vec!["tsc", "--outdir", "lib"],
+                vec!["lib/"],
+            ),
             (
                 r#""build":"tsc -p tsconfig.build.json","check":"tsc --noEmit""#,
                 vec!["tsc", "-p", "tsconfig.build.json"],
@@ -575,9 +624,17 @@ mod tests {
             let kept: Vec<String> = kept.into_iter().map(String::from).collect();
             assert_eq!(found, [("compile".to_string(), command, kept)], "{scripts}");
         }
-        let assigned = compile(configured(r#""build":"cross-env NODE_OPTIONS=--max-old-space-size=4096 tsc""#));
+        let assigned = compile(configured(
+            r#""build":"cross-env NODE_OPTIONS=--max-old-space-size=4096 tsc""#,
+        ));
         assert_eq!(
-            assigned.command.as_ref().unwrap().environment.get("NODE_OPTIONS").map(String::as_str),
+            assigned
+                .command
+                .as_ref()
+                .unwrap()
+                .environment
+                .get("NODE_OPTIONS")
+                .map(String::as_str),
             Some("--max-old-space-size=4096")
         );
     }
