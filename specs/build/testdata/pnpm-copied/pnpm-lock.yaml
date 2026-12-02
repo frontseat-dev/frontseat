@@ -10,9 +10,15 @@ importers:
 
   packages/app:
     dependencies:
+      is-number:
+        specifier: 7.0.0
+        version: 7.0.0
       lib:
         specifier: workspace:*
         version: link:../lib
+      peer:
+        specifier: workspace:*
+        version: file:packages/peer(is-number@7.0.0)
       thing:
         specifier: file:../../vendor/thing-1.0.0.tgz
         version: file:vendor/thing-1.0.0.tgz
@@ -22,9 +28,17 @@ importers:
     dependenciesMeta:
       lib:
         injected: true
+      peer:
+        injected: true
 
   packages/lib:
     dependencies:
+      is-number:
+        specifier: 6.0.0
+        version: 6.0.0
+
+  packages/peer:
+    devDependencies:
       is-number:
         specifier: 6.0.0
         version: 6.0.0
@@ -34,6 +48,15 @@ packages:
   is-number@6.0.0:
     resolution: {integrity: sha512-Wu1VHeILBK8KAWJUAiSZQX94GmOE45Rg6/538fKwiloUu21KncEkYGPqob2oSZ5mUT73vLGrHQjKw3KMPwfDzg==}
     engines: {node: '>=0.10.0'}
+
+  is-number@7.0.0:
+    resolution: {integrity: sha512-41Cifkg6e8TylSpdtTpeLVMqvSBEVzTttHvERD741+pnZ8ANv0004MRL43QKPDlK9cGvNp6NZWZUBlbGXYxxng==}
+    engines: {node: '>=0.12.0'}
+
+  peer@file:packages/peer:
+    resolution: {directory: packages/peer, type: directory}
+    peerDependencies:
+      is-number: '*'
 
   thing@file:vendor/thing-1.0.0.tgz:
     resolution: {integrity: sha512-w93vgFrDDYhRKRi7zpnHnQGwTKpuipgHtEkfmp3FdF/yFS49ukDQZoAIjmzkDI3jylzBQZhAnnsyREmwSGDQyg==, tarball: file:vendor/thing-1.0.0.tgz}
@@ -45,6 +68,12 @@ packages:
 snapshots:
 
   is-number@6.0.0: {}
+
+  is-number@7.0.0: {}
+
+  peer@file:packages/peer(is-number@7.0.0):
+    dependencies:
+      is-number: 7.0.0
 
   thing@file:vendor/thing-1.0.0.tgz: {}
 

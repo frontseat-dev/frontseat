@@ -1,1 +1,1 @@
-{"name":"app","version":"1.0.0","dependencies":{"lib":"workspace:*","tool":"file:../../vendor/tool","thing":"file:../../vendor/thing-1.0.0.tgz"},"dependenciesMeta":{"lib":{"injected":true}}}
+{"name":"app","version":"1.0.0","dependencies":{"lib":"workspace:*","peer":"workspace:*","is-number":"7.0.0","tool":"file:../../vendor/tool","thing":"file:../../vendor/thing-1.0.0.tgz"},"dependenciesMeta":{"lib":{"injected":true},"peer":{"injected":true}}}

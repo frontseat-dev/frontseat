@@ -1,1 +1,1 @@
-module.exports = require("lib") + require("tool") + require("thing")
+module.exports = require("lib") + require("peer") + require("tool") + require("thing")

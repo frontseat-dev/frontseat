@@ -16,34 +16,18 @@ const HELP: &str = "Lock every dependency with `pnpm install` of pnpm 9 or later
 /// What the plugin reads of a lock, each path relative to the
 /// workspace's root and sorted: the directories of the workspace's
 /// packages it installs, the root's own (`.`) left out; the directories
-/// pnpm copies into the install, a workspace package another injects
-/// (`dependenciesMeta`) and a directory a package depends on by `file:`;
-/// and the tarballs a package depends on by `file:`, which pnpm reads as
-/// it fetches and as it installs, checking each by its integrity.
+/// pnpm copies into the install (`{directory: …, type: directory}`): a
+/// directory a package depends on by `file:`, and a workspace package
+/// another injects that pnpm could not dedupe to a link; and the tarballs
+/// a package depends on by `file:`, which pnpm reads as it fetches and as
+/// it installs, checking each by its integrity. A workspace package
+/// injected and deduped (`link:` beside `injected: true`) is linked, as
+/// any other, and copied by no one.
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct Lock {
     pub(super) importers: Vec<String>,
     pub(super) copied: Vec<String>,
     pub(super) tarballs: Vec<String>,
-}
-
-/// An importer's dependencies as the lock says them: those linked to a
-/// directory, by name, and the names it injects.
-#[derive(Default)]
-struct Importer {
-    links: Vec<(String, String)>,
-    injected: Vec<String>,
-}
-
-impl Importer {
-    /// The directories of what the importer injects that it links.
-    fn injected(self) -> impl Iterator<Item = String> {
-        let Importer { links, injected } = self;
-        links
-            .into_iter()
-            .filter(move |(name, _)| injected.contains(name))
-            .map(|(_, directory)| directory)
-    }
 }
 
 /// Reads a lock, after holding every package it names to what an action
@@ -54,11 +38,6 @@ pub(super) fn read(path: &str, text: &str) -> Result<Lock, Error> {
     let mut section = "";
     let mut lock = Lock::default();
     let mut importer = String::new();
-    let mut dependencies = Importer::default();
-    // The importer's field whose entries are read (`dependencies:`,
-    // `dependenciesMeta:`), and the entry.
-    let mut field = "";
-    let mut entry = String::new();
     // The package whose fields are read, by the line its key is on, and
     // whether it said how it is resolved.
     let mut package: Option<(i32, bool)> = None;
@@ -73,8 +52,6 @@ pub(super) fn read(path: &str, text: &str) -> Result<Lock, Error> {
         }
         if !line.starts_with(' ') {
             close(package.take())?;
-            lock.copied
-                .extend(std::mem::take(&mut dependencies).injected());
             let (name, value) = line.split_once(':').unwrap_or((line, ""));
             if name == "lockfileVersion" {
                 version = Some(value.trim().trim_matches(['\'', '"']).to_string());
@@ -86,14 +63,12 @@ pub(super) fn read(path: &str, text: &str) -> Result<Lock, Error> {
             };
             continue;
         }
-        let depth = line.len() - line.trim_start().len();
-        let text = line.trim_start();
-        let key = || unquoted(text.rsplit_once(':').map_or(text, |(key, _)| key)).to_string();
-        match (section, depth) {
-            ("importers", 2) => {
-                lock.copied
-                    .extend(std::mem::take(&mut dependencies).injected());
-                importer = key();
+        let entry = line
+            .strip_prefix("  ")
+            .filter(|rest| !rest.starts_with(' '));
+        match (section, entry) {
+            ("importers", Some(key)) => {
+                importer = unquoted(key.rsplit_once(':').map_or(key, |(key, _)| key)).to_string();
                 if importer != "." {
                     if resolve("", &importer).is_none() {
                         return Err(not_served(
@@ -105,45 +80,31 @@ pub(super) fn read(path: &str, text: &str) -> Result<Lock, Error> {
                     lock.importers.push(importer.clone());
                 }
             }
-            ("importers", 4) => {
-                field = if text == "dependenciesMeta:" {
-                    "meta"
-                } else {
-                    "dependencies"
-                };
-            }
-            ("importers", 6) => entry = key(),
-            ("importers", _) if field == "meta" => {
-                if text == "injected: true" {
-                    dependencies.injected.push(entry.clone());
-                }
-            }
-            ("importers", _) => {
+            ("importers", None) => {
                 // A dependency linked to a directory, which pnpm links
-                // where the importer is, or copies there where it is
-                // injected: one beyond the root is read from where no
-                // action of the workspace is given it.
-                if let Some(target) = text.strip_prefix("version: link:") {
-                    let Some(directory) = resolve(&importer, unquoted(target)) else {
+                // where the importer is: one beyond the root is read from
+                // where no action of the workspace is given it.
+                let field = line.trim_start();
+                if let Some(target) = field.strip_prefix("version: link:") {
+                    if resolve(&importer, unquoted(target)).is_none() {
                         return Err(not_served(
                             path,
                             number,
                             "a link beyond the workspace's root",
                         ));
-                    };
-                    dependencies.links.push((entry.clone(), directory));
+                    }
                 }
                 // One on a directory or a tarball, written from the
                 // root, is held by how its package is resolved.
-                if let Some(target) = text.strip_prefix("version: file:") {
+                if let Some(target) = field.strip_prefix("version: file:") {
                     within(path, number, unquoted(target))?;
                 }
             }
-            ("packages", 2) => {
+            ("packages", Some(_)) => {
                 close(package.take())?;
                 package = Some((number, false));
             }
-            ("packages", _) => {
+            ("packages", None) => {
                 let Some(current) = package.as_mut() else {
                     continue;
                 };
@@ -161,7 +122,6 @@ pub(super) fn read(path: &str, text: &str) -> Result<Lock, Error> {
         }
     }
     close(package)?;
-    lock.copied.extend(dependencies.injected());
     if version.as_deref() != Some("9.0") {
         return Err(invalid(
             path,
@@ -351,8 +311,10 @@ snapshots:
     }
 
     /// A lock of what pnpm copies into an install, as pnpm 11 writes it:
-    /// app injects lib and depends on a directory and a tarball by
-    /// `file:`.
+    /// app injects lib, which pnpm dedupes to a link of the workspace's
+    /// package (`dedupe-injected-deps`), and peer, which it copies, its
+    /// peers being app's; and app depends on a tarball and on a directory
+    /// by `file:`.
     pub(crate) const COPIED: &str = "lockfileVersion: '9.0'
 
 importers:
@@ -361,12 +323,15 @@ importers:
 
   packages/app:
     dependencies:
+      is-number:
+        specifier: 7.0.0
+        version: 7.0.0
       lib:
         specifier: workspace:*
         version: link:../lib
-      other:
+      peer:
         specifier: workspace:*
-        version: link:../other
+        version: file:packages/peer(is-number@7.0.0)
       thing:
         specifier: file:../../vendor/thing-1.0.0.tgz
         version: file:vendor/thing-1.0.0.tgz
@@ -376,12 +341,31 @@ importers:
     dependenciesMeta:
       lib:
         injected: true
+      peer:
+        injected: true
 
   packages/lib: {}
 
-  packages/other: {}
+  packages/peer:
+    devDependencies:
+      is-number:
+        specifier: 6.0.0
+        version: 6.0.0
 
 packages:
+
+  is-number@6.0.0:
+    resolution: {integrity: sha512-Wu1VHeILBK8KAWJUAiSZQX94GmOE45Rg6/538fKwiloUu21KncEkYGPqob2oSZ5mUT73vLGrHQjKw3KMPwfDzg==}
+    engines: {node: '>=0.10.0'}
+
+  is-number@7.0.0:
+    resolution: {integrity: sha512-41Cifkg6e8TylSpdtTpeLVMqvSBEVzTttHvERD741+pnZ8ANv0004MRL43QKPDlK9cGvNp6NZWZUBlbGXYxxng==}
+    engines: {node: '>=0.12.0'}
+
+  peer@file:packages/peer:
+    resolution: {directory: packages/peer, type: directory}
+    peerDependencies:
+      is-number: '*'
 
   thing@file:vendor/thing-1.0.0.tgz:
     resolution: {integrity: sha512-w93vgFrDDYhRKRi7zpnHnQGwTKpuipgHtEkfmp3FdF/yFS49ukDQZoAIjmzkDI3jylzBQZhAnnsyREmwSGDQyg==, tarball: file:vendor/thing-1.0.0.tgz}
@@ -391,12 +375,19 @@ packages:
     resolution: {directory: vendor/tool, type: directory}
 ";
 
-    /// What pnpm copies into an install is read: a workspace package
-    /// another injects, and a directory and a tarball beneath the root a
-    /// package depends on by `file:`. The control: a workspace package
-    /// linked and not injected is copied by no one. One beyond the root,
-    /// or the root itself, is refused at its line, and so is a tarball
-    /// of the workspace's that says no integrity.
+    /// The line of a lock a text is first on.
+    fn line_of(lock: &str, text: &str) -> i32 {
+        let before = &lock[..lock.find(text).expect(text)];
+        i32::try_from(before.matches('\n').count() + 1).unwrap()
+    }
+
+    /// What pnpm copies into an install is read: a workspace package it
+    /// copies, its peers being its importer's, and a directory and a
+    /// tarball beneath the root a package depends on by `file:`. The
+    /// control: a workspace package injected and deduped to a link, as
+    /// pnpm links it, is copied by no one. One beyond the root, or the
+    /// root itself, is refused at its line, and so is a tarball of the
+    /// workspace's that says no integrity.
     #[test]
     fn what_pnpm_copies_into_an_install_is_read_from_its_lock() {
         let lock = super::read("pnpm-lock.yaml", COPIED).expect("read");
@@ -406,40 +397,35 @@ packages:
                 importers: vec![
                     "packages/app".into(),
                     "packages/lib".into(),
-                    "packages/other".into()
+                    "packages/peer".into()
                 ],
-                copied: vec!["packages/lib".into(), "vendor/tool".into()],
+                copied: vec!["packages/peer".into(), "vendor/tool".into()],
                 tarballs: vec!["vendor/thing-1.0.0.tgz".into()],
             }
         );
-        for (from, to, reason, line) in [
-            (
-                "directory: vendor/tool",
-                "directory: ../secret",
-                "resolution-not-served",
-                36,
-            ),
-            ("directory: vendor/tool", "directory: .", "resolution-not-served", 36),
+        for (from, to, reason) in [
+            ("directory: vendor/tool", "directory: ../secret", "resolution-not-served"),
+            ("directory: vendor/tool", "directory: .", "resolution-not-served"),
             (
                 "tarball: file:vendor/thing-1.0.0.tgz}",
                 "tarball: file:../secret.tgz}",
                 "resolution-not-served",
-                32,
             ),
             (
-                "{integrity: sha512-w93vgFrDDYhRKRi7zpnHnQGwTKpuipgHtEkfmp3FdF/yFS49ukDQZoAIjmzkDI3jylzBQZhAnnsyREmwSGDQyg==, ",
-                "{",
+                "{integrity: sha512-w93vgFrDDYhRKRi7zpnHnQGwTKpuipgHtEkfmp3FdF/yFS49ukDQZoAIjmzkDI3jylzBQZhAnnsyREmwSGDQyg==, tarball: file:vendor/thing-1.0.0.tgz}",
+                "{tarball: file:vendor/thing-1.0.0.tgz}",
                 "invalid-lock",
-                32,
             ),
+            ("version: file:vendor/tool", "version: file:../secret", "resolution-not-served"),
+            ("version: link:../lib", "version: link:../../../secret", "resolution-not-served"),
             (
-                "version: file:vendor/tool",
-                "version: file:../secret",
+                "{directory: packages/peer, type: directory}",
+                "{directory: packages/peer, type: directory, secret: 1}",
                 "resolution-not-served",
-                20,
             ),
         ] {
-            refused_at(&COPIED.replacen(from, to, 1), reason, line);
+            let changed = COPIED.replacen(from, to, 1);
+            refused_at(&changed, reason, line_of(&changed, to));
         }
     }
 
