@@ -125,14 +125,18 @@ a test given services is not observed, so a Vitest test of a Component that
 consumes an API is refused by the host.
 
 The build script is read through each script it has npm, pnpm or Yarn
-run of its package: one that has the manager run a script of another
-package, or of several (`--filter`, `--workspace`, `--prefix` or `--cwd`
-naming another directory, `-r`, `yarn workspace`), however the option is
-written, is refused as `another-package-not-served`; one that runs a
-script with arguments, which the manager hands the script (`npm run lib
-extra`, `pnpm run lib --outDir x`), or after an option that may take the
-script's name for its value (`npm run --loglevel warn lib`), as
-`build-arguments-not-served`.
+run of its package. A command that has the manager run scripts of other
+packages (`pnpm -r build`, `--filter`, `--workspaces`, `--prefix` or
+`--cwd` naming another directory, `yarn workspace`, `yarn workspaces
+foreach`), however the option is written, builds nothing of this one and
+is read as running no tool here: a monorepo's root that builds its
+members is no project of its own, and each member is built by its own
+build. One that runs a script of pnpm's workspace root (`-w`), which may
+be this package or another, is refused as `another-package-not-served`;
+one that runs a script with arguments, which the manager hands the script
+(`npm run lib extra`, `pnpm run lib --outDir x`), or after an option that
+may take the script's name for its value (`npm run --loglevel warn lib`),
+as `build-arguments-not-served`.
 
 ## Prior art
 

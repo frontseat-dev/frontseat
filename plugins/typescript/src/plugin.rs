@@ -288,6 +288,47 @@ mod tests {
             .with("app/tsconfig.json", tsconfig)
     }
 
+    /// A monorepo's root whose build runs its members' builds (`pnpm -r
+    /// build`, `npm run build --workspaces`, `yarn workspaces foreach -A
+    /// run build`) builds nothing of its own: the repository is analyzed,
+    /// the root is no project, and each member is compiled by its own
+    /// build. The control: a root whose build runs tsc itself is compiled.
+    #[test]
+    fn a_monorepos_root_that_builds_its_members_is_no_project_and_each_member_is_one() {
+        let plugin = TestPlugin::new(crate::served());
+        let context = plugin.context(Profile::Development);
+        for (build, root) in [
+            ("pnpm -r build", false),
+            ("pnpm --filter ./packages/** build", false),
+            ("npm run build --workspaces --if-present", false),
+            ("npm run build -ws", false),
+            ("yarn workspaces foreach -A run build", false),
+            ("tsc --build", true),
+        ] {
+            let files = Files::new()
+                .with(
+                    "app/package.json",
+                    format!(r#"{{"name":"root","private":true,"workspaces":["packages/*"],"scripts":{{"build":"{build}"}},"devDependencies":{{"typescript":"7.0.2"}}}}"#),
+                )
+                .with("app/tsconfig.json", "{}")
+                .with("app/packages/a/package.json", PACKAGE)
+                .with("app/packages/a/tsconfig.json", "{}");
+            let projects = plugin
+                .analyze(&TestHost::new(files), &context, &["app", "app/packages/a"])
+                .projects();
+            let roots: Vec<&str> = projects
+                .iter()
+                .map(|project| project.root.as_str())
+                .collect();
+            let want: &[&str] = if root {
+                &["app", "app/packages/a"]
+            } else {
+                &["app/packages/a"]
+            };
+            assert_eq!(roots, want, "{build}");
+        }
+    }
+
     /// A package that depends on TypeScript, holds a tsconfig.json and
     /// whose build runs tsc is compiled by that build, as npm runs it,
     /// observed, given the whole repository and its own installation; the
