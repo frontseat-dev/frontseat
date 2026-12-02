@@ -70,6 +70,9 @@ type managing struct {
 	asked chan string
 	// outlast is its sandbox service's (sandboxes.outlast).
 	outlast func(ctx context.Context, call string) error
+	// took, where it is set, is called each time it has taken what it
+	// was told, before it answers.
+	took func()
 }
 
 // was is how often it was told, and what it was last told to hold, as a
@@ -152,6 +155,9 @@ func (m *managing) SetSource(ctx context.Context, req *sourcev1.SetSourceRequest
 		return nil, m.refuses
 	}
 	m.spec, m.told, m.failed, m.generation = req.GetSpec(), m.told+1, m.fails, req.GetSpec().GetGeneration()
+	if m.took != nil {
+		m.took()
+	}
 	return &sourcev1.SetSourceResponse{Source: m.now()}, nil
 }
 
@@ -993,6 +999,72 @@ func TestAWorkspaceEndedWhileItIsUpdatedIsGonePromptly(t *testing.T) {
 	endedPromptly(t, client, "x", "ended while it was updated")
 	if err := <-updated; func() string { why, _ := reason(t, err); return why }() != "WORKSPACE_ENDING" {
 		t.Errorf("the update ended as %v, not refused as of a workspace that is ending", err)
+	}
+}
+
+// A workspace whose record could not be written after its supervisor
+// took what an update added is refused the update, and its supervisor is
+// told again what the workspace kept: it holds that, and the workspace is
+// ready with it alone. The control is the same update with its record
+// written, which holds what was added.
+func TestAnUpdateWhoseRecordWasNotWrittenLeavesTheSupervisorHoldingWhatWasKept(t *testing.T) {
+	spec := &workspacev1.WorkspaceSpec{Repositories: []*workspacev1.RepositorySource{{Remote: "https://forge.example/acme/code.git", Ref: "main"}}}
+	fake := backstagetest.Serve(t, catalogOfTheTests)
+	for _, writes := range []bool{true, false} {
+		s := over(t)
+		state := t.TempDir()
+		client, _, _ := served(t, s, state, resolving(t, fake))
+		ctx := context.Background()
+		if _, err := client.CreateWorkspace(ctx, &workspacev1.CreateWorkspaceRequest{Name: "x", Spec: spec}); err != nil {
+			t.Fatal(err)
+		}
+		waited(t, client, "x")
+		supervisor := s.supervisor(s.of("x"))
+		record := filepath.Join(state, "x.json")
+		if !writes {
+			// Where the record is, a directory that holds something:
+			// nothing is written in its place, whoever writes it.
+			supervisor.took = func() {
+				supervisor.took = nil
+				if err := os.Remove(record); err != nil {
+					t.Error(err)
+				}
+				if err := os.MkdirAll(filepath.Join(record, "held"), 0o700); err != nil {
+					t.Error(err)
+				}
+			}
+		}
+		more := proto.Clone(spec).(*workspacev1.WorkspaceSpec)
+		more.Entities = []*typev1.EntityRef{{Kind: "component", Name: "payments"}}
+		_, err := client.UpdateWorkspace(ctx, &workspacev1.UpdateWorkspaceRequest{Name: "x", Spec: more})
+		if writes != (err == nil) {
+			t.Fatalf("with its record written %v, the update answered %v", writes, err)
+		}
+		if !writes {
+			if err := os.RemoveAll(record); err != nil {
+				t.Fatal(err)
+			}
+		}
+		want := 0
+		if writes {
+			want = 1
+		}
+		holds := func() (int, int64) {
+			supervisor.mu.Lock()
+			defer supervisor.mu.Unlock()
+			return len(supervisor.spec.GetEntities()), supervisor.generation
+		}
+		entities, generation := holds()
+		for until := time.Now().Add(5 * time.Second); entities != want && time.Now().Before(until); entities, generation = holds() {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if entities != want {
+			t.Errorf("with its record written %v, the supervisor holds %d entities at generation %d, want %d", writes, entities, generation, want)
+		}
+		now := waited(t, client, "x")
+		if now.GetStatus().GetState() != workspacev1.WorkspaceStatus_STATE_READY || len(now.GetStatus().GetEntities()) != want {
+			t.Errorf("with its record written %v, the workspace is %v with the entities %v, want ready with %d", writes, now.GetStatus().GetState(), now.GetStatus().GetEntities(), want)
+		}
 	}
 }
 

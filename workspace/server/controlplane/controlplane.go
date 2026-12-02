@@ -740,14 +740,20 @@ func (s *service) UpdateWorkspace(ctx context.Context, req *workspacev1.UpdateWo
 		return nil, relayed(err)
 	}
 	// The supervisor took the generation: it is never given again, though
-	// what was told with it is not kept where keeping fails.
+	// what was told with it is not kept where keeping fails. Then what is
+	// kept is told at the generation after, which the supervisor does not
+	// hold, so that a pass tells it again.
 	h.generation++
 	before, resolvedBefore := h.workspace.Spec, h.resolved
 	h.workspace.Spec, h.resolved = kept, resolved
 	if err := s.keep(h); err != nil {
 		h.workspace.Spec, h.resolved = before, resolvedBefore
+		h.generation++
+		h.again = true
+		s.wake()
 		return nil, connect.NewError(connect.CodeInternal, err.Error())
 	}
+
 	h.again = true
 	out := s.view(h, told.Status(answered.GetSource()))
 	h.show(out)
