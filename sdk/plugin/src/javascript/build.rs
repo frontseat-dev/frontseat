@@ -232,12 +232,84 @@ fn run(words: &[String]) -> Option<Ran<'_>> {
     })
 }
 
-/// The root of the pnpm workspace of the package at `root`: the nearest
-/// directory from it up that holds `pnpm-workspace.yaml`, as pnpm finds
-/// the workspace (`findWorkspaceDir`), whose root its `-w` names
-/// (pnpm's `@pnpm/parse-cli-args`, at c7c97c30d); none outside any workspace,
-/// where pnpm refuses `-w`.
+/// The workspace manifests pnpm takes for misnamed, and refuses
+/// (`BAD_WORKSPACE_MANIFEST_NAME`) where one is nearer than a manifest
+/// named right (`@pnpm/find-workspace-dir`, at c7c97c30d).
+const MISNAMED: [&str; 7] = [
+    "pnpm-workspaces.yaml",
+    "pnpm-workspaces.yml",
+    "pnpm-workspace.yml",
+    ".pnpm-workspace.yaml",
+    ".pnpm-workspace.yml",
+    ".pnpm-workspaces.yaml",
+    ".pnpm-workspaces.yml",
+];
+
+/// The files mise reads its settings from in a directory, of which a
+/// repository's say an action's environment (`mise env`); those of an
+/// environment of mise's (`mise.<env>.toml`, a directory's `conf.d`) are
+/// found by [`MISE_FOUND`].
+const MISE: [&str; 12] = [
+    "mise.toml",
+    ".mise.toml",
+    "mise.local.toml",
+    ".mise.local.toml",
+    "mise/config.toml",
+    "mise/config.local.toml",
+    ".mise/config.toml",
+    ".mise/config.local.toml",
+    ".config/mise.toml",
+    ".config/mise.local.toml",
+    ".config/mise/config.toml",
+    ".config/mise/config.local.toml",
+];
+
+/// The patterns of mise's settings files that are not named alone.
+const MISE_FOUND: [&str; 3] = ["mise.*.toml", ".mise.*.toml", ".config/mise/conf.d/*.toml"];
+
+/// Whether mise's settings from the package at `root` up to the
+/// repository's may set where pnpm's workspace is
+/// (`NPM_CONFIG_WORKSPACE_DIR`, in either case): by naming it, or by
+/// reading an environment from a file or a script (`_.file`,
+/// `_.source`), which may set anything. The settings of mise outside
+/// the repository are the worker's, which set nothing of it.
+fn workspace_dir_may_be_set(repo: &crate::Repository, root: &str) -> Result<bool, crate::Error> {
+    let mut at = root;
+    loop {
+        let mut files: Vec<String> = MISE
+            .iter()
+            .map(|file| crate::repository::join(at, file))
+            .collect();
+        files.extend(repo.glob(at, &MISE_FOUND)?);
+        for file in files {
+            if let Some(text) = repo.text(&file)? {
+                let text = text.to_ascii_lowercase();
+                if ["workspace_dir", "_.file", "_.source", "_ =", "_="]
+                    .iter()
+                    .any(|said| text.contains(said))
+                {
+                    return Ok(true);
+                }
+            }
+        }
+        if at.is_empty() {
+            return Ok(false);
+        }
+        at = at.rsplit_once('/').map_or("", |(parent, _)| parent);
+    }
+}
+
+/// The root of the pnpm workspace of the package at `root`, as pnpm
+/// finds it (`@pnpm/find-workspace-dir`, at c7c97c30d), whose root its
+/// `-w` names (`@pnpm/parse-cli-args`): the nearest directory from the
+/// package up that holds `pnpm-workspace.yaml`. None where pnpm refuses
+/// `-w` (outside any workspace, or where a misnamed manifest is nearer),
+/// and none where mise's environment may say the workspace is elsewhere
+/// ([`workspace_dir_may_be_set`]), which no file here says whole.
 fn pnpm_root(repo: &crate::Repository, root: &str) -> Result<Option<String>, crate::Error> {
+    if workspace_dir_may_be_set(repo, root)? {
+        return Ok(None);
+    }
     let mut at = root;
     loop {
         if repo
@@ -245,6 +317,11 @@ fn pnpm_root(repo: &crate::Repository, root: &str) -> Result<Option<String>, cra
             .is_some()
         {
             return Ok(Some(at.to_string()));
+        }
+        for misnamed in MISNAMED {
+            if repo.read(&crate::repository::join(at, misnamed))?.is_some() {
+                return Ok(None);
+            }
         }
         if at.is_empty() {
             return Ok(None);
@@ -767,6 +844,35 @@ mod tests {
         assert!(follows("", workspace()), "the root's own");
         assert!(!follows("app", workspace()), "a member: the root's");
         assert!(!follows("app", Vec::new()), "no workspace: pnpm refuses it");
+        // pnpm refuses a workspace manifest misnamed, nearer than any
+        // other; one named right beside it is the workspace's.
+        let misnamed = || vec![("pnpm-workspace.yml", "packages: []\n")];
+        assert!(!follows("", misnamed()), "misnamed: pnpm refuses it");
+        let mut both = misnamed();
+        both.extend(workspace());
+        assert!(follows("", both), "named right beside one misnamed");
+        // Another directory named is another package's, before or after.
+        for script in ["pnpm -w -C sub lib", "pnpm -C sub -w lib"] {
+            let scripts = format!(r#""build":"{script}","lib":"tsc -p lib""#);
+            let read = read("", &scripts, None, workspace(), &[]).unwrap().unwrap();
+            assert!(
+                !read.runs("tsc") && read.values("tsc", &["-p"], false).is_empty(),
+                "{script}"
+            );
+        }
+        // Where the workspace is may be said by mise's environment, which
+        // the plugin does not see whole: -w is then read as running no
+        // tool here. The control: a mise.toml that says nothing of it.
+        for (config, said) in [
+            ("[env]\nNPM_CONFIG_WORKSPACE_DIR = \"elsewhere\"\n", true),
+            ("[env]\nnpm_config_workspace_dir = \"elsewhere\"\n", true),
+            ("[env]\n_.file = \".env\"\n", true),
+            ("[tools]\nnode = \"24\"\n", false),
+        ] {
+            let mut files = workspace();
+            files.push(("mise.toml", config));
+            assert_eq!(follows("", files), !said, "{config}");
+        }
     }
 
     /// The Yarn that runs a script of a package of a Yarn workspace is
