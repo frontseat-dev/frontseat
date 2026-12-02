@@ -107,6 +107,22 @@ func (g *Grid) knows(own exec.Digest, result known) {
 	keep(&g.memo.known, own, listed)
 }
 
+// found has the daemon know a result of an observed action it ran or
+// found under an instance, by that instance's weak key of the action,
+// once what it touched was read.
+func (g *Grid) found(action exec.Action, result known) {
+	own, err := exec.WeakDigest(action, g.client.InstanceName, exec.ObserveVersion)
+	if err != nil {
+		return
+	}
+	if result.weak = own; result.instance != g.client.InstanceName {
+		if result.weak, err = exec.WeakDigest(action, result.instance, exec.ObserveVersion); err != nil {
+			return
+		}
+	}
+	g.knows(own, result)
+}
+
 // knownOf are the results of observed actions of the weak key own the
 // daemon knows, the most recent first.
 func (g *Grid) knownOf(own exec.Digest) []known {
@@ -166,7 +182,7 @@ func (g *Grid) recorded(ctx context.Context, reference *inputrootaccess.RecordRe
 // none does. Running the action is always right: what an instance
 // answers other than a result, and a record that cannot be read or is
 // not believed, is taken for nothing kept.
-func (g *Grid) observed(ctx context.Context, action exec.Action, root digest.Digest, blobs []*uploadinfo.Entry) (*repb.ActionResult, error) {
+func (g *Grid) observed(ctx context.Context, action exec.Action, root digest.Digest, blobs []*uploadinfo.Entry) (*repb.ActionResult, known, error) {
 	program, directory := ranBy(action)
 	staged := &stagedRoot{grid: g, ctx: ctx, made: map[digest.Digest]*uploadinfo.Entry{}}
 	for _, blob := range blobs {
@@ -176,7 +192,7 @@ func (g *Grid) observed(ctx context.Context, action exec.Action, root digest.Dig
 	}
 	own, err := exec.WeakDigest(action, g.client.InstanceName, exec.ObserveVersion)
 	if err != nil {
-		return nil, nil
+		return nil, known{}, nil
 	}
 	// What the daemon ran or found of the weak key is tried first, and
 	// not again from an index.
@@ -192,7 +208,6 @@ func (g *Grid) observed(ctx context.Context, action exec.Action, root digest.Dig
 				var whole bool
 				if whole, err = g.held(ctx, done); err == nil && whole {
 					trace.SpanFromContext(ctx).AddEvent("grid.observed", trace.WithAttributes(attribute.Int("tried", tried)))
-					g.knows(own, candidate)
 					return done, nil
 				}
 			}
@@ -201,7 +216,7 @@ func (g *Grid) observed(ctx context.Context, action exec.Action, root digest.Dig
 	}
 	for _, candidate := range g.knownOf(own) {
 		if done, err := try(candidate); done != nil || err != nil {
-			return done, err
+			return done, candidate, err
 		}
 	}
 	// Each instance read is tried for its own first dozen: what is stale
@@ -210,7 +225,7 @@ func (g *Grid) observed(ctx context.Context, action exec.Action, root digest.Dig
 	for i, instance := range instances {
 		weak, err := exec.WeakDigest(action, instance, exec.ObserveVersion)
 		if err != nil {
-			return nil, nil
+			return nil, known{}, nil
 		}
 		found, err := once(ctx, g.client, instance, &repb.Digest{Hash: weak.Hash, SizeBytes: weak.Size})
 		if err != nil {
@@ -218,7 +233,7 @@ func (g *Grid) observed(ctx context.Context, action exec.Action, root digest.Dig
 				g.missed(ctx, i, err)
 			}
 			if ctx.Err() != nil {
-				return nil, ctx.Err()
+				return nil, known{}, ctx.Err()
 			}
 			continue
 		}
@@ -233,13 +248,13 @@ func (g *Grid) observed(ctx context.Context, action exec.Action, root digest.Dig
 			key, sound := digestOf(listed)
 			if candidate := (known{instance: instance, weak: weak, key: key}); sound && !seen[candidate] {
 				if done, err := try(candidate); done != nil || err != nil {
-					return done, err
+					return done, candidate, err
 				}
 			}
 		}
 	}
 	trace.SpanFromContext(ctx).AddEvent("grid.observed", trace.WithAttributes(attribute.Int("tried", tried)))
-	return nil, nil
+	return nil, known{}, nil
 }
 
 // auxiliary reads the message of a type a result holds among its

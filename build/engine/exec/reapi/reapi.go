@@ -312,14 +312,18 @@ func (g *Grid) Execute(ctx context.Context, action exec.Action) (result exec.Res
 	// An observed action not kept by its exact key is looked for among
 	// what was seen of actions of its weak key (observed).
 	var done *repb.ActionResult
+	// found is the result of an observed action that was found, which the
+	// daemon knows once its observation is read.
+	var found known
 	exact, observed := exec.Lookups(action)
 	if exact {
-		if done, err = g.kept(ctx, actionEntry.Digest); err != nil {
+		if done, found.instance, err = g.kept(ctx, actionEntry.Digest); err != nil {
 			return exec.Result{}, fmt.Errorf("reapi: %s: %w", action.Label, err)
 		}
+		found.key = actionEntry.Digest
 	}
 	if done == nil && observed {
-		if done, err = g.observed(ctx, action, root, blobs); err != nil {
+		if done, found, err = g.observed(ctx, action, root, blobs); err != nil {
 			return exec.Result{}, fmt.Errorf("reapi: %s: %w", action.Label, err)
 		}
 	}
@@ -331,6 +335,8 @@ func (g *Grid) Execute(ctx context.Context, action exec.Action) (result exec.Res
 	if done != nil && action.Observed {
 		if seen = g.observation(ctx, done); seen == nil {
 			done, cached = nil, false
+		} else {
+			g.found(action, found)
 		}
 	}
 	if done == nil {
@@ -345,9 +351,7 @@ func (g *Grid) Execute(ctx context.Context, action exec.Action) (result exec.Res
 				return exec.Result{}, fmt.Errorf("reapi: %s: the grid ran it observed and kept no record of what it touched that can be read: %w", action.Label, exec.ErrUnobserved)
 			}
 			// What it ran is kept under its own instance, by its exact key.
-			if own, err := exec.WeakDigest(action, g.client.InstanceName, exec.ObserveVersion); err == nil {
-				g.knows(own, known{instance: g.client.InstanceName, weak: own, key: actionEntry.Digest})
-			}
+			g.found(action, known{instance: g.client.InstanceName, key: actionEntry.Digest})
 		}
 	}
 	span.SetAttributes(attribute.Bool("cached", cached))
@@ -419,16 +423,16 @@ func when(stamp *timestamppb.Timestamp) time.Time {
 // and so is a result that names a file the grid does not hold under the
 // daemon's own instance (held). The daemon's own instance failing fails
 // the action, as it did before any other was read.
-func (g *Grid) kept(ctx context.Context, action digest.Digest) (*repb.ActionResult, error) {
+func (g *Grid) kept(ctx context.Context, action digest.Digest) (*repb.ActionResult, string, error) {
 	done, err := g.client.GetActionResult(ctx, &repb.GetActionResultRequest{
 		InstanceName: g.client.InstanceName,
 		ActionDigest: action.ToProto(),
 	})
 	switch {
 	case err == nil:
-		return done, nil
+		return done, g.client.InstanceName, nil
 	case status.Code(err) != codes.NotFound:
-		return nil, fmt.Errorf("asking the cache: %w", err)
+		return nil, "", fmt.Errorf("asking the cache: %w", err)
 	}
 	for i, instance := range g.reads {
 		done, err := once(ctx, g.client, instance, action.ToProto())
@@ -438,13 +442,13 @@ func (g *Grid) kept(ctx context.Context, action digest.Digest) (*repb.ActionResu
 		}
 		whole, err := g.held(ctx, done)
 		if err != nil {
-			return nil, fmt.Errorf("asking the grid for what grid.reads' entry %d kept of it: %w", i+1, err)
+			return nil, "", fmt.Errorf("asking the grid for what grid.reads' entry %d kept of it: %w", i+1, err)
 		}
 		if whole {
-			return done, nil
+			return done, instance, nil
 		}
 	}
-	return nil, nil
+	return nil, "", nil
 }
 
 // missed tells what an instance read answered, by its entry of

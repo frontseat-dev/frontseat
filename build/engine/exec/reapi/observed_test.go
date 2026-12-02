@@ -438,6 +438,50 @@ func TestAnObservedActionADaemonFoundIsFoundAgainByItWhateverTheIndexListsSince(
 	foundAs(t, grid, dial("frontseat/b"), action, false)
 }
 
+// An observed action a daemon found by its exact key is found again by
+// it as one it found by its weak key is, once the grid's index lists a
+// dozen others in front of it: a file it did not read changed, and
+// nothing is run. The control is another daemon, which runs it where
+// that file changed again.
+func TestAnObservedActionADaemonFoundByItsExactKeyIsFoundAgainByIt(t *testing.T) {
+	grid, dial, daemon := recordingDaemon(t)
+	action := compiling(t, map[string]string{"read.txt": "read", "other.txt": "was"})
+	exact := executed(t, daemon, action).Action
+	weak, err := exec.WeakDigest(action, "frontseat/b", exec.ObserveVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := proto.Marshal(readAs("read"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	grid.Keep("frontseat/b", exact.Hash, &repb.ActionResult{ExecutionMetadata: &repb.ExecutedActionMetadata{AuxiliaryMetadata: []*anypb.Any{
+		anyOf(t, &inputrootaccess.RecordReference{RecordDigest: grid.Holds(encoded), WeakKeyDigest: &repb.Digest{Hash: weak.Hash, SizeBytes: weak.Size}})}}})
+	found := dial("frontseat/b")
+	ranAs := func(daemon *reapi.Grid, want int) {
+		t.Helper()
+		_, before, _ := grid.Asked()
+		executed(t, daemon, action)
+		if _, after, _ := grid.Asked(); len(after)-len(before) != want {
+			t.Errorf("ran %d times, want %d", len(after)-len(before), want)
+		}
+	}
+	ranAs(found, 0)
+	kept := &seeing{grid: grid}
+	for _, content := range stale(exec.ObservedAtMost) {
+		kept.kept(t, "frontseat/b", action, candidate{record: readAs(content)})
+	}
+	reversed(t, grid, kept, action)
+	if err := os.WriteFile(filepath.Join(action.Root, "other.txt"), []byte("changed"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ranAs(found, 0)
+	if err := os.WriteFile(filepath.Join(action.Root, "other.txt"), []byte("again"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ranAs(dial("frontseat/b"), 1)
+}
+
 // reversed writes the index of the action's weak key most recent first,
 // as workers write it: the last kept first.
 func reversed(t *testing.T, grid *reapitest.Keeping, kept *seeing, action exec.Action) {
