@@ -285,7 +285,8 @@ var policies = []policy{
 	// It looks at what the daemon is made of before it reads it, by the
 	// engine's own look, for whoever waits for what a build read to
 	// change.
-	{"build/daemon/life", []string{"build/daemon/build", "build/daemon/settings", "build/engine/engine/source", "common/record/manifest", "common/vcs/chosen", "core/httpserver", "core/telemetry"}},
+	{"build/daemon/life", []string{"build/daemon/build", "build/daemon/settings", "build/engine/engine/source", "common/record/manifest", "common/vcs/chosen", "core/httpserver", "core/refusal", "core/telemetry"}},
+
 	// The local stack's control plane: the control plane, told what the
 	// stack is by the stack's own package.
 	{"cmd/frontseat-server", []string{"workspace/server/controlplane", "workspace/server/backstage", "core/httpserver", "core/secretfile", "core/telemetry", "stack/local", "core/ports", "common/vcs/chosen"}},

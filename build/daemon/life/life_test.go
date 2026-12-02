@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -505,5 +506,58 @@ func TestACallThatYieldsGivesWayToAStop(t *testing.T) {
 	case <-ended:
 	case <-time.After(30 * time.Second):
 		t.Fatal("asked to stop, the daemon never ended")
+	}
+}
+
+// A call that comes once the daemon has decided to end, by a stop or by
+// having had nothing to do, and before it has ended, is refused as one
+// of a daemon that is ending, and its handler is never run. The control
+// is a call before either, which is served.
+func TestACallAfterTheDaemonDecidedToEndIsRefusedAsOneOfADaemonEnding(t *testing.T) {
+	const token = "the-token"
+	served := atomic.Int32{}
+	ask := func(a *admitted, path string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, path, strings.NewReader("{}"))
+		r.Header.Set("Authorization", "Bearer "+token)
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		a.ServeHTTP(w, r)
+		return w
+	}
+	const call = "/frontseat.build.v1alpha1.BuildService/CreateBuild"
+	for _, how := range []string{"stop", "idle"} {
+		served.Store(0)
+		var between *httptest.ResponseRecorder
+		a := &admitted{
+			handler: http.HandlerFunc(func(http.ResponseWriter, *http.Request) { served.Add(1) }),
+			token:   []byte(token), busy: func() bool { return false }, last: time.Now(),
+		}
+		// The call comes between the daemon deciding to end and its
+		// ending.
+		a.end = func() { between = ask(a, call) }
+		if got := ask(a, call); got.Code != http.StatusOK || served.Load() != 1 {
+			t.Fatalf("the control, by %s: a call before it decided to end was answered %d, served %d times", how, got.Code, served.Load())
+		}
+		switch how {
+		case "stop":
+			if got := ask(a, StopPath); got.Code != http.StatusNoContent {
+				t.Fatalf("the stop was answered %d", got.Code)
+			}
+		case "idle":
+			a.last = time.Now().Add(-time.Hour)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			a.idle(ctx, time.Millisecond, a.end)
+			cancel()
+		}
+		if between == nil {
+			t.Fatalf("by %s, the daemon did not end", how)
+		}
+		if served.Load() != 1 {
+			t.Errorf("by %s, a call after the daemon decided to end was served", how)
+		}
+		body := between.Body.String()
+		if between.Code != http.StatusServiceUnavailable || !strings.Contains(body, "DAEMON_ENDING") {
+			t.Errorf("by %s, a call after the daemon decided to end was answered %d: %s", how, between.Code, body)
+		}
 	}
 }
