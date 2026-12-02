@@ -77,7 +77,7 @@ func pnpmSource() files {
 func pnpmFixture() conformance.Fixture {
 	context := pnpmContext()
 	pnpm := func(arguments ...string) []string {
-		return append(append([]string{"pnpm"}, arguments...), "--store-dir", ".pnpm-store", "--cache-dir", ".pnpm-cache")
+		return append(append([]string{"pnpm"}, arguments...), "--config.registry=https://registry.npmjs.org/", "--store-dir", ".pnpm-store", "--cache-dir", ".pnpm-cache")
 	}
 	read := []*pluginv1.Input{
 		pluginhost.SourceInput("package.json"), pluginhost.SourceInput("pnpm-lock.yaml"),
