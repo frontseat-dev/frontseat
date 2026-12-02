@@ -135,6 +135,10 @@ var policies = []policy{
 	// build daemon's dial, the control plane, the sandbox service and its
 	// gateway's driver, the runner and the test support that waits so.
 	{"core/poll", []string{}},
+	// A lock for each key, let go of once no one holds it or waits for
+	// it: one, for the control plane's making of a workspace by its name
+	// and the build daemon's bringing of a tool's tree.
+	{"core/keyed", []string{}},
 	// Whether what leads out of a sandbox is written plainly: one reader
 	// of a host, an origin, a path and a program, for the control plane
 	// and the gateway's driver.
@@ -218,7 +222,7 @@ var policies = []policy{
 	{"build/engine/engine/plan/plantest", []string{"build/engine/engine/plan", "build/engine/model"}},
 	{"build/engine/exec/stage", []string{"core/telemetry", "build/engine/exec", "build/engine/exec/download", "build/engine/exec/tools", "build/engine/engine/plan", "build/engine/engine/source", "sdk/go/api/**", "build/engine/pluginapi/**", "common/confine", "core/image", "common/runner/testservice", "common/runner/runnerapi/**"}},
 	{"build/engine/exec/schedule", []string{"core/telemetry", "build/engine/exec", "build/engine/engine/plan", "build/engine/model"}},
-	{"build/engine/exec/here", []string{"build/engine/exec", "build/engine/exec/tools", "build/engine/engine/source", "build/engine/pluginapi/**"}},
+	{"build/engine/exec/here", []string{"build/engine/exec", "build/engine/exec/tools", "build/engine/engine/source", "build/engine/pluginapi/**", "core/keyed"}},
 	{"build/engine/exec/publish", []string{"common/confine", "build/engine/exec", "build/engine/exec/here", "build/engine/exec/tools", "build/engine/engine/plan", "build/engine/engine/source", "core/plain", "build/engine/pluginhost"}},
 	{"build/engine/exec/fix", []string{"core/telemetry", "build/engine/exec", "build/engine/exec/here", "build/engine/exec/tools", "build/engine/engine/plan", "build/engine/engine/source", "build/engine/model", "build/engine/pattern", "build/engine/pins"}},
 	{"build/engine/exec/program", []string{"sdk/go/api/**", "build/engine/pluginapi/**", "build/engine/exec", "build/engine/exec/tools", "build/engine/engine/plan", "build/engine/model", "common/confine"}},
@@ -259,7 +263,7 @@ var policies = []policy{
 	// (core/ports), and is told nothing of the stack.
 	// It resolves entities through the Backstage its operator gives it
 	// (workspace/server/backstage), held over a fake one in its tests.
-	{"workspace/server/controlplane/**", []string{"sdk/go/api/**", "sandbox/api/**", "sdk/go/entity", "workspace/server/controlplane/**", "sandbox", "workspace/server/backstage", "core/secretfile", "common/record", "common/vcs", "common/told", "common/told/sourceapi/**", "sandbox/testsupport/drivertest", "testsupport/backstagetest", "core/plain", "core/ports", "sdk/go", "core/page", "core/refusal", "common/record/records", "core/poll"}},
+	{"workspace/server/controlplane/**", []string{"sdk/go/api/**", "sandbox/api/**", "sdk/go/entity", "workspace/server/controlplane/**", "sandbox", "workspace/server/backstage", "core/secretfile", "common/record", "common/vcs", "common/told", "common/told/sourceapi/**", "sandbox/testsupport/drivertest", "testsupport/backstagetest", "core/plain", "core/ports", "sdk/go", "core/page", "core/refusal", "common/record/records", "core/poll", "core/keyed"}},
 	// A test starts a build over a directory with what fills it beside,
 	// and a control plane as frontseat-server does, each with the test
 	// support beside it.
@@ -1191,7 +1195,7 @@ var clientShares = map[string]string{
 var clientBuilds = []string{
 	"build/daemon/life", "build/daemon/settings", "build/daemon/build", "build/daemon/directory", "build/engine",
 	"common/record", "common/runner", "common/vcs",
-	"core/httpserver", "core/image", "core/page", "core/plain", "core/poll", "core/refusal",
+	"core/httpserver", "core/image", "core/keyed", "core/page", "core/plain", "core/poll", "core/refusal",
 }
 
 // notAClients says why a package the command line links is none it may

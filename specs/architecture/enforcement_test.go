@@ -120,6 +120,11 @@ func TestFeaturePoliciesHaveAllowedAndForbiddenControls(t *testing.T) {
 		{"build/daemon/build/yields_test.go", "build/daemon/life/lifetest", true},
 		{"build/daemon/build/changed_test.go", "build/daemon/life/lifetest", false},
 		{"build/daemon/life/serve.go", "build/daemon/life/lifetest", false},
+		// A lock for each key is one, the control plane's and the build
+		// daemon's, and no other part keeps one.
+		{"build/engine/exec/here/here.go", "core/keyed", true},
+		{"workspace/server/controlplane/controlplane.go", "core/keyed", true},
+		{"sandbox/service.go", "core/keyed", false},
 		// A daemon that is ending refuses a call by name, as the build
 		// service does, and pages nothing itself.
 		{"build/daemon/life/life.go", "core/refusal", true},

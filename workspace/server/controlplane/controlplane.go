@@ -51,6 +51,7 @@ import (
 	sourcev1 "github.com/frontseat-dev/frontseat/common/told/sourceapi/frontseat/source/v1alpha1"
 	"github.com/frontseat-dev/frontseat/common/told/sourceapi/frontseat/source/v1alpha1/sourcev1alpha1connect"
 	"github.com/frontseat-dev/frontseat/common/vcs"
+	"github.com/frontseat-dev/frontseat/core/keyed"
 	"github.com/frontseat-dev/frontseat/core/page"
 	"github.com/frontseat-dev/frontseat/core/plain"
 	"github.com/frontseat-dev/frontseat/core/poll"
@@ -174,7 +175,7 @@ func Serve(c Config) (*Plane, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the workspaces' records: %w", err)
 	}
-	s := &service{Config: c, records: kept, held: map[string]*held{}, making: map[string]*sync.Mutex{}, woken: make(chan struct{}, 1)}
+	s := &service{Config: c, records: kept, held: map[string]*held{}, woken: make(chan struct{}, 1)}
 	if err := s.recover(); err != nil {
 		return nil, err
 	}
@@ -277,7 +278,7 @@ type service struct {
 	held map[string]*held
 	// making holds, for a name, whoever is asking for its workspace: two
 	// who ask at once are answered one after the other.
-	making map[string]*sync.Mutex
+	making keyed.Locks[string]
 	// woken wakes the work on workspaces before its time.
 	woken chan struct{}
 	// working are the passes under way.
@@ -482,15 +483,7 @@ func (s *service) CreateWorkspace(ctx context.Context, req *workspacev1.CreateWo
 		return nil, refusedFor(connect.CodeInvalidArgument, "NAME_INVALID", "the name is no workspace's: one is lower-case letters, digits and dashes, at most 48")
 	}
 	// One at a time for a name: whoever asks second finds the first's.
-	s.mu.Lock()
-	one := s.making[called]
-	if one == nil {
-		one = &sync.Mutex{}
-		s.making[called] = one
-	}
-	s.mu.Unlock()
-	one.Lock()
-	defer one.Unlock()
+	defer s.making.Lock(called)()
 
 	s.mu.Lock()
 	there := s.held[called]

@@ -13,12 +13,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 
 	"github.com/frontseat-dev/frontseat/build/engine/engine/source"
 	"github.com/frontseat-dev/frontseat/build/engine/exec"
 	"github.com/frontseat-dev/frontseat/build/engine/exec/tools"
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
+	"github.com/frontseat-dev/frontseat/core/keyed"
 )
 
 // Runner makes commands ready for one run.
@@ -215,10 +215,7 @@ func beneath(directory, at string) bool {
 // materializing is one tree at a time for each tree: two commands that
 // need one tool wait for each other, and the second finds it there.
 // Those that need different tools do not wait for each other.
-var materializing = struct {
-	sync.Mutex
-	trees map[string]*sync.Mutex
-}{trees: map[string]*sync.Mutex{}}
+var materializing keyed.Locks[string]
 
 // materialize brings a tool's tree here, once for as long as the daemon
 // runs, and returns where it is. The tree is whole or not there: it is
@@ -229,15 +226,7 @@ func (r Runner) materialize(ctx context.Context, tree exec.Digest) (string, erro
 		return "", fmt.Errorf("the tool's tree is named by %q, which is not a digest", tree.Hash)
 	}
 	name := fmt.Sprintf("%s-%d", tree.Hash, tree.Size)
-	materializing.Lock()
-	lock := materializing.trees[name]
-	if lock == nil {
-		lock = &sync.Mutex{}
-		materializing.trees[name] = lock
-	}
-	materializing.Unlock()
-	lock.Lock()
-	defer lock.Unlock()
+	defer materializing.Lock(name)()
 	kept := filepath.Join(r.Kept, "tools")
 	if err := os.MkdirAll(kept, 0o755); err != nil {
 		return "", err
