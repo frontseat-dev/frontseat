@@ -98,9 +98,10 @@ func (s *Server) recover(ctx context.Context) error {
 		}
 		// One the provider could not answer for is still recorded, so it
 		// is still the service's.
-		if r.wanted, err = s.asks(r.spec, id); err != nil {
+		if r.wanted, err = wanted(r.spec); err != nil {
 			return fmt.Errorf("the record of the sandbox %s: %w", id, err)
 		}
+		r.wanted.ID = id
 		s.records[id] = r
 		if r.request != "" {
 			made := &asking{done: make(chan struct{}), id: id}
@@ -126,18 +127,6 @@ func (s *Server) goMake(id string, r *record) {
 	r.stop = stop
 	s.makings.Add(1)
 	go s.build(making, id, r, r.wanted)
-}
-
-// asks turns a spec into what the driver is asked for, for a sandbox of
-// an id: the spec, and beneath it what every sandbox is told of where it
-// runs.
-func (s *Server) asks(spec *sandboxv1.SandboxSpec, id string) (driver.Sandbox, error) {
-	wanted, err := wanted(spec)
-	if err != nil {
-		return driver.Sandbox{}, err
-	}
-	wanted.ID = id
-	return wanted, nil
 }
 
 // Close stops every making under way and waits for it to stop, and
@@ -256,7 +245,9 @@ func (s *Server) CreateSandbox(ctx context.Context, req *sandboxv1.CreateSandbox
 	if err := imageOf(spec.GetImage()); err != nil {
 		return nil, refuse(connect.CodeInvalidArgument, "SPEC_INVALID", "the sandbox: "+err.Error())
 	}
-	if _, err := wanted(spec); err != nil {
+	// What the driver is asked for, converted once.
+	asked, err := wanted(spec)
+	if err != nil {
 		return nil, refuse(connect.CodeInvalidArgument, "SPEC_INVALID", err.Error())
 	}
 	if len(req.GetRequestId()) > refusal.RequestIDMost {
@@ -304,7 +295,7 @@ func (s *Server) CreateSandbox(ctx context.Context, req *sandboxv1.CreateSandbox
 			}
 			return &sandboxv1.CreateSandboxResponse{Sandbox: now}, nil
 		}
-		made, err := s.make(ctx, spec, request)
+		made, err := s.make(ctx, spec, asked, request)
 		s.mu.Lock()
 		mine.id, mine.err = made.GetId(), err
 		if err != nil {
@@ -318,7 +309,7 @@ func (s *Server) CreateSandbox(ctx context.Context, req *sandboxv1.CreateSandbox
 		}
 		return &sandboxv1.CreateSandboxResponse{Sandbox: made}, nil
 	}
-	made, err := s.make(ctx, spec, "")
+	made, err := s.make(ctx, spec, asked, "")
 	if err != nil {
 		return nil, err
 	}
@@ -326,7 +317,8 @@ func (s *Server) CreateSandbox(ctx context.Context, req *sandboxv1.CreateSandbox
 }
 
 // make makes a sandbox for a request, of a spec that is the service's
-// own (CreateSandbox clones it), and returns at once, the sandbox
+// own (CreateSandbox clones it) and what the driver is asked for of it,
+// and returns at once, the sandbox
 // starting. What the driver cannot enforce, and what it finds not well
 // formed where it can say so before making anything (driver.Checker), is
 // refused here, on the asker's context, and nothing is made. The
@@ -337,12 +329,9 @@ func (s *Server) CreateSandbox(ctx context.Context, req *sandboxv1.CreateSandbox
 // it ends, and a sandbox the driver could not make is failed, saying
 // why, and stays the service's, to be deleted with whatever the driver
 // left of it.
-func (s *Server) make(ctx context.Context, spec *sandboxv1.SandboxSpec, request string) (*sandboxv1.Sandbox, error) {
+func (s *Server) make(ctx context.Context, spec *sandboxv1.SandboxSpec, wanted driver.Sandbox, request string) (*sandboxv1.Sandbox, error) {
 	id := newID()
-	wanted, err := s.asks(spec, id)
-	if err != nil {
-		return nil, refuse(connect.CodeInvalidArgument, "SPEC_INVALID", err.Error())
-	}
+	wanted.ID = id
 	if err := driver.Admit(s.driver, wanted); err != nil {
 		return nil, refused(err)
 	}
