@@ -104,6 +104,41 @@ func TestAnObservedCompileIsKeptByWhatItTouched(t *testing.T) {
 	}
 }
 
+// An observed action a daemon built is found again by it after a file it
+// did not read changed, however many builds of the same command
+// elsewhere the grid kept since: the grid's index of its weak key lists
+// the dozen most recent, which more than a dozen other builds push it
+// out of. The control is another daemon, given the same files, which
+// knows only what the index lists, and runs it.
+func TestWhatADaemonBuiltIsFoundAgainByItWhateverOtherBuildsWereKeptSince(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	const compile = "//app:evaluating.compile"
+	command := "run cat a.txt; echo " + nonce(spec) + "\n"
+	made := func(a, b string) *Workspace {
+		workspace := evaluatingWorkspace(spec)
+		workspace.write("app/evaluating.txt", command)
+		workspace.write("app/a.txt", a)
+		workspace.write("app/b.txt", b)
+		return workspace
+	}
+	workspace := made("a\n", "b\n")
+	first := workspace.build(of("app/")).succeeded()
+	spec.Expect(first.cameFrom(compile)).To(Equal("executed"), first.diagnostics())
+	// Thirteen builds elsewhere of the same command, each of a file it
+	// reads otherwise.
+	elsewhere := made("", "b\n")
+	for i := range 13 {
+		elsewhere.write("app/a.txt", fmt.Sprintf("other %d\n", i))
+		spec.Expect(elsewhere.build(of("app/")).succeeded().cameFrom(compile)).To(Equal("executed"))
+	}
+	workspace.write("app/b.txt", "b, changed\n")
+	again := workspace.build(of("app/")).succeeded()
+	spec.Expect(again.ranOnAWorker()).To(BeZero(), again.ranSince(first))
+	another := made("a\n", "b, changed\n").build(of("app/")).succeeded()
+	spec.Expect(another.cameFrom(compile)).To(Equal("executed"), another.diagnostics())
+}
+
 // What an action held to the grid's root makes is the same wherever it
 // runs: compiles that print where they run and what a file holds, each
 // another action by a word they do not print, leave the same bytes. Each
