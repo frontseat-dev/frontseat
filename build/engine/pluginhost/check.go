@@ -733,11 +733,21 @@ func checkShards(project *pluginv1.Project) error {
 	return nil
 }
 
-// checkIdle holds an action that says it has nothing to do without what
+// checkIdle holds a test that says an exit code of its tool is a run of
+// no test to codes other than zero, a run that passed, and to leaving
+// nothing; and an action that says it has nothing to do without what
 // it reads to reading, by itself, an output of its project that its
 // action may pass without leaving, since nothing else can be lacking;
 // and to being a step of a build, which a program to run is not.
 func checkIdle(project *pluginv1.Project, action *pluginv1.Action) error {
+	if codes := action.GetTest().GetIdleExitCodes(); len(codes) > 0 {
+		if slices.Contains(codes, 0) {
+			return fmt.Errorf("the action %q says exit code 0 is a run of no test: 0 is a run that passed", action.GetName())
+		}
+		if len(action.GetOutputs()) > 0 {
+			return fmt.Errorf("the action %q says an exit code is a run of no test, and says it leaves something: a run of no test leaves nothing", action.GetName())
+		}
+	}
 	if !action.GetTest().GetIdleWithoutInputs() {
 		return nil
 	}

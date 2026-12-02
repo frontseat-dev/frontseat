@@ -21,7 +21,7 @@ or host imports of its own.
 
 | Export | Signature | What it does |
 |---|---|---|
-| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 27. |
+| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 28. |
 | `frontseat_alloc` | `(size: i32) -> i32` | Returns the address of `size` bytes the host may write to. |
 | `frontseat_free` | `(ptr: i32, size: i32)` | Gives back what `frontseat_alloc` returned. |
 | `frontseat_call` | `(ptr: i32, size: i32) -> i64` | Takes a serialized `Call`, returns a serialized `Reply`. |
@@ -580,6 +580,12 @@ runs.
   package is idle where the go command built no test program for it. A
   test that says so and reads, by itself, no output another action may
   pass without leaving is refused, as is one that says it leaves something.
+- **A test may run none** (`Test.idle_exit_codes`): the exit codes by
+  which its tool says it ran no test, as pytest's 5 says it collected
+  none. A run that ends with one ends idle, which fails nothing, and a
+  `frontseat test` whose every test ended idle ends `NO_TESTS_FOUND`, 4.
+  The codes are the tool's, said by its plugin; zero is refused, and so
+  is a test that says them and says it leaves something.
 - **Not served yet, and refused by name**: a `directory` said by a fix or
   by a program to run.
 

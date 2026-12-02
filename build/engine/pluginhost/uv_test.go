@@ -96,7 +96,7 @@ func uvFixture() conformance.Fixture {
 	malformed["app/uv.lock"] = strings.Replace(uvLock, "hash = \"sha256:946d", "hash = \"md5:946d", 1)
 	return arrangingNothing(context, conformance.Fixture{
 		Name: "uv",
-		ABI:  27, Description: &pluginv1.DescribeResponse{Name: "uv", Interests: []string{"**/pyproject.toml", "!**/.venv/**", "!**/node_modules/**", "!**/testdata/**"}},
+		ABI:  28, Description: &pluginv1.DescribeResponse{Name: "uv", Interests: []string{"**/pyproject.toml", "!**/.venv/**", "!**/node_modules/**", "!**/testdata/**"}},
 		Source: uvSource(),
 		Absent: files{"app/pyproject.toml": "[tool.ruff]\n"}, Malformed: malformed, ErrorCode: "INVALID_LOCK",
 		Analyze: &pluginv1.AnalyzeRequest{Context: context, Roots: []string{"app"}},

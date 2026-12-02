@@ -169,6 +169,19 @@ impl Action {
         test
     }
 
+    /// The same action, as a test whose tool says by these exit codes that
+    /// it ran no test, as pytest's 5 says it collected none: a run that
+    /// ends with one ends idle, which fails nothing. The codes are the
+    /// tool's, said by its plugin; zero, a run that passed, is refused.
+    #[must_use]
+    pub fn idle_exit_codes(self, codes: &[i32]) -> Self {
+        let mut test = self.test();
+        if let Some(ActionKind::Test(kind)) = test.kind.as_mut() {
+            kind.idle_exit_codes = codes.to_vec();
+        }
+        test
+    }
+
     /// The same action, as a fetch of what its project's lock names, with
     /// the ecosystem's own tool: the one kind of project action that
     /// reaches outside its sandbox.
@@ -412,7 +425,17 @@ mod tests {
                 .idle_without_inputs()
                 .kind,
             Some(ActionKind::Test(Test {
-                idle_without_inputs: true
+                idle_without_inputs: true,
+                ..Default::default()
+            }))
+        );
+        assert_eq!(
+            Action::new("test", Command::new(["t"]))
+                .idle_exit_codes(&[5])
+                .kind,
+            Some(ActionKind::Test(Test {
+                idle_exit_codes: vec![5],
+                ..Default::default()
             }))
         );
     }

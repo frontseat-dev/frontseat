@@ -597,8 +597,16 @@ func (rs *builds) work(ctx context.Context, r *run) (code buildv1.ExitCode, fail
 	if err != nil {
 		return exitInternal, err, ctx.Err() != nil
 	}
-	return r.exitCode(), nil, ctx.Err() != nil
+	code = r.exitCode()
+	if code == exitNoTests {
+		return code, errNoTestRan, ctx.Err() != nil
+	}
+	return code, nil, ctx.Err() != nil
 }
+
+// errNoTestRan is why a run of tests ends NO_TESTS_FOUND where it had
+// tests to run and each of them ran none.
+var errNoTestRan = errors.New("no test it ran found a test to run: each ended idle")
 
 // run is one run: its state, its events and what its actions did.
 type run struct {
@@ -949,7 +957,18 @@ func (r *run) exitCode() buildv1.ExitCode {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	code := exitSuccess
+	// A run of tests whose every test that ended was idle ran no test,
+	// and ends as Bazel's of no tests does.
+	idle, ran := false, false
 	for _, result := range r.results {
+		if r.tests[result.GetLabel()] {
+			switch result.GetOutcome() {
+			case buildv1.Outcome_OUTCOME_IDLE:
+				idle = true
+			case buildv1.Outcome_OUTCOME_PASSED, buildv1.Outcome_OUTCOME_FAILED:
+				ran = true
+			}
+		}
 		switch {
 		case result.GetOutcome() == buildv1.Outcome_OUTCOME_PASSED:
 		// An action with nothing to do is nothing that went wrong.
@@ -965,6 +984,9 @@ func (r *run) exitCode() buildv1.ExitCode {
 		default:
 			code = exitBuildFailure
 		}
+	}
+	if code == exitSuccess && r.testsOnly && idle && !ran {
+		return exitNoTests
 	}
 	return code
 }

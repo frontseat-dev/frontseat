@@ -686,6 +686,12 @@ func TestTestsInPiecesAndWhereACommandRunsAreHeldToTheContract(t *testing.T) {
 			}
 			piece(a).GetTest().IdleWithoutInputs, piece(a).Outputs = true, []*pluginv1.Output{{Path: "internal/ledger/report.txt"}}
 		}, "an action that may not run leaves nothing"},
+		"a test that says a run that passed ran no test": {func(a *pluginv1.AnalyzeResponse) {
+			piece(a).GetTest().IdleExitCodes = []int32{5, 0}
+		}, "0 is a run that passed"},
+		"a test that may run none and says it leaves something": {func(a *pluginv1.AnalyzeResponse) {
+			piece(a).GetTest().IdleExitCodes, piece(a).Outputs = []int32{5}, []*pluginv1.Output{{Path: "internal/ledger/report.txt"}}
+		}, "a run of no test leaves nothing"},
 		"one piece twice": {func(a *pluginv1.AnalyzeResponse) { piece(a).Name = "test/." }, "twice"},
 		"the whole of the tests beside pieces of them": {func(a *pluginv1.AnalyzeResponse) {
 			p := a.GetAnalyses()[0].GetProjects()[0]
