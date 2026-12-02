@@ -35,15 +35,15 @@ func TestTheBackstageCLIBuildsLintsAndTestsEachPackageAsItsRoleSays(t *testing.T
 		"//plugins/hello:backstage.compile",
 		"//plugins/hello-react:backstage.compile",
 		"//plugins/hello-backend:backstage.compile",
-		"//packages/backend:backstage.compile",
+		"//packages/backend:backstage.package",
 		"//plugins/hello-react:backstage.lint",
 	}
 	built := workspace.build(of(labels...))
 	spec.Expect(built.says()).To(BeEmpty())
 	spec.Expect(built.outcome()).To(Equal("SUCCESS"), "%s\n%s", built.diagnostics(), built.printed("//:yarn.install"))
 	// The backend packs the plugin as the plugin's own build left it.
-	spec.Expect(built.printed("//packages/backend:backstage.compile")).To(ContainSubstring("Moving @hello/backend into dist workspace"))
-	spec.Expect(workspace.build(of(labels...)).cameFrom("//packages/backend:backstage.compile")).NotTo(Equal("executed"))
+	spec.Expect(built.printed("//packages/backend:backstage.package")).To(ContainSubstring("Moving @hello/backend into dist workspace"))
+	spec.Expect(workspace.build(of(labels...)).cameFrom("//packages/backend:backstage.package")).NotTo(Equal("executed"))
 	// Each package's tests, the one that reads the shared contract by a
 	// path its Component's catalog file names among them.
 	tests := []string{
@@ -61,7 +61,7 @@ func TestTheBackstageCLIBuildsLintsAndTestsEachPackageAsItsRoleSays(t *testing.T
 	// packs it other actions than they were, which the grid builds (or
 	// built, for a run of this spec before): neither is the build of the
 	// library before it changed.
-	library, backend := "//plugins/hello:backstage.compile", "//packages/backend:backstage.compile"
+	library, backend := "//plugins/hello:backstage.compile", "//packages/backend:backstage.package"
 	workspace.write("plugins/hello/src/index.ts", workspace.file("plugins/hello/src/index.ts")+"\nexport const again = true;\n")
 	changed := workspace.build(of(labels...))
 	spec.Expect(changed.outcome()).To(Equal("SUCCESS"), changed.diagnostics())

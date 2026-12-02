@@ -37,8 +37,9 @@ const BUNDLES: [&str; 2] = ["dist/bundle.tar.gz", "dist/skeleton.tar.gz"];
 const COMPILE_TYPES: &str = "compile/types";
 /// The actions this plugin declares, each of which is handed what it
 /// reads where its tool reads it, and so arranged with nothing written.
-pub(super) const ARRANGED: [&str; 4] = [
+pub(super) const ARRANGED: [&str; 5] = [
     frontseat_plugin::kinds::COMPILE,
+    frontseat_plugin::kinds::PACKAGE,
     frontseat_plugin::kinds::LINT,
     frontseat_plugin::kinds::TEST,
     COMPILE_TYPES,
@@ -514,13 +515,15 @@ fn package_project(
     // packed, and the manifests alone, which its image installs from
     // (Backstage's own recipe), on a machine of the image's platform, so
     // that the native modules it builds are that platform's.
-    let built_files: Vec<&str> = if backend {
-        BUNDLES.to_vec()
+    // A backend's build is named for what it is, its package, so that a
+    // run asked for what packages (`--only package`) is given it.
+    let (built_files, built_by): (Vec<&str>, &str) = if backend {
+        (BUNDLES.to_vec(), frontseat_plugin::kinds::PACKAGE)
     } else {
-        vec![BUILT]
+        (vec![BUILT], frontseat_plugin::kinds::COMPILE)
     };
     let mut compile = built_files.iter().fold(
-        Action::new(frontseat_plugin::kinds::COMPILE, build)
+        Action::new(built_by, build)
             .tool("node")
             .inputs(compile_inputs),
         |action, output| action.output(Output::required(*output)),
@@ -576,7 +579,7 @@ fn package_project(
             artifacts: built_files
                 .iter()
                 .map(|output| OutputRef {
-                    action: frontseat_plugin::kinds::COMPILE.into(),
+                    action: built_by.into(),
                     output: (*output).into(),
                 })
                 .collect(),
@@ -767,6 +770,11 @@ mod tests {
                 ["compile", "lint", "test"].as_slice(),
                 "../..",
             ),
+            (
+                "packages/backend",
+                ["package", "lint", "test"].as_slice(),
+                "../..",
+            ),
             ("", ["compile/types"].as_slice(), "."),
         ] {
             let files = plugin
@@ -882,7 +890,7 @@ mod tests {
             ["node", cli, "package", "build"]
         );
         assert_eq!(
-            arguments(&found[4], "compile"),
+            arguments(&found[4], "package"),
             ["node", cli, "package", "build", "--skip-build-dependencies"]
         );
         assert_eq!(
@@ -961,7 +969,7 @@ mod tests {
         );
         let backend = project(repository(), "packages/backend");
         assert_eq!(
-            handed(&backend, "compile"),
+            handed(&backend, "package"),
             with(&[
                 "backstage-sources:@hello/backend",
                 "backstage-sources:@hello/common",
@@ -1140,13 +1148,18 @@ mod tests {
 
     /// A backend's build is what it ships, platform-neutral: the workspace
     /// it packed and its manifests, each a file a release lists, which its
-    /// image installs from on a machine of the image's platform; a
-    /// library's build is no package, and leaves its `dist/`.
+    /// image installs from on a machine of the image's platform, and is
+    /// named `package`, as a run asks for what packages; a library's build
+    /// is no package, is named `compile`, and leaves its `dist/`.
     #[test]
     fn a_backends_build_is_its_package_of_what_it_packed() {
         let backend = project(repository(), "packages/backend");
-        let compile = action(&backend, "compile");
+        let compile = action(&backend, "package");
         assert!(compile.is_package());
+        assert!(!backend
+            .actions
+            .iter()
+            .any(|action| action.name == "compile"));
         assert_eq!(
             compile.outputs,
             [
