@@ -302,3 +302,47 @@ spec:
     service:
 ` + service
 }
+
+// A test's services / A test its plugin says is observed, given services, is run unobserved, kept by all it is given, and passes.
+func TestATestItsPluginSaysIsObservedGivenServicesIsRunUnobservedKeptByAllItIsGivenAndPasses(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	const test = "//svc:evaluating.test"
+	// observing is a workspace of the evaluating fixture, whose test is
+	// observed and given the whole repository, of a Component that
+	// depends on the greeter or not.
+	observing := func(depends bool) *Workspace {
+		workspace := evaluatingWorkspace(spec)
+		workspace.write("frontseat.yaml", "plugins: {evaluating: {}, backstage: {}, container: {}}\n")
+		workspace.write("catalog-info.yaml", greeterComponent(depends)+"---\n"+greeterResource(greeterService))
+		workspace.write("svc/evaluating.txt", "test greeted=${GREETER_ADDR:-none}; echo greeter at $greeted # "+nonce(spec)+"\n")
+		return workspace
+	}
+
+	// Its runner records nothing beside its services, so it is run
+	// unobserved: it passes, told where the greeter is; built again
+	// unchanged, it is kept by its exact key; and a file no build reads,
+	// changed, runs it again.
+	given := observing(true)
+	tested := given.build(testsOnly())
+	spec.Expect(tested.outcomeOf(test)).To(Equal("passed"), "%s\n%s", tested.diagnostics(), tested.printed(test))
+	spec.Expect(tested.cameFrom(test)).To(Equal("executed"), tested.diagnostics())
+	spec.Expect(tested.printed(test)).To(And(ContainSubstring("greeter at "), Not(ContainSubstring("greeter at none"))))
+	unchanged := given.build(testsOnly())
+	spec.Expect(unchanged.outcomeOf(test)).To(Equal("passed"), unchanged.diagnostics())
+	spec.Expect(unchanged.cameFrom(test)).NotTo(Equal("executed"), unchanged.diagnostics())
+	given.write("notes.txt", nonce(spec))
+	again := given.build(testsOnly())
+	spec.Expect(again.outcomeOf(test)).To(Equal("passed"), "%s\n%s", again.diagnostics(), again.printed(test))
+	spec.Expect(again.cameFrom(test)).To(Equal("executed"), again.diagnostics())
+
+	// The control: the same test given no services is observed, and a
+	// file it did not read, changed, runs nothing again.
+	alone := observing(false)
+	first := alone.build(testsOnly())
+	spec.Expect(first.outcomeOf(test)).To(Equal("passed"), "%s\n%s", first.diagnostics(), first.printed(test))
+	spec.Expect(first.printed(test)).To(ContainSubstring("greeter at none"))
+	alone.write("notes.txt", nonce(spec))
+	kept := alone.build(testsOnly())
+	spec.Expect(kept.cameFrom(test)).NotTo(Equal("executed"), kept.diagnostics())
+}

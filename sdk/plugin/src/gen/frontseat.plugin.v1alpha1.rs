@@ -849,11 +849,13 @@ pub struct Action {
     /// repository pins are installed beneath its root, and so are seen.
     ///
     /// Unset, an action is kept by all it is given, as before. An
-    /// evaluation is always observed. A fetch, a shared fetch, a program,
-    /// what publishes and a test given services may not be observed, and
-    /// are refused by name: a fetch reaches the network, which is no file, a
-    /// program and what publishes do not run on a worker, and a test given
-    /// services runs beside its services where nothing is recorded. A check may be observed; its fix
+    /// evaluation is always observed. A fetch, a shared fetch, a program
+    /// and what publishes may not be observed, and are refused by name: a
+    /// fetch reaches the network, which is no file, and a program and what
+    /// publishes do not run on a worker. A test given services runs beside
+    /// its services where nothing is recorded, so one that says it is
+    /// observed is run unobserved there: kept by all it is given, as one
+    /// that is not observed is. A check may be observed; its fix
     /// runs where the daemon is, and is not.
     #[prost(bool, tag = "16")]
     pub observed: bool,
