@@ -2,15 +2,18 @@ package evaluate
 
 import (
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/frontseat-dev/frontseat/build/engine/engine/plan"
 	"github.com/frontseat-dev/frontseat/build/engine/model"
+	"github.com/frontseat-dev/frontseat/common/record"
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
 	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
+	"github.com/frontseat-dev/frontseat/sdk/go/entity"
 )
 
 // handedApp is app, whose evaluation is handed what Lib's provider hands,
@@ -140,6 +143,75 @@ func TestAQueryListsAProjectWhoseEvaluationFailedThoughACatalogActionReadsItsPla
 		}
 		if why := out.Unplanned["app"]; !strings.Contains(why, "MSB4025") {
 			t.Errorf("%s: unplanned %v, want app listed with its evaluation's failure", name, out.Unplanned)
+		}
+	}
+}
+
+// A catalog file's action at a project an evaluation covers that reads
+// what is declared already, an action of another plugin's, one of the
+// catalog file's own or what one of those leaves by its place, is
+// resolved before the project is planned: only what the evaluating
+// plugin's Plan could declare waits for it. The control: what that Plan
+// declares waits.
+func TestACatalogActionReadsWhatIsDeclaredAlreadyBeforeItsProjectIsPlanned(t *testing.T) {
+	other := model.Label{Path: "app", Plugin: "other", Name: "compile"}
+	own := model.Label{Path: "app", Plugin: "custom", Name: "gen"}
+	for name, c := range map[string]struct {
+		reads string
+		needs model.Label
+		waits bool
+	}{
+		"another plugin's action":              {":other.compile", other, false},
+		"what another plugin's action leaves":  {":bin/Other.dll", other, false},
+		"the catalog file's own action":        {":custom.gen", own, false},
+		"what the catalog's own action leaves": {":gen", own, false},
+		"the control: what the Plan declares":  {":evaluating.compile", label("app", "compile"), true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			src := workspaceOf(map[string]string{
+				"frontseat.yaml":        "plugins: {" + evaluating + ": {}, other: {}, backstage: {}}\n",
+				"app/catalog-info.yaml": "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata: {name: app}\nspec:\n  type: service\n  lifecycle: production\n  owner: team\n  frontseat:\n    actions:\n      gen:\n        command: [dotnet, --info]\n        tools: [dotnet]\n        outputs: [gen/]\n      bundled:\n        command: [dotnet, --info]\n        tools: [dotnet]\n        inputs: [\"" + c.reads + "\"]\n",
+			})
+			plugins := []*pluginhost.Plugin{
+				loadedPlugin(t, "backstage"),
+				{Description: &pluginv1.DescribeResponse{Name: evaluating, Interests: []string{"**/*.csproj"}}},
+				{Description: &pluginv1.DescribeResponse{Name: "other", Interests: []string{"**/*.csproj"}}},
+			}
+			fake := planning{asking: &Answers{}, projects: map[string][]*pluginv1.Project{evaluating: {dotnet("app", "App", true)}, "other": {built("app", "Other")}}, plan: compiles, asked: &[]*pluginv1.PlanRequest{}}
+			out, err := evaluate(t.Context(), src, plugins, fake, typev1.Profile_PROFILE_DEVELOPMENT, nil, "")
+			if err != nil {
+				t.Fatalf("refused before its project was planned: %v", err)
+			}
+			bundled := slices.IndexFunc(out.Actions, func(a plan.Action) bool { return a.Label.Name == "bundled" })
+			if bundled < 0 {
+				t.Fatalf("no bundled action among %v", labels(out.Actions))
+			}
+			if needs := slices.Contains(out.Actions[bundled].Needs, c.needs); needs == c.waits {
+				t.Errorf("before planning, the catalog's action needs %v: want %v needed %v", out.Actions[bundled].Needs, c.needs, !c.waits)
+			}
+		})
+	}
+}
+
+// An entity depends on the entity whose project a catalog file's action
+// of it reads what of, though no action of that project answers it: a
+// project whose Plan is still to be made, or one a query lists whose
+// evaluation failed, whose Plan never was. The control: an entity whose
+// action reads nothing of it depends on nothing.
+func TestAnEntityDependsOnWhatItsCatalogReadsThoughNoPlanDeclaredIt(t *testing.T) {
+	app, web := entity.Ref{Kind: "component", Namespace: "frontseat", Name: "app"}, entity.Ref{Kind: "component", Namespace: "frontseat", Name: "web"}
+	entities := []record.Located{{Ref: app, Root: "app"}, {Ref: web, Root: "web"}}
+	reads := plan.Reference{Reference: model.Reference{Path: "app", Rest: "evaluating.compile", Written: "//app:evaluating.compile"}, File: "web/catalog-info.yaml"}
+	for name, c := range map[string]struct {
+		references []plan.Reference
+		want       map[entity.Ref][]entity.Ref
+	}{
+		"what its Plan would declare": {[]plan.Reference{reads}, map[entity.Ref][]entity.Ref{web: {app}}},
+		"the control: nothing of it":  {nil, map[entity.Ref][]entity.Ref{}},
+	} {
+		bundled := plan.Action{Label: model.Label{Path: "web", Plugin: "custom", Name: "bundled"}, References: c.references}
+		if got := dependsOn(nil, nil, entities, []plan.Action{bundled}); !maps.EqualFunc(got, c.want, slices.Equal) {
+			t.Errorf("%s: depends on %v, want %v", name, got, c.want)
 		}
 	}
 }
