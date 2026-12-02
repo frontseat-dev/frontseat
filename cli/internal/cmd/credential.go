@@ -92,7 +92,7 @@ var credentialListCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		listed, err := fs.Credentials().List(cmd.Context())
+		listed, err := frontseat.Collect(fs.Credentials().List(cmd.Context()))
 		if err != nil {
 			return err
 		}
