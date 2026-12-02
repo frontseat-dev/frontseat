@@ -371,7 +371,7 @@ func selected(tree source.Tree, action plan.Action, handed []schedule.Handed) []
 							kept[at] = held
 						}
 					})
-					out = append(out, schedule.Handed{From: each.From, Left: kept})
+					out = append(out, schedule.Handed{From: each.From, Left: kept, Placed: each.Placed})
 				}
 				continue
 			}
@@ -422,13 +422,17 @@ func (runner Runner) together(ctx context.Context, handed []schedule.Handed) (to
 	}
 	var several map[string]*sitting
 	origin := map[string]model.Label{}
+	// own are the places only what was handed where it was left, whole,
+	// put there: the bytes the action left there.
+	own := map[string]bool{}
 	for _, each := range handed {
 		for at, held := range each.Left {
 			there, both := together[at]
 			if !both {
-				together[at], origin[at] = held, each.From
+				together[at], origin[at], own[at] = held, each.From, !each.Placed
 				continue
 			}
+			own[at] = own[at] && !each.Placed
 			if several == nil {
 				several = map[string]*sitting{}
 			}
@@ -443,13 +447,13 @@ func (runner Runner) together(ctx context.Context, handed []schedule.Handed) (to
 		}
 	}
 	// What one action left beneath another place it left, however each
-	// was handed, is held by that place, unless another action left
-	// something else there too.
+	// was handed, is held by that place, where each was handed where it
+	// was left, whole, and no other action left something else there.
 	for at, from := range origin {
-		if place := several[at]; place != nil && len(place.all) > 1 {
+		if place := several[at]; !own[at] || place != nil && len(place.all) > 1 {
 			continue
 		}
-		if heldAbove(origin, from, at) {
+		if heldAbove(origin, own, from, at) {
 			delete(together, at)
 		}
 	}
@@ -690,10 +694,11 @@ func (runner Runner) deliver(ctx context.Context, events Events, snapshot *sourc
 }
 
 // heldAbove reports whether a directory above at is a place the action
-// from left, as origin says what left each place first.
-func heldAbove(origin map[string]model.Label, from model.Label, at string) bool {
+// from left, as origin says what left each place first, handed where it
+// was left, whole, as own says.
+func heldAbove(origin map[string]model.Label, own map[string]bool, from model.Label, at string) bool {
 	for above := path.Dir(at); above != "." && above != "/"; above = path.Dir(above) {
-		if left, held := origin[above]; held && left == from {
+		if left, held := origin[above]; held && left == from && own[above] {
 			return true
 		}
 	}
