@@ -311,16 +311,15 @@ impl Build {
                             });
                         }
                     }
-                    match run(&these) {
-                        // Not modelled: Frontseat itself builds every
-                        // member of a workspace, so a script that has the
-                        // manager build other packages (`pnpm -r build`)
-                        // is the tool's own way of doing what Frontseat
-                        // does, and runs no tool of this package; nor does
-                        // one of a pnpm workspace's root from a member, or
-                        // from no workspace, where pnpm refuses it.
-                        Some(Ran::Elsewhere | Ran::Root) => continue,
-                        _ => {}
+                    // Not modelled: Frontseat itself builds every
+                    // member of a workspace, so a script that has the
+                    // manager build other packages (`pnpm -r build`)
+                    // is the tool's own way of doing what Frontseat
+                    // does, and runs no tool of this package; nor does
+                    // one of a pnpm workspace's root from a member, or
+                    // from no workspace, where pnpm refuses it.
+                    if let Some(Ran::Elsewhere | Ran::Root) = run(&these) {
+                        continue;
                     }
                     if let Some(Ran::Script {
                         runner,
