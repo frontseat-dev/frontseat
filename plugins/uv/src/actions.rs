@@ -78,9 +78,10 @@ pub(super) fn read(
         .collect();
     let mut installed = fetched.clone();
     for member in members {
-        let manifest = join(&member.directory, "pyproject.toml");
+        let directory = literal(&member.directory);
+        let manifest = join(&directory, "pyproject.toml");
         let file = if member.built {
-            join(&member.directory, "**")
+            join(&directory, "**")
         } else {
             manifest.clone()
         };

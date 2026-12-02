@@ -338,6 +338,18 @@ snapshots:
   is-number@7.0.0: {}
 ";
 
+    /// Holds a lock to be refused by its reason at its line, never
+    /// repeating what is written there.
+    fn refused_at(lock: &str, reason: &str, line: i32) {
+        let refused = super::read("pnpm-lock.yaml", lock).expect_err(reason);
+        assert_eq!(
+            (refused.reason.as_str(), refused.line),
+            (reason, line),
+            "{refused:?}"
+        );
+        assert!(!refused.message.contains("secret"), "{refused:?}");
+    }
+
     /// A lock of what pnpm copies into an install, as pnpm 11 writes it:
     /// app injects lib and depends on a directory and a tarball by
     /// `file:`.
@@ -427,14 +439,7 @@ packages:
                 20,
             ),
         ] {
-            let changed = COPIED.replacen(from, to, 1);
-            let refused = super::read("pnpm-lock.yaml", &changed).expect_err(to);
-            assert_eq!(
-                (refused.reason.as_str(), refused.line),
-                (reason, line),
-                "{to}"
-            );
-            assert!(!refused.message.contains("secret"), "{refused:?}");
+            refused_at(&COPIED.replacen(from, to, 1), reason, line);
         }
     }
 
@@ -487,14 +492,7 @@ packages:
                 20,
             ),
         ] {
-            let lock = LOCK.replacen(from, to, 1);
-            let refused = super::read("pnpm-lock.yaml", &lock).expect_err(to);
-            assert_eq!(
-                (refused.reason.as_str(), refused.line),
-                (reason, line),
-                "{to}"
-            );
-            assert!(!refused.message.contains("secret"), "{refused:?}");
+            refused_at(&LOCK.replacen(from, to, 1), reason, line);
         }
         // A package npm's registry serves from a tarball of its own, over
         // https, is checked by its integrity as any other; one anywhere
