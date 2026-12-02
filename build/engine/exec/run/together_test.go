@@ -56,20 +56,7 @@ func TestWhatAnActionLeftBeneathAnotherPlaceOfItsOwnIsHeldByThatOne(t *testing.T
 		from("c", map[string]exec.Held{"web/lib": tree("lib")}),
 	}
 
-	together, clash, err := rs.together(t.Context(), handed)
-
-	if err != nil || clash != "" {
-		t.Fatal(clash, err)
-	}
-	want := map[string]exec.Held{"web/dist": tree("dist"), "web/distant": tree("distant"), "web/lib/types": tree("other"), "web/lib": tree("lib")}
-	if len(together) != len(want) {
-		t.Errorf("handed %v, want %v", together, want)
-	}
-	for at, held := range want {
-		if together[at] != held {
-			t.Errorf("handed %v at %s, want %v", together[at], at, held)
-		}
-	}
+	handedAs(t, rs, handed, map[string]exec.Held{"web/dist": tree("dist"), "web/distant": tree("distant"), "web/lib/types": tree("other"), "web/lib": tree("lib")})
 	if grid.asked != 0 {
 		t.Errorf("the grid was asked to put %v together, want nothing", grid.got)
 	}
@@ -113,11 +100,16 @@ func TestWhatAnActionLeftThatIsHandedElsewhereOrInPartIsNotHeldByAPlaceAboveIt(t
 		placed(map[string]exec.Held{"web/vendor": tree("vendor")}),
 		from("a", map[string]exec.Held{"web/vendor/types": tree("own")}),
 	}
+	handedAs(t, rs, handed, map[string]exec.Held{"web/dist": tree("dist"), "web/dist/types": tree("types"), "web/dist/gen/x.ts": file, "web/vendor": tree("vendor"), "web/vendor/types": tree("own")})
+}
+
+// handedAs holds what the runner puts together of handed to want.
+func handedAs(t *testing.T, rs *Runner, handed []schedule.Handed, want map[string]exec.Held) {
+	t.Helper()
 	together, clash, err := rs.together(t.Context(), handed)
 	if err != nil || clash != "" {
 		t.Fatal(clash, err)
 	}
-	want := map[string]exec.Held{"web/dist": tree("dist"), "web/dist/types": tree("types"), "web/dist/gen/x.ts": file, "web/vendor": tree("vendor"), "web/vendor/types": tree("own")}
 	if len(together) != len(want) {
 		t.Errorf("handed %v, want %v", together, want)
 	}
