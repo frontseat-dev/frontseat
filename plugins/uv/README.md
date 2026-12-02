@@ -72,7 +72,9 @@ not its source tree (pytest's README says when they do otherwise). The
 install reads what the fetch reads and, of each project uv builds, its
 whole directory and the files its manifest names beyond it, beneath the
 workspace's root: its `readme`, its `license` file and its
-`license-files`.
+`license-files`, a list or Hatch's table of `paths` and `globs`. A
+`license` of a string is an SPDX expression, no file, and a readme or a
+license that names a directory is refused as `invalid-manifest`.
 
 uv takes a lock in its cache and writes to it as it reads it, and an
 action is handed what another left to read, not to write. So the install
@@ -100,7 +102,7 @@ project beyond the workspace's root (`resolution-not-served`); a file a
 built project names beyond the workspace's root
 (`files-beyond-workspace-not-served`); and a version a build backend
 reads from version control (`setuptools-scm`, `hatch-vcs` and their
-kind), which no action is given (`version-control-not-served`); a
+kind, and pdm-backend's `source = "scm"`), which no action is given (`version-control-not-served`); a
 `setup_requires` in a built project's `setup.py` or `setup.cfg`, which
 only running the build reveals, so no fetch brings it
 (`setup-requires-not-served`); and a backend of the checkout's own
