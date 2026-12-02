@@ -47,12 +47,13 @@ the CLI does, for which projects there are and where each is written.
 
 A project's `outputPath`, or its `base` where it is written with parts,
 relative to the workspace, as the configuration `ng build` chooses says it
-(that of the profile, else the target's default), else the target's
+(that of the profile, else the target's default: of several,
+`production,staging`, the last that sets it, as `ng` applies them in
+turn), else the target's
 options, else `dist/<project>`, is its output: required for an
 application, where the CLI writes the browser's files beneath it, and
 optional for any other builder (a library's `ng-packagr`, a third
-party's), which says where it writes in files of its own. One written out of
-the package or into its `node_modules` is written and not kept. The test
+party's), which says where it writes in files of its own. The test
 leaves nothing; it passes or fails by the CLI's exit code. Vitest runs in
 CI: elsewhere it writes a snapshot that is not there and passes.
 
@@ -61,8 +62,12 @@ CI: elsewhere it writes a snapshot that is not there and passes.
 Refused `UNIMPLEMENTED` by name: tests in Karma, by its builder or by
 `"runner": "karma"`, since Karma needs a browser no worker has
 (`karma-not-served`); a `test` target of another builder, a third party's
-(`builder-not-served`); and a project whose name holds what no action's
-name may (`project-name-not-served`). An `angular.json` that is no JSON the
+(`builder-not-served`); a project whose name holds what no action's
+name may, or begins with `-`, which `ng` would read as an option, and two
+whose names would be one action's (`@acme/ui` and `acme/ui`), naming both
+(`project-name-not-served`); and an `outputPath` out of the package, at
+its own directory or in its `node_modules`, where nothing the build leaves
+would be kept (`output-outside-not-served`). An `angular.json` that is no JSON the
 CLI reads is refused as `invalid-json`. The actions require the package's
 own installation at its own root (`missing-installation`).
 
