@@ -502,6 +502,15 @@ fn a_packages_cdylib_examples_are_built_for_wasm_together() {
         .iter()
         .find(|a| a.name == "compile/wasm32-wasip1-examples")
         .expect("an action that builds the examples for wasm");
+    // The package's own compile is a piece of compile beside it, so that
+    // the label of the kind is both and each is pointed at alone.
+    let names: Vec<&str> = got.projects[0]
+        .actions
+        .iter()
+        .map(|a| a.name.as_str())
+        .filter(|name| name.starts_with("compile"))
+        .collect();
+    assert_eq!(names, ["compile/native", "compile/wasm32-wasip1-examples"]);
     assert!(examples
         .command
         .as_ref()
@@ -517,13 +526,17 @@ fn a_packages_cdylib_examples_are_built_for_wasm_together() {
             "target/wasm32-wasip1/release/examples/second.wasm"
         ]
     );
-    // The control: with the option unset, none.
-    assert!(analyze(&host, &wasm_context(false), "module")
-        .unwrap()
-        .projects[0]
+    // The control: with the option unset, none, and the package's own
+    // compile is the kind whole.
+    let unset = analyze(&host, &wasm_context(false), "module").unwrap();
+    assert!(unset.projects[0]
         .actions
         .iter()
-        .all(|a| a.name != "compile/wasm32-wasip1-examples"));
+        .all(|a| a.name != "compile/wasm32-wasip1-examples" && a.name != "compile/native"));
+    assert!(unset.projects[0]
+        .actions
+        .iter()
+        .any(|a| a.name == "compile"));
 }
 
 /// A dependency a package has only on some targets is one all the same:

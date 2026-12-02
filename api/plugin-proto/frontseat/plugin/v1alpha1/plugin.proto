@@ -544,7 +544,9 @@ message Action {
   // package, run, publish, generate (the Rust SDK's `kinds`). A run
   // asked for a kind is asked for every action of it, whole or a piece,
   // whichever plugin declared it, and the label that ends in a kind
-  // points at every piece of it of that project; no run is asked for an
+  // points at every action of it of that project, whole or a piece, so
+  // one named a kind whole beside pieces of it is pointed at alone by
+  // none: a plugin names it a piece too (compile/native); no run is asked for an
   // evaluation, which runs as its project is planned, and one asked for
   // the kind evaluate (--only evaluate) is refused by name: evaluate is a
   // kind so that every plugin names its evaluations alike, and what one

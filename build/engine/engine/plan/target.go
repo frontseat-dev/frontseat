@@ -112,20 +112,25 @@ func pointed(actions []Action, entities []record.Located, target string) ([]int,
 		// And the shards of one piece by the label the piece would have:
 		// a shard is named its piece, "@" and which shard it is.
 		whole, err := model.ParseLabel(target)
-		// Every piece of one kind of a project is pointed at together
+		// Every action of one kind of a project is pointed at together
 		// the same way, by the label of the kind: //app:go.generate is
-		// each generate/<what>, as //app:go.test is each test/<piece>.
+		// each generate/<what>, as //app:go.test is each test/<piece>,
+		// and an action named the kind whole beside them, so that a
+		// label means one thing whatever the project declares.
 		together := err == nil && !strings.Contains(whole.Name, "/")
 		shards := ""
 		if err == nil && strings.HasPrefix(whole.Name, "test/") && !strings.Contains(whole.Name, "@") {
 			shards = whole.Name + "@"
 		}
 		for i, action := range actions {
-			if action.Label.String() == target || slices.ContainsFunc(action.Also, func(as model.Label) bool { return as.String() == target }) {
-				return []int{i}, nil
-			}
-			if action.Label.Path == whole.Path && action.Label.Plugin == whole.Plugin && action.Built() &&
-				(together && kindOf(action.Label.Name) == whole.Name && action.Label.Name != whole.Name || shards != "" && strings.HasPrefix(action.Label.Name, shards)) {
+			named := func(as model.Label) bool { return as.String() == target }
+			if named(action.Label) || slices.ContainsFunc(action.Also, named) {
+				if !together {
+					return []int{i}, nil
+				}
+				pieces = append(pieces, i)
+			} else if action.Label.Path == whole.Path && action.Label.Plugin == whole.Plugin && action.Built() &&
+				(together && kindOf(action.Label.Name) == whole.Name || shards != "" && strings.HasPrefix(action.Label.Name, shards)) {
 				pieces = append(pieces, i)
 			}
 			labels = append(labels, action.Label.String())
