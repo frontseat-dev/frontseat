@@ -47,6 +47,9 @@ pub(crate) enum Vite<'a> {
     Serves,
     /// `vite optimize`, which builds nothing.
     Other,
+    /// Help, or the version where no command is named, which cac prints
+    /// in place of running any: by the option that asks for it.
+    Prints(&'static str),
 }
 
 /// What `words`, what a command gives `vite`, run, as cac reads them:
@@ -61,12 +64,20 @@ pub(crate) fn read(words: &[String]) -> Option<Vite<'_>> {
         return None;
     }
     let mut run = Vite::Serves;
-    for (names, flags) in COMMANDS {
-        let flags: Vec<&str> = GLOBAL_FLAGS.iter().chain(flags).copied().collect();
-        let (args, options) = mri(words, &flags);
+    let flags = |declared: &[&'static str]| -> Vec<&'static str> {
+        GLOBAL_FLAGS.iter().chain(declared).copied().collect()
+    };
+    // The dev server is the default command: its options are read where
+    // no command is matched.
+    let mut read = mri(words, &flags(COMMANDS[0].1)).1;
+    let mut matched = false;
+    for (names, declared) in COMMANDS {
+        let (args, options) = mri(words, &flags(declared));
         if !args.first().is_some_and(|first| names.contains(first)) {
             continue;
         }
+        matched = true;
+        read.clone_from(&options);
         run = match names[0] {
             "build" => Vite::Build {
                 args: args[1..].to_vec(),
@@ -78,6 +89,18 @@ pub(crate) fn read(words: &[String]) -> Option<Vite<'_>> {
             "optimize" => Vite::Other,
             _ => Vite::Serves,
         };
+    }
+    // cac prints help whatever the command, and the version where none
+    // was matched, the default's or none, and runs nothing.
+    let asked = |names: [&str; 2]| {
+        read.iter()
+            .any(|(name, given)| names.contains(name) && *given != Given::Flag(false))
+    };
+    if asked(["h", "help"]) {
+        return Some(Vite::Prints("--help"));
+    }
+    if !matched && asked(["v", "version"]) {
+        return Some(Vite::Prints("--version"));
     }
     Some(run)
 }
@@ -147,7 +170,8 @@ fn mri<'a>(words: &'a [String], flags: &[&str]) -> (Vec<&'a str>, Vec<(&'a str, 
 }
 
 /// An option's name as cac gives it to Vite: camelcased (`out-dir` is
-/// `outDir`) up to its first `.`.
+/// `outDir`) up to its first `.`, as cac's `/([a-z])-([a-z])/g` replaces:
+/// a letter that ends one match begins no other (`a-b-c` is `aB-c`).
 pub(crate) fn camelcase(name: &str) -> String {
     let (head, tail) = name
         .split_once('.')
@@ -156,11 +180,13 @@ pub(crate) fn camelcase(name: &str) -> String {
     let mut out = String::new();
     let mut at = 0;
     while at < chars.len() {
-        let lower = |c: Option<&char>| c.is_some_and(char::is_ascii_lowercase);
-        if chars[at] == '-' && at > 0 && lower(chars.get(at - 1)) && lower(chars.get(at + 1)) {
-            out.push(chars[at + 1].to_ascii_uppercase());
-            at += 2;
-            continue;
+        if let [first, '-', second, ..] = chars[at..] {
+            if first.is_ascii_lowercase() && second.is_ascii_lowercase() {
+                out.push(first);
+                out.push(second.to_ascii_uppercase());
+                at += 3;
+                continue;
+            }
         }
         out.push(chars[at]);
         at += 1;
@@ -170,6 +196,50 @@ pub(crate) fn camelcase(name: &str) -> String {
         out.push_str(tail);
     }
     out
+}
+
+/// Whether cac's mri reads a value as a number (`Number.isFinite(+val)`),
+/// which Vite is then given in its place: JavaScript's reading of a
+/// string as a number, of which none but a decimal, `0x`, `0o` or `0b`
+/// literal, or no word at all, is finite.
+pub(crate) fn numeric(value: &str) -> bool {
+    let value = value.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+    if value.is_empty() {
+        return true;
+    }
+    for (prefix, radix) in [("0x", 16), ("0o", 8), ("0b", 2)] {
+        if let Some(digits) = value
+            .get(..2)
+            .filter(|head| head.eq_ignore_ascii_case(prefix))
+            .and_then(|_| value.get(2..))
+        {
+            return !digits.is_empty()
+                && digits.chars().all(|c| c.is_digit(radix))
+                && digits
+                    .chars()
+                    .try_fold(0f64, |n, c| {
+                        let n = n * f64::from(radix) + f64::from(c.to_digit(radix)?);
+                        n.is_finite().then_some(n)
+                    })
+                    .is_some();
+        }
+    }
+    let unsigned = value.strip_prefix(['+', '-']).unwrap_or(value);
+    let (mantissa, exponent) = unsigned
+        .split_once(['e', 'E'])
+        .map_or((unsigned, None), |(mantissa, exponent)| {
+            (mantissa, Some(exponent))
+        });
+    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let digits = |part: &str| part.chars().all(|c| c.is_ascii_digit());
+    let decimal = (!whole.is_empty() || !fraction.is_empty())
+        && digits(whole)
+        && digits(fraction)
+        && exponent.is_none_or(|exponent| {
+            let exponent = exponent.strip_prefix(['+', '-']).unwrap_or(exponent);
+            !exponent.is_empty() && digits(exponent)
+        });
+    decimal && value.parse::<f64>().is_ok_and(f64::is_finite)
 }
 
 #[cfg(test)]
@@ -186,6 +256,7 @@ mod tests {
             Some(Vite::Build { .. }) => "build",
             Some(Vite::Serves) => "serves",
             Some(Vite::Other) => "other",
+            Some(Vite::Prints(option)) => option,
             None => "unread",
         }
     }
@@ -242,6 +313,9 @@ mod tests {
             assert_eq!(runs(line), "serves", "vite {line}");
         }
         assert_eq!(runs("optimize"), "other");
+        assert_eq!(runs("-v"), "--version");
+        assert_eq!(runs("--help=x build"), "--help");
+        assert_eq!(runs("--no-help build"), "build");
         assert_eq!(runs("--force optimize"), "other");
     }
 
@@ -284,5 +358,9 @@ mod tests {
         assert_eq!(camelcase("empty-out-dir"), "emptyOutDir");
         assert_eq!(camelcase("out-Dir"), "out-Dir");
         assert_eq!(camelcase("env.some-thing"), "env.some-thing");
+        // cac's /([a-z])-([a-z])/g takes a letter once: of `a-b-c` the
+        // `b` that ends one match begins no other.
+        assert_eq!(camelcase("a-b-c"), "aB-c");
+        assert_eq!(camelcase("out-dir-x"), "outDirX");
     }
 }
