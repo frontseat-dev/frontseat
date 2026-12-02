@@ -179,7 +179,10 @@ type callKey struct{}
 // module's function that gives memory, which an answer is written into,
 // and the stacks the module's functions are called on: the call's own
 // (stack), and that of what the host gives the module while it runs
-// (given), which is called while the call's own is in use.
+// (given), which is called while the call's own is in use. What the
+// module asks the host and is answered, and the bytes an answer is
+// written as, are the call's own too, made anew by each import: the
+// module asks one at a time.
 type callState struct {
 	source Source
 	reads  []Read
@@ -187,6 +190,12 @@ type callState struct {
 	alloc  api.Function
 	stack  [2]uint64
 	given  [1]uint64
+
+	readRequest  pluginv1.ReadRequest
+	readResponse pluginv1.ReadResponse
+	globRequest  pluginv1.GlobRequest
+	globResponse pluginv1.GlobResponse
+	answer       []byte
 }
 
 // readsAtFirst is how many reads a call is given room for when it reads
@@ -210,7 +219,7 @@ var errNoSource = errors.New("the plugin read the repository in a call that is g
 // imports of the module "frontseat".
 func serveImports(ctx context.Context, rt wazero.Runtime) error {
 	b := rt.NewHostModuleBuilder("frontseat")
-	serve := func(name string, request func() proto.Message, answer func(context.Context, *callState, proto.Message) (proto.Message, error)) {
+	serve := func(name string, request func(*callState) proto.Message, answer func(context.Context, *callState, proto.Message) (proto.Message, error)) {
 		b.NewFunctionBuilder().WithGoModuleFunction(api.GoModuleFunc(func(ctx context.Context, m api.Module, stack []uint64) {
 			ptr, size := uint32(stack[0]), uint32(stack[1])
 			stack[0] = 0
@@ -227,7 +236,7 @@ func serveImports(ctx context.Context, rt wazero.Runtime) error {
 				state.err = errors.New("the plugin asked from outside its memory")
 				return
 			}
-			req := request()
+			req := request(state)
 			if state.err = proto.Unmarshal(raw, req); state.err != nil {
 				return
 			}
@@ -236,11 +245,12 @@ func serveImports(ctx context.Context, rt wazero.Runtime) error {
 				state.err = err
 				return
 			}
-			out, err := proto.Marshal(resp)
+			out, err := proto.MarshalOptions{}.MarshalAppend(state.answer[:0], resp)
 			if err != nil {
 				state.err = err
 				return
 			}
+			state.answer = out
 			if len(out) == 0 {
 				return
 			}
@@ -259,7 +269,7 @@ func serveImports(ctx context.Context, rt wazero.Runtime) error {
 		}), []api.ValueType{api.ValueTypeI32, api.ValueTypeI32}, []api.ValueType{api.ValueTypeI64}).Export(name)
 	}
 
-	serve("read", func() proto.Message { return &pluginv1.ReadRequest{} },
+	serve("read", func(s *callState) proto.Message { return &s.readRequest },
 		func(ctx context.Context, s *callState, m proto.Message) (proto.Message, error) {
 			req := m.(*pluginv1.ReadRequest)
 			most := int(req.GetMostBytes())
@@ -276,12 +286,16 @@ func serveImports(ctx context.Context, rt wazero.Runtime) error {
 			s.record("read", req.GetPath(), content, found)
 			// What is larger than the plugin takes is said to be, and not
 			// copied into the module, whose memory it could fill.
+			answer := &s.readResponse
+			answer.Reset()
 			if len(content) > most {
-				return &pluginv1.ReadResponse{Found: true, TooLarge: true}, nil
+				answer.Found, answer.TooLarge = true, true
+				return answer, nil
 			}
-			return &pluginv1.ReadResponse{Found: found, Content: content}, nil
+			answer.Found, answer.Content = found, content
+			return answer, nil
 		})
-	serve("glob", func() proto.Message { return &pluginv1.GlobRequest{} },
+	serve("glob", func(s *callState) proto.Message { return &s.globRequest },
 		func(ctx context.Context, s *callState, m proto.Message) (proto.Message, error) {
 			req := m.(*pluginv1.GlobRequest)
 			if req.GetDirectory() != "" && !pattern.Local(req.GetDirectory()) {
@@ -294,7 +308,10 @@ func serveImports(ctx context.Context, rt wazero.Runtime) error {
 				return nil, err
 			}
 			s.note(globbed(req.GetDirectory(), strings.Join(req.GetPatterns(), between), paths))
-			return &pluginv1.GlobResponse{Paths: paths}, nil
+			answer := &s.globResponse
+			answer.Reset()
+			answer.Paths = paths
+			return answer, nil
 		})
 	_, err := b.Instantiate(ctx)
 	return err
