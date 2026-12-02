@@ -67,6 +67,7 @@ const NPMRC_UNSERVED: [&str; 7] = [
 /// installed into the store, among them.
 fn unserved(name: &str, value: Option<&str>) -> bool {
     UNSERVED.contains(&name)
+        || name.starts_with("nodeMirror")
         || (name == "nodeLinker" && value == Some("pnp"))
         || (name == "enableGlobalVirtualStore" && value == Some("true"))
 }
@@ -91,22 +92,36 @@ fn camel(key: &str) -> String {
 
 /// Holds an `.npmrc` to what the plugin serves: no registry, credential,
 /// proxy, certificate or place of the store or of what is installed, and
-/// no pnpmfile, by any setting's name, its value never repeated.
+/// no pnpmfile, by any setting's name, its value never repeated. It is
+/// read as npm's `ini` reads it, after its byte-order mark: lines split
+/// at any run of carriage returns and line feeds, a line that starts with
+/// `;` or `#` a comment, a key and a value each unquoted, or cut at an
+/// inline comment; a section's keys are held as any. A key that names a
+/// variable may become any setting, and is refused.
 fn npmrc(text: &[u8], path: &str) -> Result<(), Error> {
     let text = String::from_utf8_lossy(text);
-    for line in text.lines() {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    for line in text.split(['\r', '\n']) {
         let line = line.trim();
-        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+        if line.is_empty()
+            || line.starts_with('#')
+            || line.starts_with(';')
+            || line.starts_with('[')
+        {
             continue;
         }
-        let (key, value) = line.split_once('=').unwrap_or((line, "true"));
-        let key = key.trim();
+        let (key, value) = match line.split_once('=') {
+            Some((key, value)) => (unquoted(key), unquoted(value)),
+            None => (unquoted(line), "true".to_string()),
+        };
+        let key = key.strip_suffix("[]").unwrap_or(&key);
         let name = camel(key);
         if key.starts_with("//")
             || key.starts_with('@')
             || key.starts_with('_')
+            || key.contains("${")
             || NPMRC_UNSERVED.contains(&name.as_str())
-            || unserved(&name, Some(value.trim()))
+            || unserved(&name, Some(&value))
         {
             return Err(Error::not_served(
                 "npmrc",
@@ -117,6 +132,41 @@ fn npmrc(text: &[u8], path: &str) -> Result<(), Error> {
         }
     }
     Ok(())
+}
+
+/// A key or a value of an `.npmrc` as npm's `ini` reads it (`unsafe`):
+/// trimmed; quoted, its quotes dropped and a double-quoted one read as a
+/// JSON string; else cut at the first `;` or `#` no backslash escapes.
+fn unquoted(raw: &str) -> String {
+    let raw = raw.trim();
+    let quoted = |q: char| raw.len() >= 2 && raw.starts_with(q) && raw.ends_with(q);
+    if quoted('\'') {
+        return raw[1..raw.len() - 1].to_string();
+    }
+    if quoted('"') {
+        return serde_json::from_str::<String>(raw).unwrap_or_else(|_| raw.to_string());
+    }
+    let mut out = String::with_capacity(raw.len());
+    let mut escaped = false;
+    for c in raw.chars() {
+        if escaped {
+            if !matches!(c, '\\' | ';' | '#') {
+                out.push('\\');
+            }
+            out.push(c);
+            escaped = false;
+        } else if matches!(c, ';' | '#') {
+            break;
+        } else if c == '\\' {
+            escaped = true;
+        } else {
+            out.push(c);
+        }
+    }
+    if escaped {
+        out.push('\\');
+    }
+    out.trim().to_string()
 }
 
 /// A file a setting names, relative to the workspace's root, refused
@@ -135,8 +185,23 @@ fn beneath_root(file: &str, path: &str) -> Result<String, Error> {
 /// The settings of `pnpm-workspace.yaml` that change where pnpm fetches
 /// from, how it is let through or who it says it is, or where the store
 /// and what it installs are: not served, since a fetch reaches npm's
-/// registry alone, as itself, and the install leaves `node_modules`.
-const UNSERVED: [&str; 14] = [
+/// registry alone, as itself, and the install leaves `node_modules`. The
+/// registry is held on the command line too, which wins over every file;
+/// these are what that cannot hold: what a proxy or an address of this
+/// machine lets through, a Node pnpm would fetch and run itself
+/// (`useNodeVersion`, `nodeMirror:*`, `executionEnv`), and what pnpm loads
+/// or reads from a file or a package no action is given (`globalPnpmfile`,
+/// `configDependencies`, `onlyBuiltDependenciesFile`). A setting the plugin
+/// does not know is let through: refusing every one would refuse what
+/// pnpm serves.
+const UNSERVED: [&str; 21] = [
+    "proxy",
+    "localAddress",
+    "useNodeVersion",
+    "executionEnv",
+    "globalPnpmfile",
+    "configDependencies",
+    "onlyBuiltDependenciesFile",
     "registry",
     "registries",
     "httpProxy",

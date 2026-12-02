@@ -27,8 +27,8 @@ install in `web/` are:
 
 | Action | What it does |
 |---|---|
-| `//web:pnpm.fetch` | `pnpm fetch`, from npm's registry; retains only pnpm's store and cache, `.pnpm-store/` and `.pnpm-cache/` |
-| `//web:pnpm.install` | `pnpm install --offline --frozen-lockfile` from that store; retains `node_modules/`, the root's and each package's |
+| `//web:pnpm.fetch` | `pnpm fetch --ignore-pnpmfile --config.registry=https://registry.npmjs.org/`, from npm's registry; retains only pnpm's store and cache, `.pnpm-store/` and `.pnpm-cache/` |
+| `//web:pnpm.install` | `pnpm install --offline --frozen-lockfile --config.registry=https://registry.npmjs.org/` from that store; retains `node_modules/`, the root's and each package's |
 
 The install provides `javascript-install:<name>` with the root's
 `node_modules/` and each package's, as the Yarn plugin provides a Yarn
@@ -44,8 +44,9 @@ in the install's own directory (`--store-dir`, `--cache-dir`). A
 to another. The fetch reads the lock alone, checks every archive against
 its integrity and runs nothing, neither a dependency's code nor the
 workspace's pnpmfile (`--ignore-pnpmfile`), so no code runs with a
-network; it fetches from npm's registry, which a pnpm lock does not name
-and pnpm reaches where nothing names another. The install runs offline from the
+network; it fetches from npm's registry, which a pnpm lock does not name, and
+which every action is held to on its command line
+(`--config.registry`), since that wins over every file pnpm reads. The install runs offline from the
 store, refuses a lock that no longer matches the manifests
 (`--frozen-lockfile`), and builds what pnpm builds, started by the pinned
 Node so that node-gyp is told that Node's headers (`npm_config_nodedir`)
@@ -71,11 +72,19 @@ What pnpm reads and the plugin does not build yet is refused
 `UNIMPLEMENTED`, each by its own reason, and never repeats a setting's
 value: a setting of `pnpm-workspace.yaml` that changes where pnpm fetches
 from or how, or where the store and what it installs are: a registry, a
-proxy, a certificate, `storeDir`, `virtualStoreDir`, `modulesDir`,
-`cacheDir`, a Plug'n'Play install (`nodeLinker: pnp`) and the global
-virtual store (`enableGlobalVirtualStore: true`) (`settings-not-served`);
-the same in an `.npmrc`, and a credential, a scoped registry or a
-pnpmfile there (`npmrc-not-served`); a patch or a pnpmfile beyond the
+proxy (`proxy`, `httpProxy`, `httpsProxy`, `noProxy`), an address of
+this machine (`localAddress`), a certificate, `storeDir`,
+`virtualStoreDir`, `modulesDir`, `cacheDir`, a Plug'n'Play install
+(`nodeLinker: pnp`) and the global virtual store
+(`enableGlobalVirtualStore: true`); a Node pnpm would fetch and run
+itself (`useNodeVersion`, `nodeMirror:*`, `executionEnv`); and what pnpm
+loads or reads from a file or a package no action is given
+(`globalPnpmfile`, `configDependencies`, `onlyBuiltDependenciesFile`)
+(`settings-not-served`); the same in an `.npmrc`, and a credential, a
+scoped registry, a key of a variable (`${…}`) or a pnpmfile there
+(`npmrc-not-served`), the `.npmrc` read as npm's `ini` reads it (lines
+split at any carriage return or line feed, a byte-order mark dropped,
+keys and values unquoted and cut at an inline comment); a patch or a pnpmfile beyond the
 workspace's root (`files-beyond-workspace-not-served`); the root's
 `pnpm:devPreinstall` and a `preinstall`, `install`, `postinstall` or
 `prepare` script of a package of the workspace
@@ -90,6 +99,12 @@ lock in its store (`pnpm-store-operation-locks`), which is not
 understood yet; a pin with no major as `inexact-pnpm`; and an
 unpinned pnpm as `unpinned-tool`. A refusal of the lock names its line and never repeats
 what is written there.
+
+Where pnpm sends what it asks for is held by what is pinned on the
+command line, the registry, which no file can change; the settings
+refused by name are those pinning cannot hold, and those that change
+what is installed or run. A setting the plugin does not know is let
+through: refusing every one would refuse what pnpm serves.
 
 The lock is read line by line, in the layout pnpm writes, rather than as
 a YAML document: a large workspace's lock holds more than the SDK reads

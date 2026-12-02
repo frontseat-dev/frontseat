@@ -69,6 +69,7 @@ mod tests {
                 "pnpm",
                 "fetch",
                 "--ignore-pnpmfile",
+                "--config.registry=https://registry.npmjs.org/",
                 "--store-dir",
                 ".pnpm-store",
                 "--cache-dir",
@@ -84,6 +85,7 @@ mod tests {
                 "install",
                 "--offline",
                 "--frozen-lockfile",
+                "--config.registry=https://registry.npmjs.org/",
                 "--store-dir",
                 ".pnpm-store",
                 "--cache-dir",
@@ -367,6 +369,14 @@ mod tests {
             "cacheDir: x",
             "nodeLinker: pnp",
             "enableGlobalVirtualStore: true",
+            "proxy: http://example.com",
+            "localAddress: 10.0.0.1",
+            "useNodeVersion: 20.0.0",
+            "nodeMirror:release: https://example.com/",
+            "executionEnv: {}",
+            "globalPnpmfile: x.cjs",
+            "configDependencies: {}",
+            "onlyBuiltDependenciesFile: x.json",
         ] {
             let refused = analyzed(settings(setting), &["js"]).refused("settings-not-served");
             assert!(!refused.message.contains("example"), "{refused:?}");
@@ -389,6 +399,22 @@ mod tests {
             "node-linker=pnp\n",
             "enable-global-virtual-store=true\n",
             "pnpmfile=config/hooks.cjs\n",
+            "proxy=http://example.com\n",
+            "local-address=10.0.0.1\n",
+            "use-node-version=20.0.0\n",
+            "node-mirror:release=https://example.com/\n",
+            "only-built-dependencies-file=x.json\n",
+            // As npm's ini reads it: a lone carriage return ends a line,
+            // a key's quotes are dropped, as are a byte-order mark and a
+            // value's inline comment; a key of a variable may be any.
+            "auto-install-peers=false\rregistry=https://example.com/\n",
+            "\"registry\"=https://example.com/\n",
+            "\"\\u0072egistry\"=https://example.com/\n",
+            "'registry'=https://example.com/\n",
+            "\u{feff}registry=https://example.com/\n",
+            "node-linker=pnp ; plug'n'play\n",
+            "node-linker=pnp#\n",
+            "${KEY}=https://example.com/\n",
         ] {
             let refused =
                 analyzed(workspace().with("js/.npmrc", npmrc), &["js"]).refused("npmrc-not-served");
@@ -397,7 +423,7 @@ mod tests {
         analyzed(
             workspace().with(
                 "js/.npmrc",
-                "# resolving\nauto-install-peers=false\n; and\nnode-linker = hoisted\n",
+                "\u{feff}# resolving\r\nauto-install-peers=false\n; and\nnode-linker = hoisted ; flat\n",
             ),
             &["js"],
         )
