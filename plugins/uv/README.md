@@ -28,8 +28,8 @@ everything beneath `node_modules` and `.venv`. The actions of a workspace in `py
 
 | Action | What it does |
 |---|---|
-| `//py:uv.fetch` | `uv sync --locked --all-packages --python python --no-python-downloads`, with the network; retains only uv's cache, `~/.cache/uv/` |
-| `//py:uv.install` | `uv sync --locked --all-packages --offline --python python --no-python-downloads` from a copy of that cache; retains `.venv/` |
+| `//py:uv.fetch` | `uv run --no-project --python python --no-python-downloads --with=<each build requirement> -- uv sync --locked --all-packages --no-install-workspace --active`, with the network; retains only uv's cache, `~/.cache/uv/` |
+| `//py:uv.install` | `uv sync --locked --all-packages --python python --no-python-downloads --offline --no-editable` from a copy of that cache; retains `.venv/` |
 
 The workspace provides `python-install:<name>` with `.venv/`, named by its
 root's `[project]`, or, where the root is no project, by its directory
@@ -43,22 +43,36 @@ Every project of the workspace is installed, each with its default
 dependency groups (`--all-packages`), so that each project's tests find
 what they need in the one environment.
 `--locked` refuses a lock the manifests no longer match, as a developer's
-`uv sync --locked` does. The fetch is uv's own sync: it downloads every
-archive the lock names, checking each against the lock's sha256, and
-builds what uv builds, the workspace's own projects among them, with the
-build backends their `[build-system]` names. uv locks no build backend,
-so the fetch resolves each when it runs, with the network, as uv does
-for a developer; the install builds again from the cache alone, with no
-network. An action reads the workspace's manifest and lock, the
+`uv sync --locked` does.
+
+The fetch brings everything the install needs, and runs nothing of the
+checkout. It syncs every package the lock names of PyPI, checking each
+archive against the lock's sha256, and none of the workspace's own
+projects (`--no-install-workspace`), which are built from their
+sources. It syncs them into a throwaway environment that `uv run` makes
+of what those projects are built with (`--with=`): each built project's
+`[build-system].requires` (setuptools, as PEP 517 says, where it names
+none), and what `extra-build-dependencies` adds and
+`build-constraint-dependencies` holds them to. That brings the build
+backends into the cache too. uv locks no build backend, so they are
+resolved unlocked, at the newest version each requirement allows when
+the fetch runs, as uv resolves them for a developer, and as Pants and
+moon leave them. The fetch reads the workspace's manifest and lock, the
 `.python-version` and `uv.toml` beside them where they are, and each
-project of the workspace: the whole directory of one uv builds, the
-manifest of a virtual one, and the files a built project's manifest
-names beyond its directory, beneath the workspace's root: its `readme`,
-its `license` file and its `license-files`. So a change to a project's source fetches and
-installs again. The environment it leaves may differ then: uv records,
-beside an editable project, a key of its `src` directory's creation time
-or inode (`uv_cache.json`), which differs each time a worker lays the
-directory out.
+project's `pyproject.toml`, and nothing else. So an edit of a project's
+source installs again and fetches nothing; a change to the lock, a
+manifest or a setting fetches again.
+
+The install builds the workspace's projects from the cache alone, with
+no network, into wheels (`--no-editable`), and installs them. A wheel's
+build needs no more than its backend's static requirements: an editable
+build of hatchling's would add `editables`, which only running the
+backend reveals. So each project's tests import what the project ships,
+not its source tree (pytest's README says when they do otherwise). The
+install reads what the fetch reads and, of each project uv builds, its
+whole directory and the files its manifest names beyond it, beneath the
+workspace's root: its `readme`, its `license` file and its
+`license-files`.
 
 uv takes a lock in its cache and writes to it as it reads it, and an
 action is handed what another left to read, not to write. So the install
@@ -86,10 +100,22 @@ project beyond the workspace's root (`resolution-not-served`); a file a
 built project names beyond the workspace's root
 (`files-beyond-workspace-not-served`); and a version a build backend
 reads from version control (`setuptools-scm`, `hatch-vcs` and their
-kind), which no action is given (`version-control-not-served`). A
+kind), which no action is given (`version-control-not-served`); a
+`setup_requires` in a built project's `setup.py` or `setup.cfg`, which
+only running the build reveals, so no fetch brings it
+(`setup-requires-not-served`); and a backend of the checkout's own
+(`backend-path`), which would run the checkout's code
+(`in-tree-backend-not-served`). A
 lock of another version than 1, a package with no source, and an archive
 with no address or no sha256 are refused as `invalid-lock`; an unpinned
 uv or Python as `unpinned-tool`.
+
+Not held: two projects whose build requirements no one version
+satisfies fail the fetch, by uv's own words, since the fetch resolves
+them together; a backend whose wheel build asks for more than its
+static requirements (scikit-build-core's cmake or ninja where the
+worker has none, setuptools older than 70.1, which asks for `wheel`)
+fails the offline install, naming what is not in the cache.
 
 Not served yet: private indexes. Tests are run by a framework's plugin
 over the install, as pytest's runs them.

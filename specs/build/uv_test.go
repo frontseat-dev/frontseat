@@ -8,7 +8,8 @@ import (
 )
 
 // uv / A workspace is installed offline from what its fetch kept, as one
-// project, and a file none of its projects holds runs nothing again.
+// project; a file none of its projects holds runs nothing again, and an
+// edit of a project's source installs again and fetches nothing.
 func TestAUvWorkspaceIsInstalledOfflineFromWhatItsFetchKept(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
@@ -35,11 +36,19 @@ func TestAUvWorkspaceIsInstalledOfflineFromWhatItsFetchKept(t *testing.T) {
 	unrelated := workspace.build(of(install)).succeeded()
 	spec.Expect(unrelated.ranOnAWorker()).To(BeZero(), unrelated.diagnostics())
 
-	// The control: an editable project's source changed, the install runs
-	// again, since uv builds the project from its directory.
+	// A project's source changed: the install runs again, since uv builds
+	// the project from its directory, and the fetch, which reads the
+	// manifests and the lock alone, does not.
 	workspace.write("packages/hlib/src/hlib/__init__.py", workspace.file("packages/hlib/src/hlib/__init__.py")+"\nWORD = \""+nonce(spec)+"\"\n")
 	edited := workspace.build(of(install)).succeeded()
 	spec.Expect(edited.cameFrom(install)).To(Equal("executed"), edited.diagnostics())
+	spec.Expect(edited.cameFrom(fetch)).NotTo(Equal("executed"), edited.diagnostics())
+
+	// The control: the lock changed, by a comment uv reads past, and the
+	// fetch runs again.
+	workspace.write("uv.lock", workspace.file("uv.lock")+"\n# "+nonce(spec)+"\n")
+	locked := workspace.build(of(install)).succeeded()
+	spec.Expect(locked.cameFrom(fetch)).To(Equal("executed"), locked.diagnostics())
 
 	// A manifest the lock no longer matches is refused by uv, as a
 	// developer's `uv sync --locked` refuses it, and nothing is installed.

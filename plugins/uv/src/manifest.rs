@@ -2,8 +2,10 @@
 //! plugin holds to what the fetch may reach and to what the actions are
 //! given: an index or a source other than PyPI, a requirement of an
 //! address, a file a project's build reads beyond its directory, and a
-//! version read from version control. What a refusal says never repeats
-//! what is written there.
+//! version read from version control, and a build requirement a
+//! `setup.py` or `setup.cfg` adds; and what the fetch brings for the
+//! install to build the workspace's projects with. What a refusal says
+//! never repeats what is written there.
 
 use crate::lock::Member;
 use frontseat_plugin::prelude::*;
@@ -35,6 +37,8 @@ pub(super) struct Project {
 struct BuildSystem {
     #[serde(default)]
     requires: Vec<String>,
+    #[serde(rename = "backend-path")]
+    backend_path: Option<Value>,
 }
 
 const HELP: &str = "Fetch from PyPI alone: leave other indexes, addresses and git repositories out of pyproject.toml and uv.toml.";
@@ -66,25 +70,44 @@ const VERSIONED: [&str; 8] = [
     "vcs-versioning",
 ];
 
+/// The build backend uv builds a project with that names none, as PEP 517
+/// says a frontend does.
+const LEGACY: &str = "setuptools>=40.8.0";
+
+/// What the workspace's manifests say that the actions need beyond them.
+#[derive(Default)]
+pub(super) struct Held {
+    /// The files beyond a built project's directory that its build reads,
+    /// each relative to the workspace's root.
+    pub(super) beyond: Vec<String>,
+    /// What the projects uv builds are built with: each one's
+    /// `[build-system].requires`, and what uv's settings add to them or
+    /// hold them to, which the fetch brings into the cache for the
+    /// install to build with offline.
+    pub(super) building: Vec<String>,
+}
+
 /// Holds uv's settings at the workspace's root (its manifest's
 /// `[tool.uv]` and `uv.toml`) and each of its projects' manifests to what
-/// the fetch may reach and what a build is given, and returns the files
-/// beyond a built project's directory that its build reads, each relative
-/// to the workspace's root.
+/// the fetch may reach and what a build is given, and returns what the
+/// actions need beyond the manifests. `present` is the `setup.py`s and
+/// `setup.cfg`s of the projects uv builds that are there, relative to the
+/// repository.
 pub(super) fn held(
     repo: &Repository,
     root: &str,
     manifest: &Manifest,
     configured: bool,
+    present: &[String],
     members: &[Member],
-) -> Result<Vec<String>, Error> {
+) -> Result<Held, Error> {
+    let mut held = Held::default();
     if configured {
         let path = join(root, "uv.toml");
         if let Some(settings) = repo.toml_table(&path)? {
-            uv(&settings, &path)?;
+            uv(&settings, &path, &mut held.building)?;
         }
     }
-    let mut read = Vec::new();
     for member in members {
         let path = join(&join(root, &member.directory), "pyproject.toml");
         let owned;
@@ -103,19 +126,33 @@ pub(super) fn held(
             .and_then(|tool| tool.get("uv"))
             .and_then(Value::as_table)
         {
-            uv(settings, &path)?;
+            uv(settings, &path, &mut held.building)?;
         }
         if member.built {
-            built(manifest, &member.directory, &path, &mut read)?;
+            built(
+                repo,
+                root,
+                present,
+                manifest,
+                &member.directory,
+                &path,
+                &mut held,
+            )?;
         }
     }
-    read.sort();
-    read.dedup();
-    Ok(read)
+    held.beyond.sort();
+    held.beyond.dedup();
+    held.building.sort();
+    held.building.dedup();
+    Ok(held)
 }
 
-/// Holds uv's settings, a `[tool.uv]` or a `uv.toml`, to PyPI alone.
-fn uv(settings: &Table, path: &str) -> Result<(), Error> {
+/// Holds uv's settings, a `[tool.uv]` or a `uv.toml`, to PyPI alone, and
+/// adds what they add to a build's requirements (`extra-build-dependencies`)
+/// or hold them to (`build-constraint-dependencies`): fetched as
+/// requirements beside the backends, each of which a constraint then
+/// leaves at a version it allows.
+fn uv(settings: &Table, path: &str, building: &mut Vec<String>) -> Result<(), Error> {
     if let Some(setting) = INDEXES.iter().find(|name| settings.contains_key(**name)) {
         return Err(Error::not_served(
             "registry",
@@ -136,6 +173,7 @@ fn uv(settings: &Table, path: &str) -> Result<(), Error> {
         );
     for requirements in build {
         direct(strings(requirements), path)?;
+        building.extend(strings(requirements).map(String::from));
     }
     for source in settings
         .get("sources")
@@ -209,16 +247,22 @@ fn named(requirement: &str) -> String {
         .collect()
 }
 
-/// Holds a project uv builds: its build requirements to no address and
-/// no version read from version control, which its action is not given;
-/// and adds each file its manifest names beyond its directory (a readme,
-/// a license, a license's files), refusing one beyond the workspace's
-/// root, where no action of the workspace is given it.
+/// Holds a project uv builds: its build requirements to no address, no
+/// version read from version control, which its action is not given, and
+/// none a `setup.py` or `setup.cfg` adds (`setup_requires`), which only
+/// running the build reveals and so no fetch brings; adds its build
+/// requirements to what the fetch brings, and each file its manifest
+/// names beyond its directory (a readme, a license, a license's files),
+/// refusing one beyond the workspace's root, where no action of the
+/// workspace is given it.
 fn built(
+    repo: &Repository,
+    root: &str,
+    present: &[String],
     manifest: &Manifest,
     directory: &str,
     path: &str,
-    read: &mut Vec<String>,
+    held: &mut Held,
 ) -> Result<(), Error> {
     let requires = manifest
         .build_system
@@ -226,6 +270,39 @@ fn built(
         .map(|system| system.requires.as_slice())
         .unwrap_or_default();
     direct(requires.iter().map(String::as_str), path)?;
+    if manifest
+        .build_system
+        .as_ref()
+        .is_some_and(|system| system.backend_path.is_some())
+    {
+        return Err(Error::not_served(
+            "in-tree-backend",
+            "the project is built by a backend of the checkout's own (backend-path), which is not served",
+        )
+        .at(path)
+        .help("Build the project with a backend of PyPI, named in [build-system].requires."));
+    }
+    match &manifest.build_system {
+        Some(_) => held.building.extend(requires.iter().cloned()),
+        None => held.building.push(LEGACY.into()),
+    }
+    for setup in ["setup.py", "setup.cfg"] {
+        let file = join(&join(root, directory), setup);
+        if !present.contains(&file) {
+            continue;
+        }
+        if repo
+            .read(&file)?
+            .is_some_and(|text| text.windows(14).any(|w| w == b"setup_requires"))
+        {
+            return Err(Error::not_served(
+                "setup-requires",
+                "the project's setup_requires are known only as it is built, so the fetch cannot bring them for the offline install",
+            )
+            .at(file)
+            .help("Name what the project is built with in its pyproject.toml's [build-system].requires."));
+        }
+    }
     let Some(project) = manifest.project.as_ref() else {
         return Ok(());
     };
@@ -263,7 +340,7 @@ fn built(
             .help("Keep the files a project names in its pyproject.toml beneath the workspace's root."));
         };
         if beneath(directory, &at).is_none() {
-            read.push(at);
+            held.beyond.push(at);
         }
     }
     Ok(())

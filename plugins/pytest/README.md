@@ -37,6 +37,16 @@ pytest walks as it collects is what it touches, so a workspace whose
 tests are beneath a few directories says so (`testpaths`), and a change
 elsewhere runs nothing again.
 
+The install builds the workspace's projects into wheels, so a test
+imports what a project ships, from the environment, and not its source
+tree, under pytest's default import mode (`prepend`), wherever the
+project keeps its package (`src/` or beside its manifest), when its
+tests are in a directory of their own with no `__init__.py`, as
+`tests/`. A test inside the package, in a directory with an
+`__init__.py` up to the package's, imports the source tree instead,
+since pytest puts the directory above the package first on the path,
+as it does for a developer.
+
 pytest owns discovery, its configuration (`[tool.pytest.ini_options]`,
 `pytest.ini`), conftest files and fixtures. Python runs only on the
 worker. pytest's exit status decides the outcome: one that collected no

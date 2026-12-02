@@ -81,19 +81,17 @@ func uvSource() files {
 
 func uvFixture() conformance.Fixture {
 	context := uvContext()
-	sync := func(offline bool) *pluginv1.Command {
-		arguments := []string{"uv", "sync", "--locked", "--all-packages"}
-		if offline {
-			// Offline, uv is started by the pinned Python, which copies
-			// the handed cache into the action's own temporary directory.
-			arguments = append([]string{"python", "-c", uvLaunch}, append(arguments, "--offline")...)
-		}
-		return &pluginv1.Command{Arguments: append(arguments, "--python", "python", "--no-python-downloads")}
-	}
-	read := []*pluginv1.Input{
-		pluginhost.SourceInput("pyproject.toml"), pluginhost.SourceInput("uv.lock"),
-		pluginhost.SourceInput(".python-version"), pluginhost.SourceInput("packages/lib/**"),
-	}
+	sync := []string{"uv", "sync", "--locked", "--all-packages", "--python", "python", "--no-python-downloads"}
+	// The fetch syncs what the lock names of PyPI, none of the workspace's
+	// own projects, in a throwaway environment of what lib is built with.
+	fetch := &pluginv1.Command{Arguments: append(append([]string{"uv", "run", "--no-project", "--python", "python", "--no-python-downloads", "--with=setuptools>=40.8.0", "--"}, sync[:4]...), "--no-install-workspace", "--active")}
+	// Offline, uv is started by the pinned Python, which copies the
+	// handed cache into the action's own temporary directory, and builds
+	// the workspace's projects into wheels.
+	install := &pluginv1.Command{Arguments: append(append([]string{"python", "-c", uvLaunch}, sync...), "--offline", "--no-editable")}
+	settings := []*pluginv1.Input{pluginhost.SourceInput("pyproject.toml"), pluginhost.SourceInput("uv.lock"), pluginhost.SourceInput(".python-version")}
+	fetched := append(append([]*pluginv1.Input{}, settings...), pluginhost.SourceInput("packages/lib/pyproject.toml"))
+	installed := append(append([]*pluginv1.Input{}, settings...), pluginhost.SourceInput("packages/lib/**"), pluginhosttest.OutputInput("fetch"))
 	malformed := uvSource()
 	malformed["app/uv.lock"] = strings.Replace(uvLock, "hash = \"sha256:946d", "hash = \"md5:946d", 1)
 	return arrangingNothing(context, conformance.Fixture{
@@ -103,13 +101,13 @@ func uvFixture() conformance.Fixture {
 		Absent: files{"app/pyproject.toml": "[tool.ruff]\n"}, Malformed: malformed, ErrorCode: "INVALID_LOCK",
 		Analyze: &pluginv1.AnalyzeRequest{Context: context, Roots: []string{"app"}},
 		Projects: []*pluginv1.Project{{Root: "app", Name: "app", Kind: "uv-workspace", Manifest: "app/pyproject.toml", Provides: []*pluginv1.Provision{{Coordinate: &pluginv1.Coordinate{Ecosystem: "python-install", Name: "app"}, Artifacts: []*pluginv1.OutputRef{{Action: "install", Output: ".venv/"}}}}, Actions: []*pluginv1.Action{
-			{Name: "fetch", Command: sync(false), Inputs: read, Outputs: []*pluginv1.Output{{Path: "~/.cache/uv/", Optional: true}}, Tools: []string{"uv", "python"}, Kind: &pluginv1.Action_Fetch{Fetch: &pluginv1.Fetch{}}},
-			{Name: "install", Command: sync(true), Inputs: append(append([]*pluginv1.Input{}, read...), pluginhosttest.OutputInput("fetch")), Outputs: []*pluginv1.Output{{Path: ".venv/"}}, Tools: []string{"uv", "python"}, Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}}},
+			{Name: "fetch", Command: fetch, Inputs: fetched, Outputs: []*pluginv1.Output{{Path: "~/.cache/uv/", Optional: true}}, Tools: []string{"uv", "python"}, Kind: &pluginv1.Action_Fetch{Fetch: &pluginv1.Fetch{}}},
+			{Name: "install", Command: install, Inputs: installed, Outputs: []*pluginv1.Output{{Path: ".venv/"}}, Tools: []string{"uv", "python"}, Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}}},
 		}}},
 		Reads: []conformance.Observation{
 			{Import: "read", Argument: "app/pyproject.toml", Found: true},
 			{Import: "read", Argument: "app/uv.lock", Found: true},
-			{Import: "glob", Argument: ".python-version\x00uv.toml", Directory: "app", Found: true},
+			{Import: "glob", Argument: ".python-version\x00uv.toml\x00packages/lib/setup.py\x00packages/lib/setup.cfg", Directory: "app", Found: true},
 		},
 	})
 }
