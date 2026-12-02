@@ -444,28 +444,38 @@ func marked(root string, idle []int, code int) int {
 	}
 	at, err := os.OpenRoot(root)
 	if err != nil {
-		return unmarked(code, err)
+		return failed(code, fmt.Errorf("the action's root could not be opened, and nothing at %s was looked at: %w", IdleMark, err))
 	}
 	defer at.Close()
 	if err := cleared(at); err != nil {
-		return unmarked(code, err)
+		return failed(code, fmt.Errorf("what the command left at %s could not be removed: %w", IdleMark, err))
 	}
 	if code == 0 || !slices.Contains(idle, code) {
 		return code
 	}
-	if err := at.Mkdir(path.Dir(IdleMark), 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
+	if err := written(at, code); err != nil {
+		fmt.Fprintf(os.Stderr, "frontseat-confine: the command ended %d, a run of no test, and the mark at %s could not be made, so the action ends %d and is not kept: %v\n", code, IdleMark, code, err)
 		return code
+	}
+	return 0
+}
+
+// written makes the mark, in a directory of the root's own (cleared
+// removed whatever else was there), saying the code; a mark half made is
+// removed.
+func written(at *os.Root, code int) error {
+	if err := at.Mkdir(path.Dir(IdleMark), 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
+		return err
 	}
 	mark, err := at.OpenFile(IdleMark, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
-		return code
+		return err
 	}
 	_, err = mark.WriteString(strconv.Itoa(code))
 	if err = errors.Join(err, mark.Close()); err != nil {
 		_ = at.Remove(IdleMark)
-		return code
 	}
-	return 0
+	return err
 }
 
 // cleared removes what the command left at IdleMark, and its directory
@@ -484,16 +494,17 @@ func cleared(at *os.Root) error {
 	return at.RemoveAll(IdleMark)
 }
 
-// unmarked says on standard error why what the command left at IdleMark
-// was not removed, and returns the code the action ends by: the
-// command's, where it is not 0, and 1 where it is, since a pass would be
-// read by what is there.
-func unmarked(code int, err error) int {
-	fmt.Fprintf(os.Stderr, "frontseat-confine: what the command left at %s could not be removed, and the action did not pass: %v\n", IdleMark, err)
+// failed says on standard error why it is not known that nothing the
+// command left is at IdleMark, and returns the code the action ends by:
+// the command's, where it is not 0, and 1 where it is, since a pass would
+// be read by what may be there.
+func failed(code int, why error) int {
+	ends := code
 	if code == 0 {
-		return 1
+		ends = 1
 	}
-	return code
+	fmt.Fprintf(os.Stderr, "frontseat-confine: %v; the command ended %d, and the action ends %d\n", why, code, ends)
+	return ends
 }
 
 // reap kills every child this process has, and each that becomes its
