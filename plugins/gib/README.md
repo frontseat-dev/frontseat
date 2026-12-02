@@ -187,3 +187,10 @@ never what is written there.
   cannot see them to refuse them. A layer or a base that names a hidden
   directory, or a path beneath one, is refused (`hidden-path-not-served`);
   one that names an ignored path is not given it, and gib fails there.
+
+## Not held
+
+- That the registries the local stack's egress slots reach still serve from
+  the hosts it lists: a registry may move its storage, and only Docker Hub is
+  pulled from by a spec. The others' hosts are held to the list alone
+  (`stack/local/egress_test.go`).

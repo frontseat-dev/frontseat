@@ -33,10 +33,11 @@ func unreached(egress string) []string {
 	return out
 }
 
-// The stack's egress slots reach every host a pull from each public
-// container registry the gib plugin's README names reaches, held here
-// without pulling from any.
-func TestTheEgressSlotsReachEachPublicContainerRegistry(t *testing.T) {
+// The stack's egress hosts list every host each public container
+// registry in registries was seen to serve a pull from. That a registry
+// still serves from them is held by nothing here: no registry is pulled
+// from, and one may move its storage.
+func TestTheEgressHostsListTheHostsEachRegistryWasSeenToServeFrom(t *testing.T) {
 	content, err := ofTheStack("image/rootfs/etc/frontseat/egress-hosts")
 	if err != nil {
 		t.Fatal(err)
