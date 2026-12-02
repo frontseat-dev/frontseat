@@ -1,7 +1,9 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -124,4 +126,32 @@ func escapedBeyondASCII(path string) string {
 		fmt.Fprintf(&out, "\\%03o", path[i])
 	}
 	return out.String()
+}
+
+// unwritable is a writer that cannot be written.
+type unwritable struct{}
+
+func (unwritable) Write([]byte) (int, error) { return 0, errors.New("the disk is full") }
+
+// What carries an SSH client's connection fails where what the shell
+// answers could not be given to the client, and ends as it should where
+// the shell's side ended. The control is the shell's side ending.
+func TestAnSSHConnectionThatCouldNotBeCarriedFails(t *testing.T) {
+	// shell is a connection whose shell says one line and ends.
+	shell := func() net.Conn {
+		near, far := net.Pipe()
+		go func() {
+			_, _ = far.Write([]byte("SSH-2.0-sandbox\r\n"))
+			far.Close()
+		}()
+		t.Cleanup(func() { near.Close() })
+		return near
+	}
+	if err := relayed(shell(), strings.NewReader(""), unwritable{}); err == nil || !strings.Contains(err.Error(), "disk is full") {
+		t.Errorf("a connection whose answer could not be given ended %v, want the failure", err)
+	}
+	var out strings.Builder
+	if err := relayed(shell(), strings.NewReader(""), &out); err != nil || out.String() != "SSH-2.0-sandbox\r\n" {
+		t.Errorf("the control: a connection the shell ended ended %v, having given %q", err, out.String())
+	}
 }

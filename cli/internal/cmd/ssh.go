@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -76,9 +77,7 @@ workspace named, the host frontseat-NAME, which is that workspace's.`,
 				return err
 			}
 			defer conn.Close()
-			go func() { _, _ = io.Copy(conn, os.Stdin) }()
-			_, _ = io.Copy(os.Stdout, conn)
-			return nil
+			return relayed(conn, os.Stdin, os.Stdout)
 		}
 		if sshConfig {
 			options, err := sshClientOptions(workspace)
@@ -93,6 +92,18 @@ workspace named, the host frontseat-NAME, which is that workspace's.`,
 		}
 		return shell(ctx, workspace, false, args)
 	},
+}
+
+// relayed carries an SSH client's connection, what it writes to the
+// workspace's shell and what the shell answers, until the shell's side
+// ends, and says why what the shell answered could not be given to the
+// client, where it could not.
+func relayed(conn net.Conn, in io.Reader, out io.Writer) error {
+	go func() { _, _ = io.Copy(conn, in) }()
+	if _, err := io.Copy(out, conn); err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
+		return err
+	}
+	return nil
 }
 
 // hostOf is the host the SSH client is told a workspace's sandbox is:
