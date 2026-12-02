@@ -683,7 +683,9 @@ the change that fixes it.
   configuration; Buildbarn's weak key leaves out `Action.salt`, which
   is Buildbarn's to mend upstream: the daemon sends no salt, and
   another client of the grid that salts its actions is found by the
-  same weak key.
+  same weak key; two workers that index one weak key at once may lose
+  one's entry, since the Action Cache has no compare-and-swap: that
+  action is run once more and indexed again, never answered wrongly.
 - **A project only its tool can say is planned from what its tool
   said.** An evaluation (the action kind `Evaluate`) is no step of a
   build: it runs on the grid, observed, for every project with an
