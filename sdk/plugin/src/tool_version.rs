@@ -32,34 +32,9 @@ impl Release {
     /// prefix (`v4.19.0`) or anything else after the numbers.
     #[must_use]
     pub fn exact(pin: &str) -> Option<Release> {
-        let version = match pin.split_once('+') {
-            Some((_, "")) => return None,
-            Some((version, _)) => version,
-            None => pin,
-        };
-        let end = version
-            .find(|c: char| !c.is_ascii_digit() && c != '.')
-            .unwrap_or(version.len());
-        let (numbers, rest) = version.split_at(end);
-        let numbers = numbers
-            .split('.')
-            .map(|number| number.parse::<u64>().ok())
-            .collect::<Option<Vec<u64>>>()?;
+        let (numbers, pre_release) = numbered(pin)?;
         let [major, minor, patch] = numbers[..] else {
             return None;
-        };
-        let pre_release = match rest {
-            "" => false,
-            _ if rest.len() > 1 && rest.starts_with('-') => true,
-            _ => {
-                let digits = ["rc", "a", "b"]
-                    .iter()
-                    .find_map(|phase| rest.strip_prefix(phase))?;
-                if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-                    return None;
-                }
-                true
-            }
         };
         Some(Release {
             major,
@@ -77,6 +52,49 @@ impl Release {
         let numbers = (self.major, self.minor, self.patch);
         numbers > (major, minor, patch) || (numbers == (major, minor, patch) && !self.pre_release)
     }
+}
+
+/// The major of a pin of plain dotted numbers, however many it names
+/// (`1`, `1.22`, `1.22.22`), written then as [`Release::exact`] reads
+/// what follows a release's numbers: `1` of `1.22`, which mise resolves
+/// to the newest `1.22.x`, whose major is known all the same. None where
+/// the pin names no numbers (`latest`, an address) or more than three.
+#[must_use]
+pub fn major(pin: &str) -> Option<u64> {
+    let (numbers, _) = numbered(pin)?;
+    (numbers.len() <= 3).then(|| numbers[0])
+}
+
+/// The numbers a pin begins with and whether a pre-release follows them,
+/// written as [`Release::exact`] says; none where anything else follows.
+fn numbered(pin: &str) -> Option<(Vec<u64>, bool)> {
+    let version = match pin.split_once('+') {
+        Some((_, "")) => return None,
+        Some((version, _)) => version,
+        None => pin,
+    };
+    let end = version
+        .find(|c: char| !c.is_ascii_digit() && c != '.')
+        .unwrap_or(version.len());
+    let (numbers, rest) = version.split_at(end);
+    let numbers = numbers
+        .split('.')
+        .map(|number| number.parse::<u64>().ok())
+        .collect::<Option<Vec<u64>>>()?;
+    let pre_release = match rest {
+        "" => false,
+        _ if rest.len() > 1 && rest.starts_with('-') => true,
+        _ => {
+            let digits = ["rc", "a", "b"]
+                .iter()
+                .find_map(|phase| rest.strip_prefix(phase))?;
+            if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            true
+        }
+    };
+    Some((numbers, pre_release))
 }
 
 #[cfg(test)]
@@ -117,6 +135,31 @@ mod tests {
             ("", None),
         ] {
             assert_eq!(Release::exact(pin), read, "{pin}");
+        }
+    }
+
+    /// The major of a pin of plain dotted numbers is read however many it
+    /// names, a pre-release and a build after them too; a pin of no
+    /// numbers, or of more than a release has, has none.
+    #[test]
+    fn the_major_of_a_pin_is_read_however_many_numbers_it_names() {
+        for (pin, read) in [
+            ("1", Some(1)),
+            ("1.22", Some(1)),
+            ("1.22.22", Some(1)),
+            ("4.5", Some(4)),
+            ("4.19.0-rc.1+build", Some(4)),
+            ("0.9.0rc1", Some(0)),
+            ("4.0-rc.1", Some(4)),
+            ("latest", None),
+            ("v4.19.0", None),
+            ("https://example.com/yarn-1.22.22.tgz", None),
+            ("4.19.0.1", None),
+            ("4..0", None),
+            ("4.19.0x", None),
+            ("", None),
+        ] {
+            assert_eq!(super::major(pin), read, "{pin}");
         }
     }
 
