@@ -38,8 +38,8 @@ pub(super) fn installed(install: &Install) -> Vec<String> {
 
 pub(super) fn of(install: &Install) -> Vec<Action> {
     // What pnpm reads to install: the manifests, the lock, the workspace's
-    // settings and the patches its patchedDependencies apply.
-    let read: Vec<Input> = ["package.json", "pnpm-lock.yaml", "patches/**"]
+    // settings, its .npmrc and the patches its patchedDependencies apply.
+    let read: Vec<Input> = ["package.json", "pnpm-lock.yaml"]
         .into_iter()
         .map(String::from)
         .chain(
@@ -47,6 +47,8 @@ pub(super) fn of(install: &Install) -> Vec<Action> {
                 .configured
                 .then(|| "pnpm-workspace.yaml".to_string()),
         )
+        .chain(install.npmrc.then(|| ".npmrc".to_string()))
+        .chain(install.patches.iter().cloned())
         .chain(
             install
                 .importers
@@ -57,8 +59,9 @@ pub(super) fn of(install: &Install) -> Vec<Action> {
         .collect();
     // pnpm fetches every package the lock names into its store, checking
     // each against the lock's integrity, and runs nothing: no dependency's
-    // code runs with a network. Only the store and the cache are kept.
-    let fetch = Action::new(FETCH, pnpm(&["fetch"]))
+    // code, and no pnpmfile of the workspace's (`--ignore-pnpmfile`), runs
+    // with a network. Only the store and the cache are kept.
+    let fetch = Action::new(FETCH, pnpm(&["fetch", "--ignore-pnpmfile"]))
         .tool("node")
         .tool("pnpm")
         .inputs(read.clone())
@@ -74,6 +77,11 @@ pub(super) fn of(install: &Install) -> Vec<Action> {
         "--offline",
         "--frozen-lockfile",
     ]));
+    // It loads the workspace's pnpmfile, whose checksum the lock holds.
+    let read = read
+        .into_iter()
+        .chain(install.pnpmfiles.iter().cloned().map(Input::source))
+        .collect();
     let install = frontseat_plugin::javascript::install_action(
         offline,
         &["node", "pnpm"],

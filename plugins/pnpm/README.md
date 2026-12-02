@@ -42,7 +42,8 @@ Every action runs the pnpm `mise.toml` pins, with its store and its cache
 in the install's own directory (`--store-dir`, `--cache-dir`). A
 `packageManager` naming another pnpm is refused, so pnpm never switches
 to another. The fetch reads the lock alone, checks every archive against
-its integrity and runs nothing, so no dependency's code runs with a
+its integrity and runs nothing, neither a dependency's code nor the
+workspace's pnpmfile (`--ignore-pnpmfile`), so no code runs with a
 network; it fetches from npm's registry, which a pnpm lock does not name
 and pnpm reaches where nothing names another. The install runs offline from the
 store, refuses a lock that no longer matches the manifests
@@ -51,9 +52,15 @@ Node so that node-gyp is told that Node's headers (`npm_config_nodedir`)
 and a native module is built from the source its checked archive holds
 (`npm_config_build_from_source`). What pnpm builds is what the workspace
 lets it: pnpm 10 and later run no dependency's install script unless
-`pnpm-workspace.yaml` allows that package (`onlyBuiltDependencies`).
-The install reads the manifests, the lock, `pnpm-workspace.yaml` and
-`patches/`.
+`pnpm-workspace.yaml` allows that package (`onlyBuiltDependencies`), or
+allows every one (`dangerouslyAllowAllBuilds`), which runs them offline
+as any other. Both actions read the manifests, the lock,
+`pnpm-workspace.yaml`, an `.npmrc` that says nothing refused below, and
+each patch `patchedDependencies` names, wherever it is, in
+`pnpm-workspace.yaml` or, for pnpm 9 and 10, the root's `"pnpm"`. The
+install reads the workspace's pnpmfile too, whose checksum the lock
+holds: the one its `pnpmfile` setting names, else `.pnpmfile.cjs` and
+`.pnpmfile.mjs` where they are.
 
 Both outputs of each action are optional: pnpm writes no store and no
 `node_modules` where there is nothing to install.
@@ -61,13 +68,19 @@ Both outputs of each action are optional: pnpm writes no store and no
 ## What is refused
 
 What pnpm reads and the plugin does not build yet is refused
-`UNIMPLEMENTED`, each by its own reason: an `.npmrc` (`npmrc-not-served`);
-a setting of `pnpm-workspace.yaml` that changes where pnpm fetches from or
-how, or where the store and what it installs are: a registry, a proxy, a
-certificate, `storeDir`, `virtualStoreDir`, `modulesDir` or `cacheDir`
-(`settings-not-served`); a `preinstall`, `install`, `postinstall` or
-`prepare` script of a package of the workspace (`install-hooks-not-served`);
-and a package locked from a tarball, a git repository, a directory or a
+`UNIMPLEMENTED`, each by its own reason, and never repeats a setting's
+value: a setting of `pnpm-workspace.yaml` that changes where pnpm fetches
+from or how, or where the store and what it installs are: a registry, a
+proxy, a certificate, `storeDir`, `virtualStoreDir`, `modulesDir`,
+`cacheDir`, a Plug'n'Play install (`nodeLinker: pnp`) and the global
+virtual store (`enableGlobalVirtualStore: true`) (`settings-not-served`);
+the same in an `.npmrc`, and a credential, a scoped registry or a
+pnpmfile there (`npmrc-not-served`); a patch or a pnpmfile beyond the
+workspace's root (`files-beyond-workspace-not-served`); the root's
+`pnpm:devPreinstall` and a `preinstall`, `install`, `postinstall` or
+`prepare` script of a package of the workspace
+(`install-hooks-not-served`); and a package locked from a tarball other
+than npm's registry's over https, a git repository, a directory or a
 file, or beyond the workspace's root (`resolution-not-served`). A lock of
 another version than 9.0, and a package locked with no integrity, are
 refused as `invalid-lock`; a `packageManager` naming another than the

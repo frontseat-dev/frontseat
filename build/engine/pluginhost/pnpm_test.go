@@ -80,7 +80,7 @@ func pnpmFixture() conformance.Fixture {
 		return append(append([]string{"pnpm"}, arguments...), "--store-dir", ".pnpm-store", "--cache-dir", ".pnpm-cache")
 	}
 	read := []*pluginv1.Input{
-		pluginhost.SourceInput("package.json"), pluginhost.SourceInput("pnpm-lock.yaml"), pluginhost.SourceInput("patches/**"),
+		pluginhost.SourceInput("package.json"), pluginhost.SourceInput("pnpm-lock.yaml"),
 		pluginhost.SourceInput("pnpm-workspace.yaml"), pluginhost.SourceInput("packages/app/package.json"), pluginhost.SourceInput("packages/lib/package.json"),
 	}
 	malformed := pnpmSource()
@@ -96,14 +96,14 @@ func pnpmFixture() conformance.Fixture {
 		Absent: files{"package.json": `{"name":"root"}`, "pnpm-lock.yaml": pnpmLock, "app/package.json": `{"name":"web"}`}, Malformed: malformed, ErrorCode: "INVALID_LOCK",
 		Analyze: &pluginv1.AnalyzeRequest{Context: context, Roots: []string{"app"}},
 		Projects: []*pluginv1.Project{{Root: "app", Name: "app", Kind: "pnpm-install", Manifest: "app/package.json", Provides: []*pluginv1.Provision{{Coordinate: &pluginv1.Coordinate{Ecosystem: "javascript-install", Name: "app"}, Artifacts: []*pluginv1.OutputRef{{Action: "install", Output: "node_modules/"}, {Action: "install", Output: "packages/app/node_modules/"}, {Action: "install", Output: "packages/lib/node_modules/"}}}}, Actions: []*pluginv1.Action{
-			{Name: "fetch", Command: &pluginv1.Command{Arguments: pnpm("fetch")}, Inputs: read, Outputs: []*pluginv1.Output{{Path: ".pnpm-store/", Optional: true}, {Path: ".pnpm-cache/", Optional: true}}, Tools: []string{"node", "pnpm"}, Kind: &pluginv1.Action_Fetch{Fetch: &pluginv1.Fetch{}}},
+			{Name: "fetch", Command: &pluginv1.Command{Arguments: pnpm("fetch", "--ignore-pnpmfile")}, Inputs: read, Outputs: []*pluginv1.Output{{Path: ".pnpm-store/", Optional: true}, {Path: ".pnpm-cache/", Optional: true}}, Tools: []string{"node", "pnpm"}, Kind: &pluginv1.Action_Fetch{Fetch: &pluginv1.Fetch{}}},
 			{Name: "install", Command: install, Inputs: append(append([]*pluginv1.Input{}, read...), pluginhosttest.OutputInput("fetch")), Outputs: []*pluginv1.Output{{Path: "node_modules/", Optional: true}, {Path: "packages/app/node_modules/", Optional: true}, {Path: "packages/lib/node_modules/", Optional: true}}, Tools: []string{"node", "pnpm"}, Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}}},
 		}}},
 		Reads: []conformance.Observation{
 			{Import: "read", Argument: "app/yarn.lock"},
 			{Import: "read", Argument: "app/pnpm-lock.yaml", Found: true},
 			{Import: "read", Argument: "app/package.json", Found: true},
-			{Import: "read", Argument: "app/.npmrc"},
+			{Import: "glob", Argument: ".npmrc\x00.pnpmfile.cjs\x00.pnpmfile.mjs", Directory: "app", Found: true},
 			{Import: "read", Argument: "app/pnpm-workspace.yaml", Found: true},
 			{Import: "read", Argument: "app/packages/app/package.json", Found: true},
 			{Import: "read", Argument: "app/packages/lib/package.json", Found: true},
