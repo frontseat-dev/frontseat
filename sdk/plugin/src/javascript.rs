@@ -520,6 +520,13 @@ fn inside(root: &str, place: &str) -> Option<String> {
     (!installed).then(|| within.to_string())
 }
 
+/// The refusal, by name (`<what>-not-served`), of what a package says
+/// that a plugin does not serve: said of the package's `manifest`, with
+/// `help` saying what to write instead.
+pub fn not_served(what: &str, manifest: &str, message: impl Into<String>, help: &str) -> Error {
+    Error::not_served(what, message).at(manifest).help(help)
+}
+
 /// The refusal, by name (`output-outside-not-served`), of a package whose
 /// `tool` writes where nothing an action of the package leaves can be
 /// kept: out of the package, at its own directory or in its
@@ -569,11 +576,11 @@ pub fn written(
             )
             .at(&manifest)
         })?;
-        let said = said
-            .out_dirs
-            .into_iter()
-            .map(|place| (place, false))
-            .chain(said.optional_out_dirs.into_iter().map(|place| (place, true)));
+        let said = said.out_dirs.into_iter().map(|place| (place, false)).chain(
+            said.optional_out_dirs
+                .into_iter()
+                .map(|place| (place, true)),
+        );
         for (place, optional) in said {
             let Some(within) = place
                 .strip_prefix(&top)
@@ -920,12 +927,12 @@ impl Package {
     pub fn unhooked(&self, manifest: &str, script: &str, help: &str) -> Result<(), Error> {
         for hook in [format!("pre{script}"), format!("post{script}")] {
             if self.scripts.contains_key(&hook) {
-                return Err(Error::not_served(
+                return Err(not_served(
                     &format!("{script}-hooks"),
+                    manifest,
                     format!("the {hook} lifecycle is not run yet"),
-                )
-                .at(manifest)
-                .help(help));
+                    help,
+                ));
             }
         }
         Ok(())
@@ -951,11 +958,7 @@ impl Package {
         if !script::mentions(build, program) {
             return Ok(None);
         }
-        let refused = |message: String| {
-            Err(Error::not_served("build-script", message)
-                .at(manifest)
-                .help(help))
-        };
+        let refused = |message: String| Err(not_served("build-script", manifest, message, help));
         let mut commands = match script::commands(build) {
             Ok(commands) => commands,
             Err(why) => return refused(format!("the build script holds {why}")),

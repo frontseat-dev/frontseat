@@ -74,7 +74,9 @@ pub fn commands(script: &str) -> Result<Vec<Run>, String> {
             }
             c if c.is_whitespace() && c != '\n' => words.extend(word.take()),
             '#' | '~' if word.is_none() => {
-                return Err(format!("{c} at the start of a word, which the shell reads otherwise"))
+                return Err(format!(
+                    "{c} at the start of a word, which the shell reads otherwise"
+                ))
             }
             '|' | '&' | ';' | '<' | '>' | '(' | ')' | '$' | '`' | '\\' | '\n' => {
                 return Err(format!(
@@ -215,11 +217,19 @@ mod tests {
                 vec![run(
                     &[],
                     "tsdown",
-                    &["src/*.ts", "-p", "tsconfig.build.json", "--define:x=\"y z\""],
+                    &[
+                        "src/*.ts",
+                        "-p",
+                        "tsconfig.build.json",
+                        "--define:x=\"y z\"",
+                    ],
                 )],
             ),
             ("npx tsc --noEmit", vec![run(&[], "tsc", &["--noEmit"])]),
-            ("npx --no-install -p typescript tsc", vec![run(&[], "tsc", &[])]),
+            (
+                "npx --no-install -p typescript tsc",
+                vec![run(&[], "tsc", &[])],
+            ),
             ("npm exec -- tsc -b", vec![run(&[], "tsc", &["-b"])]),
             ("pnpm exec tsc", vec![run(&[], "tsc", &[])]),
             ("yarn tsc", vec![run(&[], "tsc", &[])]),
