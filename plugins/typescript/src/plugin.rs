@@ -38,64 +38,63 @@ fn watches(run: &Run) -> bool {
 
 const HELP: &str = "Run tsc in a script as commands joined by &&, not watching, with no shell operator or expansion.";
 
-/// The `tsc` commands the compiles follow, and the script they are of:
-/// the build script's where it runs tsc not watching, else those of the
-/// first script, by name, that does; a script that only watches is
-/// passed over. A build script that names tsc and cannot be read as
-/// commands, or runs it only by what is not read here (`sh -c`), is
-/// refused by name, since it is what builds the package; so is any other
-/// that does where no script is followed, and a script that only
-/// watches where none other is: nothing that runs tsc is passed over in
-/// silence. None where no script names tsc.
+/// The `tsc` commands the compiles follow: the build script's where it
+/// runs tsc, else those of the first script, by name, that runs it not
+/// watching. Another script that only watches is passed over, and so is
+/// one that names tsc watching in what is not read here
+/// (`concurrently 'tsc -w' 'vite'`): neither builds. A script followed
+/// that runs tsc watching is refused by name, since it never ends; so is
+/// a build script that names tsc and cannot be read as commands, or runs
+/// it only by what is not read here (`sh -c 'tsc'`), since it is what
+/// builds the package, and another that does, where no script is
+/// followed. None where no script runs tsc but watching.
 fn invocations(manifest: &str, package: &Package) -> Result<Option<Vec<Run>>, Error> {
-    let refused =
-        |what: &str, message: String| Err(javascript::not_served(what, manifest, message, HELP));
+    let refused = |message: String| Err(javascript::not_served("script", manifest, message, HELP));
     let scripts = package
         .scripts
         .get_key_value("build")
         .into_iter()
         .chain(package.scripts.iter().filter(|(name, _)| *name != "build"));
-    let mut passed: Option<(&str, String)> = None;
+    let mut unread: Option<String> = None;
     for (name, script) in scripts {
         if !script::mentions(script, "tsc") {
             continue;
         }
-        let unread = match script::commands(script) {
+        let why = match script::commands(script) {
             Err(why) => format!("the {name} script holds {why}"),
             Ok(commands) => {
                 let runs: Vec<Run> = commands
                     .into_iter()
                     .filter(|run| run.program == "tsc")
                     .collect();
-                if runs.iter().any(|run| !watches(run)) {
+                if runs.iter().any(|run| !watches(run)) || (name == "build" && !runs.is_empty()) {
                     if runs.iter().any(watches) {
-                        return refused(
+                        return Err(javascript::not_served(
                             "watch",
+                            manifest,
                             format!("the {name} script runs tsc watching, which never ends"),
-                        );
+                            HELP,
+                        ));
                     }
                     return Ok(Some(runs));
                 }
-                if runs.is_empty() {
-                    format!("the {name} script names tsc as no command it runs")
-                } else {
-                    passed.get_or_insert((
-                        "watch",
-                        format!("the {name} script runs tsc watching, which never ends"),
-                    ));
+                if !runs.is_empty() {
                     continue;
                 }
+                format!("the {name} script names tsc as no command it runs")
             }
         };
+        let watching = script
+            .split_whitespace()
+            .any(|word| named(word.trim_matches(['\'', '"']), &["-w", "--watch"]));
         if name == "build" {
-            return refused("script", unread);
+            return refused(why);
         }
-        passed.get_or_insert(("script", unread));
+        if !watching {
+            unread.get_or_insert(why);
+        }
     }
-    match passed {
-        Some((what, message)) => refused(what, message),
-        None => Ok(None),
-    }
+    unread.map_or(Ok(None), refused)
 }
 
 /// What one `tsc` command of a script compiles and keeps: its
@@ -662,7 +661,15 @@ mod tests {
         .refused("output-outside-not-served");
         analyze(scripted(r#""build":"tsc --outDir ../out""#)).refused("output-outside-not-served");
         analyze(scripted(r#""build":"tsc --watch""#)).refused("watch-not-served");
-        analyze(scripted(r#""dev":"tsc --watch""#)).refused("watch-not-served");
+        for watching in [
+            r#""dev":"tsc --watch""#,
+            r#""dev":"concurrently 'tsc -w' 'vite'""#,
+        ] {
+            assert!(
+                analyze(scripted(watching)).projects().is_empty(),
+                "{watching}"
+            );
+        }
         analyze(scripted(r#""build":"tsc -p a.json && tsc -w""#)).refused("watch-not-served");
         analyze(scripted(r#""build":"tsc | tee log""#)).refused("script-not-served");
         analyze(scripted(r#""check":"sh -c 'tsc'""#)).refused("script-not-served");
