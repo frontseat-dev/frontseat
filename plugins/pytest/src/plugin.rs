@@ -1,17 +1,21 @@
 use frontseat_plugin::prelude::*;
-use frontseat_plugin::python::installation;
-use frontseat_plugin::repository::join;
+use frontseat_plugin::python::{installation, workspace as named};
+use frontseat_plugin::repository::{join, resolve};
+use frontseat_plugin::toml::{Table, Value};
 use serde::Deserialize;
+use std::collections::BTreeMap;
 
 pub(crate) struct PytestPlugin;
 
 /// The one action of a suite: its tests, which are what is arranged.
 const TEST: &str = frontseat_plugin::kinds::TEST;
 
-/// What the plugin reads of a workspace's `pyproject.toml`: its name.
+/// What the plugin reads of a workspace's `pyproject.toml`: its name, and
+/// the dependency groups uv installs by default.
 #[derive(Deserialize)]
 struct Manifest {
     project: Option<Named>,
+    tool: Option<Tool>,
 }
 
 #[derive(Deserialize)]
@@ -19,7 +23,19 @@ struct Named {
     name: Option<String>,
 }
 
-/// What the plugin reads of a `uv.lock`: the names of what it locks.
+#[derive(Deserialize)]
+struct Tool {
+    uv: Option<Uv>,
+}
+
+#[derive(Deserialize)]
+struct Uv {
+    #[serde(rename = "default-groups")]
+    default_groups: Option<Value>,
+}
+
+/// What the plugin reads of a `uv.lock`: each package, where it comes
+/// from, and what it depends on, by default, by an extra and by a group.
 #[derive(Deserialize)]
 struct Lock {
     #[serde(default, rename = "package")]
@@ -29,23 +45,132 @@ struct Lock {
 #[derive(Deserialize)]
 struct Locked {
     name: String,
+    source: Option<Table>,
+    #[serde(default)]
+    dependencies: Vec<Dependency>,
+    #[serde(rename = "optional-dependencies", default)]
+    extras: BTreeMap<String, Vec<Dependency>>,
+    #[serde(rename = "dev-dependencies", default)]
+    groups: BTreeMap<String, Vec<Dependency>>,
+}
+
+#[derive(Deserialize)]
+struct Dependency {
+    name: String,
+    #[serde(default)]
+    extra: Vec<String>,
+}
+
+impl Locked {
+    /// The directory of a project of the workspace, relative to its
+    /// root: one uv takes from the checkout.
+    fn member(&self) -> Option<String> {
+        let source = self.source.as_ref()?;
+        ["editable", "virtual", "directory"]
+            .iter()
+            .find_map(|key| source.get(*key).and_then(Value::as_str))
+            .and_then(|directory| resolve("", directory))
+    }
+}
+
+/// The dependency groups uv installs by default: `tool.uv.default-groups`,
+/// a list of names or `"all"`, else `dev` alone.
+enum Groups {
+    Dev,
+    All,
+    Named(Vec<String>),
+}
+
+impl Groups {
+    fn of(manifest: &Manifest) -> Self {
+        match manifest
+            .tool
+            .as_ref()
+            .and_then(|tool| tool.uv.as_ref())
+            .and_then(|uv| uv.default_groups.as_ref())
+        {
+            Some(Value::String(all)) if all == "all" => Self::All,
+            Some(Value::Array(names)) => Self::Named(
+                names
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(String::from)
+                    .collect(),
+            ),
+            _ => Self::Dev,
+        }
+    }
+
+    fn installs(&self, group: &str) -> bool {
+        match self {
+            Self::Dev => group == "dev",
+            Self::All => true,
+            Self::Named(names) => names.iter().any(|name| name == group),
+        }
+    }
+}
+
+/// Whether the workspace's install, `uv sync --all-packages`, installs
+/// pytest: whether it is reached from a project of the workspace by what
+/// it depends on, its default groups, and the extras those name. pytest
+/// locked only for an extra nothing asks for, or for a group not
+/// installed by default, is not in the environment.
+fn installs_pytest(lock: &Lock, groups: &Groups) -> bool {
+    fn reach<'a>(dependencies: &'a [Dependency], next: &mut Vec<(&'a str, Option<&'a str>)>) {
+        for dependency in dependencies {
+            next.push((dependency.name.as_str(), None));
+            for extra in &dependency.extra {
+                next.push((dependency.name.as_str(), Some(extra.as_str())));
+            }
+        }
+    }
+    let mut next: Vec<(&str, Option<&str>)> = Vec::new();
+    let mut seen: Vec<(&str, Option<&str>)> = Vec::new();
+    for package in lock.packages.iter().filter(|package| package.member().is_some()) {
+        next.push((package.name.as_str(), None));
+        for (group, dependencies) in &package.groups {
+            if groups.installs(group) {
+                reach(dependencies, &mut next);
+            }
+        }
+    }
+    while let Some((name, extra)) = next.pop() {
+        if seen.contains(&(name, extra)) {
+            continue;
+        }
+        seen.push((name, extra));
+        if name == "pytest" {
+            return true;
+        }
+        let Some(package) = lock.packages.iter().find(|package| package.name == name) else {
+            continue;
+        };
+        match extra {
+            None => reach(&package.dependencies, &mut next),
+            Some(extra) => {
+                if let Some(dependencies) = package.extras.get(extra) {
+                    reach(dependencies, &mut next);
+                }
+            }
+        }
+    }
+    false
 }
 
 /// What the workspace at `root` is named, as the uv plugin names it.
-fn workspace(repo: &Repository, root: &str) -> Result<Option<String>, Error> {
-    let manifest = join(root, "pyproject.toml");
-    let Some(read) = repo
-        .toml::<Manifest>(&manifest)?
-        .map(|document| document.value)
-    else {
+fn workspace(repo: &Repository, root: &str) -> Result<Option<(String, Manifest)>, Error> {
+    let path = join(root, "pyproject.toml");
+    let Some(manifest) = repo.toml::<Manifest>(&path)?.map(|document| document.value) else {
         return Ok(None);
     };
-    Ok(Some(frontseat_plugin::python::workspace(
+    let name = named(
         root,
-        read.project
+        manifest
+            .project
             .as_ref()
             .and_then(|project| project.name.as_deref()),
-    )))
+    );
+    Ok(Some((name, manifest)))
 }
 
 impl Plugin for PytestPlugin {
@@ -58,7 +183,7 @@ impl Plugin for PytestPlugin {
     }
 
     fn analyze(&self, repo: &Repository, root: &str) -> Result<Analysis, Error> {
-        // A suite is a uv workspace whose lock locks pytest: its tests are
+        // A suite is a uv workspace whose install installs pytest: its tests are
         // run as a developer runs them, `uv run pytest` at its root, over
         // the environment the workspace's install leaves.
         let lock = join(root, "uv.lock");
@@ -72,9 +197,15 @@ impl Plugin for PytestPlugin {
         {
             return Ok(Analysis::default());
         }
-        let Some(name) = workspace(repo, root)? else {
+        let Some((name, manifest)) = workspace(repo, root)? else {
             return Ok(Analysis::default());
         };
+        // pytest locked where the install does not install it, for an
+        // extra nothing asks for or a group not installed by default,
+        // would leave a test that could not start.
+        if !installs_pytest(&locked, &Groups::of(&manifest)) {
+            return Ok(Analysis::default());
+        }
         let manifest = join(root, "pyproject.toml");
         repo.pinned("uv", &manifest)?;
         repo.pinned("python", &manifest)?;
@@ -125,7 +256,9 @@ impl Plugin for PytestPlugin {
         arranged: &[String],
         given: &[Handoff],
     ) -> Result<Vec<File>, Error> {
-        let name = workspace(repo, root)?.unwrap_or_default();
+        let name = workspace(repo, root)?
+            .map(|(name, _)| name)
+            .unwrap_or_default();
         let manifest = join(root, "pyproject.toml");
         // The install must be the workspace's own, at its own root: one of
         // another workspace, or placed elsewhere, is another environment.
@@ -146,7 +279,9 @@ mod tests {
     use frontseat_plugin::prelude::*;
     use frontseat_plugin_test::{sources, Files, TestHost, TestPlugin};
 
-    const LOCK: &str = "version = 1\nrevision = 5\n\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\nsource = { virtual = \".\" }\n\n[[package]]\nname = \"pytest\"\nversion = \"8.4.2\"\nsource = { registry = \"https://pypi.org/simple\" }\n";
+    /// A workspace's lock: a virtual root whose dev group holds pytest,
+    /// which uv installs by default, and pytest.
+    const LOCK: &str = "version = 1\nrevision = 5\n\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\nsource = { virtual = \".\" }\n\n[package.dev-dependencies]\ndev = [\n    { name = \"pytest\" },\n]\n\n[[package]]\nname = \"lib\"\nversion = \"0.1.0\"\nsource = { editable = \"packages/lib\" }\n\n[[package]]\nname = \"pytest\"\nversion = \"8.4.2\"\nsource = { registry = \"https://pypi.org/simple\" }\n";
 
     fn workspace() -> Files {
         Files::new()
@@ -253,5 +388,51 @@ mod tests {
                 &["py"],
             )
             .refused("unpinned-tool");
+    }
+
+    /// pytest is tested only where the workspace's install installs it:
+    /// not where only an extra nothing asks for, or a group uv does not
+    /// install by default, locks it, whose test could not start. The
+    /// controls: an extra a project asks for, a group the root installs
+    /// by default (`default-groups`, or `"all"`), and a dependency.
+    #[test]
+    fn pytest_the_install_does_not_install_is_no_suite() {
+        let extra = LOCK.replace(
+            "[package.dev-dependencies]\ndev = [",
+            "[package.optional-dependencies]\ntest = [",
+        );
+        let lint = LOCK.replace("dev = [", "lint = [");
+        let root = |more: &str| format!("[project]\nname = \"app\"\n{more}");
+        let tests = |lock: String, manifest: String| {
+            analyzed(workspace().with("py/uv.lock", lock).with("py/pyproject.toml", manifest))
+                .projects()
+                .len()
+        };
+        for (lock, manifest) in [
+            (extra.clone(), root("")),
+            (lint.clone(), root("")),
+            (lint.clone(), root("\n[tool.uv]\ndefault-groups = [\"dev\"]\n")),
+        ] {
+            assert_eq!(tests(lock, manifest), 0);
+        }
+        let asked = extra.replace(
+            "source = { editable = \"packages/lib\" }\n",
+            "source = { editable = \"packages/lib\" }\ndependencies = [\n    { name = \"app\", extra = [\"test\"] },\n]\n",
+        );
+        let dependency = LOCK
+            .replace(
+                "source = { virtual = \".\" }\n",
+                "source = { virtual = \".\" }\ndependencies = [\n    { name = \"pytest\" },\n]\n",
+            )
+            .replace("dev = [\n    { name = \"pytest\" },\n]", "dev = []");
+        for (lock, manifest) in [
+            (LOCK.to_string(), root("")),
+            (asked, root("")),
+            (lint.clone(), root("\n[tool.uv]\ndefault-groups = [\"lint\"]\n")),
+            (lint, root("\n[tool.uv]\ndefault-groups = \"all\"\n")),
+            (dependency, root("")),
+        ] {
+            assert_eq!(tests(lock, manifest), 1);
+        }
     }
 }
