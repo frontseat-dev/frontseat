@@ -74,10 +74,10 @@ func TestWhatPnpmCopiesIntoAnInstallIsGivenToIt(t *testing.T) {
 	built := workspace.build(of(install))
 	spec.Expect(built.outcome()).To(Equal("SUCCESS"), "%s\n%s\n%s", built.diagnostics(), built.printed(fetch), built.printed(install))
 
-	// A file of what is copied, changed, installs again, and the fetch is
-	// not run again for it.
+	// A file of what is copied, changed by a word no build saw, installs
+	// again, and the fetch is not run again for it.
 	for _, file := range []string{"packages/lib/index.js", "vendor/tool/index.js"} {
-		workspace.appends(file, "// changed\n")
+		workspace.appends(file, "// "+nonce(spec)+"\n")
 		again := workspace.build(of(install))
 		spec.Expect(again.outcome()).To(Equal("SUCCESS"), again.diagnostics())
 		spec.Expect(again.cameFrom(install)).To(Equal("executed"), file)
@@ -85,7 +85,7 @@ func TestWhatPnpmCopiesIntoAnInstallIsGivenToIt(t *testing.T) {
 	}
 	// The control: a file of a package nothing copies, changed, installs
 	// nothing again.
-	workspace.appends("packages/app/index.js", "// changed\n")
+	workspace.appends("packages/app/index.js", "// "+nonce(spec)+"\n")
 	spec.Expect(workspace.build(of(install)).cameFrom(install)).NotTo(Equal("executed"))
 
 	// A tarball that is not what the lock holds is refused by pnpm, which

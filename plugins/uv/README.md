@@ -58,8 +58,11 @@ backends into the cache too. uv locks no build backend, so they are
 resolved unlocked, at the newest version each requirement allows when
 the fetch runs, as uv resolves them for a developer, and as Pants and
 moon leave them. The fetch reads the workspace's manifest and lock, the
-`.python-version` and `uv.toml` beside them where they are, and each
-project's `pyproject.toml`, and nothing else. So an edit of a project's
+`.python-version` and `uv.toml` beside them where they are, each
+project's `pyproject.toml`, and each wheel beneath the workspace's root
+that a project depends on by path (`{ path = "vendor/….whl" }`), which
+uv checks by the sha256 the lock holds and installs, running nothing of
+it; and nothing else. So an edit of a project's
 source installs again and fetches nothing; a change to the lock, a
 manifest or a setting fetches again.
 
@@ -95,7 +98,9 @@ where it fetches from or how (`index`, `index-url`, `extra-index-url`,
 `find-links`, `allow-insecure-host`, `keyring-provider` and the mirrors
 of Python, in the root's or a project's `[tool.uv]` or in `uv.toml`), and a
 source that names an index (`registry-not-served`); a package of git, an
-address or a file, a source of git or an address, a build requirement of
+address, a file beyond the workspace's root, or an sdist the workspace
+holds, which uv would build as it fetches, with the network, by a
+backend only its archive names; a source of git or an address, a build requirement of
 an address (`name @ url`, in `[build-system]`,
 `build-constraint-dependencies` or `extra-build-dependencies`) and a
 project beyond the workspace's root (`resolution-not-served`); a file a
@@ -119,8 +124,9 @@ settings refused by name are those that pinning cannot hold, another
 index or `find-links` beside it among them, and those that change what
 is installed or run. A setting the plugin does not know is let
 through: refusing every one would refuse what uv serves. A
-lock of another version than 1, a package with no source, and an archive
-with no address or no sha256 are refused as `invalid-lock`; an unpinned
+lock of another version than 1, a package with no source, an archive
+with no address or no sha256, and a file of the workspace's locked as
+other than one wheel with its sha256 are refused as `invalid-lock`; an unpinned
 uv or Python as `unpinned-tool`.
 
 Not held: two projects whose build requirements no one version
