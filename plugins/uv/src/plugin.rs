@@ -288,6 +288,28 @@ mod tests {
                 "invalid-lock",
             ),
             (locked("version = 1\n", "version = 2\n"), "invalid-lock"),
+            // uv reads a source of two keys as git, its first; the
+            // plugin would have read an editable project.
+            (
+                locked(
+                    r#"{ editable = "packages/lib" }"#,
+                    r#"{ editable = "packages/lib", git = "https://example.com/lib" }"#,
+                ),
+                "invalid-lock",
+            ),
+            // A package's name is not repeated where it is no name.
+            (
+                workspace().with(
+                    "py/uv.lock",
+                    lock.replacen("\nname = \"idna\"\n", "\nname = \"idna example.com\"\n", 1)
+                        .replacen(
+                            r#"{ registry = "https://pypi.org/simple" }"#,
+                            r#"{ git = "https://github.com/kjd/idna" }"#,
+                            1,
+                        ),
+                ),
+                "resolution-not-served",
+            ),
         ] {
             let refused = analyzed(files, &["py"]).refused(reason);
             assert!(!refused.message.contains("example.com"), "{refused:?}");

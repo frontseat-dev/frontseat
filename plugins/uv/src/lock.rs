@@ -32,7 +32,11 @@ struct Package {
     wheels: Vec<Archive>,
 }
 
-/// Where uv takes a package from: one key of the inline table uv writes.
+/// Where uv takes a package from: one key of the inline table uv writes,
+/// read by uv in this order (`Source` in uv-lock's `lock/mod.rs`, an
+/// untagged enum): registry, git, url, path, directory, editable,
+/// virtual. A table of more than one is refused, since uv would take the
+/// first and the plugin may hold another.
 #[derive(Deserialize)]
 #[serde(rename_all = "kebab-case")]
 struct Source {
@@ -80,11 +84,29 @@ pub(super) fn members(repo: &Repository, root: &str) -> Result<Option<Vec<Member
         ));
     }
     let mut members = Vec::new();
-    for package in lock.packages {
+    for (index, package) in lock.packages.into_iter().enumerate() {
+        let name = called(&package.name, index);
         let source = package.source;
+        let keys = [
+            source.registry.is_some(),
+            source.git.is_some(),
+            source.url.is_some(),
+            source.path.is_some(),
+            source.directory.is_some(),
+            source.editable.is_some(),
+            source.virtual_.is_some(),
+        ];
+        if keys.into_iter().filter(|key| *key).count() > 1 {
+            return Err(Error::invalid(
+                "invalid-lock",
+                &path,
+                format!("{name} says more than one source, which uv does not write"),
+                HELP,
+            ));
+        }
         let local = [
-            (source.editable.as_deref(), true),
             (source.directory.as_deref(), true),
+            (source.editable.as_deref(), true),
             (source.virtual_.as_deref(), false),
         ]
         .into_iter()
@@ -95,7 +117,7 @@ pub(super) fn members(repo: &Repository, root: &str) -> Result<Option<Vec<Member
             let Some(directory) = resolve("", directory) else {
                 return Err(not_served(
                     &path,
-                    &package.name,
+                    &name,
                     "a project beyond the workspace's root",
                 ));
             };
@@ -105,7 +127,7 @@ pub(super) fn members(repo: &Repository, root: &str) -> Result<Option<Vec<Member
         if source.git.is_some() || source.url.is_some() || source.path.is_some() {
             return Err(not_served(
                 &path,
-                &package.name,
+                &name,
                 "a git repository, an address or a file",
             ));
         }
@@ -114,10 +136,7 @@ pub(super) fn members(repo: &Repository, root: &str) -> Result<Option<Vec<Member
             Some(_) => {
                 return Err(Error::not_served(
                     "registry",
-                    format!(
-                        "package {} is locked from an index other than PyPI's",
-                        package.name
-                    ),
+                    format!("{} is locked from an index other than PyPI's", name),
                 )
                 .at(&path)
                 .help(HELP))
@@ -126,7 +145,7 @@ pub(super) fn members(repo: &Repository, root: &str) -> Result<Option<Vec<Member
                 return Err(Error::invalid(
                     "invalid-lock",
                     &path,
-                    format!("package {} says no source", package.name),
+                    format!("{name} says no source"),
                     HELP,
                 ))
             }
@@ -144,8 +163,8 @@ pub(super) fn members(repo: &Repository, root: &str) -> Result<Option<Vec<Member
             return Err(Error::not_served(
                 "registry",
                 format!(
-                    "package {} is locked with an archive PyPI's files do not serve",
-                    package.name
+                    "{} is locked with an archive PyPI's files do not serve",
+                    name
                 ),
             )
             .at(&path)
@@ -164,8 +183,8 @@ pub(super) fn members(repo: &Repository, root: &str) -> Result<Option<Vec<Member
                 "invalid-lock",
                 &path,
                 format!(
-                    "package {} is locked with an archive that has no address or no sha256",
-                    package.name
+                    "{} is locked with an archive that has no address or no sha256",
+                    name
                 ),
                 HELP,
             ));
@@ -175,10 +194,30 @@ pub(super) fn members(repo: &Repository, root: &str) -> Result<Option<Vec<Member
     Ok(Some(members))
 }
 
+/// A package as a refusal names it: by its name where it is one, as
+/// Python's packaging writes a name, else by its place in the lock, so
+/// that a refusal never repeats what else a name holds.
+fn called(name: &str, index: usize) -> String {
+    let edge = |c: u8| c.is_ascii_alphanumeric();
+    let bytes = name.as_bytes();
+    let valid = !bytes.is_empty()
+        && bytes.len() <= 128
+        && edge(bytes[0])
+        && edge(bytes[bytes.len() - 1])
+        && bytes
+            .iter()
+            .all(|c| edge(*c) || matches!(c, b'.' | b'_' | b'-'));
+    if valid {
+        format!("package {name}")
+    } else {
+        format!("package {} of the lock", index + 1)
+    }
+}
+
 fn not_served(path: &str, package: &str, from: &str) -> Error {
     Error::not_served(
         "resolution",
-        format!("package {package} is locked from {from}, which the fetch cannot bring"),
+        format!("{package} is locked from {from}, which the fetch cannot bring"),
     )
     .at(path)
     .help(HELP)
