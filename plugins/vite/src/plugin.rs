@@ -519,6 +519,49 @@ mod tests {
         plan("not json").refused("invalid-evaluation");
     }
 
+    /// A package that says no name, as the root of a workspace may, is
+    /// planned requiring the installation its analysis required, named
+    /// for its directory as what installs it names it, and its compile
+    /// is handed that one; never an installation of no name, which
+    /// nothing provides.
+    #[test]
+    fn a_package_of_no_name_is_planned_requiring_the_installation_its_analysis_did() {
+        use frontseat_plugin::wire::dependency_input::Selection;
+        use frontseat_plugin::wire::input::Kind;
+        let plugin = TestPlugin::new(crate::served());
+        let context = plugin.context(Profile::Development).root("/r");
+        let nameless = BOTH.replace(r#""name":"web","#, "");
+        let host =
+            TestHost::new(package(&nameless).with("app/vite.config.ts", "export default {}"));
+        let analyzed = plugin.analyze(&host, &context, &["app"]).projects();
+        let required = analyzed[0].requires[0].coordinate.clone().unwrap();
+        assert_eq!(required.name, "app");
+        let said = r#"{"outDirs":["/r/app/dist"]}"#;
+        let evaluation = frontseat_plugin::Evaluation {
+            root: "app".into(),
+            action: "evaluate".into(),
+            sha256: String::new(),
+            size: said.len() as u64,
+            content: said.as_bytes().to_vec(),
+        };
+        let planned = plugin
+            .plan(&host, &context, "app", &[evaluation])
+            .answered();
+        assert_eq!(planned.requires[0].coordinate.as_ref(), Some(&required));
+        let handed: Vec<_> = planned.actions[0]
+            .inputs
+            .iter()
+            .filter_map(|input| match &input.kind {
+                Some(Kind::Dependency(dependency)) => match &dependency.selection {
+                    Some(Selection::Coordinate(coordinate)) => Some(coordinate.clone()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        assert_eq!(handed, [required]);
+    }
+
     /// What the plan of the package of `files` compiles: its command's
     /// arguments, and each output with whether it is optional, its
     /// evaluation having left `said`, at the root /r.
