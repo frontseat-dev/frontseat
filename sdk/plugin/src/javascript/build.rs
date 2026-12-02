@@ -203,7 +203,7 @@ fn run(words: &[String]) -> Option<Ran<'_>> {
 /// The root of the pnpm workspace of the package at `root`: the nearest
 /// directory from it up that holds `pnpm-workspace.yaml`, as pnpm finds
 /// the workspace (`findWorkspaceDir`), whose root its `-w` names
-/// (`cli/parse-cli-args`, at c7c97c30d); none outside any workspace,
+/// (pnpm's `@pnpm/parse-cli-args`, at c7c97c30d); none outside any workspace,
 /// where pnpm refuses `-w`.
 fn pnpm_root(repo: &crate::Repository, root: &str) -> Result<Option<String>, crate::Error> {
     let mut at = root;
@@ -717,7 +717,7 @@ mod tests {
 
     /// pnpm's `-w` (`--workspace-root`) runs the script of the workspace's
     /// root, the directory pnpm finds `pnpm-workspace.yaml` in from the
-    /// package up (`cli/parse-cli-args`, at c7c97c30d): at the root it is
+    /// package up (pnpm's `@pnpm/parse-cli-args`, at c7c97c30d): at the root it is
     /// this package's own, and followed; in a member it is another
     /// package's, and runs no tool here; outside any workspace pnpm
     /// refuses it, and it runs none either.
