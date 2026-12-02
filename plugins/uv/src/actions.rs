@@ -66,8 +66,9 @@ fn fetch(building: &[String], local: bool) -> Command {
 /// What the fetch reads: the workspace's manifest and lock, the settings
 /// beside them that are there (`present`), the wheels of the workspace a
 /// project depends on by path, which uv checks by their sha256 as it
-/// fetches and installs each (uv reads a wheel as it syncs, even where
-/// `--no-install-local` leaves it out), and each project's
+/// fetches and installs each (where `--no-install-local` leaves it out,
+/// uv opens it for its metadata and does not check it, which the install
+/// does), and each project's
 /// manifest, and nothing of any project's sources, so that an edit of one
 /// fetches nothing again. The install reads, beside that, the whole
 /// directory of each project uv builds, and the files a built project's

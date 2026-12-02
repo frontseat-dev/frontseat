@@ -41,14 +41,29 @@ impl Plugin for UvPlugin {
         repo.pinned("python", &path)?;
         // Where the workspace depends by path on a project that is no
         // member of it, the fetch leaves it out by `--no-install-local`, and
-        // a uv before that, which would build it as it fetches, is refused.
-        if by_path && !leaves_out_local(uv) {
-            return Err(Error::invalid(
-                "tool-too-old",
-                &path,
-                format!("the workspace depends by path on a project that is no member of it, which uv {uv} cannot leave out of the fetch"),
-                format!("Pin uv {NO_INSTALL_LOCAL} or later in mise.toml."),
-            ));
+        // a uv before that, which would build it as it fetches, is refused,
+        // as is a pin that says no one release, which may be either.
+        if by_path {
+            let help = "Pin uv at an exact version, 0.8.14 or later, in mise.toml.";
+            match release(uv) {
+                None => {
+                    return Err(Error::invalid(
+                        "inexact-uv",
+                        &path,
+                        "the workspace depends by path on a project that is no member of it, and the repository pins uv by no exact version, which may be one before 0.8.14 that cannot leave that project out of the fetch",
+                        help,
+                    ))
+                }
+                Some(release) if !leaves_out_local(release) => {
+                    return Err(Error::invalid(
+                        "unsupported-uv",
+                        &path,
+                        "the workspace depends by path on a project that is no member of it, which a uv before 0.8.14 cannot leave out of the fetch",
+                        help,
+                    ))
+                }
+                Some(_) => {}
+            }
         }
         // One look finds the settings beside the manifest and the
         // `setup.py`s and `setup.cfg`s of the projects uv builds.
@@ -109,23 +124,34 @@ impl Plugin for UvPlugin {
     }
 }
 
-/// The first uv with `--no-install-local`, which leaves out of a sync
-/// every package it takes from a path (astral-sh/uv#15328).
-const NO_INSTALL_LOCAL: &str = "0.8.14";
-
-/// Whether the uv of a version has `--no-install-local`: one whose
-/// version is not read as numbers is taken to be of now.
-fn leaves_out_local(uv: &str) -> bool {
-    let numbers = |version: &str| -> Option<Vec<u64>> {
-        version
-            .split('.')
-            .map(|part| part.parse().ok())
-            .collect::<Option<Vec<u64>>>()
+/// The release a pin of uv names, and whether it is a pre-release of
+/// it: three numbers, then a pre-release (`0.9.0rc1`, `0.9.0-rc.1`) or
+/// a build (`+…`). A pin of fewer numbers (`0.8`) or of none (`latest`)
+/// names no one release, and is None.
+fn release(version: &str) -> Option<((u64, u64, u64), bool)> {
+    let at = version
+        .find(|c: char| !c.is_ascii_digit() && c != '.')
+        .unwrap_or(version.len());
+    let (core, rest) = version.split_at(at);
+    let parts = core
+        .split('.')
+        .map(str::parse)
+        .collect::<Result<Vec<u64>, _>>()
+        .ok()?;
+    let [major, minor, patch] = parts[..] else {
+        return None;
     };
-    match (numbers(uv), numbers(NO_INSTALL_LOCAL)) {
-        (Some(uv), Some(first)) => uv >= first,
-        _ => true,
-    }
+    Some((
+        (major, minor, patch),
+        !rest.is_empty() && !rest.starts_with('+'),
+    ))
+}
+
+/// Whether a uv of a release has `--no-install-local`, which leaves out
+/// of a sync every package it takes from a path: 0.8.14 and later
+/// (astral-sh/uv#15328). A pre-release comes before its release.
+fn leaves_out_local((release, pre): ((u64, u64, u64), bool)) -> bool {
+    release > (0, 8, 14) || (release == (0, 8, 14) && !pre)
 }
 
 #[cfg(test)]
@@ -171,8 +197,10 @@ mod tests {
     /// fetch by uv's `--no-install-local`: the fetch builds nothing of
     /// the checkout, and reads its manifest alone. The install builds it,
     /// reading its whole directory. A uv before 0.8.14, which has no
-    /// `--no-install-local`, is refused by name; its control, a workspace
-    /// of members alone, is fetched with it as it was. A lock that names no
+    /// `--no-install-local`, a pre-release of 0.8.14 among them, is refused
+    /// by name, and so is a pin of no one release (`0.8`, `latest`); its
+    /// control, a workspace of members alone, is fetched with it as it
+    /// was. A lock that names no
     /// member is of its root's project alone.
     #[test]
     fn a_path_dependency_is_built_by_the_install_and_not_the_fetch() {
@@ -195,13 +223,37 @@ mod tests {
         assert!(sources(fetch).contains(&"vendored/pyproject.toml"));
         assert!(!sources(fetch).contains(&"vendored/**"));
         assert!(sources(install).contains(&"vendored/**"));
-        let refused = analyzed_by("0.8.13", files(), &["py"]).refused("tool-too-old");
-        assert!(refused.help.contains("0.8.14"), "{refused:?}");
-        let projects = analyzed_by("0.8.13", workspace(), &["py"]).projects();
-        assert_eq!(
-            fetched_last(fetch_and_install(&projects[0]).0),
-            ["--all-packages", "--no-install-workspace", "--active"]
-        );
+        for (uv, reason) in [
+            ("0.8.13", "unsupported-uv"),
+            ("0.8.14rc1", "unsupported-uv"),
+            ("0.8.14-rc.1", "unsupported-uv"),
+            ("0.8", "inexact-uv"),
+            ("latest", "inexact-uv"),
+        ] {
+            let refused = analyzed_by(uv, files(), &["py"]).refused(reason);
+            assert!(refused.help.contains("0.8.14"), "{refused:?}");
+            // What was pinned is not repeated: a refusal says the same of
+            // every pin it refuses.
+            let other = if reason == "inexact-uv" { "*" } else { "0.0.1" };
+            let said = analyzed_by(other, files(), &["py"]).refused(reason);
+            assert_eq!(refused.message, said.message);
+        }
+        for uv in ["0.8.14", "0.9.0rc1", "0.8.14+local"] {
+            let projects = analyzed_by(uv, files(), &["py"]).projects();
+            assert_eq!(
+                fetched_last(fetch_and_install(&projects[0]).0)[2],
+                "--no-install-local",
+                "{uv}"
+            );
+        }
+        for uv in ["0.8.13", "0.8", "latest"] {
+            let projects = analyzed_by(uv, workspace(), &["py"]).projects();
+            assert_eq!(
+                fetched_last(fetch_and_install(&projects[0]).0),
+                ["--all-packages", "--no-install-workspace", "--active"],
+                "{uv}"
+            );
+        }
         let alone = crate::lock::tests::LOCK.replace(
             "[manifest]\nmembers = [\n    \"app\",\n    \"lib\",\n]\n\n",
             "",
