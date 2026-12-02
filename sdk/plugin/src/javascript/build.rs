@@ -279,7 +279,11 @@ impl Build {
                 for these in commands(text) {
                     let manifest = crate::repository::join(root, "package.json");
                     match run(&these) {
-                        // What other packages build is built by each.
+                        // Not modelled: Frontseat itself builds every
+                        // member of a workspace, so a script that has the
+                        // manager build other packages (`pnpm -r build`)
+                        // is the tool's own way of doing what Frontseat
+                        // does, and runs no tool of this package.
                         Some(Ran::Elsewhere) => continue,
                         Some(Ran::Root { by }) => {
                             return Err(super::not_served(
