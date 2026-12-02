@@ -106,8 +106,11 @@ fn vite_build(
             None => return Err(unread("--")),
             Some(cli::Vite::Serves) => return Err(never_ends(manifest)),
             Some(cli::Vite::Other) => continue,
+            Some(cli::Vite::Prints(option)) => return Err(unread(option)),
             Some(cli::Vite::Build { args, options }) => {
-                if let Some(root) = args.first() {
+                // A root of the package's own directory is the root Vite
+                // builds where none is named.
+                if let Some(root) = args.iter().find(|root| !matches!(**root, "." | "./")) {
                     return Err(unread(root));
                 }
                 options
@@ -117,11 +120,13 @@ fn vite_build(
         for (name, given) in &options {
             match (name.as_str(), given) {
                 ("w" | "watch", cli::Given::Flag(true)) => return Err(never_ends(manifest)),
-                ("h" | "help", cli::Given::Flag(true)) => return Err(unread("--help")),
                 ("c" | "config", _) => return Err(unread("--config")),
                 ("app", cli::Given::Flag(true)) => return Err(unread("--app")),
                 ("m" | "mode", cli::Given::Word(word))
-                    if mode.is_none() && !word.contains('$') && !word.starts_with('~') =>
+                    if mode.is_none()
+                        && !word.contains('$')
+                        && !word.starts_with('~')
+                        && !cli::numeric(word) =>
                 {
                     mode = Some(*word);
                 }
@@ -779,6 +784,42 @@ mod tests {
             ("vite build -dc vite.lib.ts", "build-arguments-not-served"),
         ] {
             analyze(build).refused(reason);
+        }
+    }
+
+    /// A root that is the package's own directory (`.`, `./`) is the
+    /// root Vite builds where none is named, and is built; a mode that
+    /// cac's mri reads as a number (`--mode 0123`, which Vite is given as
+    /// 123) is refused by name, and so is help or the version, which
+    /// cac prints in place of running a command, each by what it is. The
+    /// controls: a root elsewhere, refused, and a mode of other words.
+    #[test]
+    fn a_root_of_the_package_itself_is_built_and_what_cac_reads_otherwise_is_refused() {
+        for build in [
+            "vite build .",
+            "vite build ./",
+            "vite build . --mode v1",
+            "vite -v build",
+        ] {
+            analyze(build).answered();
+        }
+        for (build, option) in [
+            ("vite build sub", "sub"),
+            ("vite build ..", ".."),
+            ("vite build --mode 0123", "--mode"),
+            ("vite build --mode=1e3", "--mode"),
+            ("vite build -m 0x10", "--mode"),
+            ("vite build --mode .5", "--mode"),
+            ("vite --help=x build", "--help"),
+            ("vite build -h", "--help"),
+            ("vite --version=x build", "--version"),
+        ] {
+            let refused = analyze(build).refused("build-arguments-not-served");
+            assert!(
+                refused.message.contains(&format!("gives Vite {option},")),
+                "{build}: {}",
+                refused.message
+            );
         }
     }
 

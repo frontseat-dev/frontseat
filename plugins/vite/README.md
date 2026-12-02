@@ -100,13 +100,17 @@ runs Vite read as Vite's command line (cac 7) reads it: an option `build`
 does not declare, written before it (`vite --force build`), takes the
 next word, and the dev server runs; one that gives Vite `--`, after which
 its command line reads no command or option and which cannot be told
-from npm's (`npm exec vite -- build`); a root (`vite build sub`); help;
+from npm's (`npm exec vite -- build`); a root other than the package's
+own directory (`vite build sub`; `vite build .` is built); help, or the
+version where no command is named, which cac prints in place of running
+one;
 an option Vite reads by a name the build's readers do not (`--out-dir`);
 an option that changes what it writes as no path says: another
 configuration (`-c`, `--config`), every environment (`--app`), two modes
 (`-m`, `--mode`, a `vite build` that names none building in production;
 one is the evaluation's, as `vite build --mode` resolves it), a mode or
-an `--outDir` the shell expands, or a server entry (`--ssr`) where no
+an `--outDir` the shell expands, a mode cac reads as a number, which Vite
+is given in its place (`--mode 0123` is 123), or a server entry (`--ssr`) where no
 `--outDir` says where it is written (`build-arguments-not-served`); a `pretest` or `posttest` hook, which npm
 runs around the test script (`test-hooks-not-served`); a test script that
 runs more than one vitest command, an operator or a redirection among it
