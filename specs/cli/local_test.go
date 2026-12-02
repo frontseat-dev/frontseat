@@ -69,7 +69,7 @@ func madeWorkspace(t *testing.T, fs *frontseat.Client, create frontseat.Workspac
 	if err != nil {
 		t.Fatal(err)
 	}
-	return made.Workspace, made.Status
+	return made.Workspace, made.Described
 }
 
 // ended ends a workspace a test made, and waits until it is gone.

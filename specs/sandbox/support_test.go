@@ -222,7 +222,7 @@ type making struct {
 // waits until it can be worked in, and says how it came to be.
 func made(ctx context.Context, m making) (reached, frontseat.OpenResult, error) {
 	opened, err := ownedClient(m.Server).Open(ctx, m.WorkspaceSpec)
-	return reachedOf(m.Server, opened.Status), opened, err
+	return reachedOf(m.Server, opened.Described), opened, err
 }
 
 var (

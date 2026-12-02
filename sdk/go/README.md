@@ -52,7 +52,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	for _, repository := range opened.Status.GetStatus().GetRepositories() {
+	for _, repository := range opened.Described.GetStatus().GetRepositories() {
 		fmt.Println(repository.GetName(), repository.GetCommit())
 	}
 	// It is built from inside it: in a shell there, with the command
