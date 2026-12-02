@@ -26,9 +26,6 @@ func (s *runService) CreateRun(ctx context.Context, request *buildv1.CreateRunRe
 	if request.GetTarget() == "" {
 		return nil, refuse(connect.CodeInvalidArgument, "TARGET_MISSING", "name the program to run, as it is printed")
 	}
-	if _, _, err := sourceOf(s.programs.builds.workspace, nil); err != nil {
-		return nil, refuse(connect.CodeFailedPrecondition, "WORKSPACE_NOT_READY", err.Error())
-	}
 	profile, err := profileOf(request.GetProfile())
 	if err != nil {
 		return nil, refuse(connect.CodeInvalidArgument, "PROFILE_UNKNOWN", err.Error())
@@ -37,7 +34,12 @@ func (s *runService) CreateRun(ctx context.Context, request *buildv1.CreateRunRe
 		r, err := s.programs.get(id)
 		return r, err == nil
 	}
+	// A run asked for again is the one its request made, whatever the
+	// directory is now: only one made is held to it.
 	made, err := once(&s.asked, request.GetRequestId(), find, func() (*programRun, string, error) {
+		if _, _, err := sourceOf(s.programs.builds.workspace, nil); err != nil {
+			return nil, "", refuse(connect.CodeFailedPrecondition, "WORKSPACE_NOT_READY", err.Error())
+		}
 		made, err := s.programs.create(ctx, profile, request)
 		switch {
 		case errors.Is(err, errStopped):
