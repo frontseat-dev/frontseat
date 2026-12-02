@@ -28,7 +28,7 @@ The build is `npm run build` as npm runs it: the build script, its
 `prebuild` and `postbuild` hooks, and each script it runs by name (`npm
 run build:esm`), with their hooks where what runs it runs them: npm and Yarn 1 do,
 pnpm and Yarn from its second version do not, Yarn's version read from
-`packageManager`, else its lockfile, else the repository's pin. It is read by its words alone, as moon
+the nearest `packageManager` from the package up, as corepack chooses it, else its lockfile, else the repository's pin. It is read by its words alone, as moon
 reads a script for its outputs, never as commands: a tool is known to run
 by its name among them, and where it writes by the words after an option
 that says so in that tool's own commands, up to the next shell operator,
