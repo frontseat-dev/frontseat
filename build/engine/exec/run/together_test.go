@@ -40,9 +40,8 @@ func from(name string, left map[string]exec.Held) schedule.Handed {
 // What one action left at a place beneath another place it left, as a
 // build plugins share leaves dist/types/ beside dist/, is held by that
 // one, however the reader was handed each: it is the same bytes, and
-// nothing is put inside what is held. The
-// control: a place another action left beneath it is still put there,
-// and refused where it is staged as one held inside another.
+// nothing is put inside what is held. A place another action left
+// beneath it is refused (TestWhatIsPlacedWithinAPlaceHeldWholeIsRefusedByName).
 func TestWhatAnActionLeftBeneathAnotherPlaceOfItsOwnIsHeldByThatOne(t *testing.T) {
 	grid := &merger{}
 	rs := &Runner{Answers: &exec.Remembering{Executor: grid}}
@@ -52,11 +51,9 @@ func TestWhatAnActionLeftBeneathAnotherPlaceOfItsOwnIsHeldByThatOne(t *testing.T
 		// and :dist/types is handed.
 		from("a", map[string]exec.Held{"web/dist/types": tree("types")}),
 		from("a", map[string]exec.Held{"web/dist": tree("dist")}),
-		from("b", map[string]exec.Held{"web/lib/types": tree("other")}),
-		from("c", map[string]exec.Held{"web/lib": tree("lib")}),
 	}
 
-	handedAs(t, rs, handed, map[string]exec.Held{"web/dist": tree("dist"), "web/distant": tree("distant"), "web/lib/types": tree("other"), "web/lib": tree("lib")})
+	handedAs(t, rs, handed, map[string]exec.Held{"web/dist": tree("dist"), "web/distant": tree("distant")})
 	if grid.asked != 0 {
 		t.Errorf("the grid was asked to put %v together, want nothing", grid.got)
 	}
@@ -78,29 +75,33 @@ func TestWhatAnActionLeftBeneathAnotherPlaceItWasHandedIsHeldByThatOne(t *testin
 	}
 }
 
-// What an action left that a reader is handed elsewhere than it was
-// left, or in part (an artifact put into another directory, a generated
-// source's files a binding accepts), is not what the action's place
-// above holds there, and is put there all the same; so is what the
-// action left beneath a place it is handed elsewhere or in part. The
-// control is the test above: what is handed where it was left, whole,
-// is held by the place above.
-func TestWhatAnActionLeftThatIsHandedElsewhereOrInPartIsNotHeldByAPlaceAboveIt(t *testing.T) {
+// What is placed within a place the grid holds whole is not held by it,
+// though one action left both: the grid takes nothing inside a place it
+// holds, so each is refused by name, saying who left what where. The
+// control is what was left where it was handed, held by the place above.
+func TestWhatIsPlacedWithinAPlaceHeldWholeIsRefusedByName(t *testing.T) {
 	rs := &Runner{Answers: &exec.Remembering{Executor: &merger{}}}
-	placed := func(left map[string]exec.Held) schedule.Handed {
-		each := from("a", left)
+	placed := func(name string, left map[string]exec.Held) schedule.Handed {
+		each := from(name, left)
 		each.Placed = true
 		return each
 	}
 	file := exec.Held{Digest: exec.Digest{Hash: "x", Size: 1}}
-	handed := []schedule.Handed{
-		from("a", map[string]exec.Held{"web/dist": tree("dist")}),
-		placed(map[string]exec.Held{"web/dist/types": tree("types")}),
-		placed(map[string]exec.Held{"web/dist/gen/x.ts": file}),
-		placed(map[string]exec.Held{"web/vendor": tree("vendor")}),
-		from("a", map[string]exec.Held{"web/vendor/types": tree("own")}),
+	for _, within := range [][]schedule.Handed{
+		{from("a", map[string]exec.Held{"web/dist": tree("dist")}), placed("a", map[string]exec.Held{"web/dist/types": tree("types")})},
+		{from("a", map[string]exec.Held{"web/dist": tree("dist")}), placed("a", map[string]exec.Held{"web/dist/gen/x.ts": file})},
+		{placed("a", map[string]exec.Held{"web/vendor": tree("vendor")}), from("a", map[string]exec.Held{"web/vendor/types": tree("own")})},
+		{from("a", map[string]exec.Held{"web/lib": tree("lib")}), from("b", map[string]exec.Held{"web/lib/types": tree("types")})},
+	} {
+		together, clash, err := rs.together(t.Context(), within)
+		if err != nil || !strings.Contains(clash, "inside a place held whole") {
+			t.Errorf("%v put together as %v, %q, %v; want it refused by name", within, together, clash, err)
+		}
 	}
-	handedAs(t, rs, handed, map[string]exec.Held{"web/dist": tree("dist"), "web/dist/types": tree("types"), "web/dist/gen/x.ts": file, "web/vendor": tree("vendor"), "web/vendor/types": tree("own")})
+	handedAs(t, rs, []schedule.Handed{
+		from("a", map[string]exec.Held{"web/dist": tree("dist")}),
+		from("a", map[string]exec.Held{"web/dist/types": tree("types")}),
+	}, map[string]exec.Held{"web/dist": tree("dist")})
 }
 
 // handedAs holds what the runner puts together of handed to want.

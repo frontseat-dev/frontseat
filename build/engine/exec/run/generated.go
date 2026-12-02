@@ -67,7 +67,10 @@ func (runner Runner) generated(ctx context.Context, tree source.Tree, action pla
 		if err != nil {
 			return nil, fmt.Errorf("generated output of %s: %w", claim.Producer, err)
 		}
-		placed := make(map[string]exec.Held, len(files))
+		// A file bound where its producer left it is no file placed: what
+		// reads that output whole holds it already, as the grid holds one
+		// place once. Placed is decided by each file.
+		own, placed := map[string]exec.Held{}, make(map[string]exec.Held, len(files))
 		for file, content := range files {
 			if !claim.AllowsOutput(file) {
 				return nil, fmt.Errorf("%s produced %s outside its generated source declaration", claim.Producer, file)
@@ -78,11 +81,21 @@ func (runner Runner) generated(ctx context.Context, tree source.Tree, action pla
 			if binding.Within != "" {
 				at = path.Join(binding.Within, file)
 			}
-			if binding.Accepts(at) {
-				placed[path.Join(tree.Paths[action.Repository], action.ProjectRoot, binding.Into, at)] = content
+			if !binding.Accepts(at) {
+				continue
+			}
+			if into := path.Join(tree.Paths[action.Repository], action.ProjectRoot, binding.Into, at); into == path.Join(from, file) {
+				own[into] = content
+			} else {
+				placed[into] = content
 			}
 		}
-		out = append(out, schedule.Handed{From: claim.Producer, Left: placed, Placed: true})
+		if len(own) > 0 {
+			out = append(out, schedule.Handed{From: claim.Producer, Left: own})
+		}
+		if len(placed) > 0 || len(own) == 0 {
+			out = append(out, schedule.Handed{From: claim.Producer, Left: placed, Placed: true})
+		}
 	}
 	return out, nil
 }
