@@ -681,8 +681,9 @@ pub struct OutputRef {
     pub output: ::prost::alloc::string::String,
 }
 /// Requirement is something a project needs. The host finds what provides
-/// it: a project of the workspace, or nothing, which leaves it to come
-/// from outside.
+/// it: the project of the requiring project's own repository that does,
+/// where there is one, and otherwise the one project of the workspace that
+/// does; or nothing, which leaves it to come from outside.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Requirement {
     /// Coordinate is what is needed.
