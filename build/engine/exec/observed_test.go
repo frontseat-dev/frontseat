@@ -138,11 +138,19 @@ func TestTheWeakKeyIsTheCommandThePlatformTheInstanceAndTheRecorder(t *testing.T
 		change(&action)
 		return action
 	}
-	base := Weak(compile(func(*Action) {}), "frontseat/b", ObserveVersion)
-	if got := Weak(compile(func(a *Action) {
+	weak := func(action Action, instance, recorder string) Digest {
+		t.Helper()
+		key, err := WeakDigest(action, instance, recorder)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return key
+	}
+	base := weak(compile(func(*Action) {}), "frontseat/b", ObserveVersion)
+	if got := weak(compile(func(a *Action) {
 		a.Held = map[string]Held{"app/obj": {Digest: Digest{Hash: "other", Size: 5}, Directory: true}}
 	}), "frontseat/b", ObserveVersion); got != base {
-		t.Errorf("another staging of the same command is the weak key %q, and the first %q", got, base)
+		t.Errorf("another staging of the same command is the weak key %v, and the first %v", got, base)
 	}
 	for name, change := range map[string]func(*Action){
 		"another argument":    func(a *Action) { a.Arguments = append(a.Arguments, "-c", "Release") },
@@ -153,11 +161,11 @@ func TestTheWeakKeyIsTheCommandThePlatformTheInstanceAndTheRecorder(t *testing.T
 			a.Platform = map[string]string{"OSFamily": "Windows", ObserveProperty: ObserveVersion}
 		},
 	} {
-		if Weak(compile(change), "frontseat/b", ObserveVersion) == base {
+		if weak(compile(change), "frontseat/b", ObserveVersion) == base {
 			t.Errorf("%s is the same weak key", name)
 		}
 	}
-	if Weak(compile(func(*Action) {}), "frontseat/p", ObserveVersion) == base || Weak(compile(func(*Action) {}), "frontseat/b", "v2") == base {
+	if weak(compile(func(*Action) {}), "frontseat/p", ObserveVersion) == base || weak(compile(func(*Action) {}), "frontseat/b", "v2") == base {
 		t.Error("another instance or another recorder is the same weak key")
 	}
 }

@@ -104,23 +104,12 @@ func (o Observation) Holds(cone Cone) bool {
 	return err == nil && holds
 }
 
-// Weak is the key an observed action's observations are kept under: its
+// WeakDigest is the digest the grid keeps an observed action's
+// observations under, which its workers write and the daemon reads: its
 // command as the grid holds it (its arguments, environment, working
 // directory and outputs), its platform, the grid's instance and the
 // version of what recorded them, and nothing of what is staged for it.
-// It is said as the grid's digest of it is, hash and size; empty where
-// the command cannot be said to the grid.
-func Weak(action Action, instance, recorder string) string {
-	weak, err := WeakDigest(action, instance, recorder)
-	if err != nil {
-		return ""
-	}
-	return weak.Hash + "-" + strconv.FormatInt(weak.Size, 10)
-}
-
-// WeakDigest is the digest the grid keeps an observed action's
-// observations under (Weak), which its workers write and the daemon
-// reads: Buildbarn's weak key of an action whose input root accesses
+// It is Buildbarn's weak key of an action whose input root accesses
 // were recorded (doc/input_root_access_recording.md, bb-remote-execution
 // at frontseat/observe), of the action's command as the grid is sent it
 // (Command), by SHA-256, and its platform (PlatformMessage).
