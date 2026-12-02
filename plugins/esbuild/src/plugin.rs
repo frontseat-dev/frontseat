@@ -111,12 +111,12 @@ fn written(root: &str, manifest: &str, build: &Build) -> Result<Vec<Output>, Err
 /// to read. What it leaves is where the build's `--outdir`, `--outfile`
 /// and `--metafile` say esbuild writes (`written`). A build that watches
 /// or serves is refused by name, since it never ends.
-fn actions(_repo: &Repository, root: &str, package: &Package) -> Result<Vec<Action>, Error> {
+fn actions(repo: &Repository, root: &str, package: &Package) -> Result<Vec<Action>, Error> {
     if !package.depends_on("esbuild") {
         return Ok(Vec::new());
     }
     let manifest = join(root, "package.json");
-    let Some(build) = Build::of(package).filter(|build| build.runs("esbuild")) else {
+    let Some(build) = Build::of(repo, root, package)?.filter(|build| build.runs("esbuild")) else {
         return Ok(Vec::new());
     };
     if build.watches("esbuild") || build.gives("esbuild", &["--servedir"]).is_some() {

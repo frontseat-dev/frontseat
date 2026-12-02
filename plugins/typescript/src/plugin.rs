@@ -180,7 +180,7 @@ fn written(
 /// seen to read. No script but the build is read.
 fn actions(repo: &Repository, root: &str, package: &Package) -> Result<Vec<Action>, Error> {
     let manifest = repository::join(root, "package.json");
-    let Some(build) = Build::of(package).filter(|build| build.runs("tsc")) else {
+    let Some(build) = Build::of(repo, root, package)?.filter(|build| build.runs("tsc")) else {
         return Ok(Vec::new());
     };
     if build.watches("tsc") {

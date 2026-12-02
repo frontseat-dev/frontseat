@@ -1,7 +1,7 @@
 //! A package's build as `npm run build` runs it, read by its words alone:
 //! the build script, the hooks npm runs around it (`prebuild`,
 //! `postbuild`), and each script it runs by name (`npm run build:esm`),
-//! with that one's hooks, each once. Nothing of it is read as commands,
+//! with that one's hooks where what runs it runs them, each once. Nothing of it is read as commands,
 //! as moon reads a script for its outputs: a tool is known to be run by
 //! its name among the words, and where it writes by the words that
 //! follow an option of its that says so (`--outDir lib`,
@@ -41,17 +41,73 @@ fn commands(script: &str) -> Vec<Vec<String>> {
         .collect()
 }
 
+/// The package manager a command runs a script of the package with, and
+/// the script: the first of npm, pnpm and Yarn among its words, and the
+/// first word after `run` (`run-script`) that is no option, wherever it
+/// is (`npm --prefix . run a`); or, for pnpm and Yarn, which run a
+/// script by its name alone, the first word after the manager that is
+/// no option (`yarn a`).
+fn run(words: &[String]) -> Option<(&str, &str)> {
+    let at = words
+        .iter()
+        .position(|word| ["npm", "pnpm", "yarn"].contains(&word.as_str()))?;
+    let runner = words[at].as_str();
+    let rest = &words[at + 1..];
+    let after = match rest
+        .iter()
+        .position(|word| ["run", "run-script"].contains(&word.as_str()))
+    {
+        Some(run) => &rest[run + 1..],
+        None if runner != "npm" => rest,
+        None => return None,
+    };
+    let named = after.iter().find(|word| !word.starts_with('-'))?;
+    Some((runner, named))
+}
+
+/// Whether the Yarn that runs a script of `package` at `root` is Yarn 1,
+/// which runs a script's hooks as npm does, where Yarn 2 and later do
+/// not: as the package names it (`packageManager`), else as its lockfile
+/// is written (a Yarn 1 lock has no `__metadata`), else as the
+/// repository pins it.
+fn yarn_classic(
+    repo: &crate::Repository,
+    root: &str,
+    package: &Package,
+) -> Result<bool, crate::Error> {
+    if let Some(version) = package
+        .package_manager
+        .as_deref()
+        .and_then(|manager| manager.strip_prefix("yarn@"))
+    {
+        return Ok(version.starts_with("1."));
+    }
+    let lock = crate::repository::join(root, super::YARN_LOCK);
+    if let Some(text) = repo.text(&lock)? {
+        return Ok(!text.lines().any(|line| line == "__metadata:"));
+    }
+    Ok(repo
+        .tool_version("yarn")
+        .is_some_and(|version| version.starts_with("1.")))
+}
+
 impl Build {
-    /// The build of `package`: none where it has no build script.
-    #[must_use]
-    pub fn of(package: &Package) -> Option<Self> {
-        package.scripts.get("build")?;
+    /// The build of `package`, at `root` of `repo`: none where it has no
+    /// build script.
+    pub fn of(
+        repo: &crate::Repository,
+        root: &str,
+        package: &Package,
+    ) -> Result<Option<Self>, crate::Error> {
+        if !package.scripts.contains_key("build") {
+            return Ok(None);
+        }
+        let classic = yarn_classic(repo, root, package)?;
         let mut words = Vec::new();
         let mut begins = Vec::new();
         let mut read = BTreeSet::new();
-        // Each script to read, and whether what runs it runs its hooks:
-        // npm does (`npm run build`, as the compile runs the build);
-        // pnpm, and Yarn from its second version, do not.
+        // Each script to read, and whether what runs it runs its hooks
+        // (`npm run build`, as the compile runs the build, does).
         let mut next = VecDeque::from([("build".to_string(), true)]);
         while let Some((name, hooked)) = next.pop_front() {
             let scripts = if hooked {
@@ -67,16 +123,14 @@ impl Build {
                     continue;
                 };
                 for these in commands(text) {
-                    for (at, word) in these.iter().enumerate().skip(1) {
-                        let before = these[at - 1].as_str();
-                        let runner = if ["run", "run-script"].contains(&before) && at > 1 {
-                            these[at - 2].as_str()
-                        } else {
-                            before
-                        };
-                        let named = ["run", "run-script", "yarn", "pnpm"].contains(&before);
-                        if named && package.scripts.contains_key(word) {
-                            next.push_back((word.clone(), runner == "npm"));
+                    if let Some((runner, named)) = run(&these) {
+                        if package.scripts.contains_key(named) {
+                            let hooked = match runner {
+                                "npm" => true,
+                                "yarn" => classic,
+                                _ => false,
+                            };
+                            next.push_back((named.to_string(), hooked));
                         }
                     }
                     begins.push(words.len());
@@ -84,7 +138,7 @@ impl Build {
                 }
             }
         }
-        Some(Self { words, begins })
+        Ok(Some(Self { words, begins }))
     }
 
     /// Whether the build runs `tool`: names it as a word.
@@ -214,10 +268,52 @@ mod tests {
     use super::Build;
     use crate::javascript::Package;
 
+    /// A repository of `files`, each a path and its content, that pins
+    /// `tools`.
+    struct Files(Vec<(&'static str, &'static str)>);
+
+    impl crate::Host for Files {
+        fn read(&self, path: &str) -> Result<Option<Vec<u8>>, crate::Error> {
+            Ok(self
+                .0
+                .iter()
+                .find(|(at, _)| *at == path)
+                .map(|(_, content)| content.as_bytes().to_vec()))
+        }
+        fn glob(&self, _directory: &str, _patterns: &[&str]) -> Result<Vec<String>, crate::Error> {
+            Ok(Vec::new())
+        }
+    }
+
+    /// The build of a package at the repository's root whose `scripts`
+    /// are given, in a repository of `files` that pins `tools`.
+    fn built(
+        scripts: &str,
+        manager: Option<&str>,
+        files: Vec<(&'static str, &'static str)>,
+        tools: &[(&str, &str)],
+    ) -> Option<Build> {
+        let manager = manager.map_or(String::new(), |manager| {
+            format!(r#","packageManager":"{manager}""#)
+        });
+        let package: Package = serde_json::from_str(&format!(
+            r#"{{"name":"web","scripts":{{{scripts}}}{manager}}}"#
+        ))
+        .unwrap();
+        let host = Files(files);
+        let context = crate::wire::Context {
+            tools: tools
+                .iter()
+                .map(|(tool, version)| ((*tool).into(), (*version).into()))
+                .collect(),
+            ..Default::default()
+        };
+        let repo = crate::Repository::new(&host, Some(context));
+        Build::of(&repo, "", &package).unwrap()
+    }
+
     fn build(scripts: &str) -> Option<Build> {
-        let package: Package =
-            serde_json::from_str(&format!(r#"{{"name":"web","scripts":{{{scripts}}}}}"#)).unwrap();
-        Build::of(&package)
+        built(scripts, None, Vec::new(), &[])
     }
 
     /// A build is read as `npm run build` runs it: the build script, its
@@ -319,16 +415,59 @@ mod tests {
     }
 
     /// The hooks of a script are read where what runs it runs them: npm
-    /// does; pnpm, and Yarn from its second version, do not. The control:
-    /// the build's own hooks, which npm runs for `npm run build`.
+    /// does, however it is told the script (`npm --prefix . run a`,
+    /// `cross-env A=1 npm run a`); pnpm does not; Yarn 1 does and Yarn
+    /// from its second version does not, Yarn's version read from the
+    /// package's `packageManager`, else its lockfile (a Yarn 1 lock has
+    /// no `__metadata`), else the repository's pin. The control: the
+    /// build's own hooks, which npm runs for `npm run build`.
     #[test]
     fn hooks_are_read_where_the_package_manager_runs_them() {
-        let read = build(
-            r#""build":"npm run a && pnpm run b && yarn c && pnpm d","prebuild":"tsc -p p0","prea":"tsc -p p1","a":"x","preb":"tsc -p p2","b":"x","prec":"tsc -p p3","c":"x","pred":"tsc -p p4","d":"x""#,
-        )
-        .unwrap();
-        let mut projects = read.values("tsc", &["-p"], false);
-        projects.sort_unstable();
-        assert_eq!(projects, ["p0", "p1"]);
+        const SCRIPTS: &str = r#""build":"npm run a && npm --prefix . run b && cross-env A=1 npm run c && pnpm run d && pnpm e && yarn f && yarn run g","prebuild":"tsc -p p0","prea":"tsc -p a","a":"x","preb":"tsc -p b","b":"x","prec":"tsc -p c","c":"x","pred":"tsc -p d","d":"x","pree":"tsc -p e","e":"x","pref":"tsc -p f","f":"x","preg":"tsc -p g","g":"x""#;
+        let projects = |read: Option<Build>| {
+            let read = read.unwrap();
+            let mut projects: Vec<String> = read
+                .values("tsc", &["-p"], false)
+                .into_iter()
+                .map(String::from)
+                .collect();
+            projects.sort_unstable();
+            projects
+        };
+        let npm = ["a", "b", "c", "p0"];
+        let classic = ["a", "b", "c", "f", "g", "p0"];
+        assert_eq!(projects(build(SCRIPTS)), npm, "no Yarn said");
+        assert_eq!(
+            projects(built(SCRIPTS, Some("yarn@1.22.22"), Vec::new(), &[])),
+            classic,
+            "Yarn 1 by packageManager"
+        );
+        assert_eq!(
+            projects(built(SCRIPTS, Some("yarn@4.12.0"), Vec::new(), &[])),
+            npm,
+            "Yarn 4 by packageManager"
+        );
+        let classic_lock = "# yarn lockfile v1\n\n";
+        let berry_lock = "__metadata:\n  version: 8\n";
+        assert_eq!(
+            projects(built(SCRIPTS, None, vec![("yarn.lock", classic_lock)], &[])),
+            classic,
+            "a Yarn 1 lock"
+        );
+        assert_eq!(
+            projects(built(
+                SCRIPTS,
+                None,
+                vec![("yarn.lock", berry_lock)],
+                &[("yarn", "1.22.22")]
+            )),
+            npm,
+            "a lock of Yarn 2 and later, over the pin"
+        );
+        assert_eq!(
+            projects(built(SCRIPTS, None, Vec::new(), &[("yarn", "1.22.22")])),
+            classic,
+            "Yarn 1 by the pin"
+        );
     }
 }

@@ -78,8 +78,13 @@ const MODE: [&str; 2] = ["-m", "--mode"];
 /// where that writes is not what the configuration says. A mode it gives
 /// is handed to the evaluation, which resolves the configuration in it,
 /// as `vite build` does.
-fn vite_build(manifest: &str, package: &Package) -> Result<Option<(Build, Option<String>)>, Error> {
-    let Some(build) = Build::of(package).filter(|build| build.runs("vite")) else {
+fn vite_build(
+    repo: &Repository,
+    root: &str,
+    package: &Package,
+) -> Result<Option<(Build, Option<String>)>, Error> {
+    let manifest = &join(root, "package.json");
+    let Some(build) = Build::of(repo, root, package)?.filter(|build| build.runs("vite")) else {
         return Ok(None);
     };
     let commands: Vec<(Option<&str>, Option<&str>)> = build
@@ -220,8 +225,7 @@ fn plan(
     package: &Package,
     evaluations: &[frontseat_plugin::Evaluation],
 ) -> Result<frontseat_plugin::Plan, Error> {
-    let manifest = join(root, "package.json");
-    let build = vite_build(&manifest, package)?.map(|(build, _)| build);
+    let build = vite_build(repo, root, package)?.map(|(build, _)| build);
     javascript::planned_by(
         repo,
         root,
@@ -277,7 +281,7 @@ fn actions(repo: &Repository, root: &str, package: &Package) -> Result<Vec<Actio
     let build = if found.is_empty() {
         None
     } else {
-        vite_build(&manifest, package)?
+        vite_build(repo, root, package)?
     };
     if found.iter().any(|file| !file.ends_with("index.html")) {
         // Whether the build runs Vite, and the mode it gives it.
