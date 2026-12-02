@@ -23,7 +23,7 @@ are:
 | Action | What it does |
 |---|---|
 | `//web:vite.evaluate` | Vite's own `resolveConfig`, run by Node from the package's installation as `vite build` resolves the configuration, in production, saying where it writes; where the package has Vite and its configuration (an evaluation, run as the package is planned) |
-| `//web:vite.compile` | `npm exec --offline -- vite build`, where the package has Vite and its configuration and `vite build` builds something (declared by the package's Plan, from what the evaluation said) or an `index.html` and no configuration |
+| `//web:vite.compile` | `npm run build`, the package's build as npm runs it, where it runs `vite`, whatever else it runs (`tsc -b && vite build`, `npm run build:client && npm run build:server`); else `npm exec --offline -- vite build`; where the package has Vite and its configuration and Vite writes something (declared by the package's Plan, from what the evaluation said) or an `index.html` and no configuration |
 
 `vite build` builds the client, or the server where `build.ssr` says so,
 and every environment where the configuration has a `builder`; an
@@ -32,14 +32,23 @@ server entry, or the input of its bundle (`rollupOptions.input`,
 `rolldownOptions.input`), or, the client, where the package's root holds
 an `index.html`. Where none does, as a configuration of Vitest's alone
 (`test`), `vite build` would fail, and the package has no compile, unless
-a script of the package runs `vite build` (`"build": "tsc -b && vite
-build"`, `npx vite build` too): then the compile is declared, and fails as
-that script's `vite build` fails.
+its build runs Vite: then the compile is declared, and fails as that build
+fails.
+
+The build is `npm run build` as npm runs it: the build script, its
+`prebuild` and `postbuild` hooks, and each script it runs by name (`npm
+run build:esm`), with their hooks. It is read by its words alone, as moon
+reads a script for its outputs, never as commands: a tool is known to run
+by its name among them, and where it writes by the words after an option
+that says so, wherever they are. No other script is read.
+
 | `//web:vite.test` | `npm run test -- --run`, with `CI=true`: the test script, as npm runs it, once, never watching, and in CI, where the package has Vitest |
 
-A package whose build script also type-checks (`tsc -b && vite build`, as
-Vite's templates write) is type-checked by the `typescript` plugin, listed
-beside this one: its `tsconfig.json` makes it a TypeScript project too.
+A package whose build also type-checks (`tsc -b && vite build`, as Vite's
+templates write) is a TypeScript project too, where the `typescript`
+plugin is listed beside this one: the host makes its compile and this
+one, which run the same build, one action, which runs once and keeps what
+each says.
 
 ## What it reads
 
@@ -61,14 +70,19 @@ Where the configuration's `build.outDir` leads, resolved by Vite from its
 since Vite computed it, and that of every environment built. Where the
 builder's `buildApp`, or a plugin's, chooses which environments to build,
 each environment's is an optional output: kept where it is written, and
-none required. With no
-configuration, `dist/` is. The evaluation is given the whole repository and the package's installation,
-which is built before the package is planned, and is kept by what Vite
-read; the package's Plan requires its installation and provides nothing.
-The test leaves nothing; it passes or fails by Vitest's exit code, and one
-that finds no test fails, as Vitest does. Vitest runs in CI (`CI`, the
-variable it reads for it): elsewhere it writes a snapshot that is not
-there and passes, and what it wrote on a worker would be kept nowhere.
+none required. The evaluation sees a `buildApp` as the configuration says
+it, a plugin of its own reading the configuration last, and never by how
+the function prints. With no configuration, `dist/` is. Where the build
+gives `vite build` an `--outDir`, each directory it names is required, and
+what the configuration says is optional beside it; a directory beneath
+another is kept by that one. The evaluation is given the whole repository
+and the package's installation, which is built before the package is
+planned, and is kept by what Vite read; the package's Plan requires its
+installation and provides nothing. The test leaves nothing; it passes or
+fails by Vitest's exit code, and one that finds no test fails, as Vitest
+does. Vitest runs in CI (`CI`, the variable it reads for it): elsewhere it
+writes a snapshot that is not there and passes, and what it wrote on a
+worker would be kept nowhere.
 
 ## What is refused
 
@@ -76,7 +90,12 @@ An evaluation that leaves no list of the directories its tool writes is
 refused as `invalid-evaluation`. Refused `UNIMPLEMENTED` by name: an
 output directory out of the package, the package's own directory or one in
 its `node_modules`, where nothing Vite leaves would be kept
-(`output-outside-not-served`); a `pretest` or `posttest` hook, which npm
+(`output-outside-not-served`); a build that watches (`-w`, `--watch`,
+`watch-not-served`); one that gives Vite an option that changes what it
+writes as no path says: another configuration (`-c`, `--config`), every
+environment (`--app`), another mode than `production` (`-m`, `--mode`), a
+server entry (`--ssr`) where no `--outDir` says where it is written, or an
+`--outDir` the shell expands (`build-arguments-not-served`); a `pretest` or `posttest` hook, which npm
 runs around the test script (`test-hooks-not-served`); a test script that
 runs more than one vitest command, an operator or a redirection among it
 (`test-script-not-served`); and a

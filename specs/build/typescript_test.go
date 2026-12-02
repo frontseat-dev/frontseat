@@ -94,3 +94,32 @@ func TestBuildInformationFromABuildElsewhereIsRefusedAndDecidesNothingOnceIgnore
 	spec.Expect(wrong.outcome()).To(Equal("BUILD_FAILURE"), "%s\n%s", wrong.diagnostics(), wrong.printed(typescriptCompile))
 	spec.Expect(wrong.printed(typescriptCompile)).To(ContainSubstring("TS2322"))
 }
+
+// TypeScript / A build that runs tsc twice, the second compiling against what the first wrote, is compiled as npm runs it, once, and keeps what each wrote.
+func TestABuildThatRunsTscTwiceIsCompiledOnceAndKeepsWhatEachWrote(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	workspace := spec.npmWorkspace("npm: {}, typescript: {}, backstage: {}", "typescript")
+	// A project of the package's own, which declares what the package's
+	// sources import from where it writes.
+	workspace.write("web/shared/tsconfig.json", "{\"extends\": \"../../tsconfig.base.json\", \"compilerOptions\": {\"declaration\": true}, \"include\": [\"src\"]}\n")
+	workspace.write("web/shared/src/value.ts", "export const value: number = 41;\n// "+nonce(spec)+"\n")
+	workspace.write("web/src/value.ts", "export { value } from \"../shared/dist/value.js\";\n")
+	workspace.write("web/src/index.ts", "import { value } from \"./value.js\";\n\nexport const answer: number = value + 1;\n")
+	manifest := workspace.file("web/package.json")
+	workspace.write("web/catalog-info.yaml", "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata: {name: web}\nspec:\n  type: service\n  lifecycle: production\n  owner: team\n  frontseat:\n    actions:\n      compiled:\n        command: [node, -e, \"for (const f of ['dist/index.js', 'shared/dist/value.js']) require('node:fs').accessSync(f)\"]\n        tools: [node]\n        inputs: [\":typescript.compile\"]\n")
+	const compiled = "//web:custom.compiled"
+
+	// The control: the package's own compile alone, which imports what
+	// the shared project would have written, fails as tsc fails it.
+	workspace.write("web/package.json", strings.Replace(manifest, `"build": "tsc --build"`, `"build": "tsc -p tsconfig.json"`, 1))
+	alone := workspace.build(of(typescriptCompile))
+	spec.Expect(alone.outcome()).To(Equal("BUILD_FAILURE"), alone.diagnostics())
+	spec.Expect(alone.printed(typescriptCompile)).To(ContainSubstring("TS2307"))
+
+	workspace.write("web/package.json", strings.Replace(manifest, `"build": "tsc --build"`, `"build": "tsc -p shared && tsc -p tsconfig.json"`, 1))
+	built := workspace.build(of(compiled))
+	spec.Expect(built.says()).To(BeEmpty(), built.diagnostics())
+	spec.Expect(built.outcome()).To(Equal("SUCCESS"), "%s\n%s\n%s", built.diagnostics(), built.printed(typescriptCompile), built.printed(compiled))
+	spec.Expect(built.actions()).NotTo(ContainElement(ContainSubstring("typescript.compile/")), built.actions())
+}

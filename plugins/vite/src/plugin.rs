@@ -1,5 +1,4 @@
-use frontseat_plugin::javascript::script;
-use frontseat_plugin::javascript::{self, Package, Runner};
+use frontseat_plugin::javascript::{self, Build, Package, Runner};
 use frontseat_plugin::kinds;
 use frontseat_plugin::prelude::*;
 use frontseat_plugin::repository::join;
@@ -25,39 +24,116 @@ const EVALUATED: &str = ".frontseat-vite.json";
 /// builds the client, or the server where `build.ssr` says so; with one,
 /// every environment, unless the builder's `buildApp`, or a plugin's,
 /// builds those it chooses, when each may or may not be written
-/// (`optionalOutDirs`). An environment builds where it names a library,
-/// a server entry or the input of its bundle, or, the client, where the
-/// package's root holds an `index.html`, as Vite finds what it builds;
-/// where none does, `vite build` fails, and nothing is built: a package
-/// whose configuration only tests (`test`) is no build's, unless a script
-/// of the package runs `vite build` (its second argument, `declared`),
-/// whose build fails as that script's does.
+/// (`optionalOutDirs`): a `buildApp` of the configuration's, or one a
+/// plugin's `config` sets, is seen as a plugin of the evaluation's own
+/// reads the configuration last, before Vite gives the builder its
+/// default. An environment builds where it names a library, a server
+/// entry or the input of its bundle, or, the client, where the package's
+/// root holds an `index.html`, as Vite finds what it builds; where none
+/// does, `vite build` fails, and nothing is built: a package whose
+/// configuration only tests (`test`) is no build's, unless the package's
+/// build runs Vite (its second argument, `declared`), whose build fails
+/// as that build does.
 const RESOLVE: &str = "const {resolveConfig} = await import(\"vite\"); \
 const {resolve} = await import(\"node:path\"); \
 const {existsSync} = await import(\"node:fs\"); \
 const declared = process.argv[2] === \"declared\"; \
-const config = await resolveConfig({}, \"build\", \"production\"); \
+let custom = false; \
+const seen = {name: \"frontseat-builder\", enforce: \"post\", config(user) { custom = typeof user.builder?.buildApp === \"function\"; }}; \
+const config = await resolveConfig({plugins: [seen]}, \"build\", \"production\", \"production\"); \
 const builds = (name) => { const build = config.environments[name].build; \
 const input = build.rolldownOptions?.input ?? build.rollupOptions?.input; \
 return Boolean(build.lib) || typeof build.ssr === \"string\" || input != null \
 || (name === \"client\" && existsSync(resolve(config.root, \"index.html\"))); }; \
 const names = config.builder ? Object.keys(config.environments) : [config.build.ssr ? \"ssr\" : \"client\"]; \
-const chosen = Boolean(config.builder) && (config.getSortedPlugins(\"buildApp\").length > 0 || String(config.builder.buildApp) !== \"async () => {}\"); \
+const chosen = Boolean(config.builder) && (custom || config.getSortedPlugins(\"buildApp\").length > 0); \
 const outDirs = names.filter((name) => declared || builds(name)).map((name) => resolve(config.root, config.environments[name].build.outDir)); \
 await (await import(\"node:fs/promises\")).writeFile(process.argv[1], \
 JSON.stringify(chosen ? {outDirs: [], optionalOutDirs: outDirs} : {outDirs}));";
 
-/// A package whose configuration Vite evaluated is compiled by `vite
-/// build` where the evaluation says Vite writes, required, and not at all
-/// where it says Vite builds nothing.
+const BUILD_HELP: &str = "Say in Vite's configuration what Vite builds and where, and leave it to the build script to run vite build: an option that changes what it writes, other than --outDir, is not read.";
+
+/// The option of `vite build` that says where it writes, which is read
+/// from the build.
+const OUT_DIR: [&str; 1] = ["--outDir"];
+
+/// The options of Vite's command line that change what `vite build`
+/// writes as no path says (`packages/vite/src/node/cli.ts`, 8.4): another
+/// configuration, and every environment built; and another mode than
+/// `production`, which `vite build` takes where none is given.
+const UNREAD: [&str; 3] = ["-c", "--config", "--app"];
+
+/// The option of Vite's command line that names a mode.
+const MODE: [&str; 2] = ["-m", "--mode"];
+
+/// The build of a package whose build runs Vite, as Analyze and Plan read
+/// it: refused by name where it watches, gives Vite an option that changes
+/// what it writes as no path says (`UNREAD`, `MODE`), or builds a server entry
+/// (`--ssr`) where no `--outDir` says where.
+fn vite_build(manifest: &str, package: &Package) -> Result<Option<Build>, Error> {
+    let Some(build) = Build::of(package).filter(|build| build.runs("vite")) else {
+        return Ok(None);
+    };
+    if build.watches() {
+        return Err(javascript::not_served(
+            "watch",
+            manifest,
+            "a build that watches never ends",
+            BUILD_HELP,
+        ));
+    }
+    let moded = build
+        .values(&MODE, false)
+        .iter()
+        .any(|mode| *mode != "production");
+    let unread = build
+        .gives(&UNREAD)
+        .or_else(|| moded.then_some("--mode"))
+        .or_else(|| {
+            build
+                .values(&OUT_DIR, false)
+                .is_empty()
+                .then(|| build.gives(&["--ssr"]))
+                .flatten()
+        });
+    if let Some(option) = unread {
+        return Err(javascript::unread_option(
+            manifest,
+            ("Vite", option),
+            BUILD_HELP,
+        ));
+    }
+    Ok(Some(build))
+}
+
+/// The compile of a package whose build runs Vite: that build, as npm
+/// runs it; else `vite build`.
+fn compiled(manifest: &str, package: &Package, build: Option<&Build>) -> Result<Command, Error> {
+    Ok(match build {
+        Some(_) => Command::new(package.script(manifest, "build", &[])?),
+        None => javascript::exec("vite", ["build"]),
+    })
+}
+
+/// A package whose configuration Vite evaluated is compiled by its
+/// build, where the build runs Vite, else by `vite build`, leaving where
+/// the evaluation says Vite writes, and where the build's `--outDir` says,
+/// required; and not at all where neither says Vite writes anything.
 fn plan(
     repo: &Repository,
     root: &str,
     package: &Package,
     evaluations: &[frontseat_plugin::Evaluation],
 ) -> Result<frontseat_plugin::Plan, Error> {
-    let build = javascript::exec("vite", ["build"]);
-    javascript::planned(repo, root, (package, "Vite"), evaluations, build)
+    let manifest = join(root, "package.json");
+    let build = vite_build(&manifest, package)?;
+    let given = build
+        .as_ref()
+        .map(|build| build.paths(&OUT_DIR, false, (&manifest, "Vite")))
+        .transpose()?
+        .unwrap_or_default();
+    let command = compiled(&manifest, package, build.as_ref())?;
+    javascript::planned(repo, root, (package, "Vite", &given), evaluations, command)
 }
 
 /// The configuration files Vite looks for in a package, by every
@@ -81,32 +157,18 @@ const SHELL: [char; 7] = ['|', '&', ';', '<', '>', '`', '\n'];
 
 const HELP: &str = "Write scripts.test as one vitest command, and keep what runs around it in Vitest's setup files.";
 
-/// Whether a script of the package runs `vite build`, through what
-/// commonly runs it (`npx vite build`), among the commands it runs one
-/// after another (`tsc -b && vite build`); or, a script that is not read
-/// as such commands, names it.
-fn builds(package: &Package) -> bool {
-    package
-        .scripts
-        .values()
-        .any(|text| match script::commands(text) {
-            Ok(commands) => commands.iter().any(|run| {
-                run.program == "vite" && run.arguments.first().map(String::as_str) == Some("build")
-            }),
-            Err(_) => text.contains("vite build"),
-        })
-}
-
 /// A package that depends on Vite itself and holds a Vite configuration
 /// file is evaluated, Vite loading its configuration to say where it
-/// writes, and built by `vite build` as its Plan says (`plan`); one with
-/// an `index.html` and no configuration is built by `vite build` into
-/// `dist/`, where Vite writes it; one that depends on
-/// Vitest itself and whose test script is a vitest command is tested by
-/// that script, as npm runs it, once and in CI. Each runs what the package's installation holds. A Vite
-/// configuration is a program, which may read and load anything, and Vite
-/// and Vitest read what it leads them to: each action is given the whole
-/// repository and the installation, and kept by what it was seen to read.
+/// writes, and compiled by its build, where the build runs Vite, else by
+/// `vite build`, as its Plan says (`plan`); one with an `index.html` and
+/// no configuration is compiled so into `dist/`, where Vite writes it, or
+/// where its build's `--outDir` says; one that depends on Vitest itself
+/// and whose test script is a vitest command is tested by that script,
+/// as npm runs it, once and in CI. Each runs what the package's
+/// installation holds. A Vite configuration is a program, which may read
+/// and load anything, and Vite and Vitest read what it leads them to:
+/// each action is given the whole repository and the installation, and
+/// kept by what it was seen to read.
 fn actions(repo: &Repository, root: &str, package: &Package) -> Result<Vec<Action>, Error> {
     let mut actions = Vec::new();
     let mut entries = CONFIGS.to_vec();
@@ -116,9 +178,16 @@ fn actions(repo: &Repository, root: &str, package: &Package) -> Result<Vec<Actio
     } else {
         Vec::new()
     };
+    let manifest = join(root, "package.json");
+    let build = if found.is_empty() {
+        None
+    } else {
+        vite_build(&manifest, package)?
+    };
     if found.iter().any(|file| !file.ends_with("index.html")) {
-        let declared: Vec<String> = builds(package)
-            .then(|| "declared".into())
+        let declared: Vec<String> = build
+            .as_ref()
+            .map(|_| "declared".into())
             .into_iter()
             .collect();
         actions.push(javascript::evaluation(
@@ -127,12 +196,19 @@ fn actions(repo: &Repository, root: &str, package: &Package) -> Result<Vec<Actio
             package,
         ));
     } else if !found.is_empty() {
-        let build = javascript::exec("vite", ["build"]);
-        actions.push(javascript::compile(
-            build,
-            package,
-            &[Output::required(DIST)],
-        ));
+        let given = build
+            .as_ref()
+            .map(|build| build.paths(&OUT_DIR, false, (&manifest, "Vite")))
+            .transpose()?
+            .unwrap_or_default();
+        let written = javascript::moved(
+            root,
+            (&manifest, "Vite"),
+            &given,
+            vec![Output::required(DIST)],
+        )?;
+        let command = compiled(&manifest, package, build.as_ref())?;
+        actions.push(javascript::compile(command, package, &written));
     }
     let script = package
         .scripts
@@ -140,7 +216,6 @@ fn actions(repo: &Repository, root: &str, package: &Package) -> Result<Vec<Actio
         .map(String::as_str)
         .unwrap_or_default();
     if package.depends_on("vitest") && script.split_whitespace().next() == Some("vitest") {
-        let manifest = join(root, "package.json");
         if script.contains(SHELL) {
             return Err(Error::not_served(
                 "test-script",
@@ -337,5 +412,135 @@ mod tests {
         assert_eq!(nothing.requires.len(), 1);
         plan(r#"{"outDirs":["/r/app/build","/r/elsewhere"]}"#).refused("output-outside-not-served");
         plan("not json").refused("invalid-evaluation");
+    }
+
+    /// What the plan of the package of `files` compiles: its command's
+    /// arguments, and each output with whether it is optional, its
+    /// evaluation having left `said`, at the root /r.
+    fn compiled(files: Files, said: &str) -> (Vec<String>, Vec<(String, bool)>) {
+        let plugin = TestPlugin::new(crate::served());
+        let context = plugin.context(Profile::Development).root("/r");
+        let evaluation = frontseat_plugin::Evaluation {
+            root: "app".into(),
+            action: "evaluate".into(),
+            sha256: String::new(),
+            size: said.len() as u64,
+            content: said.as_bytes().to_vec(),
+        };
+        let planned = plugin
+            .plan(&TestHost::new(files), &context, "app", &[evaluation])
+            .answered();
+        let compile = &planned.actions[0];
+        (
+            compile.command.as_ref().unwrap().arguments.clone(),
+            compile
+                .outputs
+                .iter()
+                .map(|output| (output.path.clone(), output.optional))
+                .collect(),
+        )
+    }
+
+    fn built(scripts: &str) -> Files {
+        package(&format!(
+            r#"{{"name":"web","scripts":{{{scripts}}},"devDependencies":{{"vite":"8.4.0"}}}}"#
+        ))
+        .with("app/vite.config.ts", "export default {}")
+    }
+
+    /// A package whose build runs Vite, however its build script runs it
+    /// beside other commands (tsc's check before it, a script it runs by
+    /// name), is compiled by that build as npm runs it, once, leaving
+    /// where the evaluation says Vite writes, required; where the build
+    /// gives `--outDir`, each it names is required and what the
+    /// configuration says optional beside it, a directory beneath another
+    /// kept by that one; the control: a package whose build does not run
+    /// Vite is compiled by `vite build`.
+    #[test]
+    fn a_build_that_runs_vite_is_compiled_as_npm_runs_it() {
+        let said = r#"{"outDirs":["/r/app/dist"]}"#;
+        let npm = ["npm", "run", "build", "--"].map(String::from).to_vec();
+        for build in [
+            r#""build":"tsc -b && vite build""#,
+            r#""build":"npm run build:app","build:app":"vite build""#,
+        ] {
+            assert_eq!(
+                compiled(built(build), said),
+                (npm.clone(), vec![("dist/".to_string(), false)]),
+                "{build}"
+            );
+        }
+        assert_eq!(
+            compiled(built(r#""build":"vite build --outDir out""#), said).1,
+            [("dist/".to_string(), true), ("out/".to_string(), false)]
+        );
+        let ssr = r#""build":"npm run build:client && npm run build:server","build:client":"vite build --outDir dist/client","build:server":"vite build --ssr src/entry-server.js --outDir dist/server""#;
+        assert_eq!(
+            compiled(built(ssr), said),
+            (npm.clone(), vec![("dist/".to_string(), false)])
+        );
+        assert_eq!(
+            compiled(built(r#""build":"tsc -b""#), said).0,
+            ["npm", "exec", "--offline", "--", "vite", "build"]
+        );
+        let page = package(
+            r#"{"name":"web","scripts":{"build":"vite build --outDir www"},"devDependencies":{"vite":"8.4.0"}}"#,
+        )
+        .with("app/index.html", "<script type=module src=main.js></script>");
+        let paged = actions(page);
+        assert_eq!(paged[0].command.as_ref().unwrap().arguments, npm);
+        let outputs: Vec<(&str, bool)> = paged[0]
+            .outputs
+            .iter()
+            .map(|output| (output.path.as_str(), output.optional))
+            .collect();
+        assert_eq!(outputs, [("dist/", true), ("www/", false)]);
+    }
+
+    /// A build that watches, or gives Vite an option that changes what it
+    /// writes as no path says (another mode, configuration or every
+    /// environment), or builds a server entry where no `--outDir` says
+    /// where, is refused by name; the control is the same build without
+    /// it, and a server entry beside an `--outDir`.
+    #[test]
+    fn what_a_build_gives_vite_that_cannot_be_followed_is_refused_by_name() {
+        let plugin = TestPlugin::new(crate::served());
+        let context = plugin.context(Profile::Development);
+        let analyze = |build: &str| {
+            plugin.analyze(
+                &TestHost::new(built(&format!(r#""build":"{build}""#))),
+                &context,
+                &["app"],
+            )
+        };
+        analyze("vite build --minify false --sourcemap --mode production").answered();
+        analyze("vite build --ssr src/a.js --outDir dist/server").answered();
+        for (build, reason) in [
+            ("vite build --watch", "watch-not-served"),
+            ("vite build -w", "watch-not-served"),
+            ("vite build --mode staging", "build-arguments-not-served"),
+            ("vite build -m staging", "build-arguments-not-served"),
+            ("vite build -c vite.lib.ts", "build-arguments-not-served"),
+            (
+                "vite build --config=vite.lib.ts",
+                "build-arguments-not-served",
+            ),
+            ("vite build --app", "build-arguments-not-served"),
+            ("vite build --ssr src/a.js", "build-arguments-not-served"),
+        ] {
+            analyze(build).refused(reason);
+        }
+    }
+
+    /// Whether a configuration's builder chooses what it builds is read
+    /// by what the configuration says, through a plugin of the
+    /// evaluation's own that reads it last, and the plugins' hooks: never
+    /// by how a function prints.
+    #[test]
+    fn a_builder_of_its_own_is_seen_as_the_configuration_says_it() {
+        let program = super::RESOLVE;
+        assert!(program.contains(r#"typeof user.builder?.buildApp === "function""#));
+        assert!(program.contains(r#"enforce: "post""#));
+        assert!(!program.contains("String("));
     }
 }

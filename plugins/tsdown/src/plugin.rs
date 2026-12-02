@@ -1,5 +1,4 @@
-use frontseat_plugin::javascript::cli::{Cli, Parsed, Value};
-use frontseat_plugin::javascript::{self, Package, Runner};
+use frontseat_plugin::javascript::{self, Build, Package, Runner};
 use frontseat_plugin::prelude::*;
 use frontseat_plugin::repository::join;
 
@@ -17,27 +16,55 @@ pub(crate) const TSDOWN: Runner = Runner {
 /// it writes.
 const EVALUATED: &str = ".frontseat-tsdown.json";
 
-/// The evaluation's program: tsdown's own build, given what the build
-/// script's arguments set of where it writes (its second argument, as
-/// the CLI gives its flags, where it is given any), stopped once each configuration is resolved
-/// and before anything is cleaned, bundled or run: a plugin of its own
-/// says where each resolved configuration writes, and which package.json
-/// it writes the package's exports over (`exports`), and stands its hooks
-/// in for the configuration's, which only a build runs.
+/// The evaluation's program: tsdown's own build, stopped once each
+/// configuration is resolved and before anything is cleaned, bundled or
+/// run: a plugin of its own says where each resolved configuration
+/// writes, and which package.json it writes the package's exports over
+/// (`exports`), and stands its hooks in for the configuration's, which
+/// only a build runs. It is given an entry of its own, which names a
+/// file without reading it, so that a configuration that names none,
+/// whose entries the build script gives, is resolved all the same: the
+/// entries say nothing of where tsdown writes.
 const RESOLVE: &str = "const {build} = await import(\"tsdown\"); \
 const stop = new Error(\"frontseat: resolved\"); \
 const outDirs = []; \
 const rewrites = []; \
 const plugin = {name: \"frontseat-resolved\", tsdownConfigResolved(config) { outDirs.push(config.outDir); if (config.exports) rewrites.push(config.pkg.packageJsonPath); config.hooks = {\"build:prepare\": () => { throw stop; }}; }}; \
-try { await build({...JSON.parse(process.argv[2] ?? \"{}\"), logLevel: \"silent\", plugins: [plugin]}); } \
+try { await build({entry: {frontseat: \"package.json\"}, logLevel: \"silent\", plugins: [plugin]}); } \
 catch (error) { if (error !== stop) throw error; } \
 await (await import(\"node:fs/promises\")).writeFile(process.argv[1], JSON.stringify({outDirs, rewrites}));";
 
-const HELP: &str = "Write the build script as one tsdown command, with no shell operator or expansion, and what tsdown builds in its configuration or by tsdown's options.";
+const HELP: &str = "Say in tsdown's configuration what tsdown builds and where, and leave it to the build script to run tsdown: an option that moves what it writes, other than --out-dir, is not read.";
 
-/// A package whose configuration tsdown evaluated is compiled as its
-/// build script runs tsdown, as npm runs it, or by `tsdown` where it has
-/// none, where the evaluation says tsdown writes, required.
+/// The options of tsdown's command line that say where it writes, which
+/// are read from the build (`-d, --out-dir <dir>`).
+const OUT_DIR: [&str; 3] = ["-d", "--out-dir", "--outDir"];
+
+/// The options of tsdown's command line that change what it writes as no
+/// path says (`tsdown/src/cli.ts`, 0.23.7): another configuration or
+/// none, another directory to work in, Vite's configuration, a
+/// workspace's packages, an executable, and the exports it writes over
+/// the package.json. A build that gives one is refused by name.
+const UNREAD: [&str; 13] = [
+    "-c",
+    "--config",
+    "--no-config",
+    "--cwd",
+    "--from-vite",
+    "--fromVite",
+    "-W",
+    "--workspace",
+    "-F",
+    "--filter",
+    "--exe",
+    "--exports",
+    "--unbundle",
+];
+
+/// A package whose configuration tsdown evaluated is compiled by its
+/// build, as npm runs it, where the build runs tsdown, or by `tsdown`
+/// where it does not, leaving where the evaluation says tsdown writes and
+/// where the build's `--out-dir` says.
 fn plan(
     repo: &Repository,
     root: &str,
@@ -45,12 +72,21 @@ fn plan(
     evaluations: &[frontseat_plugin::Evaluation],
 ) -> Result<frontseat_plugin::Plan, Error> {
     let manifest = join(root, "package.json");
-    let compile = if package.build_command(&manifest, "tsdown", HELP)?.is_some() {
-        Command::new(package.script(&manifest, "build", &[])?)
-    } else {
-        javascript::exec("tsdown", Vec::<String>::new())
+    let build = Build::of(package).filter(|build| build.runs("tsdown"));
+    let (compile, given) = match &build {
+        Some(build) => (
+            Command::new(package.script(&manifest, "build", &[])?),
+            build.paths(&OUT_DIR, false, (&manifest, "tsdown"))?,
+        ),
+        None => (javascript::exec("tsdown", Vec::<String>::new()), Vec::new()),
     };
-    javascript::planned(repo, root, (package, "tsdown"), evaluations, compile)
+    javascript::planned(
+        repo,
+        root,
+        (package, "tsdown", &given),
+        evaluations,
+        compile,
+    )
 }
 
 /// The configuration files tsdown looks for in a package, by every
@@ -65,147 +101,44 @@ const CONFIGS: [&str; 7] = [
     "tsdown.config.json",
 ];
 
-/// The options of tsdown's command line that are booleans to cac, which
-/// parses it (`tsdown/src/cli.ts`, 0.23.7): as cac gives mri the first of
-/// an option's names, the shortest, camel-cased, so that a name of more
-/// than one word (`--fail-on-warn`) is none of them.
-const BOOLEANS: [&str; 16] = [
-    "clean",
-    "minify",
-    "devtools",
-    "failOnWarn",
-    "write",
-    "treeshake",
-    "sourcemap",
-    "shims",
-    "dts",
-    "publint",
-    "attw",
-    "unused",
-    "report",
-    "unbundle",
-    "exe",
-    "exports",
-];
-
-/// The short names of tsdown's options, and the long name each is.
-const SHORT: [(&str, &str); 7] = [
-    ("c", "config"),
-    ("l", "logLevel"),
-    ("f", "format"),
-    ("d", "outDir"),
-    ("w", "watch"),
-    ("W", "workspace"),
-    ("F", "filter"),
-];
-
-/// The options of tsdown's command line that take a value
-/// (`-d, --out-dir <dir>`), which cac fails the command of where it is
-/// given none.
-const VALUED: [&str; 16] = [
-    "config",
-    "configLoader",
-    "format",
-    "deps",
-    "target",
-    "logLevel",
-    "outDir",
-    "ignoreWatch",
-    "env",
-    "envFile",
-    "envPrefix",
-    "onSuccess",
-    "copy",
-    "tsconfig",
-    "root",
-    "concurrency",
-];
-
-/// What tsdown's command line gives its build of the words after
-/// `tsdown` (`tsdown/src/cli.ts`): the options as cac parses them, with
-/// tsdown's own (`BOOLEANS`, `SHORT`), camel-cased and nested as tsdown
-/// does, and the words that are no option's as its entries, written as a
-/// JSON object. One that watches is refused by name, and so are one that
-/// builds what nothing of the package keeps (a workspace's packages, an
-/// executable) and an option that takes a value given none, which cac
-/// fails the command of.
-fn inline(manifest: &str, arguments: &[String]) -> Result<String, Error> {
-    let cli = Cli {
-        booleans: &BOOLEANS,
-        short: &SHORT,
-        nested: Some(&["alias", "define", "entry", "env", "loader"]),
-    };
-    let Parsed {
-        options: mut fields,
-        words,
-    } = cli.parse(arguments);
-    for (key, value) in &fields {
-        if key == "watch" && value.truthy() {
-            return Err(javascript::not_served(
-                "watch",
-                manifest,
-                "a build that watches never ends",
-                HELP,
-            ));
-        }
-        if ["workspace", "exe"].contains(&key.as_str()) && value.truthy() {
-            return Err(javascript::not_served(
-                "build-arguments",
-                manifest,
-                "the build script has tsdown build what no output of the package keeps: a workspace's packages, or an executable",
-                HELP,
-            ));
-        }
-        if VALUED.contains(&key.as_str()) && matches!(value, Value::Bool(true)) {
-            return Err(javascript::not_served(
-                "build-arguments",
-                manifest,
-                "the build script names no value after an option of tsdown's that takes one",
-                HELP,
-            ));
-        }
-    }
-    if !words.is_empty() {
-        fields.push((
-            "entry".to_string(),
-            Value::List(words.into_iter().map(Value::Text).collect()),
-        ));
-    }
-    if fields.is_empty() {
-        return Ok(String::new());
-    }
-    Ok(Value::Object(fields).json())
-}
-
 /// A package that depends on tsdown itself and holds a tsdown
-/// configuration file, or whose build script runs tsdown, is a project,
-/// which tsdown evaluates, loading its configuration with what the build
-/// script gives tsdown's build (`inline`), in the environment it sets,
-/// to say where it writes, and whose compile, as its Plan says (`plan`),
-/// runs that script, or tsdown, as the package's installation holds it.
-/// The configuration is a program, which may read and load anything:
-/// each is given the whole repository and the installation, and kept by
-/// what it was seen to read.
+/// configuration file, or whose build runs tsdown, is a project, which
+/// tsdown evaluates, loading its configuration to say where it writes,
+/// and whose compile, as its Plan says (`plan`), runs that build, or
+/// tsdown, as the package's installation holds it. A build that watches
+/// is refused by name, since it never ends, and so is one that gives
+/// tsdown an option that changes what it writes as no path says
+/// (`UNREAD`). The configuration is a program, which may read and load
+/// anything: each is given the whole repository and the installation,
+/// and kept by what it was seen to read.
 fn actions(repo: &Repository, root: &str, package: &Package) -> Result<Vec<Action>, Error> {
     let manifest = join(root, "package.json");
-    let (arguments, environment) = match package.build_command(&manifest, "tsdown", HELP)? {
-        Some(run) => (inline(&manifest, &run.arguments)?, run.environment),
+    match Build::of(package).filter(|build| build.runs("tsdown")) {
+        Some(build) => {
+            if build.watches() {
+                return Err(javascript::not_served(
+                    "watch",
+                    &manifest,
+                    "a build that watches never ends",
+                    HELP,
+                ));
+            }
+            if let Some(option) = build.gives(&UNREAD) {
+                return Err(javascript::unread_option(
+                    &manifest,
+                    ("tsdown", option),
+                    HELP,
+                ));
+            }
+        }
         None if repo.glob(root, &CONFIGS)?.is_empty() => return Ok(Vec::new()),
-        None => (String::new(), Vec::new()),
-    };
-    let arguments: Vec<String> = Some(arguments)
-        .filter(|set| !set.is_empty())
-        .into_iter()
-        .collect();
-    let mut evaluation = javascript::evaluation(EVALUATED, (RESOLVE, &arguments), package);
-    if let Some(command) = evaluation.command.take() {
-        evaluation.command = Some(
-            environment
-                .into_iter()
-                .fold(command, |command, (name, value)| command.env(name, value)),
-        );
+        None => {}
     }
-    Ok(vec![evaluation])
+    Ok(vec![javascript::evaluation(
+        EVALUATED,
+        (RESOLVE, &[]),
+        package,
+    )])
 }
 
 #[cfg(test)]
@@ -215,11 +148,15 @@ mod tests {
 
     const PACKAGE: &str = r#"{"name":"web","devDependencies":{"tsdown":"0.23.7"}}"#;
 
-    fn scripted(build: &str) -> Files {
+    fn scripted(scripts: &str) -> Files {
         Files::new().with(
             "app/package.json",
-            format!(r#"{{"name":"web","scripts":{{"build":"{build}"}},"devDependencies":{{"tsdown":"0.23.7"}}}}"#),
+            format!(r#"{{"name":"web","scripts":{{{scripts}}},"devDependencies":{{"tsdown":"0.23.7"}}}}"#),
         )
+    }
+
+    fn built(build: &str) -> Files {
+        scripted(&format!(r#""build":"{build}""#))
     }
 
     fn analyzed(files: &Files) -> Answer<frontseat_plugin::wire::AnalyzeResponse> {
@@ -254,13 +191,23 @@ mod tests {
         )
     }
 
+    /// Each output of the plan's one compile: its path, and whether it is
+    /// optional.
+    fn outputs(plan: &frontseat_plugin::wire::PlanResponse) -> Vec<(String, bool)> {
+        plan.actions[0]
+            .outputs
+            .iter()
+            .map(|output| (output.path.clone(), output.optional))
+            .collect()
+    }
+
     /// A package that depends on tsdown and holds its configuration, of
     /// any extension tsdown loads, is evaluated by tsdown, observed, given
-    /// the whole repository and its own installation, and its Plan
-    /// compiles it with tsdown where the evaluation said tsdown writes,
-    /// required; the controls: one with no configuration file and no build
-    /// script of tsdown's, one with a file of another name, and one with no
-    /// tsdown of its own, are no project.
+    /// the whole repository and its own installation, and with no build
+    /// script its Plan compiles it with tsdown where the evaluation said
+    /// tsdown writes, required; the controls: one with no configuration
+    /// file and no build that runs tsdown, one with a file of another
+    /// name, and one with no tsdown of its own, are no project.
     #[test]
     fn a_package_with_a_tsdown_configuration_is_compiled_by_tsdown_observed() {
         for config in [
@@ -295,13 +242,7 @@ mod tests {
             ["npm", "exec", "--offline", "--", "tsdown"]
         );
         assert!(compile.observed);
-        assert_eq!(
-            (
-                compile.outputs[0].path.as_str(),
-                compile.outputs[0].optional
-            ),
-            ("lib/", false)
-        );
+        assert_eq!(outputs(&planned), [("lib/".to_string(), false)]);
         for files in [
             Files::new().with("app/package.json", PACKAGE),
             Files::new()
@@ -315,105 +256,81 @@ mod tests {
         }
     }
 
-    /// A package whose build script runs tsdown, through what commonly
-    /// wraps it, is compiled by that script, as npm runs it, whatever its
-    /// arguments, and its evaluation is given what tsdown's command line
-    /// gives its build of them, as the CLI parses them (cac, with
-    /// tsdown's options): each option camel-cased, by its long name, a
-    /// dotted one nested, `--no-` one false, a number a number, a boolean
-    /// option followed by no value, and the words that are no option's as
-    /// its entries, quoted or not; and the environment the script sets;
-    /// the controls: a package whose only script of tsdown's watches
-    /// (`dev`) is no project, and one whose script names no argument is
-    /// evaluated as it is.
+    /// A package whose build runs tsdown, however the build script runs
+    /// it beside other commands (a clean before it, a check of tsc's, a
+    /// script it runs by name), is compiled by that build as npm runs it,
+    /// once, and evaluated as its configuration says, given an entry of
+    /// its own so that the entries the script names are not missed; what
+    /// the build's `--out-dir` says tsdown writes is required, and what
+    /// the configuration says optional beside it; the controls: a package
+    /// whose only script of tsdown's is not the build's (`dev`) is no
+    /// project, and one whose build gives no `--out-dir` keeps what the
+    /// configuration says, required.
     #[test]
-    fn a_build_script_of_tsdown_is_compiled_as_it_runs_and_evaluated_with_its_arguments() {
-        for (script, inline) in [
-            (
-                "tsdown src/cli.ts -d lib --format cjs",
-                r#"{"outDir":"lib","format":"cjs","entry":["src/cli.ts"]}"#,
-            ),
-            (
-                "tsdown --out-dir=out --minify",
-                r#"{"outDir":"out","minify":true}"#,
-            ),
-            ("tsdown -c tsdown.lib.ts", r#"{"config":"tsdown.lib.ts"}"#),
-            (
-                "tsdown --no-config src/a.ts",
-                r#"{"config":false,"entry":["src/a.ts"]}"#,
-            ),
-            (
-                "tsdown --minify src/a.ts src/b.ts",
-                r#"{"minify":true,"entry":["src/a.ts","src/b.ts"]}"#,
-            ),
-            (
-                "tsdown 'src/*.ts' --cwd sub --config-loader unrun",
-                r#"{"cwd":"sub","configLoader":"unrun","entry":["src/*.ts"]}"#,
-            ),
-            (
-                "tsdown --env.API_URL x --deps.never-bundle react --concurrency 4 --sourcemap=false",
-                r#"{"env":{"API_URL":"x"},"deps":{"neverBundle":"react"},"concurrency":4,"sourcemap":false}"#,
-            ),
-            (
-                r#"npx tsdown --entry \"src/a b.ts\" --from-vite"#,
-                r#"{"entry":"src/a b.ts","fromVite":true}"#,
-            ),
-            ("tsdown", ""),
+    fn a_build_that_runs_tsdown_is_compiled_as_npm_runs_it() {
+        for build in [
+            "tsdown",
+            "rimraf dist && tsdown",
+            "tsc --noEmit && tsdown src/cli.ts",
+            "npm run build:lib",
         ] {
-            let found = analyzed(&scripted(script)).projects();
+            let files = scripted(&format!(
+                r#""build":"{build}","build:lib":"cross-env NODE_ENV=production npx tsdown""#
+            ));
+            let found = analyzed(&files).projects();
             let arguments = &found[0].actions[0].command.as_ref().unwrap().arguments;
-            assert_eq!(arguments[5..].join(""), inline, "{script}");
-            let planned = planned(scripted(script), r#"["/r/app/dist"]"#).answered();
+            assert!(
+                arguments[3].contains(r#"entry: {frontseat: "package.json"}"#),
+                "{build}"
+            );
+            assert_eq!(arguments[4..], [".frontseat-tsdown.json"], "{build}");
+            let planned = planned(files, r#"["/r/app/dist"]"#).answered();
             assert_eq!(
                 planned.actions[0].command.as_ref().unwrap().arguments,
                 ["npm", "run", "build", "--"],
-                "{script}"
+                "{build}"
+            );
+            assert_eq!(outputs(&planned), [("dist/".to_string(), false)], "{build}");
+        }
+        for build in [
+            "tsdown -d lib --format cjs",
+            "tsdown --out-dir=lib && tsdown --outDir lib",
+        ] {
+            let planned = planned(built(build), r#"["/r/app/dist"]"#).answered();
+            assert_eq!(
+                outputs(&planned),
+                [("dist/".to_string(), true), ("lib/".to_string(), false)],
+                "{build}"
             );
         }
-        let assigned = analyzed(&scripted("cross-env NODE_ENV=production tsdown")).projects();
-        let command = assigned[0].actions[0].command.as_ref().unwrap();
-        assert_eq!(
-            command.environment.get("NODE_ENV").map(String::as_str),
-            Some("production")
-        );
-        let watching = Files::new().with(
-            "app/package.json",
-            r#"{"name":"web","scripts":{"dev":"tsdown --watch"},"devDependencies":{"tsdown":"0.23.7"}}"#,
-        );
+        let watching = scripted(r#""dev":"tsdown --watch""#);
         assert!(analyzed(&watching).projects().is_empty());
     }
 
-    /// A build script that is more than one tsdown command, one beside a
-    /// hook npm runs around it, one that watches, one that builds what no
-    /// output of the package keeps (a workspace's packages, an
-    /// executable), and one that names no value where an option takes
-    /// one, are refused by name; the control is the same command alone.
+    /// A build that watches, or gives tsdown an option that changes what
+    /// it writes as no path says (another configuration or none, another
+    /// directory, Vite's configuration, a workspace's packages, an
+    /// executable, its exports), is refused by name; an `--out-dir` out
+    /// of the package is refused at the plan; the control is the same
+    /// build without it.
     #[test]
-    fn what_a_build_script_does_beside_tsdown_is_refused_by_name() {
-        analyzed(&scripted("tsdown -d lib")).answered();
-        for (script, reason) in [
-            ("tsdown -d lib && cp x y", "build-script-not-served"),
-            ("rimraf dist && tsdown", "build-script-not-served"),
-            ("tsdown -d $OUT", "build-script-not-served"),
+    fn what_a_build_gives_tsdown_that_cannot_be_followed_is_refused_by_name() {
+        analyzed(&built("tsdown --minify src/a.ts")).answered();
+        for (build, reason) in [
             ("tsdown --watch", "watch-not-served"),
             ("tsdown -w", "watch-not-served"),
-            ("tsdown --watch src", "watch-not-served"),
-            ("tsdown --workspace", "build-arguments-not-served"),
-            ("tsdown -W packages", "build-arguments-not-served"),
+            ("tsdown -c tsdown.lib.ts", "build-arguments-not-served"),
+            ("tsdown --no-config src/a.ts", "build-arguments-not-served"),
+            ("tsdown --cwd sub", "build-arguments-not-served"),
+            ("tsdown --from-vite", "build-arguments-not-served"),
+            ("tsdown -W", "build-arguments-not-served"),
             ("tsdown --exe", "build-arguments-not-served"),
-            ("tsdown -d", "build-arguments-not-served"),
-            (
-                "tsdown --config-loader --minify",
-                "build-arguments-not-served",
-            ),
+            ("tsdown --exports", "build-arguments-not-served"),
         ] {
-            analyzed(&scripted(script)).refused(reason);
+            analyzed(&built(build)).refused(reason);
         }
-        let hooked = scripted("tsdown").with(
-            "app/package.json",
-            r#"{"name":"web","scripts":{"build":"tsdown","prebuild":"rm -rf dist"},"devDependencies":{"tsdown":"0.23.7"}}"#,
-        );
-        analyzed(&hooked).refused("build-hooks-not-served");
+        planned(built("tsdown -d ../lib"), r#"["/r/app/dist"]"#)
+            .refused("output-outside-not-served");
     }
 
     /// Where tsdown writes out of the package, out of the root every
@@ -442,12 +359,11 @@ mod tests {
     }
 
     /// A package whose tsdown writes its exports, as its configuration
-    /// or its build script says (`exports`, `--exports`), is refused by
-    /// name, since tsdown writes them over its package.json, a source
-    /// that an action of the package's may not write: the evaluation says
-    /// what tsdown writes over, and the plan refuses it; the controls:
-    /// a configuration that writes none is compiled, and the build
-    /// script's `--exports` is given tsdown's build as its configuration.
+    /// says (`exports`), is refused by name, since tsdown writes them over
+    /// its package.json, a source that an action of the package's may not
+    /// write: the evaluation says what tsdown writes over, and the plan
+    /// refuses it; the control: a configuration that writes none is
+    /// compiled.
     #[test]
     fn a_package_whose_tsdown_writes_its_exports_is_refused_by_name() {
         let files = || {
@@ -464,8 +380,5 @@ mod tests {
         )
         .refused("rewrite-not-served");
         evaluated(files(), r#"{"outDirs":["/r/app/dist"],"rewrites":[]}"#).answered();
-        let found = analyzed(&scripted("tsdown --exports")).projects();
-        let arguments = &found[0].actions[0].command.as_ref().unwrap().arguments;
-        assert_eq!(arguments[5..].join(""), r#"{"exports":true}"#);
     }
 }

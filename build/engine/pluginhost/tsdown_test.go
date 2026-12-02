@@ -12,7 +12,7 @@ import (
 // tsdownResolve is the program the tsdown plugin's evaluation runs:
 // tsdown's own build, stopped once each configuration is resolved,
 // saying where each writes and what package.json it writes exports over.
-const tsdownResolve = `const {build} = await import("tsdown"); const stop = new Error("frontseat: resolved"); const outDirs = []; const rewrites = []; const plugin = {name: "frontseat-resolved", tsdownConfigResolved(config) { outDirs.push(config.outDir); if (config.exports) rewrites.push(config.pkg.packageJsonPath); config.hooks = {"build:prepare": () => { throw stop; }}; }}; try { await build({...JSON.parse(process.argv[2] ?? "{}"), logLevel: "silent", plugins: [plugin]}); } catch (error) { if (error !== stop) throw error; } await (await import("node:fs/promises")).writeFile(process.argv[1], JSON.stringify({outDirs, rewrites}));`
+const tsdownResolve = `const {build} = await import("tsdown"); const stop = new Error("frontseat: resolved"); const outDirs = []; const rewrites = []; const plugin = {name: "frontseat-resolved", tsdownConfigResolved(config) { outDirs.push(config.outDir); if (config.exports) rewrites.push(config.pkg.packageJsonPath); config.hooks = {"build:prepare": () => { throw stop; }}; }}; try { await build({entry: {frontseat: "package.json"}, logLevel: "silent", plugins: [plugin]}); } catch (error) { if (error !== stop) throw error; } await (await import("node:fs/promises")).writeFile(process.argv[1], JSON.stringify({outDirs, rewrites}));`
 
 // tsdownSource is a package that bundles itself with tsdown.
 func tsdownSource() files {

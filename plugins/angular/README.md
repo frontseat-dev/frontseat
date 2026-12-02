@@ -65,9 +65,12 @@ Refused `UNIMPLEMENTED` by name: tests in Karma, by its builder or by
 (`builder-not-served`); a project whose name holds what no action's
 name may, or begins with `-`, which `ng` would read as an option, and two
 whose names would be one action's (`@acme/ui` and `acme/ui`), naming both
-(`project-name-not-served`); and an `outputPath` out of the package, at
+(`project-name-not-served`); an `outputPath` out of the package, at
 its own directory or in its `node_modules`, where nothing the build leaves
-would be kept (`output-outside-not-served`). An `angular.json` that is no JSON the
+would be kept (`output-outside-not-served`); and a build script that runs
+`ng` and gives it `--output-path` or `--outputPath`, since each application
+is built as `angular.json` says and not as the build script runs it
+(`build-arguments-not-served`). An `angular.json` that is no JSON the
 CLI reads is refused as `invalid-json`. The actions require the package's
 own installation at its own root (`missing-installation`).
 
