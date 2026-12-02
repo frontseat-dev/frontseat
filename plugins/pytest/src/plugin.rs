@@ -1,4 +1,5 @@
 use frontseat_plugin::prelude::*;
+use frontseat_plugin::python::installation;
 use frontseat_plugin::repository::join;
 use serde::Deserialize;
 
@@ -30,14 +31,6 @@ struct Locked {
     name: String,
 }
 
-/// The workspace's install, as the uv plugin provides it.
-fn installation(name: &str) -> Coordinate {
-    Coordinate {
-        ecosystem: "python-install".into(),
-        name: name.into(),
-    }
-}
-
 /// What the workspace at `root` is named, as the uv plugin names it.
 fn workspace(repo: &Repository, root: &str) -> Result<Option<String>, Error> {
     let manifest = join(root, "pyproject.toml");
@@ -47,13 +40,11 @@ fn workspace(repo: &Repository, root: &str) -> Result<Option<String>, Error> {
     else {
         return Ok(None);
     };
-    let name = read
-        .project
-        .as_ref()
-        .and_then(|project| project.name.as_deref());
-    Ok(Some(frontseat_plugin::repository::named(
+    Ok(Some(frontseat_plugin::python::workspace(
         root,
-        name.filter(|name| !name.trim().is_empty()),
+        read.project
+            .as_ref()
+            .and_then(|project| project.name.as_deref()),
     )))
 }
 
