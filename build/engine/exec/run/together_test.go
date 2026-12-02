@@ -98,6 +98,17 @@ func TestWhatIsPlacedWithinAPlaceHeldWholeIsRefusedByName(t *testing.T) {
 			t.Errorf("%v put together as %v, %q, %v; want it refused by name", within, together, clash, err)
 		}
 	}
+	// Where several are, the first by its place is said, every time.
+	several := []schedule.Handed{
+		from("a", map[string]exec.Held{"web/b": tree("b"), "web/a": tree("a")}),
+		placed("c", map[string]exec.Held{"web/b/y": file, "web/a/x": file, "web/a/w": file}),
+	}
+	for range 32 {
+		_, clash, _ := rs.together(t.Context(), several)
+		if want := "//lab/a:go.compile left web/a, and what //lab/c:go.compile left is put within it at web/a/w, inside a place held whole"; clash != want {
+			t.Fatalf("said %q, want %q", clash, want)
+		}
+	}
 	handedAs(t, rs, []schedule.Handed{
 		from("a", map[string]exec.Held{"web/dist": tree("dist")}),
 		from("a", map[string]exec.Held{"web/dist/types": tree("types")}),
