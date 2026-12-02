@@ -14,7 +14,9 @@ plugins:
 
 esbuild has no configuration file: a package says how it bundles in its
 build script. A package whose `package.json` names `esbuild` among its own
-dependencies, and whose `scripts.build` is an esbuild command, is a project
+dependencies, and whose `scripts.build` is an esbuild command (through
+`npx`, `npm exec`, `pnpm exec`, `yarn`, `cross-env` or an assignment too,
+its words quoted as the shell quotes them), is a project
 of kind `esbuild-package`:
 
 ```json
@@ -42,12 +44,12 @@ in `.config/`): what a tool would read there it does not find.
 
 ## What it keeps
 
-The directory the command's `--outdir` names, or the directory of the file
-its `--outfile` names, the last of them where several are written, is a
-required output: esbuild writes there what it bundles beside its source
-maps and styles. Where the file is at the package's root, it is required,
-and what esbuild writes beside it (`<file>.map`, `<file>.LEGAL.txt`,
-`<name>.css`, `<name>.css.map`) is kept where it is written. The file
+The directory the command's `--outdir` names, the last of them where
+several are written, is a required output: esbuild writes there what it
+bundles beside its source maps and styles. The file its `--outfile` names
+is required, and what esbuild writes beside it (`<file>.map`,
+`<file>.LEGAL.txt`, `<name>.css`, `<name>.css.map`) is kept where it is
+written, and nothing else of its directory. The file
 `--metafile` names is required too, where it is in no directory kept. A
 command that names none of them writes to standard output, which is what
 it printed.
@@ -56,14 +58,18 @@ it printed.
 
 Refused `UNIMPLEMENTED` by name: a build script that is more than one
 esbuild command, or holds what the shell reads otherwise than as words
-(an operator, a quote, an expansion, a redirection, a comment), since it
-may write elsewhere than its options say: a quoted `--define` among it (`build-script-not-served`); a
+(an operator, an expansion, a redirection, a comment), since it may write
+elsewhere than its options say (`build-script-not-served`); a
 `prebuild` or `postbuild` hook, which npm runs around it
 (`build-hooks-not-served`); and `--watch`, `--serve` or `--servedir`, a
 build that never ends (`watch-not-served`); and an `--outdir`,
-`--outfile` or `--metafile` out of the package, at its own directory or in
-its `node_modules`, where nothing esbuild leaves would be kept
-(`output-outside-not-served`). The compile requires the
+`--outfile` or `--metafile` out of the package or in its `node_modules`,
+where nothing esbuild leaves would be kept (`output-outside-not-served`);
+an `--outdir` that is the package's own directory, where esbuild writes
+beside the sources by names its entry points and options give, which
+cannot be listed from the command (`output-at-package-not-served`); and an
+`--outfile` beside which a `file` or `copy` loader writes assets, by names
+esbuild hashes (`output-assets-not-served`). The compile requires the
 package's own installation at its own root (`missing-installation`); a
 `packageManager` that names another manager than npm is refused as for
 Jest (`package-manager-not-served`).
