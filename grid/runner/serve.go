@@ -67,7 +67,7 @@ func ServeConfined(ctx context.Context, listen string, r *Confined) error {
 // serveConfined serves the runner on a listener until ctx ends, and
 // returns once every action it was running has returned: what it cleans
 // up after one is done before the command that serves it ends.
-func serveConfined(ctx context.Context, l net.Listener, r *Confined) error {
+func serveConfined(ctx context.Context, l net.Listener, r bbrunner.RunnerServer) error {
 	server := grpc.NewServer(grpc.WaitForHandlers(true))
 	bbrunner.RegisterRunnerServer(server, r)
 	serving, stop := context.WithCancel(ctx)

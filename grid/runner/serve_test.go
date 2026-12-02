@@ -244,7 +244,8 @@ func TestARunnerEndsOnlyOnceTheActionItRanHasReturned(t *testing.T) {
 	ctx, end := context.WithCancel(context.Background())
 	defer end()
 	served := make(chan error, 1)
-	go func() { served <- serveConfined(ctx, listener, r) }()
+	entered := make(chan struct{})
+	go func() { served <- serveConfined(ctx, listener, entering{r, entered}) }()
 	conn, err := grpc.NewClient(listener.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		t.Fatal(err)
@@ -257,8 +258,12 @@ func TestARunnerEndsOnlyOnceTheActionItRanHasReturned(t *testing.T) {
 		defer close(asked)
 		_, _ = bbrunner.NewRunnerClient(conn).Run(context.Background(), &bbrunner.RunRequest{InputRootDirectory: "x/root"})
 	}()
-	// The action is asked for before the runner is told to end.
-	time.Sleep(200 * time.Millisecond)
+	// The action is under way, in Run, before the runner is told to end.
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the action was not asked for")
+	}
 	end()
 	select {
 	case err := <-served:
@@ -273,4 +278,15 @@ func TestARunnerEndsOnlyOnceTheActionItRanHasReturned(t *testing.T) {
 		t.Fatal("the control: the action returned, and the runner did not end")
 	}
 	<-asked
+}
+
+// entering is a runner that says when an action has entered its Run.
+type entering struct {
+	*Confined
+	entered chan struct{}
+}
+
+func (e entering) Run(ctx context.Context, request *bbrunner.RunRequest) (*bbrunner.RunResponse, error) {
+	close(e.entered)
+	return e.Confined.Run(ctx, request)
 }
