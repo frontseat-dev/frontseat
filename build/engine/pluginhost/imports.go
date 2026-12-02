@@ -156,22 +156,52 @@ func was(imp, argument string, content []byte, found bool) Read {
 // them, and the paths they selected. A listing is always found, of no
 // paths where none matched.
 func globbed(directory, patterns string, paths []string) Read {
-	read := was("glob", patterns, []byte(strings.Join(paths, between)), true)
-	read.Directory = directory
-	return read
+	// The paths with a NUL between them, written once into a buffer of
+	// their size and hashed, rather than joined and then copied.
+	size := 0
+	for _, at := range paths {
+		size += len(at) + len(between)
+	}
+	listing := make([]byte, 0, size)
+	for i, at := range paths {
+		if i > 0 {
+			listing = append(listing, between...)
+		}
+		listing = append(listing, at...)
+	}
+	sum := sha256.Sum256(listing)
+	return Read{Import: "glob", Argument: patterns, Directory: directory, Found: true, Digest: hex.EncodeToString(sum[:])}
 }
 
 type callKey struct{}
 
-// callState is one call's source and what was read from it.
+// callState is one call's source and what was read from it, the
+// module's function that gives memory, which an answer is written into,
+// and the stacks the module's functions are called on: the call's own
+// (stack), and that of what the host gives the module while it runs
+// (given), which is called while the call's own is in use.
 type callState struct {
 	source Source
 	reads  []Read
 	err    error
+	alloc  api.Function
+	stack  [2]uint64
+	given  [1]uint64
 }
 
+// readsAtFirst is how many reads a call is given room for when it reads
+// first: most read a few files and list once.
+const readsAtFirst = 4
+
 func (s *callState) record(imp, argument string, content []byte, found bool) {
-	s.reads = append(s.reads, was(imp, argument, content, found))
+	s.note(was(imp, argument, content, found))
+}
+
+func (s *callState) note(read Read) {
+	if s.reads == nil {
+		s.reads = make([]Read, 0, readsAtFirst)
+	}
+	s.reads = append(s.reads, read)
 }
 
 var errNoSource = errors.New("the plugin read the repository in a call that is given none")
@@ -214,7 +244,13 @@ func serveImports(ctx context.Context, rt wazero.Runtime) error {
 			if len(out) == 0 {
 				return
 			}
-			rptr, err := writeInto(ctx, m, m.ExportedFunction("frontseat_alloc"), out)
+			// Looked up once a call, by Call; a module that reads as it
+			// starts, before that, has it looked up here.
+			alloc := state.alloc
+			if alloc == nil {
+				alloc = m.ExportedFunction("frontseat_alloc")
+			}
+			rptr, err := writeInto(ctx, m, alloc, state.given[:], out)
 			if err != nil {
 				state.err = err
 				return
@@ -257,7 +293,7 @@ func serveImports(ctx context.Context, rt wazero.Runtime) error {
 			if err != nil {
 				return nil, err
 			}
-			s.reads = append(s.reads, globbed(req.GetDirectory(), strings.Join(req.GetPatterns(), between), paths))
+			s.note(globbed(req.GetDirectory(), strings.Join(req.GetPatterns(), between), paths))
 			return &pluginv1.GlobResponse{Paths: paths}, nil
 		})
 	_, err := b.Instantiate(ctx)

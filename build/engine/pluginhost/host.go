@@ -18,6 +18,7 @@ import (
 	"github.com/tetratelabs/wazero"
 	"github.com/tetratelabs/wazero/api"
 	"github.com/tetratelabs/wazero/imports/wasi_snapshot_preview1"
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -344,11 +345,7 @@ func (p *Plugin) Call(ctx context.Context, src Source, method string, request, r
 	unanswered := func(format string, args ...any) error {
 		return fmt.Errorf("pluginhost: plugin %s: %s: %w", p.named(), method, fmt.Errorf(format, args...))
 	}
-	in, err := proto.Marshal(request)
-	if err != nil {
-		return nil, unanswered("%w", err)
-	}
-	envelope, err := proto.Marshal(&pluginv1.Call{Method: method, Request: in})
+	envelope, err := enveloped(method, request)
 	if err != nil {
 		return nil, unanswered("%w", err)
 	}
@@ -376,20 +373,29 @@ func (p *Plugin) Call(ctx context.Context, src Source, method string, request, r
 	}
 	defer instance.Close(context.WithoutCancel(ctx))
 	alloc, free, call := instance.ExportedFunction("frontseat_alloc"), instance.ExportedFunction("frontseat_free"), instance.ExportedFunction("frontseat_call")
+	// What the module reads through the host is written into memory it
+	// gives by the same function.
+	state.alloc = alloc
 
-	ptr, err := writeInto(ctx, instance, alloc, envelope)
+	ptr, err := writeInto(ctx, instance, alloc, state.stack[:], envelope)
 	switch {
 	case errors.Is(err, errNoMemory):
 		return nil, unanswered("%w", err)
 	case err != nil:
 		return nil, stopped(err)
 	}
-	packed, err := call.Call(ctx, uint64(ptr), uint64(len(envelope)))
+	// On the call's own stack, as writeInto calls: the module's
+	// functions take two values and answer one at most.
+	stack := state.stack[:]
+	stack[0], stack[1] = uint64(ptr), uint64(len(envelope))
+	err = call.CallWithStack(ctx, stack)
 	if err != nil || ctx.Err() != nil || state.err != nil {
 		return nil, stopped(err)
 	}
-	_, _ = free.Call(ctx, uint64(ptr), uint64(len(envelope)))
-	rptr, rsize := uint32(packed[0]>>32), uint32(packed[0])
+	packed := stack[0]
+	stack[0], stack[1] = uint64(ptr), uint64(len(envelope))
+	_ = free.CallWithStack(ctx, stack)
+	rptr, rsize := uint32(packed>>32), uint32(packed)
 	raw, ok := instance.Memory().Read(rptr, rsize)
 	if !ok {
 		return nil, unanswered("the module answered outside its memory")
@@ -416,19 +422,56 @@ func (p *Plugin) Call(ctx context.Context, src Source, method string, request, r
 	}
 }
 
+// enveloped is a call as the module is given it: the Call message that
+// names its method and carries its request, written once into a buffer
+// of its size rather than the request marshalled and then copied into
+// the message. As the message is marshalled, a field that holds nothing
+// is left out.
+func enveloped(method string, request proto.Message) ([]byte, error) {
+	size := proto.Size(request)
+	length := 0
+	if method != "" {
+		length += protowire.SizeTag(1) + protowire.SizeBytes(len(method))
+	}
+	if size > 0 {
+		length += protowire.SizeTag(2) + protowire.SizeBytes(size)
+	}
+	envelope := make([]byte, 0, length)
+	if method != "" {
+		envelope = protowire.AppendTag(envelope, 1, protowire.BytesType)
+		envelope = protowire.AppendString(envelope, method)
+	}
+	if size == 0 {
+		return envelope, nil
+	}
+	envelope = protowire.AppendTag(envelope, 2, protowire.BytesType)
+	envelope = protowire.AppendVarint(envelope, uint64(size))
+	at := len(envelope)
+	envelope, err := proto.MarshalOptions{UseCachedSize: true}.MarshalAppend(envelope, request)
+	if err != nil {
+		return nil, err
+	}
+	if len(envelope)-at != size {
+		return nil, fmt.Errorf("the request was %d bytes as written, and %d as measured", len(envelope)-at, size)
+	}
+	return envelope, nil
+}
+
 // errNoMemory is a module that ran and gave nothing to write a call
 // into.
 var errNoMemory = errors.New("the module gave no memory to write to")
 
-func writeInto(ctx context.Context, m api.Module, alloc api.Function, b []byte) (uint32, error) {
+// The module's function is called on stack, which its caller holds, so
+// that no call of it allocates what it is given and what it answers.
+func writeInto(ctx context.Context, m api.Module, alloc api.Function, stack []uint64, b []byte) (uint32, error) {
 	if len(b) == 0 {
 		return 0, nil
 	}
-	got, err := alloc.Call(ctx, uint64(len(b)))
-	if err != nil {
+	stack[0] = uint64(len(b))
+	if err := alloc.CallWithStack(ctx, stack[:1]); err != nil {
 		return 0, err
 	}
-	ptr := uint32(got[0])
+	ptr := uint32(stack[0])
 	if ptr == 0 || !m.Memory().Write(ptr, b) {
 		return 0, errNoMemory
 	}
