@@ -909,7 +909,7 @@ pub mod action {
 pub struct Build {}
 /// Test is the kind of an action that runs tests: where it fails, a test
 /// failed, and the build is not broken.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Test {
     /// Idle_without_inputs says the test has nothing to do where one
     /// output of another action that it reads was not left: an output its
@@ -927,6 +927,14 @@ pub struct Test {
     /// action that may not run leaves nothing another can count on.
     #[prost(bool, tag = "1")]
     pub idle_without_inputs: bool,
+    /// Idle_exit_codes are the exit codes with which the test's tool says
+    /// it ran no test: pytest's 5, where it collected none. A run that ends
+    /// with one ends as idle, which fails nothing, and a test run whose
+    /// every test ended so ends NO_TESTS_FOUND, as Bazel's of no tests
+    /// does. The plugin says them, as its tool defines them; the repository
+    /// does not. Zero, a run that passed, is refused.
+    #[prost(int32, repeated, tag = "2")]
+    pub idle_exit_codes: ::prost::alloc::vec::Vec<i32>,
 }
 /// Check is the kind of an action that checks the source and writes
 /// nothing: it fails on what it finds, by its exit code or by the

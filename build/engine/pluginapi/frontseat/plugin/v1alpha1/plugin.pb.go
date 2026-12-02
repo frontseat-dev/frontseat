@@ -2086,8 +2086,15 @@ type Test struct {
 	// leaving is refused, as is one that says it leaves something: an
 	// action that may not run leaves nothing another can count on.
 	IdleWithoutInputs bool `protobuf:"varint,1,opt,name=idle_without_inputs,json=idleWithoutInputs,proto3" json:"idle_without_inputs,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Idle_exit_codes are the exit codes with which the test's tool says
+	// it ran no test: pytest's 5, where it collected none. A run that ends
+	// with one ends as idle, which fails nothing, and a test run whose
+	// every test ended so ends NO_TESTS_FOUND, as Bazel's of no tests
+	// does. The plugin says them, as its tool defines them; the repository
+	// does not. Zero, a run that passed, is refused.
+	IdleExitCodes []int32 `protobuf:"varint,2,rep,packed,name=idle_exit_codes,json=idleExitCodes,proto3" json:"idle_exit_codes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Test) Reset() {
@@ -2125,6 +2132,13 @@ func (x *Test) GetIdleWithoutInputs() bool {
 		return x.IdleWithoutInputs
 	}
 	return false
+}
+
+func (x *Test) GetIdleExitCodes() []int32 {
+	if x != nil {
+		return x.IdleExitCodes
+	}
+	return nil
 }
 
 // Check is the kind of an action that checks the source and writes
@@ -4259,9 +4273,10 @@ const file_frontseat_plugin_v1alpha1_plugin_proto_rawDesc = "" +
 	"\bevaluate\x18\x0f \x01(\v2#.frontseat.plugin.v1alpha1.EvaluateH\x00R\bevaluate\x12\x1a\n" +
 	"\bobserved\x18\x10 \x01(\bR\bobservedB\x06\n" +
 	"\x04kind\"\a\n" +
-	"\x05Build\"6\n" +
+	"\x05Build\"^\n" +
 	"\x04Test\x12.\n" +
-	"\x13idle_without_inputs\x18\x01 \x01(\bR\x11idleWithoutInputs\"Y\n" +
+	"\x13idle_without_inputs\x18\x01 \x01(\bR\x11idleWithoutInputs\x12&\n" +
+	"\x0fidle_exit_codes\x18\x02 \x03(\x05R\ridleExitCodes\"Y\n" +
 	"\x05Check\x124\n" +
 	"\x03fix\x18\x01 \x01(\v2\".frontseat.plugin.v1alpha1.CommandR\x03fix\x12\x1a\n" +
 	"\brewrites\x18\x02 \x03(\tR\brewrites\"\a\n" +

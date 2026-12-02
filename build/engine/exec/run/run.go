@@ -235,6 +235,13 @@ func (ing running) Run(ctx context.Context, action plan.Action, handed []schedul
 	return schedule.Ending{Outcome: ended[outcome], Left: left, Err: err}
 }
 
+// ranNone reports whether a test's tool said, by how it exited, that it
+// ran no test: by a code its plugin says means so (Test.idle_exit_codes),
+// never zero.
+func ranNone(action plan.Action, code int) bool {
+	return code != 0 && slices.Contains(action.Declared.GetTest().GetIdleExitCodes(), int32(code))
+}
+
 // nothingToDo reports whether an action that says it has nothing to do
 // without what it reads (Test.idle_without_inputs) was handed less
 // than its plugin named one by one (plan.Action.IdleWithout), and what
@@ -280,6 +287,7 @@ func (ing running) Skip(action plan.Action, need model.Label, how schedule.Outco
 // runs, and the run fails all the same.
 var ended = map[buildv1.Outcome]schedule.Outcome{
 	buildv1.Outcome_OUTCOME_PASSED:    schedule.Passed,
+	buildv1.Outcome_OUTCOME_IDLE:      schedule.Passed,
 	buildv1.Outcome_OUTCOME_FAILED:    schedule.Failed,
 	buildv1.Outcome_OUTCOME_REWRITTEN: schedule.Passed,
 	buildv1.Outcome_OUTCOME_ERRORED:   schedule.Errored,
@@ -592,6 +600,10 @@ func (runner Runner) run(ctx context.Context, events Events, snapshot *source.Sn
 		result.Outcome, result.Message = buildv1.Outcome_OUTCOME_ERRORED, err.Error()
 	case clash != "":
 		result.Outcome, result.Message = buildv1.Outcome_OUTCOME_FAILED, clash
+	case ranNone(action, done.ExitCode):
+		// The test's tool said it ran no test, by a code its plugin
+		// says means so: nothing to do, which fails nothing.
+		result.Outcome, result.Message = buildv1.Outcome_OUTCOME_IDLE, fmt.Sprintf("it ran no test: it ended %d, which its plugin says is a run of none", done.ExitCode)
 	case done.ExitCode != 0:
 		result.Outcome = buildv1.Outcome_OUTCOME_FAILED
 	case len(diagnostics) > 0:

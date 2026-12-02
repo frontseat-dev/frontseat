@@ -230,7 +230,7 @@ impl Plugin for PytestPlugin {
         repo.pinned("python", &manifest)?;
         // pytest finds the tests, reads its configuration and the
         // conftest files, and decides the outcome by its exit status: one
-        // that collected no test (5) fails, as it fails a developer's run.
+        // that collected no test (5) ran none, and is idle.
         // uv runs it in the environment as it was installed, syncing
         // nothing, reaching no network, and with the Python the install
         // was made with, the pinned one, whatever `.python-version` says.
@@ -255,6 +255,8 @@ impl Plugin for PytestPlugin {
             Input::dependency(installation(&name), "{root}"),
         ])
         .test()
+        // pytest exits 5 where it collected no test: a run of none.
+        .idle_exit_codes(&[5])
         // Kept by what pytest is seen to read of the workspace, and not by
         // all of it: pytest finds its tests, its conftest files and its
         // configuration itself, and a file it never reads runs nothing
@@ -341,7 +343,10 @@ mod tests {
             Some(("python-install", "app"))
         );
         let test = &project.actions[0];
-        assert!(test.as_test().is_some());
+        assert_eq!(
+            test.as_test().map(|test| test.idle_exit_codes.as_slice()),
+            Some(&[5][..])
+        );
         assert_eq!(
             test.command.as_ref().unwrap().arguments,
             [

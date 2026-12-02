@@ -75,7 +75,7 @@ pub use wire::{
 };
 
 /// The plugin ABI this SDK speaks.
-pub const ABI: u32 = 27;
+pub const ABI: u32 = 28;
 
 mod actions;
 mod contract;

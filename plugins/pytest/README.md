@@ -51,7 +51,9 @@ as it does for a developer.
 pytest owns discovery, its configuration (`[tool.pytest.ini_options]`,
 `pytest.ini`), conftest files and fixtures. Python runs only on the
 worker. pytest's exit status decides the outcome: one that collected no
-test (5) fails, as it fails a developer's run. Reports are not
+test (5) ran none, and the test ends idle, which fails nothing
+(`Test.idle_exit_codes`); a `frontseat test` whose every test ended so
+ends `NO_TESTS_FOUND`, exit 4. Reports are not
 normalized.
 
 The install must be the workspace's own, at its own root: one of another
