@@ -39,7 +39,8 @@ func from(name string, left map[string]exec.Held) schedule.Handed {
 
 // What one action left at a place beneath another place it left, as a
 // build plugins share leaves dist/types/ beside dist/, is held by that
-// one: it is the same bytes, and nothing is put inside what is held. The
+// one, however the reader was handed each: it is the same bytes, and
+// nothing is put inside what is held. The
 // control: a place another action left beneath it is still put there,
 // and refused where it is staged as one held inside another.
 func TestWhatAnActionLeftBeneathAnotherPlaceOfItsOwnIsHeldByThatOne(t *testing.T) {
@@ -47,6 +48,10 @@ func TestWhatAnActionLeftBeneathAnotherPlaceOfItsOwnIsHeldByThatOne(t *testing.T
 	rs := &Runner{Answers: &exec.Remembering{Executor: grid}}
 	handed := []schedule.Handed{
 		from("a", map[string]exec.Held{"web/dist": tree("dist"), "web/dist/types": tree("types"), "web/distant": tree("distant")}),
+		// Read again, by another of its places: what a reader of :dist
+		// and :dist/types is handed.
+		from("a", map[string]exec.Held{"web/dist/types": tree("types")}),
+		from("a", map[string]exec.Held{"web/dist": tree("dist")}),
 		from("b", map[string]exec.Held{"web/lib/types": tree("other")}),
 		from("c", map[string]exec.Held{"web/lib": tree("lib")}),
 	}
@@ -67,6 +72,22 @@ func TestWhatAnActionLeftBeneathAnotherPlaceOfItsOwnIsHeldByThatOne(t *testing.T
 	}
 	if grid.asked != 0 {
 		t.Errorf("the grid was asked to put %v together, want nothing", grid.got)
+	}
+}
+
+// A reader handed one action's inner place before its outer one, each
+// by an entry of its own, is held the outer one alone.
+func TestWhatAnActionLeftBeneathAnotherPlaceItWasHandedIsHeldByThatOne(t *testing.T) {
+	rs := &Runner{Answers: &exec.Remembering{Executor: &merger{}}}
+	together, clash, err := rs.together(t.Context(), []schedule.Handed{
+		from("a", map[string]exec.Held{"web/dist/types": tree("types")}),
+		from("a", map[string]exec.Held{"web/dist": tree("dist")}),
+	})
+	if err != nil || clash != "" {
+		t.Fatal(clash, err)
+	}
+	if len(together) != 1 || together["web/dist"] != tree("dist") {
+		t.Errorf("handed %v, want web/dist alone", together)
 	}
 }
 
