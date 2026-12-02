@@ -1,6 +1,6 @@
+use crate::manifest::Manifest;
 use frontseat_plugin::prelude::*;
 use frontseat_plugin::repository::{beneath, join};
-use crate::manifest::Manifest;
 
 pub(crate) struct UvPlugin;
 
@@ -45,13 +45,12 @@ impl Plugin for UvPlugin {
         let above = crate::manifest::held(repo, root, &manifest, configured, &members)?;
         // A workspace's root that is no project of its own is named by its
         // directory, as Nx names a project with no name.
-        let name = frontseat_plugin::repository::named(
+        let name = frontseat_plugin::python::workspace(
             root,
             manifest
                 .project
                 .as_ref()
-                .and_then(|project| project.name.as_deref())
-                .filter(|name| !name.trim().is_empty()),
+                .and_then(|project| project.name.as_deref()),
         );
         let project = Project {
             root: root.into(),
@@ -59,10 +58,7 @@ impl Plugin for UvPlugin {
             kind: "uv-workspace".into(),
             manifest: path,
             provides: vec![Provision {
-                coordinate: Some(Coordinate {
-                    ecosystem: "python-install".into(),
-                    name,
-                }),
+                coordinate: Some(frontseat_plugin::python::installation(&name)),
                 artifacts: vec![OutputRef {
                     action: crate::actions::INSTALL.into(),
                     output: crate::actions::INSTALLED.into(),
@@ -304,7 +300,10 @@ mod tests {
         let files = workspace()
             .with("py/pyproject.toml", excluding)
             .with("py/node_modules/node-gyp/gyp/pyproject.toml", project)
-            .with("py/tools/poetry/pyproject.toml", "[tool.poetry]\nname = \"x\"\n\n[project]\nname = \"x\"\n")
+            .with(
+                "py/tools/poetry/pyproject.toml",
+                "[tool.poetry]\nname = \"x\"\n\n[project]\nname = \"x\"\n",
+            )
             .with("py/tests/fixtures/one/pyproject.toml", project)
             .with("py/packages/old/pyproject.toml", project)
             .with("py/venv/lib/x/pyproject.toml", project);
@@ -339,7 +338,8 @@ mod tests {
     /// of PyPI's files are built.
     #[test]
     fn what_the_fetch_would_reach_beyond_pypi_is_refused_by_name() {
-        let lib = |more: &str| workspace().with("py/packages/lib/pyproject.toml", format!("{LIB}{more}"));
+        let lib =
+            |more: &str| workspace().with("py/packages/lib/pyproject.toml", format!("{LIB}{more}"));
         let rooted = |more: &str| workspace().with("py/pyproject.toml", format!("{ROOT}{more}"));
         let locked = |from: &str, to: &str| {
             workspace().with("py/uv.lock", crate::lock::tests::LOCK.replacen(from, to, 1))
@@ -375,7 +375,12 @@ mod tests {
     /// from a file is built.
     #[test]
     fn a_built_project_is_given_the_files_it_names_beyond_its_directory() {
-        let lib = |more: &str| workspace().with("py/packages/lib/pyproject.toml", LIB.replace("version = \"0.1.0\"\n", more));
+        let lib = |more: &str| {
+            workspace().with(
+                "py/packages/lib/pyproject.toml",
+                LIB.replace("version = \"0.1.0\"\n", more),
+            )
+        };
         let named = lib("version = \"0.1.0\"\nreadme = \"../../README.md\"\nlicense = { file = \"../../LICENSE\" }\nlicense-files = [\"../../NOTICE*\"]\n");
         let project = &analyzed(named, &["py"]).projects()[0];
         let (fetch, install) = fetch_and_install(project);
@@ -384,15 +389,23 @@ mod tests {
                 assert!(read.contains(&file), "{file} in {read:?}");
             }
         }
-        let own = lib("version = \"0.1.0\"\nreadme = \"README.md\"\nlicense = { file = \"./LICENSE\" }\n");
+        let own = lib(
+            "version = \"0.1.0\"\nreadme = \"README.md\"\nlicense = { file = \"./LICENSE\" }\n",
+        );
         let project = &analyzed(own, &["py"]).projects()[0];
         assert_eq!(sources(fetch_and_install(project).0).len(), 4);
-        analyzed(lib("version = \"0.1.0\"\nreadme = \"../../../README.md\"\n"), &["py"])
-            .refused("files-beyond-workspace-not-served");
+        analyzed(
+            lib("version = \"0.1.0\"\nreadme = \"../../../README.md\"\n"),
+            &["py"],
+        )
+        .refused("files-beyond-workspace-not-served");
         let backend = |requires: &str| {
             lib(&format!("dynamic = [\"version\"]\n\n[build-system]\nrequires = [{requires}]\nbuild-backend = \"hatchling.build\"\n"))
         };
-        for scm in ["\"hatchling\", \"hatch-vcs\"", "\"setuptools>=64\", \"setuptools_scm[toml]>=8\""] {
+        for scm in [
+            "\"hatchling\", \"hatch-vcs\"",
+            "\"setuptools>=64\", \"setuptools_scm[toml]>=8\"",
+        ] {
             analyzed(backend(scm), &["py"]).refused("version-control-not-served");
         }
         analyzed(backend("\"hatchling\""), &["py"]).answered();
