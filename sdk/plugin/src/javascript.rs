@@ -479,7 +479,8 @@ pub fn observed(
 /// `program`, an ES module Node runs in the package's directory, loads
 /// the configuration with the tool's own API and writes, into the file
 /// its first argument names, `{"outDirs": [...]}`, each directory the
-/// tool writes into, as the tool resolved it. It is given the whole
+/// tool writes into, as the tool resolved it, and, where the tool may or
+/// may not write into one, `"optionalOutDirs": [...]`. It is given the whole
 /// repository and the package's installation, and leaves `file` for
 /// [`written`] to read. What follows `file` among its arguments is
 /// `arguments`.
@@ -533,28 +534,32 @@ pub fn written_outside(tool: &str, at: &str) -> Error {
     .help(format!("Have {tool} write into a directory beneath the package, outside node_modules."))
 }
 
-/// The directories an [`evaluation`] said `tool` writes into, beneath
-/// the package at `root`, relative to it and each ending in a slash. One
-/// out of the package (or out of the root every action runs at), the
-/// package's own directory, or in its installation is refused by name
-/// ([`written_outside`]); what the evaluation left that is not what it
-/// writes is refused by name too (`invalid-evaluation`).
+/// What an [`evaluation`] said `tool` writes into, beneath the package at
+/// `root`: each directory relative to it and ending in a slash, required
+/// where the tool writes into it and optional where it may (one said
+/// both ways is required). One out of the package (or out of the root
+/// every action runs at), the package's own directory, or in its
+/// installation is refused by name ([`written_outside`]); what the
+/// evaluation left that is not what it writes is refused by name too
+/// (`invalid-evaluation`).
 pub fn written(
     repo: &crate::Repository,
     root: &str,
     evaluations: &[crate::Evaluation],
     tool: &str,
-) -> Result<Vec<String>, Error> {
+) -> Result<Vec<crate::Output>, Error> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Said {
         out_dirs: Vec<String>,
+        #[serde(default)]
+        optional_out_dirs: Vec<String>,
     }
     let manifest = crate::repository::join(root, "package.json");
     // Beneath the root every action runs at: the root itself, then a
     // slash, so that a root of /r says nothing of /rx.
     let top = format!("{}/", repo.root().trim_end_matches('/'));
-    let mut places = Vec::new();
+    let mut places: Vec<crate::Output> = Vec::new();
     for evaluation in evaluations {
         let said: Said = serde_json::from_slice(&evaluation.content).map_err(|error| {
             Error::new(
@@ -564,29 +569,39 @@ pub fn written(
             )
             .at(&manifest)
         })?;
-        for place in said.out_dirs {
+        let said = said
+            .out_dirs
+            .into_iter()
+            .map(|place| (place, false))
+            .chain(said.optional_out_dirs.into_iter().map(|place| (place, true)));
+        for (place, optional) in said {
             let Some(within) = place
                 .strip_prefix(&top)
                 .and_then(|place| inside(root, place.trim_end_matches('/')))
             else {
                 return Err(written_outside(tool, &manifest));
             };
-            let place = format!("{within}/");
-            if !places.contains(&place) {
-                places.push(place);
+            let path = format!("{within}/");
+            match places.iter_mut().find(|output| output.path == path) {
+                Some(output) => output.optional &= optional,
+                None if optional => places.push(crate::Output::optional(path)),
+                None => places.push(crate::Output::required(path)),
             }
         }
     }
     Ok(places)
 }
 
-/// The compile of a package that runs `command`, observed, leaving each
-/// directory of `written`, required: what the tool writes there, as its
-/// evaluation said ([`written`]).
-pub fn compile(command: crate::Command, package: &Package, written: &[String]) -> crate::Action {
-    written.iter().fold(
+/// The compile of a package that runs `command`, observed, leaving
+/// `written`: what the tool writes, as its evaluation said ([`written`]).
+pub fn compile(
+    command: crate::Command,
+    package: &Package,
+    written: &[crate::Output],
+) -> crate::Action {
+    written.iter().cloned().fold(
         observed(crate::kinds::COMPILE, command, package),
-        |action, place| action.output(crate::Output::required(place.clone())),
+        crate::Action::output,
     )
 }
 

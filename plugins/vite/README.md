@@ -31,7 +31,10 @@ environment builds something where it names a library (`build.lib`), a
 server entry, or the input of its bundle (`rollupOptions.input`,
 `rolldownOptions.input`), or, the client, where the package's root holds
 an `index.html`. Where none does, as a configuration of Vitest's alone
-(`test`), `vite build` would fail, and the package has no compile.
+(`test`), `vite build` would fail, and the package has no compile, unless
+a script of the package runs `vite build` (`"build": "tsc -b && vite
+build"`, `npx vite build` too): then the compile is declared, and fails as
+that script's `vite build` fails.
 | `//web:vite.test` | `npm run test -- --run`, with `CI=true`: the test script, as npm runs it, once, never watching, and in CI, where the package has Vitest |
 
 A package whose build script also type-checks (`tsc -b && vite build`, as
@@ -55,7 +58,10 @@ in `.config/`): what a tool would read there it does not find.
 
 Where the configuration's `build.outDir` leads, resolved by Vite from its
 `root`, as the evaluation said, is a required output: a computed one too,
-since Vite computed it, and that of every environment built. With no
+since Vite computed it, and that of every environment built. Where the
+builder's `buildApp`, or a plugin's, chooses which environments to build,
+each environment's is an optional output: kept where it is written, and
+none required. With no
 configuration, `dist/` is. The evaluation is given the whole repository and the package's installation,
 which is built before the package is planned, and is kept by what Vite
 read; the package's Plan requires its installation and provides nothing.

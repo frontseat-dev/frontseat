@@ -1,3 +1,4 @@
+use frontseat_plugin::javascript::script;
 use frontseat_plugin::javascript::{self, Package, Runner};
 use frontseat_plugin::kinds;
 use frontseat_plugin::prelude::*;
@@ -22,22 +23,29 @@ const EVALUATED: &str = ".frontseat-vite.json";
 /// each environment `vite build` builds writes into, of those that build
 /// anything. Without a `builder` in its configuration, `vite build`
 /// builds the client, or the server where `build.ssr` says so; with one,
-/// every environment. An environment builds where it names a library, a
-/// server entry or the input of its bundle, or, the client, where the
+/// every environment, unless the builder's `buildApp`, or a plugin's,
+/// builds those it chooses, when each may or may not be written
+/// (`optionalOutDirs`). An environment builds where it names a library,
+/// a server entry or the input of its bundle, or, the client, where the
 /// package's root holds an `index.html`, as Vite finds what it builds;
 /// where none does, `vite build` fails, and nothing is built: a package
-/// whose configuration only tests (`test`) is no build's.
+/// whose configuration only tests (`test`) is no build's, unless a script
+/// of the package runs `vite build` (its second argument, `declared`),
+/// whose build fails as that script's does.
 const RESOLVE: &str = "const {resolveConfig} = await import(\"vite\"); \
 const {resolve} = await import(\"node:path\"); \
 const {existsSync} = await import(\"node:fs\"); \
+const declared = process.argv[2] === \"declared\"; \
 const config = await resolveConfig({}, \"build\", \"production\"); \
 const builds = (name) => { const build = config.environments[name].build; \
 const input = build.rolldownOptions?.input ?? build.rollupOptions?.input; \
 return Boolean(build.lib) || typeof build.ssr === \"string\" || input != null \
 || (name === \"client\" && existsSync(resolve(config.root, \"index.html\"))); }; \
 const names = config.builder ? Object.keys(config.environments) : [config.build.ssr ? \"ssr\" : \"client\"]; \
+const chosen = Boolean(config.builder) && (config.getSortedPlugins(\"buildApp\").length > 0 || String(config.builder.buildApp) !== \"async () => {}\"); \
+const outDirs = names.filter((name) => declared || builds(name)).map((name) => resolve(config.root, config.environments[name].build.outDir)); \
 await (await import(\"node:fs/promises\")).writeFile(process.argv[1], \
-JSON.stringify({outDirs: names.filter(builds).map((name) => resolve(config.root, config.environments[name].build.outDir))}));";
+JSON.stringify(chosen ? {outDirs: [], optionalOutDirs: outDirs} : {outDirs}));";
 
 /// A package whose configuration Vite evaluated is compiled by `vite
 /// build` where the evaluation says Vite writes, required, and not at all
@@ -73,6 +81,19 @@ const SHELL: [char; 7] = ['|', '&', ';', '<', '>', '`', '\n'];
 
 const HELP: &str = "Write scripts.test as one vitest command, and keep what runs around it in Vitest's setup files.";
 
+/// Whether a script of the package runs `vite build`, through what
+/// commonly runs it (`npx vite build`), among the commands it runs one
+/// after another (`tsc -b && vite build`); or, a script that is not read
+/// as such commands, names it.
+fn builds(package: &Package) -> bool {
+    package.scripts.values().any(|text| match script::commands(text) {
+        Ok(commands) => commands
+            .iter()
+            .any(|run| run.program == "vite" && run.arguments.first().map(String::as_str) == Some("build")),
+        Err(_) => text.contains("vite build"),
+    })
+}
+
 /// A package that depends on Vite itself and holds a Vite configuration
 /// file is evaluated, Vite loading its configuration to say where it
 /// writes, and built by `vite build` as its Plan says (`plan`); one with
@@ -93,10 +114,11 @@ fn actions(repo: &Repository, root: &str, package: &Package) -> Result<Vec<Actio
         Vec::new()
     };
     if found.iter().any(|file| !file.ends_with("index.html")) {
-        actions.push(javascript::evaluation(EVALUATED, (RESOLVE, &[]), package));
+        let declared: Vec<String> = builds(package).then(|| "declared".into()).into_iter().collect();
+        actions.push(javascript::evaluation(EVALUATED, (RESOLVE, &declared), package));
     } else if !found.is_empty() {
         let build = javascript::exec("vite", ["build"]);
-        actions.push(javascript::compile(build, package, &[DIST.to_string()]));
+        actions.push(javascript::compile(build, package, &[Output::required(DIST)]));
     }
     let script = package
         .scripts
@@ -197,6 +219,23 @@ mod tests {
             "a vitest command with options"
         );
         assert!(found.iter().all(|action| action.observed));
+        assert_eq!(
+            evaluate.command.as_ref().unwrap().arguments.len(),
+            5,
+            "no script runs vite build"
+        );
+        for build in ["tsc -b && vite build", "npx vite build --mode production"] {
+            let built = BOTH.replace(
+                r#""test":"vitest""#,
+                &format!(r#""test":"vitest","build":"{build}""#),
+            );
+            let found = actions(package(&built).with("app/vite.config.ts", "export default {}"));
+            assert_eq!(
+                found[0].command.as_ref().unwrap().arguments[5..],
+                ["declared"],
+                "{build}"
+            );
+        }
         assert_eq!(actions(package(BOTH)).len(), 1, "Vitest alone");
         assert_eq!(
             actions(
@@ -270,6 +309,14 @@ mod tests {
         assert_eq!(outputs, [("build/", false), ("dist/server/", false)]);
         assert_eq!(planned.requires.len(), 1);
         assert!(planned.provides.is_empty());
+        let own = plan(r#"{"outDirs":[],"optionalOutDirs":["/r/app/dist/client","/r/app/dist/server"]}"#)
+            .answered();
+        let outputs: Vec<(&str, bool)> = own.actions[0]
+            .outputs
+            .iter()
+            .map(|output| (output.path.as_str(), output.optional))
+            .collect();
+        assert_eq!(outputs, [("dist/client/", true), ("dist/server/", true)]);
         let nothing = plan(r#"{"outDirs":[]}"#).answered();
         assert!(nothing.actions.is_empty(), "{nothing:?}");
         assert_eq!(nothing.requires.len(), 1);
