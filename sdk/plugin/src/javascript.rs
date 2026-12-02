@@ -479,33 +479,79 @@ pub fn observed(
 /// its first argument names, `{"outDirs": [...]}`, each directory the
 /// tool writes into, as the tool resolved it. It is given the whole
 /// repository and the package's installation, and leaves `file` for
-/// [`written`] to read.
-pub fn evaluation(file: &str, program: &str, package: &Package) -> crate::Action {
-    crate::Action::new(
-        crate::kinds::EVALUATE,
-        crate::Command::new(["node", "--input-type=module", "-e", program, file]),
-    )
-    .tool("node")
-    .evaluate()
-    .inputs([crate::Input::whole_repository(), package.installed()])
-    .output(crate::Output::required(file))
+/// [`written`] to read. What follows `file` among its arguments is
+/// `arguments`.
+pub fn evaluation(
+    file: &str,
+    (program, arguments): (&str, &[String]),
+    package: &Package,
+) -> crate::Action {
+    let command = ["node", "--input-type=module", "-e", program, file]
+        .into_iter()
+        .map(String::from)
+        .chain(arguments.iter().cloned());
+    crate::Action::new(crate::kinds::EVALUATE, crate::Command::new(command))
+        .tool("node")
+        .evaluate()
+        .inputs([crate::Input::whole_repository(), package.installed()])
+        .output(crate::Output::required(file))
 }
 
-/// The directories an [`evaluation`] said its tool writes into, beneath
-/// the package at `root`, relative to it and each ending in a slash: one
-/// out of the package, or in its installation, is written and not kept.
-/// What the evaluation left that is not what it writes is refused by
-/// name (`invalid-evaluation`).
+/// Where a package's tool writes, as a path relative to the package at
+/// `root` and written as the tool reads it (`../dist`, `./lib`): the
+/// directory beneath the package it names, with no slash at its end; or
+/// none where it is out of the package, the package's own directory or in
+/// its installation, where nothing an action of the package leaves can be
+/// kept ([`written_outside`]).
+#[must_use]
+pub fn within(root: &str, relative: &str) -> Option<String> {
+    inside(root, &crate::repository::resolve(root, relative)?)
+}
+
+/// The path of the repository `place` relative to the package at `root`,
+/// where it is beneath the package and not in its installation: what
+/// [`within`] says of a path the tool wrote relative to the package.
+fn inside(root: &str, place: &str) -> Option<String> {
+    let within = crate::repository::beneath(root, place)?;
+    let installed = within == "node_modules" || within.starts_with("node_modules/");
+    (!installed).then(|| within.to_string())
+}
+
+/// The refusal, by name (`output-outside-not-served`), of a package whose
+/// `tool` writes where nothing an action of the package leaves can be
+/// kept: out of the package, at its own directory or in its
+/// installation; said of the file `at` that says where it writes. A build
+/// whose outputs are not kept would pass leaving nothing.
+pub fn written_outside(tool: &str, at: &str) -> Error {
+    Error::not_served(
+        "output-outside",
+        format!("{tool} writes where nothing it leaves can be kept: out of the package, at its own directory, or in its installation"),
+    )
+    .at(at)
+    .help(format!("Have {tool} write into a directory beneath the package, outside node_modules."))
+}
+
+/// The directories an [`evaluation`] said `tool` writes into, beneath
+/// the package at `root`, relative to it and each ending in a slash. One
+/// out of the package (or out of the root every action runs at), the
+/// package's own directory, or in its installation is refused by name
+/// ([`written_outside`]); what the evaluation left that is not what it
+/// writes is refused by name too (`invalid-evaluation`).
 pub fn written(
     repo: &crate::Repository,
     root: &str,
     evaluations: &[crate::Evaluation],
+    tool: &str,
 ) -> Result<Vec<String>, Error> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Said {
         out_dirs: Vec<String>,
     }
+    let manifest = crate::repository::join(root, "package.json");
+    // Beneath the root every action runs at: the root itself, then a
+    // slash, so that a root of /r says nothing of /rx.
+    let top = format!("{}/", repo.root().trim_end_matches('/'));
     let mut places = Vec::new();
     for evaluation in evaluations {
         let said: Said = serde_json::from_slice(&evaluation.content).map_err(|error| {
@@ -514,19 +560,17 @@ pub fn written(
                 "invalid-evaluation",
                 format!("the evaluation left no list of the directories its tool writes: {error}"),
             )
-            .at(crate::repository::join(root, "package.json"))
+            .at(&manifest)
         })?;
         for place in said.out_dirs {
             let Some(within) = place
-                .strip_prefix(repo.root())
-                .map(|place| place.trim_start_matches('/'))
-                .and_then(|place| crate::repository::beneath(root, place))
+                .strip_prefix(&top)
+                .and_then(|place| inside(root, place.trim_end_matches('/')))
             else {
-                continue;
+                return Err(written_outside(tool, &manifest));
             };
-            let installed = within == "node_modules" || within.starts_with("node_modules/");
-            let place = format!("{}/", within.trim_end_matches('/'));
-            if !installed && !places.contains(&place) {
+            let place = format!("{within}/");
+            if !places.contains(&place) {
                 places.push(place);
             }
         }
@@ -545,19 +589,25 @@ pub fn compile(command: crate::Command, package: &Package, written: &[String]) -
 }
 
 /// The Plan of a package an [`evaluation`] covers: its compile, running
-/// `command` and leaving where the evaluation said the tool writes
-/// ([`compile`]); the whole of what it requires, its own installation;
-/// and nothing it provides.
+/// `command` and leaving where the evaluation said `tool` writes
+/// ([`compile`]), and none where it said the tool builds nothing; the
+/// whole of what it requires, its own installation; and nothing it
+/// provides.
 pub fn planned(
     repo: &crate::Repository,
     root: &str,
-    package: &Package,
+    (package, tool): (&Package, &str),
     evaluations: &[crate::Evaluation],
     command: crate::Command,
 ) -> Result<crate::Plan, Error> {
-    let written = written(repo, root, evaluations)?;
+    let written = written(repo, root, evaluations, tool)?;
+    let actions = if written.is_empty() {
+        Vec::new()
+    } else {
+        vec![compile(command, package, &written)]
+    };
     Ok(crate::Plan {
-        actions: vec![compile(command, package, &written)],
+        actions,
         requires: vec![
             package.requires_installation(&crate::repository::join(root, "package.json"))
         ],

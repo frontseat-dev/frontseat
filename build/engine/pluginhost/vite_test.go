@@ -11,7 +11,7 @@ import (
 
 // viteResolve is the program the Vite plugin's evaluation runs: Vite's
 // own resolveConfig, as vite build resolves its configuration.
-const viteResolve = `const {resolveConfig} = await import("vite"); const {resolve} = await import("node:path"); const config = await resolveConfig({}, "build", "production"); await (await import("node:fs/promises")).writeFile(process.argv[1], JSON.stringify({outDirs: [resolve(config.root, config.build.outDir)]}));`
+const viteResolve = `const {resolveConfig} = await import("vite"); const {resolve} = await import("node:path"); const {existsSync} = await import("node:fs"); const config = await resolveConfig({}, "build", "production"); const builds = (name) => { const build = config.environments[name].build; const input = build.rolldownOptions?.input ?? build.rollupOptions?.input; return Boolean(build.lib) || typeof build.ssr === "string" || input != null || (name === "client" && existsSync(resolve(config.root, "index.html"))); }; const names = config.builder ? Object.keys(config.environments) : [config.build.ssr ? "ssr" : "client"]; await (await import("node:fs/promises")).writeFile(process.argv[1], JSON.stringify({outDirs: names.filter(builds).map((name) => resolve(config.root, config.environments[name].build.outDir))}));`
 
 // viteSource is a package that Vite builds and Vitest tests.
 func viteSource() files {
