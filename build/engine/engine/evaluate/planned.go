@@ -378,7 +378,7 @@ func (p *planner) fresh() (*Evaluation, error) {
 			e.Projects[i].Provides, e.Projects[i].Requires = nil, nil
 		}
 	}
-	if err := resolve(&e, func(ref plan.Reference) bool { return evaluatedAt(e.Evaluations, ref) }); err != nil {
+	if err := resolve(&e, func(ref plan.Reference) []string { return evaluatedAt(e.Evaluations, ref) }); err != nil {
 		return nil, err
 	}
 	return &e, nil
