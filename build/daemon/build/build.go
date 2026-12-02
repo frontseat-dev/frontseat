@@ -77,7 +77,7 @@ type Config struct {
 	System directory.System
 	Builds string
 	// Compiled is the directory compiled plugins are kept in, shared by
-	// every daemon of the user who starts them (pluginhost.Compiled);
+	// every daemon of the user who starts them (pluginhost.Kept);
 	// none, each daemon compiles its plugins as it starts.
 	Compiled  string
 	Plugins   [][]byte
@@ -124,20 +124,13 @@ func New(ctx context.Context, config Config) (*Daemon, error) {
 		}
 		downloads, closeDownloads = client, func() { _ = client.Close() }
 	}
-	// Compiled plugins kept on disk only ever save time: where they
-	// cannot be, the daemon says why and compiles them in memory.
-	if config.Compiled != "" {
-		if err := pluginhost.Compiled(config.Compiled); err != nil && config.Log != nil {
-			fmt.Fprintf(config.Log, "compiled plugins are not kept on disk, and are compiled as the daemon starts: %v\n", err)
-		}
-	}
-	host, err := pluginhost.New(ctx)
+	host, closeHost, err := hosted(ctx, config)
 	if err != nil {
 		closeDownloads()
 		grid.Close()
 		return nil, err
 	}
-	release := func() { _ = host.Close(context.Background()); closeDownloads(); _ = grid.Close() }
+	release := func() { closeHost(); closeDownloads(); _ = grid.Close() }
 	loaded, err := host.LoadAll(ctx, config.Plugins)
 	if err != nil {
 		release()
@@ -185,4 +178,31 @@ func dial(ctx context.Context, config Grid, said io.Writer) (*reapi.Grid, error)
 		return nil, err
 	}
 	return grid, dialed
+}
+
+// hosted is the host a daemon loads its plugins on, and what lets go of
+// it: one that keeps what it compiles in the directory the daemon was
+// told, and where it was told none, or that one cannot be kept in, one
+// that compiles in memory. What is kept on disk only ever saves time, so
+// the daemon says why it is not and starts all the same.
+func hosted(ctx context.Context, config Config) (*pluginhost.Host, func(), error) {
+	if config.Compiled != "" {
+		kept, err := pluginhost.Kept(config.Compiled, config.Log)
+		if err == nil {
+			host, err := kept.Host(ctx)
+			if err != nil {
+				_ = kept.Close(ctx)
+				return nil, nil, err
+			}
+			return host, func() { _ = host.Close(context.Background()); _ = kept.Close(context.Background()) }, nil
+		}
+		if config.Log != nil {
+			fmt.Fprintf(config.Log, "compiled plugins are not kept on disk, and are compiled as the daemon starts: %v\n", err)
+		}
+	}
+	host, err := pluginhost.New(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	return host, func() { _ = host.Close(context.Background()) }, nil
 }

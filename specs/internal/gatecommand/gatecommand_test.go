@@ -23,7 +23,7 @@ func TestAGateCommandIsReadAsTheGateReadsIt(t *testing.T) {
 		{[]string{"test", "--only", "a", "--only=b"}, gatecommand.Command{Verb: "test", Only: []string{"a", "b"}}},
 		{[]string{"go-test", "-run", "X", "./p"}, gatecommand.Command{Verb: "go-test", Go: []string{"-run", "X", "./p"}}},
 		{[]string{"go-test", "-modules", "/m/../m", "-run", "X"}, gatecommand.Command{Verb: "go-test", Modules: "/m", Go: []string{"-run", "X"}}},
-		{[]string{"go-test", "--modules=/m", "./p"}, gatecommand.Command{Verb: "go-test", Modules: "/m", Go: []string{"./p"}}},
+		{[]string{"go-test", "-modules=/m", "./p"}, gatecommand.Command{Verb: "go-test", Go: []string{"-modules=/m", "./p"}}},
 		{[]string{"test", "-no-stack", "-modules", "/m", "--", "-race"}, gatecommand.Command{Verb: "test", NoStack: true, Modules: "/m", Go: []string{"-race"}}},
 		{[]string{"vet"}, gatecommand.Command{Verb: "vet"}},
 		{[]string{"generated"}, gatecommand.Command{Verb: "generated"}},
@@ -33,7 +33,7 @@ func TestAGateCommandIsReadAsTheGateReadsIt(t *testing.T) {
 			t.Errorf("%q: read %+v (%v), want %+v", each.arguments, got, err, each.want)
 		}
 	}
-	for _, refused := range [][]string{nil, {"tests"}, {"vet", "./..."}, {"generated", "api"}, {"test", "-count=1"}, {"test", "-except", "a", "-only", "b"}, {"test", "-no-stack=maybe"}, {"go-test", "-modules"}, {"go-test", "-modules="}, {"test", "-modules="}} {
+	for _, refused := range [][]string{nil, {"tests"}, {"vet", "./..."}, {"generated", "api"}, {"test", "-count=1"}, {"test", "-except", "a", "-only", "b"}, {"test", "-no-stack=maybe"}, {"go-test", "-modules"}, {"go-test", "-modules", ""}, {"test", "-modules="}} {
 		if got, err := gatecommand.Parse(refused); err == nil {
 			t.Errorf("%q was read as %+v", refused, got)
 		}

@@ -3,14 +3,13 @@ package httpserver
 import (
 	"context"
 	"fmt"
+	"github.com/frontseat-dev/frontseat/testsupport/testtelemetry"
 	"net/http"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/frontseat-dev/frontseat/core/telemetry"
-	sdktrace "go.opentelemetry.io/otel/sdk/trace"
-	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
 
 func TestHTTP2JoinsAllStreamsBeforeTelemetryCloses(t *testing.T) {
@@ -18,9 +17,7 @@ func TestHTTP2JoinsAllStreamsBeforeTelemetryCloses(t *testing.T) {
 	listener := listening(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	recorder := tracetest.NewSpanRecorder()
-	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
-	defer provider.Shutdown(context.Background())
+	provider, recorder := testtelemetry.Recorder(t)
 	signals, err := telemetry.New(provider, nil, nil)
 	if err != nil {
 		t.Fatal(err)

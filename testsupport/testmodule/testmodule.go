@@ -125,7 +125,7 @@ func Layout() (string, error) {
 	if dir := os.Getenv(Artifacts); dir != "" {
 		return dir, nil
 	}
-	if root, err := Root(); err == nil && LaidOut(root) {
+	if root, err := Root(); err == nil && laidOut(root) {
 		return root, nil
 	}
 	return "", fmt.Errorf("%s names no directory of prepared modules: a test that loads one is run by a mise task (`mise run go:test -- ...`), which prepares them, or by frontseat test", Artifacts)
@@ -232,11 +232,50 @@ func Workspace(root string) ([]string, error) {
 	return dirs, nil
 }
 
-// laidOut reports whether a directory holds a plugin's module where its
-// crate leaves one: the repository, in a test action given them.
-// LaidOut says whether a directory holds the wasm modules laid out as
-// prepare-modules lays them out.
-func LaidOut(dir string) bool {
+// laidOut says whether a directory holds wasm modules laid out as
+// prepare-modules lays them out, and as each plugin's crate leaves its
+// own in the repository, in a test action given them.
+func laidOut(dir string) bool {
 	found, err := filepath.Glob(filepath.Join(dir, "plugins", "*", filepath.FromSlash(Released), "*.wasm"))
 	return err == nil && len(found) > 0
+}
+
+// Crates is each plugin of a checkout, by its crate's directory beneath
+// plugins/.
+func Crates(root string) ([]string, error) {
+	crates, err := filepath.Glob(filepath.Join(root, "plugins", "*", "Cargo.toml"))
+	if err != nil {
+		return nil, err
+	}
+	var plugins []string
+	for _, crate := range crates {
+		plugins = append(plugins, filepath.Base(filepath.Dir(crate)))
+	}
+	if len(plugins) == 0 {
+		return nil, fmt.Errorf("%s holds no plugin's crate beneath plugins/", root)
+	}
+	return plugins, nil
+}
+
+// Laid is the directory a directory of modules holds a plugin's in, as
+// prepare-modules lays it out, the module named as its crate's build
+// names it.
+func Laid(dir, plugin string) string {
+	return filepath.Join(dir, "plugins", plugin, filepath.FromSlash(Released))
+}
+
+// Missing is each plugin of a checkout of which a directory of modules
+// holds none where prepare-modules lays it out.
+func Missing(root, dir string) ([]string, error) {
+	plugins, err := Crates(root)
+	if err != nil {
+		return nil, err
+	}
+	var missing []string
+	for _, plugin := range plugins {
+		if found, err := filepath.Glob(filepath.Join(Laid(dir, plugin), "*.wasm")); err != nil || len(found) == 0 {
+			missing = append(missing, plugin)
+		}
+	}
+	return missing, nil
 }

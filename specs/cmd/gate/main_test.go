@@ -483,16 +483,15 @@ func TestAGateGivenItsModulesBuildsNoneAndTellsTheTestsThose(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	crates, err := filepath.Glob(filepath.Join(root, "plugins", "*", "Cargo.toml"))
+	crates, err := testmodule.Crates(root)
 	if err != nil || len(crates) < 2 {
 		t.Fatalf("this checkout's plugins are %v (%v)", crates, err)
 	}
 	layout := func(plugins []string) string {
 		t.Helper()
 		dir := t.TempDir()
-		for _, crate := range plugins {
-			plugin := filepath.Base(filepath.Dir(crate))
-			module := filepath.Join(dir, "plugins", plugin, filepath.FromSlash(testmodule.Released), plugin+".wasm")
+		for _, plugin := range plugins {
+			module := filepath.Join(testmodule.Laid(dir, plugin), plugin+".wasm")
 			if err := os.MkdirAll(filepath.Dir(module), 0o755); err != nil {
 				t.Fatal(err)
 			}
@@ -512,7 +511,7 @@ func TestAGateGivenItsModulesBuildsNoneAndTellsTheTestsThose(t *testing.T) {
 	}
 	if code, printed := quietly(t, func() int {
 		return gate([]string{"go-test", "-modules", layout(crates[1:]), "-count=1", "-run", "^TestTheModulesAsTheGateGaveThem$", "./specs/cmd/gate/"})
-	}); code == 0 || !strings.Contains(printed, "holds no wasm module of "+filepath.Base(filepath.Dir(crates[0]))) {
+	}); code == 0 || !strings.Contains(printed, "holds no wasm module of "+crates[0]) {
 		t.Fatalf("the control: given the modules of every plugin but one, the gate ran (exit %d):\n%s", code, printed)
 	}
 }

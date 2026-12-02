@@ -25,8 +25,8 @@ func TestAPluginCompiledOnceIsNotCompiledAgainByAnotherHost(t *testing.T) {
 	// module of a digest of its own each time the test runs.
 	module := append(append([]byte{}, base...), 0, 25, 8, 'c', 'o', 'm', 'p', 'i', 'l', 'e', 'd')
 	module = append(module, rand.Text()[:16]...)
-	first := loadAllocations(t, ctx, module)
-	again := loadAllocations(t, ctx, module)
+	first := loadAllocations(t, ctx, pluginhost.New, module)
+	again := loadAllocations(t, ctx, pluginhost.New, module)
 	t.Logf("first load %d allocations, again in another host %d", first, again)
 	// A load from the cache makes about 10,600 allocations, a compiling
 	// one about 42,000.
@@ -41,10 +41,10 @@ func TestAPluginCompiledOnceIsNotCompiledAgainByAnotherHost(t *testing.T) {
 }
 
 // loadAllocations is what a new host allocates loading the module, the
-// host closed after.
-func loadAllocations(t *testing.T, ctx context.Context, module []byte) uint64 {
+// host, made as it is said to be, closed after.
+func loadAllocations(t *testing.T, ctx context.Context, made func(context.Context) (*pluginhost.Host, error), module []byte) uint64 {
 	t.Helper()
-	host, err := pluginhost.New(ctx)
+	host, err := made(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}

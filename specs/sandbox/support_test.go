@@ -40,6 +40,7 @@ import (
 	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
 	"github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1/buildv1alpha1connect"
 	"github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/workspace/v1alpha1/workspacev1alpha1connect"
+	"github.com/frontseat-dev/frontseat/stack/testsupport/testgateway"
 	"github.com/frontseat-dev/frontseat/stack/testsupport/testowner"
 	"github.com/frontseat-dev/frontseat/testsupport/backstagetest"
 	"github.com/frontseat-dev/frontseat/testsupport/testfiles"
@@ -260,23 +261,16 @@ var (
 // scenario owns its assertions and per-test cleanup.
 var fixtureMu, sharedMu sync.Mutex
 
-// specsAtOnce is how many specs run beside each other. Each makes a
-// sandbox or two, and OpenShell's gateway gives up on one it has not made
-// within 60 s: two processes of this package, each starting every spec at
-// once, asked for more than it made in that time.
-const specsAtOnce = 8
+// specs are the places of the specs that run beside each other. Each
+// makes a sandbox or two: two processes of this package, each starting
+// every spec at once, asked the gateway for more than it made in the time
+// it gives one.
+var specs = testgateway.AtOnce(8)
 
-// running holds a place for each spec running beside others.
-var running = make(chan struct{}, specsAtOnce)
-
-// beside runs the spec beside others (t.Parallel), once one of
-// specsAtOnce places is free; it keeps the place until the spec and its
-// cleanup, its sandboxes' deletion among it, have ended.
+// beside runs the spec beside others, once a place is free.
 func beside(t *testing.T) {
 	t.Helper()
-	t.Parallel()
-	running <- struct{}{}
-	t.Cleanup(func() { <-running })
+	specs.Beside(t)
 }
 
 type scenario struct {

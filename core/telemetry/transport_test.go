@@ -2,6 +2,7 @@ package telemetry_test
 
 import (
 	"context"
+	"github.com/frontseat-dev/frontseat/testsupport/testtelemetry"
 	"io"
 	"net"
 	"net/http"
@@ -11,7 +12,6 @@ import (
 	"github.com/frontseat-dev/frontseat/core/telemetry"
 	"go.opentelemetry.io/otel/propagation"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
-	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -21,9 +21,7 @@ import (
 )
 
 func TestHTTPPreservesSampledAndUnsampledParentsAndRefusesMalformedOnes(t *testing.T) {
-	recorder := tracetest.NewSpanRecorder()
-	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
-	defer func() { _ = provider.Shutdown(context.Background()) }()
+	provider, recorder := testtelemetry.Recorder(t)
 	signals, err := telemetry.New(provider, nil, nil)
 	if err != nil {
 		t.Fatal(err)

@@ -470,7 +470,7 @@ the change that fixes it.
   `build/`, in a directory named for the directory it builds, and every
   daemon of its user keeps the plugins it compiled in a directory
   `compiled` beside `build/`, that only its user may write
-  (`pluginhost.Compiled`): a plugin is compiled once on a machine, and
+  (`pluginhost.Kept`): a plugin is compiled once on a machine, and
   what cannot be read or written there is compiled in memory again,
   never a failure, after which that daemon compiles in memory for the
   rest of its life. Not held: that a file another user owns is removed
