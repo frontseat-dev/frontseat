@@ -75,9 +75,13 @@ func selectedHandoffs(resolved *graph.Graph, project graph.Project, inputs []*pl
 		}
 		for _, handed := range resolved.Handed(selected) {
 			coordinate := handed.Provide.Coordinate
+			if provides(project, coordinate) {
+				return nil, &model.Mistake{Repository: handed.By.Repository, File: handed.Requirement.File, Line: int(handed.Requirement.Line),
+					Message: fmt.Sprintf("%s provides %s itself and would be handed it by %s too, which %s requires in its own repository", project.Ref(), coordinate, handed.From.Ref(), handed.By)}
+			}
 			if at, duplicate := seen[coordinate]; duplicate {
 				if from := handed.From.Ref(); at.from != from {
-					return nil, &model.Mistake{Repository: project.Repository, File: project.Manifest,
+					return nil, &model.Mistake{Repository: handed.By.Repository, File: handed.Requirement.File, Line: int(handed.Requirement.Line),
 						Message: fmt.Sprintf("%s would be handed %s by both %s and %s, each provided in its own repository to what requires it there", project.Ref(), coordinate, at.from, from)}
 				}
 				if at.into != group.into {
@@ -100,6 +104,16 @@ func selectedHandoffs(resolved *graph.Graph, project graph.Project, inputs []*pl
 		}
 	}
 	return out, nil
+}
+
+// provides is whether a project provides a coordinate itself.
+func provides(project graph.Project, coordinate model.Coordinate) bool {
+	for _, provide := range project.Provides {
+		if provide.Coordinate == coordinate {
+			return true
+		}
+	}
+	return false
 }
 
 // handoffPlacement is shared by staging selection and duplicate comparison:

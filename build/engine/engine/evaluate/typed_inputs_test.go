@@ -103,26 +103,60 @@ func TestOneCoordinateHandedByTwoRepositoriesThroughOneProjectIsRefusedNamingBot
 	lib := model.Coordinate{Ecosystem: "fixture", Name: "lib"}
 	app := graph.Project{Repository: "one", Root: "app", Plugin: "fixture", Manifest: "app/manifest", Requires: []graph.Requirement{{Coordinate: install}, {Coordinate: lib}}}
 	handed := func(libRequires ...graph.Requirement) ([]placedHandoff, error) {
-		t.Helper()
-		resolved, err := graph.Resolve([]graph.Project{app,
-			{Repository: "one", Root: ".", Plugin: "fixture", Provides: []graph.Provide{{Coordinate: install}}},
-			{Repository: "two", Root: ".", Plugin: "fixture", Provides: []graph.Provide{{Coordinate: install}}},
-			{Repository: "two", Root: "lib", Plugin: "fixture", Provides: []graph.Provide{{Coordinate: lib}}, Requires: libRequires},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return selectedHandoffs(resolved, app, []*pluginv1.DependencyInput{pluginhosttest.AllDependencies("deps/{name}").GetDependency()})
+		return allHandedTo(t, app,
+			graph.Project{Repository: "one", Root: ".", Plugin: "fixture", Provides: []graph.Provide{{Coordinate: install}}},
+			graph.Project{Repository: "two", Root: ".", Plugin: "fixture", Provides: []graph.Provide{{Coordinate: install}}},
+			graph.Project{Repository: "two", Root: "lib", Plugin: "fixture", Provides: []graph.Provide{{Coordinate: lib}}, Requires: libRequires})
 	}
-	_, err := handed(graph.Requirement{Coordinate: install})
-	var mistake *model.Mistake
-	if !errors.As(err, &mistake) || mistake.Repository != "one" || mistake.File != "app/manifest" ||
-		mistake.Message != "one/app (fixture) would be handed fixture:. by both one (fixture) and two (fixture), each provided in its own repository to what requires it there" {
-		t.Fatalf("selectedHandoffs = %#v", err)
-	}
+	_, err := handed(graph.Requirement{Coordinate: install, File: "lib/manifest", Line: 4})
+	refusedAt(t, err, 4, "one/app (fixture) would be handed fixture:. by both one (fixture) and two (fixture), each provided in its own repository to what requires it there")
 	control, err := handed()
 	if err != nil || len(control) != 2 || control[0].handoff.From.Path() != "one" || control[1].handoff.From.Path() != "two/lib" {
 		t.Fatalf("the control is handed %v, %v; want its own install and two's lib", control, err)
+	}
+}
+
+// A project is never handed another repository's provider of what it
+// provides itself, which its tool would take for a second copy of it:
+// that is refused naming both, at the requirement that brings the
+// other. The control is the same closure where the other repository's
+// project requires nothing of the project's.
+func TestWhatAProjectProvidesItselfIsNotHandedItByAnotherRepository(t *testing.T) {
+	x := model.Coordinate{Ecosystem: "fixture", Name: "x"}
+	lib := model.Coordinate{Ecosystem: "fixture", Name: "lib"}
+	app := graph.Project{Repository: "one", Root: ".", Plugin: "fixture", Provides: []graph.Provide{{Coordinate: x}}, Requires: []graph.Requirement{{Coordinate: lib}}}
+	handed := func(libRequires ...graph.Requirement) ([]placedHandoff, error) {
+		return allHandedTo(t, app,
+			graph.Project{Repository: "two", Root: "lib", Plugin: "fixture", Provides: []graph.Provide{{Coordinate: lib}}, Requires: libRequires},
+			graph.Project{Repository: "two", Root: "x", Plugin: "fixture", Provides: []graph.Provide{{Coordinate: x}}})
+	}
+	_, err := handed(graph.Requirement{Coordinate: x, File: "lib/manifest", Line: 7})
+	refusedAt(t, err, 7, "one (fixture) provides fixture:x itself and would be handed it by two/x (fixture) too, which two/lib (fixture) requires in its own repository")
+	control, err := handed()
+	if err != nil || len(control) != 1 || control[0].handoff.From.Path() != "two/lib" {
+		t.Fatalf("the control is handed %v, %v; want two's lib alone", control, err)
+	}
+}
+
+// allHandedTo is what a project's action that reads all it requires is
+// handed, among other projects.
+func allHandedTo(t *testing.T, project graph.Project, others ...graph.Project) ([]placedHandoff, error) {
+	t.Helper()
+	resolved, err := graph.Resolve(append([]graph.Project{project}, others...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return selectedHandoffs(resolved, project, []*pluginv1.DependencyInput{pluginhosttest.AllDependencies("deps/{name}").GetDependency()})
+}
+
+// refusedAt holds a refusal to its message, said at a line of
+// lib/manifest in repository two, where the fixtures require what brings
+// the other provider.
+func refusedAt(t *testing.T, err error, line int, message string) {
+	t.Helper()
+	var mistake *model.Mistake
+	if !errors.As(err, &mistake) || mistake.Repository != "two" || mistake.File != "lib/manifest" || mistake.Line != line || mistake.Message != message {
+		t.Fatalf("selectedHandoffs = %#v", err)
 	}
 }
 
