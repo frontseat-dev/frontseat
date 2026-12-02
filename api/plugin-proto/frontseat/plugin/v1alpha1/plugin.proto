@@ -521,7 +521,8 @@ message Origin {
 
 // Action is one hermetic command. The host composes its label from the
 // directory of its project (its repository's, for a shared action), the
-// plugin's name and the action's name.
+// plugin's name and the action's name; an action a catalog file declares
+// has its catalog file's directory.
 //
 // The builds that several plugins declare of one project, by one name,
 // running the same arguments, are one action, run once: a JavaScript
