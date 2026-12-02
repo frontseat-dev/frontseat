@@ -89,7 +89,13 @@ neither: one not injected, and one injected that pnpm dedupes to a link
 (`dedupe-injected-deps`, on by default), written `link:` beside
 `injected: true`. A tarball a package depends on by `file:` is given to
 both, which check it by the integrity the lock holds: one that is not
-what the lock says fails the fetch (`ERR_PNPM_TARBALL_INTEGRITY`).
+what the lock says fails the fetch (`ERR_PNPM_TARBALL_INTEGRITY`). Not
+held: a link in a copied directory that leads out of the repository is
+no file of the build, the build listing nothing that leads there, and
+pnpm copies the directory without it and says nothing; the plugin does
+not see links, so it neither refuses nor gives one. A link that leads
+elsewhere in the repository is given as the file it leads to, where
+the copied directory's own files are given.
 
 Both outputs of each action are optional: pnpm writes no store and no
 `node_modules` where there is nothing to install.
