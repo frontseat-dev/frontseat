@@ -118,10 +118,9 @@ impl Word {
 /// run. A command of no words (`&& &&`) is refused.
 fn run(words: Vec<Word>) -> Result<Run, String> {
     let mut environment = Vec::new();
-    let mut words = words.into_iter().peekable();
     let mut assigning = true;
     let mut rest: Vec<String> = Vec::new();
-    while let Some(word) = words.next() {
+    for word in words {
         if assigning {
             if let Some(assigned) = word.assignment() {
                 environment.push(assigned);
