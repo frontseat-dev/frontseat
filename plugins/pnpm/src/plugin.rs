@@ -323,6 +323,27 @@ mod tests {
                 assert!(!fetched.contains(&file.to_string()), "{fetched:?}");
             }
         }
+        // The install is given every file of what pnpm copies into it, a
+        // workspace package another injects and a directory a package
+        // depends on by `file:`, and the fetch none; a tarball a package
+        // depends on by `file:` is given to both. The control: a
+        // workspace package linked and not injected is given whole to
+        // neither.
+        let copying = workspace()
+            .with("js/pnpm-lock.yaml", crate::lock::tests::COPIED)
+            .with("js/packages/other/package.json", r#"{"name":"other"}"#);
+        let (_, fetched, installed) = read(copying);
+        for directory in ["packages/lib/**", "vendor/tool/**"] {
+            assert!(installed.contains(&directory.to_string()), "{installed:?}");
+            assert!(!fetched.contains(&directory.to_string()), "{fetched:?}");
+        }
+        assert!(!installed.contains(&"packages/other/**".to_string()));
+        for read in [&fetched, &installed] {
+            assert!(
+                read.contains(&"vendor/thing-1.0.0.tgz".to_string()),
+                "{read:?}"
+            );
+        }
         let (_, fetched, installed) =
             read(workspace().with("js/.npmrc", "auto-install-peers=false\n"));
         assert!(

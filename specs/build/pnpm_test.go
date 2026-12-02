@@ -19,7 +19,7 @@ func TestAPnpmWorkspaceIsInstalledOfflineFromTheStoreItsFetchKept(t *testing.T) 
 	// and the workspace's .pnpmfile.cjs, whose checksum the lock holds,
 	// is loaded by the install and never by the networked fetch, with
 	// the file beside it that it requires.
-	workspace := spec.pnpmWorkspace("pnpm: {}")
+	workspace := spec.pnpmWorkspace("pnpm", "pnpm: {}")
 	var named []string
 	for _, project := range workspace.projects() {
 		named = append(named, project.GetKind()+" "+project.GetName())
@@ -55,4 +55,43 @@ func TestAPnpmWorkspaceIsInstalledOfflineFromTheStoreItsFetchKept(t *testing.T) 
 	stale := workspace.build(of(install))
 	spec.Expect(stale.outcome()).To(Equal("BUILD_FAILURE"), stale.diagnostics())
 	spec.Expect(stale.printed(install)).To(ContainSubstring("OUTDATED_LOCKFILE"))
+}
+
+// pnpm / What pnpm copies into an install, from inside the workspace, is
+// given to the install: a workspace package another injects, a directory
+// a package depends on by `file:`, and a tarball, whose integrity the
+// lock holds, which the fetch reads too.
+func TestWhatPnpmCopiesIntoAnInstallIsGivenToIt(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	// app injects lib, a workspace package that depends on is-number 6,
+	// and depends on vendor/tool, a directory, and on
+	// vendor/thing-1.0.0.tgz, a tarball, each by `file:`, as pnpm 11
+	// wrote its lock.
+	workspace := spec.pnpmWorkspace("pnpm-copied", "pnpm: {}")
+	const fetch, install = "//:pnpm.fetch", "//:pnpm.install"
+	built := workspace.build(of(install))
+	spec.Expect(built.outcome()).To(Equal("SUCCESS"), "%s\n%s\n%s", built.diagnostics(), built.printed(fetch), built.printed(install))
+
+	// A file of what is copied, changed, installs again, and the fetch is
+	// not run again for it.
+	for _, file := range []string{"packages/lib/index.js", "vendor/tool/index.js"} {
+		workspace.appends(file, "// changed\n")
+		again := workspace.build(of(install))
+		spec.Expect(again.outcome()).To(Equal("SUCCESS"), again.diagnostics())
+		spec.Expect(again.cameFrom(install)).To(Equal("executed"), file)
+		spec.Expect(again.cameFrom(fetch)).NotTo(Equal("executed"), file)
+	}
+	// The control: a file of a package nothing copies, changed, installs
+	// nothing again.
+	workspace.appends("packages/app/index.js", "// changed\n")
+	spec.Expect(workspace.build(of(install)).cameFrom(install)).NotTo(Equal("executed"))
+
+	// A tarball that is not what the lock holds is refused by pnpm, which
+	// checks it by its integrity as it fetches.
+	workspace.appends("vendor/thing-1.0.0.tgz", "\x00")
+	unlike := workspace.build(of(install))
+	spec.Expect(unlike.outcome()).To(Equal("BUILD_FAILURE"), unlike.diagnostics())
+	spec.Expect(unlike.printed(fetch)).To(ContainSubstring("ERR_PNPM_TARBALL_INTEGRITY"))
 }

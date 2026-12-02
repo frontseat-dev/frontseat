@@ -75,6 +75,18 @@ brought fails the install loudly, missing from the store. What is not
 held: a hook may make what the install leaves differ from what the
 lock says, as any of the checkout's own code may.
 
+What pnpm copies into the install, from beneath the workspace's root,
+the install is given whole: every file of a workspace package another
+injects (`dependenciesMeta`, `injected: true`) and of a directory a
+package depends on by `file:`. pnpm copies what is there and says
+nothing of what is not, so a file left out would be missing from the
+install with nothing failed; the fetch is given none of them, since pnpm
+fetches nothing for one, and a package linked and not injected is given
+whole to neither, pnpm linking it where it is. A tarball a package
+depends on by `file:` is given to both, which check it by the integrity
+the lock holds: one that is not what the lock says fails the fetch
+(`ERR_PNPM_TARBALL_INTEGRITY`).
+
 Both outputs of each action are optional: pnpm writes no store and no
 `node_modules` where there is nothing to install.
 
@@ -100,9 +112,13 @@ keys and values unquoted and cut at an inline comment); a patch or a pnpmfile be
 workspace's root (`files-beyond-workspace-not-served`); the root's
 `pnpm:devPreinstall` and a `preinstall`, `install`, `postinstall` or
 `prepare` script of a package of the workspace
-(`install-hooks-not-served`); and a package locked from a tarball other
-than npm's registry's over https, a git repository, a directory or a
-file, or beyond the workspace's root (`resolution-not-served`). A lock of
+(`install-hooks-not-served`), the root's own among them, as husky's: pnpm
+runs it as it installs, offline, and what it writes beside what the
+install keeps would be dropped, though a build may need it; and a
+package locked from a tarball other than npm's registry's over https or
+one beneath the workspace's root, from a git repository, or from a
+directory or a link beyond the root or that is the root itself
+(`resolution-not-served`). A lock of
 another version than 9.0, and a package locked with no integrity, are
 refused as `invalid-lock`; a `packageManager` naming another than the
 pinned pnpm as `invalid-package-manager`; a pinned pnpm other than 9, 10 or
