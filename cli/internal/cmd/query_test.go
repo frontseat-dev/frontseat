@@ -336,19 +336,24 @@ func (a *ambiguous) ListProjects(context.Context, *buildv1.ListProjectsRequest) 
 	return &buildv1.ListProjectsResponse{Projects: []*buildv1.Project{{Ref: &buildv1.ProjectRef{Root: "cli", Plugin: "go"}, Kind: "go-module", Name: "example.com/cli"}}}, nil
 }
 
-// A name of two entities is refused as such, and not taken for a
-// requirement; written with its namespace it is one, which is the
-// control. A
-// path of a daemon given one directory is the project's directory.
-func TestQuerySaysWhereANameIsOfTwoEntities(t *testing.T) {
+// askingAmbiguous runs the command line against an ambiguous daemon.
+func askingAmbiguous(t *testing.T) func(args ...string) (string, int, error) {
 	a := &ambiguous{}
-	ask := func(args ...string) (string, int, error) {
+	return func(args ...string) (string, int, error) {
 		t.Helper()
 		return runAt(t, context.Background(), serving(t, func(api *connect.Server) {
 			buildv1alpha1connect.RegisterGraphServiceHandler(api, a)
 			workspacev1alpha1connect.RegisterWorkspaceServiceHandler(api, a)
 		}), args...)
 	}
+}
+
+// A name of two entities is refused as such, and not taken for a
+// requirement; written with its namespace it is one, which is the
+// control. A
+// path of a daemon given one directory is the project's directory.
+func TestQuerySaysWhereANameIsOfTwoEntities(t *testing.T) {
+	ask := askingAmbiguous(t)
 	if _, _, err := ask("query", "gateway", "--why", "money"); err == nil || strings.Contains(err.Error(), "require") {
 		t.Errorf("a name of two entities: %v, want it said to be ambiguous", err)
 	}
@@ -366,13 +371,7 @@ func TestQuerySaysWhereANameIsOfTwoEntities(t *testing.T) {
 // each in full. The control is an entity whose name is its own, said
 // by its name alone.
 func TestWhatQueryPrintsOfAnEntityIsReadAgainAsIt(t *testing.T) {
-	a := &ambiguous{}
-	ask := func(args ...string) (string, int, error) {
-		t.Helper()
-		return runAt(t, context.Background(), serving(t, func(api *connect.Server) {
-			buildv1alpha1connect.RegisterGraphServiceHandler(api, a)
-		}), args...)
-	}
+	ask := askingAmbiguous(t)
 	listed, _, err := ask("query")
 	if err != nil {
 		t.Fatal(err)
