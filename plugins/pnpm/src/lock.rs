@@ -11,17 +11,54 @@ use frontseat_plugin::repository::resolve;
 /// Where npm's registry serves a package's tarball.
 const REGISTRY: &str = "https://registry.npmjs.org/";
 
-const HELP: &str = "Lock every dependency with `pnpm install` of pnpm 9 or later: packages of npm's registry, each with its integrity, and the workspace's own packages beneath its root.";
+const HELP: &str = "Lock every dependency with `pnpm install` of pnpm 9 or later: packages of npm's registry, each with its integrity, and the workspace's own packages, directories and tarballs beneath its root.";
 
-/// The directories of the workspace's packages the lock installs, each
-/// relative to the workspace's root and sorted, the root's own (`.`)
-/// left out; after holding every package the lock names to what the
-/// fetch can check: one of npm's registry with its integrity.
-pub(super) fn importers(path: &str, text: &str) -> Result<Vec<String>, Error> {
+/// What the plugin reads of a lock, each path relative to the
+/// workspace's root and sorted: the directories of the workspace's
+/// packages it installs, the root's own (`.`) left out; the directories
+/// pnpm copies into the install, a workspace package another injects
+/// (`dependenciesMeta`) and a directory a package depends on by `file:`;
+/// and the tarballs a package depends on by `file:`, which pnpm reads as
+/// it fetches and as it installs, checking each by its integrity.
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct Lock {
+    pub(super) importers: Vec<String>,
+    pub(super) copied: Vec<String>,
+    pub(super) tarballs: Vec<String>,
+}
+
+/// An importer's dependencies as the lock says them: those linked to a
+/// directory, by name, and the names it injects.
+#[derive(Default)]
+struct Importer {
+    links: Vec<(String, String)>,
+    injected: Vec<String>,
+}
+
+impl Importer {
+    /// The directories of what the importer injects that it links.
+    fn injected(self) -> impl Iterator<Item = String> {
+        let Importer { links, injected } = self;
+        links
+            .into_iter()
+            .filter(move |(name, _)| injected.contains(name))
+            .map(|(_, directory)| directory)
+    }
+}
+
+/// Reads a lock, after holding every package it names to what an action
+/// is given or the fetch can check: one of npm's registry with its
+/// integrity, or a directory or a tarball beneath the workspace's root.
+pub(super) fn read(path: &str, text: &str) -> Result<Lock, Error> {
     let mut version = None;
     let mut section = "";
-    let mut importers = Vec::new();
+    let mut lock = Lock::default();
     let mut importer = String::new();
+    let mut dependencies = Importer::default();
+    // The importer's field whose entries are read (`dependencies:`,
+    // `dependenciesMeta:`), and the entry.
+    let mut field = "";
+    let mut entry = String::new();
     // The package whose fields are read, by the line its key is on, and
     // whether it said how it is resolved.
     let mut package: Option<(i32, bool)> = None;
@@ -36,6 +73,8 @@ pub(super) fn importers(path: &str, text: &str) -> Result<Vec<String>, Error> {
         }
         if !line.starts_with(' ') {
             close(package.take())?;
+            lock.copied
+                .extend(std::mem::take(&mut dependencies).injected());
             let (name, value) = line.split_once(':').unwrap_or((line, ""));
             if name == "lockfileVersion" {
                 version = Some(value.trim().trim_matches(['\'', '"']).to_string());
@@ -47,12 +86,14 @@ pub(super) fn importers(path: &str, text: &str) -> Result<Vec<String>, Error> {
             };
             continue;
         }
-        let entry = line
-            .strip_prefix("  ")
-            .filter(|rest| !rest.starts_with(' '));
-        match (section, entry) {
-            ("importers", Some(key)) => {
-                importer = unquoted(key.rsplit_once(':').map_or(key, |(key, _)| key)).to_string();
+        let depth = line.len() - line.trim_start().len();
+        let text = line.trim_start();
+        let key = || unquoted(text.rsplit_once(':').map_or(text, |(key, _)| key)).to_string();
+        match (section, depth) {
+            ("importers", 2) => {
+                lock.copied
+                    .extend(std::mem::take(&mut dependencies).injected());
+                importer = key();
                 if importer != "." {
                     if resolve("", &importer).is_none() {
                         return Err(not_served(
@@ -61,32 +102,48 @@ pub(super) fn importers(path: &str, text: &str) -> Result<Vec<String>, Error> {
                             "a package beyond the workspace's root",
                         ));
                     }
-                    importers.push(importer.clone());
+                    lock.importers.push(importer.clone());
                 }
             }
-            ("importers", None) => {
+            ("importers", 4) => {
+                field = if text == "dependenciesMeta:" {
+                    "meta"
+                } else {
+                    "dependencies"
+                };
+            }
+            ("importers", 6) => entry = key(),
+            ("importers", _) if field == "meta" => {
+                if text == "injected: true" {
+                    dependencies.injected.push(entry.clone());
+                }
+            }
+            ("importers", _) => {
                 // A dependency linked to a directory, which pnpm links
-                // where the importer is: one beyond the root is read from
-                // where no action of the workspace is given it.
-                let field = line.trim_start();
-                if let Some(target) = field.strip_prefix("version: link:") {
-                    if resolve(&importer, unquoted(target.trim())).is_none() {
+                // where the importer is, or copies there where it is
+                // injected: one beyond the root is read from where no
+                // action of the workspace is given it.
+                if let Some(target) = text.strip_prefix("version: link:") {
+                    let Some(directory) = resolve(&importer, unquoted(target)) else {
                         return Err(not_served(
                             path,
                             number,
                             "a link beyond the workspace's root",
                         ));
-                    }
+                    };
+                    dependencies.links.push((entry.clone(), directory));
                 }
-                if field.starts_with("version: file:") {
-                    return Err(not_served(path, number, "a file or a directory"));
+                // One on a directory or a tarball, written from the
+                // root, is held by how its package is resolved.
+                if let Some(target) = text.strip_prefix("version: file:") {
+                    within(path, number, unquoted(target))?;
                 }
             }
-            ("packages", Some(_)) => {
+            ("packages", 2) => {
                 close(package.take())?;
                 package = Some((number, false));
             }
-            ("packages", None) => {
+            ("packages", _) => {
                 let Some(current) = package.as_mut() else {
                     continue;
                 };
@@ -94,12 +151,17 @@ pub(super) fn importers(path: &str, text: &str) -> Result<Vec<String>, Error> {
                     continue;
                 };
                 current.1 = true;
-                checked(path, number, resolution)?;
+                match checked(path, number, resolution)? {
+                    Resolved::Registry => {}
+                    Resolved::Directory(directory) => lock.copied.push(directory),
+                    Resolved::Tarball(tarball) => lock.tarballs.push(tarball),
+                }
             }
             _ => {}
         }
     }
     close(package)?;
+    lock.copied.extend(dependencies.injected());
     if version.as_deref() != Some("9.0") {
         return Err(invalid(
             path,
@@ -107,15 +169,45 @@ pub(super) fn importers(path: &str, text: &str) -> Result<Vec<String>, Error> {
             "the lock is of another version than 9.0, which pnpm 9 and later write",
         ));
     }
-    importers.sort();
-    Ok(importers)
+    for paths in [&mut lock.importers, &mut lock.copied, &mut lock.tarballs] {
+        paths.sort();
+        paths.dedup();
+    }
+    Ok(lock)
+}
+
+/// How a package is resolved: from npm's registry, or from a directory or
+/// a tarball beneath the workspace's root.
+enum Resolved {
+    Registry,
+    Directory(String),
+    Tarball(String),
+}
+
+/// A path the lock writes from the workspace's root, as pnpm writes a
+/// `file:` one, its peers after it (`vendor/tool(react@18.0.0)`), held
+/// beneath the root: neither beyond it nor the root itself, whose every
+/// file the install would be given.
+fn within(path: &str, line: i32, target: &str) -> Result<String, Error> {
+    let target = target.split_once('(').map_or(target, |(target, _)| target);
+    resolve("", target)
+        .filter(|target| !target.is_empty())
+        .ok_or_else(|| {
+            not_served(
+                path,
+                line,
+                "a file or a directory beyond the workspace's root, or the root itself",
+            )
+        })
 }
 
 /// Holds a package's resolution, as pnpm writes it on one line
 /// (`{integrity: sha512-…}`), to one of npm's registry checked by its
-/// integrity: no tarball, git repository or directory, which pnpm would
-/// fetch from where it names.
-fn checked(path: &str, line: i32, resolution: &str) -> Result<(), Error> {
+/// integrity, a directory beneath the root (`{directory: …, type:
+/// directory}`) or a tarball there checked by its integrity (`tarball:
+/// file:…`): no other tarball, git repository or directory, which pnpm
+/// would fetch from where it names.
+fn checked(path: &str, line: i32, resolution: &str) -> Result<Resolved, Error> {
     let Some(fields) = resolution
         .strip_prefix('{')
         .and_then(|rest| rest.strip_suffix('}'))
@@ -127,13 +219,24 @@ fn checked(path: &str, line: i32, resolution: &str) -> Result<(), Error> {
         ));
     };
     let mut integrity = None;
+    let mut resolved = Resolved::Registry;
+    let mut directory = None;
+    let mut kind = None;
     for field in fields.split(',') {
         let (name, value) = field.split_once(':').unwrap_or((field, ""));
+        let value = unquoted(value);
         match name.trim() {
-            "integrity" => integrity = Some(value.trim()),
+            "integrity" => integrity = Some(value),
             // A package npm's registry serves from a tarball of its own,
             // which pnpm names beside its integrity; checked as any other.
-            "tarball" if value.trim().starts_with(REGISTRY) => {}
+            "tarball" if value.starts_with(REGISTRY) => {}
+            // A tarball of the workspace's, checked by its integrity too.
+            "tarball" if value.starts_with("file:") => {
+                let file = value.strip_prefix("file:").unwrap_or(value);
+                resolved = Resolved::Tarball(within(path, line, file)?);
+            }
+            "directory" => directory = Some(value),
+            "type" => kind = Some(value),
             _ => {
                 return Err(not_served(
                     path,
@@ -141,6 +244,20 @@ fn checked(path: &str, line: i32, resolution: &str) -> Result<(), Error> {
                     "a tarball, a git repository or a directory",
                 ))
             }
+        }
+    }
+    match (directory, kind) {
+        // A directory is copied as it is, and checked by no integrity.
+        (Some(directory), Some("directory")) if integrity.is_none() => {
+            return Ok(Resolved::Directory(within(path, line, directory)?));
+        }
+        (None, None) => {}
+        _ => {
+            return Err(not_served(
+                path,
+                line,
+                "a tarball, a git repository or a directory",
+            ))
         }
     }
     let verified = integrity.is_some_and(|value| {
@@ -154,7 +271,7 @@ fn checked(path: &str, line: i32, resolution: &str) -> Result<(), Error> {
             "a package is locked with no integrity pnpm can check",
         ));
     }
-    Ok(())
+    Ok(resolved)
 }
 
 fn unquoted(text: &str) -> &str {
@@ -221,13 +338,113 @@ snapshots:
   is-number@7.0.0: {}
 ";
 
+    /// A lock of what pnpm copies into an install, as pnpm 11 writes it:
+    /// app injects lib and depends on a directory and a tarball by
+    /// `file:`.
+    pub(crate) const COPIED: &str = "lockfileVersion: '9.0'
+
+importers:
+
+  .: {}
+
+  packages/app:
+    dependencies:
+      lib:
+        specifier: workspace:*
+        version: link:../lib
+      other:
+        specifier: workspace:*
+        version: link:../other
+      thing:
+        specifier: file:../../vendor/thing-1.0.0.tgz
+        version: file:vendor/thing-1.0.0.tgz
+      tool:
+        specifier: file:../../vendor/tool
+        version: file:vendor/tool
+    dependenciesMeta:
+      lib:
+        injected: true
+
+  packages/lib: {}
+
+  packages/other: {}
+
+packages:
+
+  thing@file:vendor/thing-1.0.0.tgz:
+    resolution: {integrity: sha512-w93vgFrDDYhRKRi7zpnHnQGwTKpuipgHtEkfmp3FdF/yFS49ukDQZoAIjmzkDI3jylzBQZhAnnsyREmwSGDQyg==, tarball: file:vendor/thing-1.0.0.tgz}
+    version: 1.0.0
+
+  tool@file:vendor/tool:
+    resolution: {directory: vendor/tool, type: directory}
+";
+
+    /// What pnpm copies into an install is read: a workspace package
+    /// another injects, and a directory and a tarball beneath the root a
+    /// package depends on by `file:`. The control: a workspace package
+    /// linked and not injected is copied by no one. One beyond the root,
+    /// or the root itself, is refused at its line, and so is a tarball
+    /// of the workspace's that says no integrity.
+    #[test]
+    fn what_pnpm_copies_into_an_install_is_read_from_its_lock() {
+        let lock = super::read("pnpm-lock.yaml", COPIED).expect("read");
+        assert_eq!(
+            lock,
+            super::Lock {
+                importers: vec![
+                    "packages/app".into(),
+                    "packages/lib".into(),
+                    "packages/other".into()
+                ],
+                copied: vec!["packages/lib".into(), "vendor/tool".into()],
+                tarballs: vec!["vendor/thing-1.0.0.tgz".into()],
+            }
+        );
+        for (from, to, reason, line) in [
+            (
+                "directory: vendor/tool",
+                "directory: ../secret",
+                "resolution-not-served",
+                36,
+            ),
+            ("directory: vendor/tool", "directory: .", "resolution-not-served", 36),
+            (
+                "tarball: file:vendor/thing-1.0.0.tgz}",
+                "tarball: file:../secret.tgz}",
+                "resolution-not-served",
+                32,
+            ),
+            (
+                "{integrity: sha512-w93vgFrDDYhRKRi7zpnHnQGwTKpuipgHtEkfmp3FdF/yFS49ukDQZoAIjmzkDI3jylzBQZhAnnsyREmwSGDQyg==, ",
+                "{",
+                "invalid-lock",
+                32,
+            ),
+            (
+                "version: file:vendor/tool",
+                "version: file:../secret",
+                "resolution-not-served",
+                20,
+            ),
+        ] {
+            let changed = COPIED.replacen(from, to, 1);
+            let refused = super::read("pnpm-lock.yaml", &changed).expect_err(to);
+            assert_eq!(
+                (refused.reason.as_str(), refused.line),
+                (reason, line),
+                "{to}"
+            );
+            assert!(!refused.message.contains("secret"), "{refused:?}");
+        }
+    }
+
     /// The lock pnpm writes is read for its importers; what the fetch
     /// cannot bring as the lock says is refused by its reason, at its
     /// line, never repeating what is written there.
     #[test]
     fn a_lock_is_read_for_its_importers_and_held_to_what_the_fetch_checks() {
         assert_eq!(
-            super::importers("pnpm-lock.yaml", LOCK).expect("read"),
+            super::read("pnpm-lock.yaml", LOCK).expect("read").importers,
             ["packages/app", "packages/lib"]
         );
         let integrity = "{integrity: sha512-41Cifkg6e8TylSpdtTpeLVMqvSBEVzTttHvERD741+pnZ8ANv0004MRL43QKPDlK9cGvNp6NZWZUBlbGXYxxng==}";
@@ -271,7 +488,7 @@ snapshots:
             ),
         ] {
             let lock = LOCK.replacen(from, to, 1);
-            let refused = super::importers("pnpm-lock.yaml", &lock).expect_err(to);
+            let refused = super::read("pnpm-lock.yaml", &lock).expect_err(to);
             assert_eq!(
                 (refused.reason.as_str(), refused.line),
                 (reason, line),
@@ -289,7 +506,7 @@ snapshots:
                 1,
             )
         };
-        super::importers(
+        super::read(
             "pnpm-lock.yaml",
             &tarball("https://registry.npmjs.org/is-number/-/is-number-7.0.0.tgz"),
         )
@@ -298,13 +515,13 @@ snapshots:
             "http://registry.npmjs.org/is-number/-/is-number-7.0.0.tgz",
             "https://example.com/is-number-7.0.0.tgz",
         ] {
-            let refused = super::importers("pnpm-lock.yaml", &tarball(at)).expect_err(at);
+            let refused = super::read("pnpm-lock.yaml", &tarball(at)).expect_err(at);
             assert_eq!(refused.reason, "resolution-not-served");
             assert!(!refused.message.contains("example"), "{refused:?}");
         }
         let unresolved = LOCK.replacen(&format!("    resolution: {integrity}\n"), "", 1);
         assert_eq!(
-            super::importers("pnpm-lock.yaml", &unresolved)
+            super::read("pnpm-lock.yaml", &unresolved)
                 .expect_err("unresolved")
                 .reason,
             "invalid-lock"

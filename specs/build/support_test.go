@@ -2569,9 +2569,9 @@ func (spec *scenario) uvWorkspace(plugins, fixture string, modules ...string) *W
 }
 
 // pnpmWorkspace is a checkout that pins Node and pnpm and lists the
-// plugins named, holding the pnpm fixture of testdata byte for byte: a
+// plugins named, holding the fixture of testdata named byte for byte: a
 // lock is held to what pnpm wrote.
-func (spec *scenario) pnpmWorkspace(plugins string) *Workspace {
+func (spec *scenario) pnpmWorkspace(fixture, plugins string) *Workspace {
 	spec.Helper()
 	root := spec.TB.TempDir()
 	testpins.Node(spec.TB, root)
@@ -2580,6 +2580,6 @@ func (spec *scenario) pnpmWorkspace(plugins string) *Workspace {
 	spec.Expect(err).NotTo(HaveOccurred())
 	w := &Workspace{scenario: spec, directory: root, at: buildtest.MountedWith(spec.TB, root, buildtest.Options{Plugins: [][]byte{module}})}
 	w.write("frontseat.yaml", "plugins: {"+plugins+"}\n")
-	spec.copied(path.Join("testdata", "pnpm"), root)
+	spec.copied(path.Join("testdata", fixture), root)
 	return w
 }

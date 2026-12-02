@@ -43,7 +43,9 @@ pub(super) fn installed(install: &Install) -> Vec<String> {
 
 pub(super) fn of(install: &Install) -> Vec<Action> {
     // What pnpm reads to install: the manifests, the lock, the workspace's
-    // settings, its .npmrc and the patches its patchedDependencies apply.
+    // settings, its .npmrc, the patches its patchedDependencies apply and
+    // the tarballs of the workspace a package depends on by `file:`,
+    // which the fetch checks by their integrity and the install reads.
     let read: Vec<Input> = ["package.json", "pnpm-lock.yaml"]
         .into_iter()
         .map(String::from)
@@ -54,6 +56,7 @@ pub(super) fn of(install: &Install) -> Vec<Action> {
         )
         .chain(install.npmrc.then(|| ".npmrc".to_string()))
         .chain(install.patches.iter().cloned())
+        .chain(install.tarballs.iter().cloned())
         .chain(
             install
                 .importers
@@ -102,6 +105,16 @@ pub(super) fn of(install: &Install) -> Vec<Action> {
             if !beside.contains(&pattern) {
                 beside.push(pattern);
             }
+        }
+    }
+    // It copies into the install every file of a directory a package
+    // depends on by `file:`, and of a workspace package another injects,
+    // and copies what is there in silence, so each is given whole; the
+    // fetch is given none, since pnpm fetches nothing for one.
+    for directory in &install.copied {
+        let pattern = join(directory, "**");
+        if !beside.contains(&pattern) {
+            beside.push(pattern);
         }
     }
     let read = read

@@ -1,0 +1,51 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .: {}
+
+  packages/app:
+    dependencies:
+      lib:
+        specifier: workspace:*
+        version: link:../lib
+      thing:
+        specifier: file:../../vendor/thing-1.0.0.tgz
+        version: file:vendor/thing-1.0.0.tgz
+      tool:
+        specifier: file:../../vendor/tool
+        version: file:vendor/tool
+    dependenciesMeta:
+      lib:
+        injected: true
+
+  packages/lib:
+    dependencies:
+      is-number:
+        specifier: 6.0.0
+        version: 6.0.0
+
+packages:
+
+  is-number@6.0.0:
+    resolution: {integrity: sha512-Wu1VHeILBK8KAWJUAiSZQX94GmOE45Rg6/538fKwiloUu21KncEkYGPqob2oSZ5mUT73vLGrHQjKw3KMPwfDzg==}
+    engines: {node: '>=0.10.0'}
+
+  thing@file:vendor/thing-1.0.0.tgz:
+    resolution: {integrity: sha512-w93vgFrDDYhRKRi7zpnHnQGwTKpuipgHtEkfmp3FdF/yFS49ukDQZoAIjmzkDI3jylzBQZhAnnsyREmwSGDQyg==, tarball: file:vendor/thing-1.0.0.tgz}
+    version: 1.0.0
+
+  tool@file:vendor/tool:
+    resolution: {directory: vendor/tool, type: directory}
+
+snapshots:
+
+  is-number@6.0.0: {}
+
+  thing@file:vendor/thing-1.0.0.tgz: {}
+
+  tool@file:vendor/tool: {}
