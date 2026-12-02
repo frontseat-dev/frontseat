@@ -129,7 +129,8 @@ impl Build {
         if !package.scripts.contains_key("build") {
             return Ok(None);
         }
-        let classic = yarn_classic(repo, root, package)?;
+        // Read only where Yarn runs a script.
+        let mut classic = None;
         let mut words = Vec::new();
         let mut begins = Vec::new();
         let mut read = BTreeSet::new();
@@ -167,7 +168,10 @@ impl Build {
                         if let ([named], [_]) = (&named[..], &scripts[..]) {
                             let hooked = match runner {
                                 "npm" => true,
-                                "yarn" => classic,
+                                "yarn" => match classic {
+                                    Some(classic) => classic,
+                                    None => *classic.insert(yarn_classic(repo, root, package)?),
+                                },
                                 _ => false,
                             };
                             next.push_back((named.to_string(), hooked));
