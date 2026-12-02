@@ -33,13 +33,15 @@ const PYPI: &str = "--default-index=https://pypi.org/simple";
 
 /// The fetch: uv's sync of what the lock names of PyPI alone, with the
 /// network (`--no-install-workspace`: none of the workspace's own
-/// projects, so that nothing of the checkout is built or run), run by
+/// projects, and `--no-install-package` each project it depends on by
+/// path, `by_path`, which that leaves in, so that nothing of the checkout
+/// is built or run; their own dependencies are fetched all the same), run by
 /// `uv run` in a throwaway environment of what those projects are built
 /// with (`--with=`), which brings that into the cache too: uv's lock
 /// locks no build backend, and has no command of its own that fetches
 /// one. The sync is of that environment (`--active`), whose Python is the
 /// pinned one `uv run` made it with; nothing of it is kept but the cache.
-fn fetch(building: &[String]) -> Command {
+fn fetch(building: &[String], by_path: &[String]) -> Command {
     let mut arguments: Vec<String> = ["uv", "run", "--no-project", PYPI]
         .into_iter()
         .chain(SYNC[4..].iter().copied())
@@ -53,6 +55,11 @@ fn fetch(building: &[String]) -> Command {
     arguments.push("--".into());
     arguments.extend(SYNC[..4].iter().map(|argument| argument.to_string()));
     arguments.extend(["--no-install-workspace".into(), "--active".into()]);
+    arguments.extend(
+        by_path
+            .iter()
+            .map(|name| format!("--no-install-package={name}")),
+    );
     Command::new(arguments)
 }
 
@@ -119,11 +126,12 @@ os.execvp(sys.argv[1], sys.argv[1:] + ["--cache-dir", copy])
 pub(super) fn of(
     (fetched, installed): (Vec<Input>, Vec<Input>),
     building: &[String],
+    by_path: &[String],
 ) -> Vec<Action> {
     // The fetch downloads each package the lock names, checking each
     // archive against the lock's sha256, and what the workspace's
     // projects are built with, which no lock pins. Only the cache is kept.
-    let fetch = Action::new(FETCH, fetch(building))
+    let fetch = Action::new(FETCH, fetch(building, by_path))
         .tool("uv")
         .tool("python")
         .inputs(fetched)
