@@ -248,3 +248,20 @@ func TestAServiceIsMadeOverADriverOrAGatewayThatAnswers(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// A list by a label is of the sandboxes that carry it, at its value: a
+// label asked for with an empty value lists the sandbox that carries it
+// so, and not one that does not carry it at all.
+func TestASandboxIsListedByALabelOnlyWhereItCarriesIt(t *testing.T) {
+	t.Parallel()
+	client, _ := serveOver(t, drivertest.NewMemory())
+	empty := create(t, client, &sandboxv1.SandboxSpec{Egress: &sandboxv1.Egress{Mode: sandboxv1.Egress_MODE_ALLOW_ALL}, Image: "box", Labels: map[string]string{"of": ""}})
+	create(t, client, &sandboxv1.SandboxSpec{Egress: &sandboxv1.Egress{Mode: sandboxv1.Egress_MODE_ALLOW_ALL}, Image: "box", Labels: map[string]string{"other": "x"}})
+	listed, err := client.ListSandboxes(context.Background(), &sandboxv1.ListSandboxesRequest{Labels: map[string]string{"of": ""}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := listed.GetSandboxes(); len(got) != 1 || got[0].GetId() != empty.GetId() {
+		t.Errorf("listed by a label of an empty value: %v, want only %s, which carries it", got, empty.GetId())
+	}
+}
