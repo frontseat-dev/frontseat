@@ -198,6 +198,17 @@ pub(crate) fn camelcase(name: &str) -> String {
     out
 }
 
+/// Whether a value cac's mri reads as a number is written as that
+/// number: an integer of no leading zero, exact in a double (at most 15
+/// digits), whose `String(+val)` is the word itself, so that Vite reads
+/// it as written.
+pub(crate) fn canonical(value: &str) -> bool {
+    (value == "0" || !value.starts_with('0'))
+        && !value.is_empty()
+        && value.len() <= 15
+        && value.chars().all(|c| c.is_ascii_digit())
+}
+
 /// Whether cac's mri reads a value as a number (`Number.isFinite(+val)`),
 /// which Vite is then given in its place: JavaScript's reading of a
 /// string as a number, of which none but a decimal, `0x`, `0o` or `0b`
