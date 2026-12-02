@@ -52,7 +52,9 @@ for a developer; the install builds again from the cache alone, with no
 network. An action reads the workspace's manifest and lock, the
 `.python-version` and `uv.toml` beside them where they are, and each
 project of the workspace: the whole directory of one uv builds, the
-manifest of a virtual one. So a change to a project's source fetches and
+manifest of a virtual one, and the files a built project's manifest
+names beyond its directory, beneath the workspace's root: its `readme`,
+its `license` file and its `license-files`. So a change to a project's source fetches and
 installs again. The environment it leaves may differ then: uv records,
 beside an editable project, a key of its `src` directory's creation time
 or inode (`uv_cache.json`), which differs each time a worker lays the
@@ -68,10 +70,23 @@ install.
 
 ## What is refused
 
-What uv reads and the fetch cannot bring as the lock says is refused
-`UNIMPLEMENTED`, each by its own reason: a package of an index other than
-PyPI's (`registry-not-served`); a package of git, an address or a file,
-and a project beyond the workspace's root (`resolution-not-served`). A
+What uv reads and the fetch cannot bring as the lock says, or that it
+would reach beyond PyPI, is refused `UNIMPLEMENTED` before uv sees it,
+each by its own reason, and the refusal never repeats what is written
+there: a package of an index other than PyPI's, an archive the lock
+names anywhere but PyPI's files over https, a setting of uv's that says
+where it fetches from or how (`index`, `index-url`, `extra-index-url`,
+`find-links`, `allow-insecure-host`, `keyring-provider` and the mirrors
+of Python, in the root's or a project's `[tool.uv]` or in `uv.toml`), and a
+source that names an index (`registry-not-served`); a package of git, an
+address or a file, a source of git or an address, a build requirement of
+an address (`name @ url`, in `[build-system]`,
+`build-constraint-dependencies` or `extra-build-dependencies`) and a
+project beyond the workspace's root (`resolution-not-served`); a file a
+built project names beyond the workspace's root
+(`files-beyond-workspace-not-served`); and a version a build backend
+reads from version control (`setuptools-scm`, `hatch-vcs` and their
+kind), which no action is given (`version-control-not-served`). A
 lock of another version than 1, a package with no source, and an archive
 with no address or no sha256 are refused as `invalid-lock`; an unpinned
 uv or Python as `unpinned-tool`.

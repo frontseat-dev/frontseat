@@ -1,20 +1,8 @@
 use frontseat_plugin::prelude::*;
 use frontseat_plugin::repository::{beneath, join};
-use serde::Deserialize;
+use crate::manifest::Manifest;
 
 pub(crate) struct UvPlugin;
-
-/// What a `pyproject.toml` says that the plugin reads: whether it is a
-/// project, and its name.
-#[derive(Deserialize)]
-struct Manifest {
-    project: Option<Named>,
-}
-
-#[derive(Deserialize)]
-struct Named {
-    name: Option<String>,
-}
 
 /// The settings uv reads beside a workspace's manifest, where they are.
 const SETTINGS: [&str; 2] = [".python-version", "uv.toml"];
@@ -53,6 +41,8 @@ impl Plugin for UvPlugin {
             .filter_map(|file| beneath(root, file).map(String::from))
             .collect();
         present.sort();
+        let configured = present.iter().any(|file| file == "uv.toml");
+        let above = crate::manifest::held(repo, root, &manifest, configured, &members)?;
         // A workspace's root that is no project of its own is named by its
         // directory, as Nx names a project with no name.
         let name = frontseat_plugin::repository::named(
@@ -79,7 +69,7 @@ impl Plugin for UvPlugin {
                 }],
                 ..Default::default()
             }],
-            actions: crate::actions::of(crate::actions::read(&present, &members)),
+            actions: crate::actions::of(crate::actions::read(&present, &members, &above)),
             ..Default::default()
         };
         Ok(Analysis {
@@ -337,5 +327,74 @@ mod tests {
             interests.iter().any(|i| i == "!**/node_modules/**"),
             "{interests:?}"
         );
+    }
+
+    /// What the checkout names that the networked fetch would reach is
+    /// refused by name before uv sees it, and the refusal never repeats
+    /// it: an index of uv's settings, at the root, in uv.toml or in a
+    /// member; a source of git, an address or an index; a build
+    /// requirement of an address; an archive the lock locks from a host
+    /// other than PyPI's files, or over another scheme. The control: a
+    /// source of the workspace, a build requirement of PyPI and an archive
+    /// of PyPI's files are built.
+    #[test]
+    fn what_the_fetch_would_reach_beyond_pypi_is_refused_by_name() {
+        let lib = |more: &str| workspace().with("py/packages/lib/pyproject.toml", format!("{LIB}{more}"));
+        let rooted = |more: &str| workspace().with("py/pyproject.toml", format!("{ROOT}{more}"));
+        let locked = |from: &str, to: &str| {
+            workspace().with("py/uv.lock", crate::lock::tests::LOCK.replacen(from, to, 1))
+        };
+        let wheel = "https://files.pythonhosted.org/packages/76/";
+        for (files, reason) in [
+            (rooted("\n[tool.uv]\nindex-url = \"https://example.com/simple\"\n"), "registry-not-served"),
+            (rooted("\n[[tool.uv.index]]\nurl = \"https://example.com/simple\"\n"), "registry-not-served"),
+            (workspace().with("py/uv.toml", "find-links = [\"https://example.com/w\"]\n"), "registry-not-served"),
+            (lib("\n[tool.uv]\nextra-index-url = [\"https://example.com/simple\"]\n"), "registry-not-served"),
+            (rooted("idna = { index = \"example\" }\n").with("py/pyproject.toml", ROOT.replace("lib = { workspace = true }", "lib = { workspace = true }\nidna = { index = \"example\" }")), "registry-not-served"),
+            (lib("\n[tool.uv.sources]\nidna = { git = \"https://example.com/idna\" }\n"), "resolution-not-served"),
+            (workspace().with("py/pyproject.toml", ROOT.replace("lib = { workspace = true }", "lib = { workspace = true }\nidna = { url = \"https://example.com/idna.whl\" }")), "resolution-not-served"),
+            (lib("\n[build-system]\nrequires = [\"hatchling @ https://example.com/h.whl\"]\nbuild-backend = \"hatchling.build\"\n"), "resolution-not-served"),
+            (rooted("\n[tool.uv.extra-build-dependencies]\nlib = [\"x @ https://example.com/x.whl\"]\n"), "resolution-not-served"),
+            (locked(wheel, "http://files.pythonhosted.org/packages/76/"), "registry-not-served"),
+            (locked(wheel, "file:///tmp/example.com/"), "registry-not-served"),
+            (locked(wheel, "https://example.com/packages/76/"), "registry-not-served"),
+        ] {
+            let refused = analyzed(files, &["py"]).refused(reason);
+            assert!(!refused.message.contains("example"), "{refused:?}");
+        }
+        let control = lib("\n[build-system]\nrequires = [\"hatchling>=1.27\"]\nbuild-backend = \"hatchling.build\"\n")
+            .with("py/uv.toml", "no-cache = false\n");
+        analyzed(control, &["py"]).answered();
+    }
+
+    /// A project uv builds is given the files its manifest names beyond
+    /// its directory, beneath the workspace's root; one beyond that root,
+    /// and a version read from version control, which no action is given,
+    /// are refused by name. The control: the files beneath the project's
+    /// own directory add nothing, and a dynamic version a backend reads
+    /// from a file is built.
+    #[test]
+    fn a_built_project_is_given_the_files_it_names_beyond_its_directory() {
+        let lib = |more: &str| workspace().with("py/packages/lib/pyproject.toml", LIB.replace("version = \"0.1.0\"\n", more));
+        let named = lib("version = \"0.1.0\"\nreadme = \"../../README.md\"\nlicense = { file = \"../../LICENSE\" }\nlicense-files = [\"../../NOTICE*\"]\n");
+        let project = &analyzed(named, &["py"]).projects()[0];
+        let (fetch, install) = fetch_and_install(project);
+        for read in [sources(fetch), sources(install)] {
+            for file in ["README.md", "LICENSE", "NOTICE*"] {
+                assert!(read.contains(&file), "{file} in {read:?}");
+            }
+        }
+        let own = lib("version = \"0.1.0\"\nreadme = \"README.md\"\nlicense = { file = \"./LICENSE\" }\n");
+        let project = &analyzed(own, &["py"]).projects()[0];
+        assert_eq!(sources(fetch_and_install(project).0).len(), 4);
+        analyzed(lib("version = \"0.1.0\"\nreadme = \"../../../README.md\"\n"), &["py"])
+            .refused("files-beyond-workspace-not-served");
+        let backend = |requires: &str| {
+            lib(&format!("dynamic = [\"version\"]\n\n[build-system]\nrequires = [{requires}]\nbuild-backend = \"hatchling.build\"\n"))
+        };
+        for scm in ["\"hatchling\", \"hatch-vcs\"", "\"setuptools>=64\", \"setuptools_scm[toml]>=8\""] {
+            analyzed(backend(scm), &["py"]).refused("version-control-not-served");
+        }
+        analyzed(backend("\"hatchling\""), &["py"]).answered();
     }
 }
