@@ -10,7 +10,6 @@ package program
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -293,8 +292,10 @@ func (b *Brought) Start(arguments []string, printed func(stderr bool, line []byt
 	return running, nil
 }
 
-// LineAtMost is the longest part of a line said at once, in bytes: what
-// Buildbarn sends of a blob at once. A longer line is said in parts.
+// LineAtMost is how much of a line is read at once, in bytes: what
+// Buildbarn sends of a blob at once. A longer line is said in parts, each
+// of at most this and the few bytes the part before ended within (the
+// start of a character, or a carriage return): at most three more.
 const LineAtMost = 1 << 16
 
 // ErrUnread is what Lines returns where what was printed could not be
@@ -303,8 +304,7 @@ var ErrUnread = errors.New("reading what was printed")
 
 // Lines gives each line of what was printed to a stream, without what
 // ends it, and the last where no newline ends it. A line longer than
-// LineAtMost is given as several, each at most that and cut between
-// characters, every one but the last saying it continues, so that what
+// LineAtMost is given as several, cut between characters, every one but the last saying it continues, so that what
 // is held of a stream is one part whatever was printed: a stream with
 // no newline is not read whole. A line given is the caller's only
 // during the call. It stops when ctx ends, or each fails, with that
@@ -338,7 +338,13 @@ func Lines(ctx context.Context, from io.Reader, each func(line []byte, continues
 		// A line that was given in parts is ended by its last, though
 		// nothing follows its cut.
 		if line := append(cut, piece...); len(line) > 0 || open {
-			if err := each(bytes.TrimRight(line, "\r\n"), false); err != nil {
+			if n := len(line); n > 0 && line[n-1] == '\n' {
+				line = line[:n-1]
+				if n := len(line); n > 0 && line[n-1] == '\r' {
+					line = line[:n-1]
+				}
+			}
+			if err := each(line, false); err != nil {
 				return err
 			}
 		}
