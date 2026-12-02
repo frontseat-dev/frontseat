@@ -76,5 +76,7 @@ func TestATestInKarmaIsRefusedAloneAndTheApplicationIsBuilt(t *testing.T) {
 		rules = append(rules, diagnostic.GetRuleId())
 	}
 	spec.Expect(rules).To(Equal([]string{"angular/karma-not-served"}))
-	spec.Expect(built.outcome()).NotTo(Equal("SUCCESS"))
+	// No test ran: the run is a build that failed, and not tests that
+	// failed.
+	spec.Expect(built.outcome()).To(Equal("BUILD_FAILURE"), built.diagnostics())
 }
