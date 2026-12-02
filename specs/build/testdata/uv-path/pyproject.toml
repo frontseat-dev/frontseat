@@ -1,0 +1,13 @@
+[project]
+name = "app"
+version = "0.1.0"
+requires-python = ">=3.13"
+dependencies = ["lib", "hlib", "vendored", "idna==3.10"]
+
+[tool.uv.sources]
+lib = { workspace = true }
+hlib = { workspace = true }
+vendored = { path = "vendored", editable = true }
+
+[tool.uv.workspace]
+members = ["packages/*"]

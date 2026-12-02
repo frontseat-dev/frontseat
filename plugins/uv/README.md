@@ -28,7 +28,7 @@ everything beneath `node_modules` and `.venv`. The actions of a workspace in `py
 
 | Action | What it does |
 |---|---|
-| `//py:uv.fetch` | `uv run --no-project --default-index=https://pypi.org/simple --python python --no-python-downloads --with=<each build requirement> -- uv sync --locked --all-packages --no-install-workspace --active`, with the network; retains only uv's cache, `~/.cache/uv/` |
+| `//py:uv.fetch` | `uv run --no-project --default-index=https://pypi.org/simple --python python --no-python-downloads --with=<each build requirement> -- uv sync --locked --all-packages --no-install-workspace --active [--no-install-package=<each project depended on by path>]`, with the network; retains only uv's cache, `~/.cache/uv/` |
 | `//py:uv.install` | `uv sync --locked --all-packages --python python --no-python-downloads --offline --no-editable` from a copy of that cache; retains `.venv/` |
 
 The workspace provides `python-install:<name>` with `.venv/`, named by its
@@ -48,8 +48,11 @@ what they need in the one environment.
 The fetch brings everything the install needs, and runs nothing of the
 checkout. It syncs every package the lock names of PyPI, checking each
 archive against the lock's sha256, and none of the workspace's own
-projects (`--no-install-workspace`), which are built from their
-sources. It syncs them into a throwaway environment that `uv run` makes
+projects (`--no-install-workspace`), nor any project the lock takes from
+the checkout that is no member of the workspace, one a project depends
+on by path (`--no-install-package`, by its name, which
+`--no-install-workspace` leaves in), each of which the install builds
+from its sources. It syncs them into a throwaway environment that `uv run` makes
 of what those projects are built with (`--with=`): each built project's
 `[build-system].requires` (setuptools, as PEP 517 says, where it names
 none), and what `extra-build-dependencies` adds and

@@ -39,10 +39,7 @@ func TestAUvWorkspaceIsInstalledOfflineFromWhatItsFetchKept(t *testing.T) {
 	// A project's source changed: the install runs again, since uv builds
 	// the project from its directory, and the fetch, which reads the
 	// manifests and the lock alone, does not.
-	workspace.write("packages/hlib/src/hlib/__init__.py", workspace.file("packages/hlib/src/hlib/__init__.py")+"\nWORD = \""+nonce(spec)+"\"\n")
-	edited := workspace.build(of(install)).succeeded()
-	spec.Expect(edited.cameFrom(install)).To(Equal("executed"), edited.diagnostics())
-	spec.Expect(edited.cameFrom(fetch)).NotTo(Equal("executed"), edited.diagnostics())
+	installsAgainAndFetchesNothing(spec, workspace, "packages/hlib/src/hlib/__init__.py")
 
 	// The control: the lock changed, by a comment uv reads past, and the
 	// fetch runs again.
@@ -80,4 +77,48 @@ func TestAUvWorkspacesWheelOfItsOwnIsInstalledCheckedByItsHash(t *testing.T) {
 	unlike := workspace.build(of(install))
 	spec.Expect(unlike.outcome()).To(Equal("BUILD_FAILURE"), unlike.diagnostics())
 	spec.Expect(unlike.printed(fetch)).To(ContainSubstring("Hash mismatch"))
+}
+
+// uv / A project the workspace depends on by path, beneath its root and
+// no member of it, is built by the install from its directory, offline,
+// as the workspace's own projects are: the fetch builds and runs nothing
+// of it, and so an edit of its source installs again and fetches
+// nothing.
+func TestAUvWorkspacesPathDependencyIsBuiltByTheInstall(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	// The workspace of TestAUvWorkspaceIsInstalledOfflineFromWhatItsFetchKept,
+	// whose root depends on vendored, a project built by uv_build, by an
+	// editable path, as uv 0.13 wrote its lock.
+	workspace := spec.uvWorkspace("uv: {}", "uv-path", "uv")
+	const fetch, install = "//:uv.fetch", "//:uv.install"
+	built := workspace.build(of(install))
+	spec.Expect(built.outcome()).To(Equal("SUCCESS"), "%s\n%s\n%s", built.diagnostics(), built.printed(fetch), built.printed(install))
+	spec.Expect(built.printed(install)).To(SatisfyAll(ContainSubstring("+ vendored==0.1.0"), ContainSubstring("+ lib==0.1.0")))
+	spec.Expect(built.printed(fetch)).NotTo(ContainSubstring("vendored @ file"))
+
+	// vendored's source changed: the install runs again, and the fetch,
+	// which reads no project's source, does not.
+	installsAgainAndFetchesNothing(spec, workspace, "vendored/src/vendored/__init__.py")
+
+	// The control: vendored's manifest, which the fetch reads for what
+	// vendored is built with, changed by a comment, and the fetch runs
+	// again.
+	workspace.write("vendored/pyproject.toml", workspace.file("vendored/pyproject.toml")+"\n# "+nonce(spec)+"\n")
+	manifest := workspace.build(of(install)).succeeded()
+	spec.Expect(manifest.cameFrom(fetch)).To(Equal("executed"), manifest.diagnostics())
+}
+
+// installsAgainAndFetchesNothing changes the source of a project uv
+// builds, `module`, by a word no build saw, and holds that the install
+// runs again, since uv builds the project from its directory, and the
+// fetch, which reads no project's source, does not.
+func installsAgainAndFetchesNothing(spec *scenario, workspace *Workspace, module string) {
+	spec.Helper()
+	const fetch, install = "//:uv.fetch", "//:uv.install"
+	workspace.write(module, workspace.file(module)+"\nWORD = \""+nonce(spec)+"\"\n")
+	edited := workspace.build(of(install)).succeeded()
+	spec.Expect(edited.cameFrom(install)).To(Equal("executed"), edited.diagnostics())
+	spec.Expect(edited.cameFrom(fetch)).NotTo(Equal("executed"), edited.diagnostics())
 }

@@ -21,6 +21,10 @@ struct Lock {
     version: u32,
     #[serde(default, rename = "package")]
     packages: Vec<Package>,
+    /// What the lock says of the workspace beyond its packages, of which
+    /// only its members are read: by name, left out where the workspace is
+    /// its root's project alone.
+    manifest: Option<frontseat_plugin::toml::Table>,
 }
 
 #[derive(Deserialize)]
@@ -66,13 +70,17 @@ impl Archive {
     }
 }
 
-/// What the plugin reads of a lock: the workspace's projects, sorted, and
-/// the wheels beneath its root a project depends on by path, sorted, each
-/// relative to the root, which uv reads as it fetches and as it installs,
-/// checking each by its sha256.
+/// What the plugin reads of a lock: the projects uv takes from the
+/// checkout, sorted, the wheels beneath its root a project depends on by
+/// path, sorted, each relative to the root, which uv reads as it fetches
+/// and as it installs, checking each by its sha256, and the names of the
+/// projects among them that are no member of the workspace, sorted: those
+/// a project depends on by path, which uv's `--no-install-workspace` does
+/// not leave out.
 pub(super) struct Locked {
     pub(super) members: Vec<Member>,
     pub(super) wheels: Vec<String>,
+    pub(super) by_path: Vec<String>,
 }
 
 /// A project of the workspace that uv takes from the checkout: its
@@ -102,8 +110,21 @@ pub(super) fn read(repo: &Repository, root: &str) -> Result<Option<Locked>, Erro
             HELP,
         ));
     }
+    let named: Vec<&str> = lock
+        .manifest
+        .as_ref()
+        .and_then(|manifest| manifest.get("members"))
+        .and_then(|members| members.as_array())
+        .map(|members| {
+            members
+                .iter()
+                .filter_map(|member| member.as_str())
+                .collect()
+        })
+        .unwrap_or_default();
     let mut members = Vec::new();
     let mut wheels = Vec::new();
+    let mut by_path = Vec::new();
     for (index, package) in lock.packages.into_iter().enumerate() {
         let name = called(&package.name, index);
         let source = package.source;
@@ -141,6 +162,16 @@ pub(super) fn read(repo: &Repository, root: &str) -> Result<Option<Locked>, Erro
                     "a project beyond the workspace's root",
                 ));
             };
+            // A member is one the lock names so, or, where it names none,
+            // the root's own project alone, as uv writes a workspace of one.
+            let member = if named.is_empty() {
+                directory.is_empty()
+            } else {
+                named.contains(&package.name.as_str())
+            };
+            if !member {
+                by_path.push(package.name);
+            }
             members.push(Member { directory, built });
             continue;
         }
@@ -215,7 +246,12 @@ pub(super) fn read(repo: &Repository, root: &str) -> Result<Option<Locked>, Erro
     members.sort_by(|a, b| a.directory.cmp(&b.directory));
     wheels.sort();
     wheels.dedup();
-    Ok(Some(Locked { members, wheels }))
+    by_path.sort();
+    Ok(Some(Locked {
+        members,
+        wheels,
+        by_path,
+    }))
 }
 
 /// A package uv takes from a file beneath the workspace's root (`source =
