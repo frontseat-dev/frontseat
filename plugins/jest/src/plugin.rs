@@ -46,7 +46,7 @@ impl Plugin for JestPlugin {
         }
         package.unhooked(&manifest, "test", HELP)?;
         let script = package.script(&manifest, "test", &["--ci"])?;
-        let name = package.named(&manifest)?.to_string();
+        let name = package.install_name(root);
         let installation = frontseat_plugin::javascript::installation(&name);
         let test = Action::new(TEST, Command::new(script))
             .tool("node")
@@ -81,7 +81,7 @@ impl Plugin for JestPlugin {
         // {root} is resolved by the host: another repository is refused there,
         // another directory is non-dot here. A name alone cannot substitute an
         // installation made from a different manifest, lock or tool pin.
-        let installation = frontseat_plugin::javascript::installation(package.named(&manifest)?);
+        let installation = frontseat_plugin::javascript::installation(&package.install_name(root));
         if !frontseat_plugin::suite::handed_its_own(actions, handed, &installation) {
             return Err(Error::invalid("missing-installation", &manifest,
                 "Jest requires the installed dependencies of this package at its own root",

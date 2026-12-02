@@ -1,6 +1,7 @@
 package build_test
 
 import (
+	"path"
 	"strings"
 	"testing"
 
@@ -116,26 +117,40 @@ func TestAPackageWhoseTsdownWritesItsExportsIsRefusedByName(t *testing.T) {
 	}
 }
 
-// tsdown / A package of no name, a pnpm workspace's root, is bundled with the installation its directory names, as its analysis found it.
+// tsdown / A package of no name, of npm or the root of a pnpm workspace, is bundled with the installation its directory names, as its analysis found it.
 func TestAPackageOfNoNameIsBundledWithTheInstallationItsDirectoryNames(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
-	const compile = "//:tsdown.compile"
 	for _, c := range []struct {
-		name, manifest string
+		name, manifest, compile string
+		workspace               func() *Workspace
 	}{
-		// A root of no name, which pnpm installs as it installs any, and
-		// whose install is named by its directory.
-		{"of no name", ""},
-		// The control: a root that says its name.
-		{"named", `"name": "portal",`},
+		// A package npm installs, as npm installs one of no name.
+		{"npm, of no name", "web/package.json", tsdownCompile, func() *Workspace {
+			return spec.npmWorkspace("npm: {}, tsdown: {}", "tsdown")
+		}},
+		// A root of no name, which pnpm installs as it installs any.
+		{"pnpm, of no name", "package.json", "//:tsdown.compile", func() *Workspace {
+			return spec.pnpmWorkspace("tsdown-pnpm", "pnpm: {}, tsdown: {}", "tsdown")
+		}},
 	} {
-		workspace := spec.pnpmWorkspace("tsdown-pnpm", "pnpm: {}, tsdown: {}", "tsdown")
-		manifest := workspace.file("package.json")
-		workspace.write("package.json", strings.Replace(manifest, `"private": true,`, c.manifest+`"private": true,`, 1))
-		workspace.write("src/index.ts", workspace.file("src/index.ts")+"\n// "+nonce(spec)+"\n")
-		built := workspace.build(of(compile))
-		spec.Expect(built.says()).To(BeEmpty(), c.name)
-		spec.Expect(built.outcome()).To(Equal("SUCCESS"), "%s: %s\n%s", c.name, built.diagnostics(), built.printed(compile))
+		for _, named := range []bool{false, true} {
+			workspace := c.workspace()
+			manifest := workspace.file(c.manifest)
+			switch {
+			case !named:
+				// The fixture's own name, taken away.
+				manifest = strings.Replace(manifest, `"name": "frontseat-tsdown-fixture",`, "", 1)
+			case !strings.Contains(manifest, `"name"`):
+				// The control: the package says its name.
+				manifest = strings.Replace(manifest, `"private": true,`, `"name": "portal", "private": true,`, 1)
+			}
+			workspace.write(c.manifest, manifest)
+			source := path.Join(path.Dir(c.manifest), "src/index.ts")
+			workspace.write(source, workspace.file(source)+"\n// "+nonce(spec)+"\n")
+			built := workspace.build(of(c.compile))
+			spec.Expect(built.says()).To(BeEmpty(), "%s, named: %v", c.name, named)
+			spec.Expect(built.outcome()).To(Equal("SUCCESS"), "%s, named: %v: %s\n%s", c.name, named, built.diagnostics(), built.printed(c.compile))
+		}
 	}
 }

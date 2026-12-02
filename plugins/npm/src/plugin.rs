@@ -11,10 +11,9 @@ impl Plugin for NpmPlugin {
         let Some(package) = crate::manifest::read(repo, root)? else {
             return Ok(Analysis::default());
         };
-        let name = package.named(&frontseat_plugin::repository::join(root, "package.json"))?;
         Ok(frontseat_plugin::javascript::installs(
             root,
-            name,
+            &package.install_name(root),
             "npm-package",
             (crate::actions::INSTALL, &[crate::actions::INSTALLED.into()]),
             crate::actions::of(),

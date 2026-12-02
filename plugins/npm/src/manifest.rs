@@ -221,6 +221,30 @@ mod tests {
         analyze(package.with("app/package.json", unnamed)).refused("invalid-json");
     }
 
+    /// A package that says no name is installed as npm installs it, its
+    /// installation and project named by its directory, as npm names a
+    /// package of no name by its folder; the control is a package that
+    /// says its name, named by it.
+    #[test]
+    fn a_package_of_no_name_is_installed_named_by_its_directory() {
+        let plugin = TestPlugin::new(crate::served());
+        let context = plugin.context(Profile::Development);
+        for (manifest, name) in [
+            (PACKAGE.replace(r#""name":"web","#, ""), "app"),
+            (PACKAGE.into(), "web"),
+        ] {
+            let files = Files::new()
+                .with("app/package.json", manifest)
+                .with("app/package-lock.json", LOCK);
+            let projects = plugin
+                .analyze(&TestHost::new(files), &context, &["app"])
+                .projects();
+            assert_eq!(projects[0].name, name);
+            let provided = projects[0].provides[0].coordinate.as_ref().unwrap();
+            assert_eq!(provided.name, name);
+        }
+    }
+
     /// A package a Yarn install serves, its root or one of its
     /// workspaces, is refused by name, saying to list the yarn plugin; the
     /// control is a package beneath a yarn.lock that none of its
