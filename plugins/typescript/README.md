@@ -36,7 +36,9 @@ script is read. A `tsc` command's own words, up to the
 next shell operator, say what it compiles: its configuration (`-p`,
 `--project`, each project `--build` names, else `tsconfig.json`), or the
 files it is given (`tsc src/a.ts --outDir lib`), under which it reads no
-configuration; its options are read whatever their case (`--outdir`). It
+configuration; its options are read whatever their case and by one dash or two
+(`--outdir`, `-outDir`), and one given twice by the last, as tsc reads
+them. It
 fails where TypeScript finds an error, as it does anywhere.
 
 ## What it reads

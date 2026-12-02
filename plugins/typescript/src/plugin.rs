@@ -13,17 +13,25 @@ pub(crate) const TYPESCRIPT: Runner = Runner {
 };
 
 /// Whether a word of a `tsc` command names, by one of `names`
-/// whatever its case, as tsc reads an option: `--outdir` is `--outDir`.
+/// whatever its case and by one dash or two, as tsc reads an option:
+/// `--outdir` and `-outDir` are `--outDir`.
 fn named(word: &str, names: &[&str]) -> bool {
-    names.iter().any(|name| word.eq_ignore_ascii_case(name))
+    let Some(written) = word.strip_prefix('-') else {
+        return false;
+    };
+    let written = written.strip_prefix('-').unwrap_or(written);
+    names.iter().any(|name| {
+        let name = name.trim_start_matches('-');
+        written.eq_ignore_ascii_case(name)
+    })
 }
 
 /// The value after an option of `tsc`'s among `words`, by any of its
-/// names whatever their case: `-p tsconfig.build.json`.
+/// names, as tsc reads one given twice: the last.
 fn value<'a>(words: &'a [String], names: &[&str]) -> Option<&'a str> {
     words
         .iter()
-        .position(|word| named(word, names))
+        .rposition(|word| named(word, names))
         .and_then(|at| words.get(at + 1))
         .map(String::as_str)
 }
@@ -429,6 +437,44 @@ mod tests {
                 vec![],
             ),
             (r#""build":"tsc -b --clean && tsc -b""#, vec!["dist/"]),
+        ] {
+            assert_eq!(outputs(configured(scripts)), left, "{scripts}");
+        }
+    }
+
+    /// An option is read as tsc reads it: by one dash or two
+    /// (`-outDir`), and, given twice, the last. The controls: the same
+    /// option given once, by two dashes.
+    #[test]
+    fn an_option_of_tscs_is_read_as_tsc_reads_it() {
+        let configured = |scripts: &str| {
+            scripted(scripts)
+                .with(
+                    "app/tsconfig.json",
+                    r#"{"compilerOptions":{"outDir":"dist"}}"#,
+                )
+                .with(
+                    "app/tsconfig.build.json",
+                    r#"{"compilerOptions":{"outDir":"build"}}"#,
+                )
+        };
+        for (scripts, left) in [
+            (r#""build":"tsc --outDir lib""#, vec!["lib/"]),
+            (r#""build":"tsc -outDir lib""#, vec!["lib/"]),
+            (r#""build":"tsc -outdir lib""#, vec!["lib/"]),
+            (r#""build":"tsc --outDir out --outDir lib""#, vec!["lib/"]),
+            (
+                r#""build":"tsc --project tsconfig.build.json""#,
+                vec!["build/"],
+            ),
+            (
+                r#""build":"tsc -project tsconfig.build.json""#,
+                vec!["build/"],
+            ),
+            (
+                r#""build":"tsc -p tsconfig.json -p tsconfig.build.json""#,
+                vec!["build/"],
+            ),
         ] {
             assert_eq!(outputs(configured(scripts)), left, "{scripts}");
         }
