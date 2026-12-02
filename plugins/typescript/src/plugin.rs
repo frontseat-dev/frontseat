@@ -183,7 +183,13 @@ fn actions(repo: &Repository, root: &str, package: &Package) -> Result<Vec<Actio
     let Some(build) = Build::of(repo, root, package)?.filter(|build| build.runs("tsc")) else {
         return Ok(Vec::new());
     };
-    if build.watches("tsc") {
+    // As tsc reads it: whatever its case, by one dash or two (`-watch`).
+    let watches = build
+        .given("tsc")
+        .into_iter()
+        .flatten()
+        .any(|word| named(word, &["--watch", "-w"]));
+    if watches {
         return Err(javascript::not_served(
             "watch",
             &manifest,
@@ -499,6 +505,11 @@ mod tests {
         analyze(scripted(r#""build":"tsc --outDir ../out""#)).refused("output-outside-not-served");
         analyze(scripted(r#""build":"tsc --watch""#)).refused("watch-not-served");
         analyze(scripted(r#""build":"tsc -p a.json && tsc -w""#)).refused("watch-not-served");
+        // As tsc reads an option: whatever its case, by one dash or two.
+        for watching in ["tsc -watch", "tsc --Watch", "tsc -W", "tsc --w"] {
+            analyze(scripted(&format!(r#""build":"{watching}""#))).refused("watch-not-served");
+        }
+        analyze(scripted(r#""build":"tsc --watchFile x""#)).answered();
         analyze(scripted(r#""build":"tsc --outDir $OUT""#)).refused("build-arguments-not-served");
         analyze(scripted(r#""build":"tsc src/a.ts""#)).refused("output-at-package-not-served");
         let watching = scripted(r#""build":"tsc","dev":"concurrently 'tsc -w' 'vite'""#);
