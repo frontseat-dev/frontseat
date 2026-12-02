@@ -82,10 +82,31 @@ pub(super) fn of(install: &Install) -> Vec<Action> {
         "--offline",
         "--frozen-lockfile",
     ]));
-    // It loads the workspace's pnpmfile, whose checksum the lock holds.
+    // It loads the workspace's pnpmfile, whose checksum the lock holds,
+    // and what that requires beside it: the files of its directory, or,
+    // for one at the root, the root's own, and not the whole workspace,
+    // which every edit would install again.
+    let mut beside: Vec<String> = Vec::new();
+    for pnpmfile in &install.pnpmfiles {
+        let directory = pnpmfile
+            .rsplit_once('/')
+            .map_or("", |(directory, _)| directory);
+        for pattern in [
+            pnpmfile.clone(),
+            if directory.is_empty() {
+                "*".to_string()
+            } else {
+                join(directory, "**")
+            },
+        ] {
+            if !beside.contains(&pattern) {
+                beside.push(pattern);
+            }
+        }
+    }
     let read = read
         .into_iter()
-        .chain(install.pnpmfiles.iter().cloned().map(Input::source))
+        .chain(beside.into_iter().map(Input::source))
         .collect();
     let install = frontseat_plugin::javascript::install_action(
         offline,
