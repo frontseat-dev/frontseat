@@ -95,14 +95,19 @@ refused as `invalid-evaluation`. Refused `UNIMPLEMENTED` by name: an
 output directory out of the package, the package's own directory or one in
 its `node_modules`, where nothing Vite leaves would be kept
 (`output-outside-not-served`); a build that watches or serves (`-w`, `--watch`, `vite`, `vite dev`,
-`vite serve`, `vite preview`, its command read as Vite reads it, past
-the options before it, `watch-not-served`); one that gives Vite an
-option that changes what it writes as no path says: another configuration
-(`-c`, `--config`), every environment (`--app`), two modes (`-m`,
-`--mode`, a `vite build` that names none building in production; one is
-the evaluation's, as `vite build --mode` resolves it), a
-server entry (`--ssr`) where no `--outDir` says where it is written, or an
-`--outDir` the shell expands (`build-arguments-not-served`); a `pretest` or `posttest` hook, which npm
+`vite serve`, `vite preview`, `watch-not-served`), each command that
+runs Vite read as Vite's command line (cac 7) reads it: an option `build`
+does not declare, written before it (`vite --force build`), takes the
+next word, and the dev server runs; one that gives Vite `--`, after which
+its command line reads no command or option and which cannot be told
+from npm's (`npm exec vite -- build`); a root (`vite build sub`); help;
+an option Vite reads by a name the build's readers do not (`--out-dir`);
+an option that changes what it writes as no path says: another
+configuration (`-c`, `--config`), every environment (`--app`), two modes
+(`-m`, `--mode`, a `vite build` that names none building in production;
+one is the evaluation's, as `vite build --mode` resolves it), a mode or
+an `--outDir` the shell expands, or a server entry (`--ssr`) where no
+`--outDir` says where it is written (`build-arguments-not-served`); a `pretest` or `posttest` hook, which npm
 runs around the test script (`test-hooks-not-served`); a test script that
 runs more than one vitest command, an operator or a redirection among it
 (`test-script-not-served`); and a
