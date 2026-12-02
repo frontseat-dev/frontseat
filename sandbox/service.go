@@ -761,7 +761,8 @@ func (s *Server) ListSandboxes(ctx context.Context, req *sandboxv1.ListSandboxes
 	for id, r := range s.records {
 		labelled := true
 		for name, value := range selected {
-			labelled = labelled && r.spec.GetLabels()[name] == value
+			carried, carries := r.spec.GetLabels()[name]
+			labelled = labelled && carries && carried == value
 		}
 		if labelled {
 			ids = append(ids, id)
