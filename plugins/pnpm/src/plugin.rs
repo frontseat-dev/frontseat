@@ -132,20 +132,20 @@ mod tests {
         assert_eq!(install.tools, ["node", "pnpm"]);
     }
 
-    /// A workspace's root that says no name is named by its directory, as
-    /// Nx names a project that says none, and the repository's root by
+    /// A workspace's root that says no name is named by its directory as
+    /// no package can be named (`./js`), and the repository's root by
     /// `.`; the control: a root with a name is named by it.
     #[test]
     fn a_root_with_no_name_is_named_by_its_directory() {
         let nameless = workspace().with("js/package.json", r#"{"private":true}"#);
         let project = &analyzed(nameless, &["js"]).projects()[0];
-        assert_eq!(project.name, "js");
+        assert_eq!(project.name, "./js");
         assert_eq!(
             project.provides[0]
                 .coordinate
                 .as_ref()
                 .map(|c| c.name.as_str()),
-            Some("js")
+            Some("./js")
         );
         let at_root = Files::new()
             .with("package.json", r#"{"private":true}"#)

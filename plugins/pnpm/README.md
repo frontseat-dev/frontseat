@@ -33,8 +33,8 @@ install in `web/` are:
 The install provides `javascript-install:<name>` with the root's
 `node_modules/` and each package's, as the Yarn plugin provides a Yarn
 workspace's, named by the root's `package.json`, or, where it says no
-name, by its directory (`.` at the repository's root), as Nx names a
-project with no name.
+name, by its directory as no package can be named (`./<directory>`, `.`
+at the repository's root), as the npm plugin names one.
 
 ## How pnpm is run
 

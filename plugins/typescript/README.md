@@ -96,8 +96,9 @@ referenced configuration is not looked for, and fails the compile as tsc
 fails to write it. A UTF-8 byte-order mark before a configuration is
 read past, as TypeScript reads it. The compile requires the package's own
 installation at its own root, and is refused `missing-installation`
-otherwise. A `package.json` whose name is missing, empty or blank is refused
-as `invalid-json`.
+otherwise. A `package.json` whose name is white space alone is refused as
+`invalid-json`; a package that says no name, or an empty one, is named by
+its directory, as the npm plugin names it.
 
 The build script is read through each script it has npm, pnpm or Yarn
 run of its package: one that has the manager run a script of another
