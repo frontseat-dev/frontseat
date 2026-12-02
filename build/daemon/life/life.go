@@ -24,7 +24,11 @@ import (
 	"syscall"
 	"time"
 
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
+
 	"github.com/frontseat-dev/frontseat/core/httpserver"
+	"github.com/frontseat-dev/frontseat/core/refusal"
 )
 
 // infoFile and lockFile are, in a build daemon's state directory, what
@@ -324,6 +328,10 @@ type admitted struct {
 	// daemon began.
 	under, yielding int
 	last            time.Time
+	// ending is whether the daemon decided to end: it is decided, and
+	// admission closed, at once, so that no call is let in to a daemon
+	// that is about to end.
+	ending bool
 	// end ends the daemon.
 	end func()
 }
@@ -342,6 +350,7 @@ func (a *admitted) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == StopPath {
 		a.mu.Lock()
 		inHand := a.under > a.yielding || a.busy()
+		a.ending = a.ending || !inHand
 		a.mu.Unlock()
 		if inHand {
 			http.Error(w, "the build daemon has something in hand, and is not stopped for another command", http.StatusConflict)
@@ -362,6 +371,11 @@ func (a *admitted) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		yields = 1
 	}
 	a.mu.Lock()
+	if a.ending {
+		a.mu.Unlock()
+		_ = connecthttp.NewErrorWriter().Write(w, r, refusal.New(refusal.Build, connect.CodeUnavailable, "DAEMON_ENDING", "the build daemon is ending"))
+		return
+	}
 	a.under++
 	a.yielding += yields
 	a.mu.Unlock()
@@ -395,6 +409,7 @@ func (a *admitted) idle(ctx context.Context, long time.Duration, end func()) {
 				a.last = now
 			}
 			quiet := now.Sub(a.last)
+			a.ending = a.ending || quiet >= long
 			a.mu.Unlock()
 			if quiet >= long {
 				end()

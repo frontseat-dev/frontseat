@@ -31,6 +31,7 @@ import (
 // domain (controlplane.relayed): its reasons are named in both.
 var refusing = map[string][]string{
 	"build/daemon/build":            {"frontseat.build.v1alpha1"},
+	"build/daemon/life":             {"frontseat.build.v1alpha1"},
 	"build/engine/wire":             {"frontseat.build.v1alpha1"},
 	"build/engine/engine/evaluate":  {"frontseat.build.v1alpha1"},
 	"build/engine/engine/plan":      {"frontseat.build.v1alpha1"},
