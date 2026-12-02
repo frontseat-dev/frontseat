@@ -111,8 +111,9 @@ func (s *buildService) StreamBuildEvents(ctx context.Context, req *buildv1.Strea
 	if next < 1 {
 		next = 1
 	}
-	if last := r.snapshot().GetLastSequence(); r.ended() && next > last+1 {
-		return refuse(connect.CodeOutOfRange, "SEQUENCE_OUT_OF_RANGE", fmt.Sprintf("the build's last event is %d", last))
+	// Whether it ended and its last event are read together.
+	if ran := r.snapshot(); ran.GetState() != buildv1.Build_STATE_RUNNING && next > ran.GetLastSequence() {
+		return refuse(connect.CodeOutOfRange, "SEQUENCE_OUT_OF_RANGE", fmt.Sprintf("the build's last event is %d", ran.GetLastSequence()))
 	}
 	for {
 		events, ended, changed := r.since(next)
