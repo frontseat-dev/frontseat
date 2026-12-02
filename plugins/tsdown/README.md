@@ -15,19 +15,23 @@ plugins:
 A package whose `package.json` names `tsdown` among its own dependencies,
 and that holds a tsdown configuration file (`tsdown.config.ts`, `.mts`,
 `.cts`, `.js`, `.mjs`, `.cjs` or `.json`) or whose `scripts.build` is a
-tsdown command, is a project of kind `tsdown-package`. A package whose only
+tsdown command (through `npx`, `npm exec`, `pnpm exec`, `yarn`, `cross-env`
+or an assignment too), is a project of kind `tsdown-package`. A package whose only
 script of tsdown's is another (`"dev": "tsdown --watch"`) is none. Its
 actions are:
 
 | Action | What it does |
 |---|---|
-| `//web:tsdown.evaluate` | tsdown's own build, run by Node from the package's installation, given what the build script's arguments say of where it writes and which configuration it reads, and stopped once each configuration is resolved, before anything is cleaned, bundled or run: it says where each configuration writes (an evaluation, run as the package is planned) |
+| `//web:tsdown.evaluate` | tsdown's own build, run by Node from the package's installation, given what tsdown's command line gives its build of the build script's arguments, in the environment the script sets, and stopped once each configuration is resolved, before anything is cleaned, bundled or run: it says where each configuration writes (an evaluation, run as the package is planned) |
 | `//web:tsdown.compile` | `npm run build`, the build script as npm runs it, where it is a tsdown command; else `npm exec --offline -- tsdown`: bundles the package as its configuration and its arguments say (declared by the package's Plan, from what the evaluation said) |
 
-Of the build script's arguments, the output directory (`-d`, `--out-dir`)
-and the configuration (`-c`, `--config`, `--no-config`) are given to the
-evaluation as the CLI gives them to tsdown's build; the rest decide what
-is bundled, and not where.
+The build script's arguments are given to the evaluation as tsdown's
+command line gives them to its build, parsed as cac parses them with
+tsdown's options: every option, camel-cased and nested as tsdown does
+(`--out-dir lib` is `outDir`, `--deps.never-bundle` is `deps.neverBundle`),
+and the words that are no option's as its entries (`tsdown src/cli.ts`),
+quoted or not, so that the configuration resolves as the build resolves
+it.
 
 ## What it reads
 
@@ -59,9 +63,9 @@ its `node_modules`, where nothing tsdown leaves would be kept
 command, or holds what the shell reads otherwise than as words
 (`build-script-not-served`); a `prebuild` or `postbuild` hook
 (`build-hooks-not-served`); a build script that watches (`-w`, `--watch`,
-`watch-not-served`); and one that chooses what tsdown builds otherwise than
-its configuration (`--workspace`, `--filter`, `--from-vite`, `--exe`), or
-names no value after `-d` or `-c` (`build-arguments-not-served`). The
+`watch-not-served`); and one that builds what no output of the package
+keeps (`--workspace`, `--exe`), or names no value after an option of
+tsdown's that takes one (`build-arguments-not-served`). The
 compile requires the package's own installation at its own root
 (`missing-installation`). A `package.json` whose name is missing, empty or
 blank is refused as `invalid-json`, once it names tsdown among its
