@@ -13,7 +13,11 @@ import "google/api/field_behavior.proto";
 
 // GraphService is what a workspace evaluates to.
 //
-// Every method reads the workspace as it stands, and runs nothing.
+// Every method reads the workspace as it stands, evaluated: evaluating
+// it may run a project's evaluation actions on the grid (an action of
+// the kind Evaluate of the plugin contract), as a build of it would, and
+// a project whose evaluation failed is listed with why. Nothing else is
+// run.
 //
 // Every call is refused UNAVAILABLE (DAEMON_ENDING) once the daemon is
 // ending: it is asked again, of the daemon there is then.
@@ -36,6 +40,13 @@ service GraphService {
   //   twice (DUPLICATE_ENTITY), or what is generated is beyond what its
   //   Component may write (GENERATED_WITHOUT_CONSENT); any other by
   //   SOURCE_MISTAKEN.
+  // - A plugin's refusal of what a repository says, with the code it
+  //   gave: ErrorInfo in the plugin's own domain,
+  //   `<plugin>.plugins.frontseat.dev`, by the plugin's own reason
+  //   (INVALID_MANIFEST of go.plugins.frontseat.dev), and a
+  //   frontseat.type.v1alpha1.Diagnostic of the rule, the file and line,
+  //   and what to do. A client that does not know a plugin's reason
+  //   knows it for a plugin's by its domain, and says the Diagnostic.
   // - UNAVAILABLE: the daemon is ending (DAEMON_ENDING).
   rpc ListEntities(ListEntitiesRequest) returns (ListEntitiesResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
@@ -54,6 +65,8 @@ service GraphService {
   // - INVALID_ARGUMENT: the page token is not one this call gave
   //   (PAGE_TOKEN_INVALID).
   // - FAILED_PRECONDITION: as for ListEntities.
+  // - A plugin's refusal of what a repository says: as for
+  //   ListEntities.
   // - UNAVAILABLE: the daemon is ending (DAEMON_ENDING).
   rpc ListProjects(ListProjectsRequest) returns (ListProjectsResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
@@ -117,7 +130,7 @@ message EntityRelease {
   // "release:conventional-commits".
   string versioning_strategy = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
   // `branching_strategy` is the branching strategy that says what a branch
-  // releases of it, as "<plugin>:<name>": "release:github-flow".
+  // releases of it, as "<plugin>:<name>": "release:release-flow".
   string branching_strategy = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Prerelease is how a prerelease of its unit is spelled after its
   // version's dash, where its branch releases one: "{branch}-{timestamp}"

@@ -110,7 +110,7 @@ func build(ctx context.Context, address, token string) error {
 | `Workspace.Build`, `Workspace.Test` | A `Build`: `Events`, `Wait`, `Describe`, `Cancel`, `Actions`, `Logs`. |
 | `Workspace.Run` | A `Run` of a program of the workspace: `Logs`, `Wait`, `Describe`, `Cancel`. |
 | `Workspace.PlanRelease`, `Workspace.Release` | A release planned, which changes nothing, and a `Release` of that plan by its etag. |
-| `Workspace.Entities`, `Workspace.Projects` | What the workspace is made of. Reading it runs nothing. |
+| `Workspace.Entities`, `Workspace.Projects` | What the workspace is made of. Reading it evaluates the workspace, which may run a project's evaluation actions on the grid; nothing else is run. |
 | `Workspace.Describe`, `Workspace.Add`, `Workspace.Delete`, `Workspace.Shell`, `Workspace.Forward` | A workspace a control plane keeps, itself: what it holds, more for it to hold, its end, a connection an SSH client speaks over, and a connection to a port of its sandbox, carried as bytes. Each is refused of the workspace `Here` is (`ErrHere`). |
 
 `Build`, `Run` and `Release` are handles by id (`ID()`):

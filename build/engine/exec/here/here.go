@@ -4,7 +4,8 @@
 // with, brought from the grid by their digests, and with the
 // environment mise gives for them, as mise said it on the grid, placed
 // here; nothing of the daemon's own environment reaches it but what its
-// caller hands it by name. The daemon's sandbox is what confines it.
+// caller hands it by name. Where the daemon runs is what confines it:
+// the workspace's sandbox, for a daemon in one.
 package here
 
 import (

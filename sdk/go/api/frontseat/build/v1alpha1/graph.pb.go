@@ -174,7 +174,7 @@ type EntityRelease struct {
 	// "release:conventional-commits".
 	VersioningStrategy string `protobuf:"bytes,6,opt,name=versioning_strategy,json=versioningStrategy,proto3" json:"versioning_strategy,omitempty"`
 	// `branching_strategy` is the branching strategy that says what a branch
-	// releases of it, as "<plugin>:<name>": "release:github-flow".
+	// releases of it, as "<plugin>:<name>": "release:release-flow".
 	BranchingStrategy string `protobuf:"bytes,7,opt,name=branching_strategy,json=branchingStrategy,proto3" json:"branching_strategy,omitempty"`
 	// Prerelease is how a prerelease of its unit is spelled after its
 	// version's dash, where its branch releases one: "{branch}-{timestamp}"

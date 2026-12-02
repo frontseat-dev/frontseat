@@ -15,7 +15,7 @@ import (
 )
 
 // runsAtOnce is how many runs a daemon has that have not ended:
-// each is a program of its sandbox, and what it printed.
+// each is a program running where the daemon runs, and what it printed.
 const runsAtOnce = 32
 
 // errTooManyRuns is one run more than that.

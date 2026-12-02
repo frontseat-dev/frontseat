@@ -15,8 +15,9 @@ import (
 //     made/;
 //   - an action of the same entity, after a colon, as plugin.name, for
 //     all it leaves, at home or in the repository: :go.compile;
-//   - either, of another entity, by a label: the entity's directory
-//     from the repository's root, a colon and the rest, //chain:made/,
+//   - either, of another project, by a label: the project's directory
+//     (a catalog file's action's, its catalog file's) from the
+//     repository's root, a colon and the rest, //chain:made/,
 //     //programs:go.compile, whatever the workspace holds the
 //     repository beneath (it prints them //lab/chain:made/).
 //

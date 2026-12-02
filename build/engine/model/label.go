@@ -6,10 +6,13 @@ import (
 )
 
 // Label is the address of one action in a workspace:
-// "//<path>:<plugin>.<name>". The path is the entity's directory, with the
+// "//<path>:<plugin>.<name>". The path is the directory of the action's
+// project, a shared action's is its repository's, and an action a
+// catalog file declares has its catalog file's directory; each with the
 // repository's name first where the workspace holds more than one.
 type Label struct {
-	// Path is the directory of the entity that owns the action.
+	// Path is the directory of the action's project, its repository's
+	// for a shared action, or its catalog file's.
 	Path string
 	// Plugin is the plugin that declared it.
 	Plugin string

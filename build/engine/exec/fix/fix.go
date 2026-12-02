@@ -1,7 +1,8 @@
 // Package fix runs a check's fix where the checkout is. A check runs on
 // the grid and only reports; its fix, gofmt -w where the check is
-// gofmt -l, never runs there. A run asked to fix runs it here, in the
-// daemon's own sandbox, which is what confines it: over a copy of the
+// gofmt -l, never runs there. A run asked to fix runs it here, where the
+// build daemon runs (in the workspace's sandbox, which confines it, for
+// a daemon in one): over a copy of the
 // check's inputs, with the same tool the check runs with on the grid,
 // brought from the grid by its digest, and with the environment the
 // check ran with, as mise said it on the grid. What the fix changed of the
