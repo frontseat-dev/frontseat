@@ -4,7 +4,7 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
-pnpmfileChecksum: sha256-rkfxrTOr7HQYo3iCR/UBa2Y5iriHAZbmqY0w1/X/zns=
+pnpmfileChecksum: sha256-5tZu7YKIVU1nofYjbaO9vQ204aYJXFaP0u9GIbbVFD4=
 
 patchedDependencies:
   is-number@7.0.0: 335c003212e88590c65d0bdbc573644515d15fc5a6ea066e9453f0c82a95cec4
