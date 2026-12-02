@@ -9,7 +9,7 @@
 
 use crate::lock::Member;
 use frontseat_plugin::prelude::*;
-use frontseat_plugin::repository::{beneath, join, resolve};
+use frontseat_plugin::repository::{beneath, join, literal, resolve};
 use frontseat_plugin::toml::{Table, Value};
 use serde::Deserialize;
 
@@ -27,8 +27,8 @@ pub(super) struct Project {
     pub(super) name: Option<String>,
     readme: Option<Value>,
     license: Option<Value>,
-    #[serde(rename = "license-files", default)]
-    license_files: Vec<String>,
+    #[serde(rename = "license-files")]
+    license_files: Option<Value>,
     #[serde(default)]
     dynamic: Vec<String>,
 }
@@ -334,10 +334,21 @@ fn built(
         return Ok(());
     };
     let dynamic = project.dynamic.iter().any(|field| field == "version");
+    // pdm-backend reads the version from version control where its
+    // version's source says so.
+    let pdm_scm = manifest
+        .tool
+        .as_ref()
+        .and_then(|tool| tool.get("pdm"))
+        .and_then(|pdm| pdm.get("version"))
+        .and_then(|version| version.get("source"))
+        .and_then(Value::as_str)
+        == Some("scm");
     if dynamic
-        && requires
-            .iter()
-            .any(|requirement| VERSIONED.contains(&named(requirement).as_str()))
+        && (pdm_scm
+            || requires
+                .iter()
+                .any(|requirement| VERSIONED.contains(&named(requirement).as_str())))
     {
         return Err(Error::not_served(
             "version-control",
@@ -346,18 +357,36 @@ fn built(
         .at(path)
         .help("Write the project's version in its pyproject.toml."));
     }
+    // A readme or a license is a file: a string, or a table's `file`; a
+    // license of a string is an SPDX expression, no file. License files
+    // are patterns: a list, or Hatch's table of `paths` and `globs`.
     let file = |value: &Value| match value {
         Value::String(file) => Some(file.clone()),
         Value::Table(table) => table.get("file").and_then(Value::as_str).map(String::from),
         _ => None,
     };
+    let license = match &project.license {
+        Some(Value::Table(table)) => table.get("file").and_then(Value::as_str).map(String::from),
+        _ => None,
+    };
     let named_files = project
         .readme
         .iter()
-        .chain(&project.license)
         .filter_map(file)
-        .chain(project.license_files.iter().cloned());
-    for named in named_files {
+        .chain(license)
+        .map(|name| (name, false));
+    let patterns = match &project.license_files {
+        Some(Value::Table(table)) => ["paths", "globs"]
+            .iter()
+            .flat_map(|key| table.get(*key).map(strings).into_iter().flatten())
+            .map(|pattern| (pattern.to_string(), true))
+            .collect(),
+        Some(list) => strings(list)
+            .map(|pattern| (pattern.to_string(), true))
+            .collect(),
+        None => Vec::new(),
+    };
+    for (named, pattern) in named_files.chain(patterns) {
         let Some(at) = resolve(directory, &named) else {
             return Err(Error::not_served(
                 "files-beyond-workspace",
@@ -366,8 +395,16 @@ fn built(
             .at(path)
             .help("Keep the files a project names in its pyproject.toml beneath the workspace's root."));
         };
+        if !pattern && (at.is_empty() || at == directory || named.ends_with('/')) {
+            return Err(Error::invalid(
+                "invalid-manifest",
+                path,
+                "the project's readme or license names a directory, not a file",
+                "Name the file in pyproject.toml.",
+            ));
+        }
         if beneath(directory, &at).is_none() {
-            held.beyond.push(at);
+            held.beyond.push(if pattern { at } else { literal(&at) });
         }
     }
     Ok(())
