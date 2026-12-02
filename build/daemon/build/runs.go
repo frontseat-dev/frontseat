@@ -319,7 +319,7 @@ type versions struct {
 func versioned(actions []plan.Action, entities []record.Located, of *versions) []plan.Action {
 	out := actions
 	for i, action := range actions {
-		versioned, packages := action.Declared.GetVersioned(), action.Declared.GetPackage() != nil
+		versioned, packages := action.Declared.GetVersioned(), action.IsPackage()
 		if !versioned && !packages {
 			continue
 		}
