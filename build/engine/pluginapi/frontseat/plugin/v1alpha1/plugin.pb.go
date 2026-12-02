@@ -1651,8 +1651,9 @@ func (x *Origin) GetLine() int32 {
 // script for each of their plugins. The one is the first plugin's by
 // name, and answers to each one's label. It reads what any of them
 // reads, runs with every tool any names, and leaves what any leaves: a
-// place beneath a directory another leaves is kept by that one, which
-// is then required where either is. Refused by name, naming both
+// place beneath a directory another leaves stays a place of its own,
+// which a reader may name, and the directory above it is then required
+// where it is. Refused by name, naming both
 // plugins: the same arguments with another environment or directory,
 // versioned or observed otherwise, a place one leaves as a file and the
 // other as a directory, and a file each arranges otherwise.

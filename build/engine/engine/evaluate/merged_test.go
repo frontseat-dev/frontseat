@@ -39,11 +39,13 @@ func compileOf(plugin string, arguments []string, input string, outputs ...strin
 // `npm run build`, are one action: the first plugin's by name, answering
 // to the other's label too, reading and running with what either does
 // and leaving what either leaves, a place beneath another kept by that
-// one and required where either is; what was handed of the other is the
-// one's. Refused by name, naming both: the same command with another
-// environment, and a place one leaves as a file and the other as a
-// directory. The controls: two other commands stay two actions, and so
-// does one command of two projects.
+// one and required where either is, and still a place of its own; what
+// was handed of the other is the one's. Refused by name, naming both:
+// the same command with another environment or directory, versioned or
+// observed by one alone, a file each arranges otherwise, and a place one
+// leaves as a file and the other as a directory. The controls: two other
+// commands stay two actions, and so do one command of two projects, and
+// a test beside a build.
 func TestOneCommandThatPluginsDeclareOfAProjectIsOneAction(t *testing.T) {
 	build := []string{"npm", "run", "build", "--"}
 	vite := compileOf("vite", build, "src/**", "dist/?")
@@ -65,8 +67,8 @@ func TestOneCommandThatPluginsDeclareOfAProjectIsOneAction(t *testing.T) {
 	if one.Label != tsc.Label || !slices.Equal(one.Also, []model.Label{vite.Label}) {
 		t.Errorf("the compile is %s, also %v: want typescript's, answering to vite's", one.Label, one.Also)
 	}
-	if got := one.Declared.GetOutputs(); len(got) != 1 || got[0].GetPath() != "dist/" || got[0].GetOptional() {
-		t.Errorf("it leaves %v, want dist/, required as dist/types/ is beneath it", got)
+	if got := one.Declared.GetOutputs(); len(got) != 2 || got[0].GetPath() != "dist/types/" || got[0].GetOptional() || got[1].GetPath() != "dist/" || got[1].GetOptional() {
+		t.Errorf("it leaves %v, want dist/types/ and dist/, required as dist/types/ is beneath it", got)
 	}
 	if len(one.Declared.GetInputs()) != 2 || !slices.Equal(one.Declared.GetTools(), []string{"typescript-tool", "vite-tool"}) {
 		t.Errorf("it reads %v with %v, want what either reads, with either's tools", one.Declared.GetInputs(), one.Declared.GetTools())
@@ -83,6 +85,18 @@ func TestOneCommandThatPluginsDeclareOfAProjectIsOneAction(t *testing.T) {
 
 	otherwise := compileOf("vite", build, "src/**", "dist/")
 	otherwise.Declared.Command.Environment = map[string]string{"NODE_ENV": "production"}
+	beneath := compileOf("vite", build, "src/**", "dist/")
+	beneath.Declared.Command.Directory = "app"
+	versioned := compileOf("vite", build, "src/**", "dist/")
+	versioned.Declared.Versioned = true
+	observed := compileOf("vite", build, "src/**", "dist/")
+	observed.Declared.Observed = true
+	arranged := compileOf("vite", build, "src/**", "dist/")
+	arranged.Arranged = []plan.Arranged{{Path: "web/.npmrc", Content: []byte("a")}}
+	arrangedOtherwise := compileOf("typescript", build, "x", "dist/")
+	arrangedOtherwise.Arranged = []plan.Arranged{{Path: "web/.npmrc", Content: []byte("b")}}
+	test := compileOf("vite", build, "src/**", "dist/")
+	test.Declared.Kind = &pluginv1.Action_Test{Test: &pluginv1.Test{}}
 	file := compileOf("vite", build, "src/**", "dist")
 	elsewhere := compileOf("typescript", build, "x", "dist/")
 	elsewhere.Label.Path, elsewhere.ProjectRoot = "repo/app", "app"
@@ -92,6 +106,11 @@ func TestOneCommandThatPluginsDeclareOfAProjectIsOneAction(t *testing.T) {
 	}{
 		"another environment":         {[]plan.Action{otherwise, compileOf("typescript", build, "x", "dist/")}, "//repo/web:typescript.compile and //repo/web:vite.compile run the same command, \"npm run build --\", with another environment"},
 		"a file where a directory is": {[]plan.Action{file, compileOf("typescript", build, "x", "dist/")}, "dist left as a file by one and as a directory by the other"},
+		"another directory":           {[]plan.Action{beneath, compileOf("typescript", build, "x", "dist/")}, "with another directory"},
+		"one versioned":               {[]plan.Action{versioned, compileOf("typescript", build, "x", "dist/")}, "with one versioned and the other not"},
+		"one observed":                {[]plan.Action{observed, compileOf("typescript", build, "x", "dist/")}, "with one observed and the other not"},
+		"a file arranged otherwise":   {[]plan.Action{arranged, arrangedOtherwise}, "with web/.npmrc arranged otherwise for each"},
+		"the control: a test beside":  {[]plan.Action{test, compileOf("typescript", build, "x", "dist/")}, ""},
 		"the control: other commands": {[]plan.Action{compileOf("vite", []string{"vite", "build"}, "x", "dist/"), compileOf("typescript", []string{"tsc", "-b"}, "x", "dist/")}, ""},
 		"the control: other projects": {[]plan.Action{compileOf("vite", build, "x", "dist/"), elsewhere}, ""},
 	} {
@@ -99,6 +118,35 @@ func TestOneCommandThatPluginsDeclareOfAProjectIsOneAction(t *testing.T) {
 		err := merged(&out)
 		if answeredAs(t, name, err, c.says) && c.says == "" && len(out.Actions) != len(c.actions) {
 			t.Errorf("%s: actions = %v, want each its own", name, labels(out.Actions))
+		}
+	}
+}
+
+// A place beneath another that one plugin's build leaves, which a
+// catalog's action reads by itself (":dist/types"), is still read once
+// the build is one with another plugin's that leaves the place above it:
+// from the one, by itself. The control: the place above is read so too.
+func TestAPlaceBeneathAnotherOfABuildPluginsShareIsReadByItself(t *testing.T) {
+	build := []string{"npm", "run", "build", "--"}
+	tsc := compileOf("typescript", build, "tsconfig.json", "dist/types/")
+	vite := compileOf("vite", build, "src/**", "dist/")
+	reader := func(rest string) plan.Action {
+		action := compileOf("custom", []string{"node"}, "x")
+		action.Label.Name = "typed"
+		action.References = []plan.Reference{{Reference: model.Reference{Path: "repo/web", Rest: rest, Written: ":" + rest}, Repository: "repo", File: "web/catalog-info.yaml"}}
+		return action
+	}
+	for _, rest := range []string{"dist/types", "dist"} {
+		out := Evaluation{Actions: []plan.Action{tsc, vite, reader(rest)}}
+		if err := merged(&out); err != nil {
+			t.Fatalf("refused: %v", err)
+		}
+		if err := plan.Resolve(out.Actions); err != nil {
+			t.Fatalf("%s: %v", rest, err)
+		}
+		reads := out.Actions[1].Reads
+		if len(reads) != 1 || reads[0].From != tsc.Label || reads[0].Output != rest {
+			t.Errorf("%s is read as %+v, want the one's %s", rest, reads, rest)
 		}
 	}
 }
