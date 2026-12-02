@@ -127,7 +127,7 @@ func TestAPackageWhoseViteConfigurationOnlyTestsIsGivenNoBuild(t *testing.T) {
 			workspace.write("web/package.json", strings.Replace(manifest, `"test": "vitest"`, `"test": "vitest", "build": "vite build"`, 1))
 			failed := workspace.build()
 			spec.Expect(failed.outcome()).To(Equal("BUILD_FAILURE"), "%s: %s", c.name, failed.diagnostics())
-			spec.Expect(failed.says()).To(ContainSubstring(viteCompile), "%s: %s", c.name, failed.diagnostics())
+			spec.Expect(failed.failed()).To(ContainElement(viteCompile), "%s: %s", c.name, failed.diagnostics())
 			continue
 		}
 		built := workspace.build()
