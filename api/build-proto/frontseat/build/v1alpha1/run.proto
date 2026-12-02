@@ -28,6 +28,9 @@ import "google/api/field_behavior.proto";
 import "google/protobuf/timestamp.proto";
 
 // RunService is a workspace's runs.
+//
+// Every call is refused UNAVAILABLE (DAEMON_ENDING) once the daemon is
+// ending: it is asked again, of the daemon there is then.
 service RunService {
   // CreateRun runs a program: it starts a build of what the
   // program is made of, and starts the program once that has passed. It

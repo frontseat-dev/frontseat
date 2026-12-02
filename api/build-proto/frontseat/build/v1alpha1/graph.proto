@@ -14,6 +14,9 @@ import "google/api/field_behavior.proto";
 // GraphService is what a workspace evaluates to.
 //
 // Every method reads the workspace as it stands, and runs nothing.
+//
+// Every call is refused UNAVAILABLE (DAEMON_ENDING) once the daemon is
+// ending: it is asked again, of the daemon there is then.
 service GraphService {
   // ListEntities returns the workspace's entities, each with the
   // repository and the directories it governs, and what it depends on,

@@ -33,6 +33,9 @@ import "google/api/field_behavior.proto";
 import "google/protobuf/timestamp.proto";
 
 // ReleaseService is a workspace's releases.
+//
+// Every call is refused UNAVAILABLE (DAEMON_ENDING) once the daemon is
+// ending: it is asked again, of the daemon there is then.
 service ReleaseService {
   // PlanRelease says what releasing entities would do now: the units it
   // would release, the version each would get and why, and what each
