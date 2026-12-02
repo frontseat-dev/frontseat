@@ -108,10 +108,11 @@ type Context struct {
 	// make.
 	Root string `protobuf:"bytes,5,opt,name=root,proto3" json:"root,omitempty"`
 	// Locked are the versions the repository's mise.lock resolves its
-	// tools to, by tool: the version a worker runs, where tools holds a
-	// selector that names none exactly ("4" for Yarn 4.19.0). A tool the
-	// lock resolves to one version alone is here; one it does not lock,
-	// or locks at several, is not.
+	// tools to, by tool, whatever mise.toml selects each by ("4" for Yarn
+	// 4.19.0); a lock that no longer satisfies the selector fails when
+	// the worker installs the tool. A tool the lock resolves to one
+	// version alone is here; one it does not lock, or locks at several,
+	// is not.
 	Locked        map[string]string `protobuf:"bytes,6,rep,name=locked,proto3" json:"locked,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -967,7 +968,9 @@ func (x *Handoff) GetInto() string {
 type ArrangeResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Files are written into the root of each action the request named.
-	// An action that was not handed these does not see them.
+	// An action that was not handed these does not see them. One answer
+	// names each path once, as it is cleaned ("a/./b" is "a/b"): an
+	// answer that names one twice is refused.
 	Files         []*File `protobuf:"bytes,1,rep,name=files,proto3" json:"files,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3812,7 +3815,8 @@ type File struct {
 	// workspace manifest narrowed to the projects present, in place of
 	// the repository's); never in a directory beside the project, which
 	// may be another's, and above the project never a workspace file the
-	// project reads, so that nothing a run read is shadowed.
+	// project reads, so that nothing a run read is shadowed. An Arrange
+	// answer names each path once, as it is cleaned.
 	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
 	// Content is its bytes.
 	Content []byte `protobuf:"bytes,2,opt,name=content,proto3" json:"content,omitempty"`

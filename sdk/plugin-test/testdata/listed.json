@@ -2,6 +2,9 @@
  "files": [
   ".cargo/config",
   ".cargo/config.toml",
+  ".frontseat/external/other/x",
+  ".frontseat/home/.config/y",
+  ".git/config",
   ".npmrc",
   ".yarn/cache/c.zip",
   ".yarn/patches/.hidden/b.patch",
@@ -10,6 +13,7 @@
   "a/.b/.c/d",
   "a/.b/e",
   "app/.cargo/config.toml",
+  "app/.git/HEAD",
   "app/src/main.rs",
   "package.json",
   "pkg/.env"
@@ -34,6 +38,15 @@
   {"directory": ".yarn/patches", "patterns": ["**"], "selected": [".yarn/patches/a.patch"]},
   {"patterns": ["a/.b/**"], "selected": ["a/.b/e"]},
   {"patterns": ["a/.b/.c/d"], "selected": ["a/.b/.c/d"]},
-  {"patterns": [".nothing/**", "pkg/.env"], "selected": ["pkg/.env"]}
+  {"patterns": [".nothing/**", "pkg/.env"], "selected": ["pkg/.env"]},
+  {"patterns": ["\\.yarn/patches/**"], "selected": [".yarn/patches/a.patch"]},
+  {"patterns": [".git/**"], "selected": []},
+  {"patterns": [".git/config"], "selected": []},
+  {"patterns": [".frontseat/**"], "selected": []},
+  {"patterns": [".frontseat/home/.config/y"], "selected": []},
+  {"directory": ".frontseat/external", "patterns": ["**"], "selected": []},
+  {"directory": ".git", "patterns": ["config"], "selected": []},
+  {"directory": "app", "patterns": [".git/**", ".cargo/config.toml"], "selected": ["app/.cargo/config.toml"]},
+  {"patterns": [".git/**", ".yarn/patches/**"], "selected": [".yarn/patches/a.patch"]}
  ]
 }

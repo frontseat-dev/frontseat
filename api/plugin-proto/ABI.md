@@ -246,7 +246,10 @@ from the project, such as `../greet`. A file an Arrange writes may sit
 directly in a directory above the project, never beside it, for the
 workspace, in place of the repository's own
 (the workspace manifest, narrowed); staging refuses one in place of a
-workspace file the project reads. A project that says `always_arranged`
+workspace file the project reads. One Arrange answer names each path
+once, as it is cleaned (`a/./b` is `a/b`), and is refused, naming the
+plugin, the project and the path, where it names one twice. A project
+that says `always_arranged`
 has its actions with dependency inputs arranged even when no workspace
 handoffs resolve. Actions without dependency inputs are not arranged. A project at the
 repository's root has nothing above it, and names no workspace file.

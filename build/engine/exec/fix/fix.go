@@ -207,13 +207,27 @@ func (r Runner) changed(ctx context.Context, snapshot *source.Snapshot, action p
 			changes = append(changes, source.Change{Path: file, Kind: source.Replace, Content: content, Executable: now, From: was})
 		}
 	}
-	// What is new beneath the project and may be changed is created.
+	// What is new beneath the project and may be changed is created,
+	// beneath a directory whose name begins with a dot only where the
+	// check's inputs open it, as a run lists what is there.
+	var opened []string
+	for _, group := range action.Sources {
+		opened = append(opened, pattern.Opened(group.Directory, group.Patterns)...)
+	}
 	err := filepath.WalkDir(project, func(at string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if entry.IsDir() {
-			if at != project && strings.HasPrefix(entry.Name(), ".") {
+			if at == project || !strings.HasPrefix(entry.Name(), ".") {
+				return nil
+			}
+			rel, err := filepath.Rel(project, at)
+			if err != nil {
+				return err
+			}
+			directory := path.Join(action.ProjectRoot, filepath.ToSlash(rel))
+			if !slices.ContainsFunc(opened, func(place string) bool { return pattern.Reaches(place, directory, true) }) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -226,7 +240,7 @@ func (r Runner) changed(ctx context.Context, snapshot *source.Snapshot, action p
 			return err
 		}
 		file := path.Join(action.ProjectRoot, filepath.ToSlash(rel))
-		if wasThere[file] || arranged[file] || !may(file) || !sourced(file) {
+		if wasThere[file] || arranged[file] || !may(file) || !sourced(file) || pattern.Hidden(path.Dir(file)) && !slices.ContainsFunc(opened, func(place string) bool { return pattern.Reaches(place, file, false) }) {
 			return nil
 		}
 		content, err := os.ReadFile(at)

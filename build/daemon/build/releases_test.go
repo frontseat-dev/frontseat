@@ -325,6 +325,39 @@ func TestWhatABuildReadsThatIsNotCommittedIsRefused(t *testing.T) {
 	}
 }
 
+// What a build opens beneath a directory whose name begins with a dot
+// is read as what it lists is: a file there git ignores, which the
+// build would stage all the same, refuses the release. The controls: a
+// committed file beside it, and a file git ignores in such a directory
+// that nothing opens, let it be made.
+func TestWhatABuildOpensBeneathADotDirectoryThatIsNotCommittedIsRefused(t *testing.T) {
+	c, clone := releasingClients(t, scripted{}, "release/1.0", func(remote string) {
+		write(t, remote, "greet/catalog-info.yaml", "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata:\n  name: greet\nspec:\n  type: library\n  lifecycle: production\n  owner: team\n  frontseat:\n    actions:\n      configure:\n        command: [tool, configure]\n        inputs: [\".tool/**\"]\n")
+		write(t, remote, "greet/.tool/settings.toml", "committed = true\n")
+	})
+	s := &releaseService{graph: c.daemon.releases.graph, releases: c.daemon.releases}
+	create := func() error {
+		planned, err := s.PlanRelease(context.Background(), releaseOf("greet"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = s.CreateRelease(context.Background(), &buildv1.CreateReleaseRequest{Entities: releaseOf("greet").GetEntities(), Etag: planned.GetPlan().GetEtag()})
+		return err
+	}
+	write(t, clone, ".git/info/exclude", "local.toml\n.idea/\n")
+	write(t, clone, "greet/.tool/local.toml", "mine = true\n")
+	write(t, clone, "greet/.idea/workspace.xml", "<project/>\n")
+	if err := create(); connect.CodeOf(err) != connect.CodeFailedPrecondition || !strings.Contains(err.Error(), "greet/.tool/local.toml") || strings.Contains(err.Error(), ".idea") {
+		t.Errorf("a file git ignores where the build opens: %v", err)
+	}
+	if err := os.Remove(filepath.Join(clone, "greet/.tool/local.toml")); err != nil {
+		t.Fatal(err)
+	}
+	if err := create(); err != nil {
+		t.Errorf("a committed file where the build opens, beside an ignored one where nothing opens, refused the release: %v", err)
+	}
+}
+
 // remoteOf is where a daemon's clone was brought from.
 func remoteOf(t *testing.T, clone string) string {
 	t.Helper()
