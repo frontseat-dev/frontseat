@@ -70,7 +70,9 @@ pub(super) fn read(path: &str, text: &str) -> Result<Lock, Error> {
             ("importers", Some(key)) => {
                 importer = unquoted(key.rsplit_once(':').map_or(key, |(key, _)| key)).to_string();
                 if importer != "." {
-                    if resolve("", &importer).is_none() {
+                    // Neither beyond the root nor the root by another
+                    // name, whose manifest is the root's own.
+                    if resolve("", &importer).is_none_or(|importer| importer.is_empty()) {
                         return Err(not_served(
                             path,
                             number,
@@ -386,7 +388,7 @@ packages:
     /// tarball beneath the root a package depends on by `file:`. The
     /// control: a workspace package injected and deduped to a link, as
     /// pnpm links it, is copied by no one. One beyond the root, or the
-    /// root itself, is refused at its line, and so is a tarball of the
+    /// root itself, is refused at its line, on every path a lock names one by, and so is a tarball of the
     /// workspace's that says no integrity.
     #[test]
     fn what_pnpm_copies_into_an_install_is_read_from_its_lock() {
@@ -406,9 +408,16 @@ packages:
         for (from, to, reason) in [
             ("directory: vendor/tool", "directory: ../secret", "resolution-not-served"),
             ("directory: vendor/tool", "directory: .", "resolution-not-served"),
+            ("directory: vendor/tool", "directory: ''", "resolution-not-served"),
+            ("directory: vendor/tool", "directory: 'packages/..'", "resolution-not-served"),
             (
                 "tarball: file:vendor/thing-1.0.0.tgz}",
                 "tarball: file:../secret.tgz}",
+                "resolution-not-served",
+            ),
+            (
+                "tarball: file:vendor/thing-1.0.0.tgz}",
+                "tarball: file:.}",
                 "resolution-not-served",
             ),
             (
@@ -417,7 +426,9 @@ packages:
                 "invalid-lock",
             ),
             ("version: file:vendor/tool", "version: file:../secret", "resolution-not-served"),
+            ("version: file:vendor/tool", "version: file:.", "resolution-not-served"),
             ("version: link:../lib", "version: link:../../../secret", "resolution-not-served"),
+            ("  packages/lib: {}", "  packages/..: {}", "resolution-not-served"),
             (
                 "{directory: packages/peer, type: directory}",
                 "{directory: packages/peer, type: directory, secret: 1}",
