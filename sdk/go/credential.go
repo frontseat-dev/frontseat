@@ -22,8 +22,10 @@ func (c *Client) Credentials() *Credentials {
 
 // Credential is a credential for a host.
 type Credential struct {
-	// Host is the host it is for: a name, or name:port, sent over https;
-	// written with http:// before it, it is sent over http.
+	// Host is the host it is for: a name, or name:port, meant for https,
+	// though the sandbox's gateway asks for no TLS and sends it with a
+	// request in the clear to that host and port too; written with
+	// http:// before it, it is sent over http.
 	Host string
 	// Username is who it is of, as the host asks.
 	Username string

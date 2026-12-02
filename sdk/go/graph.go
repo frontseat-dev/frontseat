@@ -10,8 +10,9 @@ import (
 
 // Entities are the workspace's entities, each with the repository and
 // the directories it governs and what it depends on, in the order of
-// their references, asked for a page at a time as they are read. Reading
-// them runs nothing.
+// their references, asked for a page at a time as they are read.
+// Reading them evaluates the workspace, which may run a project's
+// evaluation actions on the grid; nothing else is run.
 func (w *Workspace) Entities(ctx context.Context) iter.Seq2[*buildv1.Entity, error] {
 	return paged(func(token string) ([]*buildv1.Entity, string, error) {
 		api, err := w.graph(ctx)
@@ -26,7 +27,8 @@ func (w *Workspace) Entities(ctx context.Context) iter.Seq2[*buildv1.Entity, err
 // Projects are what the plugins found in the workspace to build, each
 // with the entity that owns it, what it provides and what it requires,
 // and where each requirement is said, asked for a page at a time as they
-// are read. Reading them runs nothing.
+// are read. Reading them evaluates the workspace, which may run a
+// project's evaluation actions on the grid; nothing else is run.
 func (w *Workspace) Projects(ctx context.Context) iter.Seq2[*buildv1.Project, error] {
 	return paged(func(token string) ([]*buildv1.Project, string, error) {
 		api, err := w.graph(ctx)

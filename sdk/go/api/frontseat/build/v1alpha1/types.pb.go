@@ -47,9 +47,10 @@ const (
 	// would change it: the source is not as the check would leave it. It
 	// fails the build as an action that failed does.
 	Outcome_OUTCOME_REWRITTEN Outcome = 5
-	// OUTCOME_IDLE: it was not run, having nothing to do: an optional
-	// output of an action before it, which this one reads, was not made.
-	// It fails nothing; its message says what was not made.
+	// OUTCOME_IDLE: it had nothing to do: it was not run, for want of an
+	// optional output of an action before it that it reads, which was not
+	// made, or it ran and its tool said it ran no test. It fails nothing;
+	// its message says which. Whether it ran is its provenance.
 	Outcome_OUTCOME_IDLE Outcome = 6
 )
 

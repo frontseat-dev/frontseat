@@ -42,11 +42,13 @@ const (
 type Credential struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Host is the host it is for: a name, or a name and a port as
-	// name:port, never an address. Without a port it is port 443, and the
-	// credential is sent over https alone. Written with "http://" before
-	// it, and then port 80 where none is given, it is sent over http,
-	// unencrypted, by any program in a workspace that uses it: for such a
-	// host, give a credential that may do no more than it must.
+	// name:port, never an address. Without a port it is port 443, meant for
+	// https; but the sandbox's gateway asks for no TLS, so a request a
+	// program in the workspace sends to that host and port in the clear
+	// carries the credential in the clear too. Written with "http://"
+	// before it, and then port 80 where none is given, it is sent over
+	// http, unencrypted, by any program in a workspace that uses it. For
+	// either, give a credential that may do no more than it must.
 	Host string `protobuf:"bytes,1,opt,name=host,proto3" json:"host,omitempty"`
 	// Username is the user it is for, as the host knows them: at most
 	// 128 letters, digits, dots, underscores, hyphens and at signs. It is

@@ -73,6 +73,13 @@ type GraphServiceClient interface {
 	//   twice (DUPLICATE_ENTITY), or what is generated is beyond what its
 	//   Component may write (GENERATED_WITHOUT_CONSENT); any other by
 	//   SOURCE_MISTAKEN.
+	// - A plugin's refusal of what a repository says, with the code it
+	//   gave: ErrorInfo in the plugin's own domain,
+	//   `<plugin>.plugins.frontseat.dev`, by the plugin's own reason
+	//   (INVALID_MANIFEST of go.plugins.frontseat.dev), and a
+	//   frontseat.type.v1alpha1.Diagnostic of the rule, the file and line,
+	//   and what to do. A client that does not know a plugin's reason
+	//   knows it for a plugin's by its domain, and says the Diagnostic.
 	// - UNAVAILABLE: the daemon is ending (DAEMON_ENDING).
 	ListEntities(context.Context, *v1alpha1.ListEntitiesRequest) (*v1alpha1.ListEntitiesResponse, error)
 	// ListProjects returns the projects the plugins found: a Go module, a
@@ -88,6 +95,8 @@ type GraphServiceClient interface {
 	// - INVALID_ARGUMENT: the page token is not one this call gave
 	//   (PAGE_TOKEN_INVALID).
 	// - FAILED_PRECONDITION: as for ListEntities.
+	// - A plugin's refusal of what a repository says: as for
+	//   ListEntities.
 	// - UNAVAILABLE: the daemon is ending (DAEMON_ENDING).
 	ListProjects(context.Context, *v1alpha1.ListProjectsRequest) (*v1alpha1.ListProjectsResponse, error)
 }
@@ -118,6 +127,13 @@ type GraphServiceHandler interface {
 	//   twice (DUPLICATE_ENTITY), or what is generated is beyond what its
 	//   Component may write (GENERATED_WITHOUT_CONSENT); any other by
 	//   SOURCE_MISTAKEN.
+	// - A plugin's refusal of what a repository says, with the code it
+	//   gave: ErrorInfo in the plugin's own domain,
+	//   `<plugin>.plugins.frontseat.dev`, by the plugin's own reason
+	//   (INVALID_MANIFEST of go.plugins.frontseat.dev), and a
+	//   frontseat.type.v1alpha1.Diagnostic of the rule, the file and line,
+	//   and what to do. A client that does not know a plugin's reason
+	//   knows it for a plugin's by its domain, and says the Diagnostic.
 	// - UNAVAILABLE: the daemon is ending (DAEMON_ENDING).
 	ListEntities(context.Context, *v1alpha1.ListEntitiesRequest) (*v1alpha1.ListEntitiesResponse, error)
 	// ListProjects returns the projects the plugins found: a Go module, a
@@ -133,6 +149,8 @@ type GraphServiceHandler interface {
 	// - INVALID_ARGUMENT: the page token is not one this call gave
 	//   (PAGE_TOKEN_INVALID).
 	// - FAILED_PRECONDITION: as for ListEntities.
+	// - A plugin's refusal of what a repository says: as for
+	//   ListEntities.
 	// - UNAVAILABLE: the daemon is ending (DAEMON_ENDING).
 	ListProjects(context.Context, *v1alpha1.ListProjectsRequest) (*v1alpha1.ListProjectsResponse, error)
 }

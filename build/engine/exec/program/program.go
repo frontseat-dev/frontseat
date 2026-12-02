@@ -2,9 +2,9 @@
 // is. A program is no action of the grid: a worker has no address and
 // runs what it runs to an end. What the program is made of is built on
 // the grid, as any build builds it; it is then brought here by its
-// digest, and started here, in the daemon's own sandbox, which is what
-// confines it, with the environment its plugin gives it and nothing of
-// the daemon's. It runs until it ends or is stopped, and what was
+// digest, and started here, where the build daemon runs (in the
+// workspace's sandbox, which confines it, for a daemon in one), with the
+// environment its plugin gives it and nothing of the daemon's. It runs until it ends or is stopped, and what was
 // brought for it is removed then.
 package program
 

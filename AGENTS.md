@@ -1297,7 +1297,7 @@ the change that fixes it.
   `run`); where a file's own package has the name, which Go allows but
   reads as itself (`rungit` in a package `git`); and then only under the
   one name the architecture test gives that package. The API's generated
-  packages are named for their service and version (`buildv1`,
+  packages are imported as their service and major version (`buildv1`,
   `pluginv1`). Held by: `TestARepositoryPackageIsImportedByItsOwnName`,
   which leaves out only the generated `*.pb.go` and `*.connect.go`.
 - A binary is `cmd/<binary>` of its module (`cmd/frontseat-box`,
@@ -1531,7 +1531,7 @@ mise run docs:serve       # serve the TechDocs site on http://localhost:8000
 |---|---|
 | `sdk/go` | The Go SDK's one client (`frontseat.New`), of a control plane or of a build daemon (`Here`), the one reading of a refusal (`Error`, its `Reason…` constants held to what the servers give by `TestEveryReasonAClientIsGivenIsOneTheGoSDKNames`), every list and log as an iterator (`Collect` gathers one), the one reader of a refusal's reason (`Reason`) and of a workspace's name (`IsWorkspaceName`) |
 | `sdk/go/api` | The API's generated Go and Connect clients and handlers |
-| `sdk/go/entity` | Entity references: the one parser and formatter, for a file (`String`), as typed (`Written`) and on a line (`Short`) |
+| `sdk/go/entity` | Entity references: the one parser and formatter, for a file (`Ref.String`), as a pattern (`Pattern.String`), on a line (`Short`) and among a workspace's entities as briefly as each is found again (`Among`) |
 | `sdk/go/enum` | A value of the API's enums by its own name (`Name`: `BUILD_FAILURE`) or in words (`Word`: `own change`): the SDK's, the command line's and the server's |
 | `sdk/go/bearer` | A token presented to its origin alone, following no redirect, and never in clear to another machine (`Private`, `ErrInClear`), and what an origin is (`Of`): the SDK's and the server's |
 | `sdk/plugin` | The plugin SDK: contract types and their constructors, repository access and paths, strict readers, a refusal (`Error`) and its decoder, findings read from what a check printed; `examples/make.rs`, the plugin an author starts from |

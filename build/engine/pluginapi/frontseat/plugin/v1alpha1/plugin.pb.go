@@ -1643,7 +1643,8 @@ func (x *Origin) GetLine() int32 {
 }
 
 // Action is one hermetic command. The host composes its label from the
-// entity that owns its project, the plugin's name and the action's name.
+// directory of its project (its repository's, for a shared action), the
+// plugin's name and the action's name.
 //
 // The builds that several plugins declare of one project, by one name,
 // running the same arguments, are one action, run once: a JavaScript
@@ -1668,7 +1669,9 @@ type Action struct {
 	// package, run, publish, generate (the Rust SDK's `kinds`). A run
 	// asked for a kind is asked for every action of it, whole or a piece,
 	// whichever plugin declared it, and the label that ends in a kind
-	// points at every piece of it of that project; no run is asked for an
+	// points at every action of it of that project, whole or a piece, so
+	// one named a kind whole beside pieces of it is pointed at alone by
+	// none: a plugin names it a piece too (compile/native); no run is asked for an
 	// evaluation, which runs as its project is planned, and one asked for
 	// the kind evaluate (--only evaluate) is refused by name: evaluate is a
 	// kind so that every plugin names its evaluations alike, and what one
@@ -2391,9 +2394,9 @@ func (x *SharedFetch) GetDownloads() []*Download {
 // Program is the kind of a program to run, and no step of a build: no
 // build runs it, and a run (RunService of the build API) runs it and
 // nothing else. Its command is the program and what it is given first;
-// whoever runs it gives the rest. It runs where the daemon is, in the
-// daemon's own sandbox, in its project's directory there, until it ends
-// or is stopped. What it reads is what its inputs name of what other
+// whoever runs it gives the rest. It runs where the build daemon runs
+// (in the workspace's sandbox, for a daemon in one), in its project's
+// directory there, until it ends or is stopped. What it reads is what its inputs name of what other
 // actions left (the output inputs "compile" and "~/go/bin/"), brought
 // from the grid: a run builds those first, as any build does. Its
 // program is named by where one of them left it, beneath the project or

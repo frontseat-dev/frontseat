@@ -17,8 +17,9 @@ var runProfile profile
 var runCmd = &cobra.Command{
 	Use:   "run PROGRAM [-- ARGUMENT...]",
 	Short: "Build a program of the workspace and run it",
-	Long: `Build a program of the workspace and run it in the workspace's
-sandbox. A program is an action a plugin says is one, named as it is
+	Long: `Build a program of the workspace and run it where the build
+daemon runs: in the workspace's sandbox, where the command is run in
+one, else on this machine. A program is an action a plugin says is one, named as it is
 printed:
 
   //services/greeter:go.run/greeter
