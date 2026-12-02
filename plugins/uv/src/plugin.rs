@@ -29,7 +29,12 @@ impl Plugin for UvPlugin {
         // above, which is that workspace's to install, or no project of
         // uv's at all: one another tool builds, a fixture, a member a
         // workspace excludes. It is left alone, as uv leaves it.
-        let Some(crate::lock::Locked { members, wheels }) = crate::lock::read(repo, root)? else {
+        let Some(crate::lock::Locked {
+            members,
+            wheels,
+            by_path,
+        }) = crate::lock::read(repo, root)?
+        else {
             return Ok(Analysis::default());
         };
         repo.pinned("uv", &path)?;
@@ -82,6 +87,7 @@ impl Plugin for UvPlugin {
             actions: crate::actions::of(
                 crate::actions::read(&present, &wheels, &members, &held.beyond),
                 &held.building,
+                &by_path,
             ),
             ..Default::default()
         };
@@ -118,6 +124,58 @@ mod tests {
             &[("uv", "0.13.10"), ("python", "3.13.18")],
             roots,
         )
+    }
+
+    /// A project the workspace depends on by path, which is no member of
+    /// it, is left out of the fetch by its name, as the workspace's own
+    /// are by `--no-install-workspace`, which leaves it in: the fetch
+    /// builds nothing of the checkout, and reads its manifest alone. The
+    /// install builds it, reading its whole directory. A member is not
+    /// named so.
+    #[test]
+    fn a_path_dependency_is_built_by_the_install_and_not_the_fetch() {
+        let lock = crate::lock::tests::LOCK.replace(
+            "source = { editable = \"packages/lib\" }\n",
+            "source = { editable = \"packages/lib\" }\n\n[[package]]\nname = \"vendored\"\nversion = \"0.1.0\"\nsource = { editable = \"vendored\" }\n",
+        );
+        let files = workspace().with("py/uv.lock", lock).with(
+            "py/vendored/pyproject.toml",
+            "[project]\nname = \"vendored\"\nversion = \"0.1.0\"\n",
+        );
+        let projects = analyzed(files, &["py"]).projects();
+        let (fetch, install) = fetch_and_install(&projects[0]);
+        let arguments = &fetch.command.as_ref().unwrap().arguments;
+        assert_eq!(
+            arguments[arguments.len() - 3..],
+            [
+                "--no-install-workspace",
+                "--active",
+                "--no-install-package=vendored"
+            ]
+        );
+        assert!(sources(fetch).contains(&"vendored/pyproject.toml"));
+        assert!(!sources(fetch).contains(&"vendored/**"));
+        assert!(sources(install).contains(&"vendored/**"));
+        // A workspace whose lock names no member is its root's project
+        // alone, which is none depended on by path.
+        let alone = crate::lock::tests::LOCK.replace(
+            "[manifest]\nmembers = [\n    \"app\",\n    \"lib\",\n]\n\n",
+            "",
+        );
+        let projects = analyzed(workspace().with("py/uv.lock", alone), &["py"]).projects();
+        let arguments = &fetch_and_install(&projects[0])
+            .0
+            .command
+            .as_ref()
+            .unwrap()
+            .arguments;
+        assert_eq!(
+            arguments
+                .iter()
+                .filter(|a| a.starts_with("--no-install-package"))
+                .collect::<Vec<_>>(),
+            ["--no-install-package=lib"]
+        );
     }
 
     /// A workspace is one project at its lock, which fetches with uv's own
