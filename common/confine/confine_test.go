@@ -549,7 +549,7 @@ func TestATestThatRanNoTestEndsZeroAndSaysSoAndNoOtherIsMarked(t *testing.T) {
 	idle := valid()
 	idle.Idle = []int{5}
 	said := ""
-	ended := func(root string, spec Spec, script string) int {
+	ended := func(t *testing.T, root string, spec Spec, script string) int {
 		t.Helper()
 		var err error
 		said, err = running(t, root, encoded(t, spec), ".", "/bin/sh", "-c", "mkdir -p .frontseat && "+script)
@@ -568,7 +568,7 @@ func TestATestThatRanNoTestEndsZeroAndSaysSoAndNoOtherIsMarked(t *testing.T) {
 		return string(said), err == nil
 	}
 	root := actionRoot(t)
-	if code := ended(root, idle, "exit 5"); code != 0 {
+	if code := ended(t, root, idle, "exit 5"); code != 0 {
 		t.Errorf("a test that ran no test ended %d", code)
 	}
 	if said, there := mark(root); !there || said != "5" {
@@ -580,7 +580,7 @@ func TestATestThatRanNoTestEndsZeroAndSaysSoAndNoOtherIsMarked(t *testing.T) {
 		"ln -s ../../outside " + IdleMark + "; exit 0": 0,
 	} {
 		root := actionRoot(t)
-		if code := ended(root, idle, script); code != want {
+		if code := ended(t, root, idle, script); code != want {
 			t.Errorf("%q ended %d, want %d", script, code, want)
 		}
 		if _, there := mark(root); there {
@@ -594,7 +594,7 @@ func TestATestThatRanNoTestEndsZeroAndSaysSoAndNoOtherIsMarked(t *testing.T) {
 	// written, though it ran no test.
 	root = actionRoot(t)
 	outside := filepath.Join(filepath.Dir(filepath.Dir(root)), "outside")
-	if code := ended(root, idle, "ln -s "+outside+" "+IdleMark+"; exit 5"); code != 0 {
+	if code := ended(t, root, idle, "ln -s "+outside+" "+IdleMark+"; exit 5"); code != 0 {
 		t.Errorf("a test that ran no test, a link at its mark, ended %d", code)
 	}
 	if _, err := os.Lstat(outside); err == nil {
@@ -609,7 +609,7 @@ func TestATestThatRanNoTestEndsZeroAndSaysSoAndNoOtherIsMarked(t *testing.T) {
 	away := t.TempDir()
 	for _, to := range []string{away, "elsewhere"} {
 		root := actionRoot(t)
-		if code := ended(root, idle, "rm -rf .frontseat elsewhere && mkdir elsewhere && ln -s "+to+" .frontseat; exit 5"); code != 0 {
+		if code := ended(t, root, idle, "rm -rf .frontseat elsewhere && mkdir elsewhere && ln -s "+to+" .frontseat; exit 5"); code != 0 {
 			t.Errorf("a test that ran no test, its mark's directory a link to %s, ended %d: %s", to, code, said)
 		}
 		for _, there := range []string{filepath.Join(away, filepath.Base(IdleMark)), filepath.Join(root, "elsewhere", filepath.Base(IdleMark))} {
@@ -624,20 +624,36 @@ func TestATestThatRanNoTestEndsZeroAndSaysSoAndNoOtherIsMarked(t *testing.T) {
 			t.Errorf("a test that ran no test, its mark's directory a link to %s, was marked %q", to, said)
 		}
 	}
-	// A mark the command left that cannot be removed ends the action
-	// otherwise than 0, saying why, whether or not it ran a test: a pass
-	// would be read by the mark it left. The control is the same mark
-	// where it can be removed, above.
-	for _, exit := range []string{"0", "5", "1"} {
-		root := actionRoot(t)
-		t.Cleanup(func() { _ = os.Chmod(filepath.Join(root, filepath.Dir(IdleMark)), 0o755) })
-		code := ended(root, idle, "printf 5 > "+IdleMark+"; chmod 555 .frontseat; exit "+exit)
-		if code == 0 || !strings.Contains(said, IdleMark) {
-			t.Errorf("a mark the command left that could not be removed, ending %s, ended %d, saying %q", exit, code, said)
+	// What the command made read-only is read-only to the program too,
+	// which runs as the command's user, where that is not root: a mark
+	// the command left that cannot be removed ends the action otherwise
+	// than 0, saying so, whether or not it ran a test, since a pass would
+	// be read by the mark it left; and a test that ran none whose mark
+	// cannot be made ends by its own code, saying so. The control is the
+	// same mark where it can be removed, above.
+	t.Run("read-only", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root removes and writes what a read-only directory holds: these cases are of a user who is not root")
 		}
-	}
+		readOnly := func(t *testing.T) string {
+			t.Helper()
+			root := actionRoot(t)
+			t.Cleanup(func() { _ = os.Chmod(filepath.Join(root, filepath.Dir(IdleMark)), 0o755) })
+			return root
+		}
+		for _, exit := range []string{"0", "5", "1"} {
+			code := ended(t, readOnly(t), idle, "printf 5 > "+IdleMark+"; chmod 555 .frontseat; exit "+exit)
+			if code == 0 || !strings.Contains(said, IdleMark+" could not be removed") {
+				t.Errorf("a mark the command left that could not be removed, ending %s, ended %d, saying %q", exit, code, said)
+			}
+		}
+		code := ended(t, readOnly(t), idle, "chmod 555 .frontseat; exit 5")
+		if code != 5 || !strings.Contains(said, "the mark at "+IdleMark+" could not be made") {
+			t.Errorf("a test that ran no test whose mark could not be made ended %d, saying %q", code, said)
+		}
+	})
 	root = actionRoot(t)
-	if code := ended(root, valid(), "echo mine > "+IdleMark+"; exit 5"); code != 5 {
+	if code := ended(t, root, valid(), "echo mine > "+IdleMark+"; exit 5"); code != 5 {
 		t.Errorf("an action told no codes ended %d", code)
 	}
 	if said, there := mark(root); !there || said != "mine\n" {
