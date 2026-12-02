@@ -395,15 +395,22 @@ func (spec *scenario) npmWorkspace(plugins, fixture string, beside ...string) *W
 	spec.Helper()
 	root := spec.TB.TempDir()
 	testpins.Node(spec.TB, root)
+	modules := spec.plugins(append([]string{fixture}, beside...)...)
+	spec.Expect(os.WriteFile(filepath.Join(root, "frontseat.yaml"), []byte("plugins: {"+plugins+"}\n"), 0o644)).To(Succeed())
+	spec.copied(filepath.Join("testdata", fixture), root)
+	return &Workspace{scenario: spec, directory: root, at: buildtest.MountedWith(spec.TB, root, buildtest.Options{Plugins: modules})}
+}
+
+// plugins are the modules of the plugins named, as this checkout built them.
+func (spec *scenario) plugins(names ...string) [][]byte {
+	spec.Helper()
 	var modules [][]byte
-	for _, name := range append([]string{fixture}, beside...) {
+	for _, name := range names {
 		module, err := testmodule.Plugin(name)
 		spec.Expect(err).NotTo(HaveOccurred())
 		modules = append(modules, module)
 	}
-	spec.Expect(os.WriteFile(filepath.Join(root, "frontseat.yaml"), []byte("plugins: {"+plugins+"}\n"), 0o644)).To(Succeed())
-	spec.copied(filepath.Join("testdata", fixture), root)
-	return &Workspace{scenario: spec, directory: root, at: buildtest.MountedWith(spec.TB, root, buildtest.Options{Plugins: modules})}
+	return modules
 }
 
 // copied copies a fixture of this package's testdata into a directory,
@@ -2576,12 +2583,7 @@ func (spec *scenario) uvWorkspace(plugins, fixture string, modules ...string) *W
 	spec.Helper()
 	root := spec.TB.TempDir()
 	testpins.Uv(spec.TB, root)
-	var given [][]byte
-	for _, name := range modules {
-		module, err := testmodule.Plugin(name)
-		spec.Expect(err).NotTo(HaveOccurred())
-		given = append(given, module)
-	}
+	given := spec.plugins(modules...)
 	w := &Workspace{scenario: spec, directory: root, at: buildtest.MountedWith(spec.TB, root, buildtest.Options{Plugins: given})}
 	w.write("frontseat.yaml", "plugins: {"+plugins+"}\n")
 	spec.copied(path.Join("testdata", fixture), root)
@@ -2591,14 +2593,13 @@ func (spec *scenario) uvWorkspace(plugins, fixture string, modules ...string) *W
 // pnpmWorkspace is a checkout that pins Node and pnpm and lists the
 // plugins named, holding the fixture of testdata named byte for byte: a
 // lock is held to what pnpm wrote.
-func (spec *scenario) pnpmWorkspace(fixture, plugins string) *Workspace {
+func (spec *scenario) pnpmWorkspace(fixture, plugins string, beside ...string) *Workspace {
 	spec.Helper()
 	root := spec.TB.TempDir()
 	testpins.Node(spec.TB, root)
 	testpins.Pnpm(spec.TB, root)
-	module, err := testmodule.Plugin("pnpm")
-	spec.Expect(err).NotTo(HaveOccurred())
-	w := &Workspace{scenario: spec, directory: root, at: buildtest.MountedWith(spec.TB, root, buildtest.Options{Plugins: [][]byte{module}})}
+	modules := spec.plugins(append([]string{"pnpm"}, beside...)...)
+	w := &Workspace{scenario: spec, directory: root, at: buildtest.MountedWith(spec.TB, root, buildtest.Options{Plugins: modules})}
 	w.write("frontseat.yaml", "plugins: {"+plugins+"}\n")
 	spec.copied(path.Join("testdata", fixture), root)
 	return w
