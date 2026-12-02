@@ -12,56 +12,141 @@ pub(crate) const TYPESCRIPT: Runner = Runner {
     plan: None,
 };
 
-/// Whether one of the package's scripts runs `tsc`: what says the
-/// package is checked by TypeScript's own compiler, and not by a tool of
-/// its framework's that wraps it (`vue-tsc`, `svelte-check`), for which
-/// `tsc` alone fails what the package's own check passes.
-fn runs_tsc(package: &Package) -> bool {
-    package.scripts.values().any(|script| {
-        script
-            .split(|c: char| c.is_whitespace() || "&|;()".contains(c))
-            .any(|word| word == "tsc")
-    })
+/// What separates the commands of a script: a word of one command never
+/// holds one.
+const SEPARATORS: &str = "&|;()";
+
+/// The words of each `tsc` command of a script, after `tsc`: what says
+/// the package is checked by TypeScript's own compiler, and not by a
+/// tool of its framework's that wraps it (`vue-tsc`, `svelte-check`), for
+/// which `tsc` alone fails what the package's own check passes.
+fn tsc_commands(script: &str) -> Vec<Vec<&str>> {
+    script
+        .split(|c: char| SEPARATORS.contains(c))
+        .filter_map(|command| {
+            let mut words = command.split_whitespace();
+            (words.next() == Some("tsc")).then(|| words.collect())
+        })
+        .collect()
 }
 
-/// A package that depends on TypeScript itself, holds a `tsconfig.json`
-/// and runs `tsc` in a script is a project, which `tsc --build --force`
-/// compiles with the TypeScript of the package's own installation,
-/// checking it and writing what it emits. `--force` builds every project
-/// whatever build information the repository holds: the worker dates
-/// every file alike, and `tsc --build` takes a project whose
-/// `.tsbuildinfo` is no older than its sources for built, checking
-/// nothing. TypeScript reads what its configuration leads it to
-/// (`extends`, `references`, `include`, the types of what is installed),
-/// wherever that is, so the compile is given the whole repository and the
-/// installation, and kept by what it was seen to read. What it leaves is
-/// each directory beneath the package the repository's configuration
-/// files name it to write into.
+/// The `tsc` command the compile follows: the build script's where it
+/// runs one, else that of the first script, by name, that does; none
+/// where no script runs `tsc`.
+fn invocation(package: &Package) -> Option<(&str, Vec<&str>)> {
+    let build = package
+        .scripts
+        .get_key_value("build")
+        .filter(|(_, script)| !tsc_commands(script).is_empty());
+    let (name, script) = build.or_else(|| {
+        package
+            .scripts
+            .iter()
+            .find(|(_, script)| !tsc_commands(script).is_empty())
+    })?;
+    Some((name, tsc_commands(script).swap_remove(0)))
+}
+
+/// The value after an option of `tsc`'s among `words`, by either of its
+/// names: `-p tsconfig.build.json`.
+fn value<'a>(words: &[&'a str], names: &[&str]) -> Option<&'a str> {
+    words
+        .iter()
+        .position(|word| names.contains(word))
+        .and_then(|at| words.get(at + 1).copied())
+}
+
+const HELP: &str = "Run tsc once in the script, once for each configuration, and not watching.";
+
+/// A package that depends on TypeScript itself, holds the configuration
+/// its scripts compile and runs `tsc` in a script is a project, which
+/// `tsc` compiles with the TypeScript of the package's own installation
+/// as the script runs it (`invocation`): its configuration (`-p`,
+/// `--project`, the projects `--build` names, else `tsconfig.json`),
+/// its options, and `--noEmit`, under which it only checks. A build
+/// (`--build`) is forced: the worker dates every file alike, and `tsc
+/// --build` takes a project whose `.tsbuildinfo` is no older than its
+/// sources for built, checking nothing. TypeScript reads what its
+/// configuration leads it to (`extends`, `references`, `include`, the
+/// types of what is installed), wherever that is, so the compile is given
+/// the whole repository and the installation, and kept by what it was
+/// seen to read. What it leaves is each directory beneath the package
+/// that configuration, the projects it references and the command line
+/// name it to write into, unless it emits nothing.
 fn actions(repo: &Repository, root: &str, package: &Package) -> Result<Vec<Action>, Error> {
-    if !runs_tsc(package) {
-        return Ok(Vec::new());
-    }
-    let Some(emitted) = crate::config::emitted(repo, root)? else {
+    let Some((name, words)) = invocation(package) else {
         return Ok(Vec::new());
     };
-    // tsc --build writes its build information beside tsconfig.json where
+    let manifest = repository::join(root, "package.json");
+    let refused =
+        |what: &str, message: &str| Err(Error::not_served(what, message).at(&manifest).help(HELP));
+    if tsc_commands(&package.scripts[name]).len() > 1 {
+        return refused("scripts", "the script runs tsc more than once");
+    }
+    if words.iter().any(|word| ["-w", "--watch"].contains(word)) {
+        return refused("watch", "a compile that watches never ends");
+    }
+    let build = words.iter().any(|word| ["-b", "--build"].contains(word));
+    let project = if build {
+        let at = words
+            .iter()
+            .position(|word| ["-b", "--build"].contains(word));
+        let named: Vec<&str> = words[at.unwrap_or_default() + 1..]
+            .iter()
+            .take_while(|word| !word.starts_with('-'))
+            .copied()
+            .collect();
+        if named.len() > 1 {
+            return refused("projects", "the build names more than one project");
+        }
+        named.first().copied()
+    } else {
+        value(&words, &["-p", "--project"])
+    };
+    let Some(first) = repository::resolve(root, project.unwrap_or("tsconfig.json")) else {
+        return refused(
+            "project",
+            "the configuration tsc compiles is out of the repository",
+        );
+    };
+    let first = if first.ends_with(".json") {
+        first
+    } else {
+        repository::join(&first, "tsconfig.json")
+    };
+    let given: Vec<(&str, &str)> = ["outDir", "declarationDir"]
+        .into_iter()
+        .filter_map(|setting| Some((setting, value(&words, &[&format!("--{setting}")])?)))
+        .collect();
+    let Some(emitted) = crate::config::emitted(repo, root, &first, &given)? else {
+        return Ok(Vec::new());
+    };
+    // tsc writes its build information beside the configuration where
     // nothing names a directory for it: over a file of the repository,
     // which an action may not write, where one is there from a build
     // elsewhere.
-    let written = repository::join(root, "tsconfig.tsbuildinfo");
-    if repo.read(&written)?.is_some() {
+    let information = format!("{}.tsbuildinfo", first.trim_end_matches(".json"));
+    if repo.read(&information)?.is_some() {
         return Err(Error::not_served(
             "build-information",
-            "the package holds build information tsc --build would write over",
+            "the package holds build information tsc would write over",
         )
-        .at(&written)
-        .help("Remove tsconfig.tsbuildinfo, or name it in .frontseatignore: it is a build's, never the source's."));
+        .at(&information)
+        .help("Remove the .tsbuildinfo file, or name it in .frontseatignore: it is a build's, never the source's."));
     }
-    let build = javascript::exec("tsc", ["--build", "--force"]);
-    let compile = emitted.into_iter().fold(
-        javascript::observed(kinds::COMPILE, build, package),
-        |action, place| action.output(Output::optional(place)),
-    );
+    let mut arguments: Vec<String> = words.iter().map(|word| word.to_string()).collect();
+    if build {
+        arguments.push("--force".into());
+    }
+    let checks = words.contains(&"--noEmit");
+    let compile = javascript::observed(kinds::COMPILE, javascript::exec("tsc", arguments), package);
+    let compile = if checks {
+        compile
+    } else {
+        emitted.into_iter().fold(compile, |action, place| {
+            action.output(Output::optional(place))
+        })
+    };
     Ok(vec![compile])
 }
 
@@ -70,8 +155,14 @@ mod tests {
     use frontseat_plugin::prelude::*;
     use frontseat_plugin_test::{Files, TestHost, TestPlugin};
 
-    const PACKAGE: &str =
-        r#"{"name":"web","scripts":{"build":"tsc"},"devDependencies":{"typescript":"7.0.2"}}"#;
+    const PACKAGE: &str = r#"{"name":"web","scripts":{"build":"tsc --build"},"devDependencies":{"typescript":"7.0.2"}}"#;
+
+    fn scripted(scripts: &str) -> Files {
+        package("{}").with(
+            "app/package.json",
+            format!(r#"{{"name":"web","scripts":{{{scripts}}},"devDependencies":{{"typescript":"7.0.2"}}}}"#),
+        )
+    }
 
     fn compile(files: Files) -> Action {
         let plugin = TestPlugin::new(crate::served());
@@ -160,8 +251,9 @@ mod tests {
     /// the file that sets it, the nearest of an extends chain winning, a
     /// later base over an earlier one, `${configDir}` the referencing
     /// file's directory, and through the projects it references; a place
-    /// out of the package, in its installation, or beneath another is not
-    /// kept twice; a base from a package is TypeScript's alone.
+    /// beneath another is not kept twice; a base from a package is
+    /// TypeScript's alone, and a project referenced in another package
+    /// that package's.
     #[test]
     fn what_tsc_writes_is_kept_where_the_repositorys_configuration_names_it() {
         assert_eq!(
@@ -184,7 +276,6 @@ mod tests {
             )),
             ["out/"]
         );
-        assert!(outputs(based(r#"{"compilerOptions":{"outDir":"dist"}}"#)).is_empty());
         let several = package(r#"{"extends":["./a.json","./b.json"]}"#)
             .with("app/a.json", r#"{"compilerOptions":{"outDir":"a"}}"#)
             .with("app/b.json", r#"{"compilerOptions":{"outDir":"b"}}"#);
@@ -205,15 +296,105 @@ mod tests {
             r#"{"compilerOptions":{"outDir":"../out-tsc"}}"#,
         );
         assert_eq!(outputs(referenced), ["dist/", "out-tsc/"]);
-        for elsewhere in ["../dist", "node_modules/.tmp", "."] {
-            let config = format!(r#"{{"compilerOptions":{{"outDir":"{elsewhere}"}}}}"#);
-            assert!(outputs(package(&config)).is_empty(), "{elsewhere}");
-        }
+        let sibling = package(r#"{"references":[{"path":"../lib"}]}"#).with(
+            "lib/tsconfig.json",
+            r#"{"compilerOptions":{"outDir":"dist"}}"#,
+        );
+        assert!(outputs(sibling).is_empty(), "another package's project");
         let cycle = package(r#"{"references":[{"path":"./b.json"}]}"#).with(
             "app/b.json",
             r#"{"references":[{"path":"./tsconfig.json"}],"compilerOptions":{"outDir":"b"}}"#,
         );
         assert_eq!(outputs(cycle), ["b/"]);
+    }
+
+    /// The compile follows the script's tsc command: its configuration
+    /// (-p, --project, the project --build names), its options, the
+    /// command line's outDir over the configuration's, and --noEmit, under
+    /// which it only checks and leaves nothing; the build script's over
+    /// another script's, else the first script's by name; forced only
+    /// where it builds. The controls: a configuration no command names is
+    /// not what is kept, and a script that emits keeps what it writes.
+    #[test]
+    fn the_compile_follows_the_scripts_tsc_command() {
+        let built = || {
+            scripted(r#""build":"tsc -p tsconfig.build.json","typecheck":"tsc --noEmit""#).with(
+                "app/tsconfig.build.json",
+                r#"{"compilerOptions":{"outDir":"build"}}"#,
+            )
+        };
+        let followed = compile(built().with(
+            "app/tsconfig.json",
+            r#"{"compilerOptions":{"outDir":"dist"}}"#,
+        ));
+        assert_eq!(
+            followed.command.as_ref().unwrap().arguments[4..],
+            ["tsc", "-p", "tsconfig.build.json"]
+        );
+        let kept: Vec<&str> = followed
+            .outputs
+            .iter()
+            .map(|output| output.path.as_str())
+            .collect();
+        assert_eq!(kept, ["build/"]);
+        let checked = compile(scripted(r#""typecheck":"tsc --noEmit""#).with(
+            "app/tsconfig.json",
+            r#"{"compilerOptions":{"outDir":"dist"}}"#,
+        ));
+        assert_eq!(
+            checked.command.as_ref().unwrap().arguments[4..],
+            ["tsc", "--noEmit"]
+        );
+        assert!(checked.outputs.is_empty());
+        let given = compile(scripted(r#""build":"tsc --outDir lib""#));
+        let kept: Vec<&str> = given
+            .outputs
+            .iter()
+            .map(|output| output.path.as_str())
+            .collect();
+        assert_eq!(kept, ["lib/"]);
+        let project = compile(scripted(r#""build":"tsc -b packages/core""#).with(
+            "app/packages/core/tsconfig.json",
+            r#"{"compilerOptions":{"outDir":"out"}}"#,
+        ));
+        assert_eq!(
+            project.command.as_ref().unwrap().arguments[4..],
+            ["tsc", "-b", "packages/core", "--force"]
+        );
+        let kept: Vec<&str> = project
+            .outputs
+            .iter()
+            .map(|output| output.path.as_str())
+            .collect();
+        assert_eq!(kept, ["packages/core/out/"]);
+    }
+
+    /// A configuration of the package's own that writes out of the
+    /// package, into its installation or at its own directory, which no
+    /// output of the package's keeps, and a command line that does, are
+    /// refused by name; so are a script that runs tsc twice, one that
+    /// watches and a build of several projects at once. The control: the
+    /// same written beneath the package.
+    #[test]
+    fn what_tsc_writes_where_it_is_not_kept_is_refused_by_name() {
+        let plugin = TestPlugin::new(crate::served());
+        let context = plugin.context(Profile::Development);
+        let analyze = |files: Files| plugin.analyze(&TestHost::new(files), &context, &["app"]);
+        analyze(package(r#"{"compilerOptions":{"outDir":"dist"}}"#)).answered();
+        for elsewhere in ["../dist", "node_modules/.tmp", "."] {
+            let config = format!(r#"{{"compilerOptions":{{"outDir":"{elsewhere}"}}}}"#);
+            analyze(package(&config)).refused("output-outside-not-served");
+        }
+        analyze(package(r#"{"extends":"../tsconfig.base"}"#).with(
+            "tsconfig.base.json",
+            r#"{"compilerOptions":{"outDir":"dist"}}"#,
+        ))
+        .refused("output-outside-not-served");
+        analyze(scripted(r#""build":"tsc --outDir ../out""#)).refused("output-outside-not-served");
+        analyze(scripted(r#""build":"tsc -p a.json && tsc -p b.json""#))
+            .refused("scripts-not-served");
+        analyze(scripted(r#""build":"tsc --watch""#)).refused("watch-not-served");
+        analyze(scripted(r#""build":"tsc -b a b""#)).refused("projects-not-served");
     }
 
     /// A configuration that is no JSON TypeScript reads is refused by

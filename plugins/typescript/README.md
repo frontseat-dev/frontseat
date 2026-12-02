@@ -1,7 +1,7 @@
 # TypeScript
 
-The `typescript` plugin compiles a package's TypeScript as `tsc --build`
-compiles it, with the TypeScript the package's own installation holds.
+The `typescript` plugin compiles a package's TypeScript as its script runs
+`tsc`, with the TypeScript the package's own installation holds.
 Node is a mise tool; TypeScript comes from the package's lock, installed by
 a package-manager plugin (`npm`, or `yarn` for a workspace's root).
 
@@ -21,15 +21,19 @@ and is no project of this plugin's. Its one action is:
 
 | Action | What it does |
 |---|---|
-| `//web:typescript.compile` | `npm exec --offline -- tsc --build --force`: checks the package and writes what it emits, as `tsc --build` does |
+| `//web:typescript.compile` | `npm exec --offline -- tsc <the script's arguments>`: checks the package and writes what it emits, as the script's `tsc` does |
 
-`tsc --build` builds `tsconfig.json` and every project it references, so a
-solution file of `"files": []` and `references`, as Vite's templates write,
-is built whole. It fails where TypeScript finds an error, as it does
-anywhere. `--force` builds every project whatever build information is
-there: the worker dates every file alike, and `tsc --build` takes a
-project whose `.tsbuildinfo` is no older than its sources for built,
-checking nothing.
+The compile follows the `tsc` command of the build script where it runs
+one, else of the first script, by name, that does: its configuration (`-p`,
+`--project`, the project `--build` names, else `tsconfig.json`), its
+options, and `--noEmit`, under which it only checks and leaves nothing. A
+build (`-b`, `--build`) builds the configuration and every project it
+references, so a solution file of `"files": []` and `references`, as Vite's
+templates write, is built whole, and is given `--force`, which builds every
+project whatever build information is there: the worker dates every file
+alike, and `tsc --build` takes a project whose `.tsbuildinfo` is no older
+than its sources for built, checking nothing. It fails where TypeScript
+finds an error, as it does anywhere.
 
 ## What it reads
 
@@ -46,17 +50,18 @@ in `.config/`): what a tool would read there it does not find.
 
 ## What it keeps
 
-What `tsc` writes into is kept where the repository's configuration files
-name it: `outDir` and `declarationDir` of `tsconfig.json` and of each
-configuration it references, each as the nearest file of its `extends`
+What `tsc` writes into is kept where the command line and the repository's
+configuration files name it: `--outDir` and `--declarationDir` of the
+command, over `outDir` and `declarationDir` of the configuration it
+compiles, and those of each configuration it references, each as the nearest file of its `extends`
 chain that sets it says, resolved as TypeScript resolves it (relative to
 that file, or to the referencing one's directory where it begins
 `${configDir}`). Each is an optional output: TypeScript writes nothing
 where a configuration says `noEmit`. A directory a base from a package
-alone names, one outside the package or in its `node_modules`, and what
-TypeScript emits beside the sources where nothing names a directory, are
-written and not kept; the compile passes or fails all the same, as `tsc`
-does.
+alone names, one a referenced project of another package names (that
+package's), and what TypeScript emits beside the sources where nothing
+names a directory, are written and not kept; the compile passes or fails
+all the same, as `tsc` does.
 
 ## What is refused
 
@@ -65,9 +70,15 @@ JSON TypeScript reads (comments and trailing commas are read) is refused as
 `invalid-json`; a package whose compile is read through more than 256
 configuration files, or a chain of `extends` longer than 64, as one that
 extends itself is, as
-`configurations-not-served`; and a `tsconfig.tsbuildinfo` beside the
-package's `tsconfig.json`, which a build elsewhere left and `tsc --build`
-would write over, as `build-information-not-served`: remove it, or name it
+`configurations-not-served`; a configuration of the package's own, or the
+command line, that writes out of the package, at its own directory or into
+its `node_modules`, where nothing written is kept, as
+`output-outside-not-served`; a script that runs `tsc` more than once
+(`scripts-not-served`), one that watches (`watch-not-served`), and a build
+of several projects at once (`projects-not-served`); and build information
+beside the configuration compiled (`tsconfig.tsbuildinfo` beside
+`tsconfig.json`), which a build elsewhere left and `tsc` would write over,
+as `build-information-not-served`: remove it, or name it
 in `.frontseatignore`. Build information a build elsewhere left beside a
 referenced configuration is not looked for, and fails the compile as tsc
 fails to write it. A UTF-8 byte-order mark before a configuration is
