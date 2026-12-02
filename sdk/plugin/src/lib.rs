@@ -93,6 +93,7 @@ pub mod prelude;
 pub mod python;
 pub mod repository;
 pub mod suite;
+pub mod tool_version;
 pub use contract::{Description, Error, Plan, Plugin, PluginOption, Printed, Value};
 pub use repository::{Evaluation, Host, Repository};
 

@@ -1,6 +1,7 @@
 use crate::manifest::Manifest;
 use frontseat_plugin::prelude::*;
 use frontseat_plugin::repository::{beneath, join, literal};
+use frontseat_plugin::tool_version::Release;
 
 pub(crate) struct UvPlugin;
 
@@ -45,7 +46,7 @@ impl Plugin for UvPlugin {
         // as is a pin that says no one release, which may be either.
         if by_path {
             let help = "Pin uv at an exact version, 0.8.14 or later, in mise.toml.";
-            match release(uv) {
+            match Release::exact(uv) {
                 None => {
                     return Err(Error::invalid(
                         "inexact-uv",
@@ -124,34 +125,11 @@ impl Plugin for UvPlugin {
     }
 }
 
-/// The release a pin of uv names, and whether it is a pre-release of
-/// it: three numbers, then a pre-release (`0.9.0rc1`, `0.9.0-rc.1`) or
-/// a build (`+…`). A pin of fewer numbers (`0.8`) or of none (`latest`)
-/// names no one release, and is None.
-fn release(version: &str) -> Option<((u64, u64, u64), bool)> {
-    let at = version
-        .find(|c: char| !c.is_ascii_digit() && c != '.')
-        .unwrap_or(version.len());
-    let (core, rest) = version.split_at(at);
-    let parts = core
-        .split('.')
-        .map(str::parse)
-        .collect::<Result<Vec<u64>, _>>()
-        .ok()?;
-    let [major, minor, patch] = parts[..] else {
-        return None;
-    };
-    Some((
-        (major, minor, patch),
-        !rest.is_empty() && !rest.starts_with('+'),
-    ))
-}
-
 /// Whether a uv of a release has `--no-install-local`, which leaves out
 /// of a sync every package it takes from a path: 0.8.14 and later
 /// (astral-sh/uv#15328). A pre-release comes before its release.
-fn leaves_out_local((release, pre): ((u64, u64, u64), bool)) -> bool {
-    release > (0, 8, 14) || (release == (0, 8, 14) && !pre)
+fn leaves_out_local(release: Release) -> bool {
+    release.at_least(0, 8, 14)
 }
 
 #[cfg(test)]
