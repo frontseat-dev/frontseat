@@ -479,12 +479,17 @@ func (runner Runner) together(ctx context.Context, handed []schedule.Handed) (to
 	// The grid holds a place whole and puts nothing inside it: what is
 	// left within another place, and not held by it, is said by who left
 	// each, never left for the grid to refuse.
+	// Where several are, the first by its place is said.
+	var within []string
 	for at := range together {
-		for above := path.Dir(at); above != "." && above != "/"; above = path.Dir(above) {
-			if _, held := together[above]; held {
-				return nil, fmt.Sprintf("%s left %s, and what %s left is put within it at %s, inside a place held whole", origin[above], above, origin[at], at), nil
-			}
+		if _, inside := heldWithin(together, at); inside {
+			within = append(within, at)
 		}
+	}
+	if len(within) > 0 {
+		sort.Strings(within)
+		above, _ := heldWithin(together, within[0])
+		return nil, fmt.Sprintf("%s left %s, and what %s left is put within it at %s, inside a place held whole", origin[above], above, origin[within[0]], within[0]), nil
 	}
 	return together, "", nil
 }
@@ -701,6 +706,17 @@ func (runner Runner) deliver(ctx context.Context, events Events, snapshot *sourc
 	result.Duration = durationpb.New(time.Since(started))
 	events.Finished(result)
 	return result.GetOutcome(), nil, err
+}
+
+// heldWithin is the nearest place above at that together holds, and
+// whether there is one.
+func heldWithin(together map[string]exec.Held, at string) (string, bool) {
+	for above := path.Dir(at); above != "." && above != "/"; above = path.Dir(above) {
+		if _, held := together[above]; held {
+			return above, true
+		}
+	}
+	return "", false
 }
 
 // heldAbove reports whether a directory above at is a place the action

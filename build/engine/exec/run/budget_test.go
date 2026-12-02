@@ -91,3 +91,34 @@ func BenchmarkSelected(b *testing.B) {
 func TestBudgetOfWhatAnActionIsHanded(t *testing.T) {
 	testbudget.Hold(t, testbudget.Budget{Time: 180 * time.Microsecond, Allocs: 4}, BenchmarkSelected)
 }
+
+// BenchmarkTogether is what one action is handed put together, where
+// four hundred fetches each left a place of its own and four hundred
+// builds each left a place and one beneath it, which the place above
+// holds: it runs before every action is staged, on every build.
+func BenchmarkTogether(b *testing.B) {
+	const many = 400
+	handed := make([]schedule.Handed, 0, 2*many)
+	for i := range many {
+		handed = append(handed,
+			schedule.Handed{From: model.Label{Path: "lab", Plugin: "go", Name: fmt.Sprintf("fetch/x.com/m%04d@v1", i)}, Left: map[string]exec.Held{fmt.Sprintf(".frontseat/home/go/pkg/mod/x.com/m%04d@v1", i): {}}},
+			schedule.Handed{From: model.Label{Path: fmt.Sprintf("web/p%04d", i), Plugin: "tsdown", Name: "compile"}, Left: map[string]exec.Held{fmt.Sprintf("web/p%04d/dist", i): {Directory: true}, fmt.Sprintf("web/p%04d/dist/types", i): {Directory: true}}},
+		)
+	}
+	runner := Runner{Answers: &exec.Remembering{}}
+	for b.Loop() {
+		if got, clash, err := runner.together(b.Context(), handed); err != nil || clash != "" || len(got) != 2*many {
+			b.Fatalf("handed %d, %q, %v", len(got), clash, err)
+		}
+	}
+}
+
+// Measured 2026-12-02 on an Apple M4 Max, three runs of `go test -run
+// '^$' -bench '^BenchmarkTogether$' -benchmem ./exec/run/` in
+// build/engine: 488 to 496 us and 62 allocations for twelve hundred
+// places, of which the look for a place within another is about 100 us
+// and no allocation (390 us without it). The time allowed is ten times
+// what was measured, the allocations a tenth more.
+func TestBudgetOfPuttingTogetherWhatAnActionIsHanded(t *testing.T) {
+	testbudget.Hold(t, testbudget.Budget{Time: 5 * time.Millisecond, Allocs: 69}, BenchmarkTogether)
+}
