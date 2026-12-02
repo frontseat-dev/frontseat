@@ -705,6 +705,27 @@ mod tests {
         );
     }
 
+    /// The build of a package at the repository's root whose build runs
+    /// `script`, beside the scripts `lib`, which runs tsc, and `foo`.
+    fn running(script: &str) -> Result<Option<Build>, crate::Error> {
+        read(
+            "",
+            &format!(r#""build":"{script}","lib":"tsc -p lib","foo":"x""#),
+            None,
+            Vec::new(),
+            &[],
+        )
+    }
+
+    /// Whether the build that runs `script` is read through `lib`.
+    fn follows(script: &str) -> bool {
+        !running(script)
+            .unwrap()
+            .unwrap()
+            .values("tsc", &["-p"], false)
+            .is_empty()
+    }
+
     /// The script a manager runs is read where an option before it might
     /// take it as its value only where no word it might be names a script
     /// of the package; where one does, which it runs is refused by name.
@@ -713,27 +734,11 @@ mod tests {
     #[test]
     fn a_script_a_manager_may_take_for_an_options_value_is_refused_by_name() {
         for script in ["npm run --loglevel warn lib", "pnpm --reporter silent lib"] {
-            let refused = read(
-                "",
-                &format!(r#""build":"{script}","lib":"tsc -p lib","foo":"x""#),
-                None,
-                Vec::new(),
-                &[],
-            )
-            .unwrap_err();
+            let refused = running(script).unwrap_err();
             assert_eq!(refused.reason, "build-arguments-not-served", "{script}");
         }
         for script in ["pnpm run lib", "npm run --silent lib", "yarn lib"] {
-            let read = read(
-                "",
-                &format!(r#""build":"{script}","lib":"tsc -p lib""#),
-                None,
-                Vec::new(),
-                &[],
-            )
-            .unwrap()
-            .unwrap();
-            assert!(!read.values("tsc", &["-p"], false).is_empty(), "{script}");
+            assert!(follows(script), "{script}");
         }
     }
 
@@ -768,14 +773,7 @@ mod tests {
             ("pnpm run lib --outDir x", "build-arguments-not-served"),
             ("yarn lib extra", "build-arguments-not-served"),
         ] {
-            let refused = read(
-                "",
-                &format!(r#""build":"{script}","lib":"tsc -p lib","foo":"x""#),
-                None,
-                Vec::new(),
-                &[],
-            )
-            .unwrap_err();
+            let refused = running(script).unwrap_err();
             assert_eq!(refused.reason, reason, "{script}");
         }
         for (script, followed) in [
@@ -786,20 +784,7 @@ mod tests {
             ("yarn lib", true),
             ("pnpm exec tsc --outDir x", false),
         ] {
-            let read = read(
-                "",
-                &format!(r#""build":"{script}","lib":"tsc -p lib""#),
-                None,
-                Vec::new(),
-                &[],
-            )
-            .unwrap()
-            .unwrap();
-            assert_eq!(
-                !read.values("tsc", &["-p"], false).is_empty(),
-                followed,
-                "{script}"
-            );
+            assert_eq!(follows(script), followed, "{script}");
         }
     }
 }
