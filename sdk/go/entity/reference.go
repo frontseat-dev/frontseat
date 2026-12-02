@@ -113,18 +113,37 @@ func (r Ref) String() string {
 	return r.Kind + ":" + r.Namespace + "/" + r.Name
 }
 
-// Short is the reference as a person reads it on a line: a component's
-// kind and the default namespace are left out, and anything else is
-// said, so that a system and a component of one name are two.
+// Short is the reference as a person reads it on a line, and types it
+// again: the default namespace is left out, and so is a component's
+// kind where no namespace is said; anything else is said, so that a
+// system and a component of one name are two. A namespace is said with
+// the kind, "component:frontseat/gateway", since "frontseat/gateway"
+// is read as a path by whatever takes a target.
 func (r Ref) Short() string {
 	short := r
-	if short.Kind == KindComponent {
-		short.Kind = ""
-	}
 	if short.Namespace == NamespaceDefault {
 		short.Namespace = ""
 	}
+	if short.Kind == KindComponent && short.Namespace == "" {
+		short.Kind = ""
+	}
 	return Pattern(short).String()
+}
+
+// Among is the reference as a line says it to whoever types it again
+// where these entities are held: the shortest that finds it alone among
+// them (Pattern.Find), its name where it is a component, else its kind
+// and name, else the whole of it, so that a name two namespaces hold
+// is said of each in full.
+func (r Ref) Among(held []Ref) string {
+	named := Pattern{Kind: r.Kind, Name: r.Name}
+	if one, found, err := named.Find(held); err != nil || !found || one != r {
+		return r.String()
+	}
+	if r.Kind == KindComponent {
+		return r.Name
+	}
+	return named.String()
 }
 
 // MarshalText writes the reference in full, for a file that holds one.

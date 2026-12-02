@@ -76,6 +76,9 @@ program to read.`,
 		}
 		g := graphOf(entities, projects)
 		var answer plain.Answer
+		for _, e := range entities {
+			answer.Held = append(answer.Held, entity.FromProto(e.GetRef()))
+		}
 		switch {
 		case queryWhy != "":
 			// Which commit each repository stands at the daemon says of
