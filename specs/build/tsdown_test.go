@@ -52,19 +52,34 @@ func TestAPackageIsBundledAsTsdownBundlesItAndKeptByWhatItsConfigurationRead(t *
 func TestAPackageIsBundledAsItsBuildScriptRunsTsdownWhereItsArgumentsSay(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
-	for _, c := range []struct{ name, script, place string }{
+	for _, c := range []struct {
+		name, script, place, file string
+		// named: no configuration, the entry the script names alone.
+		named bool
+	}{
 		// The control: no argument says where, tsdown writes dist/.
-		{"the default", "tsdown --minify", "dist"},
+		{"the default", "tsdown --minify", "dist", "index.mjs", false},
 		// An argument the build script gives, which no configuration says.
-		{"an output directory the script names", "tsdown --minify -d lib", "lib"},
+		{"an output directory the script names", "tsdown --minify -d lib", "lib", "index.mjs", false},
+		// The entry the script names, with no configuration and no
+		// src/index.ts that tsdown would take without one.
+		{"an entry the script names", "tsdown src/cli.ts -d lib", "lib", "cli.mjs", true},
+		// Entries the script names by a glob it quotes, for tsdown to read.
+		{"entries a quoted glob names", "tsdown 'src/*.ts' --out-dir lib", "lib", "cli.mjs", true},
 	} {
 		workspace := spec.npmWorkspace("npm: {}, tsdown: {}, backstage: {}", "tsdown")
 		manifest := workspace.file("web/package.json")
 		workspace.write("web/package.json", strings.Replace(manifest, `"private": true,`, `"private": true,`+"\n  \"scripts\": {\"build\": \""+c.script+"\"},", 1))
-		workspace.write("web/src/index.ts", workspace.file("web/src/index.ts")+"\n// "+nonce(spec)+"\n")
+		source := workspace.file("web/src/index.ts") + "\n// " + nonce(spec) + "\n"
+		if c.named {
+			workspace.remove("web/tsdown.config.ts").remove("web/src/index.ts")
+			workspace.write("web/src/cli.ts", source)
+		} else {
+			workspace.write("web/src/index.ts", source)
+		}
 		// What reads the compile: the Component's own action, which
 		// fails where the bundle tsdown wrote is not where it is given.
-		workspace.write("web/catalog-info.yaml", "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata: {name: web}\nspec:\n  type: service\n  lifecycle: production\n  owner: team\n  frontseat:\n    actions:\n      bundled:\n        command: [node, -e, \"require('node:fs').accessSync('"+c.place+"/index.mjs')\"]\n        tools: [node]\n        inputs: [\":tsdown.compile\"]\n")
+		workspace.write("web/catalog-info.yaml", "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata: {name: web}\nspec:\n  type: service\n  lifecycle: production\n  owner: team\n  frontseat:\n    actions:\n      bundled:\n        command: [node, -e, \"require('node:fs').accessSync('"+c.place+"/"+c.file+"')\"]\n        tools: [node]\n        inputs: [\":tsdown.compile\"]\n")
 		const bundled = "//web:custom.bundled"
 		built := workspace.build(of(bundled))
 		spec.Expect(built.says()).To(BeEmpty(), c.name)

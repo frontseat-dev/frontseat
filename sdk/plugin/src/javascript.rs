@@ -5,6 +5,8 @@ use crate::{Coordinate, Error};
 use serde::{de::IgnoredAny, Deserialize};
 use std::collections::BTreeMap;
 
+pub mod script;
+
 /// What a plugin that reads JavaScript packages is, by its name: one
 /// interested in each `package.json`, and in none of what a package
 /// manager installed.
@@ -912,6 +914,44 @@ impl Package {
             }
         }
         Ok(())
+    }
+
+    /// The command of the package's build script that runs `program`, as
+    /// [`script::commands`] reads it, where the script names `program`
+    /// ([`script::mentions`]); none where it has no build script or names
+    /// no `program`. One that names it and is not one command of it,
+    /// through whatever wraps it (`tsdown && cp`, `tsdown | tee`), is
+    /// refused by name (`build-script-not-served`), since what it runs
+    /// beside it may write what nothing keeps, and so is a hook npm runs
+    /// around it ([`Package::unhooked`]); `help` says what to write.
+    pub fn build_command(
+        &self,
+        manifest: &str,
+        program: &str,
+        help: &str,
+    ) -> Result<Option<script::Run>, Error> {
+        let Some(build) = self.scripts.get("build") else {
+            return Ok(None);
+        };
+        if !script::mentions(build, program) {
+            return Ok(None);
+        }
+        let refused = |message: String| {
+            Err(Error::not_served("build-script", message)
+                .at(manifest)
+                .help(help))
+        };
+        let mut commands = match script::commands(build) {
+            Ok(commands) => commands,
+            Err(why) => return refused(format!("the build script holds {why}")),
+        };
+        if commands.len() != 1 || commands[0].program != program {
+            return refused(format!(
+                "the build script is more than one {program} command"
+            ));
+        }
+        self.unhooked(manifest, "build", help)?;
+        Ok(commands.pop())
     }
 
     /// A dependency declared directly by the native package manifest.
