@@ -3,6 +3,8 @@ use frontseat_plugin::kinds;
 use frontseat_plugin::prelude::*;
 use frontseat_plugin::repository::join;
 
+use crate::cli;
+
 /// The plugin: a package built by `vite build` and tested by Vitest.
 pub(crate) const VITE: Runner = Runner {
     name: "vite",
@@ -60,24 +62,18 @@ const BUILD_HELP: &str = "Say in Vite's configuration what Vite builds and where
 /// from the build.
 const OUT_DIR: [&str; 1] = ["--outDir"];
 
-/// The options of Vite's command line that change what `vite build`
-/// writes as no path says (`packages/vite/src/node/cli.ts`, 8.4): another
-/// configuration, and every environment built.
-const UNREAD: [&str; 3] = ["-c", "--config", "--app"];
-
-/// The option of Vite's command line that names a mode, which the
-/// evaluation resolves the configuration in.
-const MODE: [&str; 2] = ["-m", "--mode"];
-
 /// The build of a package whose build runs Vite, as Analyze and Plan read
-/// it, with the mode it gives `vite build`, if any: refused by name where
-/// a command of it that runs Vite watches or serves (the dev server, `vite`
-/// alone or `vite dev`, and `vite preview`, which never end), gives Vite
-/// an option that changes what it writes as no path says (`UNREAD`),
-/// several modes, or a server entry (`--ssr`) and no `--outDir`, since
-/// where that writes is not what the configuration says. A mode it gives
-/// is handed to the evaluation, which resolves the configuration in it,
-/// as `vite build` does.
+/// it, with the mode it gives `vite build`, if any, each command that
+/// runs Vite read as Vite's command line reads it (`cli`): refused by name
+/// where one watches or serves (the dev server, `vite` alone or `vite
+/// dev`, and `vite preview`, which never end), gives Vite `--`, after
+/// which its command line reads nothing, a root, help, an option that
+/// changes what it writes as no path says (`UNREAD`) or one Vite reads by
+/// a name the build's other readers do not (`--out-dir`), several modes,
+/// a mode the shell expands, or a server entry (`--ssr`) and no
+/// `--outDir`, since where that writes is not what the configuration
+/// says. A mode it gives is handed to the evaluation, which resolves the
+/// configuration in it, as `vite build` does.
 fn vite_build(
     repo: &Repository,
     root: &str,
@@ -87,123 +83,85 @@ fn vite_build(
     let Some(build) = Build::of(repo, root, package)?.filter(|build| build.runs("vite")) else {
         return Ok(None);
     };
-    let commands: Vec<(Option<&str>, Option<&str>)> = build
+    let unread = |option: &str| javascript::unread_option(manifest, ("Vite", option), BUILD_HELP);
+    // An option the build's readers know by another name (`--outDir`),
+    // as Vite reads it by this one.
+    if let Some((written, _)) = build
         .given("vite")
         .into_iter()
-        .map(|words| (command(words), mode(words)))
-        .collect();
-    let serves = commands.iter().any(|(command, _)| {
-        command.is_none_or(|command| ["dev", "serve", "preview"].contains(&command))
-    });
-    if build.watches("vite") || serves {
-        return Err(javascript::not_served(
-            "watch",
-            manifest,
-            "a build that watches, or serves, never ends",
-            BUILD_HELP,
-        ));
+        .flatten()
+        .filter_map(|word| word.strip_prefix("--"))
+        .map(|word| word.split_once('=').map_or(word, |(name, _)| name))
+        .map(|name| (name, cli::camelcase(name)))
+        .find(|(name, camel)| {
+            *name != camel && KNOWN.contains(&camel.split('.').next().unwrap_or_default())
+        })
+    {
+        return Err(unread(&format!("--{written}")));
     }
-    // Refuses a mode the shell expands, by name.
-    build.paths(("vite", &MODE, false), (manifest, "Vite"))?;
+    let mut modes = Vec::new();
+    let mut ssr = false;
+    for words in build.given("vite") {
+        let options = match cli::read(words) {
+            None => return Err(unread("--")),
+            Some(cli::Vite::Serves) => return Err(never_ends(manifest)),
+            Some(cli::Vite::Other) => continue,
+            Some(cli::Vite::Build { args, options }) => {
+                if let Some(root) = args.first() {
+                    return Err(unread(root));
+                }
+                options
+            }
+        };
+        let mut mode = None;
+        for (name, given) in &options {
+            match (name.as_str(), given) {
+                ("w" | "watch", cli::Given::Flag(true)) => return Err(never_ends(manifest)),
+                ("h" | "help", cli::Given::Flag(true)) => return Err(unread("--help")),
+                ("c" | "config", _) => return Err(unread("--config")),
+                ("app", cli::Given::Flag(true)) => return Err(unread("--app")),
+                ("m" | "mode", cli::Given::Word(word))
+                    if mode.is_none() && !word.contains('$') && !word.starts_with('~') =>
+                {
+                    mode = Some(*word);
+                }
+                ("m" | "mode", _) => return Err(unread("--mode")),
+                ("ssr", cli::Given::Flag(true) | cli::Given::Word(_)) => ssr = true,
+                _ => {}
+            }
+        }
+        modes.push(mode);
+    }
     // A vite build that names no mode builds in production.
-    let mut modes: Vec<&str> = commands
+    let mut built: Vec<&str> = modes
         .iter()
-        .filter(|(command, _)| *command == Some("build"))
-        .map(|(_, mode)| mode.unwrap_or("production"))
+        .map(|mode| mode.unwrap_or("production"))
         .collect();
-    modes.sort_unstable();
-    modes.dedup();
-    let unread = build
-        .gives("vite", &UNREAD)
-        .or_else(|| (modes.len() > 1).then_some("--mode"))
-        .or_else(|| {
-            build
-                .values("vite", &OUT_DIR, false)
-                .is_empty()
-                .then(|| build.gives("vite", &["--ssr"]))
-                .flatten()
-        });
-    if let Some(option) = unread {
-        return Err(javascript::unread_option(
-            manifest,
-            ("Vite", option),
-            BUILD_HELP,
-        ));
+    built.sort_unstable();
+    built.dedup();
+    if built.len() > 1 {
+        return Err(unread("--mode"));
     }
-    // The mode a command named, where one did: production is Vite's own.
-    let mode = commands
-        .iter()
-        .find_map(|(_, mode)| *mode)
-        .map(str::to_string);
+    if ssr && build.values("vite", &OUT_DIR, false).is_empty() {
+        return Err(unread("--ssr"));
+    }
+    // The mode a build named, where one did: production is Vite's own.
+    let mode = modes.into_iter().flatten().next().map(str::to_string);
     Ok(Some((build, mode)))
 }
 
-/// The options of Vite's command line that take a value
-/// (`packages/vite/src/node/cli.ts` at v8.4.1, eab6b3bb), each `<value>`
-/// or `[value]`: the global ones, and those of `build`, the dev server
-/// and `preview`, which it reads wherever they are, before the command
-/// too.
-const VALUED: [&str; 25] = [
-    "-c",
-    "--config",
-    "--base",
-    "-l",
-    "--logLevel",
-    "--configLoader",
-    "--profile",
-    "-d",
-    "--debug",
-    "-f",
-    "--filter",
-    "-m",
-    "--mode",
-    "--host",
-    "--port",
-    "--open",
-    "--target",
-    "--outDir",
-    "--assetsDir",
-    "--assetsInlineLimit",
-    "--ssr",
-    "--sourcemap",
-    "--minify",
-    "--manifest",
-    "--ssrManifest",
-];
+/// The options of `vite build` the build's other readers read by their
+/// names as written: where it writes, and what this reads itself.
+const KNOWN: [&str; 6] = ["outDir", "mode", "config", "app", "ssr", "watch"];
 
-/// The command of the words a build gives `vite`, as its command line
-/// reads it: the first that is no option nor an option's value, or the
-/// first after `--`; none for the dev server.
-fn command(words: &[String]) -> Option<&str> {
-    let mut at = 0;
-    while let Some(word) = words.get(at) {
-        if word == "--" {
-            return words.get(at + 1).map(String::as_str);
-        }
-        if !word.starts_with('-') {
-            return Some(word);
-        }
-        at += if VALUED.contains(&word.as_str()) {
-            2
-        } else {
-            1
-        };
-    }
-    None
-}
-
-/// The mode the words a build gives `vite` name (`-m lib`, `--mode=lib`),
-/// where they name one.
-fn mode(words: &[String]) -> Option<&str> {
-    words
-        .iter()
-        .enumerate()
-        .find_map(|(at, word)| match word.split_once('=') {
-            Some((name, value)) if MODE.contains(&name) => Some(value),
-            Some(_) => None,
-            None if MODE.contains(&word.as_str()) => words.get(at + 1).map(String::as_str),
-            None => None,
-        })
+/// The refusal of a build that watches or serves, which never ends.
+fn never_ends(manifest: &str) -> Error {
+    javascript::not_served(
+        "watch",
+        manifest,
+        "a build that watches, or serves, never ends",
+        BUILD_HELP,
+    )
 }
 
 /// The compile of a package whose build runs Vite: that build, as npm
@@ -556,9 +514,6 @@ mod tests {
         assert_eq!(handed, [required]);
     }
 
-    /// What the plan of the package of `files` compiles: its command's
-    /// arguments, and each output with whether it is optional, its
-    /// evaluation having left `said`, at the root /r.
     /// The plan of the package at `app` of `host`, its evaluation having
     /// left `said`, at the root /r.
     fn planned(host: &TestHost, said: &str) -> frontseat_plugin::PlanResponse {
@@ -574,6 +529,9 @@ mod tests {
         plugin.plan(host, &context, "app", &[evaluation]).answered()
     }
 
+    /// What the plan of the package of `files` compiles: its command's
+    /// arguments, and each output with whether it is optional, its
+    /// evaluation having left `said`, at the root /r.
     fn compiled(files: Files, said: &str) -> (Vec<String>, Vec<(String, bool)>) {
         let planned = planned(&TestHost::new(files), said);
         let compile = &planned.actions[0];
@@ -699,7 +657,11 @@ mod tests {
             ("vite build -m=staging", vec!["declared", "staging"]),
             ("vite build", vec!["declared"]),
             ("vite --mode staging build", vec!["declared", "staging"]),
-            ("npm exec vite -- build", vec!["declared"]),
+            ("npx vite build", vec!["declared"]),
+            (
+                "vite --clearScreen false build -dm=lib --no-watch",
+                vec!["declared", "lib"],
+            ),
             (
                 "vite build && vite build --mode production",
                 vec!["declared", "production"],
@@ -763,8 +725,12 @@ mod tests {
             "vite --mode lib build",
             "vite -l info build",
             "vite --debug=vite build",
-            "npm exec vite -- build",
-            "npx vite -- build --outDir out",
+            "vite --clearScreen false build",
+            "vite --clearScreen build",
+            "vite --emptyOutDir build",
+            "vite --bypassLock build",
+            "vite build --no-watch",
+            "npx vite build --outDir out",
         ] {
             analyze(build).answered();
         }
@@ -781,6 +747,36 @@ mod tests {
             ("vite --mode lib", "watch-not-served"),
             ("vite -l info", "watch-not-served"),
             ("vite --debug build", "watch-not-served"),
+            // Options cac reads with build's take the next word where
+            // build does not declare them: the dev server runs.
+            ("vite --force build", "watch-not-served"),
+            ("vite --bypass-lock build", "watch-not-served"),
+            ("vite --cors build", "watch-not-served"),
+            ("vite --strictPort build", "watch-not-served"),
+            ("vite --experimentalBundle build", "watch-not-served"),
+            ("vite -w build", "watch-not-served"),
+            ("vite build -wm lib", "watch-not-served"),
+            // cac takes `--` and what follows out: `vite -- build` serves,
+            // and npm's `--` cannot be told from it.
+            ("vite -- build", "build-arguments-not-served"),
+            ("npm exec vite -- build", "build-arguments-not-served"),
+            (
+                "npm exec vite -- --mode lib build",
+                "build-arguments-not-served",
+            ),
+            (
+                "npx vite -- build --outDir out",
+                "build-arguments-not-served",
+            ),
+            // A root, help, a mode the shell expands or given twice, and
+            // an option Vite reads by a name the build's readers do not.
+            ("vite build sub", "build-arguments-not-served"),
+            ("vite build --help", "build-arguments-not-served"),
+            ("vite build --mode $MODE", "build-arguments-not-served"),
+            ("vite build -m a --mode b", "build-arguments-not-served"),
+            ("vite build --mode", "build-arguments-not-served"),
+            ("vite build --out-dir lib", "build-arguments-not-served"),
+            ("vite build -dc vite.lib.ts", "build-arguments-not-served"),
         ] {
             analyze(build).refused(reason);
         }
