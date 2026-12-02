@@ -109,10 +109,34 @@ func TestATestGivenServicesIsHeldToNoRoot(t *testing.T) {
 	if _, observed := platform[exec.ObserveProperty]; observed || told != "" {
 		t.Errorf("the control: a test given services is staged on %v and told the root %q, want no observe=v1 and no root: two run at once", platform, told)
 	}
+	// A test its plugin says is observed, given services, is run
+	// unobserved: its runner records nothing of what it touches, so it is
+	// kept by all it is given, with no observe=v1 and no root.
 	observed := served("-v")
 	observed.Declared.Observed = true
-	if _, _, _, err := heldAt(t, observed, fixedRoot); err == nil || !strings.Contains(err.Error(), "observed") {
-		t.Errorf("an observed test given services: %v, want it refused by name: its runner records nothing", err)
+	_, platform, told, err = heldAt(t, observed, fixedRoot)
+	if err != nil {
+		t.Fatalf("an observed test given services: %v, want it run unobserved", err)
+	}
+	if _, recorded := platform[exec.ObserveProperty]; recorded || told != "" {
+		t.Errorf("an observed test given services is staged on %v and told the root %q, want no observe=v1 and no root", platform, told)
+	}
+	staged, err := Of(t.Context(), workspace(t, map[string]string{"": "."}, map[string]map[string]string{".": greeting("hello")}), observed, installed(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if staged.Observed {
+		t.Errorf("an observed test given services is staged as observed, want it kept by all it is given")
+	}
+	// The control: the same test given no services is still observed.
+	alone := greetTest("")
+	alone.Declared.Observed = true
+	staged, err = Of(t.Context(), workspace(t, map[string]string{"": "."}, map[string]map[string]string{".": greeting("hello")}), alone, installed(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !staged.Observed || staged.Platform[exec.ObserveProperty] != exec.ObserveVersion {
+		t.Errorf("the control: an observed test given no services is staged observed %v on %v, want observed", staged.Observed, staged.Platform)
 	}
 }
 

@@ -12,7 +12,9 @@
 //! at; a line `where` by one that prints where the evaluation ran, which
 //! it writes after the file; and a line `run <script>` by a compile,
 //! observed and given the whole repository, that runs the script with
-//! `sh -c` and prints and leaves what it printed.
+//! `sh -c` and prints and leaves what it printed; and a line
+//! `test <script>` by a test, observed and given the whole repository,
+//! that runs the script with `sh -c` and passes where it exits 0.
 //!
 //! Its Plan says each project provides itself, `evaluating:<directory>`,
 //! and requires the project of each line `requires <directory>`, whose
@@ -129,9 +131,29 @@ impl Plugin for Evaluating {
                 arguments = vec!["echo".into(), at.into()];
             }
             ["run", ..] => {
-                let script = first.trim_start().trim_start_matches("run").trim();
+                let script = first
+                    .trim_start()
+                    .strip_prefix("run")
+                    .unwrap_or_default()
+                    .trim();
                 arguments = vec!["sh".into(), "-c".into(), script.into()];
                 observed = true;
+            }
+            ["test", ..] => {
+                let script = first
+                    .trim_start()
+                    .strip_prefix("test")
+                    .unwrap_or_default()
+                    .trim();
+                let test = Action::new(kinds::TEST, Command::new(["sh", "-c", script]))
+                    .test()
+                    .inputs([Input::whole_repository()])
+                    .observed();
+                return Ok(Plan {
+                    actions: vec![test],
+                    requires,
+                    provides,
+                });
             }
             _ => {
                 return Ok(Plan {

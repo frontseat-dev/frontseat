@@ -361,17 +361,19 @@ func of(ctx context.Context, snapshot *source.Snapshot, action plan.Action, prov
 	// program, runs where no root is fixed and is never recorded. A test
 	// given services runs in a build directory of its own, two at once,
 	// where the root is no place it has, and is refused where it names it.
+	// Its runner records nothing of what it touches, so one its plugin
+	// says is observed is run unobserved there: kept by all it is given,
+	// the whole repository where it is given that, as a test that is not
+	// observed is.
 	atRoot := provisioner.Root != "" && !network
-	if action.Beside != nil && action.Declared.GetObserved() {
-		return exec.Action{}, fmt.Errorf("%s is observed and a test given services, whose runner records nothing of what it touches: it may not be observed", action.Label)
-	}
+	observed := action.Declared.GetObserved() && action.Beside == nil
 	if action.Beside != nil && namesRoot(provisioner.Root, arguments, environment, within) {
 		return exec.Action{}, fmt.Errorf("%s names the grid's root %s, and is a test given services, which runs in a build directory of its own: it is held to no root", action.Label, provisioner.Root)
 	}
 	switch {
 	case atRoot:
 		platform = provisioner.Recorded()
-	case action.Declared.GetObserved():
+	case observed:
 		platform = exec.Recorded(platform)
 	}
 	staged, err = provisioner.Use(ctx, exec.Action{
@@ -392,7 +394,7 @@ func of(ctx context.Context, snapshot *source.Snapshot, action plan.Action, prov
 		Environment:      environment,
 		Platform:         platform,
 		Fresh:            action.Fresh,
-		Observed:         action.Declared.GetObserved(),
+		Observed:         observed,
 	}, own, action.Declared.GetTools(), network, within)
 	// The confiner is told the root where the action reaches no network
 	// (tools.Provisioner.Use), to run it nowhere else.
