@@ -344,6 +344,39 @@ mod tests {
                 "{read:?}"
             );
         }
+        // A patch, a pnpmfile and a package whose names hold what a
+        // pattern reads (`[`, `*`) are given by their names, and so is
+        // what is copied: each matches itself alone.
+        let named = workspace()
+            .with(
+                "js/pnpm-workspace.yaml",
+                "packages:\n  - packages/*\npatchedDependencies:\n  is-number@7.0.0: fixes/is-number[1].patch\npnpmfile: con*fig/hooks.cjs\n",
+            )
+            .with("js/fixes/is-number[1].patch", "")
+            .with("js/con*fig/hooks.cjs", "module.exports = {}\n")
+            .with(
+                "js/pnpm-lock.yaml",
+                crate::lock::tests::COPIED
+                    .replace("packages/lib", "packages/l[i]b")
+                    .replace("../lib", "../l[i]b"),
+            )
+            .with("js/packages/l[i]b/package.json", r#"{"name":"lib"}"#)
+            .with("js/packages/other/package.json", r#"{"name":"other"}"#);
+        let (_, fetched, installed) = read(named);
+        for file in [
+            "fixes/is-number\\[1\\].patch",
+            "packages/l\\[i\\]b/package.json",
+        ] {
+            assert!(fetched.contains(&file.to_string()), "{fetched:?}");
+        }
+        for file in [
+            "fixes/is-number\\[1\\].patch",
+            "con\\*fig/hooks.cjs",
+            "con\\*fig/**",
+            "packages/l\\[i\\]b/**",
+        ] {
+            assert!(installed.contains(&file.to_string()), "{installed:?}");
+        }
         let (_, fetched, installed) =
             read(workspace().with("js/.npmrc", "auto-install-peers=false\n"));
         assert!(

@@ -55,13 +55,13 @@ pub(super) fn of(install: &Install) -> Vec<Action> {
                 .then(|| "pnpm-workspace.yaml".to_string()),
         )
         .chain(install.npmrc.then(|| ".npmrc".to_string()))
-        .chain(install.patches.iter().cloned())
+        .chain(install.patches.iter().map(String::as_str).map(literal))
         .chain(install.tarballs.iter().map(String::as_str).map(literal))
         .chain(
             install
                 .importers
                 .iter()
-                .map(|importer| join(importer, "package.json")),
+                .map(|importer| join(&literal(importer), "package.json")),
         )
         .map(Input::source)
         .collect();
@@ -95,11 +95,11 @@ pub(super) fn of(install: &Install) -> Vec<Action> {
             .rsplit_once('/')
             .map_or("", |(directory, _)| directory);
         for pattern in [
-            pnpmfile.clone(),
+            literal(pnpmfile),
             if directory.is_empty() {
                 "*".to_string()
             } else {
-                join(directory, "**")
+                join(&literal(directory), "**")
             },
         ] {
             if !beside.contains(&pattern) {

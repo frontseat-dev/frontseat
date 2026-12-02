@@ -1,6 +1,6 @@
 use crate::manifest::Manifest;
 use frontseat_plugin::prelude::*;
-use frontseat_plugin::repository::{beneath, join};
+use frontseat_plugin::repository::{beneath, join, literal};
 
 pub(crate) struct UvPlugin;
 
@@ -39,7 +39,9 @@ impl Plugin for UvPlugin {
         let setups: Vec<String> = members
             .iter()
             .filter(|member| member.built)
-            .flat_map(|member| ["setup.py", "setup.cfg"].map(|file| join(&member.directory, file)))
+            .flat_map(|member| {
+                ["setup.py", "setup.cfg"].map(|file| join(&literal(&member.directory), file))
+            })
             .collect();
         let patterns: Vec<&str> = SETTINGS
             .into_iter()
@@ -205,6 +207,36 @@ mod tests {
         assert_eq!(install.outputs[0].path, ".venv/");
         assert!(!install.outputs[0].optional);
         assert!(fetch.command.as_ref().unwrap().environment.is_empty());
+    }
+
+    /// A project whose directory holds what a pattern reads (`[`, `*`) is
+    /// given by its name, and so is its setup.py: each matches that
+    /// directory alone, and no other beside it.
+    #[test]
+    fn a_projects_directory_is_given_by_its_name_and_not_as_a_pattern() {
+        let files = workspace()
+            .with(
+                "py/uv.lock",
+                crate::lock::tests::LOCK.replace("packages/lib", "packages/l[i]b*"),
+            )
+            .with("py/packages/l[i]b*/pyproject.toml", LIB)
+            .with(
+                "py/packages/l[i]b*/setup.py",
+                "setup(setup_requires=[\"x\"])\n",
+            );
+        let answer = analyzed(files.clone(), &["py"]);
+        answer.refused("setup-requires-not-served");
+        let files = files.with("py/packages/l[i]b*/setup.py", "setup()\n");
+        let project = &analyzed(files, &["py"]).projects()[0];
+        let (fetch, install) = fetch_and_install(project);
+        assert!(
+            sources(fetch).contains(&"packages/l\\[i\\]b\\*/pyproject.toml"),
+            "{fetch:?}"
+        );
+        assert!(
+            sources(install).contains(&"packages/l\\[i\\]b\\*/**"),
+            "{install:?}"
+        );
     }
 
     /// A workspace's root that is no project is named by its directory, as
