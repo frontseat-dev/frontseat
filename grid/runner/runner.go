@@ -93,8 +93,14 @@ type runner struct {
 	registries map[string]string
 	// removing are the removals of sandboxes that answered, which the
 	// runner waits for before it ends.
-	removing  sync.WaitGroup
+	removing sync.WaitGroup
+	// cleanups is how long an attempt whose cleanup failed waits before
+	// it is cleaned up again, the first time; zero for a second. ending
+	// is closed when the runner is ending.
+	cleanups  time.Duration
+	ending    <-chan struct{}
 	admitOnce sync.Once
+
 	admission *semaphore.Weighted
 	creations creations
 }
@@ -129,7 +135,8 @@ type Config struct {
 // Serve runs the runner until ctx ends, as it is told, and returns once
 // what it answered is removed.
 func Serve(ctx context.Context, config Config) error {
-	r := &runner{worker: config.Worker, host: config.Host, image: config.Image, bb: config.BB, registries: config.Registries}
+	r := &runner{worker: config.Worker, host: config.Host, image: config.Image, bb: config.BB, registries: config.Registries, ending: ctx.Done()}
+
 	socket, state := config.Socket, config.State
 	for name, given := range map[string]string{"--socket": socket, "--worker": r.worker, "--worker-host": r.host, "--image": r.image, "--bb": r.bb, "--state": state, "--gateway": config.Gateway, "--identity": config.Identity, "--runtime": config.Runtime} {
 		if given == "" {
