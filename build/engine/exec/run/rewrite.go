@@ -27,14 +27,8 @@ func (runner Runner) inStep(events Events, snapshot *source.Snapshot, action pla
 	started := time.Now()
 	step := action.InStep
 	shown := path.Join(action.Repository, step.File)
-	result := &buildv1.ActionResult{
-		Label:      action.Label.String(),
-		Entity:     events.owner(action),
-		Name:       action.Name(),
-		Provenance: buildv1.Provenance_PROVENANCE_DAEMON,
-		StartTime:  timestamppb.New(started),
-		Outcome:    buildv1.Outcome_OUTCOME_PASSED,
-	}
+	result := events.byDaemon(action, started)
+	result.Outcome = buildv1.Outcome_OUTCOME_PASSED
 	// What the file says and should say of each entity that is out of
 	// step. A file of one entity says "it"; one of several names each.
 	var says, wrote []string
@@ -87,4 +81,17 @@ func listed(components []entity.Ref) string {
 		written = append(written, component.String())
 	}
 	return strings.Join(written, ", ")
+}
+
+// byDaemon is the result of an action the daemon ends itself, running
+// nothing on a worker, begun at started: how it ended is for the caller
+// to say.
+func (e Events) byDaemon(action plan.Action, started time.Time) *buildv1.ActionResult {
+	return &buildv1.ActionResult{
+		Label:      action.Label.String(),
+		Entity:     e.owner(action),
+		Name:       action.Name(),
+		Provenance: buildv1.Provenance_PROVENANCE_DAEMON,
+		StartTime:  timestamppb.New(started),
+	}
 }

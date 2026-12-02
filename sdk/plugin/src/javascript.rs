@@ -730,6 +730,28 @@ pub fn planned(
     })
 }
 
+/// The Plan of a package an evaluation covers ([`planned`]) whose
+/// `build` runs `tool`: compiled by that build, as npm runs it, leaving
+/// where the build gives the tool an option of `out_dir` ([`Build::paths`])
+/// besides; or, with no such build, by `alone`.
+pub fn planned_by(
+    repo: &crate::Repository,
+    root: &str,
+    (package, tool, build, out_dir): (&Package, &str, Option<&Build>, &[&str]),
+    evaluations: &[crate::Evaluation],
+    alone: crate::Command,
+) -> Result<crate::Plan, Error> {
+    let manifest = crate::repository::join(root, "package.json");
+    let (command, given) = match build {
+        Some(build) => (
+            crate::Command::new(package.script(&manifest, "build", &[])?),
+            build.paths(out_dir, false, (&manifest, tool))?,
+        ),
+        None => (alone, Vec::new()),
+    };
+    planned(repo, root, (package, tool, &given), evaluations, command)
+}
+
 /// What plans a package from what its evaluations left
 /// ([`crate::Plugin::plan`]): the package at a root, read as
 /// [`Runner`] reads it.

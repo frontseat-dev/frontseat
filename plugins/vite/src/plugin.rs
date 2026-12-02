@@ -127,13 +127,13 @@ fn plan(
 ) -> Result<frontseat_plugin::Plan, Error> {
     let manifest = join(root, "package.json");
     let build = vite_build(&manifest, package)?;
-    let given = build
-        .as_ref()
-        .map(|build| build.paths(&OUT_DIR, false, (&manifest, "Vite")))
-        .transpose()?
-        .unwrap_or_default();
-    let command = compiled(&manifest, package, build.as_ref())?;
-    javascript::planned(repo, root, (package, "Vite", &given), evaluations, command)
+    javascript::planned_by(
+        repo,
+        root,
+        (package, "Vite", build.as_ref(), &OUT_DIR),
+        evaluations,
+        javascript::exec("vite", ["build"]),
+    )
 }
 
 /// The configuration files Vite looks for in a package, by every
