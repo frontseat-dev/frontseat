@@ -183,6 +183,13 @@ pub(crate) fn image(
             (_, relative) => format!("{}/**", literal(relative)),
         });
     }
+    // The whole directory is read as the checkout holds it, but for the
+    // tarball the image is written to, which a build left there may
+    // hold: the one path of the directory a layer can read and gib
+    // refuses, since no other layer is that tarball's directory.
+    if inputs.iter().any(|pattern| pattern == "**") {
+        inputs.push(format!("!{}", literal(&tarball)));
+    }
     let mut seen = std::collections::BTreeSet::new();
     inputs.retain(|pattern| seen.insert(pattern.clone()));
     actions.push(
