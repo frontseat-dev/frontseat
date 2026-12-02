@@ -17,7 +17,8 @@ func TestAPnpmWorkspaceIsInstalledOfflineFromTheStoreItsFetchKept(t *testing.T) 
 	// is-number 7, lib on is-number 6. is-number 7 is patched by a patch
 	// beside no patches/ (fixes/), which the fetch and the install read,
 	// and the workspace's .pnpmfile.cjs, whose checksum the lock holds,
-	// is loaded by the install and never by the networked fetch.
+	// is loaded by the install and never by the networked fetch, with
+	// the file beside it that it requires.
 	workspace := spec.pnpmWorkspace("pnpm: {}")
 	var named []string
 	for _, project := range workspace.projects() {
@@ -29,6 +30,15 @@ func TestAPnpmWorkspaceIsInstalledOfflineFromTheStoreItsFetchKept(t *testing.T) 
 	spec.Expect(built.outcome()).To(Equal("SUCCESS"), "%s\n%s\n%s", built.diagnostics(), built.printed(fetch), built.printed(install))
 	// Built again with nothing changed, nothing is installed again.
 	spec.Expect(workspace.build(of(install)).cameFrom(install)).NotTo(Equal("executed"))
+
+	// The pnpmfile requires a file beside it, which the install is given.
+	// The control: without it, the install fails.
+	helper := workspace.file("pnpmfile-helper.cjs")
+	workspace.remove("pnpmfile-helper.cjs")
+	lacking := workspace.build(of(install))
+	spec.Expect(lacking.outcome()).To(Equal("BUILD_FAILURE"), lacking.diagnostics())
+	spec.Expect(lacking.printed(install)).To(ContainSubstring("pnpmfile-helper"))
+	workspace.write("pnpmfile-helper.cjs", helper)
 
 	// The control: a root that says a name is named by it.
 	workspace.write("package.json", `{"name":"portal","private":true}`)

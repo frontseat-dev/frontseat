@@ -294,14 +294,19 @@ mod tests {
         assert!(read(in_package)
             .1
             .contains(&"fixes/is-number.patch".to_string()));
-        for (files, pnpmfile) in [
+        // The install is given the pnpmfile and what beside it a
+        // pnpmfile may require: its directory's files, or, at the root,
+        // the root's own, and the fetch neither.
+        for (files, pnpmfile, beside) in [
             (
                 workspace().with("js/.pnpmfile.cjs", "module.exports = {}\n"),
                 ".pnpmfile.cjs",
+                "*",
             ),
             (
                 workspace().with("js/.pnpmfile.mjs", "export const hooks = {}\n"),
                 ".pnpmfile.mjs",
+                "*",
             ),
             (
                 workspace().with(
@@ -309,11 +314,14 @@ mod tests {
                     format!("{settings}pnpmfile: config/hooks.cjs\n"),
                 ),
                 "config/hooks.cjs",
+                "config/**",
             ),
         ] {
             let (_, fetched, installed) = read(files);
-            assert!(installed.contains(&pnpmfile.to_string()), "{installed:?}");
-            assert!(!fetched.contains(&pnpmfile.to_string()), "{fetched:?}");
+            for file in [pnpmfile, beside] {
+                assert!(installed.contains(&file.to_string()), "{installed:?}");
+                assert!(!fetched.contains(&file.to_string()), "{fetched:?}");
+            }
         }
         let (_, fetched, installed) =
             read(workspace().with("js/.npmrc", "auto-install-peers=false\n"));

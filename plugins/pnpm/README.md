@@ -61,7 +61,19 @@ each patch `patchedDependencies` names, wherever it is, in
 `pnpm-workspace.yaml` or, for pnpm 9 and 10, the root's `"pnpm"`. The
 install reads the workspace's pnpmfile too, whose checksum the lock
 holds: the one its `pnpmfile` setting names, else `.pnpmfile.cjs` and
-`.pnpmfile.mjs` where they are.
+`.pnpmfile.mjs` where they are; and what it may require beside it: the
+files of its directory, or, for one at the workspace's root, the root's
+own files, not those beneath, so that an edit elsewhere installs
+nothing again. A pnpmfile that requires a file further away is given
+none, and fails the install naming it.
+
+A pnpmfile's hooks run in the install alone, and some of them act only
+there (`updateConfig`, `fetchers`, `importPackage`). That holds what
+the fetch keeps: the install is offline and confined, so a registry a
+hook sets is never reached, and a hook that strays from what the fetch
+brought fails the install loudly, missing from the store. What is not
+held: a hook may make what the install leaves differ from what the
+lock says, as any of the checkout's own code may.
 
 Both outputs of each action are optional: pnpm writes no store and no
 `node_modules` where there is nothing to install.
