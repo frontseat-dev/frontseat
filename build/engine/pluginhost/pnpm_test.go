@@ -14,7 +14,7 @@ import (
 	"github.com/frontseat-dev/frontseat/testsupport/testbudget"
 )
 
-// pnpmLock is a workspace's lock as pnpm 10 writes it: app, which links
+// pnpmLock is a workspace's lock as pnpm 9 and later write it: app, which links
 // lib and depends on is-number 7, and lib, on is-number 6.
 const pnpmLock = `lockfileVersion: '9.0'
 
