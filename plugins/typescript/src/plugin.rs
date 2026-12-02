@@ -249,6 +249,33 @@ mod tests {
             .collect()
     }
 
+    /// A package whose build is `scripts`, with a configuration of
+    /// each kind a build names: its own, one for a build, one for each
+    /// module system and one of a project beside it.
+    fn configured(scripts: &str) -> Files {
+        scripted(scripts)
+            .with(
+                "app/tsconfig.json",
+                r#"{"compilerOptions":{"outDir":"dist"}}"#,
+            )
+            .with(
+                "app/tsconfig.build.json",
+                r#"{"compilerOptions":{"outDir":"build"}}"#,
+            )
+            .with(
+                "app/tsconfig.esm.json",
+                r#"{"compilerOptions":{"outDir":"lib/esm"}}"#,
+            )
+            .with(
+                "app/tsconfig.cjs.json",
+                r#"{"compilerOptions":{"outDir":"lib/cjs"}}"#,
+            )
+            .with(
+                "app/shared/tsconfig.json",
+                r#"{"compilerOptions":{"outDir":"out"}}"#,
+            )
+    }
+
     fn package(tsconfig: &str) -> Files {
         Files::new()
             .with("app/package.json", PACKAGE)
@@ -377,29 +404,6 @@ mod tests {
     /// is not the build's is not read.
     #[test]
     fn the_compile_keeps_what_each_tsc_of_the_build_writes() {
-        let configured = |scripts: &str| {
-            scripted(scripts)
-                .with(
-                    "app/tsconfig.json",
-                    r#"{"compilerOptions":{"outDir":"dist"}}"#,
-                )
-                .with(
-                    "app/tsconfig.build.json",
-                    r#"{"compilerOptions":{"outDir":"build"}}"#,
-                )
-                .with(
-                    "app/tsconfig.esm.json",
-                    r#"{"compilerOptions":{"outDir":"lib/esm"}}"#,
-                )
-                .with(
-                    "app/tsconfig.cjs.json",
-                    r#"{"compilerOptions":{"outDir":"lib/cjs"}}"#,
-                )
-                .with(
-                    "app/shared/tsconfig.json",
-                    r#"{"compilerOptions":{"outDir":"out"}}"#,
-                )
-        };
         for (scripts, left) in [
             (
                 r#""build":"tsc -p tsconfig.build.json","typecheck":"tsc --noEmit || true""#,
@@ -447,17 +451,6 @@ mod tests {
     /// option given once, by two dashes.
     #[test]
     fn an_option_of_tscs_is_read_as_tsc_reads_it() {
-        let configured = |scripts: &str| {
-            scripted(scripts)
-                .with(
-                    "app/tsconfig.json",
-                    r#"{"compilerOptions":{"outDir":"dist"}}"#,
-                )
-                .with(
-                    "app/tsconfig.build.json",
-                    r#"{"compilerOptions":{"outDir":"build"}}"#,
-                )
-        };
         for (scripts, left) in [
             (r#""build":"tsc --outDir lib""#, vec!["lib/"]),
             (r#""build":"tsc -outDir lib""#, vec!["lib/"]),
