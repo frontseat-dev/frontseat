@@ -424,9 +424,6 @@ func (runner Runner) together(ctx context.Context, handed []schedule.Handed) (to
 	origin := map[string]model.Label{}
 	for _, each := range handed {
 		for at, held := range each.Left {
-			if len(each.Left) > 1 && heldAbove(each.Left, at) {
-				continue
-			}
 			there, both := together[at]
 			if !both {
 				together[at], origin[at] = held, each.From
@@ -443,6 +440,17 @@ func (runner Runner) together(ctx context.Context, handed []schedule.Handed) (to
 			if !slices.Contains(place.all, held) {
 				place.all, place.from = append(place.all, held), append(place.from, each.From)
 			}
+		}
+	}
+	// What one action left beneath another place it left, however each
+	// was handed, is held by that place, unless another action left
+	// something else there too.
+	for at, from := range origin {
+		if place := several[at]; place != nil && len(place.all) > 1 {
+			continue
+		}
+		if heldAbove(origin, from, at) {
+			delete(together, at)
 		}
 	}
 	places := make([]string, 0, len(several))
@@ -681,10 +689,11 @@ func (runner Runner) deliver(ctx context.Context, events Events, snapshot *sourc
 	return result.GetOutcome(), nil, err
 }
 
-// heldAbove reports whether a directory above at is a place of left.
-func heldAbove(left map[string]exec.Held, at string) bool {
+// heldAbove reports whether a directory above at is a place the action
+// from left, as origin says what left each place first.
+func heldAbove(origin map[string]model.Label, from model.Label, at string) bool {
 	for above := path.Dir(at); above != "." && above != "/"; above = path.Dir(above) {
-		if _, held := left[above]; held {
+		if left, held := origin[above]; held && left == from {
 			return true
 		}
 	}
