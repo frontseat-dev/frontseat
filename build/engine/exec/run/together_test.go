@@ -91,6 +91,43 @@ func TestWhatAnActionLeftBeneathAnotherPlaceItWasHandedIsHeldByThatOne(t *testin
 	}
 }
 
+// What an action left that a reader is handed elsewhere than it was
+// left, or in part (an artifact put into another directory, a generated
+// source's files a binding accepts), is not what the action's place
+// above holds there, and is put there all the same; so is what the
+// action left beneath a place it is handed elsewhere or in part. The
+// control is the test above: what is handed where it was left, whole,
+// is held by the place above.
+func TestWhatAnActionLeftThatIsHandedElsewhereOrInPartIsNotHeldByAPlaceAboveIt(t *testing.T) {
+	rs := &Runner{Answers: &exec.Remembering{Executor: &merger{}}}
+	placed := func(left map[string]exec.Held) schedule.Handed {
+		each := from("a", left)
+		each.Placed = true
+		return each
+	}
+	file := exec.Held{Digest: exec.Digest{Hash: "x", Size: 1}}
+	handed := []schedule.Handed{
+		from("a", map[string]exec.Held{"web/dist": tree("dist")}),
+		placed(map[string]exec.Held{"web/dist/types": tree("types")}),
+		placed(map[string]exec.Held{"web/dist/gen/x.ts": file}),
+		placed(map[string]exec.Held{"web/vendor": tree("vendor")}),
+		from("a", map[string]exec.Held{"web/vendor/types": tree("own")}),
+	}
+	together, clash, err := rs.together(t.Context(), handed)
+	if err != nil || clash != "" {
+		t.Fatal(clash, err)
+	}
+	want := map[string]exec.Held{"web/dist": tree("dist"), "web/dist/types": tree("types"), "web/dist/gen/x.ts": file, "web/vendor": tree("vendor"), "web/vendor/types": tree("own")}
+	if len(together) != len(want) {
+		t.Errorf("handed %v, want %v", together, want)
+	}
+	for at, held := range want {
+		if together[at] != held {
+			t.Errorf("handed %v at %s, want %v", together[at], at, held)
+		}
+	}
+}
+
 func TestWhatSeveralLeftAtOnePlaceIsPutTogetherOnce(t *testing.T) {
 	grid := &merger{}
 	rs := &Runner{Answers: &exec.Remembering{Executor: grid}}

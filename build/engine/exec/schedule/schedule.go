@@ -42,6 +42,10 @@ type Handed struct {
 	From model.Label
 	// Left is what it left, each thing by where it sits in the workspace.
 	Left map[string]exec.Held
+	// Placed is whether what it left is handed elsewhere than it was
+	// left, or in part: an artifact put into another directory, the files
+	// of a generated source a binding accepts.
+	Placed bool
 }
 
 // Runner runs the actions of a run and hears of the ones that are not
