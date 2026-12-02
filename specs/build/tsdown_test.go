@@ -116,24 +116,26 @@ func TestAPackageWhoseTsdownWritesItsExportsIsRefusedByName(t *testing.T) {
 	}
 }
 
-// tsdown / A package of no name is bundled with the installation its directory names, as its analysis found it.
+// tsdown / A package of no name, a pnpm workspace's root, is bundled with the installation its directory names, as its analysis found it.
 func TestAPackageOfNoNameIsBundledWithTheInstallationItsDirectoryNames(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
+	const compile = "//:tsdown.compile"
 	for _, c := range []struct {
 		name, manifest string
 	}{
-		// The control: a package that says its name.
-		{"named", `"name": "frontseat-tsdown-fixture",`},
-		// A package of no name, which npm installs as it installs any.
+		// A root of no name, which pnpm installs as it installs any, and
+		// whose install is named by its directory.
 		{"of no name", ""},
+		// The control: a root that says its name.
+		{"named", `"name": "portal",`},
 	} {
-		workspace := spec.npmWorkspace("npm: {}, tsdown: {}, backstage: {}", "tsdown")
-		manifest := workspace.file("web/package.json")
-		workspace.write("web/package.json", strings.Replace(manifest, `"name": "frontseat-tsdown-fixture",`, c.manifest, 1))
-		workspace.write("web/src/index.ts", workspace.file("web/src/index.ts")+"\n// "+nonce(spec)+"\n")
-		built := workspace.build(of(tsdownCompile))
+		workspace := spec.pnpmWorkspace("tsdown-pnpm", "pnpm: {}, tsdown: {}", "tsdown")
+		manifest := workspace.file("package.json")
+		workspace.write("package.json", strings.Replace(manifest, `"private": true,`, c.manifest+`"private": true,`, 1))
+		workspace.write("src/index.ts", workspace.file("src/index.ts")+"\n// "+nonce(spec)+"\n")
+		built := workspace.build(of(compile))
 		spec.Expect(built.says()).To(BeEmpty(), c.name)
-		spec.Expect(built.outcome()).To(Equal("SUCCESS"), "%s: %s\n%s", c.name, built.diagnostics(), built.printed(tsdownCompile))
+		spec.Expect(built.outcome()).To(Equal("SUCCESS"), "%s: %s\n%s", c.name, built.diagnostics(), built.printed(compile))
 	}
 }
