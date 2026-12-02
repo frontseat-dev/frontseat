@@ -333,7 +333,7 @@ mod tests {
             .with("js/pnpm-lock.yaml", crate::lock::tests::COPIED)
             .with("js/packages/peer/package.json", r#"{"name":"peer"}"#);
         let (_, fetched, installed) = read(copying);
-        for directory in ["packages/peer/**", "vendor/tool/**"] {
+        for directory in ["packages/peer/**", "vendor/a,b/**", "vendor/tool/**"] {
             assert!(installed.contains(&directory.to_string()), "{installed:?}");
             assert!(!fetched.contains(&directory.to_string()), "{fetched:?}");
         }
