@@ -1,3 +1,4 @@
+use frontseat_plugin::javascript::cli::{Cli, Parsed, Value};
 use frontseat_plugin::javascript::{self, Package, Runner};
 use frontseat_plugin::prelude::*;
 use frontseat_plugin::repository::join;
@@ -118,145 +119,6 @@ const VALUED: [&str; 16] = [
     "concurrency",
 ];
 
-/// What an option of tsdown's command line is given, as cac gives it.
-#[derive(Debug, Clone)]
-enum Value {
-    Bool(bool),
-    Number(String),
-    Text(String),
-    List(Vec<Value>),
-    Object(Vec<(String, Value)>),
-}
-
-impl Value {
-    /// The value a word of the command gives an option, as mri reads it:
-    /// a number where JavaScript reads it as a finite one.
-    fn of(word: &str) -> Self {
-        match word.trim().parse::<f64>() {
-            Ok(number) if number.is_finite() && !word.trim().is_empty() => {
-                Self::Number(format!("{number}"))
-            }
-            _ => Self::Text(word.to_string()),
-        }
-    }
-
-    fn truthy(&self) -> bool {
-        !matches!(self, Self::Bool(false))
-    }
-
-    fn json(&self, out: &mut String) {
-        match self {
-            Self::Bool(value) => out.push_str(if *value { "true" } else { "false" }),
-            Self::Number(number) => out.push_str(number),
-            Self::Text(text) => string(text, out),
-            Self::List(values) => {
-                out.push('[');
-                for (i, value) in values.iter().enumerate() {
-                    if i > 0 {
-                        out.push(',');
-                    }
-                    value.json(out);
-                }
-                out.push(']');
-            }
-            Self::Object(fields) => {
-                out.push('{');
-                for (i, (key, value)) in fields.iter().enumerate() {
-                    if i > 0 {
-                        out.push(',');
-                    }
-                    string(key, out);
-                    out.push(':');
-                    value.json(out);
-                }
-                out.push('}');
-            }
-        }
-    }
-}
-
-/// A word as a JSON string.
-fn string(word: &str, out: &mut String) {
-    out.push('"');
-    for c in word.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            c if u32::from(c) < 0x20 => out.push_str(&format!("\\u{:04x}", u32::from(c))),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-}
-
-/// A name as cac camel-cases it (`out-dir` is `outDir`), and as tsdown
-/// camel-cases what follows a dot, but beneath the options whose keys
-/// are the user's (`--env.API_URL`).
-fn camel(name: &str) -> String {
-    // As `/([a-z])-([a-z])/g` replaces: from the left, each match after
-    // the one before it.
-    let chars: Vec<char> = name.chars().collect();
-    let mut out = String::with_capacity(name.len());
-    let mut i = 0;
-    while i < chars.len() {
-        let joined = chars[i].is_ascii_lowercase()
-            && chars.get(i + 1) == Some(&'-')
-            && chars.get(i + 2).is_some_and(char::is_ascii_lowercase);
-        if joined {
-            out.push(chars[i]);
-            out.push(chars[i + 2].to_ascii_uppercase());
-            i += 3;
-        } else {
-            out.push(chars[i]);
-            i += 1;
-        }
-    }
-    out
-}
-
-/// Sets `value` at the dotted `path` of `fields`, as cac sets a dotted
-/// option, where it names no key JavaScript reads otherwise: a value set
-/// again becomes a list, as mri makes one.
-fn set(fields: &mut Vec<(String, Value)>, path: &[String], value: Value) {
-    let Some((key, rest)) = path.split_first() else {
-        return;
-    };
-    if ["__proto__", "constructor", "prototype"].contains(&key.as_str()) {
-        return;
-    }
-    let at = fields.iter().position(|(written, _)| written == key);
-    if rest.is_empty() {
-        match at {
-            Some(at) => {
-                let old = std::mem::replace(&mut fields[at].1, Value::Bool(false));
-                fields[at].1 = match old {
-                    Value::List(mut values) => {
-                        values.push(value);
-                        Value::List(values)
-                    }
-                    old => Value::List(vec![old, value]),
-                };
-            }
-            None => fields.push((key.clone(), value)),
-        }
-        return;
-    }
-    let at = match at {
-        Some(at) if matches!(fields[at].1, Value::Object(_)) => at,
-        Some(at) => {
-            fields[at].1 = Value::Object(Vec::new());
-            at
-        }
-        None => {
-            fields.push((key.clone(), Value::Object(Vec::new())));
-            fields.len() - 1
-        }
-    };
-    if let Value::Object(inner) = &mut fields[at].1 {
-        set(inner, rest, value);
-    }
-}
-
 /// What tsdown's command line gives its build of the words after
 /// `tsdown` (`tsdown/src/cli.ts`): the options as cac parses them, with
 /// tsdown's own (`BOOLEANS`, `SHORT`), camel-cased and nested as tsdown
@@ -266,61 +128,15 @@ fn set(fields: &mut Vec<(String, Value)>, path: &[String], value: Value) {
 /// executable) and an option that takes a value given none, which cac
 /// fails the command of.
 fn inline(manifest: &str, arguments: &[String]) -> Result<String, Error> {
-    let mut fields: Vec<(String, Value)> = Vec::new();
-    let mut entries = Vec::new();
-    let mut words = arguments.iter().peekable();
-    while let Some(word) = words.next() {
-        if word == "--" {
-            break;
-        }
-        let dashes = word.chars().take_while(|c| *c == '-').count();
-        if dashes == 0 {
-            entries.push(Value::Text(word.clone()));
-            continue;
-        }
-        let written = &word[dashes..];
-        if let Some(negated) = written.strip_prefix("no-") {
-            set(&mut fields, &path(negated), Value::Bool(false));
-            continue;
-        }
-        let (name, given) = match written.split_once('=') {
-            Some((name, value)) if !value.is_empty() => (name, Some(value.to_string())),
-            Some((name, _)) => (name, None),
-            None => (written, None),
-        };
-        let value = given.or_else(|| words.next_if(|next| !next.starts_with('-')).cloned());
-        let names: Vec<String> = if dashes == 2 {
-            vec![name.to_string()]
-        } else {
-            name.chars().map(String::from).collect()
-        };
-        for (i, flag) in names.iter().enumerate() {
-            let given = if i + 1 < names.len() {
-                None
-            } else {
-                value.clone()
-            };
-            let long = SHORT
-                .iter()
-                .find_map(|(short, long)| (short == flag).then_some(*long));
-            let boolean = BOOLEANS.contains(&flag.as_str())
-                || long.is_some_and(|long| BOOLEANS.contains(&long));
-            let value = match given {
-                None => Value::Bool(true),
-                Some(given) if boolean => match given.as_str() {
-                    "true" => Value::Bool(true),
-                    "false" => Value::Bool(false),
-                    _ => {
-                        entries.push(Value::Text(given));
-                        Value::Bool(true)
-                    }
-                },
-                Some(given) => Value::of(&given),
-            };
-            let path = path(long.unwrap_or(flag));
-            set(&mut fields, &path, value);
-        }
-    }
+    let cli = Cli {
+        booleans: &BOOLEANS,
+        short: &SHORT,
+        nested: Some(&["alias", "define", "entry", "env", "loader"]),
+    };
+    let Parsed {
+        options: mut fields,
+        words,
+    } = cli.parse(arguments);
     for (key, value) in &fields {
         if key == "watch" && value.truthy() {
             return Err(javascript::not_served(
@@ -347,33 +163,16 @@ fn inline(manifest: &str, arguments: &[String]) -> Result<String, Error> {
             ));
         }
     }
-    if !entries.is_empty() {
-        set(&mut fields, &["entry".to_string()], Value::List(entries));
+    if !words.is_empty() {
+        fields.push((
+            "entry".to_string(),
+            Value::List(words.into_iter().map(Value::Text).collect()),
+        ));
     }
     if fields.is_empty() {
         return Ok(String::new());
     }
-    let mut out = String::new();
-    Value::Object(fields).json(&mut out);
-    Ok(out)
-}
-
-/// The keys of a dotted option's name, as cac and tsdown camel-case them:
-/// the first, and the rest but beneath an option whose keys are the
-/// user's (`env`, `define`, `alias`, `loader`, `entry`).
-fn path(name: &str) -> Vec<String> {
-    let mut keys = name.split('.');
-    let first = camel(keys.next().unwrap_or_default());
-    let verbatim = ["alias", "define", "entry", "env", "loader"].contains(&first.as_str());
-    std::iter::once(first)
-        .chain(keys.map(|key| {
-            if verbatim {
-                key.to_string()
-            } else {
-                camel(key)
-            }
-        }))
-        .collect()
+    Ok(Value::Object(fields).json())
 }
 
 /// A package that depends on tsdown itself and holds a tsdown
