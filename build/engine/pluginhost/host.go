@@ -374,10 +374,13 @@ func (p *Plugin) Call(ctx context.Context, src Source, method string, request, r
 	defer instance.Close(context.WithoutCancel(ctx))
 	alloc, free, call := instance.ExportedFunction("frontseat_alloc"), instance.ExportedFunction("frontseat_free"), instance.ExportedFunction("frontseat_call")
 	// What the module reads through the host is written into memory it
-	// gives by the same function.
+	// gives by the same function. It runs as it gives memory for the call
+	// itself, so a read it makes then is within, as one made while
+	// another read's answer is written is (callState).
 	state.alloc = alloc
-
+	state.inImport++
 	ptr, err := writeInto(ctx, instance, alloc, state.stack[:], envelope)
+	state.inImport--
 	switch {
 	case errors.Is(err, errNoMemory):
 		return nil, unanswered("%w", err)
