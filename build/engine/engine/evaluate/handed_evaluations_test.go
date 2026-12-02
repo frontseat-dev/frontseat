@@ -1,15 +1,16 @@
 package evaluate
 
 import (
+	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/frontseat-dev/frontseat/build/engine/engine/plan"
-	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
-
 	"github.com/frontseat-dev/frontseat/build/engine/model"
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
+	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
 )
 
 // handedApp is app, whose evaluation is handed what Lib's provider hands,
@@ -75,14 +76,16 @@ func TestAnEvaluationIsHandedOnlyWhatIsBuiltBeforePlanning(t *testing.T) {
 
 // A catalog file's action that reads what a plugin's Plan declares of an
 // evaluated project is resolved once that project is planned: before, the
-// action is not there to name. The control: one that reads an action no
-// Plan declares is still refused by name, once the project is planned.
+// action is not there to name; and so is one that reads what that action
+// leaves, by its place. The control: one that reads an action no Plan
+// declares is still refused by name, once the project is planned.
 func TestACatalogActionReadsWhatAPlanDeclaresOnceItsProjectIsPlanned(t *testing.T) {
 	for name, c := range map[string]struct {
 		reads, says string
 	}{
-		"what the Plan declares": {":evaluating.compile", ""},
-		"what no Plan declares":  {":evaluating.absent", "reads :evaluating.absent, which names no action and nothing an action leaves"},
+		"what the Plan declares":       {":evaluating.compile", ""},
+		"what it leaves, by its place": {":bin", ""},
+		"what no Plan declares":        {":evaluating.absent", "reads :evaluating.absent, which names no action and nothing an action leaves"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			src := workspaceOf(map[string]string{
@@ -105,5 +108,38 @@ func TestACatalogActionReadsWhatAPlanDeclaresOnceItsProjectIsPlanned(t *testing.
 				t.Errorf("the catalog's action does not wait for the compile its Plan declared")
 			}
 		})
+	}
+}
+
+// A query of the whole graph lists a project whose evaluation failed with
+// why, though a catalog file's action reads what its Plan would have
+// declared: the action waits on a Plan that was never made, and the query
+// answers the rest. The control: a build of the same fails, naming the
+// evaluation that failed.
+func TestAQueryListsAProjectWhoseEvaluationFailedThoughACatalogActionReadsItsPlan(t *testing.T) {
+	for name, listing := range map[string]bool{"a query": true, "the control: a build": false} {
+		src := workspaceOf(map[string]string{
+			"frontseat.yaml":        "plugins: {" + evaluating + ": {}, backstage: {}}\n",
+			"app/catalog-info.yaml": "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata: {name: app}\nspec:\n  type: service\n  lifecycle: production\n  owner: team\n  frontseat:\n    actions:\n      bundled:\n        command: [dotnet, --info]\n        tools: [dotnet]\n        inputs: [\":evaluating.compile\"]\n",
+		})
+		plugins := []*pluginhost.Plugin{loadedPlugin(t, "backstage"), {Description: &pluginv1.DescribeResponse{Name: evaluating, Interests: []string{"**/*.csproj"}}}}
+		fake := planning{asking: &Answers{}, projects: map[string][]*pluginv1.Project{evaluating: {dotnet("app", "App", true)}}, plan: compiles, asked: &[]*pluginv1.PlanRequest{}}
+		out, err := evaluate(t.Context(), src, plugins, fake, typev1.Profile_PROFILE_DEVELOPMENT, nil, "")
+		if err != nil {
+			t.Fatalf("%s: refused before its project was planned: %v", name, err)
+		}
+		grid := &leaving{left: map[model.Label]Evaluated{label("app", "evaluate"): {Failed: errors.New("MSB4025: the project file could not be loaded")}}}
+		if !listing {
+			err = planned(t.Context(), nil, nil, fake, &out, grid.run)
+			answeredAs(t, name, err, "MSB4025")
+			continue
+		}
+		if err := listedAll(t.Context(), nil, nil, fake, &out, grid.run); err != nil {
+			t.Errorf("%s: the query failed: %v, want the project listed with why", name, err)
+			continue
+		}
+		if why := out.Unplanned["app"]; !strings.Contains(why, "MSB4025") {
+			t.Errorf("%s: unplanned %v, want app listed with its evaluation's failure", name, out.Unplanned)
+		}
 	}
 }

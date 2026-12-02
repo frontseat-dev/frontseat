@@ -339,8 +339,13 @@ func assemble(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 		return err
 	}
 	// Until each project is planned, what reads an action of a project an
-	// evaluation covers waits for its Plan, which declares that action.
-	if err := resolve(out, a.analyzed == nil); err != nil {
+	// evaluation covers waits for its Plan, which declares that action;
+	// and so does what reads one of a project a query lists unplanned,
+	// whose evaluation failed, for a Plan that was never made.
+	waits := func(ref plan.Reference) bool {
+		return (a.analyzed == nil && evaluatedAt(out.Evaluations, ref)) || unplannedAt(out.Projects, ref)
+	}
+	if err := resolve(out, waits); err != nil {
 		return err
 	}
 	if err := bindProvided(out); err != nil {
@@ -370,28 +375,25 @@ func assemble(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 
 // resolve resolves what each action reads of the others (plan.Resolve),
 // and what each evaluation reads of them, which is what a fetch left.
-// Where unplanned, what a catalog file names of a project an evaluation
-// covers is left to be resolved once its Plan has declared its actions.
-func resolve(out *Evaluation, unplanned bool) error {
+// What waits says waits is left to be resolved: what a catalog file
+// names of a project whose Plan has not declared its actions.
+func resolve(out *Evaluation, waits func(plan.Reference) bool) error {
 	if len(out.Evaluations) == 0 {
 		return plan.Resolve(out.Actions)
 	}
 	all := slices.Concat(out.Actions, out.Evaluations)
-	var waiting map[int][]plan.Reference
-	if unplanned {
-		waiting = map[int][]plan.Reference{}
-		for i := range all {
-			kept := all[i].References[:0:0]
-			for _, ref := range all[i].References {
-				if evaluatedAt(out.Evaluations, ref) {
-					waiting[i] = append(waiting[i], ref)
-				} else {
-					kept = append(kept, ref)
-				}
+	waiting := map[int][]plan.Reference{}
+	for i := range all {
+		kept := all[i].References[:0:0]
+		for _, ref := range all[i].References {
+			if waits(ref) {
+				waiting[i] = append(waiting[i], ref)
+			} else {
+				kept = append(kept, ref)
 			}
-			if len(waiting[i]) > 0 {
-				all[i].References = kept
-			}
+		}
+		if len(waiting[i]) > 0 {
+			all[i].References = kept
 		}
 	}
 	if err := plan.Resolve(all); err != nil {
@@ -404,16 +406,14 @@ func resolve(out *Evaluation, unplanned bool) error {
 	return nil
 }
 
-// evaluatedAt says whether ref, written in a catalog file, names what
-// the plugin of an evaluation declares of a project the evaluation
-// covers ("plugin.name"): what its Plan may declare. A plugin names its
-// own project's actions, which its Analyze and its Plan declare alike.
+// evaluatedAt says whether ref, written in a catalog file, names what an
+// action of a project an evaluation covers is or leaves, by its name
+// ("plugin.name") or by its place ("dist"): what its Plan may declare.
 func evaluatedAt(evaluations []plan.Action, ref plan.Reference) bool {
+	if ref.Plugin != "" {
+		return false
+	}
 	for _, evaluation := range evaluations {
-		plugin := evaluation.Label.Plugin
-		if ref.Plugin != "" || !strings.HasPrefix(ref.Rest, plugin+".") {
-			continue
-		}
 		if evaluation.Label.Path == ref.Path {
 			return true
 		}
@@ -424,6 +424,15 @@ func evaluatedAt(evaluations []plan.Action, ref plan.Reference) bool {
 		}
 	}
 	return false
+}
+
+// unplannedAt says whether ref, written in a catalog file, names what an
+// action of a project a query lists unplanned is or leaves: what its
+// Plan, never made, would have declared.
+func unplannedAt(projects []graph.Project, ref plan.Reference) bool {
+	return ref.Plugin == "" && slices.ContainsFunc(projects, func(project graph.Project) bool {
+		return project.Failure != "" && path.Join(project.Repository, project.Root) == ref.Path
+	})
 }
 
 // bindProvided schedules what each action and each evaluation is handed
