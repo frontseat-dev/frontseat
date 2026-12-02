@@ -425,15 +425,7 @@ func TestAnObservedActionADaemonFoundIsFoundAgainByItWhateverTheIndexListsSince(
 	kept := &seeing{grid: grid}
 	kept.kept(t, "frontseat/b", action, candidate{record: readAs("read")})
 	foundAs(t, grid, daemon, action, true)
-	// A dozen other builds of the same command, each of what it read
-	// otherwise, are indexed in front of it.
-	for _, content := range stale(exec.ObservedAtMost) {
-		kept.kept(t, "frontseat/b", action, candidate{record: readAs(content)})
-	}
-	reversed(t, grid, kept, action)
-	if err := os.WriteFile(filepath.Join(action.Root, "other.txt"), []byte("changed"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	crowdedOut(t, grid, kept, action)
 	foundAs(t, grid, daemon, action, true)
 	foundAs(t, grid, dial("frontseat/b"), action, false)
 }
@@ -467,7 +459,19 @@ func TestAnObservedActionADaemonFoundByItsExactKeyIsFoundAgainByIt(t *testing.T)
 		}
 	}
 	ranAs(found, 0)
-	kept := &seeing{grid: grid}
+	crowdedOut(t, grid, &seeing{grid: grid}, action)
+	ranAs(found, 0)
+	if err := os.WriteFile(filepath.Join(action.Root, "other.txt"), []byte("again"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ranAs(dial("frontseat/b"), 1)
+}
+
+// crowdedOut has a dozen other builds of the same command, each of what
+// it read otherwise, indexed in front of what was kept of the action, and
+// changes a file the action did not read.
+func crowdedOut(t *testing.T, grid *reapitest.Keeping, kept *seeing, action exec.Action) {
+	t.Helper()
 	for _, content := range stale(exec.ObservedAtMost) {
 		kept.kept(t, "frontseat/b", action, candidate{record: readAs(content)})
 	}
@@ -475,11 +479,6 @@ func TestAnObservedActionADaemonFoundByItsExactKeyIsFoundAgainByIt(t *testing.T)
 	if err := os.WriteFile(filepath.Join(action.Root, "other.txt"), []byte("changed"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	ranAs(found, 0)
-	if err := os.WriteFile(filepath.Join(action.Root, "other.txt"), []byte("again"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	ranAs(dial("frontseat/b"), 1)
 }
 
 // reversed writes the index of the action's weak key most recent first,
