@@ -673,3 +673,54 @@ func TestWhatAFailedActionPrintedMayNotBeRead(t *testing.T) {
 		t.Errorf("an action that printed nothing printed\n%s", printed)
 	}
 }
+
+// namespaced is a daemon whose workspace's entities are in a namespace
+// of their own, as this repository's are, and whose plan names them so.
+type namespaced struct {
+	daemonOf
+	buildv1alpha1connect.UnimplementedGraphServiceHandler
+}
+
+func (n *namespaced) PlanRelease(ctx context.Context, request *buildv1.PlanReleaseRequest) (*buildv1.PlanReleaseResponse, error) {
+	for _, each := range request.GetEntities() {
+		each.Namespace = "frontseat"
+	}
+	return n.daemonOf.PlanRelease(ctx, request)
+}
+
+func (n *namespaced) ListEntities(context.Context, *buildv1.ListEntitiesRequest) (*buildv1.ListEntitiesResponse, error) {
+	return &buildv1.ListEntitiesResponse{Entities: []*buildv1.Entity{
+		{Ref: &typev1.EntityRef{Kind: "component", Namespace: "frontseat", Name: "greet"}},
+		{Ref: &typev1.EntityRef{Kind: "system", Namespace: "frontseat", Name: "kiosk"}},
+	}}, nil
+}
+
+// ship plan names each unit as query does, as briefly as it is found
+// again among the workspace's entities, and so never as a path. The
+// control is a daemon that lists no entities, whose units are said
+// short, each with its kind beside its namespace.
+func TestShipNamesWhatItReleasesAsQueryDoes(t *testing.T) {
+	for _, c := range []struct {
+		lists bool
+		want  []string
+	}{
+		{true, []string{"greet  unreleased", "system:kiosk  unreleased"}},
+		{false, []string{"component:frontseat/greet  unreleased", "system:frontseat/kiosk  unreleased"}},
+	} {
+		n := &namespaced{}
+		printed, code, err := runAt(t, context.Background(), serving(t, func(api *connect.Server) {
+			buildv1alpha1connect.RegisterReleaseServiceHandler(api, n)
+			if c.lists {
+				buildv1alpha1connect.RegisterGraphServiceHandler(api, n)
+			}
+		}), "ship", "plan", "greet", "system:kiosk")
+		if err != nil || code != 0 {
+			t.Fatalf("ship plan ended %d, %v", code, err)
+		}
+		for _, line := range c.want {
+			if !strings.Contains(printed, line) {
+				t.Errorf("listing %v, ship plan printed\n%s\nwant a line beginning %q", c.lists, printed, line)
+			}
+		}
+	}
+}

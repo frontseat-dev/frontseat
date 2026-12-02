@@ -16,9 +16,6 @@ type Answer struct {
 	Entities []Entity  `json:"entities,omitempty"`
 	Projects []Project `json:"projects,omitempty"`
 	Why      *Why      `json:"why,omitempty"`
-	// Held are the entities of the workspace, among which a line says
-	// each as briefly as it is found again (entity.Ref.Among).
-	Held []entity.Ref `json:"-"`
 }
 
 // Entity is an entity of the workspace: where it is, what it depends on
@@ -80,7 +77,7 @@ type Step struct {
 
 // Answer writes what query answers as lines.
 func (p Printer) Answer(a Answer) {
-	short, shorts := a.short, a.shorts
+	short, shorts := p.short, p.shorts
 	for _, e := range a.Entities {
 		fmt.Fprintf(p.Out, "%s  %s  %s\n", short(e.Ref), shown(e.Repository), shown(strings.Join(e.Roots, " ")))
 		if len(e.DependsOn) > 0 {
@@ -90,11 +87,11 @@ func (p Printer) Answer(a Answer) {
 			fmt.Fprintf(p.Out, "  needed by %s\n", shorts(e.DependedOnBy))
 		}
 		for _, project := range e.Projects {
-			p.project(a, project, false)
+			p.project(project, false)
 		}
 	}
 	for _, project := range a.Projects {
-		p.project(a, project, true)
+		p.project(project, true)
 	}
 	if a.Why == nil {
 		return
@@ -128,10 +125,10 @@ func (p Printer) Answer(a Answer) {
 
 // project writes a project and what it requires; with its owner where
 // it is listed by itself.
-func (p Printer) project(a Answer, project Project, owned bool) {
+func (p Printer) project(project Project, owned bool) {
 	line := fmt.Sprintf("  %s %s  %s", shown(project.Kind), shown(project.Name), shown(path.Join(project.Repository, project.Root)))
 	if owned && project.Owner != "" {
-		line += "  " + a.short(project.Owner)
+		line += "  " + p.short(project.Owner)
 	}
 	fmt.Fprintln(p.Out, line)
 	if project.Failure != "" {
@@ -140,7 +137,7 @@ func (p Printer) project(a Answer, project Project, owned bool) {
 	for _, r := range project.Requires {
 		line := fmt.Sprintf("    %s  %s%s", shown(r.Coordinate), shown(r.Origin), r.at())
 		if r.Provider != "" {
-			line += "  " + a.short(r.Provider)
+			line += "  " + p.short(r.Provider)
 		}
 		fmt.Fprintln(p.Out, line)
 	}
@@ -156,26 +153,20 @@ func (r Requirement) at() string {
 }
 
 // short is an entity written in full, or a requirement, as a line names
-// it: an entity as briefly as it is found again among those held
-// (entity.Ref.Among), a component by its name alone where no other
-// entity has it, and as it is said short where none are
-// (entity.Ref.Short). A requirement, which is no entity written in full, is
-// written as it is.
-func (a Answer) short(full string) string {
+// it: an entity as it is named (named). A requirement, which is no
+// entity written in full, is written as it is.
+func (p Printer) short(full string) string {
 	if ref, err := entity.Parse(full); err == nil && ref.String() == full {
-		if len(a.Held) == 0 {
-			return shown(ref.Short())
-		}
-		return shown(ref.Among(a.Held))
+		return p.said(ref)
 	}
 	return shown(full)
 }
 
 // shorts are entities, as a line names them, one after another.
-func (a Answer) shorts(full []string) string {
+func (p Printer) shorts(full []string) string {
 	var out []string
 	for _, f := range full {
-		out = append(out, a.short(f))
+		out = append(out, p.short(f))
 	}
 	return strings.Join(out, ", ")
 }

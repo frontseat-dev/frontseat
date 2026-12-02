@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"github.com/spf13/cobra"
 
 	"github.com/frontseat-dev/frontseat/cli/internal/ui/plain"
@@ -46,7 +47,7 @@ An entity named plan is written in full, component:plan.`,
 			return err
 		}
 		ctx := cmd.Context()
-		printer := plain.Printer{Out: out}
+		printer := printing(ctx, w)
 		etag := shipPlanned
 		if etag == "" {
 			if etag, err = plan(cmd, w, entities); err != nil {
@@ -118,8 +119,24 @@ func plan(cmd *cobra.Command, w *frontseat.Workspace, names []entity.Pattern) (s
 	if err != nil {
 		return "", err
 	}
-	plain.Printer{Out: out}.Plan(planned)
+	printing(cmd.Context(), w).Plan(planned)
 	return planned.GetEtag(), nil
+}
+
+// printing is a printer of what a release does, which names each entity
+// as query does, as briefly as it is found again among the workspace's
+// (plain.Printer.Held). Where the workspace's entities cannot be listed,
+// each is said short, which is read again as the same entity all the
+// same: how briefly is no reason to fail a release.
+func printing(ctx context.Context, w *frontseat.Workspace) plain.Printer {
+	printer := plain.Printer{Out: out}
+	for e, err := range w.Entities(ctx) {
+		if err != nil {
+			return plain.Printer{Out: out}
+		}
+		printer.Held = append(printer.Held, entity.FromProto(e.GetRef()))
+	}
+	return printer
 }
 
 // typed reads names of entities as a person types them (greet,
