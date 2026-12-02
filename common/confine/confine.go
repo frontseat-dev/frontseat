@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -367,7 +368,8 @@ func start(args []string) error {
 
 // supervise runs the action's command, confined as this thread is, as
 // its child, and ends with it: its exit status, or 128 and the number of
-// the signal that ended it. It is a subreaper (PR_SET_CHILD_SUBREAPER): whatever the command
+// the signal that ended it, and 0 for an exit status its spec says is a
+// run of no test (Spec.Idle, marked). It is a subreaper (PR_SET_CHILD_SUBREAPER): whatever the command
 // starts stays beneath it, whatever its parent does, and once the
 // command has ended every process it left is killed, until none is.
 // A runner sandbox runs one action after another: nothing of one is
@@ -426,24 +428,32 @@ func supervise(a prepared) error {
 
 // marked says, at IdleMark beneath the root, which of the codes by which a
 // test's tool says it ran no test (idle) the command ended by, and returns
-// 0 for it; for any other code it removes whatever is there, so that what
-// is there is this program's alone, and returns the code. Both go through
-// the root (os.OpenRoot), so neither follows a link out of it; and the
-// mark is made anew, so a link the command left in its place is removed,
-// not followed. Where the mark cannot be written, the code is returned
-// as it is, which the daemon still reads as idle, and the grid keeps
-// nothing of.
+// 0 for it; for any other code it returns the code. Whatever the command
+// left at the mark is removed first, so that a mark there after the
+// command was made here; and a link the command left in place of the
+// mark's directory is removed too, wherever it leads, within the root or
+// out of it, so that the mark is written in a directory of the root's
+// own. Both go through the root (os.OpenRoot), so nothing is followed out
+// of it. What the command left that cannot be removed is said, and the
+// action does not end 0: a pass would be read by the mark it left. Where
+// the mark cannot be written, the code is returned as it is, which the
+// daemon still reads as idle, and the grid keeps nothing of.
 func marked(root string, idle []int, code int) int {
 	if len(idle) == 0 {
 		return code
 	}
 	at, err := os.OpenRoot(root)
 	if err != nil {
-		return code
+		return unmarked(code, err)
 	}
 	defer at.Close()
-	_ = at.RemoveAll(IdleMark)
+	if err := cleared(at); err != nil {
+		return unmarked(code, err)
+	}
 	if code == 0 || !slices.Contains(idle, code) {
+		return code
+	}
+	if err := at.Mkdir(path.Dir(IdleMark), 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
 		return code
 	}
 	mark, err := at.OpenFile(IdleMark, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
@@ -456,6 +466,34 @@ func marked(root string, idle []int, code int) int {
 		return code
 	}
 	return 0
+}
+
+// cleared removes what the command left at IdleMark, and its directory
+// where that is no directory: a link, to anywhere, or a file.
+func cleared(at *os.Root) error {
+	dir := path.Dir(IdleMark)
+	info, err := at.Lstat(dir)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return err
+	case !info.IsDir():
+		return at.Remove(dir)
+	}
+	return at.RemoveAll(IdleMark)
+}
+
+// unmarked says on standard error why what the command left at IdleMark
+// was not removed, and returns the code the action ends by: the
+// command's, where it is not 0, and 1 where it is, since a pass would be
+// read by what is there.
+func unmarked(code int, err error) int {
+	fmt.Fprintf(os.Stderr, "frontseat-confine: what the command left at %s could not be removed, and the action did not pass: %v\n", IdleMark, err)
+	if code == 0 {
+		return 1
+	}
+	return code
 }
 
 // reap kills every child this process has, and each that becomes its

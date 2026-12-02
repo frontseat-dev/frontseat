@@ -79,8 +79,8 @@ func Ended(action plan.Action, done exec.Result) int {
 // said it ran no test, as it is asked of the grid: relative to where the
 // command runs, as every output is.
 func idleAsked(action plan.Action) string {
-	rel, _ := filepath.Rel(filepath.FromSlash("/"+path.Join(own, action.ProjectRoot, action.Declared.GetCommand().GetDirectory())), filepath.FromSlash("/"+confine.IdleMark))
-	return filepath.ToSlash(rel)
+	asked, _ := askedFrom(path.Join(own, action.ProjectRoot, action.Declared.GetCommand().GetDirectory()), confine.IdleMark)
+	return asked
 }
 
 // Program prepares a service's complete input root and pinned tool environment,
@@ -698,8 +698,15 @@ func Left(tree source.Tree, action plan.Action, outputs map[string]exec.Held) (l
 // reads the output finds it.
 func Sits(repository, projectRoot, directory, output string) (at, asked string, err error) {
 	at = Place(repository, projectRoot, output)
-	rel, err := filepath.Rel(filepath.FromSlash("/"+path.Join(repository, projectRoot, directory)), filepath.FromSlash("/"+at))
-	return at, filepath.ToSlash(rel), err
+	asked, err = askedFrom(path.Join(repository, projectRoot, directory), at)
+	return at, asked, err
+}
+
+// askedFrom is how what sits at a place of an action's root is asked of
+// the grid: relative to where its command runs.
+func askedFrom(directory, at string) (string, error) {
+	rel, err := filepath.Rel(filepath.FromSlash("/"+directory), filepath.FromSlash("/"+at))
+	return filepath.ToSlash(rel), err
 }
 
 // Place returns where an output of an action sits in the action's root:

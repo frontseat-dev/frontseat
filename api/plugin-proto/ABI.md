@@ -585,7 +585,8 @@ runs.
   none. A run that ends with one ends idle, which fails nothing, and a
   `frontseat test` whose every test ended idle ends `NO_TESTS_FOUND`, 4.
   The codes are the tool's, said by its plugin; zero is refused, and so
-  is a test that says them and says it leaves something.
+  is a code outside 1 to 255, which no process exits with, and a test
+  that says them and says it leaves something.
 - **Not served yet, and refused by name**: a `directory` said by a fix or
   by a program to run.
 
