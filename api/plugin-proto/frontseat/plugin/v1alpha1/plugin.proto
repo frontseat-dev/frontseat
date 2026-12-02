@@ -94,9 +94,9 @@ service PluginService {
   // them Analyze's: a fifth is refused, naming each project whose Plan
   // declared what it would run. Its actions may not publish. A
   // Component's own action in a catalog file may name an action a Plan
-  // declares (`:vite.compile`) as it names any other: it is found once
-  // the project is planned, and refused by name then where its Plan
-  // declares none.
+  // declares (`:vite.compile`), or what it leaves (`:dist`), as it names
+  // any other: it is found once the project is planned, and refused by
+  // name then where its Plan declares none.
   //
   // Whatever needs the graph, a build, a run of a program, a release's
   // plan and a query, evaluates every project with an evaluation and

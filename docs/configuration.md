@@ -191,7 +191,7 @@ An entry of `inputs`, and of an action's `inputs`:
 | `:go.compile` | What an action of this directory left, by its name. |
 | `//plugins/go:cargo.wasm` | What an action of another directory left: the directory from the repository's root, then the action's name. |
 
-An action a plugin's Plan declares, once an evaluation has said what the project is made of (`:vite.compile`), is named as any other: it is found once that project is planned, and refused by name then where its Plan declares none.
+An action a plugin's Plan declares, once an evaluation has said what the project is made of (`:vite.compile`), and what it leaves, by its place (`:dist`), are named as any other: each is found once that project is planned, and refused by name then where its Plan declares none. A query lists a project whose evaluation failed with why, and refuses nothing that names what its Plan would have declared.
 
 ```yaml
 # ledger/catalog-info.yaml
