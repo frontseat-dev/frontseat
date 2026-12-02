@@ -44,7 +44,7 @@ func TestAPackageIsBundledAsTsdownBundlesItAndKeptByWhatItsConfigurationRead(t *
 	workspace.write("shared/tsdown.base.ts", strings.Replace(base, "src/index.ts", "src/absent.ts", 1)+"\n// "+nonce(spec)+"\n")
 	missing := workspace.build(of(tsdownCompile))
 	spec.Expect(missing.outcome()).To(Equal("BUILD_FAILURE"), missing.diagnostics())
-	spec.Expect(missing.says()).To(ContainSubstring(tsdownCompile), missing.diagnostics())
+	spec.Expect(missing.failed()).To(ContainElement(tsdownCompile), missing.diagnostics())
 	spec.Expect(missing.printed(tsdownCompile)).To(ContainSubstring("Cannot resolve entry module src/absent.ts"), missing.diagnostics())
 }
 
@@ -105,7 +105,7 @@ func TestAPackageWhoseTsdownWritesItsExportsIsRefusedByName(t *testing.T) {
 	} {
 		workspace := spec.npmWorkspace("npm: {}, tsdown: {}, backstage: {}", "tsdown")
 		config := workspace.file("web/tsdown.config.ts")
-		workspace.write("web/tsdown.config.ts", strings.Replace(config, "defineConfig({", "defineConfig({\n  "+c.setting+" // "+nonce(spec), 1))
+		workspace.write("web/tsdown.config.ts", strings.Replace(config, "defineConfig({", "defineConfig({\n  "+c.setting+" // "+nonce(spec)+"\n", 1))
 		built := workspace.build(of(tsdownCompile))
 		if c.refused {
 			spec.Expect(built.outcome()).To(Equal("BUILD_FAILURE"), "%s: %s", c.name, built.diagnostics())
