@@ -342,8 +342,12 @@ func assemble(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 	// evaluation covers waits for its Plan, which declares that action;
 	// and so does what reads one of a project a query lists unplanned,
 	// whose evaluation failed, for a Plan that was never made.
-	waits := func(ref plan.Reference) bool {
-		return (a.analyzed == nil && evaluatedAt(out.Evaluations, ref)) || unplannedAt(out.Projects, ref)
+	waits := func(ref plan.Reference) []string {
+		var planning []string
+		if a.analyzed == nil {
+			planning = evaluatedAt(out.Evaluations, ref)
+		}
+		return append(planning, unplannedAt(out.Projects, ref)...)
 	}
 	if err := resolve(out, waits); err != nil {
 		return err
@@ -375,13 +379,15 @@ func assemble(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 
 // resolve resolves what each action reads of the others (plan.Resolve),
 // and what each evaluation reads of them, which is what a fetch left.
-// What waits says waits is left to be resolved: what a catalog file
-// names of a project whose Plan has not declared its actions.
-func resolve(out *Evaluation, waits func(plan.Reference) bool) error {
+// What a catalog file names at a project whose Plan, of the plugins
+// planning says, has not declared its actions is left to be resolved,
+// where it is what that Plan could declare (waitsForPlan).
+func resolve(out *Evaluation, planning func(plan.Reference) []string) error {
 	if len(out.Evaluations) == 0 {
 		return plan.Resolve(out.Actions)
 	}
 	all := slices.Concat(out.Actions, out.Evaluations)
+	waits := waitsForPlan(all, planning)
 	waiting := map[int][]plan.Reference{}
 	for i := range all {
 		kept := all[i].References[:0:0]
@@ -406,33 +412,73 @@ func resolve(out *Evaluation, waits func(plan.Reference) bool) error {
 	return nil
 }
 
-// evaluatedAt says whether ref, written in a catalog file, names what an
-// action of a project an evaluation covers is or leaves, by its name
-// ("plugin.name") or by its place ("dist"): what its Plan may declare.
-func evaluatedAt(evaluations []plan.Action, ref plan.Reference) bool {
-	if ref.Plugin != "" {
-		return false
-	}
-	for _, evaluation := range evaluations {
-		if evaluation.Label.Path == ref.Path {
-			return true
+// waitsForPlan says whether a reference a catalog file wrote waits for
+// a Plan of the plugins planning says at its project: where nothing of
+// actions declares or leaves what it names, as plan.Resolve looks a
+// catalog's reference up, and it names an action of one of those plugins
+// ("evaluating.compile") or a place an action leaves ("dist"). An
+// action of another plugin of the workspace's ("go.compile") is no
+// Plan's to declare, and is resolved, or refused, as it is.
+func waitsForPlan(actions []plan.Action, planning func(plan.Reference) []string) func(plan.Reference) bool {
+	type at struct{ path, name string }
+	answered := map[at]bool{}
+	declaring := map[string]bool{}
+	for _, action := range actions {
+		label := action.Label
+		declaring[label.Plugin] = true
+		answered[at{label.Path, label.Plugin + "." + label.Name}] = true
+		for _, output := range action.Declared.GetOutputs() {
+			answered[at{label.Path, strings.TrimSuffix(output.GetPath(), "/")}] = true
 		}
-		for _, cover := range evaluation.Declared.GetEvaluate().GetCovers() {
-			if path.Join(evaluation.Repository, cover.GetRoot()) == ref.Path {
-				return true
-			}
-		}
 	}
-	return false
+	return func(ref plan.Reference) bool {
+		if ref.Plugin != "" {
+			return false
+		}
+		plugins := planning(ref)
+		place := strings.TrimSuffix(ref.Rest, "/")
+		if len(plugins) == 0 || answered[at{ref.Path, place}] {
+			return false
+		}
+		if plugin, _, named := strings.Cut(place, "."); named && declaring[plugin] {
+			return slices.Contains(plugins, plugin)
+		}
+		return true
+	}
 }
 
-// unplannedAt says whether ref, written in a catalog file, names what an
-// action of a project a query lists unplanned is or leaves: what its
-// Plan, never made, would have declared.
-func unplannedAt(projects []graph.Project, ref plan.Reference) bool {
-	return ref.Plugin == "" && slices.ContainsFunc(projects, func(project graph.Project) bool {
-		return project.Failure != "" && path.Join(project.Repository, project.Root) == ref.Path
-	})
+// evaluatedAt is the plugins whose evaluation covers the project ref,
+// written in a catalog file, names: whose Plan may declare what it names.
+func evaluatedAt(evaluations []plan.Action, ref plan.Reference) []string {
+	var plugins []string
+	if ref.Plugin != "" {
+		return nil
+	}
+	for _, evaluation := range evaluations {
+		covers := evaluation.Label.Path == ref.Path || slices.ContainsFunc(evaluation.Declared.GetEvaluate().GetCovers(), func(cover *pluginv1.Coverage) bool {
+			return path.Join(evaluation.Repository, cover.GetRoot()) == ref.Path
+		})
+		if covers && !slices.Contains(plugins, evaluation.Label.Plugin) {
+			plugins = append(plugins, evaluation.Label.Plugin)
+		}
+	}
+	return plugins
+}
+
+// unplannedAt is the plugins of the project ref, written in a catalog
+// file, names that a query lists unplanned, whose evaluation failed:
+// whose Plan, never made, would have declared what it names.
+func unplannedAt(projects []graph.Project, ref plan.Reference) []string {
+	var plugins []string
+	if ref.Plugin != "" {
+		return nil
+	}
+	for _, project := range projects {
+		if project.Failure != "" && path.Join(project.Repository, project.Root) == ref.Path {
+			plugins = append(plugins, project.Plugin)
+		}
+	}
+	return plugins
 }
 
 // bindProvided schedules what each action and each evaluation is handed

@@ -44,6 +44,14 @@ func dependsOn(g *graph.Graph, projects []graph.Project, entities []record.Locat
 		if action.IsShared() {
 			continue
 		}
+		// What a catalog file names of another entity's project, an
+		// action its Plan has not declared among it, as a query lists
+		// one whose evaluation failed.
+		for _, ref := range action.References {
+			if ref.Plugin == "" {
+				depend(action.Label.Path, ref.Path)
+			}
+		}
 		for _, need := range action.Needs {
 			// A shared fetch is no entity's: needing it depends on none.
 			if shared[need.String()] {
