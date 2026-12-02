@@ -20,7 +20,9 @@ installs by default (`dev`, as `uv
 add --dev pytest` writes it, or those the root's `default-groups`
 names), or in an extra one of those asks for. pytest locked only for an
 extra nothing asks for, or for another group, is not installed, and is
-no suite. The
+no suite. A marker on what locks pytest is not read: a suite declared
+where pytest is locked only for another platform fails loudly, uv
+finding no pytest to run, and never passes wrongly. The
 inferred `//py:pytest.test` action runs, at the workspace's root,
 
 ```
