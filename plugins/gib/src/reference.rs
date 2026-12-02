@@ -1,8 +1,12 @@
 //! An image's name as a registry's is written, held to the grammar of
 //! the distribution project's reference package
-//! (github.com/distribution/reference, `regexp.go`), which crane and
-//! every Docker client read it by: before it reaches crane's command
-//! line, a name is of that form or refused.
+//! (github.com/distribution/reference, `regexp.go`), before it reaches
+//! crane's command line. crane reads a name with go-containerregistry's
+//! `pkg/name`, which is looser; this grammar is the stricter, and every
+//! name it takes crane reads as the same image. As crane does, it takes
+//! the first part for the registry only where it is `localhost` or holds
+//! a `.` or a `:` (`name.NewRepository`), and for the path, which is
+//! lowercase, otherwise.
 
 /// Whether a name, with its tag and without its digest, is written as an
 /// image's is: `[<domain>[:<port>]/]<path>[:<tag>]`, at most 255
@@ -22,10 +26,11 @@ pub(crate) fn named(written: &str) -> bool {
     let mut parts = name.split('/');
     let first = parts.next().unwrap_or_default();
     let rest: Vec<&str> = parts.collect();
-    let first_ok = if rest.is_empty() {
-        component(first)
+    let registry = first == "localhost" || first.starts_with('[') || first.contains(['.', ':']);
+    let first_ok = if !rest.is_empty() && registry {
+        domain(first)
     } else {
-        component(first) || domain(first)
+        component(first)
     };
     first_ok && rest.iter().all(|part| component(part))
 }

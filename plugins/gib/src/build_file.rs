@@ -26,7 +26,7 @@ struct Written {
 #[derive(Deserialize)]
 struct From {
     image: Option<Spanned<String>>,
-    platforms: Option<Vec<Platform>>,
+    platforms: Option<Spanned<Vec<Platform>>>,
 }
 
 #[derive(Deserialize)]
@@ -112,24 +112,34 @@ pub(crate) fn read(repo: &Repository, root: &str) -> Result<Option<BuildFile>, E
     // reads the YAML; a name with no default it cannot fill, as gib
     // cannot, and fails the build. What gib says of it repeats the
     // file's text, and is not said.
-    let mut filled = template::fill(&text, &BTreeMap::new()).map_err(|_| {
-        Error::invalid(
+    let mut filled = template::fill(&text, &BTreeMap::new()).map_err(|unfilled| {
+        let refused = Error::invalid(
             "unfilled-parameter",
             &path,
             "the build file names a parameter of no default, which gib cannot fill",
             "Give each parameter a default, ${name:-value}: a build gives gib no parameter.",
-        )
+        );
+        match unfilled.line {
+            0 => refused,
+            line => refused.at_line(&path, line),
+        }
     })?;
     // What is read of it is said at the line of the file it is on, and
-    // not the filled text's, which a parameter may have made shorter.
+    // not the filled text's, which a parameter may have made shorter. What
+    // the YAML reader says of it repeats what is written, and says the
+    // filled text's line: it is said in the plugin's words alone.
     let read = std::mem::take(&mut filled.text);
-    let document = yaml_of::<Written>(&path, read).map_err(|mut error| {
-        if let Ok(at) = u64::try_from(error.line) {
-            if at > 0 {
-                error.line = filled.line(at);
-            }
+    let document = yaml_of::<Written>(&path, read).map_err(|error| {
+        let refused = Error::invalid(
+            &error.reason,
+            &path,
+            "the build file is not YAML of the form gib reads",
+            "Write the build file as gib reads it: YAML, each key once, each value of the kind its field takes.",
+        );
+        match u64::try_from(error.line) {
+            Ok(at) if at > 0 => refused.at_line(&path, filled.line(at)),
+            _ => refused,
         }
-        error
     })?;
     let line = |at: &Spanned<String>| filled.line(at.referenced.line());
     let at = |field: &'static str, written: &Spanned<String>| {
@@ -139,14 +149,15 @@ pub(crate) fn read(repo: &Repository, root: &str) -> Result<Option<BuildFile>, E
     let platforms = from.as_ref().and_then(|from| from.platforms.as_ref());
     // gib writes no tarball of an image for several platforms, and fails
     // such a build whatever it starts from.
-    if platforms.is_some_and(|platforms| platforms.len() > 1) {
+    if let Some(several) = platforms.filter(|platforms| platforms.value.len() > 1) {
         return Err(Error::not_served(
             "platforms",
             "the build file names several from.platforms, and gib writes no tarball of an image for several",
         )
-        .at(&path)
+        .at_line(&path, filled.line(several.referenced.line()))
         .help("Name one platform in from.platforms, or none for linux/amd64, in each build file."));
     }
+    let platforms = platforms.map(|platforms| &platforms.value);
     let platform = match platforms.and_then(|platforms| platforms.first()) {
         None => PLATFORM.into(),
         Some(first) => {
@@ -213,7 +224,18 @@ fn base(
     let image = written.value.as_str();
     if let Some(tarball) = image.strip_prefix("tar://") {
         let tarball = Spanned::new(tarball.to_string(), written.referenced, written.defined);
-        return at(&tarball).map(Base::Tarball);
+        let read = at(&tarball)?;
+        // The image's own directory is no tarball, and gib fails on it.
+        if read.within && read.relative.is_empty() {
+            return Err(Error::invalid(
+                "directory-base",
+                path,
+                format!("the build file's {IMAGE} reads the image's own directory as a tarball"),
+                "Name a tarball, tar://<file>.tar, from the build file's directory.",
+            )
+            .at_line(path, line));
+        }
+        return Ok(Base::Tarball(read));
     }
     let pin = "A tag moves: pin the base as <image>@sha256:<digest>, the digest `crane digest <image>` says.";
     if image.starts_with("docker://") {
@@ -240,12 +262,21 @@ fn base(
         )
         .at_line(path, line));
     }
-    if !pinned(reference) {
+    if !reference.contains('@') {
         return Err(Error::invalid(
             "unpinned-base",
             path,
             format!("the build file's {IMAGE} names its image by a tag, and a tag moves"),
             pin,
+        )
+        .at_line(path, line));
+    }
+    if !pinned(reference) {
+        return Err(Error::invalid(
+            "invalid-base",
+            path,
+            format!("the build file's {IMAGE} names a digest crane does not read"),
+            "Name the digest as sha256:<64 hexadecimal digits> or sha512:<128>, as `crane digest <image>` says it.",
         )
         .at_line(path, line));
     }
@@ -265,13 +296,21 @@ fn word(written: &str) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
 }
 
-/// Whether a reference names its image by a sha256 digest.
+/// Whether a reference names its image by a digest crane reads: sha256
+/// or sha512, in lowercase hexadecimal (go-containerregistry's
+/// `name.NewDigest`, through go-digest, with the hashes it links).
 fn pinned(reference: &str) -> bool {
     reference
-        .rsplit_once("@sha256:")
-        .is_some_and(|(name, hex)| {
+        .rsplit_once('@')
+        .and_then(|(name, digest)| digest.split_once(':').map(|split| (name, split)))
+        .is_some_and(|(name, (algorithm, hex))| {
+            let length = match algorithm {
+                "sha256" => 64,
+                "sha512" => 128,
+                _ => return false,
+            };
             !name.is_empty()
-                && hex.len() == 64
+                && hex.len() == length
                 && hex
                     .bytes()
                     .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
