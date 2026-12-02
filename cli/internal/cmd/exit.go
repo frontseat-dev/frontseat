@@ -19,8 +19,9 @@ const (
 	// ExitDone is a command that did what it was asked.
 	ExitDone = 0
 	// ExitRefused is a command the server refused by name, or whose
-	// work did not succeed: a release that failed or was not pushed, a
-	// query --why that found no path, a program that was not run.
+	// work did not succeed: a release that failed, was not pushed or was
+	// cancelled, a query --why that found no path, a program that was
+	// not run.
 	ExitRefused = 1
 	// ExitUsage is a command line written wrongly (an unknown flag, an
 	// argument missing, flags that do not go together), what this
@@ -43,8 +44,10 @@ const (
 const exitCodes = `Exit codes:
   0    done
   1    the server refused it by name, or what was asked for did not
-       succeed (a release that failed or was not pushed, query --why
-       with no path, a program that was not run)
+       succeed (a release that failed, was not pushed or was
+       cancelled, query --why with no path, a program that was not
+       run)
+
   2    the command line was written wrongly, what this machine keeps
        cannot be read, or the command line refused it of itself (a
        build of a workspace that is open, run outside it)

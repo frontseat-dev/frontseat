@@ -83,12 +83,13 @@ An entity named plan is written in full, component:plan.`,
 			return err
 		}
 		printer.Release(ended)
-		// A release that failed, and one whose tags did not all leave
-		// the workspace, did not do what was asked: whatever runs the
-		// command is told so.
-		if state := ended.GetState(); state == buildv1.Release_STATE_FAILED || state == buildv1.Release_STATE_UNPUSHED {
+		// A release that did not succeed did not do what was asked: one
+		// that failed, one whose tags did not all leave the workspace,
+		// and one cancelled. Whatever runs the command is told so.
+		if ended.GetState() != buildv1.Release_STATE_SUCCEEDED {
 			exitCode = 1
 		}
+
 		return nil
 	},
 }

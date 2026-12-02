@@ -430,9 +430,10 @@ func TestShipFollowsItsBuildAndWaitsForTheRelease(t *testing.T) {
 }
 
 // A build that cannot be followed is still a release that goes on: the
-// command waits for it and says how it ended, and exits by that.
+// command waits for it and says how it ended, and exits by that: 0 only
+// where it succeeded, and 1 however else it ended, cancelled among it.
 func TestABuildThatCannotBeFollowedIsStillWaitedFor(t *testing.T) {
-	for state, want := range map[buildv1.Release_State]int{buildv1.Release_STATE_SUCCEEDED: 0, buildv1.Release_STATE_UNPUSHED: 1, buildv1.Release_STATE_FAILED: 1} {
+	for state, want := range map[buildv1.Release_State]int{buildv1.Release_STATE_SUCCEEDED: 0, buildv1.Release_STATE_UNPUSHED: 1, buildv1.Release_STATE_FAILED: 1, buildv1.Release_STATE_CANCELLED: 1} {
 		d := &daemonOf{state: state, builds: true, streams: connect.NewError(connect.CodeUnavailable, "the stream broke")}
 		printed, code, err := run(t, d, "ship", "greet")
 		if err != nil || code != want || d.waited.Load() != 1 || !strings.Contains(printed, "rel_1  ") {
