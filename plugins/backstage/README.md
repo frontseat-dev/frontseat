@@ -55,7 +55,8 @@ role (`backstage.role`), one of the twelve the pinned CLI knows
 | Project | Action | What it runs |
 |---|---|---|
 | The repository, at the install's root (`backstage-repository`) | `compile/types` | `tsc --incremental false`: the one compilation over every package, as Backstage's `tsc:full` runs it, writing `dist-types/` |
-| Each package (`backstage-package`) | `compile` | `backstage-cli package build`; a `backend` adds `--skip-build-dependencies` and packs each workspace package it links as that package's own build left it, into `dist/bundle.tar.gz` |
+| Each package (`backstage-package`) | `compile` | `backstage-cli package build`, writing `dist/` |
+| A `backend` package | `package`, in `compile`'s place | `backstage-cli package build --skip-build-dependencies`, which packs each workspace package it links as that package's own build left it, into `dist/bundle.tar.gz` and `dist/skeleton.tar.gz`, what a release ships |
 | | `lint` | `backstage-cli package lint --format unix`, a check whose findings are reported at their files and lines |
 | | `test` | `backstage-cli package test --no-watch --ci`, with `CI=true` |
 
@@ -68,7 +69,7 @@ where it was installed:
 | every one | the install's `node_modules` (`javascript-install:`), and the repository's `package.json`, `tsconfig.json`, `yarn.lock`, `backstage.json`, `app-config*.yaml` and ESLint's configuration (`backstage-configuration:`) |
 | a library's or a plugin's `compile` | the repository's declarations (`backstage-types:`); its imports are left to whoever depends on it |
 | an app's `compile` (`frontend`, `frontend-dynamic-container`) | the sources of every workspace package it links, at any depth (`backstage-sources:`), which it bundles |
-| a backend's `compile` | those sources, and what each one's build left (`backstage-built:`), which it packs |
+| a backend's `package` | those sources, and what each one's build left (`backstage-built:`), which it packs |
 | `test` | the sources of every workspace package it links, which its imports reach |
 
 A `backend`'s build is what it ships, as a package of the release: the

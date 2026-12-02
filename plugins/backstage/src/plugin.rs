@@ -114,7 +114,7 @@ impl Plugin for BackstagePlugin {
                 "unsupported-arrangement",
                 "the Backstage plugin arranges only the actions it declares",
             )
-            .help("Arrange compile, lint, test or compile/types, which the Backstage plugin declares."));
+            .help("Arrange compile, package, lint, test or compile/types, which the Backstage plugin declares."));
         }
         Ok(Vec::new())
     }
