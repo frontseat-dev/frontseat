@@ -84,7 +84,7 @@ func uvFixture() conformance.Fixture {
 	sync := []string{"uv", "sync", "--locked", "--all-packages", "--python", "python", "--no-python-downloads"}
 	// The fetch syncs what the lock names of PyPI, none of the workspace's
 	// own projects, in a throwaway environment of what lib is built with.
-	fetch := &pluginv1.Command{Arguments: append(append([]string{"uv", "run", "--no-project", "--python", "python", "--no-python-downloads", "--with=setuptools>=40.8.0", "--"}, sync[:4]...), "--no-install-workspace", "--active")}
+	fetch := &pluginv1.Command{Arguments: append(append([]string{"uv", "run", "--no-project", "--default-index=https://pypi.org/simple", "--python", "python", "--no-python-downloads", "--with=setuptools>=40.8.0", "--"}, sync[:4]...), "--no-install-workspace", "--active")}
 	// Offline, uv is started by the pinned Python, which copies the
 	// handed cache into the action's own temporary directory, and builds
 	// the workspace's projects into wheels.

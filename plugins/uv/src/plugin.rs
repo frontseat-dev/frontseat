@@ -148,6 +148,7 @@ mod tests {
                 "uv",
                 "run",
                 "--no-project",
+                "--default-index=https://pypi.org/simple",
                 "--python",
                 "python",
                 "--no-python-downloads",
@@ -416,6 +417,10 @@ mod tests {
             (locked(wheel, "http://files.pythonhosted.org/packages/76/"), "registry-not-served"),
             (locked(wheel, "file:///tmp/example.com/"), "registry-not-served"),
             (locked(wheel, "https://example.com/packages/76/"), "registry-not-served"),
+            (rooted("\n[tool.uv]\ncache-dir = \"/tmp/example\"\n"), "settings-not-served"),
+            (workspace().with("py/uv.toml", "cache-dir = \"/tmp/example\"\n"), "settings-not-served"),
+            (rooted("\n[tool.uv.extra-build-variables]\nlib = { EXAMPLE = \"1\" }\n"), "settings-not-served"),
+            (rooted("\n[tool.uv.extra-build-dependencies]\nlib = [{ requirement = \"example\", match-runtime = true }]\n"), "resolution-not-served"),
         ] {
             let refused = analyzed(files, &["py"]).refused(reason);
             assert!(!refused.message.contains("example"), "{refused:?}");

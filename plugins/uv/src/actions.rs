@@ -27,6 +27,10 @@ const SYNC: [&str; 7] = [
     "--no-python-downloads",
 ];
 
+/// The index the fetch resolves build requirements from, held on its
+/// command line, which wins over every file of settings uv reads.
+const PYPI: &str = "--default-index=https://pypi.org/simple";
+
 /// The fetch: uv's sync of what the lock names of PyPI alone, with the
 /// network (`--no-install-workspace`: none of the workspace's own
 /// projects, so that nothing of the checkout is built or run), run by
@@ -36,7 +40,7 @@ const SYNC: [&str; 7] = [
 /// one. The sync is of that environment (`--active`), whose Python is the
 /// pinned one `uv run` made it with; nothing of it is kept but the cache.
 fn fetch(building: &[String]) -> Command {
-    let mut arguments: Vec<String> = ["uv", "run", "--no-project"]
+    let mut arguments: Vec<String> = ["uv", "run", "--no-project", PYPI]
         .into_iter()
         .chain(SYNC[4..].iter().copied())
         .map(String::from)

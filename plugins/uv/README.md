@@ -28,7 +28,7 @@ everything beneath `node_modules` and `.venv`. The actions of a workspace in `py
 
 | Action | What it does |
 |---|---|
-| `//py:uv.fetch` | `uv run --no-project --python python --no-python-downloads --with=<each build requirement> -- uv sync --locked --all-packages --no-install-workspace --active`, with the network; retains only uv's cache, `~/.cache/uv/` |
+| `//py:uv.fetch` | `uv run --no-project --default-index=https://pypi.org/simple --python python --no-python-downloads --with=<each build requirement> -- uv sync --locked --all-packages --no-install-workspace --active`, with the network; retains only uv's cache, `~/.cache/uv/` |
 | `//py:uv.install` | `uv sync --locked --all-packages --python python --no-python-downloads --offline --no-editable` from a copy of that cache; retains `.venv/` |
 
 The workspace provides `python-install:<name>` with `.venv/`, named by its
@@ -105,7 +105,18 @@ kind), which no action is given (`version-control-not-served`); a
 only running the build reveals, so no fetch brings it
 (`setup-requires-not-served`); and a backend of the checkout's own
 (`backend-path`), which would run the checkout's code
-(`in-tree-backend-not-served`). A
+(`in-tree-backend-not-served`); a setting that moves uv's cache or sets
+what a build runs with (`cache-dir`, `extra-build-variables`)
+(`settings-not-served`); and a build requirement written as a table
+(`match-runtime`), whose version is what is installed
+(`resolution-not-served`).
+
+The fetch resolves build requirements from PyPI, held on its command
+line (`--default-index`), which wins over every file uv reads; the
+settings refused by name are those that pinning cannot hold, another
+index or `find-links` beside it among them, and those that change what
+is installed or run. A setting the plugin does not know is let
+through: refusing every one would refuse what uv serves. A
 lock of another version than 1, a package with no source, and an archive
 with no address or no sha256 are refused as `invalid-lock`; an unpinned
 uv or Python as `unpinned-tool`.
