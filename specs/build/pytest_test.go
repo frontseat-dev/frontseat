@@ -9,7 +9,8 @@ import (
 
 // pytest / A uv workspace's tests run by pytest over its install, and a
 // run that collects no test is idle, which fails nothing: a test of it
-// alone ends NO_TESTS_FOUND, as Bazel's of no tests does.
+// alone ends NO_TESTS_FOUND, as Bazel's of no tests does, and is kept,
+// so that it runs again only where what it reads changed.
 func TestAUvWorkspacesTestsRunByPytestOverItsInstall(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
@@ -48,4 +49,18 @@ func TestAUvWorkspacesTestsRunByPytestOverItsInstall(t *testing.T) {
 	spec.Expect(none.printed(test)).To(ContainSubstring("no tests ran"))
 	spec.Expect(none.outcome()).To(Equal("NO_TESTS_FOUND"), none.diagnostics())
 	spec.Expect(none.run.GetExitCode()).To(Equal(buildv1.ExitCode_EXIT_CODE_NO_TESTS_FOUND))
+
+	// Built again with nothing changed, the idle test is not run again:
+	// what it left is kept, as a passing test's is, and it is idle still.
+	again := workspace.build(testsOnly())
+	spec.Expect(again.cameFrom(test)).NotTo(Equal("executed"), again.diagnostics())
+	spec.Expect(again.outcomeOf(test)).To(Equal("idle"), again.diagnostics())
+	spec.Expect(again.outcome()).To(Equal("NO_TESTS_FOUND"), again.diagnostics())
+
+	// The control: a file the test reads changed, by a word no build saw,
+	// and it runs again, idle.
+	workspace.appends("packages/app/src/app/__init__.py", "# "+nonce(spec)+"\n")
+	edited := workspace.build(testsOnly())
+	spec.Expect(edited.cameFrom(test)).To(Equal("executed"), edited.diagnostics())
+	spec.Expect(edited.outcomeOf(test)).To(Equal("idle"), edited.diagnostics())
 }

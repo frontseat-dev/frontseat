@@ -89,7 +89,17 @@ type Spec struct {
 	// Environment is set, in order, after HOME and TMPDIR: a later one of
 	// a name replaces an earlier.
 	Environment []Variable `json:"environment,omitempty"`
+	// Idle are the codes by which a test's tool says it ran no test. The
+	// command ending by one, the program writes the code at IdleMark and
+	// ends 0, so that the grid keeps what it left, as it keeps no run
+	// that ended otherwise; ending by any other, it removes whatever is
+	// at IdleMark, so that the mark is its own alone.
+	Idle []int `json:"idle,omitempty"`
 }
+
+// IdleMark is where, relative to the action's root, the program says by
+// which of the spec's Idle codes the command ended.
+const IdleMark = ".frontseat/idle"
 
 // Variable is one variable of an action's environment: its value cut
 // where it names the root, the parts joined by the root on the worker.
@@ -118,14 +128,27 @@ func Encode(spec Spec) (string, error) {
 // ForProgram marks a prepared command as a service program. Its inputs and
 // tool environment are otherwise the ordinary action preparation contract.
 func ForProgram(arguments []string) ([]string, error) {
+	return respecified(arguments, "a program has no confiner", func(spec *Spec) { spec.Program, spec.Network = true, true })
+}
+
+// Idle tells a prepared command's confiner the codes by which its tool
+// says it ran no test (Spec.Idle).
+func Idle(arguments []string, codes []int) ([]string, error) {
+	return respecified(arguments, "a test has no confiner", func(spec *Spec) { spec.Idle = codes })
+}
+
+// respecified returns a prepared command's arguments, its confiner's spec
+// changed as change says; a command that has no confiner is refused, as
+// unconfined says.
+func respecified(arguments []string, unconfined string, change func(*Spec)) ([]string, error) {
 	if len(arguments) < 4 || arguments[0] != Confiner {
-		return nil, errors.New("a program has no confiner")
+		return nil, errors.New(unconfined)
 	}
 	spec, err := read(arguments[1])
 	if err != nil {
 		return nil, err
 	}
-	spec.Program, spec.Network = true, true
+	change(&spec)
 	encoded, err := Encode(spec)
 	if err != nil {
 		return nil, err
@@ -397,8 +420,42 @@ func supervise(a prepared) error {
 	if status.Signaled() {
 		os.Exit(128 + int(status.Signal()))
 	}
-	os.Exit(status.ExitStatus())
+	os.Exit(marked(a.root, a.idle, status.ExitStatus()))
 	return nil
+}
+
+// marked says, at IdleMark beneath the root, which of the codes by which a
+// test's tool says it ran no test (idle) the command ended by, and returns
+// 0 for it; for any other code it removes whatever is there, so that what
+// is there is this program's alone, and returns the code. Both go through
+// the root (os.OpenRoot), so neither follows a link out of it; and the
+// mark is made anew, so a link the command left in its place is removed,
+// not followed. Where the mark cannot be written, the code is returned
+// as it is, which the daemon still reads as idle, and the grid keeps
+// nothing of.
+func marked(root string, idle []int, code int) int {
+	if len(idle) == 0 {
+		return code
+	}
+	at, err := os.OpenRoot(root)
+	if err != nil {
+		return code
+	}
+	defer at.Close()
+	_ = at.RemoveAll(IdleMark)
+	if code == 0 || !slices.Contains(idle, code) {
+		return code
+	}
+	mark, err := at.OpenFile(IdleMark, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return code
+	}
+	_, err = mark.WriteString(strconv.Itoa(code))
+	if err = errors.Join(err, mark.Close()); err != nil {
+		_ = at.Remove(IdleMark)
+		return code
+	}
+	return 0
 }
 
 // reap kills every child this process has, and each that becomes its
@@ -539,6 +596,8 @@ type prepared struct {
 	// root, and held the hold on it while the action runs.
 	temporary string
 	held      *os.File
+	// idle are the codes by which its tool says it ran no test.
+	idle []int
 }
 
 // leave empties the action's temporary directory and lets go of it.
@@ -640,7 +699,7 @@ func prepare(args []string) (prepared, error) {
 		program = plain
 	}
 	return prepared{root: root, heldTo: spec.Root, program: program, command: command, environment: env.list(),
-		made: []string{filepath.Join(root, spec.Home), filepath.Join(root, spec.Temporary)}}, nil
+		made: []string{filepath.Join(root, spec.Home), filepath.Join(root, spec.Temporary)}, idle: spec.Idle}, nil
 }
 
 // confineTo confines what this thread runs from now on, and what it
