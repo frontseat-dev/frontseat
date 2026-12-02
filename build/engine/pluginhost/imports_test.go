@@ -17,23 +17,42 @@ import (
 // module that reads a, and reads b as a's answer is given, is answered
 // a's file for a, as it would be were b never read.
 func TestAReadAskedWhileAnotherIsAnsweredLeavesThatAnswerItsOwn(t *testing.T) {
-	if reason := readingA(t, true); reason != "A" {
+	if reason := readingA(t, asAIsAnswered); reason != "A" {
+		t.Fatalf("the read of a was answered %q, want a's file", reason)
+	}
+}
+
+// A module's frontseat_alloc may read as the host writes it the call
+// itself, before any read: that read is answered, and so is the call's
+// own read of a, with a's file.
+func TestAReadAskedWhileTheCallIsGivenLeavesTheCallItsOwn(t *testing.T) {
+	if reason := readingA(t, asTheCallIsGiven); reason != "A" {
 		t.Fatalf("the read of a was answered %q, want a's file", reason)
 	}
 }
 
 // The control: a module that reads a alone is answered a's file.
 func TestAReadIsAnsweredItsOwnFile(t *testing.T) {
-	if reason := readingA(t, false); reason != "A" {
+	if reason := readingA(t, never); reason != "A" {
 		t.Fatalf("the read of a was answered %q, want a's file", reason)
 	}
 }
 
+// When a module's frontseat_alloc reads b: when it is asked for room
+// for Report's call itself (asTheCallIsGiven), the first time it is
+// asked for room once the module has read a, which is for a's answer
+// (asAIsAnswered), or never.
+const (
+	never = iota
+	asTheCallIsGiven
+	asAIsAnswered
+)
+
 // readingA asks Report of a module that reads a and gives what it was
-// answered as its reply, its frontseat_alloc reading b the first time
-// it is asked for room, where alsoB says so. Each file holds a failure
-// of its own reason, so the reply says which file the module was given.
-func readingA(t *testing.T, alsoB bool) string {
+// answered as its reply, its frontseat_alloc reading b when `when`
+// says. Each file holds a failure of its own reason, so the reply says
+// which file the module was given.
+func readingA(t *testing.T, when int) string {
 	t.Helper()
 	held := func(reason string) string {
 		b, err := proto.Marshal(failure(t, codes.FailedPrecondition, reason))
@@ -50,11 +69,21 @@ func readingA(t *testing.T, alsoB bool) string {
 		return b
 	}
 	a, b := asked("a"), asked("b")
-	// flag is a word of memory: 1 once the module has asked for a, 2 once
-	// its frontseat_alloc has asked for b.
+	// flag is a word of memory: 0 as the module starts, 1 once it has
+	// asked for a, 2 once its frontseat_alloc has asked for b.
 	const flag = 0x700
 	var alloc []byte
-	if alsoB {
+	switch when {
+	case asTheCallIsGiven:
+		// if size == len(Report's call) { drop(read(b)) }
+		call, err := proto.Marshal(&pluginv1.Call{Method: "Report"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		alloc = append(alloc, 0x20, 0x00) // local.get 0
+		alloc = append(alloc, constant(int32(len(call)))...)
+		alloc = append(alloc, 0x46, 0x04, 0x40) // i32.eq; if
+	case asAIsAnswered:
 		// if flag == 1 { flag = 2; drop(read(b)) }
 		alloc = append(alloc, constant(flag)...)
 		alloc = append(alloc, 0x28, 0x02, 0x00) // i32.load
@@ -63,6 +92,8 @@ func readingA(t *testing.T, alsoB bool) string {
 		alloc = append(alloc, constant(flag)...)
 		alloc = append(alloc, constant(2)...)
 		alloc = append(alloc, 0x36, 0x02, 0x00) // i32.store
+	}
+	if when != never {
 		alloc = append(alloc, constant(printedAt)...)
 		alloc = append(alloc, constant(int32(len(b)))...)
 		alloc = append(alloc, calling(hostRead)...)
