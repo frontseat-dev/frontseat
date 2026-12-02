@@ -12,21 +12,32 @@ plugins:
 ```
 
 A package whose `package.json` names `typescript` among its own
-dependencies, that holds a `tsconfig.json` and that runs `tsc` in one of
-its scripts (`"build": "tsc -b && vite build"`, `"typecheck": "tsc
---noEmit"`), is a project of kind `typescript-project`. A package whose
+dependencies, that holds the configuration a `tsc` of its scripts compiles
+and that runs `tsc` in one of them (`"build": "tsc -b && vite build"`,
+`"typecheck": "tsc --noEmit"`), directly or through `npx`, `npm exec`,
+`pnpm exec`, `yarn`, `cross-env` or an assignment, is a project of kind
+`typescript-project`. A package whose
 check is a framework's wrapper of `tsc` (`vue-tsc`, `svelte-check`), for
 which `tsc` alone fails what the package's own check passes, runs no `tsc`
-and is no project of this plugin's. Its one action is:
+and is no project of this plugin's. Its action is:
 
 | Action | What it does |
 |---|---|
-| `//web:typescript.compile` | `npm exec --offline -- tsc <the script's arguments>`: checks the package and writes what it emits, as the script's `tsc` does |
+| `//web:typescript.compile` | `npm exec --offline -- tsc <the script's arguments>`: checks the package and writes what it emits, as the script's `tsc` does, in the environment the script sets it |
 
-The compile follows the `tsc` command of the build script where it runs
-one, else of the first script, by name, that does: its configuration (`-p`,
+The compiles follow the `tsc` commands of the build script where it runs
+one that does not watch, else of the first script, by name, that does: a
+script that only watches (`"dev": "tsc --watch"`) is passed over. A
+script is read as the shell npm runs it with reads it: commands joined by
+`&&`, words quoted as the shell quotes them. A script that runs `tsc` more
+than once (`"tsc -p tsconfig.esm.json && tsc -p tsconfig.cjs.json"`) is
+compiled once for each, each named for the project it compiles
+(`compile/tsconfig.esm`), or for where it is in the script
+(`compile/1`) where two compile one project; what the script runs
+beside `tsc` is no compile's. Each follows its configuration (`-p`,
 `--project`, the project `--build` names, else `tsconfig.json`), its
-options, and `--noEmit`, under which it only checks and leaves nothing. A
+options, whatever their case (`--outdir`), and `--noEmit`, under which it
+only checks and leaves nothing. A
 build (`-b`, `--build`) builds the configuration and every project it
 references, so a solution file of `"files": []` and `references`, as Vite's
 templates write, is built whole, and is given `--force`, which builds every
@@ -73,9 +84,13 @@ extends itself is, as
 `configurations-not-served`; a configuration of the package's own, or the
 command line, that writes out of the package, at its own directory or into
 its `node_modules`, where nothing written is kept, as
-`output-outside-not-served`; a script that runs `tsc` more than once
-(`scripts-not-served`), one that watches (`watch-not-served`), and a build
-of several projects at once (`projects-not-served`); and build information
+`output-outside-not-served`; a script that names `tsc` and is not read as
+commands (a pipe, `;`, `||`, a redirection, an expansion) or runs it only
+by what is not read (`sh -c 'tsc'`), where it is the build script or no
+other script is followed (`script-not-served`); a script followed that
+runs `tsc` watching, and one that only watches where no other is followed
+(`watch-not-served`); and a build of several projects at once
+(`projects-not-served`); and build information
 beside the configuration compiled (`tsconfig.tsbuildinfo` beside
 `tsconfig.json`), which a build elsewhere left and `tsc` would write over,
 as `build-information-not-served`: remove it, or name it
