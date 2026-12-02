@@ -1,7 +1,7 @@
 use frontseat_plugin::javascript::{self, Package, Runner};
 use frontseat_plugin::kinds;
 use frontseat_plugin::prelude::*;
-use frontseat_plugin::repository::{beneath, join, resolve};
+use frontseat_plugin::repository::join;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -81,10 +81,11 @@ fn not_served(what: &str, path: &str, message: String) -> Error {
 
 /// The piece of an action a project's name names: the name, a scope's
 /// `@` left off (`@acme/ui` is `acme/ui`), or none where it holds what no
-/// action's name may.
+/// action's name may, or begins as an option of `ng` does.
 fn piece(name: &str) -> Option<&str> {
     let piece = name.strip_prefix('@').unwrap_or(name);
     let named = !piece.is_empty()
+        && !name.starts_with('-')
         && piece
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || "._~+-/".contains(c));
@@ -112,16 +113,24 @@ fn actions(repo: &Repository, root: &str, package: &Package) -> Result<Vec<Actio
         _ => "development",
     };
     let mut actions = Vec::new();
+    let mut pieces: BTreeMap<&str, &str> = BTreeMap::new();
     for (name, project) in &workspace.projects {
         let Some(piece) = piece(name) else {
             return Err(not_served(
                 "project-name",
                 &path,
-                "a project's name holds what no action's name may".into(),
+                "a project's name holds what no action's name may, or begins with -, as an option of ng does".into(),
             ));
         };
+        if let Some(other) = pieces.insert(piece, name) {
+            return Err(not_served(
+                "project-name",
+                &path,
+                format!("the projects {other} and {name} would be one action's name"),
+            ));
+        }
         if let Some(build) = project.architect.get("build") {
-            actions.push(compile(root, (name, piece), build, configuration, package));
+            actions.push(compile(root, (name, piece), build, configuration, package)?);
         }
         if let Some(test) = project.architect.get("test") {
             actions.push(self::test(&path, (name, piece), test, package)?);
@@ -137,46 +146,53 @@ fn ng(name: String, arguments: Vec<String>, package: &Package) -> Action {
 
 /// The compile of a project: `ng build <project>`, in the configuration
 /// of the profile where the target declares one, else its default, as
-/// `ng build` chooses it; leaving where that configuration's
-/// `outputPath` says, else the target's, else `dist/<project>`. What an
-/// application leaves there is required; what another builder leaves,
-/// which the CLI's builders say no one way, is optional.
+/// `ng build` chooses it, each of several the default names in turn
+/// (`production,staging`), a later over an earlier; leaving where the
+/// last of those configurations that sets `outputPath` says, else the
+/// target's, else `dist/<project>`. What an application leaves there is
+/// required; what another builder leaves, which the CLI's builders say no
+/// one way, is optional. A place out of the package, at its own
+/// directory or in its installation, where nothing it left is kept, is
+/// refused by name.
 fn compile(
     root: &str,
     (name, piece): (&str, &str),
     build: &Target,
     configuration: &str,
     package: &Package,
-) -> Action {
+) -> Result<Action, Error> {
     let mut arguments = vec!["build".to_string(), name.to_string()];
-    let chosen = if build.configurations.contains_key(configuration) {
+    let chosen: Vec<&str> = if build.configurations.contains_key(configuration) {
         arguments.push(format!("--configuration={configuration}"));
-        Some(configuration)
+        vec![configuration]
     } else {
-        build.default_configuration.as_deref()
+        build
+            .default_configuration
+            .as_deref()
+            .map(|chosen| chosen.split(',').map(str::trim).collect())
+            .unwrap_or_default()
     };
     let written = chosen
-        .and_then(|chosen| build.configurations.get(chosen))
-        .and_then(|options| options.output_path.as_ref())
+        .iter()
+        .rev()
+        .filter_map(|chosen| build.configurations.get(*chosen))
+        .find_map(|options| options.output_path.as_ref())
         .or(build.options.output_path.as_ref())
         .map_or_else(
             || format!("dist/{name}"),
             |(OutputPath::Plain(base) | OutputPath::Parts { base })| base.clone(),
         );
+    let manifest = join(root, "angular.json");
+    let within = javascript::within(root, &written)
+        .ok_or_else(|| javascript::written_outside("The Angular CLI", &manifest))?;
     let action = ng(format!("{}/{piece}", kinds::COMPILE), arguments, package);
-    let kept = resolve(root, &written).filter(|place| {
-        beneath(root, place)
-            .is_some_and(|within| within != "node_modules" && !within.starts_with("node_modules/"))
-    });
-    let Some(place) = kept else {
-        return action;
-    };
-    let within = format!("{}/", beneath(root, &place).unwrap_or_default());
-    action.output(if APPLICATION.contains(&build.builder.as_str()) {
-        Output::required(within)
-    } else {
-        Output::optional(within)
-    })
+    Ok(
+        action.output(if APPLICATION.contains(&build.builder.as_str()) {
+            Output::required(format!("{within}/"))
+        } else {
+            Output::optional(format!("{within}/"))
+        }),
+    )
 }
 
 /// The test of a project: `ng test <project>` once, on Vitest, in CI.
@@ -341,13 +357,25 @@ mod tests {
             analyze(workspace(&placed), Profile::Development)[0].outputs[0].path,
             "out/web/"
         );
-        let elsewhere = ANGULAR.replace(
-            r#""browser": "src/main.ts""#,
-            r#""browser": "src/main.ts", "outputPath": "../dist""#,
-        );
-        assert!(analyze(workspace(&elsewhere), Profile::Development)[0]
-            .outputs
-            .is_empty());
+        // Of several default configurations, the last that sets
+        // outputPath says where the build writes, as ng applies them in
+        // turn.
+        let defaults = ANGULAR
+            .replace(
+                r#""production": {}"#,
+                r#""production": {"outputPath": "out/prod"}"#,
+            )
+            .replace(
+                r#""development": {}"#,
+                r#""staging": {"outputPath": "out/staging"}, "qa": {}"#,
+            )
+            .replace(
+                r#""defaultConfiguration": "production""#,
+                r#""defaultConfiguration": "production,staging,qa""#,
+            );
+        let chosen = &analyze(workspace(&defaults), Profile::Development)[0];
+        assert_eq!(arguments(chosen)[5..], ["build", "web"]);
+        assert_eq!(chosen.outputs[0].path, "out/staging/");
         assert!(analyze(
             workspace(ANGULAR).with("app/package.json", r#"{"name":"web"}"#),
             Profile::Development
@@ -360,9 +388,12 @@ mod tests {
         .is_empty());
     }
 
-    /// Tests in Karma, tests of a builder the plugin does not run, and a
-    /// project's name that no action may hold are refused by name; the control is
-    /// the workspace as ng new writes it.
+    /// Tests in Karma, tests of a builder the plugin does not run, a
+    /// project's name that no action may hold or that ng would read as an
+    /// option, two projects whose names are one action's, and a build that
+    /// writes out of the package, where nothing it leaves is kept, are
+    /// refused by name; the controls are the workspace as ng new writes
+    /// it, and a name with a hyphen within it.
     #[test]
     fn what_the_plugin_does_not_run_is_refused_by_name() {
         let plugin = TestPlugin::new(crate::served());
@@ -388,9 +419,35 @@ mod tests {
                 "builder-not-served",
             ),
             (r#""web": {"#, r#""a web": {"#, "project-name-not-served"),
+            (r#""web": {"#, r#""-web": {"#, "project-name-not-served"),
+            (r#""web": {"#, r#""--help": {"#, "project-name-not-served"),
+            (
+                r#""outputPath": {}"#,
+                r#""outputPath": {}"#,
+                "output-outside-not-served",
+            ),
         ] {
-            analyze(ANGULAR.replace(from, to)).refused(reason);
+            let angular = ANGULAR.replace(from, to).replace(
+                r#""browser": "src/main.ts""#,
+                if reason == "output-outside-not-served" {
+                    r#""browser": "src/main.ts", "outputPath": "../dist""#
+                } else {
+                    r#""browser": "src/main.ts""#
+                },
+            );
+            analyze(angular).refused(reason);
         }
+        let collide = ANGULAR.replace(r#""web": {"#, r#""@acme/ui": {"#).replace(
+            r#""projects": {"#,
+            r#""projects": {"acme/ui": {"architect": {}},"#,
+        );
+        let refused = analyze(collide).refused("project-name-not-served");
+        assert!(
+            refused.message.contains("@acme/ui and acme/ui"),
+            "{}",
+            refused.message
+        );
+        analyze(ANGULAR.replace(r#""web": {"#, r#""we-b": {"#)).answered();
         analyze("{\"projects\": {".into()).refused("invalid-json");
     }
 }
