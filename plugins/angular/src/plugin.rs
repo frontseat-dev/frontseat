@@ -118,7 +118,7 @@ fn actions(repo: &Repository, root: &str, package: &Package) -> Result<Vec<Actio
     // keeping nothing of what it wrote.
     let moved = Build::of(package)
         .filter(|build| build.runs("ng"))
-        .and_then(|build| build.gives(&OUTPUT_PATH).map(str::to_string));
+        .and_then(|build| build.gives("ng", &OUTPUT_PATH).map(str::to_string));
     if let Some(option) = moved {
         return Err(javascript::unread_option(
             &join(root, "package.json"),
@@ -532,6 +532,8 @@ mod tests {
             |build: &str| plugin.analyze(&TestHost::new(scripted(build)), &context, &["app"]);
         analyze("ng build").answered();
         analyze("ng build --configuration production").answered();
+        // What another command gives another tool is no option of ng's.
+        analyze("ng build && cpy dist --output-path out").answered();
         for build in ["ng build --output-path out", "ng build --outputPath=out"] {
             analyze(build).refused("build-arguments-not-served");
         }
