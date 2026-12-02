@@ -23,13 +23,15 @@ no suite. The
 inferred `//py:pytest.test` action runs, at the workspace's root,
 
 ```
-uv run --frozen --no-sync --offline --no-python-downloads pytest
+uv run --frozen --no-sync --offline --no-python-downloads --python python pytest
 ```
 
 given the whole repository and the workspace's install,
 `python-install:<name>`, which the uv plugin provides, at its own root.
-uv runs pytest in that environment as it was installed: it syncs nothing
-and reaches no network. The test is observed: it is kept by what pytest
+uv runs pytest in that environment as it was installed: it syncs nothing,
+reaches no network, and runs the Python the install was made with, the
+first `python` on the path, which is the pinned one, as the uv plugin's
+install does, whatever `.python-version` says. The test is observed: it is kept by what pytest
 is seen to read, and a change to a file it never touches does not run it again. What
 pytest walks as it collects is what it touches, so a workspace whose
 tests are beneath a few directories says so (`testpaths`), and a change
