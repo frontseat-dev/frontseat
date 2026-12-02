@@ -239,7 +239,7 @@ mod tests {
     use frontseat_plugin_test::{Files, TestHost, TestPlugin};
 
     /// A workspace's root that says no name is installed all the same,
-    /// named by its directory, as Nx names a project that says none; the
+    /// named by its directory as no package can be named (`./js`); the
     /// control: a root with a name is named by it.
     #[test]
     fn a_root_with_no_name_is_named_by_its_directory() {
@@ -259,7 +259,7 @@ mod tests {
             "js/package.json",
             r#"{"private":true,"workspaces":["packages/*"]}"#,
         );
-        assert_eq!(name(nameless), ("js".to_string(), "js".to_string()));
+        assert_eq!(name(nameless), ("./js".to_string(), "./js".to_string()));
         assert_eq!(
             name(workspace()),
             ("portal".to_string(), "portal".to_string())

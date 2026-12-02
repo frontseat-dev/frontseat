@@ -221,16 +221,20 @@ mod tests {
         analyze(package.with("app/package.json", unnamed)).refused("invalid-json");
     }
 
-    /// A package that says no name is installed as npm installs it, its
-    /// installation and project named by its directory, as npm names a
-    /// package of no name by its folder; the control is a package that
-    /// says its name, named by it.
+    /// A package that says no name, or an empty one, is installed, its
+    /// installation and project named by its directory as no package can
+    /// be named (`./app`), so a package named `app` is another, as npm
+    /// takes a package named as a folder is for another than one of no
+    /// name in that folder; the control is a package that says its name,
+    /// named by it.
     #[test]
     fn a_package_of_no_name_is_installed_named_by_its_directory() {
         let plugin = TestPlugin::new(crate::served());
         let context = plugin.context(Profile::Development);
         for (manifest, name) in [
-            (PACKAGE.replace(r#""name":"web","#, ""), "app"),
+            (PACKAGE.replace(r#""name":"web","#, ""), "./app"),
+            (PACKAGE.replace(r#""name":"web""#, r#""name":"""#), "./app"),
+            (PACKAGE.replace(r#""name":"web""#, r#""name":"app""#), "app"),
             (PACKAGE.into(), "web"),
         ] {
             let files = Files::new()

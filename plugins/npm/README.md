@@ -14,7 +14,10 @@ The actions of a package in `web/` are:
 | `//web:npm.install` | `npm ci --offline --no-audit --no-fund`; retains `node_modules/` |
 
 The project provides `javascript-install:<package name>` (a package that
-says no name, as npm installs one, by its directory) with the exact
+says no name, or an empty one, by its directory, written as no package can
+be named, `./<directory>`, `.` at the repository's root: npm names such a
+package by its folder, and takes it for another than a package named as
+the folder is) with the exact
 `node_modules/` output of `install`. Consumers ask for that coordinate, naming
 no npm actions. Frontseat schedules preparation and passes the output by digest.
 
@@ -50,7 +53,7 @@ package Yarn or pnpm installs (`yarn-not-served`, `pnpm-not-served`),
 (`native-addons-not-served`). A lock that is missing or not v3, and
 local/git/linked or bundled dependencies, other checksum algorithms or SRI
 expressions, are refused as `invalid-manifest`; a `package.json` whose name
-is empty or blank as `invalid-json`. Test-script semantics belong
+is white space alone as `invalid-json`. Test-script semantics belong
 to the framework adapter.
 Dependency hooks that require network access fail offline. Hooks that need
 undeclared tools or outputs outside `node_modules/` are not supported.

@@ -76,9 +76,10 @@ configuration (`--from-vite`), a workspace's packages (`-W`,
 (`--exports`) or unbundled output (`--unbundle`); and an output directory
 named by what the shell expands (`$OUT`), each `build-arguments-not-served`.
 The compile requires the package's own installation at its own root
-(`missing-installation`). A `package.json` whose name is missing, empty or
-blank is refused as `invalid-json`, once it names tsdown among its
-dependencies.
+(`missing-installation`). A `package.json` whose name is white space alone is
+refused as `invalid-json`, once it names tsdown among its dependencies; a
+package that says no name, or an empty one, is named by its directory, as
+the npm plugin names it.
 
 The build script is read through each script it has npm, pnpm or Yarn
 run of its package: one that has the manager run a script of another
