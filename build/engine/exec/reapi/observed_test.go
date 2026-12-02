@@ -357,10 +357,7 @@ func TestALinkIsHeldToItsTargetAsTheWorkerRecordsIt(t *testing.T) {
 // is a daemon that never read it, for which the same failure is a miss,
 // and the action is run.
 func TestARecordIsReadOnceForTheDaemonsLife(t *testing.T) {
-	grid := &reapitest.Keeping{}
-	dial := served(t, grid)
-	daemon := dial("frontseat/b")
-	recording(t, grid)
+	grid, dial, daemon := recordingDaemon(t)
 	action := compiling(t, map[string]string{"read.txt": "read"})
 	record := readAs("read")
 	(&seeing{grid: grid}).kept(t, "frontseat/b", action, candidate{record: record})
@@ -378,6 +375,17 @@ func TestARecordIsReadOnceForTheDaemonsLife(t *testing.T) {
 	if got := executed(t, dial("frontseat/b"), action); got.Cached {
 		t.Error("the control: a daemon that never read the record found the action")
 	}
+}
+
+// recordingDaemon is a grid that records what an observed action
+// touches, how a daemon is dialled to it, and a daemon of frontseat/b.
+func recordingDaemon(t *testing.T) (*reapitest.Keeping, func(string, ...string) *reapi.Grid, *reapi.Grid) {
+	t.Helper()
+	grid := &reapitest.Keeping{}
+	dial := served(t, grid)
+	daemon := dial("frontseat/b")
+	recording(t, grid)
+	return grid, dial, daemon
 }
 
 // An observed action found once is found again. The control is another
@@ -412,10 +420,7 @@ func TestAnObservedActionIsLookedUpAgainFromWhatWasRemembered(t *testing.T) {
 // changed, and nothing is run. The control is another daemon, which
 // knows only what the index lists, and runs it.
 func TestAnObservedActionADaemonFoundIsFoundAgainByItWhateverTheIndexListsSince(t *testing.T) {
-	grid := &reapitest.Keeping{}
-	dial := served(t, grid)
-	daemon := dial("frontseat/b")
-	recording(t, grid)
+	grid, dial, daemon := recordingDaemon(t)
 	action := compiling(t, map[string]string{"read.txt": "read", "other.txt": "was"})
 	kept := &seeing{grid: grid}
 	kept.kept(t, "frontseat/b", action, candidate{record: readAs("read")})
