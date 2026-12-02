@@ -26,8 +26,9 @@ and is no project of this plugin's. Its action is:
 | `//web:typescript.compile` | `npm exec --offline -- tsc <the script's arguments>`: checks the package and writes what it emits, as the script's `tsc` does, in the environment the script sets it |
 
 The compiles follow the `tsc` commands of the build script where it runs
-one that does not watch, else of the first script, by name, that does: a
-script that only watches (`"dev": "tsc --watch"`) is passed over. A
+one, else of the first script, by name, that runs one that does not
+watch: another script that only watches (`"dev": "tsc --watch"`) is passed
+over. A
 script is read as the shell npm runs it with reads it: commands joined by
 `&&`, words quoted as the shell quotes them. A script that runs `tsc` more
 than once (`"tsc -p tsconfig.esm.json && tsc -p tsconfig.cjs.json"`) is
@@ -88,8 +89,9 @@ its `node_modules`, where nothing written is kept, as
 commands (a pipe, `;`, `||`, a redirection, an expansion) or runs it only
 by what is not read (`sh -c 'tsc'`), where it is the build script or no
 other script is followed (`script-not-served`); a script followed that
-runs `tsc` watching, and one that only watches where no other is followed
-(`watch-not-served`); and a build of several projects at once
+runs `tsc` watching, the build script among them, which never ends
+(`watch-not-served`), where another script that only watches is passed
+over (`"dev": "tsc --watch"`, `"dev": "concurrently 'tsc -w' 'vite'"`); and a build of several projects at once
 (`projects-not-served`); and build information
 beside the configuration compiled (`tsconfig.tsbuildinfo` beside
 `tsconfig.json`), which a build elsewhere left and `tsc` would write over,
