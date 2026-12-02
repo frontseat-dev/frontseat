@@ -20,7 +20,7 @@ func TestTheNewestLinesAreKeptEachByItsPlace(t *testing.T) {
 	r := aRun()
 	_, _, _, changed := r.since(0)
 	for i := range linesKept + 5 {
-		r.printed(i%2 == 1, []byte{byte('a' + i%26)}, nil)
+		r.printed(i%2 == 1, []byte{byte('a' + i%26)}, false, nil)
 	}
 	select {
 	case <-changed:
@@ -49,7 +49,7 @@ func TestWhatIsKeptOfLongLinesIsBounded(t *testing.T) {
 	r := aRun()
 	long := []byte(strings.Repeat("x", 64<<10))
 	for range 400 {
-		r.printed(false, long, nil)
+		r.printed(false, long, false, nil)
 	}
 	lines, next, _, _ := r.since(0)
 	if next != 400 || r.bytes > bytesKept || len(lines) >= 400 || len(lines) < bytesKept/(len(long)+64) {
@@ -57,7 +57,7 @@ func TestWhatIsKeptOfLongLinesIsBounded(t *testing.T) {
 	}
 	// One line past the budget is still kept: the newest always is.
 	huge := aRun()
-	huge.printed(false, []byte(strings.Repeat("y", bytesKept+1)), nil)
+	huge.printed(false, []byte(strings.Repeat("y", bytesKept+1)), false, nil)
 	if lines, _, _, _ := huge.since(0); len(lines) != 1 {
 		t.Errorf("a line past the budget: %d kept", len(lines))
 	}
@@ -201,5 +201,17 @@ func TestWhetherADaemonIsBusyIsReadAsWhatItRemembersIsChanged(t *testing.T) {
 			rs.busy()
 			releasing.busy()
 		}
+	}
+}
+
+// A part of a line a program printed that continues is kept saying so,
+// and its last part saying it ends the line.
+func TestAPartOfALineThatContinuesIsKeptSayingSo(t *testing.T) {
+	r := aRun()
+	r.printed(false, []byte("first "), true, nil)
+	r.printed(false, []byte("and last"), false, nil)
+	lines, _, _, _ := r.since(0)
+	if len(lines) != 2 || !lines[0].GetContinues() || lines[1].GetContinues() {
+		t.Errorf("the parts are kept as %v", lines)
 	}
 }

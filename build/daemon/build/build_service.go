@@ -1,16 +1,15 @@
 package build
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"strings"
-	"unicode/utf8"
 
 	connect "connectrpc.com/connect/v2"
+
+	"github.com/frontseat-dev/frontseat/build/engine/exec/program"
 	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
 	"github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1/buildv1alpha1connect"
 	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
@@ -151,8 +150,8 @@ func (s *buildService) ListBuildActions(_ context.Context, req *buildv1.ListBuil
 
 // part is how much of what an action printed is sent at once, in bytes:
 // what Buildbarn sends of a blob at once. A line longer than that is
-// sent as several, each a part at most.
-const part = 1 << 16
+// sent as several, each a part at most, as program.Lines cuts it.
+const part = program.LineAtMost
 
 func (s *buildService) StreamBuildLogs(ctx context.Context, req *buildv1.StreamBuildLogsRequest, stream buildv1alpha1connect.BuildServiceStreamBuildLogsServerStream) error {
 	return s.logs(ctx, req, stream.Send)
@@ -191,7 +190,10 @@ func (s *buildService) logs(ctx context.Context, req *buildv1.StreamBuildLogsReq
 			if stream.from == nil {
 				continue
 			}
-			if err := lines(ctx, stream.from, func(line []byte, continues bool) error { return sending.add(stream.of, line, continues) }); err != nil {
+			if err := program.Lines(ctx, stream.from, func(line []byte, continues bool) error { return sending.add(stream.of, line, continues) }); err != nil {
+				if errors.Is(err, program.ErrUnread) {
+					return connect.NewError(connect.CodeInternal, err.Error())
+				}
 				return err
 			}
 		}
@@ -235,64 +237,3 @@ func (p *parts) flush() error {
 // sent is no less than the bytes a line is in a message: its text, and
 // what names it, its stream and its length.
 func sent(line *typev1.LogLine) int { return len(line.GetText()) + 16 }
-
-// lines gives each line of what an action printed to a stream, without
-// what ends it, and the last where no newline ends it. A line longer
-// than a part is given as several, each a part at most and cut between
-// characters, every one but the last saying it continues, so that what
-// is held of a stream is one part whatever the action printed: an
-// action that prints no newline is not read whole. It stops when
-// whoever asked has gone.
-func lines(ctx context.Context, from io.Reader, each func(line []byte, continues bool) error) error {
-	reader := bufio.NewReaderSize(from, part)
-	// cut is what a part ended within and is given with what follows it:
-	// the start of a character, and a carriage return that may be half
-	// of what ends the line. open says the last given continues.
-	var cut []byte
-	open := false
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		piece, err := reader.ReadSlice('\n')
-		if errors.Is(err, bufio.ErrBufferFull) {
-			whole := len(piece) - partial(piece)
-			if whole > 0 && piece[whole-1] == '\r' {
-				whole--
-			}
-			if err := each(append(cut, piece[:whole]...), true); err != nil {
-				return err
-			}
-			cut, open = append(cut[:0], piece[whole:]...), true
-			continue
-		}
-		if err != nil && !errors.Is(err, io.EOF) {
-			return connect.NewError(connect.CodeInternal, fmt.Sprintf("reading what was printed: %v", err))
-		}
-		// A line that was given in parts is ended by its last, though
-		// nothing follows its cut.
-		if line := append(cut, piece...); len(line) > 0 || open {
-			if err := each(bytes.TrimRight(line, "\r\n"), false); err != nil {
-				return err
-			}
-		}
-		cut, open = cut[:0], false
-		if err != nil {
-			return nil
-		}
-	}
-}
-
-// partial is how many bytes at the end of a piece begin a character the
-// piece does not hold the rest of.
-func partial(piece []byte) int {
-	for back := 1; back < utf8.UTFMax && back <= len(piece); back++ {
-		if first := piece[len(piece)-back]; utf8.RuneStart(first) {
-			if utf8.FullRune(piece[len(piece)-back:]) {
-				return 0
-			}
-			return back
-		}
-	}
-	return 0
-}
