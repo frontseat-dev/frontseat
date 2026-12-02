@@ -261,3 +261,25 @@ func tarballDigest(printed string) string {
 	digest, _, _ := strings.Cut(line, " ")
 	return digest
 }
+
+// Images built by gib / A parameter of a build file is filled as gib fills it, and one gib cannot fill is refused by name.
+func TestAParameterOfABuildFileIsFilledAsGibFillsIt(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	workspace := spec.gibWorkspace()
+	written := workspace.file("app/jib.yaml")
+	plain := workspace.build(of(gibDigest)).succeeded()
+	workspace.write("app/jib.yaml", strings.Replace(written, "src: static", "src: ${layer:-static} # $${not a parameter}", 1))
+	filled := workspace.build(of(gibDigest)).succeeded()
+	spec.Expect(filled.cameFrom(gibPackage)).To(Equal("executed"))
+	spec.Expect(tarballDigest(filled.printed(gibDigest))).To(Equal(tarballDigest(plain.printed(gibDigest))))
+
+	// The control: a parameter of no default, which gib cannot fill, a
+	// build giving it none.
+	workspace.write("app/jib.yaml", strings.Replace(written, "src: static", "src: ${layer}", 1))
+	_, finding := workspace.projectRefused("UNFILLED_PARAMETER", "gib.plugins.frontseat.dev")
+	spec.Expect(finding.GetMessage()).To(ContainSubstring("a parameter of no default"))
+	// What gib says of it repeats the file's text, and is not said.
+	spec.Expect(finding.GetMessage()).NotTo(ContainSubstring("layer"))
+}

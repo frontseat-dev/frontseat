@@ -1,7 +1,7 @@
 use crate::{wire, Error, Profile};
 
 mod document;
-pub use document::{line_of, Document, TomlTable};
+pub use document::{line_of, yaml_of, yaml_stream_of, Document, TomlTable};
 
 /// The most bytes of a file a plugin takes from a read: the host answers
 /// a larger file as too large, and copies none of it into the module.

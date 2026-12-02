@@ -4,8 +4,11 @@
 //! read, and to refuse.
 
 use frontseat_plugin::prelude::*;
-use frontseat_plugin::repository::{beneath, join, resolve};
+use frontseat_plugin::repository::{beneath, join, resolve, yaml_of};
 use serde::Deserialize;
+use std::collections::BTreeMap;
+
+use crate::template;
 
 /// The build file gib reads where it is told none: `<context>/jib.yaml`.
 pub(crate) const FILE: &str = "jib.yaml";
@@ -88,25 +91,29 @@ impl BuildFile {
 }
 
 /// Reads the build file of a directory, where it has one, and refuses by
-/// name what it says that no action is given: a parameter, filled from
-/// gib's command line; a base named by a tag, which moves, or read from
-/// a Docker daemon; a path that is absolute, leaves the repository or is
-/// where frontseat places what an action is given.
+/// name what it says that no action is given: a base named by a tag,
+/// which moves, or read from a Docker daemon; a path that is absolute,
+/// leaves the repository or is where frontseat places what an action is
+/// given. It is read as gib reads it: its parameters filled first, with
+/// none given, as a build gives gib none.
 pub(crate) fn read(repo: &Repository, root: &str) -> Result<Option<BuildFile>, Error> {
     let path = join(root, FILE);
-    let Some(document) = repo.yaml::<Written>(&path)? else {
+    let Some(text) = repo.text(&path)? else {
         return Ok(None);
     };
     // gib fills every ${name} of the file's text, comments too, before it
-    // reads the YAML, from what its command line gives it.
-    if document.text.contains("${") {
-        return Err(Error::not_served(
-            "parameters",
-            "the build file holds ${...}, which gib fills from its command line, and no action is given a parameter",
+    // reads the YAML; a name with no default it cannot fill, as gib
+    // cannot, and fails the build. What gib says of it repeats the
+    // file's text, and is not said.
+    let filled = template::substitute(&text, &BTreeMap::new()).map_err(|_| {
+        Error::invalid(
+            "unfilled-parameter",
+            &path,
+            "the build file names a parameter of no default, which gib cannot fill",
+            "Give each parameter a default, ${name:-value}: a build gives gib no parameter.",
         )
-        .at(&path));
-    }
-    let text = document.text;
+    })?;
+    let document = yaml_of::<Written>(&path, filled)?;
     let at = |written: &str| place(root, written, &path, line(&text, written));
     let from = document.value.from;
     let platforms = from.as_ref().and_then(|from| from.platforms.as_ref());

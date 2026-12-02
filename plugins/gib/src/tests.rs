@@ -188,6 +188,24 @@ fn a_path_back_into_the_directory_is_read_from_the_checkout() {
     assert!(found[0].requires.is_empty());
 }
 
+/// A build file is read as gib reads it, its parameters filled first with
+/// none given: a default is the path read, and an escape is the text it
+/// escapes, a name of the directory like any other.
+#[test]
+fn a_build_file_is_read_with_its_parameters_filled() {
+    let found = projects(
+        with_build_file(&format!(
+            "{}        - src: $${{odd}}\n          dest: /odd\n",
+            layer("${dir:-static}")
+        )),
+        &["app"],
+    );
+    assert_eq!(
+        found[0].actions[0].inputs,
+        sources(&["jib.yaml", "static/**", "$\\{odd\\}/**"])
+    );
+}
+
 /// A directory with no build file is no image.
 #[test]
 fn a_directory_with_no_build_file_is_no_image() {
@@ -308,6 +326,11 @@ fn what_no_action_is_given_is_refused_by_name_beside_what_is_built() {
         "from:\n  image: scratch\n  platforms:\n    - os: linux\n      architecture: arm64\n"
             .into(),
         "from:\n  image: scratch\n# $version\n".into(),
+        "from:\n  image: scratch\n# ${version:-1}\n".into(),
+        "from:\n  image: scratch\n# $${version}\n".into(),
+        // A default ends at the first "}": gib fills this with no
+        // parameter given, and no default can name its own parameter.
+        "from:\n  image: scratch\n# ${version:-${version}}\n".into(),
     ] {
         analyzed(&control).answered();
     }
@@ -328,22 +351,14 @@ fn what_no_action_is_given_is_refused_by_name_beside_what_is_built() {
             "docker-base-not-served",
             unserved,
         ),
+        // gib cannot fill a parameter of no default, a build giving it
+        // none, and fails as this says.
         (
             "from:\n  image: scratch\n# ${version}\n".into(),
-            "parameters-not-served",
-            unserved,
+            "unfilled-parameter",
+            Code::FailedPrecondition,
         ),
-        // gib reads both without a parameter given; refused alike.
-        (
-            "from:\n  image: scratch\n# ${version:-1}\n".into(),
-            "parameters-not-served",
-            unserved,
-        ),
-        (
-            "from:\n  image: scratch\n# $${version}\n".into(),
-            "parameters-not-served",
-            unserved,
-        ),
+
         (
             "from:\n  image: tar://../../base.tar\n".into(),
             "path-outside-repository-not-served",
@@ -373,6 +388,21 @@ fn what_no_action_is_given_is_refused_by_name_beside_what_is_built() {
             "{content}"
         );
     }
+}
+
+/// A parameter gib cannot fill is refused without a word of the file:
+/// neither its name nor the text around it, which may hold anything.
+#[test]
+fn an_unfilled_parameter_is_refused_without_the_files_words() {
+    let (plugin, context) = plugin();
+    let refused = plugin
+        .analyze(
+            &TestHost::new(with_build_file("from:\n  image: scratch\n# ${t0ken}\n")),
+            &context,
+            &["app"],
+        )
+        .refused("unfilled-parameter");
+    assert!(!refused.message.contains("t0ken"), "{}", refused.message);
 }
 
 /// A repository that pins no gib is refused before anything is built.
