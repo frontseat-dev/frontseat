@@ -22,8 +22,8 @@ import (
 // answers to the others' labels too (plan.Action.Also). It reads what
 // any of them reads, is handed and arranged what any of them is, runs
 // with every tool any of them names, and leaves what any of them
-// leaves, a place beneath another kept by that one, required where
-// either is. What reads one of the others reads it, and what was
+// leaves, a place beneath another still one of its own, and the one
+// above it required where it is. What reads one of the others reads it, and what was
 // handed or generated of one is the one's.
 //
 // Refused by name, naming both plugins: the same command with another
@@ -201,10 +201,11 @@ func union[T any](ours, theirs []T) []T {
 	return out
 }
 
-// leftByEither is what either of two actions leaves: a place beneath a
-// directory another leaves is kept by that one, which is required where
-// either is. clash is a place one leaves as a file and the other as a
-// directory.
+// leftByEither is what either of two actions leaves, each place once: a
+// place beneath a directory another leaves stays a place of its own, as
+// one plugin declared it and a reader names it (":dist/types"), and the
+// directory above it is required where it is. clash is a place one
+// leaves as a file and the other as a directory.
 func leftByEither(ours, theirs []*pluginv1.Output) (out []*pluginv1.Output, clash string) {
 	all := slices.Concat(ours, theirs)
 	beneath := func(inner, outer *pluginv1.Output) bool {
@@ -216,9 +217,6 @@ func leftByEither(ours, theirs []*pluginv1.Output) (out []*pluginv1.Output, clas
 			if strings.TrimSuffix(other.GetPath(), "/") == place && other.GetPath() != output.GetPath() {
 				return nil, place
 			}
-		}
-		if slices.ContainsFunc(all, func(outer *pluginv1.Output) bool { return beneath(output, outer) }) {
-			continue
 		}
 		at := slices.IndexFunc(out, func(had *pluginv1.Output) bool { return had.GetPath() == output.GetPath() })
 		if at < 0 {
