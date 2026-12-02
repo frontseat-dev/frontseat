@@ -1,6 +1,6 @@
 use crate::manifest::Install;
 use frontseat_plugin::prelude::*;
-use frontseat_plugin::repository::join;
+use frontseat_plugin::repository::{join, literal};
 
 /// The action that fills pnpm's store, which the install reads.
 const FETCH: &str = frontseat_plugin::kinds::FETCH;
@@ -56,7 +56,7 @@ pub(super) fn of(install: &Install) -> Vec<Action> {
         )
         .chain(install.npmrc.then(|| ".npmrc".to_string()))
         .chain(install.patches.iter().cloned())
-        .chain(install.tarballs.iter().cloned())
+        .chain(install.tarballs.iter().map(String::as_str).map(literal))
         .chain(
             install
                 .importers
@@ -112,7 +112,7 @@ pub(super) fn of(install: &Install) -> Vec<Action> {
     // and copies what is there in silence, so each is given whole; the
     // fetch is given none, since pnpm fetches nothing for one.
     for directory in &install.copied {
-        let pattern = join(directory, "**");
+        let pattern = join(&literal(directory), "**");
         if !beside.contains(&pattern) {
             beside.push(pattern);
         }

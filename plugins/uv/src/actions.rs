@@ -1,6 +1,6 @@
 use crate::lock::Member;
 use frontseat_plugin::prelude::*;
-use frontseat_plugin::repository::join;
+use frontseat_plugin::repository::{join, literal};
 
 /// The action that fills uv's cache, which the install reads.
 const FETCH: &str = frontseat_plugin::kinds::FETCH;
@@ -57,13 +57,16 @@ fn fetch(building: &[String]) -> Command {
 }
 
 /// What the fetch reads: the workspace's manifest and lock, the settings
-/// beside them that are there (`present`) and each project's manifest,
+/// beside them that are there (`present`), the wheels of the workspace a
+/// project depends on by path, which uv checks by their sha256 as it
+/// fetches and installs each, and each project's manifest,
 /// and nothing of any project's sources, so that an edit of one fetches
 /// nothing again. The install reads, beside that, the whole directory of
 /// each project uv builds, and the files a built project's manifest names
 /// beyond its directory (`beyond`).
 pub(super) fn read(
     present: &[String],
+    wheels: &[String],
     members: &[Member],
     beyond: &[String],
 ) -> (Vec<Input>, Vec<Input>) {
@@ -71,6 +74,7 @@ pub(super) fn read(
         .into_iter()
         .map(String::from)
         .chain(present.iter().cloned())
+        .chain(wheels.iter().map(String::as_str).map(literal))
         .collect();
     let mut installed = fetched.clone();
     for member in members {

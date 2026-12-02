@@ -14,7 +14,7 @@ pub(super) const PYPI: &str = "https://pypi.org/simple";
 /// Where PyPI serves the archives its index names.
 const FILES: &str = "https://files.pythonhosted.org/";
 
-const HELP: &str = "Lock every dependency with `uv lock`: packages of PyPI, each archive with its sha256, and the workspace's own projects beneath its root.";
+const HELP: &str = "Lock every dependency with `uv lock`: packages of PyPI, each archive with its sha256, and the workspace's own projects and wheels beneath its root.";
 
 #[derive(Deserialize)]
 struct Lock {
@@ -56,6 +56,25 @@ struct Archive {
     hash: Option<String>,
 }
 
+impl Archive {
+    /// Whether uv checks the archive by a sha256 the lock holds.
+    fn hashed(&self) -> bool {
+        self.hash.as_deref().is_some_and(|hash| {
+            hash.strip_prefix("sha256:")
+                .is_some_and(|hex| hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+        })
+    }
+}
+
+/// What the plugin reads of a lock: the workspace's projects, sorted, and
+/// the wheels beneath its root a project depends on by path, sorted, each
+/// relative to the root, which uv reads as it fetches and as it installs,
+/// checking each by its sha256.
+pub(super) struct Locked {
+    pub(super) members: Vec<Member>,
+    pub(super) wheels: Vec<String>,
+}
+
 /// A project of the workspace that uv takes from the checkout: its
 /// directory relative to the workspace's root, and whether uv builds it
 /// (an editable or a directory project), which reads its whole directory,
@@ -66,11 +85,11 @@ pub(super) struct Member {
     pub(super) built: bool,
 }
 
-/// The projects of the workspace the lock at `root` installs, sorted,
-/// after holding every package to what the fetch can check: from PyPI
-/// with a sha256 for each archive, or one of the workspace's own projects
-/// beneath its root. What uv would take from elsewhere is refused by name.
-pub(super) fn members(repo: &Repository, root: &str) -> Result<Option<Vec<Member>>, Error> {
+/// What the lock at `root` installs, after holding every package to what
+/// the fetch can check: from PyPI with a sha256 for each archive, one of
+/// the workspace's own projects beneath its root, or a wheel there with
+/// its sha256. What uv would take from elsewhere is refused by name.
+pub(super) fn read(repo: &Repository, root: &str) -> Result<Option<Locked>, Error> {
     let path = join(root, "uv.lock");
     let Some(lock) = repo.toml::<Lock>(&path)?.map(|document| document.value) else {
         return Ok(None);
@@ -84,6 +103,7 @@ pub(super) fn members(repo: &Repository, root: &str) -> Result<Option<Vec<Member
         ));
     }
     let mut members = Vec::new();
+    let mut wheels = Vec::new();
     for (index, package) in lock.packages.into_iter().enumerate() {
         let name = called(&package.name, index);
         let source = package.source;
@@ -124,12 +144,18 @@ pub(super) fn members(repo: &Repository, root: &str) -> Result<Option<Vec<Member
             members.push(Member { directory, built });
             continue;
         }
-        if source.git.is_some() || source.url.is_some() || source.path.is_some() {
-            return Err(not_served(
+        if let Some(file) = source.path.as_deref() {
+            wheels.push(wheel(
                 &path,
                 &name,
-                "a git repository, an address or a file",
-            ));
+                file,
+                package.sdist.as_ref(),
+                &package.wheels,
+            )?);
+            continue;
+        }
+        if source.git.is_some() || source.url.is_some() {
+            return Err(not_served(&path, &name, "a git repository or an address"));
         }
         match source.registry.as_deref() {
             Some(PYPI) => {}
@@ -170,15 +196,11 @@ pub(super) fn members(repo: &Repository, root: &str) -> Result<Option<Vec<Member
             .at(&path)
             .help(HELP));
         }
-        let checked = |archive: &&Archive| {
-            archive.url.is_some()
-                && archive.hash.as_deref().is_some_and(|hash| {
-                    hash.strip_prefix("sha256:").is_some_and(|hex| {
-                        hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit())
-                    })
-                })
-        };
-        if archives.is_empty() || !archives.iter().all(checked) {
+        if archives.is_empty()
+            || !archives
+                .iter()
+                .all(|archive| archive.url.is_some() && archive.hashed())
+        {
             return Err(Error::invalid(
                 "invalid-lock",
                 &path,
@@ -191,7 +213,42 @@ pub(super) fn members(repo: &Repository, root: &str) -> Result<Option<Vec<Member
         }
     }
     members.sort_by(|a, b| a.directory.cmp(&b.directory));
-    Ok(Some(members))
+    wheels.sort();
+    wheels.dedup();
+    Ok(Some(Locked { members, wheels }))
+}
+
+/// A package uv takes from a file beneath the workspace's root (`source =
+/// { path = … }`): served where it is one wheel the lock holds a sha256
+/// of, which uv installs and runs nothing of. An sdist is refused: uv
+/// builds it as it fetches, with the network, by a backend its archive
+/// alone names, which the plugin does not read.
+fn wheel(
+    path: &str,
+    name: &str,
+    file: &str,
+    sdist: Option<&Archive>,
+    wheels: &[Archive],
+) -> Result<String, Error> {
+    let Some(file) = resolve("", file).filter(|file| !file.is_empty()) else {
+        return Err(not_served(path, name, "a file beyond the workspace's root"));
+    };
+    if sdist.is_some() {
+        return Err(not_served(
+            path,
+            name,
+            "an sdist, whose build requirements only its archive names",
+        ));
+    }
+    match wheels {
+        [archive] if archive.url.is_none() && archive.hashed() => Ok(file),
+        _ => Err(Error::invalid(
+            "invalid-lock",
+            path,
+            format!("{name} is locked from a file with no wheel of one sha256"),
+            HELP,
+        )),
+    }
 }
 
 /// A package as a refusal names it: by its name where it is one, as

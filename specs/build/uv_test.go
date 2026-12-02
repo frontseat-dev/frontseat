@@ -58,3 +58,26 @@ func TestAUvWorkspaceIsInstalledOfflineFromWhatItsFetchKept(t *testing.T) {
 	spec.Expect(stale.printed(fetch)).To(ContainSubstring("--locked"))
 	spec.Expect(stale.outcomeOf(install)).To(Equal("skipped"))
 }
+
+// uv / A wheel beneath the workspace that a project depends on by path is
+// given to the fetch and the install, which each check it by the sha256
+// the lock holds.
+func TestAUvWorkspacesWheelOfItsOwnIsInstalledCheckedByItsHash(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	// A virtual root that depends on vendor/thing-1.0.0-py3-none-any.whl
+	// by path, as uv 0.13 wrote its lock.
+	workspace := spec.uvWorkspace("uv: {}", "uv-wheel", "uv")
+	const fetch, install = "//:uv.fetch", "//:uv.install"
+	built := workspace.build(of(install))
+	spec.Expect(built.outcome()).To(Equal("SUCCESS"), "%s\n%s\n%s", built.diagnostics(), built.printed(fetch), built.printed(install))
+	spec.Expect(built.printed(install)).To(ContainSubstring("+ thing==1.0.0"))
+
+	// A wheel that is not what the lock holds is refused by uv as it
+	// fetches, by its hash.
+	workspace.appends("vendor/thing-1.0.0-py3-none-any.whl", "\x00")
+	unlike := workspace.build(of(install))
+	spec.Expect(unlike.outcome()).To(Equal("BUILD_FAILURE"), unlike.diagnostics())
+	spec.Expect(unlike.printed(fetch)).To(ContainSubstring("Hash mismatch"))
+}

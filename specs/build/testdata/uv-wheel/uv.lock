@@ -1,0 +1,22 @@
+version = 1
+revision = 5
+requires-python = ">=3.13"
+
+[[package]]
+name = "app"
+version = "0.1.0"
+source = { virtual = "." }
+dependencies = [
+    { name = "thing" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "thing", path = "vendor/thing-1.0.0-py3-none-any.whl" }]
+
+[[package]]
+name = "thing"
+version = "1.0.0"
+source = { path = "vendor/thing-1.0.0-py3-none-any.whl" }
+wheels = [
+    { filename = "thing-1.0.0-py3-none-any.whl", hash = "sha256:0ad069606dd2c22aa4f51596ab4a0050cf18d15ad08b77c072a4d13f437f613c" },
+]
