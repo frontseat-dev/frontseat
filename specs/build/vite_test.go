@@ -97,7 +97,7 @@ func TestWhatViteBuildWritesWhereItsConfigurationSaysIsReadByWhatReadsTheCompile
 	}
 }
 
-// Vite / A package whose configuration only tests is tested by Vitest and given no vite build, which would fail it, and one with a page to build is built.
+// Vite / A package whose configuration only tests is tested by Vitest and given no vite build, which would fail it, unless a script of it runs vite build, whose build fails as vite build fails it; and one with a page to build is built.
 func TestAPackageWhoseViteConfigurationOnlyTestsIsGivenNoBuild(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
@@ -105,17 +105,30 @@ func TestAPackageWhoseViteConfigurationOnlyTestsIsGivenNoBuild(t *testing.T) {
 		name  string
 		page  bool
 		built bool
+		// script: a build script that runs vite build.
+		script bool
 	}{
 		// Vitest's settings alone: no library, no input and no
 		// index.html, of which vite build builds nothing and fails.
-		{"a configuration that only tests", false, false},
+		{"a configuration that only tests", false, false, false},
 		// The control: an index.html, which vite build builds.
-		{"a page to build", true, true},
+		{"a page to build", true, true, false},
+		// A build script that runs vite build over the same settings:
+		// the build is declared, and fails as vite build fails.
+		{"a build script that runs vite build", false, true, true},
 	} {
 		workspace := spec.npmWorkspace("npm: {}, vite: {}, backstage: {}", "vite")
 		workspace.write("web/vite.config.ts", "import { defineConfig } from \"vite\";\n\nexport default defineConfig({ define: { __GREETING__: JSON.stringify(\"hello\") }, test: { environment: \"node\" } });\n// "+nonce(spec)+"\n")
 		if c.page {
 			workspace.write("web/index.html", "<script type=\"module\" src=\"/src/greet.ts\"></script>\n")
+		}
+		if c.script {
+			manifest := workspace.file("web/package.json")
+			workspace.write("web/package.json", strings.Replace(manifest, `"test": "vitest"`, `"test": "vitest", "build": "vite build"`, 1))
+			failed := workspace.build()
+			spec.Expect(failed.outcome()).To(Equal("BUILD_FAILURE"), "%s: %s", c.name, failed.diagnostics())
+			spec.Expect(failed.says()).To(ContainSubstring(viteCompile), "%s: %s", c.name, failed.diagnostics())
+			continue
 		}
 		built := workspace.build()
 		spec.Expect(built.outcome()).To(Equal("SUCCESS"), "%s: %s\n%s", c.name, built.diagnostics(), built.printed(viteTest))
