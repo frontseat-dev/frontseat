@@ -405,6 +405,50 @@ func TestAnObservedActionIsLookedUpAgainFromWhatWasRemembered(t *testing.T) {
 	}
 }
 
+// An observed action a daemon found is found again by it once the grid's
+// index of its weak key no longer lists it among the first dozen, as
+// where a dozen other builds of the same command were indexed since, or
+// its entry was lost to another written at once: a file it did not read
+// changed, and nothing is run. The control is another daemon, which
+// knows only what the index lists, and runs it.
+func TestAnObservedActionADaemonFoundIsFoundAgainByItWhateverTheIndexListsSince(t *testing.T) {
+	grid := &reapitest.Keeping{}
+	dial := served(t, grid)
+	daemon := dial("frontseat/b")
+	recording(t, grid)
+	action := compiling(t, map[string]string{"read.txt": "read", "other.txt": "was"})
+	kept := &seeing{grid: grid}
+	kept.kept(t, "frontseat/b", action, candidate{record: readAs("read")})
+	foundAs(t, grid, daemon, action, true)
+	// A dozen other builds of the same command, each of what it read
+	// otherwise, are indexed in front of it.
+	for _, content := range stale(exec.ObservedAtMost) {
+		kept.kept(t, "frontseat/b", action, candidate{record: readAs(content)})
+	}
+	reversed(t, grid, kept, action)
+	if err := os.WriteFile(filepath.Join(action.Root, "other.txt"), []byte("changed"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	foundAs(t, grid, daemon, action, true)
+	foundAs(t, grid, dial("frontseat/b"), action, false)
+}
+
+// reversed writes the index of the action's weak key most recent first,
+// as workers write it: the last kept first.
+func reversed(t *testing.T, grid *reapitest.Keeping, kept *seeing, action exec.Action) {
+	t.Helper()
+	weak, err := exec.WeakDigest(action, "frontseat/b", exec.ObserveVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := kept.index["frontseat/b"]
+	recent := make([]*repb.Digest, 0, len(listed))
+	for i := len(listed) - 1; i >= 0; i-- {
+		recent = append(recent, listed[i])
+	}
+	grid.Keep("frontseat/b", weak.Hash, &repb.ActionResult{ExecutionMetadata: &repb.ExecutedActionMetadata{AuxiliaryMetadata: []*anypb.Any{anyOf(t, &inputrootaccess.WeakIndex{ActionDigests: recent})}}})
+}
+
 // An observed action the grid refuses as of a platform no worker serves
 // is refused by name, and run nowhere unobserved. The control is an
 // action that is not observed, whose refusal is the grid's, read as one

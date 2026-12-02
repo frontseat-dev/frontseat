@@ -76,6 +76,43 @@ type memo struct {
 	sync.Mutex
 	records     map[digest.Digest]record
 	directories map[digest.Digest]*repb.Directory
+	// known are, by the weak key of its own instance, the results of
+	// observed actions the daemon ran or found, the most recent first:
+	// tried before the grid's index, which keeps a dozen of every build
+	// of the command and may lose an entry two workers write at once.
+	known map[exec.Digest][]known
+}
+
+// known is a result of an observed action the daemon ran or found: the
+// instance it is kept under, that instance's weak key of the action, and
+// its exact key.
+type known struct {
+	instance string
+	weak     exec.Digest
+	key      digest.Digest
+}
+
+// knows has the daemon know a result of an observed action, of the weak
+// key own of its own instance, in front of those it knew of it: no more
+// than exec.ObservedAtMost of each.
+func (g *Grid) knows(own exec.Digest, result known) {
+	g.memo.Lock()
+	defer g.memo.Unlock()
+	listed := []known{result}
+	for _, each := range g.memo.known[own] {
+		if each != result && len(listed) < exec.ObservedAtMost {
+			listed = append(listed, each)
+		}
+	}
+	keep(&g.memo.known, own, listed)
+}
+
+// knownOf are the results of observed actions of the weak key own the
+// daemon knows, the most recent first.
+func (g *Grid) knownOf(own exec.Digest) []known {
+	g.memo.Lock()
+	defer g.memo.Unlock()
+	return slices.Clone(g.memo.known[own])
 }
 
 // keep keeps a thing in one of a memo's maps, its lock held: one that is
@@ -137,9 +174,38 @@ func (g *Grid) observed(ctx context.Context, action exec.Action, root digest.Dig
 			staged.made[blob.Digest] = blob
 		}
 	}
+	own, err := exec.WeakDigest(action, g.client.InstanceName, exec.ObserveVersion)
+	if err != nil {
+		return nil, nil
+	}
+	// What the daemon ran or found of the weak key is tried first, and
+	// not again from an index.
+	tried := 0
+	seen := map[known]bool{}
+	try := func(candidate known) (*repb.ActionResult, error) {
+		seen[candidate] = true
+		tried++
+		done, err := once(ctx, g.client, candidate.instance, candidate.key.ToProto())
+		if err == nil {
+			var holds bool
+			if holds, err = g.holdsOf(ctx, done, candidate.weak, root, staged, program, directory); err == nil && holds {
+				var whole bool
+				if whole, err = g.held(ctx, done); err == nil && whole {
+					trace.SpanFromContext(ctx).AddEvent("grid.observed", trace.WithAttributes(attribute.Int("tried", tried)))
+					g.knows(own, candidate)
+					return done, nil
+				}
+			}
+		}
+		return nil, ctx.Err()
+	}
+	for _, candidate := range g.knownOf(own) {
+		if done, err := try(candidate); done != nil || err != nil {
+			return done, err
+		}
+	}
 	// Each instance read is tried for its own first dozen: what is stale
 	// in one starves no other.
-	tried := 0
 	instances := append([]string{g.client.InstanceName}, g.reads...)
 	for i, instance := range instances {
 		weak, err := exec.WeakDigest(action, instance, exec.ObserveVersion)
@@ -160,28 +226,15 @@ func (g *Grid) observed(ctx context.Context, action exec.Action, root digest.Dig
 		if !auxiliary(found, indexType, index) {
 			continue
 		}
-		for n, candidate := range index.GetActionDigests() {
+		for n, listed := range index.GetActionDigests() {
 			if n >= exec.ObservedAtMost {
 				break
 			}
-			tried++
-			key, sound := digestOf(candidate)
-			if !sound {
-				continue
-			}
-			done, err := once(ctx, g.client, instance, key.ToProto())
-			if err == nil {
-				var holds bool
-				if holds, err = g.holdsOf(ctx, done, weak, root, staged, program, directory); err == nil && holds {
-					var whole bool
-					if whole, err = g.held(ctx, done); err == nil && whole {
-						trace.SpanFromContext(ctx).AddEvent("grid.observed", trace.WithAttributes(attribute.Int("tried", tried)))
-						return done, nil
-					}
+			key, sound := digestOf(listed)
+			if candidate := (known{instance: instance, weak: weak, key: key}); sound && !seen[candidate] {
+				if done, err := try(candidate); done != nil || err != nil {
+					return done, err
 				}
-			}
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
 			}
 		}
 	}
