@@ -35,6 +35,9 @@ func TestWorkspaceFilesAreLiteralFilesAboveTheProject(t *testing.T) {
 		"a full path":            {"/Cargo.lock"},
 		"nothing":                {""},
 		"twice":                  {"Cargo.lock", "./Cargo.lock"},
+		"version control":        {".git/config"},
+		"a nested repository's":  {"vendor/.git/config"},
+		"the host's own place":   {".frontseat/home/.npmrc"},
 	} {
 		if err := pluginhost.CheckAnalysis("cargo", []string{"hello"}, packageAt("hello", "{root}", refused...)); err == nil || !strings.Contains(err.Error(), "workspace") {
 			t.Errorf("%s was accepted as a workspace file, or refused without saying so: %v", name, err)

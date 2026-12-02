@@ -76,7 +76,8 @@ pub(crate) fn within(directory: &str, file: &str, patterns: &[&str]) -> bool {
 /// only what is beneath a path a pattern names by its literal part
 /// (`literal`), from the directory, as ".yarn/patches/**" names
 /// ".yarn/patches", where no directory whose name begins with a dot
-/// stands between: Go's `pattern.Opened` and `Snapshot.Within`.
+/// stands between and the path is not `closed`: Go's `pattern.Opened`
+/// and `Snapshot.Within`.
 /// `testdata/listed.json` is the table both run.
 pub(crate) fn listed(directory: &str, file: &str, patterns: &[&str]) -> bool {
     within(directory, file, patterns) && taken(directory, file, patterns)
@@ -107,7 +108,7 @@ fn taken(directory: &str, file: &str, patterns: &[&str]) -> bool {
                 file.strip_prefix(at.as_str())
                     .and_then(|rest| rest.strip_prefix('/'))
             };
-            rest.is_some_and(|rest| !hidden(parent(rest)))
+            !closed(&at) && rest.is_some_and(|rest| !hidden(parent(rest)))
         })
 }
 
@@ -147,6 +148,14 @@ fn literal(pattern: &str) -> String {
 fn hidden(path: &str) -> bool {
     path.split('/')
         .any(|part| part.len() > 1 && part.starts_with('.') && part != "..")
+}
+
+/// Whether a path is, or is beneath, a place no run opens whatever names
+/// it: a repository's version control (".git") and the host's own places
+/// in an action's root (".frontseat"), as Go's `pattern.Closed` says.
+fn closed(path: &str) -> bool {
+    path.split('/')
+        .any(|part| part == ".git" || part == ".frontseat")
 }
 
 /// Whether a pattern is written in the language the plugin contract

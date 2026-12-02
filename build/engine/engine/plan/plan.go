@@ -237,3 +237,26 @@ func Of(actions []Action, entities []record.Located, targets, only []string) (ru
 	}
 	return With(actions, asked), asked, nil
 }
+
+// Opened returns, by repository, the places actions open beneath a
+// directory whose name begins with a dot: what the patterns of their
+// sources and of what they are handed of other projects open
+// (pattern.Opened), and each file above their project they name that is
+// such a place.
+func Opened(actions []Action) map[string][]string {
+	out := map[string][]string{}
+	for _, action := range actions {
+		for _, group := range action.Sources {
+			out[action.Repository] = append(out[action.Repository], pattern.Opened(group.Directory, group.Patterns)...)
+		}
+		for _, handed := range action.Handed {
+			out[handed.Repository] = append(out[handed.Repository], pattern.Opened(handed.Root, handed.Patterns)...)
+		}
+		for _, file := range action.WorkspaceFiles {
+			if pattern.Hidden(file) && !pattern.Closed(file) {
+				out[action.Repository] = append(out[action.Repository], file)
+			}
+		}
+	}
+	return out
+}

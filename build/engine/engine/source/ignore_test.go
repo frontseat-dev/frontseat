@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/frontseat-dev/frontseat/build/engine/engine/source"
+	"github.com/frontseat-dev/frontseat/build/engine/pattern"
 )
 
 // withExamples is a repository with modules the ignore file is written
@@ -162,7 +163,7 @@ func TestWhichPathsARunWouldReadIsSaid(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, source.IgnoreFile), []byte("/target/\n*.secret\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got, err := source.Seen(dir, []string{
+	got, err := source.Seen(dir, nil, []string{
 		"gen.go", "greet/gen.go", "out/", "target/", "target/debug/x", "a.secret", "greet/b.secret",
 		".cache/", ".idea/workspace.xml", "greet/.env", "",
 	})
@@ -174,10 +175,43 @@ func TestWhichPathsARunWouldReadIsSaid(t *testing.T) {
 	}
 	// With no ignore file, everything but what is hidden is read.
 	bare := t.TempDir()
-	if got, err := source.Seen(bare, []string{"target/", ".git/x", "a.secret"}); err != nil || strings.Join(got, "|") != "target/|a.secret" {
+	if got, err := source.Seen(bare, nil, []string{"target/", ".git/x", "a.secret"}); err != nil || strings.Join(got, "|") != "target/|a.secret" {
 		t.Errorf("with no ignore file a run would read %q, %v", got, err)
 	}
-	if _, err := source.Seen(filepath.Join(bare, "nowhere"), []string{"a"}); err == nil {
+	if _, err := source.Seen(filepath.Join(bare, "nowhere"), nil, []string{"a"}); err == nil {
 		t.Error("a directory that is not there says what a run would read")
+	}
+}
+
+// What a run opens beneath a directory whose name begins with a dot
+// (pattern.Opened) is read as what it lists is: a path there is said to
+// be read where it is what is opened, beneath it with no such directory
+// between, or a directory that holds it. The controls: what nothing
+// opens, what is beneath another such directory within what is opened,
+// what the ignore file names and what is in a repository's version
+// control are not.
+func TestWhatARunOpensBeneathADotDirectoryIsSaidToBeRead(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, source.IgnoreFile), []byte("*.secret\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var opened []string
+	for _, group := range []pattern.Group{
+		{Directory: "", Patterns: []string{".yarn/patches/**", "package.json"}},
+		{Directory: "app", Patterns: []string{"**", ".cargo/config.toml", ".git/**"}},
+		{Directory: "", Patterns: []string{"**"}},
+	} {
+		opened = append(opened, pattern.Opened(group.Directory, group.Patterns)...)
+	}
+	got, err := source.Seen(dir, opened, []string{
+		".yarn/patches/a.patch", ".yarn/patches/", ".yarn/", ".yarn/patches/.hidden/b.patch", ".yarn/cache/c.zip",
+		"app/.cargo/config.toml", "app/.cargo/", "app/.cargo/other.toml", ".cargo/config.toml",
+		".yarn/patches/c.secret", "app/.git/config", ".idea/x.xml", "gen.go",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := ".yarn/patches/a.patch|.yarn/patches/|.yarn/|app/.cargo/config.toml|app/.cargo/|gen.go"; strings.Join(got, "|") != want {
+		t.Errorf("a run would read %q, want %q", got, want)
 	}
 }

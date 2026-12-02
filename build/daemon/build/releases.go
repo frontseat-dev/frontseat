@@ -58,6 +58,9 @@ type made struct {
 	lasting[*buildv1.Release]
 	// etag is the plan's.
 	etag string
+	// opening is, by repository, where the release's actions open a
+	// directory whose name begins with a dot (plan.Opened).
+	opening map[string][]string
 	// build is the production build made with it, nil where it builds
 	// nothing; cancelled says CancelRelease stopped it, under mu.
 	build     *build
@@ -183,8 +186,9 @@ func (rs *releases) create(ctx context.Context, request *buildv1.CreateReleaseRe
 	}
 	// A release is of commits: what is not committed is in no tag, and
 	// what a unit is built from is in every repository of the workspace.
+	opening := plan.Opened(evaluated.Actions)
 	for _, at := range planned.Plan.GetCommits() {
-		if err := rs.committed(ctx, at.GetRepository()); err != nil {
+		if err := rs.committed(ctx, at.GetRepository(), opening[at.GetRepository()]); err != nil {
 			return nil, err
 		}
 	}
@@ -235,7 +239,8 @@ func (rs *releases) create(ctx context.Context, request *buildv1.CreateReleaseRe
 		return nil, err
 	}
 	m := &made{
-		etag: request.GetEtag(),
+		etag:    request.GetEtag(),
+		opening: opening,
 		lasting: lasting[*buildv1.Release]{ended: make(chan struct{}), state: &buildv1.Release{
 			Id: id, Plan: planned.Plan, State: buildv1.Release_STATE_BUILDING,
 			CreateTime: timestamppb.New(rs.graph.builds.clock()),
@@ -284,8 +289,9 @@ func versionsOf(planned *buildv1.ReleasePlan) *versions {
 // committed holds a repository of the workspace to being its commit, as
 // far as a build reads it: nothing its version control system says is
 // uncommitted, or cannot say is committed, and nothing that system
-// ignores that a run would read all the same.
-func (rs *releases) committed(ctx context.Context, repository string) error {
+// ignores that a run would read all the same, what it opens beneath a
+// directory whose name begins with a dot among it (source.Seen).
+func (rs *releases) committed(ctx context.Context, repository string, opening []string) error {
 	workspace := rs.graph.builds.workspace
 	uncommitted, err := workspace.Uncommitted(ctx, repository)
 	if err != nil {
@@ -295,7 +301,7 @@ func (rs *releases) committed(ctx context.Context, repository string) error {
 	if err != nil {
 		return fmt.Errorf("the history of %s could not be read: %w", repository, err)
 	}
-	read, err := source.Seen(directory, ignored)
+	read, err := source.Seen(directory, opening, ignored)
 	if err != nil {
 		return fmt.Errorf("%s could not be read: %w", repository, err)
 	}
@@ -405,7 +411,7 @@ func (rs *releases) carryOut(m *made, planned *release.Planned, built *build) {
 		case err == nil && standing.Revision != at.GetCommit():
 			err = fmt.Errorf("it stands at %s", standing.Revision)
 		case err == nil:
-			err = rs.committed(ctx, at.GetRepository())
+			err = rs.committed(ctx, at.GetRepository(), m.opening[at.GetRepository()])
 		}
 		if err != nil {
 			fail("%s is no longer the commit %s it was planned from: %v; nothing is tagged", at.GetRepository(), at.GetCommit(), err)
