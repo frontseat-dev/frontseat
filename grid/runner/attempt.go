@@ -79,13 +79,7 @@ func (r *runner) run(ctx context.Context, request []byte) ([]byte, error) {
 	defer func() {
 		go func() {
 			defer r.removing.Done()
-			gone, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
-			defer cancel()
-			if a.remove(gone) {
-				r.admission.Release(weight)
-			} else {
-				log.Printf("frontseat-runner: retaining %d occupied slots for unfinished cleanup of %s", weight, a.id)
-			}
+			a.cleanUp(ctx, weight)
 		}()
 	}()
 	// Build and validate every mount before creating the first sandbox.
@@ -134,7 +128,37 @@ func (r *runner) run(ctx context.Context, request []byte) ([]byte, error) {
 	return nil, fmt.Errorf("no test runner was prepared")
 }
 
-func (a *attempt) create(ctx context.Context, spec *sandboxv1.SandboxSpec) (string, error) {
+// cleanUp removes what the attempt made, and gives back the weight it
+// holds of the runner's admission once that is gone. A removal that
+// failed is tried again, waiting twice as long each time up to a minute,
+// until it is gone or the runner is ending: then the weight is kept, and
+// what is left is the next runner's sweep's.
+func (a *attempt) cleanUp(ctx context.Context, weight int64) {
+	wait := a.r.cleanups
+	if wait <= 0 {
+		wait = time.Second
+	}
+	for {
+		gone, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+		removed := a.remove(gone)
+		cancel()
+		if removed {
+			a.r.admission.Release(weight)
+			return
+		}
+		select {
+		case <-a.r.ending:
+			log.Printf("frontseat-runner: retaining %d occupied slots for unfinished cleanup of %s, as the runner ends", weight, a.id)
+			return
+		case <-time.After(wait):
+		}
+		log.Printf("frontseat-runner: cleaning up %s again", a.id)
+		wait = min(2*wait, time.Minute)
+	}
+}
+
+func (a *attempt) create(
+	ctx context.Context, spec *sandboxv1.SandboxSpec) (string, error) {
 	if a.creating == nil {
 		return "", fmt.Errorf("creation attempt is not registered")
 	}
