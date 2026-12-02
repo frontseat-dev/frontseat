@@ -182,6 +182,27 @@ pub(crate) mod tests {
         }
     }
 
+    /// A pin that selects Yarn by less than one release is held to the
+    /// release mise.lock resolves it to, which a worker runs: refused only
+    /// where neither names one, and refused as that release would be.
+    /// The control: the same pin, locked at a release that retries
+    /// safely, is installed.
+    #[test]
+    fn a_yarn_pinned_by_less_than_a_release_is_held_to_the_one_its_lock_resolves() {
+        let plugin = TestPlugin::new(crate::served());
+        let analyzed = |locked: Option<&str>| {
+            let mut context = plugin.context(Profile::Development).tool("yarn", "4");
+            if let Some(locked) = locked {
+                context = context.locked("yarn", locked);
+            }
+            plugin.analyze(&TestHost::new(workspace()), &context, &["js"])
+        };
+        analyzed(None).refused("inexact-yarn");
+        analyzed(Some("4.19")).refused("inexact-yarn");
+        analyzed(Some("4.13.0")).refused("unsupported-yarn");
+        assert_eq!(analyzed(Some("4.19.0")).projects().len(), 1);
+    }
+
     /// Which registry a fetch reaches is the worker's to say, as it says
     /// its mirror (Buildbarn sets a worker's variables first, and an
     /// action's own over them): no action names one. The control: what

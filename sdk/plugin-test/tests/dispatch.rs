@@ -164,16 +164,6 @@ fn dispatch_encodes_all_setting_kinds() {
     let response = ask(&host, "Describe", wire::DescribeRequest {}).unwrap();
     let got = wire::DescribeResponse::decode(response.as_slice()).unwrap();
     assert_eq!(got.name, "example");
-    let kinds: Vec<_> = got.options.iter().map(|o| o.kind).collect();
-    assert_eq!(
-        kinds,
-        [
-            wire::option_declaration::Kind::String as i32,
-            wire::option_declaration::Kind::Bool as i32,
-            wire::option_declaration::Kind::Int as i32,
-            wire::option_declaration::Kind::StringList as i32
-        ]
-    );
     assert_eq!(
         got.options[0].default.as_ref().unwrap().value,
         Some(Kind::StringValue("value".into()))

@@ -1,6 +1,8 @@
 package pluginhost_test
 
 import (
+	"fmt"
+	"path"
 	"strings"
 	"testing"
 
@@ -89,6 +91,34 @@ func TestAnArrangedFileMayBeAboveItsProject(t *testing.T) {
 	for _, refused := range []string{"../Cargo.toml", "crates/hello", "/Cargo.toml", "", "crates/greet/Cargo.toml", "other/Cargo.toml", "crates/hello-sibling/x"} {
 		if err := pluginhost.CheckArrangement("cargo", "crates/hello", arranged(refused)); err == nil {
 			t.Errorf("%q was accepted as an arranged file", refused)
+		}
+	}
+}
+
+// One Arrange answer writes each file once: a file said twice, however
+// its path is spelled, is refused by the plugin's name and the path,
+// and nothing of what either holds is said, as staging would otherwise
+// keep the last without a word. The control is two files of two paths.
+func TestAnArrangedFileSaidTwiceIsRefusedByName(t *testing.T) {
+	answer := func(paths ...string) *pluginv1.ArrangeResponse {
+		var files []*pluginv1.File
+		for i, p := range paths {
+			files = append(files, &pluginv1.File{Path: p, Content: []byte(fmt.Sprintf("secret-%d", i)), Executable: i > 0})
+		}
+		return &pluginv1.ArrangeResponse{Files: files}
+	}
+	if err := pluginhost.CheckArrangement("cargo", "crates/hello", answer("Cargo.toml", "crates/hello/Cargo.lock")); err != nil {
+		t.Fatalf("two files of two paths were refused: %v", err)
+	}
+	for _, twice := range [][]string{{"Cargo.toml", "Cargo.toml"}, {"crates/hello/Cargo.lock", "crates/hello/./Cargo.lock"}, {"crates/hello/a", "crates/x/../hello/a"}} {
+		err := pluginhost.CheckArrangement("cargo", "crates/hello", answer(twice...))
+		switch {
+		case err == nil:
+			t.Errorf("%q was accepted twice", twice)
+		case !strings.Contains(err.Error(), "plugin cargo") || !strings.Contains(err.Error(), path.Clean(twice[0])) || !strings.Contains(err.Error(), "twice"):
+			t.Errorf("%q twice was refused as %q, which names neither the plugin, the path nor that it is twice", twice, err)
+		case strings.Contains(err.Error(), "secret"):
+			t.Errorf("%q twice was refused as %q, which says what a file holds", twice, err)
 		}
 	}
 }

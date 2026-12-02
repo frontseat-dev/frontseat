@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -936,45 +937,114 @@ func TestAQueryOfTheWholeGraphListsAProjectWhoseEvaluationFailed(t *testing.T) {
 	}
 }
 
-// rootTelling answers Analyze as planning does, keeping each request.
+// A plugin is told, beside the version a repository's mise.toml selects
+// each tool by, the version its mise.lock resolves the tool to, in
+// Analyze and Arrange alike: a selector that names no version exactly
+// is no reason to refuse what the lock pins. The control is the same
+// repository with no lock, whose plugins are told none.
+func TestEveryPluginIsToldWhatTheLockResolvesEachToolTo(t *testing.T) {
+	for name, tc := range map[string]struct {
+		lock string
+		want map[string]string
+	}{
+		"locked":               {"[[tools.dotnet]]\nversion = \"10.0.100\"\n", map[string]string{"dotnet": "10.0.100"}},
+		"the control: no lock": {"", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			files := map[string]string{"mise.toml": "[tools]\ndotnet = \"10\"\n"}
+			if tc.lock != "" {
+				files["mise.lock"] = tc.lock
+			}
+			analyzed, arranged, _ := told(t, files, "")
+			var contexts []*pluginv1.Context
+			for _, request := range analyzed {
+				contexts = append(contexts, request.GetContext())
+			}
+			for _, request := range arranged {
+				contexts = append(contexts, request.GetContext())
+			}
+			for _, context := range contexts {
+				if context.GetTools()["dotnet"] != "10" || !maps.Equal(context.GetLocked(), tc.want) {
+					t.Errorf("a plugin was told the tools %v, locked at %v; want dotnet selected by 10, locked at %v", context.GetTools(), context.GetLocked(), tc.want)
+				}
+			}
+		})
+	}
+}
+
+// rootTelling answers Analyze and Arrange as planning does, keeping
+// each request.
 type rootTelling struct {
 	planning
 	mu       *sync.Mutex
 	analyzed *[]*pluginv1.AnalyzeRequest
+	arranged *[]*pluginv1.ArrangeRequest
 }
 
 func (a rootTelling) askObserved(ctx context.Context, plugin *pluginhost.Plugin, view repositoryView, method string, request, response proto.Message) (bool, []pluginhost.Read, error) {
-	if asked, is := request.(*pluginv1.AnalyzeRequest); is {
-		a.mu.Lock()
-		*a.analyzed = append(*a.analyzed, asked)
-		a.mu.Unlock()
-	}
+	a.keep(request)
 	return a.planning.askObserved(ctx, plugin, view, method, request, response)
 }
 
+func (a rootTelling) ask(ctx context.Context, plugin *pluginhost.Plugin, view repositoryView, method string, request, response proto.Message) (bool, error) {
+	a.keep(request)
+	return a.planning.ask(ctx, plugin, view, method, request, response)
+}
+
+// keep keeps a request of Analyze or Arrange.
+func (a rootTelling) keep(request proto.Message) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	switch asked := request.(type) {
+	case *pluginv1.AnalyzeRequest:
+		*a.analyzed = append(*a.analyzed, asked)
+	case *pluginv1.ArrangeRequest:
+		*a.arranged = append(*a.arranged, asked)
+	}
+}
+
+// told evaluates a project arranged whatever it is handed, as a Cargo
+// package of a workspace is, in a workspace of the files given and at
+// the root given, and returns what its Analyze and Arrange were asked,
+// each asked at least once, and the evaluation.
+func told(t *testing.T, files map[string]string, root string) ([]*pluginv1.AnalyzeRequest, []*pluginv1.ArrangeRequest, Evaluation) {
+	t.Helper()
+	analyzed, arranged := &[]*pluginv1.AnalyzeRequest{}, &[]*pluginv1.ArrangeRequest{}
+	app := dotnet("app", "App", true)
+	app.AlwaysArranged = true
+	app.Actions[0].Inputs = append(app.Actions[0].Inputs, &pluginv1.Input{Kind: &pluginv1.Input_Dependency{Dependency: &pluginv1.DependencyInput{Selection: &pluginv1.DependencyInput_All{All: &pluginv1.AllRequirements{}}, Into: ".deps/{name}"}}})
+	fake := rootTelling{planning: planning{asking: &Answers{}, projects: map[string][]*pluginv1.Project{evaluating: {app}}, asked: &[]*pluginv1.PlanRequest{}}, mu: &sync.Mutex{}, analyzed: analyzed, arranged: arranged}
+	plugins := []*pluginhost.Plugin{{Description: &pluginv1.DescribeResponse{Name: evaluating, Interests: []string{"**/*.csproj"}}}}
+	out, err := evaluate(t.Context(), workspaceOf(files), plugins, fake, typev1.Profile_PROFILE_DEVELOPMENT, nil, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(*analyzed) == 0 || len(*arranged) == 0 {
+		t.Fatalf("Analyze was asked %d times and Arrange %d", len(*analyzed), len(*arranged))
+	}
+	return *analyzed, *arranged, out
+}
+
 // Every plugin is told the one root every action of the grid runs at
-// from Analyze on, as its Plan is: what it declares names the root where
-// its tool needs where it runs. The control is an evaluation told none,
-// as where nothing runs on a grid, whose Analyze is told none.
+// from Analyze on, as its Plan is, and its Arrange: what it declares and
+// what it writes for its tool name the root where its tool needs where
+// it runs. The control is an evaluation told none, as where nothing runs
+// on a grid, whose Analyze and Arrange are told none.
 func TestEveryPluginIsToldTheRootFromAnalyzeOn(t *testing.T) {
 	for name, root := range map[string]string{
 		"told the root":             "/slot/build/action/root",
 		"the control: told no root": "",
 	} {
 		t.Run(name, func(t *testing.T) {
-			analyzed := &[]*pluginv1.AnalyzeRequest{}
-			fake := rootTelling{planning: planning{asking: &Answers{}, projects: map[string][]*pluginv1.Project{evaluating: {dotnet("app", "App", true)}}, asked: &[]*pluginv1.PlanRequest{}}, mu: &sync.Mutex{}, analyzed: analyzed}
-			plugins := []*pluginhost.Plugin{{Description: &pluginv1.DescribeResponse{Name: evaluating, Interests: []string{"**/*.csproj"}}}}
-			out, err := evaluate(t.Context(), workspaceOf(nil), plugins, fake, typev1.Profile_PROFILE_DEVELOPMENT, nil, root)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(*analyzed) == 0 {
-				t.Fatal("Analyze was asked nothing")
-			}
-			for _, request := range *analyzed {
+			analyzed, arranged, out := told(t, nil, root)
+			for _, request := range analyzed {
 				if got := request.GetContext().GetRoot(); got != root {
 					t.Errorf("Analyze of %v was told the root %q, want %q", request.GetRoots(), got, root)
+				}
+			}
+			for _, request := range arranged {
+				if got := request.GetContext().GetRoot(); got != root {
+					t.Errorf("Arrange of %s was told the root %q, want %q", request.GetRoot(), got, root)
 				}
 			}
 			if out.Root != root {

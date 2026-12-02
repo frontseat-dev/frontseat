@@ -9,6 +9,7 @@ package pattern
 import (
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -198,4 +199,78 @@ func Under(patterns []string) (directories []string, anywhere bool) {
 	}
 	sort.Strings(directories)
 	return directories, false
+}
+
+// Literal returns what a pattern names before its first character that
+// stands for more than itself ("*", "?", "[", "{"), to the last "/"
+// before that, with what is escaped written as itself: the directory
+// the pattern selects beneath, ".yarn/patches" of ".yarn/patches/**".
+// A pattern with no such character names one path, and is the whole of
+// it; one with such a character in its first part names nothing, "".
+func Literal(p string) string {
+	written := make([]byte, 0, len(p))
+	slash := -1
+	for i := 0; i < len(p); i++ {
+		switch c := p[i]; c {
+		case '\\':
+			if i+1 < len(p) {
+				i++
+				written = append(written, p[i])
+			}
+			continue
+		case '*', '?', '[', '{':
+			if slash < 0 {
+				return ""
+			}
+			return string(written[:slash])
+		case '/':
+			slash = len(written)
+		}
+		written = append(written, p[i])
+	}
+	return string(written)
+}
+
+// Hidden reports whether a path has a part whose name begins with a dot
+// (".yarn", ".cargo"), "." and ".." aside: what a listing of a
+// repository passes over, where the part is a directory.
+func Hidden(at string) bool {
+	for at != "" {
+		var part string
+		part, at, _ = strings.Cut(at, "/")
+		if len(part) > 1 && part[0] == '.' && part != ".." {
+			return true
+		}
+	}
+	return false
+}
+
+// Opened returns, sorted and each once, the paths beneath which patterns
+// written from a directory select what a listing of the repository
+// passes over: where a pattern's literal part (Literal), from the
+// directory, is a directory whose name begins with a dot, or beneath
+// one, or such a file, as ".yarn/patches/**" and ".cargo/config.toml"
+// are. What is beneath each is selected as a listing selects, but for
+// that: a directory beneath it whose name begins with a dot is passed
+// over still. "**/.cargo/config.toml" names nothing literally, and opens
+// nothing. A pattern that excludes opens nothing.
+func Opened(directory string, patterns []string) []string {
+	asked := Hidden(directory)
+	for _, p := range patterns {
+		asked = asked || !strings.HasPrefix(p, "!") && (strings.HasPrefix(p, ".") || strings.Contains(p, "/."))
+	}
+	if !asked {
+		return nil
+	}
+	var out []string
+	for _, p := range patterns {
+		if strings.HasPrefix(p, "!") || !Spelled(p) {
+			continue
+		}
+		if at := path.Join(directory, Literal(p)); Local(at) && Hidden(at) {
+			out = append(out, at)
+		}
+	}
+	sort.Strings(out)
+	return slices.Compact(out)
 }

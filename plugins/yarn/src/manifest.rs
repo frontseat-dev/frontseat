@@ -85,7 +85,10 @@ pub(super) fn read(repo: &Repository, root: &str) -> Result<Option<Install>, Err
     let Some(text) = repo.read(&lock)? else {
         return Ok(None);
     };
-    if yarn.starts_with("1.") {
+    // The release a worker runs: the pin's, or the lock's where the pin
+    // selects less than one.
+    let exact = repo.exact_version("yarn");
+    if exact.unwrap_or(yarn).starts_with("1.") {
         return Err(not_served(
             "yarn-classic",
             &path,
@@ -93,12 +96,12 @@ pub(super) fn read(repo: &Repository, root: &str) -> Result<Option<Install>, Err
             "Pin Yarn 4 in mise.toml and run `yarn install` to write its lock.",
         ));
     }
-    let Some(release) = Release::exact(yarn) else {
+    let Some((yarn, release)) = exact.and_then(|yarn| Some((yarn, Release::exact(yarn)?))) else {
         return Err(Error::invalid(
             "inexact-yarn",
             &path,
-            "the repository pins Yarn by no exact version, which the archive of Yarn it fetches is named by",
-            "Pin Yarn at an exact version, 4.18.1 or later, in mise.toml.",
+            "the repository pins Yarn by no exact version, in mise.toml or in mise.lock, which the archive of Yarn it fetches is named by",
+            "Pin Yarn at an exact version, 4.18.1 or later, in mise.toml, or lock it with `mise lock`.",
         ));
     };
     if !retries_safely(release) {

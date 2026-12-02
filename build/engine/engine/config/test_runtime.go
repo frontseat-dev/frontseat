@@ -6,6 +6,7 @@ import (
 	"github.com/frontseat-dev/frontseat/build/engine/model"
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/common/runner/testservice"
+	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
 	"github.com/frontseat-dev/frontseat/sdk/go/entity"
 	"go.yaml.in/yaml/v4"
 )
@@ -38,7 +39,7 @@ func readTestRuntime(file place, directory string, ref entity.Ref, node *yaml.No
 		key, said := node.Content[i], node.Content[i+1]
 		switch key.Value {
 		case "inputs", "tools":
-			read, err := valueOf(&pluginv1.OptionDeclaration{Name: "test." + key.Value, Kind: pluginv1.OptionDeclaration_KIND_STRING_LIST}, said)
+			read, err := valueOf(&pluginv1.OptionDeclaration{Name: "test." + key.Value, Default: &typev1.OptionValue{Value: &typev1.OptionValue_StringListValue{StringListValue: &typev1.OptionValue_StringList{}}}}, said)
 			if err != nil {
 				return wrong(said.Line, "%v", err)
 			}

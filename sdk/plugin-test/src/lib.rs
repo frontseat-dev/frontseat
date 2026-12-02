@@ -321,7 +321,7 @@ impl Host for TestHost {
             .files
             .0
             .keys()
-            .filter(|file| glob::within(directory, file, patterns))
+            .filter(|file| glob::listed(directory, file, patterns))
             .cloned()
             .collect();
         self.reads.borrow_mut().push(Read::Glob {
@@ -360,6 +360,15 @@ impl TestContext {
     #[must_use]
     pub fn tool(mut self, name: &str, version: &str) -> Self {
         self.0.tools.insert(name.into(), version.into());
+        self
+    }
+
+    /// Says the version the repository's mise.lock resolves a tool to,
+    /// as the host does (`Context.locked`): what a worker runs, where
+    /// the tool's pin selects less than one version.
+    #[must_use]
+    pub fn locked(mut self, name: &str, version: &str) -> Self {
+        self.0.locked.insert(name.into(), version.into());
         self
     }
 
@@ -691,7 +700,7 @@ impl<P: Plugin> TestPlugin<P> {
             .keys()
             .filter(|file| {
                 let directory = file.rsplit_once('/').map_or("", |(parent, _)| parent);
-                asked.contains(&directory) && glob::within("", file, &patterns)
+                asked.contains(&directory) && glob::listed("", file, &patterns)
             })
             .cloned()
             .collect();

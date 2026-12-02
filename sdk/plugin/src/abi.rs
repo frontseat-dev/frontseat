@@ -81,7 +81,6 @@ fn describe(d: Description, request: &[u8]) -> Result<Vec<u8>, Error> {
         .into_iter()
         .map(|o| wire::OptionDeclaration {
             name: o.name.into(),
-            kind: o.kind() as i32,
             default: Some(o.default.into()),
             entity_settable: o.entity_settable,
         })

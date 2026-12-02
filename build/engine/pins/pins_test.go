@@ -1,6 +1,7 @@
 package pins_test
 
 import (
+	"maps"
 	"strings"
 	"testing"
 
@@ -109,5 +110,40 @@ func TestAFileThatPinsNothingPinsNothing(t *testing.T) {
 	got, err := pins.Versions([]byte("[env]\nA = \"b\"\n"))
 	if err != nil || len(got) != 0 {
 		t.Fatalf("Versions = %v, %v", got, err)
+	}
+}
+
+// A lock says the version a tool selected by less than one resolves to,
+// whatever provides it. A tool it holds at two versions, by one name or
+// by two, it says none of; the control is a tool it holds at one, beside.
+func TestALockResolvesEachToolItHoldsAtOneVersion(t *testing.T) {
+	got, err := pins.Resolved([]byte(`[[tools.yarn]]
+version = "4.19.0"
+backend = "npm:yarn"
+
+[tools.yarn."platforms.linux-x64"]
+checksum = "sha256:00"
+
+[[tools."http:rust"]]
+version = "1.99.1"
+
+[[tools.node]]
+version = "24.22.3"
+
+[[tools.node]]
+version = "22.1.0"
+
+[[tools.uv]]
+version = "0.13.10"
+
+[[tools."asdf:uv"]]
+version = "0.9.0"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"yarn": "4.19.0", "rust": "1.99.1"}
+	if !maps.Equal(got, want) {
+		t.Errorf("the lock resolves %v, want %v", got, want)
 	}
 }

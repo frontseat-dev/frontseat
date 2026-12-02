@@ -135,8 +135,10 @@ other than one wheel with its sha256 are refused as `invalid-lock`; an unpinned
 uv or Python as `unpinned-tool`. Where the workspace depends by path on
 a project that is no member of it, a uv older than 0.8.14, which has no
 `--no-install-local`, a pre-release of 0.8.14 among them, is refused as
-`unsupported-uv`, and a pin of uv by no exact version (`0.8`, `latest`),
-which may be one, as `inexact-uv`.
+`unsupported-uv`, and a pin of uv by no exact version (`0.8`, `latest`)
+that `mise.lock` resolves to none either, which may be one, as
+`inexact-uv`; a pin the lock resolves to one release is held to that
+release.
 
 Not held: two projects whose build requirements no one version
 satisfies fail the fetch, by uv's own words, since the fetch resolves

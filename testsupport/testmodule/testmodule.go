@@ -188,6 +188,16 @@ const SourceVariable = "FRONTSEAT_TEST_SRCDIR"
 // told it: a test never looks up from where it runs for it.
 func Root() (string, error) { return told, toldErr }
 
+// Read returns a file of the repository the test runs in, named by its
+// path from the root with slashes.
+func Read(name string) ([]byte, error) {
+	root, err := Root()
+	if err != nil {
+		return nil, err
+	}
+	return os.ReadFile(filepath.Join(root, filepath.FromSlash(name)))
+}
+
 // told is the root as the test was told it, read once, before any test
 // moves from where it was started: Frontseat tells it as a path from
 // there.

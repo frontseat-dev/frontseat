@@ -1,0 +1,8 @@
+{
+  "name": "app",
+  "version": "1.0.0",
+  "dependencies": {
+    "is-number": "patch:is-number@npm%3A7.0.0#~/.yarn/patches/is-number-npm-7.0.0.patch",
+    "lib": "workspace:^"
+  }
+}
