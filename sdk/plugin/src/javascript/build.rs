@@ -42,12 +42,15 @@ fn commands(script: &str) -> Vec<Vec<String>> {
 }
 
 /// The package manager a command runs a script of the package with, and
-/// the script: the first of npm, pnpm and Yarn among its words, and the
-/// first word after `run` (`run-script`) that is no option, wherever it
-/// is (`npm --prefix . run a`); or, for pnpm and Yarn, which run a
-/// script by its name alone, the first word after the manager that is
-/// no option (`yarn a`).
-fn run(words: &[String]) -> Option<(&str, &str)> {
+/// the words that may be the script: the first of npm, pnpm and Yarn
+/// among its words, and the first word after `run` (`run-script`) that is
+/// no option, wherever it is (`npm --prefix . run a`); or, for pnpm and
+/// Yarn, which run a script by its name alone, the first word after the
+/// manager that is no option (`yarn a`). Where an option is written just
+/// before that word, it may be the option's value (`pnpm --filter foo
+/// build`, `yarn --cwd sub build`), and the next such word may be the
+/// script too: each is said.
+fn run(words: &[String]) -> Option<(&str, Vec<&str>)> {
     let at = words
         .iter()
         .position(|word| ["npm", "pnpm", "yarn"].contains(&word.as_str()))?;
@@ -61,28 +64,52 @@ fn run(words: &[String]) -> Option<(&str, &str)> {
         None if runner != "npm" => rest,
         None => return None,
     };
-    let named = after.iter().find(|word| !word.starts_with('-'))?;
-    Some((runner, named))
+    let mut named = Vec::new();
+    // Whether the word before is an option that may take the next.
+    let mut valued = false;
+    for word in after {
+        if word.starts_with('-') {
+            valued = !word.contains('=');
+            continue;
+        }
+        named.push(word.as_str());
+        if !valued {
+            break;
+        }
+        valued = false;
+    }
+    (!named.is_empty()).then_some((runner, named))
 }
 
 /// Whether the Yarn that runs a script of `package` at `root` is Yarn 1,
 /// which runs a script's hooks as npm does, where Yarn 2 and later do
-/// not: as the package names it (`packageManager`), else as its lockfile
-/// is written (a Yarn 1 lock has no `__metadata`), else as the
+/// not: as the root of the Yarn workspace that installs the package, else
+/// the package itself, names it (`packageManager`), else as that root's
+/// lockfile is written (a Yarn 1 lock has no `__metadata`), else as the
 /// repository pins it.
 fn yarn_classic(
     repo: &crate::Repository,
     root: &str,
     package: &Package,
 ) -> Result<bool, crate::Error> {
-    if let Some(version) = package
-        .package_manager
+    let install = super::install_of(repo, root)?;
+    let at = install
+        .as_ref()
+        .filter(|install| install.manager == super::Manager::Yarn)
+        .map_or(root, |install| install.root.as_str());
+    let manager = if at == root {
+        package.package_manager.clone()
+    } else {
+        repo.json::<Package>(&crate::repository::join(at, "package.json"))?
+            .and_then(|document| document.value.package_manager)
+    };
+    if let Some(version) = manager
         .as_deref()
         .and_then(|manager| manager.strip_prefix("yarn@"))
     {
         return Ok(version.starts_with("1."));
     }
-    let lock = crate::repository::join(root, super::YARN_LOCK);
+    let lock = crate::repository::join(at, super::YARN_LOCK);
     if let Some(text) = repo.text(&lock)? {
         return Ok(!text.lines().any(|line| line == "__metadata:"));
     }
@@ -124,7 +151,20 @@ impl Build {
                 };
                 for these in commands(text) {
                     if let Some((runner, named)) = run(&these) {
-                        if package.scripts.contains_key(named) {
+                        let scripts: Vec<&str> = named
+                            .iter()
+                            .copied()
+                            .filter(|named| package.scripts.contains_key(*named))
+                            .collect();
+                        if named.len() > 1 && !scripts.is_empty() {
+                            return Err(super::not_served(
+                                "build-arguments",
+                                &crate::repository::join(root, "package.json"),
+                                format!("the build script runs a script by {runner} after an option that may take the next word as its value, so which of {} it runs is what only {runner} says", named.join(", ")),
+                                "Name the script right after the manager or `run` (`pnpm run build:lib`), and the manager's options after it, or run what the script runs in the build itself.",
+                            ));
+                        }
+                        if let ([named], [_]) = (&named[..], &scripts[..]) {
                             let hooked = match runner {
                                 "npm" => true,
                                 "yarn" => classic,
@@ -280,8 +320,12 @@ mod tests {
                 .find(|(at, _)| *at == path)
                 .map(|(_, content)| content.as_bytes().to_vec()))
         }
-        fn glob(&self, _directory: &str, _patterns: &[&str]) -> Result<Vec<String>, crate::Error> {
-            Ok(Vec::new())
+        fn glob(&self, directory: &str, patterns: &[&str]) -> Result<Vec<String>, crate::Error> {
+            Ok(patterns
+                .iter()
+                .map(|pattern| crate::repository::join(directory, pattern))
+                .filter(|path| self.0.iter().any(|(at, _)| at == path))
+                .collect())
         }
     }
 
@@ -293,6 +337,18 @@ mod tests {
         files: Vec<(&'static str, &'static str)>,
         tools: &[(&str, &str)],
     ) -> Option<Build> {
+        read("", scripts, manager, files, tools).unwrap()
+    }
+
+    /// The build of a package at `root` whose `scripts` are given, in a
+    /// repository of `files` that pins `tools`, or its refusal.
+    fn read(
+        root: &str,
+        scripts: &str,
+        manager: Option<&str>,
+        files: Vec<(&'static str, &'static str)>,
+        tools: &[(&str, &str)],
+    ) -> Result<Option<Build>, crate::Error> {
         let manager = manager.map_or(String::new(), |manager| {
             format!(r#","packageManager":"{manager}""#)
         });
@@ -309,7 +365,7 @@ mod tests {
             ..Default::default()
         };
         let repo = crate::Repository::new(&host, Some(context));
-        Build::of(&repo, "", &package).unwrap()
+        Build::of(&repo, root, &package)
     }
 
     fn build(scripts: &str) -> Option<Build> {
@@ -469,5 +525,91 @@ mod tests {
             classic,
             "Yarn 1 by the pin"
         );
+    }
+
+    /// The Yarn that runs a script of a package of a Yarn workspace is
+    /// the workspace's: its root's `packageManager`, else its root's
+    /// lockfile, says whether it is Yarn 1, which runs the script's hooks.
+    /// The control: a package outside any workspace is read by its own.
+    #[test]
+    fn yarn_is_read_where_the_workspace_that_installs_the_package_says() {
+        const SCRIPTS: &str = r#""build":"yarn a","prea":"tsc -p a","a":"x""#;
+        const ROOT_CLASSIC: &str =
+            r#"{"private":true,"workspaces":["app"],"packageManager":"yarn@1.22.22"}"#;
+        const ROOT: &str = r#"{"private":true,"workspaces":["app"]}"#;
+        let hooked = |files: Vec<(&'static str, &'static str)>| {
+            let mut files = files;
+            files.push(("app/package.json", "{}"));
+            !read("app", SCRIPTS, None, files, &[])
+                .unwrap()
+                .unwrap()
+                .values("tsc", &["-p"], false)
+                .is_empty()
+        };
+        assert!(
+            hooked(vec![
+                ("package.json", ROOT_CLASSIC),
+                ("yarn.lock", "__metadata:\n")
+            ]),
+            "Yarn 1 by the root's packageManager"
+        );
+        assert!(
+            hooked(vec![
+                ("package.json", ROOT),
+                ("yarn.lock", "# yarn lockfile v1\n")
+            ]),
+            "a Yarn 1 lock at the root"
+        );
+        assert!(
+            !hooked(vec![("package.json", ROOT), ("yarn.lock", "__metadata:\n")]),
+            "a lock of Yarn 2 and later at the root"
+        );
+        assert!(
+            !hooked(vec![("yarn.lock", "# yarn lockfile v1\n")]),
+            "no workspace: the package's own, which has no lock"
+        );
+    }
+
+    /// The script a manager runs is read where an option before it might
+    /// take it as its value only where no word it might be names a script
+    /// of the package; where one does, which it runs is refused by name.
+    /// The controls: a script named right after the manager or `run`, an
+    /// option written with its value (`--filter=foo`), and words none of
+    /// which names a script.
+    #[test]
+    fn a_script_a_manager_may_take_for_an_options_value_is_refused_by_name() {
+        for script in [
+            "pnpm --filter foo lib",
+            "yarn --cwd sub lib",
+            "npm run --workspace foo lib",
+        ] {
+            let refused = read(
+                "",
+                &format!(r#""build":"{script}","lib":"tsc -p lib","foo":"x""#),
+                None,
+                Vec::new(),
+                &[],
+            )
+            .unwrap_err();
+            assert_eq!(refused.reason, "build-arguments-not-served", "{script}");
+        }
+        for script in [
+            "pnpm lib --filter foo",
+            "pnpm --filter=foo lib",
+            "npm run lib --workspace foo",
+            "pnpm --filter foo other",
+        ] {
+            let read = read(
+                "",
+                &format!(r#""build":"{script}","lib":"tsc -p lib""#),
+                None,
+                Vec::new(),
+                &[],
+            )
+            .unwrap()
+            .unwrap();
+            let followed = !read.values("tsc", &["-p"], false).is_empty();
+            assert_eq!(followed, !script.ends_with("other"), "{script}");
+        }
     }
 }
