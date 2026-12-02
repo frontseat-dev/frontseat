@@ -86,7 +86,7 @@ as far as the credential the control plane keeps lets it.`,
 			said("  %s: the workspace does not hold them", missing)
 		}
 		said("%s  %s", got.Workspace.Name(), got.Outcome)
-		if got.Status.GetSpec().GetPush() {
+		if got.Described.GetSpec().GetPush() {
 			said("  it may push to this repository, with whatever credential the control plane keeps for its host")
 		}
 		return entered(ctx, got.Repository)
@@ -146,7 +146,7 @@ func opening(ctx context.Context, fs *frontseat.Client, spec frontseat.Workspace
 	}
 	said("%s  %s", got.Workspace.Name(), got.Outcome)
 	in := ""
-	if holds := got.Status.GetStatus().GetRepositories(); len(holds) == 1 {
+	if holds := got.Described.GetStatus().GetRepositories(); len(holds) == 1 {
 		in = holds[0].GetName()
 	}
 	return entered(ctx, in)

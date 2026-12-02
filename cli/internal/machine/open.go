@@ -67,7 +67,7 @@ func OpenCheckout(ctx context.Context, fs *frontseat.Client, o OpenOptions, chec
 	if err != nil {
 		return out, err
 	}
-	for _, held := range opened.Status.GetStatus().GetRepositories() {
+	for _, held := range opened.Described.GetStatus().GetRepositories() {
 		if checkout.Same(held.GetRemote(), standing.Remote) {
 			out.Repository = held.GetName()
 			return out, nil

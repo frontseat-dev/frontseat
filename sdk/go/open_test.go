@@ -144,9 +144,9 @@ func TestHowAWorkspaceCameToBeOpenedIsTheControlPlanesWord(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 			continue
 		}
-		held := opened.Status.GetStatus().GetRepositories()
-		if opened.Outcome != c.how || opened.Status.GetSpec().GetPush() != c.pushes || opened.Workspace.Name() != "a-workspace" || len(held) != 1 || held[0].GetName() != "code" {
-			t.Errorf("%s: opened %q as %v, pushing %v, holding %v", name, opened.Workspace.Name(), opened.Outcome, opened.Status.GetSpec().GetPush(), held)
+		held := opened.Described.GetStatus().GetRepositories()
+		if opened.Outcome != c.how || opened.Described.GetSpec().GetPush() != c.pushes || opened.Workspace.Name() != "a-workspace" || len(held) != 1 || held[0].GetName() != "code" {
+			t.Errorf("%s: opened %q as %v, pushing %v, holding %v", name, opened.Workspace.Name(), opened.Outcome, opened.Described.GetSpec().GetPush(), held)
 		}
 	}
 }
