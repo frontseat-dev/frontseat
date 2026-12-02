@@ -548,9 +548,11 @@ func TestTheActionEndsAsItsCommandDoes(t *testing.T) {
 func TestATestThatRanNoTestEndsZeroAndSaysSoAndNoOtherIsMarked(t *testing.T) {
 	idle := valid()
 	idle.Idle = []int{5}
+	said := ""
 	ended := func(root string, spec Spec, script string) int {
 		t.Helper()
-		_, err := running(t, root, encoded(t, spec), ".", "/bin/sh", "-c", "mkdir -p .frontseat && "+script)
+		var err error
+		said, err = running(t, root, encoded(t, spec), ".", "/bin/sh", "-c", "mkdir -p .frontseat && "+script)
 		var exit *exec.ExitError
 		switch {
 		case err == nil:
@@ -602,14 +604,37 @@ func TestATestThatRanNoTestEndsZeroAndSaysSoAndNoOtherIsMarked(t *testing.T) {
 		t.Errorf("the mark is not a file of the root's: %v", err)
 	}
 	// Nor where a link the command put in place of the mark's directory
-	// leads: the mark is written within the root, or not at all.
-	root = actionRoot(t)
+	// leads, out of the root or within it: the link is removed, and the
+	// mark written in a directory of the root's own.
 	away := t.TempDir()
-	if code := ended(root, idle, "rm -rf .frontseat && ln -s "+away+" .frontseat; exit 5"); code != 5 {
-		t.Errorf("a test that ran no test, its mark's directory a link, ended %d", code)
+	for _, to := range []string{away, "elsewhere"} {
+		root := actionRoot(t)
+		if code := ended(root, idle, "rm -rf .frontseat elsewhere && mkdir elsewhere && ln -s "+to+" .frontseat; exit 5"); code != 0 {
+			t.Errorf("a test that ran no test, its mark's directory a link to %s, ended %d: %s", to, code, said)
+		}
+		for _, there := range []string{filepath.Join(away, filepath.Base(IdleMark)), filepath.Join(root, "elsewhere", filepath.Base(IdleMark))} {
+			if _, err := os.Lstat(there); err == nil {
+				t.Errorf("the mark was written at %s, where a link to %s in place of its directory leads", there, to)
+			}
+		}
+		if info, err := os.Lstat(filepath.Join(root, filepath.Dir(IdleMark))); err != nil || !info.IsDir() {
+			t.Errorf("the mark's directory is no directory of the root's own: %v", err)
+		}
+		if said, there := mark(root); !there || said != "5" {
+			t.Errorf("a test that ran no test, its mark's directory a link to %s, was marked %q", to, said)
+		}
 	}
-	if _, err := os.Lstat(filepath.Join(away, filepath.Base(IdleMark))); err == nil {
-		t.Error("the mark was written where a link in place of its directory leads")
+	// A mark the command left that cannot be removed ends the action
+	// otherwise than 0, saying why, whether or not it ran a test: a pass
+	// would be read by the mark it left. The control is the same mark
+	// where it can be removed, above.
+	for _, exit := range []string{"0", "5", "1"} {
+		root := actionRoot(t)
+		t.Cleanup(func() { _ = os.Chmod(filepath.Join(root, filepath.Dir(IdleMark)), 0o755) })
+		code := ended(root, idle, "printf 5 > "+IdleMark+"; chmod 555 .frontseat; exit "+exit)
+		if code == 0 || !strings.Contains(said, IdleMark) {
+			t.Errorf("a mark the command left that could not be removed, ending %s, ended %d, saying %q", exit, code, said)
+		}
 	}
 	root = actionRoot(t)
 	if code := ended(root, valid(), "echo mine > "+IdleMark+"; exit 5"); code != 5 {

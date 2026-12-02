@@ -689,6 +689,12 @@ func TestTestsInPiecesAndWhereACommandRunsAreHeldToTheContract(t *testing.T) {
 		"a test that says a run that passed ran no test": {func(a *pluginv1.AnalyzeResponse) {
 			piece(a).GetTest().IdleExitCodes = []int32{5, 0}
 		}, "0 is a run that passed"},
+		"a test that says a code no process exits with ran no test": {func(a *pluginv1.AnalyzeResponse) {
+			piece(a).GetTest().IdleExitCodes = []int32{5, 256}
+		}, "exit code 256 is a run of no test: a process exits with 1 to 255"},
+		"a test that says a code below zero ran no test": {func(a *pluginv1.AnalyzeResponse) {
+			piece(a).GetTest().IdleExitCodes = []int32{-1}
+		}, "exit code -1 is a run of no test: a process exits with 1 to 255"},
 		"a test that may run none and says it leaves something": {func(a *pluginv1.AnalyzeResponse) {
 			piece(a).GetTest().IdleExitCodes, piece(a).Outputs = []int32{5}, []*pluginv1.Output{{Path: "internal/ledger/report.txt"}}
 		}, "a run of no test leaves nothing"},
