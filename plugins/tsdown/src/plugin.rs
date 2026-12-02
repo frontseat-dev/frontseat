@@ -74,7 +74,7 @@ fn plan(
     package: &Package,
     evaluations: &[frontseat_plugin::Evaluation],
 ) -> Result<frontseat_plugin::Plan, Error> {
-    let build = Build::of(package).filter(|build| build.runs("tsdown"));
+    let build = Build::of(repo, root, package)?.filter(|build| build.runs("tsdown"));
     javascript::planned_by(
         repo,
         root,
@@ -108,7 +108,7 @@ const CONFIGS: [&str; 7] = [
 /// and kept by what it was seen to read.
 fn actions(repo: &Repository, root: &str, package: &Package) -> Result<Vec<Action>, Error> {
     let manifest = join(root, "package.json");
-    match Build::of(package).filter(|build| build.runs("tsdown")) {
+    match Build::of(repo, root, package)?.filter(|build| build.runs("tsdown")) {
         Some(build) => {
             if build.watches("tsdown") {
                 return Err(javascript::not_served(
