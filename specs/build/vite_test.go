@@ -158,7 +158,7 @@ func TestAViteBuilderThatChoosesWhatItBuildsKeepsWhatItWrote(t *testing.T) {
 	}
 }
 
-// Vite / A build script that runs tsc and Vite runs once for both plugins, keeping what each wrote, and two commands of their own stay two actions.
+// Vite / A build script that runs tsc and Vite runs once for both plugins, keeping what each wrote, a place beneath another read by itself, and two commands of their own stay two actions.
 func TestABuildThatRunsTscAndViteRunsOnceForBoth(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
@@ -195,4 +195,16 @@ func TestABuildThatRunsTscAndViteRunsOnceForBoth(t *testing.T) {
 	spec.Expect(built.cameFrom(typescriptCompile)).To(Equal("executed"))
 	asked := workspace.build(of(viteCompile))
 	spec.Expect(compiles(asked)).To(Equal([]string{typescriptCompile}), "Vite's label is the one compile's")
+
+	// tsc writes the declarations beneath where Vite writes its bundle,
+	// and a catalog's action reads them alone, by their place: still a
+	// place of the one compile's.
+	workspace.write("web/tsconfig.json", strings.Replace(workspace.file("web/tsconfig.json"), `"outDir": "types"`, `"outDir": "dist/types"`, 1))
+	workspace.write("web/package.json", strings.Replace(manifest, `"test": "vitest"`, `"test": "vitest", "build": "vite build && tsc -b"`, 1))
+	workspace.write("web/catalog-info.yaml", "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata: {name: web}\nspec:\n  type: service\n  lifecycle: production\n  owner: team\n  frontseat:\n    actions:\n      typed:\n        command: [node, -e, \"require('node:fs').accessSync('dist/types/greet.d.ts')\"]\n        tools: [node]\n        inputs: [\":dist/types\"]\n")
+	const typed = "//web:custom.typed"
+	nested := workspace.build(of(typed))
+	spec.Expect(nested.says()).To(BeEmpty(), nested.diagnostics())
+	spec.Expect(nested.outcome()).To(Equal("SUCCESS"), "%s\n%s\n%s", nested.diagnostics(), nested.printed(typescriptCompile), nested.printed(typed))
+	spec.Expect(compiles(nested)).To(Equal([]string{typescriptCompile}), "the build script runs once, for both plugins")
 }

@@ -37,6 +37,39 @@ func from(name string, left map[string]exec.Held) schedule.Handed {
 	return schedule.Handed{From: model.Label{Path: "lab/" + name, Plugin: "go", Name: "compile"}, Left: left}
 }
 
+// What one action left at a place beneath another place it left, as a
+// build plugins share leaves dist/types/ beside dist/, is held by that
+// one: it is the same bytes, and nothing is put inside what is held. The
+// control: a place another action left beneath it is still put there,
+// and refused where it is staged as one held inside another.
+func TestWhatAnActionLeftBeneathAnotherPlaceOfItsOwnIsHeldByThatOne(t *testing.T) {
+	grid := &merger{}
+	rs := &Runner{Answers: &exec.Remembering{Executor: grid}}
+	handed := []schedule.Handed{
+		from("a", map[string]exec.Held{"web/dist": tree("dist"), "web/dist/types": tree("types"), "web/distant": tree("distant")}),
+		from("b", map[string]exec.Held{"web/lib/types": tree("other")}),
+		from("c", map[string]exec.Held{"web/lib": tree("lib")}),
+	}
+
+	together, clash, err := rs.together(t.Context(), handed)
+
+	if err != nil || clash != "" {
+		t.Fatal(clash, err)
+	}
+	want := map[string]exec.Held{"web/dist": tree("dist"), "web/distant": tree("distant"), "web/lib/types": tree("other"), "web/lib": tree("lib")}
+	if len(together) != len(want) {
+		t.Errorf("handed %v, want %v", together, want)
+	}
+	for at, held := range want {
+		if together[at] != held {
+			t.Errorf("handed %v at %s, want %v", together[at], at, held)
+		}
+	}
+	if grid.asked != 0 {
+		t.Errorf("the grid was asked to put %v together, want nothing", grid.got)
+	}
+}
+
 func TestWhatSeveralLeftAtOnePlaceIsPutTogetherOnce(t *testing.T) {
 	grid := &merger{}
 	rs := &Runner{Answers: &exec.Remembering{Executor: grid}}

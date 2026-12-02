@@ -410,7 +410,10 @@ func forOutputs(action plan.Action, parts map[model.Label][]int, from model.Labe
 // together is what the actions an action needs left, each thing by where
 // it sits. What several left in one place, as modules leave their
 // programs in one directory, is put together by the grid. It says, as
-// clash, what cannot be: which two actions left what, and where.
+// clash, what cannot be: which two actions left what, and where. What
+// one action left beneath another place it left (a build plugins share
+// leaves dist/types beside dist) is held by that place: it is the same
+// bytes, and nothing is put inside what is held.
 func (runner Runner) together(ctx context.Context, handed []schedule.Handed) (together map[string]exec.Held, clash string, err error) {
 	together = map[string]exec.Held{}
 	type sitting struct {
@@ -421,6 +424,9 @@ func (runner Runner) together(ctx context.Context, handed []schedule.Handed) (to
 	origin := map[string]model.Label{}
 	for _, each := range handed {
 		for at, held := range each.Left {
+			if len(each.Left) > 1 && heldAbove(each.Left, at) {
+				continue
+			}
 			there, both := together[at]
 			if !both {
 				together[at], origin[at] = held, each.From
@@ -673,4 +679,14 @@ func (runner Runner) deliver(ctx context.Context, events Events, snapshot *sourc
 	result.Duration = durationpb.New(time.Since(started))
 	events.Finished(result)
 	return result.GetOutcome(), nil, err
+}
+
+// heldAbove reports whether a directory above at is a place of left.
+func heldAbove(left map[string]exec.Held, at string) bool {
+	for above := path.Dir(at); above != "." && above != "/"; above = path.Dir(above) {
+		if _, held := left[above]; held {
+			return true
+		}
+	}
+	return false
 }
