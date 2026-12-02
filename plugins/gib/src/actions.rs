@@ -6,7 +6,7 @@ use frontseat_plugin::kinds;
 use frontseat_plugin::prelude::*;
 use frontseat_plugin::repository::{join, literal};
 
-use crate::build_file::{Base, BuildFile, Read, FILE};
+use crate::build_file::{Base, BuildFile, Read, FILE, LATER_DIGEST};
 
 /// The tool every image is built with: the gib the repository pins.
 pub(crate) const TOOL: &str = "gib";
@@ -32,6 +32,15 @@ const PULLED: &str = "gib-base.tar";
 /// a tool that is told a path, and reads no `HOME`, is told it from its
 /// project's directory through this.
 const HOME: &str = ".frontseat/home";
+
+/// Whether a crane of the version the repository pins reads a digest of
+/// sha384 or sha512: one of no version this reads is taken for one that
+/// does not.
+fn reads_later_digests(crane: &str) -> bool {
+    let first = semver::Version::parse(LATER_DIGEST).ok();
+    let pinned = semver::Version::parse(crane.trim_start_matches('v')).ok();
+    matches!((pinned, first), (Some(pinned), Some(first)) if pinned >= first)
+}
 
 /// The pulled base, from the image's directory, as crane writes it and
 /// gib reads it: each of them is told a path, and neither reads `~`.
@@ -131,9 +140,20 @@ pub(crate) fn image(
     if let Base::Registry {
         reference,
         platform,
+        line,
+        later,
     } = &build_file.base
     {
-        repo.pinned(PULL, &manifest)?;
+        let crane = repo.pinned(PULL, &manifest)?;
+        if *later && !reads_later_digests(crane) {
+            return Err(Error::invalid(
+                "old-crane",
+                &manifest,
+                format!("the build file's from.image names a digest of sha384 or sha512, which crane reads from {LATER_DIGEST} on, and the repository pins an older crane"),
+                format!("Pin crane {LATER_DIGEST} or later in mise.toml, or name the base by its sha256 digest."),
+            )
+            .at_line(&manifest, *line));
+        }
         let pulled = pulled(root);
         arguments.extend(["--from".into(), format!("tar://{pulled}")]);
         actions.push(

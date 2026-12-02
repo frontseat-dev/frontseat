@@ -770,3 +770,46 @@ fn a_base_is_read_as_crane_reads_its_name_and_digest() {
     }
     analyzed(&image("foo/bar:1", "")).refused("unpinned-base");
 }
+
+/// crane reads a digest of sha384 or sha512 from 0.22.1 on, and sha256
+/// in every version: a base of another digest than sha256 is refused by
+/// name where the repository pins an older crane, saying the version it
+/// needs; sha256 with an older crane, and sha384 with 0.22.1, are the
+/// controls.
+#[test]
+fn a_digest_crane_reads_only_from_a_version_on_is_refused_with_an_older_crane() {
+    let with_crane = |version: &str, digest: &str| {
+        let plugin = TestPlugin::new(crate::served());
+        let context = plugin
+            .context(Profile::Development)
+            .tool("gib", "0.5.0")
+            .tool("crane", version);
+        plugin.analyze(
+            &TestHost::new(with_build_file(&format!(
+                "\nfrom:\n  image: foo/bar{digest}\n"
+            ))),
+            &context,
+            &["app"],
+        )
+    };
+    let sha256 = format!("@sha256:{}", "ab".repeat(32));
+    let sha384 = format!("@sha384:{}", "ab".repeat(48));
+    let sha512 = format!("@sha512:{}", "ab".repeat(64));
+    with_crane("0.20.7", &sha256).answered();
+    with_crane("0.22.1", &sha384).answered();
+    with_crane("0.23.0", &sha512).answered();
+    for (version, digest) in [
+        ("0.22.0", &sha384),
+        ("0.20.7", &sha512),
+        ("0.9.10", &sha512),
+    ] {
+        let refused = with_crane(version, digest).refused("old-crane");
+        assert!(refused.help.contains("0.22.1"), "{}", refused.help);
+        assert!(!refused.message.contains(version), "{}", refused.message);
+        assert_eq!(
+            (refused.code, refused.path.as_str(), refused.line),
+            (Code::FailedPrecondition, "app/jib.yaml", 3),
+            "{version}"
+        );
+    }
+}
