@@ -23,7 +23,11 @@ impl Plugin for UvPlugin {
     fn describe(&self) -> Description {
         Description {
             name: "uv".into(),
-            interests: vec!["**/pyproject.toml".into(), "!**/.venv/**".into()],
+            interests: vec![
+                "**/pyproject.toml".into(),
+                "!**/.venv/**".into(),
+                "!**/node_modules/**".into(),
+            ],
             ..Default::default()
         }
     }
@@ -33,8 +37,12 @@ impl Plugin for UvPlugin {
         let Some(manifest) = repo.toml::<Manifest>(&path)?.map(|document| document.value) else {
             return Ok(Analysis::default());
         };
+        // A manifest with no `uv.lock` beside it is a member of a workspace
+        // above, which is that workspace's to install, or no project of
+        // uv's at all: one another tool builds, a fixture, a member a
+        // workspace excludes. It is left alone, as uv leaves it.
         let Some(members) = crate::lock::members(repo, root)? else {
-            return served_above(repo, root, &path, manifest.project.is_some());
+            return Ok(Analysis::default());
         };
         repo.pinned("uv", &path)?;
         repo.pinned("python", &path)?;
@@ -79,40 +87,6 @@ impl Plugin for UvPlugin {
             ..Default::default()
         })
     }
-}
-
-/// A manifest with no `uv.lock` beside it: a project of the workspace
-/// whose lock is the nearest above that names it, which is that
-/// workspace's to install; else, where it is a project, one no lock
-/// serves, which uv cannot install as locked; else no project at all, a
-/// `pyproject.toml` that only configures tools.
-fn served_above(
-    repo: &Repository,
-    root: &str,
-    path: &str,
-    project: bool,
-) -> Result<Analysis, Error> {
-    let mut above = root;
-    while !above.is_empty() {
-        above = above.rsplit_once('/').map_or("", |(parent, _)| parent);
-        let Some(members) = crate::lock::members(repo, above)? else {
-            continue;
-        };
-        let directory = beneath(above, root).unwrap_or(root);
-        if members.iter().any(|member| member.directory == directory) {
-            return Ok(Analysis::default());
-        }
-        break;
-    }
-    if !project {
-        return Ok(Analysis::default());
-    }
-    Err(Error::invalid(
-        "invalid-lock",
-        path,
-        "no uv.lock serves this project: none is beside it, and the nearest above does not name it",
-        "Run `uv lock` where the project is, or make it a member of the workspace above.",
-    ))
 }
 
 #[cfg(test)]
@@ -233,11 +207,11 @@ mod tests {
 
     /// What the fetch cannot bring as the lock says is refused by name: a
     /// package of another index, of git, an address or a file, a project
-    /// beyond the workspace's root; an archive with no sha256, a lock of
-    /// another version and a project no lock serves are refused as
-    /// invalid, and so are a package that says no source and an archive
-    /// with no address; an unpinned uv or Python as unpinned. The control: a manifest that
-    /// configures tools alone is no project, and the workspace is built.
+    /// beyond the workspace's root; an archive with no sha256 and a lock
+    /// of another version are refused as invalid, and so are a package that says no source and an archive
+    /// with no address; an unpinned uv or Python as unpinned. The control:
+    /// a manifest that configures tools alone is no project, and the
+    /// workspace is built.
     #[test]
     fn what_the_fetch_cannot_bring_is_refused_by_name() {
         let lock = crate::lock::tests::LOCK;
@@ -292,7 +266,6 @@ mod tests {
                 "invalid-lock",
             ),
             (locked("version = 1\n", "version = 2\n"), "invalid-lock"),
-            (Files::new().with("py/pyproject.toml", LIB), "invalid-lock"),
         ] {
             let refused = analyzed(files, &["py"]).refused(reason);
             assert!(!refused.message.contains("example.com"), "{refused:?}");
@@ -320,12 +293,49 @@ mod tests {
         )
         .projects()
         .is_empty());
-        // A project beside a workspace that does not name it is refused;
-        // one it names is its member, and no project.
-        let beside = workspace().with("py/tools/x/pyproject.toml", "[project]\nname = \"x\"\n");
-        analyzed(beside, &["py/tools/x"]).refused("invalid-lock");
+        // A project the workspace names is its member, and no project.
         assert!(analyzed(workspace(), &["py/packages/lib"])
             .projects()
             .is_empty());
+    }
+
+    /// A `pyproject.toml` no uv lock claims is not uv's, and is left alone
+    /// rather than refused: gyp's beneath node_modules, a project another
+    /// tool builds beside the workspace, a fixture, a member the workspace
+    /// excludes and one in a virtual environment not named `.venv`. The
+    /// control: the workspace beside them is built.
+    #[test]
+    fn a_pyproject_no_uv_lock_claims_is_left_alone() {
+        let project = "[project]\nname = \"x\"\nversion = \"0.1.0\"\n";
+        let excluding = ROOT.replace(
+            "members = [\"packages/*\"]",
+            "members = [\"packages/*\"]\nexclude = [\"packages/old\"]",
+        );
+        let files = workspace()
+            .with("py/pyproject.toml", excluding)
+            .with("py/node_modules/node-gyp/gyp/pyproject.toml", project)
+            .with("py/tools/poetry/pyproject.toml", "[tool.poetry]\nname = \"x\"\n\n[project]\nname = \"x\"\n")
+            .with("py/tests/fixtures/one/pyproject.toml", project)
+            .with("py/packages/old/pyproject.toml", project)
+            .with("py/venv/lib/x/pyproject.toml", project);
+        let roots = [
+            "py/node_modules/node-gyp/gyp",
+            "py/tools/poetry",
+            "py/tests/fixtures/one",
+            "py/packages/old",
+            "py/venv/lib/x",
+        ];
+        for root in roots {
+            assert!(
+                analyzed(files.clone(), &[root]).projects().is_empty(),
+                "{root}"
+            );
+        }
+        assert_eq!(analyzed(files, &["py"]).projects().len(), 1);
+        let interests = TestPlugin::new(crate::served()).describe().interests;
+        assert!(
+            interests.iter().any(|i| i == "!**/node_modules/**"),
+            "{interests:?}"
+        );
     }
 }
