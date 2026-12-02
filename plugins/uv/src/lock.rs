@@ -72,15 +72,14 @@ impl Archive {
 
 /// What the plugin reads of a lock: the projects uv takes from the
 /// checkout, sorted, the wheels beneath its root a project depends on by
-/// path, sorted, each relative to the root, which uv reads as it fetches
-/// and as it installs, checking each by its sha256, and the names of the
-/// projects among them that are no member of the workspace, sorted: those
-/// a project depends on by path, which uv's `--no-install-workspace` does
-/// not leave out.
+/// path, sorted, each relative to the root, which uv checks by its sha256
+/// as it installs each, and whether a project among them is no member of
+/// the workspace (`by_path`): one a project depends on by path, which
+/// uv's `--no-install-workspace` does not leave out.
 pub(super) struct Locked {
     pub(super) members: Vec<Member>,
     pub(super) wheels: Vec<String>,
-    pub(super) by_path: Vec<String>,
+    pub(super) by_path: bool,
 }
 
 /// A project of the workspace that uv takes from the checkout: its
@@ -124,7 +123,7 @@ pub(super) fn read(repo: &Repository, root: &str) -> Result<Option<Locked>, Erro
         .unwrap_or_default();
     let mut members = Vec::new();
     let mut wheels = Vec::new();
-    let mut by_path = Vec::new();
+    let mut by_path = false;
     for (index, package) in lock.packages.into_iter().enumerate() {
         let name = called(&package.name, index);
         let source = package.source;
@@ -169,9 +168,7 @@ pub(super) fn read(repo: &Repository, root: &str) -> Result<Option<Locked>, Erro
             } else {
                 named.contains(&package.name.as_str())
             };
-            if !member {
-                by_path.push(package.name);
-            }
+            by_path |= !member;
             members.push(Member { directory, built });
             continue;
         }
@@ -246,7 +243,6 @@ pub(super) fn read(repo: &Repository, root: &str) -> Result<Option<Locked>, Erro
     members.sort_by(|a, b| a.directory.cmp(&b.directory));
     wheels.sort();
     wheels.dedup();
-    by_path.sort();
     Ok(Some(Locked {
         members,
         wheels,

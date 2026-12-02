@@ -82,21 +82,21 @@ func TestAUvWorkspacesWheelOfItsOwnIsInstalledCheckedByItsHash(t *testing.T) {
 // uv / A project the workspace depends on by path, beneath its root and
 // no member of it, is built by the install from its directory, offline,
 // as the workspace's own projects are: the fetch builds and runs nothing
-// of it, and so an edit of its source installs again and fetches
-// nothing.
+// of it, and brings what it depends on of PyPI, and so an edit of its
+// source installs again and fetches nothing.
 func TestAUvWorkspacesPathDependencyIsBuiltByTheInstall(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
 
-	// The workspace of TestAUvWorkspaceIsInstalledOfflineFromWhatItsFetchKept,
-	// whose root depends on vendored, a project built by uv_build, by an
-	// editable path, as uv 0.13 wrote its lock.
+	// A virtual root that depends by an editable path on vendored, a
+	// project built by uv_build that depends on six of PyPI, which
+	// nothing else does, as uv 0.13 wrote its lock.
 	workspace := spec.uvWorkspace("uv: {}", "uv-path", "uv")
 	const fetch, install = "//:uv.fetch", "//:uv.install"
 	built := workspace.build(of(install))
 	spec.Expect(built.outcome()).To(Equal("SUCCESS"), "%s\n%s\n%s", built.diagnostics(), built.printed(fetch), built.printed(install))
-	spec.Expect(built.printed(install)).To(SatisfyAll(ContainSubstring("+ vendored==0.1.0"), ContainSubstring("+ lib==0.1.0")))
-	spec.Expect(built.printed(fetch)).NotTo(ContainSubstring("vendored @ file"))
+	spec.Expect(built.printed(install)).To(SatisfyAll(ContainSubstring("+ vendored==0.1.0"), ContainSubstring("+ six==1.17.0")))
+	spec.Expect(built.printed(fetch)).To(SatisfyAll(ContainSubstring("+ six==1.17.0"), Not(ContainSubstring("vendored"))))
 
 	// vendored's source changed: the install runs again, and the fetch,
 	// which reads no project's source, does not.
