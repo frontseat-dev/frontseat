@@ -47,7 +47,6 @@ const exitCodes = `Exit codes:
        succeed (a release that failed, was not pushed or was
        cancelled, query --why with no path, a program that was not
        run)
-
   2    the command line was written wrongly, what this machine keeps
        cannot be read, or the command line refused it of itself (a
        build of a workspace that is open, run outside it)

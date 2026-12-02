@@ -9,8 +9,7 @@ how it ends.
 | Code | Meaning |
 |---|---|
 | 0 | done |
-| 1 | the server refused it by name, or what was asked for did not succeed: a release that failed, was not pushed or was cancelled (`ship`)
-, `query --why` that found no path, a program that was not run (`run`) |
+| 1 | the server refused it by name, or what was asked for did not succeed: a release that failed, was not pushed or was cancelled (`ship`), `query --why` that found no path, a program that was not run (`run`) |
 | 2 | the command line was written wrongly (an unknown flag, an argument missing, flags that do not go together), what this machine keeps cannot be read, or the command line refused it of itself, asking no server: `build`, `test`, `run`, `query` or `ship` run outside a sandbox while a workspace is selected, which says to run it in the workspace (`frontseat workspace ssh`) or to forget the selection (`frontseat workspace close`) |
 | 3, 4, 8, … | a build's own exit code, as the build API names them (`build`, `test`, `build events`): 3 a test failed, 4 no tests were found (`NO_TESTS_FOUND`), 8 interrupted |
 | 36 | the server refused who asked: no token, or a token it does not take (`UNAUTHENTICATED`, `PERMISSION_DENIED`) |

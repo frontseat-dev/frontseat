@@ -157,8 +157,7 @@ func (a *attempt) cleanUp(ctx context.Context, weight int64) {
 	}
 }
 
-func (a *attempt) create(
-	ctx context.Context, spec *sandboxv1.SandboxSpec) (string, error) {
+func (a *attempt) create(ctx context.Context, spec *sandboxv1.SandboxSpec) (string, error) {
 	if a.creating == nil {
 		return "", fmt.Errorf("creation attempt is not registered")
 	}

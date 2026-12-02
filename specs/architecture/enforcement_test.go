@@ -130,7 +130,6 @@ func TestFeaturePoliciesHaveAllowedAndForbiddenControls(t *testing.T) {
 		{"build/daemon/life/life.go", "core/refusal", true},
 		{"build/daemon/life/life.go", "core/page", false},
 		{"build/daemon/life/lifetest/lifetest.go", "sdk/go/bearer", true},
-
 		{"build/daemon/life/lifetest/lifetest.go", "build/daemon/life", false},
 		{"cli/internal/cmd/watch_test.go", "build/engine/engine/source", false},
 		{"cli/internal/cmd/root.go", "workspace/box/supervisor", false},
