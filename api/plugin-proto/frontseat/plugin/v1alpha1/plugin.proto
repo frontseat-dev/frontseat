@@ -695,6 +695,14 @@ message Test {
   // leaving is refused, as is one that says it leaves something: an
   // action that may not run leaves nothing another can count on.
   bool idle_without_inputs = 1;
+
+  // Idle_exit_codes are the exit codes with which the test's tool says
+  // it ran no test: pytest's 5, where it collected none. A run that ends
+  // with one ends as idle, which fails nothing, and a test run whose
+  // every test ended so ends NO_TESTS_FOUND, as Bazel's of no tests
+  // does. The plugin says them, as its tool defines them; the repository
+  // does not. Zero, a run that passed, is refused.
+  repeated int32 idle_exit_codes = 2;
 }
 
 // Check is the kind of an action that checks the source and writes

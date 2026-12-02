@@ -3,11 +3,13 @@ package build_test
 import (
 	"testing"
 
+	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
 	. "github.com/onsi/gomega"
 )
 
 // pytest / A uv workspace's tests run by pytest over its install, and a
-// run that collects no test fails, as it fails a developer's.
+// run that collects no test is idle, which fails nothing: a test of it
+// alone ends NO_TESTS_FOUND, as Bazel's of no tests does.
 func TestAUvWorkspacesTestsRunByPytestOverItsInstall(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
@@ -37,9 +39,13 @@ func TestAUvWorkspacesTestsRunByPytestOverItsInstall(t *testing.T) {
 	failed := workspace.build(testsOnly())
 	spec.Expect(failed.outcomeOf(test)).To(Equal("failed"), failed.diagnostics())
 
-	// No test left to collect: pytest exits 5, and the run fails.
+	// No test left to collect: pytest exits 5, which its plugin says is
+	// a run of no test, and the test is idle; the run, of no other test,
+	// ends NO_TESTS_FOUND, 4.
 	workspace.remove("packages/app/tests/test_app.py")
 	none := workspace.build(testsOnly())
-	spec.Expect(none.outcomeOf(test)).To(Equal("failed"), none.diagnostics())
+	spec.Expect(none.outcomeOf(test)).To(Equal("idle"), none.diagnostics())
 	spec.Expect(none.printed(test)).To(ContainSubstring("no tests ran"))
+	spec.Expect(none.outcome()).To(Equal("NO_TESTS_FOUND"), none.diagnostics())
+	spec.Expect(none.run.GetExitCode()).To(Equal(buildv1.ExitCode_EXIT_CODE_NO_TESTS_FOUND))
 }

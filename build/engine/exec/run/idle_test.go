@@ -89,3 +89,23 @@ func TestWhatLeftNothingAtAllLeavesItsReadersWithNothingToDo(t *testing.T) {
 		t.Fatal("the test would be run without its program: what left nothing is not handed, and that was taken for nothing lacking")
 	}
 }
+
+// A test whose tool exits with a code its plugin says is a run of no
+// test ran none; the controls: another code, a pass, and a test that
+// names no code.
+func TestATestThatExitsWithACodeOfNoTestRanNone(t *testing.T) {
+	test := func(codes ...int32) plan.Action {
+		return plan.Action{Declared: &pluginv1.Action{Name: "test", Kind: &pluginv1.Action_Test{Test: &pluginv1.Test{IdleExitCodes: codes}}}}
+	}
+	if !ranNone(test(5), 5) {
+		t.Error("pytest's 5 is a run of no test, and the test ran some")
+	}
+	for name, c := range map[string]struct {
+		action plan.Action
+		code   int
+	}{"another code": {test(5), 1}, "a pass": {test(5), 0}, "no code named": {test(), 5}} {
+		if ranNone(c.action, c.code) {
+			t.Errorf("%s: the test ran none", name)
+		}
+	}
+}
