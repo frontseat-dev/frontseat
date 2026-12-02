@@ -313,4 +313,8 @@ func stoppedBy(actions []*buildv1.ActionResult) string {
 }
 
 // busy says whether a program's run has not ended.
-func (rs *runs) busy() bool { return anyGoing(&rs.mu, rs.made) }
+func (rs *runs) busy() bool {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	return anyGoing(rs.made)
+}

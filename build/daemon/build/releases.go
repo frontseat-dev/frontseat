@@ -599,4 +599,8 @@ func publishedBy(actions []plan.Action, entities []record.Located, planned *rele
 }
 
 // busy says whether a release has not ended.
-func (rs *releases) busy() bool { return anyGoing(&rs.mu, rs.made) }
+func (rs *releases) busy() bool {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	return anyGoing(rs.made)
+}

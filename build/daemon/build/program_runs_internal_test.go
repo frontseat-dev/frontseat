@@ -171,3 +171,35 @@ func TestCancellingARunReturnsAtOnceAndWaitFollows(t *testing.T) {
 		t.Errorf("a run that has ended, cancelled again: %v, %v", again.GetRun().GetState(), err)
 	}
 }
+
+// Whether a run or a release has not ended is read under the lock what
+// is remembered is changed under, as a daemon's idle timer asks while a
+// run or a release is made: the race detector sees it otherwise.
+func TestWhetherADaemonIsBusyIsReadAsWhatItRemembersIsChanged(t *testing.T) {
+	rs, releasing := &runs{}, &releases{}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range 200 {
+			// As create remembers what it made.
+			rs.mu.Lock()
+			rs.made = remembered(append(rs.made, aRun()))
+			rs.mu.Unlock()
+			releasing.mu.Lock()
+			releasing.made = append(releasing.made, &made{lasting: lasting[*buildv1.Release]{ended: make(chan struct{}), state: &buildv1.Release{}}})
+			releasing.mu.Unlock()
+		}
+	}()
+	for {
+		select {
+		case <-done:
+			if !rs.busy() || !releasing.busy() {
+				t.Error("a run and a release that have not ended are not in hand")
+			}
+			return
+		default:
+			rs.busy()
+			releasing.busy()
+		}
+	}
+}
