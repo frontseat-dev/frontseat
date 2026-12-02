@@ -76,6 +76,9 @@ program to read.`,
 		}
 		g := graphOf(entities, projects)
 		var answer plain.Answer
+		for _, e := range entities {
+			answer.Held = append(answer.Held, entity.FromProto(e.GetRef()))
+		}
 		switch {
 		case queryWhy != "":
 			// Which commit each repository stands at the daemon says of
@@ -119,11 +122,7 @@ program to read.`,
 			said("%s", raw)
 			return nil
 		}
-		printer := plain.Printer{Out: out}
-		for _, e := range entities {
-			printer.Held = append(printer.Held, entity.FromProto(e.GetRef()))
-		}
-		printer.Answer(answer)
+		plain.Printer{Out: out}.Answer(answer)
 		return nil
 	},
 }

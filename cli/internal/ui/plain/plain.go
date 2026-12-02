@@ -10,7 +10,6 @@ import (
 
 	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
 	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
-	"github.com/frontseat-dev/frontseat/sdk/go/entity"
 	"github.com/frontseat-dev/frontseat/sdk/go/enum"
 )
 
@@ -54,10 +53,6 @@ func hidden(r rune) bool {
 type Printer struct {
 	// Out is where the lines go.
 	Out io.Writer
-	// Held are the entities of the workspace, among which a line says
-	// each as briefly as it is found again (entity.Ref.Among); none, each
-	// is said short (entity.Ref.Short).
-	Held []entity.Ref
 }
 
 // Event writes one event.

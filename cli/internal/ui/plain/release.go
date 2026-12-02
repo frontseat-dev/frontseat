@@ -15,11 +15,11 @@ import (
 // etag, which names it to whoever carries it out.
 func (p Printer) Plan(plan *buildv1.ReleasePlan) {
 	for _, unit := range plan.GetUnits() {
-		name := p.named(unit.GetEntity())
+		name := named(unit.GetEntity())
 		if members := unit.GetMembers(); len(members) > 1 {
 			var names []string
 			for _, member := range members {
-				names = append(names, p.named(member))
+				names = append(names, named(member))
 			}
 			name += "  (" + strings.Join(names, ", ") + ")"
 		}
@@ -93,14 +93,14 @@ func (p Printer) Release(release *buildv1.Release) {
 	for _, unit := range release.GetUnits() {
 		// A prerelease its unit does not tag was built, and no more.
 		if len(unit.GetTags()) == 0 {
-			fmt.Fprintf(p.Out, "%s  %s  built, not tagged\n", p.named(unit.GetEntity()), shown(unit.GetVersion()))
+			fmt.Fprintf(p.Out, "%s  %s  built, not tagged\n", named(unit.GetEntity()), shown(unit.GetVersion()))
 		}
 		for _, tag := range unit.GetTags() {
 			did := "tagged"
 			if unit.GetAlreadyReleased() {
 				did = "was tagged already"
 			}
-			fmt.Fprintf(p.Out, "%s  %s  %s %s in %s  (%.12s)\n", p.named(unit.GetEntity()), shown(unit.GetVersion()), did, shown(tag.GetName()), shown(tag.GetRepository()), shown(tag.GetCommit()))
+			fmt.Fprintf(p.Out, "%s  %s  %s %s in %s  (%.12s)\n", named(unit.GetEntity()), shown(unit.GetVersion()), did, shown(tag.GetName()), shown(tag.GetRepository()), shown(tag.GetCommit()))
 		}
 		// What it built to ship, each file by its name, with the
 		// sha256 a checksum file would hold of it.
@@ -142,19 +142,8 @@ func (p Printer) Release(release *buildv1.Release) {
 	}
 }
 
-// named is an entity as a line names it: as briefly as it is found again
-// among the workspace's entities (entity.Ref.Among), or said short
-// (entity.Ref.Short) where none are held, so that it is read again as
-// that entity, and never as a path.
-func (p Printer) named(ref *typev1.EntityRef) string { return p.said(entity.FromProto(ref)) }
-
-// said is an entity as a line names it (named).
-func (p Printer) said(ref entity.Ref) string {
-	if len(p.Held) == 0 {
-		return shown(ref.Short())
-	}
-	return shown(ref.Among(p.Held))
-}
+// named is an entity as a line names it (entity.Ref.Short).
+func named(ref *typev1.EntityRef) string { return shown(entity.FromProto(ref).Short()) }
 
 // Began writes that a release has begun, by its id, so that whoever is
 // interrupted can find it again.

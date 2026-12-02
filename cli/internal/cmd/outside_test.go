@@ -204,9 +204,7 @@ func TestNoCommandThatBuildsTakesAWorkspace(t *testing.T) {
 	if asked.Load() != 0 || *daemons != 0 || d.asked.Load() != 0 {
 		t.Errorf("the control plane was asked %d times, the directory's daemon %d and the sandbox's %d; want nothing asked", asked.Load(), *daemons, d.asked.Load())
 	}
-	// The control: without it, the daemon there is asked for a plan, and
-	// for the workspace's entities, by which the plan's are named.
-	if _, _, err := run(t, d, "ship", "plan", "greet"); err != nil || len(d.planned) != 1 || d.asked.Load() != 2 {
+	if _, _, err := run(t, d, "ship", "plan", "greet"); err != nil || len(d.planned) != 1 || d.asked.Load() != 1 {
 		t.Errorf("inside, without the flag, the daemon there was asked %d times, %d of them for a plan (%v)", d.asked.Load(), len(d.planned), err)
 	}
 	// With none selected, on a machine told nothing of its grid: it says
