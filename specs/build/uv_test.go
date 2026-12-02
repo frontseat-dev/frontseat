@@ -34,7 +34,7 @@ func TestAUvWorkspaceIsInstalledOfflineFromWhatItsFetchKept(t *testing.T) {
 	// build saw: nothing runs again.
 	workspace.write("docs/notes.md", "# Notes\n\nChanged, and read by nothing of the build: "+nonce(spec)+"\n")
 	unrelated := workspace.build(of(install)).succeeded()
-	spec.Expect(unrelated.ranOnAWorker()).To(BeZero(), unrelated.diagnostics())
+	spec.Expect(unrelated.ranOnAWorker()).To(BeZero(), unrelated.ranSince(built))
 
 	// A project's source changed: the install runs again, since uv builds
 	// the project from its directory, and the fetch, which reads the

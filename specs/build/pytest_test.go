@@ -31,7 +31,7 @@ func TestAUvWorkspacesTestsRunByPytestOverItsInstall(t *testing.T) {
 	// build saw: neither the install nor pytest runs again.
 	workspace.write("docs/notes.md", "# Notes\n\nChanged, and read by no test: "+nonce(spec)+"\n")
 	unrelated := workspace.build(testsOnly()).succeeded()
-	spec.Expect(unrelated.ranOnAWorker()).To(BeZero(), unrelated.diagnostics())
+	spec.Expect(unrelated.ranOnAWorker()).To(BeZero(), unrelated.ranSince(tested))
 	spec.Expect(unrelated.outcomeOf(test)).To(Equal("passed"), unrelated.diagnostics())
 
 	// The project changed so that its test fails, the test runs again and
