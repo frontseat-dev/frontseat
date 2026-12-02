@@ -54,7 +54,7 @@ func (e Evaluation) ProjectList() *buildv1.ListProjectsResponse {
 			requires.Coordinate, requires.Version, requires.Origin = requirement.Coordinate.String(), requirement.Version, origin
 			// What the project's tool resolved from outside is provided by
 			// no project of the workspace.
-			if by, held := e.Graph.ProvidedBy(requirement.Coordinate); held && !requirement.Outside {
+			if by, held := e.Graph.ProvidedBy(project.Repository, requirement.Coordinate); held && !requirement.Outside {
 				requires.ProviderProject = wire.ProjectRefIn(&refs[len(e.Projects)+next], by.Ref())
 			}
 			listed.Requires = append(listed.Requires, requires)

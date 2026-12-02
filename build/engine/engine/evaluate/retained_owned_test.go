@@ -28,7 +28,7 @@ func TestRetainedOwnedCallerCannotChangeALaterResult(t *testing.T) {
 		},
 		"provider graph": func(t *testing.T, r retainedResult) {
 			coordinate := r.evaluation.Projects[0].Provides[0].Coordinate
-			project, ok := r.evaluation.Graph.ProvidedBy(coordinate)
+			project, ok := r.evaluation.Graph.ProvidedBy(r.evaluation.Projects[0].Repository, coordinate)
 			if !ok || len(project.Provides[0].Sources) == 0 {
 				t.Fatal("fixture needs provider sources")
 			}

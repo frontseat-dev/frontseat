@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/frontseat-dev/frontseat/build/engine/model"
@@ -13,15 +14,21 @@ import (
 // Graph is a workspace's projects and what provides what each requires.
 type Graph struct {
 	projects []Project
-	// provider is the project that provides a coordinate, by its place
-	// among projects.
+	// provider is the first project that provides a coordinate, by its
+	// place among projects.
 	provider map[model.Coordinate]int
+	// elsewhere are the other projects that provide a coordinate, each of
+	// a repository of its own: nil where no coordinate has more than one.
+	elsewhere map[model.Coordinate][]int
 }
 
 // Resolve finds, for everything the projects require, the project that
-// provides it. What no project provides is left to come from outside the
-// workspace. A coordinate two projects provide is a model.Mistake that names
-// both: nothing could say which was meant.
+// provides it: the one of the requiring project's own repository where
+// there is one, and otherwise the one of the workspace. What no project
+// provides is left to come from outside the workspace. A coordinate two
+// projects of one repository provide is a model.Mistake that names both,
+// and so is one a project requires that its own repository does not
+// provide and two others do: nothing could say which was meant.
 func Resolve(projects []Project) (*Graph, error) {
 	g := &Graph{projects: projects, provider: map[model.Coordinate]int{}}
 	seen := make(map[model.ProjectRef]bool, len(projects))
@@ -32,23 +39,76 @@ func Resolve(projects []Project) (*Graph, error) {
 		}
 		seen[ref] = true
 		for _, provide := range project.Provides {
-			if first, taken := g.provider[provide.Coordinate]; taken {
-				return nil, &model.Mistake{Message: fmt.Sprintf("%s is provided by %s and %s", provide.Coordinate, projects[first].Ref(), project.Ref())}
+			if _, taken := g.provider[provide.Coordinate]; !taken {
+				g.provider[provide.Coordinate] = i
+				continue
 			}
-			g.provider[provide.Coordinate] = i
+			if other, held := g.providerTo(project.Repository, provide.Coordinate); held && projects[other].Repository == project.Repository {
+				return nil, &model.Mistake{Message: fmt.Sprintf("%s is provided by %s and %s", provide.Coordinate, projects[other].Ref(), ref)}
+			}
+			if g.elsewhere == nil {
+				g.elsewhere = map[model.Coordinate][]int{}
+			}
+			g.elsewhere[provide.Coordinate] = append(g.elsewhere[provide.Coordinate], i)
+		}
+	}
+	if g.elsewhere == nil {
+		return g, nil
+	}
+	for _, project := range projects {
+		for _, requirement := range project.Requires {
+			others, several := g.elsewhere[requirement.Coordinate]
+			if !several || requirement.Outside {
+				continue
+			}
+			if _, held := g.providerTo(project.Repository, requirement.Coordinate); held {
+				continue
+			}
+			names := []string{projects[g.provider[requirement.Coordinate]].Ref().String()}
+			for _, other := range others {
+				names = append(names, projects[other].Ref().String())
+			}
+			slices.Sort(names)
+			return nil, &model.Mistake{Repository: project.Repository, File: requirement.File, Line: int(requirement.Line),
+				Message: fmt.Sprintf("%s, which %s requires, is provided by %s and %s and by no project of its own repository",
+					requirement.Coordinate, project.Ref(), strings.Join(names[:len(names)-1], ", "), names[len(names)-1])}
 		}
 	}
 	return g, nil
 }
 
 // ProvidedBy returns the project of the workspace that provides a
-// coordinate.
-func (g *Graph) ProvidedBy(coordinate model.Coordinate) (Project, bool) {
-	i, held := g.provider[coordinate]
+// coordinate to a project of a repository: its own repository's where
+// there is one, and otherwise the one project of the workspace that does.
+func (g *Graph) ProvidedBy(repository string, coordinate model.Coordinate) (Project, bool) {
+	i, held := g.providerTo(repository, coordinate)
 	if !held {
 		return Project{}, false
 	}
 	return g.projects[i], true
+}
+
+// providerTo is ProvidedBy, by the provider's place among the projects.
+func (g *Graph) providerTo(repository string, coordinate model.Coordinate) (int, bool) {
+	first, held := g.provider[coordinate]
+	if !held {
+		return 0, false
+	}
+	others := g.elsewhere[coordinate]
+	if len(others) == 0 {
+		return first, true
+	}
+	if g.projects[first].Repository == repository {
+		return first, true
+	}
+	for _, other := range others {
+		if g.projects[other].Repository == repository {
+			return other, true
+		}
+	}
+	// Several repositories provide it and its own does not: Resolve
+	// refused whatever requires it so.
+	return 0, false
 }
 
 // Handover is something a project is handed: what a project it requires
@@ -62,25 +122,36 @@ type Handover struct {
 
 // Handed returns what a project is handed: what each project that
 // provides something it requires hands, and what the projects those
-// require hand in turn, each once, the nearest first. A
+// require hand in turn, each once, the nearest first, and each provided
+// to the project that requires it as ProvidedBy says. A
 // tool that is given a project it requires needs what that one requires
 // too. What a project's tool resolved from outside is handed by no
 // project, and what a project requires as its Plan says (Closed) is the
 // whole of what it needs: what those projects require is not followed
 // for it.
 func (g *Graph) Handed(project Project) []Handover {
-	seen := map[model.Coordinate]bool{}
+	// What is handed is a coordinate of a provider: a project of
+	// another repository may be answered otherwise for one coordinate.
+	type handed struct {
+		coordinate model.Coordinate
+		from       int
+	}
+	seen := map[handed]bool{}
 	var out []Handover
 	var follow func(of Project)
 	follow = func(of Project) {
 		var next []Project
 		for _, requirement := range of.Requires {
-			if seen[requirement.Coordinate] || requirement.Outside {
+			if requirement.Outside {
 				continue
 			}
-			seen[requirement.Coordinate] = true
-			from, held := g.ProvidedBy(requirement.Coordinate)
-			if !held || from.Ref() == project.Ref() {
+			i, held := g.providerTo(of.Repository, requirement.Coordinate)
+			if !held || seen[handed{requirement.Coordinate, i}] {
+				continue
+			}
+			seen[handed{requirement.Coordinate, i}] = true
+			from := g.projects[i]
+			if from.Ref() == project.Ref() {
 				continue
 			}
 			for _, provide := range from.Provides {

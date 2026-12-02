@@ -66,7 +66,7 @@ func ownedFingerprint(t *testing.T, e Evaluation) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	provider, found := e.Graph.ProvidedBy(model.Coordinate{Ecosystem: "go", Name: "root"})
+	provider, found := e.Graph.ProvidedBy(e.Projects[0].Repository, model.Coordinate{Ecosystem: "go", Name: "root"})
 	if !found {
 		t.Fatal("provider fixture missing")
 	}
@@ -125,21 +125,21 @@ func TestRetainedOwnedNestedPayloadsDoNotAlias(t *testing.T) {
 		"service program files":      func(e *Evaluation) { e.Actions[0].Beside.Programs["server"].Arranged[0].Content[0] = 'X' },
 		"provider artifacts":         func(e *Evaluation) { e.Projects[0].Provides[0].Artifacts[0].Output = "changed" },
 		"provider graph artifacts": func(e *Evaluation) {
-			p, _ := e.Graph.ProvidedBy(model.Coordinate{Ecosystem: "go", Name: "root"})
+			p, _ := e.Graph.ProvidedBy(e.Projects[0].Repository, model.Coordinate{Ecosystem: "go", Name: "root"})
 			p.Provides[0].Artifacts[0].Output = "changed"
 		},
 		"provider generated scopes": func(e *Evaluation) { e.Projects[0].Provides[0].Generated[0][1][0] = "changed" },
 		"provider graph scopes": func(e *Evaluation) {
-			p, _ := e.Graph.ProvidedBy(model.Coordinate{Ecosystem: "go", Name: "root"})
+			p, _ := e.Graph.ProvidedBy(e.Projects[0].Repository, model.Coordinate{Ecosystem: "go", Name: "root"})
 			p.Provides[0].Generated[0][1][0] = "changed"
 		},
 		"project platforms": func(e *Evaluation) { e.Projects[0].Platforms[0] = "changed" },
 		"provider graph platforms": func(e *Evaluation) {
-			p, _ := e.Graph.ProvidedBy(model.Coordinate{Ecosystem: "go", Name: "root"})
+			p, _ := e.Graph.ProvidedBy(e.Projects[0].Repository, model.Coordinate{Ecosystem: "go", Name: "root"})
 			p.Platforms[0] = "changed"
 		},
 		"provider graph option": func(e *Evaluation) {
-			p, _ := e.Graph.ProvidedBy(model.Coordinate{Ecosystem: "go", Name: "root"})
+			p, _ := e.Graph.ProvidedBy(e.Projects[0].Repository, model.Coordinate{Ecosystem: "go", Name: "root"})
 			p.Options[0].Value.GetStringListValue().Values[0] = "changed"
 		},
 		"generated authority":         func(e *Evaluation) { e.Generated[0].Patterns[0] = "changed" },
@@ -186,7 +186,7 @@ func TestRetainedOwnedMutableFieldInventory(t *testing.T) {
 		{plan.Action{}, []string{"Declared", "Context", "Sources", "References", "Reads", "IdleWithout", "Needs", "ArtifactOnly", "Artifacts", "GeneratedSources", "WorkspaceFiles", "Handed", "Arranged", "Environment", "InStep", "Beside"}},
 		{pattern.Group{}, []string{"Patterns", "Generated"}},
 		{graph.Project{}, []string{"Options", "Platforms", "Provides", "Requires"}},
-		{graph.Graph{}, []string{"projects", "provider"}},
+		{graph.Graph{}, []string{"projects", "provider", "elsewhere"}},
 		{graph.Provide{}, []string{"Sources", "Generated", "Artifacts"}},
 		{graph.Produced{}, nil},
 		{graph.Requirement{}, nil},

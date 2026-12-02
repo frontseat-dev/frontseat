@@ -29,7 +29,7 @@ func dependsOn(g *graph.Graph, projects []graph.Project, entities []record.Locat
 			if requirement.Outside {
 				continue
 			}
-			if provider, held := g.ProvidedBy(requirement.Coordinate); held {
+			if provider, held := g.ProvidedBy(project.Repository, requirement.Coordinate); held {
 				depend(project.Path(), provider.Path())
 			}
 		}

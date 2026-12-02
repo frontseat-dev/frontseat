@@ -72,7 +72,7 @@ func TestARootProjectNeverReceivesItsOwnSourceThroughAnAlias(t *testing.T) {
 	if handed := g.Handed(request); len(handed) != 0 {
 		t.Fatalf("handed itself: %#v", handed)
 	}
-	if _, found := g.ProvidedBy(model.Coordinate{Ecosystem: "go", Name: "self"}); !found {
+	if _, found := g.ProvidedBy(provider.Repository, model.Coordinate{Ecosystem: "go", Name: "self"}); !found {
 		t.Fatal("self provider was lost")
 	}
 }

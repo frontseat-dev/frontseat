@@ -34,5 +34,9 @@ func (g *Graph) Clone() *Graph {
 	if g == nil {
 		return nil
 	}
-	return &Graph{projects: CloneProjects(g.projects), provider: maps.Clone(g.provider)}
+	elsewhere := maps.Clone(g.elsewhere)
+	for coordinate, others := range elsewhere {
+		elsewhere[coordinate] = slices.Clone(others)
+	}
+	return &Graph{projects: CloneProjects(g.projects), provider: maps.Clone(g.provider), elsewhere: elsewhere}
 }

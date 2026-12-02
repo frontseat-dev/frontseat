@@ -61,7 +61,13 @@ func selectedHandoffs(resolved *graph.Graph, project graph.Project, inputs []*pl
 		}
 	}
 	var out []placedHandoff
-	seen := map[model.Coordinate]string{}
+	// A coordinate is handed once, by one provider: what requires it of
+	// two repositories through one project could tell neither apart.
+	type handedAt struct {
+		into string
+		from model.ProjectRef
+	}
+	seen := map[model.Coordinate]handedAt{}
 	for _, group := range groups {
 		selected := project
 		if !group.all {
@@ -69,9 +75,13 @@ func selectedHandoffs(resolved *graph.Graph, project graph.Project, inputs []*pl
 		}
 		for _, handed := range resolved.Handed(selected) {
 			coordinate := handed.Provide.Coordinate
-			if into, duplicate := seen[coordinate]; duplicate {
-				if into != group.into {
-					first, err := handoffPlacement(project, handed, into)
+			if at, duplicate := seen[coordinate]; duplicate {
+				if from := handed.From.Ref(); at.from != from {
+					return nil, &model.Mistake{Repository: project.Repository, File: project.Manifest,
+						Message: fmt.Sprintf("%s would be handed %s by both %s and %s, each provided in its own repository to what requires it there", project.Ref(), coordinate, at.from, from)}
+				}
+				if at.into != group.into {
+					first, err := handoffPlacement(project, handed, at.into)
 					if err != nil {
 						return nil, err
 					}
@@ -80,12 +90,12 @@ func selectedHandoffs(resolved *graph.Graph, project graph.Project, inputs []*pl
 						return nil, err
 					}
 					if first != second {
-						return nil, fmt.Errorf("dependency %s is placed at both %q and %q", coordinate, into, group.into)
+						return nil, fmt.Errorf("dependency %s is placed at both %q and %q", coordinate, at.into, group.into)
 					}
 				}
 				continue
 			}
-			seen[coordinate] = group.into
+			seen[coordinate] = handedAt{into: group.into, from: handed.From.Ref()}
 			out = append(out, placedHandoff{handoff: handed, into: group.into})
 		}
 	}

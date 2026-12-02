@@ -586,7 +586,7 @@ func (p *planner) seen(e *Evaluation) error {
 			if requirement.Outside {
 				continue
 			}
-			provider, held := resolved.ProvidedBy(requirement.Coordinate)
+			provider, held := resolved.ProvidedBy(project.Repository, requirement.Coordinate)
 			if !held || provider.Repository != project.Repository || planned.touched[provider.Manifest] {
 				continue
 			}
