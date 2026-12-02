@@ -26,6 +26,9 @@ import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
 
 // BuildService is a workspace's builds.
+//
+// Every call is refused UNAVAILABLE (DAEMON_ENDING) once the daemon is
+// ending: it is asked again, of the daemon there is then.
 service BuildService {
   // CreateBuild starts a build and returns at once. The build goes on if the
   // caller goes away: StreamBuildEvents follows it until it ends, and
