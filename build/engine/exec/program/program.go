@@ -10,6 +10,7 @@ package program
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -23,6 +24,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/frontseat-dev/frontseat/build/engine/engine/plan"
 	execport "github.com/frontseat-dev/frontseat/build/engine/exec"
@@ -210,11 +212,13 @@ type Running struct {
 }
 
 // Start starts the program with further arguments after its own. Each
-// line it prints is said to printed, whole, in the order it was printed
-// on that stream, without its newline: true for standard error. The
+// line it prints is said to printed, in the order it was printed on that
+// stream, without its newline: true for standard error. A long line is
+// said in parts, as Lines gives them, each but the last continuing; a
+// line said is printed's only during the call. The
 // program is the leader of a group of its own, so that what it starts
 // ends with it.
-func (b *Brought) Start(arguments []string, printed func(stderr bool, line []byte)) (*Running, error) {
+func (b *Brought) Start(arguments []string, printed func(stderr bool, line []byte, continues bool)) (*Running, error) {
 	command := exec.Command(b.program, append(slices.Clone(b.arguments), arguments...)...)
 	command.Dir, command.Env = b.directory, b.environment
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -249,7 +253,12 @@ func (b *Brought) Start(arguments []string, printed func(stderr bool, line []byt
 	var reading sync.WaitGroup
 	for i, each := range pipes {
 		reading.Go(func() {
-			lines(each.read, func(line []byte) { printed(i == 1, line) })
+			// What could not be read, a pipe closed once the program
+			// ended among it, ends what is said.
+			_ = Lines(context.Background(), each.read, func(line []byte, continues bool) error {
+				printed(i == 1, line, continues)
+				return nil
+			})
 		})
 	}
 	go func() {
@@ -279,41 +288,74 @@ func (b *Brought) Start(arguments []string, printed func(stderr bool, line []byt
 	return running, nil
 }
 
-// lineAtMost is the longest line said whole; a longer one is said in
-// parts of that length, each as a line, every byte of it in one of them.
-const lineAtMost = 64 << 10
+// LineAtMost is the longest part of a line said at once, in bytes: what
+// Buildbarn sends of a blob at once. A longer line is said in parts.
+const LineAtMost = 1 << 16
 
-// lines says each line read, without what ends it, and what is left at
-// the end where no newline ends it. Only what ends a line is taken off
-// it: a line cut for its length is said in parts that together are the
-// line, and what ends it after the last part is no line of its own.
-func lines(from io.Reader, say func([]byte)) {
-	reader := bufio.NewReaderSize(from, lineAtMost)
-	cut := false
+// ErrUnread is what Lines returns where what was printed could not be
+// read.
+var ErrUnread = errors.New("reading what was printed")
+
+// Lines gives each line of what was printed to a stream, without what
+// ends it, and the last where no newline ends it. A line longer than
+// LineAtMost is given as several, each at most that and cut between
+// characters, every one but the last saying it continues, so that what
+// is held of a stream is one part whatever was printed: a stream with
+// no newline is not read whole. A line given is the caller's only
+// during the call. It stops when ctx ends, or each fails, with that
+// error; one that could not be read is ErrUnread.
+func Lines(ctx context.Context, from io.Reader, each func(line []byte, continues bool) error) error {
+	reader := bufio.NewReaderSize(from, LineAtMost)
+	// cut is what a part ended within and is given with what follows it:
+	// the start of a character, and a carriage return that may be half
+	// of what ends the line. open says the last given continues.
+	var cut []byte
+	open := false
 	for {
-		line, err := reader.ReadSlice('\n')
-		full := errors.Is(err, bufio.ErrBufferFull)
-		// A carriage return at a cut may be half of what ends the line:
-		// it is left to be read with what follows.
-		if n := len(line); full && n > 1 && line[n-1] == '\r' && reader.UnreadByte() == nil {
-			line = line[:n-1]
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-		ends := false
-		if n := len(line); n > 0 && line[n-1] == '\n' {
-			ends, line = true, line[:n-1]
-			if n := len(line); n > 0 && line[n-1] == '\r' {
-				line = line[:n-1]
+		piece, err := reader.ReadSlice('\n')
+		if errors.Is(err, bufio.ErrBufferFull) {
+			whole := len(piece) - partial(piece)
+			if whole > 0 && piece[whole-1] == '\r' {
+				whole--
+			}
+			if err := each(append(cut, piece[:whole]...), true); err != nil {
+				return err
+			}
+			cut, open = append(cut[:0], piece[whole:]...), true
+			continue
+		}
+		if err != nil && !errors.Is(err, io.EOF) {
+			return fmt.Errorf("%w: %v", ErrUnread, err)
+		}
+		// A line that was given in parts is ended by its last, though
+		// nothing follows its cut.
+		if line := append(cut, piece...); len(line) > 0 || open {
+			if err := each(bytes.TrimRight(line, "\r\n"), false); err != nil {
+				return err
 			}
 		}
-		// What only ends a line that was said in parts says nothing.
-		if len(line) > 0 || (ends && !cut) {
-			say(slices.Clone(line))
-		}
-		cut = full
-		if err != nil && !full {
-			return
+		cut, open = cut[:0], false
+		if err != nil {
+			return nil
 		}
 	}
+}
+
+// partial is how many bytes at the end of a piece begin a character the
+// piece does not hold the rest of.
+func partial(piece []byte) int {
+	for back := 1; back < utf8.UTFMax && back <= len(piece); back++ {
+		if first := piece[len(piece)-back]; utf8.RuneStart(first) {
+			if utf8.FullRune(piece[len(piece)-back:]) {
+				return 0
+			}
+			return back
+		}
+	}
+	return 0
 }
 
 // exitCode is what a program exited with: 128 and the signal's number

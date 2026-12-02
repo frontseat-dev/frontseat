@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/frontseat-dev/frontseat/build/engine/engine/plan"
 	execport "github.com/frontseat-dev/frontseat/build/engine/exec"
@@ -83,20 +84,31 @@ func action(arguments ...string) plan.Action {
 	}
 }
 
-// printed gathers what a program prints, by stream.
+// printed gathers what a program prints, by stream, each line joined of
+// its parts, and the parts it said of standard output.
 type printed struct {
 	mu          sync.Mutex
 	out, errors []string
+	parts       []string
+	// open is, of each stream, whether its last part continues.
+	open [2]bool
 }
 
-func (p *printed) say(stderr bool, line []byte) {
+func (p *printed) say(stderr bool, line []byte, continues bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	lines, of := &p.out, 0
 	if stderr {
-		p.errors = append(p.errors, string(line))
-		return
+		lines, of = &p.errors, 1
+	} else {
+		p.parts = append(p.parts, string(line))
 	}
-	p.out = append(p.out, string(line))
+	if n := len(*lines); p.open[of] && n > 0 {
+		(*lines)[n-1] += string(line)
+	} else {
+		*lines = append(*lines, string(line))
+	}
+	p.open[of] = continues
 }
 
 func bringer(t *testing.T, g grid) program.Bringer {
@@ -202,7 +214,7 @@ func TestAProgramThatIsStoppedEndsWithWhatItStarted(t *testing.T) {
 	b, brought := hello(t, "#!/bin/sh\n(sleep 300; echo late > "+marker+") &\necho up\nwait\n")
 	up := make(chan struct{})
 	var once sync.Once
-	running, err := brought.Start(nil, func(_ bool, line []byte) {
+	running, err := brought.Start(nil, func(_ bool, line []byte, _ bool) {
 		if string(line) == "up" {
 			once.Do(func() { close(up) })
 		}
@@ -320,8 +332,8 @@ func TestWhatLeftTheProgramsGroupDoesNotHoldTheRunOpen(t *testing.T) {
 	var said printed
 	up := make(chan struct{})
 	var once sync.Once
-	running, err := brought.Start(nil, func(stderr bool, line []byte) {
-		said.say(stderr, line)
+	running, err := brought.Start(nil, func(stderr bool, line []byte, continues bool) {
+		said.say(stderr, line, continues)
 		once.Do(func() { close(up) })
 	})
 	if err != nil {
@@ -355,7 +367,7 @@ func TestAProgramThatTakesNoTellingIsEnded(t *testing.T) {
 	_, brought := hello(t, "#!/bin/sh\ntrap '' TERM\necho up\nwhile :; do sleep 1; done\n")
 	up := make(chan struct{})
 	var once sync.Once
-	running, err := brought.Start(nil, func(_ bool, line []byte) { once.Do(func() { close(up) }) })
+	running, err := brought.Start(nil, func(_ bool, line []byte, _ bool) { once.Do(func() { close(up) }) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -373,11 +385,15 @@ func TestAProgramThatTakesNoTellingIsEnded(t *testing.T) {
 }
 
 // A line is said without what ends it and nothing else of it is lost,
-// however long it is: one cut for its length is said in parts.
+// however long it is: one cut for its length is said in parts, which
+// together are the line.
 func TestEveryByteOfALongLineIsSaid(t *testing.T) {
 	long := strings.Repeat("a", 64<<10-1) + "\r" + strings.Repeat("b", 10)
 	said := catting(t, long+"\nshort\r\nlast")
-	if n := len(said.out); n < 4 || said.out[n-2] != "short" || said.out[n-1] != "last" {
+	if len(said.parts) < 4 {
+		t.Errorf("it said %d parts, the long line not cut", len(said.parts))
+	}
+	if n := len(said.out); n != 3 || said.out[n-2] != "short" || said.out[n-1] != "last" {
 		t.Fatalf("it said %d lines, ending %q", len(said.out), said.out[max(0, len(said.out)-2):])
 	}
 	if got := strings.Join(said.out[:len(said.out)-2], ""); got != long {
@@ -403,7 +419,7 @@ func TestAPlaceInsideAnotherIsRefused(t *testing.T) {
 // What a program left that may not be written is removed with it.
 func TestWhatAProgramLeftThatMayNotBeWrittenIsRemoved(t *testing.T) {
 	b, brought := hello(t, "#!/bin/sh\nmkdir -p \"$HOME/kept/deep\" && echo x > \"$HOME/kept/deep/file\" && chmod -R a-w \"$HOME/kept\"\n")
-	running, err := brought.Start(nil, func(bool, []byte) {})
+	running, err := brought.Start(nil, func(bool, []byte, bool) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -434,5 +450,24 @@ func TestALineCutAtItsEndIsOneLine(t *testing.T) {
 	said := saying(t, brought)
 	if !slices.Equal(said.out, []string{"a", "", "b"}) {
 		t.Errorf("an empty line: %q", said.out)
+	}
+}
+
+// A line cut for its length is cut between characters, and said in
+// parts each but the last of which continues: each part said is text,
+// and the parts together are the line.
+func TestALongLineIsCutBetweenCharacters(t *testing.T) {
+	wide := "x" + strings.Repeat("é", 64<<10)
+	said := catting(t, wide+"\nnext\n")
+	if len(said.parts) < 3 {
+		t.Fatalf("it said %d parts", len(said.parts))
+	}
+	for i, each := range said.parts {
+		if !utf8.ValidString(each) {
+			t.Errorf("part %d is cut within a character", i)
+		}
+	}
+	if !slices.Equal(said.out, []string{wide, "next"}) {
+		t.Errorf("it said %d lines, of %d bytes before the last, want the line of %d bytes and next", len(said.out), len(strings.Join(said.out[:max(0, len(said.out)-1)], "")), len(wide))
 	}
 }

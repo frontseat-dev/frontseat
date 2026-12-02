@@ -95,16 +95,17 @@ type programRun struct {
 // end asks the run to end. It returns at once; ended says when.
 func (r *programRun) end() { r.stopped.Do(func() { close(r.stop) }) }
 
-// printed keeps a line the program printed. What of it is not UTF-8,
-// which a message's text has to be, is given as U+FFFD.
-func (r *programRun) printed(stderr bool, line []byte, at *timestamppb.Timestamp) {
+// printed keeps a line the program printed, or a part of one that
+// continues. What of it is not UTF-8, which a message's text has to be,
+// is given as U+FFFD.
+func (r *programRun) printed(stderr bool, line []byte, continues bool, at *timestamppb.Timestamp) {
 	stream := typev1.LogStream_LOG_STREAM_STDOUT
 	if stderr {
 		stream = typev1.LogStream_LOG_STREAM_STDERR
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	kept := &typev1.LogLine{Time: at, Stream: stream, Text: strings.ToValidUTF8(string(line), "\uFFFD")}
+	kept := &typev1.LogLine{Time: at, Stream: stream, Text: strings.ToValidUTF8(string(line), "\uFFFD"), Continues: continues}
 	r.lines, r.bytes = append(r.lines, kept), r.bytes+sent(kept)
 	// The oldest are let go, one at a time, from the front of what is
 	// kept: what is behind it is let go with the next growth.
@@ -269,8 +270,8 @@ func (rs *runs) carryOut(ctx context.Context, r *programRun, built *run, bringin
 	default:
 	}
 	r.change(func(s *buildv1.Run) { s.Label = brought.Label })
-	running, err := brought.Start(r.snapshot().GetArguments(), func(stderr bool, line []byte) {
-		r.printed(stderr, line, timestamppb.New(rs.builds.clock()))
+	running, err := brought.Start(r.snapshot().GetArguments(), func(stderr bool, line []byte, continues bool) {
+		r.printed(stderr, line, continues, timestamppb.New(rs.builds.clock()))
 	})
 	if err != nil {
 		fail("%v", err)
