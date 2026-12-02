@@ -79,6 +79,16 @@ installation at its own root (`missing-installation`); a `packageManager`
 that names another manager than npm is refused as for Jest
 (`package-manager-not-served`).
 
+The build script is read through each script it has npm, pnpm or Yarn
+run of its package: one that has the manager run a script of another
+package, or of several (`--filter`, `--workspace`, `--prefix` or `--cwd`
+naming another directory, `-r`, `yarn workspace`), however the option is
+written, is refused as `another-package-not-served`; one that runs a
+script with arguments, which the manager hands the script (`npm run lib
+extra`, `pnpm run lib --outDir x`), or after an option that may take the
+script's name for its value (`npm run --loglevel warn lib`), as
+`build-arguments-not-served`.
+
 ## Prior art
 
 Nx's `@nx/esbuild:esbuild` executor runs esbuild's API with options written

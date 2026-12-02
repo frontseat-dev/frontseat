@@ -120,6 +120,16 @@ plugin's actions. Not served by the host:
 a test given services is not observed, so a Vitest test of a Component that
 consumes an API is refused by the host.
 
+The build script is read through each script it has npm, pnpm or Yarn
+run of its package: one that has the manager run a script of another
+package, or of several (`--filter`, `--workspace`, `--prefix` or `--cwd`
+naming another directory, `-r`, `yarn workspace`), however the option is
+written, is refused as `another-package-not-served`; one that runs a
+script with arguments, which the manager hands the script (`npm run lib
+extra`, `pnpm run lib --outDir x`), or after an option that may take the
+script's name for its value (`npm run --loglevel warn lib`), as
+`build-arguments-not-served`.
+
 ## Prior art
 
 Nx's `@nx/vite/plugin` infers `build` and `test` targets from each Vite
