@@ -90,6 +90,7 @@ mod inputs;
 pub mod kinds;
 pub mod placeholders;
 pub mod prelude;
+pub mod python;
 pub mod repository;
 pub mod suite;
 pub use contract::{Description, Error, Plan, Plugin, PluginOption, Printed, Value};
