@@ -539,6 +539,87 @@ func TestTheActionEndsAsItsCommandDoes(t *testing.T) {
 	}
 }
 
+// A test's command that ends by a code its tool says is a run of no test
+// ends the action 0, the code at IdleMark beneath the root, so that the
+// grid keeps what it left; one that ends otherwise ends as it does, and
+// whatever it left at IdleMark is removed, a link there with it, which
+// is not followed. The control: a command of an action told no codes
+// ends 5, and what it wrote there is left.
+func TestATestThatRanNoTestEndsZeroAndSaysSoAndNoOtherIsMarked(t *testing.T) {
+	idle := valid()
+	idle.Idle = []int{5}
+	ended := func(root string, spec Spec, script string) int {
+		t.Helper()
+		_, err := running(t, root, encoded(t, spec), ".", "/bin/sh", "-c", "mkdir -p .frontseat && "+script)
+		var exit *exec.ExitError
+		switch {
+		case err == nil:
+			return 0
+		case errors.As(err, &exit):
+			return exit.ExitCode()
+		}
+		t.Fatal(err)
+		return -1
+	}
+	mark := func(root string) (string, bool) {
+		said, err := os.ReadFile(filepath.Join(root, IdleMark))
+		return string(said), err == nil
+	}
+	root := actionRoot(t)
+	if code := ended(root, idle, "exit 5"); code != 0 {
+		t.Errorf("a test that ran no test ended %d", code)
+	}
+	if said, there := mark(root); !there || said != "5" {
+		t.Errorf("a test that ran no test was marked %q (%v)", said, there)
+	}
+	for script, want := range map[string]int{
+		"echo 5 > " + IdleMark + "; exit 0":            0,
+		"echo 5 > " + IdleMark + "; exit 1":            1,
+		"ln -s ../../outside " + IdleMark + "; exit 0": 0,
+	} {
+		root := actionRoot(t)
+		if code := ended(root, idle, script); code != want {
+			t.Errorf("%q ended %d, want %d", script, code, want)
+		}
+		if _, there := mark(root); there {
+			t.Errorf("%q left a mark", script)
+		}
+		if _, err := os.Lstat(filepath.Join(root, IdleMark)); err == nil {
+			t.Errorf("%q left what it put at the mark", script)
+		}
+	}
+	// A link the command put at the mark leads nowhere the mark is
+	// written, though it ran no test.
+	root = actionRoot(t)
+	outside := filepath.Join(filepath.Dir(filepath.Dir(root)), "outside")
+	if code := ended(root, idle, "ln -s "+outside+" "+IdleMark+"; exit 5"); code != 0 {
+		t.Errorf("a test that ran no test, a link at its mark, ended %d", code)
+	}
+	if _, err := os.Lstat(outside); err == nil {
+		t.Error("the mark was written where a link the command left leads")
+	}
+	if info, err := os.Lstat(filepath.Join(root, IdleMark)); err != nil || !info.Mode().IsRegular() {
+		t.Errorf("the mark is not a file of the root's: %v", err)
+	}
+	// Nor where a link the command put in place of the mark's directory
+	// leads: the mark is written within the root, or not at all.
+	root = actionRoot(t)
+	away := t.TempDir()
+	if code := ended(root, idle, "rm -rf .frontseat && ln -s "+away+" .frontseat; exit 5"); code != 5 {
+		t.Errorf("a test that ran no test, its mark's directory a link, ended %d", code)
+	}
+	if _, err := os.Lstat(filepath.Join(away, filepath.Base(IdleMark))); err == nil {
+		t.Error("the mark was written where a link in place of its directory leads")
+	}
+	root = actionRoot(t)
+	if code := ended(root, valid(), "echo mine > "+IdleMark+"; exit 5"); code != 5 {
+		t.Errorf("an action told no codes ended %d", code)
+	}
+	if said, there := mark(root); !there || said != "mine\n" {
+		t.Errorf("what an action told no codes wrote was not left: %q", said)
+	}
+}
+
 // The command writes its output through /dev/stdout and /dev/stderr,
 // which lead to the files the runner keeps beside the root.
 func TestAnActionWritesItsOutputByItsDevices(t *testing.T) {

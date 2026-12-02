@@ -8,6 +8,7 @@ import (
 	"github.com/frontseat-dev/frontseat/build/engine/engine/plan"
 	"github.com/frontseat-dev/frontseat/build/engine/engine/source"
 	"github.com/frontseat-dev/frontseat/build/engine/engine/source/sourcetest"
+	"github.com/frontseat-dev/frontseat/build/engine/exec"
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/common/confine"
 	"github.com/frontseat-dev/frontseat/testsupport/testmodule"
@@ -106,6 +107,19 @@ func TestATestsRepositoryIsSaidByNothingElse(t *testing.T) {
 // it is told it.
 func toldOf(t *testing.T, snapshot *source.Snapshot, action plan.Action) (string, bool) {
 	t.Helper()
+	spec, _ := confinedOf(t, snapshot, action)
+	for _, each := range spec.Environment {
+		if each.Name == SourceVariable {
+			return strings.Join(each.Parts, ""), true
+		}
+	}
+	return "", false
+}
+
+// confinedOf is what an action staged is told by its confiner's spec,
+// and the action staged.
+func confinedOf(t *testing.T, snapshot *source.Snapshot, action plan.Action) (confine.Spec, exec.Action) {
+	t.Helper()
 	staged, err := Of(t.Context(), snapshot, action, installed(), nil, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -114,10 +128,5 @@ func toldOf(t *testing.T, snapshot *source.Snapshot, action plan.Action) (string
 	if err := json.Unmarshal([]byte(staged.Arguments[1]), &spec); err != nil {
 		t.Fatal(err)
 	}
-	for _, each := range spec.Environment {
-		if each.Name == SourceVariable {
-			return strings.Join(each.Parts, ""), true
-		}
-	}
-	return "", false
+	return spec, staged
 }

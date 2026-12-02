@@ -2,6 +2,8 @@ package stage
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"maps"
 	"path"
@@ -32,8 +34,53 @@ import (
 // them: only its own files, in its repository's directory or its home, and
 // its tools; one that downloads is given what the asset service fetched
 // for it, by digest, and a command that unpacks it, with no network.
+//
+// A test whose tool may say it ran no test (Test.idle_exit_codes) is
+// told so through its confiner, which ends it 0 and says by which code at
+// confine.IdleMark, asked of the grid as one more output, so that the
+// grid keeps what it left as it keeps a run that passed (Ended).
 func Of(ctx context.Context, snapshot *source.Snapshot, action plan.Action, provisioner *tools.Provisioner, downloads download.Fetcher, left map[string]exec.Held) (staged exec.Action, err error) {
-	return of(ctx, snapshot, action, provisioner, downloads, left, false, nil)
+	staged, err = of(ctx, snapshot, action, provisioner, downloads, left, false, nil)
+	codes := action.Declared.GetTest().GetIdleExitCodes()
+	if err != nil || len(codes) == 0 {
+		return staged, err
+	}
+	idle := make([]int, 0, len(codes))
+	for _, code := range codes {
+		idle = append(idle, int(code))
+	}
+	if staged.Arguments, err = confine.Idle(staged.Arguments, idle); err != nil {
+		return exec.Action{}, err
+	}
+	staged.Outputs = append(staged.Outputs, idleAsked(action))
+	return staged, nil
+}
+
+// Ended returns the code by which an action's command ended: the one its
+// confiner says at confine.IdleMark, where it ended 0 for a code by which
+// the action's tool says it ran no test, and the code it ended by
+// otherwise. A mark that holds anything else says nothing.
+func Ended(action plan.Action, done exec.Result) int {
+	held, there := done.Outputs[idleAsked(action)]
+	if done.ExitCode != 0 || !there || held.Directory {
+		return done.ExitCode
+	}
+	for _, code := range action.Declared.GetTest().GetIdleExitCodes() {
+		said := strconv.Itoa(int(code))
+		sum := sha256.Sum256([]byte(said))
+		if code != 0 && held.Digest == (exec.Digest{Hash: hex.EncodeToString(sum[:]), Size: int64(len(said))}) {
+			return int(code)
+		}
+	}
+	return done.ExitCode
+}
+
+// idleAsked is where an action's confiner says by which code its tool
+// said it ran no test, as it is asked of the grid: relative to where the
+// command runs, as every output is.
+func idleAsked(action plan.Action) string {
+	rel, _ := filepath.Rel(filepath.FromSlash("/"+path.Join(own, action.ProjectRoot, action.Declared.GetCommand().GetDirectory())), filepath.FromSlash("/"+confine.IdleMark))
+	return filepath.ToSlash(rel)
 }
 
 // Program prepares a service's complete input root and pinned tool environment,

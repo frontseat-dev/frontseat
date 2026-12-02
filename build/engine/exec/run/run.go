@@ -527,6 +527,7 @@ func (runner Runner) run(ctx context.Context, events Events, snapshot *source.Sn
 			if staged, err = runner.serviceInputs(ctx, snapshot, held, action, allHanded, staged); err == nil {
 				done, err = runner.Answers.Execute(ctx, staged)
 				answered = err == nil
+				done.ExitCode = stage.Ended(action, done)
 			}
 		}
 	}
