@@ -55,7 +55,7 @@ file's text.
 ### A base of a registry
 
 A base image of a registry is named by its digest
-(`<image>@sha256:<digest>`, or `sha512`, as crane reads it), so that it is the
+(`<image>@sha256:<digest>`, or `sha384` or `sha512`, as crane reads it), so that it is the
 same bytes every time. A fetch,
 `fetch/base`, the one action of the image that reaches the network, runs
 
@@ -155,8 +155,9 @@ None: nothing a catalog file says reaches the plugin.
   tools and home there, and no version control, so gib would copy otherwise
   than in the checkout.
 - A base or a layer that is the tarball the image is written to
-  (`read-tarball-not-served`), and a base that is the image's own directory
-  (`tar://`, `tar://.`, `directory-base`).
+  (`read-tarball-not-served`), and a base that is a directory, the image's
+  own (`tar://`, `tar://.`) or one the checkout holds in it
+  (`directory-base`).
 - A layer or a base that is hidden, or beneath a hidden directory, where the
   checkout lists nothing of it (`hidden-path-not-served`), in the directory
   or beside it: the checkout lists no hidden directory, so an action is

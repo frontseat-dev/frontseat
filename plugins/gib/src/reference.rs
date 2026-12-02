@@ -26,7 +26,7 @@ pub(crate) fn named(written: &str) -> bool {
     let mut parts = name.split('/');
     let first = parts.next().unwrap_or_default();
     let rest: Vec<&str> = parts.collect();
-    let registry = first == "localhost" || first.starts_with('[') || first.contains(['.', ':']);
+    let registry = first == "localhost" || first.contains(['.', ':']);
     let first_ok = if !rest.is_empty() && registry {
         domain(first)
     } else {
