@@ -57,3 +57,44 @@ func TestABuildIsOfWhatItsDirectoryHoldsWhoeverFilledIt(t *testing.T) {
 		}
 	}
 }
+
+// A build or a run asked for again with the request id of a call whose
+// answer was lost is the one the first call made, though the directory
+// is no longer ready to build: the request is looked up first. The
+// control is another request id, refused as the directory is.
+func TestARequestAskedAgainIsAnsweredThoughTheDirectoryIsNoLongerReady(t *testing.T) {
+	workspace := t.TempDir()
+	c := serve(t, scripted{}, workspace, false)
+	write(t, workspace, "code/hello/go.mod", "module example.com/hello\n\ngo 1.27\n")
+	write(t, workspace, "code/hello/main.go", "package main\n\nfunc main() {}\n")
+	testpins.Go(t, workspace+"/code")
+	held := manifest.Manifest{Repositories: []record.Repository{{Name: "code", Remote: "https://forge.example/acme/code.git", Commit: strings.Repeat("a", 40)}}}
+	if err := manifest.Write(workspace, held); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	built, err := c.runs.CreateBuild(ctx, &buildv1.CreateBuildRequest{RequestId: "build-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ran, err := c.programs.CreateRun(ctx, &buildv1.CreateRunRequest{RequestId: "run-1", Target: "//code/hello:go.run/hello"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	held.State = manifest.Filling
+	if err := manifest.Write(workspace, held); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := c.runs.CreateBuild(ctx, &buildv1.CreateBuildRequest{RequestId: "build-1"}); err != nil || again.GetBuild().GetId() != built.GetBuild().GetId() {
+		t.Errorf("the build asked again: %v, %v; want %s", again.GetBuild().GetId(), err, built.GetBuild().GetId())
+	}
+	if again, err := c.programs.CreateRun(ctx, &buildv1.CreateRunRequest{RequestId: "run-1", Target: "//code/hello:go.run/hello"}); err != nil || again.GetRun().GetId() != ran.GetRun().GetId() {
+		t.Errorf("the run asked again: %v, %v; want %s", again.GetRun().GetId(), err, ran.GetRun().GetId())
+	}
+	if _, err := c.runs.CreateBuild(ctx, &buildv1.CreateBuildRequest{RequestId: "build-2"}); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Errorf("the control: another build: %v; want it refused", err)
+	}
+	if _, err := c.programs.CreateRun(ctx, &buildv1.CreateRunRequest{RequestId: "run-2", Target: "//code/hello:go.run/hello"}); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Errorf("the control: another run: %v; want it refused", err)
+	}
+}

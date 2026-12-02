@@ -27,9 +27,6 @@ type buildService struct {
 var _ buildv1alpha1connect.BuildServiceHandler = (*buildService)(nil)
 
 func (s *buildService) CreateBuild(ctx context.Context, req *buildv1.CreateBuildRequest) (*buildv1.CreateBuildResponse, error) {
-	if _, _, err := sourceOf(s.runs.workspace, nil); err != nil {
-		return nil, refuse(connect.CodeFailedPrecondition, "WORKSPACE_NOT_READY", err.Error())
-	}
 	profile, err := profileOf(req.GetProfile())
 	if err != nil {
 		return nil, refuse(connect.CodeInvalidArgument, "PROFILE_UNKNOWN", err.Error())
@@ -38,7 +35,12 @@ func (s *buildService) CreateBuild(ctx context.Context, req *buildv1.CreateBuild
 		r, err := s.runs.get(id)
 		return r, err == nil
 	}
+	// A build asked for again is the one its request made, whatever the
+	// directory is now: only one made is held to it.
 	r, err := once(&s.asked, req.GetRequestId(), find, func() (*run, string, error) {
+		if _, _, err := sourceOf(s.runs.workspace, nil); err != nil {
+			return nil, "", refuse(connect.CodeFailedPrecondition, "WORKSPACE_NOT_READY", err.Error())
+		}
 		r, err := s.runs.create(ctx, profile, req.GetTargets(), req.GetOnly(), req.GetFix(), req.GetTests(), nil, nil)
 		switch {
 		case errors.Is(err, errStopped):
