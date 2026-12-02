@@ -44,7 +44,9 @@ fn commands(script: &str) -> Vec<Vec<String>> {
 /// The options of npm, pnpm and Yarn that have them run a script of
 /// other packages (`--filter`, `--workspaces`, `--prefix`, `--cwd`), each
 /// manager's, as it reads its options: pnpm's `--parallel` is its
-/// `--recursive` (`@pnpm/plugin-commands-script-runners`, its `shorthands`).
+/// `--recursive` (`@pnpm/plugin-commands-script-runners`, its `shorthands`),
+/// and its `-w` (`--workspace-root`) runs the script of the workspace's
+/// root, another package's from a member and pointless from the root.
 const ELSEWHERE: [(&str, &[&str]); 3] = [
     (
         "npm",
@@ -60,6 +62,8 @@ const ELSEWHERE: [(&str, &[&str]); 3] = [
             "--recursive",
             "-r",
             "--parallel",
+            "--workspace-root",
+            "-w",
         ],
     ),
     ("yarn", &["--cwd"]),
@@ -68,10 +72,6 @@ const ELSEWHERE: [(&str, &[&str]); 3] = [
 /// The options of [`ELSEWHERE`] that name a directory or select packages
 /// by one, whose script is the package's own where it is `.`.
 const HERE: [&str; 6] = ["--prefix", "-C", "--dir", "--cwd", "--filter", "-F"];
-
-/// pnpm's options that run a script of the workspace's root, which may be
-/// this package or another: no word says which.
-const ROOT: [&str; 2] = ["--workspace-root", "-w"];
 
 /// The commands of npm, pnpm and Yarn that run a tool, whose words after
 /// them are the tool's.
@@ -91,9 +91,6 @@ enum Ran<'a> {
     /// Scripts of other packages (`pnpm -r build`, `yarn workspace foo
     /// run lib`): nothing of this package is built.
     Elsewhere,
-    /// A script of pnpm's workspace root (`pnpm -w build`): this
-    /// package's where it is that root ([`pnpm_root`]), else another's.
-    Root,
 }
 
 /// What a command has a package manager run: the first of npm, pnpm and
@@ -178,9 +175,6 @@ fn run(words: &[String]) -> Option<Ran<'_>> {
             (word.as_str(), rest.get(n + 1).map(String::as_str)),
             |(name, value)| (name, Some(value)),
         );
-        if runner == "pnpm" && ROOT.contains(&name) {
-            return Some(Ran::Root);
-        }
         // A directory or a filter named is the package's own where it is
         // `.`.
         let here = HERE.contains(&name) && value.is_some_and(|value| [".", "./"].contains(&value));
@@ -230,104 +224,6 @@ fn run(words: &[String]) -> Option<Ran<'_>> {
         named,
         given,
     })
-}
-
-/// The workspace manifests pnpm takes for misnamed, and refuses
-/// (`BAD_WORKSPACE_MANIFEST_NAME`) where one is nearer than a manifest
-/// named right (`@pnpm/find-workspace-dir`, at c7c97c30d).
-const MISNAMED: [&str; 7] = [
-    "pnpm-workspaces.yaml",
-    "pnpm-workspaces.yml",
-    "pnpm-workspace.yml",
-    ".pnpm-workspace.yaml",
-    ".pnpm-workspace.yml",
-    ".pnpm-workspaces.yaml",
-    ".pnpm-workspaces.yml",
-];
-
-/// The files mise reads its settings from in a directory, of which a
-/// repository's say an action's environment (`mise env`); those of an
-/// environment of mise's (`mise.<env>.toml`, a directory's `conf.d`) are
-/// found by [`MISE_FOUND`].
-const MISE: [&str; 12] = [
-    "mise.toml",
-    ".mise.toml",
-    "mise.local.toml",
-    ".mise.local.toml",
-    "mise/config.toml",
-    "mise/config.local.toml",
-    ".mise/config.toml",
-    ".mise/config.local.toml",
-    ".config/mise.toml",
-    ".config/mise.local.toml",
-    ".config/mise/config.toml",
-    ".config/mise/config.local.toml",
-];
-
-/// The patterns of mise's settings files that are not named alone.
-const MISE_FOUND: [&str; 3] = ["mise.*.toml", ".mise.*.toml", ".config/mise/conf.d/*.toml"];
-
-/// Whether mise's settings from the package at `root` up to the
-/// repository's may set where pnpm's workspace is
-/// (`NPM_CONFIG_WORKSPACE_DIR`, in either case): by naming it, or by
-/// reading an environment from a file or a script (`_.file`,
-/// `_.source`), which may set anything. The settings of mise outside
-/// the repository are the worker's, which set nothing of it.
-fn workspace_dir_may_be_set(repo: &crate::Repository, root: &str) -> Result<bool, crate::Error> {
-    let mut at = root;
-    loop {
-        let mut files: Vec<String> = MISE
-            .iter()
-            .map(|file| crate::repository::join(at, file))
-            .collect();
-        files.extend(repo.glob(at, &MISE_FOUND)?);
-        for file in files {
-            if let Some(text) = repo.text(&file)? {
-                let text = text.to_ascii_lowercase();
-                if ["workspace_dir", "_.file", "_.source", "_ =", "_="]
-                    .iter()
-                    .any(|said| text.contains(said))
-                {
-                    return Ok(true);
-                }
-            }
-        }
-        if at.is_empty() {
-            return Ok(false);
-        }
-        at = at.rsplit_once('/').map_or("", |(parent, _)| parent);
-    }
-}
-
-/// The root of the pnpm workspace of the package at `root`, as pnpm
-/// finds it (`@pnpm/find-workspace-dir`, at c7c97c30d), whose root its
-/// `-w` names (`@pnpm/parse-cli-args`): the nearest directory from the
-/// package up that holds `pnpm-workspace.yaml`. None where pnpm refuses
-/// `-w` (outside any workspace, or where a misnamed manifest is nearer),
-/// and none where mise's environment may say the workspace is elsewhere
-/// ([`workspace_dir_may_be_set`]), which no file here says whole.
-fn pnpm_root(repo: &crate::Repository, root: &str) -> Result<Option<String>, crate::Error> {
-    if workspace_dir_may_be_set(repo, root)? {
-        return Ok(None);
-    }
-    let mut at = root;
-    loop {
-        if repo
-            .read(&crate::repository::join(at, "pnpm-workspace.yaml"))?
-            .is_some()
-        {
-            return Ok(Some(at.to_string()));
-        }
-        for misnamed in MISNAMED {
-            if repo.read(&crate::repository::join(at, misnamed))?.is_some() {
-                return Ok(None);
-            }
-        }
-        if at.is_empty() {
-            return Ok(None);
-        }
-        at = at.rsplit_once('/').map_or("", |(parent, _)| parent);
-    }
 }
 
 /// Whether the Yarn that runs a script of `package` at `root` is Yarn 1,
@@ -408,26 +304,12 @@ impl Build {
                 };
                 for these in commands(text) {
                     let manifest = crate::repository::join(root, "package.json");
-                    // pnpm's root is this package's own where it is the
-                    // workspace's root: its words are then read without it.
-                    let mut these = these;
-                    if let Some(Ran::Root) = run(&these) {
-                        if pnpm_root(repo, root)?.as_deref() == Some(root) {
-                            these.retain(|word| {
-                                !ROOT.contains(
-                                    &word.split_once('=').map_or(word.as_str(), |(name, _)| name),
-                                )
-                            });
-                        }
-                    }
                     // Not modelled: Frontseat itself builds every
                     // member of a workspace, so a script that has the
                     // manager build other packages (`pnpm -r build`)
                     // is the tool's own way of doing what Frontseat
-                    // does, and runs no tool of this package; nor does
-                    // one of a pnpm workspace's root from a member, or
-                    // from no workspace, where pnpm refuses it.
-                    if let Some(Ran::Elsewhere | Ran::Root) = run(&these) {
+                    // does, and runs no tool of this package.
+                    if let Some(Ran::Elsewhere) = run(&these) {
                         continue;
                     }
                     if let Some(Ran::Script {
@@ -824,55 +706,29 @@ mod tests {
     }
 
     /// pnpm's `-w` (`--workspace-root`) runs the script of the workspace's
-    /// root, the directory pnpm finds `pnpm-workspace.yaml` in from the
-    /// package up (pnpm's `@pnpm/parse-cli-args`, at c7c97c30d): at the root it is
-    /// this package's own, and followed; in a member it is another
-    /// package's, and runs no tool here; outside any workspace pnpm
-    /// refuses it, and it runs none either.
+    /// root, which is another package's from a member and pointless from
+    /// the root itself: it is read as running no tool of this package
+    /// wherever it is, as every option that runs a script elsewhere is.
+    /// The control: the same script without it is followed.
     #[test]
-    fn pnpms_workspace_root_is_this_package_only_at_the_root() {
-        const SCRIPTS: &str =
-            r#""build":"pnpm -w lib && pnpm --workspace-root run lib","lib":"tsc -p lib""#;
-        let follows = |root: &str, files: Vec<(&'static str, &'static str)>| {
-            !read(root, SCRIPTS, None, files, &[])
+    fn pnpms_workspace_root_runs_no_tool_of_this_package() {
+        let tsc = |root: &str, build: &str| {
+            let scripts = format!(r#""build":"{build}","lib":"tsc -p lib""#);
+            let files = vec![("pnpm-workspace.yaml", "packages:\n  - app\n")];
+            read(root, &scripts, None, files, &[])
                 .unwrap()
                 .unwrap()
-                .values("tsc", &["-p"], false)
-                .is_empty()
+                .runs("tsc")
         };
-        let workspace = || vec![("pnpm-workspace.yaml", "packages:\n  - app\n")];
-        assert!(follows("", workspace()), "the root's own");
-        assert!(!follows("app", workspace()), "a member: the root's");
-        assert!(!follows("app", Vec::new()), "no workspace: pnpm refuses it");
-        // pnpm refuses a workspace manifest misnamed, nearer than any
-        // other; one named right beside it is the workspace's.
-        let misnamed = || vec![("pnpm-workspace.yml", "packages: []\n")];
-        assert!(!follows("", misnamed()), "misnamed: pnpm refuses it");
-        let mut both = misnamed();
-        both.extend(workspace());
-        assert!(follows("", both), "named right beside one misnamed");
-        // Another directory named is another package's, before or after.
-        for script in ["pnpm -w -C sub lib", "pnpm -C sub -w lib"] {
-            let scripts = format!(r#""build":"{script}","lib":"tsc -p lib""#);
-            let read = read("", &scripts, None, workspace(), &[]).unwrap().unwrap();
-            assert!(
-                !read.runs("tsc") && read.values("tsc", &["-p"], false).is_empty(),
-                "{script}"
-            );
-        }
-        // Where the workspace is may be said by mise's environment, which
-        // the plugin does not see whole: -w is then read as running no
-        // tool here. The control: a mise.toml that says nothing of it.
-        for (config, said) in [
-            ("[env]\nNPM_CONFIG_WORKSPACE_DIR = \"elsewhere\"\n", true),
-            ("[env]\nnpm_config_workspace_dir = \"elsewhere\"\n", true),
-            ("[env]\n_.file = \".env\"\n", true),
-            ("[tools]\nnode = \"24\"\n", false),
+        for build in [
+            "pnpm -w lib",
+            "pnpm --workspace-root run lib",
+            "pnpm run -w lib",
         ] {
-            let mut files = workspace();
-            files.push(("mise.toml", config));
-            assert_eq!(follows("", files), !said, "{config}");
+            assert!(!tsc("", build), "the root: {build}");
+            assert!(!tsc("app", build), "a member: {build}");
         }
+        assert!(tsc("", "pnpm lib"), "the control");
     }
 
     /// The Yarn that runs a script of a package of a Yarn workspace is
