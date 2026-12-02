@@ -31,7 +31,7 @@ func typescriptFixture() conformance.Fixture {
 			{Import: "read", Argument: "app/tsconfig.json", Found: true},
 			{Import: "read", Argument: "tsconfig.base.json", Found: true},
 		},
-		asBuild(observedAction("compile", "npm", "exec", "--offline", "--", "tsc", "--build", "--force"), &pluginv1.Output{Path: "dist/", Optional: true}))
+		asBuild(observedAction("compile", "npm", "run", "build", "--"), &pluginv1.Output{Path: "dist/", Optional: true}))
 }
 
 func BenchmarkTypescriptAnalyze(b *testing.B) {

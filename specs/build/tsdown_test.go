@@ -66,6 +66,8 @@ func TestAPackageIsBundledAsItsBuildScriptRunsTsdownWhereItsArgumentsSay(t *test
 		{"an entry the script names", "tsdown src/cli.ts -d lib", "lib", "cli.mjs", true},
 		// Entries the script names by a glob it quotes, for tsdown to read.
 		{"entries a quoted glob names", "tsdown 'src/*.ts' --out-dir lib", "lib", "cli.mjs", true},
+		// What the build runs beside tsdown, before it, runs as npm runs it.
+		{"a clean before it", "rm -rf lib && tsdown -d lib", "lib", "index.mjs", false},
 	} {
 		workspace := spec.npmWorkspace("npm: {}, tsdown: {}, backstage: {}", "tsdown")
 		manifest := workspace.file("web/package.json")
@@ -84,5 +86,32 @@ func TestAPackageIsBundledAsItsBuildScriptRunsTsdownWhereItsArgumentsSay(t *test
 		built := workspace.build(of(bundled))
 		spec.Expect(built.says()).To(BeEmpty(), c.name)
 		spec.Expect(built.outcome()).To(Equal("SUCCESS"), "%s: %s\n%s\n%s", c.name, built.diagnostics(), built.printed(tsdownCompile), built.printed(bundled))
+	}
+}
+
+// tsdown / A package whose tsdown writes its exports over its package.json is refused by name, as tsdown's own resolution says, and one that writes none is bundled.
+func TestAPackageWhoseTsdownWritesItsExportsIsRefusedByName(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	for _, c := range []struct {
+		name, setting string
+		refused       bool
+	}{
+		// tsdown would write the package's exports over its package.json,
+		// a source no action may write.
+		{"exports written", "exports: true,", true},
+		// The control: exports said and not written.
+		{"exports not written", "exports: false,", false},
+	} {
+		workspace := spec.npmWorkspace("npm: {}, tsdown: {}, backstage: {}", "tsdown")
+		config := workspace.file("web/tsdown.config.ts")
+		workspace.write("web/tsdown.config.ts", strings.Replace(config, "defineConfig({", "defineConfig({\n  "+c.setting+" // "+nonce(spec), 1))
+		built := workspace.build(of(tsdownCompile))
+		if c.refused {
+			spec.Expect(built.outcome()).To(Equal("BUILD_FAILURE"), "%s: %s", c.name, built.diagnostics())
+			spec.Expect(built.rules()).To(ContainElement("tsdown/rewrite-not-served"), "%s: %s", c.name, built.diagnostics())
+			continue
+		}
+		spec.Expect(built.outcome()).To(Equal("SUCCESS"), "%s: %s\n%s", c.name, built.diagnostics(), built.printed(tsdownCompile))
 	}
 }

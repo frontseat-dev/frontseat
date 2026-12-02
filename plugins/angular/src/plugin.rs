@@ -1,4 +1,4 @@
-use frontseat_plugin::javascript::{self, Package, Runner};
+use frontseat_plugin::javascript::{self, Build, Package, Runner};
 use frontseat_plugin::kinds;
 use frontseat_plugin::prelude::*;
 use frontseat_plugin::repository::join;
@@ -30,6 +30,10 @@ const KARMA: [&str; 2] = [
     "@angular/build:karma",
     "@angular-devkit/build-angular:karma",
 ];
+
+/// The options of `ng build` that say where it writes, which a build
+/// script may give it.
+const OUTPUT_PATH: [&str; 2] = ["--output-path", "--outputPath"];
 
 const HELP: &str = "Test projects with @angular/build:unit-test on Vitest, and name each project in letters, digits and ._~+-/ alone.";
 
@@ -94,7 +98,8 @@ fn piece(name: &str) -> Option<&str> {
 
 /// A package that depends on the Angular CLI itself and holds an
 /// `angular.json` is an Angular workspace: each application of it is built
-/// by `ng build`, and each project tested by Vitest through `ng test`,
+/// by `ng build`, as angular.json says, whatever its build script runs, a
+/// build script that gives ng an output path refused by name, and each project tested by Vitest through `ng test`,
 /// with the CLI of the package's installation. What the CLI and its
 /// builders read (each project's sources, styles, assets, tsconfig files
 /// and what they extend, PostCSS and browserslist configuration, what is
@@ -108,6 +113,19 @@ fn actions(repo: &Repository, root: &str, package: &Package) -> Result<Vec<Actio
     let Some(workspace) = javascript::jsonc::<Workspace>(repo, &path)? else {
         return Ok(Vec::new());
     };
+    // Each application is built as angular.json says, and not as the
+    // build script runs ng: one that moves where it writes would pass
+    // keeping nothing of what it wrote.
+    let moved = Build::of(package)
+        .filter(|build| build.runs("ng"))
+        .and_then(|build| build.gives(&OUTPUT_PATH).map(str::to_string));
+    if let Some(option) = moved {
+        return Err(javascript::unread_option(
+            &join(root, "package.json"),
+            ("ng", &option),
+            "Say where each application is written in angular.json (outputPath), which ng build follows.",
+        ));
+    }
     let configuration = match repo.profile()? {
         Profile::Production => "production",
         _ => "development",
@@ -449,5 +467,28 @@ mod tests {
         );
         analyze(ANGULAR.replace(r#""web": {"#, r#""we-b": {"#)).answered();
         analyze("{\"projects\": {".into()).refused("invalid-json");
+    }
+
+    /// A build script that runs ng build and says where it writes
+    /// (`--output-path`) is refused by name, since each application is
+    /// built as angular.json says; the controls: one that runs ng build in
+    /// another configuration, and one that writes nowhere else.
+    #[test]
+    fn a_build_script_that_moves_where_ng_writes_is_refused_by_name() {
+        let plugin = TestPlugin::new(crate::served());
+        let context = plugin.context(Profile::Development);
+        let scripted = |build: &str| {
+            workspace(ANGULAR).with(
+                "app/package.json",
+                format!(r#"{{"name":"web","scripts":{{"build":"{build}"}},"devDependencies":{{"@angular/cli":"22.3.0"}}}}"#),
+            )
+        };
+        let analyze =
+            |build: &str| plugin.analyze(&TestHost::new(scripted(build)), &context, &["app"]);
+        analyze("ng build").answered();
+        analyze("ng build --configuration production").answered();
+        for build in ["ng build --output-path out", "ng build --outputPath=out"] {
+            analyze(build).refused("build-arguments-not-served");
+        }
     }
 }
