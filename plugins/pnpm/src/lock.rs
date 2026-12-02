@@ -176,7 +176,7 @@ fn not_served(path: &str, line: i32, from: &str) -> Error {
 
 #[cfg(test)]
 pub(super) mod tests {
-    /// A workspace's lock as pnpm 10 writes it: a root of no packages,
+    /// A workspace's lock as pnpm 9 and later write it: a root of no packages,
     /// app, which links lib and depends on is-number 7, and lib, on
     /// is-number 6.
     pub(crate) const LOCK: &str = "lockfileVersion: '9.0'

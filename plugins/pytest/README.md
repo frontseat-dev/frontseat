@@ -49,8 +49,12 @@ or Python as `unpinned-tool`. An observed test runs beside no services,
 since nothing is recorded where it runs beside them: a suite whose
 Component is given services is refused when it is staged.
 
-Not served yet: a suite smaller than the workspace, a configuration file
-above the workspace's root, and a test framework other than pytest.
+A configuration file above the workspace's root is read as pytest finds
+it, walking up from where it runs, since the test is given the whole
+repository and is kept by what pytest is seen to read.
+
+Not served yet: a suite smaller than the workspace, and a test
+framework other than pytest.
 
 ## Options
 
