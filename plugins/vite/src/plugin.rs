@@ -33,14 +33,17 @@ const EVALUATED: &str = ".frontseat-vite.json";
 /// does, `vite build` fails, and nothing is built: a package whose
 /// configuration only tests (`test`) is no build's, unless the package's
 /// build runs Vite (its second argument, `declared`), whose build fails
-/// as that build does.
+/// as that build does. The mode the build gives `vite build`, its third
+/// argument, is the mode the configuration is resolved in, as `vite
+/// build --mode` resolves it; `production` where none is given.
 const RESOLVE: &str = "const {resolveConfig} = await import(\"vite\"); \
 const {resolve} = await import(\"node:path\"); \
 const {existsSync} = await import(\"node:fs\"); \
 const declared = process.argv[2] === \"declared\"; \
+const mode = process.argv[3]; \
 let custom = false; \
 const seen = {name: \"frontseat-builder\", enforce: \"post\", config(user) { custom = typeof user.builder?.buildApp === \"function\"; }}; \
-const config = await resolveConfig({plugins: [seen]}, \"build\", \"production\", \"production\"); \
+const config = await resolveConfig({plugins: [seen], mode}, \"build\", \"production\", \"production\"); \
 const builds = (name) => { const build = config.environments[name].build; \
 const input = build.rolldownOptions?.input ?? build.rollupOptions?.input; \
 return Boolean(build.lib) || typeof build.ssr === \"string\" || input != null \
@@ -59,41 +62,50 @@ const OUT_DIR: [&str; 1] = ["--outDir"];
 
 /// The options of Vite's command line that change what `vite build`
 /// writes as no path says (`packages/vite/src/node/cli.ts`, 8.4): another
-/// configuration, and every environment built; and another mode than
-/// `production`, which `vite build` takes where none is given.
+/// configuration, and every environment built.
 const UNREAD: [&str; 3] = ["-c", "--config", "--app"];
 
-/// The option of Vite's command line that names a mode.
+/// The option of Vite's command line that names a mode, which the
+/// evaluation resolves the configuration in.
 const MODE: [&str; 2] = ["-m", "--mode"];
 
 /// The build of a package whose build runs Vite, as Analyze and Plan read
-/// it: refused by name where it watches, gives Vite an option that changes
-/// what it writes as no path says (`UNREAD`, `MODE`), or builds a server entry
-/// (`--ssr`) where no `--outDir` says where.
-fn vite_build(manifest: &str, package: &Package) -> Result<Option<Build>, Error> {
+/// it, with the mode it gives `vite build`, if any: refused by name where
+/// a command of it that runs Vite watches or serves (the dev server, `vite`
+/// alone or `vite dev`, and `vite preview`, which never end), gives Vite
+/// an option that changes what it writes as no path says (`UNREAD`),
+/// several modes, or a server entry (`--ssr`) and no `--outDir`, since
+/// where that writes is not what the configuration says. A mode it gives
+/// is handed to the evaluation, which resolves the configuration in it,
+/// as `vite build` does.
+fn vite_build(manifest: &str, package: &Package) -> Result<Option<(Build, Option<String>)>, Error> {
     let Some(build) = Build::of(package).filter(|build| build.runs("vite")) else {
         return Ok(None);
     };
-    if build.watches() {
+    let serves = build.given("vite").into_iter().any(|words| {
+        words.first().is_none_or(|first| {
+            first.starts_with('-') || ["dev", "serve", "preview"].contains(&first.as_str())
+        })
+    });
+    if build.watches("vite") || serves {
         return Err(javascript::not_served(
             "watch",
             manifest,
-            "a build that watches never ends",
+            "a build that watches, or serves, never ends",
             BUILD_HELP,
         ));
     }
-    let moded = build
-        .values(&MODE, false)
-        .iter()
-        .any(|mode| *mode != "production");
+    let mut modes = build.paths(("vite", &MODE, false), (manifest, "Vite"))?;
+    modes.sort_unstable();
+    modes.dedup();
     let unread = build
-        .gives(&UNREAD)
-        .or_else(|| moded.then_some("--mode"))
+        .gives("vite", &UNREAD)
+        .or_else(|| (modes.len() > 1).then_some("--mode"))
         .or_else(|| {
             build
-                .values(&OUT_DIR, false)
+                .values("vite", &OUT_DIR, false)
                 .is_empty()
-                .then(|| build.gives(&["--ssr"]))
+                .then(|| build.gives("vite", &["--ssr"]))
                 .flatten()
         });
     if let Some(option) = unread {
@@ -103,7 +115,8 @@ fn vite_build(manifest: &str, package: &Package) -> Result<Option<Build>, Error>
             BUILD_HELP,
         ));
     }
-    Ok(Some(build))
+    let mode = modes.first().map(|mode| (*mode).to_string());
+    Ok(Some((build, mode)))
 }
 
 /// The compile of a package whose build runs Vite: that build, as npm
@@ -126,11 +139,11 @@ fn plan(
     evaluations: &[frontseat_plugin::Evaluation],
 ) -> Result<frontseat_plugin::Plan, Error> {
     let manifest = join(root, "package.json");
-    let build = vite_build(&manifest, package)?;
+    let build = vite_build(&manifest, package)?.map(|(build, _)| build);
     javascript::planned_by(
         repo,
         root,
-        (package, "Vite", build.as_ref(), &OUT_DIR),
+        (package, ("vite", "Vite"), build.as_ref(), &OUT_DIR),
         evaluations,
         javascript::exec("vite", ["build"]),
     )
@@ -185,20 +198,24 @@ fn actions(repo: &Repository, root: &str, package: &Package) -> Result<Vec<Actio
         vite_build(&manifest, package)?
     };
     if found.iter().any(|file| !file.ends_with("index.html")) {
-        let declared: Vec<String> = build
-            .as_ref()
-            .map(|_| "declared".into())
-            .into_iter()
-            .collect();
+        // Whether the build runs Vite, and the mode it gives it.
+        let declared: Vec<String> = match &build {
+            Some((_, mode)) => ["declared".to_string()]
+                .into_iter()
+                .chain(mode.clone())
+                .collect(),
+            None => Vec::new(),
+        };
         actions.push(javascript::evaluation(
             EVALUATED,
             (RESOLVE, &declared),
             package,
         ));
     } else if !found.is_empty() {
+        let build = build.map(|(build, _)| build);
         let given = build
             .as_ref()
-            .map(|build| build.paths(&OUT_DIR, false, (&manifest, "Vite")))
+            .map(|build| build.paths(("vite", &OUT_DIR, false), (&manifest, "Vite")))
             .transpose()?
             .unwrap_or_default();
         let written = javascript::moved(
@@ -313,7 +330,13 @@ mod tests {
             5,
             "no script runs vite build"
         );
-        for build in ["tsc -b && vite build", "npx vite build --mode production"] {
+        for (build, given) in [
+            ("tsc -b && vite build", &["declared"][..]),
+            (
+                "npx vite build --mode production",
+                &["declared", "production"][..],
+            ),
+        ] {
             let built = BOTH.replace(
                 r#""test":"vitest""#,
                 &format!(r#""test":"vitest","build":"{build}""#),
@@ -321,7 +344,7 @@ mod tests {
             let found = actions(package(&built).with("app/vite.config.ts", "export default {}"));
             assert_eq!(
                 found[0].command.as_ref().unwrap().arguments[5..],
-                ["declared"],
+                *given,
                 "{build}"
             );
         }
@@ -518,8 +541,15 @@ mod tests {
         for (build, reason) in [
             ("vite build --watch", "watch-not-served"),
             ("vite build -w", "watch-not-served"),
-            ("vite build --mode staging", "build-arguments-not-served"),
-            ("vite build -m staging", "build-arguments-not-served"),
+            ("vite", "watch-not-served"),
+            ("vite --port 3000", "watch-not-served"),
+            ("vite dev", "watch-not-served"),
+            ("vite preview", "watch-not-served"),
+            ("vite build && vite preview", "watch-not-served"),
+            (
+                "vite build --mode staging && vite build -m test",
+                "build-arguments-not-served",
+            ),
             ("vite build -c vite.lib.ts", "build-arguments-not-served"),
             (
                 "vite build --config=vite.lib.ts",
@@ -529,6 +559,64 @@ mod tests {
             ("vite build --ssr src/a.js", "build-arguments-not-served"),
         ] {
             analyze(build).refused(reason);
+        }
+    }
+
+    /// The mode the build gives `vite build` is the mode the evaluation
+    /// resolves the configuration in, as `vite build --mode` does; the
+    /// control: a build that gives none hands none, and production is
+    /// Vite's own.
+    #[test]
+    fn the_mode_the_build_gives_vite_is_the_evaluations() {
+        let plugin = TestPlugin::new(crate::served());
+        let context = plugin.context(Profile::Development);
+        for (build, handed) in [
+            ("vite build --mode staging", vec!["declared", "staging"]),
+            ("vite build -m=staging", vec!["declared", "staging"]),
+            ("vite build", vec!["declared"]),
+        ] {
+            let found = plugin
+                .analyze(
+                    &TestHost::new(
+                        built(&format!(r#""build":"{build}""#))
+                            .with("app/vite.config.ts", "export default {}"),
+                    ),
+                    &context,
+                    &["app"],
+                )
+                .projects();
+            let evaluate = found[0]
+                .actions
+                .iter()
+                .find(|action| action.name == "evaluate")
+                .expect("an evaluation");
+            assert_eq!(
+                evaluate.command.as_ref().unwrap().arguments[5..],
+                handed,
+                "{build}"
+            );
+        }
+    }
+
+    /// What another command of the build gives another tool is no option
+    /// of Vite's: tsc's module (`-m`), gzip's `-c` and a watch of
+    /// another tool's.
+    #[test]
+    fn what_another_command_gives_another_tool_is_not_vites() {
+        let plugin = TestPlugin::new(crate::served());
+        let context = plugin.context(Profile::Development);
+        for build in [
+            "tsc -m commonjs && vite build",
+            "vite build && gzip -c dist/a.js",
+            "tsc -w & vite build",
+        ] {
+            plugin
+                .analyze(
+                    &TestHost::new(built(&format!(r#""build":"{build}""#))),
+                    &context,
+                    &["app"],
+                )
+                .answered();
         }
     }
 

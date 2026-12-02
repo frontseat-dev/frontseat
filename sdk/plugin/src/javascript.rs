@@ -731,13 +731,14 @@ pub fn planned(
 }
 
 /// The Plan of a package an evaluation covers ([`planned`]) whose
-/// `build` runs `tool`: compiled by that build, as npm runs it, leaving
-/// where the build gives the tool an option of `out_dir` ([`Build::paths`])
-/// besides; or, with no such build, by `alone`.
+/// `build` runs `tool`, the program of that name (`word`): compiled by
+/// that build, as npm runs it, leaving where the build gives the program
+/// an option of `out_dir` ([`Build::paths`]) besides; or, with no such
+/// build, by `alone`.
 pub fn planned_by(
     repo: &crate::Repository,
     root: &str,
-    (package, tool, build, out_dir): (&Package, &str, Option<&Build>, &[&str]),
+    (package, (word, tool), build, out_dir): (&Package, (&str, &str), Option<&Build>, &[&str]),
     evaluations: &[crate::Evaluation],
     alone: crate::Command,
 ) -> Result<crate::Plan, Error> {
@@ -745,7 +746,7 @@ pub fn planned_by(
     let (command, given) = match build {
         Some(build) => (
             crate::Command::new(package.script(&manifest, "build", &[])?),
-            build.paths(out_dir, false, (&manifest, tool))?,
+            build.paths((word, out_dir, false), (&manifest, tool))?,
         ),
         None => (alone, Vec::new()),
     };

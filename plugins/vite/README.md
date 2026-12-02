@@ -22,7 +22,7 @@ are:
 
 | Action | What it does |
 |---|---|
-| `//web:vite.evaluate` | Vite's own `resolveConfig`, run by Node from the package's installation as `vite build` resolves the configuration, in production, saying where it writes; where the package has Vite and its configuration (an evaluation, run as the package is planned) |
+| `//web:vite.evaluate` | Vite's own `resolveConfig`, run by Node from the package's installation as `vite build` resolves the configuration, in production or the mode the build gives it, saying where it writes; where the package has Vite and its configuration (an evaluation, run as the package is planned) |
 | `//web:vite.compile` | `npm run build`, the package's build as npm runs it, where it runs `vite`, whatever else it runs (`tsc -b && vite build`, `npm run build:client && npm run build:server`); else `npm exec --offline -- vite build`; where the package has Vite and its configuration and Vite writes something (declared by the package's Plan, from what the evaluation said) or an `index.html` and no configuration |
 
 `vite build` builds the client, or the server where `build.ssr` says so,
@@ -37,10 +37,13 @@ fails.
 
 The build is `npm run build` as npm runs it: the build script, its
 `prebuild` and `postbuild` hooks, and each script it runs by name (`npm
-run build:esm`), with their hooks. It is read by its words alone, as moon
+run build:esm`), with their hooks where npm runs them (pnpm, and Yarn from
+its second version, run none). It is read by its words alone, as moon
 reads a script for its outputs, never as commands: a tool is known to run
 by its name among them, and where it writes by the words after an option
-that says so, wherever they are. No other script is read.
+that says so in that tool's own commands, up to the next shell operator,
+never another's (`tsc -d && tsdown` gives tsdown no `-d`). No other
+script is read.
 
 | `//web:vite.test` | `npm run test -- --run`, with `CI=true`: the test script, as npm runs it, once, never watching, and in CI, where the package has Vitest |
 
@@ -90,10 +93,11 @@ An evaluation that leaves no list of the directories its tool writes is
 refused as `invalid-evaluation`. Refused `UNIMPLEMENTED` by name: an
 output directory out of the package, the package's own directory or one in
 its `node_modules`, where nothing Vite leaves would be kept
-(`output-outside-not-served`); a build that watches (`-w`, `--watch`,
-`watch-not-served`); one that gives Vite an option that changes what it
-writes as no path says: another configuration (`-c`, `--config`), every
-environment (`--app`), another mode than `production` (`-m`, `--mode`), a
+(`output-outside-not-served`); a build that watches or serves (`-w`, `--watch`, `vite`, `vite dev`,
+`vite serve`, `vite preview`, `watch-not-served`); one that gives Vite an
+option that changes what it writes as no path says: another configuration
+(`-c`, `--config`), every environment (`--app`), two modes (`-m`,
+`--mode`; one is the evaluation's, as `vite build --mode` resolves it), a
 server entry (`--ssr`) where no `--outDir` says where it is written, or an
 `--outDir` the shell expands (`build-arguments-not-served`); a `pretest` or `posttest` hook, which npm
 runs around the test script (`test-hooks-not-served`); a test script that
