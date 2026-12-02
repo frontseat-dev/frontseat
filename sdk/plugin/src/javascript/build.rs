@@ -8,6 +8,7 @@
 //! `--outfile=dist/a.js`), wherever they are.
 
 use super::Package;
+use crate::tool_version::Release;
 use std::collections::{BTreeSet, VecDeque};
 
 /// What the shell reads otherwise than as a word: where a word ends.
@@ -247,7 +248,8 @@ fn run(words: &[String]) -> Option<Ran<'_>> {
 /// package up (`sources/specUtils.ts`, `loadSpecAndEnv`, at d4dcb1f), the
 /// package's own first; else as the lockfile of the Yarn workspace that
 /// installs the package, or the package's own, is written (a Yarn 1 lock
-/// has no `__metadata`); else as the repository pins it.
+/// has no `__metadata`); else as the repository pins it. A version is
+/// read as one release ([`Release`]).
 fn yarn_classic(
     repo: &crate::Repository,
     root: &str,
@@ -267,9 +269,18 @@ fn yarn_classic(
             .and_then(|document| document.value.package_manager);
     }
     if let Some(manager) = manager {
-        return Ok(manager
-            .strip_prefix("yarn@")
-            .is_some_and(|version| version.starts_with("1.")));
+        let Some(version) = manager.strip_prefix("yarn@") else {
+            return Ok(false);
+        };
+        // corepack takes a semver version, which may begin with `v`.
+        let version = version.trim();
+        let version = version.strip_prefix('v').unwrap_or(version);
+        return yarn_1(
+            Release::exact(version),
+            &crate::repository::join(above, "package.json"),
+            "packageManager names Yarn by no one release",
+            "Name Yarn at an exact version in packageManager: yarn@4.12.0.",
+        );
     }
     let install = super::install_of(repo, root)?;
     let at = install
@@ -280,9 +291,29 @@ fn yarn_classic(
     if let Some(text) = repo.text(&lock)? {
         return Ok(!text.lines().any(|line| line == "__metadata:"));
     }
-    Ok(repo
-        .tool_version("yarn")
-        .is_some_and(|version| version.starts_with("1.")))
+    match repo.tool_version("yarn") {
+        Some(pin) => yarn_1(
+            Release::exact(pin),
+            "mise.toml",
+            "the repository pins Yarn by no one release",
+            "Pin Yarn at an exact version in mise.toml, or say it in packageManager.",
+        ),
+        None => Ok(false),
+    }
+}
+
+/// Whether a version of Yarn read as `release` is Yarn 1: one that names
+/// no one release, of which Yarn's major is not known, is refused by name
+/// (`yarn-version-not-served`), said of `at`.
+fn yarn_1(
+    release: Option<Release>,
+    at: &str,
+    message: &str,
+    help: &str,
+) -> Result<bool, crate::Error> {
+    release
+        .map(|release| release.major == 1)
+        .ok_or_else(|| super::not_served("yarn-version", at, message, help))
 }
 
 impl Build {
@@ -717,6 +748,30 @@ mod tests {
             projects(built(SCRIPTS, None, Vec::new(), &[("yarn", "1.22.22")])),
             classic,
             "Yarn 1 by the pin"
+        );
+        // Each version is read as one release (`tool_version::Release`):
+        // corepack takes a semver version, a `v` before it too, with a
+        // build after it. One that names no one release, which corepack
+        // takes from an address or mise resolves, is refused by name.
+        for manager in ["yarn@v1.22.22", "yarn@1.22.22+sha224.abc"] {
+            assert_eq!(
+                projects(built(SCRIPTS, Some(manager), Vec::new(), &[])),
+                classic,
+                "{manager}"
+            );
+        }
+        let refused = |manager: Option<&str>, tools: &[(&str, &str)]| {
+            read("", SCRIPTS, manager, Vec::new(), tools)
+                .unwrap_err()
+                .reason
+        };
+        assert_eq!(
+            refused(Some("yarn@https://example.com/yarn-1.22.22.tgz"), &[]),
+            "yarn-version-not-served"
+        );
+        assert_eq!(
+            refused(None, &[("yarn", "1.22")]),
+            "yarn-version-not-served"
         );
     }
 
