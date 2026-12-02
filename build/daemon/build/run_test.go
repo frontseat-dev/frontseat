@@ -21,6 +21,7 @@ import (
 	"github.com/frontseat-dev/frontseat/build/engine/exec/reapi/reapitest"
 	"github.com/frontseat-dev/frontseat/build/engine/exec/tools/toolstest"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
+	"github.com/frontseat-dev/frontseat/sdk/go"
 	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
 	"github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1/buildv1alpha1connect"
 	"github.com/frontseat-dev/frontseat/stack/testsupport/testgrid"
@@ -377,6 +378,33 @@ func TestAStreamThatBrokeCarriesOnFromTheSequenceAfterTheLastItSaw(t *testing.T)
 
 	if len(rest) != len(all)-seen || rest[0].GetSequence() != seen+1 {
 		t.Errorf("carrying on after %d gave %d events from sequence %d, want %d from %d", seen, len(rest), rest[0].GetSequence(), len(all)-seen, seen+1)
+	}
+}
+
+// A build that has ended is streamed from no sequence beyond its last
+// event: the one after it is refused by name, as the contract says. The
+// control is its last event, which is streamed.
+func TestAnEndedBuildIsStreamedFromNoSequenceBeyondItsLast(t *testing.T) {
+	client := daemon(t, scripted{})
+	run := create(t, client)
+	all := events(t, client, run.GetId(), 0)
+	last := all[len(all)-1].GetSequence()
+	if got := events(t, client, run.GetId(), last); len(got) != 1 || got[0].GetSequence() != last {
+		t.Fatalf("the control: from its last event, %d events", len(got))
+	}
+	stream, err := client.StreamBuildEvents(t.Context(), &buildv1.StreamBuildEventsRequest{BuildId: run.GetId(), FromSequence: last + 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	for {
+		_, err = stream.Receive()
+		if err != nil {
+			break
+		}
+	}
+	if reason, _ := frontseat.Reason(err); connect.CodeOf(err) != connect.CodeOutOfRange || reason != "SEQUENCE_OUT_OF_RANGE" {
+		t.Errorf("from the sequence after its last: %v, want it refused SEQUENCE_OUT_OF_RANGE", err)
 	}
 }
 
