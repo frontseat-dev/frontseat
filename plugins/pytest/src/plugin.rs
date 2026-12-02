@@ -40,6 +40,15 @@ struct Uv {
 struct Lock {
     #[serde(default, rename = "package")]
     packages: Vec<Locked>,
+    manifest: Option<LockManifest>,
+}
+
+/// What a lock says of the workspace beyond its packages: the groups of
+/// a root that is no project, which uv installs as a project's own.
+#[derive(Deserialize)]
+struct LockManifest {
+    #[serde(rename = "dependency-groups", default)]
+    groups: BTreeMap<String, Vec<Dependency>>,
 }
 
 #[derive(Deserialize)]
@@ -57,7 +66,7 @@ struct Locked {
 #[derive(Deserialize)]
 struct Dependency {
     name: String,
-    #[serde(default)]
+    #[serde(default, alias = "extras")]
     extra: Vec<String>,
 }
 
@@ -111,8 +120,9 @@ impl Groups {
 }
 
 /// Whether the workspace's install, `uv sync --all-packages`, installs
-/// pytest: whether it is reached from a project of the workspace by what
-/// it depends on, its default groups, and the extras those name. pytest
+/// pytest: whether it is reached from a project of the workspace, or a
+/// root that is none, by what it depends on, its default groups, and the
+/// extras those name. pytest
 /// locked only for an extra nothing asks for, or for a group not
 /// installed by default, is not in the environment.
 fn installs_pytest(lock: &Lock, groups: &Groups) -> bool {
@@ -126,6 +136,11 @@ fn installs_pytest(lock: &Lock, groups: &Groups) -> bool {
     }
     let mut next: Vec<(&str, Option<&str>)> = Vec::new();
     let mut seen: Vec<(&str, Option<&str>)> = Vec::new();
+    for (group, dependencies) in lock.manifest.iter().flat_map(|manifest| &manifest.groups) {
+        if groups.installs(group) {
+            reach(dependencies, &mut next);
+        }
+    }
     for package in lock
         .packages
         .iter()
@@ -453,5 +468,18 @@ mod tests {
         ] {
             assert_eq!(tests(lock, manifest), 1);
         }
+        // A virtual root's own groups are the lock's manifest's, as uv
+        // writes them for a root that is no project; a group of them not
+        // installed by default is the control.
+        let virtual_root = |group: &str| {
+            LOCK.replace(
+                "revision = 5\n",
+                &format!("revision = 5\n\n[manifest.dependency-groups]\n{group} = [\n    {{ name = \"pytest\", specifier = \"==8.4.2\" }},\n]\n"),
+            )
+            .replace("[package.dev-dependencies]\ndev = [\n    { name = \"pytest\" },\n]\n", "")
+        };
+        let members = "[tool.uv.workspace]\nmembers = [\"packages/*\"]\n".to_string();
+        assert_eq!(tests(virtual_root("dev"), members.clone()), 1);
+        assert_eq!(tests(virtual_root("lint"), members), 0);
     }
 }
