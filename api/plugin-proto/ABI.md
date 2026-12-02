@@ -543,8 +543,8 @@ forms, never both:
 An action may be a program to run, of the kind `Program`. Such
 an action is no step of a build: no build runs it, and a run
 (`RunService` of the build API) builds what it reads and then starts its
-command where the daemon is, in the daemon's sandbox, with the caller's
-arguments after its own. A plugin offers one for what its ecosystem's files
+command where the build daemon runs (in the workspace's sandbox, for a
+daemon in one), with the caller's arguments after its own. A plugin offers one for what its ecosystem's files
 say is a program, as the Go plugin does for each directory that says
 `package main`.
 

@@ -67,7 +67,9 @@ func (p Pattern) Validate() error {
 // name, and so one entity, found nowhere but by itself: Ref(p) is it.
 func (p Pattern) Whole() bool { return p.Kind != "" && p.Namespace != "" && p.Name != "" }
 
-// String is a pattern as it was typed: what it leaves out is left out.
+// String writes a pattern: what it leaves out is left out, but its
+// kind, which ParsePattern fills in, so "cli" is written
+// "component:cli".
 func (p Pattern) String() string {
 	out := p.Name
 	if p.Namespace != "" {

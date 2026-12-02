@@ -273,7 +273,8 @@ message Counts {
   int32 skipped = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Errored is how many could not be run (OUTCOME_ERRORED).
   int32 errored = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
-  // Idle is how many were not run, having nothing to do (OUTCOME_IDLE).
+  // Idle is how many had nothing to do: not run for want of an optional
+  // output, or run and their tool said they ran no test (OUTCOME_IDLE).
   int32 idle = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Rewritten is how many checks would rewrite the source
   // (OUTCOME_REWRITTEN).
@@ -297,7 +298,7 @@ message Cost {
 // that action.
 message ActionResult {
   // Label is the action's label, its address in the workspace:
-  // "//payments:go.test-internal-ledger".
+  // "//payments:go.test/internal/ledger".
   string label = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Entity is the entity that owns the action; unset when none does.
   frontseat.type.v1alpha1.EntityRef entity = 2 [(google.api.field_behavior) = OUTPUT_ONLY];

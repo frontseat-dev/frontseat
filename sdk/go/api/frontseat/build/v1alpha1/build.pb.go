@@ -465,7 +465,8 @@ type Counts struct {
 	Skipped int32 `protobuf:"varint,4,opt,name=skipped,proto3" json:"skipped,omitempty"`
 	// Errored is how many could not be run (OUTCOME_ERRORED).
 	Errored int32 `protobuf:"varint,5,opt,name=errored,proto3" json:"errored,omitempty"`
-	// Idle is how many were not run, having nothing to do (OUTCOME_IDLE).
+	// Idle is how many had nothing to do: not run for want of an optional
+	// output, or run and their tool said they ran no test (OUTCOME_IDLE).
 	Idle int32 `protobuf:"varint,6,opt,name=idle,proto3" json:"idle,omitempty"`
 	// Rewritten is how many checks would rewrite the source
 	// (OUTCOME_REWRITTEN).
@@ -632,7 +633,7 @@ func (x *Cost) GetWallTime() *durationpb.Duration {
 type ActionResult struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Label is the action's label, its address in the workspace:
-	// "//payments:go.test-internal-ledger".
+	// "//payments:go.test/internal/ledger".
 	Label string `protobuf:"bytes,1,opt,name=label,proto3" json:"label,omitempty"`
 	// Entity is the entity that owns the action; unset when none does.
 	Entity *v1alpha1.EntityRef `protobuf:"bytes,2,opt,name=entity,proto3" json:"entity,omitempty"`

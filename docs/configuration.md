@@ -189,7 +189,7 @@ An entry of `inputs`, and of an action's `inputs`:
 | `/api/**` | Files matching the pattern, from the repository's root. |
 | `!fixtures/tmp/**`, `!/api/tmp/**` | Files that are left out again. |
 | `:go.compile` | What an action of this directory left, by its name. |
-| `//plugins/go:cargo.wasm` | What an action of another directory left: the directory from the repository's root, then the action's name. |
+| `//plugins/go:cargo.package/wasm32-wasip1` | What an action of another directory left: the directory from the repository's root, then the action's name. |
 
 An action a plugin's Plan declares, once an evaluation has said what the project is made of (`:vite.compile`), and what it leaves, by its place (`:dist`), are named as any other: each is found once that project is planned, and refused by name then where its Plan declares none. What is declared already, an action of another plugin's or of the catalog file's own and what one leaves, is found before. A query lists a project whose evaluation failed with why, refuses nothing that names what its Plan would have declared, and lists the entity that names it as depending on that project's.
 
@@ -209,7 +209,7 @@ spec:
         - fixtures/**
         - /api/**
         - "!/api/tmp/**"
-        - //plugins/go:cargo.wasm
+        - //plugins/go:cargo.package/wasm32-wasip1
       tools: [buf]
       environment:
         LOG_LEVEL: debug

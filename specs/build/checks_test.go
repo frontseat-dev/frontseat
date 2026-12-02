@@ -20,7 +20,7 @@ import (
 // file and a line, so that no client parses it. A check that can be put
 // right has a fix, gofmt -w where the check is gofmt -l, and a fix never
 // runs on the grid: `frontseat build --fix` runs it where the checkout
-// is, in the daemon's own sandbox, over a copy of the check's inputs and
+// is, where the build daemon runs, over a copy of the check's inputs and
 // with the same pinned tool the check runs with, and writes each change
 // over the content the run read and nothing else. The check then runs on
 // the grid over what was written. A file that changed since the run read
