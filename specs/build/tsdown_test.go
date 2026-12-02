@@ -34,7 +34,7 @@ func TestAPackageIsBundledAsTsdownBundlesItAndKeptByWhatItsConfigurationRead(t *
 	// A file tsdown does not read changed, nothing runs again.
 	workspace.write("docs/notes.md", "# Notes\n\nChanged, and read by nothing of the build: "+nonce(spec)+"\n")
 	unrelated := workspace.build(of(tsdownCompile)).succeeded()
-	spec.Expect(unrelated.ranOnAWorker()).To(BeZero(), unrelated.diagnostics())
+	spec.Expect(unrelated.ranOnAWorker()).To(BeZero(), unrelated.ranSince(first))
 
 	// The control: the base above the package, which the configuration
 	// imports, changed to an entry that is not there, fails the build

@@ -32,7 +32,7 @@ func TestAPackageIsCompiledAsTscBuildCompilesItAndKeptByWhatTypeScriptRead(t *te
 	// A file TypeScript does not read changed, nothing runs again.
 	workspace.write("docs/notes.md", "# Notes\n\nChanged, and read by nothing of the build: "+nonce(spec)+"\n")
 	unrelated := workspace.build(of(typescriptCompile)).succeeded()
-	spec.Expect(unrelated.ranOnAWorker()).To(BeZero(), unrelated.diagnostics())
+	spec.Expect(unrelated.ranOnAWorker()).To(BeZero(), unrelated.ranSince(first))
 
 	// The control: the base above the package, which TypeScript read
 	// through the package's extends, changed to refuse what the package

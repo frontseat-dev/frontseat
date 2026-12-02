@@ -58,7 +58,7 @@ func TestWhatMSBuildReadsKeepsADotnetActionAndNothingElseDoes(t *testing.T) {
 
 	workspace.write("docs/notes.md", "# Notes\n\nChanged, and still read by nothing of the build.\n")
 	unrelated := workspace.build(testsOnly()).succeeded()
-	spec.Expect(unrelated.ranOnAWorker()).To(BeZero(), unrelated.diagnostics())
+	spec.Expect(unrelated.ranOnAWorker()).To(BeZero(), unrelated.ranSince(first))
 
 	// The control: the library changed, by a word no build saw, its test
 	// runs again, and passes.
