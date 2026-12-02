@@ -17,7 +17,9 @@ func esbuildFixture() conformance.Fixture {
 		files{"app/package.json": `{"name":"library","scripts":{"build":"tsc"}}`},
 		files{"app/package.json": `{"name":" ","devDependencies":{"esbuild":"0.28.2"}}`},
 		[]conformance.Observation{{Import: "read", Argument: "app/package.json", Found: true}},
-		asBuild(observedAction("compile", "npm", "run", "build", "--"), &pluginv1.Output{Path: "dist/"}))
+		asBuild(observedAction("compile", "npm", "run", "build", "--"), &pluginv1.Output{Path: "dist/index.js"},
+			&pluginv1.Output{Path: "dist/index.js.map", Optional: true}, &pluginv1.Output{Path: "dist/index.js.LEGAL.txt", Optional: true},
+			&pluginv1.Output{Path: "dist/index.css", Optional: true}, &pluginv1.Output{Path: "dist/index.css.map", Optional: true}))
 }
 
 func BenchmarkEsbuildAnalyze(b *testing.B) {
