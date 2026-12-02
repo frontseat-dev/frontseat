@@ -34,15 +34,27 @@ impl Plugin for UvPlugin {
         };
         repo.pinned("uv", &path)?;
         repo.pinned("python", &path)?;
-        let patterns: Vec<&str> = SETTINGS.to_vec();
-        let mut present: Vec<String> = repo
-            .glob(root, &patterns)?
+        // One look finds the settings beside the manifest and the
+        // `setup.py`s and `setup.cfg`s of the projects uv builds.
+        let setups: Vec<String> = members
             .iter()
-            .filter_map(|file| beneath(root, file).map(String::from))
+            .filter(|member| member.built)
+            .flat_map(|member| ["setup.py", "setup.cfg"].map(|file| join(&member.directory, file)))
             .collect();
+        let patterns: Vec<&str> = SETTINGS
+            .into_iter()
+            .chain(setups.iter().map(String::as_str))
+            .collect();
+        let (mut present, setups): (Vec<String>, Vec<String>) = repo
+            .glob(root, &patterns)?
+            .into_iter()
+            .partition(|file| beneath(root, file).is_some_and(|file| SETTINGS.contains(&file)));
+        for file in &mut present {
+            *file = beneath(root, file).unwrap_or(file).to_string();
+        }
         present.sort();
         let configured = present.iter().any(|file| file == "uv.toml");
-        let above = crate::manifest::held(repo, root, &manifest, configured, &members)?;
+        let held = crate::manifest::held(repo, root, &manifest, configured, &setups, &members)?;
         // A workspace's root that is no project of its own is named by its
         // directory, as Nx names a project with no name.
         let name = frontseat_plugin::python::workspace(
@@ -65,7 +77,10 @@ impl Plugin for UvPlugin {
                 }],
                 ..Default::default()
             }],
-            actions: crate::actions::of(crate::actions::read(&present, &members, &above)),
+            actions: crate::actions::of(
+                crate::actions::read(&present, &members, &held.beyond),
+                &held.building,
+            ),
             ..Default::default()
         };
         Ok(Analysis {
@@ -124,16 +139,26 @@ mod tests {
         );
         assert_eq!(provided.artifacts[0].output, ".venv/");
         let (fetch, install) = fetch_and_install(project);
+        // The fetch syncs what the lock names of PyPI, and none of the
+        // workspace's own projects, in a throwaway environment of what lib
+        // is built with: setuptools, as PEP 517 says, since it names none.
         assert_eq!(
             fetch.command.as_ref().unwrap().arguments,
             [
                 "uv",
+                "run",
+                "--no-project",
+                "--python",
+                "python",
+                "--no-python-downloads",
+                "--with=setuptools>=40.8.0",
+                "--",
+                "uv",
                 "sync",
                 "--locked",
                 "--all-packages",
-                "--python",
-                "python",
-                "--no-python-downloads"
+                "--no-install-workspace",
+                "--active"
             ]
         );
         // uv is started by the pinned Python, which copies the handed cache
@@ -148,22 +173,33 @@ mod tests {
                 "sync",
                 "--locked",
                 "--all-packages",
-                "--offline",
                 "--python",
                 "python",
-                "--no-python-downloads"
+                "--no-python-downloads",
+                "--offline",
+                "--no-editable"
             ]
         );
-        let read = [
-            "pyproject.toml",
-            "uv.lock",
-            ".python-version",
-            "pyproject.toml",
-            "packages/lib/**",
-        ];
-        // The root is virtual: only its manifest, read already.
-        assert_eq!(sources(fetch), [read[0], read[1], read[2], read[4]]);
-        assert_eq!(sources(install), sources(fetch));
+        // The fetch reads the manifests, the lock and the settings, and
+        // nothing of a project's sources; the install reads those too.
+        assert_eq!(
+            sources(fetch),
+            [
+                "pyproject.toml",
+                "uv.lock",
+                ".python-version",
+                "packages/lib/pyproject.toml"
+            ]
+        );
+        assert_eq!(
+            sources(install),
+            [
+                "pyproject.toml",
+                "uv.lock",
+                ".python-version",
+                "packages/lib/**"
+            ]
+        );
         assert_eq!(fetch.tools, ["uv", "python"]);
         assert_eq!(install.outputs[0].path, ".venv/");
         assert!(!install.outputs[0].optional);
@@ -384,16 +420,15 @@ mod tests {
         let named = lib("version = \"0.1.0\"\nreadme = \"../../README.md\"\nlicense = { file = \"../../LICENSE\" }\nlicense-files = [\"../../NOTICE*\"]\n");
         let project = &analyzed(named, &["py"]).projects()[0];
         let (fetch, install) = fetch_and_install(project);
-        for read in [sources(fetch), sources(install)] {
-            for file in ["README.md", "LICENSE", "NOTICE*"] {
-                assert!(read.contains(&file), "{file} in {read:?}");
-            }
+        for file in ["README.md", "LICENSE", "NOTICE*"] {
+            assert!(sources(install).contains(&file), "{file} in {install:?}");
+            assert!(!sources(fetch).contains(&file), "{file} in {fetch:?}");
         }
         let own = lib(
             "version = \"0.1.0\"\nreadme = \"README.md\"\nlicense = { file = \"./LICENSE\" }\n",
         );
         let project = &analyzed(own, &["py"]).projects()[0];
-        assert_eq!(sources(fetch_and_install(project).0).len(), 4);
+        assert_eq!(sources(fetch_and_install(project).1).len(), 4);
         analyzed(
             lib("version = \"0.1.0\"\nreadme = \"../../../README.md\"\n"),
             &["py"],
@@ -409,5 +444,64 @@ mod tests {
             analyzed(backend(scm), &["py"]).refused("version-control-not-served");
         }
         analyzed(backend("\"hatchling\""), &["py"]).answered();
+    }
+
+    /// The fetch brings what the projects uv builds are built with: each
+    /// one's `[build-system].requires` and what uv's settings add to them
+    /// or hold them to, once each. A `setup_requires`, which only a build
+    /// reveals, is refused by name, in a `setup.py` or a `setup.cfg`, and
+    /// so is a backend of the checkout's own (`backend-path`); the
+    /// control: a `setup.py` that names none is built.
+    #[test]
+    fn the_fetch_brings_what_the_projects_are_built_with() {
+        let backend = "\n[build-system]\nrequires = [\"hatchling>=1.27\", \"hatch-fancy-pypi-readme\"]\nbuild-backend = \"hatchling.build\"\n";
+        let files = workspace()
+            .with("py/packages/lib/pyproject.toml", format!("{LIB}{backend}"))
+            .with(
+                "py/pyproject.toml",
+                format!("{ROOT}\n[tool.uv]\nbuild-constraint-dependencies = [\"hatchling<2\"]\n\n[tool.uv.extra-build-dependencies]\nlib = [\"hatchling>=1.27\"]\n"),
+            );
+        let project = &analyzed(files.clone(), &["py"]).projects()[0];
+        let arguments = &fetch_and_install(project)
+            .0
+            .command
+            .as_ref()
+            .unwrap()
+            .arguments;
+        let with: Vec<&str> = arguments
+            .iter()
+            .filter_map(|argument| argument.strip_prefix("--with="))
+            .collect();
+        assert_eq!(
+            with,
+            ["hatch-fancy-pypi-readme", "hatchling<2", "hatchling>=1.27"]
+        );
+        for setup in ["setup.py", "setup.cfg"] {
+            let refused = analyzed(
+                files.clone().with(
+                    &format!("py/packages/lib/{setup}"),
+                    "from setuptools import setup\nsetup(setup_requires=[\"cffi\"])\n",
+                ),
+                &["py"],
+            )
+            .refused("setup-requires-not-served");
+            assert!(!refused.message.contains("cffi"), "{refused:?}");
+        }
+        analyzed(
+            files.clone().with(
+                "py/packages/lib/pyproject.toml",
+                format!("{LIB}{backend}backend-path = [\"_build\"]\n"),
+            ),
+            &["py"],
+        )
+        .refused("in-tree-backend-not-served");
+        analyzed(
+            files.with(
+                "py/packages/lib/setup.py",
+                "from setuptools import setup\nsetup()\n",
+            ),
+            &["py"],
+        )
+        .answered();
     }
 }
