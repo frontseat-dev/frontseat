@@ -57,7 +57,6 @@ type WorkspaceSpec struct {
 	// Lifetime is how long it lasts from when it was made, however much
 	// it is used, after which the control plane ends it; zero for one
 	// kept until it is ended. One less than zero is refused.
-
 	Lifetime time.Duration
 }
 

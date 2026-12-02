@@ -751,7 +751,6 @@ func (s *service) UpdateWorkspace(ctx context.Context, req *workspacev1.UpdateWo
 		s.wake()
 		return nil, connect.NewError(connect.CodeInternal, err.Error())
 	}
-
 	h.again = true
 	out := s.view(h, told.Status(answered.GetSource()))
 	h.show(out)

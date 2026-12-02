@@ -89,7 +89,6 @@ An entity named plan is written in full, component:plan.`,
 		if ended.GetState() != buildv1.Release_STATE_SUCCEEDED {
 			exitCode = 1
 		}
-
 		return nil
 	},
 }

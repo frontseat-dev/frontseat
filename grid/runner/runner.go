@@ -100,7 +100,6 @@ type runner struct {
 	cleanups  time.Duration
 	ending    <-chan struct{}
 	admitOnce sync.Once
-
 	admission *semaphore.Weighted
 	creations creations
 }
@@ -136,7 +135,6 @@ type Config struct {
 // what it answered is removed.
 func Serve(ctx context.Context, config Config) error {
 	r := &runner{worker: config.Worker, host: config.Host, image: config.Image, bb: config.BB, registries: config.Registries, ending: ctx.Done()}
-
 	socket, state := config.Socket, config.State
 	for name, given := range map[string]string{"--socket": socket, "--worker": r.worker, "--worker-host": r.host, "--image": r.image, "--bb": r.bb, "--state": state, "--gateway": config.Gateway, "--identity": config.Identity, "--runtime": config.Runtime} {
 		if given == "" {
