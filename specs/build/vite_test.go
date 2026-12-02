@@ -41,7 +41,7 @@ func TestAPackageIsBuiltByViteAndTestedByVitestEachKeptByWhatItsConfigurationRea
 	// A file neither reads changed, nothing runs again.
 	workspace.write("docs/notes.md", "# Notes\n\nChanged, and read by nothing of the build: "+nonce(spec)+"\n")
 	unrelated := workspace.build(of(viteCompile, viteTest)).succeeded()
-	spec.Expect(unrelated.ranOnAWorker()).To(BeZero(), unrelated.diagnostics())
+	spec.Expect(unrelated.ranOnAWorker()).To(BeZero(), unrelated.ranSince(again))
 
 	// The control: the module above the package, which the configuration
 	// imports, changed, both run again, and the test that holds the

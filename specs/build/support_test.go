@@ -34,6 +34,7 @@ import (
 
 	"bytes"
 	"encoding/hex"
+	repb "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
 	"github.com/frontseat-dev/frontseat/sdk/go"
 	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
 	"github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1/buildv1alpha1connect"
@@ -51,6 +52,11 @@ import (
 	"github.com/frontseat-dev/frontseat/testsupport/testwire"
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
 	statuspb "google.golang.org/genproto/googleapis/rpc/status"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/protobuf/encoding/prototext"
+	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/proto"
 )
 
 // A scenario binds assertions and fixture helpers to one native Go test.
@@ -977,6 +983,201 @@ func (b *Build) passed() int { return int(b.run.GetCounts().GetPassed()) }
 // ranOnAWorker is how many of its actions a worker ran, the rest being
 // answered from what the grid kept.
 func (b *Build) ranOnAWorker() int { return int(b.run.GetCost().GetActionsExecuted()) }
+
+// ranSince says, of each action this build ran on a worker, why it ran
+// though earlier, a build of the same workspace, had it: the same digest,
+// which the grid kept nothing to answer, or what differs of what it is
+// given and runs, read of the grid. Given as a failure's description, it
+// is read only where the failure is.
+func (b *Build) ranSince(earlier *Build) func() string {
+	return func() string {
+		b.scenario.Helper()
+		before := map[string]*buildv1.ActionResult{}
+		for _, result := range earlier.results() {
+			before[result.GetLabel()] = result
+		}
+		conn, err := grpc.NewClient(testgrid.Address(b.scenario.TB), grpc.WithTransportCredentials(insecure.NewCredentials()))
+		if err != nil {
+			return err.Error()
+		}
+		defer conn.Close()
+		cas := repb.NewContentAddressableStorageClient(conn)
+		var out []string
+		for _, result := range b.results() {
+			if result.GetProvenance() != buildv1.Provenance_PROVENANCE_EXECUTED {
+				continue
+			}
+			was, now := before[result.GetLabel()].GetActionDigest(), result.GetActionDigest()
+			switch {
+			case was == nil:
+				out = append(out, fmt.Sprintf("%s ran, and the build before had no such action", result.GetLabel()))
+			case was.GetHash() == now.GetHash():
+				out = append(out, fmt.Sprintf("%s ran at the digest the build before had, %s: the grid answered nothing kept of it (the build before %s)", result.GetLabel(), now.GetHash(), strings.ToLower(strings.TrimPrefix(before[result.GetLabel()].GetProvenance().String(), "PROVENANCE_"))))
+			default:
+				out = append(out, fmt.Sprintf("%s ran at another digest than the build before: %s; %s", result.GetLabel(), strings.Join(actionsDiffer(cas, was, now), "; "), indexed(repb.NewActionCacheClient(conn), was)))
+			}
+		}
+		if len(out) == 0 {
+			return "no action of the build ran on a worker"
+		}
+		return strings.Join(out, "\n")
+	}
+}
+
+// indexed says where the grid's index of an observed action's weak key
+// lists the action the build before ran: what the daemon looks an
+// observed action up by where its exact key differs, the most recent
+// first, of which it tries the first few.
+func indexed(cache repb.ActionCacheClient, was *buildv1.Digest) string {
+	auxiliary := func(digest *repb.Digest, kind string) ([]byte, error) {
+		result, err := cache.GetActionResult(context.Background(), &repb.GetActionResultRequest{ActionDigest: digest})
+		if err != nil {
+			return nil, err
+		}
+		for _, each := range result.GetExecutionMetadata().GetAuxiliaryMetadata() {
+			if strings.HasSuffix(each.GetTypeUrl(), "."+kind) {
+				return each.GetValue(), nil
+			}
+		}
+		return nil, fmt.Errorf("its result holds no %s", kind)
+	}
+	// The digests a message holds in a field, each a Digest.
+	digests := func(message []byte, field protowire.Number) []*repb.Digest {
+		var out []*repb.Digest
+		for len(message) > 0 {
+			number, kind, n := protowire.ConsumeTag(message)
+			if n < 0 {
+				return out
+			}
+			message = message[n:]
+			if kind != protowire.BytesType {
+				n = protowire.ConsumeFieldValue(number, kind, message)
+				if n < 0 {
+					return out
+				}
+				message = message[n:]
+				continue
+			}
+			value, n := protowire.ConsumeBytes(message)
+			if n < 0 {
+				return out
+			}
+			message = message[n:]
+			if number == field {
+				digest := &repb.Digest{}
+				if proto.Unmarshal(value, digest) == nil {
+					out = append(out, digest)
+				}
+			}
+		}
+		return out
+	}
+	reference, err := auxiliary(&repb.Digest{Hash: was.GetHash(), SizeBytes: was.GetSizeBytes()}, "RecordReference")
+	if err != nil {
+		return "what the build before ran is not observed: " + err.Error()
+	}
+	weak := digests(reference, 2)
+	if len(weak) != 1 {
+		return "what the build before ran names no weak key"
+	}
+	index, err := auxiliary(weak[0], "WeakIndex")
+	if err != nil {
+		return "its weak key " + weak[0].GetHash() + " has no index: " + err.Error()
+	}
+	listed := digests(index, 1)
+	for at, digest := range listed {
+		if digest.GetHash() == was.GetHash() {
+			return fmt.Sprintf("the index of its weak key lists %d actions, the build before's %d of them, the most recent first", len(listed), at+1)
+		}
+	}
+	return fmt.Sprintf("the index of its weak key lists %d actions, and not the build before's", len(listed))
+}
+
+// actionsDiffer says what differs of two actions the grid holds: their
+// commands' arguments and environment, their platform, and each file of
+// their input roots.
+func actionsDiffer(cas repb.ContentAddressableStorageClient, was, now *buildv1.Digest) []string {
+	read := func(digest *repb.Digest, into proto.Message) error {
+		got, err := cas.BatchReadBlobs(context.Background(), &repb.BatchReadBlobsRequest{Digests: []*repb.Digest{digest}})
+		if err != nil {
+			return err
+		}
+		if len(got.GetResponses()) != 1 || got.GetResponses()[0].GetStatus().GetCode() != 0 {
+			return fmt.Errorf("the grid holds no %s", digest.GetHash())
+		}
+		return proto.Unmarshal(got.GetResponses()[0].GetData(), into)
+	}
+	type said struct {
+		command string
+		files   map[string]string
+	}
+	of := func(digest *buildv1.Digest) (said, error) {
+		action, command := &repb.Action{}, &repb.Command{}
+		if err := read(&repb.Digest{Hash: digest.GetHash(), SizeBytes: digest.GetSizeBytes()}, action); err != nil {
+			return said{}, err
+		}
+		if err := read(action.GetCommandDigest(), command); err != nil {
+			return said{}, err
+		}
+		files := map[string]string{}
+		var walk func(at string, digest *repb.Digest) error
+		walk = func(at string, digest *repb.Digest) error {
+			directory := &repb.Directory{}
+			if err := read(digest, directory); err != nil {
+				return err
+			}
+			for _, file := range directory.GetFiles() {
+				files[path.Join(at, file.GetName())] = fmt.Sprintf("%s executable:%v", file.GetDigest().GetHash(), file.GetIsExecutable())
+			}
+			for _, link := range directory.GetSymlinks() {
+				files[path.Join(at, link.GetName())] = "-> " + link.GetTarget()
+			}
+			for _, child := range directory.GetDirectories() {
+				if err := walk(path.Join(at, child.GetName()), child.GetDigest()); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		if err := walk("", action.GetInputRootDigest()); err != nil {
+			return said{}, err
+		}
+		action.InputRootDigest = nil
+		action.CommandDigest = nil
+		return said{command: prototext.Format(command) + prototext.Format(action), files: files}, nil
+	}
+	before, err := of(was)
+	if err != nil {
+		return []string{err.Error()}
+	}
+	after, err := of(now)
+	if err != nil {
+		return []string{err.Error()}
+	}
+	var out []string
+	if before.command != after.command {
+		out = append(out, fmt.Sprintf("its command or action differs: was\n%s\nis\n%s", before.command, after.command))
+	}
+	var paths []string
+	for name := range before.files {
+		paths = append(paths, name)
+	}
+	for name := range after.files {
+		if _, held := before.files[name]; !held {
+			paths = append(paths, name)
+		}
+	}
+	sort.Strings(paths)
+	for _, name := range paths {
+		if was, is := before.files[name], after.files[name]; was != is {
+			out = append(out, fmt.Sprintf("%s was %q, is %q", name, was, is))
+		}
+	}
+	if len(out) == 0 {
+		out = append(out, "nothing of what it is given and runs differs")
+	}
+	return out
+}
 
 // profile is the name of the profile it was built with.
 func (b *Build) profile() typev1.Profile { return b.run.GetProfile() }
