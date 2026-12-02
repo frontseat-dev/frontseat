@@ -118,7 +118,10 @@ fn an_image_is_written_to_a_tarball_named_for_its_directory_from_the_root() {
         found[0].actions[0].outputs,
         [Output::required("svc-image.tar")]
     );
-    assert_eq!(found[0].actions[0].inputs, sources(&["jib.yaml", "**"]));
+    assert_eq!(
+        found[0].actions[0].inputs,
+        sources(&["jib.yaml", "**", "!svc-image.tar"])
+    );
     let found = projects(Files::new().with("jib.yaml", layer("static")), &[""]);
     assert_eq!(found[0].name, "image");
     assert_eq!(found[0].actions[0].outputs, [Output::required("image.tar")]);
@@ -577,4 +580,33 @@ fn a_platform_and_a_base_reach_crane_only_in_a_known_form() {
             "{content}"
         );
     }
+}
+
+/// A layer of the image's whole directory reads what the checkout holds
+/// there and not the tarball the image is written to, which a build left
+/// in the checkout may hold: the control, a file beside it, is read.
+#[test]
+fn a_layer_of_the_whole_directory_does_not_read_the_images_own_tarball() {
+    let files = with_build_file(&layer("."))
+        .with("app/app.tar", "left by a build")
+        .with("app/static/index.html", "<p>");
+    let found = projects(files.clone(), &["app"]);
+    let patterns: Vec<String> = found[0].actions[0]
+        .inputs
+        .iter()
+        .filter_map(|input| match &input.kind {
+            Some(frontseat_plugin::wire::input::Kind::Source(pattern)) => Some(pattern.clone()),
+            _ => None,
+        })
+        .collect();
+    let patterns: Vec<&str> = patterns.iter().map(String::as_str).collect();
+    let (_, context) = plugin();
+    let host = TestHost::new(files);
+    let read = context.repository(&host).glob("app", &patterns).unwrap();
+    assert!(
+        read.contains(&"app/static/index.html".to_string()),
+        "{read:?}"
+    );
+    assert!(read.contains(&"app/jib.yaml".to_string()), "{read:?}");
+    assert!(!read.contains(&"app/app.tar".to_string()), "{read:?}");
 }
