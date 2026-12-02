@@ -195,6 +195,17 @@ func word(v uint32) []byte { return []byte{byte(v), byte(v >> 8), byte(v >> 16),
 // from, and the failure as that memory holds it.
 func answering(t *testing.T, code codes.Code, reason string) (instructions, held []byte) {
 	t.Helper()
+	held, err := proto.Marshal(&pluginv1.Reply{Result: &pluginv1.Reply_Error{Error: failure(t, code, reason)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return append([]byte{0x42}, sleb(int64(askedAt)<<32|int64(len(held)))...), held
+}
+
+// failure is the hand-built plugin's failure of a reason, as the
+// contract says one.
+func failure(t *testing.T, code codes.Code, reason string) *statuspb.Status {
+	t.Helper()
 	detail := func(m proto.Message) *anypb.Any {
 		packed, err := anypb.New(m)
 		if err != nil {
@@ -203,17 +214,13 @@ func answering(t *testing.T, code codes.Code, reason string) (instructions, held
 		return packed
 	}
 	rule := "hand/" + strings.ToLower(strings.ReplaceAll(reason, "_", "-"))
-	held, err := proto.Marshal(&pluginv1.Reply{Result: &pluginv1.Reply_Error{Error: &statuspb.Status{
+	return &statuspb.Status{
 		Code: int32(code), Message: "it is not built yet",
 		Details: []*anypb.Any{
 			detail(&errdetails.ErrorInfo{Reason: reason, Domain: "hand.plugins.frontseat.dev"}),
 			detail(&typev1.Diagnostic{RuleId: rule, Message: "it is not built yet"}),
 		},
-	}}})
-	if err != nil {
-		t.Fatal(err)
 	}
-	return append([]byte{0x42}, sleb(int64(askedAt)<<32|int64(len(held)))...), held
 }
 
 // report asks a module Report.

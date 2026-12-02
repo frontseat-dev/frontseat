@@ -22,7 +22,9 @@ type Source interface {
 	// Read returns a file of the repository, and whether it is there.
 	Read(ctx context.Context, path string) ([]byte, bool, error)
 	// Glob returns repository-relative files beneath a literal directory,
-	// matching patterns relative to that directory, sorted.
+	// matching patterns relative to that directory, sorted. The patterns
+	// are the host's: Glob neither changes them nor keeps them once it
+	// returns.
 	Glob(ctx context.Context, directory string, patterns []string) ([]string, error)
 }
 
@@ -177,25 +179,33 @@ type callKey struct{}
 
 // callState is one call's source and what was read from it, the
 // module's function that gives memory, which an answer is written into,
-// and the stacks the module's functions are called on: the call's own
-// (stack), and that of what the host gives the module while it runs
-// (given), which is called while the call's own is in use. What the
-// module asks the host and is answered, and the bytes an answer is
-// written as, are the call's own too, made anew by each import: the
-// module asks one at a time.
+// the stack the call's own functions are called on, and what an import
+// asks and is answered with (own). An import is entered within another
+// where the module's frontseat_alloc reads as it gives room for the
+// other's answer: own is the outermost's alone, and an import within it
+// is given an exchange and a frontseat_alloc of its own, so that nothing
+// the outer one is answering is written over (inImport counts them).
 type callState struct {
-	source Source
-	reads  []Read
-	err    error
-	alloc  api.Function
-	stack  [2]uint64
-	given  [1]uint64
+	source   Source
+	reads    []Read
+	err      error
+	alloc    api.Function
+	stack    [2]uint64
+	inImport int
+	own      exchange
+}
 
+// exchange is what one import asks the host and is answered, the bytes
+// the answer is written as, and the stack the module's frontseat_alloc
+// is called on to give room for them, each made anew by the import that
+// uses it.
+type exchange struct {
 	readRequest  pluginv1.ReadRequest
 	readResponse pluginv1.ReadResponse
 	globRequest  pluginv1.GlobRequest
 	globResponse pluginv1.GlobResponse
 	answer       []byte
+	given        [1]uint64
 }
 
 // readsAtFirst is how many reads a call is given room for when it reads
@@ -219,7 +229,7 @@ var errNoSource = errors.New("the plugin read the repository in a call that is g
 // imports of the module "frontseat".
 func serveImports(ctx context.Context, rt wazero.Runtime) error {
 	b := rt.NewHostModuleBuilder("frontseat")
-	serve := func(name string, request func(*callState) proto.Message, answer func(context.Context, *callState, proto.Message) (proto.Message, error)) {
+	serve := func(name string, request func(*exchange) proto.Message, answer func(context.Context, *callState, *exchange, proto.Message) (proto.Message, error)) {
 		b.NewFunctionBuilder().WithGoModuleFunction(api.GoModuleFunc(func(ctx context.Context, m api.Module, stack []uint64) {
 			ptr, size := uint32(stack[0]), uint32(stack[1])
 			stack[0] = 0
@@ -236,31 +246,37 @@ func serveImports(ctx context.Context, rt wazero.Runtime) error {
 				state.err = errors.New("the plugin asked from outside its memory")
 				return
 			}
-			req := request(state)
-			if state.err = proto.Unmarshal(raw, req); state.err != nil {
-				return
-			}
-			resp, err := answer(ctx, state, req)
-			if err != nil {
-				state.err = err
-				return
-			}
-			out, err := proto.MarshalOptions{}.MarshalAppend(state.answer[:0], resp)
-			if err != nil {
-				state.err = err
-				return
-			}
-			state.answer = out
-			if len(out) == 0 {
-				return
-			}
 			// Looked up once a call, by Call; a module that reads as it
-			// starts, before that, has it looked up here.
-			alloc := state.alloc
+			// starts, before that, has it looked up here, and so does an
+			// import within another, whose frontseat_alloc is running.
+			x, alloc := &state.own, state.alloc
+			state.inImport++
+			defer func() { state.inImport-- }()
+			if state.inImport > 1 {
+				x, alloc = &exchange{}, nil
+			}
 			if alloc == nil {
 				alloc = m.ExportedFunction("frontseat_alloc")
 			}
-			rptr, err := writeInto(ctx, m, alloc, state.given[:], out)
+			req := request(x)
+			if state.err = proto.Unmarshal(raw, req); state.err != nil {
+				return
+			}
+			resp, err := answer(ctx, state, x, req)
+			if err != nil {
+				state.err = err
+				return
+			}
+			out, err := proto.MarshalOptions{}.MarshalAppend(x.answer[:0], resp)
+			if err != nil {
+				state.err = err
+				return
+			}
+			x.answer = out
+			if len(out) == 0 {
+				return
+			}
+			rptr, err := writeInto(ctx, m, alloc, x.given[:], out)
 			if err != nil {
 				state.err = err
 				return
@@ -269,8 +285,8 @@ func serveImports(ctx context.Context, rt wazero.Runtime) error {
 		}), []api.ValueType{api.ValueTypeI32, api.ValueTypeI32}, []api.ValueType{api.ValueTypeI64}).Export(name)
 	}
 
-	serve("read", func(s *callState) proto.Message { return &s.readRequest },
-		func(ctx context.Context, s *callState, m proto.Message) (proto.Message, error) {
+	serve("read", func(x *exchange) proto.Message { return &x.readRequest },
+		func(ctx context.Context, s *callState, x *exchange, m proto.Message) (proto.Message, error) {
 			req := m.(*pluginv1.ReadRequest)
 			most := int(req.GetMostBytes())
 			switch {
@@ -286,7 +302,7 @@ func serveImports(ctx context.Context, rt wazero.Runtime) error {
 			s.record("read", req.GetPath(), content, found)
 			// What is larger than the plugin takes is said to be, and not
 			// copied into the module, whose memory it could fill.
-			answer := &s.readResponse
+			answer := &x.readResponse
 			answer.Reset()
 			if len(content) > most {
 				answer.Found, answer.TooLarge = true, true
@@ -295,8 +311,8 @@ func serveImports(ctx context.Context, rt wazero.Runtime) error {
 			answer.Found, answer.Content = found, content
 			return answer, nil
 		})
-	serve("glob", func(s *callState) proto.Message { return &s.globRequest },
-		func(ctx context.Context, s *callState, m proto.Message) (proto.Message, error) {
+	serve("glob", func(x *exchange) proto.Message { return &x.globRequest },
+		func(ctx context.Context, s *callState, x *exchange, m proto.Message) (proto.Message, error) {
 			req := m.(*pluginv1.GlobRequest)
 			if req.GetDirectory() != "" && !pattern.Local(req.GetDirectory()) {
 				return nil, fmt.Errorf("glob directory %q leaves the repository", req.GetDirectory())
@@ -308,7 +324,7 @@ func serveImports(ctx context.Context, rt wazero.Runtime) error {
 				return nil, err
 			}
 			s.note(globbed(req.GetDirectory(), strings.Join(req.GetPatterns(), between), paths))
-			answer := &s.globResponse
+			answer := &x.globResponse
 			answer.Reset()
 			answer.Paths = paths
 			return answer, nil
