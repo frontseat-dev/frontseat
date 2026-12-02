@@ -271,7 +271,7 @@ func (spec *scenario) attemptingAs(name string, checkout said) (opened, error) {
 		return out, err
 	}
 	// The directory its repository is in is read from what it holds.
-	for _, held := range got.Status.GetStatus().GetRepositories() {
+	for _, held := range got.Described.GetStatus().GetRepositories() {
 		if held.GetRemote() == checkout.remote {
 			out.Repository = held.GetName()
 		}

@@ -50,7 +50,7 @@ func ExampleClient_Open() {
 		return
 	}
 	fmt.Println(opened.Workspace.Name(), opened.Outcome == frontseat.OpenOutcomeCreated)
-	for _, repository := range opened.Status.GetStatus().GetRepositories() {
+	for _, repository := range opened.Described.GetStatus().GetRepositories() {
 		fmt.Println(repository.GetName(), repository.GetRemote())
 	}
 	// Output:

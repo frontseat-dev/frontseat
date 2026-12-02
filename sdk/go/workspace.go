@@ -160,9 +160,9 @@ type OpenResult struct {
 	Workspace *Workspace
 	// Outcome says how it came to be the one opened.
 	Outcome OpenOutcome
-	// Status is the workspace as the control plane last said it was: once
+	// Described is the workspace as the control plane last said it was: once
 	// it could be worked in, or when opening it failed.
-	Status *workspacev1.Workspace
+	Described *workspacev1.Workspace
 }
 
 // Workspaces are the workspaces the control plane keeps for the
@@ -203,7 +203,7 @@ func (c *Client) Open(ctx context.Context, spec WorkspaceSpec) (OpenResult, erro
 		return OpenResult{}, err
 	}
 	first := said.GetWorkspace()
-	opened := OpenResult{Workspace: c.Workspace(first.GetName()), Outcome: OpenOutcomeExisting, Status: first}
+	opened := OpenResult{Workspace: c.Workspace(first.GetName()), Outcome: OpenOutcomeExisting, Described: first}
 	switch state := first.GetStatus().GetState(); {
 	case said.GetCreated():
 		opened.Outcome = OpenOutcomeCreated
@@ -214,8 +214,8 @@ func (c *Client) Open(ctx context.Context, spec WorkspaceSpec) (OpenResult, erro
 	if err != nil {
 		return opened, err
 	}
-	opened.Status = last.GetWorkspace()
-	return opened, ready(first.GetName(), opened.Status)
+	opened.Described = last.GetWorkspace()
+	return opened, ready(first.GetName(), opened.Described)
 }
 
 // Workspace is a workspace the control plane keeps, by its name. Nothing
