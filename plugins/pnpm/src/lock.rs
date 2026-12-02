@@ -404,20 +404,12 @@ importers:
 
   packages/lib: {}
 
-  packages/peer:
-    devDependencies:
-      is-number:
-        specifier: 6.0.0
-        version: 6.0.0
+  packages/peer: {}
 
 packages:
 
   ab@file:vendor/a,b:
     resolution: {directory: 'vendor/a,b', type: directory}
-
-  is-number@6.0.0:
-    resolution: {integrity: sha512-Wu1VHeILBK8KAWJUAiSZQX94GmOE45Rg6/538fKwiloUu21KncEkYGPqob2oSZ5mUT73vLGrHQjKw3KMPwfDzg==}
-    engines: {node: '>=0.10.0'}
 
   is-number@7.0.0:
     resolution: {integrity: sha512-41Cifkg6e8TylSpdtTpeLVMqvSBEVzTttHvERD741+pnZ8ANv0004MRL43QKPDlK9cGvNp6NZWZUBlbGXYxxng==}
