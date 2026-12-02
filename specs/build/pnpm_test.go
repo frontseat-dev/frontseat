@@ -58,16 +58,19 @@ func TestAPnpmWorkspaceIsInstalledOfflineFromTheStoreItsFetchKept(t *testing.T) 
 }
 
 // pnpm / What pnpm copies into an install, from inside the workspace, is
-// given to the install: a workspace package another injects, a directory
-// a package depends on by `file:`, and a tarball, whose integrity the
-// lock holds, which the fetch reads too.
+// given to the install: a workspace package another injects that pnpm
+// copies, and a directory a package depends on by `file:`; and a tarball,
+// whose integrity the lock holds, which the fetch reads too. A workspace
+// package injected that pnpm dedupes to a link is linked, and given whole
+// to no action.
 func TestWhatPnpmCopiesIntoAnInstallIsGivenToIt(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
 
-	// app injects lib, a workspace package that depends on is-number 6,
-	// and depends on vendor/tool, a directory, and on
-	// vendor/thing-1.0.0.tgz, a tarball, each by `file:`, as pnpm 11
+	// app injects lib and peer and depends on is-number 7: pnpm links lib,
+	// whose dependencies are its own, and copies peer, whose peer
+	// is-number is app's; and app depends on vendor/tool, a directory, and
+	// on vendor/thing-1.0.0.tgz, a tarball, each by `file:`, as pnpm 11
 	// wrote its lock.
 	workspace := spec.pnpmWorkspace("pnpm-copied", "pnpm: {}")
 	const fetch, install = "//:pnpm.fetch", "//:pnpm.install"
@@ -76,17 +79,19 @@ func TestWhatPnpmCopiesIntoAnInstallIsGivenToIt(t *testing.T) {
 
 	// A file of what is copied, changed by a word no build saw, installs
 	// again, and the fetch is not run again for it.
-	for _, file := range []string{"packages/lib/index.js", "vendor/tool/index.js"} {
+	for _, file := range []string{"packages/peer/index.js", "vendor/tool/index.js"} {
 		workspace.appends(file, "// "+nonce(spec)+"\n")
 		again := workspace.build(of(install))
 		spec.Expect(again.outcome()).To(Equal("SUCCESS"), again.diagnostics())
 		spec.Expect(again.cameFrom(install)).To(Equal("executed"), file)
 		spec.Expect(again.cameFrom(fetch)).NotTo(Equal("executed"), file)
 	}
-	// The control: a file of a package nothing copies, changed, installs
-	// nothing again.
-	workspace.appends("packages/app/index.js", "// "+nonce(spec)+"\n")
-	spec.Expect(workspace.build(of(install)).cameFrom(install)).NotTo(Equal("executed"))
+	// The control: a file of a package nothing copies, the one pnpm links
+	// though it is injected among them, changed, installs nothing again.
+	for _, file := range []string{"packages/lib/index.js", "packages/app/index.js"} {
+		workspace.appends(file, "// "+nonce(spec)+"\n")
+		spec.Expect(workspace.build(of(install)).cameFrom(install)).NotTo(Equal("executed"), file)
+	}
 
 	// A tarball that is not what the lock holds is refused by pnpm, which
 	// checks it by its integrity as it fetches.

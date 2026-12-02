@@ -76,16 +76,20 @@ held: a hook may make what the install leaves differ from what the
 lock says, as any of the checkout's own code may.
 
 What pnpm copies into the install, from beneath the workspace's root,
-the install is given whole: every file of a workspace package another
-injects (`dependenciesMeta`, `injected: true`) and of a directory a
-package depends on by `file:`. pnpm copies what is there and says
-nothing of what is not, so a file left out would be missing from the
-install with nothing failed; the fetch is given none of them, since pnpm
-fetches nothing for one, and a package linked and not injected is given
-whole to neither, pnpm linking it where it is. A tarball a package
-depends on by `file:` is given to both, which check it by the integrity
-the lock holds: one that is not what the lock says fails the fetch
-(`ERR_PNPM_TARBALL_INTEGRITY`).
+the install is given whole: every file of a directory the lock resolves
+as one (`{directory: …, type: directory}`), a directory a package
+depends on by `file:` and a workspace package another injects
+(`dependenciesMeta`, `injected: true`) that pnpm copies, as it does
+where the injected package's peers are its importer's
+(`file:packages/lib(…)`). pnpm copies what is there and says nothing of
+what is not, so a file left out would be missing from the install with
+nothing failed; the fetch is given none of them, since pnpm fetches
+nothing for one. A workspace package pnpm links is given whole to
+neither: one not injected, and one injected that pnpm dedupes to a link
+(`dedupe-injected-deps`, on by default), written `link:` beside
+`injected: true`. A tarball a package depends on by `file:` is given to
+both, which check it by the integrity the lock holds: one that is not
+what the lock says fails the fetch (`ERR_PNPM_TARBALL_INTEGRITY`).
 
 Both outputs of each action are optional: pnpm writes no store and no
 `node_modules` where there is nothing to install.
