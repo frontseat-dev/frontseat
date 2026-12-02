@@ -74,8 +74,9 @@ impl Action {
 
     /// The action of a name and kind that `plugin` knows is the
     /// project's and cannot serve, saying why as a call's failure says it:
-    /// a run asked for it ends it errored, saying `why`, and runs the rest.
-    /// It says nothing more, which the host holds it to.
+    /// a run asked for it fails it, running nothing of it and saying `why`,
+    /// as a build that failed and never as a test that failed, and runs the
+    /// rest. It says nothing more, which the host holds it to.
     #[must_use]
     pub fn refused(
         name: impl Into<String>,

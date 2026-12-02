@@ -1810,9 +1810,11 @@ type Action struct {
 	// the tests of a project run by a framework the plugin does not run. A
 	// refused action is a build, a test, a check or a package, and says its
 	// name, its kind and nothing else; one that says anything more is
-	// refused by the host. A run asked for it ends it errored, saying the
-	// refusal, and runs the rest of what it was asked for: one refusal
-	// fails the action refused, not the analysis of every project.
+	// refused by the host. A run asked for it fails it, running nothing of
+	// it and saying the refusal, and runs the rest of what it was asked
+	// for: one refusal fails the action refused, not the analysis of every
+	// project. A refused test runs no test, and the run that fails it is a
+	// build that failed, not tests that failed.
 	Refusal       *status.Status `protobuf:"bytes,17,opt,name=refusal,proto3" json:"refusal,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

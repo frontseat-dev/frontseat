@@ -931,7 +931,9 @@ func (r *run) planned(actions, asked []plan.Action) {
 			action.Needs = append(action.Needs, need.String())
 		}
 		planned.Actions = append(planned.Actions, action)
-		if a.IsTest() {
+		// A test its plugin refuses runs no test: that it failed is a
+		// build that failed.
+		if a.IsTest() && !a.IsRefused() {
 			r.tests[label] = true
 		}
 	}
