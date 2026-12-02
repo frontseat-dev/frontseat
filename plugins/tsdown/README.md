@@ -59,7 +59,10 @@ An evaluation that leaves no list of the directories its tool writes is
 refused as `invalid-evaluation`. Refused `UNIMPLEMENTED` by name: an
 output directory out of the package, the package's own directory or one in
 its `node_modules`, where nothing tsdown leaves would be kept
-(`output-outside-not-served`); a build script that is more than one tsdown
+(`output-outside-not-served`); a package whose tsdown writes its exports
+(`exports` in its configuration, `--exports`), which tsdown writes over
+the `package.json` it reads, a source no action may write
+(`rewrite-not-served`); a build script that is more than one tsdown
 command, or holds what the shell reads otherwise than as words
 (`build-script-not-served`); a `prebuild` or `postbuild` hook
 (`build-hooks-not-served`); a build script that watches (`-w`, `--watch`,

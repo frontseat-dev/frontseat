@@ -21,15 +21,17 @@ const EVALUATED: &str = ".frontseat-tsdown.json";
 /// script's arguments set of where it writes (its second argument, as
 /// the CLI gives its flags, where it is given any), stopped once each configuration is resolved
 /// and before anything is cleaned, bundled or run: a plugin of its own
-/// says where each resolved configuration writes, and stands its hooks
+/// says where each resolved configuration writes, and which package.json
+/// it writes the package's exports over (`exports`), and stands its hooks
 /// in for the configuration's, which only a build runs.
 const RESOLVE: &str = "const {build} = await import(\"tsdown\"); \
 const stop = new Error(\"frontseat: resolved\"); \
 const outDirs = []; \
-const plugin = {name: \"frontseat-resolved\", tsdownConfigResolved(config) { outDirs.push(config.outDir); config.hooks = {\"build:prepare\": () => { throw stop; }}; }}; \
+const rewrites = []; \
+const plugin = {name: \"frontseat-resolved\", tsdownConfigResolved(config) { outDirs.push(config.outDir); if (config.exports) rewrites.push(config.pkg.packageJsonPath); config.hooks = {\"build:prepare\": () => { throw stop; }}; }}; \
 try { await build({...JSON.parse(process.argv[2] ?? \"{}\"), logLevel: \"silent\", plugins: [plugin]}); } \
 catch (error) { if (error !== stop) throw error; } \
-await (await import(\"node:fs/promises\")).writeFile(process.argv[1], JSON.stringify({outDirs}));";
+await (await import(\"node:fs/promises\")).writeFile(process.argv[1], JSON.stringify({outDirs, rewrites}));";
 
 const HELP: &str = "Write the build script as one tsdown command, with no shell operator or expansion, and what tsdown builds in its configuration or by tsdown's options.";
 
@@ -229,9 +231,15 @@ mod tests {
     /// What the plugin plans of the package of `files`, its evaluation
     /// having said tsdown writes into each of `out_dirs`, at the root /r.
     fn planned(files: Files, out_dirs: &str) -> Answer<frontseat_plugin::wire::PlanResponse> {
+        evaluated(files, &format!(r#"{{"outDirs":{out_dirs}}}"#))
+    }
+
+    /// What the plugin plans of the package of `files`, its evaluation
+    /// having left `said`, at the root /r.
+    fn evaluated(files: Files, said: &str) -> Answer<frontseat_plugin::wire::PlanResponse> {
         let plugin = TestPlugin::new(crate::served());
         let context = plugin.context(Profile::Development).root("/r");
-        let said = format!(r#"{{"outDirs":{out_dirs}}}"#).into_bytes();
+        let said = said.as_bytes().to_vec();
         plugin.plan(
             &TestHost::new(files),
             &context,
@@ -431,5 +439,33 @@ mod tests {
         ] {
             planned(files(), out_dirs).refused("output-outside-not-served");
         }
+    }
+
+    /// A package whose tsdown writes its exports, as its configuration
+    /// or its build script says (`exports`, `--exports`), is refused by
+    /// name, since tsdown writes them over its package.json, a source
+    /// that an action of the package's may not write: the evaluation says
+    /// what tsdown writes over, and the plan refuses it; the controls:
+    /// a configuration that writes none is compiled, and the build
+    /// script's `--exports` is given tsdown's build as its configuration.
+    #[test]
+    fn a_package_whose_tsdown_writes_its_exports_is_refused_by_name() {
+        let files = || {
+            Files::new()
+                .with("app/package.json", PACKAGE)
+                .with("app/tsdown.config.ts", "export default {exports: true}")
+        };
+        let found = analyzed(&files()).projects();
+        let program = &found[0].actions[0].command.as_ref().unwrap().arguments[3];
+        assert!(program.contains("rewrites.push(config.pkg.packageJsonPath)"));
+        evaluated(
+            files(),
+            r#"{"outDirs":["/r/app/dist"],"rewrites":["/r/app/package.json"]}"#,
+        )
+        .refused("rewrite-not-served");
+        evaluated(files(), r#"{"outDirs":["/r/app/dist"],"rewrites":[]}"#).answered();
+        let found = analyzed(&scripted("tsdown --exports")).projects();
+        let arguments = &found[0].actions[0].command.as_ref().unwrap().arguments;
+        assert_eq!(arguments[5..].join(""), r#"{"exports":true}"#);
     }
 }
