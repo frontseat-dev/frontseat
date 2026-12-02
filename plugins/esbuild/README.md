@@ -43,12 +43,14 @@ in `.config/`): what a tool would read there it does not find.
 ## What it keeps
 
 The directory the command's `--outdir` names, or the directory of the file
-its `--outfile` names (that file alone where it is at the package's root),
-the last of them where several are written, is a required output: esbuild
-writes there what it bundles beside its source maps and styles. A command
-that names neither writes to standard output, which is what it printed;
-one that writes out of the package, or into its `node_modules`, writes
-what is not kept, and passes or fails as esbuild does.
+its `--outfile` names, the last of them where several are written, is a
+required output: esbuild writes there what it bundles beside its source
+maps and styles. Where the file is at the package's root, it is required,
+and what esbuild writes beside it (`<file>.map`, `<file>.LEGAL.txt`,
+`<name>.css`, `<name>.css.map`) is kept where it is written. The file
+`--metafile` names is required too, where it is in no directory kept. A
+command that names none of them writes to standard output, which is what
+it printed.
 
 ## What is refused
 
@@ -58,7 +60,10 @@ esbuild command, or holds what the shell reads otherwise than as words
 may write elsewhere than its options say: a quoted `--define` among it (`build-script-not-served`); a
 `prebuild` or `postbuild` hook, which npm runs around it
 (`build-hooks-not-served`); and `--watch`, `--serve` or `--servedir`, a
-build that never ends (`watch-not-served`). The compile requires the
+build that never ends (`watch-not-served`); and an `--outdir`,
+`--outfile` or `--metafile` out of the package, at its own directory or in
+its `node_modules`, where nothing esbuild leaves would be kept
+(`output-outside-not-served`). The compile requires the
 package's own installation at its own root (`missing-installation`); a
 `packageManager` that names another manager than npm is refused as for
 Jest (`package-manager-not-served`).
