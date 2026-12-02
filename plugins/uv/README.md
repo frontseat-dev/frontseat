@@ -21,10 +21,10 @@ every platform, as the worker installs it without asking a registry.
 A workspace is a directory whose `pyproject.toml` has a `uv.lock` beside
 it. Its projects are the ones the lock takes from the checkout (an
 editable, a directory or a virtual project); they are no projects of
-their own. A `pyproject.toml` with a `[project]` that no lock serves,
-none beside it and the nearest above not naming it, is refused
-(`invalid-lock`); one with no `[project]`, which only configures tools, is
-no project. The actions of a workspace in `py/` are:
+their own. A `pyproject.toml` that no `uv.lock` is beside is no project
+of uv's: a member of a workspace above, one another tool builds, a
+fixture, a member a workspace excludes. It is left alone, as is
+everything beneath `node_modules` and `.venv`. The actions of a workspace in `py/` are:
 
 | Action | What it does |
 |---|---|

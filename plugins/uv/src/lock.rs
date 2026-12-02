@@ -89,7 +89,7 @@ pub(super) fn members(repo: &Repository, root: &str) -> Result<Option<Vec<Member
         if let Some((directory, built)) = local {
             // A project beyond the workspace's root is read from where no
             // action of the workspace is given it.
-            let Some(directory) = resolve("", directory).filter(|d| !d.starts_with("..")) else {
+            let Some(directory) = resolve("", directory) else {
                 return Err(not_served(
                     &path,
                     &package.name,
