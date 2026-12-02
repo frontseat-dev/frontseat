@@ -37,12 +37,13 @@ const EVALUATED: &str = ".frontseat-vite.json";
 /// build runs Vite (its second argument, `declared`), whose build fails
 /// as that build does. The mode the build gives `vite build`, its third
 /// argument, is the mode the configuration is resolved in, as `vite
-/// build --mode` resolves it; `production` where none is given.
+/// build --mode` resolves it, read as cac's mri reads it: a number where
+/// `+word` is one (`0123` is 123); `production` where none is given.
 const RESOLVE: &str = "const {resolveConfig} = await import(\"vite\"); \
 const {resolve} = await import(\"node:path\"); \
 const {existsSync} = await import(\"node:fs\"); \
 const declared = process.argv[2] === \"declared\"; \
-const mode = process.argv[3]; \
+const given = process.argv[3]; const mode = given !== undefined && Number.isFinite(+given) ? +given : given; \
 let custom = false; \
 const seen = {name: \"frontseat-builder\", enforce: \"post\", config(user) { custom = typeof user.builder?.buildApp === \"function\"; }}; \
 const config = await resolveConfig({plugins: [seen], mode}, \"build\", \"production\", \"production\"); \
@@ -123,10 +124,7 @@ fn vite_build(
                 ("c" | "config", _) => return Err(unread("--config")),
                 ("app", cli::Given::Flag(true)) => return Err(unread("--app")),
                 ("m" | "mode", cli::Given::Word(word))
-                    if mode.is_none()
-                        && !word.contains('$')
-                        && !word.starts_with('~')
-                        && (!cli::numeric(word) || cli::canonical(word)) =>
+                    if mode.is_none() && !word.contains('$') && !word.starts_with('~') =>
                 {
                     mode = Some(*word);
                 }
@@ -788,44 +786,40 @@ mod tests {
     }
 
     /// A root that is the package's own directory (`.`, `./`) is the
-    /// root Vite builds where none is named, and is built; a mode that
-    /// cac's mri reads as a number written otherwise than JavaScript
-    /// writes that number (`--mode 0123`, which Vite is given as 123;
-    /// `1e21`, written `1e+21`) is refused by name, and one written as it
-    /// is (`--mode 2024`, `1.5`, `1e+21`) is built, and so is help or the version, which
-    /// cac prints in place of running a command, each by what it is. The
-    /// controls: a root elsewhere, refused, and a mode of other words.
+    /// root Vite builds where none is named, and is built; a mode is
+    /// handed to the evaluation as written, which reads it as cac's mri
+    /// does, a number where `+word` is one (`-m 0123` is 123), so that
+    /// the configuration is resolved in the mode the build gives Vite;
+    /// help, or the version, which cac prints in place of running a
+    /// command, is refused by what it is. The control: a root elsewhere,
+    /// refused.
     #[test]
     fn a_root_of_the_package_itself_is_built_and_what_cac_reads_otherwise_is_refused() {
-        for build in [
-            "vite build .",
-            "vite build ./",
-            "vite build . --mode v1",
-            "vite build --mode 2024",
-            "vite build -m 0",
-            "vite build --mode 1.5",
-            "vite build --mode 0.000001",
-            "vite build --mode 1e-7",
-            "vite build --mode 1e+21",
-            "vite build --mode 100000000000000000000",
-            "vite -v build",
-        ] {
+        for build in ["vite build .", "vite build ./", "vite -v build"] {
             analyze(build).answered();
         }
+        for mode in ["v1", "2024", "0", "0123", "1e3", "0x10", ".5", "1e21"] {
+            let projects = analyze(&format!("vite build -m {mode}")).projects();
+            let evaluate = &projects[0].actions[0];
+            assert_eq!(
+                evaluate
+                    .command
+                    .as_ref()
+                    .unwrap()
+                    .arguments
+                    .last()
+                    .map(String::as_str),
+                Some(mode),
+                "handed as written"
+            );
+        }
+        assert!(super::RESOLVE.contains(
+            "const given = process.argv[3]; const mode = given !== undefined && Number.isFinite(+given) ? +given : given;"
+        ));
         for (build, option) in [
             ("vite build sub", "sub"),
             ("vite build ..", ".."),
-            ("vite build --mode 0123", "--mode"),
-            ("vite build --mode=1e3", "--mode"),
-            ("vite build -m 0x10", "--mode"),
-            ("vite build --mode .5", "--mode"),
-            ("vite build --mode 1.50", "--mode"),
-            ("vite build --mode 1e21", "--mode"),
-            ("vite build --mode 1000000000000000000000", "--mode"),
-            ("vite build --mode 0.0000001", "--mode"),
-            ("vite build --mode 123456789012345678", "--mode"),
             ("vite build --mode=", "--mode"),
-            ("vite build --mode +5", "--mode"),
             ("vite --help=x build", "--help"),
             ("vite build -h", "--help"),
             ("vite --version=x build", "--version"),

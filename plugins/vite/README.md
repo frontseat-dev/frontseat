@@ -108,11 +108,9 @@ an option Vite reads by a name the build's readers do not (`--out-dir`);
 an option that changes what it writes as no path says: another
 configuration (`-c`, `--config`), every environment (`--app`), two modes
 (`-m`, `--mode`, a `vite build` that names none building in production;
-one is the evaluation's, as `vite build --mode` resolves it), a mode or
-an `--outDir` the shell expands, a mode cac reads as a number written
-otherwise than JavaScript writes that number, which Vite is given in its
-place (`--mode 0123` is 123, `1e21` is `1e+21`; `--mode 2024` and `1.5`
-are built), or a server entry (`--ssr`) where no
+one is the evaluation's, as `vite build --mode` resolves it, and read as
+cac reads it, a number where it is one: `--mode 0123` is 123 to both), a
+mode or an `--outDir` the shell expands, or a server entry (`--ssr`) where no
 `--outDir` says where it is written (`build-arguments-not-served`); a `pretest` or `posttest` hook, which npm
 runs around the test script (`test-hooks-not-served`); a test script that
 runs more than one vitest command, an operator or a redirection among it

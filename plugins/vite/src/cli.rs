@@ -198,97 +198,6 @@ pub(crate) fn camelcase(name: &str) -> String {
     out
 }
 
-/// Whether a value cac's mri reads as a number is written as JavaScript
-/// writes that number (`String(+val) === val`), so that Vite, given the
-/// number, reads what was written: `2024`, `1.5`, `1e+21`; not `0123`,
-/// `1e21` or `0x10`.
-pub(crate) fn canonical(value: &str) -> bool {
-    value
-        .parse::<f64>()
-        .is_ok_and(|number| number.is_finite() && written(number) == value)
-}
-
-/// A finite number as JavaScript writes it (ECMAScript, Number::toString
-/// with radix 10): the shortest digits that read back as it, in plain
-/// notation for an exponent from -7 to 20 and in exponent form, `e+21`
-/// or `e-7`, beyond.
-fn written(number: f64) -> String {
-    if number == 0.0 {
-        return "0".into();
-    }
-    let sign = if number < 0.0 { "-" } else { "" };
-    // Rust writes the shortest digits that read back as the number.
-    let scientific = format!("{:e}", number.abs());
-    let (mantissa, exponent) = scientific.split_once('e').unwrap_or((&scientific, "0"));
-    let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
-    let k = i64::try_from(digits.len()).unwrap_or(i64::MAX);
-    let n = exponent.parse::<i64>().unwrap_or_default() + 1;
-    let zeros = |many: i64| "0".repeat(usize::try_from(many).unwrap_or_default());
-    let body = if k <= n && n <= 21 {
-        format!("{digits}{}", zeros(n - k))
-    } else if 0 < n && n <= 21 {
-        let (whole, fraction) = digits.split_at(usize::try_from(n).unwrap_or_default());
-        format!("{whole}.{fraction}")
-    } else if -6 < n && n <= 0 {
-        format!("0.{}{digits}", zeros(-n))
-    } else {
-        let power = n - 1;
-        let sign = if power < 0 { "-" } else { "+" };
-        let (first, rest) = digits.split_at(1);
-        let point = if rest.is_empty() {
-            String::new()
-        } else {
-            format!(".{rest}")
-        };
-        format!("{first}{point}e{sign}{}", power.abs())
-    };
-    format!("{sign}{body}")
-}
-
-/// Whether cac's mri reads a value as a number (`Number.isFinite(+val)`),
-/// which Vite is then given in its place: JavaScript's reading of a
-/// string as a number, of which none but a decimal, `0x`, `0o` or `0b`
-/// literal, or no word at all, is finite.
-pub(crate) fn numeric(value: &str) -> bool {
-    let value = value.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
-    if value.is_empty() {
-        return true;
-    }
-    for (prefix, radix) in [("0x", 16), ("0o", 8), ("0b", 2)] {
-        if let Some(digits) = value
-            .get(..2)
-            .filter(|head| head.eq_ignore_ascii_case(prefix))
-            .and_then(|_| value.get(2..))
-        {
-            return !digits.is_empty()
-                && digits.chars().all(|c| c.is_digit(radix))
-                && digits
-                    .chars()
-                    .try_fold(0f64, |n, c| {
-                        let n = n * f64::from(radix) + f64::from(c.to_digit(radix)?);
-                        n.is_finite().then_some(n)
-                    })
-                    .is_some();
-        }
-    }
-    let unsigned = value.strip_prefix(['+', '-']).unwrap_or(value);
-    let (mantissa, exponent) = unsigned
-        .split_once(['e', 'E'])
-        .map_or((unsigned, None), |(mantissa, exponent)| {
-            (mantissa, Some(exponent))
-        });
-    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
-    let digits = |part: &str| part.chars().all(|c| c.is_ascii_digit());
-    let decimal = (!whole.is_empty() || !fraction.is_empty())
-        && digits(whole)
-        && digits(fraction)
-        && exponent.is_none_or(|exponent| {
-            let exponent = exponent.strip_prefix(['+', '-']).unwrap_or(exponent);
-            !exponent.is_empty() && digits(exponent)
-        });
-    decimal && value.parse::<f64>().is_ok_and(f64::is_finite)
-}
-
 #[cfg(test)]
 mod tests {
     use super::{camelcase, read, Given, Vite};
@@ -409,18 +318,5 @@ mod tests {
         // `b` that ends one match begins no other.
         assert_eq!(camelcase("a-b-c"), "aB-c");
         assert_eq!(camelcase("out-dir-x"), "outDirX");
-        for (number, said) in [
-            (2024.0, "2024"),
-            (1.5, "1.5"),
-            (1e21, "1e+21"),
-            (1e20, "100000000000000000000"),
-            (1e-7, "1e-7"),
-            (0.000_001, "0.000001"),
-            (123.456e30, "1.23456e+32"),
-            (0.1 + 0.2, "0.30000000000000004"),
-            (-5.0, "-5"),
-        ] {
-            assert_eq!(super::written(number), said);
-        }
     }
 }
