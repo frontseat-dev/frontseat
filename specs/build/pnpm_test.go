@@ -13,8 +13,11 @@ func TestAPnpmWorkspaceIsInstalledOfflineFromTheStoreItsFetchKept(t *testing.T) 
 	spec := newScenario(t)
 
 	// A pnpm workspace at the repository's root, of no name, and two
-	// packages, as pnpm 10 wrote its lock: app links lib and depends on
-	// is-number 7, lib on is-number 6.
+	// packages, as pnpm 11 wrote its lock: app links lib and depends on
+	// is-number 7, lib on is-number 6. is-number 7 is patched by a patch
+	// beside no patches/ (fixes/), which the fetch and the install read,
+	// and the workspace's .pnpmfile.cjs, whose checksum the lock holds,
+	// is loaded by the install and never by the networked fetch.
 	workspace := spec.pnpmWorkspace("pnpm: {}")
 	var named []string
 	for _, project := range workspace.projects() {

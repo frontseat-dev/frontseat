@@ -8,6 +8,9 @@
 use frontseat_plugin::prelude::*;
 use frontseat_plugin::repository::resolve;
 
+/// Where npm's registry serves a package's tarball.
+const REGISTRY: &str = "https://registry.npmjs.org/";
+
 const HELP: &str = "Lock every dependency with `pnpm install` of pnpm 9 or later: packages of npm's registry, each with its integrity, and the workspace's own packages beneath its root.";
 
 /// The directories of the workspace's packages the lock installs, each
@@ -128,6 +131,9 @@ fn checked(path: &str, line: i32, resolution: &str) -> Result<(), Error> {
         let (name, value) = field.split_once(':').unwrap_or((field, ""));
         match name.trim() {
             "integrity" => integrity = Some(value.trim()),
+            // A package npm's registry serves from a tarball of its own,
+            // which pnpm names beside its integrity; checked as any other.
+            "tarball" if value.trim().starts_with(REGISTRY) => {}
             _ => {
                 return Err(not_served(
                     path,
@@ -272,6 +278,29 @@ snapshots:
                 "{to}"
             );
             assert!(!refused.message.contains("secret"), "{refused:?}");
+        }
+        // A package npm's registry serves from a tarball of its own, over
+        // https, is checked by its integrity as any other; one anywhere
+        // else, or over another scheme, is refused.
+        let tarball = |at: &str| {
+            LOCK.replacen(
+                integrity,
+                &format!("{{integrity: sha512-41Cifkg6e8TylSpdtTpeLVMqvSBEVzTttHvERD741+pnZ8ANv0004MRL43QKPDlK9cGvNp6NZWZUBlbGXYxxng==, tarball: {at}}}"),
+                1,
+            )
+        };
+        super::importers(
+            "pnpm-lock.yaml",
+            &tarball("https://registry.npmjs.org/is-number/-/is-number-7.0.0.tgz"),
+        )
+        .expect("a tarball of npm's registry");
+        for at in [
+            "http://registry.npmjs.org/is-number/-/is-number-7.0.0.tgz",
+            "https://example.com/is-number-7.0.0.tgz",
+        ] {
+            let refused = super::importers("pnpm-lock.yaml", &tarball(at)).expect_err(at);
+            assert_eq!(refused.reason, "resolution-not-served");
+            assert!(!refused.message.contains("example"), "{refused:?}");
         }
         let unresolved = LOCK.replacen(&format!("    resolution: {integrity}\n"), "", 1);
         assert_eq!(

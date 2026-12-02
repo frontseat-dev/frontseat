@@ -68,6 +68,7 @@ mod tests {
             [
                 "pnpm",
                 "fetch",
+                "--ignore-pnpmfile",
                 "--store-dir",
                 ".pnpm-store",
                 "--cache-dir",
@@ -121,7 +122,6 @@ mod tests {
             [
                 "package.json",
                 "pnpm-lock.yaml",
-                "patches/**",
                 "pnpm-workspace.yaml",
                 "packages/app/package.json",
                 "packages/lib/package.json"
@@ -241,5 +241,177 @@ mod tests {
             r#"{"name":"portal","packageManager":"pnpm@11.29.0"}"#,
         );
         analyzed(named, &["js"]).answered();
+    }
+
+    /// What pnpm reads beyond the manifests, the lock and its settings is
+    /// given to the action that reads it: the patches its
+    /// `patchedDependencies` name, wherever they are, in
+    /// `pnpm-workspace.yaml` or the root's `"pnpm"` (pnpm 9 and 10), to
+    /// both, since the fetch reads them; an `.npmrc` that says nothing
+    /// unserved to both; a pnpmfile (`.pnpmfile.cjs`, `.pnpmfile.mjs`, or
+    /// the one its `pnpmfile` setting names) to the install alone, since
+    /// the fetch is told not to run it with the network. A patch beyond
+    /// the workspace's root is refused by name. The control: a workspace
+    /// that names none reads none.
+    #[test]
+    fn what_pnpm_reads_beyond_its_manifests_is_given_to_the_action_that_reads_it() {
+        let read = |files: Files| {
+            let project = &analyzed(files, &["js"]).projects()[0];
+            let (fetch, install) = fetch_and_install(project);
+            let fetched: Vec<String> = sources(fetch).into_iter().map(String::from).collect();
+            let installed: Vec<String> = sources(install).into_iter().map(String::from).collect();
+            (
+                fetch.command.as_ref().unwrap().arguments.clone(),
+                fetched,
+                installed,
+            )
+        };
+        let settings = "packages:\n  - packages/*\n";
+        let patched = workspace()
+            .with(
+                "js/pnpm-workspace.yaml",
+                format!(
+                    "{settings}patchedDependencies:\n  is-number@7.0.0: fixes/is-number.patch\n"
+                ),
+            )
+            .with("js/fixes/is-number.patch", "");
+        let (arguments, fetched, installed) = read(patched);
+        assert!(
+            arguments.contains(&"--ignore-pnpmfile".to_string()),
+            "{arguments:?}"
+        );
+        for read in [&fetched, &installed] {
+            assert!(
+                read.contains(&"fixes/is-number.patch".to_string()),
+                "{read:?}"
+            );
+            assert!(!read.contains(&"patches/**".to_string()), "{read:?}");
+        }
+        let in_package = workspace()
+            .with("js/package.json", r#"{"name":"portal","pnpm":{"patchedDependencies":{"is-number@7.0.0":"fixes/is-number.patch"}}}"#);
+        assert!(read(in_package)
+            .1
+            .contains(&"fixes/is-number.patch".to_string()));
+        for (files, pnpmfile) in [
+            (
+                workspace().with("js/.pnpmfile.cjs", "module.exports = {}\n"),
+                ".pnpmfile.cjs",
+            ),
+            (
+                workspace().with("js/.pnpmfile.mjs", "export const hooks = {}\n"),
+                ".pnpmfile.mjs",
+            ),
+            (
+                workspace().with(
+                    "js/pnpm-workspace.yaml",
+                    format!("{settings}pnpmfile: config/hooks.cjs\n"),
+                ),
+                "config/hooks.cjs",
+            ),
+        ] {
+            let (_, fetched, installed) = read(files);
+            assert!(installed.contains(&pnpmfile.to_string()), "{installed:?}");
+            assert!(!fetched.contains(&pnpmfile.to_string()), "{fetched:?}");
+        }
+        let (_, fetched, installed) =
+            read(workspace().with("js/.npmrc", "auto-install-peers=false\n"));
+        assert!(
+            fetched.contains(&".npmrc".to_string()) && installed.contains(&".npmrc".to_string())
+        );
+        let (_, fetched, _) = read(workspace());
+        assert_eq!(
+            fetched,
+            [
+                "package.json",
+                "pnpm-lock.yaml",
+                "pnpm-workspace.yaml",
+                "packages/app/package.json",
+                "packages/lib/package.json"
+            ]
+        );
+        let beyond = workspace().with(
+            "js/pnpm-workspace.yaml",
+            format!("{settings}patchedDependencies:\n  is-number@7.0.0: ../is-number.patch\n"),
+        );
+        analyzed(beyond, &["js"]).refused("files-beyond-workspace-not-served");
+    }
+
+    /// Each setting of pnpm-workspace.yaml, and of an .npmrc, that says
+    /// where pnpm fetches from or how, or puts the store or what it
+    /// installs elsewhere than the actions keep, is refused by name: a
+    /// Plug'n'Play install and the global virtual store among them. The
+    /// controls: a hoisted install, the global virtual store off, every
+    /// build allowed, and an .npmrc that says how pnpm resolves.
+    #[test]
+    fn each_setting_that_moves_what_pnpm_fetches_or_installs_is_refused_by_name() {
+        let settings = |more: &str| {
+            workspace().with(
+                "js/pnpm-workspace.yaml",
+                format!("packages:\n  - packages/*\n{more}\n"),
+            )
+        };
+        for setting in [
+            "registry: https://example.com/",
+            "registries: {}",
+            "httpProxy: http://example.com",
+            "httpsProxy: http://example.com",
+            "noProxy: example.com",
+            "ca: x",
+            "cafile: x",
+            "cert: x",
+            "key: x",
+            "strictSsl: false",
+            "storeDir: /tmp/store",
+            "virtualStoreDir: x",
+            "modulesDir: x",
+            "cacheDir: x",
+            "nodeLinker: pnp",
+            "enableGlobalVirtualStore: true",
+        ] {
+            let refused = analyzed(settings(setting), &["js"]).refused("settings-not-served");
+            assert!(!refused.message.contains("example"), "{refused:?}");
+        }
+        for setting in [
+            "nodeLinker: hoisted",
+            "enableGlobalVirtualStore: false",
+            "dangerouslyAllowAllBuilds: true",
+        ] {
+            analyzed(settings(setting), &["js"]).answered();
+        }
+        for npmrc in [
+            "registry=https://example.com/\n",
+            "@scope:registry=https://example.com/\n",
+            "//registry.npmjs.org/:_authToken=${TOKEN}\n",
+            "_auth=x\n",
+            "https-proxy=http://example.com\n",
+            "strict-ssl=false\n",
+            "store-dir=/tmp/store\n",
+            "node-linker=pnp\n",
+            "enable-global-virtual-store=true\n",
+            "pnpmfile=config/hooks.cjs\n",
+        ] {
+            let refused =
+                analyzed(workspace().with("js/.npmrc", npmrc), &["js"]).refused("npmrc-not-served");
+            assert!(!refused.message.contains("example"), "{refused:?}");
+        }
+        analyzed(
+            workspace().with(
+                "js/.npmrc",
+                "# resolving\nauto-install-peers=false\n; and\nnode-linker = hoisted\n",
+            ),
+            &["js"],
+        )
+        .answered();
+    }
+
+    /// The root's `pnpm:devPreinstall`, which pnpm runs before it installs,
+    /// is refused with the other hooks.
+    #[test]
+    fn a_dev_preinstall_is_refused_with_the_install_hooks() {
+        let root = workspace().with(
+            "js/package.json",
+            r#"{"name":"portal","scripts":{"pnpm:devPreinstall":"node setup.js"}}"#,
+        );
+        analyzed(root, &["js"]).refused("install-hooks-not-served");
     }
 }

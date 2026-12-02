@@ -1,17 +1,135 @@
 use frontseat_plugin::javascript::{Manager, Package, PNPM_LOCK};
 use frontseat_plugin::prelude::*;
-use frontseat_plugin::repository::join;
+use frontseat_plugin::repository::{beneath, join, resolve};
 use serde::de::IgnoredAny;
+use serde::Deserialize;
 use std::collections::BTreeMap;
 
 /// What a pnpm install is: its root's package, the directories of the
 /// workspace's packages beneath it that its lock installs, each relative
-/// to the root and sorted, and whether it says how pnpm is configured, in
-/// its `pnpm-workspace.yaml`.
+/// to the root and sorted, whether it says how pnpm is configured, in its
+/// `pnpm-workspace.yaml` and in an `.npmrc`, the patches its
+/// `patchedDependencies` name and the pnpmfiles pnpm loads as it
+/// installs, each relative to the root.
 pub(super) struct Install {
     pub(super) package: Package,
     pub(super) importers: Vec<String>,
     pub(super) configured: bool,
+    pub(super) npmrc: bool,
+    pub(super) patches: Vec<String>,
+    pub(super) pnpmfiles: Vec<String>,
+}
+
+/// What the plugin reads of `pnpm-workspace.yaml`: the settings whose
+/// values it holds to what the actions keep and read, and the name of
+/// every other.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Settings {
+    #[serde(default)]
+    patched_dependencies: BTreeMap<String, String>,
+    pnpmfile: Option<Pnpmfile>,
+    node_linker: Option<String>,
+    enable_global_virtual_store: Option<bool>,
+    #[serde(flatten)]
+    other: BTreeMap<String, IgnoredAny>,
+}
+
+/// The pnpmfile a workspace names: one, or several in order.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Pnpmfile {
+    One(String),
+    Many(Vec<String>),
+}
+
+/// The pnpmfiles pnpm loads where no setting names one.
+const PNPMFILES: [&str; 2] = [".pnpmfile.cjs", ".pnpmfile.mjs"];
+
+/// The settings of an `.npmrc`, beyond those `pnpm-workspace.yaml` may
+/// hold too, that say who pnpm is to a registry or where its hooks are:
+/// not served, since a fetch reaches npm's registry alone, as itself,
+/// and the plugin gives pnpm the pnpmfile pnpm-workspace.yaml names.
+const NPMRC_UNSERVED: [&str; 7] = [
+    "username",
+    "password",
+    "email",
+    "alwaysAuth",
+    "otp",
+    "pnpmfile",
+    "globalPnpmfile",
+];
+
+/// Whether a setting, by its name in camel case and its value, says where
+/// pnpm fetches from or how, or puts the store or what it installs
+/// elsewhere than the actions keep: a Plug'n'Play install, whose loader
+/// no action keeps, and the global virtual store, which links what is
+/// installed into the store, among them.
+fn unserved(name: &str, value: Option<&str>) -> bool {
+    UNSERVED.contains(&name)
+        || (name == "nodeLinker" && value == Some("pnp"))
+        || (name == "enableGlobalVirtualStore" && value == Some("true"))
+}
+
+/// A setting of an `.npmrc` by its name in camel case, as
+/// `pnpm-workspace.yaml` names it.
+fn camel(key: &str) -> String {
+    let mut out = String::with_capacity(key.len());
+    let mut upper = false;
+    for c in key.chars() {
+        if c == '-' {
+            upper = true;
+        } else if upper {
+            out.push(c.to_ascii_uppercase());
+            upper = false;
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Holds an `.npmrc` to what the plugin serves: no registry, credential,
+/// proxy, certificate or place of the store or of what is installed, and
+/// no pnpmfile, by any setting's name, its value never repeated.
+fn npmrc(text: &[u8], path: &str) -> Result<(), Error> {
+    let text = String::from_utf8_lossy(text);
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        let (key, value) = line.split_once('=').unwrap_or((line, "true"));
+        let key = key.trim();
+        let name = camel(key);
+        if key.starts_with("//")
+            || key.starts_with('@')
+            || key.starts_with('_')
+            || NPMRC_UNSERVED.contains(&name.as_str())
+            || unserved(&name, Some(value.trim()))
+        {
+            return Err(Error::not_served(
+                "npmrc",
+                "a setting of the .npmrc says where or how pnpm fetches, who it is, or where its store, what it installs or its hooks are, which is not served yet",
+            )
+            .at(path)
+            .help("Leave registries, credentials, proxies, certificates, the store's and node_modules' places and pnpmfiles out of .npmrc."));
+        }
+    }
+    Ok(())
+}
+
+/// A file a setting names, relative to the workspace's root, refused
+/// where it is beyond that root.
+fn beneath_root(file: &str, path: &str) -> Result<String, Error> {
+    resolve("", file).ok_or_else(|| {
+        Error::not_served(
+            "files-beyond-workspace",
+            "a setting names a file beyond the workspace's root, which no action of the workspace is given",
+        )
+        .at(path)
+        .help("Keep the patches and pnpmfiles pnpm reads beneath the workspace's root.")
+    })
 }
 
 /// The settings of `pnpm-workspace.yaml` that change where pnpm fetches
@@ -76,22 +194,67 @@ pub(super) fn read(repo: &Repository, root: &str) -> Result<Option<Install>, Err
     let Some(text) = repo.read(&lock)? else {
         return Ok(None);
     };
+    let present = repo.glob(root, &[".npmrc", PNPMFILES[0], PNPMFILES[1]])?;
+    let is_present = |name: &str| present.iter().any(|file| beneath(root, file) == Some(name));
     let rc = join(root, ".npmrc");
-    if repo.read(&rc)?.is_some() {
-        return Err(Error::not_served("npmrc", "an .npmrc says where or how pnpm fetches, which is not read yet").at(&rc).help("Move pnpm's settings to pnpm-workspace.yaml, and leave registries and credentials out."));
+    let has_npmrc = is_present(".npmrc");
+    if has_npmrc {
+        if let Some(text) = repo.read(&rc)? {
+            npmrc(&text, &rc)?;
+        }
     }
     let workspace = join(root, "pnpm-workspace.yaml");
     let settings = repo
-        .yaml::<BTreeMap<String, IgnoredAny>>(&workspace)?
+        .yaml::<Settings>(&workspace)?
         .map(|document| document.value);
     let configured = settings.is_some();
-    if let Some(setting) = settings
-        .iter()
-        .flat_map(|settings| UNSERVED.iter().filter(|name| settings.contains_key(**name)))
-        .next()
-    {
-        return Err(Error::not_served("settings", format!("{setting} changes where pnpm fetches from or what it installs where, which is not served yet")).at(&workspace).help("Leave registries, proxies, certificates and the store's and node_modules' places out of pnpm-workspace.yaml."));
+    if let Some(settings) = &settings {
+        let linker = settings.node_linker.as_deref();
+        let global = settings
+            .enable_global_virtual_store
+            .map(|on| if on { "true" } else { "false" });
+        for (name, value) in settings
+            .other
+            .keys()
+            .map(|name| (name.as_str(), None))
+            .chain([("nodeLinker", linker), ("enableGlobalVirtualStore", global)])
+        {
+            if unserved(name, value) {
+                return Err(Error::not_served("settings", format!("{name} changes where pnpm fetches from or what it installs where, which is not served yet")).at(&workspace).help("Leave registries, proxies, certificates, the store's and node_modules' places, Plug'n'Play and the global virtual store out of pnpm-workspace.yaml."));
+            }
+        }
     }
+    let mut patches = Vec::new();
+    for patch in settings
+        .iter()
+        .flat_map(|settings| settings.patched_dependencies.values())
+    {
+        patches.push(beneath_root(patch, &workspace)?);
+    }
+    for patch in package
+        .pnpm
+        .iter()
+        .flat_map(|pnpm| pnpm.patched_dependencies.values())
+    {
+        patches.push(beneath_root(patch, &path)?);
+    }
+    patches.sort();
+    patches.dedup();
+    let pnpmfiles = match settings
+        .as_ref()
+        .and_then(|settings| settings.pnpmfile.as_ref())
+    {
+        Some(Pnpmfile::One(file)) => vec![beneath_root(file, &workspace)?],
+        Some(Pnpmfile::Many(files)) => files
+            .iter()
+            .map(|file| beneath_root(file, &workspace))
+            .collect::<Result<_, _>>()?,
+        None => PNPMFILES
+            .iter()
+            .filter(|name| is_present(name))
+            .map(|name| (*name).to_string())
+            .collect(),
+    };
     let text = String::from_utf8(text).map_err(|_| {
         Error::invalid(
             "invalid-lock",
@@ -114,13 +277,22 @@ pub(super) fn read(repo: &Repository, root: &str) -> Result<Option<Install>, Err
         package,
         importers,
         configured,
+        npmrc: has_npmrc,
+        patches,
+        pnpmfiles,
     }))
 }
 
 /// Refuses a package whose scripts pnpm runs as it installs the
 /// workspace: what they write, and need, would have to be declared first.
 fn hooks(package: &Package, manifest: &str) -> Result<(), Error> {
-    for hook in ["preinstall", "install", "postinstall", "prepare"] {
+    for hook in [
+        "pnpm:devPreinstall",
+        "preinstall",
+        "install",
+        "postinstall",
+        "prepare",
+    ] {
         if package.scripts.contains_key(hook) {
             return Err(Error::not_served(
                 "install-hooks",
