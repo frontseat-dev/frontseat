@@ -812,10 +812,7 @@ impl crate::Plugin for Runner {
         {
             return Ok(crate::Analysis::default());
         }
-        let Some(package) = repo
-            .json::<Package>(&manifest)?
-            .map(|document| document.value.at(root))
-        else {
+        let Some(package) = found(repo, root)? else {
             return Ok(crate::Analysis::default());
         };
         let actions = (self.actions)(repo, root, &package)?;
@@ -841,12 +838,7 @@ impl crate::Plugin for Runner {
         root: &str,
         evaluations: &[crate::Evaluation],
     ) -> Result<crate::Plan, Error> {
-        let manifest = crate::repository::join(root, "package.json");
-        let (Some(plan), Some(package)) = (
-            self.plan,
-            repo.json::<Package>(&manifest)?
-                .map(|document| document.value),
-        ) else {
+        let (Some(plan), Some(package)) = (self.plan, found(repo, root)?) else {
             return Err(Error::not_served(
                 "plan",
                 "this plugin declares no evaluation of the package, and plans nothing of it",
@@ -855,6 +847,15 @@ impl crate::Plugin for Runner {
         };
         plan(repo, root, &package, evaluations)
     }
+}
+
+/// The package at `root`, as a [`Runner`] finds it in Analyze, Plan and
+/// Arrange alike: named as its install is ([`Package::at`]).
+fn found(repo: &crate::Repository, root: &str) -> Result<Option<Package>, Error> {
+    let manifest = crate::repository::join(root, "package.json");
+    Ok(repo
+        .json::<Package>(&manifest)?
+        .map(|document| document.value.at(root)))
 }
 
 /// What a project [`runs_installed`] found is arranged with: nothing,
@@ -867,17 +868,14 @@ fn arranged(
     names: (&str, &str),
 ) -> Result<Vec<crate::File>, Error> {
     let manifest = crate::repository::join(root, "package.json");
-    let package = repo
-        .json::<Package>(&manifest)?
-        .map(|document| document.value.at(root))
-        .ok_or_else(|| {
-            Error::invalid(
-                "invalid-manifest",
-                &manifest,
-                "the package is missing",
-                "Arrange only a package the plugin found.",
-            )
-        })?;
+    let package = found(repo, root)?.ok_or_else(|| {
+        Error::invalid(
+            "invalid-manifest",
+            &manifest,
+            "the package is missing",
+            "Arrange only a package the plugin found.",
+        )
+    })?;
     handed_own_installation(&package, &manifest, handed, names)?;
     Ok(Vec::new())
 }
