@@ -10,6 +10,7 @@ package program
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -338,12 +339,10 @@ func Lines(ctx context.Context, from io.Reader, each func(line []byte, continues
 		// A line that was given in parts is ended by its last, though
 		// nothing follows its cut.
 		if line := append(cut, piece...); len(line) > 0 || open {
-			if n := len(line); n > 0 && line[n-1] == '\n' {
-				line = line[:n-1]
-				if n := len(line); n > 0 && line[n-1] == '\r' {
-					line = line[:n-1]
-				}
-			}
+			// A newline ends it, and one carriage return before it, or
+			// before where the stream ends: another is the line's own.
+			line = bytes.TrimSuffix(line, []byte("\n"))
+			line = bytes.TrimSuffix(line, []byte("\r"))
 			if err := each(line, false); err != nil {
 				return err
 			}

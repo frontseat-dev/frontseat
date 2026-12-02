@@ -453,13 +453,14 @@ func TestALineCutAtItsEndIsOneLine(t *testing.T) {
 	}
 }
 
-// What ends a line is a newline, and one carriage return before it:
-// another before that is the line's own. The control is a line ended by
-// one, which is said without it.
+// What ends a line is a newline, and one carriage return before it or
+// before the end of what was printed: another before that is the line's
+// own. The control is a line ended by one, which is said without it.
 func TestOnlyTheCarriageReturnBeforeANewlineEndsALine(t *testing.T) {
 	for printed_, want := range map[string][]string{
 		"abc\r\r\n": {"abc\r"},
 		"abc\r\n":   {"abc"},
+		"abc\r\r":   {"abc\r"},
 	} {
 		var said []string
 		err := program.Lines(context.Background(), strings.NewReader(printed_), func(line []byte, _ bool) error {
