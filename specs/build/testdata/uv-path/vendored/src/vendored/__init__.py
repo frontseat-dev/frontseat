@@ -1,2 +1,5 @@
+import six
+
+
 def word():
-    return "vendored"
+    return six.ensure_str("vendored")

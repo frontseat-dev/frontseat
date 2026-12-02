@@ -33,15 +33,17 @@ const PYPI: &str = "--default-index=https://pypi.org/simple";
 
 /// The fetch: uv's sync of what the lock names of PyPI alone, with the
 /// network (`--no-install-workspace`: none of the workspace's own
-/// projects, and `--no-install-package` each project it depends on by
-/// path, `by_path`, which that leaves in, so that nothing of the checkout
-/// is built or run; their own dependencies are fetched all the same), run by
+/// projects, and, where the workspace depends by path on a project that is
+/// no member of it, `--no-install-local`, `local`: nothing uv takes from a
+/// path, which uv knows by its source and not its name, so that nothing of
+/// the checkout is built or run; what that depends on of PyPI is fetched
+/// all the same), run by
 /// `uv run` in a throwaway environment of what those projects are built
 /// with (`--with=`), which brings that into the cache too: uv's lock
 /// locks no build backend, and has no command of its own that fetches
 /// one. The sync is of that environment (`--active`), whose Python is the
 /// pinned one `uv run` made it with; nothing of it is kept but the cache.
-fn fetch(building: &[String], by_path: &[String]) -> Command {
+fn fetch(building: &[String], local: bool) -> Command {
     let mut arguments: Vec<String> = ["uv", "run", "--no-project", PYPI]
         .into_iter()
         .chain(SYNC[4..].iter().copied())
@@ -55,22 +57,21 @@ fn fetch(building: &[String], by_path: &[String]) -> Command {
     arguments.push("--".into());
     arguments.extend(SYNC[..4].iter().map(|argument| argument.to_string()));
     arguments.extend(["--no-install-workspace".into(), "--active".into()]);
-    arguments.extend(
-        by_path
-            .iter()
-            .map(|name| format!("--no-install-package={name}")),
-    );
+    if local {
+        arguments.push("--no-install-local".into());
+    }
     Command::new(arguments)
 }
 
 /// What the fetch reads: the workspace's manifest and lock, the settings
 /// beside them that are there (`present`), the wheels of the workspace a
 /// project depends on by path, which uv checks by their sha256 as it
-/// fetches and installs each, and each project's manifest,
-/// and nothing of any project's sources, so that an edit of one fetches
-/// nothing again. The install reads, beside that, the whole directory of
-/// each project uv builds, and the files a built project's manifest names
-/// beyond its directory (`beyond`).
+/// fetches and installs each (uv reads a wheel as it syncs, even where
+/// `--no-install-local` leaves it out), and each project's
+/// manifest, and nothing of any project's sources, so that an edit of one
+/// fetches nothing again. The install reads, beside that, the whole
+/// directory of each project uv builds, and the files a built project's
+/// manifest names beyond its directory (`beyond`).
 pub(super) fn read(
     present: &[String],
     wheels: &[String],
@@ -126,12 +127,12 @@ os.execvp(sys.argv[1], sys.argv[1:] + ["--cache-dir", copy])
 pub(super) fn of(
     (fetched, installed): (Vec<Input>, Vec<Input>),
     building: &[String],
-    by_path: &[String],
+    local: bool,
 ) -> Vec<Action> {
     // The fetch downloads each package the lock names, checking each
     // archive against the lock's sha256, and what the workspace's
     // projects are built with, which no lock pins. Only the cache is kept.
-    let fetch = Action::new(FETCH, fetch(building, by_path))
+    let fetch = Action::new(FETCH, fetch(building, local))
         .tool("uv")
         .tool("python")
         .inputs(fetched)

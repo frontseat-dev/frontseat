@@ -37,8 +37,19 @@ impl Plugin for UvPlugin {
         else {
             return Ok(Analysis::default());
         };
-        repo.pinned("uv", &path)?;
+        let uv = repo.pinned("uv", &path)?;
         repo.pinned("python", &path)?;
+        // Where the workspace depends by path on a project that is no
+        // member of it, the fetch leaves it out by `--no-install-local`, and
+        // a uv before that, which would build it as it fetches, is refused.
+        if by_path && !leaves_out_local(uv) {
+            return Err(Error::invalid(
+                "tool-too-old",
+                &path,
+                format!("the workspace depends by path on a project that is no member of it, which uv {uv} cannot leave out of the fetch"),
+                format!("Pin uv {NO_INSTALL_LOCAL} or later in mise.toml."),
+            ));
+        }
         // One look finds the settings beside the manifest and the
         // `setup.py`s and `setup.cfg`s of the projects uv builds.
         let setups: Vec<String> = members
@@ -87,7 +98,7 @@ impl Plugin for UvPlugin {
             actions: crate::actions::of(
                 crate::actions::read(&present, &wheels, &members, &held.beyond),
                 &held.building,
-                &by_path,
+                by_path,
             ),
             ..Default::default()
         };
@@ -95,6 +106,25 @@ impl Plugin for UvPlugin {
             projects: vec![project],
             ..Default::default()
         })
+    }
+}
+
+/// The first uv with `--no-install-local`, which leaves out of a sync
+/// every package it takes from a path (astral-sh/uv#15328).
+const NO_INSTALL_LOCAL: &str = "0.8.14";
+
+/// Whether the uv of a version has `--no-install-local`: one whose
+/// version is not read as numbers is taken to be of now.
+fn leaves_out_local(uv: &str) -> bool {
+    let numbers = |version: &str| -> Option<Vec<u64>> {
+        version
+            .split('.')
+            .map(|part| part.parse().ok())
+            .collect::<Option<Vec<u64>>>()
+    };
+    match (numbers(uv), numbers(NO_INSTALL_LOCAL)) {
+        (Some(uv), Some(first)) => uv >= first,
+        _ => true,
     }
 }
 
@@ -119,63 +149,107 @@ mod tests {
         files: Files,
         roots: &[&str],
     ) -> frontseat_plugin_test::Answer<frontseat_plugin::AnalyzeResponse> {
+        analyzed_by("0.13.10", files, roots)
+    }
+
+    /// What the plugin answers of these roots, the uv given and Python
+    /// pinned.
+    fn analyzed_by(
+        uv: &str,
+        files: Files,
+        roots: &[&str],
+    ) -> frontseat_plugin_test::Answer<frontseat_plugin::AnalyzeResponse> {
         TestPlugin::new(crate::served()).analyze_pinning(
             files,
-            &[("uv", "0.13.10"), ("python", "3.13.18")],
+            &[("uv", uv), ("python", "3.13.18")],
             roots,
         )
     }
 
     /// A project the workspace depends on by path, which is no member of
-    /// it, is left out of the fetch by its name, as the workspace's own
-    /// are by `--no-install-workspace`, which leaves it in: the fetch
-    /// builds nothing of the checkout, and reads its manifest alone. The
-    /// install builds it, reading its whole directory. A member is not
-    /// named so.
+    /// it, which `--no-install-workspace` leaves in, is left out of the
+    /// fetch by uv's `--no-install-local`: the fetch builds nothing of
+    /// the checkout, and reads its manifest alone. The install builds it,
+    /// reading its whole directory. A uv before 0.8.14, which has no
+    /// `--no-install-local`, is refused by name; its control, a workspace
+    /// of members alone, is fetched with it as it was. A lock that names no
+    /// member is of its root's project alone.
     #[test]
     fn a_path_dependency_is_built_by_the_install_and_not_the_fetch() {
         let lock = crate::lock::tests::LOCK.replace(
             "source = { editable = \"packages/lib\" }\n",
             "source = { editable = \"packages/lib\" }\n\n[[package]]\nname = \"vendored\"\nversion = \"0.1.0\"\nsource = { editable = \"vendored\" }\n",
         );
-        let files = workspace().with("py/uv.lock", lock).with(
-            "py/vendored/pyproject.toml",
-            "[project]\nname = \"vendored\"\nversion = \"0.1.0\"\n",
-        );
-        let projects = analyzed(files, &["py"]).projects();
+        let files = || {
+            workspace().with("py/uv.lock", lock.clone()).with(
+                "py/vendored/pyproject.toml",
+                "[project]\nname = \"vendored\"\nversion = \"0.1.0\"\n",
+            )
+        };
+        let projects = analyzed(files(), &["py"]).projects();
         let (fetch, install) = fetch_and_install(&projects[0]);
-        let arguments = &fetch.command.as_ref().unwrap().arguments;
         assert_eq!(
-            arguments[arguments.len() - 3..],
-            [
-                "--no-install-workspace",
-                "--active",
-                "--no-install-package=vendored"
-            ]
+            fetched_last(fetch),
+            ["--no-install-workspace", "--active", "--no-install-local"]
         );
         assert!(sources(fetch).contains(&"vendored/pyproject.toml"));
         assert!(!sources(fetch).contains(&"vendored/**"));
         assert!(sources(install).contains(&"vendored/**"));
-        // A workspace whose lock names no member is its root's project
-        // alone, which is none depended on by path.
+        let refused = analyzed_by("0.8.13", files(), &["py"]).refused("tool-too-old");
+        assert!(refused.help.contains("0.8.14"), "{refused:?}");
+        let projects = analyzed_by("0.8.13", workspace(), &["py"]).projects();
+        assert_eq!(
+            fetched_last(fetch_and_install(&projects[0]).0),
+            ["--all-packages", "--no-install-workspace", "--active"]
+        );
         let alone = crate::lock::tests::LOCK.replace(
             "[manifest]\nmembers = [\n    \"app\",\n    \"lib\",\n]\n\n",
             "",
         );
         let projects = analyzed(workspace().with("py/uv.lock", alone), &["py"]).projects();
+        assert_eq!(
+            fetched_last(fetch_and_install(&projects[0]).0)[2],
+            "--no-install-local"
+        );
+    }
+
+    /// A lock may take one name from PyPI under one marker and from a path
+    /// under another. The fetch leaves out what uv takes from the path, by
+    /// its source and not its name, so the package of PyPI is fetched.
+    #[test]
+    fn a_name_taken_from_pypi_and_from_a_path_is_fetched_from_pypi() {
+        let lock = crate::lock::tests::LOCK.replace(
+            "source = { editable = \"packages/lib\" }\n",
+            "source = { editable = \"packages/lib\" }\n\n[[package]]\nname = \"idna\"\nversion = \"3.10\"\nsource = { editable = \"localidna\" }\n",
+        );
+        let files = workspace().with("py/uv.lock", lock).with(
+            "py/localidna/pyproject.toml",
+            "[project]\nname = \"idna\"\nversion = \"3.10\"\n",
+        );
+        let projects = analyzed(files, &["py"]).projects();
         let arguments = &fetch_and_install(&projects[0])
             .0
             .command
             .as_ref()
             .unwrap()
             .arguments;
-        assert_eq!(
-            arguments
-                .iter()
-                .filter(|a| a.starts_with("--no-install-package"))
-                .collect::<Vec<_>>(),
-            ["--no-install-package=lib"]
+        assert!(
+            arguments.iter().any(|a| a == "--no-install-local"),
+            "{arguments:?}"
         );
+        assert!(
+            !arguments.iter().any(|a| a.contains("idna")),
+            "{arguments:?}"
+        );
+    }
+
+    /// The last three arguments of the fetch's command.
+    fn fetched_last(fetch: &Action) -> Vec<&str> {
+        let arguments = &fetch.command.as_ref().unwrap().arguments;
+        arguments[arguments.len() - 3..]
+            .iter()
+            .map(String::as_str)
+            .collect()
     }
 
     /// A workspace is one project at its lock, which fetches with uv's own
