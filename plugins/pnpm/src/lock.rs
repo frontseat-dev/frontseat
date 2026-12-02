@@ -170,10 +170,7 @@ fn within(path: &str, line: i32, target: &str) -> Result<String, Error> {
 /// file:…`): no other tarball, git repository or directory, which pnpm
 /// would fetch from where it names.
 fn checked(path: &str, line: i32, resolution: &str) -> Result<Resolved, Error> {
-    let Some(fields) = resolution
-        .strip_prefix('{')
-        .and_then(|rest| rest.strip_suffix('}'))
-    else {
+    let Some(fields) = flow(resolution) else {
         return Err(invalid(
             path,
             line,
@@ -184,10 +181,9 @@ fn checked(path: &str, line: i32, resolution: &str) -> Result<Resolved, Error> {
     let mut resolved = Resolved::Registry;
     let mut directory = None;
     let mut kind = None;
-    for field in fields.split(',') {
-        let (name, value) = field.split_once(':').unwrap_or((field, ""));
-        let value = unquoted(value);
-        match name.trim() {
+    for (name, value) in &fields {
+        let value = value.as_str();
+        match name.as_str() {
             "integrity" => integrity = Some(value),
             // A package npm's registry serves from a tarball of its own,
             // which pnpm names beside its integrity; checked as any other.
@@ -234,6 +230,63 @@ fn checked(path: &str, line: i32, resolution: &str) -> Result<Resolved, Error> {
         ));
     }
     Ok(resolved)
+}
+
+/// The fields of a flow mapping on one line, as pnpm writes a
+/// resolution (`{directory: 'vendor/a,b', type: directory}`): each key
+/// and its value, a value quoted as YAML quotes it read as YAML reads it
+/// (`'it''s'`, `"a\\"b"`). None where it is not one: what is not
+/// enclosed in braces, a quote left open, a field of no key.
+fn flow(text: &str) -> Option<Vec<(String, String)>> {
+    let mut rest = text.strip_prefix('{')?.strip_suffix('}')?.trim();
+    let mut fields = Vec::new();
+    while !rest.is_empty() {
+        let (key, after) = rest.split_once(':')?;
+        let key = key.trim();
+        if key.is_empty() {
+            return None;
+        }
+        let after = after.trim_start();
+        let (value, after) = match after.chars().next() {
+            Some('\'') => {
+                let mut value = String::new();
+                let mut chars = after[1..].char_indices();
+                loop {
+                    let (at, c) = chars.next()?;
+                    if c != '\'' {
+                        value.push(c);
+                    } else if after[1 + at + 1..].starts_with('\'') {
+                        value.push('\'');
+                        chars.next();
+                    } else {
+                        break (value, &after[1 + at + 1..]);
+                    }
+                }
+            }
+            Some('"') => {
+                let mut escaped = false;
+                let end = after[1..].char_indices().find_map(|(at, c)| {
+                    let close = c == '"' && !escaped;
+                    escaped = c == '\\' && !escaped;
+                    close.then_some(1 + at + 1)
+                })?;
+                let value: String = serde_json::from_str(&after[..end]).ok()?;
+                (value, &after[end..])
+            }
+            _ => {
+                let end = after.find(',').unwrap_or(after.len());
+                (after[..end].trim().to_string(), &after[end..])
+            }
+        };
+        fields.push((key.to_string(), value));
+        let after = after.trim_start();
+        rest = match after.strip_prefix(',') {
+            Some(next) => next.trim_start(),
+            None if after.is_empty() => after,
+            None => return None,
+        };
+    }
+    Some(fields)
 }
 
 fn unquoted(text: &str) -> &str {
@@ -315,8 +368,8 @@ snapshots:
     /// A lock of what pnpm copies into an install, as pnpm 11 writes it:
     /// app injects lib, which pnpm dedupes to a link of the workspace's
     /// package (`dedupe-injected-deps`), and peer, which it copies, its
-    /// peers being app's; and app depends on a tarball and on a directory
-    /// by `file:`.
+    /// peers being app's; and app depends on a tarball and on two
+    /// directories by `file:`, one whose name pnpm quotes.
     pub(crate) const COPIED: &str = "lockfileVersion: '9.0'
 
 importers:
@@ -325,6 +378,9 @@ importers:
 
   packages/app:
     dependencies:
+      ab:
+        specifier: file:../../vendor/a,b
+        version: file:vendor/a,b
       is-number:
         specifier: 7.0.0
         version: 7.0.0
@@ -356,6 +412,9 @@ importers:
 
 packages:
 
+  ab@file:vendor/a,b:
+    resolution: {directory: 'vendor/a,b', type: directory}
+
   is-number@6.0.0:
     resolution: {integrity: sha512-Wu1VHeILBK8KAWJUAiSZQX94GmOE45Rg6/538fKwiloUu21KncEkYGPqob2oSZ5mUT73vLGrHQjKw3KMPwfDzg==}
     engines: {node: '>=0.10.0'}
@@ -385,11 +444,12 @@ packages:
 
     /// What pnpm copies into an install is read: a workspace package it
     /// copies, its peers being its importer's, and a directory and a
-    /// tarball beneath the root a package depends on by `file:`. The
-    /// control: a workspace package injected and deduped to a link, as
-    /// pnpm links it, is copied by no one. One beyond the root, or the
-    /// root itself, is refused at its line, on every path a lock names one by, and so is a tarball of the
-    /// workspace's that says no integrity.
+    /// tarball beneath the root a package depends on by `file:`, a name
+    /// pnpm quotes read as YAML reads it. The control: a workspace package
+    /// injected and deduped to a link, as pnpm links it, is copied by no
+    /// one. One beyond the root, or the root itself, is refused at its
+    /// line, on every path a lock names one by, and so is a tarball of
+    /// the workspace's that says no integrity.
     #[test]
     fn what_pnpm_copies_into_an_install_is_read_from_its_lock() {
         let lock = super::read("pnpm-lock.yaml", COPIED).expect("read");
@@ -401,10 +461,19 @@ packages:
                     "packages/lib".into(),
                     "packages/peer".into()
                 ],
-                copied: vec!["packages/peer".into(), "vendor/tool".into()],
+                copied: vec![
+                    "packages/peer".into(),
+                    "vendor/a,b".into(),
+                    "vendor/tool".into()
+                ],
                 tarballs: vec!["vendor/thing-1.0.0.tgz".into()],
             }
         );
+        let quoted = COPIED.replacen("'vendor/a,b'", "'vendor/it''s, \"a\"'", 1);
+        assert!(super::read("pnpm-lock.yaml", &quoted)
+            .expect("read")
+            .copied
+            .contains(&"vendor/it's, \"a\"".to_string()));
         for (from, to, reason) in [
             ("directory: vendor/tool", "directory: ../secret", "resolution-not-served"),
             ("directory: vendor/tool", "directory: .", "resolution-not-served"),
@@ -433,6 +502,11 @@ packages:
                 "{directory: packages/peer, type: directory}",
                 "{directory: packages/peer, type: directory, secret: 1}",
                 "resolution-not-served",
+            ),
+            (
+                "{directory: packages/peer, type: directory}",
+                "{directory: 'packages/peer, type: directory}",
+                "invalid-lock",
             ),
         ] {
             let changed = COPIED.replacen(from, to, 1);
