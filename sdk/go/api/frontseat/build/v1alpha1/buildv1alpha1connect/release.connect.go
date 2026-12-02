@@ -150,9 +150,7 @@ type ReleaseServiceClient interface {
 	// plan builds anything; WaitRelease ends when it does. Releasing what
 	// is already released tags nothing, pushes its tags where they are not
 	// yet, and succeeds where they then all are; and asking again
-	// for a plan that is being released returns that release. Asked again
-	// after a release has ended, it makes a new release, with an id of its
-	// own, which tags nothing already tagged.
+	// for a plan that is being released returns that release.
 	//
 	// A daemon makes one release at a time.
 	//
@@ -243,9 +241,7 @@ type ReleaseServiceHandler interface {
 	// plan builds anything; WaitRelease ends when it does. Releasing what
 	// is already released tags nothing, pushes its tags where they are not
 	// yet, and succeeds where they then all are; and asking again
-	// for a plan that is being released returns that release. Asked again
-	// after a release has ended, it makes a new release, with an id of its
-	// own, which tags nothing already tagged.
+	// for a plan that is being released returns that release.
 	//
 	// A daemon makes one release at a time.
 	//
