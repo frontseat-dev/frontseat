@@ -198,15 +198,51 @@ pub(crate) fn camelcase(name: &str) -> String {
     out
 }
 
-/// Whether a value cac's mri reads as a number is written as that
-/// number: an integer of no leading zero, exact in a double (at most 15
-/// digits), whose `String(+val)` is the word itself, so that Vite reads
-/// it as written.
+/// Whether a value cac's mri reads as a number is written as JavaScript
+/// writes that number (`String(+val) === val`), so that Vite, given the
+/// number, reads what was written: `2024`, `1.5`, `1e+21`; not `0123`,
+/// `1e21` or `0x10`.
 pub(crate) fn canonical(value: &str) -> bool {
-    (value == "0" || !value.starts_with('0'))
-        && !value.is_empty()
-        && value.len() <= 15
-        && value.chars().all(|c| c.is_ascii_digit())
+    value
+        .parse::<f64>()
+        .is_ok_and(|number| number.is_finite() && written(number) == value)
+}
+
+/// A finite number as JavaScript writes it (ECMAScript, Number::toString
+/// with radix 10): the shortest digits that read back as it, in plain
+/// notation for an exponent from -7 to 20 and in exponent form, `e+21`
+/// or `e-7`, beyond.
+fn written(number: f64) -> String {
+    if number == 0.0 {
+        return "0".into();
+    }
+    let sign = if number < 0.0 { "-" } else { "" };
+    // Rust writes the shortest digits that read back as the number.
+    let scientific = format!("{:e}", number.abs());
+    let (mantissa, exponent) = scientific.split_once('e').unwrap_or((&scientific, "0"));
+    let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
+    let k = i64::try_from(digits.len()).unwrap_or(i64::MAX);
+    let n = exponent.parse::<i64>().unwrap_or_default() + 1;
+    let zeros = |many: i64| "0".repeat(usize::try_from(many).unwrap_or_default());
+    let body = if k <= n && n <= 21 {
+        format!("{digits}{}", zeros(n - k))
+    } else if 0 < n && n <= 21 {
+        let (whole, fraction) = digits.split_at(usize::try_from(n).unwrap_or_default());
+        format!("{whole}.{fraction}")
+    } else if -6 < n && n <= 0 {
+        format!("0.{}{digits}", zeros(-n))
+    } else {
+        let power = n - 1;
+        let sign = if power < 0 { "-" } else { "+" };
+        let (first, rest) = digits.split_at(1);
+        let point = if rest.is_empty() {
+            String::new()
+        } else {
+            format!(".{rest}")
+        };
+        format!("{first}{point}e{sign}{}", power.abs())
+    };
+    format!("{sign}{body}")
 }
 
 /// Whether cac's mri reads a value as a number (`Number.isFinite(+val)`),
@@ -373,5 +409,18 @@ mod tests {
         // `b` that ends one match begins no other.
         assert_eq!(camelcase("a-b-c"), "aB-c");
         assert_eq!(camelcase("out-dir-x"), "outDirX");
+        for (number, said) in [
+            (2024.0, "2024"),
+            (1.5, "1.5"),
+            (1e21, "1e+21"),
+            (1e20, "100000000000000000000"),
+            (1e-7, "1e-7"),
+            (0.000_001, "0.000001"),
+            (123.456e30, "1.23456e+32"),
+            (0.1 + 0.2, "0.30000000000000004"),
+            (-5.0, "-5"),
+        ] {
+            assert_eq!(super::written(number), said);
+        }
     }
 }
