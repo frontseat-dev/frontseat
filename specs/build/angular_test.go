@@ -1,6 +1,7 @@
 package build_test
 
 import (
+	"strings"
 	"testing"
 
 	. "github.com/onsi/gomega"
@@ -51,4 +52,29 @@ func TestAnApplicationIsBuiltAndTestedByTheAngularCLIEachKeptByWhatItRead(t *tes
 	spec.Expect(changed.cameFrom(angularTest)).To(Equal("executed"), changed.diagnostics())
 	spec.Expect(changed.outcome()).To(Equal("TESTS_FAILED"), changed.diagnostics())
 	spec.Expect(changed.printed(angularTest)).To(ContainSubstring("Hello, grid"))
+}
+
+// Angular / Tests in Karma are refused by name and alone: the test fails saying why, and the application is built.
+func TestATestInKarmaIsRefusedAloneAndTheApplicationIsBuilt(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	workspace := spec.npmWorkspace("npm: {}, angular: {}, backstage: {}", "angular")
+	workspace.write("shared/greeting.ts", workspace.file("shared/greeting.ts")+"\n// "+nonce(spec)+"\n")
+	workspace.write("web/angular.json", strings.Replace(workspace.file("web/angular.json"), `"builder": "@angular/build:unit-test"`, `"builder": "@angular/build:karma"`, 1))
+
+	// The control: the application alone is built.
+	compiled := workspace.build(of(angularCompile))
+	spec.Expect(compiled.outcome()).To(Equal("SUCCESS"), compiled.diagnostics())
+
+	built := workspace.build(of(angularCompile, angularTest))
+	spec.Expect(built.outcomeOf(angularCompile)).To(Equal("passed"), built.diagnostics())
+	spec.Expect(built.outcomeOf(angularTest)).To(Equal("failed"), built.diagnostics())
+	spec.Expect(built.cameFrom(angularTest)).To(Equal("daemon"))
+	spec.Expect(built.saysOf(angularTest)).To(ContainSubstring("run in Karma"))
+	var rules []string
+	for _, diagnostic := range built.result(angularTest).GetDiagnostics() {
+		rules = append(rules, diagnostic.GetRuleId())
+	}
+	spec.Expect(rules).To(Equal([]string{"angular/karma-not-served"}))
+	spec.Expect(built.outcome()).NotTo(Equal("SUCCESS"))
 }

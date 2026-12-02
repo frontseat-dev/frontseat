@@ -173,3 +173,17 @@ func (e *Error) InRepository(repository string) (*Error, error) {
 	}
 	return out, nil
 }
+
+// Refusal is why a plugin refuses an action (Action.refusal), as
+// checkRefused held it, said of the workspace's repository.
+func Refusal(plugin, repository string, refusal *statuspb.Status) (*statuspb.Status, error) {
+	read, err := readError(plugin, refusal)
+	if err != nil {
+		return nil, err
+	}
+	bound, err := read.InRepository(repository)
+	if err != nil {
+		return nil, err
+	}
+	return bound.Status, nil
+}

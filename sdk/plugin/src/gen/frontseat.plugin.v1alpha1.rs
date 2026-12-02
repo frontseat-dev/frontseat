@@ -722,6 +722,18 @@ pub struct Origin {
 }
 /// Action is one hermetic command. The host composes its label from the
 /// entity that owns its project, the plugin's name and the action's name.
+///
+/// The builds that several plugins declare of one project, by one name,
+/// running the same arguments, are one action, run once: a JavaScript
+/// package whose build script runs tsc and Vite is compiled by that
+/// script for each of their plugins. The one is the first plugin's by
+/// name, and answers to each one's label. It reads what any of them
+/// reads, runs with every tool any names, and leaves what any leaves: a
+/// place beneath a directory another leaves is kept by that one, which
+/// is then required where either is. Refused by name, naming both
+/// plugins: the same arguments with another environment or directory,
+/// versioned or observed otherwise, a place one leaves as a file and the
+/// other as a directory, and a file each arranges otherwise.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Action {
     /// Name is its name within the project: a kind, lower-case words of
@@ -860,6 +872,18 @@ pub struct Action {
     /// runs where the daemon is, and is not.
     #[prost(bool, tag = "16")]
     pub observed: bool,
+    /// Refusal says the plugin knows the action is the project's and cannot
+    /// serve it, and why, as a call's failure says why (a canonical code, a
+    /// message, the ErrorInfo of its reason in the plugin's domain and one
+    /// diagnostic whose rule is that reason), and is held to the same rules:
+    /// the tests of a project run by a framework the plugin does not run. A
+    /// refused action is a build, a test, a check or a package, and says its
+    /// name, its kind and nothing else; one that says anything more is
+    /// refused by the host. A run asked for it ends it errored, saying the
+    /// refusal, and runs the rest of what it was asked for: one refusal
+    /// fails the action refused, not the analysis of every project.
+    #[prost(message, optional, tag = "17")]
+    pub refusal: ::core::option::Option<super::super::super::google::rpc::Status>,
     /// Kind is what the action is to a build, and is required: the host
     /// refuses an action that says none. What only one kind of action says,
     /// it says in its kind.

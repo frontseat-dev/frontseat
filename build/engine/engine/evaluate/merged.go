@@ -1,0 +1,206 @@
+package evaluate
+
+import (
+	"bytes"
+	"fmt"
+	"maps"
+	"reflect"
+	"slices"
+	"strings"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/frontseat-dev/frontseat/build/engine/engine/plan"
+	"github.com/frontseat-dev/frontseat/build/engine/model"
+	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
+)
+
+// merged makes one action of the builds of one project that plugins
+// each declared running the same command, by one name: a package whose
+// build script runs tsc and Vite is compiled by `npm run build` for
+// each, and that runs once. The one is the first plugin's by name, and
+// answers to the others' labels too (plan.Action.Also). It reads what
+// any of them reads, is handed and arranged what any of them is, runs
+// with every tool any of them names, and leaves what any of them
+// leaves, a place beneath another kept by that one, required where
+// either is. What reads one of the others reads it, and what was
+// handed or generated of one is the one's.
+//
+// Refused by name, naming both plugins: the same command with another
+// environment, or another directory, versioned or observed otherwise;
+// one that leaves a file where the other leaves a directory; and a file
+// both arrange otherwise. Each is a command that would run twice and
+// write over itself, or one action that is two.
+func merged(out *Evaluation) error {
+	type key struct {
+		repository, root, name, command string
+	}
+	groups := map[key][]int{}
+	var order []key
+	for i, action := range out.Actions {
+		if action.Declared.GetBuild() == nil || action.Declared.GetCommand() == nil {
+			continue
+		}
+		arguments, err := proto.Marshal(&pluginv1.Command{Arguments: action.Declared.GetCommand().GetArguments()})
+		if err != nil {
+			return err
+		}
+		k := key{action.Repository, action.ProjectRoot, action.Name(), string(arguments)}
+		if groups[k] == nil {
+			order = append(order, k)
+		}
+		groups[k] = append(groups[k], i)
+	}
+	renamed := map[model.Label]model.Label{}
+	gone := map[int]bool{}
+	for _, k := range order {
+		group := groups[k]
+		if len(group) < 2 {
+			continue
+		}
+		slices.SortFunc(group, func(a, b int) int {
+			return strings.Compare(out.Actions[a].Label.Plugin, out.Actions[b].Label.Plugin)
+		})
+		one := group[0]
+		for _, other := range group[1:] {
+			renamed[out.Actions[other].Label] = out.Actions[one].Label
+			gone[other] = true
+		}
+	}
+	if len(renamed) == 0 {
+		return nil
+	}
+	rename := func(label *model.Label) {
+		if to, is := renamed[*label]; is {
+			*label = to
+		}
+	}
+	for _, actions := range [][]plan.Action{out.Actions, out.Evaluations} {
+		for i := range actions {
+			for j := range actions[i].Handed {
+				actions[i].Handed[j].Artifacts = slices.Clone(actions[i].Handed[j].Artifacts)
+				for n := range actions[i].Handed[j].Artifacts {
+					rename(&actions[i].Handed[j].Artifacts[n].From)
+				}
+			}
+		}
+	}
+	for i := range out.Generated {
+		rename(&out.Generated[i].Producer)
+	}
+	for _, k := range order {
+		group := groups[k]
+		if len(group) < 2 {
+			continue
+		}
+		one := &out.Actions[group[0]]
+		one.Declared = proto.CloneOf(one.Declared)
+		for _, other := range group[1:] {
+			if err := merge(one, out.Actions[other]); err != nil {
+				return err
+			}
+		}
+	}
+	kept := out.Actions[:0]
+	for i, action := range out.Actions {
+		if !gone[i] {
+			kept = append(kept, action)
+		}
+	}
+	out.Actions = kept
+	return nil
+}
+
+// merge makes one of an action and another plugin's that runs the same
+// command (merged).
+func merge(one *plan.Action, other plan.Action) error {
+	refused := func(differ string) error {
+		return &model.Mistake{Repository: one.Repository, Message: fmt.Sprintf("%s and %s run the same command, %q, with %s: a command run once is one action. Give one of them a command of its own",
+			one.Label, other.Label, strings.Join(one.Declared.GetCommand().GetArguments(), " "), differ)}
+	}
+	ours, theirs := one.Declared, other.Declared
+	switch {
+	case !maps.Equal(ours.GetCommand().GetEnvironment(), theirs.GetCommand().GetEnvironment()) || !maps.Equal(one.Environment, other.Environment):
+		return refused("another environment")
+	case ours.GetCommand().GetDirectory() != theirs.GetCommand().GetDirectory():
+		return refused("another directory")
+	case ours.GetVersioned() != theirs.GetVersioned():
+		return refused("one versioned and the other not")
+	case ours.GetObserved() != theirs.GetObserved():
+		return refused("one observed and the other not")
+	}
+	one.Also = append(one.Also, other.Label)
+	one.Also = append(one.Also, other.Also...)
+	for _, input := range theirs.GetInputs() {
+		if !slices.ContainsFunc(ours.GetInputs(), func(had *pluginv1.Input) bool { return proto.Equal(had, input) }) {
+			ours.Inputs = append(ours.Inputs, input)
+		}
+	}
+	for _, tool := range theirs.GetTools() {
+		if !slices.Contains(ours.GetTools(), tool) {
+			ours.Tools = append(ours.Tools, tool)
+		}
+	}
+	outputs, clash := leftByEither(ours.GetOutputs(), theirs.GetOutputs())
+	if clash != "" {
+		return refused(fmt.Sprintf("%s left as a file by one and as a directory by the other", clash))
+	}
+	ours.Outputs = outputs
+	one.Sources = union(one.Sources, other.Sources)
+	one.References = union(one.References, other.References)
+	one.WorkspaceFiles = union(one.WorkspaceFiles, other.WorkspaceFiles)
+	one.Handed = union(one.Handed, other.Handed)
+	for _, file := range other.Arranged {
+		at := slices.IndexFunc(one.Arranged, func(had plan.Arranged) bool { return had.Path == file.Path })
+		switch {
+		case at < 0:
+			one.Arranged = append(one.Arranged, file)
+		case !bytes.Equal(one.Arranged[at].Content, file.Content) || one.Arranged[at].Executable != file.Executable:
+			return refused(fmt.Sprintf("%s arranged otherwise for each", file.Path))
+		}
+	}
+	return nil
+}
+
+// union is what either holds, each once, in the order it comes.
+func union[T any](ours, theirs []T) []T {
+	out := slices.Clone(ours)
+	for _, each := range theirs {
+		if !slices.ContainsFunc(out, func(had T) bool { return reflect.DeepEqual(had, each) }) {
+			out = append(out, each)
+		}
+	}
+	return out
+}
+
+// leftByEither is what either of two actions leaves: a place beneath a
+// directory another leaves is kept by that one, which is required where
+// either is. clash is a place one leaves as a file and the other as a
+// directory.
+func leftByEither(ours, theirs []*pluginv1.Output) (out []*pluginv1.Output, clash string) {
+	all := slices.Concat(ours, theirs)
+	beneath := func(inner, outer *pluginv1.Output) bool {
+		return strings.HasSuffix(outer.GetPath(), "/") && strings.HasPrefix(inner.GetPath(), outer.GetPath()) && inner.GetPath() != outer.GetPath()
+	}
+	for _, output := range all {
+		place := strings.TrimSuffix(output.GetPath(), "/")
+		for _, other := range all {
+			if strings.TrimSuffix(other.GetPath(), "/") == place && other.GetPath() != output.GetPath() {
+				return nil, place
+			}
+		}
+		if slices.ContainsFunc(all, func(outer *pluginv1.Output) bool { return beneath(output, outer) }) {
+			continue
+		}
+		at := slices.IndexFunc(out, func(had *pluginv1.Output) bool { return had.GetPath() == output.GetPath() })
+		if at < 0 {
+			out = append(out, proto.CloneOf(output))
+			at = len(out) - 1
+		}
+		required := !output.GetOptional() || slices.ContainsFunc(all, func(inner *pluginv1.Output) bool {
+			return !inner.GetOptional() && beneath(inner, output)
+		})
+		out[at].Optional = out[at].GetOptional() && !required
+	}
+	return out, ""
+}

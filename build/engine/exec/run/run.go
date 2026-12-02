@@ -472,6 +472,9 @@ func (runner Runner) run(ctx context.Context, events Events, snapshot *source.Sn
 	if action.InStep != nil {
 		return runner.inStep(events, snapshot, action), nil, nil
 	}
+	if action.IsRefused() {
+		return runner.refused(events, action), nil, nil
+	}
 
 	started := time.Now()
 	// A program is no action of the grid: what it reads is brought to

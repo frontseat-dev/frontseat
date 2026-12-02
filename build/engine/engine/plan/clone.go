@@ -31,6 +31,7 @@ func cloneAction(a *Action, contexts map[*pluginv1.Context]*pluginv1.Context) {
 		a.Context = cloned
 	}
 	a.Sources = pattern.CloneGroups(a.Sources)
+	a.Also = slices.Clone(a.Also)
 	a.References = slices.Clone(a.References)
 	a.Reads = slices.Clone(a.Reads)
 	a.IdleWithout = slices.Clone(a.IdleWithout)

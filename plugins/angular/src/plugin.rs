@@ -213,31 +213,40 @@ fn compile(
     )
 }
 
-/// The test of a project: `ng test <project>` once, on Vitest, in CI.
+/// The test of a project: `ng test <project>` once, on Vitest, in CI. A
+/// test in Karma, or of a builder the plugin does not run, is refused by
+/// name, and alone: the rest of the workspace is built.
 fn test(
     path: &str,
     (name, piece): (&str, &str),
     test: &Target,
     package: &Package,
 ) -> Result<Action, Error> {
+    let named = format!("{}/{piece}", kinds::TEST);
     let karma = KARMA.contains(&test.builder.as_str())
         || (test.builder == UNIT_TEST && test.options.runner.as_deref() == Some("karma"));
+    let refused = |what: &str, message: String| {
+        Ok(Action::refused(
+            named.clone(),
+            ActionKind::Test(Default::default()),
+            ANGULAR.name,
+            not_served(what, path, message),
+        ))
+    };
     if karma {
-        return Err(not_served(
+        return refused(
             "karma",
-            path,
             format!("the tests of {name} run in Karma, which needs a browser no worker has"),
-        ));
+        );
     }
     if test.builder != UNIT_TEST {
-        return Err(not_served(
+        return refused(
             "builder",
-            path,
             format!("the tests of {name} are not run by @angular/build:unit-test"),
-        ));
+        );
     }
     let arguments = vec!["test".into(), name.into(), "--watch=false".into()];
-    let mut action = ng(format!("{}/{piece}", kinds::TEST), arguments, package).test();
+    let mut action = ng(named, arguments, package).test();
     // Vitest writes a snapshot that is not there, and passes, unless it is
     // told it runs in CI, where it fails it.
     if let Some(command) = action.command.as_mut() {
@@ -406,12 +415,63 @@ mod tests {
         .is_empty());
     }
 
-    /// Tests in Karma, tests of a builder the plugin does not run, a
-    /// project's name that no action may hold or that ng would read as an
-    /// option, two projects whose names are one action's, and a build that
-    /// writes out of the package, where nothing it leaves is kept, are
-    /// refused by name; the controls are the workspace as ng new writes
-    /// it, and a name with a hyphen within it.
+    /// Tests in Karma, and tests of a builder the plugin does not run, are
+    /// refused by name, and alone: the test action says why, as a failure
+    /// says it, and nothing else, and the project's compile is planned as
+    /// it is; the control is the test as ng new writes it, which runs.
+    #[test]
+    fn a_test_the_plugin_does_not_run_is_refused_alone_by_name() {
+        let analyze = |angular: String| analyze(workspace(&angular), Profile::Development);
+        let control = analyze(ANGULAR.into());
+        let test = control.iter().find(|a| a.name == "test/web").unwrap();
+        assert!(test.refusal.is_none() && test.command.is_some());
+        for (from, to, reason) in [
+            (
+                r#"{"builder": "@angular/build:unit-test"}"#,
+                r#"{"builder": "@angular/build:unit-test", "options": {"runner": "karma"}}"#,
+                "KARMA_NOT_SERVED",
+            ),
+            (
+                "@angular/build:unit-test",
+                "@angular-devkit/build-angular:karma",
+                "KARMA_NOT_SERVED",
+            ),
+            (
+                "@angular/build:unit-test",
+                "@angular-builders/jest:run",
+                "BUILDER_NOT_SERVED",
+            ),
+        ] {
+            let actions = analyze(ANGULAR.replace(from, to));
+            assert!(
+                actions
+                    .iter()
+                    .any(|a| a.name == "compile/web" && a.refusal.is_none()),
+                "{actions:?}"
+            );
+            let test = actions.iter().find(|a| a.name == "test/web").unwrap();
+            let refusal = test.refusal.as_ref().expect("the test is refused");
+            // Its ErrorInfo: the reason, in the plugin's domain.
+            let said = String::from_utf8_lossy(&refusal.details[0].value).into_owned();
+            assert!(
+                said.contains(reason) && said.contains("angular.plugins.frontseat.dev"),
+                "{said}"
+            );
+            assert!(
+                test.command.is_none()
+                    && test.inputs.is_empty()
+                    && test.outputs.is_empty()
+                    && test.tools.is_empty()
+            );
+            assert!(matches!(test.kind, Some(ActionKind::Test(_))));
+        }
+    }
+
+    /// A project's name that no action may hold or that ng would read as
+    /// an option, two projects whose names are one action's, and a build
+    /// that writes out of the package, where nothing it leaves is kept, are
+    /// refused by name; the controls are the workspace as ng new writes it,
+    /// and a name with a hyphen within it.
     #[test]
     fn what_the_plugin_does_not_run_is_refused_by_name() {
         let plugin = TestPlugin::new(crate::served());
@@ -421,21 +481,6 @@ mod tests {
         };
         analyze(ANGULAR.into()).answered();
         for (from, to, reason) in [
-            (
-                r#"{"builder": "@angular/build:unit-test"}"#,
-                r#"{"builder": "@angular/build:unit-test", "options": {"runner": "karma"}}"#,
-                "karma-not-served",
-            ),
-            (
-                "@angular/build:unit-test",
-                "@angular-devkit/build-angular:karma",
-                "karma-not-served",
-            ),
-            (
-                "@angular/build:unit-test",
-                "@angular-builders/jest:run",
-                "builder-not-served",
-            ),
             (r#""web": {"#, r#""a web": {"#, "project-name-not-served"),
             (r#""web": {"#, r#""-web": {"#, "project-name-not-served"),
             (r#""web": {"#, r#""--help": {"#, "project-name-not-served"),

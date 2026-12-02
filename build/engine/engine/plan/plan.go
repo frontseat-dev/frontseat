@@ -15,6 +15,11 @@ import (
 type Action struct {
 	// Label is its address.
 	Label model.Label
+	// Also are the labels of the actions of other plugins it is too: a
+	// build of one project that each declared running the same command,
+	// which runs once (evaluate.merged). It answers to each of them, as
+	// to its own.
+	Also []model.Label
 	// Repository is the workspace's name for the repository its project
 	// is in.
 	Repository string
@@ -170,6 +175,11 @@ func (a Action) Name() string { return a.Declared.GetName() }
 // that locks it alike. No entity owns it, and it is the project of no
 // file.
 func (a Action) IsShared() bool { return a.Declared.GetSharedFetch() != nil }
+
+// IsRefused reports whether its plugin refuses it, saying why
+// (Action.refusal): a run asked for it ends it as failed, saying so, and
+// runs nothing of it.
+func (a Action) IsRefused() bool { return a.Declared.GetRefusal() != nil }
 
 // IsTest reports whether the action is a test: one whose failure is a
 // test that failed, and not a build that broke.

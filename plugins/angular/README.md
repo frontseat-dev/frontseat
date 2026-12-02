@@ -59,10 +59,13 @@ CI: elsewhere it writes a snapshot that is not there and passes.
 
 ## What is refused
 
-Refused `UNIMPLEMENTED` by name: tests in Karma, by its builder or by
-`"runner": "karma"`, since Karma needs a browser no worker has
-(`karma-not-served`); a `test` target of another builder, a third party's
-(`builder-not-served`); a project whose name holds what no action's
+Refused `UNIMPLEMENTED` by name, and alone: tests in Karma, by its
+builder or by `"runner": "karma"`, since Karma needs a browser no worker
+has (`karma-not-served`), and a `test` target of another builder, a third
+party's (`builder-not-served`). The project's test is then an action that
+says why (`Action.refusal`): a run asked for it fails it, saying so, and
+builds the rest, the application among it. Refused by name, and with them
+the analysis: a project whose name holds what no action's
 name may, or begins with `-`, which `ng` would read as an option, and two
 whose names would be one action's (`@acme/ui` and `acme/ui`), naming both
 (`project-name-not-served`); an `outputPath` out of the package, at

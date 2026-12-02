@@ -328,6 +328,10 @@ func assemble(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 	if out.Graph, err = hand(ctx, generatedView{Source: src, generated: out.Generated}, plugins, answers, a, out); err != nil {
 		return err
 	}
+	// A command several plugins declared for one project runs once.
+	if err := merged(out); err != nil {
+		return err
+	}
 	// Consumer manifests and catalog configuration are protected too, including
 	// declarations synthesized without a direct read of their manifest.
 	if err := checkGenerationDiscovery(ctx, src, *out); err != nil {
@@ -1217,6 +1221,16 @@ func admit(found graph.Project, project *pluginv1.Project, generatesSources bool
 				return err
 			}
 			continue
+		}
+		// What a plugin refuses is said of the workspace's repository,
+		// as any of its failures is.
+		if refusal := declared.GetRefusal(); refusal != nil {
+			bound, err := pluginhost.Refusal(name, repository, refusal)
+			if err != nil {
+				return fmt.Errorf("plugin %s: %s: action %s: %w", name, project.GetRoot(), declared.GetName(), err)
+			}
+			declared = proto.CloneOf(declared)
+			declared.Refusal = bound
 		}
 		inputs, err := pluginhost.ResolveInputs(declared.GetInputs(), sets)
 		if err != nil {

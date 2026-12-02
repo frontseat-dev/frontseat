@@ -121,7 +121,7 @@ func pointed(actions []Action, entities []record.Located, target string) ([]int,
 			shards = whole.Name + "@"
 		}
 		for i, action := range actions {
-			if action.Label.String() == target {
+			if action.Label.String() == target || slices.ContainsFunc(action.Also, func(as model.Label) bool { return as.String() == target }) {
 				return []int{i}, nil
 			}
 			if action.Label.Path == whole.Path && action.Label.Plugin == whole.Plugin && action.Built() &&
