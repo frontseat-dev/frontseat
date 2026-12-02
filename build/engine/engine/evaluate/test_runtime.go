@@ -7,6 +7,7 @@ import (
 
 	"github.com/frontseat-dev/frontseat/build/engine/engine/config"
 	"github.com/frontseat-dev/frontseat/build/engine/engine/graph"
+	"github.com/frontseat-dev/frontseat/build/engine/engine/plan"
 	"github.com/frontseat-dev/frontseat/build/engine/model"
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/sdk/go/entity"
@@ -60,7 +61,7 @@ func testRuntimes(out *Evaluation, configured map[string][]config.TestRuntime, p
 	owners := map[string]testOwner{}
 	for i := range out.Actions {
 		action := &out.Actions[i]
-		if !action.IsTest() || action.IsShared() || action.InStep != nil || action.IsRefused() {
+		if !plainTest(*action) {
 			continue
 		}
 		key, found := owners[action.Label.Path]
@@ -122,4 +123,12 @@ func withTools(declared *pluginv1.Action, tools []string) *pluginv1.Action {
 		}
 	}
 	return copied
+}
+
+// plainTest says whether an action is a project's test that a worker
+// runs: a plugin's, of a project, that its plugin does not refuse. Only
+// such a test is given its runtime and the services its Component's tests
+// are given.
+func plainTest(action plan.Action) bool {
+	return action.IsTest() && !action.IsShared() && action.InStep == nil && !action.IsRefused()
 }

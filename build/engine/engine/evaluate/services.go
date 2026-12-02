@@ -81,7 +81,7 @@ func services(out *Evaluation, services map[entity.Ref]config.Service) error {
 	made := map[entity.Ref]givenBeside{}
 	for i := range out.Actions {
 		action := &out.Actions[i]
-		if !action.IsTest() || action.IsShared() || action.InStep != nil || action.IsRefused() {
+		if !plainTest(*action) {
 			continue
 		}
 		owner, ok := graph.Owner(out.Entities, action.Label.Path)

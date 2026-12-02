@@ -157,6 +157,15 @@ mod tests {
             .projects()
     }
 
+    /// What an action leaves: each place, and whether it is optional.
+    fn left_by(action: &Action) -> Vec<(&str, bool)> {
+        action
+            .outputs
+            .iter()
+            .map(|output| (output.path.as_str(), output.optional))
+            .collect()
+    }
+
     /// A package whose build script is an esbuild command is compiled by
     /// that script, observed, given the whole repository and its own
     /// installation, and leaves where its --outdir, --outfile and
@@ -170,12 +179,7 @@ mod tests {
             "esbuild src/index.ts --bundle --platform=node --outfile=dist/index.js",
         ));
         let compile = &projects[0].actions[0];
-        assert_eq!(compile.name, "compile");
-        assert_eq!(
-            compile.command.as_ref().unwrap().arguments,
-            ["npm", "run", "build", "--"]
-        );
-        assert!(compile.observed);
+        frontseat_plugin_test::assert_compiled_by_its_build(compile);
         assert_eq!(
             (
                 compile.outputs[0].path.as_str(),
@@ -254,12 +258,7 @@ mod tests {
             ),
         ] {
             let projects = analyzed(package(script));
-            let outputs: Vec<(&str, bool)> = projects[0].actions[0]
-                .outputs
-                .iter()
-                .map(|output| (output.path.as_str(), output.optional))
-                .collect();
-            assert_eq!(outputs, left, "{script}");
+            assert_eq!(left_by(&projects[0].actions[0]), left, "{script}");
         }
         assert!(analyzed(package("tsc && vite build")).is_empty());
         assert!(analyzed(Files::new().with(
@@ -317,11 +316,9 @@ mod tests {
             r#"{"name":"web","scripts":{"build":"npm run build:esm && npm run build:cjs","prebuild":"rm -rf dist","build:esm":"esbuild a.ts --outdir=dist/esm","build:cjs":"esbuild a.ts --format=cjs --outdir=dist/cjs"},"devDependencies":{"esbuild":"0.28.2"}}"#,
         );
         let projects = analyze(named).projects();
-        let outputs: Vec<(&str, bool)> = projects[0].actions[0]
-            .outputs
-            .iter()
-            .map(|output| (output.path.as_str(), output.optional))
-            .collect();
-        assert_eq!(outputs, [("dist/esm/", false), ("dist/cjs/", false)]);
+        assert_eq!(
+            left_by(&projects[0].actions[0]),
+            [("dist/esm/", false), ("dist/cjs/", false)]
+        );
     }
 }
