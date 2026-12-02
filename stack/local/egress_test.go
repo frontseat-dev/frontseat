@@ -7,8 +7,8 @@ import (
 )
 
 // registries are the hosts each public container registry a base image
-// is pulled from serves its manifests and blobs from, as each was seen
-// to from here: a pull reaches each, so the stack's egress slots let it.
+// is pulled from was seen to serve its manifests and blobs from, from
+// here, when the stack's egress slots were given them.
 var registries = map[string][]string{
 	"Docker Hub": {"index.docker.io", "auth.docker.io", "production.cloudfront.docker.com", "production.cloudflare.docker.com"},
 	"ghcr.io":    {"ghcr.io", "pkg-containers.githubusercontent.com"},
