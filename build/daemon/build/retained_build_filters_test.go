@@ -8,7 +8,7 @@ import (
 	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
 )
 
-func TestRetainedRunFiltersAndGlobalRefusalThroughAPI(t *testing.T) {
+func TestRetainedBuildFiltersAndGlobalRefusalThroughAPI(t *testing.T) {
 	root := oneModule(t)
 	c, g := serveWithGraph(t, configuration{Workspace: root, Mounted: true, Executor: scripted{}})
 	if _, err := g.ListProjects(t.Context(), &buildv1.ListProjectsRequest{}); err != nil {

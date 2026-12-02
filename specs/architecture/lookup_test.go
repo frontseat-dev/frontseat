@@ -155,7 +155,7 @@ func TestNoTestLooksUpForWhatItReads(t *testing.T) {
 	// is: at the top, beside its module, or among the specs; a program's
 	// file is not a test's.
 	for file, held := range map[string]bool{
-		"build/daemon/build/run_test.go":                        true,
+		"build/daemon/build/builds_test.go":                     true,
 		"testsupport/testfiles/tree.go":                         true,
 		"stack/testsupport/testgrid/grid.go":                    true,
 		"sandbox/testsupport/testsandbox/testsandbox.go":        true,

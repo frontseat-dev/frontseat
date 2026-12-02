@@ -30,11 +30,11 @@ func groupedModules(b testing.TB) (string, []string) {
 	return workspace, names
 }
 
-// BenchmarkRetainedRunAPI measures complete warm run requests through
+// BenchmarkRetainedBuildAPI measures complete warm build requests through
 // Connect: creation, waiting for completion, and reading the projected
 // action results. The workspace has 100 Go modules, with each group of
 // ten requiring its first module as source.
-func BenchmarkRetainedRunAPI(b *testing.B) {
+func BenchmarkRetainedBuildAPI(b *testing.B) {
 	for _, scenario := range []struct {
 		name, target string
 		compiles     int

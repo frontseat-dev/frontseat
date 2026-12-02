@@ -39,7 +39,7 @@ func lastRetainedSpan(t *testing.T, recorder *tracetest.SpanRecorder, name strin
 	t.Fatalf("missing %s span", name)
 	return false
 }
-func TestRetainedRunSharesGraphEvaluationAndPlan(t *testing.T) {
+func TestRetainedBuildSharesGraphEvaluationAndPlan(t *testing.T) {
 	recorder, signals := recording(t)
 	c, g := serveWithGraph(t, configuration{Workspace: oneModule(t), Mounted: true, Executor: scripted{}, Telemetry: signals})
 	if _, err := g.ListProjects(t.Context(), &buildv1.ListProjectsRequest{}); err != nil {
@@ -63,7 +63,7 @@ func TestRetainedRunSharesGraphEvaluationAndPlan(t *testing.T) {
 	}
 }
 
-func TestRetainedRunShutdownClosesRunAdmissionBeforeJoiningGraph(t *testing.T) {
+func TestRetainedBuildShutdownClosesBuildAdmissionBeforeJoiningGraph(t *testing.T) {
 	c, g := serveWithGraph(t, configuration{Workspace: oneModule(t), Mounted: true, Executor: scripted{}})
 	c.daemon.graph.session.Close()
 	entered, cancelled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})

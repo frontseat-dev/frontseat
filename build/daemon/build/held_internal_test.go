@@ -140,7 +140,7 @@ func TestARunWhoseRecordCouldNotBeKeptDoesNotEndWell(t *testing.T) {
 			r := begun(t, kept, "build_0123456789ab")
 			// Storage reports a failed write, either when appending or when
 			// flushing buffered events. History tests prove both disk failures.
-			r.record = failedRecord{runRecord: r.record, duringAppend: actions == 2000}
+			r.record = failedRecord{buildRecord: r.record, duringAppend: actions == 2000}
 			r.append(plannedOf(actions))
 			r.stage(buildv1.Build_STAGE_EXECUTING)
 
@@ -407,7 +407,7 @@ const (
 )
 
 type failedRecord struct {
-	runRecord
+	buildRecord
 	duringAppend bool
 }
 
@@ -415,7 +415,7 @@ func (r failedRecord) Event(e *buildv1.BuildEvent) error {
 	if r.duringAppend {
 		return syscall.ENOSPC
 	}
-	return r.runRecord.Event(e)
+	return r.buildRecord.Event(e)
 }
 func (r failedRecord) Written() error { return syscall.ENOSPC }
 

@@ -1748,12 +1748,12 @@ func TestTheBuildReadsItsDirectoryAndNothingOfWhatFillsIt(t *testing.T) {
 	// of the build too; a box's supervisor, which holds it, is not.
 	planted := map[string][]string{
 		"build/daemon/build/runs.go":             {module + "/" + whatFills},
-		"build/daemon/build/run_test.go":         {module + "/" + whatFills},
+		"build/daemon/build/builds_test.go":      {module + "/" + whatFills},
 		"workspace/box/supervisor/supervisor.go": {module + "/" + whatFills},
 		"build/daemon/directory/read.go":         {module + "/common/record"},
 		"build/daemon/directory/other.go":        {module + "/" + whatFills},
 	}
-	if found := buildsOfWhatFills(planted); !slices.Equal(found, []string{"build/daemon/build/run_test.go", "build/daemon/build/runs.go", "build/daemon/directory/other.go"}) {
+	if found := buildsOfWhatFills(planted); !slices.Equal(found, []string{"build/daemon/build/builds_test.go", "build/daemon/build/runs.go", "build/daemon/directory/other.go"}) {
 		t.Errorf("of what was planted, found %v", found)
 	}
 }

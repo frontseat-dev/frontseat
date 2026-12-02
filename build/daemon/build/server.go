@@ -115,37 +115,37 @@ func newDaemon(config configuration) (*Daemon, error) {
 		return nil, err
 	}
 	api := connect.NewServer()
-	runs, err := newBuilds(held, config.Plugins, config.Executor, config.Downloads, config.Platform, config.Telemetry, config.Builds, config.Now)
+	builds, err := newBuilds(held, config.Plugins, config.Executor, config.Downloads, config.Platform, config.Telemetry, config.Builds, config.Now)
 	if err != nil {
 		return nil, err
 	}
-	runs.given, runs.said, runs.made = config.Given, config.Log, config.Made
+	builds.given, builds.said, builds.made = config.Given, config.Log, config.Made
 	if config.Files != "" {
 		// What the daemon before this one knew of the directory's files,
-		// where it ended as a daemon ends. No run has begun yet.
-		runs.files = source.OpenKeeper(config.Files, config.Program)
+		// where it ended as a daemon ends. No build has begun yet.
+		builds.files = source.OpenKeeper(config.Files, config.Program)
 	}
-	buildv1alpha1connect.RegisterBuildServiceHandler(api, &buildService{builds: runs})
-	graph := &graphService{builds: runs}
+	buildv1alpha1connect.RegisterBuildServiceHandler(api, &buildService{builds: builds})
+	graph := &graphService{builds: builds}
 	// What the daemon keeps of an evaluation, and how many graph requests
 	// own source at once (retained.go).
-	graph.session, err = evaluate.NewSession(config.Plugins, evaluate.RetentionLimits{Records: retainedRecords, WireBytes: retainedWireBytes}, graphRequestsAdmitted, runs.answers, graph.source)
+	graph.session, err = evaluate.NewSession(config.Plugins, evaluate.RetentionLimits{Records: retainedRecords, WireBytes: retainedWireBytes}, graphRequestsAdmitted, builds.answers, graph.source)
 	if err != nil {
-		runs.stop()
+		builds.stop()
 		return nil, err
 	}
 	// A project whose plugin asks its own tool what it is made of is
 	// planned from what that left, run on the grid as a run's actions
 	// are; and every plugin is told the root every action of the grid
 	// runs at, from Analyze on.
-	graph.session.Evaluating(exec.HeldRoot, runs.evaluations)
-	runs.evaluation = graph.session
+	graph.session.Evaluating(exec.HeldRoot, builds.evaluations)
+	builds.evaluation = graph.session
 	buildv1alpha1connect.RegisterGraphServiceHandler(api, graph)
 	made := newReleases(graph)
 	buildv1alpha1connect.RegisterReleaseServiceHandler(api, &releaseService{graph: graph, releases: made})
-	programs := newRuns(runs)
-	buildv1alpha1connect.RegisterRunServiceHandler(api, &runService{runs: programs})
+	runs := newRuns(builds)
+	buildv1alpha1connect.RegisterRunServiceHandler(api, &runService{runs: runs})
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, api)
-	return &Daemon{Handler: config.Telemetry.Handler(mux, "build API"), builds: runs, graph: graph, releases: made, runs: programs}, nil
+	return &Daemon{Handler: config.Telemetry.Handler(mux, "build API"), builds: builds, graph: graph, releases: made, runs: runs}, nil
 }

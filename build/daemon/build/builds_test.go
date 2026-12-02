@@ -53,7 +53,7 @@ func TestMain(m *testing.M) {
 // every daemon the tests of this package start: a daemon closes nothing
 // of a plugin, and a plugin is instantiated anew for each call. Compiled
 // for each daemon, as they were, they cost about 3.6 s a test under the
-// race detector (`go test -race -run '^TestARunThatDoesNotExistIsNotFound$'
+// race detector (`go test -race -run '^TestABuildThatDoesNotExistIsNotFound$'
 // ./build/`, 2026-11-12), nearly all of what the package took.
 var loaded = sync.OnceValues(func() ([]*pluginhost.Plugin, error) { return load(module, catalog, strategy, forge) })
 
@@ -288,7 +288,7 @@ func (w watched) Execute(ctx context.Context, action exec.Action) (exec.Result, 
 	return w.scripted.Execute(ctx, action)
 }
 
-func TestADaemonThatEndsLeavesNoRunGoing(t *testing.T) {
+func TestADaemonThatEndsLeavesNoBuildGoing(t *testing.T) {
 	executor := watched{scripted: scripted{hang: true}, began: make(chan struct{}, 1), running: new(atomic.Int32)}
 	served := serve(t, executor, oneModule(t), true)
 	going := create(t, served.builds)
@@ -316,7 +316,7 @@ func TestADaemonThatEndsLeavesNoRunGoing(t *testing.T) {
 	}
 }
 
-func TestARunIsMadeAtOnceAndGoesOnWithoutItsCaller(t *testing.T) {
+func TestABuildIsMadeAtOnceAndGoesOnWithoutItsCaller(t *testing.T) {
 	gate := make(chan struct{})
 	client := daemon(t, scripted{gate: gate})
 
@@ -337,7 +337,7 @@ func TestARunIsMadeAtOnceAndGoesOnWithoutItsCaller(t *testing.T) {
 	}
 }
 
-func TestEventsAreNumberedFromOneWithNoGapsAndEndWithTheRun(t *testing.T) {
+func TestEventsAreNumberedFromOneWithNoGapsAndEndWithTheBuild(t *testing.T) {
 	client := daemon(t, scripted{})
 	run := create(t, client)
 
@@ -380,7 +380,7 @@ func TestAStreamThatBrokeCarriesOnFromTheSequenceAfterTheLastItSaw(t *testing.T)
 	}
 }
 
-func TestACancelledRunEndsInterruptedAndStartsNothingMore(t *testing.T) {
+func TestACancelledBuildEndsInterruptedAndStartsNothingMore(t *testing.T) {
 	// An entity with two actions of its own, the second reading what the
 	// first leaves: while the first runs, the second has not started.
 	workspace := t.TempDir()
@@ -430,7 +430,7 @@ spec:
 	}
 }
 
-func TestAFailedActionFailsTheRunAndTheOthersStillRun(t *testing.T) {
+func TestAFailedActionFailsTheBuildAndTheOthersStillRun(t *testing.T) {
 	client := daemon(t, scripted{fails: []string{"go.lint"}})
 	run := create(t, client)
 
@@ -462,7 +462,7 @@ func TestAFailedActionFailsTheRunAndTheOthersStillRun(t *testing.T) {
 	}
 }
 
-func TestARunExecutesItsActionsOnTheGridAndTheNextIsAnsweredFromWhatItKept(t *testing.T) {
+func TestABuildExecutesItsActionsOnTheGridAndTheNextIsAnsweredFromWhatItKept(t *testing.T) {
 	grid := reapitest.Dial(t)
 	workspace := t.TempDir()
 	write(t, workspace, "hello/go.mod", "module example.com/hello\n\ngo 1.27\n")
@@ -486,7 +486,7 @@ func TestARunExecutesItsActionsOnTheGridAndTheNextIsAnsweredFromWhatItKept(t *te
 	t.Logf("first run %s, second %s", first.GetCost().GetWallTime().AsDuration().Round(time.Millisecond), second.GetCost().GetWallTime().AsDuration().Round(time.Millisecond))
 }
 
-func TestARunThatDoesNotExistIsNotFound(t *testing.T) {
+func TestABuildThatDoesNotExistIsNotFound(t *testing.T) {
 	client := daemon(t, scripted{})
 
 	_, err := client.DescribeBuild(context.Background(), &buildv1.DescribeBuildRequest{BuildId: "build_nothing"})

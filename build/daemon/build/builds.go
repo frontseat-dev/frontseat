@@ -130,7 +130,7 @@ func (rs *builds) busy() bool {
 // errStopped is a build asked of a daemon that has ended.
 var errStopped = errors.New("the daemon is ending, and makes no build")
 
-// stop ends the daemon's runs: each is cancelled, and stop returns once
+// stop ends the daemon's builds: each is cancelled, and stop returns once
 // all have ended.
 func (rs *builds) stop() {
 	rs.mu.Lock()
@@ -653,7 +653,7 @@ type build struct {
 	// record is the build's place in the daemon's history: each event is
 	// added to it as it happens. lost is the first thing that could not
 	// be kept there; a build that lost something does not end well.
-	record runRecord
+	record buildRecord
 	lost   error
 	// read is what the build read, as far as it got, for whoever waits for
 	// it to change; nil where the daemon no longer keeps it, or never
@@ -1017,7 +1017,7 @@ func (r *build) finish(at time.Time, code buildv1.ExitCode, failure *statuspb.St
 	final.Failure, final.Diagnostics = explained(failure)
 	final.EndTime = timestamppb.New(at)
 	final.Cost.WallTime = durationpb.New(at.Sub(final.GetCreateTime().AsTime()))
-	// What a cancelled run never reached is counted as such.
+	// What a cancelled build never reached is counted as such.
 	final.Counts.Unreached = final.Counts.Total - int32(len(r.results))
 	// The last event carries the build as it ended, and is counted in it.
 	final.LastSequence = int64(len(r.events) + 1)
@@ -1045,9 +1045,9 @@ func newID(prefix string, size int) (string, error) {
 	return prefix + hex.EncodeToString(b), nil
 }
 
-// runRecord is the durable record a live run appends to. Its storage details
+// buildRecord is the durable record a live build appends to. Its storage details
 // belong to history; the build decides the meaning and ordering of events.
-type runRecord interface {
+type buildRecord interface {
 	Event(*buildv1.BuildEvent) error
 	Written() error
 	Close() error
