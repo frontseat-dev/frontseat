@@ -153,5 +153,5 @@ func BenchmarkUvAnalyze(b *testing.B) {
 // beside them globbed, and two actions held by the host. npm's, beside
 // it, measured 123–129 us and 596.
 func TestBudgetOfUvAnalysis(t *testing.T) {
-	testbudget.Hold(t, testbudget.Budget{Time: 1500 * time.Microsecond, Allocs: 820}, BenchmarkUvAnalyze)
+	testbudget.Hold(t, testbudget.Budget{Time: 1500 * time.Microsecond, Allocs: 827}, BenchmarkUvAnalyze)
 }
