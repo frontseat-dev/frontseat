@@ -34,11 +34,9 @@ func (l *lasting[M]) change(change func(M)) {
 	change(l.state)
 }
 
-// over reports whether it has ended.
-// anyGoing says whether one of what a daemon remembers has not ended.
-func anyGoing[T interface{ over() bool }](mu *sync.Mutex, made []T) bool {
-	mu.Lock()
-	defer mu.Unlock()
+// anyGoing says whether one of what a daemon remembers has not ended. It
+// is called under the lock what is remembered is changed under.
+func anyGoing[T interface{ over() bool }](made []T) bool {
 	for _, each := range made {
 		if !each.over() {
 			return true
@@ -47,6 +45,7 @@ func anyGoing[T interface{ over() bool }](mu *sync.Mutex, made []T) bool {
 	return false
 }
 
+// over reports whether it has ended.
 func (l *lasting[M]) over() bool {
 	select {
 	case <-l.ended:
