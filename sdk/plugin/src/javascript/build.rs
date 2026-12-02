@@ -163,32 +163,39 @@ fn run(words: &[String]) -> Option<Ran<'_>> {
 
 /// Whether the Yarn that runs a script of `package` at `root` is Yarn 1,
 /// which runs a script's hooks as npm does, where Yarn 2 and later do
-/// not: as the root of the Yarn workspace that installs the package, else
-/// the package itself, names it (`packageManager`), else as that root's
-/// lockfile is written (a Yarn 1 lock has no `__metadata`), else as the
-/// repository pins it.
+/// not: as corepack chooses it, by the nearest `packageManager` from the
+/// package up (`sources/specUtils.ts`, `loadSpecAndEnv`, at d4dcb1f), the
+/// package's own first; else as the lockfile of the Yarn workspace that
+/// installs the package, or the package's own, is written (a Yarn 1 lock
+/// has no `__metadata`); else as the repository pins it.
 fn yarn_classic(
     repo: &crate::Repository,
     root: &str,
     package: &Package,
 ) -> Result<bool, crate::Error> {
+    #[derive(serde::Deserialize)]
+    struct Manifest {
+        #[serde(rename = "packageManager")]
+        package_manager: Option<String>,
+    }
+    let mut manager = package.package_manager.clone();
+    let mut above = root;
+    while manager.is_none() && !above.is_empty() {
+        above = above.rsplit_once('/').map_or("", |(parent, _)| parent);
+        manager = repo
+            .json::<Manifest>(&crate::repository::join(above, "package.json"))?
+            .and_then(|document| document.value.package_manager);
+    }
+    if let Some(manager) = manager {
+        return Ok(manager
+            .strip_prefix("yarn@")
+            .is_some_and(|version| version.starts_with("1.")));
+    }
     let install = super::install_of(repo, root)?;
     let at = install
         .as_ref()
         .filter(|install| install.manager == super::Manager::Yarn)
         .map_or(root, |install| install.root.as_str());
-    let manager = if at == root {
-        package.package_manager.clone()
-    } else {
-        repo.json::<Package>(&crate::repository::join(at, "package.json"))?
-            .and_then(|document| document.value.package_manager)
-    };
-    if let Some(version) = manager
-        .as_deref()
-        .and_then(|manager| manager.strip_prefix("yarn@"))
-    {
-        return Ok(version.starts_with("1."));
-    }
     let lock = crate::repository::join(at, super::YARN_LOCK);
     if let Some(text) = repo.text(&lock)? {
         return Ok(!text.lines().any(|line| line == "__metadata:"));
@@ -634,24 +641,46 @@ mod tests {
     }
 
     /// The Yarn that runs a script of a package of a Yarn workspace is
-    /// the workspace's: its root's `packageManager`, else its root's
-    /// lockfile, says whether it is Yarn 1, which runs the script's hooks.
-    /// The control: a package outside any workspace is read by its own.
+    /// the one corepack chooses, by the nearest `packageManager` from the
+    /// package up (corepack, `sources/specUtils.ts` at d4dcb1f): the
+    /// package's own, else its workspace root's; else its root's lockfile
+    /// says whether it is Yarn 1, which runs the script's hooks. The
+    /// control: a package outside any workspace is read by its own.
     #[test]
     fn yarn_is_read_where_the_workspace_that_installs_the_package_says() {
         const SCRIPTS: &str = r#""build":"yarn a","prea":"tsc -p a","a":"x""#;
         const ROOT_CLASSIC: &str =
             r#"{"private":true,"workspaces":["app"],"packageManager":"yarn@1.22.22"}"#;
+        const ROOT_BERRY: &str =
+            r#"{"private":true,"workspaces":["app"],"packageManager":"yarn@4.5.0"}"#;
         const ROOT: &str = r#"{"private":true,"workspaces":["app"]}"#;
-        let hooked = |files: Vec<(&'static str, &'static str)>| {
+        let named = |manager: Option<&str>, files: Vec<(&'static str, &'static str)>| {
             let mut files = files;
             files.push(("app/package.json", "{}"));
-            !read("app", SCRIPTS, None, files, &[])
+            !read("app", SCRIPTS, manager, files, &[])
                 .unwrap()
                 .unwrap()
                 .values("tsc", &["-p"], false)
                 .is_empty()
         };
+        let hooked = |files| named(None, files);
+        assert!(
+            named(
+                Some("yarn@1.22.22"),
+                vec![("package.json", ROOT_BERRY), ("yarn.lock", "__metadata:\n")]
+            ),
+            "Yarn 1 by the member's own packageManager, nearer than its root's"
+        );
+        assert!(
+            !named(
+                Some("yarn@4.5.0"),
+                vec![
+                    ("package.json", ROOT_CLASSIC),
+                    ("yarn.lock", "# yarn lockfile v1\n")
+                ]
+            ),
+            "Yarn 4 by the member's own packageManager, nearer than its root's"
+        );
         assert!(
             hooked(vec![
                 ("package.json", ROOT_CLASSIC),
