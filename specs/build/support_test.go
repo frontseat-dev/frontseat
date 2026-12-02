@@ -1001,6 +1001,10 @@ func (b *Build) ranSince(earlier *Build) func() string {
 			return err.Error()
 		}
 		defer conn.Close()
+		// What the grid is asked to say why is asked for a minute at most:
+		// a grid that does not answer leaves the failure said without it.
+		ctx, cancel := context.WithTimeout(b.scenario.Context(), time.Minute)
+		defer cancel()
 		cas := repb.NewContentAddressableStorageClient(conn)
 		var out []string
 		for _, result := range b.results() {
@@ -1014,7 +1018,7 @@ func (b *Build) ranSince(earlier *Build) func() string {
 			case was.GetHash() == now.GetHash():
 				out = append(out, fmt.Sprintf("%s ran at the digest the build before had, %s: the grid answered nothing kept of it (the build before %s)", result.GetLabel(), now.GetHash(), strings.ToLower(strings.TrimPrefix(before[result.GetLabel()].GetProvenance().String(), "PROVENANCE_"))))
 			default:
-				out = append(out, fmt.Sprintf("%s ran at another digest than the build before: %s; %s", result.GetLabel(), strings.Join(actionsDiffer(cas, was, now), "; "), indexed(repb.NewActionCacheClient(conn), was)))
+				out = append(out, fmt.Sprintf("%s ran at another digest than the build before: %s; %s", result.GetLabel(), strings.Join(actionsDiffer(ctx, cas, was, now), "; "), indexed(ctx, repb.NewActionCacheClient(conn), was)))
 			}
 		}
 		if len(out) == 0 {
@@ -1028,9 +1032,9 @@ func (b *Build) ranSince(earlier *Build) func() string {
 // lists the action the build before ran: what the daemon looks an
 // observed action up by where its exact key differs, the most recent
 // first, of which it tries the first few.
-func indexed(cache repb.ActionCacheClient, was *buildv1.Digest) string {
+func indexed(ctx context.Context, cache repb.ActionCacheClient, was *buildv1.Digest) string {
 	auxiliary := func(digest *repb.Digest, kind string) ([]byte, error) {
-		result, err := cache.GetActionResult(context.Background(), &repb.GetActionResultRequest{ActionDigest: digest})
+		result, err := cache.GetActionResult(ctx, &repb.GetActionResultRequest{ActionDigest: digest})
 		if err != nil {
 			return nil, err
 		}
@@ -1096,9 +1100,9 @@ func indexed(cache repb.ActionCacheClient, was *buildv1.Digest) string {
 // actionsDiffer says what differs of two actions the grid holds: their
 // commands' arguments and environment, their platform, and each file of
 // their input roots.
-func actionsDiffer(cas repb.ContentAddressableStorageClient, was, now *buildv1.Digest) []string {
+func actionsDiffer(ctx context.Context, cas repb.ContentAddressableStorageClient, was, now *buildv1.Digest) []string {
 	read := func(digest *repb.Digest, into proto.Message) error {
-		got, err := cas.BatchReadBlobs(context.Background(), &repb.BatchReadBlobsRequest{Digests: []*repb.Digest{digest}})
+		got, err := cas.BatchReadBlobs(ctx, &repb.BatchReadBlobsRequest{Digests: []*repb.Digest{digest}})
 		if err != nil {
 			return err
 		}
