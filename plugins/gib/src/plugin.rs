@@ -26,6 +26,7 @@ impl Plugin for GibPlugin {
         // anything is built.
         repo.pinned(actions::TOOL, &manifest)?;
         let given = given(repo, &read, &manifest)?;
+        hidden(repo, &read, &manifest)?;
         let image = actions::image(repo, root, &read, &given)?;
         Ok(Analysis {
             projects: vec![Project {
@@ -65,6 +66,33 @@ impl Plugin for GibPlugin {
             .help("Arrange only an image's package.")),
         }
     }
+}
+
+/// Refuses by name a path of the image's directory that is a hidden
+/// directory or beneath one: the checkout lists none, so an action is
+/// given none, where gib in the checkout would read it. A hidden file is
+/// listed, and read; the checkout is asked of a path whose last part
+/// alone is hidden, to tell which it is.
+fn hidden(repo: &Repository, read: &build_file::BuildFile, manifest: &str) -> Result<(), Error> {
+    for read in read.reads().filter(|read| read.within) {
+        let parts: Vec<&str> = read.relative.split('/').collect();
+        let Some(at) = parts.iter().position(|part| part.starts_with('.')) else {
+            continue;
+        };
+        if at + 1 == parts.len() && repo.glob("", &[&literal(&read.path)])?.contains(&read.path) {
+            continue;
+        }
+        return Err(Error::not_served(
+            "hidden-path",
+            format!(
+                "the build file's {} reads a hidden directory or beneath one, which the checkout lists nothing of, and an action is given only what it lists",
+                read.field
+            ),
+        )
+        .at_line(manifest, read.line)
+        .help("Copy a directory that is not hidden: an action is given no hidden directory of the checkout."));
+    }
+    Ok(())
 }
 
 /// The paths beside the image's directory that it reads: each what

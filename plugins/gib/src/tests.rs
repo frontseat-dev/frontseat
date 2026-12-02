@@ -610,3 +610,40 @@ fn a_layer_of_the_whole_directory_does_not_read_the_images_own_tarball() {
     assert!(read.contains(&"app/jib.yaml".to_string()), "{read:?}");
     assert!(!read.contains(&"app/app.tar".to_string()), "{read:?}");
 }
+
+/// The checkout lists no hidden directory, so an action is given none: a
+/// layer or a base beneath one, or that names one, is refused by name,
+/// where gib would read it in the checkout; a hidden file the checkout
+/// lists is read, and so is a directory of none.
+#[test]
+fn a_path_beneath_a_hidden_directory_is_refused_by_name() {
+    let (plugin, context) = plugin();
+    let files = with_build_file("")
+        .with("app/.env", "A=1\n")
+        .with("app/static/.well-known/x", "x");
+    let analyzed = |content: &str| {
+        plugin.analyze(
+            &TestHost::new(files.clone().with("app/jib.yaml", content)),
+            &context,
+            &["app"],
+        )
+    };
+    analyzed(&layer("static")).answered();
+    analyzed(&layer(".env")).answered();
+    analyzed(&layer("./static/../.env")).refused("path-outside-repository-not-served");
+    for (content, line) in [
+        (layer("static/.well-known"), 5),
+        (layer("static/.well-known/x"), 5),
+        (layer(".config"), 5),
+        (layer(".t0ken/x"), 5),
+        ("from:\n  image: tar://.cache/base.tar\n".to_string(), 2),
+    ] {
+        let refused = analyzed(&content).refused("hidden-path-not-served");
+        assert!(!refused.message.contains("t0ken"), "{}", refused.message);
+        assert_eq!(
+            (refused.code, refused.path.as_str(), refused.line),
+            (Code::Unimplemented, "app/jib.yaml", line),
+            "{content}"
+        );
+    }
+}
