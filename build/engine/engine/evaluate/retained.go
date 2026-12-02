@@ -327,7 +327,7 @@ func (a *retainedAsking) askAlone(ctx context.Context, plugin *pluginhost.Plugin
 
 // said is Answers.said, and notes the repository whose configuration the
 // evaluation was told.
-func (a *retainedAsking) said(ctx context.Context, view repositoryView) (*config.Repository, map[string]string, error) {
+func (a *retainedAsking) said(ctx context.Context, view repositoryView) (*config.Repository, pinned, error) {
 	said, pinned, err := a.Answers.said(ctx, view)
 	if err == nil {
 		a.mu.Lock()

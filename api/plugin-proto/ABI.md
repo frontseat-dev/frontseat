@@ -21,7 +21,7 @@ or host imports of its own.
 
 | Export | Signature | What it does |
 |---|---|---|
-| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 30. |
+| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 31. |
 | `frontseat_alloc` | `(size: i32) -> i32` | Returns the address of `size` bytes the host may write to. |
 | `frontseat_free` | `(ptr: i32, size: i32)` | Gives back what `frontseat_alloc` returned. |
 | `frontseat_call` | `(ptr: i32, size: i32) -> i64` | Takes a serialized `Call`, returns a serialized `Reply`. |
@@ -78,8 +78,10 @@ and patterns when deciding whether a previously computed answer still holds.
    capitals;
    `BRANCHING_STRATEGY_NOT_SERVED` for `Branch` and
    `VERSIONING_STRATEGY_NOT_SERVED` for `Version`, the kind of strategy.
-   The same reason answers a strategy or a service the plugin does not
-   claim. Every plugin serves `Describe`, `Analyze` and `Arrange`; asked
+   The same reason answers where the plugin claims no strategy of that
+   kind, or no service; asked for one by a name it does not claim, where
+   it claims others, it answers `INVALID_ARGUMENT` for the reason
+   `UNCLAIMED_STRATEGY` or `UNCLAIMED_SERVICE`. Every plugin serves `Describe`, `Analyze` and `Arrange`; asked
    to arrange actions it declares no arrangement for, it answers
    `INVALID_ARGUMENT` for the reason `UNSUPPORTED_ARRANGEMENT`. The Rust
    SDK answers a method it does not know `UNIMPLEMENTED` for the reason
@@ -367,7 +369,9 @@ the host.
   refused by name.
 - **A name is claimed once.** Two plugins of a repository that claim one
   name are refused, and a name none claims is refused with those that
-  are. A plugin asked for a name it did not claim refuses.
+  are. A plugin asked for a name it did not claim refuses:
+  `INVALID_ARGUMENT`, `UNCLAIMED_SERVICE`, where it claims others, and
+  `UNIMPLEMENTED`, `SERVICE_NOT_SERVED`, where it claims none.
 
 In the SDK, a plugin answers `Service` by implementing
 `Plugin::service`; one that claims no name leaves it, and answers

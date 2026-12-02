@@ -60,9 +60,11 @@ import (
 // the link otherwise, since when anything of it last changed is the
 // disk's own to say.
 //
-// A file a run reads by name that no listing takes, one beneath a
-// directory whose name begins with a dot (.cargo/config.toml), is looked
-// at by its name, there or not, read or not, and so is each file named
+// What a run listed beneath a path its listing passes over, a pattern
+// naming it literally (.yarn/patches/**), is listed again as it was
+// (listings). A file a run reads by name that no listing takes, one
+// beneath a directory whose name begins with a dot (.cargo/config.toml),
+// is looked at by its name, there or not, read or not, and so is each file named
 // beside the tree: the workspace's manifest, and what the daemon is
 // made of; and a directory listed beside it, the daemon's plugins, by
 // the names of its listing (Lists).
@@ -91,6 +93,10 @@ type Looks struct {
 	tree   Tree
 	named  map[string][]string
 	beside []string
+	// listings are, of each repository, the paths its listing passed
+	// over that a run listed beneath all the same, a pattern naming them
+	// literally (Snapshot.Within): a look again lists them as it did.
+	listings map[string][]string
 	// lists is each directory beside whose listing is held, by how the
 	// names held of it end (Lists).
 	lists map[string]string
@@ -332,7 +338,7 @@ func (l *Looks) steady() bool { return !l.waits }
 // it, is not there: it looks otherwise than where it could be. It fails
 // only where the context ends.
 func (l *Looks) lookAt(ctx context.Context, now time.Time) (*Looks, error) {
-	seen := &Looks{at: now.UnixNano(), files: map[string]looked{}, links: map[string]looked{}, tree: l.tree, named: l.named, beside: l.beside, lists: l.lists, now: l.now}
+	seen := &Looks{at: now.UnixNano(), files: map[string]looked{}, links: map[string]looked{}, tree: l.tree, named: l.named, beside: l.beside, lists: l.lists, listings: l.listings, now: l.now}
 	for _, repository := range l.tree.Repositories() {
 		t, err := l.tree.list(ctx, repository, true)
 		if err := ctx.Err(); err != nil {
@@ -341,11 +347,26 @@ func (l *Looks) lookAt(ctx context.Context, now time.Time) (*Looks, error) {
 		if err != nil {
 			continue
 		}
-		for name, as := range t.listed {
-			seen.files[path.Join(repository, name)] = as
+		listings := []*listing{{listed: t.listed, links: t.links}}
+		for _, at := range l.listings[repository] {
+			o, err := t.listAt(ctx, at, true)
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if err != nil {
+				// As what cannot be looked at: otherwise than it was.
+				seen.files[path.Join(repository, at)] = unlooked
+				continue
+			}
+			listings = append(listings, o)
 		}
-		for name, as := range t.links {
-			seen.links[path.Join(repository, name)] = as
+		for _, each := range listings {
+			for name, as := range each.listed {
+				seen.files[path.Join(repository, name)] = as
+			}
+			for name, as := range each.links {
+				seen.links[path.Join(repository, name)] = as
+			}
 		}
 	}
 	for repository, names := range l.named {
@@ -452,14 +473,21 @@ func (t Tree) list(ctx context.Context, repository string, watched bool) (*taken
 // A file the run read the content of before it had settled is doubted,
 // and is read again once it has (Await).
 func (s *Snapshot) Looks(beside ...*Looks) *Looks {
-	l := &Looks{at: s.at, files: map[string]looked{}, links: map[string]looked{}, tree: s.Tree, named: map[string][]string{}, read: map[string]readAs{}}
+	l := &Looks{at: s.at, files: map[string]looked{}, links: map[string]looked{}, tree: s.Tree, named: map[string][]string{}, read: map[string]readAs{}, listings: map[string][]string{}}
 	s.mu.Lock()
 	for repository, t := range s.repositories {
-		for name, as := range t.listed {
-			l.files[path.Join(repository, name)] = as
+		listings := []*listing{{listed: t.listed, links: t.links}}
+		for _, at := range slices.Sorted(maps.Keys(t.listings)) {
+			l.listings[repository] = append(l.listings[repository], at)
+			listings = append(listings, t.listings[at])
 		}
-		for name, as := range t.links {
-			l.links[path.Join(repository, name)] = as
+		for _, each := range listings {
+			for name, as := range each.listed {
+				l.files[path.Join(repository, name)] = as
+			}
+			for name, as := range each.links {
+				l.links[path.Join(repository, name)] = as
+			}
 		}
 		for name, known := range t.held {
 			key := path.Join(repository, name)
@@ -541,7 +569,7 @@ func (l *Looks) With(beside ...*Looks) *Looks {
 	of := &Looks{files: map[string]looked{}, links: map[string]looked{}}
 	if l != nil {
 		l.mu.Lock()
-		of.at, of.tree, of.named, of.doubted, of.now = l.at, l.tree, l.named, slices.Clone(l.doubted), l.now
+		of.at, of.tree, of.named, of.listings, of.doubted, of.now = l.at, l.tree, l.named, l.listings, slices.Clone(l.doubted), l.now
 		of.beside = slices.Clone(l.beside)
 		of.lists = maps.Clone(l.lists)
 		maps.Copy(of.files, l.files)

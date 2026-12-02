@@ -328,7 +328,7 @@ func Run(t *testing.T, f Fixture) {
 					refused(func(options map[string]*typev1.OptionValue) { options[option.GetName()] = &typev1.OptionValue{} })
 					refused(func(options map[string]*typev1.OptionValue) {
 						value := &typev1.OptionValue{Value: &typev1.OptionValue_BoolValue{}}
-						if option.GetKind() == pluginv1.OptionDeclaration_KIND_BOOL {
+						if _, is := option.GetDefault().GetValue().(*typev1.OptionValue_BoolValue); is {
 							value = &typev1.OptionValue{Value: &typev1.OptionValue_StringValue{}}
 						}
 						options[option.GetName()] = value

@@ -22,7 +22,7 @@ type testOwner struct {
 // testRuntimes adds only data to inferred tests, after catalog ownership is
 // known. The adapter's command, directory, selection, outputs and generated
 // acceptance are retained. Every plugin and shard follows this same path.
-func testRuntimes(out *Evaluation, configured map[string][]config.TestRuntime, pinned map[string]map[string]string) error {
+func testRuntimes(out *Evaluation, configured map[string][]config.TestRuntime, pinned map[string]pinned) error {
 	if len(configured) == 0 {
 		return nil
 	}
@@ -49,7 +49,7 @@ func testRuntimes(out *Evaluation, configured map[string][]config.TestRuntime, p
 				return err
 			}
 			for _, tool := range written.Tools {
-				if pinned[repository][tool] == "" {
+				if pinned[repository].tools[tool] == "" {
 					return &model.Mistake{Repository: written.Repository, File: written.File, Message: fmt.Sprintf("test.tools names %q, which this repository's mise.toml does not pin", tool)}
 				}
 			}

@@ -3,8 +3,6 @@ package pluginhost
 import (
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -152,11 +150,7 @@ func TestPluginErrorBindingDoesNotMutateSharedDetails(t *testing.T) {
 // built here by hand, and are held to the SDK's by the conformance of
 // the shipped plugins alone.
 func TestTheSDKRefusesTheFailuresTheHostRefuses(t *testing.T) {
-	root, err := testmodule.Root()
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, err := os.ReadFile(filepath.Join(root, "sdk", "plugin-test", "testdata", "failures.json"))
+	raw, err := testmodule.Read("sdk/plugin-test/testdata/failures.json")
 	if err != nil {
 		t.Fatal(err)
 	}

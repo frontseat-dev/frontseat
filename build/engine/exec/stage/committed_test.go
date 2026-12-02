@@ -24,11 +24,7 @@ func TestWhatIsReadAsCommittedIsGivenAsCommittedGeneratedSourceIncluded(t *testi
 			GeneratedSources: []plan.GeneratedSource{{Directory: "gen", Patterns: []string{"**"}}},
 			Declared:         &pluginv1.Action{Kind: &pluginv1.Action_Test{Test: &pluginv1.Test{}}, Command: &pluginv1.Command{Arguments: []string{"true"}}},
 		}
-		staged, err := Of(t.Context(), snapshot, action, installed(), nil, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return staged.Inputs
+		return inputsOf(t, snapshot, action)
 	}
 	if inputs := given(true); !slices.Contains(inputs, "gen/api.go") || !slices.Contains(inputs, "main.go") {
 		t.Fatalf("read as committed, given %v", inputs)

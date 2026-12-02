@@ -640,18 +640,19 @@ func taken(declared []*pluginv1.OptionDeclaration) string {
 	return "it takes " + strings.Join(names, ", ")
 }
 
-// valueOf reads a value as the kind its option takes.
+// valueOf reads a value as the kind its option takes, which its default
+// says.
 func valueOf(option *pluginv1.OptionDeclaration, node *yaml.Node) (*typev1.OptionValue, error) {
 	name := option.GetName()
 	scalar := func(tag string) bool { return node.Kind == yaml.ScalarNode && node.ShortTag() == tag }
-	switch option.GetKind() {
-	case pluginv1.OptionDeclaration_KIND_STRING:
+	switch option.GetDefault().GetValue().(type) {
+	case *typev1.OptionValue_StringValue:
 		value, ok := text(node)
 		if !ok {
 			return nil, fmt.Errorf("%s is text", name)
 		}
 		return &typev1.OptionValue{Value: &typev1.OptionValue_StringValue{StringValue: value}}, nil
-	case pluginv1.OptionDeclaration_KIND_BOOL:
+	case *typev1.OptionValue_BoolValue:
 		// YAML writes true as true, True or TRUE: what was meant is read
 		// from the value, not from how it was spelt.
 		var on bool
@@ -659,13 +660,13 @@ func valueOf(option *pluginv1.OptionDeclaration, node *yaml.Node) (*typev1.Optio
 			return nil, fmt.Errorf("%s is true or false", name)
 		}
 		return &typev1.OptionValue{Value: &typev1.OptionValue_BoolValue{BoolValue: on}}, nil
-	case pluginv1.OptionDeclaration_KIND_INT:
+	case *typev1.OptionValue_IntValue:
 		number, ok := whole[int64](node)
 		if !ok {
 			return nil, fmt.Errorf("%s is a whole number", name)
 		}
 		return &typev1.OptionValue{Value: &typev1.OptionValue_IntValue{IntValue: number}}, nil
-	case pluginv1.OptionDeclaration_KIND_STRING_LIST:
+	case *typev1.OptionValue_StringListValue:
 		items, wrong := textList(node)
 		switch {
 		case wrong == node:

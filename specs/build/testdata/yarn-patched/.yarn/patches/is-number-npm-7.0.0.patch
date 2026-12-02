@@ -1,0 +1,9 @@
+diff --git a/index.js b/index.js
+index 27f19b7..d2384ec 100644
+--- a/index.js
++++ b/index.js
+@@ -16,3 +16,4 @@ module.exports = function(num) {
+   }
+   return false;
+ };
++module.exports.patched = true;

@@ -3,8 +3,6 @@ package pattern
 import (
 	"encoding/json"
 	"github.com/frontseat-dev/frontseat/testsupport/testmodule"
-	"os"
-	"path/filepath"
 	"testing"
 )
 
@@ -18,11 +16,7 @@ import (
 func TestTheRustTestHostSelectsAsTheHostDoes(t *testing.T) {
 	// The testkit's, beside its crate: its Component's catalog file gives
 	// this package's tests it.
-	root, err := testmodule.Root()
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, err := os.ReadFile(filepath.Join(root, "sdk", "plugin-test", "testdata", "select.json"))
+	raw, err := testmodule.Read("sdk/plugin-test/testdata/select.json")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -42,19 +42,29 @@ const componentFile = "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetad
 // What a repository says of how it is built is read once, and kept for
 // as long as the files that say it are the same: a daemon does not read
 // and parse every catalog file of a workspace for every build. A file
-// that changes, and one that comes, have it read again.
+// that changes, and one that comes, have it read again, the pins' lock
+// among them, which says the version each tool resolves to.
 func TestWhatARepositorySaysIsReadAgainOnlyWhenItChanges(t *testing.T) {
 	ctx := context.Background()
 	source := &counted{files: map[string]string{"frontseat.yaml": "plugins: {}\n", "a/catalog-info.yaml": componentFile, "mise.toml": "[tools]\ngo = \"1.27.3\"\n"}}
 	answers := &Answers{}
-	said := func() (actions int, tools map[string]string) {
+	pins := func() pinned {
 		t.Helper()
 		answers.begin()
-		repository, pinned, err := answers.said(ctx, repositoryView{source: source, repository: ""})
+		_, pins, err := answers.said(ctx, repositoryView{source: source, repository: ""})
 		if err != nil {
 			t.Fatal(err)
 		}
-		return len(repository.Actions()), pinned
+		return pins
+	}
+	said := func() (actions int, tools map[string]string) {
+		t.Helper()
+		answers.begin()
+		repository, pins, err := answers.said(ctx, repositoryView{source: source, repository: ""})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(repository.Actions()), pins.tools
 	}
 
 	if actions, tools := said(); actions != 1 || tools["go"] != "1.27.3" || source.read == 0 {
@@ -81,5 +91,17 @@ func TestWhatARepositorySaysIsReadAgainOnlyWhenItChanges(t *testing.T) {
 	source.files["mise.toml"] = "[tools]\ngo = \"1.28.0\"\n"
 	if _, tools := said(); tools["go"] != "1.28.0" {
 		t.Errorf("with the pins changed, tools are %v; want what they pin now", tools)
+	}
+
+	if locked := pins().locked; len(locked) != 0 {
+		t.Errorf("with no lock, tools are locked at %v; want none", locked)
+	}
+	source.files["mise.lock"] = "[[tools.go]]\nversion = \"1.28.0\"\n"
+	if locked := pins().locked; locked["go"] != "1.28.0" {
+		t.Errorf("with a lock come, tools are locked at %v; want what it resolves", locked)
+	}
+	source.files["mise.lock"] = "[[tools.go]]\nversion = \"1.28.1\"\n"
+	if locked := pins().locked; locked["go"] != "1.28.1" {
+		t.Errorf("with the lock changed, tools are locked at %v; want what it resolves now", locked)
 	}
 }

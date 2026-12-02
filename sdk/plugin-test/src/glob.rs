@@ -69,6 +69,86 @@ pub(crate) fn within(directory: &str, file: &str, patterns: &[&str]) -> bool {
     select(patterns, file)
 }
 
+/// Whether patterns written from a directory select a file of the
+/// repository as the host selects it from what a run lists: as `within`
+/// says, of a file the listing takes. The listing passes over what is
+/// beneath a directory whose name begins with a dot, and takes there
+/// only what is beneath a path a pattern names by its literal part
+/// (`literal`), from the directory, as ".yarn/patches/**" names
+/// ".yarn/patches", where no directory whose name begins with a dot
+/// stands between: Go's `pattern.Opened` and `Snapshot.Within`.
+/// `testdata/listed.json` is the table both run.
+pub(crate) fn listed(directory: &str, file: &str, patterns: &[&str]) -> bool {
+    within(directory, file, patterns) && taken(directory, file, patterns)
+}
+
+/// Whether a run's listing takes a file, for patterns written from a
+/// directory: one beneath no directory whose name begins with a dot, or
+/// one beneath a path a pattern names literally with none between.
+fn taken(directory: &str, file: &str, patterns: &[&str]) -> bool {
+    if !hidden(parent(file)) {
+        return true;
+    }
+    patterns
+        .iter()
+        .filter(|pattern| !pattern.starts_with('!') && spelled(pattern))
+        .any(|pattern| {
+            let named = literal(pattern);
+            let at = clean(&match (directory, named.as_str()) {
+                ("", named) => named.to_string(),
+                (directory, "") => directory.to_string(),
+                (directory, named) => format!("{directory}/{named}"),
+            });
+            let rest = if at == "." {
+                Some(file)
+            } else if file == at {
+                Some("")
+            } else {
+                file.strip_prefix(at.as_str())
+                    .and_then(|rest| rest.strip_prefix('/'))
+            };
+            rest.is_some_and(|rest| !hidden(parent(rest)))
+        })
+}
+
+/// The directory a path is in, "" at the root.
+fn parent(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(parent, _)| parent)
+}
+
+/// What a pattern names before its first character that stands for more
+/// than itself (`*`, `?`, `[`, `{`), to the last `/` before that, what is
+/// escaped written as itself: as Go's `pattern.Literal` says.
+fn literal(pattern: &str) -> String {
+    let mut written = String::new();
+    let mut slash = None;
+    let mut chars = pattern.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                if let Some(next) = chars.next() {
+                    written.push(next);
+                }
+                continue;
+            }
+            '*' | '?' | '[' | '{' => {
+                return slash.map_or_else(String::new, |at| written[..at].to_string());
+            }
+            '/' => slash = Some(written.len()),
+            _ => {}
+        }
+        written.push(c);
+    }
+    written
+}
+
+/// Whether a path has a part whose name begins with a dot, `.` and `..`
+/// aside: as Go's `pattern.Hidden` says.
+fn hidden(path: &str) -> bool {
+    path.split('/')
+        .any(|part| part.len() > 1 && part.starts_with('.') && part != "..")
+}
+
 /// Whether a pattern is written in the language the plugin contract
 /// says (`host.proto`), as Go's `pattern.Spelled` holds it: no empty
 /// part, no run of three stars, no `/` in a class, in braces or escaped,
@@ -414,7 +494,53 @@ fn clean(directory: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{clean, select, within};
+    use super::{clean, listed, select, within};
+
+    #[derive(serde::Deserialize)]
+    struct Listed {
+        files: Vec<String>,
+        cases: Vec<ListedCase>,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct ListedCase {
+        #[serde(default)]
+        directory: String,
+        patterns: Vec<String>,
+        selected: Vec<String>,
+    }
+
+    /// The table a run's listing is held to as well
+    /// (`build/engine/engine/source/listed_test.go`): what is beneath a
+    /// directory whose name begins with a dot is selected only where a
+    /// pattern names it literally.
+    #[test]
+    fn selects_as_a_run_lists_every_case_of_the_shared_table() {
+        let raw =
+            std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/listed.json")).unwrap();
+        let table: Listed = serde_json::from_slice(&raw).unwrap();
+        assert!(!table.cases.is_empty());
+        let mut wrong = Vec::new();
+        for case in &table.cases {
+            let patterns: Vec<&str> = case.patterns.iter().map(String::as_str).collect();
+            let got: Vec<&String> = table
+                .files
+                .iter()
+                .filter(|file| listed(&case.directory, file, &patterns))
+                .collect();
+            if got
+                .iter()
+                .map(|file| file.as_str())
+                .ne(case.selected.iter().map(String::as_str))
+            {
+                wrong.push(format!(
+                    "{:?} beneath {:?} selects {got:?}, the table says {:?}",
+                    case.patterns, case.directory, case.selected
+                ));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
 
     #[derive(serde::Deserialize)]
     struct Case {

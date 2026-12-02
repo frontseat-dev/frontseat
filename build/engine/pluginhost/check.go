@@ -69,7 +69,7 @@ func checkDescription(d *pluginv1.DescribeResponse) error {
 	}
 	// What a repository sets is checked against the options a plugin
 	// declares, so the declarations are checked first: each has a name
-	// of its own, a kind, and a default of that kind.
+	// of its own and a default, whose kind is the kind it takes.
 	declared := map[string]bool{}
 	for _, option := range d.GetOptions() {
 		switch {
@@ -77,29 +77,21 @@ func checkDescription(d *pluginv1.DescribeResponse) error {
 			return fmt.Errorf("plugin %s declares the option %q, whose name is not lower-case [a-z0-9-]", d.GetName(), option.GetName())
 		case declared[option.GetName()]:
 			return fmt.Errorf("plugin %s declares the option %s twice", d.GetName(), option.GetName())
-		case !ofKind(option.GetKind(), option.GetDefault()):
-			return fmt.Errorf("plugin %s declares the option %s with a kind and a default that do not agree: a kind is a string, a bool, an int or a string list, and a default is a value of it", d.GetName(), option.GetName())
+		case !valued(option.GetDefault()):
+			return fmt.Errorf("plugin %s declares the option %s with no default: a default is a string, a bool, an int or a string list, and says the kind the option takes", d.GetName(), option.GetName())
 		}
 		declared[option.GetName()] = true
 	}
 	return nil
 }
 
-// ofKind reports whether a value is one of a kind an option takes.
-func ofKind(kind pluginv1.OptionDeclaration_Kind, value *typev1.OptionValue) bool {
-	switch kind {
-	case pluginv1.OptionDeclaration_KIND_STRING:
-		_, is := value.GetValue().(*typev1.OptionValue_StringValue)
-		return is
-	case pluginv1.OptionDeclaration_KIND_BOOL:
-		_, is := value.GetValue().(*typev1.OptionValue_BoolValue)
-		return is
-	case pluginv1.OptionDeclaration_KIND_INT:
-		_, is := value.GetValue().(*typev1.OptionValue_IntValue)
-		return is
-	case pluginv1.OptionDeclaration_KIND_STRING_LIST:
-		list, is := value.GetValue().(*typev1.OptionValue_StringListValue)
-		return is && list.StringListValue != nil
+// valued reports whether a value is one of a kind an option takes.
+func valued(value *typev1.OptionValue) bool {
+	switch v := value.GetValue().(type) {
+	case *typev1.OptionValue_StringValue, *typev1.OptionValue_BoolValue, *typev1.OptionValue_IntValue:
+		return true
+	case *typev1.OptionValue_StringListValue:
+		return v.StringListValue != nil
 	}
 	return false
 }
@@ -1097,13 +1089,19 @@ func Placed(into, coordinate, handedRepository, actionRepository, project, hande
 // workspace the project is in: never the project itself, and never a
 // file of a directory beside it, which may be another project's.
 // Staging refuses one above the project in place of a workspace file
-// the project reads.
+// the project reads. Each file is written once: one path said twice,
+// however it is spelled, would leave the last without a word.
 func CheckArrangement(plugin, root string, a *pluginv1.ArrangeResponse) error {
+	written := make(map[string]bool, len(a.GetFiles()))
 	for _, file := range a.GetFiles() {
 		at := path.Clean(file.GetPath())
 		if !pattern.Local(file.GetPath()) || at == "." || at == root || !(beneath(root, at) || ancestor(root, path.Dir(at))) {
 			return fmt.Errorf("plugin %s: project %s: it writes %q, which is neither a file of the project nor one directly above it", plugin, root, file.GetPath())
 		}
+		if written[at] {
+			return fmt.Errorf("plugin %s: project %s: it writes %s twice", plugin, root, at)
+		}
+		written[at] = true
 	}
 	return nil
 }

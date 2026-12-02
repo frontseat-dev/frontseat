@@ -1,0 +1,39 @@
+{
+ "files": [
+  ".cargo/config",
+  ".cargo/config.toml",
+  ".npmrc",
+  ".yarn/cache/c.zip",
+  ".yarn/patches/.hidden/b.patch",
+  ".yarn/patches/a.patch",
+  ".yarnrc.yml",
+  "a/.b/.c/d",
+  "a/.b/e",
+  "app/.cargo/config.toml",
+  "app/src/main.rs",
+  "package.json",
+  "pkg/.env"
+ ],
+ "cases": [
+  {"patterns": ["**"], "selected": [".npmrc", ".yarnrc.yml", "app/src/main.rs", "package.json", "pkg/.env"]},
+  {"patterns": [".yarn/patches/**"], "selected": [".yarn/patches/a.patch"]},
+  {"patterns": [".yarn/**"], "selected": [".yarn/cache/c.zip", ".yarn/patches/a.patch"]},
+  {"patterns": [".yarn/patches/.hidden/*.patch"], "selected": [".yarn/patches/.hidden/b.patch"]},
+  {"patterns": ["**/*.patch"], "selected": []},
+  {"patterns": ["**/*.patch", ".yarn/patches/**"], "selected": [".yarn/patches/a.patch"]},
+  {"patterns": [".yarn/patches/**", "!**/*.patch"], "selected": []},
+  {"patterns": ["!.yarn/**"], "selected": []},
+  {"patterns": [".yarn/patches/a.patch"], "selected": [".yarn/patches/a.patch"]},
+  {"patterns": [".yarn/patches/a\\.patch"], "selected": [".yarn/patches/a.patch"]},
+  {"patterns": [".ya*/patches/**"], "selected": []},
+  {"patterns": [".cargo/config.toml", ".cargo/config"], "selected": [".cargo/config", ".cargo/config.toml"]},
+  {"patterns": ["**/.cargo/config.toml"], "selected": []},
+  {"directory": "app", "patterns": [".cargo/config.toml", "**"], "selected": ["app/.cargo/config.toml", "app/src/main.rs"]},
+  {"directory": "app", "patterns": ["**"], "selected": ["app/src/main.rs"]},
+  {"directory": ".yarn", "patterns": ["patches/*"], "selected": [".yarn/patches/a.patch"]},
+  {"directory": ".yarn/patches", "patterns": ["**"], "selected": [".yarn/patches/a.patch"]},
+  {"patterns": ["a/.b/**"], "selected": ["a/.b/e"]},
+  {"patterns": ["a/.b/.c/d"], "selected": ["a/.b/.c/d"]},
+  {"patterns": [".nothing/**", "pkg/.env"], "selected": ["pkg/.env"]}
+ ]
+}
