@@ -72,7 +72,10 @@ bytes, whether it pulled them or was given them. Only public images are
 pulled: no credential is given to the fetch. A worker that pulls one reaches
 the registry's hosts only where the grid lets its egress slots reach them:
 the local stack's reach Docker Hub, ghcr.io, quay.io, cgr.dev and gcr.io,
-each by the hosts it was seen to serve from here; a base of another
+each by the hosts it was seen to serve from here (a spec pulls from Docker
+Hub; the others' hosts are held to the egress list by
+`stack/local/egress_test.go`, and pulled by no test, since a pull from them
+rests on their hosts and how they serve, which change); a base of another
 registry fails its fetch there, unreached. registry.k8s.io is not reached:
 it sends each client to the hosts of the region that answers it, one of
 22 of Artifact Registry's or, from inside AWS, one of 31 S3 buckets, which

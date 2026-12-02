@@ -283,26 +283,3 @@ func TestAParameterOfABuildFileIsFilledAsGibFillsIt(t *testing.T) {
 	// What gib says of it repeats the file's text, and is not said.
 	spec.Expect(finding.GetMessage()).NotTo(ContainSubstring("layer"))
 }
-
-// Images built by gib / A base of each registry the local stack's egress slots reach is pulled by its digest.
-func TestABaseOfEachRegistryTheStackReachesIsPulled(t *testing.T) {
-	t.Parallel()
-	spec := newScenario(t)
-
-	workspace := spec.gibWorkspace()
-	written := workspace.file("app/jib.yaml")
-	var labels []string
-	for name, base := range map[string]string{
-		"ghcr": "ghcr.io/containerd/busybox@sha256:7b3ccabffc97de872a30dfd234fd972a66d247c8cfc69b0550f276481852627c",
-		"quay": "quay.io/prometheus/busybox@sha256:7379672d53c28113469275f2eb48adffa19954f39f8ef20c1e2992278f658e6c",
-		"cgr":  "cgr.dev/chainguard/static@sha256:599c3cd7597b84aa149c4282beecc8c6d4e1cb5c95dc8d982e70cd0a2a9147a2",
-		"gcr":  "gcr.io/distroless/static@sha256:4c2cd1dee442c9a99924a378c7c126fac8fef14771579ef567c3f2bdd7a5122a",
-		"hub":  busybox,
-	} {
-		workspace.write(name+"/static/hello.txt", "hello")
-		workspace.write(name+"/jib.yaml", strings.Replace(written, "image: scratch", "image: "+base, 1))
-		labels = append(labels, "//"+name+":gib.package")
-	}
-	built := workspace.build(of(labels...))
-	spec.Expect(built.outcome()).To(Equal("SUCCESS"), built.diagnostics())
-}
