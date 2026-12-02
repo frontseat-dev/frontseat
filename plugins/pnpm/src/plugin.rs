@@ -324,20 +324,20 @@ mod tests {
             }
         }
         // The install is given every file of what pnpm copies into it, a
-        // workspace package another injects and a directory a package
-        // depends on by `file:`, and the fetch none; a tarball a package
-        // depends on by `file:` is given to both. The control: a
-        // workspace package linked and not injected is given whole to
+        // workspace package it copies and a directory a package depends
+        // on by `file:`, and the fetch none; a tarball a package depends
+        // on by `file:` is given to both. The control: a workspace
+        // package injected and deduped to a link is given whole to
         // neither.
         let copying = workspace()
             .with("js/pnpm-lock.yaml", crate::lock::tests::COPIED)
-            .with("js/packages/other/package.json", r#"{"name":"other"}"#);
+            .with("js/packages/peer/package.json", r#"{"name":"peer"}"#);
         let (_, fetched, installed) = read(copying);
-        for directory in ["packages/lib/**", "vendor/tool/**"] {
+        for directory in ["packages/peer/**", "vendor/tool/**"] {
             assert!(installed.contains(&directory.to_string()), "{installed:?}");
             assert!(!fetched.contains(&directory.to_string()), "{fetched:?}");
         }
-        assert!(!installed.contains(&"packages/other/**".to_string()));
+        assert!(!installed.contains(&"packages/lib/**".to_string()));
         for read in [&fetched, &installed] {
             assert!(
                 read.contains(&"vendor/thing-1.0.0.tgz".to_string()),
@@ -356,16 +356,13 @@ mod tests {
             .with("js/con*fig/hooks.cjs", "module.exports = {}\n")
             .with(
                 "js/pnpm-lock.yaml",
-                crate::lock::tests::COPIED
-                    .replace("packages/lib", "packages/l[i]b")
-                    .replace("../lib", "../l[i]b"),
+                crate::lock::tests::COPIED.replace("packages/peer", "packages/p[e]er"),
             )
-            .with("js/packages/l[i]b/package.json", r#"{"name":"lib"}"#)
-            .with("js/packages/other/package.json", r#"{"name":"other"}"#);
+            .with("js/packages/p[e]er/package.json", r#"{"name":"peer"}"#);
         let (_, fetched, installed) = read(named);
         for file in [
             "fixes/is-number\\[1\\].patch",
-            "packages/l\\[i\\]b/package.json",
+            "packages/p\\[e\\]er/package.json",
         ] {
             assert!(fetched.contains(&file.to_string()), "{fetched:?}");
         }
@@ -373,7 +370,7 @@ mod tests {
             "fixes/is-number\\[1\\].patch",
             "con\\*fig/hooks.cjs",
             "con\\*fig/**",
-            "packages/l\\[i\\]b/**",
+            "packages/p\\[e\\]er/**",
         ] {
             assert!(installed.contains(&file.to_string()), "{installed:?}");
         }
