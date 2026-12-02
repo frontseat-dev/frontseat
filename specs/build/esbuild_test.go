@@ -31,7 +31,7 @@ func TestAPackageIsBundledAsItsBuildScriptRunsEsbuildAndKeptByWhatEsbuildRead(t 
 	// A file esbuild does not read changed, nothing runs again.
 	workspace.write("docs/notes.md", "# Notes\n\nChanged, and read by nothing of the build: "+nonce(spec)+"\n")
 	unrelated := workspace.build(of(esbuildCompile)).succeeded()
-	spec.Expect(unrelated.ranOnAWorker()).To(BeZero(), unrelated.diagnostics())
+	spec.Expect(unrelated.ranOnAWorker()).To(BeZero(), unrelated.ranSince(first))
 
 	// The control: the source above the package, which esbuild reached
 	// through tsconfig.json's paths, changed, the bundle is made again;

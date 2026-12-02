@@ -40,7 +40,7 @@ func TestAnApplicationIsBuiltAndTestedByTheAngularCLIEachKeptByWhatItRead(t *tes
 	// A file the CLI does not read changed, nothing runs again.
 	workspace.write("docs/notes.md", "# Notes\n\nChanged, and read by nothing of the build: "+nonce(spec)+"\n")
 	unrelated := workspace.build(of(angularCompile, angularTest)).succeeded()
-	spec.Expect(unrelated.ranOnAWorker()).To(BeZero(), unrelated.diagnostics())
+	spec.Expect(unrelated.ranOnAWorker()).To(BeZero(), unrelated.ranSince(again))
 
 	// The control: the module above the package that the application
 	// imports changed, both run again, and the test that holds the title
