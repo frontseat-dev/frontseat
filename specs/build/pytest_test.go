@@ -19,6 +19,10 @@ func TestAUvWorkspacesTestsRunByPytestOverItsInstall(t *testing.T) {
 	tested := workspace.build(testsOnly()).succeeded()
 	spec.Expect(tested.outcomeOf(test)).To(Equal("passed"), tested.diagnostics())
 	spec.Expect(tested.printed(test)).To(ContainSubstring("1 passed"))
+	// The root's .python-version says another Python than the one mise
+	// pins: the install was made with the pinned one, and the tests are
+	// run with it too, not with an environment uv takes for another.
+	spec.Expect(tested.printed(test)).NotTo(ContainSubstring("incompatible environment"))
 
 	// A file the workspace's projects do not hold changed, by a word no
 	// build saw: neither the install nor pytest runs again.

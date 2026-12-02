@@ -126,7 +126,11 @@ fn installs_pytest(lock: &Lock, groups: &Groups) -> bool {
     }
     let mut next: Vec<(&str, Option<&str>)> = Vec::new();
     let mut seen: Vec<(&str, Option<&str>)> = Vec::new();
-    for package in lock.packages.iter().filter(|package| package.member().is_some()) {
+    for package in lock
+        .packages
+        .iter()
+        .filter(|package| package.member().is_some())
+    {
         next.push((package.name.as_str(), None));
         for (group, dependencies) in &package.groups {
             if groups.installs(group) {
@@ -213,7 +217,8 @@ impl Plugin for PytestPlugin {
         // conftest files, and decides the outcome by its exit status: one
         // that collected no test (5) fails, as it fails a developer's run.
         // uv runs it in the environment as it was installed, syncing
-        // nothing and reaching no network.
+        // nothing, reaching no network, and with the Python the install
+        // was made with, the pinned one, whatever `.python-version` says.
         let test = Action::new(
             TEST,
             Command::new([
@@ -223,6 +228,8 @@ impl Plugin for PytestPlugin {
                 "--no-sync",
                 "--offline",
                 "--no-python-downloads",
+                "--python",
+                "python",
                 "pytest",
             ]),
         )
@@ -329,6 +336,8 @@ mod tests {
                 "--no-sync",
                 "--offline",
                 "--no-python-downloads",
+                "--python",
+                "python",
                 "pytest"
             ]
         );
@@ -404,14 +413,21 @@ mod tests {
         let lint = LOCK.replace("dev = [", "lint = [");
         let root = |more: &str| format!("[project]\nname = \"app\"\n{more}");
         let tests = |lock: String, manifest: String| {
-            analyzed(workspace().with("py/uv.lock", lock).with("py/pyproject.toml", manifest))
-                .projects()
-                .len()
+            analyzed(
+                workspace()
+                    .with("py/uv.lock", lock)
+                    .with("py/pyproject.toml", manifest),
+            )
+            .projects()
+            .len()
         };
         for (lock, manifest) in [
             (extra.clone(), root("")),
             (lint.clone(), root("")),
-            (lint.clone(), root("\n[tool.uv]\ndefault-groups = [\"dev\"]\n")),
+            (
+                lint.clone(),
+                root("\n[tool.uv]\ndefault-groups = [\"dev\"]\n"),
+            ),
         ] {
             assert_eq!(tests(lock, manifest), 0);
         }
@@ -428,7 +444,10 @@ mod tests {
         for (lock, manifest) in [
             (LOCK.to_string(), root("")),
             (asked, root("")),
-            (lint.clone(), root("\n[tool.uv]\ndefault-groups = [\"lint\"]\n")),
+            (
+                lint.clone(),
+                root("\n[tool.uv]\ndefault-groups = [\"lint\"]\n"),
+            ),
             (lint, root("\n[tool.uv]\ndefault-groups = \"all\"\n")),
             (dependency, root("")),
         ] {
