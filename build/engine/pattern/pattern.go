@@ -245,19 +245,36 @@ func Hidden(at string) bool {
 	return false
 }
 
+// Closed reports whether a path is, or is beneath, a place no run opens
+// whatever names it: a repository's version control (".git"), which
+// holds what was never committed and may hold a credential, and the
+// host's own places in an action's root (".frontseat"), where nothing of
+// the repository may land.
+func Closed(at string) bool {
+	for at != "" {
+		var part string
+		part, at, _ = strings.Cut(at, "/")
+		if part == ".git" || part == ".frontseat" {
+			return true
+		}
+	}
+	return false
+}
+
 // Opened returns, sorted and each once, the paths beneath which patterns
 // written from a directory select what a listing of the repository
 // passes over: where a pattern's literal part (Literal), from the
 // directory, is a directory whose name begins with a dot, or beneath
-// one, or such a file, as ".yarn/patches/**" and ".cargo/config.toml"
-// are. What is beneath each is selected as a listing selects, but for
-// that: a directory beneath it whose name begins with a dot is passed
-// over still. "**/.cargo/config.toml" names nothing literally, and opens
-// nothing. A pattern that excludes opens nothing.
+// one, or such a file, as ".yarn/patches/**", "\\.yarn/patches/**" and
+// ".cargo/config.toml" are, and is not Closed. What is beneath each is
+// selected as a listing selects, but for that: a directory beneath it
+// whose name begins with a dot is passed over still.
+// "**/.cargo/config.toml" names nothing literally, and opens nothing. A
+// pattern that excludes opens nothing.
 func Opened(directory string, patterns []string) []string {
 	asked := Hidden(directory)
 	for _, p := range patterns {
-		asked = asked || !strings.HasPrefix(p, "!") && (strings.HasPrefix(p, ".") || strings.Contains(p, "/."))
+		asked = asked || !strings.HasPrefix(p, "!") && dotted(p)
 	}
 	if !asked {
 		return nil
@@ -267,10 +284,48 @@ func Opened(directory string, patterns []string) []string {
 		if strings.HasPrefix(p, "!") || !Spelled(p) {
 			continue
 		}
-		if at := path.Join(directory, Literal(p)); Local(at) && Hidden(at) {
+		if at := path.Join(directory, Literal(p)); Local(at) && Hidden(at) && !Closed(at) {
 			out = append(out, at)
 		}
 	}
 	sort.Strings(out)
 	return slices.Compact(out)
+}
+
+// dotted reports whether a pattern may name a part that begins with a
+// dot, written as itself or escaped (".yarn", "\\.yarn"): what Opened
+// looks at further, so that a pattern that cannot is passed by without
+// anything made of it.
+func dotted(p string) bool {
+	return strings.HasPrefix(p, ".") || strings.HasPrefix(p, `\.`) || strings.Contains(p, "/.") || strings.Contains(p, `/\.`)
+}
+
+// Takes reports whether a run's listing, for patterns written from a
+// directory, takes a file: one beneath no directory whose name begins
+// with a dot, or one beneath a path the patterns open (Opened), with
+// none between. What a run selects of a repository is what the patterns
+// select (Within) of what the listing takes.
+func Takes(directory string, patterns []string, file string) bool {
+	if !Hidden(path.Dir(file)) {
+		return true
+	}
+	return slices.ContainsFunc(Opened(directory, patterns), func(at string) bool { return Reaches(at, file, false) })
+}
+
+// Reaches reports whether what a run lists of a place it opened
+// (Opened) holds a path: the place itself, what is beneath it with no
+// directory whose name begins with a dot between, or, where the path is
+// a directory, one that holds the place.
+func Reaches(at, name string, isDir bool) bool {
+	if name == at || isDir && strings.HasPrefix(at, name+"/") {
+		return true
+	}
+	rest, beneath := strings.CutPrefix(name, at+"/")
+	if !beneath {
+		return false
+	}
+	if isDir {
+		return !Hidden(rest)
+	}
+	return !Hidden(path.Dir(rest))
 }

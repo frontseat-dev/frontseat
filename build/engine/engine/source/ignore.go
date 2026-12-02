@@ -8,9 +8,13 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
+	"slices"
 	"strings"
 
 	"github.com/go-git/go-git/v5/plumbing/format/gitignore"
+
+	"github.com/frontseat-dev/frontseat/build/engine/pattern"
 )
 
 // IgnoreFile is the file a repository says what frontseat must not see
@@ -122,11 +126,15 @@ func (i ignores) ignored(name string, isDir bool) bool {
 }
 
 // Seen returns, of paths of a repository at a directory, those a run
-// would read: not named by the repository's ignore file, and in no
-// directory whose name begins with a dot, which a run does not look
-// into. A path that ends in a slash is a directory, and is seen where
-// what is in it would be.
-func Seen(directory string, paths []string) ([]string, error) {
+// would read: not named by the repository's ignore file, and either in
+// no directory whose name begins with a dot, which a run's listing
+// passes over, or where the run opens one, at a place of those given
+// (pattern.Opened), as a run lists what is there: the place opened,
+// what is beneath it with no such directory between, and a directory
+// that holds it. What is in a repository's version control or the
+// host's own places (pattern.Closed) is never read. A path that ends in
+// a slash is a directory, and is seen where what is in it would be.
+func Seen(directory string, opened []string, paths []string) ([]string, error) {
 	root, err := os.OpenRoot(directory)
 	if err != nil {
 		return nil, err
@@ -137,19 +145,24 @@ func Seen(directory string, paths []string) ([]string, error) {
 		return nil, err
 	}
 	var seen []string
-	for _, path := range paths {
-		name, isDir := strings.TrimSuffix(path, "/"), strings.HasSuffix(path, "/")
-		parts := strings.Split(name, "/")
-		hidden := false
-		for i, part := range parts {
-			if strings.HasPrefix(part, ".") && (isDir || i < len(parts)-1) {
-				hidden = true
-			}
-		}
-		if name == "" || hidden || ignore.ignored(name, isDir) {
+	for _, each := range paths {
+		name, isDir := strings.TrimSuffix(each, "/"), strings.HasSuffix(each, "/")
+		if name == "" || pattern.Closed(name) || ignore.ignored(name, isDir) {
 			continue
 		}
-		seen = append(seen, path)
+		if listed(name, isDir) || slices.ContainsFunc(opened, func(at string) bool { return pattern.Reaches(at, name, isDir) }) {
+			seen = append(seen, each)
+		}
 	}
 	return seen, nil
+}
+
+// listed reports whether a run's listing takes a path: one in no
+// directory whose name begins with a dot, and, where it is a directory,
+// not one itself.
+func listed(name string, isDir bool) bool {
+	if isDir {
+		return !pattern.Hidden(name)
+	}
+	return !pattern.Hidden(path.Dir(name))
 }

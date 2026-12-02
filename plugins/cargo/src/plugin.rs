@@ -35,7 +35,6 @@ impl Plugin for CargoPlugin {
                 "**/Cargo.toml",
                 "**/Cargo.lock",
                 "**/*.rs",
-                "**/.cargo/config.toml",
                 "**/rustfmt.toml",
                 "**/.rustfmt.toml",
                 "**/clippy.toml",

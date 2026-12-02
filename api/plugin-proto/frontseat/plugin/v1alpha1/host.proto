@@ -69,8 +69,10 @@
 // before that, or names whole where it has none: ".yarn/patches/**"
 // selects the patches, and so does ".yarn/patches/*.patch", where
 // "**/*.patch" selects none of them; ".cargo/config.toml" selects that
-// file. A directory whose name begins with a dot beneath what is named
-// is passed over still. Read reads any file by its name.
+// file, and so does "\.cargo/config.toml". A directory whose name begins
+// with a dot beneath what is named is passed over still. A repository's
+// version control (".git") and the host's own places (".frontseat") are
+// passed over whatever names them. Read reads any file by its name.
 syntax = "proto3";
 
 package frontseat.plugin.v1alpha1;

@@ -590,6 +590,8 @@ func checkProject(plugin, root string, project *pluginv1.Project, found map[stri
 			return wrong("it names %q as a file of its workspace, which is not a file of the repository", file)
 		case strings.ContainsAny(file, "*?[]{}!"):
 			return wrong("it names %q as a file of its workspace, which is a pattern: a workspace file is named literally", file)
+		case pattern.Closed(at):
+			return wrong("it names %q as a file of its workspace, which is in a repository's version control or the host's own place: no run reads either", file)
 		case at == root || beneath(root, at):
 			return wrong("it names %q as a file of its workspace, which is a file of the project", file)
 		case workspace[at]:
