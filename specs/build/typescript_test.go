@@ -83,7 +83,7 @@ func TestBuildInformationFromABuildElsewhereIsRefusedAndDecidesNothingOnceIgnore
 	workspace.write("web/tsconfig.tsbuildinfo", `{"version":"7.0.2","root":["./src/index.ts","./src/value.ts"],"packageJsons":["./package.json"]}`)
 	workspace.write("web/src/value.ts", "export const value: number = \"41\";\n")
 	refused := workspace.build(of(typescriptCompile))
-	spec.Expect(refused.says()).To(ContainSubstring("build information tsc --build would write over"), refused.diagnostics())
+	spec.Expect(refused.says()).To(ContainSubstring("build information tsc would write over"), refused.diagnostics())
 
 	// The control: the file ignored, as a build's, the compile runs, and
 	// the type error beside it fails it, as tsc fails it.
