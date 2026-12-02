@@ -403,7 +403,10 @@ the same things: `fetch`, `lint`, `format`, `compile`, `test`,
 `package`, `run`, `publish`, `generate` (the Rust SDK's `kinds`). A run
 asked for a kind (`--only generate`) builds every action of it, whole or
 a piece, whichever plugin declared it; the label of a kind
-(`//api:buf.generate`) points at every piece of it of that project. The
+(`//api:buf.generate`) points at every action of it of that project,
+whole or a piece, so a plugin that declares a kind whole beside pieces
+of it names the whole one a piece too (`compile/native`) where it is to
+be pointed at alone. The
 host reads nothing more of a name than that, but that only a test is
 named `test` or a piece of it (below).
 

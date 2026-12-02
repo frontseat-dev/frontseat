@@ -130,7 +130,7 @@ pub(super) fn actions(
     if repo.profile()? == Profile::Production {
         compile_arguments.push("--release");
     }
-    let compile = action("compile", &compile_arguments);
+    let compile = action(kinds::COMPILE, &compile_arguments);
     let test = action("test", &["test", "--locked", "--offline"]).test();
     // clippy's findings are read from what it prints, a line each, and
     // a warning fails the check as an error does.
@@ -204,6 +204,14 @@ pub(super) fn actions(
         );
     }
     if !modules.is_empty() {
+        // Beside a piece of compile, the package's own compile is one
+        // too: the label of the kind points at every action of it, and
+        // each is pointed at alone by its own.
+        for each in actions.iter_mut() {
+            if each.name == kinds::COMPILE {
+                each.name = format!("{}/native", kinds::COMPILE);
+            }
+        }
         let mut examples = wasm(
             &format!("{}/{WASM_TARGET}-examples", kinds::COMPILE),
             &["--examples"],
