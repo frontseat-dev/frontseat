@@ -1500,8 +1500,9 @@ func (x *OutputRef) GetOutput() string {
 }
 
 // Requirement is something a project needs. The host finds what provides
-// it: a project of the workspace, or nothing, which leaves it to come
-// from outside.
+// it: the project of the requiring project's own repository that does,
+// where there is one, and otherwise the one project of the workspace that
+// does; or nothing, which leaves it to come from outside.
 type Requirement struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Coordinate is what is needed.

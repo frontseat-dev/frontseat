@@ -549,8 +549,10 @@ type ProjectRequirement struct {
 	Coordinate string `protobuf:"bytes,1,opt,name=coordinate,proto3" json:"coordinate,omitempty"`
 	// Origin is where it is said: a file of a repository, and its line.
 	Origin *v1alpha1.SourceLocation `protobuf:"bytes,2,opt,name=origin,proto3" json:"origin,omitempty"`
-	// `provider_project` is the project of the workspace that provides it;
-	// unset for what is provided from outside the workspace.
+	// `provider_project` is the project of the workspace that provides it:
+	// the one of the requiring project's own repository where there is one,
+	// and otherwise the one project of the workspace that does; unset for
+	// what is provided from outside the workspace.
 	ProviderProject *ProjectRef `protobuf:"bytes,3,opt,name=provider_project,json=providerProject,proto3" json:"provider_project,omitempty"`
 	// Version is the version the project's own files resolve it to, as
 	// its ecosystem spells it ("v1.9.1" for Go, "1.0.228" for Cargo), as

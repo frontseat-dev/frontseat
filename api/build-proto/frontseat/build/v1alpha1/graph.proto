@@ -189,8 +189,10 @@ message ProjectRequirement {
   string coordinate = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Origin is where it is said: a file of a repository, and its line.
   frontseat.type.v1alpha1.SourceLocation origin = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
-  // `provider_project` is the project of the workspace that provides it;
-  // unset for what is provided from outside the workspace.
+  // `provider_project` is the project of the workspace that provides it:
+  // the one of the requiring project's own repository where there is one,
+  // and otherwise the one project of the workspace that does; unset for
+  // what is provided from outside the workspace.
   ProjectRef provider_project = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Version is the version the project's own files resolve it to, as
   // its ecosystem spells it ("v1.9.1" for Go, "1.0.228" for Cargo), as
