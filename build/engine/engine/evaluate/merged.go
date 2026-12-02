@@ -32,20 +32,50 @@ import (
 // both arrange otherwise. Each is a command that would run twice and
 // write over itself, or one action that is two.
 func merged(out *Evaluation) error {
-	type key struct {
-		repository, root, name, command string
+	// By where and what first, which costs nothing of an action that
+	// shares its name with no other build of its project, as nearly
+	// every one does; then, among those that do, by their arguments.
+	type named struct {
+		repository, root, name string
 	}
-	groups := map[key][]int{}
-	var order []key
+	type key struct {
+		named
+		command string
+	}
+	var builds map[named]int
+	var shared []int
 	for i, action := range out.Actions {
 		if action.Declared.GetBuild() == nil || action.Declared.GetCommand() == nil {
 			continue
 		}
+		if builds == nil {
+			builds = make(map[named]int, len(out.Actions))
+		}
+		n := named{action.Repository, action.ProjectRoot, action.Name()}
+		first, again := builds[n]
+		switch {
+		case !again:
+			builds[n] = i
+		case first >= 0:
+			shared = append(shared, first, i)
+			builds[n] = -1
+		default:
+			shared = append(shared, i)
+		}
+	}
+	if len(shared) == 0 {
+		return nil
+	}
+	slices.Sort(shared)
+	groups := map[key][]int{}
+	var order []key
+	for _, i := range shared {
+		action := out.Actions[i]
 		arguments, err := proto.Marshal(&pluginv1.Command{Arguments: action.Declared.GetCommand().GetArguments()})
 		if err != nil {
 			return err
 		}
-		k := key{action.Repository, action.ProjectRoot, action.Name(), string(arguments)}
+		k := key{named{action.Repository, action.ProjectRoot, action.Name()}, string(arguments)}
 		if groups[k] == nil {
 			order = append(order, k)
 		}
