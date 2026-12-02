@@ -75,14 +75,42 @@ func merged(out *Evaluation) error {
 			*label = to
 		}
 	}
+	// What was resolved of the other already, before its project was
+	// planned, is the one's: each label once.
+	renamedAll := func(labels []model.Label) []model.Label {
+		if len(labels) == 0 {
+			return labels
+		}
+		var out []model.Label
+		for _, label := range labels {
+			rename(&label)
+			if !slices.Contains(out, label) {
+				out = append(out, label)
+			}
+		}
+		return out
+	}
+	renamedReads := func(reads []plan.Read) []plan.Read {
+		if len(reads) == 0 {
+			return reads
+		}
+		var out []plan.Read
+		for _, read := range reads {
+			rename(&read.From)
+			if !slices.Contains(out, read) {
+				out = append(out, read)
+			}
+		}
+		return out
+	}
 	for _, actions := range [][]plan.Action{out.Actions, out.Evaluations} {
 		for i := range actions {
-			for j := range actions[i].Handed {
-				actions[i].Handed[j].Artifacts = slices.Clone(actions[i].Handed[j].Artifacts)
-				for n := range actions[i].Handed[j].Artifacts {
-					rename(&actions[i].Handed[j].Artifacts[n].From)
-				}
+			action := &actions[i]
+			for j := range action.Handed {
+				action.Handed[j].Artifacts = renamedReads(action.Handed[j].Artifacts)
 			}
+			action.Reads, action.IdleWithout = renamedReads(action.Reads), renamedReads(action.IdleWithout)
+			action.Needs, action.ArtifactOnly = renamedAll(action.Needs), renamedAll(action.ArtifactOnly)
 		}
 	}
 	for i := range out.Generated {

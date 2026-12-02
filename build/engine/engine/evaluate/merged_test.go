@@ -51,6 +51,9 @@ func TestOneCommandThatPluginsDeclareOfAProjectIsOneAction(t *testing.T) {
 	reader := compileOf("typescript", []string{"tsc"}, "x", "lib/")
 	reader.Label.Path, reader.ProjectRoot = "repo/app", "app"
 	reader.Handed = []plan.Handed{{Repository: "repo", Root: "web", Artifacts: []plan.Read{{From: tsc.Label, Output: "dist"}}}}
+	// What was resolved of each before the merge, as before a Plan.
+	reader.Reads = []plan.Read{{From: vite.Label}, {From: tsc.Label}}
+	reader.Needs = []model.Label{vite.Label, tsc.Label}
 	out := Evaluation{Actions: []plan.Action{vite, tsc, reader}}
 	if err := merged(&out); err != nil {
 		t.Fatalf("refused: %v", err)
@@ -67,6 +70,9 @@ func TestOneCommandThatPluginsDeclareOfAProjectIsOneAction(t *testing.T) {
 	}
 	if len(one.Declared.GetInputs()) != 2 || !slices.Equal(one.Declared.GetTools(), []string{"typescript-tool", "vite-tool"}) {
 		t.Errorf("it reads %v with %v, want what either reads, with either's tools", one.Declared.GetInputs(), one.Declared.GetTools())
+	}
+	if reads, needs := out.Actions[1].Reads, out.Actions[1].Needs; len(reads) != 1 || reads[0].From != one.Label || !slices.Equal(needs, []model.Label{one.Label}) {
+		t.Errorf("the reader reads %v and needs %v, want the one, once", reads, needs)
 	}
 	if from := out.Actions[1].Handed[0].Artifacts[0].From; from != one.Label {
 		t.Errorf("what was handed of the other is %s's, want the one's", from)
