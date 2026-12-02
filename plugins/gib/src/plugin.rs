@@ -27,6 +27,7 @@ impl Plugin for GibPlugin {
         repo.pinned(actions::TOOL, &manifest)?;
         let given = given(repo, &read, &manifest)?;
         hidden(repo, &read, &manifest)?;
+        directory_base(repo, &read, &manifest)?;
         let image = actions::image(repo, root, &read, &given)?;
         Ok(Analysis {
             projects: vec![Project {
@@ -94,6 +95,29 @@ fn hidden(repo: &Repository, read: &build_file::BuildFile, manifest: &str) -> Re
         .help("Read a path that is not hidden: an action is given no hidden directory of the checkout."));
     }
     Ok(())
+}
+
+/// Refuses by name a base that is a directory the checkout holds in the
+/// image's directory: it is no tarball, and the build would be given no
+/// file of it. One beside the directory is what another action leaves,
+/// and is a file.
+fn directory_base(
+    repo: &Repository,
+    read: &build_file::BuildFile,
+    manifest: &str,
+) -> Result<(), Error> {
+    let build_file::Base::Tarball(base) = &read.base else {
+        return Ok(());
+    };
+    if !base.within {
+        return Ok(());
+    }
+    let beneath = format!("{}/", base.path);
+    let held = repo.glob("", &[&format!("{}/**", literal(&base.path))])?;
+    if !held.iter().any(|file| file.starts_with(&beneath)) {
+        return Ok(());
+    }
+    Err(build_file::directory_base(manifest, base.line))
 }
 
 /// The paths beside the image's directory that it reads: each what

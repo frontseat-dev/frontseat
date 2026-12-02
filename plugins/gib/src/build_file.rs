@@ -227,13 +227,7 @@ fn base(
         let read = at(&tarball)?;
         // The image's own directory is no tarball, and gib fails on it.
         if read.within && read.relative.is_empty() {
-            return Err(Error::invalid(
-                "directory-base",
-                path,
-                format!("the build file's {IMAGE} reads the image's own directory as a tarball"),
-                "Name a tarball, tar://<file>.tar, from the build file's directory.",
-            )
-            .at_line(path, line));
+            return Err(directory_base(path, line));
         }
         return Ok(Base::Tarball(read));
     }
@@ -276,7 +270,7 @@ fn base(
             "invalid-base",
             path,
             format!("the build file's {IMAGE} names a digest crane does not read"),
-            "Name the digest as sha256:<64 hexadecimal digits> or sha512:<128>, as `crane digest <image>` says it.",
+            "Name the digest as sha256:<64 hexadecimal digits>, sha384:<96> or sha512:<128>, as `crane digest <image>` says it.",
         )
         .at_line(path, line));
     }
@@ -284,6 +278,18 @@ fn base(
         reference: reference.into(),
         platform,
     })
+}
+
+/// That the base is a directory, the image's own or one in it, which is
+/// no tarball.
+pub(crate) fn directory_base(path: &str, line: i32) -> Error {
+    Error::invalid(
+        "directory-base",
+        path,
+        format!("the build file's {IMAGE} reads a directory as a tarball"),
+        "Name a tarball, tar://<file>.tar, from the build file's directory.",
+    )
+    .at_line(path, line)
 }
 
 /// Whether a platform's os or architecture is a word of lowercase letters
@@ -296,9 +302,10 @@ fn word(written: &str) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
 }
 
-/// Whether a reference names its image by a digest crane reads: sha256
-/// or sha512, in lowercase hexadecimal (go-containerregistry's
-/// `name.NewDigest`, through go-digest, with the hashes it links).
+/// Whether a reference names its image by a digest crane reads: sha256,
+/// sha384 or sha512, in lowercase hexadecimal, the algorithms of go-digest
+/// v1.0.0 that go-containerregistry's `name.NewDigest` validates with,
+/// each of a hash it links (crypto/sha256, crypto/sha512).
 fn pinned(reference: &str) -> bool {
     reference
         .rsplit_once('@')
@@ -306,6 +313,7 @@ fn pinned(reference: &str) -> bool {
         .is_some_and(|(name, (algorithm, hex))| {
             let length = match algorithm {
                 "sha256" => 64,
+                "sha384" => 96,
                 "sha512" => 128,
                 _ => return false,
             };

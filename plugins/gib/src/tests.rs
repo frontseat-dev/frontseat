@@ -647,13 +647,23 @@ fn a_path_beneath_a_hidden_directory_is_refused_by_name() {
     }
 }
 
-/// A base that is the image's own directory is no tarball, and is refused
-/// by name at its line however it is written; a tarball in the directory
-/// is the control.
+/// A base that is the image's own directory, or a directory the checkout
+/// holds in it, is no tarball, and is refused by name at its line however
+/// it is written; a tarball in the directory, and one beside a directory
+/// of the checkout, are the controls.
 #[test]
 fn a_base_of_the_images_own_directory_is_refused_by_name() {
     analyzed("\nfrom:\n  image: tar://base.tar\n").answered();
-    for written in ["tar://", "tar://.", "tar://../app", "tar://./"] {
+    analyzed("\nfrom:\n  image: tar://static.tar\n").answered();
+    for written in [
+        "tar://",
+        "tar://.",
+        "tar://../app",
+        "tar://./",
+        "tar://static",
+        "tar://static/",
+        "tar://../app/static",
+    ] {
         let refused =
             analyzed(&format!("\nfrom:\n  image: '{written}'\n")).refused("directory-base");
         assert_eq!(
@@ -732,21 +742,31 @@ fn a_hidden_path_beside_the_images_directory_is_refused_by_name() {
 }
 
 /// crane reads a name whose first part has no dot or colon, and is not
-/// localhost, as a path, which is lowercase; it reads a digest of sha256
-/// or sha512, and a digest of another is refused as what it is.
+/// localhost, as a path, which is lowercase, and one that begins "[" as
+/// a path too, unless it holds a colon; it reads a digest of sha256,
+/// sha384 or sha512, as go-digest does, and a digest of another, or of
+/// too few digits, is refused as what it is.
 #[test]
 fn a_base_is_read_as_crane_reads_its_name_and_digest() {
     let sha256 = "@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec";
+    let sha384 = format!("@sha384:{}", "ab".repeat(48));
     let sha512 = format!("@sha512:{}", "ab".repeat(64));
     let image = |name: &str, digest: &str| format!("from:\n  image: {name}{digest}\n");
     analyzed(&image("Registry.Example.com/bar", sha256)).answered();
+    analyzed(&image("foo/bar", &sha384)).answered();
     analyzed(&image("foo/bar", &sha512)).answered();
+    analyzed(&format!("from:\n  image: \"[::1]:5000/foo{sha256}\"\n")).answered();
     analyzed(&image("Foo/bar", sha256)).refused("invalid-base");
     analyzed(&image("FOO", sha256)).refused("invalid-base");
-    let refused = analyzed(&image("foo/bar", &format!("@sha384:{}", "ab".repeat(48))))
-        .refused("invalid-base");
-    assert!(!refused.message.contains("tag"), "{}", refused.message);
-    let refused = analyzed(&image("foo/bar", "@sha256:abc")).refused("invalid-base");
-    assert!(!refused.message.contains("tag"), "{}", refused.message);
+    analyzed(&format!("from:\n  image: \"[ab]/foo{sha256}\"\n")).refused("invalid-base");
+    for digest in [
+        format!("@sha1:{}", "ab".repeat(20)),
+        format!("@md5:{}", "ab".repeat(16)),
+        "@sha256:abc".to_string(),
+        format!("@sha384:{}", "ab".repeat(32)),
+    ] {
+        let refused = analyzed(&image("foo/bar", &digest)).refused("invalid-base");
+        assert!(!refused.message.contains("tag"), "{}", refused.message);
+    }
     analyzed(&image("foo/bar:1", "")).refused("unpinned-base");
 }

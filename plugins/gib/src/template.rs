@@ -36,30 +36,31 @@ impl Filled {
 /// never balances is substituted with the rest of the text.
 #[cfg(test)]
 pub(crate) fn substitute(text: &str, params: &BTreeMap<String, String>) -> Result<String, String> {
-    fill(text, params)
+    fill_with(text, params)
         .map(|filled| filled.text)
-        .map_err(|unfilled| unfilled.message)
+        .map_err(|(_, message)| message)
 }
 
-/// Why a build file's parameters could not be filled, as gib says it, and
-/// the line of the file the stretch that failed begins on.
+/// That a build file's parameters could not be filled, at the line of
+/// the file the stretch that failed begins on. What gib says of it
+/// repeats the file's text, and is not kept.
 pub(crate) struct Unfilled {
-    /// What gib says, held to gib's golden alone: it repeats the file's
-    /// text, and the plugin does not say it.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "held to gib's golden by the tests alone")
-    )]
-    pub(crate) message: String,
     pub(crate) line: i32,
 }
 
 /// Fills a build file's parameters as [`substitute`] does, keeping the
-/// line of the file each line of what it makes begins on: a line of the
-/// text passed through is its own; one of a filled stretch is its own
-/// where what filled it is the stretch's own text, as a default is, and
-/// otherwise the line the stretch began on.
+/// line of the file each line of what it makes begins on (`fill_with`).
 pub(crate) fn fill(text: &str, params: &BTreeMap<String, String>) -> Result<Filled, Unfilled> {
+    fill_with(text, params).map_err(|(line, _)| Unfilled { line })
+}
+
+/// Fills a build file's parameters, keeping the line of the file each
+/// line of what it makes begins on, as each byte is moved by filling: a
+/// line after a newline of the file's, passed through or in a default,
+/// escaped or nested, is the file's next; one after a newline of a value
+/// given is the line its variable began on. Where it fails, it says the
+/// line the stretch that failed began on, and what gib says of it.
+fn fill_with(text: &str, params: &BTreeMap<String, String>) -> Result<Filled, (i32, String)> {
     let text = text.as_bytes();
     let mut out = Lines {
         bytes: Vec::with_capacity(text.len()),
@@ -78,30 +79,27 @@ pub(crate) fn fill(text: &str, params: &BTreeMap<String, String>) -> Result<Fill
         if j == text.len() {
             break;
         }
-        let Some(end) = balanced(text, j) else {
-            let replaced =
-                replace(&text[j..], params).map_err(|message| out.unfilled(j, message))?;
-            out.filled(j, text.len(), &replaced);
-            break;
-        };
         // The reader substitutes the stretch with the character after
         // it, which no substitution changes, and then reads on from that
-        // character.
-        let segment = &text[j..(end + 1).min(text.len())];
-        let replaced = replace(segment, params).map_err(|message| out.unfilled(j, message))?;
-        out.filled(
-            j,
-            end,
-            &replaced[..replaced.len() - (segment.len() - (end - j))],
-        );
+        // character; a stretch that never balances, with the rest.
+        let (end, stop) = match balanced(text, j) {
+            Some(end) => (end, (end + 1).min(text.len())),
+            None => (text.len(), text.len()),
+        };
+        let begun = out.of(j);
+        let after = out.after(j, stop);
+        let (replaced, after) =
+            replace(&text[j..stop], after, params).map_err(|message| (begun, message))?;
+        let kept = replaced.len() - (stop - end);
+        out.filled(&replaced[..kept], &after[..kept]);
+        if end == text.len() {
+            break;
+        }
         i = end;
     }
     let lines = out.lines;
     Ok(Filled {
-        text: String::from_utf8(out.bytes).map_err(|error| Unfilled {
-            message: error.to_string(),
-            line: 0,
-        })?,
+        text: String::from_utf8(out.bytes).map_err(|error| (0, error.to_string()))?,
         lines,
     })
 }
@@ -144,37 +142,30 @@ impl Lines<'_> {
         }
     }
 
-    /// What a stretch of the file, from one byte to another, was filled
-    /// with. Where that is the stretch's own text, last written in it, as
-    /// a default is, each of its lines is the file's own; otherwise each
-    /// is the line the stretch began on.
-    fn filled(&mut self, from: usize, to: usize, with: &[u8]) {
-        let own = if with.contains(&b'\n') {
-            self.text[from..to]
-                .windows(with.len())
-                .rposition(|written| written == with)
-        } else {
-            None
-        };
-        let begun = self.of(from);
-        for (index, byte) in with.iter().enumerate() {
-            self.bytes.push(*byte);
-            if *byte == b'\n' {
-                let line = match own {
-                    Some(at) => self.of(from + at + index).saturating_add(1),
-                    None => begun,
-                };
-                self.lines.push(line);
-            }
-        }
+    /// For each byte of the file from one to another, the line a line
+    /// that begins after it is said at: the next, after a newline, and
+    /// otherwise its own, which a value given in its place begins on.
+    fn after(&mut self, from: usize, to: usize) -> Vec<i32> {
+        let mut line = self.of(from);
+        self.text[from..to]
+            .iter()
+            .map(|byte| {
+                if *byte == b'\n' {
+                    line = line.saturating_add(1);
+                }
+                line
+            })
+            .collect()
     }
 
-    /// Why a stretch of the file that begins at a byte could not be
-    /// filled, at its line.
-    fn unfilled(&mut self, from: usize, message: String) -> Unfilled {
-        Unfilled {
-            message,
-            line: self.of(from),
+    /// What a stretch of the file was filled with, and for each of its
+    /// bytes the line a line that begins after it is said at.
+    fn filled(&mut self, with: &[u8], after: &[i32]) {
+        for (byte, line) in with.iter().zip(after) {
+            self.bytes.push(*byte);
+            if *byte == b'\n' {
+                self.lines.push(*line);
+            }
         }
     }
 }
@@ -211,18 +202,26 @@ fn balanced(s: &[u8], j: usize) -> Option<usize> {
 /// StringSubstitutor.replace, with `${` and `}` around a name, `:-`
 /// before a default, `$` escaping, values substituted in turn, and no
 /// substitution inside a name.
-fn replace(s: &[u8], params: &BTreeMap<String, String>) -> Result<Vec<u8>, String> {
+/// Beside each byte it keeps the line a line that begins after it is
+/// said at (`Lines::after`), moved with the byte.
+fn replace(
+    s: &[u8],
+    after: Vec<i32>,
+    params: &BTreeMap<String, String>,
+) -> Result<(Vec<u8>, Vec<i32>), String> {
     let mut replacer = Replacer {
         b: s.to_vec(),
+        after,
         params,
         prior: None,
     };
     replacer.substitute(0, s.len())?;
-    Ok(replacer.b)
+    Ok((replacer.b, replacer.after))
 }
 
 struct Replacer<'a> {
     b: Vec<u8>,
+    after: Vec<i32>,
     params: &'a BTreeMap<String, String>,
     prior: Option<Vec<String>>,
 }
@@ -256,6 +255,7 @@ impl Replacer<'_> {
                 }
                 if let Some(at) = escape.take() {
                     self.b.remove(at);
+                    self.after.remove(at);
                     change -= 1;
                     end -= 1;
                     pos = start + 1;
@@ -265,6 +265,9 @@ impl Replacer<'_> {
                 pos += 1;
                 let stop = pos;
                 let (mut name, mut default) = (expression.clone(), None);
+                // Where the default begins in `b`, which its bytes' lines
+                // are kept beside.
+                let mut defaulted = 0;
                 let bytes = expression.as_bytes();
                 for i in 0..bytes.len() {
                     if bytes[i..].starts_with(b"${") {
@@ -273,6 +276,7 @@ impl Replacer<'_> {
                     if bytes[i..].starts_with(b":-") {
                         name = expression[..i].to_string();
                         default = Some(expression[i + 2..].to_string());
+                        defaulted = start + 2 + i + 2;
                         break;
                     }
                 }
@@ -288,12 +292,20 @@ impl Replacer<'_> {
                     ));
                 }
                 prior.push(name.clone());
-                let Some(value) = self.params.get(&name).cloned().or(default) else {
-                    return Err(format!(
+                let (value, after) = match (self.params.get(&name), default) {
+                    (Some(given), _) => (given.clone(), vec![self.after[start]; given.len()]),
+                    (None, Some(default)) => {
+                        let after = self.after[defaulted..defaulted + default.len()].to_vec();
+                        (default, after)
+                    }
+                    (None, None) => {
+                        return Err(format!(
                         "Cannot resolve variable '{name}' (enableSubstitutionInVariables=false)."
-                    ));
+                    ))
+                    }
                 };
                 self.b.splice(start..stop, value.bytes());
+                self.after.splice(start..stop, after);
                 let mut c = self.substitute(start, value.len())?;
                 c += value.len() as isize - (stop - start) as isize;
                 pos = pos.wrapping_add_signed(c);
@@ -376,5 +388,26 @@ mod tests {
         let given = BTreeMap::from([("x".to_string(), "1\n2".to_string())]);
         let filled = fill("a: ${x}\nb: c", &given).ok().unwrap();
         assert_eq!((filled.line(2), filled.line(3)), (1, 2));
+        // A default that escapes a variable, or holds a default of its
+        // own, or a value given, is filled otherwise than it is written,
+        // and its lines are the file's all the same.
+        // As gib fills it: its reader counts "$${" as one more to close.
+        let escaped = "a: ${x:-1\n$${y}\n3}\nb: c";
+        assert_eq!(
+            substitute(escaped, &BTreeMap::new()).unwrap(),
+            "a: 1\n$${y\n3}\nb: c"
+        );
+        assert_eq!(lines(escaped), [1, 2, 3, 4]);
+        // A default ends at its first "}", so the one it holds is filled
+        // as it is written.
+        let nested = "a: ${x:-1\n${y:-2\n3}\n4}\nb: c";
+        assert_eq!(
+            substitute(nested, &BTreeMap::new()).unwrap(),
+            "a: 1\n${y:-2\n3\n4}\nb: c"
+        );
+        assert_eq!(lines(nested), [1, 2, 3, 4, 5]);
+        // An escape of a stretch of its own, and a default after one in a
+        // line: each line the file's.
+        assert_eq!(lines("a: $${x:-1\n2}\nb: ${y:-\n3}\nc: d"), [1, 2, 3, 4, 5]);
     }
 }
