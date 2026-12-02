@@ -68,14 +68,15 @@ impl Plugin for GibPlugin {
     }
 }
 
-/// Refuses by name a path of the image's directory that is a hidden
-/// directory or beneath one: the checkout lists none, so an action is
-/// given none, where gib in the checkout would read it. A hidden file is
-/// listed, and read; the checkout is asked of a path whose last part
-/// alone is hidden, to tell which it is.
+/// Refuses by name a path the build file reads, in the image's directory
+/// or beside it, that is hidden or beneath a hidden directory, where the
+/// checkout lists nothing of it: an action is given none, where gib in
+/// the checkout would read it, and nothing provides one beside. A hidden
+/// file the checkout lists is read; the checkout is asked of a path whose
+/// last part alone is hidden, to tell which it is.
 fn hidden(repo: &Repository, read: &build_file::BuildFile, manifest: &str) -> Result<(), Error> {
-    for read in read.reads().filter(|read| read.within) {
-        let parts: Vec<&str> = read.relative.split('/').collect();
+    for read in read.reads() {
+        let parts: Vec<&str> = read.path.split('/').collect();
         let Some(at) = parts.iter().position(|part| part.starts_with('.')) else {
             continue;
         };
@@ -85,12 +86,12 @@ fn hidden(repo: &Repository, read: &build_file::BuildFile, manifest: &str) -> Re
         return Err(Error::not_served(
             "hidden-path",
             format!(
-                "the build file's {} reads a hidden directory or beneath one, which the checkout lists nothing of, and an action is given only what it lists",
+                "the build file's {} reads a hidden path that the checkout lists nothing of, and an action is given only what it lists",
                 read.field
             ),
         )
         .at_line(manifest, read.line)
-        .help("Copy a directory that is not hidden: an action is given no hidden directory of the checkout."));
+        .help("Read a path that is not hidden: an action is given no hidden directory of the checkout."));
     }
     Ok(())
 }

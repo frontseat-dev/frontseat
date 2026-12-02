@@ -1,5 +1,6 @@
 use frontseat_plugin::prelude::*;
-use frontseat_plugin_test::{Files, TestContext, TestHost, TestPlugin};
+use frontseat_plugin::AnalyzeResponse;
+use frontseat_plugin_test::{Answer, Files, TestContext, TestHost, TestPlugin};
 
 const BUSYBOX: &str = "docker.io/library/busybox@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec";
 
@@ -33,6 +34,23 @@ fn sources(patterns: &[&str]) -> Vec<Input> {
     patterns
         .iter()
         .map(|pattern| Input::source(*pattern))
+        .collect()
+}
+
+/// What the plugin answers of the image `app`, of the fixture with this
+/// build file.
+fn analyzed(content: &str) -> Answer<AnalyzeResponse> {
+    let (plugin, context) = plugin();
+    plugin.analyze(&TestHost::new(with_build_file(content)), &context, &["app"])
+}
+
+/// The line each requirement of the image `app` is said at, of the
+/// fixture with this build file.
+fn required_at(content: &str) -> Vec<i32> {
+    projects(with_build_file(content), &["app"])[0]
+        .requires
+        .iter()
+        .map(|required| required.origin.as_ref().unwrap().line)
         .collect()
 }
 
@@ -147,10 +165,6 @@ fn an_image_is_written_to_a_tarball_named_for_its_directory_from_the_root() {
 /// that reads a tarball of another name is built.
 #[test]
 fn a_build_file_that_reads_the_tarball_it_is_written_to_is_refused() {
-    let (plugin, context) = plugin();
-    let analyzed = |content: &str| {
-        plugin.analyze(&TestHost::new(with_build_file(content)), &context, &["app"])
-    };
     analyzed("from:\n  image: tar://base.tar\n").answered();
     analyzed("from:\n  image: tar://app.tar\n").refused("read-tarball-not-served");
     analyzed(&layer("./app.tar")).refused("read-tarball-not-served");
@@ -315,10 +329,6 @@ fn what_another_action_leaves_beside_the_image_is_required_by_its_path() {
 /// after it descends or leaves the repository.
 #[test]
 fn what_no_action_is_given_is_refused_by_name_beside_what_is_built() {
-    let (plugin, context) = plugin();
-    let analyzed = |content: &str| {
-        plugin.analyze(&TestHost::new(with_build_file(content)), &context, &["app"])
-    };
     for control in [
         "from:\n  image: scratch\n".to_string(),
         "from:\n  image: registry://scratch\n".into(),
@@ -346,7 +356,7 @@ fn what_no_action_is_given_is_refused_by_name_beside_what_is_built() {
         ),
         (
             "from:\n  image: busybox@sha256:abc\n".into(),
-            "unpinned-base",
+            "invalid-base",
             Code::FailedPrecondition,
         ),
         (
@@ -424,13 +434,6 @@ fn a_repository_that_pins_no_gib_is_refused() {
 /// not the filled text's; so is a YAML error after such a parameter.
 #[test]
 fn what_a_build_file_names_is_said_at_the_line_of_the_file_it_is_on() {
-    let required_at = |content: &str| {
-        projects(with_build_file(content), &["app"])[0]
-            .requires
-            .iter()
-            .map(|required| required.origin.as_ref().unwrap().line)
-            .collect::<Vec<_>>()
-    };
     let base = "from:\n  image: tar://../base/base.tar\n";
     // The control: the path on the second line, said there.
     assert_eq!(required_at(base), [2]);
@@ -523,10 +526,6 @@ fn a_refusal_names_the_field_and_line_and_not_what_is_written_there() {
 /// every form a registry's name takes.
 #[test]
 fn a_platform_and_a_base_reach_crane_only_in_a_known_form() {
-    let (plugin, context) = plugin();
-    let analyzed = |content: &str| {
-        plugin.analyze(&TestHost::new(with_build_file(content)), &context, &["app"])
-    };
     let digest = "@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec";
     let image = |name: &str| format!("from:\n  image: {name}{digest}\n");
     let platform = |os: &str, architecture: &str| {
@@ -646,4 +645,108 @@ fn a_path_beneath_a_hidden_directory_is_refused_by_name() {
             "{content}"
         );
     }
+}
+
+/// A base that is the image's own directory is no tarball, and is refused
+/// by name at its line however it is written; a tarball in the directory
+/// is the control.
+#[test]
+fn a_base_of_the_images_own_directory_is_refused_by_name() {
+    analyzed("\nfrom:\n  image: tar://base.tar\n").answered();
+    for written in ["tar://", "tar://.", "tar://../app", "tar://./"] {
+        let refused =
+            analyzed(&format!("\nfrom:\n  image: '{written}'\n")).refused("directory-base");
+        assert_eq!(
+            (refused.code, refused.path.as_str(), refused.line),
+            (Code::FailedPrecondition, "app/jib.yaml", 3),
+            "{written}"
+        );
+    }
+}
+
+/// A line of a default that spans lines is the file's own line, line for
+/// line, as is what follows it on the line the default ends on; a
+/// default on one line, and a line after one that spans lines, are the
+/// controls.
+#[test]
+fn a_default_that_spans_lines_is_said_at_the_files_lines() {
+    let base = "image: tar://../base/base.tar";
+    assert_eq!(
+        required_at(&format!("a: ${{x:-1}}\nfrom:\n  {base}\n")),
+        [3]
+    );
+    assert_eq!(
+        required_at(&format!("a: ${{x:-1\n  2}}\nfrom:\n  {base}\n")),
+        [4]
+    );
+    assert_eq!(
+        required_at(&format!("a: ${{x:-1\nfrom:\n  {base}}}\n")),
+        [3]
+    );
+    assert_eq!(
+        required_at(&format!("a: ${{x:-1}}\n${{y:-\n\n}}from: {{{base}}}\n")),
+        [4]
+    );
+}
+
+/// A build file that is not YAML gib reads is said in the plugin's words
+/// at the file's line, never in the YAML reader's, which repeat what is
+/// written and say a line of the filled text; a parameter gib cannot
+/// fill and several platforms are said at their lines too.
+#[test]
+fn what_is_wrong_with_a_build_file_is_said_at_its_line_without_its_words() {
+    analyzed("from:\n  image: scratch\n").answered();
+    for (content, reason, line) in [
+        ("from:\n  image: scratch\ns3cr3t: 1\ns3cr3t: 2\n", "invalid-yaml", 4),
+        ("# ${a\nb:-}\nfrom: [s3cr3t\n", "invalid-yaml", 3),
+        ("from:\n  image: scratch\n\n# ${s3cr3t}\n", "unfilled-parameter", 4),
+        (
+            "from:\n  image: scratch\n  platforms:\n    - os: linux\n      architecture: amd64\n    - os: s3cr3t\n      architecture: arm64\n",
+            "platforms-not-served",
+            4,
+        ),
+    ] {
+        let refused = analyzed(content).refused(reason);
+        assert!(!refused.message.contains("s3cr3t"), "{}", refused.message);
+        assert!(!refused.message.contains("line"), "{}", refused.message);
+        assert_eq!(
+            (refused.path.as_str(), refused.line),
+            ("app/jib.yaml", line),
+            "{content}"
+        );
+    }
+}
+
+/// A hidden path beside the image's directory is refused as one within
+/// it is: the checkout lists none, and nothing provides one.
+#[test]
+fn a_hidden_path_beside_the_images_directory_is_refused_by_name() {
+    analyzed("from:\n  image: tar://../base/base.tar\n").answered();
+    for content in [
+        "from:\n  image: tar://../.cache/base.tar\n".to_string(),
+        "from:\n  image: tar://../base/.base.tar\n".into(),
+        layer("../.out/x"),
+    ] {
+        analyzed(&content).refused("hidden-path-not-served");
+    }
+}
+
+/// crane reads a name whose first part has no dot or colon, and is not
+/// localhost, as a path, which is lowercase; it reads a digest of sha256
+/// or sha512, and a digest of another is refused as what it is.
+#[test]
+fn a_base_is_read_as_crane_reads_its_name_and_digest() {
+    let sha256 = "@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec";
+    let sha512 = format!("@sha512:{}", "ab".repeat(64));
+    let image = |name: &str, digest: &str| format!("from:\n  image: {name}{digest}\n");
+    analyzed(&image("Registry.Example.com/bar", sha256)).answered();
+    analyzed(&image("foo/bar", &sha512)).answered();
+    analyzed(&image("Foo/bar", sha256)).refused("invalid-base");
+    analyzed(&image("FOO", sha256)).refused("invalid-base");
+    let refused = analyzed(&image("foo/bar", &format!("@sha384:{}", "ab".repeat(48))))
+        .refused("invalid-base");
+    assert!(!refused.message.contains("tag"), "{}", refused.message);
+    let refused = analyzed(&image("foo/bar", "@sha256:abc")).refused("invalid-base");
+    assert!(!refused.message.contains("tag"), "{}", refused.message);
+    analyzed(&image("foo/bar:1", "")).refused("unpinned-base");
 }

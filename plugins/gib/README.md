@@ -55,7 +55,8 @@ file's text.
 ### A base of a registry
 
 A base image of a registry is named by its digest
-(`<image>@sha256:<digest>`), so that it is the same bytes every time. A fetch,
+(`<image>@sha256:<digest>`, or `sha512`, as crane reads it), so that it is the
+same bytes every time. A fetch,
 `fetch/base`, the one action of the image that reaches the network, runs
 
 ```
@@ -135,8 +136,8 @@ None: nothing a catalog file says reaches the plugin.
 - A base image of a registry named by a tag (`unpinned-base`): a tag moves.
   The refusal says how to pin it.
 - A base image from a Docker daemon (`docker://`, `docker-base-not-served`).
-- A base whose name is not written as an image's is (`invalid-base`), and a
-  platform whose `os` or `architecture` is missing or no word of lowercase
+- A base whose name is not written as an image's is, or whose digest crane
+  does not read (`invalid-base`), and a platform whose `os` or `architecture` is missing or no word of lowercase
   letters and digits (`invalid-platform`): each reaches crane's command
   line only in a form it reads as one.
 - A parameter of no default (`${name}`, `unfilled-parameter`), which gib
@@ -151,10 +152,15 @@ None: nothing a catalog file says reaches the plugin.
   tools and home there, and no version control, so gib would copy otherwise
   than in the checkout.
 - A base or a layer that is the tarball the image is written to
-  (`read-tarball-not-served`).
-- A layer or a base that is a hidden directory, or beneath one
-  (`hidden-path-not-served`): the checkout lists none, so an action is given
-  none. A hidden file the checkout lists is read.
+  (`read-tarball-not-served`), and a base that is the image's own directory
+  (`tar://`, `tar://.`, `directory-base`).
+- A layer or a base that is hidden, or beneath a hidden directory, where the
+  checkout lists nothing of it (`hidden-path-not-served`), in the directory
+  or beside it: the checkout lists no hidden directory, so an action is
+  given none, and nothing provides one beside. A hidden file the checkout
+  lists is read.
+- A build file that is not YAML of the form gib reads (`invalid-yaml`),
+  said in the plugin's words and not the YAML reader's.
 - Several `from.platforms` (`platforms-not-served`): gib writes no tarball of
   an image for several platforms.
 
