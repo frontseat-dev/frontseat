@@ -1,6 +1,7 @@
 use frontseat_plugin::javascript::{Package, YARN_LOCK};
 use frontseat_plugin::prelude::*;
 use frontseat_plugin::repository::{beneath, join};
+use frontseat_plugin::tool_version::Release;
 use serde::de::IgnoredAny;
 use serde::Deserialize;
 
@@ -19,35 +20,13 @@ pub(super) struct Install {
     pub(super) configured: bool,
 }
 
-/// A version exactly as Yarn releases it: its major, minor and patch,
-/// and whether it is a pre-release. A version that says no patch, or is
-/// no version (`4`, `latest`), is none.
-fn exact(version: &str) -> Option<((u64, u64, u64), bool)> {
-    let (core, pre) = match version.split_once(['-', '+']) {
-        Some((core, rest)) => (
-            core,
-            version[core.len()..].starts_with('-') && !rest.is_empty(),
-        ),
-        None => (version, false),
-    };
-    let parts: Vec<u64> = core
-        .split('.')
-        .map(str::parse)
-        .collect::<Result<_, _>>()
-        .ok()?;
-    let [major, minor, patch] = parts[..] else {
-        return None;
-    };
-    Some(((major, minor, patch), pre))
-}
-
 /// Whether a Yarn of a release retries a request safely (4.18.1 and
 /// later): the got that Yarn bundled before may retry a request already
 /// settled, and crash ("The `onCancel` handler was attached after the
 /// promise settled", Yarn's #7249). A pre-release comes before its
 /// release.
-fn retries_safely((release, pre): ((u64, u64, u64), bool)) -> bool {
-    release > (4, 18, 1) || (release == (4, 18, 1) && !pre)
+fn retries_safely(release: Release) -> bool {
+    release.at_least(4, 18, 1)
 }
 
 /// The settings of `.yarnrc.yml` this plugin holds to what it builds;
@@ -114,7 +93,7 @@ pub(super) fn read(repo: &Repository, root: &str) -> Result<Option<Install>, Err
             "Pin Yarn 4 in mise.toml and run `yarn install` to write its lock.",
         ));
     }
-    let Some(release) = exact(yarn) else {
+    let Some(release) = Release::exact(yarn) else {
         return Err(Error::invalid(
             "inexact-yarn",
             &path,
