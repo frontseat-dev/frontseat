@@ -4,6 +4,11 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+pnpmfileChecksum: sha256-rkfxrTOr7HQYo3iCR/UBa2Y5iriHAZbmqY0w1/X/zns=
+
+patchedDependencies:
+  is-number@7.0.0: 335c003212e88590c65d0bdbc573644515d15fc5a6ea066e9453f0c82a95cec4
+
 importers:
 
   .: {}
@@ -12,7 +17,7 @@ importers:
     dependencies:
       is-number:
         specifier: 7.0.0
-        version: 7.0.0
+        version: 7.0.0(patch_hash=335c003212e88590c65d0bdbc573644515d15fc5a6ea066e9453f0c82a95cec4)
       lib:
         specifier: workspace:*
         version: link:../lib
@@ -37,4 +42,4 @@ snapshots:
 
   is-number@6.0.0: {}
 
-  is-number@7.0.0: {}
+  is-number@7.0.0(patch_hash=335c003212e88590c65d0bdbc573644515d15fc5a6ea066e9453f0c82a95cec4): {}

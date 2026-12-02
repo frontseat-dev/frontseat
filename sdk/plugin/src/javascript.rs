@@ -40,6 +40,20 @@ pub struct Package {
     pub workspaces: Option<Workspaces>,
     /// The package manager it names (`packageManager`), if it names one.
     pub package_manager: Option<String>,
+    /// The settings pnpm 9 and 10 read of a workspace's root package
+    /// (`"pnpm"`), which pnpm 11 reads from `pnpm-workspace.yaml` alone.
+    #[serde(default)]
+    pub pnpm: Option<PnpmSettings>,
+}
+
+/// What a pnpm plugin reads of a root package's `"pnpm"` settings.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PnpmSettings {
+    /// The patch each dependency is patched by, its path relative to
+    /// the workspace's root, by the dependency it patches.
+    #[serde(default)]
+    pub patched_dependencies: BTreeMap<String, String>,
 }
 
 /// The members of a package's workspaces, as `package.json` writes

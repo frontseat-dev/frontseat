@@ -1,2 +1,4 @@
 packages:
   - "packages/*"
+patchedDependencies:
+  is-number@7.0.0: fixes/is-number.patch
