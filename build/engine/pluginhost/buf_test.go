@@ -25,11 +25,11 @@ func bufFixture(t *testing.T) conformance.Fixture {
 				// generated beneath the project, at where the repository
 				// has it, and placed by the host at its destination.
 				{Name: "generate/lib", Command: &pluginv1.Command{Arguments: []string{"buf", "generate", "--template", "buf.gen.lib.yaml", "-o", ".gen-lib/app"}}, Inputs: []*pluginv1.Input{pluginhost.SourceInput("buf.yaml"), pluginhost.SourceInput("buf.lock"), pluginhost.SourceInput("**/*.proto"), pluginhost.SourceInput("buf.gen.lib.yaml")}, Tools: []string{"buf", "protoc-gen-go"}, Outputs: []*pluginv1.Output{{Path: ".gen-lib/lib/gen/"}}, Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}}},
-				{Name: "generate", Command: &pluginv1.Command{Arguments: []string{"buf", "generate"}}, Inputs: []*pluginv1.Input{pluginhost.SourceInput("buf.yaml"), pluginhost.SourceInput("buf.lock"), pluginhost.SourceInput("**/*.proto"), pluginhost.SourceInput("buf.gen.yaml")}, Tools: []string{"buf", "protoc-gen-go", "protoc-gen-connect-go"}, Outputs: []*pluginv1.Output{{Path: "gen/go/"}}, Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}}},
+				{Name: "generate/buf.gen.yaml", Command: &pluginv1.Command{Arguments: []string{"buf", "generate"}}, Inputs: []*pluginv1.Input{pluginhost.SourceInput("buf.yaml"), pluginhost.SourceInput("buf.lock"), pluginhost.SourceInput("**/*.proto"), pluginhost.SourceInput("buf.gen.yaml")}, Tools: []string{"buf", "protoc-gen-go", "protoc-gen-connect-go"}, Outputs: []*pluginv1.Output{{Path: "gen/go/"}}, Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}}},
 			},
 			GeneratedSources: []*pluginv1.GeneratedSource{
 				{Action: "generate/lib", Output: ".gen-lib/lib/gen/", Destination: "lib/gen", Patterns: []string{"**/*.pb.go", "**/*.pb.go.meta"}},
-				{Action: "generate", Output: "gen/go/", Directory: "gen/go", Patterns: []string{"**/*.pb.go", "**/*.pb.go.meta", "**/*.connect.go"}},
+				{Action: "generate/buf.gen.yaml", Output: "gen/go/", Directory: "gen/go", Patterns: []string{"**/*.pb.go", "**/*.pb.go.meta", "**/*.connect.go"}},
 			},
 		}},
 		Reads: []conformance.Observation{{Import: "read", Argument: "app/buf.yaml", Found: true}, {Import: "glob", Argument: "buf.gen.yaml\x00buf.gen.*.yaml", Directory: "app", Found: true}, {Import: "read", Argument: "app/buf.gen.lib.yaml", Found: true}, {Import: "read", Argument: "app/buf.gen.yaml", Found: true}},
