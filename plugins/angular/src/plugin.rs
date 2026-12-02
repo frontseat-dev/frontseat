@@ -116,7 +116,7 @@ fn actions(repo: &Repository, root: &str, package: &Package) -> Result<Vec<Actio
     // Each application is built as angular.json says, and not as the
     // build script runs ng: one that moves where it writes would pass
     // keeping nothing of what it wrote.
-    let moved = Build::of(package)
+    let moved = Build::of(repo, root, package)?
         .filter(|build| build.runs("ng"))
         .and_then(|build| build.gives("ng", &OUTPUT_PATH).map(str::to_string));
     if let Some(option) = moved {
