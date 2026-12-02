@@ -10,7 +10,7 @@
 //! read. A configuration a package extends from its installation
 //! (`@tsconfig/node22`) is not in the repository: what it sets is
 //! TypeScript's to know, and a directory it alone names is not kept.
-use frontseat_plugin::javascript::jsonc;
+use frontseat_plugin::javascript::{self, jsonc};
 use frontseat_plugin::prelude::*;
 use frontseat_plugin::repository::{beneath, join, resolve};
 use serde::Deserialize;
@@ -169,34 +169,54 @@ impl Reader<'_> {
     }
 }
 
-/// The directories beneath the package at `root` that `tsc --build` writes
-/// into, as the repository's configuration files say, each ending in a
-/// slash, none beneath another; or `None` where the package has no
-/// `tsconfig.json`.
-pub(crate) fn emitted(repo: &Repository, root: &str) -> Result<Option<Vec<String>>, Error> {
+/// The directories beneath the package at `root` that the compile writes
+/// into, as the configuration file `first` (a path of the repository) and
+/// the projects it references say, each ending in a slash, none beneath
+/// another; the command line's own `outDir` and `declarationDir`
+/// (`given`, relative to the package) over what `first` sets; or `None`
+/// where there is no `first`. A configuration of the package's own that
+/// writes out of it, at its own directory or into its installation is
+/// refused by name, since nothing written there is kept; a project it
+/// references out of the package is that package's.
+pub(crate) fn emitted(
+    repo: &Repository,
+    root: &str,
+    first: &str,
+    given: &[(&str, &str)],
+) -> Result<Option<Vec<String>>, Error> {
     let mut reader = Reader {
         repo,
         read: BTreeMap::new(),
     };
-    let first = join(root, "tsconfig.json");
-    let Some(config) = reader.config(&first)? else {
+    let Some(config) = reader.config(first)? else {
         return Ok(None);
     };
-    let mut seen = BTreeSet::from([first.clone()]);
-    let mut built = vec![(first, config)];
+    let mut seen = BTreeSet::from([first.to_string()]);
+    let mut built = vec![(first.to_string(), config)];
     let mut places = BTreeSet::new();
     while let Some((path, config)) = built.pop() {
         let leaf = directory(&path).to_string();
+        let own = root.is_empty() || beneath(root, &path).is_some();
         for setting in OUTPUTS {
-            let Some(Some(place)) = reader.setting((&path, &config), (&leaf, setting), 0)? else {
-                continue;
+            let given = given
+                .iter()
+                .find(|(name, _)| path == first && *name == setting)
+                .map(|(_, place)| resolve(root, place));
+            let place = match given {
+                Some(place) => place,
+                None => match reader.setting((&path, &config), (&leaf, setting), 0)? {
+                    Some(place) => place,
+                    None => continue,
+                },
             };
-            let Some(within) = beneath(root, &place) else {
-                continue;
-            };
-            let installed = within == "node_modules" || within.starts_with("node_modules/");
-            if !within.is_empty() && !installed {
-                places.insert(format!("{within}/"));
+            match place.as_deref().and_then(|place| beneath(root, place)) {
+                Some(within)
+                    if within != "node_modules" && !within.starts_with("node_modules/") =>
+                {
+                    places.insert(format!("{within}/"));
+                }
+                _ if own => return Err(javascript::written_outside("TypeScript", &path)),
+                _ => {}
             }
         }
         for reference in &config.references {
