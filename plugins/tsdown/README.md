@@ -80,6 +80,16 @@ The compile requires the package's own installation at its own root
 blank is refused as `invalid-json`, once it names tsdown among its
 dependencies.
 
+The build script is read through each script it has npm, pnpm or Yarn
+run of its package: one that has the manager run a script of another
+package, or of several (`--filter`, `--workspace`, `--prefix` or `--cwd`
+naming another directory, `-r`, `yarn workspace`), however the option is
+written, is refused as `another-package-not-served`; one that runs a
+script with arguments, which the manager hands the script (`npm run lib
+extra`, `pnpm run lib --outDir x`), or after an option that may take the
+script's name for its value (`npm run --loglevel warn lib`), as
+`build-arguments-not-served`.
+
 ## Prior art
 
 Nx infers a build target for Rolldown and Vite from their configuration

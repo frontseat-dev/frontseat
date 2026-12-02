@@ -77,6 +77,16 @@ is built as `angular.json` says and not as the build script runs it
 CLI reads is refused as `invalid-json`. The actions require the package's
 own installation at its own root (`missing-installation`).
 
+The build script is read through each script it has npm, pnpm or Yarn
+run of its package: one that has the manager run a script of another
+package, or of several (`--filter`, `--workspace`, `--prefix` or `--cwd`
+naming another directory, `-r`, `yarn workspace`), however the option is
+written, is refused as `another-package-not-served`; one that runs a
+script with arguments, which the manager hands the script (`npm run lib
+extra`, `pnpm run lib --outDir x`), or after an option that may take the
+script's name for its value (`npm run --loglevel warn lib`), as
+`build-arguments-not-served`.
+
 A production build whose `index.html` links fonts the CLI inlines
 (`optimization.fonts`, Google's fonts that `ng add @angular/material`
 links) fetches them, and fails on a worker, which reaches no network; this

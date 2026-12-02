@@ -41,21 +41,86 @@ fn commands(script: &str) -> Vec<Vec<String>> {
         .collect()
 }
 
-/// The package manager a command runs a script of the package with, and
-/// the words that may be the script: the first of npm, pnpm and Yarn
-/// among its words, and the first word after `run` (`run-script`) that is
-/// no option, wherever it is (`npm --prefix . run a`); or, for pnpm and
-/// Yarn, which run a script by its name alone, the first word after the
-/// manager that is no option (`yarn a`). Where an option is written just
-/// before that word, it may be the option's value (`pnpm --filter foo
-/// build`, `yarn --cwd sub build`), and the next such word may be the
-/// script too: each is said.
-fn run(words: &[String]) -> Option<(&str, Vec<&str>)> {
+/// The options of npm, pnpm and Yarn that have them run a script of
+/// another package, or of several (`--filter`, `--workspace`, `--prefix`,
+/// `--cwd`), each manager's, as it reads its options wherever they are.
+const ELSEWHERE: [(&str, &[&str]); 3] = [
+    (
+        "npm",
+        &["--workspace", "-w", "--workspaces", "-ws", "--prefix", "-C"],
+    ),
+    (
+        "pnpm",
+        &[
+            "--filter",
+            "-F",
+            "--dir",
+            "-C",
+            "--recursive",
+            "-r",
+            "--workspace-root",
+            "-w",
+        ],
+    ),
+    ("yarn", &["--cwd"]),
+];
+
+/// The options of [`ELSEWHERE`] that name a directory, whose script is
+/// the package's own where it is `.`.
+const HERE: [&str; 4] = ["--prefix", "-C", "--dir", "--cwd"];
+
+/// What a command that runs npm, pnpm or Yarn has it run.
+#[derive(Debug, PartialEq, Eq)]
+enum Ran<'a> {
+    /// A script of the package, by the manager that runs it: the words
+    /// that may be its name, and whether words follow, which the manager
+    /// hands the script as its arguments.
+    Script {
+        runner: &'a str,
+        named: Vec<&'a str>,
+        given: bool,
+    },
+    /// A script of another package, or of several, by the option or the
+    /// command (`yarn workspace`) that says so.
+    Elsewhere { runner: &'a str, by: &'a str },
+}
+
+/// What a command has a package manager run: the first of npm, pnpm and
+/// Yarn among its words, and the first word after `run` (`run-script`)
+/// that is no option, wherever it is (`npm --loglevel warn run a`); or,
+/// for pnpm and Yarn, which run a script by its name alone, the first
+/// word after the manager that is no option (`yarn a`). Where an option
+/// is written just before that word, it may be the option's value (`npm
+/// --loglevel warn lib`), and the next such word may be the script too:
+/// each is said. What follows the script is the script's arguments, as
+/// each manager hands them on (npm, lib/commands/run.js), but npm's own
+/// options, which npm reads wherever they are before `--`. A directory
+/// an option names is another package's but where it is `.`.
+fn run(words: &[String]) -> Option<Ran<'_>> {
     let at = words
         .iter()
         .position(|word| ["npm", "pnpm", "yarn"].contains(&word.as_str()))?;
     let runner = words[at].as_str();
     let rest = &words[at + 1..];
+    let options = ELSEWHERE
+        .iter()
+        .find_map(|(manager, options)| (*manager == runner).then_some(*options))
+        .unwrap_or_default();
+    let ends = rest
+        .iter()
+        .position(|word| word == "--")
+        .unwrap_or(rest.len());
+    for (n, word) in rest[..ends].iter().enumerate() {
+        let (name, value) = word.split_once('=').map_or(
+            (word.as_str(), rest.get(n + 1).map(String::as_str)),
+            |(name, value)| (name, Some(value)),
+        );
+        // A directory named is the package's own where it is `.`.
+        let own = HERE.contains(&name) && value.is_some_and(|value| [".", "./"].contains(&value));
+        if options.contains(&name) && !own {
+            return Some(Ran::Elsewhere { runner, by: word });
+        }
+    }
     let after = match rest
         .iter()
         .position(|word| ["run", "run-script"].contains(&word.as_str()))
@@ -67,7 +132,8 @@ fn run(words: &[String]) -> Option<(&str, Vec<&str>)> {
     let mut named = Vec::new();
     // Whether the word before is an option that may take the next.
     let mut valued = false;
-    for word in after {
+    let mut words = after.iter();
+    for word in words.by_ref() {
         if word.starts_with('-') {
             valued = !word.contains('=');
             continue;
@@ -78,7 +144,21 @@ fn run(words: &[String]) -> Option<(&str, Vec<&str>)> {
         }
         valued = false;
     }
-    (!named.is_empty()).then_some((runner, named))
+    let first = *named.first()?;
+    if runner == "yarn" && ["workspace", "workspaces"].contains(&first) {
+        return Some(Ran::Elsewhere { runner, by: first });
+    }
+    let given = if runner == "npm" {
+        let mut words = words.skip_while(|word| word.starts_with('-') && *word != "--");
+        words.next().is_some()
+    } else {
+        words.next().is_some()
+    };
+    Some(Ran::Script {
+        runner,
+        named,
+        given,
+    })
 }
 
 /// Whether the Yarn that runs a script of `package` at `root` is Yarn 1,
@@ -151,16 +231,38 @@ impl Build {
                     continue;
                 };
                 for these in commands(text) {
-                    if let Some((runner, named)) = run(&these) {
+                    let manifest = crate::repository::join(root, "package.json");
+                    if let Some(Ran::Elsewhere { runner, by }) = run(&these) {
+                        return Err(super::not_served(
+                            "another-package",
+                            &manifest,
+                            format!("the build script has {runner} run a script of another package, or of several, by {by}: what it builds is no word of this package's"),
+                            "Build each package by its own build script, and have its build run what it needs of its own.",
+                        ));
+                    }
+                    if let Some(Ran::Script {
+                        runner,
+                        named,
+                        given,
+                    }) = run(&these)
+                    {
                         let scripts: Vec<&str> = named
                             .iter()
                             .copied()
                             .filter(|named| package.scripts.contains_key(*named))
                             .collect();
+                        if given && !scripts.is_empty() {
+                            return Err(super::not_served(
+                                "build-arguments",
+                                &manifest,
+                                format!("the build script runs {} by {runner} with arguments, which {runner} hands the script: what it runs is then no word of the script's", scripts.join(", ")),
+                                "Write what the script is to be given in the script itself, or a script of its own, and run that one by its name alone.",
+                            ));
+                        }
                         if named.len() > 1 && !scripts.is_empty() {
                             return Err(super::not_served(
                                 "build-arguments",
-                                &crate::repository::join(root, "package.json"),
+                                &manifest,
                                 format!("the build script runs a script by {runner} after an option that may take the next word as its value, so which of {} it runs is what only {runner} says", named.join(", ")),
                                 "Name the script right after the manager or `run` (`pnpm run build:lib`), and the manager's options after it, or run what the script runs in the build itself.",
                             ));
@@ -577,16 +679,11 @@ mod tests {
     /// The script a manager runs is read where an option before it might
     /// take it as its value only where no word it might be names a script
     /// of the package; where one does, which it runs is refused by name.
-    /// The controls: a script named right after the manager or `run`, an
-    /// option written with its value (`--filter=foo`), and words none of
-    /// which names a script.
+    /// The controls: a script named right after the manager or `run`, or
+    /// after an option that takes no value.
     #[test]
     fn a_script_a_manager_may_take_for_an_options_value_is_refused_by_name() {
-        for script in [
-            "pnpm --filter foo lib",
-            "yarn --cwd sub lib",
-            "npm run --workspace foo lib",
-        ] {
+        for script in ["npm run --loglevel warn lib", "pnpm --reporter silent lib"] {
             let refused = read(
                 "",
                 &format!(r#""build":"{script}","lib":"tsc -p lib","foo":"x""#),
@@ -597,11 +694,68 @@ mod tests {
             .unwrap_err();
             assert_eq!(refused.reason, "build-arguments-not-served", "{script}");
         }
-        for script in [
-            "pnpm lib --filter foo",
-            "pnpm --filter=foo lib",
-            "npm run lib --workspace foo",
-            "pnpm --filter foo other",
+        for script in ["pnpm run lib", "npm run --silent lib", "yarn lib"] {
+            let read = read(
+                "",
+                &format!(r#""build":"{script}","lib":"tsc -p lib""#),
+                None,
+                Vec::new(),
+                &[],
+            )
+            .unwrap()
+            .unwrap();
+            assert!(!read.values("tsc", &["-p"], false).is_empty(), "{script}");
+        }
+    }
+
+    /// A command that has the manager run a script of another package
+    /// (`pnpm --filter=foo lib`, `npm run lib --workspace foo`, `yarn
+    /// --cwd=sub lib`, `npm --prefix sub run lib`), whichever way the
+    /// option is written, is refused by name: what it builds is another
+    /// package's. So is a script run with arguments, which npm, pnpm and
+    /// Yarn hand it (`npm run lib extra`, `pnpm run lib -- --outDir x`):
+    /// what it is given is no word of its own. The controls: the script
+    /// run alone, and a word after the script that is no script's run.
+    #[test]
+    fn a_script_of_another_package_or_given_arguments_is_refused_by_name() {
+        for (script, reason) in [
+            ("pnpm --filter=foo lib", "another-package-not-served"),
+            ("pnpm --filter foo lib", "another-package-not-served"),
+            ("pnpm -F foo run lib", "another-package-not-served"),
+            ("pnpm -r lib", "another-package-not-served"),
+            ("pnpm --dir=sub lib", "another-package-not-served"),
+            ("npm run lib --workspace foo", "another-package-not-served"),
+            ("npm run lib --workspace=foo", "another-package-not-served"),
+            ("npm run lib -w foo", "another-package-not-served"),
+            ("npm run lib --workspaces", "another-package-not-served"),
+            ("npm --prefix sub run lib", "another-package-not-served"),
+            ("npm --prefix=sub run lib", "another-package-not-served"),
+            ("pnpm -C .. lib", "another-package-not-served"),
+            ("yarn --cwd=sub lib", "another-package-not-served"),
+            ("yarn --cwd sub lib", "another-package-not-served"),
+            ("yarn workspace foo lib", "another-package-not-served"),
+            ("npm run lib extra", "build-arguments-not-served"),
+            ("npm run lib -- --outDir x", "build-arguments-not-served"),
+            ("pnpm run lib --outDir x", "build-arguments-not-served"),
+            ("yarn lib extra", "build-arguments-not-served"),
+        ] {
+            let refused = read(
+                "",
+                &format!(r#""build":"{script}","lib":"tsc -p lib","foo":"x""#),
+                None,
+                Vec::new(),
+                &[],
+            )
+            .unwrap_err();
+            assert_eq!(refused.reason, reason, "{script}");
+        }
+        for (script, followed) in [
+            ("pnpm run lib", true),
+            ("npm --prefix . run lib", true),
+            ("yarn --cwd=./ lib", true),
+            ("npm run lib", true),
+            ("yarn lib", true),
+            ("pnpm exec tsc --outDir x", false),
         ] {
             let read = read(
                 "",
@@ -612,8 +766,11 @@ mod tests {
             )
             .unwrap()
             .unwrap();
-            let followed = !read.values("tsc", &["-p"], false).is_empty();
-            assert_eq!(followed, !script.ends_with("other"), "{script}");
+            assert_eq!(
+                !read.values("tsc", &["-p"], false).is_empty(),
+                followed,
+                "{script}"
+            );
         }
     }
 }
