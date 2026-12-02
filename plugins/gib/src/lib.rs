@@ -2,6 +2,7 @@
 mod actions;
 mod build_file;
 mod plugin;
+mod template;
 #[cfg(test)]
 mod tests;
 

@@ -3,7 +3,8 @@
 Builds container images with [gib](https://github.com/jbadeau/gib), a
 daemonless builder that reads Jib CLI's build file, `jib.yaml`, as Jib does.
 The Rust plugin uses the shared SDK for strict YAML, source tracking, errors
-and the plugin ABI. `build_file.rs` reads what a build file names;
+and the plugin ABI. `template.rs` fills a build file's parameters as gib does;
+`build_file.rs` reads what a build file names;
 `actions.rs` declares the fetch and the build; `plugin.rs` implements
 discovery. The common real-Wasm conformance harness uses independent fixtures
 under `testdata/`.
@@ -39,6 +40,14 @@ every file dated one second after the epoch, the image created at the epoch.
 Whatever else the build file says is gib's to read, and gib fails the build
 where it would fail: a layer that names a path that is not there, an archive
 layer, a property it refuses.
+
+The build file is read as gib reads it: its parameters filled first, as gib
+fills them (a port of gib's own `gib/buildfile/template.go`, held to gib's
+golden of what Jib makes of each case), with none given, since a build gives
+gib none. `${name:-default}` is its default, `$${name}` the text `${name}`,
+and `${name}`, which gib cannot fill, is refused by name
+(`unfilled-parameter`), without what gib says of it, which repeats the
+file's text.
 
 ### A base of a registry
 
@@ -118,10 +127,8 @@ None: nothing a catalog file says reaches the plugin.
 - A base image of a registry named by a tag (`unpinned-base`): a tag moves.
   The refusal says how to pin it.
 - A base image from a Docker daemon (`docker://`, `docker-base-not-served`).
-- A parameter (`${...}` anywhere in the file, comments too,
-  `parameters-not-served`), which gib fills from its command line, and which
-  no action is given. A `${name:-default}` and a `$${...}`, which gib reads
-  without one, are refused alike.
+- A parameter of no default (`${name}`, `unfilled-parameter`), which gib
+  fills from its command line alone, and which no build gives it.
 - A path that is absolute, that climbs after it descends (`a/../b`), or that
   leaves the repository (`path-outside-repository-not-served`).
 - A path beside the directory that the checkout holds

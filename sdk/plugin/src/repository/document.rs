@@ -69,52 +69,16 @@ impl Repository<'_> {
         path: &str,
     ) -> Result<Option<Document<Vec<T>>>, Error> {
         self.document_text(path)?
-            .map(|text| {
-                validate_yaml_nulls(path, &text)?;
-                let options = serde_saphyr::options! {
-                    strict_indentation: true,
-                    strict_booleans: true,
-                    no_schema: true,
-                    reject_unsupported_tags: true,
-                    with_snippet: false,
-                    budget: serde_saphyr::budget! {
-                        max_events: MAX_YAML_EVENTS,
-                        max_depth: MAX_YAML_DEPTH,
-                        max_recorded_anchor_events: MAX_YAML_EVENTS,
-                    },
-                    alias_limits: serde_saphyr::alias_limits! {
-                        max_total_replayed_events: 16_384,
-                    },
-                };
-                let value = serde_saphyr::from_multiple_with_options(&text, options).map_err(|error| {
-                    let line = error.location().and_then(|location| i32::try_from(location.line()).ok()).unwrap_or(0);
-                    Error::invalid("invalid-yaml", path, error.to_string(), "Correct the YAML syntax and value types, keep keys unique, and keep aliases within the document limits.")
-                        .at_line(path, line)
-                })?;
-                Ok(Document { value, text })
-            })
+            .map(|text| yaml_stream_of(path, text))
             .transpose()
     }
 
     /// Read a manifest containing exactly one nonempty YAML document. Absence
     /// remains distinct from an empty file or an ambiguous document stream.
     pub fn yaml<T: DeserializeOwned>(&self, path: &str) -> Result<Option<Document<T>>, Error> {
-        let Some(Document {
-            value: mut documents,
-            text,
-        }) = self.yaml_stream::<T>(path)?
-        else {
-            return Ok(None);
-        };
-        if documents.len() != 1 {
-            return Err(Error::invalid(
-                "invalid-yaml",
-                path,
-                "the manifest must contain exactly one nonempty YAML document",
-                "Keep one manifest document in this file.",
-            ));
-        }
-        Ok(documents.pop().map(|value| Document { value, text }))
+        self.document_text(path)?
+            .map(|text| yaml_of(path, text))
+            .transpose()
     }
 
     /// Read one typed JSON document, as a lock a tool writes in JSON is.
@@ -212,6 +176,57 @@ pub struct Document<T> {
     pub value: T,
     /// Its text, for the line a value is on ([`line_of`]).
     pub text: String,
+}
+
+/// Typed YAML documents of a text made of a file of the repository, read
+/// as [`Repository::yaml_stream`] reads the file itself, by the same
+/// policy: for a tool that reads a file only once it has made other text
+/// of it, as Jib fills a build file's parameters before it reads it. The
+/// path is the file's, which a refusal names.
+pub fn yaml_stream_of<T: DeserializeOwned>(
+    path: &str,
+    text: String,
+) -> Result<Document<Vec<T>>, Error> {
+    validate_yaml_nulls(path, &text)?;
+    let options = serde_saphyr::options! {
+        strict_indentation: true,
+        strict_booleans: true,
+        no_schema: true,
+        reject_unsupported_tags: true,
+        with_snippet: false,
+        budget: serde_saphyr::budget! {
+            max_events: MAX_YAML_EVENTS,
+            max_depth: MAX_YAML_DEPTH,
+            max_recorded_anchor_events: MAX_YAML_EVENTS,
+        },
+        alias_limits: serde_saphyr::alias_limits! {
+            max_total_replayed_events: 16_384,
+        },
+    };
+    let value = serde_saphyr::from_multiple_with_options(&text, options).map_err(|error| {
+        let line = error.location().and_then(|location| i32::try_from(location.line()).ok()).unwrap_or(0);
+        Error::invalid("invalid-yaml", path, error.to_string(), "Correct the YAML syntax and value types, keep keys unique, and keep aliases within the document limits.")
+            .at_line(path, line)
+    })?;
+    Ok(Document { value, text })
+}
+
+/// The one nonempty YAML document of a text made of a file of the
+/// repository, read as [`Repository::yaml`] reads the file itself.
+pub fn yaml_of<T: DeserializeOwned>(path: &str, text: String) -> Result<Document<T>, Error> {
+    let Document {
+        value: mut documents,
+        text,
+    } = yaml_stream_of::<T>(path, text)?;
+    match (documents.pop(), documents.is_empty()) {
+        (Some(value), true) => Ok(Document { value, text }),
+        _ => Err(Error::invalid(
+            "invalid-yaml",
+            path,
+            "the manifest must contain exactly one nonempty YAML document",
+            "Keep one manifest document in this file.",
+        )),
+    }
 }
 
 /// The one-based line an offset of a text is on; zero for no offset.

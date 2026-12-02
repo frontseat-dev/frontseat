@@ -15,3 +15,4 @@ serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
 frontseat-plugin-test = { path = "../../sdk/plugin-test" }
+serde_json = "1"
