@@ -6,14 +6,17 @@ use serde::Deserialize;
 use std::collections::BTreeMap;
 
 /// What a pnpm install is: its root's package, the directories of the
-/// workspace's packages beneath it that its lock installs, each relative
-/// to the root and sorted, whether it says how pnpm is configured, in its
+/// workspace's packages beneath it that its lock installs, the
+/// directories pnpm copies into the install and the tarballs it reads,
+/// each relative to the root and sorted, whether it says how pnpm is configured, in its
 /// `pnpm-workspace.yaml` and in an `.npmrc`, the patches its
 /// `patchedDependencies` name and the pnpmfiles pnpm loads as it
 /// installs, each relative to the root.
 pub(super) struct Install {
     pub(super) package: Package,
     pub(super) importers: Vec<String>,
+    pub(super) copied: Vec<String>,
+    pub(super) tarballs: Vec<String>,
     pub(super) configured: bool,
     pub(super) npmrc: bool,
     pub(super) patches: Vec<String>,
@@ -328,7 +331,11 @@ pub(super) fn read(repo: &Repository, root: &str) -> Result<Option<Install>, Err
             "Write the lock with `pnpm install`.",
         )
     })?;
-    let importers = crate::lock::importers(&lock, &text)?;
+    let crate::lock::Lock {
+        importers,
+        copied,
+        tarballs,
+    } = crate::lock::read(&lock, &text)?;
     for manifest in std::iter::once(path.clone()).chain(
         importers
             .iter()
@@ -341,6 +348,8 @@ pub(super) fn read(repo: &Repository, root: &str) -> Result<Option<Install>, Err
     Ok(Some(Install {
         package,
         importers,
+        copied,
+        tarballs,
         configured,
         npmrc: has_npmrc,
         patches,

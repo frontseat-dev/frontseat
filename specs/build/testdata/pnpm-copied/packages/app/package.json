@@ -1,0 +1,1 @@
+{"name":"app","version":"1.0.0","dependencies":{"lib":"workspace:*","tool":"file:../../vendor/tool","thing":"file:../../vendor/thing-1.0.0.tgz"},"dependenciesMeta":{"lib":{"injected":true}}}
