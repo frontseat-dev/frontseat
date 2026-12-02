@@ -467,6 +467,47 @@ func TestAnObservedActionADaemonFoundByItsExactKeyIsFoundAgainByIt(t *testing.T)
 	ranAs(dial("frontseat/b"), 1)
 }
 
+// A daemon that knows a dozen results of an observed action's weak key,
+// none of which holds of what is staged now, asks the grid nothing more
+// of them on a miss than a daemon that knows none: what each touched is
+// held to the root where the daemon keeps it, and only a result that
+// holds is asked for. The control is a daemon that knows nothing, which
+// asks the grid for its index and what that lists.
+func TestAMissAsksTheGridNothingOfWhatTheDaemonKnows(t *testing.T) {
+	grid, dial, daemon := recordingDaemon(t)
+	action := compiling(t, map[string]string{"read.txt": "read", "other.txt": "was"})
+	kept := &seeing{grid: grid}
+	learnt := stale(exec.ObservedAtMost)
+	for _, content := range learnt {
+		kept.kept(t, "frontseat/b", action, candidate{record: readAs(content)})
+	}
+	for _, content := range learnt {
+		if err := os.WriteFile(filepath.Join(action.Root, "read.txt"), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		foundAs(t, grid, daemon, action, true)
+	}
+	// The index lists a dozen others in front of what the daemon knows.
+	for i := range exec.ObservedAtMost {
+		kept.kept(t, "frontseat/b", action, candidate{record: readAs(fmt.Sprintf("listed %d", i))})
+	}
+	reversed(t, grid, kept, action)
+	looks := func(daemon *reapi.Grid, content string) int {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(action.Root, "read.txt"), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		before, _, _ := grid.Asked()
+		executed(t, daemon, action)
+		after, _, _ := grid.Asked()
+		return len(after) - len(before)
+	}
+	knowing, control := looks(daemon, "a miss"), looks(dial("frontseat/b"), "another miss")
+	if knowing != control {
+		t.Errorf("a miss by a daemon that knows a dozen results asked the grid %d times, one that knows none %d", knowing, control)
+	}
+}
+
 // crowdedOut has a dozen other builds of the same command, each of what
 // it read otherwise, indexed in front of what was kept of the action, and
 // changes a file the action did not read.

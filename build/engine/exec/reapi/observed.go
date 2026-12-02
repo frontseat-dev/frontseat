@@ -84,11 +84,19 @@ type memo struct {
 }
 
 // known is a result of an observed action the daemon ran or found: the
-// instance it is kept under, that instance's weak key of the action, and
-// its exact key.
+// instance it is kept under, that instance's weak key of the action, its
+// exact key, and the record of what it touched, by which it is held to a
+// root without asking the grid for it.
 type known struct {
 	instance string
 	weak     exec.Digest
+	key      digest.Digest
+	record   digest.Digest
+}
+
+// at is where a result is kept: its instance and exact key.
+type at struct {
+	instance string
 	key      digest.Digest
 }
 
@@ -108,9 +116,10 @@ func (g *Grid) knows(own exec.Digest, result known) {
 }
 
 // found has the daemon know a result of an observed action it ran or
-// found under an instance, by that instance's weak key of the action,
-// once what it touched was read.
-func (g *Grid) found(action exec.Action, result known) {
+// found under an instance, done, by that instance's weak key of the
+// action, once what it touched was read: by the record its reference
+// names, where that reference names the weak key, as a worker writes it.
+func (g *Grid) found(action exec.Action, result known, done *repb.ActionResult) {
 	own, err := exec.WeakDigest(action, g.client.InstanceName, exec.ObserveVersion)
 	if err != nil {
 		return
@@ -120,6 +129,16 @@ func (g *Grid) found(action exec.Action, result known) {
 			return
 		}
 	}
+	reference := &inputrootaccess.RecordReference{}
+	if !auxiliary(done, referenceType, reference) {
+		return
+	}
+	said := reference.GetWeakKeyDigest()
+	record, sound := digestOf(reference.GetRecordDigest())
+	if !sound || said.GetHash() != result.weak.Hash || said.GetSizeBytes() != result.weak.Size {
+		return
+	}
+	result.record = record
 	g.knows(own, result)
 }
 
@@ -197,25 +216,48 @@ func (g *Grid) observed(ctx context.Context, action exec.Action, root digest.Dig
 	// What the daemon ran or found of the weak key is tried first, and
 	// not again from an index.
 	tried := 0
-	seen := map[known]bool{}
-	try := func(candidate known) (*repb.ActionResult, error) {
-		seen[candidate] = true
-		tried++
-		done, err := once(ctx, g.client, candidate.instance, candidate.key.ToProto())
-		if err == nil {
-			var holds bool
-			if holds, err = g.holdsOf(ctx, done, candidate.weak, root, staged, program, directory); err == nil && holds {
-				var whole bool
-				if whole, err = g.held(ctx, done); err == nil && whole {
-					trace.SpanFromContext(ctx).AddEvent("grid.observed", trace.WithAttributes(attribute.Int("tried", tried)))
-					return done, nil
-				}
-			}
+	seen := map[at]bool{}
+	whole := func(done *repb.ActionResult) (*repb.ActionResult, error) {
+		if whole, err := g.held(ctx, done); err == nil && whole {
+			trace.SpanFromContext(ctx).AddEvent("grid.observed", trace.WithAttributes(attribute.Int("tried", tried)))
+			return done, nil
 		}
 		return nil, ctx.Err()
 	}
+	try := func(candidate known) (*repb.ActionResult, error) {
+		seen[at{candidate.instance, candidate.key}] = true
+		tried++
+		done, err := once(ctx, g.client, candidate.instance, candidate.key.ToProto())
+		if err != nil {
+			return nil, ctx.Err()
+		}
+		if holds, err := g.holdsOf(ctx, done, candidate.weak, root, staged, program, directory); err != nil || !holds {
+			return nil, ctx.Err()
+		}
+		return whole(done)
+	}
+	// A result the daemon knows is held to the root by its record, which
+	// the daemon keeps: the grid is asked for it only where it holds,
+	// and it is that result only where the grid keeps it by that record.
 	for _, candidate := range g.knownOf(own) {
-		if done, err := try(candidate); done != nil || err != nil {
+		seen[at{candidate.instance, candidate.key}] = true
+		tried++
+		reference := &inputrootaccess.RecordReference{RecordDigest: candidate.record.ToProto(), WeakKeyDigest: &repb.Digest{Hash: candidate.weak.Hash, SizeBytes: candidate.weak.Size}}
+		if holds, err := g.holdsRecord(ctx, reference, candidate.weak, root, staged, program, directory); err != nil || !holds {
+			if ctx.Err() != nil {
+				return nil, known{}, ctx.Err()
+			}
+			continue
+		}
+		done, err := once(ctx, g.client, candidate.instance, candidate.key.ToProto())
+		if err != nil {
+			continue
+		}
+		kept := &inputrootaccess.RecordReference{}
+		if !auxiliary(done, referenceType, kept) || !proto.Equal(kept, reference) {
+			continue
+		}
+		if done, err := whole(done); done != nil || err != nil {
 			return done, candidate, err
 		}
 	}
@@ -246,7 +288,7 @@ func (g *Grid) observed(ctx context.Context, action exec.Action, root digest.Dig
 				break
 			}
 			key, sound := digestOf(listed)
-			if candidate := (known{instance: instance, weak: weak, key: key}); sound && !seen[candidate] {
+			if candidate := (known{instance: instance, weak: weak, key: key}); sound && !seen[at{instance, key}] {
 				if done, err := try(candidate); done != nil || err != nil {
 					return done, candidate, err
 				}
@@ -276,6 +318,13 @@ func (g *Grid) holdsOf(ctx context.Context, done *repb.ActionResult, weak exec.D
 	if !auxiliary(done, referenceType, reference) {
 		return false, nil
 	}
+	return g.holdsRecord(ctx, reference, weak, root, staged, program, directory)
+}
+
+// holdsRecord is whether the record a reference names, of the weak key
+// it was found by, holds of the root staged now, as holdsOf says: read
+// from the grid's storage only where the daemon does not keep it.
+func (g *Grid) holdsRecord(ctx context.Context, reference *inputrootaccess.RecordReference, weak exec.Digest, root digest.Digest, staged *stagedRoot, program, directory string) (bool, error) {
 	// Found by another weak key than its own, it is not this action's.
 	if said := reference.GetWeakKeyDigest(); said.GetHash() != weak.Hash || said.GetSizeBytes() != weak.Size {
 		return false, nil
