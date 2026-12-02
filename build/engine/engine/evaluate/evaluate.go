@@ -159,7 +159,7 @@ func evaluate(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 	consents := map[string][]config.Generated{}
 	answers.begin()
 	// The tools each repository pins, as a plugin is told of them.
-	pinned := map[string]map[string]string{}
+	pinnedBy := map[string]pinned{}
 	// The labels of the actions catalog files declare: a label is one
 	// action's.
 	declared := map[model.Label]bool{}
@@ -169,7 +169,7 @@ func evaluate(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 		if err != nil {
 			return out, err
 		}
-		pinned[repository] = pins
+		pinnedBy[repository] = pins
 		if runtime := configured.TestRuntimes(); len(runtime) > 0 {
 			tests[repository] = runtime
 		}
@@ -191,7 +191,7 @@ func evaluate(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 			if !plugin.Description.GetGeneratesSources() {
 				continue
 			}
-			if err := analyze(ctx, view, plugin, answers, configured, profile, pinned[repository], &out); err != nil {
+			if err := analyze(ctx, view, plugin, answers, configured, profile, pinnedBy[repository], &out); err != nil {
 				return out, err
 			}
 		}
@@ -203,7 +203,7 @@ func evaluate(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 			if plugin.Description.GetGeneratesSources() {
 				continue
 			}
-			if err := analyze(ctx, consumer, plugin, answers, configured, profile, pinned[repository], &out); err != nil {
+			if err := analyze(ctx, consumer, plugin, answers, configured, profile, pinnedBy[repository], &out); err != nil {
 				return out, err
 			}
 		}
@@ -289,7 +289,7 @@ func evaluate(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 	if err := consented(out, consents); err != nil {
 		return out, err
 	}
-	built := assembly{profile: profile, pinned: pinned, tests: tests, started: started, catalog: catalogGraph}
+	built := assembly{profile: profile, pinned: pinnedBy, tests: tests, started: started, catalog: catalogGraph}
 	// What a project's evaluations leave plans it (planned): the
 	// evaluation as analysis left it is kept to be planned again from.
 	if out.planning != nil {
@@ -308,7 +308,7 @@ func evaluate(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 // and services, and the catalog's graph.
 type assembly struct {
 	profile typev1.Profile
-	pinned  map[string]map[string]string
+	pinned  map[string]pinned
 	tests   map[string][]config.TestRuntime
 	started map[entity.Ref]config.Service
 	catalog *catalog.Graph
@@ -751,18 +751,35 @@ func (o overlaid) Digest(ctx context.Context, repository, path string) (string, 
 	return o.Source.Digest(ctx, repository, path)
 }
 
-// tools returns the versions of the tools a repository pins, by tool, as
-// a plugin is told of them.
-func tools(ctx context.Context, repository string, files config.Reader) (map[string]string, error) {
-	raw, found, err := files.Read(ctx, pins.Files[0])
-	if err != nil || !found {
-		return nil, err
+// pinned is what a repository pins its tools at, as a plugin is told of
+// it: each tool as its mise.toml selects it, and as its mise.lock
+// resolves it.
+type pinned struct {
+	tools, locked map[string]string
+}
+
+// tools returns what a repository pins its tools at, as a plugin is told
+// of it. Both files are read through files, so that what is told is
+// told again only once either has changed.
+func tools(ctx context.Context, repository string, files config.Reader) (pinned, error) {
+	var out pinned
+	for _, each := range []struct {
+		file string
+		read func([]byte) (map[string]string, error)
+		into *map[string]string
+	}{{pins.Files[0], pins.Versions, &out.tools}, {pins.Files[1], pins.Resolved, &out.locked}} {
+		raw, found, err := files.Read(ctx, each.file)
+		if err != nil {
+			return pinned{}, err
+		}
+		if !found {
+			continue
+		}
+		if *each.into, err = each.read(raw); err != nil {
+			return pinned{}, &model.Mistake{Repository: repository, File: each.file, Message: err.Error()}
+		}
 	}
-	versions, err := pins.Versions(raw)
-	if err != nil {
-		return nil, &model.Mistake{Repository: repository, File: pins.Files[0], Message: err.Error()}
-	}
-	return versions, nil
+	return out, nil
 }
 
 // hand gives each action that asks for it what its project requires of
@@ -911,7 +928,7 @@ func handFrom(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 			options[option.Name] = option.Value
 		}
 		requests[n] = &pluginv1.ArrangeRequest{
-			Context: &pluginv1.Context{Profile: profile, Options: options, Tools: pinned[group.project.Repository], Platforms: group.project.Platforms},
+			Context: &pluginv1.Context{Profile: profile, Options: options, Tools: pinned[group.project.Repository].tools, Locked: pinned[group.project.Repository].locked, Platforms: group.project.Platforms, Root: out.Root},
 			Root:    group.project.Root,
 			Handed:  group.handed,
 		}
@@ -1050,7 +1067,7 @@ func mistaken(repository string, err error) error {
 
 // analyze asks one plugin about one repository: about each directory
 // that holds a file the plugin looks for, on its own.
-func analyze(ctx context.Context, view repositoryView, plugin *pluginhost.Plugin, answers asking, configured *config.Repository, profile typev1.Profile, pinned map[string]string, out *Evaluation) error {
+func analyze(ctx context.Context, view repositoryView, plugin *pluginhost.Plugin, answers asking, configured *config.Repository, profile typev1.Profile, pins pinned, out *Evaluation) error {
 	name := plugin.Description.GetName()
 	declared := plugin.Description.GetOptions()
 	// Discover roots against the original snapshot, so a claimed manifest cannot
@@ -1080,7 +1097,7 @@ func analyze(ctx context.Context, view repositoryView, plugin *pluginhost.Plugin
 		for _, option := range options {
 			held[option.Name] = option.Value
 		}
-		requests[i] = &pluginv1.AnalyzeRequest{Context: &pluginv1.Context{Profile: profile, Options: held, Tools: pinned, Platforms: configured.Platforms(directory(root)), Root: out.Root}, Roots: []string{root}, Matched: matched[root]}
+		requests[i] = &pluginv1.AnalyzeRequest{Context: &pluginv1.Context{Profile: profile, Options: held, Tools: pins.tools, Locked: pins.locked, Platforms: configured.Platforms(directory(root)), Root: out.Root}, Roots: []string{root}, Matched: matched[root]}
 	}
 	answered := make([]*pluginv1.AnalyzeResponse, len(roots))
 	given := make([]bool, len(roots))

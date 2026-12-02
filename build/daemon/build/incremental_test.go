@@ -140,9 +140,11 @@ func TestARunAsksAndReadsOnlyWhatChanged(t *testing.T) {
 	settled(t, workspace)
 	built, recorder := costing(t, workspace)
 
+	// Evaluating reads every file the run goes by, the lock of its tools
+	// among them, which running then reads no more.
 	first := built()
-	if first.asked == 0 || first.again != 0 || first.readEvaluating == 0 || first.readRunning == 0 {
-		t.Fatalf("the first run cost %+v; want plugins asked and files read, and nothing given again", first)
+	if first.asked == 0 || first.again != 0 || first.readEvaluating == 0 || first.readRunning != 0 {
+		t.Fatalf("the first run cost %+v; want plugins asked and files read evaluating, nothing read again running, and nothing given again", first)
 	}
 
 	// Nothing has changed: nothing is asked, and nothing read.

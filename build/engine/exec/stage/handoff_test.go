@@ -35,6 +35,17 @@ func installed() *tools.Provisioner {
 	return &tools.Provisioner{Executor: stagedInstall{}, Platform: map[string]string{"OSFamily": "Linux", "ISA": "aarch64"}}
 }
 
+// inputsOf is what an action is given of a snapshot, with nothing
+// handed to it.
+func inputsOf(t *testing.T, snapshot *source.Snapshot, action plan.Action) []string {
+	t.Helper()
+	staged, err := Of(t.Context(), snapshot, action, installed(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return staged.Inputs
+}
+
 // fetching stages action over snapshot, its tools installed, with an
 // asset service of its own; it returns the service and what was staged.
 func fetching(t *testing.T, snapshot *source.Snapshot, action plan.Action) (*fetched, exec.Action) {

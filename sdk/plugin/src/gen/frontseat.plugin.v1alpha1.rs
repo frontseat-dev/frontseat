@@ -252,7 +252,8 @@ pub struct Context {
         ::prost::alloc::string::String,
         super::super::r#type::v1alpha1::OptionValue,
     >,
-    /// Tools are the versions the repository pins, by tool: "go".
+    /// Tools are the versions the repository pins, by tool, as its
+    /// mise.toml selects them: "go" is "1.27.3", or "1.27", or "latest".
     #[prost(btree_map = "string, string", tag = "2")]
     pub tools: ::prost::alloc::collections::BTreeMap<
         ::prost::alloc::string::String,
@@ -295,6 +296,16 @@ pub struct Context {
     /// make.
     #[prost(string, tag = "5")]
     pub root: ::prost::alloc::string::String,
+    /// Locked are the versions the repository's mise.lock resolves its
+    /// tools to, by tool: the version a worker runs, where tools holds a
+    /// selector that names none exactly ("4" for Yarn 4.19.0). A tool the
+    /// lock resolves to one version alone is here; one it does not lock,
+    /// or locks at several, is not.
+    #[prost(btree_map = "string, string", tag = "6")]
+    pub locked: ::prost::alloc::collections::BTreeMap<
+        ::prost::alloc::string::String,
+        ::prost::alloc::string::String,
+    >,
 }
 /// OptionDeclaration is an option a plugin takes: something a repository, or an
 /// entity, may set of how the plugin builds. The host checks what is set
@@ -306,70 +317,16 @@ pub struct OptionDeclaration {
     /// single hyphens.
     #[prost(string, tag = "1")]
     pub name: ::prost::alloc::string::String,
-    /// Kind is the kind of value it takes.
-    #[prost(enumeration = "option_declaration::Kind", tag = "2")]
-    pub kind: i32,
-    /// Default is its value where nothing sets it.
-    #[prost(message, optional, tag = "3")]
+    /// Default is its value where nothing sets it, and says the kind of
+    /// value it takes: text, true or false, a signed 64-bit integer, or a
+    /// list of text, which a setting replaces whole. An option with no
+    /// default is refused.
+    #[prost(message, optional, tag = "2")]
     pub default: ::core::option::Option<super::super::r#type::v1alpha1::OptionValue>,
     /// Entity_settable says a Component may set it, for its own directory and
     /// beneath; unset, only a repository may.
-    #[prost(bool, tag = "4")]
+    #[prost(bool, tag = "3")]
     pub entity_settable: bool,
-}
-/// Nested message and enum types in `OptionDeclaration`.
-pub mod option_declaration {
-    /// Kind is a kind of value an option takes.
-    #[derive(
-        Clone,
-        Copy,
-        Debug,
-        PartialEq,
-        Eq,
-        Hash,
-        PartialOrd,
-        Ord,
-        ::prost::Enumeration
-    )]
-    #[repr(i32)]
-    pub enum Kind {
-        /// KIND_UNSPECIFIED: not said; such an option is refused.
-        Unspecified = 0,
-        /// KIND_STRING: text.
-        String = 1,
-        /// KIND_BOOL: true or false.
-        Bool = 2,
-        /// KIND_INT: a signed 64-bit integer.
-        Int = 3,
-        /// KIND_STRING_LIST: a list of text. A setting replaces the whole list.
-        StringList = 4,
-    }
-    impl Kind {
-        /// String value of the enum field names used in the ProtoBuf definition.
-        ///
-        /// The values are not transformed in any way and thus are considered stable
-        /// (if the ProtoBuf definition does not change) and safe for programmatic use.
-        pub fn as_str_name(&self) -> &'static str {
-            match self {
-                Self::Unspecified => "KIND_UNSPECIFIED",
-                Self::String => "KIND_STRING",
-                Self::Bool => "KIND_BOOL",
-                Self::Int => "KIND_INT",
-                Self::StringList => "KIND_STRING_LIST",
-            }
-        }
-        /// Creates an enum from field names used in the ProtoBuf definition.
-        pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
-            match value {
-                "KIND_UNSPECIFIED" => Some(Self::Unspecified),
-                "KIND_STRING" => Some(Self::String),
-                "KIND_BOOL" => Some(Self::Bool),
-                "KIND_INT" => Some(Self::Int),
-                "KIND_STRING_LIST" => Some(Self::StringList),
-                _ => None,
-            }
-        }
-    }
 }
 /// DescribeRequest asks a plugin what it is. The ABI a module speaks is
 /// said once, by its export frontseat_abi (ABI.md), which the host reads

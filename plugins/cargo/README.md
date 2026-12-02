@@ -13,10 +13,13 @@ own, at its own root, as cargo has it. A root manifest with no package is no pro
 project provides `cargo/<name>` and requires `cargo/<name>` for each
 dependency found by path, including one inherited through
 `[workspace.dependencies]`, with the line that says so. A package's
-files are its directory, except `target/` and any package nested in it.
+files are its directory, except `target/` and any package nested in it,
+and its own `.cargo/config.toml` and `.cargo/config`.
 
-The workspace's `Cargo.lock`, `.cargo/config.toml`, `rustfmt.toml` and
-`clippy.toml` are the project's workspace files, read where they are. A
+The workspace's `Cargo.lock`, `rustfmt.toml` and `clippy.toml`, and the
+`.cargo/config.toml` and `.cargo/config` of each directory above the
+package up to the repository's root, which cargo reads, are the
+project's workspace files, read where they are. A
 workspace with no `Cargo.lock` is refused: a package is built from its
 lock alone.
 

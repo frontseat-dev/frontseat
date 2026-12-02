@@ -52,7 +52,7 @@ type Answers struct {
 // it pins, and what was read to know.
 type saying struct {
 	said   *config.Repository
-	pinned map[string]string
+	pinned pinned
 	reads  []pluginhost.Read
 	// last is when it was last asked for.
 	last time.Time
@@ -101,14 +101,14 @@ func (a *Answers) begin() {
 // a file that said it has changed, gone or come, as a plugin is asked
 // again only then. What a repository says wrongly is not kept: it is
 // read, and refused, each time.
-func (a *Answers) said(ctx context.Context, view repositoryView) (*config.Repository, map[string]string, error) {
+func (a *Answers) said(ctx context.Context, view repositoryView) (*config.Repository, pinned, error) {
 	a.mu.Lock()
 	before := a.repositories[view.repository]
 	a.mu.Unlock()
 	if before != nil {
 		same, err := pluginhost.Same(ctx, view, before.reads)
 		if err != nil {
-			return nil, nil, err
+			return nil, pinned{}, err
 		}
 		if same {
 			a.mu.Lock()
@@ -120,19 +120,19 @@ func (a *Answers) said(ctx context.Context, view repositoryView) (*config.Reposi
 	through := &pluginhost.Recorder{Source: view}
 	said, err := config.Read(ctx, view.repository, through)
 	if err != nil {
-		return nil, nil, err
+		return nil, pinned{}, err
 	}
-	pinned, err := tools(ctx, view.repository, through)
+	pins, err := tools(ctx, view.repository, through)
 	if err != nil {
-		return nil, nil, err
+		return nil, pinned{}, err
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.repositories == nil {
 		a.repositories = map[string]*saying{}
 	}
-	a.repositories[view.repository] = &saying{said: said, pinned: pinned, reads: through.Reads(), last: a.clock()}
-	return said, pinned, nil
+	a.repositories[view.repository] = &saying{said: said, pinned: pins, reads: through.Reads(), last: a.clock()}
+	return said, pins, nil
 }
 
 // ask has a plugin answer a call, or gives what it answered the same

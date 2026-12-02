@@ -59,6 +59,18 @@
 // excludes what the rest of it matches; a name that starts with "!" is
 // written "\!". The last pattern of a list to match a path decides
 // whether the path is selected, and a path none matches is not.
+//
+// What patterns select of a repository, by Glob, as interests and as an
+// action's inputs, is of its files as the host lists them, and the host
+// passes over what is beneath a directory whose name begins with a dot
+// (".git", ".yarn"), as it does what the repository's .frontseatignore
+// names. Beneath one, a list selects only what is beneath a path one of
+// its patterns names before its first "*", "?", "[" or "{", to the "/"
+// before that, or names whole where it has none: ".yarn/patches/**"
+// selects the patches, and so does ".yarn/patches/*.patch", where
+// "**/*.patch" selects none of them; ".cargo/config.toml" selects that
+// file. A directory whose name begins with a dot beneath what is named
+// is passed over still. Read reads any file by its name.
 syntax = "proto3";
 
 package frontseat.plugin.v1alpha1;

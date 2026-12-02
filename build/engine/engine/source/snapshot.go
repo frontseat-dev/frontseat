@@ -35,7 +35,9 @@ import (
 // two moments.
 //
 // What is in a directory whose name begins with a dot is not listed,
-// and is read where it is named. What the repository's own ignore file
+// and is read where it is named; beneath a path of one that a pattern
+// names literally (pattern.Opened), it is listed where it is first
+// asked for, as the rest was (Within). What the repository's own ignore file
 // names (IgnoreFile) is not part of the repository to the run: neither
 // listed nor read where it is named.
 type Snapshot struct {
@@ -83,6 +85,10 @@ type taken struct {
 	unread map[string]looked
 	// ignores is what the repository's ignore file names.
 	ignores ignores
+	// listings are what the run listed beneath each path its listing
+	// passed over that a pattern named literally (pattern.Opened), by
+	// the path.
+	listings map[string]*listing
 }
 
 // held is what a file held.
@@ -150,11 +156,28 @@ func list(ctx context.Context, at, directory string, watched bool) (*taken, erro
 	} else {
 		t.absent[IgnoreFile] = true
 	}
-	err = filepath.WalkDir(directory, func(at string, entry fs.DirEntry, err error) error {
+	err = t.walk(ctx, root, ".", func(name string, as looked) {
+		t.names = append(t.names, name)
+		t.listed[name] = as
+	}, t.links)
+	sort.Strings(t.names)
+	return t, err
+}
+
+// walk lists the files beneath a directory of the repository, from,
+// and from itself where it is a file, as a run lists them: a link is the
+// file it leads to where that is a file of the repository, and nothing
+// where it is not; neither a directory whose name begins with a dot,
+// from itself aside, nor what the ignore file names is entered or
+// listed. Each file is given to add with how it looked, and each link
+// followed is said in links where links is not nil (itself).
+func (t *taken) walk(ctx context.Context, root *os.Root, from string, add func(name string, as looked), links map[string]looked) error {
+	start := filepath.Join(t.directory, filepath.FromSlash(from))
+	return filepath.WalkDir(start, func(at string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		rel, err := filepath.Rel(directory, at)
+		rel, err := filepath.Rel(t.directory, at)
 		if err != nil {
 			return err
 		}
@@ -162,7 +185,7 @@ func list(ctx context.Context, at, directory string, watched bool) (*taken, erro
 		if entry.IsDir() {
 			// Not entered: what is beneath is never looked at, as git
 			// never looks beneath a directory it ignores.
-			if at != directory && (strings.HasPrefix(entry.Name(), ".") || t.ignores.ignored(name, true)) {
+			if at != start && (strings.HasPrefix(entry.Name(), ".") || t.ignores.ignored(name, true)) {
 				return filepath.SkipDir
 			}
 			return ctx.Err()
@@ -175,7 +198,7 @@ func list(ctx context.Context, at, directory string, watched bool) (*taken, erro
 		case entry.Type()&fs.ModeSymlink != 0:
 			// Through the root, so that a link out of the repository leads
 			// nowhere.
-			if err := itself(t.links, name, entry); err != nil {
+			if err := itself(links, name, entry); err != nil {
 				return err
 			}
 			if info, err = root.Stat(rel); err != nil {
@@ -194,12 +217,56 @@ func list(ctx context.Context, at, directory string, watched bool) (*taken, erro
 		if !info.Mode().IsRegular() {
 			return nil
 		}
-		t.names = append(t.names, name)
-		t.listed[name] = look(info)
+		add(name, look(info))
 		return nil
 	})
-	sort.Strings(t.names)
-	return t, err
+}
+
+// listing is what a run lists beneath a path its listing passed over,
+// one a pattern names literally (pattern.Opened): the files there,
+// sorted, and how each looked, and each link the listing followed.
+type listing struct {
+	names  []string
+	listed map[string]looked
+	links  map[string]looked
+}
+
+// listAt lists what is beneath a path the listing passed over, as walk
+// lists, and links is not nil where a run is watched (taken.links). A
+// path that is not there, that is no directory nor file, or that is
+// reached through a link, holds nothing: the run reads by the names the
+// repository holds them by.
+func (t *taken) listAt(ctx context.Context, at string, watched bool) (*listing, error) {
+	o := &listing{listed: map[string]looked{}}
+	if watched {
+		o.links = map[string]looked{}
+	}
+	root, err := os.OpenRoot(t.directory)
+	if errors.Is(err, fs.ErrNotExist) {
+		return o, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	for on := path.Dir(at); on != "."; on = path.Dir(on) {
+		info, err := root.Lstat(filepath.FromSlash(on))
+		if err != nil || !info.IsDir() {
+			return o, nil
+		}
+	}
+	if _, err := root.Lstat(filepath.FromSlash(at)); err != nil {
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+			return o, nil
+		}
+		return nil, err
+	}
+	err = t.walk(ctx, root, at, func(name string, as looked) {
+		o.names = append(o.names, name)
+		o.listed[name] = as
+	}, o.links)
+	sort.Strings(o.names)
+	return o, err
 }
 
 // itself says how a link looked itself, by its name; one that is gone
@@ -264,7 +331,7 @@ func (s *Snapshot) Digest(_ context.Context, repository, name string) (string, b
 
 // Glob returns the files of a repository that match patterns, sorted:
 // of those that were there when the run began.
-func (s *Snapshot) Glob(_ context.Context, repository string, patterns []string) ([]string, error) {
+func (s *Snapshot) Glob(ctx context.Context, repository string, patterns []string) ([]string, error) {
 	names := s.names(repository)
 	// The names are sorted, so those beneath a directory are together:
 	// only the directories the patterns are written beneath are looked
@@ -294,7 +361,11 @@ func (s *Snapshot) Glob(_ context.Context, repository string, patterns []string)
 		}
 		from = max(from, span[1])
 	}
-	return out, nil
+	more, err := s.passedOver(ctx, repository, "", patterns)
+	if err != nil || len(more) == 0 {
+		return out, err
+	}
+	return joined(more, out), nil
 }
 
 // names returns the files of a repository listed now, sorted. What it
@@ -321,20 +392,94 @@ func beneath(names []string, directory string) [2]int {
 // patterns select, the patterns being written from the directory:
 // what a project's actions name of the project's own files. The
 // directory is a name and no pattern, whatever characters it holds.
-func (s *Snapshot) Within(_ context.Context, repository, directory string, patterns []string) ([]string, error) {
+func (s *Snapshot) Within(ctx context.Context, repository, directory string, patterns []string) ([]string, error) {
 	names := s.names(repository)
 	directory = path.Clean(directory)
 	span, cut := [2]int{0, len(names)}, 0
 	if directory != "." {
 		span, cut = beneath(names, directory), len(directory)+1
 	}
+	out := selected(names[span[0]:span[1]], cut, patterns)
+	more, err := s.passedOver(ctx, repository, directory, patterns)
+	if err != nil || len(more) == 0 {
+		return out, err
+	}
+	return joined(more, out), nil
+}
+
+// selected returns the names patterns select, each read from where cut
+// says. It returns nothing else, so that the compiler makes what it
+// returns once.
+func selected(names []string, cut int, patterns []string) []string {
 	var out []string
-	for _, name := range names[span[0]:span[1]] {
+	for _, name := range names {
 		if pattern.Select(patterns, name[cut:]) {
 			out = append(out, name)
 		}
 	}
+	return out
+}
+
+// passedOver returns what patterns written from a directory select
+// beneath each path the listing passed over that one of them names
+// literally (pattern.Opened): ".yarn/patches" of ".yarn/patches/**".
+// What is there is listed the first time it is asked for, and is the
+// run's from then on. What a listing selected is kept apart from it, so
+// that where nothing was passed over it is returned as it was made.
+func (s *Snapshot) passedOver(ctx context.Context, repository, directory string, patterns []string) ([]string, error) {
+	at := pattern.Opened(directory, patterns)
+	t := s.repositories[repository]
+	if len(at) == 0 || t == nil {
+		return nil, nil
+	}
+	var out []string
+	for _, each := range at {
+		o, err := s.listAt(ctx, t, each)
+		if err != nil {
+			return nil, fmt.Errorf("listing %s of the repository: %w", each, err)
+		}
+		for _, name := range o.names {
+			if pattern.Within(directory, name, patterns) {
+				out = append(out, name)
+			}
+		}
+	}
 	return out, nil
+}
+
+// joined returns, sorted and each once, what passedOver returned and
+// what a listing selected, in what passedOver returned: what a listing
+// selected is only read, so that where nothing was passed over it is
+// returned as it was made, which the compiler then makes once.
+func joined(more, listed []string) []string {
+	more = append(more, listed...)
+	slices.Sort(more)
+	return slices.Compact(more)
+}
+
+// listAt is what the run listed beneath a path its listing passed
+// over, listed the first time it is asked for (taken.listAt).
+func (s *Snapshot) listAt(ctx context.Context, t *taken, at string) (*listing, error) {
+	s.mu.Lock()
+	o := t.listings[at]
+	s.mu.Unlock()
+	if o != nil {
+		return o, nil
+	}
+	o, err := t.listAt(ctx, at, t.links != nil)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if was := t.listings[at]; was != nil {
+		return was, nil
+	}
+	if t.listings == nil {
+		t.listings = map[string]*listing{}
+	}
+	t.listings[at] = o
+	return o, nil
 }
 
 // Select returns the union of scoped source groups, once per file, in order.

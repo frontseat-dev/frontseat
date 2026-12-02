@@ -186,7 +186,12 @@ fn a_package_is_a_project_requiring_what_it_depends_on_by_path() {
     );
     assert_eq!(
         project.input_sets[0].inputs,
-        [Input::source("**"), Input::source("!target/**")]
+        [
+            Input::source("**"),
+            Input::source(".cargo/config.toml"),
+            Input::source(".cargo/config"),
+            Input::source("!target/**")
+        ]
     );
     // greet inherits itoa from the workspace, a version: nothing of the repository.
     let greet = analyze(&host, &repo, "greet").unwrap();
@@ -553,4 +558,56 @@ fn a_dependency_by_path_for_some_targets_is_required() {
             "under [target.'cfg(unix)'.{table}]"
         );
     }
+}
+
+/// cargo reads its configuration in the directory it runs in, the
+/// package's, and in each directory above it, up to the repository's
+/// root: the package's own is a file of its input set, named literally,
+/// since no pattern of its files selects what is beneath a directory
+/// whose name begins with a dot; each above it that is there is a file
+/// of its workspace, a standalone package's as a member's. The control:
+/// where there is none, the package names none of its workspace.
+#[test]
+fn cargos_configuration_of_the_package_and_above_it_is_read_by_its_actions() {
+    let standalone = |files: Files| {
+        analyze(
+            &TestHost::new(
+                files
+                    .with(
+                        "tools/solo/Cargo.toml",
+                        "[package]\nname = \"solo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+                    )
+                    .with(
+                        "tools/solo/Cargo.lock",
+                        "version = 4\n\n[[package]]\nname = \"solo\"\nversion = \"0.1.0\"\n",
+                    )
+                    .with("tools/solo/src/main.rs", "fn main() {}\n"),
+            ),
+            &context(&[("rust", "1.99.1")]),
+            "tools/solo",
+        )
+        .unwrap()
+        .projects
+        .remove(0)
+    };
+    let configured = standalone(
+        Files::new()
+            .with(
+                ".cargo/config.toml",
+                "[build]\nrustflags = [\"-Dwarnings\"]\n",
+            )
+            .with("tools/.cargo/config", "[build]\n")
+            .with("tools/solo/.cargo/config.toml", "[build]\n"),
+    );
+    assert_eq!(
+        configured.workspace_files,
+        ["tools/.cargo/config", ".cargo/config.toml"]
+    );
+    let package = &configured.input_sets[0].inputs;
+    assert!(package.contains(&Input::source(".cargo/config.toml")));
+    assert!(standalone(Files::new()).workspace_files.is_empty());
+    // A member reads what is above it to the repository's root, the
+    // workspace's root among it.
+    let member = analyze_hello(valid().with(".cargo/config.toml", "[build]\n")).unwrap();
+    assert_eq!(member.projects[0].workspace_files, [".cargo/config.toml"]);
 }

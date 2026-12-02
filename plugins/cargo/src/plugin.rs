@@ -10,16 +10,20 @@ use crate::manifest::{read, workspace_root};
 pub(super) struct CargoPlugin;
 
 /// What cargo reads of a workspace besides a package's own files, each
-/// at the workspace's root: the configuration of cargo, rustfmt and
-/// clippy. The workspace's manifest and lock are written for each run,
-/// narrowed to the packages present (`arrange`).
+/// at the workspace's root: the configuration of rustfmt and clippy.
+/// The workspace's manifest and lock are written for each run, narrowed
+/// to the packages present (`arrange`).
 const AT_THE_ROOT: &[&str] = &[
-    ".cargo/config.toml",
     "rustfmt.toml",
     ".rustfmt.toml",
     "clippy.toml",
     ".clippy.toml",
 ];
+
+/// cargo's configuration, as cargo reads it in the directory it runs in
+/// and in each above it: the package's own, and, for the workspace, of
+/// each directory above the package up to the repository's root.
+pub(crate) const CONFIGURATION: &[&str] = &[".cargo/config.toml", ".cargo/config"];
 
 impl Plugin for CargoPlugin {
     fn describe(&self) -> Description {
@@ -190,12 +194,18 @@ impl Plugin for CargoPlugin {
         // fetched: each crate on its own, or the whole lock at once.
         let fetching = lock.fetching(std::slice::from_ref(&package.name));
         let mut workspace_files = Vec::new();
+        let mut asked = Vec::new();
         if ws_dir != root {
-            for name in AT_THE_ROOT {
-                let path = join(ws_dir, name);
-                if repo.read(&path)?.is_some() {
-                    workspace_files.push(path);
-                }
+            asked.extend(AT_THE_ROOT.iter().map(|name| join(ws_dir, name)));
+        }
+        let mut above = root;
+        while !above.is_empty() {
+            above = above.rsplit_once('/').map_or("", |(parent, _)| parent);
+            asked.extend(CONFIGURATION.iter().map(|name| join(above, name)));
+        }
+        for path in asked {
+            if repo.read(&path)?.is_some() {
+                workspace_files.push(path);
             }
         }
         let requires = own

@@ -425,17 +425,6 @@ impl PluginOption {
         self.entity_settable = true;
         self
     }
-
-    /// The declared kind, matching the default without a second source of truth.
-    pub fn kind(&self) -> crate::wire::option_declaration::Kind {
-        use crate::wire::option_declaration::Kind;
-        match &self.default {
-            Value::String(_) => Kind::String,
-            Value::Bool(_) => Kind::Bool,
-            Value::Int(_) => Kind::Int,
-            Value::StringList(_) => Kind::StringList,
-        }
-    }
 }
 
 /// What a check printed, and how it ended: what a plugin reads its

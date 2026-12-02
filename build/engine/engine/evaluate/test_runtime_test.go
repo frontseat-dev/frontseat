@@ -35,7 +35,7 @@ func TestRuntimeDataFollowsComponentOwnershipAndKeepsItsLiteralBase(t *testing.T
 		makeAction("parent[1]/nested", "go", base), makeAction("parent1", "go", base),
 		makeAction("parent[1]/go", "go", &pluginv1.Action{Name: "compile", Command: base.Command, Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}}}),
 	}}
-	if err := testRuntimes(&out, map[string][]config.TestRuntime{"repo": {declaration}}, map[string]map[string]string{"repo": {"node": "locked"}}); err != nil {
+	if err := testRuntimes(&out, map[string][]config.TestRuntime{"repo": {declaration}}, map[string]pinned{"repo": {tools: map[string]string{"node": "locked"}}}); err != nil {
 		t.Fatal(err)
 	}
 	for i, action := range out.Actions {
@@ -66,7 +66,7 @@ func TestRuntimeDataFollowsComponentOwnershipAndKeepsItsLiteralBase(t *testing.T
 func BenchmarkTestRuntimeInputs(b *testing.B) {
 	var base Evaluation
 	configured := map[string][]config.TestRuntime{"repo": {}}
-	pinned := map[string]map[string]string{"repo": {"go": "locked"}}
+	pinned := map[string]pinned{"repo": {tools: map[string]string{"go": "locked"}}}
 	for i := range 40 {
 		root := "component" + strconv.Itoa(i)
 		owner := entity.New("component", "default", root)
@@ -116,7 +116,7 @@ func TestRuntimeDataRefusesUnknownOwnershipInputsAndTools(t *testing.T) {
 			if tc.tool != "" {
 				written.Tools = []string{tc.tool}
 			}
-			err := testRuntimes(&out, map[string][]config.TestRuntime{"": {written}}, map[string]map[string]string{"": {"node": "locked"}})
+			err := testRuntimes(&out, map[string][]config.TestRuntime{"": {written}}, map[string]pinned{"": {tools: map[string]string{"node": "locked"}}})
 			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
 				t.Fatalf("runtime configuration: %v, want %q", err, tc.want)
 			}

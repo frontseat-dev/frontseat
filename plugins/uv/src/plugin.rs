@@ -38,20 +38,20 @@ impl Plugin for UvPlugin {
         else {
             return Ok(Analysis::default());
         };
-        let uv = repo.pinned("uv", &path)?;
+        repo.pinned("uv", &path)?;
         repo.pinned("python", &path)?;
         // Where the workspace depends by path on a project that is no
         // member of it, the fetch leaves it out by `--no-install-local`, and
         // a uv before that, which would build it as it fetches, is refused,
         // as is a pin that says no one release, which may be either.
         if by_path {
-            let help = "Pin uv at an exact version, 0.8.14 or later, in mise.toml.";
-            match Release::exact(uv) {
+            let help = "Pin uv at an exact version, 0.8.14 or later, in mise.toml, or lock it with `mise lock`.";
+            match repo.exact_version("uv").and_then(Release::exact) {
                 None => {
                     return Err(Error::invalid(
                         "inexact-uv",
                         &path,
-                        "the workspace depends by path on a project that is no member of it, and the repository pins uv by no exact version, which may be one before 0.8.14 that cannot leave that project out of the fetch",
+                        "the workspace depends by path on a project that is no member of it, and the repository pins uv by no exact version, in mise.toml or in mise.lock, which may be one before 0.8.14 that cannot leave that project out of the fetch",
                         help,
                     ))
                 }
@@ -224,6 +224,26 @@ mod tests {
                 "{uv}"
             );
         }
+        // A pin that selects uv by less than one release is held to the
+        // release mise.lock resolves it to, which a worker runs: refused
+        // only where neither names one; the control, locked at one that
+        // leaves the project out, is fetched so.
+        let plugin = TestPlugin::new(crate::served());
+        let locked = |locked: &str| {
+            let context = plugin
+                .context(Profile::Development)
+                .tool("python", "3.13.18")
+                .tool("uv", "0.8")
+                .locked("uv", locked);
+            plugin.analyze(&TestHost::new(files()), &context, &["py"])
+        };
+        locked("0.8").refused("inexact-uv");
+        locked("0.8.13").refused("unsupported-uv");
+        let projects = locked("0.8.14").projects();
+        assert_eq!(
+            fetched_last(fetch_and_install(&projects[0]).0)[2],
+            "--no-install-local"
+        );
         for uv in ["0.8.13", "0.8", "latest"] {
             let projects = analyzed_by(uv, workspace(), &["py"]).projects();
             assert_eq!(

@@ -134,6 +134,37 @@ func Versions(pins []byte) (map[string]string, error) {
 	return out, nil
 }
 
+// Resolved returns the version a mise.lock resolves each tool to, by
+// the tool's own name, whatever provides it: the version a worker runs,
+// which a mise.toml may select by less than one ("4", "latest"). A tool
+// the lock holds at more than one version, under one name or under two,
+// is left out, as one it does not hold is: which of them runs is not
+// the lock's to say.
+func Resolved(lock []byte) (map[string]string, error) {
+	var file struct {
+		Tools map[string][]struct {
+			Version string `toml:"version"`
+		} `toml:"tools"`
+	}
+	if err := toml.Unmarshal(lock, &file); err != nil {
+		return nil, fmt.Errorf("mise.lock: %w", err)
+	}
+	versions := map[string][]string{}
+	for written, entries := range file.Tools {
+		for _, entry := range entries {
+			versions[plain(written)] = append(versions[plain(written)], entry.Version)
+		}
+	}
+	out := map[string]string{}
+	for tool, each := range versions {
+		slices.Sort(each)
+		if each = slices.Compact(each); len(each) == 1 && each[0] != "" {
+			out[tool] = each[0]
+		}
+	}
+	return out, nil
+}
+
 // Unset returns the variables a mise.toml's [env] unsets, by setting
 // them to false: mise x removes each from the environment of what it
 // runs, and its environment, as mise env says it, does not name them.

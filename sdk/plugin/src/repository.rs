@@ -45,8 +45,8 @@ impl<'a> Repository<'a> {
         &self,
         declared: &[crate::PluginOption],
     ) -> Result<(), crate::Error> {
+        use crate::contract::Value as Default;
         use crate::option_value::Value;
-        use crate::wire::option_declaration::Kind;
         self.profile()?;
         for name in self.context.options.keys() {
             if !declared.iter().any(|option| option.name == name) {
@@ -57,11 +57,14 @@ impl<'a> Repository<'a> {
         }
         for option in declared {
             let value = self.option(option.name)?;
-            let kind = match option.kind() {
-                Kind::String if !matches!(value, Value::StringValue(_)) => "a string",
-                Kind::Bool if !matches!(value, Value::BoolValue(_)) => "a bool",
-                Kind::Int if !matches!(value, Value::IntValue(_)) => "an int",
-                Kind::StringList if !matches!(value, Value::StringListValue(_)) => "a string list",
+            // The kind an option takes is its default's.
+            let kind = match option.default {
+                Default::String(_) if !matches!(value, Value::StringValue(_)) => "a string",
+                Default::Bool(_) if !matches!(value, Value::BoolValue(_)) => "a bool",
+                Default::Int(_) if !matches!(value, Value::IntValue(_)) => "an int",
+                Default::StringList(_) if !matches!(value, Value::StringListValue(_)) => {
+                    "a string list"
+                }
                 _ => continue,
             };
             return Err(Self::not_of_kind(option.name, kind));
@@ -191,9 +194,30 @@ impl<'a> Repository<'a> {
         &self.context.root
     }
 
-    /// Returns the version the repository pins for a tool.
+    /// Returns the version the repository pins for a tool, as its
+    /// mise.toml selects it: "4.19.0", or "4", or "latest".
     pub fn tool_version(&self, tool: &str) -> Option<&str> {
         self.context.tools.get(tool).map(String::as_str)
+    }
+
+    /// Returns the version the repository's mise.lock resolves a tool
+    /// to: the one a worker runs, where the pin selects less than one.
+    /// None where the lock holds the tool at no one version.
+    pub fn locked_version(&self, tool: &str) -> Option<&str> {
+        self.context.locked.get(tool).map(String::as_str)
+    }
+
+    /// Returns the one version of a tool a worker runs: the pin's, where
+    /// mise.toml names one release exactly, else the one mise.lock
+    /// resolves it to, where that names one ([`Release::exact`]). None
+    /// where neither does.
+    ///
+    /// [`Release::exact`]: crate::tool_version::Release::exact
+    pub fn exact_version(&self, tool: &str) -> Option<&str> {
+        let exact = |version: &&str| crate::tool_version::Release::exact(version).is_some();
+        self.tool_version(tool)
+            .filter(exact)
+            .or_else(|| self.locked_version(tool).filter(exact))
     }
 
     /// Returns the version the repository pins for a tool its actions

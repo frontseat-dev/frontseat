@@ -22,13 +22,13 @@ func cargoFixture(t *testing.T) conformance.Fixture {
 	without := &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT, Options: options}
 	narrowed := "[workspace]\nmembers = [\"greet\", \"hello\"]\nresolver = \"2\"\n\n[workspace.dependencies]\nitoa = \"1\"\n\n[workspace.package]\nedition = \"2021\"\nversion = \"0.1.0\"\n"
 	return conformance.Fixture{
-		ABI: 29, Description: &pluginv1.DescribeResponse{Name: "cargo", Interests: []string{"**/Cargo.toml", "**/Cargo.lock", "**/*.rs", "**/.cargo/config.toml", "**/rustfmt.toml", "**/.rustfmt.toml", "**/clippy.toml", "**/.clippy.toml", "!**/target/**", "!**/testdata/**"}, Options: []*pluginv1.OptionDeclaration{{Name: "wasm", Kind: pluginv1.OptionDeclaration_KIND_BOOL, Default: &typev1.OptionValue{Value: &typev1.OptionValue_BoolValue{BoolValue: false}}, EntitySettable: true}}},
+		ABI: 30, Description: &pluginv1.DescribeResponse{Name: "cargo", Interests: []string{"**/Cargo.toml", "**/Cargo.lock", "**/*.rs", "**/.cargo/config.toml", "**/rustfmt.toml", "**/.rustfmt.toml", "**/clippy.toml", "**/.clippy.toml", "!**/target/**", "!**/testdata/**"}, Options: []*pluginv1.OptionDeclaration{{Name: "wasm", Default: &typev1.OptionValue{Value: &typev1.OptionValue_BoolValue{BoolValue: false}}, EntitySettable: true}}},
 		Name: "cargo", Source: fixtureSource(t, "cargo", "valid"),
 		Absent: files{}, Malformed: fixtureSource(t, "cargo", "malformed"), ErrorCode: "INVALID_TOML",
 		Projects: []*pluginv1.Project{{
 			Root: "hello", Name: "hello", Kind: "cargo-package", Manifest: "hello/Cargo.toml",
 			Actions:        expectedCargoActions(),
-			InputSets:      []*pluginv1.InputSet{{Name: "package", AcceptsGenerated: true, Inputs: []*pluginv1.Input{pluginhost.SourceInput("**"), pluginhost.SourceInput("!target/**")}}},
+			InputSets:      []*pluginv1.InputSet{{Name: "package", AcceptsGenerated: true, Inputs: []*pluginv1.Input{pluginhost.SourceInput("**"), pluginhost.SourceInput(".cargo/config.toml"), pluginhost.SourceInput(".cargo/config"), pluginhost.SourceInput("!target/**")}}},
 			Provides:       []*pluginv1.Provision{{Coordinate: &pluginv1.Coordinate{Ecosystem: "cargo", Name: "hello"}, Sources: "package"}},
 			Requires:       []*pluginv1.Requirement{{Coordinate: &pluginv1.Coordinate{Ecosystem: "cargo", Name: "greet"}, Origin: &pluginv1.Origin{Path: "hello/Cargo.toml", Line: 7}, Version: "0.1.0"}},
 			AlwaysArranged: true,
