@@ -336,7 +336,7 @@ func (g *Grid) Execute(ctx context.Context, action exec.Action) (result exec.Res
 		if seen = g.observation(ctx, done); seen == nil {
 			done, cached = nil, false
 		} else {
-			g.found(action, found)
+			g.found(action, found, done)
 		}
 	}
 	if done == nil {
@@ -351,7 +351,7 @@ func (g *Grid) Execute(ctx context.Context, action exec.Action) (result exec.Res
 				return exec.Result{}, fmt.Errorf("reapi: %s: the grid ran it observed and kept no record of what it touched that can be read: %w", action.Label, exec.ErrUnobserved)
 			}
 			// What it ran is kept under its own instance, by its exact key.
-			g.found(action, known{instance: g.client.InstanceName, key: actionEntry.Digest})
+			g.found(action, known{instance: g.client.InstanceName, key: actionEntry.Digest}, done)
 		}
 	}
 	span.SetAttributes(attribute.Bool("cached", cached))
