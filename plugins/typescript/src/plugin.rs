@@ -266,14 +266,19 @@ mod tests {
         )
     }
 
-    fn compile(files: Files) -> Action {
+    /// The actions of the one project of `files`.
+    fn analyzed(files: Files) -> Vec<Action> {
         let plugin = TestPlugin::new(crate::served());
         let context = plugin.context(Profile::Development);
         let mut projects = plugin
             .analyze(&TestHost::new(files), &context, &["app"])
             .projects();
         assert_eq!(projects.len(), 1, "{projects:?}");
-        projects.remove(0).actions.remove(0)
+        projects.remove(0).actions
+    }
+
+    fn compile(files: Files) -> Action {
+        analyzed(files).remove(0)
     }
 
     fn outputs(files: Files) -> Vec<String> {
@@ -474,15 +479,7 @@ mod tests {
     /// The actions of `files`' package, by name, each with what its
     /// command runs after npm's `exec --offline --`, and what it keeps.
     fn compiles(files: Files) -> Vec<(String, Vec<String>, Vec<String>)> {
-        let plugin = TestPlugin::new(crate::served());
-        let context = plugin.context(Profile::Development);
-        let mut projects = plugin
-            .analyze(&TestHost::new(files), &context, &["app"])
-            .projects();
-        assert_eq!(projects.len(), 1, "{projects:?}");
-        projects
-            .remove(0)
-            .actions
+        analyzed(files)
             .into_iter()
             .map(|action| {
                 let command = action.command.unwrap().arguments[4..].to_vec();
