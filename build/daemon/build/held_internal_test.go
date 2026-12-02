@@ -148,10 +148,10 @@ func TestARunWhoseRecordCouldNotBeKeptDoesNotEndWell(t *testing.T) {
 
 			ended := r.snapshot()
 			if r.lost == nil {
-				t.Fatal("the run lost nothing; the test's disk did not refuse")
+				t.Fatal("the build lost nothing; the test's disk did not refuse")
 			}
 			if ended.GetExitCode() != buildv1.ExitCode_EXIT_CODE_INTERNAL_ERROR {
-				t.Errorf("the run ended %s (%q) though its record could not be kept (%v); want INTERNAL_ERROR", ended.GetExitCode(), ended.GetFailure(), r.lost)
+				t.Errorf("the build ended %s (%q) though its record could not be kept (%v); want INTERNAL_ERROR", ended.GetExitCode(), ended.GetFailure(), r.lost)
 			}
 		})
 	}

@@ -83,16 +83,16 @@ type Daemon struct {
 	Plugins []string
 }
 
-// Close ends the daemon's runs: each is cancelled, and Close returns once
-// all have ended. No run is made after it. What the daemon runs actions
+// Close ends the daemon's releases, runs and builds: each is cancelled,
+// and Close returns once all have ended. No build is made after it. What the daemon runs actions
 // with is let go only after it.
 func (d *Daemon) Close() {
 	d.once.Do(func() {
-		// A release waits on a run, so it is stopped before the runs are.
+		// A release waits on a build, so it is stopped before the builds are.
 		d.releases.stop()
 		d.runs.stop()
 		d.builds.stop()
-		// Cancel run-owned contexts before ending their shared evaluation owner.
+		// Cancel build-owned contexts before ending their shared evaluation owner.
 		d.graph.session.Close()
 		if d.release != nil {
 			d.release()

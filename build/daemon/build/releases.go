@@ -120,7 +120,7 @@ func newReleases(graph *graphService) *releases {
 
 // stop ends every release being made, which then fails having tagged
 // only what it had, and waits for each to have stopped. It is called
-// before the runs are stopped: a release waits on a run.
+// before the builds are stopped: a release waits on a build.
 func (rs *releases) stop() {
 	rs.mu.Lock()
 	rs.stopping = true
@@ -241,8 +241,8 @@ func (rs *releases) create(ctx context.Context, request *buildv1.CreateReleaseRe
 			CreateTime: timestamppb.New(rs.graph.builds.clock()),
 		}},
 	}
-	// What moves is built for production by a run made with the release,
-	// so that whoever made it follows the build by the run it is answered
+	// What moves is built for production by a build made with the
+	// release, so that whoever made it follows the build it is answered
 	// with.
 	var built *build
 	if len(targets) > 0 {
@@ -507,8 +507,8 @@ func (rs *releases) publish(ctx context.Context, m *made, planned *release.Plann
 	if with == nil || len(with.actions) == 0 {
 		return nil, false
 	}
-	runs := rs.graph.builds
-	runner := publish.Runner{Grid: runs.answered, Tools: &tools.Provisioner{Executor: runs.executor, Platform: runs.platform, Root: exec.HeldRoot}, Kept: runs.tools, Given: runs.given}
+	builds := rs.graph.builds
+	runner := publish.Runner{Grid: builds.answered, Tools: &tools.Provisioner{Executor: builds.executor, Platform: builds.platform, Root: exec.HeldRoot}, Kept: builds.tools, Given: builds.given}
 	// Publishing is over once nothing of it still asks the grid.
 	defer runner.Tools.Join()
 	units := map[string]*buildv1.ReleaseUnit{}
@@ -550,7 +550,7 @@ func (rs *releases) publish(ctx context.Context, m *made, planned *release.Plann
 			}
 			said := &buildv1.PublishResult{Label: action.Label.String()}
 			var err error
-			if of.Remote, err = runs.workspace.Remote(ctx, repository); err == nil {
+			if of.Remote, err = builds.workspace.Remote(ctx, repository); err == nil {
 				err = runner.Run(ctx, with.snapshot, action, of)
 			}
 			if err != nil && ctx.Err() != nil {

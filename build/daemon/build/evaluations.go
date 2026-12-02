@@ -41,7 +41,7 @@ type evaluationEnded struct {
 // kept (evaluate.Evaluated). What the worker saw it read of its own
 // repository is said too (Evaluated.Touched): what a Plan's requirements
 // of the repository's projects are held to.
-func (rs *builds) evaluations(ctx context.Context, src evaluate.Source, actions, evaluations []plan.Action) map[model.Label]evaluate.Evaluated {
+func (bs *builds) evaluations(ctx context.Context, src evaluate.Source, actions, evaluations []plan.Action) map[model.Label]evaluate.Evaluated {
 	out := make(map[model.Label]evaluate.Evaluated, len(evaluations))
 	failAll := func(why error) map[model.Label]evaluate.Evaluated {
 		for _, evaluation := range evaluations {
@@ -61,7 +61,7 @@ func (rs *builds) evaluations(ctx context.Context, src evaluate.Source, actions,
 	finished := map[string]*buildv1.ActionResult{}
 	printed := map[string][]byte{}
 	runner := runexec.Runner{
-		Executor: rs.executor, Answers: rs.answered, Downloads: rs.downloads, Platform: rs.platform, Kept: rs.tools,
+		Executor: bs.executor, Answers: bs.answered, Downloads: bs.downloads, Platform: bs.platform, Kept: bs.tools,
 		Evaluated: func(action plan.Action, result *buildv1.ActionResult, done exec.Result, left map[string]exec.Held) {
 			mu.Lock()
 			defer mu.Unlock()
@@ -91,7 +91,7 @@ func (rs *builds) evaluations(ctx context.Context, src evaluate.Source, actions,
 		return failAll(err)
 	}
 	for _, evaluation := range evaluations {
-		evaluated := rs.evaluated(ctx, snapshot.Tree, evaluation, ended[evaluation.Label])
+		evaluated := bs.evaluated(ctx, snapshot.Tree, evaluation, ended[evaluation.Label])
 		if _, ran := ended[evaluation.Label]; !ran {
 			evaluated.Failed = unrunBecause(evaluation.Label.String(), finished, printed)
 		}
@@ -156,7 +156,7 @@ func unrunBecause(label string, finished map[string]*buildv1.ActionResult, print
 }
 
 // evaluated is what one evaluation left, as it ended.
-func (rs *builds) evaluated(ctx context.Context, tree source.Tree, evaluation plan.Action, ended evaluationEnded) evaluate.Evaluated {
+func (bs *builds) evaluated(ctx context.Context, tree source.Tree, evaluation plan.Action, ended evaluationEnded) evaluate.Evaluated {
 	switch {
 	case ended.result == nil:
 		return evaluate.Evaluated{Failed: errors.New("it did not run: an action it reads did not pass")}
@@ -179,7 +179,7 @@ func (rs *builds) evaluated(ctx context.Context, tree source.Tree, evaluation pl
 		if held.Digest.Size > evaluate.EvaluatedAtMost {
 			return nil, fmt.Errorf("it left %d bytes in %s, more than the %d (16 MiB) a Plan is given; nothing is cut", held.Digest.Size, output, evaluate.EvaluatedAtMost)
 		}
-		return rs.brought(ctx, held)
+		return bs.brought(ctx, held)
 	}
 	content, err := read(pluginhost.EvaluationLeaves(evaluation.Declared))
 	if err != nil {
@@ -225,14 +225,14 @@ func touched(seen *exec.Observation) []string {
 
 // brought is the bytes of a file the grid holds, brought to where the
 // daemon is.
-func (rs *builds) brought(ctx context.Context, held exec.Held) ([]byte, error) {
+func (bs *builds) brought(ctx context.Context, held exec.Held) ([]byte, error) {
 	directory, err := os.MkdirTemp("", "frontseat-evaluation-")
 	if err != nil {
 		return nil, err
 	}
 	defer os.RemoveAll(directory)
 	into := filepath.Join(directory, "left")
-	if err := rs.answered.Materialize(ctx, held, into); err != nil {
+	if err := bs.answered.Materialize(ctx, held, into); err != nil {
 		return nil, err
 	}
 	return os.ReadFile(into)

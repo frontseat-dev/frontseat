@@ -114,10 +114,10 @@ type builds struct {
 }
 
 // busy says whether a build has not ended.
-func (rs *builds) busy() bool {
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
-	for _, r := range rs.order {
+func (bs *builds) busy() bool {
+	bs.mu.Lock()
+	defer bs.mu.Unlock()
+	for _, r := range bs.order {
 		select {
 		case <-r.done:
 		default:
@@ -132,34 +132,34 @@ var errStopped = errors.New("the daemon is ending, and makes no build")
 
 // stop ends the daemon's builds: each is cancelled, and stop returns once
 // all have ended.
-func (rs *builds) stop() {
-	rs.mu.Lock()
-	rs.stopped = true
-	made := append([]*build(nil), rs.order...)
-	rs.mu.Unlock()
+func (bs *builds) stop() {
+	bs.mu.Lock()
+	bs.stopped = true
+	made := append([]*build(nil), bs.order...)
+	bs.mu.Unlock()
 	for _, r := range made {
 		r.cancel()
 	}
-	rs.going.Wait()
+	bs.going.Wait()
 	// What it knew of the directory's files is kept for the daemon after
 	// it, once no build reads them, and while the state is still this
 	// daemon's: whoever ends it lets go of the state only after this
 	// (life.Take). Lost, the files are only read again, and what was
 	// saved before stays, which is gone by no further than each file
 	// still looks as it did.
-	_ = rs.files.Save()
+	_ = bs.files.Save()
 	// A fix's work is the daemon's for as long as it runs, and nothing's
 	// after. What cannot be removed now is cleared by the daemon that
 	// keeps its builds here next. It is removed while the builds' directory
 	// is still this daemon's: let go of first, the daemon after this one
 	// could have its own work there removed.
-	_ = os.RemoveAll(rs.tools)
-	rs.history.Release()
+	_ = os.RemoveAll(bs.tools)
+	bs.history.Release()
 }
 
 // newBuilds returns a daemon's builds: those kept in a directory by the
 // daemons before it, and those it will make. A build a daemon died under
-// is ended here, and says so. The runs that ended long ago are let go by
+// is ended here, and says so. The builds that ended long ago are let go by
 // the clock given, which is the machine's own where none is.
 func newBuilds(held *directory.Directory, plugins []*pluginhost.Plugin, executor exec.Executor, downloads download.Fetcher, platform map[string]string, signals *telemetry.Signals, kept string, now func() time.Time) (*builds, error) {
 	keptHistory, err := history.Open(kept)
@@ -215,7 +215,7 @@ func recorded(kept history.Read, clock func() time.Time) *build {
 		last = event.GetTime().AsTime()
 	}
 	if r.state.GetState() == buildv1.Build_STATE_RUNNING {
-		r.finish(last, exitInternal, failureOf(errors.New("the daemon ended while the run was under way"), codes.Internal), false)
+		r.finish(last, exitInternal, failureOf(errors.New("the daemon ended while the build was under way"), codes.Internal), false)
 	} else {
 		// A record may say the build ended without the event that ends
 		// it: whoever waits on it is told it has ended all the same.
@@ -227,13 +227,13 @@ func recorded(kept history.Read, clock func() time.Time) *build {
 
 // lingers is how long a build that has ended is kept whatever has ended
 // since: whoever made it asks how it ended a moment after it has, and
-// is answered, however many runs a daemon ends in that moment.
+// is answered, however many builds a daemon ends in that moment.
 const lingers = 5 * time.Minute
 
 // clock is the time, as the daemon is told it.
-func (rs *builds) clock() time.Time {
-	if rs.now != nil {
-		return rs.now()
+func (bs *builds) clock() time.Time {
+	if bs.now != nil {
+		return bs.now()
 	}
 	return time.Now()
 }
@@ -241,37 +241,37 @@ func (rs *builds) clock() time.Time {
 // prune lets go of the oldest builds that have ended, beyond the newest
 // the daemon keeps and those that have only just ended. A build that has
 // not ended is never let go.
-func (rs *builds) prune() {
-	now := rs.clock
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
+func (bs *builds) prune() {
+	now := bs.clock
+	bs.mu.Lock()
+	defer bs.mu.Unlock()
 	ended := 0
-	for _, r := range rs.order {
+	for _, r := range bs.order {
 		if r.ended() {
 			ended++
 		}
 	}
-	kept := rs.order[:0]
-	for _, r := range rs.order {
+	kept := bs.order[:0]
+	for _, r := range bs.order {
 		state := r.snapshot()
 		// Finished state and end time must be from the same observation.
 		// A build may finish after this snapshot; a second read of endedness
 		// would then treat the snapshot's absent end time as ancient.
 		if ended > endedKept && state.GetState() != buildv1.Build_STATE_RUNNING && now().Sub(state.GetEndTime().AsTime()) > lingers {
 			ended--
-			delete(rs.byID, state.GetId())
+			delete(bs.byID, state.GetId())
 			// What cannot be removed now is removed by the daemon that
 			// finds it next.
-			_ = rs.history.Drop(state.GetId())
+			_ = bs.history.Drop(state.GetId())
 			continue
 		}
 		kept = append(kept, r)
 	}
-	rs.order = kept
+	bs.order = kept
 	// Of the builds that have ended, the newest keep what they read.
 	ended = 0
-	for i := len(rs.order) - 1; i >= 0; i-- {
-		if r := rs.order[i]; r.ended() {
+	for i := len(bs.order) - 1; i >= 0; i-- {
+		if r := bs.order[i]; r.ended() {
 			if ended++; ended > readKept {
 				r.forget()
 			}
@@ -350,14 +350,14 @@ func versioned(actions []plan.Action, entities []record.Located, of *versions) [
 // what the one program its target names is made of, and brings that to
 // where the daemon is; every other build is given nil. A build given
 // versions is made for a release.
-func (rs *builds) create(parent context.Context, profile typev1.Profile, targets, only []string, fix, testsOnly bool, running *delivery, released *versions) (*build, error) {
+func (bs *builds) create(parent context.Context, profile typev1.Profile, targets, only []string, fix, testsOnly bool, running *delivery, released *versions) (*build, error) {
 	id, err := newID(history.IDPrefix, history.IDBytes)
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithCancel(rs.telemetry.Context(context.WithoutCancel(parent)))
+	ctx, cancel := context.WithCancel(bs.telemetry.Context(context.WithoutCancel(parent)))
 	r := &build{
-		clock:     rs.clock,
+		clock:     bs.clock,
 		base:      profile,
 		running:   running,
 		released:  released,
@@ -373,35 +373,35 @@ func (rs *builds) create(parent context.Context, profile typev1.Profile, targets
 			Profile:    profile,
 			Targets:    targets,
 			State:      buildv1.Build_STATE_RUNNING,
-			CreateTime: timestamppb.New(rs.clock()),
+			CreateTime: timestamppb.New(bs.clock()),
 			Counts:     &buildv1.Counts{},
 			Cost:       &buildv1.Cost{},
 		},
 		results: map[string]*buildv1.ActionResult{},
 		read:    &read{},
 	}
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
-	if rs.stopped {
+	bs.mu.Lock()
+	defer bs.mu.Unlock()
+	if bs.stopped {
 		cancel()
 		return nil, errStopped
 	}
-	record, err := rs.history.Begin(r.state)
+	record, err := bs.history.Begin(r.state)
 	if err != nil {
 		cancel()
 		return nil, err
 	}
 	r.record = record
-	rs.byID[r.state.GetId()] = r
-	rs.order = append(rs.order, r)
-	rs.going.Go(func() { rs.execute(ctx, r) })
+	bs.byID[r.state.GetId()] = r
+	bs.order = append(bs.order, r)
+	bs.going.Go(func() { bs.execute(ctx, r) })
 	return r, nil
 }
 
-func (rs *builds) get(id string) (*build, error) {
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
-	r, ok := rs.byID[id]
+func (bs *builds) get(id string) (*build, error) {
+	bs.mu.Lock()
+	defer bs.mu.Unlock()
+	r, ok := bs.byID[id]
 	if !ok {
 		return nil, errNotFound
 	}
@@ -409,12 +409,12 @@ func (rs *builds) get(id string) (*build, error) {
 }
 
 // list returns the builds, newest first.
-func (rs *builds) list() []*build {
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
-	out := make([]*build, 0, len(rs.order))
-	for i := len(rs.order) - 1; i >= 0; i-- {
-		out = append(out, rs.order[i])
+func (bs *builds) list() []*build {
+	bs.mu.Lock()
+	defer bs.mu.Unlock()
+	out := make([]*build, 0, len(bs.order))
+	for i := len(bs.order) - 1; i >= 0; i-- {
+		out = append(out, bs.order[i])
 	}
 	return out
 }
@@ -422,10 +422,10 @@ func (rs *builds) list() []*build {
 // execute is a build, from evaluation to its last event. Its span has
 // ended before its last event is out, so that whoever saw the build end
 // finds the whole trace.
-func (rs *builds) execute(ctx context.Context, r *build) {
+func (bs *builds) execute(ctx context.Context, r *build) {
 	ctx, span := telemetry.Pipeline(ctx, "build", r.state.GetId())
 	started := time.Now()
-	code, err, cancelled := rs.work(ctx, r)
+	code, err, cancelled := bs.work(ctx, r)
 	fallback := codes.Internal
 	if code == exitBuildFailure || code == exitNoTests {
 		fallback = codes.FailedPrecondition
@@ -449,27 +449,27 @@ func (rs *builds) execute(ctx context.Context, r *build) {
 	}
 	telemetry.Result(span, result, errorType, failure.GetMessage())
 	telemetry.PipelineDuration(ctx, "build", time.Since(started), result, errorType)
-	telemetry.Message(ctx, severity, "run finished", result)
+	telemetry.Message(ctx, severity, "build finished", result)
 	span.End()
-	r.finish(rs.clock(), code, failure, cancelled)
-	rs.prune()
+	r.finish(bs.clock(), code, failure, cancelled)
+	bs.prune()
 }
 
 // work does what a build does and returns how it ended, why where it
 // ended before anything ran, and whether it was cancelled.
-func (rs *builds) work(ctx context.Context, r *build) (code buildv1.ExitCode, failure error, cancelled bool) {
+func (bs *builds) work(ctx context.Context, r *build) (code buildv1.ExitCode, failure error, cancelled bool) {
 	r.stage(buildv1.Build_STAGE_EVALUATING)
-	rs.answered.Begin()
+	bs.answered.Begin()
 	// What the build reads is looked at before it is read, for whoever
 	// waits for it to change: a write after shows. It is read through
 	// the look, which holds it to the very bytes the build read of it,
 	// before anyone is given it.
-	recorded := rs.workspace.Manifest()
-	manifest, err := source.Beside(ctx, rs.clock(), recorded)
+	recorded := bs.workspace.Manifest()
+	manifest, err := source.Beside(ctx, bs.clock(), recorded)
 	if err != nil {
 		return exitInternal, err, true
 	}
-	tree, entities, err := sourceOf(rs.workspace, func(file string, read func(io.Reader) error) error {
+	tree, entities, err := sourceOf(bs.workspace, func(file string, read func(io.Reader) error) error {
 		_, err := manifest.Read(file, read)
 		return err
 	})
@@ -481,15 +481,15 @@ func (rs *builds) work(ctx context.Context, r *build) (code buildv1.ExitCode, fa
 	// them through this, and a file that is not what it was fails
 	// whatever reads it.
 	_, taking := telemetry.Start(ctx, "snapshot")
-	snapshot, err := rs.files.Take(ctx, tree)
+	snapshot, err := bs.files.Take(ctx, tree)
 	telemetry.End(taking, err)
 	// Said once of each repository, in the daemon's log and to
 	// telemetry: a person who finds every file read after a restart
 	// finds why.
-	for _, unkept := range rs.files.Unkept() {
+	for _, unkept := range bs.files.Unkept() {
 		telemetry.Message(ctx, log.SeverityWarn, unkept.String())
-		if rs.said != nil {
-			fmt.Fprintln(rs.said, "frontseat:", unkept)
+		if bs.said != nil {
+			fmt.Fprintln(bs.said, "frontseat:", unkept)
 		}
 	}
 	if err != nil {
@@ -507,7 +507,7 @@ func (rs *builds) work(ctx context.Context, r *build) (code buildv1.ExitCode, fa
 	var needed, asked []plan.Action
 	if r.running == nil {
 		var selected evaluate.BuildPlan
-		selected, err = rs.evaluation.Build(ctx, snapshot, r.base, entities, r.state.GetTargets(), r.only)
+		selected, err = bs.evaluation.Build(ctx, snapshot, r.base, entities, r.state.GetTargets(), r.only)
 		if err == nil {
 			needed, asked, entities = selected.Needed, selected.Asked, selected.Entities
 			r.owned(entities)
@@ -528,7 +528,7 @@ func (rs *builds) work(ctx context.Context, r *build) (code buildv1.ExitCode, fa
 		// What the workspace's projects are made of is planned as a
 		// build's is, from what their evaluations leave: a program a Plan
 		// declares is there, and what it needs is.
-		evaluated, err = evaluate.Planned(evaluating, snapshot, rs.plugins, rs.answers, r.base, entities, exec.HeldRoot, rs.evaluations)
+		evaluated, err = evaluate.Planned(evaluating, snapshot, bs.plugins, bs.answers, r.base, entities, exec.HeldRoot, bs.evaluations)
 		evaluation.SetAttributes(attribute.Int("asked", evaluated.Asked), attribute.Int("again", evaluated.Again), attribute.Int("read", snapshot.Hashed()))
 		telemetry.End(evaluation, err)
 		if err == nil {
@@ -563,14 +563,14 @@ func (rs *builds) work(ctx context.Context, r *build) (code buildv1.ExitCode, fa
 		}
 		telemetry.End(execution, failed)
 	}()
-	runner := runexec.Runner{Executor: rs.executor, Answers: rs.answered, Downloads: rs.downloads, Platform: rs.platform, Fix: r.fix, Kept: rs.tools}
+	runner := runexec.Runner{Executor: bs.executor, Answers: bs.answered, Downloads: bs.downloads, Platform: bs.platform, Fix: r.fix, Kept: bs.tools}
 	// What a release's build packages is what the release ships.
 	if r.released != nil {
 		runner.Packaged = func(action plan.Action, left map[string]exec.Held) { r.packaged(action, left) }
 	}
 	if r.running != nil {
 		runner.Deliver = func(ctx context.Context, action plan.Action, left map[string]exec.Held) error {
-			brought, err := program.Bringer{Grid: rs.answered, Kept: rs.tools, Platform: rs.platform}.Bring(ctx, snapshot.Paths[action.Repository], action, left)
+			brought, err := program.Bringer{Grid: bs.answered, Kept: bs.tools, Platform: bs.platform}.Bring(ctx, snapshot.Paths[action.Repository], action, left)
 			if err != nil {
 				return err
 			}
@@ -591,7 +591,7 @@ func (rs *builds) work(ctx context.Context, r *build) (code buildv1.ExitCode, fa
 			r.append(&buildv1.BuildEvent{Event: &buildv1.BuildEvent_Patched_{Patched: &buildv1.BuildEvent_Patched{Repository: repository, Paths: paths}}})
 		},
 		Report: func(ctx context.Context, action plan.Action, exitCode int, stdout, stderr []byte) ([]*typev1.Diagnostic, error) {
-			return evaluate.Report(ctx, snapshot, rs.plugins, rs.answers, action, exitCode, stdout, stderr)
+			return evaluate.Report(ctx, snapshot, bs.plugins, bs.answers, action, exitCode, stdout, stderr)
 		},
 	})
 	if err != nil {
@@ -1009,7 +1009,7 @@ func (r *build) finish(at time.Time, code buildv1.ExitCode, failure *statuspb.St
 	case cancelled:
 		code, failure = exitInterrupted, nil
 	case r.lost != nil:
-		code, failure = exitInternal, failureOf(fmt.Errorf("the run's record could not be kept: %w", r.lost), codes.Internal)
+		code, failure = exitInternal, failureOf(fmt.Errorf("the build's record could not be kept: %w", r.lost), codes.Internal)
 	}
 	final.State = endedAs(code)
 	final.Stage = buildv1.Build_STAGE_UNSPECIFIED
