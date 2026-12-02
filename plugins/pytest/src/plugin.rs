@@ -216,7 +216,8 @@ mod tests {
     }
 
     /// The suite is arranged only with the workspace's own install at its
-    /// root; another, or none, is refused by name; and an unpinned uv.
+    /// root; another, or none, is refused by name; and an unpinned uv or
+    /// Python.
     #[test]
     fn a_suite_needs_its_workspaces_own_install() {
         let plugin = TestPlugin::new(crate::served());
@@ -251,6 +252,13 @@ mod tests {
                 &plugin
                     .context(Profile::Development)
                     .tool("python", "3.13.18"),
+                &["py"],
+            )
+            .refused("unpinned-tool");
+        plugin
+            .analyze(
+                &host,
+                &plugin.context(Profile::Development).tool("uv", "0.13.10"),
                 &["py"],
             )
             .refused("unpinned-tool");

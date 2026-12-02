@@ -235,7 +235,8 @@ mod tests {
     /// package of another index, of git, an address or a file, a project
     /// beyond the workspace's root; an archive with no sha256, a lock of
     /// another version and a project no lock serves are refused as
-    /// invalid; an unpinned uv as unpinned. The control: a manifest that
+    /// invalid, and so are a package that says no source and an archive
+    /// with no address; an unpinned uv or Python as unpinned. The control: a manifest that
     /// configures tools alone is no project, and the workspace is built.
     #[test]
     fn what_the_fetch_cannot_bring_is_refused_by_name() {
@@ -262,6 +263,31 @@ mod tests {
                 "resolution-not-served",
             ),
             (
+                locked(
+                    r#"{ registry = "https://pypi.org/simple" }"#,
+                    r#"{ url = "https://example.com/idna-3.10.tar.gz" }"#,
+                ),
+                "resolution-not-served",
+            ),
+            (
+                locked(
+                    r#"{ registry = "https://pypi.org/simple" }"#,
+                    r#"{ path = "vendor/idna-3.10.tar.gz" }"#,
+                ),
+                "resolution-not-served",
+            ),
+            (
+                locked(r#"{ registry = "https://pypi.org/simple" }"#, "{}"),
+                "invalid-lock",
+            ),
+            (
+                locked(
+                    r#"{ url = "https://files.pythonhosted.org/packages/76/"#,
+                    r#"{ at = "https://files.pythonhosted.org/packages/76/"#,
+                ),
+                "invalid-lock",
+            ),
+            (
                 locked("hash = \"sha256:946d", "hash = \"md5:946d"),
                 "invalid-lock",
             ),
@@ -278,6 +304,13 @@ mod tests {
                 &plugin
                     .context(Profile::Development)
                     .tool("python", "3.13.18"),
+                &["py"],
+            )
+            .refused("unpinned-tool");
+        plugin
+            .analyze(
+                &TestHost::new(workspace()),
+                &plugin.context(Profile::Development).tool("uv", "0.13.10"),
                 &["py"],
             )
             .refused("unpinned-tool");
