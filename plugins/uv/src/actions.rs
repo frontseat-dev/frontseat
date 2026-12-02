@@ -17,39 +17,78 @@ const CACHE: &str = "~/.cache/uv/";
 /// match is refused) and to the Python the repository pins: the first
 /// `python` on the path, which is the pinned one, never another uv would
 /// find or download.
-fn sync(offline: bool) -> Command {
-    let mut arguments = vec!["uv", "sync", "--locked", "--all-packages"];
-    if offline {
-        arguments.push("--offline");
-    }
-    arguments.extend(["--python", "python", "--no-python-downloads"]);
+const SYNC: [&str; 7] = [
+    "uv",
+    "sync",
+    "--locked",
+    "--all-packages",
+    "--python",
+    "python",
+    "--no-python-downloads",
+];
+
+/// The fetch: uv's sync of what the lock names of PyPI alone, with the
+/// network (`--no-install-workspace`: none of the workspace's own
+/// projects, so that nothing of the checkout is built or run), run by
+/// `uv run` in a throwaway environment of what those projects are built
+/// with (`--with=`), which brings that into the cache too: uv's lock
+/// locks no build backend, and has no command of its own that fetches
+/// one. The sync is of that environment (`--active`), whose Python is the
+/// pinned one `uv run` made it with; nothing of it is kept but the cache.
+fn fetch(building: &[String]) -> Command {
+    let mut arguments: Vec<String> = ["uv", "run", "--no-project"]
+        .into_iter()
+        .chain(SYNC[4..].iter().copied())
+        .map(String::from)
+        .collect();
+    arguments.extend(
+        building
+            .iter()
+            .map(|requirement| format!("--with={requirement}")),
+    );
+    arguments.push("--".into());
+    arguments.extend(SYNC[..4].iter().map(|argument| argument.to_string()));
+    arguments.extend(["--no-install-workspace".into(), "--active".into()]);
     Command::new(arguments)
 }
 
-/// What uv reads to sync the workspace at a root: its manifest and lock,
-/// the settings beside them that are there (`present`), each project of
-/// the workspace (the whole directory of one uv builds, the manifest of
-/// one it does not) and the files a built project's manifest names
-/// beyond its directory (`above`).
-pub(super) fn read(present: &[String], members: &[Member], above: &[String]) -> Vec<Input> {
-    let mut read: Vec<String> = ["pyproject.toml", "uv.lock"]
+/// What the fetch reads: the workspace's manifest and lock, the settings
+/// beside them that are there (`present`) and each project's manifest,
+/// and nothing of any project's sources, so that an edit of one fetches
+/// nothing again. The install reads, beside that, the whole directory of
+/// each project uv builds, and the files a built project's manifest names
+/// beyond its directory (`beyond`).
+pub(super) fn read(
+    present: &[String],
+    members: &[Member],
+    beyond: &[String],
+) -> (Vec<Input>, Vec<Input>) {
+    let mut fetched: Vec<String> = ["pyproject.toml", "uv.lock"]
         .into_iter()
         .map(String::from)
         .chain(present.iter().cloned())
         .collect();
+    let mut installed = fetched.clone();
     for member in members {
-        let file = if member.built { "**" } else { "pyproject.toml" };
-        let pattern = join(&member.directory, file);
-        if !read.contains(&pattern) {
-            read.push(pattern);
+        let manifest = join(&member.directory, "pyproject.toml");
+        let file = if member.built {
+            join(&member.directory, "**")
+        } else {
+            manifest.clone()
+        };
+        for (read, pattern) in [(&mut fetched, manifest), (&mut installed, file)] {
+            if !read.contains(&pattern) {
+                read.push(pattern);
+            }
         }
     }
-    for file in above {
-        if !read.contains(file) {
-            read.push(file.clone());
+    for file in beyond {
+        if !installed.contains(file) {
+            installed.push(file.clone());
         }
     }
-    read.into_iter().map(Input::source).collect()
+    let inputs = |read: Vec<String>| read.into_iter().map(Input::source).collect();
+    (inputs(fetched), inputs(installed))
 }
 
 /// How the install starts uv: by the Python `mise.toml` pins, which copies
@@ -68,30 +107,33 @@ if os.path.isdir(cache):
 os.execvp(sys.argv[1], sys.argv[1:] + ["--cache-dir", copy])
 "#;
 
-pub(super) fn of(read: Vec<Input>) -> Vec<Action> {
-    // uv syncs the workspace as a developer's `uv sync --locked` does,
-    // with the network: it downloads each package the lock names,
-    // checking each archive against the lock's sha256, and builds what
-    // it builds, the workspace's own projects among them, with their
-    // build backends, which no lock pins. Only the cache is kept.
-    let fetch = Action::new(FETCH, sync(false))
+pub(super) fn of(
+    (fetched, installed): (Vec<Input>, Vec<Input>),
+    building: &[String],
+) -> Vec<Action> {
+    // The fetch downloads each package the lock names, checking each
+    // archive against the lock's sha256, and what the workspace's
+    // projects are built with, which no lock pins. Only the cache is kept.
+    let fetch = Action::new(FETCH, fetch(building))
         .tool("uv")
         .tool("python")
-        .inputs(read.clone())
+        .inputs(fetched)
         .output(Output::optional(CACHE))
         .fetch();
     // The install syncs again from a copy of that cache alone, with no
-    // network, and keeps the environment it made.
-    let mut offline = sync(true);
-    offline.arguments = ["python", "-c", LAUNCH]
+    // network, building the workspace's own projects into wheels
+    // (`--no-editable`), whose builds need what the fetch brought and
+    // nothing an editable build of hatchling's would add (`editables`),
+    // and keeps the environment it made: what each project ships.
+    let offline = ["python", "-c", LAUNCH]
         .into_iter()
-        .map(String::from)
-        .chain(offline.arguments)
-        .collect();
-    let install = Action::new(INSTALL, offline)
+        .chain(SYNC)
+        .chain(["--offline", "--no-editable"])
+        .map(String::from);
+    let install = Action::new(INSTALL, Command::new(offline))
         .tool("uv")
         .tool("python")
-        .inputs(read.into_iter().chain([Input::output(FETCH)]))
+        .inputs(installed.into_iter().chain([Input::output(FETCH)]))
         .output(Output::required(INSTALLED));
     vec![fetch, install]
 }
