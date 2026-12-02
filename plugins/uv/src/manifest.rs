@@ -147,6 +147,10 @@ pub(super) fn held(
     Ok(held)
 }
 
+/// The settings of uv that move what the actions keep or set what a
+/// build runs with: not served.
+const SETTINGS: [&str; 2] = ["cache-dir", "extra-build-variables"];
+
 /// Holds uv's settings, a `[tool.uv]` or a `uv.toml`, to PyPI alone, and
 /// adds what they add to a build's requirements (`extra-build-dependencies`)
 /// or hold them to (`build-constraint-dependencies`): fetched as
@@ -161,6 +165,16 @@ fn uv(settings: &Table, path: &str, building: &mut Vec<String>) -> Result<(), Er
         .at(path)
         .help(HELP));
     }
+    if let Some(setting) = SETTINGS.iter().find(|name| settings.contains_key(**name)) {
+        return Err(Error::not_served(
+            "settings",
+            format!(
+                "{setting} moves uv's cache or sets what a build runs with, which is not served"
+            ),
+        )
+        .at(path)
+        .help("Leave cache-dir and extra-build-variables out of pyproject.toml and uv.toml."));
+    }
     let build = settings
         .get("build-constraint-dependencies")
         .into_iter()
@@ -172,6 +186,19 @@ fn uv(settings: &Table, path: &str, building: &mut Vec<String>) -> Result<(), Er
                 .flat_map(|table| table.values()),
         );
     for requirements in build {
+        // A requirement of a table (`match-runtime`) takes its version
+        // from what is installed, which the fetch cannot know.
+        if requirements
+            .as_array()
+            .is_some_and(|each| each.iter().any(|one| !one.is_str()))
+        {
+            return Err(Error::not_served(
+                "resolution",
+                "a build requirement is a table, matched to what is installed, which the fetch cannot bring",
+            )
+            .at(path)
+            .help("Name each build requirement as a string."));
+        }
         direct(strings(requirements), path)?;
         building.extend(strings(requirements).map(String::from));
     }
