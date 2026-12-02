@@ -5,6 +5,7 @@ use crate::{Coordinate, Error};
 use serde::{de::IgnoredAny, Deserialize};
 use std::collections::BTreeMap;
 
+pub mod cli;
 pub mod script;
 
 /// What a plugin that reads JavaScript packages is, by its name: one
