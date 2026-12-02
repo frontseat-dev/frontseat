@@ -1,9 +1,12 @@
 //! A tool's version as a repository pins it (in `mise.toml`), read where a
 //! plugin needs to know which release of the tool its actions run: one
-//! that has a feature it relies on, or one before a bug it avoids.
+//! that has a feature it relies on, or one before a bug it avoids. The pin
+//! is what `Repository::tool_version` or `Repository::pinned` answers.
 
 /// One release of a tool, exactly as a pin names it: its major, minor and
-/// patch numbers, and whether it is a pre-release of them.
+/// patch numbers, and whether it is a pre-release of them. Which
+/// pre-release it is is not kept, so two pre-releases of the same numbers
+/// are equal: compare releases with `at_least`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Release {
     /// The first number: `4` of `4.19.0`.
@@ -20,7 +23,7 @@ pub struct Release {
 impl Release {
     /// Reads a pin that names exactly one release: `MAJOR.MINOR.PATCH`,
     /// then nothing, or a pre-release written as semver writes one
-    /// (`4.19.0-rc.1`, as npm's tools are versioned) or as PEP 440 does
+    /// (`4.19.0-rc.1`, as npm packages are versioned) or as PEP 440 does
     /// (`0.9.0rc1`, `0.9.0a2`, `0.9.0b3`, as Python's are), then, either
     /// way, a build (`+…`), which does not change which release it is.
     ///
@@ -30,8 +33,8 @@ impl Release {
     #[must_use]
     pub fn exact(pin: &str) -> Option<Release> {
         let version = match pin.split_once('+') {
-            Some((version, build)) if !build.is_empty() => version,
-            Some(_) => return None,
+            Some((_, "")) => return None,
+            Some((version, _)) => version,
             None => pin,
         };
         let end = version
