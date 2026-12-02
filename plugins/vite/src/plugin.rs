@@ -126,7 +126,7 @@ fn vite_build(
                     if mode.is_none()
                         && !word.contains('$')
                         && !word.starts_with('~')
-                        && !cli::numeric(word) =>
+                        && (!cli::numeric(word) || cli::canonical(word)) =>
                 {
                     mode = Some(*word);
                 }
@@ -789,8 +789,9 @@ mod tests {
 
     /// A root that is the package's own directory (`.`, `./`) is the
     /// root Vite builds where none is named, and is built; a mode that
-    /// cac's mri reads as a number (`--mode 0123`, which Vite is given as
-    /// 123) is refused by name, and so is help or the version, which
+    /// cac's mri reads as a number written otherwise (`--mode 0123`, which
+    /// Vite is given as 123) is refused by name, and one written as the
+    /// number is (`--mode 2024`) is built, and so is help or the version, which
     /// cac prints in place of running a command, each by what it is. The
     /// controls: a root elsewhere, refused, and a mode of other words.
     #[test]
@@ -799,6 +800,8 @@ mod tests {
             "vite build .",
             "vite build ./",
             "vite build . --mode v1",
+            "vite build --mode 2024",
+            "vite build -m 0",
             "vite -v build",
         ] {
             analyze(build).answered();
@@ -810,6 +813,9 @@ mod tests {
             ("vite build --mode=1e3", "--mode"),
             ("vite build -m 0x10", "--mode"),
             ("vite build --mode .5", "--mode"),
+            ("vite build --mode 1.50", "--mode"),
+            ("vite build --mode +5", "--mode"),
+            ("vite build --mode 12345678901234567890", "--mode"),
             ("vite --help=x build", "--help"),
             ("vite build -h", "--help"),
             ("vite --version=x build", "--version"),
