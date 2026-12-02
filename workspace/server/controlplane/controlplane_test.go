@@ -947,6 +947,22 @@ func TestAWorkspaceIsEndedPromptlyThoughItsSupervisorAnswersNothing(t *testing.T
 	}
 }
 
+// stalledUpdate asks for an update of x, adding to what it holds, of a
+// supervisor that stalls on what it is told, and answers the update's
+// error once it has ended.
+func stalledUpdate(client workspacev1alpha1connect.WorkspaceServiceClient, supervisor *managing) <-chan error {
+	supervisor.asked, supervisor.only = make(chan string, 8), "SetSource"
+	supervisor.stalls.Store(true)
+	updated := make(chan error, 1)
+	go func() {
+		more := of("https://forge.example/acme/code.git")
+		more.WholeRepositories = true
+		_, err := client.UpdateWorkspace(context.Background(), &workspacev1.UpdateWorkspaceRequest{Name: "x", Spec: more})
+		updated <- err
+	}()
+	return updated
+}
+
 // endedPromptly ends a workspace and waits for it to be gone, and fails
 // the test where that took more than a second.
 func endedPromptly(t *testing.T, client workspacev1alpha1connect.WorkspaceServiceClient, name, how string) {
@@ -969,15 +985,7 @@ func TestAWorkspaceEndedWhileItIsUpdatedIsGonePromptly(t *testing.T) {
 	s, client := made(t, "x", of("https://forge.example/acme/code.git"))
 	waited(t, client, "x")
 	supervisor := s.supervisor(s.of("x"))
-	supervisor.asked, supervisor.only = make(chan string, 8), "SetSource"
-	supervisor.stalls.Store(true)
-	updated := make(chan error, 1)
-	go func() {
-		more := of("https://forge.example/acme/code.git")
-		more.WholeRepositories = true
-		_, err := client.UpdateWorkspace(context.Background(), &workspacev1.UpdateWorkspaceRequest{Name: "x", Spec: more})
-		updated <- err
-	}()
+	updated := stalledUpdate(client, supervisor)
 	for until := time.After(5 * time.Second); ; {
 		select {
 		case call := <-supervisor.asked:
@@ -1066,6 +1074,54 @@ func TestAnUpdateWhoseRecordWasNotWrittenLeavesTheSupervisorHoldingWhatWasKept(t
 			t.Errorf("with its record written %v, the workspace is %v with the entities %v, want ready with %d", writes, now.GetStatus().GetState(), now.GetStatus().GetEntities(), want)
 		}
 	}
+}
+
+// A wait for a workspace that is being worked on, its supervisor told
+// what is added and answering nothing, ends when whoever waits gives up,
+// and does not wait for that work. The control is the same wait with
+// nothing under way, which ends with the workspace as it is.
+func TestAWaitForAWorkspaceBeingWorkedOnEndsWhenItsCallerGivesUp(t *testing.T) {
+	s := over(t)
+	client, _, plane := served(t, s, t.TempDir(), nil)
+	if _, err := client.CreateWorkspace(context.Background(), &workspacev1.CreateWorkspaceRequest{Name: "x", Spec: of("https://forge.example/acme/code.git")}); err != nil {
+		t.Fatal(err)
+	}
+	waited(t, client, "x")
+	// The wait is served as the control plane serves it, so that when
+	// its handler returns is seen, and not when its caller stops waiting.
+	wait := func() time.Duration {
+		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		defer cancel()
+		r := httptest.NewRequestWithContext(ctx, http.MethodPost, workspacev1alpha1connect.WorkspaceServiceWaitWorkspaceProcedure, strings.NewReader(`{"name":"x"}`))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Connect-Protocol-Version", "1")
+		r.Header.Set("Authorization", "Bearer "+owner)
+		began := time.Now()
+		plane.ServeHTTP(httptest.NewRecorder(), r)
+		return time.Since(began)
+	}
+	if took := wait(); took > 2*time.Second {
+		t.Fatalf("the control: a wait with nothing under way took %s", took.Round(time.Millisecond))
+	}
+	supervisor := s.supervisor(s.of("x"))
+	updated := stalledUpdate(client, supervisor)
+	select {
+	case <-supervisor.asked:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the update did not tell its supervisor")
+	}
+	waits := make(chan time.Duration, 1)
+	go func() { waits <- wait() }()
+	select {
+	case took := <-waits:
+		if took > 2*time.Second {
+			t.Errorf("a wait given up after 300ms while the workspace was worked on returned after %s", took.Round(time.Millisecond))
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("a wait given up after 300ms while the workspace was worked on had not returned after 5s")
+	}
+	endedPromptly(t, client, "x", "ended while it was updated")
+	<-updated
 }
 
 // A workspace that is ended is gone with every sandbox that carries its

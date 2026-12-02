@@ -647,8 +647,13 @@ func (s *service) WaitWorkspace(ctx context.Context, req *workspacev1.WaitWorksp
 		}
 		// What it is and whether more is asked of it are read together:
 		// read apart, a pass between them would leave a state it no longer
-		// is beside nothing left to do, and waiting would end on it.
-		h.pass.Lock()
+		// is beside nothing left to do, and waiting would end on it. One
+		// being worked on, which may hold its pass across a call to its
+		// supervisor, has not settled: it is asked again, and the wait
+		// ends when its caller gives up.
+		if !h.pass.TryLock() {
+			return false, nil
+		}
 		now, pending := h.seen.Load(), h.again || h.resume
 		h.pass.Unlock()
 		// A workspace that is paused is gone on with only when it is
