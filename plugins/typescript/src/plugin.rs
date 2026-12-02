@@ -257,12 +257,7 @@ mod tests {
     #[test]
     fn a_package_whose_build_runs_tsc_is_compiled_by_its_build_observed() {
         let compile = compile(package("{}"));
-        assert_eq!(compile.name, "compile");
-        assert_eq!(
-            compile.command.as_ref().unwrap().arguments,
-            ["npm", "run", "build", "--"]
-        );
-        assert!(compile.observed);
+        frontseat_plugin_test::assert_compiled_by_its_build(&compile);
         assert_eq!(compile.tools, ["node"]);
         assert!(compile.outputs.is_empty());
         let kinds: Vec<_> = compile

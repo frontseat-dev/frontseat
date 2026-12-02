@@ -837,6 +837,23 @@ fn unreadable() -> TestHost {
     ))
 }
 
+/// Panics unless `action` is a JavaScript package's compile by its own
+/// build, as npm runs it, observed: one action, run once, however many
+/// plugins declare it.
+#[track_caller]
+pub fn assert_compiled_by_its_build(action: &frontseat_plugin::Action) {
+    assert_eq!(action.name, "compile", "{action:?}");
+    assert_eq!(
+        action
+            .command
+            .as_ref()
+            .map(|command| command.arguments.as_slice()),
+        Some(&["npm", "run", "build", "--"].map(String::from)[..]),
+        "{action:?}"
+    );
+    assert!(action.observed, "{action:?}");
+}
+
 /// A test, in the crate of the plugin `served()` answers with, that its
 /// README says the options the plugin declares, as it declares them
 /// ([`TestPlugin::readme_says_its_options`]). Written at the crate's

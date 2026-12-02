@@ -71,21 +71,13 @@ fn plan(
     package: &Package,
     evaluations: &[frontseat_plugin::Evaluation],
 ) -> Result<frontseat_plugin::Plan, Error> {
-    let manifest = join(root, "package.json");
     let build = Build::of(package).filter(|build| build.runs("tsdown"));
-    let (compile, given) = match &build {
-        Some(build) => (
-            Command::new(package.script(&manifest, "build", &[])?),
-            build.paths(&OUT_DIR, false, (&manifest, "tsdown"))?,
-        ),
-        None => (javascript::exec("tsdown", Vec::<String>::new()), Vec::new()),
-    };
-    javascript::planned(
+    javascript::planned_by(
         repo,
         root,
-        (package, "tsdown", &given),
+        (package, "tsdown", build.as_ref(), &OUT_DIR),
         evaluations,
-        compile,
+        javascript::exec("tsdown", Vec::<String>::new()),
     )
 }
 
