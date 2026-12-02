@@ -94,10 +94,12 @@ refused as `invalid-evaluation`. Refused `UNIMPLEMENTED` by name: an
 output directory out of the package, the package's own directory or one in
 its `node_modules`, where nothing Vite leaves would be kept
 (`output-outside-not-served`); a build that watches or serves (`-w`, `--watch`, `vite`, `vite dev`,
-`vite serve`, `vite preview`, `watch-not-served`); one that gives Vite an
+`vite serve`, `vite preview`, its command read as Vite reads it, past
+the options before it, `watch-not-served`); one that gives Vite an
 option that changes what it writes as no path says: another configuration
 (`-c`, `--config`), every environment (`--app`), two modes (`-m`,
-`--mode`; one is the evaluation's, as `vite build --mode` resolves it), a
+`--mode`, a `vite build` that names none building in production; one is
+the evaluation's, as `vite build --mode` resolves it), a
 server entry (`--ssr`) where no `--outDir` says where it is written, or an
 `--outDir` the shell expands (`build-arguments-not-served`); a `pretest` or `posttest` hook, which npm
 runs around the test script (`test-hooks-not-served`); a test script that
