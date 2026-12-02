@@ -157,3 +157,42 @@ func TestAViteBuilderThatChoosesWhatItBuildsKeepsWhatItWrote(t *testing.T) {
 		spec.Expect(built.outcome()).To(Equal("SUCCESS"), "%s: %s\n%s", c.name, built.diagnostics(), built.printed(viteCompile))
 	}
 }
+
+// Vite / A build script that runs tsc and Vite runs once for both plugins, keeping what each wrote, and two commands of their own stay two actions.
+func TestABuildThatRunsTscAndViteRunsOnceForBoth(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	workspace := spec.npmWorkspace("npm: {}, vite: {}, typescript: {}, backstage: {}", "vite", "typescript")
+	// tsc writes the package's declarations, and Vite its bundle.
+	workspace.write("web/tsconfig.json", `{"compilerOptions": {"declaration": true, "emitDeclarationOnly": true, "outDir": "types", "rootDir": "src", "strict": true, "target": "es2022", "module": "esnext", "moduleResolution": "bundler", "types": []}, "include": ["src"], "exclude": ["src/**/*.test.ts"]}`+"\n")
+	workspace.write("web/src/greet.ts", workspace.file("web/src/greet.ts")+"\n// "+nonce(spec)+"\n")
+	workspace.write("web/catalog-info.yaml", "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata: {name: web}\nspec:\n  type: service\n  lifecycle: production\n  owner: team\n  frontseat:\n    actions:\n      compiled:\n        command: [node, -e, \"for (const f of ['dist/greet.js', 'types/greet.d.ts']) require('node:fs').accessSync(f)\"]\n        tools: [node]\n        inputs: [\":typescript.compile\", \":vite.compile\"]\n")
+	const compiled = "//web:custom.compiled"
+	manifest := workspace.file("web/package.json")
+	compiles := func(built *Build) []string {
+		var compiles []string
+		for _, action := range built.actions() {
+			if strings.HasSuffix(action, ".compile") {
+				compiles = append(compiles, action)
+			}
+		}
+		return compiles
+	}
+
+	// The control: a build that runs tsc alone is compiled by it for
+	// TypeScript, and Vite's compile runs vite build: two commands, two
+	// actions.
+	workspace.write("web/package.json", strings.Replace(manifest, `"test": "vitest"`, `"test": "vitest", "build": "tsc -b"`, 1))
+	apart := workspace.build(of(typescriptCompile, viteCompile))
+	spec.Expect(apart.outcome()).To(Equal("SUCCESS"), "%s\n%s\n%s", apart.diagnostics(), apart.printed(typescriptCompile), apart.printed(viteCompile))
+	spec.Expect(compiles(apart)).To(ConsistOf(typescriptCompile, viteCompile))
+
+	workspace.write("web/package.json", strings.Replace(manifest, `"test": "vitest"`, `"test": "vitest", "build": "tsc -b && vite build"`, 1))
+	built := workspace.build(of(compiled))
+	spec.Expect(built.says()).To(BeEmpty(), built.diagnostics())
+	spec.Expect(built.outcome()).To(Equal("SUCCESS"), "%s\n%s\n%s", built.diagnostics(), built.printed(typescriptCompile), built.printed(compiled))
+	spec.Expect(compiles(built)).To(Equal([]string{typescriptCompile}), "the build script runs once, for both plugins")
+	spec.Expect(built.cameFrom(typescriptCompile)).To(Equal("executed"))
+	asked := workspace.build(of(viteCompile))
+	spec.Expect(compiles(asked)).To(Equal([]string{typescriptCompile}), "Vite's label is the one compile's")
+}

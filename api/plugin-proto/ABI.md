@@ -21,7 +21,7 @@ or host imports of its own.
 
 | Export | Signature | What it does |
 |---|---|---|
-| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 28. |
+| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 29. |
 | `frontseat_alloc` | `(size: i32) -> i32` | Returns the address of `size` bytes the host may write to. |
 | `frontseat_free` | `(ptr: i32, size: i32)` | Gives back what `frontseat_alloc` returned. |
 | `frontseat_call` | `(ptr: i32, size: i32) -> i64` | Takes a serialized `Call`, returns a serialized `Reply`. |
@@ -157,10 +157,14 @@ the reason `<WHAT>_NOT_SERVED` (`WORKSPACES_NOT_SERVED`), with the file it
 is about. The host tells it from a method the plugin does not serve by
 its reason, which names what is not served and not the method. A file
 that is not as the plugin reads one is `FAILED_PRECONDITION`, for a
-reason of the plugin's own.
+reason of the plugin's own. Where what it does not build is one action
+of a project it builds otherwise (the tests of a framework it does not
+run), it answers the action refused (`Action.refusal`, the failure it
+would have answered, `Action::refused` in the Rust SDK), saying its name
+and kind and nothing else, and the rest is built.
 
-The host refuses a failure that is not as this section says, each rule
-by a refusal of its own: a canonical code of a failure, and a message;
+The host refuses a failure that is not as this section says, a refused
+action's among them, each rule by a refusal of its own: a canonical code of a failure, and a message;
 one `ErrorInfo`, its reason `[A-Z][A-Z0-9_]*`, its domain the plugin's;
 one `Diagnostic`, its rule ID the plugin's name, a slash and the reason
 as lower-case words of `[a-z0-9]` joined by single hyphens, with a

@@ -60,7 +60,7 @@ func testRuntimes(out *Evaluation, configured map[string][]config.TestRuntime, p
 	owners := map[string]testOwner{}
 	for i := range out.Actions {
 		action := &out.Actions[i]
-		if !action.IsTest() || action.IsShared() || action.InStep != nil {
+		if !action.IsTest() || action.IsShared() || action.InStep != nil || action.IsRefused() {
 			continue
 		}
 		key, found := owners[action.Label.Path]
