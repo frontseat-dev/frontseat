@@ -82,9 +82,9 @@ enum Ran<'a> {
     /// Scripts of other packages (`pnpm -r build`, `yarn workspace foo
     /// run lib`): nothing of this package is built.
     Elsewhere,
-    /// A script of the workspace's root (`pnpm -w build`), by the option
-    /// that says so: this package's or another's, which no word says.
-    Root { by: &'a str },
+    /// A script of pnpm's workspace root (`pnpm -w build`): this
+    /// package's where it is that root ([`pnpm_root`]), else another's.
+    Root,
 }
 
 /// What a command has a package manager run: the first of npm, pnpm and
@@ -150,7 +150,7 @@ fn run(words: &[String]) -> Option<Ran<'_>> {
             |(name, value)| (name, Some(value)),
         );
         if runner == "pnpm" && ROOT.contains(&name) {
-            return Some(Ran::Root { by: word });
+            return Some(Ran::Root);
         }
         // A directory or a filter named is the package's own where it is
         // `.`.
@@ -198,6 +198,27 @@ fn run(words: &[String]) -> Option<Ran<'_>> {
         named,
         given,
     })
+}
+
+/// The root of the pnpm workspace of the package at `root`: the nearest
+/// directory from it up that holds `pnpm-workspace.yaml`, as pnpm finds
+/// the workspace (`findWorkspaceDir`), whose root its `-w` names
+/// (`cli/parse-cli-args`, at c7c97c30d); none outside any workspace,
+/// where pnpm refuses `-w`.
+fn pnpm_root(repo: &crate::Repository, root: &str) -> Result<Option<String>, crate::Error> {
+    let mut at = root;
+    loop {
+        if repo
+            .read(&crate::repository::join(at, "pnpm-workspace.yaml"))?
+            .is_some()
+        {
+            return Ok(Some(at.to_string()));
+        }
+        if at.is_empty() {
+            return Ok(None);
+        }
+        at = at.rsplit_once('/').map_or("", |(parent, _)| parent);
+    }
 }
 
 /// Whether the Yarn that runs a script of `package` at `root` is Yarn 1,
@@ -278,21 +299,27 @@ impl Build {
                 };
                 for these in commands(text) {
                     let manifest = crate::repository::join(root, "package.json");
+                    // pnpm's root is this package's own where it is the
+                    // workspace's root: its words are then read without it.
+                    let mut these = these;
+                    if let Some(Ran::Root) = run(&these) {
+                        if pnpm_root(repo, root)?.as_deref() == Some(root) {
+                            these.retain(|word| {
+                                !ROOT.contains(
+                                    &word.split_once('=').map_or(word.as_str(), |(name, _)| name),
+                                )
+                            });
+                        }
+                    }
                     match run(&these) {
                         // Not modelled: Frontseat itself builds every
                         // member of a workspace, so a script that has the
                         // manager build other packages (`pnpm -r build`)
                         // is the tool's own way of doing what Frontseat
-                        // does, and runs no tool of this package.
-                        Some(Ran::Elsewhere) => continue,
-                        Some(Ran::Root { by }) => {
-                            return Err(super::not_served(
-                                "another-package",
-                                &manifest,
-                                format!("the build script has pnpm run a script of the workspace's root by {by}, which is this package's or another's as no word of it says"),
-                                "Name the script of this package alone (`pnpm run build:lib`), or have the root's build run what it needs of its own.",
-                            ));
-                        }
+                        // does, and runs no tool of this package; nor does
+                        // one of a pnpm workspace's root from a member, or
+                        // from no workspace, where pnpm refuses it.
+                        Some(Ran::Elsewhere | Ran::Root) => continue,
                         _ => {}
                     }
                     if let Some(Ran::Script {
@@ -688,6 +715,29 @@ mod tests {
         );
     }
 
+    /// pnpm's `-w` (`--workspace-root`) runs the script of the workspace's
+    /// root, the directory pnpm finds `pnpm-workspace.yaml` in from the
+    /// package up (`cli/parse-cli-args`, at c7c97c30d): at the root it is
+    /// this package's own, and followed; in a member it is another
+    /// package's, and runs no tool here; outside any workspace pnpm
+    /// refuses it, and it runs none either.
+    #[test]
+    fn pnpms_workspace_root_is_this_package_only_at_the_root() {
+        const SCRIPTS: &str =
+            r#""build":"pnpm -w lib && pnpm --workspace-root run lib","lib":"tsc -p lib""#;
+        let follows = |root: &str, files: Vec<(&'static str, &'static str)>| {
+            !read(root, SCRIPTS, None, files, &[])
+                .unwrap()
+                .unwrap()
+                .values("tsc", &["-p"], false)
+                .is_empty()
+        };
+        let workspace = || vec![("pnpm-workspace.yaml", "packages:\n  - app\n")];
+        assert!(follows("", workspace()), "the root's own");
+        assert!(!follows("app", workspace()), "a member: the root's");
+        assert!(!follows("app", Vec::new()), "no workspace: pnpm refuses it");
+    }
+
     /// The Yarn that runs a script of a package of a Yarn workspace is
     /// the one corepack chooses, by the nearest `packageManager` from the
     /// package up (corepack, `sources/specUtils.ts` at d4dcb1f): the
@@ -796,8 +846,7 @@ mod tests {
     /// package: it is read as running no tool here, as a monorepo's root
     /// runs its members' builds, each built by its own. A package the
     /// manager is told is this one (`pnpm --filter=.`, `-C .`) is this
-    /// one's script. pnpm's root (`-w`), which may be this package, is
-    /// refused by name, and so is a script run with arguments, which npm,
+    /// one's script. A script run with arguments, which npm,
     /// pnpm and Yarn hand it (`npm run lib extra`): what it is given is
     /// no word of its own. The controls: the script run alone, and a
     /// tool's own options after `exec`, read as the tool's.
@@ -832,11 +881,6 @@ mod tests {
             assert!(!read.runs("lib") && !read.runs("foo"), "{script}");
         }
         for (script, reason) in [
-            ("pnpm -w lib", "another-package-not-served"),
-            (
-                "pnpm --workspace-root run lib",
-                "another-package-not-served",
-            ),
             ("npm run lib extra", "build-arguments-not-served"),
             ("npm run lib -- --outDir x", "build-arguments-not-served"),
             ("pnpm run lib --outDir x", "build-arguments-not-served"),

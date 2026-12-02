@@ -133,9 +133,10 @@ foreach`), however the option is written, is not modelled: Frontseat
 itself builds every member of a workspace, so such a script is the tool's
 own way of doing what Frontseat does. It is read as running no tool of
 this package: a monorepo's root that builds its members is no project of
-its own, and each member is built by its own build. One that runs a script of pnpm's workspace root (`-w`), which may
-be this package or another, is refused as `another-package-not-served`;
-one that runs a script with arguments, which the manager hands the script
+its own, and each member is built by its own build. pnpm's `-w`, which runs the script of the workspace's root (where
+pnpm finds `pnpm-workspace.yaml` from the package up), is this package's
+own at that root, and followed, and another's in a member. One that runs
+a script with arguments, which the manager hands the script
 (`npm run lib extra`, `pnpm run lib --outDir x`), or after an option that
 may take the script's name for its value (`npm run --loglevel warn lib`),
 as `build-arguments-not-served`.
