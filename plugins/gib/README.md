@@ -148,6 +148,9 @@ None: nothing a catalog file says reaches the plugin.
 - Several `from.platforms` (`platforms-not-served`): gib writes no tarball of
   an image for several platforms.
 
+Each refusal says the field and the line of the build file it is about,
+never what is written there.
+
 ## What is not built
 
 - A program another plugin builds, copied into a layer: no other plugin

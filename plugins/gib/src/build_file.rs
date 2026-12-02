@@ -53,14 +53,20 @@ struct Copy {
 /// A path the build file names, as gib reads it: from the repository's
 /// root (`path`); from the file's directory (`relative`, "" for the
 /// directory itself), where it is beneath that directory (`within`); and
-/// the line it is written on.
+/// the field and line it is written at, which a refusal of it says in its
+/// place, since a path may hold anything.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Read {
     pub(crate) relative: String,
     pub(crate) path: String,
     pub(crate) within: bool,
+    pub(crate) field: &'static str,
     pub(crate) line: i32,
 }
+
+/// The fields of a build file that name what gib reads.
+const IMAGE: &str = "from.image";
+const SRC: &str = "layers.entries[].files[].src";
 
 /// What an image starts from.
 pub(crate) enum Base {
@@ -126,7 +132,9 @@ pub(crate) fn read(repo: &Repository, root: &str) -> Result<Option<BuildFile>, E
         error
     })?;
     let line = |at: &Spanned<String>| filled.line(at.referenced.line());
-    let at = |written: &Spanned<String>| place(root, &written.value, &path, line(written));
+    let at = |field: &'static str, written: &Spanned<String>| {
+        place(root, &written.value, &path, field, line(written))
+    };
     let from = document.value.from;
     let platforms = from.as_ref().and_then(|from| from.platforms.as_ref());
     // gib writes no tarball of an image for several platforms, and fails
@@ -151,7 +159,9 @@ pub(crate) fn read(repo: &Repository, root: &str) -> Result<Option<BuildFile>, E
         .unwrap_or_else(|| PLATFORM.into());
     let base = match from.and_then(|from| from.image) {
         None => Base::Scratch,
-        Some(image) => base(&image, platform, &path, &at)?,
+        Some(image) => base(&image, platform, &path, line(&image), &|tarball| {
+            at(IMAGE, tarball)
+        })?,
     };
     let mut sources = Vec::new();
     for copy in document
@@ -163,7 +173,7 @@ pub(crate) fn read(repo: &Repository, root: &str) -> Result<Option<BuildFile>, E
         .flat_map(|entry| entry.files.unwrap_or_default())
     {
         if let Some(src) = copy.src {
-            sources.push(at(&src)?);
+            sources.push(at(SRC, &src)?);
         }
     }
     Ok(Some(BuildFile { base, sources }))
@@ -175,6 +185,7 @@ fn base(
     written: &Spanned<String>,
     platform: String,
     path: &str,
+    line: i32,
     at: &dyn Fn(&Spanned<String>) -> Result<Read, Error>,
 ) -> Result<Base, Error> {
     let image = written.value.as_str();
@@ -186,9 +197,9 @@ fn base(
     if image.starts_with("docker://") {
         return Err(Error::not_served(
             "docker-base",
-            format!("the base image {image:?} is read from a Docker daemon, which no action has"),
+            format!("the build file's {IMAGE} is read from a Docker daemon, which no action has"),
         )
-        .at(path)
+        .at_line(path, line)
         .help(pin));
     }
     let reference = image.strip_prefix("registry://").unwrap_or(image);
@@ -199,9 +210,10 @@ fn base(
         return Err(Error::invalid(
             "unpinned-base",
             path,
-            format!("the base image {image:?} is named by a tag, and a tag moves"),
+            format!("the build file's {IMAGE} names its image by a tag, and a tag moves"),
             pin,
-        ));
+        )
+        .at_line(path, line));
     }
     Ok(Base::Registry {
         reference: reference.into(),
@@ -228,7 +240,13 @@ fn pinned(reference: &str) -> bool {
 /// `a` is there), that leaves the repository, or that is the
 /// repository's root or `.frontseat` there, where frontseat places what
 /// an action is given, is refused by name.
-fn place(root: &str, written: &str, path: &str, line: i32) -> Result<Read, Error> {
+fn place(
+    root: &str,
+    written: &str,
+    path: &str,
+    field: &'static str,
+    line: i32,
+) -> Result<Read, Error> {
     let parts: Vec<&str> = written
         .split('/')
         .filter(|part| !part.is_empty() && *part != ".")
@@ -243,19 +261,14 @@ fn place(root: &str, written: &str, path: &str, line: i32) -> Result<Read, Error
     let Some(resolved) = resolved else {
         return Err(Error::not_served(
             "path-outside-repository",
-            format!("the build file names {written:?}, which is no path of the repository written plainly, and an action is given only what is"),
+            format!("the build file's {field} is no path of the repository written plainly, and an action is given only what is"),
         )
         .at_line(path, line));
     };
     if resolved.is_empty() || resolved == ".frontseat" || resolved.starts_with(".frontseat/") {
-        let what = if resolved.is_empty() {
-            "the repository's root"
-        } else {
-            resolved.as_str()
-        };
         return Err(Error::not_served(
             "repository-root-layer",
-            format!("the build file reads {what}, where an action is given what gib in the checkout is not"),
+            format!("the build file's {field} reads the repository's root or .frontseat there, where an action is given what gib in the checkout is not"),
         )
         .at_line(path, line));
     }
@@ -271,6 +284,7 @@ fn place(root: &str, written: &str, path: &str, line: i32) -> Result<Read, Error
         relative,
         path: resolved,
         within,
+        field,
         line,
     })
 }

@@ -448,3 +448,67 @@ fn what_a_build_file_names_is_said_at_the_line_of_the_file_it_is_on() {
         assert_eq!(refused.line, line, "{content}");
     }
 }
+
+/// A refusal of what a build file names says which of its fields, and the
+/// line it is written on, and never what is written there, which may hold
+/// anything; beside each, a control that is built.
+#[test]
+fn a_refusal_names_the_field_and_line_and_not_what_is_written_there() {
+    let (plugin, context) = plugin();
+    let host = |content: &str| {
+        TestHost::new(with_build_file(content).with("t0ken/greeter", "#!/bin/sh\n"))
+    };
+    let analyzed = |content: &str| plugin.analyze(&host(content), &context, &["app"]);
+    analyzed(&layer("../t0ken-left/greeter")).answered();
+    for (content, reason, field, line) in [
+        (
+            "from:\n  image: docker://t0ken\n".to_string(),
+            "docker-base-not-served",
+            "from.image",
+            2,
+        ),
+        (
+            "\nfrom:\n  image: busybox:t0ken\n".into(),
+            "unpinned-base",
+            "from.image",
+            3,
+        ),
+        (
+            "from:\n  image: tar:///t0ken.tar\n".into(),
+            "path-outside-repository-not-served",
+            "from.image",
+            2,
+        ),
+        (
+            layer("/t0ken"),
+            "path-outside-repository-not-served",
+            "src",
+            5,
+        ),
+        (
+            layer("../.frontseat/t0ken"),
+            "repository-root-layer-not-served",
+            "src",
+            5,
+        ),
+        (
+            layer("../t0ken/greeter"),
+            "path-outside-project-not-served",
+            "src",
+            5,
+        ),
+    ] {
+        let refused = analyzed(&content).refused(reason);
+        assert!(!refused.message.contains("t0ken"), "{}", refused.message);
+        assert!(refused.message.contains(field), "{}", refused.message);
+        assert_eq!(
+            (refused.path.as_str(), refused.line),
+            ("app/jib.yaml", line),
+            "{content}"
+        );
+    }
+    let refused = analyzed(&format!("\n{}", layer("./app.tar"))).refused("read-tarball-not-served");
+    assert!(!refused.message.contains("app.tar"), "{}", refused.message);
+    assert!(refused.message.contains("src"), "{}", refused.message);
+    assert_eq!(refused.line, 6);
+}
