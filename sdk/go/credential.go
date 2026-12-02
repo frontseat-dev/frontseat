@@ -2,9 +2,12 @@ package frontseat
 
 import (
 	"context"
+	"iter"
+	"net/url"
 
 	credentialv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/credential/v1alpha1"
 	"github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/credential/v1alpha1/credentialv1alpha1connect"
+	"github.com/frontseat-dev/frontseat/sdk/go/bearer"
 )
 
 // Credentials are the caller's credentials for the hosts their
@@ -12,12 +15,14 @@ import (
 // outside every sandbox.
 type Credentials struct {
 	api credentialv1alpha1connect.CredentialServiceClient
+	// server is the control plane they are kept by.
+	server *url.URL
 }
 
 // Credentials are the caller's credentials, as the control plane keeps
 // them.
 func (c *Client) Credentials() *Credentials {
-	return &Credentials{api: credentialv1alpha1connect.NewCredentialServiceClient(c.api)}
+	return &Credentials{api: credentialv1alpha1connect.NewCredentialServiceClient(c.api), server: c.server}
 }
 
 // Credential is a credential for a host.
@@ -32,8 +37,14 @@ type Credential struct {
 }
 
 // Set keeps the caller's credential for its host, in place of the one
-// there was.
+// there was. Its secret is sent where no one on the way reads it alone,
+// over TLS or to this machine, whether or not the Client presents a
+// token: to a control plane over http on another machine it is refused,
+// bearer.ErrInClear, and nothing is sent.
 func (cs *Credentials) Set(ctx context.Context, credential Credential) error {
+	if !bearer.Private(cs.server) {
+		return bearer.ErrInClear
+	}
 	_, err := cs.api.SetCredential(ctx, &credentialv1.SetCredentialRequest{Credential: &credentialv1.Credential{Host: credential.Host, Username: credential.Username, Secret: credential.Secret}})
 	return err
 }
@@ -46,17 +57,21 @@ func (cs *Credentials) Delete(ctx context.Context, host string) error {
 }
 
 // List lists the caller's credentials by host, without their secrets:
-// each one's Secret is empty.
-func (cs *Credentials) List(ctx context.Context) ([]Credential, error) {
-	var out []Credential
-	for each, err := range paged(func(token string) ([]*credentialv1.Credential, string, error) {
-		page, err := cs.api.ListCredentials(ctx, &credentialv1.ListCredentialsRequest{PageToken: token})
-		return page.GetCredentials(), page.GetNextPageToken(), err
-	}) {
-		if err != nil {
-			return nil, err
+// each one's Secret is empty. They are asked for a page at a time, as
+// they are read (Collect gathers them).
+func (cs *Credentials) List(ctx context.Context) iter.Seq2[Credential, error] {
+	return func(yield func(Credential, error) bool) {
+		for each, err := range paged(func(token string) ([]*credentialv1.Credential, string, error) {
+			page, err := cs.api.ListCredentials(ctx, &credentialv1.ListCredentialsRequest{PageToken: token})
+			return page.GetCredentials(), page.GetNextPageToken(), err
+		}) {
+			if err != nil {
+				yield(Credential{}, err)
+				return
+			}
+			if !yield(Credential{Host: each.GetHost(), Username: each.GetUsername()}, nil) {
+				return
+			}
 		}
-		out = append(out, Credential{Host: each.GetHost(), Username: each.GetUsername()})
 	}
-	return out, nil
 }
