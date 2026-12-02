@@ -141,8 +141,9 @@ func (e *Evaluation) count(again bool) {
 // folded from what the plugins found, and an entity's catalog file is
 // held to it.
 //
-// A mistake in what a repository or an entity says, or two projects that
-// provide one coordinate, is a *model.Mistake.
+// A mistake in what a repository or an entity says, two projects of one
+// repository that provide one coordinate, or a requirement that two
+// repositories provide and its own does not, is a *model.Mistake.
 func Evaluate(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers *Answers, profile typev1.Profile, entities []record.Located) (Evaluation, error) {
 	return evaluate(ctx, src, plugins, answers, profile, entities, "")
 }
@@ -640,8 +641,11 @@ func tools(ctx context.Context, repository string, files config.Reader) (map[str
 // hand gives each action that asks for it what its project requires of
 // the workspace's other projects, where the action said. It then
 // asks the action's plugin to arrange it: to write what its tool must be
-// told so that it finds what was handed. Two projects that provide one
-// coordinate are a *model.Mistake. It returns what provides what.
+// told so that it finds what was handed. Two projects of one repository
+// that provide one coordinate, a requirement that two repositories
+// provide and its own does not, and a project that would be handed one
+// coordinate twice or what it provides itself are a *model.Mistake. It
+// returns what provides what.
 func hand(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers asking, profile typev1.Profile, pinned map[string]map[string]string, out *Evaluation) (*graph.Graph, error) {
 	resolved, err := graph.Resolve(out.Projects)
 	if err != nil {

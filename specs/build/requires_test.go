@@ -124,8 +124,8 @@ func TestAChangeInTheTestsOfWhatAProjectRequiresChangesNothingThatRequiresIt(t *
 	spec.Expect(after.action("//platform/gateway:go.compile")).To(Equal(before.action("//platform/gateway:go.compile")))
 }
 
-// What a project requires / Two projects that provide the same thing are refused, naming both.
-func TestTwoProjectsThatProvideTheSameThingAreRefusedNamingBoth(t *testing.T) {
+// What a project requires / Two projects of one repository that provide the same thing are refused, naming both.
+func TestTwoProjectsOfOneRepositoryThatProvideTheSameThingAreRefusedNamingBoth(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
 
