@@ -132,13 +132,10 @@ foreach`), however the option is written, is not modelled: Frontseat
 itself builds every member of a workspace, so such a script is the tool's
 own way of doing what Frontseat does. It is read as running no tool of
 this package: a monorepo's root that builds its members is no project of
-its own, and each member is built by its own build. pnpm's `-w`, which runs the script of the workspace's root (where
-pnpm finds `pnpm-workspace.yaml` from the package up), is this package's
-own at that root, and followed, and another's in a member; it is no
-tool here where pnpm would refuse it (a misnamed workspace file is
-nearer), and where the repository's mise settings may say the workspace
-is elsewhere (`NPM_CONFIG_WORKSPACE_DIR`, or an environment read from a
-file), which a plugin cannot read whole. One that runs
+its own, and each member is built by its own build. pnpm's `-w`
+(`--workspace-root`) is not followed either: it runs the script of the
+workspace's root, which from a member is another package's, and from
+the root itself is pointless. One that runs
 a script with arguments, which the manager hands the script
 (`npm run lib extra`, `pnpm run lib --outDir x`), or after an option that
 may take the script's name for its value (`npm run --loglevel warn lib`),
