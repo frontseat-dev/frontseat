@@ -512,3 +512,69 @@ fn a_refusal_names_the_field_and_line_and_not_what_is_written_there() {
     assert!(refused.message.contains("src"), "{}", refused.message);
     assert_eq!(refused.line, 6);
 }
+
+/// What reaches crane's command line is of a known form: a platform's
+/// os and architecture, each a word of lowercase letters and digits, and
+/// a base's name as an image's name is written, each refused by name
+/// otherwise, and without what was written; beside them, controls of
+/// every form a registry's name takes.
+#[test]
+fn a_platform_and_a_base_reach_crane_only_in_a_known_form() {
+    let (plugin, context) = plugin();
+    let analyzed = |content: &str| {
+        plugin.analyze(&TestHost::new(with_build_file(content)), &context, &["app"])
+    };
+    let digest = "@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec";
+    let image = |name: &str| format!("from:\n  image: {name}{digest}\n");
+    let platform = |os: &str, architecture: &str| {
+        format!(
+            "{}  platforms:\n    - os: {os}\n      architecture: {architecture}\n",
+            image("busybox")
+        )
+    };
+    for control in [
+        image("busybox"),
+        image("busybox:1.37"),
+        image("library/busy_box.a__b-c--d"),
+        image("ghcr.io/owner/image"),
+        image("localhost/image"),
+        image("localhost:5000/a/b:v1.0-rc_1"),
+        image("Registry.Example.com:443/a/b"),
+        format!("from:\n  image: \"[::1]:5000/a{digest}\"\n"),
+        image("registry://ghcr.io/owner/image"),
+        platform("linux", "arm64"),
+        platform("linux", "s390x"),
+        platform("windows", "'386'"),
+    ] {
+        analyzed(&control).answered();
+    }
+    for (content, reason, line) in [
+        (platform("Linux", "amd64"), "invalid-platform", 4),
+        (platform("linux", "arm64/v8"), "invalid-platform", 5),
+        (platform("linux", "--t0ken"), "invalid-platform", 5),
+        (platform("linux", "''"), "invalid-platform", 5),
+        (
+            format!("{}  platforms:\n    - os: linux\n", image("busybox")),
+            "invalid-platform",
+            4,
+        ),
+        (image("Busybox"), "invalid-base", 2),
+        (image("--t0ken"), "invalid-base", 2),
+        (image("a//b"), "invalid-base", 2),
+        (image("a/b_"), "invalid-base", 2),
+        (image("a/b___c"), "invalid-base", 2),
+        (image("busybox:"), "invalid-base", 2),
+        (image("busybox:-t0ken"), "invalid-base", 2),
+        (image("ghcr.io/"), "invalid-base", 2),
+        (image("-ghcr.io/a"), "invalid-base", 2),
+        (image("ghcr.io:t0ken/a"), "invalid-base", 2),
+    ] {
+        let refused = analyzed(&content).refused(reason);
+        assert!(!refused.message.contains("t0ken"), "{}", refused.message);
+        assert_eq!(
+            (refused.code, refused.path.as_str(), refused.line),
+            (Code::FailedPrecondition, "app/jib.yaml", line),
+            "{content}"
+        );
+    }
+}

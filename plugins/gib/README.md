@@ -132,6 +132,10 @@ None: nothing a catalog file says reaches the plugin.
 - A base image of a registry named by a tag (`unpinned-base`): a tag moves.
   The refusal says how to pin it.
 - A base image from a Docker daemon (`docker://`, `docker-base-not-served`).
+- A base whose name is not written as an image's is (`invalid-base`), and a
+  platform whose `os` or `architecture` is missing or no word of lowercase
+  letters and digits (`invalid-platform`): each reaches crane's command
+  line only in a form it reads as one.
 - A parameter of no default (`${name}`, `unfilled-parameter`), which gib
   fills from its command line alone, and which no build gives it.
 - A path that is absolute, that climbs after it descends (`a/../b`), or that

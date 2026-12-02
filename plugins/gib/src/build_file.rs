@@ -9,7 +9,7 @@ use frontseat_plugin::yaml::Spanned;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
-use crate::template;
+use crate::{reference, template};
 
 /// The build file gib reads where it is told none: `<context>/jib.yaml`.
 pub(crate) const FILE: &str = "jib.yaml";
@@ -31,8 +31,8 @@ struct From {
 
 #[derive(Deserialize)]
 struct Platform {
-    os: Option<String>,
-    architecture: Option<String>,
+    os: Option<Spanned<String>>,
+    architecture: Option<Spanned<String>>,
 }
 
 #[derive(Deserialize)]
@@ -147,16 +147,38 @@ pub(crate) fn read(repo: &Repository, root: &str) -> Result<Option<BuildFile>, E
         .at(&path)
         .help("Name one platform in from.platforms, or none for linux/amd64, in each build file."));
     }
-    let platform = platforms
-        .and_then(|platforms| platforms.first())
-        .map(|first| {
+    let platform = match platforms.and_then(|platforms| platforms.first()) {
+        None => PLATFORM.into(),
+        Some(first) => {
+            let part = |field: &str, written: &Option<Spanned<String>>| match written {
+                Some(written) if word(&written.value) => Ok(written.value.clone()),
+                _ => {
+                    let refused = Error::invalid(
+                        "invalid-platform",
+                        &path,
+                        format!("the build file's from.platforms[].{field} is no word of lowercase letters and digits, as a platform's is"),
+                        "Name the platform as Go does, os: linux and architecture: amd64.",
+                    );
+                    // One not written is said at the platform's other.
+                    Err(
+                        match written
+                            .as_ref()
+                            .or(first.os.as_ref())
+                            .or(first.architecture.as_ref())
+                        {
+                            Some(written) => refused.at_line(&path, line(written)),
+                            None => refused,
+                        },
+                    )
+                }
+            };
             format!(
                 "{}/{}",
-                first.os.as_deref().unwrap_or_default(),
-                first.architecture.as_deref().unwrap_or_default()
+                part("os", &first.os)?,
+                part("architecture", &first.architecture)?
             )
-        })
-        .unwrap_or_else(|| PLATFORM.into());
+        }
+    };
     let base = match from.and_then(|from| from.image) {
         None => Base::Scratch,
         Some(image) => base(&image, platform, &path, line(&image), &|tarball| {
@@ -206,6 +228,18 @@ fn base(
     if reference == "scratch" {
         return Ok(Base::Scratch);
     }
+    let named = reference
+        .rsplit_once('@')
+        .map_or(reference, |(name, _)| name);
+    if !reference::named(named) {
+        return Err(Error::invalid(
+            "invalid-base",
+            path,
+            format!("the build file's {IMAGE} is no image's name as a registry's is written"),
+            "Write the base as [<registry>/]<path>[:<tag>]@sha256:<digest>, the path in lowercase.",
+        )
+        .at_line(path, line));
+    }
     if !pinned(reference) {
         return Err(Error::invalid(
             "unpinned-base",
@@ -219,6 +253,16 @@ fn base(
         reference: reference.into(),
         platform,
     })
+}
+
+/// Whether a platform's os or architecture is a word of lowercase letters
+/// and digits, as every one Go and the OCI name is, and no longer than
+/// any of them.
+fn word(written: &str) -> bool {
+    (1..=32).contains(&written.len())
+        && written
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
 }
 
 /// Whether a reference names its image by a sha256 digest.
