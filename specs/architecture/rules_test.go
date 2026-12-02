@@ -123,17 +123,15 @@ var policies = []policy{
 	// The box's one build, from what the stack says it is laid on; and
 	// the stack brought up and down, running the box it builds, its one
 	// container publishing the ports where they are said.
-	{"stack/box", []string{"stack/local", "stack/internal/poll"}},
-	{"stack", []string{"stack/local", "stack/box", "core/ports", "stack/internal/poll"}},
-	// Asking again until the stack's container comes to something: one
-	// loop, for the box's build and the stack's program.
-	{"stack/internal/poll", []string{}},
+	{"stack/box", []string{"stack/local", "core/poll"}},
+	{"stack", []string{"stack/local", "stack/box", "core/ports", "core/poll"}},
 	{"core/httpserver", []string{}},
 	{"core/image", []string{}},
 	{"common/confine", []string{}},
 	// Asking again until what is asked is done: one loop, for the
 	// build daemon's dial, the control plane, the sandbox service and its
-	// gateway's driver, the runner and the test support that waits so.
+	// gateway's driver, the runner, the stack's program, the box's build
+	// and the test support that waits so.
 	{"core/poll", []string{}},
 	// A lock for each key, let go of once no one holds it or waits for
 	// it: one, for the control plane's making of a workspace by its name

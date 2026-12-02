@@ -336,11 +336,11 @@ func TestFeaturePoliciesHaveAllowedAndForbiddenControls(t *testing.T) {
 		// from nothing of what it holds.
 		{"stack/box/box.go", "stack/local", true},
 		// The stack's container is asked again until it comes to
-		// something by one loop of the local module's, which nothing of
-		// the server's reaches.
-		{"stack/box/box.go", "stack/internal/poll", true},
-		{"stack/stack.go", "stack/internal/poll", true},
-		{"stack/internal/poll/poll.go", "stack/local", false},
+		// something by the one loop of asking again, which knows nothing
+		// of the stack.
+		{"stack/box/box.go", "core/poll", true},
+		{"stack/stack.go", "core/poll", true},
+		{"core/poll/poll.go", "stack/local", false},
 		// The stack's Podman is asked one way (local.Podman), by the
 		// stack, the test support and the spec of the stack's container.
 		{"specs/local/container_test.go", "stack/local", true},
