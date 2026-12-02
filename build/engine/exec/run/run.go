@@ -665,7 +665,7 @@ func (runner Runner) run(ctx context.Context, events Events, snapshot *source.Sn
 	telemetry.Output(ctx, "stdout", done.Stdout, done.Cached)
 	telemetry.Output(ctx, "stderr", done.Stderr, done.Cached)
 
-	if runner.Packaged != nil && action.Declared.GetPackage() != nil && result.GetOutcome() == buildv1.Outcome_OUTCOME_PASSED {
+	if runner.Packaged != nil && action.IsPackage() && result.GetOutcome() == buildv1.Outcome_OUTCOME_PASSED {
 		runner.Packaged(action, left)
 	}
 	if runner.Evaluated != nil && action.Declared.GetEvaluate() != nil {
