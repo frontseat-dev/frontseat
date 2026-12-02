@@ -93,6 +93,16 @@ enum Ran<'a> {
     Elsewhere,
 }
 
+/// Whether a word is a group of pnpm's single-letter options that holds
+/// one of [`ELSEWHERE`]'s: `-r`, `-w`, `-F` or `-C`.
+fn grouped(word: &str) -> bool {
+    word.strip_prefix('-').is_some_and(|letters| {
+        letters.len() > 1
+            && letters.bytes().all(|letter| letter.is_ascii_alphabetic())
+            && letters.contains(['r', 'w', 'F', 'C'])
+    })
+}
+
 /// What a command has a package manager run: the first of npm, pnpm and
 /// Yarn among its words, and the first word after `run` (`run-script`)
 /// that is no option (`npm --loglevel warn run a`); or, for pnpm and
@@ -179,6 +189,11 @@ fn run(words: &[String]) -> Option<Ran<'_>> {
         // `.`.
         let here = HERE.contains(&name) && value.is_some_and(|value| [".", "./"].contains(&value));
         if options.contains(&name) && !here {
+            return Some(Ran::Elsewhere);
+        }
+        // pnpm's nopt splits a group of single-letter options (`-rw` is
+        // `-r -w`; `resolveShort`, @pnpm/nopt 0.3.1 at 7f8522c).
+        if runner == "pnpm" && grouped(name) {
             return Some(Ran::Elsewhere);
         }
     }
@@ -729,6 +744,18 @@ mod tests {
             assert!(!tsc("app", build), "a member: {build}");
         }
         assert!(tsc("", "pnpm lib"), "the control");
+        // nopt splits a group of single-letter options (`resolveShort`,
+        // @pnpm/nopt 0.3.1 at 7f8522c): one that holds `-r`, `-w`, `-F`
+        // or `-C` runs elsewhere too. The control: `-sd` is followed.
+        for build in [
+            "pnpm -rw lib",
+            "pnpm -rs lib",
+            "pnpm -sw run lib",
+            "pnpm -sC sub lib",
+        ] {
+            assert!(!tsc("", build), "{build}");
+        }
+        assert!(tsc("", "pnpm -sd lib"), "a group that runs it here");
     }
 
     /// The Yarn that runs a script of a package of a Yarn workspace is
