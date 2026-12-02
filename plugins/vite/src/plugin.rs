@@ -540,17 +540,7 @@ mod tests {
         let analyzed = plugin.analyze(&host, &context, &["app"]).projects();
         let required = analyzed[0].requires[0].coordinate.clone().unwrap();
         assert_eq!(required.name, "app");
-        let said = r#"{"outDirs":["/r/app/dist"]}"#;
-        let evaluation = frontseat_plugin::Evaluation {
-            root: "app".into(),
-            action: "evaluate".into(),
-            sha256: String::new(),
-            size: said.len() as u64,
-            content: said.as_bytes().to_vec(),
-        };
-        let planned = plugin
-            .plan(&host, &context, "app", &[evaluation])
-            .answered();
+        let planned = planned(&host, r#"{"outDirs":["/r/app/dist"]}"#);
         assert_eq!(planned.requires[0].coordinate.as_ref(), Some(&required));
         let handed: Vec<_> = planned.actions[0]
             .inputs
@@ -569,7 +559,9 @@ mod tests {
     /// What the plan of the package of `files` compiles: its command's
     /// arguments, and each output with whether it is optional, its
     /// evaluation having left `said`, at the root /r.
-    fn compiled(files: Files, said: &str) -> (Vec<String>, Vec<(String, bool)>) {
+    /// The plan of the package at `app` of `host`, its evaluation having
+    /// left `said`, at the root /r.
+    fn planned(host: &TestHost, said: &str) -> frontseat_plugin::PlanResponse {
         let plugin = TestPlugin::new(crate::served());
         let context = plugin.context(Profile::Development).root("/r");
         let evaluation = frontseat_plugin::Evaluation {
@@ -579,9 +571,11 @@ mod tests {
             size: said.len() as u64,
             content: said.as_bytes().to_vec(),
         };
-        let planned = plugin
-            .plan(&TestHost::new(files), &context, "app", &[evaluation])
-            .answered();
+        plugin.plan(host, &context, "app", &[evaluation]).answered()
+    }
+
+    fn compiled(files: Files, said: &str) -> (Vec<String>, Vec<(String, bool)>) {
+        let planned = planned(&TestHost::new(files), said);
         let compile = &planned.actions[0];
         (
             compile.command.as_ref().unwrap().arguments.clone(),
@@ -598,6 +592,16 @@ mod tests {
             r#"{{"name":"web","scripts":{{{scripts}}},"devDependencies":{{"vite":"8.4.0"}}}}"#
         ))
         .with("app/vite.config.ts", "export default {}")
+    }
+
+    /// The analysis of a package whose build script is `build`.
+    fn analyze(build: &str) -> frontseat_plugin_test::Answer<frontseat_plugin::AnalyzeResponse> {
+        let plugin = TestPlugin::new(crate::served());
+        plugin.analyze(
+            &TestHost::new(built(&format!(r#""build":"{build}""#))),
+            &plugin.context(Profile::Development),
+            &["app"],
+        )
     }
 
     /// A package whose build runs Vite, however its build script runs it
@@ -656,15 +660,6 @@ mod tests {
     /// it, and a server entry beside an `--outDir`.
     #[test]
     fn what_a_build_gives_vite_that_cannot_be_followed_is_refused_by_name() {
-        let plugin = TestPlugin::new(crate::served());
-        let context = plugin.context(Profile::Development);
-        let analyze = |build: &str| {
-            plugin.analyze(
-                &TestHost::new(built(&format!(r#""build":"{build}""#))),
-                &context,
-                &["app"],
-            )
-        };
         analyze("vite build --minify false --sourcemap --mode production").answered();
         analyze("vite build --ssr src/a.js --outDir dist/server").answered();
         for (build, reason) in [
@@ -764,15 +759,6 @@ mod tests {
     /// configuration is refused as that.
     #[test]
     fn a_command_of_vites_is_read_past_the_options_before_it() {
-        let plugin = TestPlugin::new(crate::served());
-        let context = plugin.context(Profile::Development);
-        let analyze = |build: &str| {
-            plugin.analyze(
-                &TestHost::new(built(&format!(r#""build":"{build}""#))),
-                &context,
-                &["app"],
-            )
-        };
         for build in [
             "vite --mode lib build",
             "vite -l info build",
