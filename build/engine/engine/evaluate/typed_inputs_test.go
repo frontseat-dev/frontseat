@@ -1,6 +1,7 @@
 package evaluate
 
 import (
+	"errors"
 	"fmt"
 	"github.com/frontseat-dev/frontseat/build/engine/engine/graph"
 	"github.com/frontseat-dev/frontseat/build/engine/engine/plan"
@@ -90,6 +91,38 @@ func TestDependencySelectionsPreserveClosureAndRejectConflictingPlacement(t *tes
 	unknown := input(model.Coordinate{Ecosystem: "fixture", Name: "unknown"}, "deps/{name}")
 	if _, err := selectedHandoffs(resolved, project, []*pluginv1.DependencyInput{unknown}); err == nil {
 		t.Fatal("undeclared dependency accepted")
+	}
+}
+
+// One coordinate that two repositories each provide, reached through one
+// project from both, is refused naming both providers: the project's tool
+// could tell neither apart. The control is the same closure where the
+// project of the other repository requires nothing of its own.
+func TestOneCoordinateHandedByTwoRepositoriesThroughOneProjectIsRefusedNamingBoth(t *testing.T) {
+	install := model.Coordinate{Ecosystem: "fixture", Name: "."}
+	lib := model.Coordinate{Ecosystem: "fixture", Name: "lib"}
+	app := graph.Project{Repository: "one", Root: "app", Plugin: "fixture", Manifest: "app/manifest", Requires: []graph.Requirement{{Coordinate: install}, {Coordinate: lib}}}
+	handed := func(libRequires ...graph.Requirement) ([]placedHandoff, error) {
+		t.Helper()
+		resolved, err := graph.Resolve([]graph.Project{app,
+			{Repository: "one", Root: ".", Plugin: "fixture", Provides: []graph.Provide{{Coordinate: install}}},
+			{Repository: "two", Root: ".", Plugin: "fixture", Provides: []graph.Provide{{Coordinate: install}}},
+			{Repository: "two", Root: "lib", Plugin: "fixture", Provides: []graph.Provide{{Coordinate: lib}}, Requires: libRequires},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return selectedHandoffs(resolved, app, []*pluginv1.DependencyInput{pluginhosttest.AllDependencies("deps/{name}").GetDependency()})
+	}
+	_, err := handed(graph.Requirement{Coordinate: install})
+	var mistake *model.Mistake
+	if !errors.As(err, &mistake) || mistake.Repository != "one" || mistake.File != "app/manifest" ||
+		mistake.Message != "one/app (fixture) would be handed fixture:. by both one (fixture) and two (fixture), each provided in its own repository to what requires it there" {
+		t.Fatalf("selectedHandoffs = %#v", err)
+	}
+	control, err := handed()
+	if err != nil || len(control) != 2 || control[0].handoff.From.Path() != "one" || control[1].handoff.From.Path() != "two/lib" {
+		t.Fatalf("the control is handed %v, %v; want its own install and two's lib", control, err)
 	}
 }
 

@@ -79,7 +79,8 @@ Not held: the lock's digest of the dependencies is not held to
 build`); a `name` that `requirements.yaml` gives the chart is not read; a
 chart held in `charts/` is known by its file's name, not by the name
 inside it; two repositories of a workspace with a chart in the same
-directory provide one coordinate twice, and the workspace is refused.
+directory provide one coordinate twice: each repository's charts are given
+their own, and a chart of a third repository that requires it is refused.
 
 Not served yet: packaging (`helm package`) and publishing (`helm push`),
 fetching a remote dependency, and checking a render against Kubernetes'

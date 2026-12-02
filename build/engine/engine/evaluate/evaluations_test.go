@@ -926,7 +926,7 @@ func TestAQueryOfTheWholeGraphListsAProjectWhoseEvaluationFailed(t *testing.T) {
 			t.Errorf("%s: the app's requirements are %v, want what its Plan said", name, out.Projects[app].Requires)
 			continue
 		}
-		_, provided := out.Graph.ProvidedBy(out.Projects[app].Requires[need].Coordinate)
+		_, provided := out.Graph.ProvidedBy(out.Projects[app].Repository, out.Projects[app].Requires[need].Coordinate)
 		failed := slices.IndexFunc(out.Projects, func(p graph.Project) bool { return p.Root == "broken" })
 		if broken == provided || (broken && (len(out.Projects[failed].Provides) != 0 || !strings.Contains(out.Projects[failed].Failure, "MSB4025"))) {
 			t.Errorf("%s: what the app needs is provided %v; the broken project provides %v, failed %q", name, provided, out.Projects[failed].Provides, out.Projects[failed].Failure)

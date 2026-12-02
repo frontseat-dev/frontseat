@@ -18,6 +18,10 @@ import (
 //
 // What nothing in the workspace provides comes from outside it.
 //
+// What a project's own repository provides is what it is given, whatever
+// another repository provides by the same name. Where its own repository
+// provides none, and two others do, it is refused, naming both.
+//
 // Because what is handed is known by its content, a change in what a
 // project requires changes what requires it, and nothing else.
 //
@@ -128,4 +132,43 @@ func TestTwoProjectsThatProvideTheSameThingAreRefusedNamingBoth(t *testing.T) {
 	build := spec.workspaceOf("twins").build()
 
 	spec.Expect(build.says()).To(ContainSubstring("go:example.com/twin is provided by lab/twins/one (go) and lab/twins/two (go)"))
+}
+
+// ownGreet gives gateway a module of its own repository that goes by
+// greet's name, nested in its directory, and has gateway call what only
+// that one has: hello, in services, calls what only services' greet has.
+func ownGreet(workspace *Workspace) *Workspace {
+	workspace.write("platform/gateway/greet/go.mod", "module example.com/greet\n\ngo 1.27\n")
+	workspace.write("platform/gateway/greet/greet.go", "package greet\n\n// Platform is the platform's own greeting.\nfunc Platform() string { return \"platform\" }")
+	return workspace.write("platform/gateway/main.go", "package main\n\nimport \"example.com/greet\"\n\nfunc main() { println(greet.Platform()) }")
+}
+
+// What a project requires / What two repositories each provide is provided to each by its own.
+func TestWhatTwoRepositoriesEachProvideIsProvidedToEachByItsOwn(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	workspace := ownGreet(spec.workspaceOf("hello", "gateway"))
+
+	spec.Expect(workspace.requires("platform/gateway")).To(Equal([]Requirement{{
+		what: "go:example.com/greet", saidAt: "platform/gateway/go.mod:5", at: "v0.0.0", providedBy: "platform/gateway/greet",
+	}}))
+	spec.Expect(workspace.requires("services/hello")).To(Equal([]Requirement{{
+		what: "go:example.com/greet", saidAt: "services/hello/go.mod:5", at: "v0.0.0", providedBy: "services/greet",
+	}}))
+	// Each compiles only against its own repository's greet.
+	built := workspace.build().succeeded()
+	spec.Expect(built.outcomeOf("//platform/gateway:go.compile")).To(Equal("passed"))
+	spec.Expect(built.outcomeOf("//services/hello:go.compile")).To(Equal("passed"))
+}
+
+// What a project requires / What its own repository does not provide and two others do is refused, naming both.
+func TestWhatItsOwnRepositoryDoesNotProvideAndTwoOthersDoIsRefusedNamingBoth(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	workspace := ownGreet(spec.workspaceOf("hello", "gateway", "outsider"))
+	workspace.write("lab/outsider/go.mod", "module example.com/outsider\n\ngo 1.27\n\nrequire example.com/greet v0.0.0\n")
+
+	spec.Expect(workspace.build().says()).To(ContainSubstring("go:example.com/greet, which lab/outsider (go) requires, is provided by platform/gateway/greet (go) and services/greet (go) and by no project of its own repository"))
 }
