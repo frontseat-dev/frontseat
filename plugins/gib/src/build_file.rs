@@ -5,6 +5,7 @@
 
 use frontseat_plugin::prelude::*;
 use frontseat_plugin::repository::{beneath, join, resolve, yaml_of};
+use frontseat_plugin::yaml::Spanned;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -24,7 +25,7 @@ struct Written {
 
 #[derive(Deserialize)]
 struct From {
-    image: Option<String>,
+    image: Option<Spanned<String>>,
     platforms: Option<Vec<Platform>>,
 }
 
@@ -46,7 +47,7 @@ struct Entry {
 
 #[derive(Deserialize)]
 struct Copy {
-    src: Option<String>,
+    src: Option<Spanned<String>>,
 }
 
 /// A path the build file names, as gib reads it: from the repository's
@@ -105,7 +106,7 @@ pub(crate) fn read(repo: &Repository, root: &str) -> Result<Option<BuildFile>, E
     // reads the YAML; a name with no default it cannot fill, as gib
     // cannot, and fails the build. What gib says of it repeats the
     // file's text, and is not said.
-    let filled = template::substitute(&text, &BTreeMap::new()).map_err(|_| {
+    let mut filled = template::fill(&text, &BTreeMap::new()).map_err(|_| {
         Error::invalid(
             "unfilled-parameter",
             &path,
@@ -113,8 +114,19 @@ pub(crate) fn read(repo: &Repository, root: &str) -> Result<Option<BuildFile>, E
             "Give each parameter a default, ${name:-value}: a build gives gib no parameter.",
         )
     })?;
-    let document = yaml_of::<Written>(&path, filled)?;
-    let at = |written: &str| place(root, written, &path, line(&text, written));
+    // What is read of it is said at the line of the file it is on, and
+    // not the filled text's, which a parameter may have made shorter.
+    let read = std::mem::take(&mut filled.text);
+    let document = yaml_of::<Written>(&path, read).map_err(|mut error| {
+        if let Ok(at) = u64::try_from(error.line) {
+            if at > 0 {
+                error.line = filled.line(at);
+            }
+        }
+        error
+    })?;
+    let line = |at: &Spanned<String>| filled.line(at.referenced.line());
+    let at = |written: &Spanned<String>| place(root, &written.value, &path, line(written));
     let from = document.value.from;
     let platforms = from.as_ref().and_then(|from| from.platforms.as_ref());
     // gib writes no tarball of an image for several platforms, and fails
@@ -160,13 +172,15 @@ pub(crate) fn read(repo: &Repository, root: &str) -> Result<Option<BuildFile>, E
 /// What an image starts from; a base that is not the same bytes every
 /// time, or that no action has, is refused by name.
 fn base(
-    image: &str,
+    written: &Spanned<String>,
     platform: String,
     path: &str,
-    at: &dyn Fn(&str) -> Result<Read, Error>,
+    at: &dyn Fn(&Spanned<String>) -> Result<Read, Error>,
 ) -> Result<Base, Error> {
+    let image = written.value.as_str();
     if let Some(tarball) = image.strip_prefix("tar://") {
-        return at(tarball).map(Base::Tarball);
+        let tarball = Spanned::new(tarball.to_string(), written.referenced, written.defined);
+        return at(&tarball).map(Base::Tarball);
     }
     let pin = "A tag moves: pin the base as <image>@sha256:<digest>, the digest `crane digest <image>` says.";
     if image.starts_with("docker://") {
@@ -259,12 +273,4 @@ fn place(root: &str, written: &str, path: &str, line: i32) -> Result<Read, Error
         within,
         line,
     })
-}
-
-/// The line a value is first written on, or the first.
-fn line(text: &str, written: &str) -> i32 {
-    text.lines()
-        .position(|line| line.contains(written))
-        .and_then(|index| i32::try_from(index + 1).ok())
-        .unwrap_or(1)
 }

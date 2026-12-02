@@ -7,25 +7,63 @@
 
 use std::collections::BTreeMap;
 
+/// A build file's text with its parameters filled, and the line of the
+/// file each of its lines begins on: what is read of it is said where
+/// it is written.
+pub(crate) struct Filled {
+    pub(crate) text: String,
+    lines: Vec<i32>,
+}
+
+impl Filled {
+    /// The line of the file that a line of the filled text, from 1,
+    /// begins on; past its end, the last.
+    pub(crate) fn line(&self, filled: u64) -> i32 {
+        let index = usize::try_from(filled)
+            .unwrap_or(usize::MAX)
+            .saturating_sub(1);
+        self.lines
+            .get(index)
+            .or(self.lines.last())
+            .copied()
+            .unwrap_or(1)
+    }
+}
+
 /// Fills a build file's parameters. The text passes through until a
 /// variable starts, `${` or the escaped `$${`, is read on to the `}` that
 /// balances it, and that stretch alone is substituted; a stretch that
 /// never balances is substituted with the rest of the text.
+#[cfg(test)]
 pub(crate) fn substitute(text: &str, params: &BTreeMap<String, String>) -> Result<String, String> {
+    fill(text, params).map(|filled| filled.text)
+}
+
+/// Fills a build file's parameters as [`substitute`] does, keeping the
+/// line of the file each line of what it makes begins on: a line of the
+/// text passed through is its own, and one that a filled stretch begins
+/// is the line the stretch began on.
+pub(crate) fn fill(text: &str, params: &BTreeMap<String, String>) -> Result<Filled, String> {
     let text = text.as_bytes();
-    let mut out: Vec<u8> = Vec::with_capacity(text.len());
+    let mut out = Lines {
+        bytes: Vec::with_capacity(text.len()),
+        lines: vec![1],
+        text,
+        at: 0,
+        line: 1,
+    };
     let mut i = 0;
     while i < text.len() {
         let mut j = i;
         while j < text.len() && !text[j..].starts_with(b"${") && !text[j..].starts_with(b"$${") {
             j += 1;
         }
-        out.extend_from_slice(&text[i..j]);
+        out.passed(i, j);
         if j == text.len() {
             break;
         }
         let Some(end) = balanced(text, j) else {
-            out.extend(replace(&text[j..], params)?);
+            out.filled(j, &replace(&text[j..], params)?);
             break;
         };
         // The reader substitutes the stretch with the character after
@@ -33,10 +71,63 @@ pub(crate) fn substitute(text: &str, params: &BTreeMap<String, String>) -> Resul
         // character.
         let segment = &text[j..(end + 1).min(text.len())];
         let replaced = replace(segment, params)?;
-        out.extend_from_slice(&replaced[..replaced.len() - (segment.len() - (end - j))]);
+        out.filled(j, &replaced[..replaced.len() - (segment.len() - (end - j))]);
         i = end;
     }
-    String::from_utf8(out).map_err(|error| error.to_string())
+    Ok(Filled {
+        text: String::from_utf8(out.bytes).map_err(|error| error.to_string())?,
+        lines: out.lines,
+    })
+}
+
+/// What filling makes, and the line of the file each of its lines
+/// begins on, as it is made from the start of the file to its end.
+struct Lines<'a> {
+    bytes: Vec<u8>,
+    lines: Vec<i32>,
+    text: &'a [u8],
+    /// How far into the file its lines are counted, and the line there.
+    at: usize,
+    line: i32,
+}
+
+impl Lines<'_> {
+    /// The line of the file a byte of it is on, counted on from the last
+    /// asked, which is never further.
+    fn of(&mut self, position: usize) -> i32 {
+        let counted = self.text[self.at..position]
+            .iter()
+            .filter(|byte| **byte == b'\n')
+            .count();
+        self.line = self
+            .line
+            .saturating_add(i32::try_from(counted).unwrap_or(i32::MAX));
+        self.at = position;
+        self.line
+    }
+
+    /// The file's text from one byte to another, passed through.
+    fn passed(&mut self, from: usize, to: usize) {
+        for position in from..to {
+            let byte = self.text[position];
+            self.bytes.push(byte);
+            if byte == b'\n' {
+                let line = self.of(position).saturating_add(1);
+                self.lines.push(line);
+            }
+        }
+    }
+
+    /// What a stretch of the file that begins at a byte was filled with.
+    fn filled(&mut self, from: usize, with: &[u8]) {
+        let line = self.of(from);
+        for byte in with {
+            self.bytes.push(*byte);
+            if *byte == b'\n' {
+                self.lines.push(line);
+            }
+        }
+    }
 }
 
 /// The end of the variable that starts at `j`, just past the `}` that
