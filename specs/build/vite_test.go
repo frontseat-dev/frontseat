@@ -136,3 +136,24 @@ func TestAPackageWhoseViteConfigurationOnlyTestsIsGivenNoBuild(t *testing.T) {
 		spec.Expect(slices.Contains(built.actions(), viteCompile)).To(Equal(c.built), "%s: %v", c.name, built.actions())
 	}
 }
+
+// Vite / A configuration whose builder chooses what it builds, by a buildApp of its own, keeps what it writes where it writes it, as Vite itself says the builder is its own; and one whose builder builds every environment keeps what each writes.
+func TestAViteBuilderThatChoosesWhatItBuildsKeepsWhatItWrote(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	for _, c := range []struct{ name, builder string }{
+		// A buildApp of the configuration's own that builds nothing: what
+		// each environment would write may or may not be there, and the
+		// compile passes keeping what is.
+		{"a buildApp that builds nothing", "builder: { buildApp: async () => {} },"},
+		// The control: a builder of no buildApp of its own builds every
+		// environment, and what the client writes is kept and read.
+		{"a builder of Vite's own", "builder: {},"},
+	} {
+		workspace := spec.npmWorkspace("npm: {}, vite: {}, backstage: {}", "vite")
+		config := workspace.file("web/vite.config.ts")
+		workspace.write("web/vite.config.ts", strings.Replace(config, "build: {", c.builder+" // "+nonce(spec)+"\n  build: {", 1))
+		built := workspace.build(of(viteCompile))
+		spec.Expect(built.outcome()).To(Equal("SUCCESS"), "%s: %s\n%s", c.name, built.diagnostics(), built.printed(viteCompile))
+	}
+}

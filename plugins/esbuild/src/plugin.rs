@@ -1,9 +1,9 @@
-use frontseat_plugin::javascript::{self, Package, Runner};
+use frontseat_plugin::javascript::{self, Build, Package, Runner};
 use frontseat_plugin::kinds;
 use frontseat_plugin::prelude::*;
 use frontseat_plugin::repository::{self, join};
 
-/// The plugin: a package bundled as its build script runs esbuild.
+/// The plugin: a package bundled as its build runs esbuild.
 pub(crate) const ESBUILD: Runner = Runner {
     name: "esbuild",
     tool: "esbuild",
@@ -13,124 +13,113 @@ pub(crate) const ESBUILD: Runner = Runner {
     plan: None,
 };
 
-const HELP: &str = "Write the build script as one esbuild command, each option as --name=value, with no shell operator or expansion, writing into a directory beneath the package.";
+const HELP: &str = "Give each esbuild command of the build script --outdir or --outfile, writing into a directory beneath the package.";
 
-/// The value of the last of the command's options of `name`
-/// (`--outdir=dist`), as esbuild takes the last one given.
-fn option<'a>(words: &'a [String], name: &str) -> Option<&'a str> {
-    words
-        .iter()
-        .rev()
-        .find_map(|word| word.strip_prefix(name)?.strip_prefix('='))
-}
-
-/// What the command leaves beneath the package: the directory its
-/// `--outdir` names; or the file its `--outfile` names and what esbuild
+/// What the build leaves beneath the package, as each esbuild command
+/// of it says by its options, wherever they are: each directory an
+/// `--outdir` names; each file an `--outfile` names and what esbuild
 /// writes beside it (its source map, its CSS and the CSS's map, its
-/// legal comments), those where they are written; and the file its
-/// `--metafile` names where it is not in that directory. Nothing where it
-/// writes to standard output. A place out of the package or in its
-/// installation, where nothing left is kept, is refused by name; so is
-/// the package's own directory as `--outdir`, where esbuild writes beside
-/// the sources by names its entry points and options give, and a file
-/// beside which esbuild writes the assets a loader copies, by names it
-/// hashes: neither can be listed from the command.
-fn written(root: &str, manifest: &str, words: &[String]) -> Result<Vec<Output>, Error> {
+/// legal comments), those where they are written; and each file a
+/// `--metafile` names where no directory of these holds it. A place out
+/// of the package or in its installation, where nothing left is kept, is
+/// refused by name; so is the package's own directory as `--outdir`,
+/// where esbuild writes beside the sources by names its entry points and
+/// options give, a file beside which esbuild writes the assets a loader
+/// copies, by names it hashes: neither can be listed from the build; and
+/// a build that names neither, whose esbuild writes to standard output,
+/// which nothing keeps.
+fn written(root: &str, manifest: &str, build: &Build) -> Result<Vec<Output>, Error> {
     let place = |relative: &str| {
         javascript::within(root, relative)
             .ok_or_else(|| javascript::written_outside("esbuild", manifest))
     };
-    let outdir = option(words, "--outdir");
-    let outfile = option(words, "--outfile");
-    let mut outputs = Vec::new();
-    match (outdir, outfile) {
-        (Some(directory), _) => {
-            let at_package = repository::resolve(root, directory).is_some_and(|resolved| {
-                resolved.trim_end_matches('/') == root.trim_end_matches('/')
-            });
-            if at_package {
-                return Err(javascript::not_served(
-                    "output-at-package",
-                    manifest,
-                    "esbuild writes into the package's own directory, beside its sources, by names its entry points and options give: what it writes cannot be listed from its command",
-                    HELP,
-                ));
-            }
-            outputs.push(Output::required(format!("{}/", place(directory)?)));
-        }
-        (None, Some(file)) => {
-            if words.iter().any(|word| {
-                word.starts_with("--loader:")
-                    && (word.ends_with("=file") || word.ends_with("=copy"))
-            }) {
-                return Err(javascript::not_served(
-                    "output-assets",
-                    manifest,
-                    "esbuild writes what a file or copy loader loads beside its --outfile, by names it hashes, which cannot be listed from its command",
-                    HELP,
-                ));
-            }
-            let file = place(file)?;
-            let (directory, name) = file
-                .rsplit_once('/')
-                .map_or(("", file.as_str()), |(directory, name)| (directory, name));
-            let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
-            let at = |name: String| {
-                if directory.is_empty() {
-                    name
-                } else {
-                    format!("{directory}/{name}")
-                }
-            };
-            outputs.push(Output::required(file.clone()));
-            for beside in [
-                format!("{name}.map"),
-                format!("{name}.LEGAL.txt"),
-                format!("{stem}.css"),
-                format!("{stem}.css.map"),
-            ] {
-                let beside = at(beside);
-                if beside != file {
-                    outputs.push(Output::optional(beside));
-                }
-            }
-        }
-        (None, None) => {}
+    let paths = |name: &str| build.paths(&[name], false, (manifest, "esbuild"));
+    let outdirs = paths("--outdir")?;
+    let outfiles = paths("--outfile")?;
+    if outdirs.is_empty() && outfiles.is_empty() {
+        return Err(javascript::not_served(
+            "output",
+            manifest,
+            "esbuild writes to standard output where it is given no --outdir or --outfile, and nothing keeps that",
+            HELP,
+        ));
     }
-    if let Some(metafile) = option(words, "--metafile") {
-        let metafile = place(metafile)?;
-        let kept = outputs.iter().any(|output| {
-            output.path == metafile
-                || (output.path.ends_with('/') && metafile.starts_with(output.path.as_str()))
-        });
-        if !kept {
-            outputs.push(Output::required(metafile));
+    let mut outputs: Vec<Output> = Vec::new();
+    for directory in outdirs {
+        let at_package = repository::resolve(root, directory)
+            .is_some_and(|resolved| resolved.trim_end_matches('/') == root.trim_end_matches('/'));
+        if at_package {
+            return Err(javascript::not_served(
+                "output-at-package",
+                manifest,
+                "esbuild writes into the package's own directory, beside its sources, by names its entry points and options give: what it writes cannot be listed from its build",
+                HELP,
+            ));
+        }
+        outputs.push(Output::required(format!("{}/", place(directory)?)));
+    }
+    let copies = build.words().iter().any(|word| {
+        word.starts_with("--loader:") && (word.ends_with("=file") || word.ends_with("=copy"))
+    });
+    if copies && !outfiles.is_empty() {
+        return Err(javascript::not_served(
+            "output-assets",
+            manifest,
+            "esbuild writes what a file or copy loader loads beside its --outfile, by names it hashes, which cannot be listed from its build",
+            HELP,
+        ));
+    }
+    for file in outfiles {
+        let file = place(file)?;
+        let (directory, name) = file
+            .rsplit_once('/')
+            .map_or(("", file.as_str()), |(directory, name)| (directory, name));
+        let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+        let at = |name: String| {
+            if directory.is_empty() {
+                name
+            } else {
+                format!("{directory}/{name}")
+            }
+        };
+        outputs.push(Output::required(file.clone()));
+        for beside in [
+            format!("{name}.map"),
+            format!("{name}.LEGAL.txt"),
+            format!("{stem}.css"),
+            format!("{stem}.css.map"),
+        ] {
+            let beside = at(beside);
+            if beside != file {
+                outputs.push(Output::optional(beside));
+            }
         }
     }
-    Ok(outputs)
+    for metafile in paths("--metafile")? {
+        outputs.push(Output::required(place(metafile)?));
+    }
+    // What is beneath a directory of them is kept by it, and what is said
+    // twice once, required where either says so.
+    javascript::moved(root, (manifest, "esbuild"), &[], outputs)
 }
 
-/// A package that depends on esbuild itself and whose build script is
-/// an esbuild command, through what commonly wraps it, is a project,
-/// whose compile runs that script as npm runs it. What esbuild reads (the
-/// entry points, what they import, `tsconfig.json`, what is installed)
-/// only esbuild knows, so the compile is given the whole repository and
-/// the installation, and kept by what it was seen to read. What it leaves
-/// is where the command's `--outdir`, `--outfile` and `--metafile` say it
-/// writes (`written`).
+/// A package that depends on esbuild itself and whose build runs esbuild
+/// is a project, whose compile runs that build as npm runs it. What
+/// esbuild reads (the entry points, what they import, `tsconfig.json`,
+/// what is installed) only esbuild knows, so the compile is given the
+/// whole repository and the installation, and kept by what it was seen
+/// to read. What it leaves is where the build's `--outdir`, `--outfile`
+/// and `--metafile` say esbuild writes (`written`). A build that watches
+/// or serves is refused by name, since it never ends.
 fn actions(_repo: &Repository, root: &str, package: &Package) -> Result<Vec<Action>, Error> {
     if !package.depends_on("esbuild") {
         return Ok(Vec::new());
     }
     let manifest = join(root, "package.json");
-    let Some(run) = package.build_command(&manifest, "esbuild", HELP)? else {
+    let Some(build) = Build::of(package).filter(|build| build.runs("esbuild")) else {
         return Ok(Vec::new());
     };
-    if run
-        .arguments
-        .iter()
-        .any(|word| word.starts_with("--watch") || word.starts_with("--serve"))
-    {
+    if build.watches() || build.gives(&["--servedir"]).is_some() {
         return Err(javascript::not_served(
             "watch",
             &manifest,
@@ -139,7 +128,7 @@ fn actions(_repo: &Repository, root: &str, package: &Package) -> Result<Vec<Acti
         ));
     }
     let command = Command::new(package.script(&manifest, "build", &[])?);
-    let compile = written(root, &manifest, &run.arguments)?.into_iter().fold(
+    let compile = written(root, &manifest, &build)?.into_iter().fold(
         javascript::observed(kinds::COMPILE, command, package),
         Action::output,
     );
@@ -203,7 +192,6 @@ mod tests {
                 "esbuild a.ts --outdir=./build --minify",
                 vec![("build/", false)],
             ),
-            ("esbuild a.ts", vec![]),
             (
                 "esbuild a.ts --outfile=bundle.js --sourcemap",
                 vec![
@@ -247,6 +235,23 @@ mod tests {
                 r#"npx esbuild a.ts --define:process.env.NODE_ENV='\"production\"' --outdir='dist'"#,
                 vec![("dist/", false)],
             ),
+            (
+                "rimraf dist && esbuild a.ts --outdir=dist && cp x y",
+                vec![("dist/", false)],
+            ),
+            (
+                "esbuild a.ts --format=esm --outfile=dist/a.mjs && esbuild a.ts --format=cjs --outfile dist/a.cjs",
+                vec![
+                    ("dist/a.mjs", false),
+                    ("dist/a.mjs.map", true),
+                    ("dist/a.mjs.LEGAL.txt", true),
+                    ("dist/a.css", true),
+                    ("dist/a.css.map", true),
+                    ("dist/a.cjs", false),
+                    ("dist/a.cjs.map", true),
+                    ("dist/a.cjs.LEGAL.txt", true),
+                ],
+            ),
         ] {
             let projects = analyzed(package(script));
             let outputs: Vec<(&str, bool)> = projects[0].actions[0]
@@ -264,23 +269,22 @@ mod tests {
         .is_empty());
     }
 
-    /// A build script that is more than one esbuild command, one beside a
-    /// hook npm runs around it, one that never ends, and one that writes
-    /// where nothing it leaves is kept are refused by name; the control
-    /// is the same command alone.
+    /// A build that never ends, one that writes where nothing it leaves is
+    /// kept or cannot be listed, one that names where it writes by what
+    /// the shell expands, and one that writes to standard output are
+    /// refused by name; the controls: the same build writing into a
+    /// directory, and one that runs its esbuild through scripts it names,
+    /// with a hook npm runs before it.
     #[test]
-    fn what_a_build_script_does_beside_esbuild_is_refused_by_name() {
+    fn what_a_build_gives_esbuild_that_cannot_be_kept_is_refused_by_name() {
         let plugin = TestPlugin::new(crate::served());
         let context = plugin.context(Profile::Development);
         let analyze = |files: Files| plugin.analyze(&TestHost::new(files), &context, &["app"]);
         analyze(package("esbuild a.ts --outdir=dist")).answered();
         for (script, reason) in [
-            (
-                "esbuild a.ts --outdir=dist && cp x y",
-                "build-script-not-served",
-            ),
-            ("esbuild a.ts --outdir=$OUT", "build-script-not-served"),
-            ("esbuild a.ts > dist/out.js", "build-script-not-served"),
+            ("esbuild a.ts --outdir=$OUT", "build-arguments-not-served"),
+            ("esbuild a.ts > dist/out.js", "output-not-served"),
+            ("esbuild a.ts", "output-not-served"),
             ("esbuild a.ts --outdir=dist --watch", "watch-not-served"),
             ("esbuild a.ts --servedir=www", "watch-not-served"),
             (
@@ -308,10 +312,16 @@ mod tests {
         ] {
             analyze(package(script)).refused(reason);
         }
-        let hooked = package("esbuild a.ts --outdir=dist").with(
+        let named = Files::new().with(
             "app/package.json",
-            r#"{"name":"web","scripts":{"build":"esbuild a.ts --outdir=dist","prebuild":"rm -rf dist"},"devDependencies":{"esbuild":"0.28.2"}}"#,
+            r#"{"name":"web","scripts":{"build":"npm run build:esm && npm run build:cjs","prebuild":"rm -rf dist","build:esm":"esbuild a.ts --outdir=dist/esm","build:cjs":"esbuild a.ts --format=cjs --outdir=dist/cjs"},"devDependencies":{"esbuild":"0.28.2"}}"#,
         );
-        analyze(hooked).refused("build-hooks-not-served");
+        let projects = analyze(named).projects();
+        let outputs: Vec<(&str, bool)> = projects[0].actions[0]
+            .outputs
+            .iter()
+            .map(|output| (output.path.as_str(), output.optional))
+            .collect();
+        assert_eq!(outputs, [("dist/esm/", false), ("dist/cjs/", false)]);
     }
 }

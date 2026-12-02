@@ -5,8 +5,9 @@ use crate::{Coordinate, Error};
 use serde::{de::IgnoredAny, Deserialize};
 use std::collections::BTreeMap;
 
-pub mod cli;
-pub mod script;
+pub mod build;
+
+pub use build::Build;
 
 /// What a plugin that reads JavaScript packages is, by its name: one
 /// interested in each `package.json`, and in none of what a package
@@ -615,6 +616,72 @@ pub fn written(
     Ok(places)
 }
 
+/// What a compile leaves where its build gives `tool` an option that
+/// says where it writes (`given`: directories relative to the package at
+/// `root`, as [`Build::values`] reads them), beside what its
+/// configuration says (`configured`): each given directory required,
+/// since a command of the build names it, and what the configuration
+/// says made optional where any is given, since the tool writes there
+/// only for a command that gives it none; what is beneath another of
+/// them is kept by that one, which is required where either is. A given
+/// directory out of the package, at its own directory or in its
+/// installation is refused by name ([`written_outside`]), said of the
+/// package's `manifest`.
+pub fn moved(
+    root: &str,
+    (manifest, tool): (&str, &str),
+    given: &[&str],
+    configured: Vec<crate::Output>,
+) -> Result<Vec<crate::Output>, Error> {
+    let mut places: Vec<crate::Output> = if given.is_empty() {
+        configured
+    } else {
+        configured
+            .into_iter()
+            .map(|output| crate::Output::optional(output.path))
+            .collect()
+    };
+    for directory in given {
+        let within = within(root, directory).ok_or_else(|| written_outside(tool, manifest))?;
+        places.push(crate::Output::required(format!("{within}/")));
+    }
+    let mut kept: Vec<crate::Output> = Vec::new();
+    for place in places {
+        let holds = |outer: &crate::Output, inner: &crate::Output| {
+            outer.path == inner.path
+                || (outer.path.ends_with('/') && inner.path.starts_with(outer.path.as_str()))
+        };
+        if let Some(outer) = kept.iter_mut().find(|outer| holds(outer, &place)) {
+            outer.optional &= place.optional;
+            continue;
+        }
+        let required = !place.optional
+            || kept
+                .iter()
+                .any(|inner| holds(&place, inner) && !inner.optional);
+        kept.retain(|inner| !holds(&place, inner));
+        kept.push(if required {
+            crate::Output::required(place.path)
+        } else {
+            crate::Output::optional(place.path)
+        });
+    }
+    Ok(kept)
+}
+
+/// The refusal, by name (`build-arguments-not-served`), of a build that
+/// gives `tool` an option (`option`, as the build writes its name) whose
+/// effect on what it writes no configuration and no path says: said of
+/// the package's `manifest`, with `help` saying what to write instead.
+pub fn unread_option(manifest: &str, (tool, option): (&str, &str), help: &str) -> Error {
+    not_served(
+        "build-arguments",
+        manifest,
+        format!("the build script gives {tool} {option}, which changes what it writes as only running it says"),
+        help,
+    )
+}
+
 /// The compile of a package that runs `command`, observed, leaving
 /// `written`: what the tool writes, as its evaluation said ([`written`]).
 pub fn compile(
@@ -630,17 +697,25 @@ pub fn compile(
 
 /// The Plan of a package an [`evaluation`] covers: its compile, running
 /// `command` and leaving where the evaluation said `tool` writes
-/// ([`compile`]), and none where it said the tool builds nothing; the
+/// ([`compile`]), and where the build gives it an option that says so
+/// (`given`, [`moved`]), and none where neither says the tool writes
+/// anything; the
 /// whole of what it requires, its own installation; and nothing it
 /// provides.
 pub fn planned(
     repo: &crate::Repository,
     root: &str,
-    (package, tool): (&Package, &str),
+    (package, tool, given): (&Package, &str, &[&str]),
     evaluations: &[crate::Evaluation],
     command: crate::Command,
 ) -> Result<crate::Plan, Error> {
-    let written = written(repo, root, evaluations, tool)?;
+    let manifest = crate::repository::join(root, "package.json");
+    let written = moved(
+        root,
+        (&manifest, tool),
+        given,
+        written(repo, root, evaluations, tool)?,
+    )?;
     let actions = if written.is_empty() {
         Vec::new()
     } else {
@@ -952,40 +1027,6 @@ impl Package {
             }
         }
         Ok(())
-    }
-
-    /// The command of the package's build script that runs `program`, as
-    /// [`script::commands`] reads it, where the script names `program`
-    /// ([`script::mentions`]); none where it has no build script or names
-    /// no `program`. One that names it and is not one command of it,
-    /// through whatever wraps it (`tsdown && cp`, `tsdown | tee`), is
-    /// refused by name (`build-script-not-served`), since what it runs
-    /// beside it may write what nothing keeps, and so is a hook npm runs
-    /// around it ([`Package::unhooked`]); `help` says what to write.
-    pub fn build_command(
-        &self,
-        manifest: &str,
-        program: &str,
-        help: &str,
-    ) -> Result<Option<script::Run>, Error> {
-        let Some(build) = self.scripts.get("build") else {
-            return Ok(None);
-        };
-        if !script::mentions(build, program) {
-            return Ok(None);
-        }
-        let refused = |message: String| Err(not_served("build-script", manifest, message, help));
-        let mut commands = match script::commands(build) {
-            Ok(commands) => commands,
-            Err(why) => return refused(format!("the build script holds {why}")),
-        };
-        if commands.len() != 1 || commands[0].program != program {
-            return refused(format!(
-                "the build script is more than one {program} command"
-            ));
-        }
-        self.unhooked(manifest, "build", help)?;
-        Ok(commands.pop())
     }
 
     /// A dependency declared directly by the native package manifest.
