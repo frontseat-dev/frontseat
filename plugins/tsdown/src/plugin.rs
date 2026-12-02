@@ -41,10 +41,13 @@ const HELP: &str = "Say in tsdown's configuration what tsdown builds and where, 
 const OUT_DIR: [&str; 3] = ["-d", "--out-dir", "--outDir"];
 
 /// The options of tsdown's command line that change what it writes as no
-/// path says (`tsdown/src/cli.ts`, 0.23.7): another configuration or
-/// none, another directory to work in, Vite's configuration, a
-/// workspace's packages, an executable, and the exports it writes over
-/// the package.json. A build that gives one is refused by name.
+/// path says (`src/cli.ts` at v0.23.7, aa416ad5, the version the specs
+/// pin): another configuration or none, another directory to work in
+/// (`--cwd`, which the command line declares not but takes, as it takes
+/// every option it does not know, into the configuration), Vite's
+/// configuration, a workspace's packages, an executable, and the exports
+/// it writes over the package.json. A build that gives one is refused by
+/// name.
 const UNREAD: [&str; 13] = [
     "-c",
     "--config",

@@ -653,11 +653,6 @@ const SharedFilesAtMost = 1 << 20
 // digits and "._~+@-/".
 var pieceName = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*/[A-Za-z0-9._~+@/-]+$`)
 
-// checkNamed holds a project's action to its name: a kind, lower-case
-// [a-z0-9-]; or a kind, a slash and what piece of that kind it is, a
-// plain path written one way. The host reads nothing more of a name but
-// that "test/" names a piece of the project's tests, and only a test is
-// named so.
 // checkRefused holds an action its plugin refuses (Action.refusal) to
 // being one a run is asked for, saying its name, its kind and why, and
 // nothing else, why held to the rules of a call's failure (readError).
@@ -677,6 +672,11 @@ func checkRefused(plugin string, action *pluginv1.Action) error {
 	return nil
 }
 
+// checkNamed holds a project's action to its name: a kind, lower-case
+// [a-z0-9-]; or a kind, a slash and what piece of that kind it is, a
+// plain path written one way. The host reads nothing more of a name but
+// that "test/" names a piece of the project's tests, and only a test is
+// named so.
 func checkNamed(action *pluginv1.Action) error {
 	n := action.GetName()
 	kind, piece, pieced := strings.Cut(n, "/")
