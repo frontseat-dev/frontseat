@@ -451,6 +451,24 @@ mod tests {
             assert!(sources(install).contains(&file), "{file} in {install:?}");
             assert!(!sources(fetch).contains(&file), "{file} in {fetch:?}");
         }
+        // Hatch's table of license files is read as its paths and globs,
+        // a name is a name and not a pattern, and a license of SPDX's is
+        // no file.
+        let tabled = lib("version = \"0.1.0\"\nreadme = \"../../READ[ME].md\"\nlicense = \"MIT\"\nlicense-files = { paths = [\"../../COPYING\"], globs = [\"../../AUTHORS*\"] }\n");
+        let projects = analyzed(tabled, &["py"]).projects();
+        let installed = sources(fetch_and_install(&projects[0]).1);
+        for file in ["READ\\[ME\\].md", "COPYING", "AUTHORS*"] {
+            assert!(installed.contains(&file), "{file} in {installed:?}");
+        }
+        assert!(!installed.contains(&"packages/lib/MIT"), "{installed:?}");
+        // A readme that is the workspace's root or a directory is refused.
+        for readme in ["../..", "../../docs/"] {
+            analyzed(
+                lib(&format!("version = \"0.1.0\"\nreadme = \"{readme}\"\n")),
+                &["py"],
+            )
+            .refused("invalid-manifest");
+        }
         let own = lib(
             "version = \"0.1.0\"\nreadme = \"README.md\"\nlicense = { file = \"./LICENSE\" }\n",
         );
@@ -470,6 +488,14 @@ mod tests {
         ] {
             analyzed(backend(scm), &["py"]).refused("version-control-not-served");
         }
+        // pdm-backend reads it from version control where its version's
+        // source says so; the control: a version pdm-backend reads from a
+        // file.
+        let pdm = |source: &str| {
+            lib(&format!("dynamic = [\"version\"]\n\n[build-system]\nrequires = [\"pdm-backend\"]\nbuild-backend = \"pdm.backend\"\n\n[tool.pdm.version]\nsource = \"{source}\"\n"))
+        };
+        analyzed(pdm("scm"), &["py"]).refused("version-control-not-served");
+        analyzed(pdm("file"), &["py"]).answered();
         analyzed(backend("\"hatchling\""), &["py"]).answered();
     }
 
