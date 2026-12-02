@@ -112,12 +112,43 @@ fn directory_base(
     if !base.within {
         return Ok(());
     }
-    let beneath = format!("{}/", base.path);
-    let held = repo.glob("", &[&format!("{}/**", literal(&base.path))])?;
-    if !held.iter().any(|file| file.starts_with(&beneath)) {
+    let held = listed(repo, &[base])?;
+    if held_at(&held, &base.path) != Some(Held::Beneath) {
         return Ok(());
     }
     Err(build_file::directory_base(manifest, base.line))
+}
+
+/// How the checkout holds a path: a file at it, or files beneath it, a
+/// directory.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Held {
+    At,
+    Beneath,
+}
+
+/// What the checkout lists at or beneath each path the build file reads.
+fn listed(repo: &Repository, reads: &[&build_file::Read]) -> Result<Vec<String>, Error> {
+    let patterns: Vec<String> = reads
+        .iter()
+        .map(|read| format!("{}/**", literal(&read.path)))
+        .collect();
+    let patterns: Vec<&str> = patterns.iter().map(String::as_str).collect();
+    repo.glob("", &patterns)
+}
+
+/// How what the checkout lists (`listed`) holds a path, if it does.
+fn held_at(held: &[String], path: &str) -> Option<Held> {
+    let beneath = format!("{path}/");
+    held.iter().find_map(|file| {
+        if file == path {
+            Some(Held::At)
+        } else if file.starts_with(&beneath) {
+            Some(Held::Beneath)
+        } else {
+            None
+        }
+    })
 }
 
 /// The paths beside the image's directory that it reads: each what
@@ -134,16 +165,11 @@ fn given<'a>(
     if beside.is_empty() {
         return Ok(beside);
     }
-    let patterns: Vec<String> = beside
+    let held = listed(repo, &beside)?;
+    if let Some(read) = beside
         .iter()
-        .map(|read| format!("{}/**", literal(&read.path)))
-        .collect();
-    let patterns: Vec<&str> = patterns.iter().map(String::as_str).collect();
-    let held = repo.glob("", &patterns)?;
-    if let Some(read) = beside.iter().find(|read| {
-        held.iter()
-            .any(|file| file == &read.path || file.starts_with(&format!("{}/", read.path)))
-    }) {
+        .find(|read| held_at(&held, &read.path).is_some())
+    {
         return Err(Error::not_served(
             "path-outside-project",
             format!(

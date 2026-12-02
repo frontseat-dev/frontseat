@@ -75,8 +75,14 @@ pub(crate) enum Base {
     /// A tarball, `tar://`.
     Tarball(Read),
     /// An image of a registry, named by its digest, pulled for the
-    /// platform gib builds for.
-    Registry { reference: String, platform: String },
+    /// platform gib builds for; the line it is named on, and whether its
+    /// digest is one crane reads only from a version on (`LATER_DIGEST`).
+    Registry {
+        reference: String,
+        platform: String,
+        line: i32,
+        later: bool,
+    },
 }
 
 /// A build file as its build reads it: what its image starts from, and
@@ -270,13 +276,15 @@ fn base(
             "invalid-base",
             path,
             format!("the build file's {IMAGE} names a digest crane does not read"),
-            "Name the digest as sha256:<64 hexadecimal digits>, sha384:<96> or sha512:<128>, as `crane digest <image>` says it.",
+            format!("Name the digest as sha256:<64 hexadecimal digits>, or, with crane {LATER_DIGEST} or later, sha384:<96> or sha512:<128>, as `crane digest <image>` says it."),
         )
         .at_line(path, line));
     }
     Ok(Base::Registry {
         reference: reference.into(),
         platform,
+        line,
+        later: !reference.contains("@sha256:"),
     })
 }
 
@@ -302,10 +310,15 @@ fn word(written: &str) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
 }
 
+/// The first crane that reads a digest of sha384 or sha512: before it,
+/// go-containerregistry's `pkg/name/digest.go` takes sha256 alone.
+pub(crate) const LATER_DIGEST: &str = "0.22.1";
+
 /// Whether a reference names its image by a digest crane reads: sha256,
-/// sha384 or sha512, in lowercase hexadecimal, the algorithms of go-digest
-/// v1.0.0 that go-containerregistry's `name.NewDigest` validates with,
-/// each of a hash it links (crypto/sha256, crypto/sha512).
+/// in every crane, and sha384 or sha512 from crane 0.22.1 on, in
+/// lowercase hexadecimal: the algorithms of go-digest v1.0.0 that
+/// go-containerregistry's `name.NewDigest` validates with from then, each
+/// of a hash it links (crypto/sha256, crypto/sha512).
 fn pinned(reference: &str) -> bool {
     reference
         .rsplit_once('@')

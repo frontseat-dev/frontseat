@@ -55,8 +55,9 @@ file's text.
 ### A base of a registry
 
 A base image of a registry is named by its digest
-(`<image>@sha256:<digest>`, or `sha384` or `sha512`, as crane reads it), so that it is the
-same bytes every time. A fetch,
+(`<image>@sha256:<digest>`, or, with crane 0.22.1 or later, `sha384` or
+`sha512`), so that it is the same bytes every time; a repository that pins
+an older crane is refused a base of those (`old-crane`). A fetch,
 `fetch/base`, the one action of the image that reaches the network, runs
 
 ```
@@ -72,14 +73,11 @@ bytes, whether it pulled them or was given them. Only public images are
 pulled: no credential is given to the fetch. A worker that pulls one reaches
 the registry's hosts only where the grid lets its egress slots reach them:
 the local stack's reach Docker Hub, ghcr.io, quay.io, cgr.dev and gcr.io,
-each by the hosts it was seen to serve from here (a spec pulls from Docker
-Hub; the others' hosts are held to the egress list by
-`stack/local/egress_test.go`, and pulled by no test, since a pull from them
-rests on their hosts and how they serve, which change); a base of another
-registry fails its fetch there, unreached. registry.k8s.io is not reached:
-it sends each client to the hosts of the region that answers it, one of
-22 of Artifact Registry's or, from inside AWS, one of 31 S3 buckets, which
-its own deployment says (kubernetes/k8s.io,
+each by the hosts it was seen to serve from here (Not held, below); a base
+of another registry fails its fetch there, unreached. registry.k8s.io is not
+reached: it sends each client to the hosts of the region that answers it,
+one of 22 of Artifact Registry's or, from inside AWS, one of 31 S3 buckets,
+which its own deployment says (kubernetes/k8s.io,
 `infra/gcp/terraform/modules/oci-proxy`) and changes.
 
 ### What another image leaves
@@ -140,9 +138,13 @@ None: nothing a catalog file says reaches the plugin.
   The refusal says how to pin it.
 - A base image from a Docker daemon (`docker://`, `docker-base-not-served`).
 - A base whose name is not written as an image's is, or whose digest crane
-  does not read (`invalid-base`), and a platform whose `os` or `architecture` is missing or no word of lowercase
-  letters and digits (`invalid-platform`): each reaches crane's command
-  line only in a form it reads as one.
+  does not read (`invalid-base`), and a platform whose `os` or
+  `architecture` is missing or no word of lowercase letters and digits
+  (`invalid-platform`): each reaches crane's command line only in a form it
+  reads as one.
+- A base of a sha384 or sha512 digest where the repository pins a crane
+  older than 0.22.1, which reads sha256 alone (`old-crane`): the refusal
+  says the version needed.
 - A parameter of no default (`${name}`, `unfilled-parameter`), which gib
   fills from its command line alone, and which no build gives it.
 - A path that is absolute, that climbs after it descends (`a/../b`), or that
@@ -194,3 +196,7 @@ never what is written there.
   the hosts it lists: a registry may move its storage, and only Docker Hub is
   pulled from by a spec. The others' hosts are held to the list alone
   (`stack/local/egress_test.go`).
+- That a base is no directory, where the checkout lists nothing beneath it:
+  `directory-base` refuses a directory the checkout lists files beneath, and
+  one that holds only hidden or ignored files, or nothing, is taken for a
+  tarball and fails on the worker, where gib finds none.
