@@ -328,6 +328,19 @@ func TestANameFindsItsEntityInAnyNamespaceAndAnAmbiguousNameIsRefused(t *testing
 	if err == nil || !strings.Contains(err.Error(), "component:frontseat/greet") || !strings.Contains(err.Error(), "component:other/greet") {
 		t.Errorf("a name two namespaces hold: %v, want it refused naming both", err)
 	}
+	// What query and a release print of an entity points at it, as it
+	// is printed: never at a path.
+	var held []entity.Ref
+	for _, each := range entities {
+		held = append(held, each.Ref)
+	}
+	for _, printed := range []string{held[0].Short(), held[0].Among(held), held[1].Short(), held[1].Among(held)} {
+		want := "//platform/gateway:go.lint"
+		if strings.Contains(printed, "greet") {
+			want = "//services/greet:go.lint"
+		}
+		pointsAt(t, actions, entities, "an entity as it is printed", []string{printed}, []string{"lint"}, want)
+	}
 }
 
 // The pieces of one kind of a project are asked for and pointed at
