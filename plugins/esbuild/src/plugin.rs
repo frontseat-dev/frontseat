@@ -33,7 +33,7 @@ fn written(root: &str, manifest: &str, build: &Build) -> Result<Vec<Output>, Err
         javascript::within(root, relative)
             .ok_or_else(|| javascript::written_outside("esbuild", manifest))
     };
-    let paths = |name: &str| build.paths(&[name], false, (manifest, "esbuild"));
+    let paths = |name: &str| build.paths(("esbuild", &[name], false), (manifest, "esbuild"));
     let outdirs = paths("--outdir")?;
     let outfiles = paths("--outfile")?;
     if outdirs.is_empty() && outfiles.is_empty() {
@@ -119,7 +119,7 @@ fn actions(_repo: &Repository, root: &str, package: &Package) -> Result<Vec<Acti
     let Some(build) = Build::of(package).filter(|build| build.runs("esbuild")) else {
         return Ok(Vec::new());
     };
-    if build.watches() || build.gives(&["--servedir"]).is_some() {
+    if build.watches("esbuild") || build.gives("esbuild", &["--servedir"]).is_some() {
         return Err(javascript::not_served(
             "watch",
             &manifest,
@@ -280,6 +280,9 @@ mod tests {
         let context = plugin.context(Profile::Development);
         let analyze = |files: Files| plugin.analyze(&TestHost::new(files), &context, &["app"]);
         analyze(package("esbuild a.ts --outdir=dist")).answered();
+        // What another command gives another tool is no option of
+        // esbuild's.
+        analyze(package("nodemon --watch src && esbuild a.ts --outdir=dist")).answered();
         for (script, reason) in [
             ("esbuild a.ts --outdir=$OUT", "build-arguments-not-served"),
             ("esbuild a.ts > dist/out.js", "output-not-served"),

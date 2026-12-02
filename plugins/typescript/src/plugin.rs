@@ -175,7 +175,7 @@ fn actions(repo: &Repository, root: &str, package: &Package) -> Result<Vec<Actio
     let Some(build) = Build::of(package).filter(|build| build.runs("tsc")) else {
         return Ok(Vec::new());
     };
-    if build.watches() {
+    if build.watches("tsc") {
         return Err(javascript::not_served(
             "watch",
             &manifest,

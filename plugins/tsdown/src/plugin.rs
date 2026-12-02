@@ -75,7 +75,7 @@ fn plan(
     javascript::planned_by(
         repo,
         root,
-        (package, "tsdown", build.as_ref(), &OUT_DIR),
+        (package, ("tsdown", "tsdown"), build.as_ref(), &OUT_DIR),
         evaluations,
         javascript::exec("tsdown", Vec::<String>::new()),
     )
@@ -107,7 +107,7 @@ fn actions(repo: &Repository, root: &str, package: &Package) -> Result<Vec<Actio
     let manifest = join(root, "package.json");
     match Build::of(package).filter(|build| build.runs("tsdown")) {
         Some(build) => {
-            if build.watches() {
+            if build.watches("tsdown") {
                 return Err(javascript::not_served(
                     "watch",
                     &manifest,
@@ -115,7 +115,7 @@ fn actions(repo: &Repository, root: &str, package: &Package) -> Result<Vec<Actio
                     HELP,
                 ));
             }
-            if let Some(option) = build.gives(&UNREAD) {
+            if let Some(option) = build.gives("tsdown", &UNREAD) {
                 return Err(javascript::unread_option(
                     &manifest,
                     ("tsdown", option),
@@ -323,6 +323,17 @@ mod tests {
         }
         planned(built("tsdown -d ../lib"), r#"["/r/app/dist"]"#)
             .refused("output-outside-not-served");
+    }
+
+    /// What another command of the build gives another tool is no option
+    /// of tsdown's: `tsc -d && tsdown` writes where the configuration
+    /// says, and a watch of another tool's is no watch of tsdown's.
+    #[test]
+    fn what_another_command_gives_another_tool_is_not_tsdowns() {
+        for build in ["tsc -d && tsdown", "nodemon -w src && tsdown"] {
+            let planned = planned(built(build), r#"["/r/app/dist"]"#).answered();
+            assert_eq!(outputs(&planned), [("dist/".to_string(), false)], "{build}");
+        }
     }
 
     /// Where tsdown writes out of the package, out of the root every
