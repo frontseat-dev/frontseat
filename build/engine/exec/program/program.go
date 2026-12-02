@@ -197,6 +197,9 @@ func (b *Brought) Remove() {
 // as it is started, so what it does after is its own to the end.
 var grace, drain = 10 * time.Second, 2 * time.Second
 
+// pipe makes a pipe a program's output is read through.
+var pipe = os.Pipe
+
 // Running is a program that was started.
 type Running struct {
 	command *exec.Cmd
@@ -217,7 +220,8 @@ type Running struct {
 // said in parts, as Lines gives them, each but the last continuing; a
 // line said is printed's only during the call. The
 // program is the leader of a group of its own, so that what it starts
-// ends with it.
+// ends with it. What was brought is removed where it could not be
+// started, as it is once it has ended.
 func (b *Brought) Start(arguments []string, printed func(stderr bool, line []byte, continues bool)) (*Running, error) {
 	command := exec.Command(b.program, append(slices.Clone(b.arguments), arguments...)...)
 	command.Dir, command.Env = b.directory, b.environment
@@ -227,12 +231,13 @@ func (b *Brought) Start(arguments []string, printed func(stderr bool, line []byt
 	// pipe does not keep it from being seen to have ended.
 	var pipes [2]struct{ read, write *os.File }
 	for i := range pipes {
-		read, write, err := os.Pipe()
+		read, write, err := pipe()
 		if err != nil {
 			for _, made := range pipes[:i] {
 				made.read.Close()
 				made.write.Close()
 			}
+			b.Remove()
 			return nil, err
 		}
 		pipes[i].read, pipes[i].write = read, write
