@@ -81,16 +81,26 @@ func Resolve(actions []Action) error {
 	for i, action := range actions {
 		label := action.Label
 		named[name{label.Path, label.Plugin, label.Name}] = i
+		// An action several plugins declared is each one's.
+		for _, as := range action.Also {
+			named[name{as.Path, as.Plugin, as.Name}] = i
+		}
 		for _, declared := range action.Declared.GetOutputs() {
 			// By where it sits, so that a file and a directory of one
 			// name are one place. By whichever plugin, for a catalog
 			// file; and by its own plugin, shared or not, for a plugin,
-			// which names no other's.
+			// which names no other's: each plugin's whose it is.
 			place := strings.TrimSuffix(declared.GetPath(), "/")
 			for _, key := range [2]output{
 				{path: label.Path, output: place},
 				{path: label.Path, output: place, plugin: label.Plugin, own: true, shared: action.IsShared()},
 			} {
+				had := leaves[key]
+				had.add(i)
+				leaves[key] = had
+			}
+			for _, as := range action.Also {
+				key := output{path: label.Path, output: place, plugin: as.Plugin, own: true, shared: action.IsShared()}
 				had := leaves[key]
 				had.add(i)
 				leaves[key] = had

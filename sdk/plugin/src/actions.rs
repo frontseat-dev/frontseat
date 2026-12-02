@@ -72,6 +72,25 @@ impl Action {
         }
     }
 
+    /// The action of a name and kind that `plugin` knows is the
+    /// project's and cannot serve, saying why as a call's failure says it:
+    /// a run asked for it ends it errored, saying `why`, and runs the rest.
+    /// It says nothing more, which the host holds it to.
+    #[must_use]
+    pub fn refused(
+        name: impl Into<String>,
+        kind: ActionKind,
+        plugin: &str,
+        why: crate::Error,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            kind: Some(kind),
+            refusal: Some(why.into_status(plugin)),
+            ..Default::default()
+        }
+    }
+
     /// The same action, run with a tool the repository pins.
     #[must_use]
     pub fn tool(mut self, tool: impl Into<String>) -> Self {

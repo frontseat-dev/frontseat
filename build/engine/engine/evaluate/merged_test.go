@@ -1,0 +1,98 @@
+package evaluate
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/frontseat-dev/frontseat/build/engine/engine/plan"
+	"github.com/frontseat-dev/frontseat/build/engine/model"
+	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
+)
+
+// compileOf is the compile a plugin declares of the package at web,
+// running arguments and leaving outputs, each "path" or "path?" where it
+// is optional.
+func compileOf(plugin string, arguments []string, input string, outputs ...string) plan.Action {
+	declared := &pluginv1.Action{
+		Name:    "compile",
+		Command: &pluginv1.Command{Arguments: arguments},
+		Inputs:  []*pluginv1.Input{{Kind: &pluginv1.Input_Source{Source: input}}},
+		Tools:   []string{plugin + "-tool"},
+		Kind:    &pluginv1.Action_Build{Build: &pluginv1.Build{}},
+	}
+	for _, output := range outputs {
+		optional := output[len(output)-1] == '?'
+		if optional {
+			output = output[:len(output)-1]
+		}
+		declared.Outputs = append(declared.Outputs, &pluginv1.Output{Path: output, Optional: optional})
+	}
+	return plan.Action{
+		Label:       model.Label{Path: "repo/web", Plugin: plugin, Name: "compile"},
+		Repository:  "repo",
+		ProjectRoot: "web",
+		Declared:    declared,
+	}
+}
+
+// The compiles plugins each declare of one project running one command,
+// `npm run build`, are one action: the first plugin's by name, answering
+// to the other's label too, reading and running with what either does
+// and leaving what either leaves, a place beneath another kept by that
+// one and required where either is; what was handed of the other is the
+// one's. Refused by name, naming both: the same command with another
+// environment, and a place one leaves as a file and the other as a
+// directory. The controls: two other commands stay two actions, and so
+// does one command of two projects.
+func TestOneCommandThatPluginsDeclareOfAProjectIsOneAction(t *testing.T) {
+	build := []string{"npm", "run", "build", "--"}
+	vite := compileOf("vite", build, "src/**", "dist/?")
+	tsc := compileOf("typescript", build, "tsconfig.json", "dist/types/", "dist/?")
+	reader := compileOf("typescript", []string{"tsc"}, "x", "lib/")
+	reader.Label.Path, reader.ProjectRoot = "repo/app", "app"
+	reader.Handed = []plan.Handed{{Repository: "repo", Root: "web", Artifacts: []plan.Read{{From: tsc.Label, Output: "dist"}}}}
+	out := Evaluation{Actions: []plan.Action{vite, tsc, reader}}
+	if err := merged(&out); err != nil {
+		t.Fatalf("refused: %v", err)
+	}
+	if len(out.Actions) != 2 {
+		t.Fatalf("actions = %v, want the compile and its reader", labels(out.Actions))
+	}
+	one := out.Actions[0]
+	if one.Label != tsc.Label || !slices.Equal(one.Also, []model.Label{vite.Label}) {
+		t.Errorf("the compile is %s, also %v: want typescript's, answering to vite's", one.Label, one.Also)
+	}
+	if got := one.Declared.GetOutputs(); len(got) != 1 || got[0].GetPath() != "dist/" || got[0].GetOptional() {
+		t.Errorf("it leaves %v, want dist/, required as dist/types/ is beneath it", got)
+	}
+	if len(one.Declared.GetInputs()) != 2 || !slices.Equal(one.Declared.GetTools(), []string{"typescript-tool", "vite-tool"}) {
+		t.Errorf("it reads %v with %v, want what either reads, with either's tools", one.Declared.GetInputs(), one.Declared.GetTools())
+	}
+	if from := out.Actions[1].Handed[0].Artifacts[0].From; from != one.Label {
+		t.Errorf("what was handed of the other is %s's, want the one's", from)
+	}
+	if vite.Declared.GetOutputs()[0].GetPath() != "dist/" || len(tsc.Declared.GetOutputs()) != 2 {
+		t.Errorf("what the plugins declared was changed")
+	}
+
+	otherwise := compileOf("vite", build, "src/**", "dist/")
+	otherwise.Declared.Command.Environment = map[string]string{"NODE_ENV": "production"}
+	file := compileOf("vite", build, "src/**", "dist")
+	elsewhere := compileOf("typescript", build, "x", "dist/")
+	elsewhere.Label.Path, elsewhere.ProjectRoot = "repo/app", "app"
+	for name, c := range map[string]struct {
+		actions []plan.Action
+		says    string
+	}{
+		"another environment":         {[]plan.Action{otherwise, compileOf("typescript", build, "x", "dist/")}, "//repo/web:typescript.compile and //repo/web:vite.compile run the same command, \"npm run build --\", with another environment"},
+		"a file where a directory is": {[]plan.Action{file, compileOf("typescript", build, "x", "dist/")}, "dist left as a file by one and as a directory by the other"},
+		"the control: other commands": {[]plan.Action{compileOf("vite", []string{"vite", "build"}, "x", "dist/"), compileOf("typescript", []string{"tsc", "-b"}, "x", "dist/")}, ""},
+		"the control: other projects": {[]plan.Action{compileOf("vite", build, "x", "dist/"), elsewhere}, ""},
+	} {
+		out := Evaluation{Actions: c.actions}
+		err := merged(&out)
+		if answeredAs(t, name, err, c.says) && c.says == "" && len(out.Actions) != len(c.actions) {
+			t.Errorf("%s: actions = %v, want each its own", name, labels(out.Actions))
+		}
+	}
+}

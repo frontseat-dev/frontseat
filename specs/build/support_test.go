@@ -389,17 +389,21 @@ func (spec *scenario) yarnWorkspace(plugins, fixture, directory string) *Workspa
 // npmWorkspace is a workspace pinned with Node, listing the plugins
 // named, that holds what testdata/<fixture> holds at its root, byte for
 // byte: a JavaScript package installed by npm, whose tools come from its
-// own lock. Its daemon loads the plugin the fixture is named for beside
-// those every daemon of a test loads.
-func (spec *scenario) npmWorkspace(plugins, fixture string) *Workspace {
+// own lock. Its daemon loads the plugin the fixture is named for, and
+// those named beside, beside those every daemon of a test loads.
+func (spec *scenario) npmWorkspace(plugins, fixture string, beside ...string) *Workspace {
 	spec.Helper()
 	root := spec.TB.TempDir()
 	testpins.Node(spec.TB, root)
-	module, err := testmodule.Plugin(fixture)
-	spec.Expect(err).NotTo(HaveOccurred())
+	var modules [][]byte
+	for _, name := range append([]string{fixture}, beside...) {
+		module, err := testmodule.Plugin(name)
+		spec.Expect(err).NotTo(HaveOccurred())
+		modules = append(modules, module)
+	}
 	spec.Expect(os.WriteFile(filepath.Join(root, "frontseat.yaml"), []byte("plugins: {"+plugins+"}\n"), 0o644)).To(Succeed())
 	spec.copied(filepath.Join("testdata", fixture), root)
-	return &Workspace{scenario: spec, directory: root, at: buildtest.MountedWith(spec.TB, root, buildtest.Options{Plugins: [][]byte{module}})}
+	return &Workspace{scenario: spec, directory: root, at: buildtest.MountedWith(spec.TB, root, buildtest.Options{Plugins: modules})}
 }
 
 // copied copies a fixture of this package's testdata into a directory,

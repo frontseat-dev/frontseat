@@ -503,6 +503,12 @@ func checkProject(plugin, root string, project *pluginv1.Project, found map[stri
 			}
 			tested[pieced] = action.GetName()
 		}
+		if action.GetRefusal() != nil {
+			if err := checkRefused(plugin, action); err != nil {
+				return wrong("%v", err)
+			}
+			continue
+		}
 		if err := checkDirectory(action); err != nil {
 			return wrong("%v", err)
 		}
@@ -652,6 +658,25 @@ var pieceName = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*/[A-Za-z0-9._~+@/-]+$
 // plain path written one way. The host reads nothing more of a name but
 // that "test/" names a piece of the project's tests, and only a test is
 // named so.
+// checkRefused holds an action its plugin refuses (Action.refusal) to
+// being one a run is asked for, saying its name, its kind and why, and
+// nothing else, why held to the rules of a call's failure (readError).
+func checkRefused(plugin string, action *pluginv1.Action) error {
+	switch action.GetKind().(type) {
+	case *pluginv1.Action_Build, *pluginv1.Action_Test, *pluginv1.Action_Check, *pluginv1.Action_Package:
+	default:
+		return fmt.Errorf("the action %q is refused, and is no build, test, check or package: only what a run is asked for is refused", action.GetName())
+	}
+	said := &pluginv1.Action{Name: action.GetName(), Kind: action.GetKind(), Refusal: action.GetRefusal()}
+	if !proto.Equal(said, action) {
+		return fmt.Errorf("the action %q is refused and says more than its name, its kind and why: a refused action declares nothing", action.GetName())
+	}
+	if _, err := readError(plugin, action.GetRefusal()); err != nil {
+		return fmt.Errorf("the action %q is refused, and why is not said as a failure is: %w", action.GetName(), err)
+	}
+	return nil
+}
+
 func checkNamed(action *pluginv1.Action) error {
 	n := action.GetName()
 	kind, piece, pieced := strings.Cut(n, "/")
