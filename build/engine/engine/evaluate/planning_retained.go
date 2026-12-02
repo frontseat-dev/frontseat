@@ -36,9 +36,8 @@ type keptPlanning struct {
 }
 
 // planEvaluations plans every project of a kept evaluation that has an
-// evaluation, for a request: for a build, failing where an evaluation
-// fails (planned), and for a query of the whole graph, listing it
-// (listedAll).
+// evaluation, for a request (plannedReads): for a build, failing where
+// an evaluation fails, and for a query of the whole graph, listing it.
 // It gives what was kept for the same request where that still holds.
 func (p *retainedEngine) planEvaluations(ctx context.Context, src Source, result retainedResult, targets, only []string, build bool) (retainedResult, []plan.Action, bool, error) {
 	if p.grid == nil {

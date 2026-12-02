@@ -120,31 +120,19 @@ func covered(out Evaluation) error {
 	return nil
 }
 
-// planned evaluates every project with an evaluation, for a build, a run
-// of a program or a release, plans each from what its evaluations left
-// (Plan), and adds what each Plan answers to out: its actions, resolved
-// among the others, and what its project requires and provides, in place
-// of what Analyze said. A file the tool says it read that its evaluation
-// was not given, a path of the worker's in the answer, an evaluation
-// that failed or left more than EvaluatedAtMost, and a fifth round of
-// evaluations, each fail the plan by name. A workspace with no
-// evaluation is left as it is, at no cost.
-func planned(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers asking, out *Evaluation, evaluate Evaluator) error {
-	_, err := plannedReads(ctx, src, plugins, answers, out, evaluate, nil, false)
-	return err
-}
-
-// listedAll is planned, for a query of the whole graph: a project whose
-// evaluation failed is kept in out.Unplanned, by its path, with why, and
-// the rest are answered.
-func listedAll(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers asking, out *Evaluation, evaluate Evaluator) error {
-	_, err := plannedReads(ctx, src, plugins, answers, out, evaluate, nil, true)
-	return err
-}
-
-// plannedReads is planned, or listedAll where it is listing, and says
-// what each Plan read of the repository, by which what was planned is
-// held to a later source.
+// plannedReads evaluates every project with an evaluation, for a build,
+// a run of a program or a release, plans each from what its evaluations
+// left (Plan), and adds what each Plan answers to out: its actions,
+// resolved among the others, and what its project requires and provides,
+// in place of what Analyze said. A file the tool says it read that its
+// evaluation was not given, a path of the worker's in the answer, an
+// evaluation that failed or left more than EvaluatedAtMost, and a fifth
+// round of evaluations, each fail the plan by name. A workspace with no
+// evaluation is left as it is, at no cost. Where it is listing, for a
+// query of the whole graph, a project whose evaluation failed is kept in
+// out.Unplanned, by its path, with why, and the rest are answered. It
+// says what each Plan read of the repository, by which what was planned
+// is held to a later source.
 func plannedReads(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers asking, out *Evaluation, evaluate Evaluator, universe *[]plan.Action, listing bool) (map[model.ProjectRef][]pluginhost.Read, error) {
 	if len(out.Evaluations) == 0 {
 		return nil, nil

@@ -41,7 +41,7 @@ type Evaluation struct {
 	// Evaluations are the actions that ask a project's own tool what the
 	// project is made of (pluginv1.Evaluate): no step of a build, but what
 	// runs, with what it reads of Actions, before its project is planned
-	// (planned).
+	// (plannedReads).
 	Evaluations []plan.Action
 	// Root is the one root every action of the grid runs at, as Plan is
 	// told it (Context.root).
@@ -290,7 +290,7 @@ func evaluate(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 		return out, err
 	}
 	built := assembly{profile: profile, pinned: pinned, tests: tests, started: started, catalog: catalogGraph}
-	// What a project's evaluations leave plans it (planned): the
+	// What a project's evaluations leave plans it (plannedReads): the
 	// evaluation as analysis left it is kept to be planned again from.
 	if out.planning != nil {
 		analyzed, kept := out.Clone(), built
