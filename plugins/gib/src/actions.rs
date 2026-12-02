@@ -105,8 +105,8 @@ pub(crate) fn image(
         return Err(Error::not_served(
             "read-tarball",
             format!(
-                "the build file reads {:?}, the tarball the image is written to",
-                read.path
+                "the build file's {} reads the tarball the image is written to",
+                read.field
             ),
         )
         .at_line(&manifest, read.line));

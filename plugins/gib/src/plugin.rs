@@ -94,8 +94,8 @@ fn given<'a>(
         return Err(Error::not_served(
             "path-outside-project",
             format!(
-                "the build file reads {:?}, a path of the checkout beside its directory, and an action is given no file of the checkout outside its project",
-                read.path
+                "the build file's {} reads a path of the checkout beside its directory, and an action is given no file of the checkout outside its project",
+                read.field
             ),
         )
         .at_line(manifest, read.line));
