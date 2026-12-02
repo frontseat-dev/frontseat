@@ -256,3 +256,18 @@ func TestATunnelRefusedByNameIsReadByItsReason(t *testing.T) {
 		}
 	}
 }
+
+// A workspace's lifetime is carried whatever it is but zero, which asks
+// for one kept until it is ended: a negative one is the control plane's
+// to refuse, and never taken for none.
+func TestALifetimeIsCarriedUnlessItIsZero(t *testing.T) {
+	for lifetime, carried := range map[time.Duration]bool{0: false, time.Hour: true, -time.Hour: true} {
+		spec, err := WorkspaceSpec{Lifetime: lifetime}.proto()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := spec.GetLifetime(); (got != nil) != carried || carried && got.AsDuration() != lifetime {
+			t.Errorf("a lifetime of %v is carried as %v", lifetime, got)
+		}
+	}
+}

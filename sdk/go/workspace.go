@@ -56,7 +56,8 @@ type WorkspaceSpec struct {
 	AuthorizedKey string
 	// Lifetime is how long it lasts from when it was made, however much
 	// it is used, after which the control plane ends it; zero for one
-	// kept until it is ended.
+	// kept until it is ended. One less than zero is refused.
+
 	Lifetime time.Duration
 }
 
@@ -102,7 +103,7 @@ func (s WorkspaceSpec) proto() (*workspacev1.WorkspaceSpec, error) {
 	if s.Author != (Author{}) {
 		spec.Author = &workspacev1.Author{Name: s.Author.Name, Email: s.Author.Email}
 	}
-	if s.Lifetime > 0 {
+	if s.Lifetime != 0 {
 		spec.Lifetime = durationpb.New(s.Lifetime)
 	}
 	return spec, nil
