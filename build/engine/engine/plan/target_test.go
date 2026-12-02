@@ -350,14 +350,14 @@ func TestANameFindsItsEntityInAnyNamespaceAndAnAmbiguousNameIsRefused(t *testing
 // name; the control is each by its own label and name.
 func TestThePiecesOfAKindAreAskedForAndPointedAtTogether(t *testing.T) {
 	var actions []Action
-	for _, name := range []string{"compile", "package/greet-linux-amd64", "package/greet-darwin-arm64"} {
+	for _, name := range []string{"compile", "compile/examples", "package/greet-linux-amd64", "package/greet-darwin-arm64"} {
 		declared := &pluginv1.Action{Name: name, Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}}}
 		if strings.HasPrefix(name, "package/") {
 			declared.Kind = &pluginv1.Action_Package{Package: &pluginv1.Package{}}
 		}
 		actions = append(actions, Action{Label: model.Label{Path: "services/greet", Plugin: "go", Name: name}, Declared: declared})
 	}
-	actions = append(actions, Action{Label: model.Label{Path: "services/greet", Plugin: "cargo", Name: "wasm"}, Declared: &pluginv1.Action{Name: "wasm", Kind: &pluginv1.Action_Package{Package: &pluginv1.Package{}}}})
+	actions = append(actions, Action{Label: model.Label{Path: "services/greet", Plugin: "bundler", Name: "wasm"}, Declared: &pluginv1.Action{Name: "wasm", Kind: &pluginv1.Action_Package{Package: &pluginv1.Package{}}}})
 	// Pieces of any kind are asked for and pointed at by it, whichever
 	// plugin declared them, as a package's and a test's are.
 	for _, name := range []string{"generate/sdk", "generate/lib"} {
@@ -371,7 +371,9 @@ func TestThePiecesOfAKindAreAskedForAndPointedAtTogether(t *testing.T) {
 		{"asked for by package", nil, []string{"package"}, "//services/greet:go.package/greet-linux-amd64 //services/greet:go.package/greet-darwin-arm64"},
 		{"pointed at by the label a package would have", []string{"//services/greet:go.package"}, nil, "//services/greet:go.package/greet-linux-amd64 //services/greet:go.package/greet-darwin-arm64"},
 		{"control: one by its label", []string{"//services/greet:go.package/greet-linux-amd64"}, nil, "//services/greet:go.package/greet-linux-amd64"},
-		{"control: a package its tool names is asked for by that name", nil, []string{"wasm"}, "//services/greet:cargo.wasm"},
+		{"control: a package its tool names is asked for by that name", nil, []string{"wasm"}, "//services/greet:bundler.wasm"},
+		{"the label of a kind an action is named whole is every action of it", []string{"//services/greet:go.compile"}, nil, "//services/greet:go.compile //services/greet:go.compile/examples"},
+		{"control: the label of a piece is it alone", []string{"//services/greet:go.compile/examples"}, nil, "//services/greet:go.compile/examples"},
 		{"pieces of another kind asked for by it", nil, []string{"generate"}, "//api:buf.generate/sdk //api:buf.generate/lib"},
 		{"pieces of another kind pointed at by its label", []string{"//api:buf.generate"}, nil, "//api:buf.generate/sdk //api:buf.generate/lib"},
 	} {

@@ -55,7 +55,7 @@ a registry the worker names), since only cargo fetches from those.
 |---|---|---|
 | `fetch/<name>@<version>` | the host downloads and unpacks the crate | shared fetch, one per crate of crates.io; hands on `~/.cargo/vendor/<name>-<version>/` and `~/.cargo/config.toml` |
 | `fetch` | `cargo fetch --locked` | fetch of the whole lock, where a crate comes from git or another registry; hands on `~/.cargo` |
-| `compile` | `cargo build --locked --offline`, `--release` in production | |
+| `compile` | `cargo build --locked --offline`, `--release` in production | named `compile/native` beside `compile/wasm32-wasip1-examples`, so that each is pointed at alone and `compile` is both |
 | `test` | `cargo test --locked --offline` | test |
 | `lint` | `cargo clippy --all-targets -- -D warnings` | check; findings `cargo/clippy` with file and line |
 | `format` | `cargo fmt -- --check` | check; findings `cargo/format`; fix `cargo fmt` over `**/*.rs` |
