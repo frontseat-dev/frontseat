@@ -1,6 +1,7 @@
 package pluginhost_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -12,7 +13,9 @@ import (
 
 func pytestSource() files {
 	source := uvSource()
-	source["app/uv.lock"] = uvLock + "\n[[package]]\nname = \"pytest\"\nversion = \"8.4.2\"\nsource = { registry = \"https://pypi.org/simple\" }\n"
+	// The root's dev group holds pytest, which uv installs by default.
+	dev := "    { name = \"lib\" },\n]\n\n[package.dev-dependencies]\ndev = [\n    { name = \"pytest\" },\n]\n"
+	source["app/uv.lock"] = strings.Replace(uvLock, "    { name = \"lib\" },\n]\n", dev, 1) + "\n[[package]]\nname = \"pytest\"\nversion = \"8.4.2\"\nsource = { registry = \"https://pypi.org/simple\" }\n"
 	return source
 }
 

@@ -14,8 +14,12 @@ plugins:
 ```
 
 A suite is a uv workspace, a `uv.lock` beside a `pyproject.toml`, whose
-lock locks pytest: a project of the workspace names it in a default
-dependency group, as uv writes it with `uv add --dev pytest`. The
+install installs pytest: a project of the workspace depends on it, or
+names it in a dependency group uv installs by default (`dev`, as `uv
+add --dev pytest` writes it, or those the root's `default-groups`
+names), or in an extra one of those asks for. pytest locked only for an
+extra nothing asks for, or for another group, is not installed, and is
+no suite. The
 inferred `//py:pytest.test` action runs, at the workspace's root,
 
 ```
