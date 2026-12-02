@@ -11,6 +11,9 @@ use serde::Deserialize;
 /// the grid's fetch reaches.
 pub(super) const PYPI: &str = "https://pypi.org/simple";
 
+/// Where PyPI serves the archives its index names.
+const FILES: &str = "https://files.pythonhosted.org/";
+
 const HELP: &str = "Lock every dependency with `uv lock`: packages of PyPI, each archive with its sha256, and the workspace's own projects beneath its root.";
 
 #[derive(Deserialize)]
@@ -129,6 +132,25 @@ pub(super) fn members(repo: &Repository, root: &str) -> Result<Option<Vec<Member
             }
         }
         let archives: Vec<&Archive> = package.sdist.iter().chain(&package.wheels).collect();
+        // PyPI serves every archive from its files' host over https; one
+        // elsewhere, or over another scheme, is fetched from where the
+        // lock names, which the fetch does not reach.
+        if archives.iter().any(|archive| {
+            archive
+                .url
+                .as_deref()
+                .is_some_and(|url| !url.starts_with(FILES))
+        }) {
+            return Err(Error::not_served(
+                "registry",
+                format!(
+                    "package {} is locked with an archive PyPI's files do not serve",
+                    package.name
+                ),
+            )
+            .at(&path)
+            .help(HELP));
+        }
         let checked = |archive: &&Archive| {
             archive.url.is_some()
                 && archive.hash.as_deref().is_some_and(|hash| {

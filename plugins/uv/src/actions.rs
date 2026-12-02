@@ -27,10 +27,11 @@ fn sync(offline: bool) -> Command {
 }
 
 /// What uv reads to sync the workspace at a root: its manifest and lock,
-/// the settings beside them that are there (`present`), and each project
-/// of the workspace: the whole directory of one uv builds, the manifest
-/// of one it does not.
-pub(super) fn read(present: &[String], members: &[Member]) -> Vec<Input> {
+/// the settings beside them that are there (`present`), each project of
+/// the workspace (the whole directory of one uv builds, the manifest of
+/// one it does not) and the files a built project's manifest names
+/// beyond its directory (`above`).
+pub(super) fn read(present: &[String], members: &[Member], above: &[String]) -> Vec<Input> {
     let mut read: Vec<String> = ["pyproject.toml", "uv.lock"]
         .into_iter()
         .map(String::from)
@@ -41,6 +42,11 @@ pub(super) fn read(present: &[String], members: &[Member]) -> Vec<Input> {
         let pattern = join(&member.directory, file);
         if !read.contains(&pattern) {
             read.push(pattern);
+        }
+    }
+    for file in above {
+        if !read.contains(file) {
+            read.push(file.clone());
         }
     }
     read.into_iter().map(Input::source).collect()
