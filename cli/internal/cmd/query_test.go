@@ -360,6 +360,40 @@ func TestQuerySaysWhereANameIsOfTwoEntities(t *testing.T) {
 	}
 }
 
+// What query prints of an entity is read again as that entity: one of a
+// namespace of its own is said with its kind, and not taken for a path
+// when it is pasted back, and a name two namespaces hold is said of
+// each in full. The control is an entity whose name is its own, said
+// by its name alone.
+func TestWhatQueryPrintsOfAnEntityIsReadAgainAsIt(t *testing.T) {
+	a := &ambiguous{}
+	ask := func(args ...string) (string, int, error) {
+		t.Helper()
+		return runAt(t, context.Background(), serving(t, func(api *connect.Server) {
+			buildv1alpha1connect.RegisterGraphServiceHandler(api, a)
+		}), args...)
+	}
+	listed, _, err := ask("query")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var said []string
+	for _, line := range strings.Split(listed, "\n") {
+		if strings.HasPrefix(line, "ledger") || strings.HasPrefix(line, "component:") {
+			said = append(said, strings.Fields(line)[0])
+		}
+	}
+	if strings.Join(said, " ") != "ledger component:default/money component:other/money" {
+		t.Fatalf("query printed\n%s\nwant each money said apart", listed)
+	}
+	for _, each := range said {
+		printed, code, err := ask("query", each)
+		if err != nil || code != 0 || !strings.HasPrefix(printed, each+"  ") {
+			t.Errorf("query %s, as query printed it: %d, %v, printing\n%s", each, code, err, printed)
+		}
+	}
+}
+
 // A build is followed to the event that says how it ended: events that
 // end before it are said to, and not taken for a build that passed.
 func TestABuildWhoseEventsEndBeforeItIsNoPass(t *testing.T) {

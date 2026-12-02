@@ -65,16 +65,50 @@ func TestAReferenceReadsBackAsItIsWritten(t *testing.T) {
 }
 
 // A reference is said on a line without what every component of the
-// default namespace has, and with whatever else tells it apart.
+// default namespace has, and with whatever else tells it apart; a
+// namespace is said with its kind, so that what is said is read again
+// as the entity and never as a path ("frontseat/gateway").
 func TestAReferenceIsSaidShortWithWhatTellsItApart(t *testing.T) {
 	for want, ref := range map[string]Ref{
-		"gateway":                   New("component", "default", "gateway"),
-		"system:gateway":            New("system", "default", "gateway"),
-		"frontseat/gateway":         New("component", "frontseat", "gateway"),
-		"api:frontseat/gateway-api": New("api", "frontseat", "gateway-api"),
+		"gateway":                     New("component", "default", "gateway"),
+		"system:gateway":              New("system", "default", "gateway"),
+		"component:frontseat/gateway": New("component", "frontseat", "gateway"),
+		"api:frontseat/gateway-api":   New("api", "frontseat", "gateway-api"),
 	} {
-		if got := ref.Short(); got != want {
+		got := ref.Short()
+		if got != want {
 			t.Errorf("%v is said %q, want %q", ref, got, want)
+		}
+		if read, err := ParsePattern(got); err != nil || !read.Matches(ref) {
+			t.Errorf("%v said %q reads back as %v, %v", ref, got, read, err)
+		}
+	}
+}
+
+// Among the entities a workspace holds, a reference is said as briefly
+// as it is found again alone: by its name, its kind and name, or in
+// full where its name is of two namespaces' entities.
+func TestAReferenceIsSaidAmongWhatIsHeldAsBrieflyAsItIsFoundAgain(t *testing.T) {
+	held := []Ref{
+		New("component", "frontseat", "cli"),
+		New("system", "frontseat", "cli"),
+		New("component", "default", "money"),
+		New("component", "other", "money"),
+	}
+	for want, ref := range map[string]Ref{
+		"cli":                     held[0],
+		"system:cli":              held[1],
+		"component:default/money": held[2],
+		"component:other/money":   held[3],
+		"component:other/gone":    New("component", "other", "gone"),
+	} {
+		got := ref.Among(held)
+		if got != want {
+			t.Errorf("%v is said %q among %v, want %q", ref, got, held, want)
+		}
+		read, err := ParsePattern(got)
+		if one, found, ferr := read.Find(append(held, ref)); err != nil || ferr != nil || !found || one != ref {
+			t.Errorf("%v said %q is found again as %v, %v, %v, %v", ref, got, one, found, err, ferr)
 		}
 	}
 }
