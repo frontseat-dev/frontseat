@@ -476,6 +476,16 @@ func (runner Runner) together(ctx context.Context, handed []schedule.Handed) (to
 		}
 		together[at] = merged
 	}
+	// The grid holds a place whole and puts nothing inside it: what is
+	// left within another place, and not held by it, is said by who left
+	// each, never left for the grid to refuse.
+	for at := range together {
+		for above := path.Dir(at); above != "." && above != "/"; above = path.Dir(above) {
+			if _, held := together[above]; held {
+				return nil, fmt.Sprintf("%s left %s, and what %s left is put within it at %s, inside a place held whole", origin[above], above, origin[at], at), nil
+			}
+		}
+	}
 	return together, "", nil
 }
 

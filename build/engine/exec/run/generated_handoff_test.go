@@ -175,3 +175,41 @@ func TestAClaimBeneathAModuleIsPlacedWhereItIsInTheModule(t *testing.T) {
 		t.Fatalf("handed %v", files)
 	}
 }
+
+// A generated source bound where its producer left it, beside the same
+// output read whole, is the same bytes at the same place: what is read
+// whole holds it, and the action is handed that alone. The control is
+// the binding placed elsewhere, handed beside it.
+func TestABindingPlacedWhereItsProducerLeftItIsHeldByTheOutputReadWhole(t *testing.T) {
+	producer := model.Label{Path: "api", Plugin: "buf", Name: "generate"}
+	generated := exec.Held{Digest: exec.Digest{Hash: "generated", Size: 1}}
+	out := exec.Held{Directory: true, Digest: exec.Digest{Hash: "tree", Size: 1}}
+	runner := Runner{Answers: &exec.Remembering{Executor: &listing{files: map[string]exec.Held{"pkg/a.pb.go": generated}}}}
+	claim := plan.GeneratedSource{ProjectRoot: "api", Directory: "api/out", Output: "out/", Producer: producer, Patterns: []string{"**/*.pb.go"}}
+	handed := []schedule.Handed{{From: producer, Left: map[string]exec.Held{"api/out": out}}}
+	tree := source.Tree{Paths: map[string]string{"": "."}}
+	for into, want := range map[string]map[string]exec.Held{
+		"out":   {"api/out": out},
+		"other": {"api/out": out, "api/other/pkg/a.pb.go": generated},
+	} {
+		action := plan.Action{ProjectRoot: "api", Needs: []model.Label{producer},
+			Reads:     []plan.Read{{From: producer, ProjectRoot: "api", Output: "out/"}},
+			Artifacts: []plan.ArtifactInput{{Source: claim, Into: into, Patterns: []string{"**/*.go"}, Generated: []pattern.Selection{{{"**/*.go"}}}}}}
+		got, err := runner.generated(t.Context(), tree, action, handed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		together, clash, err := runner.together(t.Context(), got)
+		if err != nil || clash != "" {
+			t.Fatalf("into %s: %s %v", into, clash, err)
+		}
+		if len(together) != len(want) {
+			t.Errorf("into %s: handed %v, want %v", into, together, want)
+		}
+		for at, held := range want {
+			if together[at] != held {
+				t.Errorf("into %s: %s is %v, want %v", into, at, together[at], held)
+			}
+		}
+	}
+}
