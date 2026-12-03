@@ -17,9 +17,9 @@ const yarnLock = "__metadata:\n  version: 8\n  cacheKey: 10c0\n\n" +
 	"\"is-number@npm:7.0.0\":\n  version: 7.0.0\n  resolution: \"is-number@npm:7.0.0\"\n  checksum: 10c0/b4686d0d3053146095ccd45346461bc8e53b80aeb7671cc52a4de02dbbf7dc0d1d2a986e2fe4ae206984b4d34ef37e8b795ebc4f4295c978373e6575e295d811\n  languageName: node\n  linkType: hard\n\n" +
 	"\"portal@workspace:.\":\n  version: 0.0.0-use.local\n  resolution: \"portal@workspace:.\"\n  languageName: unknown\n  linkType: soft\n"
 
-// nodeHeadersLaunch is how an install starts Yarn, pnpm or npm, telling node-gyp the pinned
+// yarnLaunch is how the install starts Yarn, telling node-gyp the pinned
 // Node's directory: the one above the program that runs.
-const nodeHeadersLaunch = "const {spawnSync} = require(\"node:child_process\"); const {dirname} = require(\"node:path\"); const run = spawnSync(process.argv[1], process.argv.slice(2), {stdio: \"inherit\", env: {...process.env, npm_config_nodedir: dirname(dirname(process.execPath))}}); if (run.error) { console.error(`${process.argv[1]} could not be started: ${run.error.message}`); process.exit(127); } if (run.signal) { process.kill(process.pid, run.signal); } process.exit(run.status);"
+const yarnLaunch = "const {spawnSync} = require(\"node:child_process\"); const {dirname} = require(\"node:path\"); const run = spawnSync(process.argv[1], process.argv.slice(2), {stdio: \"inherit\", env: {...process.env, npm_config_nodedir: dirname(dirname(process.execPath))}}); if (run.error) { console.error(`${process.argv[1]} could not be started: ${run.error.message}`); process.exit(127); } if (run.signal) { process.kill(process.pid, run.signal); } process.exit(run.status);"
 
 func yarnContext() *pluginv1.Context {
 	return &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT, Tools: map[string]string{"yarn": "4.19.0"}}
@@ -52,7 +52,7 @@ func yarnFixture() conformance.Fixture {
 		// node-gyp where its own headers are.
 		environment["YARN_ENABLE_NETWORK"] = "false"
 		environment["npm_config_build_from_source"] = "true"
-		return &pluginv1.Command{Arguments: append([]string{"node", "-e", nodeHeadersLaunch, "yarn"}, arguments...), Environment: environment}
+		return &pluginv1.Command{Arguments: append([]string{"node", "-e", yarnLaunch, "yarn"}, arguments...), Environment: environment}
 	}
 	read := []*pluginv1.Input{
 		pluginhost.SourceInput("package.json"), pluginhost.SourceInput("yarn.lock"), pluginhost.SourceInput(".yarn/patches/**"),

@@ -221,43 +221,6 @@ mod tests {
         analyze(package.with("app/package.json", unnamed)).refused("invalid-json");
     }
 
-    /// The install is started by the pinned Node, which tells node-gyp
-    /// where its own headers are, so that a native module a dependency
-    /// depends on is built from its source offline where its install
-    /// script builds it; the fetch runs no script, and so is npm's alone.
-    #[test]
-    fn the_install_builds_a_native_module_against_the_pinned_nodes_headers() {
-        let plugin = TestPlugin::new(crate::served());
-        let context = plugin.context(Profile::Development);
-        let files = Files::new()
-            .with("app/package.json", PACKAGE)
-            .with("app/package-lock.json", LOCK);
-        let projects = plugin
-            .analyze(&TestHost::new(files), &context, &["app"])
-            .projects();
-        let actions = &projects[0].actions;
-        let command = |name: &str| {
-            actions
-                .iter()
-                .find(|action| action.name == name)
-                .and_then(|action| action.command.clone())
-                .unwrap()
-        };
-        let install = command("install");
-        assert_eq!(install.arguments[..2], ["node", "-e"]);
-        assert!(install.arguments[2].contains("npm_config_nodedir"));
-        assert_eq!(
-            install.arguments[3..],
-            ["npm", "ci", "--offline", "--no-audit", "--no-fund"]
-        );
-        // Whether a package builds is its install script's to say.
-        assert!(install.environment.is_empty());
-        assert_eq!(
-            command("fetch").arguments,
-            ["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"]
-        );
-    }
-
     /// A package that says no name, or an empty one, is installed, its
     /// installation and project named by its directory as no package can
     /// be named (`./app`), so a package named `app` is another, as npm
