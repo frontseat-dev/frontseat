@@ -13,13 +13,13 @@ pub(super) const INSTALL: &str = "install";
 pub(super) const INSTALLED: &str = ".venv/";
 /// uv's cache, where uv keeps it beneath the action's home.
 const CACHE: &str = "~/.cache/uv/";
-/// What the projects are built with, resolved: each requirement at one
-/// version, with the sha256 of each of its files, as `uv pip compile
-/// --generate-hashes` writes it.
-const RECORD: &str = ".frontseat-uv/build.txt";
-/// Where the fetch installs the record, to bring it into the cache
+/// What the projects are built with, resolved: a record of each project's
+/// requirements, each at one version with the sha256 of each of its
+/// files, as `uv pip compile --generate-hashes` writes it.
+const RECORDS: &str = ".frontseat-uv/records/";
+/// Where the fetch installs each record, to bring it into the cache
 /// checked: nothing of it is kept but the cache.
-const CHECKED: &str = ".frontseat-uv/build";
+const CHECKED: &str = ".frontseat-uv/checked";
 
 /// uv's sync of every project of the workspace (`--all-packages`), each
 /// with its default groups, so that each project's tests find what they
@@ -57,26 +57,44 @@ const PIP: [&str; 5] = [
 ];
 
 /// How the resolve starts `uv pip compile`, which reads requirements from
-/// a file alone: by the pinned Python, which writes the requirements given
-/// after the first `--` into a file of the action's own temporary
-/// directory, a line each, and runs the command before it over that file.
-const COMPILE: &str = r#"import os, sys, tempfile
-at = sys.argv.index("--")
-handle, path = tempfile.mkstemp(suffix=".in")
-os.write(handle, "".join(line + "\n" for line in sys.argv[at + 1:]).encode())
-os.close(handle)
-os.execvp(sys.argv[1], sys.argv[1:at] + [path])
+/// a file alone: by the pinned Python, which takes the directory of the
+/// records, then the command, then after `--` each project's requirements,
+/// each group after a `--` of its own; and, for each group, writes it into
+/// a file of the action's own temporary directory, a line each, and runs
+/// the command over that file into a record of its own.
+const COMPILE: &str = r#"import os, subprocess, sys, tempfile
+records = sys.argv[1]
+words = sys.argv[2:]
+at = words.index("--")
+command, groups = words[:at], [[]]
+for word in words[at + 1:]:
+    if word == "--":
+        groups.append([])
+    else:
+        groups[-1].append(word)
+os.makedirs(records, exist_ok=True)
+for n, group in enumerate(groups):
+    handle, path = tempfile.mkstemp(suffix=".in")
+    os.write(handle, "".join(line + "\n" for line in group).encode())
+    os.close(handle)
+    ran = subprocess.run(command + ["--output-file", os.path.join(records, f"{n}.txt"), path]).returncode
+    if ran != 0:
+        sys.exit(ran if ran > 0 else 128 - ran)
 "#;
 
-/// How the fetch starts its two commands: by the pinned Python, which
-/// runs the one before the first `--` and, where it succeeded, the one
-/// after it.
+/// How the fetch starts its commands: by the pinned Python, which takes
+/// the directory of the records and where to install each, then the
+/// install before the first `--`, which it runs over each record into a
+/// directory of its own, and, where each succeeded, the sync after it.
 const THEN: &str = r#"import os, subprocess, sys
-at = sys.argv.index("--")
-ran = subprocess.run(sys.argv[1:at]).returncode
-if ran != 0:
-    sys.exit(ran if ran > 0 else 128 - ran)
-os.execvp(sys.argv[at + 1], sys.argv[at + 1:])
+records, checked = sys.argv[1], sys.argv[2]
+words = sys.argv[3:]
+at = words.index("--")
+for name in sorted(os.listdir(records)):
+    ran = subprocess.run(words[:at] + ["--target", os.path.join(checked, name), "--requirements", os.path.join(records, name)]).returncode
+    if ran != 0:
+        sys.exit(ran if ran > 0 else 128 - ran)
+os.execvp(words[at + 1], words[at + 1:])
 "#;
 
 /// A command the pinned Python starts by `launch`, with these arguments.
@@ -89,32 +107,30 @@ fn launched<'a>(launch: &'a str, arguments: impl IntoIterator<Item = &'a str>) -
     )
 }
 
-/// The resolve: uv resolves what the projects uv builds are built with
-/// (`building`), ranges and all, from PyPI, and records each requirement
-/// at the version it chose with the sha256 of its files (`uv pip compile
+/// The resolve: uv resolves what each project uv builds is built with
+/// (`building`), ranges and all, from PyPI, as uv gives each project a
+/// build environment of its own, and records each requirement at the
+/// version it chose with the sha256 of its files (`uv pip compile
 /// --generate-hashes`): uv's lock locks no build backend, and uv takes
 /// build constraints of a file from no command of a project's
 /// (`--build-constraint` is `uv pip`'s, `uv build`'s and `uv tool`'s
-/// alone), so the record is what the fetch brings, by the versions and
-/// hashes it holds. The record is kept by what was resolved: the fetch,
-/// and so the install, are kept by the record.
-fn resolve(building: &[String], resolving: &[String]) -> Command {
-    let mut arguments: Vec<&str> = vec!["uv", "pip", "compile"];
+/// alone), so the records are what the fetch brings, by the versions and
+/// hashes they hold. Its command says all it resolves, and it reads no
+/// file: so it is kept by what it resolves, and the fetch, and so the
+/// install, by its records.
+fn resolve(building: &[Vec<String>], resolving: &[String]) -> Command {
+    let mut arguments: Vec<&str> = vec![RECORDS, "uv", "pip", "compile"];
     arguments.extend(PIP);
     arguments.extend(resolving.iter().map(String::as_str));
-    arguments.extend([
-        "--generate-hashes",
-        "--no-header",
-        "--no-annotate",
-        "--output-file",
-        RECORD,
-        "--",
-    ]);
-    arguments.extend(building.iter().map(String::as_str));
+    arguments.extend(["--generate-hashes", "--no-header", "--no-annotate"]);
+    for group in building {
+        arguments.push("--");
+        arguments.extend(group.iter().map(String::as_str));
+    }
     launched(COMPILE, arguments)
 }
 
-/// The fetch: uv brings the record into its cache, each file checked
+/// The fetch: uv brings each record into its cache, each file checked
 /// against the sha256 the record holds (`uv pip install --require-hashes`,
 /// into a directory nothing keeps), and then syncs what the lock names of
 /// PyPI alone (`--no-install-workspace`: none of the workspace's own
@@ -133,17 +149,10 @@ fn fetch(recorded: bool, resolving: &[String], local: bool) -> Command {
     if !recorded {
         return Command::new(sync);
     }
-    let mut arguments: Vec<&str> = vec!["uv", "pip", "install"];
+    let mut arguments: Vec<&str> = vec![RECORDS, CHECKED, "uv", "pip", "install"];
     arguments.extend(PIP);
     arguments.extend(resolving.iter().map(String::as_str));
-    arguments.extend([
-        "--require-hashes",
-        "--target",
-        CHECKED,
-        "--requirements",
-        RECORD,
-        "--",
-    ]);
+    arguments.extend(["--require-hashes", "--"]);
     arguments.extend(sync);
     launched(THEN, arguments)
 }
@@ -191,14 +200,7 @@ pub(super) fn read(
         }
     }
     let inputs = |read: Vec<String>| read.into_iter().map(Input::source).collect();
-    // The resolve reads the settings uv reads where it runs: the
-    // workspace's manifest, and those beside it.
-    let settings = ["pyproject.toml".to_string()]
-        .into_iter()
-        .chain(present.iter().cloned())
-        .collect();
     Read {
-        settings: inputs(settings),
         fetched: inputs(fetched),
         installed: inputs(installed),
     }
@@ -206,7 +208,6 @@ pub(super) fn read(
 
 /// What each action reads of the repository.
 pub(super) struct Read {
-    settings: Vec<Input>,
     fetched: Vec<Input>,
     installed: Vec<Input>,
 }
@@ -228,26 +229,22 @@ os.execvp(sys.argv[1], sys.argv[1:] + ["--cache-dir", copy])
 "#;
 
 pub(super) fn of(
-    Read {
-        settings,
-        fetched,
-        installed,
-    }: Read,
-    building: &[String],
+    Read { fetched, installed }: Read,
+    building: &[Vec<String>],
     resolving: &[String],
     local: bool,
 ) -> Vec<Action> {
     let mut actions = Vec::new();
     // The resolve reaches PyPI for what the projects are built with, and
-    // keeps its record alone.
+    // keeps its records alone. Where nothing is built with anything,
+    // nothing is resolved.
     let recorded = !building.is_empty();
     if recorded {
         actions.push(
             Action::new(RESOLVE, resolve(building, resolving))
                 .tool("uv")
                 .tool("python")
-                .inputs(settings)
-                .output(Output::required(RECORD))
+                .output(Output::required(RECORDS))
                 .fetch(),
         );
     }

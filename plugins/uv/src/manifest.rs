@@ -80,11 +80,13 @@ pub(super) struct Held {
     /// The files beyond a built project's directory that its build reads,
     /// each relative to the workspace's root.
     pub(super) beyond: Vec<String>,
-    /// What the projects uv builds are built with: each one's
-    /// `[build-system].requires`, and what uv's settings add to them or
-    /// hold them to, which the fetch brings into the cache for the
-    /// install to build with offline.
-    pub(super) building: Vec<String>,
+    /// What the projects uv builds are built with, each project's apart,
+    /// as uv gives each a build environment of its own: its
+    /// `[build-system].requires`, but what uv takes from the workspace,
+    /// and what uv's settings add to them or hold them to, which the
+    /// fetch brings into the cache for the install to build with
+    /// offline. Projects built with the same are one.
+    pub(super) building: Vec<Vec<String>>,
     /// What uv's settings at the workspace's root say of how build
     /// requirements are resolved, as `uv pip`'s options (`resolving`).
     pub(super) resolving: Vec<String>,
@@ -105,63 +107,179 @@ pub(super) fn held(
     members: &[Member],
 ) -> Result<Held, Error> {
     let mut held = Held::default();
+    let mut added = Added::default();
     // uv reads its settings at the workspace's root from uv.toml where
     // there is one, and from the manifest's `[tool.uv]` where there is
-    // none.
-    let mut root_settings = None;
-    if configured {
-        let path = join(root, "uv.toml");
-        if let Some(settings) = repo.toml_table(&path)? {
-            uv(&settings, &path, &mut held.building)?;
-            root_settings = Some(settings);
-        }
-    }
-    let settings = root_settings.as_ref().or_else(|| {
+    // none, which uv.toml masks. Sources are the manifest's alike.
+    let tool = |manifest: &Manifest| {
         manifest
             .tool
             .as_ref()
             .and_then(|tool| tool.get("uv"))
             .and_then(Value::as_table)
-    });
-    if let Some(settings) = settings {
+            .cloned()
+    };
+    let path = join(root, "pyproject.toml");
+    let configured = match configured {
+        true => repo.toml_table(&join(root, "uv.toml"))?,
+        false => None,
+    };
+    let masked = configured.is_some();
+    let settings = match configured {
+        Some(settings) => {
+            uv(&settings, &join(root, "uv.toml"), &mut added)?;
+            Some(settings)
+        }
+        None => tool(manifest),
+    };
+    if !masked {
+        if let Some(settings) = &settings {
+            uv(settings, &path, &mut added)?;
+        }
+    }
+    if let Some(settings) = &settings {
         held.resolving = resolving(settings);
     }
+    let workspace = tool(manifest).unwrap_or_default();
+    sources(&workspace, &path)?;
+    // Each project of the workspace, by its name as uv normalizes it.
+    let mut read = Vec::new();
     for member in members {
         let path = join(&join(root, &member.directory), "pyproject.toml");
-        let owned;
-        let manifest = if member.directory.is_empty() {
-            manifest
-        } else {
-            let Some(document) = repo.toml::<Manifest>(&path)? else {
-                continue;
-            };
-            owned = document.value;
-            &owned
-        };
-        if let Some(settings) = manifest
-            .tool
-            .as_ref()
-            .and_then(|tool| tool.get("uv"))
-            .and_then(Value::as_table)
-        {
-            uv(settings, &path, &mut held.building)?;
+        if member.directory.is_empty() {
+            read.push((member, path, None));
+            continue;
         }
-        if member.built {
-            built(
-                repo,
-                root,
-                present,
-                manifest,
-                &member.directory,
-                &path,
-                &mut held,
-            )?;
+        let Some(document) = repo.toml::<Manifest>(&path)? else {
+            continue;
+        };
+        if let Some(settings) = tool(&document.value) {
+            uv(&settings, &path, &mut added)?;
+            sources(&settings, &path)?;
+        }
+        read.push((member, path, Some(document.value)));
+    }
+    let name_of = |manifest: &Manifest| {
+        manifest
+            .project
+            .as_ref()
+            .and_then(|project| project.name.as_deref())
+            .map(named)
+    };
+    let projects: Vec<(Option<String>, bool)> = read
+        .iter()
+        .map(|(member, _, owned)| (name_of(owned.as_ref().unwrap_or(manifest)), member.built))
+        .collect();
+    let empty = Table::new();
+    let mut groups = Vec::new();
+    for (member, path, owned) in &read {
+        if !member.built {
+            continue;
+        }
+        let manifest = owned.as_ref().unwrap_or(manifest);
+        let mut requires = built(
+            repo,
+            root,
+            present,
+            manifest,
+            &member.directory,
+            path,
+            &mut held,
+        )?;
+        let name = name_of(manifest);
+        if let Some(name) = &name {
+            for (package, extra) in &added.extra {
+                if package == name {
+                    requires.extend(extra.iter().cloned());
+                }
+            }
+        }
+        let own = tool(manifest).unwrap_or_default();
+        let own = own
+            .get("sources")
+            .and_then(Value::as_table)
+            .unwrap_or(&empty);
+        let shared = workspace
+            .get("sources")
+            .and_then(Value::as_table)
+            .unwrap_or(&empty);
+        let mut group = Vec::new();
+        for requirement in requires {
+            let source = own
+                .iter()
+                .chain(shared.iter())
+                .find(|(package, _)| named(package) == named(&requirement))
+                .map(|(_, source)| source);
+            match source.map(local) {
+                None | Some(Local::No) => group.push(requirement),
+                // uv builds a project of the workspace it takes a build
+                // requirement from with the workspace, with its own
+                // build requirements, which are resolved as its own.
+                Some(Local::Workspace)
+                    if projects.iter().any(|(project, built)| {
+                        *built && project.as_deref() == Some(&named(&requirement))
+                    }) => {}
+                Some(_) => {
+                    return Err(Error::not_served(
+                        "resolution",
+                        "a build requirement is taken from a path, or from a project of the workspace uv does not build, which the resolve cannot hold to one build",
+                    )
+                    .at(path.as_str())
+                    .help("Build the project with what it requires of PyPI, or of a project of the workspace uv builds."));
+                }
+            }
+        }
+        groups.push(group);
+    }
+    // What the settings add to a package no project of the workspace is,
+    // is resolved apart.
+    for (package, extra) in &added.extra {
+        if !projects
+            .iter()
+            .any(|(project, _)| project.as_deref() == Some(package.as_str()))
+        {
+            groups.push(extra.clone());
         }
     }
+    let mut groups: Vec<Vec<String>> = groups
+        .into_iter()
+        .filter(|group| !group.is_empty())
+        .map(|mut group| {
+            group.extend(added.constraints.iter().cloned());
+            group.sort();
+            group.dedup();
+            group
+        })
+        .collect();
+    groups.sort();
+    groups.dedup();
+    // A package `dependency-metadata` describes is resolved by what it
+    // says in place of what the index does, which the resolve is not
+    // given.
+    if settings
+        .as_ref()
+        .and_then(|settings| settings.get("dependency-metadata"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.get("name").and_then(Value::as_str))
+        .any(|name| {
+            groups
+                .iter()
+                .flatten()
+                .any(|requirement| named(requirement) == named(name))
+        })
+    {
+        return Err(Error::not_served(
+            "settings",
+            "dependency-metadata describes a package a build requires, which the resolve is not given",
+        )
+        .at(path.as_str())
+        .help("Leave what a build requires out of dependency-metadata."));
+    }
+    held.building = groups;
     held.beyond.sort();
     held.beyond.dedup();
-    held.building.sort();
-    held.building.dedup();
     Ok(held)
 }
 
@@ -234,7 +352,18 @@ const SETTINGS: [&str; 2] = ["cache-dir", "extra-build-variables"];
 /// or hold them to (`build-constraint-dependencies`): fetched as
 /// requirements beside the backends, each of which a constraint then
 /// leaves at a version it allows.
-fn uv(settings: &Table, path: &str, building: &mut Vec<String>) -> Result<(), Error> {
+/// What uv's settings add to a build's requirements, by the package
+/// built, and hold every build to.
+#[derive(Default)]
+struct Added {
+    /// `extra-build-dependencies`: each package's, by its name as uv
+    /// normalizes it.
+    extra: Vec<(String, Vec<String>)>,
+    /// `build-constraint-dependencies`.
+    constraints: Vec<String>,
+}
+
+fn uv(settings: &Table, path: &str, added: &mut Added) -> Result<(), Error> {
     if let Some(setting) = INDEXES.iter().find(|name| settings.contains_key(**name)) {
         return Err(Error::not_served(
             "registry",
@@ -255,15 +384,17 @@ fn uv(settings: &Table, path: &str, building: &mut Vec<String>) -> Result<(), Er
     }
     let build = settings
         .get("build-constraint-dependencies")
+        .map(|constraints| (None, constraints))
         .into_iter()
         .chain(
             settings
                 .get("extra-build-dependencies")
                 .and_then(Value::as_table)
                 .into_iter()
-                .flat_map(|table| table.values()),
+                .flatten()
+                .map(|(package, extra)| (Some(named(package)), extra)),
         );
-    for requirements in build {
+    for (package, requirements) in build {
         // A requirement of a table (`match-runtime`) takes its version
         // from what is installed, which the fetch cannot know.
         if requirements
@@ -278,8 +409,56 @@ fn uv(settings: &Table, path: &str, building: &mut Vec<String>) -> Result<(), Er
             .help("Name each build requirement as a string."));
         }
         direct(strings(requirements), path)?;
-        building.extend(strings(requirements).map(String::from));
+        let requirements = strings(requirements).map(String::from).collect();
+        match package {
+            Some(package) => added.extra.push((package, requirements)),
+            None => added.constraints.extend(requirements),
+        }
     }
+    Ok(())
+}
+
+/// Whether uv takes a package from the workspace by its source: from one
+/// of its projects (`workspace = true`), from a path, or from neither.
+enum Local {
+    No,
+    Workspace,
+    Path,
+}
+
+/// Where a source of `[tool.uv.sources]` takes its package from: a list
+/// of sources, one for each marker, is the workspace's only where each
+/// is.
+fn local(source: &Value) -> Local {
+    let one = |source: &Value| {
+        let table = source.as_table();
+        if table.is_some_and(|table| table.contains_key("path")) {
+            Local::Path
+        } else if table
+            .is_some_and(|table| table.get("workspace").and_then(Value::as_bool) == Some(true))
+        {
+            Local::Workspace
+        } else {
+            Local::No
+        }
+    };
+    match source {
+        Value::Array(each) => {
+            let each: Vec<Local> = each.iter().map(one).collect();
+            if each.iter().all(|local| matches!(local, Local::No)) {
+                Local::No
+            } else if each.iter().all(|local| matches!(local, Local::Workspace)) {
+                Local::Workspace
+            } else {
+                Local::Path
+            }
+        }
+        one_source => one(one_source),
+    }
+}
+
+/// Holds the sources of a `[tool.uv]` to PyPI and the checkout.
+fn sources(settings: &Table, path: &str) -> Result<(), Error> {
     for source in settings
         .get("sources")
         .and_then(Value::as_table)
@@ -324,17 +503,35 @@ fn strings(value: &Value) -> impl Iterator<Item = &str> {
 
 /// Refuses a requirement of an address (`name @ url`), which uv would
 /// fetch from where it names, as it builds and with no lock to check it;
-/// and one that is no requirement, as PEP 508 begins one with its name's
-/// letter or digit, and that the resolve would read as an option of a
-/// requirements file (`--extra-index-url=…`) or as more than one line.
+/// and one that is no requirement, as PEP 508 writes one: a name, of
+/// letters, digits, `-`, `_` and `.`, begun and ended by a letter or a
+/// digit, then nothing or what may follow one (extras, a specifier, a
+/// marker, an address), on one line. So nothing the resolve is given is
+/// read as an option of a requirements file (`--extra-index-url=…`), an
+/// address or a path (`https://…/pkg.whl`, `vendor/thing`), nor a name
+/// uv reads as an archive's file (`thing.whl`, `thing.tar.gz`: its
+/// `looks_like_archive`, crates/uv-pep508/src/lib.rs at 9440111cb).
 fn direct<'a>(requirements: impl IntoIterator<Item = &'a str>, path: &str) -> Result<(), Error> {
     let requirements: Vec<&str> = requirements.into_iter().collect();
-    if requirements.iter().any(|requirement| {
-        !requirement
-            .trim_start()
-            .starts_with(|c: char| c.is_ascii_alphanumeric())
-            || requirement.contains(['\n', '\r'])
-    }) {
+    let written = |requirement: &str| {
+        let requirement = requirement.trim();
+        let name = requirement
+            .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')))
+            .unwrap_or(requirement.len());
+        let (named, rest) = requirement.split_at(name);
+        let archive = [".whl", ".zip", ".tgz", ".tar", ".tar.gz"]
+            .iter()
+            .any(|extension| named.ends_with(extension));
+        !archive
+            && named.starts_with(|c: char| c.is_ascii_alphanumeric())
+            && named.ends_with(|c: char| c.is_ascii_alphanumeric())
+            && (rest.is_empty()
+                || rest
+                    .trim_start()
+                    .starts_with(['[', '(', '<', '>', '=', '!', '~', ';', '@']))
+            && !requirement.contains(['\n', '\r'])
+    };
+    if !requirements.iter().all(|requirement| written(requirement)) {
         return Err(Error::invalid(
             "invalid-manifest",
             path,
@@ -385,7 +582,7 @@ fn built(
     directory: &str,
     path: &str,
     held: &mut Held,
-) -> Result<(), Error> {
+) -> Result<Vec<String>, Error> {
     let requires = manifest
         .build_system
         .as_ref()
@@ -404,10 +601,10 @@ fn built(
         .at(path)
         .help("Build the project with a backend of PyPI, named in [build-system].requires."));
     }
-    match &manifest.build_system {
-        Some(_) => held.building.extend(requires.iter().cloned()),
-        None => held.building.push(LEGACY.into()),
-    }
+    let building = match &manifest.build_system {
+        Some(_) => requires.to_vec(),
+        None => vec![LEGACY.into()],
+    };
     for setup in ["setup.py", "setup.cfg"] {
         let file = join(&join(root, directory), setup);
         if !present.contains(&file) {
@@ -426,7 +623,7 @@ fn built(
         }
     }
     let Some(project) = manifest.project.as_ref() else {
-        return Ok(());
+        return Ok(building);
     };
     let dynamic = project.dynamic.iter().any(|field| field == "version");
     // pdm-backend reads the version from version control where its
@@ -502,5 +699,5 @@ fn built(
             held.beyond.push(if pattern { at } else { literal(&at) });
         }
     }
-    Ok(())
+    Ok(building)
 }
