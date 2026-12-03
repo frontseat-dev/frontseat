@@ -1,6 +1,5 @@
 use frontseat_plugin::kinds;
 use frontseat_plugin::prelude::*;
-use frontseat_plugin::repository::home_from;
 
 use crate::lock::{Crate, Fetching};
 use crate::manifest::{Example, Lib};
@@ -72,22 +71,21 @@ fn fetch(c: &Crate) -> Action {
     })
 }
 
-/// Where cargo keeps what it builds, in the action's home (`~/target`),
-/// as it is reached from the package's directory at `root`: never a
-/// directory of the source, which a checkout may hold already, with what
-/// cargo built there before (an action given the whole repository is
-/// given it), and which cargo would trust as what it built.
-fn target(root: &str) -> String {
-    format!("{}/target", home_from(root))
-}
+/// Where cargo keeps what it builds, beneath the package: a directory
+/// whose name begins with a dot, which no listing of the repository takes
+/// (an action given the whole repository is given what is listed), so
+/// that nothing cargo built before, held in the source, is ever given to
+/// an action, where cargo would trust it as what it built. Cargo's own
+/// `target`, in the package or the workspace, is never where it builds.
+pub(super) const TARGET: &str = ".frontseat-cargo";
 
 /// A cargo command, as every action runs one: over the package in its
 /// own directory, from its lock, reaching no registry but through the
-/// replacement, and writing nothing of the workspace but into the
-/// target directory in the action's home (`target`).
-fn cargo(arguments: &[&str], target: &str) -> Command {
+/// replacement, and writing nothing of the workspace but into
+/// [`TARGET`].
+fn cargo(arguments: &[&str]) -> Command {
     Command::new(["cargo"].iter().chain(arguments).copied())
-        .env("CARGO_TARGET_DIR", target)
+        .env("CARGO_TARGET_DIR", TARGET)
         // A worker builds once; what incremental compilation keeps is
         // never read again.
         .env("CARGO_INCREMENTAL", "0")
@@ -113,7 +111,6 @@ pub(super) fn actions(
     fetching: &Fetching,
     in_place: bool,
 ) -> Result<Vec<Action>, Error> {
-    let target = target(manifest.rsplit_once('/').map_or("", |(root, _)| root));
     let (fetches, replace): (Vec<Action>, Vec<&str>) = match fetching {
         Fetching::Crates(crates) => (crates.iter().map(fetch).collect(), Vec::new()),
         Fetching::Whole => {
@@ -121,14 +118,11 @@ pub(super) fn actions(
             // handed on: the one action that reaches the registry,
             // through the proxy. A package of path dependencies alone
             // fetches nothing.
-            let whole = Action::new(
-                "fetch",
-                cargo(&["fetch", "--locked", "--config", REPLACE], &target),
-            )
-            .tool(RUST)
-            .inputs([Input::set("package"), Input::dependencies("{root}")])
-            .output(Output::optional("~/.cargo/"))
-            .fetch();
+            let whole = Action::new("fetch", cargo(&["fetch", "--locked", "--config", REPLACE]))
+                .tool(RUST)
+                .inputs([Input::set("package"), Input::dependencies("{root}")])
+                .output(Output::optional("~/.cargo/"))
+                .fetch();
             (vec![whole], vec!["--config", REPLACE])
         }
     };
@@ -146,14 +140,13 @@ pub(super) fn actions(
             action
         }
     };
-    let built = |name: &str, arguments: &[&str], target: &str| {
+    let action = |name: &str, arguments: &[&str]| {
         placed(
-            Action::new(name, cargo(&[arguments, &replace].concat(), target))
+            Action::new(name, cargo(&[arguments, &replace].concat()))
                 .tool(RUST)
                 .inputs(inputs.clone()),
         )
     };
-    let action = |name: &str, arguments: &[&str]| built(name, arguments, &target);
     let mut compile_arguments = vec!["build", "--locked", "--offline"];
     if repo.profile()? == Profile::Production {
         compile_arguments.push("--release");
@@ -181,12 +174,14 @@ pub(super) fn actions(
     // Its fix, cargo fmt, runs where the checkout is and nowhere else.
     // Formatting reads no dependency, so it reads nothing of a fetch.
     let format = placed(
-        Action::new(FORMAT, cargo(&["fmt", "--", "--check"], &target))
+        Action::new(FORMAT, cargo(&["fmt", "--", "--check"]))
             .tool(RUST)
             .inputs([Input::set("package"), Input::dependencies("{root}")]),
     )
     .check()
-    .fix(cargo(&["fmt"], &target), ["**/*.rs"]);
+    // Run where the checkout is, it builds nothing: it is told nothing of
+    // where cargo builds.
+    .fix(Command::new(["cargo", "fmt"]), ["**/*.rs"]);
     let mut actions = fetches;
     actions.extend([compile, test, lint, format]);
     // A library built as a C-style dynamic library is a wasm module, and
@@ -208,9 +203,7 @@ pub(super) fn actions(
             more,
         ]
         .concat();
-        // A module is left beneath the package, where what reads it
-        // finds it, so cargo keeps what it builds for it there.
-        built(name, &arguments, "target").tool(WASM_STD)
+        action(name, &arguments).tool(WASM_STD)
     };
     let cdylib = |kinds: &[String]| kinds.iter().any(|kind| kind == "cdylib");
     let modules: Vec<&Example> = examples
@@ -230,7 +223,7 @@ pub(super) fn actions(
         actions.push(
             wasm(&format!("{}/{WASM_TARGET}", kinds::PACKAGE), &[])
                 .output(Output::required(format!(
-                    "target/{WASM_TARGET}/release/{name}.wasm"
+                    "{TARGET}/{WASM_TARGET}/release/{name}.wasm"
                 )))
                 .package(),
         );
@@ -252,7 +245,7 @@ pub(super) fn actions(
             .iter()
             .map(|example| {
                 Output::required(format!(
-                    "target/{WASM_TARGET}/release/examples/{}.wasm",
+                    "{TARGET}/{WASM_TARGET}/release/examples/{}.wasm",
                     example.name
                 ))
             })

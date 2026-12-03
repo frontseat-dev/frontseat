@@ -311,24 +311,56 @@ pub fn beneath<'a>(directory: &str, path: &'a str) -> Option<&'a str> {
         .filter(|rest| !rest.is_empty())
 }
 
-/// Returns the action's home (`~`) as it is reached from the directory of
-/// the repository at `directory`: `.frontseat/home`, from the top of the
-/// action's root, where its repository is. A tool that is told a path,
-/// and reads no `HOME`, is told it so from the project's directory.
+/// Returns the way up from `directory` to the directory it is written
+/// relative to: `../` for each of its parts, and nothing for that
+/// directory itself. It is cleaned as [`resolve`] cleans a path (`./a` is
+/// `a`, `a/..` is that directory itself); one that leaves the directory
+/// it is relative to has no way up, and is refused.
 ///
 /// ```
-/// use frontseat_plugin::repository::home_from;
-/// assert_eq!(home_from("plugins/cargo"), "../../.frontseat/home");
-/// assert_eq!(home_from(""), ".frontseat/home");
+/// use frontseat_plugin::repository::up_from;
+/// assert_eq!(up_from("plugins/cargo").unwrap(), "../../");
+/// assert_eq!(up_from("./a").unwrap(), "../");
+/// assert_eq!(up_from("a/..").unwrap(), "");
+/// assert!(up_from("..").is_err());
 /// ```
-#[must_use]
-pub fn home_from(directory: &str) -> String {
-    let up = directory
+///
+/// # Errors
+///
+/// Where `directory` leaves the directory it is relative to.
+pub fn up_from(directory: &str) -> Result<String, Error> {
+    let cleaned = resolve("", directory).ok_or_else(|| {
+        Error::new(
+            crate::Code::InvalidArgument,
+            "outside-directory",
+            format!("{directory} leaves the directory it is written relative to"),
+        )
+    })?;
+    Ok(cleaned
         .split('/')
         .filter(|part| !part.is_empty())
         .map(|_| "../")
-        .collect::<String>();
-    format!("{up}.frontseat/home")
+        .collect())
+}
+
+/// Returns the action's home (`~`), `.frontseat/home` at the top of the
+/// action's root, where its repository is, as a path relative to
+/// `directory`, a directory written relative to the repository's root.
+/// It holds only for a command whose working directory is `directory`:
+/// a tool that is told a path, and reads no `HOME`, is told it so.
+///
+/// ```
+/// use frontseat_plugin::repository::home_from;
+/// assert_eq!(home_from("plugins/cargo").unwrap(), "../../.frontseat/home");
+/// assert_eq!(home_from("").unwrap(), ".frontseat/home");
+/// assert!(home_from("../outside").is_err());
+/// ```
+///
+/// # Errors
+///
+/// Where `directory` leaves the repository ([`up_from`]).
+pub fn home_from(directory: &str) -> Result<String, Error> {
+    Ok(format!("{}.frontseat/home", up_from(directory)?))
 }
 
 /// Returns a path written relative to a directory of the repository as

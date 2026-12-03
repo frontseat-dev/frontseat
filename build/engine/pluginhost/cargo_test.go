@@ -80,7 +80,7 @@ func expectedCargoActions() []*pluginv1.Action {
 	action := func(name string, args ...string) *pluginv1.Action {
 		return &pluginv1.Action{
 			Name:    name,
-			Command: &pluginv1.Command{Arguments: append([]string{"cargo"}, args...), Environment: map[string]string{"CARGO_TARGET_DIR": "../.frontseat/home/target", "CARGO_INCREMENTAL": "0"}},
+			Command: &pluginv1.Command{Arguments: append([]string{"cargo"}, args...), Environment: map[string]string{"CARGO_TARGET_DIR": ".frontseat-cargo", "CARGO_INCREMENTAL": "0"}},
 			Inputs:  []*pluginv1.Input{pluginhost.SetInput("package"), pluginhosttest.OutputInput(cfgIf.Name), pluginhosttest.OutputInput(itoa.Name), pluginhosttest.AllDependencies("{root}"), whole}, Tools: []string{"rust"}, Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}}, Observed: true,
 		}
 	}
@@ -92,7 +92,7 @@ func expectedCargoActions() []*pluginv1.Action {
 	format := action("format", "fmt", "--", "--check")
 	format.Inputs = []*pluginv1.Input{pluginhost.SetInput("package"), pluginhosttest.AllDependencies("{root}"), whole}
 	format.Kind = &pluginv1.Action_Check{Check: &pluginv1.Check{
-		Fix:      &pluginv1.Command{Arguments: []string{"cargo", "fmt"}, Environment: map[string]string{"CARGO_TARGET_DIR": "../.frontseat/home/target", "CARGO_INCREMENTAL": "0"}},
+		Fix:      &pluginv1.Command{Arguments: []string{"cargo", "fmt"}},
 		Rewrites: []string{"**/*.rs"},
 	}}
 	return []*pluginv1.Action{cfgIf, itoa, compile, test, lint, format}

@@ -2,7 +2,7 @@ use crate::inputs::Tested;
 use crate::manifest::{Entry, Locked};
 use crate::plugin;
 use frontseat_plugin::prelude::*;
-use frontseat_plugin::repository::{join, literal};
+use frontseat_plugin::repository::{join, literal, up_from};
 use frontseat_plugin::{kinds, placeholders};
 
 /// What the two profiles mean for the go command. Development leaves the
@@ -551,10 +551,9 @@ fn tests(
             build.outputs.push(Output::optional(program.clone()));
             // From the package's directory back to the module's, where
             // the program was left.
-            let up = if directory.is_empty() {
-                "./".to_string()
-            } else {
-                "../".repeat(directory.split('/').count())
+            let up = match up_from(directory)? {
+                up if up.is_empty() => "./".to_string(),
+                up => up,
             };
             let piece = format!(
                 "test/{}",

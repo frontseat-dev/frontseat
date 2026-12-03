@@ -1,6 +1,10 @@
 package build_test
 
 import (
+	"archive/tar"
+	"bytes"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -215,12 +219,7 @@ func TestALibraryBuiltAsADynamicLibraryIsAlsoBuiltForWasm32Wasip1WhereTheReposit
 	t.Parallel()
 	spec := newScenario(t)
 
-	workspace := spec.cargoWorkspace()
-	workspace.write("frontseat.yaml", "plugins:\n  cargo:\n    wasm: true\n")
-	workspace.write("Cargo.toml", "[workspace]\nresolver = \"2\"\nmembers = [\"greet\", \"hello\", \"module\"]\n\n[workspace.package]\nedition = \"2021\"\nversion = \"0.1.0\"\n\n[workspace.dependencies]\nitoa = \"1\"\n")
-	workspace.write("module/Cargo.toml", "[package]\nname = \"my-module\"\nedition.workspace = true\nversion.workspace = true\n\n[lib]\ncrate-type = [\"cdylib\"]\n\n[dependencies]\ngreet = { path = \"../greet\" }\n")
-	workspace.write("module/src/lib.rs", "#[no_mangle]\npub extern \"C\" fn greet_len() -> u32 {\n    greet::greeting(1).len() as u32\n}\n")
-	workspace.write("Cargo.lock", workspace.file("Cargo.lock")+"\n[[package]]\nname = \"my-module\"\nversion = \"0.1.0\"\ndependencies = [\n \"greet\",\n]\n")
+	workspace := spec.wasmCargo("")
 	built := workspace.build(of("//module:cargo.package/wasm32-wasip1"))
 	spec.Expect(built.outcome()).To(Equal("SUCCESS"), built.diagnostics())
 	spec.Expect(built.outcomeOf("//module:cargo.package/wasm32-wasip1")).To(Equal("passed"))
@@ -350,29 +349,105 @@ func TestAFileOutsideThePackageThatItsBuildReadsIsWhatItsCompileIsBuiltFrom(t *t
 }
 
 // Cargo packages / What cargo built before, in the source, is not what a
-// package is built from: the checkout holds the package's own target
-// directory, here a file where cargo would keep what it builds, and the
-// workspace's, and the package's actions build, test and check it as
-// they would without them. The control: what those hold changed, the
-// compile is what was kept, since cargo read none of it.
+// package's test is built from: the checkout holds, in the workspace's
+// target directory and in the package's, what cargo built of greet's
+// test when the test failed, and the test, mended, passes. The control:
+// built with what failed unchanged, it fails as its source says.
 func TestWhatCargoBuiltBeforeInTheSourceIsNotWhatAPackageIsBuiltFrom(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
 
-	workspace := spec.cargoWorkspace()
-	workspace.write("greet/target", "where cargo would keep what it builds, "+nonce(spec))
-	workspace.write("target/debug/.fingerprint/greet/stale", "what cargo built before, "+nonce(spec))
-	built := workspace.build(of("./greet"))
-	spec.Expect(built.outcome()).To(Equal("SUCCESS"), built.diagnostics())
-	for _, action := range []string{"compile", "test", "lint", "format"} {
-		label := "//greet:cargo." + action
-		spec.Expect(built.outcomeOf(label)).To(Equal("passed"), label)
-	}
+	const test = "//greet:cargo.test"
+	workspace := spec.builtBefore()
+	failed := workspace.build(of(test))
+	spec.Expect(failed.outcomeOf(test)).To(Equal("failed"), failed.diagnostics())
 
-	spec.Expect(workspace.cameFromAfter("//greet:cargo.compile", func() {
-		workspace.write("greet/target", "changed, and read by no one")
-		workspace.write("target/debug/.fingerprint/greet/stale", "changed, and read by no one")
-	})).To(Equal("grid_cache"))
+	workspace.write("greet/src/lib.rs", strings.Replace(workspace.file("greet/src/lib.rs"), "marker-one", "marker-two", 1))
+	mended := workspace.build(of(test))
+	spec.Expect(mended.outcome()).To(Equal("SUCCESS"), mended.diagnostics())
+	spec.Expect(mended.outcomeOf(test)).To(Equal("passed"))
+}
+
+// Cargo packages / What cargo built before, in the source, is not what a
+// wasm module is built from: the checkout holds, in the workspace's
+// target directory and in the module's, the module cargo built when it
+// was marked otherwise, and the module built is marked as its source
+// is. The control: built with its source as it was, it is marked so.
+func TestWhatCargoBuiltBeforeInTheSourceIsNotTheModuleAPackageShips(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	const module = "//module:cargo.package/wasm32-wasip1"
+	workspace := spec.builtBefore()
+	spec.Expect(workspace.marked(module)).To(Equal("marker-one"))
+
+	workspace.write("module/src/lib.rs", strings.Replace(workspace.file("module/src/lib.rs"), "marker-one", "marker-two", 1))
+	spec.Expect(workspace.marked(module)).To(Equal("marker-two"))
+}
+
+// builtBefore is the Cargo fixture with a wasm module, my-module, beside
+// greet, each marked "marker-one", greet's test asking for "marker-two",
+// and what cargo built of them, on the grid as a package's actions
+// build, held in the checkout where cargo keeps what it builds: the
+// workspace's target directory, and each package's own, under any name.
+func (spec *scenario) builtBefore() *Workspace {
+	spec.Helper()
+	workspace := spec.wasmCargo("  backstage: {}\n")
+	workspace.write("greet/src/lib.rs", workspace.file("greet/src/lib.rs")+"\npub const MARK: &str = \"marker-one\";\n\n#[test]\nfn marked() {\n    assert_eq!(MARK, \"marker-two\");\n}")
+	workspace.write("module/src/lib.rs", workspace.file("module/src/lib.rs")+"\n#[no_mangle]\npub static MARK: [u8; 10] = *b\"marker-one\";")
+	const cargo = "CARGO_TARGET_DIR=target CARGO_INCREMENTAL=0 cargo"
+	workspace.write("maker/catalog-info.yaml", "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata:\n  name: maker\nspec:\n  type: tool\n  lifecycle: production\n  owner: team\n  frontseat:\n    actions:\n      built:\n        command: [sh, -c, 'cd .. && "+cargo+" build --locked --offline --release --target wasm32-wasip1 -p my-module && "+cargo+" test --locked --offline --no-run -p greet && tar -cf maker/built.tar target']\n        tools: [rust, rust-std-wasm32-wasip1]\n        inputs: [\"/Cargo.toml\", \"/Cargo.lock\", \"/greet/**\", \"/hello/**\", \"/module/**\", \""+crateOf("itoa@1.0.18")+"\", \""+crateOf("cfg-if@1.0.0")+"\"]\n        outputs: [built.tar]\n")
+	const maker = "//maker:custom.built"
+	built := workspace.build(of(maker))
+	spec.Expect(built.outcome()).To(Equal("SUCCESS"), built.diagnostics())
+	archive := built.left(maker, "built.tar")
+	spec.Expect(os.RemoveAll(filepath.Join(workspace.directory, "maker"))).To(Succeed())
+	for _, at := range []string{"target", "greet/target", "greet/.frontseat-cargo", "module/target", "module/.frontseat-cargo"} {
+		reader := tar.NewReader(bytes.NewReader(archive))
+		for {
+			header, err := reader.Next()
+			if err == io.EOF {
+				break
+			}
+			spec.Expect(err).NotTo(HaveOccurred())
+			if header.Typeflag != tar.TypeReg {
+				continue
+			}
+			rel, _ := strings.CutPrefix(header.Name, "target/")
+			file := filepath.Join(workspace.directory, filepath.FromSlash(at), filepath.FromSlash(rel))
+			spec.Expect(os.MkdirAll(filepath.Dir(file), 0o755)).To(Succeed())
+			content, err := io.ReadAll(reader)
+			spec.Expect(err).NotTo(HaveOccurred())
+			spec.Expect(os.WriteFile(file, content, fs.FileMode(header.Mode)&0o777)).To(Succeed())
+		}
+	}
+	return workspace
+}
+
+// wasmCargo is the Cargo fixture with a member, my-module, that is a
+// wasm module of greet's, and the option that builds it so, beside the
+// plugins named.
+func (spec *scenario) wasmCargo(plugins string) *Workspace {
+	spec.Helper()
+	workspace := spec.cargoWorkspace()
+	workspace.write("frontseat.yaml", "plugins:\n  cargo:\n    wasm: true\n"+plugins)
+	workspace.write("Cargo.toml", "[workspace]\nresolver = \"2\"\nmembers = [\"greet\", \"hello\", \"module\"]\n\n[workspace.package]\nedition = \"2021\"\nversion = \"0.1.0\"\n\n[workspace.dependencies]\nitoa = \"1\"\n")
+	workspace.write("module/Cargo.toml", "[package]\nname = \"my-module\"\nedition.workspace = true\nversion.workspace = true\n\n[lib]\ncrate-type = [\"cdylib\"]\n\n[dependencies]\ngreet = { path = \"../greet\" }\n")
+	workspace.write("module/src/lib.rs", "#[no_mangle]\npub extern \"C\" fn greet_len() -> u32 {\n    greet::greeting(1).len() as u32\n}\n")
+	workspace.write("Cargo.lock", workspace.file("Cargo.lock")+"\n[[package]]\nname = \"my-module\"\nversion = \"0.1.0\"\ndependencies = [\n \"greet\",\n]\n")
+	return workspace
+}
+
+// marked builds the wasm module label names and says how what it left
+// is marked: the first "marker-" it holds and the word after it.
+func (w *Workspace) marked(label string) string {
+	w.scenario.Helper()
+	built := w.build(of(label))
+	w.scenario.Expect(built.outcome()).To(Equal("SUCCESS"), built.diagnostics())
+	module := built.left(label, ".wasm")
+	at := bytes.Index(module, []byte("marker-"))
+	w.scenario.Expect(at).To(BeNumerically(">=", 0), "the module is marked nowhere")
+	return string(module[at : at+len("marker-one")])
 }
 
 // cameFromAfter makes a change, builds what label names again and says

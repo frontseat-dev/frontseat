@@ -51,6 +51,7 @@ import (
 	"github.com/frontseat-dev/frontseat/testsupport/testtelemetry"
 	"github.com/frontseat-dev/frontseat/testsupport/testwire"
 	tracepb "go.opentelemetry.io/proto/otlp/trace/v1"
+	"google.golang.org/genproto/googleapis/bytestream"
 	statuspb "google.golang.org/genproto/googleapis/rpc/status"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -1278,6 +1279,36 @@ func (b *Build) printed(label string) string {
 		out = append(out, line.GetText())
 	}
 	return strings.Join(out, "\n")
+}
+
+// left is the file one of the build's actions left whose path ends as
+// said, as the grid holds it.
+func (b *Build) left(label, suffix string) []byte {
+	b.scenario.Helper()
+	conn, err := grpc.NewClient(testgrid.Address(b.scenario.TB), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	b.scenario.Expect(err).NotTo(HaveOccurred())
+	defer conn.Close()
+	digest := b.result(label).GetActionDigest()
+	result, err := repb.NewActionCacheClient(conn).GetActionResult(b.scenario.Context(), &repb.GetActionResultRequest{ActionDigest: &repb.Digest{Hash: digest.GetHash(), SizeBytes: digest.GetSizeBytes()}})
+	b.scenario.Expect(err).NotTo(HaveOccurred())
+	for _, file := range result.GetOutputFiles() {
+		if !strings.HasSuffix(file.GetPath(), suffix) {
+			continue
+		}
+		stream, err := bytestream.NewByteStreamClient(conn).Read(b.scenario.Context(), &bytestream.ReadRequest{ResourceName: fmt.Sprintf("blobs/%s/%d", file.GetDigest().GetHash(), file.GetDigest().GetSizeBytes())})
+		b.scenario.Expect(err).NotTo(HaveOccurred())
+		var out []byte
+		for {
+			chunk, err := stream.Recv()
+			if err == io.EOF {
+				return out
+			}
+			b.scenario.Expect(err).NotTo(HaveOccurred())
+			out = append(out, chunk.GetData()...)
+		}
+	}
+	b.scenario.Fatalf("%s left no file that ends %s", label, suffix)
+	return nil
 }
 
 // asked are the addresses a fetch asked, as the go command printed them:

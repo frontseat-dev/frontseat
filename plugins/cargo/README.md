@@ -31,27 +31,27 @@ lock holds crates of crates.io alone is built in place: cargo runs in
 the workspace as the repository holds it, every member's manifest and
 the lock as they are, and resolves the workspace whole, as it does to
 write the lock, whichever package it builds; the package is the one of
-the directory it runs in. Each such action is
-given the whole repository and kept by what cargo, and what it runs,
-were seen to read of it (`Action.observed`): every member's manifest,
-the files that tell cargo a member's targets, the lock, and what the
-package's build reads. So a change to another member's manifest, or to
+the directory it runs in. Each such action is given the whole
+repository and kept by what cargo, and what it runs, were seen to read
+of it (`Action.observed`): every member's manifest, the files that tell
+cargo a member's targets, the lock, and what the package's build
+reads. So a change to another member's manifest, or to
 the file at the root of one of its targets (`src/lib.rs`,
 `src/main.rs`), runs the package's actions again, and a change to
-another file of it does not. A target directory the repository holds,
-a member's or the workspace's, is given too, and read by no action
-but a wasm module's: cargo keeps what it builds in the action's home
-(`~/target`), never in the source, where it would take what it built
-before for what it builds. A wasm module's build keeps it beneath the
-package (`target`), where the module is left for what reads it, so a
-package's own target directory, held in the source, is read by that
-build; put it in the repository's `.frontseatignore`. Only a worker that sees what an action touches runs such an
-action (`observe=v1`): on a grid that holds no root and has none, the
-package is refused by name, and is not run unobserved. A test given
-services is not observed, and is kept by the whole repository.
-Otherwise, before any action, the plugin
-writes the workspace manifest narrowed to the packages present: the
-package and the dependencies it was handed, each at its own root.
+another file of it does not. Only a worker that sees what an action
+touches runs such an action (`observe=v1`): on a grid that holds no
+root and has none, the package is refused by name, and is not run
+unobserved. A test given services is not observed, and is kept by the
+whole repository. Otherwise, before any action, the plugin writes the
+workspace manifest narrowed to the packages present: the package and
+the dependencies it was handed, each at its own root.
+
+cargo keeps what it builds in `.frontseat-cargo` beneath the package
+(`CARGO_TARGET_DIR`), and never in a `target` directory: a directory
+whose name begins with a dot is in no listing of the repository, so
+nothing cargo built before that a checkout holds, in a `target` or
+there, is given to an action, where cargo would trust it as what it
+built.
 
 Crates come from the lock alone. cargo cannot fetch one crate by itself,
 so each crate of crates.io the package depends on, as `Cargo.lock` lists
@@ -89,8 +89,8 @@ packages present, and the closure of the lock it depends on is fetched.
 | `test` | `cargo test --locked --offline` | test |
 | `lint` | `cargo clippy --all-targets -- -D warnings` | check; findings `cargo/clippy` with file and line |
 | `format` | `cargo fmt -- --check` | check; findings `cargo/format`; fix `cargo fmt` over `**/*.rs` |
-| `package/wasm32-wasip1` | `cargo build --release --target wasm32-wasip1` | where the option `wasm` is set and the library is a `cdylib`; output `target/wasm32-wasip1/release/<lib>.wasm`, which is what the crate ships: a package, and so an artifact of a release |
-| `compile/wasm32-wasip1-examples` | `cargo build --release --target wasm32-wasip1 --examples` | where the option `wasm` is set and an `[[example]]` is a `cdylib`; output `target/wasm32-wasip1/release/examples/<example>.wasm` for each such example |
+| `package/wasm32-wasip1` | `cargo build --release --target wasm32-wasip1` | where the option `wasm` is set and the library is a `cdylib`; output `.frontseat-cargo/wasm32-wasip1/release/<lib>.wasm`, which is what the crate ships: a package, and so an artifact of a release |
+| `compile/wasm32-wasip1-examples` | `cargo build --release --target wasm32-wasip1 --examples` | where the option `wasm` is set and an `[[example]]` is a `cdylib`; output `.frontseat-cargo/wasm32-wasip1/release/examples/<example>.wasm` for each such example |
 
 ## Options
 

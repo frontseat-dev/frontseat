@@ -330,11 +330,11 @@ fn a_package_of_a_workspace_locked_from_crates_io_is_built_in_place() {
         compile.command.as_ref().unwrap().arguments,
         ["cargo", "build", "--locked", "--offline"]
     );
-    // What cargo builds is kept in the action's home, and never in a
-    // target directory the repository may hold, which it is given.
+    // What cargo builds is kept beneath a directory no listing takes, and
+    // never in a target directory the repository may hold.
     assert_eq!(
         compile.command.as_ref().unwrap().environment["CARGO_TARGET_DIR"],
-        "../.frontseat/home/target"
+        ".frontseat-cargo"
     );
     assert!(plugin()
         .arrange(&host, &repo, "greet", &[], &[])
@@ -543,7 +543,7 @@ fn a_cdylib_is_built_for_wasm_where_the_option_says_so() {
     assert_eq!(wasm.tools, ["rust", "rust-std-wasm32-wasip1"]);
     assert_eq!(
         wasm.outputs[0].path,
-        "target/wasm32-wasip1/release/my_module.wasm"
+        ".frontseat-cargo/wasm32-wasip1/release/my_module.wasm"
     );
     // The control: the option unset, nothing is built for wasm, whatever
     // the repository pins.
@@ -602,8 +602,8 @@ fn a_packages_cdylib_examples_are_built_for_wasm_together() {
     assert_eq!(
         left,
         [
-            "target/wasm32-wasip1/release/examples/first.wasm",
-            "target/wasm32-wasip1/release/examples/second.wasm"
+            ".frontseat-cargo/wasm32-wasip1/release/examples/first.wasm",
+            ".frontseat-cargo/wasm32-wasip1/release/examples/second.wasm"
         ]
     );
     // The control: with the option unset, none, and the package's own

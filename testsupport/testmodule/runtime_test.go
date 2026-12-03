@@ -57,8 +57,8 @@ type kind struct {
 
 // kinds is a module of each kind.
 var kinds = []kind{
-	{"go", "plugins/go/target/wasm32-wasip1/release/frontseat_plugin_go.wasm", Plugin},
-	{"cohabiting", "sdk/plugin/target/wasm32-wasip1/release/examples/cohabiting.wasm", SDKExample},
+	{"go", "plugins/go/.frontseat-cargo/wasm32-wasip1/release/frontseat_plugin_go.wasm", Plugin},
+	{"cohabiting", "sdk/plugin/.frontseat-cargo/wasm32-wasip1/release/examples/cohabiting.wasm", SDKExample},
 }
 
 // eachKind runs check, as a test of its own, on a module of each kind:
