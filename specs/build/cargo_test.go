@@ -287,7 +287,8 @@ func (spec *scenario) soloCargo(at string) *Workspace {
 // memchr's logging, which brings log, and plain does not, so a lock
 // narrowed to what plain depends on is one cargo would not write for
 // plain alone, and cargo refuses it under --locked. Each is built by
-// cargo in the workspace as it is, the package chosen by -p.
+// cargo in the workspace as it is, the package chosen by the directory
+// cargo runs in.
 func TestMembersThatTurnOnDifferentFeaturesOfACrateTheyShareAreEachBuiltFromTheWorkspacesLock(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
@@ -314,19 +315,74 @@ func TestAMembersCompileIsBuiltAgainForWhatCargoReadOfTheWorkspaceAndNothingElse
 
 	const compile = "//plain:cargo.compile"
 	workspace := spec.featuredCargo()
-	workspace.write("logging/notes.md", "Read by no one.\n")
-	built := workspace.build(of(compile))
+	workspace.cameFromAfter(compile, func() { workspace.write("logging/notes.md", "Read by no one.\n") })
+
+	spec.Expect(workspace.cameFromAfter(compile, func() {
+		workspace.write("logging/notes.md", "Read by no one, still.\n")
+	})).To(Equal("grid_cache"))
+	spec.Expect(workspace.cameFromAfter(compile, func() {
+		workspace.write("logging/Cargo.toml", strings.Replace(workspace.file("logging/Cargo.toml"), "edition = \"2021\"\n", "edition = \"2021\"\ndescription = \"Read by cargo, "+nonce(spec)+".\"\n", 1))
+	})).To(Equal("executed"))
+}
+
+// Cargo packages / A file outside the package that its build reads is
+// what its compile is built from: greet includes ../../shared/notice.txt,
+// and a change to it builds greet again, where a change to a file beside
+// it that nothing reads builds it from what was kept.
+func TestAFileOutsideThePackageThatItsBuildReadsIsWhatItsCompileIsBuiltFrom(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	const compile = "//greet:cargo.compile"
+	workspace := spec.cargoWorkspace()
+	workspace.cameFromAfter(compile, func() {
+		workspace.write("greet/src/lib.rs", workspace.file("greet/src/lib.rs")+"\npub const NOTICE: &str = include_str!(\"../../shared/notice.txt\");")
+		workspace.write("shared/notice.txt", "Read by greet, "+nonce(spec)+".")
+		workspace.write("shared/unread.txt", "Read by no one.")
+	})
+
+	spec.Expect(workspace.cameFromAfter(compile, func() {
+		workspace.write("shared/unread.txt", "Read by no one, still.")
+	})).To(Equal("grid_cache"))
+	spec.Expect(workspace.cameFromAfter(compile, func() {
+		workspace.write("shared/notice.txt", "Read by greet, changed, "+nonce(spec)+".")
+	})).To(Equal("executed"))
+}
+
+// Cargo packages / What cargo built before, in the source, is not what a
+// package is built from: the checkout holds the package's own target
+// directory, here a file where cargo would keep what it builds, and the
+// workspace's, and the package's actions build, test and check it as
+// they would without them. The control: what those hold changed, the
+// compile is what was kept, since cargo read none of it.
+func TestWhatCargoBuiltBeforeInTheSourceIsNotWhatAPackageIsBuiltFrom(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	workspace := spec.cargoWorkspace()
+	workspace.write("greet/target", "where cargo would keep what it builds, "+nonce(spec))
+	workspace.write("target/debug/.fingerprint/greet/stale", "what cargo built before, "+nonce(spec))
+	built := workspace.build(of("./greet"))
 	spec.Expect(built.outcome()).To(Equal("SUCCESS"), built.diagnostics())
+	for _, action := range []string{"compile", "test", "lint", "format"} {
+		label := "//greet:cargo." + action
+		spec.Expect(built.outcomeOf(label)).To(Equal("passed"), label)
+	}
 
-	workspace.write("logging/notes.md", "Read by no one, still.\n")
-	unread := workspace.build(of(compile))
-	spec.Expect(unread.outcome()).To(Equal("SUCCESS"), unread.diagnostics())
-	spec.Expect(unread.cameFrom(compile)).To(Equal("grid_cache"))
+	spec.Expect(workspace.cameFromAfter("//greet:cargo.compile", func() {
+		workspace.write("greet/target", "changed, and read by no one")
+		workspace.write("target/debug/.fingerprint/greet/stale", "changed, and read by no one")
+	})).To(Equal("grid_cache"))
+}
 
-	workspace.write("logging/Cargo.toml", strings.Replace(workspace.file("logging/Cargo.toml"), "edition = \"2021\"\n", "edition = \"2021\"\ndescription = \"Read by cargo, "+nonce(spec)+".\"\n", 1))
-	read := workspace.build(of(compile))
-	spec.Expect(read.outcome()).To(Equal("SUCCESS"), read.diagnostics())
-	spec.Expect(read.cameFrom(compile)).To(Equal("executed"))
+// cameFromAfter makes a change, builds what label names again and says
+// where its result came from: run again, or what the grid kept.
+func (w *Workspace) cameFromAfter(label string, change func()) string {
+	w.scenario.Helper()
+	change()
+	built := w.build(of(label))
+	w.scenario.Expect(built.outcome()).To(Equal("SUCCESS"), built.diagnostics())
+	return built.cameFrom(label)
 }
 
 // featuredCargo is the Cargo fixture with its workspace replaced by one

@@ -311,6 +311,26 @@ pub fn beneath<'a>(directory: &str, path: &'a str) -> Option<&'a str> {
         .filter(|rest| !rest.is_empty())
 }
 
+/// Returns the action's home (`~`) as it is reached from the directory of
+/// the repository at `directory`: `.frontseat/home`, from the top of the
+/// action's root, where its repository is. A tool that is told a path,
+/// and reads no `HOME`, is told it so from the project's directory.
+///
+/// ```
+/// use frontseat_plugin::repository::home_from;
+/// assert_eq!(home_from("plugins/cargo"), "../../.frontseat/home");
+/// assert_eq!(home_from(""), ".frontseat/home");
+/// ```
+#[must_use]
+pub fn home_from(directory: &str) -> String {
+    let up = directory
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .map(|_| "../")
+        .collect::<String>();
+    format!("{up}.frontseat/home")
+}
+
 /// Returns a path written relative to a directory of the repository as
 /// the repository's own, its "." and ".." parts resolved, or none where
 /// it is absolute or leaves the repository.
