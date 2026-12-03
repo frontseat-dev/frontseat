@@ -895,7 +895,7 @@ func handFrom(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 				artifacts = append(artifacts, plan.Read{From: from, Repository: each.From.Repository, ProjectRoot: each.From.Root, Output: produced.Output, Optional: produced.Optional})
 				if pluginhost.ExportAt(declared[from], produced.Output) != nil {
 					exported = append(exported, path.Clean(produced.Output))
-					guarded = append(guarded, path.Join(action.ProjectRoot, into, produced.Output))
+					guarded = append(guarded, handedAt(action.ProjectRoot, into, produced.Output))
 				}
 			}
 			// What it is handed of the provider's source holds nothing

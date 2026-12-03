@@ -231,11 +231,18 @@ func handedPlaces(action plan.Action, declared map[model.Label]*pluginv1.Action)
 	for _, handed := range action.Handed {
 		for _, read := range handed.Artifacts {
 			if pluginhost.ExportAt(declared[read.From], read.Output) != nil {
-				places = append(places, path.Join(action.ProjectRoot, handed.Into, read.Output))
+				places = append(places, handedAt(action.ProjectRoot, handed.Into, read.Output))
 			}
 		}
 	}
 	return places
+}
+
+// handedAt is where, relative to its repository, what an action of the
+// project at root is handed sits: the output of the provider, placed in
+// the directory into of the project (Handed.Into).
+func handedAt(root, into, output string) string {
+	return path.Join(root, into, output)
 }
 
 // withoutPlaces is what a group's patterns select, less each place, each
