@@ -41,15 +41,18 @@ func (h heldDirectories) put(directory *repb.Directory) digest.Digest {
 	return at
 }
 
+// child is a directory of the given name, held.
+func (h heldDirectories) child(name string, directory *repb.Directory) *repb.DirectoryNode {
+	return &repb.DirectoryNode{Name: name, Digest: h.put(directory).ToProto()}
+}
+
 func file(name, content string, executable bool) *repb.FileNode {
 	return &repb.FileNode{Name: name, Digest: digest.NewFromBlob([]byte(content)).ToProto(), IsExecutable: executable}
 }
 
 func TestDirectoriesAreMergedOrSayWhereTheyClash(t *testing.T) {
 	h := heldDirectories{}
-	child := func(name string, directory *repb.Directory) *repb.DirectoryNode {
-		return &repb.DirectoryNode{Name: name, Digest: h.put(directory).ToProto()}
-	}
+	child := h.child
 	link := func(name, target string) *repb.SymlinkNode { return &repb.SymlinkNode{Name: name, Target: target} }
 	for name, c := range map[string]struct {
 		a, b  *repb.Directory

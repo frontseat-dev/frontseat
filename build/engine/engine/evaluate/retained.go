@@ -317,7 +317,7 @@ func (a *retainedAsking) measured() Work {
 	return a.work
 }
 func (a *retainedAsking) askAlone(ctx context.Context, plugin *pluginhost.Plugin, method string, request, response proto.Message) (bool, error) {
-	again, value, err := a.Answers.answerAlone(ctx, plugin, method, request, response)
+	again, value, err := a.Answers.answerAlone(ctx, plugin, method, request, response, nil)
 	if err == nil {
 		a.count(again)
 		a.rest(value)

@@ -90,7 +90,7 @@ func TestAnEvaluationIsHeldToWhatAnEvaluationIs(t *testing.T) {
 		"a result in its home": {func(a *pluginv1.Action) { a.GetEvaluate().Result = resultFile("~/evaluation.json") },
 			`the evaluation evaluate's result says "~/evaluation.json", which is not a plain file beneath the project`},
 		"its result as an output": {func(a *pluginv1.Action) { a.Outputs = []*pluginv1.Output{{Path: "obj/evaluation.json"}} },
-			`the evaluation evaluate leaves "obj/evaluation.json", which is its result: its result is none of its outputs`},
+			`the evaluation evaluate's result says "obj/evaluation.json", which is one of its outputs`},
 		"an output for no project it covers": {func(a *pluginv1.Action) { a.Outputs = []*pluginv1.Output{{Path: "obj/other.json"}} },
 			`the evaluation evaluate leaves "obj/other.json", which is for no project it covers: what it says of its own project is its result`},
 		"a directory": {func(a *pluginv1.Action) { a.Outputs = []*pluginv1.Output{{Path: "obj/"}} }, `the evaluation evaluate leaves the directory "obj/": it leaves files`},

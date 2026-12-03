@@ -25,6 +25,10 @@ type Reference struct {
 	// written in, File relative to Repository, for the mistake that
 	// names it; empty for a plugin's.
 	Repository, File string
+	// Action, for a plugin's read of an export, is the action that
+	// exports it, and Rest the output of it where the export sits: what
+	// is read is named by both, and looked up by no name alone.
+	Action string
 }
 
 // Read is what an action reads of what another left: all of it, where
@@ -123,7 +127,14 @@ func Resolve(actions []Action) error {
 			// looked up without it.
 			action, left := -1, leavers{}
 			place := strings.TrimSuffix(ref.Rest, "/")
-			if ref.Plugin == "" {
+			exported := ref.Action != ""
+			if exported {
+				j, held := named[name{ref.Path, ref.Plugin, ref.Action}]
+				if !held {
+					return mistake(ref, "%s reads %s, which names no action", reader.Label, ref.Written)
+				}
+				left.add(j)
+			} else if ref.Plugin == "" {
 				if plugin, rest, is := strings.Cut(place, "."); is {
 					if j, held := named[name{ref.Path, plugin, rest}]; held {
 						action = j
@@ -146,6 +157,7 @@ func Resolve(actions []Action) error {
 				}
 			}
 			switch {
+			case exported:
 			case action >= 0 && left.count > 0:
 				return mistake(ref, "%s reads %s, which names both an action and what an action leaves", reader.Label, ref.Written)
 			case action < 0 && left.count == 0:

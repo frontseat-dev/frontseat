@@ -1060,12 +1060,12 @@ type buildRecord interface {
 
 // tested asks the plugin that declared a test what its runner's report
 // says of a run.
-func (bs *builds) tested(ctx context.Context, action plan.Action, exitCode int, report runexec.Report) (*pluginv1.TestResult, error) {
-	return evaluate.Tested(ctx, bs.plugins, bs.answers, action, exitCode, report.Content, report.SHA256)
+func (bs *builds) tested(ctx context.Context, action plan.Action, exitCode int, report runexec.Report) (*pluginv1.TestResult, string, error) {
+	return evaluate.Tested(ctx, bs.plugins, bs.answers, action, exitCode, evaluate.ToolReport{SHA256: report.SHA256, Size: report.Size, Read: report.Read})
 }
 
 // exported asks the plugin that declared an action what its tool's report
 // says it exports.
-func (bs *builds) exported(ctx context.Context, action plan.Action, export string, report runexec.Report) ([]string, error) {
-	return evaluate.Exported(ctx, bs.plugins, bs.answers, action, export, report.Content, report.SHA256)
+func (bs *builds) exported(ctx context.Context, action plan.Action, export string, report runexec.Report) ([]string, string, error) {
+	return evaluate.Exported(ctx, bs.plugins, bs.answers, action, export, evaluate.ToolReport{SHA256: report.SHA256, Size: report.Size, Read: report.Read})
 }

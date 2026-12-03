@@ -57,19 +57,34 @@ type Events struct {
 	Report func(ctx context.Context, action plan.Action, exitCode int, stdout, stderr []byte) ([]*typev1.Diagnostic, error)
 	// Tested asks a test's plugin what its runner's report says of a
 	// run that ended exitCode (Test.report): the report whole, with its
-	// digest. Nil, a test that says a report fails, saying so.
-	Tested func(ctx context.Context, action plan.Action, exitCode int, report Report) (*pluginv1.TestResult, error)
+	// digest. Why, where its plugin could not say, fails the test. Nil, a
+	// test that says a report fails, saying so.
+	Tested func(ctx context.Context, action plan.Action, exitCode int, report Report) (result *pluginv1.TestResult, why string, err error)
 	// Exported asks an action's plugin which files its tool's report
-	// names of what it exports as export (Export.reported). Nil, an
-	// action that exports what a report names fails, saying so.
-	Exported func(ctx context.Context, action plan.Action, export string, report Report) ([]string, error)
+	// names of what it exports as export (Export.reported), or why it
+	// could not say, which fails the action. Nil, an action that exports
+	// what a report names fails, saying so.
+	Exported func(ctx context.Context, action plan.Action, export string, report Report) (files []string, why string, err error)
 }
 
 // Report is a report a tool wrote of an action, as its plugin is given
-// it: whole, with the hex sha256 the grid keeps it by.
+// it: whole, with the hex sha256 and the size the grid keeps it by. What
+// it printed is Content; a file it wrote is brought from the grid only
+// when it is read (Read), so that an answer kept by its digest is found
+// without it.
 type Report struct {
 	Content []byte
 	SHA256  string
+	Size    int64
+	bring   func(context.Context) ([]byte, error)
+}
+
+// Read is what the report holds, whole.
+func (r Report) Read(ctx context.Context) ([]byte, error) {
+	if r.bring == nil {
+		return r.Content, nil
+	}
+	return r.bring(ctx)
 }
 
 // Runner owns the execution services shared across a daemon's runs.
@@ -578,13 +593,28 @@ func (runner Runner) run(ctx context.Context, events Events, snapshot *source.Sn
 	if err == nil {
 		needs, clash, err = runner.together(ctx, handed)
 	}
+	// Whether a test ran tests is its runner's report's to say, as its
+	// plugin reads it. A failure its report says of what a cache kept is
+	// that run's, which may be no run of this action's now (a report a
+	// plugin read otherwise then, or a run cut short): the action is run
+	// again, fresh, once, and what that run's report says stands.
+	var ran tested
 	if err == nil && clash == "" {
 		var staged exec.Action
 		if staged, err = stage.Of(ctx, snapshot, action, held, runner.Downloads, needs); err == nil {
 			if staged, err = runner.serviceInputs(ctx, snapshot, held, action, allHanded, staged); err == nil {
-				done, err = runner.Answers.Execute(ctx, staged)
-				answered = err == nil
-				done.ExitCode = stage.Ended(action, done)
+				for {
+					done, err = runner.Answers.Execute(ctx, staged)
+					answered = err == nil
+					done.ExitCode = stage.Ended(action, done)
+					if answered {
+						ran, err = runner.tested(ctx, events, action, done)
+					}
+					if err != nil || !ran.failed() || !done.Cached || staged.Fresh {
+						break
+					}
+					staged.Fresh = true
+				}
 			}
 		}
 	}
@@ -617,13 +647,7 @@ func (runner Runner) run(ctx context.Context, events Events, snapshot *source.Sn
 	if err == nil && clash == "" && answered && action.IsCheck() && events.Report != nil {
 		diagnostics, err = events.Report(ctx, action, done.ExitCode, done.Stdout, done.Stderr)
 	}
-	// Whether a test ran tests is its runner's report's to say, as its
-	// plugin reads it; and what an action exports of what its tool
-	// reported, that report's.
-	var ran tested
-	if err == nil && clash == "" && answered {
-		ran, err = runner.tested(ctx, events, action, done)
-	}
+	// What an action exports of what its tool reported is that report's.
 	unexported := ""
 	if err == nil && clash == "" && missing == "" && done.ExitCode == 0 && !ran.failed() {
 		unexported, err = runner.exported(ctx, events, snapshot.Tree, action, done, left)
@@ -671,6 +695,8 @@ func (runner Runner) run(ctx context.Context, events Events, snapshot *source.Sn
 		result.Outcome, result.Message = buildv1.Outcome_OUTCOME_FAILED, clash
 	case ran.why != "":
 		result.Outcome, result.Message = buildv1.Outcome_OUTCOME_FAILED, ran.why
+	case missing != "":
+		result.Outcome, result.Message = buildv1.Outcome_OUTCOME_FAILED, "it left no "+missing+", which it says it writes"
 	case ran.none:
 		// The test's runner said it ran no test: nothing to do, which
 		// fails nothing.
@@ -684,8 +710,6 @@ func (runner Runner) run(ctx context.Context, events Events, snapshot *source.Sn
 		if action.Declared.GetCheck().GetFix() != nil && !runner.Fix {
 			result.Message += ": frontseat build --fix puts it right"
 		}
-	case missing != "":
-		result.Outcome, result.Message = buildv1.Outcome_OUTCOME_FAILED, "it left no "+missing+", which it says it writes"
 	case unexported != "":
 		result.Outcome, result.Message = buildv1.Outcome_OUTCOME_FAILED, unexported
 	case len(drifted) > 0 && !runner.Fix:

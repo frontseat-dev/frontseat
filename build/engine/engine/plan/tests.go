@@ -2,6 +2,12 @@ package plan
 
 import "strings"
 
+// ReportAtMost is the most a tool's report may hold, a test's runner's
+// or what an export's tool reported, and the most an evaluation may say
+// of the projects it is asked of: what a plugin is given whole, and never
+// cut.
+const ReportAtMost = 16 << 20
+
 // NoTests is what a build of tests is refused with where what it was
 // pointed at holds no action that runs tests: Bazel ends a `bazel test`
 // of no test targets so, with exit code 4 (NO_TESTS_FOUND).

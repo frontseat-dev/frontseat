@@ -161,6 +161,23 @@ func (r *Remembering) List(ctx context.Context, directory Held) (map[string]Held
 	return files, nil
 }
 
+// Find implements Finding, asking the grid each time: what it reads is a
+// few directories, by their digests.
+func (r *Remembering) Find(ctx context.Context, directory Held, paths []string) (map[string]Held, error) {
+	finding, ok := r.Executor.(Finding)
+	if !ok {
+		return nil, fmt.Errorf("the grid cannot find files in a directory it holds")
+	}
+	if !directory.Directory {
+		return nil, fmt.Errorf("what was found in is not a directory")
+	}
+	found, err := finding.Find(ctx, directory, paths)
+	if errors.Is(err, ErrNotKept) {
+		r.Forget()
+	}
+	return found, err
+}
+
 // Materialize implements Materializing, asking the grid each time: what
 // is written is kept by whoever asked, keyed by what it is.
 func (r *Remembering) Materialize(ctx context.Context, directory Held, into string) error {

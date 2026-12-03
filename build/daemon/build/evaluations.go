@@ -173,8 +173,8 @@ func (bs *builds) evaluated(ctx context.Context, runner runexec.Runner, tree sou
 			return nil, fmt.Errorf("it left no %s", output)
 		}
 		// What its Plan could not be given is not brought.
-		if held.Digest.Size > evaluate.EvaluatedAtMost {
-			return nil, fmt.Errorf("it left %d bytes in %s, more than the %d (16 MiB) a Plan is given; nothing is cut", held.Digest.Size, output, evaluate.EvaluatedAtMost)
+		if held.Digest.Size > plan.ReportAtMost {
+			return nil, fmt.Errorf("it left %d bytes in %s, more than the %d a Plan is given; nothing is cut", held.Digest.Size, output, plan.ReportAtMost)
 		}
 		return bs.answered.Bring(ctx, held)
 	}

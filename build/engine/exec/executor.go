@@ -33,6 +33,15 @@ type Listing interface {
 	List(ctx context.Context, directory Held) (map[string]Held, error)
 }
 
+// Finding is an executor that can say what a directory it holds has at
+// some paths, reading only the directories on the way to each.
+type Finding interface {
+	// Find returns, of each path, the file there: one reached through
+	// directories alone, no link on the way or at its end. A path that
+	// holds nothing, a directory or a link is not among what it returns.
+	Find(ctx context.Context, directory Held, paths []string) (map[string]Held, error)
+}
+
 // Materializing is an executor that can write a directory it holds to
 // where the daemon runs: a tool, so that a fix, which runs where the
 // checkout is, runs with the same tool the check on the grid runs with.

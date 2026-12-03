@@ -10,27 +10,21 @@ import (
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 )
 
-// ReportAtMost is the most a tool's report may hold, a test's runner's
-// or what an export's tool reported, and the most an evaluation may say
-// of the projects it is asked of: what a plugin is given whole, and never
-// cut.
-const ReportAtMost = 16 << 20
-
-// ResultFile is the file a result source names, relative to the
-// action's project, or empty where it is the command's standard output.
-func ResultFile(source *pluginv1.ResultSource) string { return source.GetFile() }
-
 // checkResultSource holds where an action's tool says what its plugin
-// reads to a file written plainly beneath the project, never in its home
-// and never in its .frontseat, or the command's standard output: one of
-// them.
-func checkResultSource(what func() string, source *pluginv1.ResultSource) error {
+// reads to a file written plainly beneath the project, never in its home,
+// never in its .frontseat and none of the action's outputs, which it
+// leaves and which are no one's to read but what reads them, or the
+// command's standard output: one of them.
+func checkResultSource(what func() string, action *pluginv1.Action, source *pluginv1.ResultSource) error {
 	switch kind := source.GetSource().(type) {
 	case *pluginv1.ResultSource_Stdout:
 		return nil
 	case *pluginv1.ResultSource_File:
 		if strings.HasPrefix(kind.File, "~/") || strings.HasSuffix(kind.File, "/") || !plainOutput(kind.File) {
 			return fmt.Errorf("%s says %q, which is not a plain file beneath the project", what(), kind.File)
+		}
+		if slices.ContainsFunc(action.GetOutputs(), func(output *pluginv1.Output) bool { return strings.TrimSuffix(output.GetPath(), "/") == kind.File }) {
+			return fmt.Errorf("%s says %q, which is one of its outputs: what its tool says its plugin reads is not left", what(), kind.File)
 		}
 		return nil
 	}
@@ -53,7 +47,7 @@ func Leaves(action *pluginv1.Action) []string {
 		add(output.GetPath())
 	}
 	for _, source := range ResultSources(action) {
-		add(ResultFile(source))
+		add(source.GetFile())
 	}
 	for _, export := range action.GetExports() {
 		add(export.GetPath())
@@ -89,7 +83,7 @@ func checkTestReport(action *pluginv1.Action) error {
 		return nil
 	}
 	n := action.GetName()
-	if err := checkResultSource(func() string { return fmt.Sprintf("the test %q's report", n) }, report.GetSource()); err != nil {
+	if err := checkResultSource(func() string { return fmt.Sprintf("the test %q's report", n) }, action, report.GetSource()); err != nil {
 		return err
 	}
 	code := report.GetNoTestsExitCode()
@@ -146,7 +140,7 @@ func checkExports(action *pluginv1.Action, named map[string]bool) error {
 			}
 			places = append(places, strings.TrimSuffix(at, "/"))
 		case *pluginv1.Export_Reported:
-			if err := checkResultSource(func() string { return fmt.Sprintf("the report of what the action %q exports as %s", n, e) }, contents.Reported.GetReport()); err != nil {
+			if err := checkResultSource(func() string { return fmt.Sprintf("the report of what the action %q exports as %s", n, e) }, action, contents.Reported.GetReport()); err != nil {
 				return err
 			}
 			within := strings.TrimSuffix(contents.Reported.GetWithin(), "/")
@@ -195,16 +189,14 @@ func exportOf(project *pluginv1.Project, ref *pluginv1.ExportRef) (*pluginv1.Act
 }
 
 // checkExportRefs holds what a project's actions and what it provides
-// name of its exports to exports of its own actions that may be read.
+// name of its exports to exports of its own actions that may be read. An
+// evaluation, which reads none, is refused one before (checkEvaluation).
 func checkExportRefs(project *pluginv1.Project) error {
 	for _, action := range project.GetActions() {
 		for _, input := range action.GetInputs() {
 			ref := input.GetExport()
 			if ref == nil {
 				continue
-			}
-			if IsEvaluation(action) {
-				return fmt.Errorf("the evaluation %s reads what %s exports: an evaluation is given the repository and what a fetch left", action.GetName(), ref.GetAction())
 			}
 			if _, export := exportOf(project, ref); export == nil {
 				return fmt.Errorf("the action %q reads the export %s of %s, which no finite action of its project exports", action.GetName(), ref.GetExport(), ref.GetAction())
@@ -223,12 +215,13 @@ func checkExportRefs(project *pluginv1.Project) error {
 
 // Lowered is a project as a build runs it, once it is held to the
 // contract: each path an action exports one of its outputs, which it is
-// sure to leave; each action's read of an export a read of that output,
-// or of the directory a reported export is within; and what it provides
-// of an export an artifact of the same. What a reported export's
-// directory holds is, once its action has passed, the files its tool's
-// report names, and nothing else of it. A project that exports nothing is
-// returned as it is.
+// sure to leave; and what it provides of an export an artifact of the
+// same, or, for a reported export, of the directory it is within, which
+// may come to hold nothing. An action's read of an export stays one,
+// read of its action by where the export sits (ExportedAt), and never
+// looked up by a name. What a reported export's directory holds is, once
+// its action has passed, the files its tool's report names, and nothing
+// else of it. A project that exports nothing is returned as it is.
 func Lowered(project *pluginv1.Project) *pluginv1.Project {
 	if !slices.ContainsFunc(project.GetActions(), func(action *pluginv1.Action) bool { return len(action.GetExports()) > 0 }) {
 		return project
@@ -240,28 +233,33 @@ func Lowered(project *pluginv1.Project) *pluginv1.Project {
 				action.Outputs = append(action.Outputs, &pluginv1.Output{Path: at})
 			}
 		}
-		for i, input := range action.GetInputs() {
-			if ref := input.GetExport(); ref != nil {
-				action.Inputs[i] = &pluginv1.Input{Kind: &pluginv1.Input_Output{Output: exportedAt(project, ref)}}
-			}
-		}
 	}
 	for _, provide := range out.GetProvides() {
 		for _, ref := range provide.GetExports() {
-			provide.Artifacts = append(provide.Artifacts, &pluginv1.OutputRef{Action: ref.GetAction(), Output: exportedAt(project, ref)})
+			provide.Artifacts = append(provide.Artifacts, &pluginv1.OutputRef{Action: ref.GetAction(), Output: ExportedAt(project, ref)})
 		}
 		provide.Exports = nil
 	}
 	return out
 }
 
-// exportedAt is where, relative to its project, an export an ExportRef
+// ExportedAt is where, relative to its project, an export an ExportRef
 // names sits: its path, or the directory its tool reports it within, with
 // no slash at its end.
-func exportedAt(project *pluginv1.Project, ref *pluginv1.ExportRef) string {
+func ExportedAt(project *pluginv1.Project, ref *pluginv1.ExportRef) string {
 	_, export := exportOf(project, ref)
 	if at := export.GetPath(); at != "" {
 		return strings.TrimSuffix(at, "/")
 	}
 	return strings.TrimSuffix(export.GetReported().GetWithin(), "/")
+}
+
+// Reported says whether an action's output, as a provided artifact names
+// it, is the directory a reported export of it is within: one its tool
+// may report nothing of, which hands nothing.
+func Reported(action *pluginv1.Action, output string) bool {
+	return slices.ContainsFunc(action.GetExports(), func(export *pluginv1.Export) bool {
+		within := export.GetReported().GetWithin()
+		return within != "" && strings.TrimSuffix(within, "/") == output
+	})
 }

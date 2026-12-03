@@ -105,7 +105,7 @@ func checkEvaluation(project *pluginv1.Project, action *pluginv1.Action) error {
 	if evaluate.GetResult() == nil {
 		return fmt.Errorf("%s says nowhere its result is: a file it writes, or its standard output", what)
 	}
-	if err := checkResultSource(func() string { return what + "'s result" }, evaluate.GetResult()); err != nil {
+	if err := checkResultSource(func() string { return what + "'s result" }, action, evaluate.GetResult()); err != nil {
 		return err
 	}
 	if !given {
@@ -147,13 +147,9 @@ func checkEvaluation(project *pluginv1.Project, action *pluginv1.Action) error {
 		byCover[cover.GetOutput()] = true
 	}
 	// What it leaves is for the projects it covers: what it says of its
-	// own is its result, which is none of its outputs.
-	result := strings.TrimSuffix(evaluate.GetResult().GetFile(), "/")
+	// own is its result, which is none of its outputs (checkResultSource).
 	for _, output := range action.GetOutputs() {
-		switch {
-		case result != "" && strings.TrimSuffix(output.GetPath(), "/") == result:
-			return fmt.Errorf("%s leaves %q, which is its result: its result is none of its outputs", what, output.GetPath())
-		case !byCover[output.GetPath()]:
+		if !byCover[output.GetPath()] {
 			return fmt.Errorf("%s leaves %q, which is for no project it covers: what it says of its own project is its result", what, output.GetPath())
 		}
 	}

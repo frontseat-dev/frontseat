@@ -554,9 +554,10 @@ mod tests {
             .map(|output| (output.path.as_str(), output.optional))
             .collect();
         assert_eq!(outputs, [("build/", false), ("dist/server/", false)]);
-        let replaced = planned.replaced().unwrap();
-        assert_eq!(replaced.requires.len(), 1);
-        assert!(replaced.provides.is_empty());
+        assert!(
+            planned.replaced().is_none(),
+            "it keeps what its analysis said"
+        );
         let own =
             plan(r#"{"outDirs":[],"optionalOutDirs":["/r/app/dist/client","/r/app/dist/server"]}"#)
                 .answered();
@@ -568,7 +569,7 @@ mod tests {
         assert_eq!(outputs, [("dist/client/", true), ("dist/server/", true)]);
         let nothing = plan(r#"{"outDirs":[]}"#).answered();
         assert!(nothing.actions.is_empty(), "{nothing:?}");
-        assert_eq!(nothing.replaced().unwrap().requires.len(), 1);
+        assert!(nothing.replaced().is_none(), "{nothing:?}");
         plan(r#"{"outDirs":["/r/app/build","/r/elsewhere"]}"#).refused("output-outside-not-served");
         plan("not json").refused("invalid-evaluation");
     }
@@ -591,9 +592,9 @@ mod tests {
         let required = analyzed[0].requires[0].coordinate.clone().unwrap();
         assert_eq!(required.name, "./app");
         let planned = planned(&host, r#"{"outDirs":["/r/app/dist"]}"#);
-        assert_eq!(
-            planned.replaced().unwrap().requires[0].coordinate.as_ref(),
-            Some(&required)
+        assert!(
+            planned.replaced().is_none(),
+            "it keeps what its analysis said"
         );
         let handed: Vec<_> = planned.actions[0]
             .inputs

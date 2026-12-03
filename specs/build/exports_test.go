@@ -10,7 +10,8 @@ import (
 // exports what line says (sdk/plugin/examples/evaluating.rs): `export
 // <directory>` a path, `reported <directory>` the files beneath it the
 // lines `made <path>` it prints name; and whose consume, given that
-// export alone, prints each file it was given.
+// export and what site/** selects, prints each file it was given beneath
+// the directory.
 func exported(spec *scenario, line, script string) *Workspace {
 	spec.Helper()
 	workspace := evaluatingWorkspace(spec)
@@ -60,13 +61,14 @@ func TestAReportedExportHandsOnlyWhatTheToolReported(t *testing.T) {
 
 // What an action exports is what its run left, never what the checkout
 // holds at the place: a stale copy there is neither given to the action
-// nor handed to what reads the export. The control: the run's own file
-// is handed.
+// nor handed to what reads the export, though what reads it selects
+// site/** too. The control: the run's own file is handed.
 func TestAnExportIsNeverTakenFromTheCheckout(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
 	workspace := exported(spec, "export site/dist", "ls site/dist 2>/dev/null; mkdir -p site/dist && echo fresh > site/dist/a.txt")
 	workspace.write("app/site/dist/stale.txt", "stale\n")
+	workspace.write("app/site/dist/old.html", "old\n")
 	built := workspace.build(of("app/")).succeeded()
 	spec.Expect(built.printed(exporter)).NotTo(ContainSubstring("stale"), built.diagnostics())
 	spec.Expect(built.printed(consumer)).To(Equal("./a.txt: fresh\nconsumed"), built.diagnostics())
