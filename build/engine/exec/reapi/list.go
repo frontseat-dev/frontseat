@@ -50,10 +50,7 @@ func find(ctx context.Context, store directoriesOf, root digest.Digest, paths []
 		if held, there := read[at]; there {
 			return held, nil
 		}
-		held, err := store.read(ctx, at)
-		if err == nil {
-			err = named(held)
-		}
+		held, err := readNamed(ctx, store, at)
 		if err != nil {
 			return nil, err
 		}
@@ -90,14 +87,36 @@ func find(ctx context.Context, store directoriesOf, root digest.Digest, paths []
 			if file.GetName() != last {
 				continue
 			}
-			blob, err := digest.NewFromProto(file.GetDigest())
+			held, err := heldOf(file)
 			if err != nil {
 				return nil, err
 			}
-			out[each] = exec.Held{Digest: exec.Digest{Hash: blob.Hash, Size: blob.Size}, Executable: file.GetIsExecutable()}
+			out[each] = held
 		}
 	}
 	return out, nil
+}
+
+// readNamed is the directory the grid holds at a digest, each name in it
+// one a directory of a tree may hold (named).
+func readNamed(ctx context.Context, store directoriesOf, at digest.Digest) (*repb.Directory, error) {
+	directory, err := store.read(ctx, at)
+	if err != nil {
+		return nil, err
+	}
+	if err := named(directory); err != nil {
+		return nil, err
+	}
+	return directory, nil
+}
+
+// heldOf is what the grid holds of a file a directory names.
+func heldOf(file *repb.FileNode) (exec.Held, error) {
+	blob, err := digest.NewFromProto(file.GetDigest())
+	if err != nil {
+		return exec.Held{}, err
+	}
+	return exec.Held{Digest: exec.Digest{Hash: blob.Hash, Size: blob.Size}, Executable: file.GetIsExecutable()}, nil
 }
 
 // A bounded traversal prevents an untrusted directory DAG from expanding to
@@ -149,11 +168,8 @@ func walk(ctx context.Context, store directoriesOf, root digest.Digest, limit in
 		if depth > 128 || nodes+len(out.files)+len(out.links) > limit {
 			return exceeded()
 		}
-		directory, err := store.read(ctx, at)
+		directory, err := readNamed(ctx, store, at)
 		if err != nil {
-			return err
-		}
-		if err := named(directory); err != nil {
 			return err
 		}
 		if prefix != "" {
@@ -166,11 +182,11 @@ func walk(ctx context.Context, store directoriesOf, root digest.Digest, limit in
 			if nodes+len(out.files)+len(out.links) >= limit {
 				return exceeded()
 			}
-			blob, err := digest.NewFromProto(file.GetDigest())
+			held, err := heldOf(file)
 			if err != nil {
 				return err
 			}
-			out.files[path.Join(prefix, file.GetName())] = exec.Held{Digest: exec.Digest{Hash: blob.Hash, Size: blob.Size}, Executable: file.GetIsExecutable()}
+			out.files[path.Join(prefix, file.GetName())] = held
 		}
 		for _, link := range directory.GetSymlinks() {
 			to := link.GetTarget()

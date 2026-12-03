@@ -10,6 +10,7 @@ import (
 	"github.com/frontseat-dev/frontseat/build/engine/engine/graph"
 	"github.com/frontseat-dev/frontseat/build/engine/engine/plan"
 	"github.com/frontseat-dev/frontseat/build/engine/model"
+	"github.com/frontseat-dev/frontseat/build/engine/pattern"
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost/conformance"
@@ -68,17 +69,25 @@ func actionOf(t *testing.T, actions []plan.Action, of model.Label) plan.Action {
 	return actions[at]
 }
 
-// What an action's patterns select holds nothing at a place an action of
-// its repository exports, or beneath a directory a reported export is
-// within: a copy the checkout holds there is neither given to it nor
-// joins what the export hands it, whether Analyze or a Plan declared the
-// actions. The control is the rest of what the patterns select, given.
-func TestWhatAnActionsPatternsSelectHoldsNothingAnActionExports(t *testing.T) {
+// What an action's patterns select holds nothing at a place it exports,
+// nor at the place of an export it is handed: a copy the checkout holds
+// there is neither given to the action that exports it nor joins what
+// the export hands, whether Analyze or a Plan declared the actions. The
+// controls: the rest of what the patterns select, given; and an action
+// neither exporting nor handed the export, which reads the checkout at
+// the place as it is, as its tool would (a Go program that embeds what
+// the repository commits there).
+func TestWhatAnActionsPatternsSelectHoldsNothingItExportsOrIsHanded(t *testing.T) {
 	site := func() []*pluginv1.Action {
+		compile := exportsOf("compile", exportedPath("site", "site/dist/"))
+		compile.Inputs = []*pluginv1.Input{pluginhost.SourceInput("site/**")}
+		embeds := readingExport("embed", "compile", "site", "site/**")
+		embeds.Inputs = embeds.Inputs[1:]
 		return []*pluginv1.Action{
-			exportsOf("compile", exportedPath("site", "site/dist/")),
+			compile,
 			exportsOf("package", exportedWithin("bundle", "out"), &pluginv1.Output{Path: "out/"}),
 			readingExport("deploy", "compile", "site", "site/**", "out/**"),
+			embeds,
 		}
 	}
 	analyzed := dotnet("app", "App", false)
@@ -93,17 +102,82 @@ func TestWhatAnActionsPatternsSelectHoldsNothingAnActionExports(t *testing.T) {
 		t.Fatalf("the Plan's actions were not planned: %v", err)
 	}
 	for by, actions := range map[string][]plan.Action{"Analyze": out.Actions, "a Plan": planned.Actions} {
-		deploy := actionOf(t, actions, label("app", "deploy"))
-		for _, stale := range []string{"app/site/dist/old.html", "app/site/dist", "app/out/old.js", "app/out"} {
-			if given(deploy, stale) {
-				t.Errorf("declared by %s, what reads site/** is given %s, which the checkout holds where an action exports", by, stale)
+		for _, guarded := range []string{"compile", "deploy"} {
+			action := actionOf(t, actions, label("app", guarded))
+			for _, stale := range []string{"app/site/dist/old.html", "app/site/dist"} {
+				if given(action, stale) {
+					t.Errorf("declared by %s, %s is given %s, which the checkout holds where the export it makes or is handed sits", by, guarded, stale)
+				}
+			}
+			if !given(action, "app/site/index.html") {
+				t.Errorf("the control: declared by %s, %s is not given app/site/index.html", by, guarded)
 			}
 		}
-		for _, file := range []string{"app/site/index.html", "app/site/distant.txt"} {
-			if !given(deploy, file) {
-				t.Errorf("the control: declared by %s, what reads site/** is not given %s", by, file)
-			}
+		if deploy := actionOf(t, actions, label("app", "deploy")); !given(deploy, "app/out/old.js") {
+			t.Errorf("the control: declared by %s, deploy, handed no bundle, is not given app/out/old.js as the checkout holds it", by)
 		}
+		if embed := actionOf(t, actions, label("app", "embed")); !given(embed, "app/site/dist/index.html") {
+			t.Errorf("the control: declared by %s, what neither exports site/dist nor is handed it is not given what the checkout holds there", by)
+		}
+	}
+}
+
+// What a provider hands of its source holds nothing at the place of an
+// export it hands: the checkout's copy there would sit beside the export
+// as though its run had left it. The controls: the rest of the source
+// handed, and the place of an artifact that is no export, which hands
+// what the checkout holds beside it as it is.
+func TestWhatAProviderHandsOfItsSourceHoldsNothingWhereAnExportItHandsSits(t *testing.T) {
+	lib := built("lib", "Lib")
+	lib.InputSets = []*pluginv1.InputSet{{Name: "src", Inputs: []*pluginv1.Input{pluginhost.SourceInput("**")}}}
+	lib.Actions = append(lib.Actions, exportsOf("site", exportedPath("site", "site/dist/")))
+	lib.Provides[0].Sources = "src"
+	lib.Provides[0].Exports = []*pluginv1.ExportRef{{Action: "site", Export: "site"}}
+	app := dotnet("app", "App", false)
+	app.Requires = []*pluginv1.Requirement{requires("app", "Lib", false)}
+	app.Actions = append(app.Actions, &pluginv1.Action{
+		Name:    "compile",
+		Command: &pluginv1.Command{Arguments: []string{"dotnet", "build"}},
+		Inputs:  []*pluginv1.Input{pluginhost.SourceInput("**/*.cs"), pluginhost.DependencyInput(coordinate("Lib"), "deps/{name}")},
+		Outputs: []*pluginv1.Output{{Path: "bin/"}},
+		Kind:    &pluginv1.Action_Build{Build: &pluginv1.Build{}},
+	})
+	out, _, _ := evaluated(t, compiles, app, lib)
+	compile := actionOf(t, out.Actions, label("app", "compile"))
+	if len(compile.Handed) != 1 {
+		t.Fatalf("app's compile is handed %+v, want lib's", compile.Handed)
+	}
+	handed := compile.Handed[0].Patterns
+	for _, stale := range []string{"site/dist/old.html", "site/dist"} {
+		if pattern.Select(handed, stale) {
+			t.Errorf("what lib hands of its source, %v, holds %s, which the checkout holds where the export it hands sits", handed, stale)
+		}
+	}
+	for _, file := range []string{"site/index.html", "Lib.cs", "bin/old.txt"} {
+		if !pattern.Select(handed, file) {
+			t.Errorf("the control: what lib hands of its source, %v, does not hold %s", handed, file)
+		}
+	}
+}
+
+// A group's patterns are held to the places left out of them however
+// its directory is spelled, as pattern.Within reads it, and a group at a
+// place or beneath it selects nothing. The control: a place beside the
+// group's directory, which leaves it as it was.
+func TestWhatIsLeftOutOfAGroupIsLeftOutHoweverItsDirectoryIsSpelled(t *testing.T) {
+	for directory, file := range map[string]string{"": "app/dist/a.js", ".": "app/dist/a.js", "./app": "app/dist/a.js", "app/": "app/dist/a.js", "app/.": "app/dist/a.js", "app/dist": "app/dist/a.js", "app/dist/css": "app/dist/css/a.css"} {
+		group := pattern.Group{Directory: directory, Patterns: []string{"**"}}
+		group.Patterns = withoutPlaces(group, []string{"app/dist"})
+		if group.Accepts(file) {
+			t.Errorf("a group of %q is given %s, left out: %v", directory, file, group.Patterns)
+		}
+		if beside := "app/index.html"; directory != "app/dist" && directory != "app/dist/css" && !group.Accepts(beside) {
+			t.Errorf("the control: a group of %q is not given %s: %v", directory, beside, group.Patterns)
+		}
+	}
+	beside := pattern.Group{Directory: "lib", Patterns: []string{"**"}}
+	if got := withoutPlaces(beside, []string{"app/dist", "library/x"}); !slices.Equal(got, beside.Patterns) {
+		t.Errorf("the control: a group of lib is held to %v, want %v", got, beside.Patterns)
 	}
 }
 
