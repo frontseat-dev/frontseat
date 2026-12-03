@@ -13,19 +13,22 @@ import (
 	"github.com/frontseat-dev/frontseat/common/confine"
 )
 
-// idling is a test, in a directory beneath its project, whose tool says
-// it ran no test by the codes given.
-func idling(codes ...int32) plan.Action {
+// idling is a test, in a directory beneath its project, whose runner
+// reports the run in report.xml and ends a run of no tests by code, or
+// names no code where it is 0.
+func idling(code int32) plan.Action {
 	return plan.Action{Repository: "lab", ProjectRoot: "pkg", Declared: &pluginv1.Action{
-		Kind:    &pluginv1.Action_Test{Test: &pluginv1.Test{IdleExitCodes: codes}},
+		Kind: &pluginv1.Action_Test{Test: &pluginv1.Test{Report: &pluginv1.TestReport{
+			Source: &pluginv1.ResultSource{Source: &pluginv1.ResultSource_File{File: "report.xml"}}, NoTestsExitCode: code,
+		}}},
 		Command: &pluginv1.Command{Arguments: []string{"true"}, Directory: "sub"},
 	}}
 }
 
-// A test whose tool may say it ran no test tells its confiner by which
-// codes, and asks the grid for the mark the confiner leaves, from where
-// its command runs. The control: a test that names no code is told
-// none and asks for no mark.
+// A test whose runner ends a run of no tests otherwise than 0 tells its
+// confiner by which code, and asks the grid for the mark the confiner
+// leaves, from where its command runs. The control: a test that names no
+// code is told none and asks for no mark.
 func TestATestThatMayRunNoTestAsksForTheMarkOfIt(t *testing.T) {
 	snapshot := sourcetest.Taken(t, nil)
 	told := func(action plan.Action) (confine.Spec, []string) {
@@ -34,12 +37,12 @@ func TestATestThatMayRunNoTestAsksForTheMarkOfIt(t *testing.T) {
 		return spec, staged.Outputs
 	}
 	spec, outputs := told(idling(5))
-	if !slices.Equal(spec.Idle, []int{5}) || !slices.Contains(outputs, "../../.frontseat/idle") {
-		t.Errorf("a test that may run no test was told %v and asks for %v", spec.Idle, outputs)
+	if spec.NoTests != 5 || !slices.Contains(outputs, "../../.frontseat/idle") {
+		t.Errorf("a test that may run no test was told %v and asks for %v", spec.NoTests, outputs)
 	}
-	spec, outputs = told(idling())
-	if spec.Idle != nil || slices.Contains(outputs, "../../.frontseat/idle") {
-		t.Errorf("a test that names no code was told %v and asks for %v", spec.Idle, outputs)
+	spec, outputs = told(idling(0))
+	if spec.NoTests != 0 || slices.Contains(outputs, "../../.frontseat/idle") {
+		t.Errorf("a test that names no code was told %v and asks for %v", spec.NoTests, outputs)
 	}
 }
 
@@ -63,8 +66,8 @@ func TestATestEndedByTheCodeItsMarkSays(t *testing.T) {
 	}{
 		"another code":     {idling(5), exec.Result{Outputs: mark("1")}, 0},
 		"something else":   {idling(5), exec.Result{Outputs: mark("5\n")}, 0},
-		"zero":             {idling(0, 5), exec.Result{Outputs: mark("0")}, 0},
-		"no code named":    {idling(), exec.Result{Outputs: mark("5")}, 0},
+		"zero":             {idling(5), exec.Result{Outputs: mark("0")}, 0},
+		"no code named":    {idling(0), exec.Result{Outputs: mark("5")}, 0},
 		"no mark":          {idling(5), exec.Result{}, 0},
 		"its own code":     {idling(5), exec.Result{ExitCode: 3, Outputs: mark("5")}, 3},
 		"a mark elsewhere": {idling(5), exec.Result{Outputs: map[string]exec.Held{".frontseat/idle": mark("5")["../../.frontseat/idle"]}}, 0},

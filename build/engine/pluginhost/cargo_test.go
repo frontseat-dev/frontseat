@@ -21,7 +21,7 @@ func cargoFixture(t *testing.T) conformance.Fixture {
 	with := &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT, Tools: tools, Options: options}
 	without := &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT, Options: options}
 	return conformance.Fixture{
-		ABI: 31, Description: &pluginv1.DescribeResponse{Name: "cargo", Interests: []string{"**/Cargo.toml", "**/Cargo.lock", "**/*.rs", "**/rustfmt.toml", "**/.rustfmt.toml", "**/clippy.toml", "**/.clippy.toml", "!**/target/**", "!**/testdata/**"}, Options: []*pluginv1.OptionDeclaration{{Name: "wasm", Default: &typev1.OptionValue{Value: &typev1.OptionValue_BoolValue{BoolValue: false}}, EntitySettable: true}}},
+		ABI: 32, Description: &pluginv1.DescribeResponse{Name: "cargo", Interests: []string{"**/Cargo.toml", "**/Cargo.lock", "**/*.rs", "**/rustfmt.toml", "**/.rustfmt.toml", "**/clippy.toml", "**/.clippy.toml", "!**/target/**", "!**/testdata/**"}, Options: []*pluginv1.OptionDeclaration{{Name: "wasm", Default: &typev1.OptionValue{Value: &typev1.OptionValue_BoolValue{BoolValue: false}}, EntitySettable: true}}},
 		Name: "cargo", Source: fixtureSource(t, "cargo", "valid"),
 		Absent: files{}, Malformed: fixtureSource(t, "cargo", "malformed"), ErrorCode: "INVALID_TOML",
 		Projects: []*pluginv1.Project{{
@@ -46,8 +46,7 @@ func cargoFixture(t *testing.T) conformance.Fixture {
 		InvalidArrange:   &pluginv1.ArrangeRequest{Root: "hello", Context: without},
 		ArrangeErrorCode: "UNPINNED_TOOL", ArrangeErrorPath: "hello/Cargo.toml",
 		Report: &pluginv1.ReportRequest{
-			Context: with, Root: "hello", Action: "lint", ExitCode: 101,
-			Stderr: []byte("    Checking hello v0.1.0\nhello/src/main.rs:2:9: warning: unused variable: `x`\nwarning: `hello` (bin \"hello\") generated 1 warning\nerror: could not compile `hello` (bin \"hello\") due to 1 previous error; 1 warning emitted\n"),
+			Context: with, Root: "hello", Action: "lint", Of: checkRun(101, nil, []byte("    Checking hello v0.1.0\nhello/src/main.rs:2:9: warning: unused variable: `x`\nwarning: `hello` (bin \"hello\") generated 1 warning\nerror: could not compile `hello` (bin \"hello\") due to 1 previous error; 1 warning emitted\n")),
 		},
 		Findings: []*typev1.Diagnostic{{
 			RuleId:         "cargo/clippy",
@@ -81,7 +80,7 @@ func expectedCargoActions() []*pluginv1.Action {
 		return &pluginv1.Action{
 			Name:    name,
 			Command: &pluginv1.Command{Arguments: append([]string{"cargo"}, args...), Environment: map[string]string{"CARGO_TARGET_DIR": ".frontseat-cargo", "CARGO_INCREMENTAL": "0"}},
-			Inputs:  []*pluginv1.Input{pluginhost.SetInput("package"), pluginhosttest.OutputInput(cfgIf.Name), pluginhosttest.OutputInput(itoa.Name), pluginhosttest.AllDependencies("{root}"), whole}, Tools: []string{"rust"}, Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}}, Observed: true,
+			Inputs:  []*pluginv1.Input{pluginhost.SetInput("package"), pluginhosttest.OutputInput(cfgIf.Name), pluginhosttest.OutputInput(itoa.Name), pluginhosttest.AllDependencies("{root}"), whole}, Tools: []string{"rust"}, Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}},
 		}
 	}
 	compile := action("compile", "build", "--locked", "--offline")

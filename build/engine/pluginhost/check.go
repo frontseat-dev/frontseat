@@ -205,8 +205,12 @@ func checkInput(what string, input *pluginv1.Input, sets map[string]bool) error 
 		if err := checkDependency(what, kind.Dependency); err != nil {
 			return err
 		}
+	case *pluginv1.Input_Export:
+		// What it names is the project's to hold (checkExportRefs).
+		return nil
 	case *pluginv1.Input_Repository:
-		// Who may be given it is the action's to say (checkObserved).
+		// Who may be given it is the action's kind's to say
+		// (checkWholeRepository).
 		return nil
 	default:
 		return fmt.Errorf("%s has an input without a supported kind", what)
@@ -458,8 +462,12 @@ func checkProject(plugin, root string, project *pluginv1.Project, found map[stri
 	// Coordinate membership is indexed once when an action first selects one.
 	var required map[[2]string]bool
 	tested := map[bool]string{}
+	exported := map[string]bool{}
 	for _, action := range project.GetActions() {
-		if err := checkObserved(action); err != nil {
+		if err := checkWholeRepository(action); err != nil {
+			return wrong("%v", err)
+		}
+		if err := checkExports(action, exported); err != nil {
 			return wrong("%v", err)
 		}
 		if IsEvaluation(action) {
@@ -569,6 +577,9 @@ func checkProject(plugin, root string, project *pluginv1.Project, found map[stri
 		}
 	}
 	if err := checkShards(project); err != nil {
+		return wrong("%v", err)
+	}
+	if err := checkExportRefs(project); err != nil {
 		return wrong("%v", err)
 	}
 	// What the actions name of each other, once each is sound in itself.
@@ -752,26 +763,15 @@ func checkShards(project *pluginv1.Project) error {
 	return nil
 }
 
-// checkIdle holds a test that says an exit code of its tool is a run of
-// no test to codes a process exits with other than zero, a run that
-// passed, and to leaving
-// nothing; and an action that says it has nothing to do without what
-// it reads to reading, by itself, an output of its project that its
-// action may pass without leaving, since nothing else can be lacking;
-// and to being a step of a build, which a program to run is not.
+// checkIdle holds a test that says where its runner reports the run to
+// what such a test says (checkTestReport); and an action that says it
+// has nothing to do without what it reads to reading, by itself, an
+// output of its project that its action may pass without leaving, since
+// nothing else can be lacking; and to being a step of a build, which a
+// program to run is not.
 func checkIdle(project *pluginv1.Project, action *pluginv1.Action) error {
-	if codes := action.GetTest().GetIdleExitCodes(); len(codes) > 0 {
-		if slices.Contains(codes, 0) {
-			return fmt.Errorf("the action %q says exit code 0 is a run of no test: 0 is a run that passed", action.GetName())
-		}
-		for _, code := range codes {
-			if code < 1 || code > 255 {
-				return fmt.Errorf("the action %q says exit code %d is a run of no test: a process exits with 1 to 255", action.GetName(), code)
-			}
-		}
-		if len(action.GetOutputs()) > 0 {
-			return fmt.Errorf("the action %q says an exit code is a run of no test, and says it leaves something: a run of no test leaves nothing", action.GetName())
-		}
+	if err := checkTestReport(action); err != nil {
+		return err
 	}
 	if !action.GetTest().GetIdleWithoutInputs() {
 		return nil
@@ -1133,7 +1133,24 @@ const FindingsAtMost = 10000
 // a rule the plugin qualifies, says something, and names a file of the
 // repository or none. The host binds the repository; a plugin that names
 // one is wrong.
-func CheckReport(plugin string, response *pluginv1.ReportResponse) error {
+func CheckReport(plugin string, request *pluginv1.ReportRequest, response *pluginv1.ReportResponse) error {
+	switch request.GetOf().(type) {
+	case *pluginv1.ReportRequest_Check:
+		if response.GetTest() != nil || len(response.GetExported()) > 0 {
+			return fmt.Errorf("asked what a check found, it answers of another part: an answer says what it was asked")
+		}
+	case *pluginv1.ReportRequest_Test:
+		if response.GetTest() == nil {
+			return fmt.Errorf("asked whether tests ran, it says nothing of them")
+		}
+		if len(response.GetDiagnostics()) > 0 || len(response.GetExported()) > 0 {
+			return fmt.Errorf("asked whether tests ran, it answers of another part: an answer says what it was asked")
+		}
+	case *pluginv1.ReportRequest_Export:
+		if response.GetTest() != nil || len(response.GetDiagnostics()) > 0 {
+			return fmt.Errorf("asked what an export holds, it answers of another part: an answer says what it was asked")
+		}
+	}
 	if len(response.GetDiagnostics()) > FindingsAtMost {
 		return fmt.Errorf("the report holds %d findings, more than the %d a check may have", len(response.GetDiagnostics()), FindingsAtMost)
 	}

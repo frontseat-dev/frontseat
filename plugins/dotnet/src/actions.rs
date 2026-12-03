@@ -308,9 +308,8 @@ pub(crate) fn evaluate_restore(
     let command = quiet(command).env("NUGET_PACKAGES", at.root(&sdks()));
     let mut action = Action::new(EVALUATE_RESTORE, command)
         .tool(DOTNET)
-        .evaluate()
-        .inputs([Input::whole_repository()])
-        .output(Output::required(restore_graph()));
+        .evaluate(ResultSource::file(restore_graph()))
+        .inputs([Input::whole_repository()]);
     if fetched {
         action = action.inputs([Input::output(FETCH_SDKS)]);
     }
@@ -397,10 +396,9 @@ pub(crate) fn evaluate_build(
     restore_whole(&mut command);
     Ok(Action::new(named(EVALUATE_BUILD, piece), command)
         .tool(DOTNET)
-        .evaluate()
+        .evaluate(ResultSource::file(evaluation(piece)))
         .inputs([Input::whole_repository()])
-        .inputs(fetched.fetches.iter().map(Input::output))
-        .output(Output::required(evaluation(piece))))
+        .inputs(fetched.fetches.iter().map(Input::output)))
 }
 
 /// The restore of a command that builds one framework, told every global
@@ -483,7 +481,6 @@ pub(crate) fn built(
     let given = |action: Action| {
         action
             .tool(DOTNET)
-            .observed()
             .inputs([Input::whole_repository()])
             .inputs(fetched.fetches.iter().map(Input::output))
     };

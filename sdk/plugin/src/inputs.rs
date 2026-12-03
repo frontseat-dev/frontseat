@@ -1,5 +1,5 @@
 //! Explicit constructors for the protobuf input variants.
-use crate::{wire, Coordinate, DependencyInput, Input, WholeRepository};
+use crate::{wire, Coordinate, DependencyInput, ExportRef, Input, WholeRepository};
 
 impl Input {
     /// Select source files by pattern, without interpreting reference prefixes.
@@ -46,12 +46,21 @@ impl Input {
     }
 
     /// Select the whole of the repository, every file with its content,
-    /// as every other action sees it, for an action kept by what its tool
-    /// is seen to read ([`Action::observed`](crate::Action::observed)), as
-    /// an evaluation is. Nothing of its version control is given.
+    /// as every other action sees it: an action that reaches no network
+    /// is kept by what its tool is seen to read of it, so stage it for a
+    /// tool that reads what only it knows, as an evaluation is. A fetch is
+    /// never given it. Nothing of its version control is given.
     pub fn whole_repository() -> Self {
         Self {
             kind: Some(wire::input::Kind::Repository(WholeRepository {})),
+        }
+    }
+
+    /// Select what an export of an action of this project holds
+    /// ([`crate::Action::export`]), each file at its path.
+    pub fn export(action: impl Into<String>, export: impl Into<String>) -> Self {
+        Self {
+            kind: Some(wire::input::Kind::Export(ExportRef::new(action, export))),
         }
     }
 }

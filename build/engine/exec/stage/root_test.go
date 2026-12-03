@@ -3,6 +3,7 @@ package stage
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"strings"
 	"testing"
@@ -46,8 +47,8 @@ func heldAt(t *testing.T, action plan.Action, root string) (string, map[string]s
 }
 
 // Every action that reaches no network runs at the grid's one root and
-// is recorded: a Go test, an observed action and one that names the root
-// alike are staged on one platform, the grid's with observe=v1, which
+// is recorded: a Go test, one given the whole repository and one that
+// names the root alike are staged on one platform, the grid's with observe=v1, which
 // only the runners that run at that root and record serve, and the
 // confiner is told the root, to refuse to run it anywhere else. The
 // controls are what reaches the network, a fetch and a program, even
@@ -55,12 +56,12 @@ func heldAt(t *testing.T, action plan.Action, root string) (string, map[string]s
 // reaches it, with no observe=v1, and the confiner is told no root.
 func TestEveryActionThatReachesNoNetworkRunsAtTheRootRecorded(t *testing.T) {
 	observed := greetTest("")
-	observed.Declared.Observed = true
+	observed.Declared.Inputs = append(observed.Declared.Inputs, &pluginv1.Input{Kind: &pluginv1.Input_Repository{Repository: &pluginv1.WholeRepository{}}})
 	naming := greetTest("")
 	naming.Declared.Command.Arguments = append(naming.Declared.Command.Arguments, "-trimpath-map="+fixedRoot+"=/_")
 	held := maps.Clone(installed().Platform)
 	held[exec.ObserveProperty] = exec.ObserveVersion
-	for name, action := range map[string]plan.Action{"a Go test": greetTest(""), "an observed action": observed, "an action that names the root": naming} {
+	for name, action := range map[string]plan.Action{"a Go test": greetTest(""), "an action given the whole repository": observed, "an action that names the root": naming} {
 		key, platform, told, err := heldAt(t, action, fixedRoot)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
@@ -109,62 +110,93 @@ func TestATestGivenServicesIsHeldToNoRoot(t *testing.T) {
 	if _, observed := platform[exec.ObserveProperty]; observed || told != "" {
 		t.Errorf("the control: a test given services is staged on %v and told the root %q, want no observe=v1 and no root: two run at once", platform, told)
 	}
-	// A test its plugin says is observed, given services, is run
-	// unobserved: its runner records nothing of what it touches, so it is
-	// kept by all it is given, with no observe=v1 and no root.
-	observed := served("-v")
-	observed.Declared.Observed = true
-	_, platform, told, err = heldAt(t, observed, fixedRoot)
-	if err != nil {
-		t.Fatalf("an observed test given services: %v, want it run unobserved", err)
-	}
-	if _, recorded := platform[exec.ObserveProperty]; recorded || told != "" {
-		t.Errorf("an observed test given services is staged on %v and told the root %q, want no observe=v1 and no root", platform, told)
-	}
-	staged, err := Of(t.Context(), workspace(t, map[string]string{"": "."}, map[string]map[string]string{".": greeting("hello")}), observed, installed(), nil, nil)
+}
+
+// A test given services runs beside its own runner, which records
+// nothing of what it touches: it is staged unobserved, and so kept by
+// all it is given, the whole repository where it is given that. The
+// control: the same test given no services is staged observed, and kept
+// by what it is seen to read.
+func TestATestGivenServicesIsKeptByAllItIsGiven(t *testing.T) {
+	snapshot := workspace(t, map[string]string{"": "."}, map[string]map[string]string{".": greeting("hello")})
+	served := greetTest("")
+	served.Beside = &plan.Beside{Environment: map[string]string{"DATABASE_URL": "postgres://db"}}
+	served.Declared.Inputs = append(served.Declared.Inputs, &pluginv1.Input{Kind: &pluginv1.Input_Repository{Repository: &pluginv1.WholeRepository{}}})
+	staged, err := Of(t.Context(), snapshot, served, rooted(), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if staged.Observed {
-		t.Errorf("an observed test given services is staged as observed, want it kept by all it is given")
+		t.Errorf("a test given services is staged as observed, want it kept by all it is given")
 	}
-	// The control: the same test given no services is still observed.
 	alone := greetTest("")
-	alone.Declared.Observed = true
-	staged, err = Of(t.Context(), workspace(t, map[string]string{"": "."}, map[string]map[string]string{".": greeting("hello")}), alone, installed(), nil, nil)
+	alone.Declared.Inputs = served.Declared.Inputs
+	staged, err = Of(t.Context(), snapshot, alone, rooted(), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !staged.Observed || staged.Platform[exec.ObserveProperty] != exec.ObserveVersion {
-		t.Errorf("the control: an observed test given no services is staged observed %v on %v, want observed", staged.Observed, staged.Platform)
+		t.Errorf("the control: a test given no services is staged observed %v on %v, want observed", staged.Observed, staged.Platform)
 	}
 }
 
-// An action that says it is observed is staged as observed, and carries
-// the platform property only workers that see what it touches serve,
-// where the grid is told no root too. The control is an action that is
-// not observed, which carries none there, and one that reaches no
-// network on a grid of a root: it carries the property, run recorded,
-// and is still not staged as observed, so it is looked up by its key
-// alone.
-func TestAnObservedActionIsRoutedToWorkersThatSeeIt(t *testing.T) {
+// A grid with no worker that sees what an action touches refuses every
+// action that reaches no network, which is kept by what it is seen to
+// read, by name: none is run unobserved, whatever its plugin said. The
+// control: a fetch, which reaches the network and is kept by all it is
+// given, is refused as the grid refused it.
+func TestAGridWithNoObservingWorkerRefusesEveryOfflineActionByName(t *testing.T) {
 	snapshot := workspace(t, map[string]string{"": "."}, map[string]map[string]string{".": greeting("hello")})
-	for name, observed := range map[string]bool{"observed": true, "the control: not observed": false} {
-		action := greetTest("")
-		action.Declared.Observed = observed
-		got, err := Of(t.Context(), snapshot, action, installed(), nil, nil)
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		if routed := got.Platform[exec.ObserveProperty] == exec.ObserveVersion; routed != observed || got.Observed != observed {
-			t.Errorf("%s: the action carries %s=%q and is staged observed %v, want %v", name, exec.ObserveProperty, got.Platform[exec.ObserveProperty], got.Observed, observed)
-		}
-	}
-	got, err := Of(t.Context(), snapshot, greetTest(""), &tools.Provisioner{Executor: installed().Executor, Platform: installed().Platform, Root: fixedRoot}, nil, nil)
+	refused := fmt.Errorf("Execute: %w", exec.ErrNoWorkers)
+	staged, err := Of(t.Context(), snapshot, greetTest(""), rooted(), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Platform[exec.ObserveProperty] != exec.ObserveVersion || got.Observed {
-		t.Errorf("the control: an action held to the root carries %s=%q and is staged observed %v, want %s and not observed", exec.ObserveProperty, got.Platform[exec.ObserveProperty], got.Observed, exec.ObserveVersion)
+	if said := exec.Observable(staged, refused).Error(); !strings.Contains(said, staged.Label) || !strings.Contains(said, "no worker that sees what an action touches") {
+		t.Errorf("an action that reaches no network refused for want of a worker: %q, want it named, and why", said)
+	}
+	fetch, err := Of(t.Context(), snapshot, modulesFetch(), rooted(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if said := exec.Observable(fetch, refused); said != refused {
+		t.Errorf("the control: a fetch refused for want of a worker: %v, want the grid's refusal as it is", said)
+	}
+}
+
+// rooted is the grid's tools at its one root, where every action that
+// reaches no network runs recorded.
+func rooted() *tools.Provisioner {
+	return &tools.Provisioner{Executor: installed().Executor, Platform: installed().Platform, Root: fixedRoot}
+}
+
+// Every action that reaches no network at the grid's root is staged
+// observed, whatever its plugin says, and carries the platform property
+// only workers that see what it touches serve; nothing of a plugin's
+// chooses it. The controls are a fetch at the root and an action on a
+// grid of no root, each staged unobserved.
+func TestEveryActionThatReachesNoNetworkAtTheRootIsObserved(t *testing.T) {
+	snapshot := workspace(t, map[string]string{"": "."}, map[string]map[string]string{".": greeting("hello")})
+	got, err := Of(t.Context(), snapshot, greetTest(""), rooted(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Observed || got.Platform[exec.ObserveProperty] != exec.ObserveVersion {
+		t.Errorf("an action at the root is staged observed %v on %v, want observed with %s=%s", got.Observed, got.Platform, exec.ObserveProperty, exec.ObserveVersion)
+	}
+	for name, c := range map[string]struct {
+		action      plan.Action
+		provisioner *tools.Provisioner
+	}{
+		"a fetch at the root":         {modulesFetch(), rooted()},
+		"an action on a grid of none": {greetTest(""), installed()},
+	} {
+		got, err := Of(t.Context(), snapshot, c.action, c.provisioner, nil, nil)
+		if err != nil {
+			t.Fatalf("the control, %s: %v", name, err)
+		}
+		if got.Observed {
+			t.Errorf("the control, %s: staged observed", name)
+		}
 	}
 }

@@ -27,7 +27,7 @@ import (
 // handed or generated of one is the one's.
 //
 // Refused by name, naming both plugins: the same command with another
-// environment, or another directory, versioned or observed otherwise;
+// environment, or another directory, versioned or exporting otherwise;
 // one that leaves a file where the other leaves a directory; and a file
 // both arrange otherwise. Each is a command that would run twice and
 // write over itself, or one action that is two.
@@ -184,8 +184,8 @@ func merge(one *plan.Action, other plan.Action) error {
 		return refused("another directory")
 	case ours.GetVersioned() != theirs.GetVersioned():
 		return refused("one versioned and the other not")
-	case ours.GetObserved() != theirs.GetObserved():
-		return refused("one observed and the other not")
+	case len(ours.GetExports())+len(theirs.GetExports()) > 0 && !exportsEqual(ours.GetExports(), theirs.GetExports()):
+		return refused("other exports")
 	}
 	one.Also = append(one.Also, other.Label)
 	one.Also = append(one.Also, other.Also...)
@@ -259,4 +259,10 @@ func leftByEither(ours, theirs []*pluginv1.Output) (out []*pluginv1.Output, clas
 		out[at].Optional = out[at].GetOptional() && !required
 	}
 	return out, ""
+}
+
+// exportsEqual says whether two actions export the same, in the same
+// order: one action merged of two exports what each says, or neither.
+func exportsEqual(ours, theirs []*pluginv1.Export) bool {
+	return slices.EqualFunc(ours, theirs, func(a, b *pluginv1.Export) bool { return proto.Equal(a, b) })
 }

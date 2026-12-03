@@ -146,6 +146,13 @@ type Action struct {
 	// Observed says the action is kept by what the worker saw it touch
 	// (Observation), and is sent only to a worker that sees it.
 	Observed bool
+	// StdoutAtMost is the most of what it prints to standard output that
+	// is brought to where the daemon is, where what it printed is read
+	// whole by its plugin (a result source): more is not brought at all,
+	// and how much it was is said (Result.StdoutNotBrought). Zero, what
+	// it prints is brought whatever its size. It is no part of what the
+	// action is.
+	StdoutAtMost int64
 }
 
 // Files says what the files where the daemon runs held at one moment.
@@ -215,6 +222,10 @@ type Result struct {
 	ExitCode int
 	// Stdout is what it printed.
 	Stdout []byte
+	// StdoutNotBrought is how much it printed where that was more than
+	// the action's StdoutAtMost, and none of it was brought (Stdout is
+	// empty); zero otherwise.
+	StdoutNotBrought int64
 	// Stderr is what it printed to standard error.
 	Stderr []byte
 	// Duration is how long the action took to answer: to be sent, to

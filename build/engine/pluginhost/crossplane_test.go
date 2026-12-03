@@ -17,7 +17,7 @@ func crossplaneFixture(t *testing.T) conformance.Fixture {
 	context := &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT, Tools: map[string]string{"crossplane": "2.5.0"}}
 	excluded := []*pluginv1.Input{pluginhost.SourceInput("!**/testdata/**"), pluginhost.SourceInput("!**/catalog-info.yaml")}
 	return arrangingNothing(context, conformance.Fixture{
-		Name: "crossplane", ABI: 31, Description: &pluginv1.DescribeResponse{Name: "crossplane", Interests: []string{"**/crossplane.yaml", "!**/testdata/**"}},
+		Name: "crossplane", ABI: 32, Description: &pluginv1.DescribeResponse{Name: "crossplane", Interests: []string{"**/crossplane.yaml", "!**/testdata/**"}},
 		Source: fixtureSource(t, "crossplane", "valid"), Absent: files{}, Malformed: fixtureSource(t, "crossplane", "malformed"), ErrorCode: "INVALID_MANIFEST",
 		Analyze: &pluginv1.AnalyzeRequest{Context: context, Roots: []string{"app"}},
 		Projects: []*pluginv1.Project{{Root: "app", Name: "network", Kind: "crossplane-configuration", Manifest: "app/crossplane.yaml",
@@ -36,9 +36,7 @@ func crossplaneFixture(t *testing.T) conformance.Fixture {
 			{Import: "glob", Argument: "**/*.yaml\x00**/*.yml\x00!crossplane.yaml\x00!examples*\x00!examples*/**\x00!**/testdata/**\x00!**/catalog-info.yaml", Directory: "app", Found: true},
 			{Import: "glob", Argument: "examples/**/*.yaml\x00examples/**/*.yml\x00!**/testdata/**\x00!**/catalog-info.yaml", Directory: "app", Found: true},
 		},
-		Report: &pluginv1.ReportRequest{Context: context, Root: "app", Action: "validate", ExitCode: 1,
-			Stdout: []byte(`{"summary": {"total": 1, "valid": 0, "invalid": 1, "missingSchemas": 0}, "resources": [{"apiVersion": "example.org/v1", "kind": "Network", "name": "eu", "namespace": "default", "status": "invalid", "errors": [{"type": "unknownField", "field": "spec.bogus", "message": "spec.bogus: Invalid value: \"bogus\": unknown field: \"bogus\"", "value": "bogus"}]}]}`),
-			Stderr: []byte("crossplane: error: could not validate all resources\n")},
+		Report: &pluginv1.ReportRequest{Context: context, Root: "app", Action: "validate", Of: checkRun(1, []byte(`{"summary": {"total": 1, "valid": 0, "invalid": 1, "missingSchemas": 0}, "resources": [{"apiVersion": "example.org/v1", "kind": "Network", "name": "eu", "namespace": "default", "status": "invalid", "errors": [{"type": "unknownField", "field": "spec.bogus", "message": "spec.bogus: Invalid value: \"bogus\": unknown field: \"bogus\"", "value": "bogus"}]}]}`), []byte("crossplane: error: could not validate all resources\n"))},
 		Findings: []*typev1.Diagnostic{{RuleId: "crossplane/validate", Message: `Network default/eu: spec.bogus: Invalid value: "bogus": unknown field: "bogus"`,
 			SourceLocation: &typev1.SourceLocation{Path: "app/examples/network.yaml", Line: 1},
 			Help:           "Make the example what its CompositeResourceDefinition's schema says, or the schema what the example is; `crossplane resource validate` says why each is refused."}},

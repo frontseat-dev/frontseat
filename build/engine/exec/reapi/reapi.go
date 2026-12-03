@@ -366,7 +366,10 @@ func (g *Grid) Execute(ctx context.Context, action exec.Action) (result exec.Res
 		result.Started = ran.GetExecutionStartTimestamp().AsTime()
 		result.Worked = ran.GetExecutionCompletedTimestamp().AsTime().Sub(result.Started)
 	}
-	if result.Stdout, err = g.printed(ctx, done.GetStdoutRaw(), done.GetStdoutDigest()); err != nil {
+	if size := done.GetStdoutDigest().GetSizeBytes(); action.StdoutAtMost > 0 && len(done.GetStdoutRaw()) == 0 && size > action.StdoutAtMost {
+		// What its plugin could not be given is not brought.
+		result.StdoutNotBrought = size
+	} else if result.Stdout, err = g.printed(ctx, done.GetStdoutRaw(), done.GetStdoutDigest()); err != nil {
 		return exec.Result{}, fmt.Errorf("reapi: %s: its output: %w", action.Label, err)
 	}
 	if result.Stderr, err = g.printed(ctx, done.GetStderrRaw(), done.GetStderrDigest()); err != nil {

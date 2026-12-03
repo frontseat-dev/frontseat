@@ -21,14 +21,14 @@ func pytestSource() files {
 
 func pytestFixture() conformance.Fixture {
 	coordinate := &pluginv1.Coordinate{Ecosystem: "python-install", Name: "app"}
-	run := []string{"uv", "run", "--frozen", "--no-sync", "--offline", "--no-python-downloads", "--python", "python", "pytest"}
+	run := []string{"uv", "run", "--frozen", "--no-sync", "--offline", "--no-python-downloads", "--python", "python", "pytest", "--junitxml=.frontseat-pytest.xml"}
 	return conformance.Fixture{
-		Name: "pytest", ABI: 31, Description: &pluginv1.DescribeResponse{Name: "pytest", Interests: []string{"**/uv.lock", "!**/.venv/**", "!**/testdata/**"}},
+		Name: "pytest", ABI: 32, Description: &pluginv1.DescribeResponse{Name: "pytest", Interests: []string{"**/uv.lock", "!**/.venv/**", "!**/testdata/**"}},
 		Source: pytestSource(), Absent: uvSource(), Malformed: files{"app/uv.lock": "version = \n"}, ErrorCode: "INVALID_TOML",
 		Analyze: &pluginv1.AnalyzeRequest{Context: uvContext(), Roots: []string{"app"}},
 		Projects: []*pluginv1.Project{{Root: "app", Name: "app", Kind: "pytest-suite", Manifest: "app/pyproject.toml", AlwaysArranged: true,
 			Requires: []*pluginv1.Requirement{{Coordinate: coordinate, Origin: &pluginv1.Origin{Path: "app/pyproject.toml", Line: 1}}},
-			Actions:  []*pluginv1.Action{{Name: "test", Command: &pluginv1.Command{Arguments: run}, Inputs: []*pluginv1.Input{{Kind: &pluginv1.Input_Repository{Repository: &pluginv1.WholeRepository{}}}, pluginhost.DependencyInput(coordinate, "{root}")}, Tools: []string{"uv", "python"}, Kind: &pluginv1.Action_Test{Test: &pluginv1.Test{IdleExitCodes: []int32{5}}}, Observed: true}},
+			Actions:  []*pluginv1.Action{{Name: "test", Command: &pluginv1.Command{Arguments: run}, Inputs: []*pluginv1.Input{{Kind: &pluginv1.Input_Repository{Repository: &pluginv1.WholeRepository{}}}, pluginhost.DependencyInput(coordinate, "{root}")}, Tools: []string{"uv", "python"}, Kind: &pluginv1.Action_Test{Test: &pluginv1.Test{Report: &pluginv1.TestReport{Source: &pluginv1.ResultSource{Source: &pluginv1.ResultSource_File{File: ".frontseat-pytest.xml"}}, NoTestsExitCode: 5}}}}},
 		}},
 		Reads:   []conformance.Observation{{Import: "read", Argument: "app/uv.lock", Found: true}, {Import: "read", Argument: "app/pyproject.toml", Found: true}},
 		Arrange: &pluginv1.ArrangeRequest{Context: uvContext(), Root: "app", Actions: []string{"test"}, Handed: []*pluginv1.Handoff{{Coordinate: coordinate, Into: "."}}}, Files: []*pluginv1.File{},

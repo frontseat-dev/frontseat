@@ -90,16 +90,24 @@ type Spec struct {
 	// Environment is set, in order, after HOME and TMPDIR: a later one of
 	// a name replaces an earlier.
 	Environment []Variable `json:"environment,omitempty"`
-	// Idle are the codes by which a test's tool says it ran no test. The
-	// command ending by one, the program writes the code at IdleMark and
-	// ends 0, so that the grid keeps what it left, as it keeps no run
-	// that ended otherwise; ending by any other, it removes whatever is
-	// at IdleMark, so that the mark is its own alone.
-	Idle []int `json:"idle,omitempty"`
+	// NoTests is the code by which a test's runner ends a run in which it
+	// ran no test, whatever it is told, as pytest ends 5; 0 where it says
+	// none. The command ending by it, the program writes the code at
+	// IdleMark and ends 0, so that the grid keeps what it left, as it
+	// keeps no run that ended otherwise; ending by any other, it removes
+	// whatever is at IdleMark, so that the mark is its own alone. It is
+	// not the word that no test ran: the runner's report is.
+	NoTests int `json:"no_tests,omitempty"`
+	// Cleared are the files, relative to the action's root, that the
+	// program removes before the command runs, whatever is there, a link
+	// and not where it leads: where a tool writes what its plugin reads
+	// (a test's report, an evaluation's result), so that only what this
+	// run wrote is read. What cannot be removed runs nothing.
+	Cleared []string `json:"cleared,omitempty"`
 }
 
-// IdleMark is where, relative to the action's root, the program says by
-// which of the spec's Idle codes the command ended.
+// IdleMark is where, relative to the action's root, the program says
+// that the command ended by the spec's NoTests code.
 const IdleMark = ".frontseat/idle"
 
 // Variable is one variable of an action's environment: its value cut
@@ -132,10 +140,11 @@ func ForProgram(arguments []string) ([]string, error) {
 	return respecified(arguments, "a program has no confiner", func(spec *Spec) { spec.Program, spec.Network = true, true })
 }
 
-// Idle tells a prepared command's confiner the codes by which its tool
-// says it ran no test (Spec.Idle).
-func Idle(arguments []string, codes []int) ([]string, error) {
-	return respecified(arguments, "a test has no confiner", func(spec *Spec) { spec.Idle = codes })
+// Told tells a prepared command's confiner the code by which its test's
+// runner ends a run of no tests (Spec.NoTests), and the files it clears
+// before the command runs (Spec.Cleared).
+func Told(arguments []string, noTests int, cleared []string) ([]string, error) {
+	return respecified(arguments, "the action has no confiner", func(spec *Spec) { spec.NoTests, spec.Cleared = noTests, cleared })
 }
 
 // respecified returns a prepared command's arguments, its confiner's spec
@@ -356,6 +365,12 @@ func start(args []string) error {
 		a.leave()
 		return err
 	}
+	// What its plugin will read of this run is this run's: whatever is
+	// where its tool writes it is removed first, or nothing runs.
+	if err := clearedBefore(a.root, a.cleared); err != nil {
+		a.leave()
+		return err
+	}
 	// Made once confined: a link the root holds where they are leads
 	// nowhere it may not write.
 	for _, dir := range a.made {
@@ -369,7 +384,7 @@ func start(args []string) error {
 // supervise runs the action's command, confined as this thread is, as
 // its child, and ends with it: its exit status, or 128 and the number of
 // the signal that ended it, and 0 for an exit status its spec says is a
-// run of no test (Spec.Idle, marked). It is a subreaper (PR_SET_CHILD_SUBREAPER): whatever the command
+// run of no test (Spec.NoTests, marked). It is a subreaper (PR_SET_CHILD_SUBREAPER): whatever the command
 // starts stays beneath it, whatever its parent does, and once the
 // command has ended every process it left is killed, until none is.
 // A runner sandbox runs one action after another: nothing of one is
@@ -422,13 +437,13 @@ func supervise(a prepared) error {
 	if status.Signaled() {
 		os.Exit(128 + int(status.Signal()))
 	}
-	os.Exit(marked(a.root, a.idle, status.ExitStatus()))
+	os.Exit(marked(a.root, a.noTests, status.ExitStatus()))
 	return nil
 }
 
-// marked says, at IdleMark beneath the root, which of the codes by which a
-// test's tool says it ran no test (idle) the command ended by, and returns
-// 0 for it; for any other code it returns the code. Whatever the command
+// marked says, at IdleMark beneath the root, that the command ended by the
+// code by which a test's runner ends a run of no tests (noTests), and
+// returns 0 for it; for any other code it returns the code. Whatever the command
 // left at the mark is removed first, so that a mark there after the
 // command was made here; and a link the command left in place of the
 // mark's directory is removed too, wherever it leads, within the root or
@@ -438,8 +453,8 @@ func supervise(a prepared) error {
 // action does not end 0: a pass would be read by the mark it left. Where
 // the mark cannot be written, the code is returned as it is, which the
 // daemon still reads as idle, and the grid keeps nothing of.
-func marked(root string, idle []int, code int) int {
-	if len(idle) == 0 {
+func marked(root string, noTests, code int) int {
+	if noTests == 0 {
 		return code
 	}
 	at, err := os.OpenRoot(root)
@@ -450,7 +465,7 @@ func marked(root string, idle []int, code int) int {
 	if err := cleared(at); err != nil {
 		return failed(code, fmt.Errorf("what the command left at %s could not be removed: %w", IdleMark, err))
 	}
-	if code == 0 || !slices.Contains(idle, code) {
+	if code == 0 || code != noTests {
 		return code
 	}
 	if err := written(at, code); err != nil {
@@ -492,6 +507,28 @@ func cleared(at *os.Root) error {
 		return at.Remove(dir)
 	}
 	return at.RemoveAll(IdleMark)
+}
+
+// clearedBefore removes, beneath the root, whatever is at each of the
+// files the spec names (Spec.Cleared) before the command runs: a file, a
+// directory whole, or a link, which is not followed. It goes through the
+// root (os.OpenRoot), so a link in place of a directory above the file is
+// not followed out of it, and is said. What cannot be removed is said.
+func clearedBefore(root string, files []string) error {
+	if len(files) == 0 {
+		return nil
+	}
+	at, err := os.OpenRoot(root)
+	if err != nil {
+		return fmt.Errorf("the action's root could not be opened to clear what it reports into: %w", err)
+	}
+	defer at.Close()
+	for _, file := range files {
+		if err := at.RemoveAll(file); err != nil {
+			return fmt.Errorf("what is at %s, where the action reports, could not be removed, and nothing is run: %w", file, err)
+		}
+	}
+	return nil
 }
 
 // failed says on standard error why it is not known that nothing the
@@ -645,8 +682,10 @@ type prepared struct {
 	// root, and held the hold on it while the action runs.
 	temporary string
 	held      *os.File
-	// idle are the codes by which its tool says it ran no test.
-	idle []int
+	// noTests is the code by which its runner ends a run of no tests.
+	noTests int
+	// cleared are the files removed before it runs.
+	cleared []string
 }
 
 // leave empties the action's temporary directory and lets go of it.
@@ -748,7 +787,7 @@ func prepare(args []string) (prepared, error) {
 		program = plain
 	}
 	return prepared{root: root, heldTo: spec.Root, program: program, command: command, environment: env.list(),
-		made: []string{filepath.Join(root, spec.Home), filepath.Join(root, spec.Temporary)}, idle: spec.Idle}, nil
+		made: []string{filepath.Join(root, spec.Home), filepath.Join(root, spec.Temporary)}, noTests: spec.NoTests, cleared: spec.Cleared}, nil
 }
 
 // confineTo confines what this thread runs from now on, and what it
@@ -932,6 +971,14 @@ func read(given string) (Spec, error) {
 	}
 	if spec.Root != "" && (!filepath.IsAbs(spec.Root) || filepath.Clean(spec.Root) != spec.Root || spec.Root == "/") {
 		return Spec{}, errors.New("the spec holds the action to a root that is no plain absolute directory")
+	}
+	for _, file := range spec.Cleared {
+		if !filepath.IsLocal(file) || filepath.Clean(file) != file || file == "." {
+			return Spec{}, errors.New("the spec clears what is not a file beneath the root")
+		}
+	}
+	if spec.NoTests < 0 || spec.NoTests > 255 {
+		return Spec{}, errors.New("the spec says a run of no tests ends by what no process exits with")
 	}
 	return spec, nil
 }

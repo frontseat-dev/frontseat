@@ -823,9 +823,76 @@ impl<P: Plugin> TestPlugin<P> {
                 context: Some(context.0.clone()),
                 root: root.into(),
                 action: action.into(),
-                exit_code: printed.exit_code,
-                stdout: printed.stdout.clone(),
-                stderr: printed.stderr.clone(),
+                of: Some(wire::report_request::Of::Check(wire::CheckRun {
+                    exit_code: printed.exit_code,
+                    stdout: printed.stdout.clone(),
+                    stderr: printed.stderr.clone(),
+                })),
+            },
+        )
+    }
+
+    /// Asks Report of a test's runner's report of a run that ended
+    /// `exit_code`, given whole, as the host gives it. It is given a host
+    /// that fails any read: the report is all it reads.
+    pub fn test_result(
+        &self,
+        context: &TestContext,
+        root: &str,
+        action: &str,
+        exit_code: i32,
+        report: &[u8],
+    ) -> Answer<ReportResponse> {
+        self.ask_report(
+            context,
+            root,
+            action,
+            wire::report_request::Of::Test(wire::TestRun {
+                exit_code,
+                report: Some(tool_report(report)),
+            }),
+        )
+    }
+
+    /// Asks Report of a tool's report of what the action exports as
+    /// `export`, given whole, as the host gives it. It is given a host
+    /// that fails any read: the report is all it reads.
+    pub fn exported(
+        &self,
+        context: &TestContext,
+        root: &str,
+        action: &str,
+        export: &str,
+        report: &[u8],
+    ) -> Answer<ReportResponse> {
+        self.ask_report(
+            context,
+            root,
+            action,
+            wire::report_request::Of::Export(wire::ExportRun {
+                export: export.into(),
+                report: Some(tool_report(report)),
+            }),
+        )
+    }
+
+    /// Asks Report of what a tool reported, with a host that fails any
+    /// read.
+    fn ask_report(
+        &self,
+        context: &TestContext,
+        root: &str,
+        action: &str,
+        of: wire::report_request::Of,
+    ) -> Answer<ReportResponse> {
+        self.ask(
+            &unreadable(),
+            "Report",
+            wire::ReportRequest {
+                context: Some(context.0.clone()),
+                root: root.into(),
+                action: action.into(),
+                of: Some(of),
             },
         )
     }
@@ -875,6 +942,17 @@ impl<P: Plugin> TestPlugin<P> {
     }
 }
 
+/// A report as the host gives it, whole and with its size; its digest,
+/// which the host keeps the answer by and a plugin never reads, is left
+/// unsaid.
+fn tool_report(content: &[u8]) -> wire::ToolReport {
+    wire::ToolReport {
+        sha256: String::new(),
+        size: content.len() as u64,
+        content: content.to_vec(),
+    }
+}
+
 /// A host for a call that reads nothing: any read fails.
 fn unreadable() -> TestHost {
     TestHost::empty().fail_everything(Error::new(
@@ -885,8 +963,8 @@ fn unreadable() -> TestHost {
 }
 
 /// Panics unless `action` is a JavaScript package's compile by its own
-/// build, as npm runs it, observed: one action, run once, however many
-/// plugins declare it.
+/// build, as npm runs it, given the whole repository: one action, run
+/// once, however many plugins declare it.
 #[track_caller]
 pub fn assert_compiled_by_its_build(action: &frontseat_plugin::Action) {
     assert_eq!(action.name, "compile", "{action:?}");
@@ -898,7 +976,13 @@ pub fn assert_compiled_by_its_build(action: &frontseat_plugin::Action) {
         Some(&["npm", "run", "build", "--"].map(String::from)[..]),
         "{action:?}"
     );
-    assert!(action.observed, "{action:?}");
+    assert!(
+        action
+            .inputs
+            .iter()
+            .any(|input| matches!(input.kind, Some(wire::input::Kind::Repository(_)))),
+        "{action:?}"
+    );
 }
 
 /// A test, in the crate of the plugin `served()` answers with, that its

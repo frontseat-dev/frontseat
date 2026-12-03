@@ -210,14 +210,15 @@ func Lookups(action Action) (exact, observed bool) {
 var ErrNoWorkers = errors.New("the grid has no worker for the action's platform")
 
 // Observable is the refusal a build gives where the grid refused an
-// observed action as of a platform no worker serves (ErrNoWorkers): by
+// observed action, as every action that reaches no network is but a test
+// given services, as of a platform no worker serves (ErrNoWorkers): by
 // name, never running it unobserved. Any other refusal, and any refusal
 // of an action that is not observed, is as it was.
 func Observable(action Action, refused error) error {
 	if !action.Observed || !errors.Is(refused, ErrNoWorkers) {
 		return refused
 	}
-	return fmt.Errorf("%s is observed, and the grid has no worker that sees what an action touches (%s=%s) for its platform: it is not run unobserved: %w", action.Label, ObserveProperty, ObserveVersion, refused)
+	return fmt.Errorf("%s reaches no network, so it is kept by what it is seen to read, and the grid has no worker that sees what an action touches (%s=%s) for its platform: it is not run unobserved: %w", action.Label, ObserveProperty, ObserveVersion, refused)
 }
 
 // Thing is what is at a path of what is staged: its kind, a file's entry

@@ -108,8 +108,8 @@ the change that fixes it.
   build that keeps the actions their plugins say run tests (the
   contract's action kind `Test`, never an action's name), and ends
   `NO_TESTS_FOUND`, exit 4, where there are none, or where each it ran
-  ran none, as its tool said by an exit code its plugin names
-  (`Test.idle_exit_codes`). `--only NAME` keeps the
+  ran none, as its runner's report said, read by its plugin
+  (`Test.report`, read by `Report`). `--only NAME` keeps the
   actions of a name, or of a kind: an action is named a kind or a kind,
   a slash and a piece of it (`generate/sdk`), and `--only generate` keeps
   every one of that kind, whichever plugin declared it. `frontseat run PROGRAM` runs a program (a run, of
@@ -650,8 +650,8 @@ the change that fixes it.
   reaches no network runs where what it touches of its input root is
   recorded (`observe=v1`): every file it read by content and mode, every
   name it looked for and did not find, every directory it listed by its
-  members and their kinds, every link. An action that says it is
-  observed (`Action.observed`) is looked up by it: by its exact key,
+  members and their kinds, every link. Each such action but a test
+  given services is observed, and looked up by it: by its exact key,
   then among the actions of its weak key the daemon ran or found
   itself, a dozen of each, the most recent first, whatever the grid's
   index lists since, then among the first dozen actions the workers kept under its weak key
@@ -680,7 +680,7 @@ the change that fixes it.
   `TestARecordIsReadOnceForTheDaemonsLife`,
   `TestAnObservedActionIsRefusedWhereNoWorkerSeesWhatItTouches`,
   `TestAnObservedActionsAnswerSaysWhatItTouched`,
-  `TestOnlyAnActionThatReadsFilesOnAWorkerIsObserved`,
+  `TestOnlyAnActionThatReadsFilesOnAWorkerIsGivenTheWholeRepository`,
   `TestOnlyAWorkerWritesTheActionCache` and the stack spec
   `TestAnObservedCompileIsKeptByWhatItTouched`. Not held: what an action
   reads outside its root is kept by its command and platform alone; the
@@ -697,15 +697,17 @@ the change that fixes it.
   said.** An evaluation (the action kind `Evaluate`) is no step of a
   build: it runs on the grid, observed, for every project with an
   evaluation whenever a graph is needed (a build, a run, a release plan,
-  a query), and its project is planned from what it left (`Plan`),
-  which adds actions and says the whole of what the project provides and
-  needs, in place of Analyze's, and finds no project. It is given the
+  a query), and its project is planned from what it said, a file it
+  writes or what it prints (`Evaluate.result`), by `Plan`, which adds
+  actions and keeps what Analyze said the project provides and needs or
+  says the whole of it in its place (`PlannedInterface`), and finds no
+  project. It is given the
   whole repository as every other action sees it (what
   `.frontseatignore` names is none of it), less the repository's
   `.frontseat`, every place an action of the repository leaves and every
   generated region, and nothing of its version control: a tool that
   reads its version from history is told it (`Action.versioned`). Plan
-  is given what each evaluation left in its request, 16 MiB in all at
+  is given what each evaluation said in its request, 16 MiB in all at
   most; more fails the build by name. A Plan may declare further
   evaluations for four rounds; a fifth fails the build by name. The
   evaluations covering a project are given sorted by label. A failed

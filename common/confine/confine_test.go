@@ -539,15 +539,15 @@ func TestTheActionEndsAsItsCommandDoes(t *testing.T) {
 	}
 }
 
-// A test's command that ends by a code its tool says is a run of no test
-// ends the action 0, the code at IdleMark beneath the root, so that the
-// grid keeps what it left; one that ends otherwise ends as it does, and
-// whatever it left at IdleMark is removed, a link there with it, which
-// is not followed. The control: a command of an action told no codes
-// ends 5, and what it wrote there is left.
+// A test's command that ends by the code its runner ends a run of no
+// tests by ends the action 0, the code at IdleMark beneath the root, so
+// that the grid keeps what it left; one that ends otherwise ends as it
+// does, and whatever it left at IdleMark is removed, a link there with
+// it, which is not followed. The control: a command of an action told no
+// code ends 5, and what it wrote there is left.
 func TestATestThatRanNoTestEndsZeroAndSaysSoAndNoOtherIsMarked(t *testing.T) {
 	idle := valid()
-	idle.Idle = []int{5}
+	idle.NoTests = 5
 	said := ""
 	ended := func(t *testing.T, root string, spec Spec, script string) int {
 		t.Helper()
@@ -658,6 +658,71 @@ func TestATestThatRanNoTestEndsZeroAndSaysSoAndNoOtherIsMarked(t *testing.T) {
 	}
 	if said, there := mark(root); !there || said != "mine\n" {
 		t.Errorf("what an action told no codes wrote was not left: %q", said)
+	}
+}
+
+// What a test's runner reports into, or an evaluation says its result
+// in, is cleared before the command runs: a report the checkout or
+// another action left there is gone, a link planted there is removed
+// and where it leads is untouched, and a link in place of the
+// directory above it is not followed out of the root, which runs
+// nothing. The control: what the command writes there itself is left.
+func TestTheConfinerClearsAReportBeforeTheCommandRuns(t *testing.T) {
+	cleared := valid()
+	cleared.Cleared = []string{"app/report.xml"}
+	look := func(t *testing.T, root, script string) (string, error) {
+		t.Helper()
+		return running(t, root, encoded(t, cleared), ".", "/bin/sh", "-c", script)
+	}
+	root := actionRoot(t)
+	if err := os.MkdirAll(filepath.Join(root, "app"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "app/report.xml"), []byte("stale"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if said, err := look(t, root, "cat app/report.xml 2>/dev/null || echo none"); err != nil || said != "none" {
+		t.Errorf("a stale report was there as the command ran: %q, %v", said, err)
+	}
+	// The control: what the command writes is left.
+	if said, err := look(t, root, "echo mine > app/report.xml && cat app/report.xml"); err != nil || said != "mine" {
+		t.Errorf("the command's own report was not left: %q, %v", said, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(root, "app/report.xml")); err != nil || string(got) != "mine\n" {
+		t.Errorf("the command's own report is %q (%v)", got, err)
+	}
+	// A link planted at the report is removed, and where it leads is not.
+	away := filepath.Join(t.TempDir(), "elsewhere.xml")
+	if err := os.WriteFile(away, []byte("kept"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(filepath.Join(root, "app/report.xml"))
+	if err := os.Symlink(away, filepath.Join(root, "app/report.xml")); err != nil {
+		t.Fatal(err)
+	}
+	if said, err := look(t, root, "test -e app/report.xml || test -L app/report.xml && echo there || echo gone"); err != nil || said != "gone" {
+		t.Errorf("a link planted at the report was there as the command ran: %q, %v", said, err)
+	}
+	if got, err := os.ReadFile(away); err != nil || string(got) != "kept" {
+		t.Errorf("where a link planted at the report leads was touched: %q (%v)", got, err)
+	}
+	// A link in place of the report's directory, out of the root: nothing
+	// runs, and where it leads is untouched.
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "report.xml"), []byte("kept"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(root, "app")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "app")); err != nil {
+		t.Fatal(err)
+	}
+	if said, err := look(t, root, "echo ran"); err == nil || strings.Contains(said, "ran") {
+		t.Errorf("a command whose report could not be cleared ran: %q, %v", said, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(outside, "report.xml")); err != nil || string(got) != "kept" {
+		t.Errorf("what a link in place of the report's directory leads to was touched: %q (%v)", got, err)
 	}
 }
 

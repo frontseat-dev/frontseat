@@ -686,18 +686,21 @@ func TestTestsInPiecesAndWhereACommandRunsAreHeldToTheContract(t *testing.T) {
 			}
 			piece(a).GetTest().IdleWithoutInputs, piece(a).Outputs = true, []*pluginv1.Output{{Path: "internal/ledger/report.txt"}}
 		}, "an action that may not run leaves nothing"},
-		"a test that says a run that passed ran no test": {func(a *pluginv1.AnalyzeResponse) {
-			piece(a).GetTest().IdleExitCodes = []int32{5, 0}
-		}, "0 is a run that passed"},
 		"a test that says a code no process exits with ran no test": {func(a *pluginv1.AnalyzeResponse) {
-			piece(a).GetTest().IdleExitCodes = []int32{5, 256}
-		}, "exit code 256 is a run of no test: a process exits with 1 to 255"},
+			piece(a).GetTest().Report = noTestsBy(256)
+		}, "says its runner ends a run of no tests 256: a process exits with 1 to 255"},
 		"a test that says a code below zero ran no test": {func(a *pluginv1.AnalyzeResponse) {
-			piece(a).GetTest().IdleExitCodes = []int32{-1}
-		}, "exit code -1 is a run of no test: a process exits with 1 to 255"},
+			piece(a).GetTest().Report = noTestsBy(-1)
+		}, "says its runner ends a run of no tests -1: a process exits with 1 to 255"},
 		"a test that may run none and says it leaves something": {func(a *pluginv1.AnalyzeResponse) {
-			piece(a).GetTest().IdleExitCodes, piece(a).Outputs = []int32{5}, []*pluginv1.Output{{Path: "internal/ledger/report.txt"}}
-		}, "a run of no test leaves nothing"},
+			piece(a).GetTest().Report, piece(a).Outputs = noTestsBy(5), []*pluginv1.Output{{Path: "internal/ledger/report.txt"}}
+		}, "a run of no tests leaves nothing"},
+		"a test whose report is nowhere": {func(a *pluginv1.AnalyzeResponse) {
+			piece(a).GetTest().Report = &pluginv1.TestReport{}
+		}, "says neither a file nor its standard output"},
+		"a test whose report is in its home": {func(a *pluginv1.AnalyzeResponse) {
+			piece(a).GetTest().Report = &pluginv1.TestReport{Source: &pluginv1.ResultSource{Source: &pluginv1.ResultSource_File{File: "~/report.xml"}}}
+		}, "which is not a plain file beneath the project"},
 		"one piece twice": {func(a *pluginv1.AnalyzeResponse) { piece(a).Name = "test/." }, "twice"},
 		"the whole of the tests beside pieces of them": {func(a *pluginv1.AnalyzeResponse) {
 			p := a.GetAnalyses()[0].GetProjects()[0]
@@ -868,4 +871,10 @@ func TestAProjectsNameAndKindAreHeldToWhatIsPrinted(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "project at the repository's root: it has no name") {
 		t.Errorf("a nameless project at the root: %v", err)
 	}
+}
+
+// noTestsBy is a test's report of a run in a file, whose runner ends a run
+// of no tests by code.
+func noTestsBy(code int32) *pluginv1.TestReport {
+	return &pluginv1.TestReport{Source: &pluginv1.ResultSource{Source: &pluginv1.ResultSource_File{File: "report.xml"}}, NoTestsExitCode: code}
 }

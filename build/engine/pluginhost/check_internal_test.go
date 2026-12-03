@@ -66,7 +66,8 @@ func TestWhatACheckFoundIsHeldToTheContract(t *testing.T) {
 		{RuleId: "go/vet", Message: "Printf format %d has arg of wrong type", SourceLocation: &typev1.SourceLocation{Path: "app/main.go", Line: 6}},
 		{RuleId: "go/vet", Message: "something about no file"},
 	}}
-	if err := CheckReport("go", sound); err != nil {
+	asked := &pluginv1.ReportRequest{Of: &pluginv1.ReportRequest_Check{Check: &pluginv1.CheckRun{ExitCode: 1}}}
+	if err := CheckReport("go", asked, sound); err != nil {
 		t.Fatalf("a sound report was refused: %v", err)
 	}
 	many := &pluginv1.ReportResponse{}
@@ -84,7 +85,7 @@ func TestWhatACheckFoundIsHeldToTheContract(t *testing.T) {
 		"a repository named":                  {Diagnostics: []*typev1.Diagnostic{{RuleId: "go/vet", Message: "x", SourceLocation: &typev1.SourceLocation{Repository: "lab", Path: "main.go"}}}},
 		"a line below zero":                   {Diagnostics: []*typev1.Diagnostic{{RuleId: "go/vet", Message: "x", SourceLocation: &typev1.SourceLocation{Path: "main.go", Line: -1}}}},
 	} {
-		if err := CheckReport("go", response); err == nil {
+		if err := CheckReport("go", asked, response); err == nil {
 			t.Errorf("a report with %s was accepted", name)
 		}
 	}

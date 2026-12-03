@@ -61,9 +61,10 @@ pub use prost_types::Duration;
 pub use wire::action::Kind as ActionKind;
 pub use wire::{
     Action, Analysis, BranchRequest, BranchResponse, Command, Coordinate, DependencyInput,
-    Download, Edit, Entity, EntityDependencies, EntityRelation, File, GeneratedSource, Handoff,
-    Input, InputSet, Origin, Output, OutputRef, Part, Project, Provision, ReleaseCommit,
-    Requirement, VersionReason, VersionRequest, VersionResponse,
+    Download, Edit, Entity, EntityDependencies, EntityRelation, Export, ExportRef, File,
+    GeneratedSource, Handoff, Input, InputSet, Origin, Output, OutputRef, Part, Project, Provision,
+    ReleaseCommit, ReportedExport, Requirement, ResultSource, TestReport, TestResult,
+    VersionReason, VersionRequest, VersionResponse,
 };
 /// What a call is told beside its request, and what the calls answer as
 /// the host reads them: what a test of a plugin is answered
@@ -81,7 +82,7 @@ pub use wire::{
 };
 
 /// The plugin ABI this SDK speaks.
-pub const ABI: u32 = 31;
+pub const ABI: u32 = 32;
 
 mod actions;
 mod contract;
@@ -91,10 +92,13 @@ pub mod kinds;
 pub mod placeholders;
 pub mod prelude;
 pub mod python;
+pub mod reports;
 pub mod repository;
 pub mod suite;
 pub mod tool_version;
-pub use contract::{Description, Error, Plan, Plugin, PluginOption, Printed, Value};
+pub use contract::{
+    Description, Error, Interface, Plan, Plugin, PluginOption, Printed, ToolReport, Value,
+};
 pub use repository::{Evaluation, Host, Repository};
 
 /// Makes a plugin the one its wasm module answers with: in the module,

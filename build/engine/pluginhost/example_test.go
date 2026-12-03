@@ -30,7 +30,7 @@ func TestTheSDKsExamplePluginIsServedByTheHost(t *testing.T) {
 	}
 	reported := new(pluginv1.ReportResponse)
 	printed := []byte("lib.c:3:1: a tab where a space is\n../outside.c:1: not of the project\nmake: *** [lint] Error 1\n")
-	if _, err := plugin.Call(t.Context(), files{}, "Report", &pluginv1.ReportRequest{Context: context, Root: "app", Action: "lint", ExitCode: 2, Stdout: printed}, reported); err != nil {
+	if _, err := plugin.Call(t.Context(), files{}, "Report", &pluginv1.ReportRequest{Context: context, Root: "app", Action: "lint", Of: checkRun(2, printed, nil)}, reported); err != nil {
 		t.Fatal(err)
 	}
 	found := reported.GetDiagnostics()

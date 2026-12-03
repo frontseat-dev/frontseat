@@ -222,7 +222,10 @@ mod tests {
             let arguments = &evaluate.command.as_ref().unwrap().arguments;
             assert!(arguments[3].contains("tsdownConfigResolved"));
             assert_eq!(arguments[4..], [".frontseat-tsdown.json"]);
-            assert_eq!(evaluate.outputs[0].path, ".frontseat-tsdown.json");
+            assert_eq!(
+                evaluate.as_evaluation().unwrap().result,
+                Some(ResultSource::file(".frontseat-tsdown.json"))
+            );
         }
         let planned = planned(
             Files::new()
@@ -236,7 +239,7 @@ mod tests {
             compile.command.as_ref().unwrap().arguments,
             ["npm", "exec", "--offline", "--", "tsdown"]
         );
-        assert!(compile.observed);
+        assert!(compile.inputs.contains(&Input::whole_repository()));
         assert_eq!(outputs(&planned), [("lib/".to_string(), false)]);
         for files in [
             Files::new().with("app/package.json", PACKAGE),

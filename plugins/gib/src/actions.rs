@@ -221,6 +221,7 @@ pub(crate) fn image(
                 action: kinds::PACKAGE.into(),
                 output: tarball,
             }],
+            ..Default::default()
         }],
     })
 }

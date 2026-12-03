@@ -203,7 +203,7 @@ func Run(t *testing.T, f Fixture) {
 		if f.Report == nil {
 			// A plugin that reads no findings says so, and its checks pass
 			// or fail by their exit code alone.
-			request := &pluginv1.ReportRequest{Context: f.Analyze.GetContext(), Root: f.Analyze.GetRoots()[0], Action: "lint", ExitCode: 1, Stderr: []byte("something\n")}
+			request := &pluginv1.ReportRequest{Context: f.Analyze.GetContext(), Root: f.Analyze.GetRoots()[0], Action: "lint", Of: &pluginv1.ReportRequest_Check{Check: &pluginv1.CheckRun{ExitCode: 1, Stderr: []byte("something\n")}}}
 			_, err := plugin.Call(t.Context(), f.Source, "Report", request, new(pluginv1.ReportResponse))
 			if !errors.Is(err, pluginhost.ErrUnsupported) {
 				t.Fatalf("a plugin with no report fixture must answer Report as unsupported, got %v", err)
@@ -216,7 +216,7 @@ func Run(t *testing.T, f Fixture) {
 			if _, err := plugin.Call(t.Context(), f.Source, "Report", f.Report, got); err != nil {
 				t.Fatal(err)
 			}
-			if err := pluginhost.CheckReport(f.Name, got); err != nil {
+			if err := pluginhost.CheckReport(f.Name, f.Report, got); err != nil {
 				t.Fatal(err)
 			}
 			if !proto.Equal(got, &pluginv1.ReportResponse{Diagnostics: f.Findings}) {
@@ -229,7 +229,7 @@ func Run(t *testing.T, f Fixture) {
 		}
 		// A check that printed nothing found nothing.
 		quiet := proto.Clone(f.Report).(*pluginv1.ReportRequest)
-		quiet.ExitCode, quiet.Stdout, quiet.Stderr = 0, nil, nil
+		quiet.Of = &pluginv1.ReportRequest_Check{Check: &pluginv1.CheckRun{}}
 		got := new(pluginv1.ReportResponse)
 		if _, err := plugin.Call(t.Context(), f.Source, "Report", quiet, got); err != nil || len(got.GetDiagnostics()) != 0 {
 			t.Fatalf("a quiet check found something: %v %v", got, err)
@@ -569,7 +569,7 @@ func runStrategy(t *testing.T, plugin *pluginhost.Plugin, f Fixture) {
 			}
 		}
 		for method, request := range map[string]proto.Message{
-			"Report":    &pluginv1.ReportRequest{Context: &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT}, Action: "lint", ExitCode: 1},
+			"Report":    &pluginv1.ReportRequest{Context: &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT}, Action: "lint", Of: &pluginv1.ReportRequest_Check{Check: &pluginv1.CheckRun{ExitCode: 1}}},
 			"Reconcile": &pluginv1.ReconcileRequest{Context: &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT}},
 		} {
 			answer := map[string]proto.Message{"Report": new(pluginv1.ReportResponse), "Reconcile": new(pluginv1.ReconcileResponse)}[method]

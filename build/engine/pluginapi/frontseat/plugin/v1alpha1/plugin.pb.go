@@ -9,9 +9,9 @@
 // any other, before it asks the plugin to plan the project from what the
 // evaluation left (Plan).
 //
-// What this file says of evaluations, Plan and observed actions holds
-// from the change that serves it, host and contract together, and never
-// before.
+// What this file says of evaluations, Plan, observation, exports and
+// test reports holds from the change that serves it, host and contract
+// together, and never before.
 //
 // This file, host.proto, release.proto, abi.proto and the ABI document
 // beside them (ABI.md) are the whole contract. A plugin in any language
@@ -1341,7 +1341,13 @@ type Provision struct {
 	// Output.optional is inherited: a missing required output fails, while
 	// a missing optional output contributes no files. Home outputs and shared
 	// fetches are not served here.
-	Artifacts     []*OutputRef `protobuf:"bytes,3,rep,name=artifacts,proto3" json:"artifacts,omitempty"`
+	Artifacts []*OutputRef `protobuf:"bytes,3,rep,name=artifacts,proto3" json:"artifacts,omitempty"`
+	// Exports are exports of this project's own finite actions
+	// (Action.exports), handed as artifacts are: by digest, each file at
+	// its path beneath the provider's root, under the consumer's dependency
+	// input placement. An export is never optional: one its action passed
+	// without leaving has failed that action.
+	Exports       []*ExportRef `protobuf:"bytes,4,rep,name=exports,proto3" json:"exports,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1393,6 +1399,13 @@ func (x *Provision) GetSources() string {
 func (x *Provision) GetArtifacts() []*OutputRef {
 	if x != nil {
 		return x.Artifacts
+	}
+	return nil
+}
+
+func (x *Provision) GetExports() []*ExportRef {
+	if x != nil {
+		return x.Exports
 	}
 	return nil
 }
@@ -1453,6 +1466,231 @@ func (x *OutputRef) GetOutput() string {
 	return ""
 }
 
+// Export is a result of an action that others depend on by its name,
+// before what it holds is known (Action.exports).
+type Export struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Name is what it is depended on by, lower-case words of [a-z0-9]
+	// joined by single hyphens: "dist".
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Contents are what it holds. One must be set.
+	//
+	// Types that are valid to be assigned to Contents:
+	//
+	//	*Export_Path
+	//	*Export_Reported
+	Contents      isExport_Contents `protobuf_oneof:"contents"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Export) Reset() {
+	*x = Export{}
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Export) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Export) ProtoMessage() {}
+
+func (x *Export) ProtoReflect() protoreflect.Message {
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Export.ProtoReflect.Descriptor instead.
+func (*Export) Descriptor() ([]byte, []int) {
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *Export) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Export) GetContents() isExport_Contents {
+	if x != nil {
+		return x.Contents
+	}
+	return nil
+}
+
+func (x *Export) GetPath() string {
+	if x != nil {
+		if x, ok := x.Contents.(*Export_Path); ok {
+			return x.Path
+		}
+	}
+	return ""
+}
+
+func (x *Export) GetReported() *ReportedExport {
+	if x != nil {
+		if x, ok := x.Contents.(*Export_Reported); ok {
+			return x.Reported
+		}
+	}
+	return nil
+}
+
+type isExport_Contents interface {
+	isExport_Contents()
+}
+
+type Export_Path struct {
+	// Path is a file, or a directory ending in a slash, that the action
+	// writes, relative to its project, written plainly and never in its
+	// home. Everything beneath a directory is the export, whatever names
+	// its tool gave the files. The plugin knows the path because its
+	// command sets it or the repository declares it, never because it
+	// read the command's words. It is asked of the grid as an output, and
+	// is not also one of the action's outputs. An action that passes
+	// without leaving it has failed.
+	Path string `protobuf:"bytes,2,opt,name=path,proto3,oneof"`
+}
+
+type Export_Reported struct {
+	// Reported is the files the tool reports it made, read from its own
+	// report by the plugin (Report), as Cargo's compiler-artifact
+	// messages name what a build made.
+	Reported *ReportedExport `protobuf:"bytes,3,opt,name=reported,proto3,oneof"`
+}
+
+func (*Export_Path) isExport_Contents() {}
+
+func (*Export_Reported) isExport_Contents() {}
+
+// ReportedExport is an export whose files the tool's own report names.
+type ReportedExport struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Report is where the tool writes the report: a file, cleared before
+	// the command runs, or its standard output (ResultSource). It is at
+	// most 16 MiB (16777216 bytes).
+	Report *ResultSource `protobuf:"bytes,1,opt,name=report,proto3" json:"report,omitempty"`
+	// Within is the directory the reported files are in, relative to the
+	// project: one of the action's outputs, a directory it is sure to
+	// leave (target/ for Cargo). The grid keeps it whole; the export is
+	// only the files the report names beneath it, each a file the grid
+	// holds there, named once and through no link. A report that names
+	// anything else fails the action, naming what it named; one that names
+	// nothing makes an export that holds nothing.
+	Within        string `protobuf:"bytes,2,opt,name=within,proto3" json:"within,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReportedExport) Reset() {
+	*x = ReportedExport{}
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReportedExport) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReportedExport) ProtoMessage() {}
+
+func (x *ReportedExport) ProtoReflect() protoreflect.Message {
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReportedExport.ProtoReflect.Descriptor instead.
+func (*ReportedExport) Descriptor() ([]byte, []int) {
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *ReportedExport) GetReport() *ResultSource {
+	if x != nil {
+		return x.Report
+	}
+	return nil
+}
+
+func (x *ReportedExport) GetWithin() string {
+	if x != nil {
+		return x.Within
+	}
+	return ""
+}
+
+// ExportRef names an export of an action of the same project.
+type ExportRef struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Action is the exporting action's name in the project.
+	Action string `protobuf:"bytes,1,opt,name=action,proto3" json:"action,omitempty"`
+	// Export is the export's name (Export.name).
+	Export        string `protobuf:"bytes,2,opt,name=export,proto3" json:"export,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ExportRef) Reset() {
+	*x = ExportRef{}
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExportRef) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExportRef) ProtoMessage() {}
+
+func (x *ExportRef) ProtoReflect() protoreflect.Message {
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExportRef.ProtoReflect.Descriptor instead.
+func (*ExportRef) Descriptor() ([]byte, []int) {
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *ExportRef) GetAction() string {
+	if x != nil {
+		return x.Action
+	}
+	return ""
+}
+
+func (x *ExportRef) GetExport() string {
+	if x != nil {
+		return x.Export
+	}
+	return ""
+}
+
 // Requirement is something a project needs. The host finds what provides
 // it: the project of the requiring project's own repository that does,
 // where there is one, and otherwise the one project of the workspace that
@@ -1484,7 +1722,7 @@ type Requirement struct {
 
 func (x *Requirement) Reset() {
 	*x = Requirement{}
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[19]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1496,7 +1734,7 @@ func (x *Requirement) String() string {
 func (*Requirement) ProtoMessage() {}
 
 func (x *Requirement) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[19]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1509,7 +1747,7 @@ func (x *Requirement) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Requirement.ProtoReflect.Descriptor instead.
 func (*Requirement) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{19}
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *Requirement) GetCoordinate() *Coordinate {
@@ -1553,7 +1791,7 @@ type Origin struct {
 
 func (x *Origin) Reset() {
 	*x = Origin{}
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[20]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1565,7 +1803,7 @@ func (x *Origin) String() string {
 func (*Origin) ProtoMessage() {}
 
 func (x *Origin) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[20]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1578,7 +1816,7 @@ func (x *Origin) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Origin.ProtoReflect.Descriptor instead.
 func (*Origin) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{20}
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *Origin) GetPath() string {
@@ -1610,8 +1848,56 @@ func (x *Origin) GetLine() int32 {
 // which a reader may name, and the directory above it is then required
 // where it is. Refused by name, naming both
 // plugins: the same arguments with another environment or directory,
-// versioned or observed otherwise, a place one leaves as a file and the
-// other as a directory, and a file each arranges otherwise.
+// versioned otherwise, an export of one name said otherwise, a place
+// one leaves as a file and the other as a directory, and a file each
+// arranges otherwise.
+//
+// Every action that reaches no network (all but a fetch, a shared
+// fetch, a program and what publishes) is observed: it is kept by what
+// its tool was seen to read of what it was given, and not by all it was
+// given. So a plugin stages generously, the whole repository
+// (Input.repository), what it is handed, what a fetch left, and never
+// lists what its tool will read. What it is kept by is what the worker
+// saw it touch, as it began to: each file it read, by its content, its
+// kind and whether it may be run; each name it looked for that was not
+// there; each directory it listed, by the name and the kind (a file, a
+// directory, a link) of each thing in it, an empty one among them; and
+// each link, by where it leads. A change to anything else it was given
+// is not a change to it. What sees it is the worker's own file system
+// beneath its root, and the worker writes what it saw into the result it
+// keeps under the action's exact key; the confiner, which runs the
+// command, sees nothing of it. An observation that does not hold at
+// least the command's program and the directory it ran in is not
+// believed.
+//
+// It is sent only to workers that see what it touches: its platform
+// holds a property that only such workers serve (observe, with the
+// version of what records it), which is part of what the action is. A
+// grid with no such worker refuses the first such action it is asked to
+// run, as it refuses any action of a platform no worker serves; the
+// build then refuses the action by name, and never runs it unobserved.
+//
+// A build looks for it first by its exact key, then among what was seen
+// of actions of the same command (as the grid holds it: its arguments,
+// environment, directory and outputs), platform, instance and recorder,
+// in its own instance and in each instance it reads: each held to what
+// would be staged for it now, a dozen at most. What indexes them by
+// that holds only the exact keys of results, and what was seen is read
+// only from a result a worker wrote under its exact key: nothing a
+// client can write is believed, so the index lives where only the
+// grid's workers write (not the asset service, which any daemon may
+// push to). Two writers of the index at once lose an entry at worst,
+// never make a wrong one. What another instance kept is used only where
+// the build's own instance holds its files, as for any action. An
+// action a release builds fresh is looked for in neither way. What it
+// reads outside its root, the system's, is the command's and the
+// platform's; the tools the repository pins are installed beneath its
+// root, and so are seen.
+//
+// A test given services runs beside its services, where nothing records
+// what it touches: it is kept by all it is given, the whole repository
+// where it is given that, and runs again when any of it changes. A
+// check's fix runs where the daemon is, and is not observed either.
 type Action struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Name is its name within the project: a kind, lower-case words of
@@ -1707,60 +1993,6 @@ type Action struct {
 	//	*Action_Publish
 	//	*Action_Evaluate
 	Kind isAction_Kind `protobuf_oneof:"kind"`
-	// Observed says the action is kept by what it is seen to read, and not
-	// by all it is given: for a tool that reads what only it knows, as
-	// MSBuild follows imports, wildcards and Exists conditions and reads
-	// files by property functions. Its inputs then say what is staged for
-	// it, as any action's do, and may be more than it reads: the whole
-	// repository (Input.repository), what it is handed, what a fetch left,
-	// what Arrange writes. What it is kept by is what was seen of it
-	// touching that, as it began to: each file it read, by its content,
-	// its kind and whether it may be run; each name it looked for that was
-	// not there; each directory it listed, by the names in it, an empty one
-	// among them; and each link, by where it leads. A change to anything
-	// else it was given is not a change to it. A directory it listed is kept
-	// by the name and the kind (a file, a directory, a link) of each thing
-	// in it. What sees it is the worker's
-	// own file system beneath its root, and the worker writes what it saw,
-	// into the result it keeps under the action's exact key;
-	// the confiner, which runs the command, sees nothing of it. An
-	// observation that does not hold at least the command's program and
-	// the directory it ran in is not believed.
-	//
-	// It is sent only to workers that see what it touches: its platform
-	// holds a property that only such workers serve (observe, with the
-	// version of what records it), which is part of what the action is. A
-	// grid with no such worker refuses the first such action it is asked to
-	// run, as it refuses any action of a platform no worker serves; the
-	// build then refuses the action by name, and never runs it unobserved.
-	//
-	// A build looks for an observed action first as it looks for any,
-	// then among what was seen of actions of the same command (as the
-	// grid holds it: its arguments, environment, directory and outputs),
-	// platform, instance and recorder, in its own instance and in each
-	// instance it reads: each held to what would be staged for it now, a
-	// dozen at most. What indexes them by that holds only the exact keys of
-	// results, and what was seen is read only from a result a worker wrote
-	// under its exact key: nothing a client can write is believed, so the
-	// index lives where only the grid's workers write (not the asset
-	// service, which any daemon may push to). Two writers of the index at
-	// once lose an entry at worst, never make a wrong one. What another
-	// instance kept is used only where the build's own instance holds its
-	// files, as for any action. An action a release builds fresh is looked for in
-	// neither way. What it reads outside its root, the system's, is the
-	// command's and the platform's, as for any action; the tools the
-	// repository pins are installed beneath its root, and so are seen.
-	//
-	// Unset, an action is kept by all it is given, as before. An
-	// evaluation is always observed. A fetch, a shared fetch, a program
-	// and what publishes may not be observed, and are refused by name: a
-	// fetch reaches the network, which is no file, and a program and what
-	// publishes do not run on a worker. A test given services runs beside
-	// its services where nothing is recorded, so one that says it is
-	// observed is run unobserved there: kept by all it is given, as one
-	// that is not observed is. A check may be observed; its fix
-	// runs where the daemon is, and is not.
-	Observed bool `protobuf:"varint,16,opt,name=observed,proto3" json:"observed,omitempty"`
 	// Refusal says the plugin knows the action is the project's and cannot
 	// serve it, and why, as a call's failure says why (a canonical code, a
 	// message, the ErrorInfo of its reason in the plugin's domain and one
@@ -1773,14 +2005,23 @@ type Action struct {
 	// for: one refusal fails the action refused, not the analysis of every
 	// project. A refused test runs no test, and the run that fails it is a
 	// build that failed, not tests that failed.
-	Refusal       *status.Status `protobuf:"bytes,17,opt,name=refusal,proto3" json:"refusal,omitempty"`
+	Refusal *status.Status `protobuf:"bytes,16,opt,name=refusal,proto3" json:"refusal,omitempty"`
+	// Exports are what other actions and projects depend on of this action
+	// by name (ExportRef), before what they hold is known: a directory its
+	// tool fills with whatever files it chooses, or the files its tool
+	// reports it made. An export is never guessed from the command's
+	// words: its path is one the plugin's command sets (an --outDir it
+	// passes) or the repository declares (an option its entity sets), or
+	// its files are the ones the tool's own report names. Only a build and
+	// a package export. Each is named once in its project.
+	Exports       []*Export `protobuf:"bytes,17,rep,name=exports,proto3" json:"exports,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Action) Reset() {
 	*x = Action{}
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[21]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1792,7 +2033,7 @@ func (x *Action) String() string {
 func (*Action) ProtoMessage() {}
 
 func (x *Action) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[21]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1805,7 +2046,7 @@ func (x *Action) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Action.ProtoReflect.Descriptor instead.
 func (*Action) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{21}
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *Action) GetName() string {
@@ -1938,16 +2179,16 @@ func (x *Action) GetEvaluate() *Evaluate {
 	return nil
 }
 
-func (x *Action) GetObserved() bool {
-	if x != nil {
-		return x.Observed
-	}
-	return false
-}
-
 func (x *Action) GetRefusal() *status.Status {
 	if x != nil {
 		return x.Refusal
+	}
+	return nil
+}
+
+func (x *Action) GetExports() []*Export {
+	if x != nil {
+		return x.Exports
 	}
 	return nil
 }
@@ -2031,7 +2272,7 @@ type Build struct {
 
 func (x *Build) Reset() {
 	*x = Build{}
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[22]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2043,7 +2284,7 @@ func (x *Build) String() string {
 func (*Build) ProtoMessage() {}
 
 func (x *Build) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[22]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2056,7 +2297,7 @@ func (x *Build) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Build.ProtoReflect.Descriptor instead.
 func (*Build) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{22}
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{25}
 }
 
 // Test is the kind of an action that runs tests: where it fails, a test
@@ -2078,20 +2319,20 @@ type Test struct {
 	// leaving is refused, as is one that says it leaves something: an
 	// action that may not run leaves nothing another can count on.
 	IdleWithoutInputs bool `protobuf:"varint,1,opt,name=idle_without_inputs,json=idleWithoutInputs,proto3" json:"idle_without_inputs,omitempty"`
-	// Idle_exit_codes are the exit codes with which the test's tool says
-	// it ran no test: pytest's 5, where it collected none. A run that ends
-	// with one ends as idle, which fails nothing, and a test run whose
-	// every test ended so ends NO_TESTS_FOUND, as Bazel's of no tests
-	// does. The plugin says them, as its tool defines them; the repository
-	// does not. Zero, a run that passed, is refused.
-	IdleExitCodes []int32 `protobuf:"varint,2,rep,packed,name=idle_exit_codes,json=idleExitCodes,proto3" json:"idle_exit_codes,omitempty"`
+	// Report is where the test's runner writes its own report of the run:
+	// a JUnit XML file, or `go test -json` on its standard output. Set, the
+	// runner's report, and not its exit code alone, says whether tests
+	// ran: the plugin reads it (Report) into a TestResult. Unset, the test
+	// passes or fails by its exit code alone, and a run that passed is
+	// taken to have run tests.
+	Report        *TestReport `protobuf:"bytes,2,opt,name=report,proto3" json:"report,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Test) Reset() {
 	*x = Test{}
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[23]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2103,7 +2344,7 @@ func (x *Test) String() string {
 func (*Test) ProtoMessage() {}
 
 func (x *Test) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[23]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2116,7 +2357,7 @@ func (x *Test) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Test.ProtoReflect.Descriptor instead.
 func (*Test) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{23}
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *Test) GetIdleWithoutInputs() bool {
@@ -2126,11 +2367,146 @@ func (x *Test) GetIdleWithoutInputs() bool {
 	return false
 }
 
-func (x *Test) GetIdleExitCodes() []int32 {
+func (x *Test) GetReport() *TestReport {
 	if x != nil {
-		return x.IdleExitCodes
+		return x.Report
 	}
 	return nil
+}
+
+// TestReport is where a test's runner reports the run, and how it ends a
+// run of no tests.
+type TestReport struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Source is where the report is: a file the runner writes, or its
+	// standard output (ResultSource). A file is cleared before the command
+	// runs, so a report in the checkout, or one another action left, is
+	// never taken for this run's. The report is at most 16 MiB (16777216
+	// bytes): a larger one fails the test, saying so, and nothing is cut.
+	Source *ResultSource `protobuf:"bytes,1,opt,name=source,proto3" json:"source,omitempty"`
+	// No_tests_exit_code is the exit code with which the runner ends a
+	// run in which it ran no test, where it ends so whatever it is told,
+	// as pytest ends 5 when it collected none; 0, unset, where it ends such
+	// a run 0 (jest --passWithNoTests). It is not the word that no test
+	// ran, the report is: it only lets the grid keep such a run as it keeps
+	// one that passed (the confiner ends it 0 and records the code), and
+	// the run is idle only where its report is complete and says it ran
+	// none. A run that ends by it with a report that says otherwise
+	// fails. Otherwise it is 1 to 255, and a test that says one leaves
+	// nothing.
+	NoTestsExitCode int32 `protobuf:"varint,2,opt,name=no_tests_exit_code,json=noTestsExitCode,proto3" json:"no_tests_exit_code,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *TestReport) Reset() {
+	*x = TestReport{}
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TestReport) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TestReport) ProtoMessage() {}
+
+func (x *TestReport) ProtoReflect() protoreflect.Message {
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TestReport.ProtoReflect.Descriptor instead.
+func (*TestReport) Descriptor() ([]byte, []int) {
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *TestReport) GetSource() *ResultSource {
+	if x != nil {
+		return x.Source
+	}
+	return nil
+}
+
+func (x *TestReport) GetNoTestsExitCode() int32 {
+	if x != nil {
+		return x.NoTestsExitCode
+	}
+	return 0
+}
+
+// TestResult is what a test's runner said of a run, as its plugin read
+// it from the runner's own report (Report).
+type TestResult struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Executed is how many tests ran to an outcome, passed or failed, as
+	// the runner counts them: a test it skipped did not run. A complete run
+	// that executed none ends idle, which fails nothing, and a test run
+	// whose every test ended so ends NO_TESTS_FOUND, as Bazel's does.
+	Executed uint64 `protobuf:"varint,1,opt,name=executed,proto3" json:"executed,omitempty"`
+	// Complete says the runner finished the run it was asked for and said
+	// so: the report is whole, closed and readable to its end; it gives
+	// every test it names an outcome; and it records no error outside a
+	// test, such as a file that could not be collected, a setup of the
+	// whole run that failed, or a run that was interrupted. A run whose
+	// report is not complete fails though it ended 0: a runner that stopped
+	// part way, or a reporter that crashed, never passes. Whether the tests
+	// that ran passed is still the exit code's to say.
+	Complete      bool `protobuf:"varint,2,opt,name=complete,proto3" json:"complete,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TestResult) Reset() {
+	*x = TestResult{}
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TestResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TestResult) ProtoMessage() {}
+
+func (x *TestResult) ProtoReflect() protoreflect.Message {
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TestResult.ProtoReflect.Descriptor instead.
+func (*TestResult) Descriptor() ([]byte, []int) {
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *TestResult) GetExecuted() uint64 {
+	if x != nil {
+		return x.Executed
+	}
+	return 0
+}
+
+func (x *TestResult) GetComplete() bool {
+	if x != nil {
+		return x.Complete
+	}
+	return false
 }
 
 // Check is the kind of an action that checks the source and writes
@@ -2161,7 +2537,7 @@ type Check struct {
 
 func (x *Check) Reset() {
 	*x = Check{}
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[24]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2173,7 +2549,7 @@ func (x *Check) String() string {
 func (*Check) ProtoMessage() {}
 
 func (x *Check) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[24]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2186,7 +2562,7 @@ func (x *Check) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Check.ProtoReflect.Descriptor instead.
 func (*Check) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{24}
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *Check) GetFix() *Command {
@@ -2238,7 +2614,7 @@ type Fetch struct {
 
 func (x *Fetch) Reset() {
 	*x = Fetch{}
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[25]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2250,7 +2626,7 @@ func (x *Fetch) String() string {
 func (*Fetch) ProtoMessage() {}
 
 func (x *Fetch) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[25]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2263,7 +2639,7 @@ func (x *Fetch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Fetch.ProtoReflect.Descriptor instead.
 func (*Fetch) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{25}
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{30}
 }
 
 // SharedFetch is the kind of a fetch that belongs to no project: a fetch
@@ -2303,7 +2679,7 @@ type SharedFetch struct {
 
 func (x *SharedFetch) Reset() {
 	*x = SharedFetch{}
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[26]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2315,7 +2691,7 @@ func (x *SharedFetch) String() string {
 func (*SharedFetch) ProtoMessage() {}
 
 func (x *SharedFetch) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[26]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2328,7 +2704,7 @@ func (x *SharedFetch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SharedFetch.ProtoReflect.Descriptor instead.
 func (*SharedFetch) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{26}
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *SharedFetch) GetFiles() []*File {
@@ -2376,7 +2752,7 @@ type Program struct {
 
 func (x *Program) Reset() {
 	*x = Program{}
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[27]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2388,7 +2764,7 @@ func (x *Program) String() string {
 func (*Program) ProtoMessage() {}
 
 func (x *Program) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[27]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2401,7 +2777,7 @@ func (x *Program) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Program.ProtoReflect.Descriptor instead.
 func (*Program) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{27}
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{32}
 }
 
 // Package is the kind of an action that makes what its project ships: a
@@ -2427,7 +2803,7 @@ type Package struct {
 
 func (x *Package) Reset() {
 	*x = Package{}
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[28]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2439,7 +2815,7 @@ func (x *Package) String() string {
 func (*Package) ProtoMessage() {}
 
 func (x *Package) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[28]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2452,7 +2828,7 @@ func (x *Package) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Package.ProtoReflect.Descriptor instead.
 func (*Package) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{28}
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{33}
 }
 
 // Publish is the kind of an action that publishes what a release
@@ -2500,7 +2876,7 @@ type Publish struct {
 
 func (x *Publish) Reset() {
 	*x = Publish{}
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[29]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2512,7 +2888,7 @@ func (x *Publish) String() string {
 func (*Publish) ProtoMessage() {}
 
 func (x *Publish) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[29]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2525,7 +2901,7 @@ func (x *Publish) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Publish.ProtoReflect.Descriptor instead.
 func (*Publish) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{29}
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *Publish) GetEnvironment() []string {
@@ -2542,10 +2918,10 @@ func (x *Publish) GetEnvironment() []string {
 // (Plan).
 //
 // It runs on the grid as any action does, confined and with no network,
-// and is always observed (Action.observed): it is given the whole of its
-// repository (Input.repository), which it must name, and what a fetch
-// or a shared fetch of the repository left (Input.output names it),
-// which runs before it; and it is kept by what it was seen to read of
+// and is observed as every such action is (Action): it is given the
+// whole of its repository (Input.repository), which it must name, and
+// what a fetch or a shared fetch of the repository left (Input.output
+// names it), which runs before it; and it is kept by what it was seen to read of
 // them, so it runs again only where that changed.
 //
 // It may also be given what its project is handed by a provider whose
@@ -2587,17 +2963,19 @@ func (x *Publish) GetEnvironment() []string {
 // RuntimeIdentifier, declares one evaluation for each platform it is
 // told (Context.platforms), each a piece of its own.
 //
-// What it leaves is one file for its own project, and one for each
-// project it covers: each an output, beneath its project and not in its
-// home, that it is sure to leave. A tool that prints what it says, as
-// MSBuild prints what -getProperty and -getItem ask for, has it written
-// to its file by its command; what it printed to its standard error is
-// shown where it fails. Each project's Plan is given the files left for
-// it alone, whole, in its request (EvaluationResult.content), at most 16
-// MiB (16777216 bytes) of them in all. Where they hold more, the build
-// fails, naming the project and how much was left for it; nothing is
-// cut. Its tool says there what it made of the project, in whatever form
-// the plugin reads.
+// What it says of its own project is its result (Evaluate.result): a
+// file it is sure to leave beneath its project, or what it printed to
+// its standard output, byte for byte, as `go list -json` and `cargo
+// metadata` print what they say. What it printed to its standard error
+// is shown where it fails, and is never part of its result. What it says
+// of each other project it covers is a file (Coverage.output). Each
+// project's Plan is given what was left for it alone, whole, in its
+// request (EvaluationResult.content), at most 16 MiB (16777216 bytes) of
+// it in all. The host knows each one's size from the digest the grid
+// keeps it by, and brings none of it where they hold more: the build
+// then fails, naming the project and how much was left for it, and
+// nothing is cut. Its tool says there what it made of the project, in
+// whatever form the plugin reads.
 //
 // What it leaves names paths beneath the one root every action runs at
 // (Context.root), so it is the same wherever it runs; Plan is told that
@@ -2617,14 +2995,19 @@ type Evaluate struct {
 	// the repository, other than the one that declares it, named once. A
 	// project is covered by its own evaluations and by those that name it
 	// here, and its Plan is given each one's file for it.
-	Covers        []*Coverage `protobuf:"bytes,1,rep,name=covers,proto3" json:"covers,omitempty"`
+	Covers []*Coverage `protobuf:"bytes,1,rep,name=covers,proto3" json:"covers,omitempty"`
+	// Result is where it says what its own project is made of: a file it
+	// leaves, or its standard output (ResultSource). It is required. A file
+	// named here is none of the evaluation's outputs, which are the files
+	// it leaves for the projects it covers, and nothing but Plan reads it.
+	Result        *ResultSource `protobuf:"bytes,2,opt,name=result,proto3" json:"result,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Evaluate) Reset() {
 	*x = Evaluate{}
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[30]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2636,7 +3019,7 @@ func (x *Evaluate) String() string {
 func (*Evaluate) ProtoMessage() {}
 
 func (x *Evaluate) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[30]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2649,12 +3032,19 @@ func (x *Evaluate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Evaluate.ProtoReflect.Descriptor instead.
 func (*Evaluate) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{30}
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *Evaluate) GetCovers() []*Coverage {
 	if x != nil {
 		return x.Covers
+	}
+	return nil
+}
+
+func (x *Evaluate) GetResult() *ResultSource {
+	if x != nil {
+		return x.Result
 	}
 	return nil
 }
@@ -2675,7 +3065,7 @@ type Coverage struct {
 
 func (x *Coverage) Reset() {
 	*x = Coverage{}
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[31]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2687,7 +3077,7 @@ func (x *Coverage) String() string {
 func (*Coverage) ProtoMessage() {}
 
 func (x *Coverage) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[31]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2700,7 +3090,7 @@ func (x *Coverage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Coverage.ProtoReflect.Descriptor instead.
 func (*Coverage) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{31}
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *Coverage) GetRoot() string {
@@ -2717,6 +3107,141 @@ func (x *Coverage) GetOutput() string {
 	return ""
 }
 
+// ResultSource is where an action's tool says what its plugin reads: a
+// file the command writes, or what it prints. One must be set.
+type ResultSource struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Source is the one place.
+	//
+	// Types that are valid to be assigned to Source:
+	//
+	//	*ResultSource_File
+	//	*ResultSource_Stdout
+	Source        isResultSource_Source `protobuf_oneof:"source"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResultSource) Reset() {
+	*x = ResultSource{}
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[37]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResultSource) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResultSource) ProtoMessage() {}
+
+func (x *ResultSource) ProtoReflect() protoreflect.Message {
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[37]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResultSource.ProtoReflect.Descriptor instead.
+func (*ResultSource) Descriptor() ([]byte, []int) {
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{37}
+}
+
+func (x *ResultSource) GetSource() isResultSource_Source {
+	if x != nil {
+		return x.Source
+	}
+	return nil
+}
+
+func (x *ResultSource) GetFile() string {
+	if x != nil {
+		if x, ok := x.Source.(*ResultSource_File); ok {
+			return x.File
+		}
+	}
+	return ""
+}
+
+func (x *ResultSource) GetStdout() *StandardOutput {
+	if x != nil {
+		if x, ok := x.Source.(*ResultSource_Stdout); ok {
+			return x.Stdout
+		}
+	}
+	return nil
+}
+
+type isResultSource_Source interface {
+	isResultSource_Source()
+}
+
+type ResultSource_File struct {
+	// File is a file the command writes, relative to the action's
+	// project, written plainly and never in its home ("~/"). The host
+	// asks the grid for it as it asks for an output. The worker's
+	// confiner removes whatever is there before the command runs, and
+	// runs nothing where it cannot, so only this run's file is read; an
+	// action given anything at it is refused. It is a place the action
+	// leaves, which no action is given as source, and nothing but its
+	// plugin reads it.
+	File string `protobuf:"bytes,1,opt,name=file,proto3,oneof"`
+}
+
+type ResultSource_Stdout struct {
+	// Stdout is what the command printed to its standard output, byte
+	// for byte, as the grid keeps it: never what it printed to standard
+	// error, and nothing of the confiner's own.
+	Stdout *StandardOutput `protobuf:"bytes,2,opt,name=stdout,proto3,oneof"`
+}
+
+func (*ResultSource_File) isResultSource_Source() {}
+
+func (*ResultSource_Stdout) isResultSource_Source() {}
+
+// StandardOutput selects a command's standard output (ResultSource). It
+// says nothing more.
+type StandardOutput struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StandardOutput) Reset() {
+	*x = StandardOutput{}
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[38]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StandardOutput) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StandardOutput) ProtoMessage() {}
+
+func (x *StandardOutput) ProtoReflect() protoreflect.Message {
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[38]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StandardOutput.ProtoReflect.Descriptor instead.
+func (*StandardOutput) Descriptor() ([]byte, []int) {
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{38}
+}
+
 // Input is one selection of files an action reads. A kind must be set.
 // Input sets may contain only source patterns and other input sets.
 type Input struct {
@@ -2730,6 +3255,7 @@ type Input struct {
 	//	*Input_Output
 	//	*Input_Dependency
 	//	*Input_Repository
+	//	*Input_Export
 	Kind          isInput_Kind `protobuf_oneof:"kind"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2737,7 +3263,7 @@ type Input struct {
 
 func (x *Input) Reset() {
 	*x = Input{}
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[32]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2749,7 +3275,7 @@ func (x *Input) String() string {
 func (*Input) ProtoMessage() {}
 
 func (x *Input) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[32]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2762,7 +3288,7 @@ func (x *Input) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Input.ProtoReflect.Descriptor instead.
 func (*Input) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{32}
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *Input) GetKind() isInput_Kind {
@@ -2817,6 +3343,15 @@ func (x *Input) GetRepository() *WholeRepository {
 	return nil
 }
 
+func (x *Input) GetExport() *ExportRef {
+	if x != nil {
+		if x, ok := x.Kind.(*Input_Export); ok {
+			return x.Export
+		}
+	}
+	return nil
+}
+
 type isInput_Kind interface {
 	isInput_Kind()
 }
@@ -2835,7 +3370,8 @@ type Input_InputSet struct {
 
 type Input_Output struct {
 	// Output names a declared output of this plugin's own project, or an
-	// action for all its outputs, including a shared fetch by its whole name.
+	// action for all its outputs and exports, including a shared fetch by
+	// its whole name.
 	// There is no leading colon. The name must resolve uniquely; ambiguous,
 	// missing and outputless producers are refused. An exact output keeps
 	// its declared path, including ~/ for an output in the action's home.
@@ -2852,9 +3388,17 @@ type Input_Dependency struct {
 type Input_Repository struct {
 	// Repository selects the whole of the action's repository, every file
 	// with its content, but what no action may read as source: see
-	// WholeRepository. Only an observed action (Action.observed) is given
-	// it, and only by its own inputs: an input set never holds it.
+	// WholeRepository. An action that reaches no network may be given it,
+	// which is kept by what its tool reads of it (Action); a fetch and a
+	// shared fetch are not. Only an action's own inputs give it: an input
+	// set never holds it.
 	Repository *WholeRepository `protobuf:"bytes,5,opt,name=repository,proto3,oneof"`
+}
+
+type Input_Export struct {
+	// Export names an export of an action of this plugin's own project
+	// (Action.exports): what the export holds, each file at its path.
+	Export *ExportRef `protobuf:"bytes,6,opt,name=export,proto3,oneof"`
 }
 
 func (*Input_Source) isInput_Kind() {}
@@ -2867,17 +3411,21 @@ func (*Input_Dependency) isInput_Kind() {}
 
 func (*Input_Repository) isInput_Kind() {}
 
+func (*Input_Export) isInput_Kind() {}
+
 // WholeRepository is every file of the action's repository, with its
 // content, at its place beneath the action's root, as every other action
 // sees the repository: what the repository's own ignore file
 // (.frontseatignore) names is none of it. Left out are the repository's
 // .frontseat, every place an action of the repository declares it leaves
-// (Action.outputs) and every generated region (GeneratedSource): an
-// action's result is read as what that action left, never from the
-// checkout. Nothing of the repository's version control is given: a
+// (its outputs, its exports' paths, the directories its reported exports
+// are within, and every file a ResultSource names) and every generated
+// region (GeneratedSource): an action's result is read as what that
+// action left, never from the checkout. Nothing of the repository's version control is given: a
 // tool that reads its version from it is given none, and is told the
-// version where its command names it (Action.versioned). An observed
-// action is kept only by what its tool reads of it.
+// version where its command names it (Action.versioned). An action is
+// kept only by what its tool reads of it, but a test given services,
+// which is kept by all of it (Action).
 type WholeRepository struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -2886,7 +3434,7 @@ type WholeRepository struct {
 
 func (x *WholeRepository) Reset() {
 	*x = WholeRepository{}
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[33]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2898,7 +3446,7 @@ func (x *WholeRepository) String() string {
 func (*WholeRepository) ProtoMessage() {}
 
 func (x *WholeRepository) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[33]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2911,7 +3459,7 @@ func (x *WholeRepository) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WholeRepository.ProtoReflect.Descriptor instead.
 func (*WholeRepository) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{33}
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{40}
 }
 
 // DependencyInput selects project requirements and places their workspace
@@ -2939,7 +3487,7 @@ type DependencyInput struct {
 
 func (x *DependencyInput) Reset() {
 	*x = DependencyInput{}
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[34]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2951,7 +3499,7 @@ func (x *DependencyInput) String() string {
 func (*DependencyInput) ProtoMessage() {}
 
 func (x *DependencyInput) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[34]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2964,7 +3512,7 @@ func (x *DependencyInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DependencyInput.ProtoReflect.Descriptor instead.
 func (*DependencyInput) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{34}
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *DependencyInput) GetSelection() isDependencyInput_Selection {
@@ -3028,7 +3576,7 @@ type AllRequirements struct {
 
 func (x *AllRequirements) Reset() {
 	*x = AllRequirements{}
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[35]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3040,7 +3588,7 @@ func (x *AllRequirements) String() string {
 func (*AllRequirements) ProtoMessage() {}
 
 func (x *AllRequirements) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[35]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3053,7 +3601,7 @@ func (x *AllRequirements) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AllRequirements.ProtoReflect.Descriptor instead.
 func (*AllRequirements) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{35}
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{42}
 }
 
 // Download is one thing a shared fetch brings from outside: see
@@ -3082,7 +3630,7 @@ type Download struct {
 
 func (x *Download) Reset() {
 	*x = Download{}
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[36]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3094,7 +3642,7 @@ func (x *Download) String() string {
 func (*Download) ProtoMessage() {}
 
 func (x *Download) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[36]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3107,7 +3655,7 @@ func (x *Download) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Download.ProtoReflect.Descriptor instead.
 func (*Download) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{36}
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *Download) GetUrl() string {
@@ -3161,7 +3709,7 @@ type Part struct {
 
 func (x *Part) Reset() {
 	*x = Part{}
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[37]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3173,7 +3721,7 @@ func (x *Part) String() string {
 func (*Part) ProtoMessage() {}
 
 func (x *Part) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[37]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3186,7 +3734,7 @@ func (x *Part) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Part.ProtoReflect.Descriptor instead.
 func (*Part) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{37}
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *Part) GetOffset() uint64 {
@@ -3242,7 +3790,7 @@ type PlanRequest struct {
 
 func (x *PlanRequest) Reset() {
 	*x = PlanRequest{}
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[38]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3254,7 +3802,7 @@ func (x *PlanRequest) String() string {
 func (*PlanRequest) ProtoMessage() {}
 
 func (x *PlanRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[38]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3267,7 +3815,7 @@ func (x *PlanRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlanRequest.ProtoReflect.Descriptor instead.
 func (*PlanRequest) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{38}
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *PlanRequest) GetContext() *Context {
@@ -3316,7 +3864,7 @@ type EvaluationResult struct {
 
 func (x *EvaluationResult) Reset() {
 	*x = EvaluationResult{}
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[39]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3328,7 +3876,7 @@ func (x *EvaluationResult) String() string {
 func (*EvaluationResult) ProtoMessage() {}
 
 func (x *EvaluationResult) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[39]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3341,7 +3889,7 @@ func (x *EvaluationResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EvaluationResult.ProtoReflect.Descriptor instead.
 func (*EvaluationResult) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{39}
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *EvaluationResult) GetRoot() string {
@@ -3386,36 +3934,26 @@ type PlanResponse struct {
 	// Actions are more of the project's actions, held to what an action is
 	// as those Analyze declares are, and named in the same way: they may
 	// name the project's input sets and its other actions, as Analyze's
-	// may. A plugin whose tool reads what only it knows declares them
-	// observed (Action.observed), given the whole repository. One of a name
-	// the project has already, a shared fetch and what publishes are
+	// may. Each that reaches no network is observed (Action), so one whose
+	// tool reads what only it knows is given the whole repository. One of a
+	// name the project has already, a shared fetch and what publishes are
 	// refused. A further evaluation is run, and Plan asked again (see Plan).
 	//
 	// An input or an output is a path relative to the project, as for any
 	// action: one that is absolute, as a path of the root an evaluation
 	// left, is refused.
 	Actions []*Action `protobuf:"bytes,1,rep,name=actions,proto3" json:"actions,omitempty"`
-	// Requires are the whole of what the project needs, of the world and
-	// of other projects of the workspace, as the tool resolved it, through
-	// other projects too, each with where the ecosystem's own files say so
-	// (Requirement.origin): none says it needs nothing, and nothing Analyze
-	// said of it is taken. Where the tool resolved a coordinate a sibling
-	// provides from outside, it says so (Requirement.outside), and the
-	// build follows the tool.
-	Requires []*Requirement `protobuf:"bytes,2,rep,name=requires,proto3" json:"requires,omitempty"`
-	// Provides are the whole of what the project provides, as the tool
-	// says it: a Maven module's coordinate, whose group and version its
-	// parent may give. Each is held as Analyze's are, and names the
-	// project's own actions, Plan's among them. None says it provides
-	// nothing, and nothing Analyze said of it is taken.
-	Provides      []*Provision `protobuf:"bytes,3,rep,name=provides,proto3" json:"provides,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// Planned_interface says what becomes of what the project provides and
+	// needs, and is required: an answer that says neither keep nor replace
+	// is refused.
+	PlannedInterface *PlannedInterface `protobuf:"bytes,2,opt,name=planned_interface,json=plannedInterface,proto3" json:"planned_interface,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *PlanResponse) Reset() {
 	*x = PlanResponse{}
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[40]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3427,7 +3965,7 @@ func (x *PlanResponse) String() string {
 func (*PlanResponse) ProtoMessage() {}
 
 func (x *PlanResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[40]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3440,7 +3978,7 @@ func (x *PlanResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlanResponse.ProtoReflect.Descriptor instead.
 func (*PlanResponse) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{40}
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *PlanResponse) GetActions() []*Action {
@@ -3450,43 +3988,234 @@ func (x *PlanResponse) GetActions() []*Action {
 	return nil
 }
 
-func (x *PlanResponse) GetRequires() []*Requirement {
+func (x *PlanResponse) GetPlannedInterface() *PlannedInterface {
+	if x != nil {
+		return x.PlannedInterface
+	}
+	return nil
+}
+
+// PlannedInterface is what a Plan does with a project's interface: keeps
+// what Analyze said, or replaces it whole. One must be set.
+type PlannedInterface struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Choice is keep or replace.
+	//
+	// Types that are valid to be assigned to Choice:
+	//
+	//	*PlannedInterface_Keep
+	//	*PlannedInterface_Replace
+	Choice        isPlannedInterface_Choice `protobuf_oneof:"choice"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PlannedInterface) Reset() {
+	*x = PlannedInterface{}
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[48]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PlannedInterface) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PlannedInterface) ProtoMessage() {}
+
+func (x *PlannedInterface) ProtoReflect() protoreflect.Message {
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[48]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PlannedInterface.ProtoReflect.Descriptor instead.
+func (*PlannedInterface) Descriptor() ([]byte, []int) {
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{48}
+}
+
+func (x *PlannedInterface) GetChoice() isPlannedInterface_Choice {
+	if x != nil {
+		return x.Choice
+	}
+	return nil
+}
+
+func (x *PlannedInterface) GetKeep() *KeepInterface {
+	if x != nil {
+		if x, ok := x.Choice.(*PlannedInterface_Keep); ok {
+			return x.Keep
+		}
+	}
+	return nil
+}
+
+func (x *PlannedInterface) GetReplace() *ProjectInterface {
+	if x != nil {
+		if x, ok := x.Choice.(*PlannedInterface_Replace); ok {
+			return x.Replace
+		}
+	}
+	return nil
+}
+
+type isPlannedInterface_Choice interface {
+	isPlannedInterface_Choice()
+}
+
+type PlannedInterface_Keep struct {
+	// Keep keeps what Analyze said the project provides and needs, as
+	// Analyze said it, held as it was: for an evaluation asked something
+	// else, where Analyze's answer is already the tool's, as a go.mod's
+	// requirements are where Go is asked which programs a module has for
+	// a platform.
+	Keep *KeepInterface `protobuf:"bytes,1,opt,name=keep,proto3,oneof"`
+}
+
+type PlannedInterface_Replace struct {
+	// Replace is the whole of what the project provides and needs, as
+	// the tool resolved it, in place of what Analyze said, none of which
+	// is taken.
+	Replace *ProjectInterface `protobuf:"bytes,2,opt,name=replace,proto3,oneof"`
+}
+
+func (*PlannedInterface_Keep) isPlannedInterface_Choice() {}
+
+func (*PlannedInterface_Replace) isPlannedInterface_Choice() {}
+
+// KeepInterface keeps what Analyze said of a project's interface. It
+// says nothing more.
+type KeepInterface struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *KeepInterface) Reset() {
+	*x = KeepInterface{}
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[49]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *KeepInterface) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*KeepInterface) ProtoMessage() {}
+
+func (x *KeepInterface) ProtoReflect() protoreflect.Message {
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[49]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use KeepInterface.ProtoReflect.Descriptor instead.
+func (*KeepInterface) Descriptor() ([]byte, []int) {
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{49}
+}
+
+// ProjectInterface is what a project provides and needs, as a Plan
+// replaces it.
+type ProjectInterface struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Requires are the whole of what the project needs, of the world and
+	// of other projects of the workspace, as the tool resolved it, through
+	// other projects too, each with where the ecosystem's own files say so
+	// (Requirement.origin): none says it needs nothing. Where the tool
+	// resolved a coordinate a sibling provides from outside, it says so
+	// (Requirement.outside), and the build follows the tool.
+	Requires []*Requirement `protobuf:"bytes,1,rep,name=requires,proto3" json:"requires,omitempty"`
+	// Provides are the whole of what the project provides, as the tool
+	// says it: a Maven module's coordinate, whose group and version its
+	// parent may give. Each is held as Analyze's are, and names the
+	// project's own actions, Plan's among them. None says it provides
+	// nothing.
+	Provides      []*Provision `protobuf:"bytes,2,rep,name=provides,proto3" json:"provides,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ProjectInterface) Reset() {
+	*x = ProjectInterface{}
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[50]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ProjectInterface) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ProjectInterface) ProtoMessage() {}
+
+func (x *ProjectInterface) ProtoReflect() protoreflect.Message {
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[50]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ProjectInterface.ProtoReflect.Descriptor instead.
+func (*ProjectInterface) Descriptor() ([]byte, []int) {
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{50}
+}
+
+func (x *ProjectInterface) GetRequires() []*Requirement {
 	if x != nil {
 		return x.Requires
 	}
 	return nil
 }
 
-func (x *PlanResponse) GetProvides() []*Provision {
+func (x *ProjectInterface) GetProvides() []*Provision {
 	if x != nil {
 		return x.Provides
 	}
 	return nil
 }
 
-// ReportRequest asks what a check found.
+// ReportRequest asks a plugin to read what an action's tool reported.
 type ReportRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Context is what holds where the project is: its options and tools.
 	Context *Context `protobuf:"bytes,1,opt,name=context,proto3" json:"context,omitempty"`
 	// Root is the project's directory, relative to the repository.
 	Root string `protobuf:"bytes,2,opt,name=root,proto3" json:"root,omitempty"`
-	// Action is the check's name.
+	// Action is the action's name.
 	Action string `protobuf:"bytes,3,opt,name=action,proto3" json:"action,omitempty"`
-	// Exit_code is how it ended.
-	ExitCode int32 `protobuf:"varint,4,opt,name=exit_code,json=exitCode,proto3" json:"exit_code,omitempty"`
-	// Stdout is what it printed, cut to its first MiB at a line's end.
-	Stdout []byte `protobuf:"bytes,5,opt,name=stdout,proto3" json:"stdout,omitempty"`
-	// Stderr is what it printed to standard error, cut to its first MiB
-	// at a line's end.
-	Stderr        []byte `protobuf:"bytes,6,opt,name=stderr,proto3" json:"stderr,omitempty"`
+	// Of is what is asked about. One is set.
+	//
+	// Types that are valid to be assigned to Of:
+	//
+	//	*ReportRequest_Check
+	//	*ReportRequest_Test
+	//	*ReportRequest_Export
+	Of            isReportRequest_Of `protobuf_oneof:"of"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ReportRequest) Reset() {
 	*x = ReportRequest{}
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[41]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3498,7 +4227,7 @@ func (x *ReportRequest) String() string {
 func (*ReportRequest) ProtoMessage() {}
 
 func (x *ReportRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[41]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3511,7 +4240,7 @@ func (x *ReportRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReportRequest.ProtoReflect.Descriptor instead.
 func (*ReportRequest) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{41}
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *ReportRequest) GetContext() *Context {
@@ -3535,42 +4264,333 @@ func (x *ReportRequest) GetAction() string {
 	return ""
 }
 
-func (x *ReportRequest) GetExitCode() int32 {
+func (x *ReportRequest) GetOf() isReportRequest_Of {
+	if x != nil {
+		return x.Of
+	}
+	return nil
+}
+
+func (x *ReportRequest) GetCheck() *CheckRun {
+	if x != nil {
+		if x, ok := x.Of.(*ReportRequest_Check); ok {
+			return x.Check
+		}
+	}
+	return nil
+}
+
+func (x *ReportRequest) GetTest() *TestRun {
+	if x != nil {
+		if x, ok := x.Of.(*ReportRequest_Test); ok {
+			return x.Test
+		}
+	}
+	return nil
+}
+
+func (x *ReportRequest) GetExport() *ExportRun {
+	if x != nil {
+		if x, ok := x.Of.(*ReportRequest_Export); ok {
+			return x.Export
+		}
+	}
+	return nil
+}
+
+type isReportRequest_Of interface {
+	isReportRequest_Of()
+}
+
+type ReportRequest_Check struct {
+	// Check is a check that ended, for what it found.
+	Check *CheckRun `protobuf:"bytes,4,opt,name=check,proto3,oneof"`
+}
+
+type ReportRequest_Test struct {
+	// Test is a test whose runner reports the run (Test.report), for
+	// whether tests ran.
+	Test *TestRun `protobuf:"bytes,5,opt,name=test,proto3,oneof"`
+}
+
+type ReportRequest_Export struct {
+	// Export is an export its tool reports (Export.reported), for its
+	// files.
+	Export *ExportRun `protobuf:"bytes,6,opt,name=export,proto3,oneof"`
+}
+
+func (*ReportRequest_Check) isReportRequest_Of() {}
+
+func (*ReportRequest_Test) isReportRequest_Of() {}
+
+func (*ReportRequest_Export) isReportRequest_Of() {}
+
+// CheckRun is how a check ended and what it printed.
+type CheckRun struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Exit_code is how it ended.
+	ExitCode int32 `protobuf:"varint,1,opt,name=exit_code,json=exitCode,proto3" json:"exit_code,omitempty"`
+	// Stdout is what it printed, cut to its first MiB at a line's end.
+	Stdout []byte `protobuf:"bytes,2,opt,name=stdout,proto3" json:"stdout,omitempty"`
+	// Stderr is what it printed to standard error, cut to its first MiB
+	// at a line's end.
+	Stderr        []byte `protobuf:"bytes,3,opt,name=stderr,proto3" json:"stderr,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CheckRun) Reset() {
+	*x = CheckRun{}
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[52]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CheckRun) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CheckRun) ProtoMessage() {}
+
+func (x *CheckRun) ProtoReflect() protoreflect.Message {
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[52]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CheckRun.ProtoReflect.Descriptor instead.
+func (*CheckRun) Descriptor() ([]byte, []int) {
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{52}
+}
+
+func (x *CheckRun) GetExitCode() int32 {
 	if x != nil {
 		return x.ExitCode
 	}
 	return 0
 }
 
-func (x *ReportRequest) GetStdout() []byte {
+func (x *CheckRun) GetStdout() []byte {
 	if x != nil {
 		return x.Stdout
 	}
 	return nil
 }
 
-func (x *ReportRequest) GetStderr() []byte {
+func (x *CheckRun) GetStderr() []byte {
 	if x != nil {
 		return x.Stderr
 	}
 	return nil
 }
 
-// ReportResponse is what a check found.
+// TestRun is how a test's runner ended and its report of the run.
+type TestRun struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Exit_code is how the runner ended: 0, or its code for a run of no
+	// tests (TestReport.no_tests_exit_code). A run that ended otherwise
+	// failed, and is not asked about.
+	ExitCode int32 `protobuf:"varint,1,opt,name=exit_code,json=exitCode,proto3" json:"exit_code,omitempty"`
+	// Report is the runner's report, whole.
+	Report        *ToolReport `protobuf:"bytes,2,opt,name=report,proto3" json:"report,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TestRun) Reset() {
+	*x = TestRun{}
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[53]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TestRun) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TestRun) ProtoMessage() {}
+
+func (x *TestRun) ProtoReflect() protoreflect.Message {
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[53]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TestRun.ProtoReflect.Descriptor instead.
+func (*TestRun) Descriptor() ([]byte, []int) {
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{53}
+}
+
+func (x *TestRun) GetExitCode() int32 {
+	if x != nil {
+		return x.ExitCode
+	}
+	return 0
+}
+
+func (x *TestRun) GetReport() *ToolReport {
+	if x != nil {
+		return x.Report
+	}
+	return nil
+}
+
+// ExportRun is an export a tool reports, and its report.
+type ExportRun struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Export is the export's name (Export.name).
+	Export string `protobuf:"bytes,1,opt,name=export,proto3" json:"export,omitempty"`
+	// Report is the tool's report, whole.
+	Report        *ToolReport `protobuf:"bytes,2,opt,name=report,proto3" json:"report,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ExportRun) Reset() {
+	*x = ExportRun{}
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[54]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExportRun) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExportRun) ProtoMessage() {}
+
+func (x *ExportRun) ProtoReflect() protoreflect.Message {
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[54]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExportRun.ProtoReflect.Descriptor instead.
+func (*ExportRun) Descriptor() ([]byte, []int) {
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{54}
+}
+
+func (x *ExportRun) GetExport() string {
+	if x != nil {
+		return x.Export
+	}
+	return ""
+}
+
+func (x *ExportRun) GetReport() *ToolReport {
+	if x != nil {
+		return x.Report
+	}
+	return nil
+}
+
+// ToolReport is a report a tool wrote, whole, with its digest.
+type ToolReport struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Sha256 is the hex sha256 of the report: the digest the grid keeps it
+	// by. The host keeps the answer by it, so a request with the same
+	// digest is answered from what it kept.
+	Sha256 string `protobuf:"bytes,1,opt,name=sha256,proto3" json:"sha256,omitempty"`
+	// Size is how many bytes it holds, at most 16 MiB (16777216).
+	Size uint64 `protobuf:"varint,2,opt,name=size,proto3" json:"size,omitempty"`
+	// Content is the report, whole: it is never cut.
+	Content       []byte `protobuf:"bytes,3,opt,name=content,proto3" json:"content,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ToolReport) Reset() {
+	*x = ToolReport{}
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[55]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ToolReport) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ToolReport) ProtoMessage() {}
+
+func (x *ToolReport) ProtoReflect() protoreflect.Message {
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[55]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ToolReport.ProtoReflect.Descriptor instead.
+func (*ToolReport) Descriptor() ([]byte, []int) {
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{55}
+}
+
+func (x *ToolReport) GetSha256() string {
+	if x != nil {
+		return x.Sha256
+	}
+	return ""
+}
+
+func (x *ToolReport) GetSize() uint64 {
+	if x != nil {
+		return x.Size
+	}
+	return 0
+}
+
+func (x *ToolReport) GetContent() []byte {
+	if x != nil {
+		return x.Content
+	}
+	return nil
+}
+
+// ReportResponse is what the plugin read: the part the request asked
+// about, and no other. An answer with another part is refused.
 type ReportResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Diagnostics are the findings: each with a rule id the plugin
+	// Diagnostics are a check's findings: each with a rule id the plugin
 	// qualifies, "go/vet", and a location relative to the repository, the
 	// repository left empty for the host to bind. At most 10,000; more is
 	// refused.
-	Diagnostics   []*v1alpha1.Diagnostic `protobuf:"bytes,1,rep,name=diagnostics,proto3" json:"diagnostics,omitempty"`
+	Diagnostics []*v1alpha1.Diagnostic `protobuf:"bytes,1,rep,name=diagnostics,proto3" json:"diagnostics,omitempty"`
+	// Test is what a test's runner said of the run. It is required where a
+	// test is asked about.
+	Test *TestResult `protobuf:"bytes,2,opt,name=test,proto3" json:"test,omitempty"`
+	// Exported are the files of a reported export, each a path relative to
+	// the action's project beneath the export's directory
+	// (ReportedExport.within), in the order the tool reported them.
+	Exported      []string `protobuf:"bytes,3,rep,name=exported,proto3" json:"exported,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ReportResponse) Reset() {
 	*x = ReportResponse{}
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[42]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3582,7 +4602,7 @@ func (x *ReportResponse) String() string {
 func (*ReportResponse) ProtoMessage() {}
 
 func (x *ReportResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[42]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3595,12 +4615,26 @@ func (x *ReportResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReportResponse.ProtoReflect.Descriptor instead.
 func (*ReportResponse) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{42}
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *ReportResponse) GetDiagnostics() []*v1alpha1.Diagnostic {
 	if x != nil {
 		return x.Diagnostics
+	}
+	return nil
+}
+
+func (x *ReportResponse) GetTest() *TestResult {
+	if x != nil {
+		return x.Test
+	}
+	return nil
+}
+
+func (x *ReportResponse) GetExported() []string {
+	if x != nil {
+		return x.Exported
 	}
 	return nil
 }
@@ -3627,7 +4661,7 @@ type Command struct {
 
 func (x *Command) Reset() {
 	*x = Command{}
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[43]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3639,7 +4673,7 @@ func (x *Command) String() string {
 func (*Command) ProtoMessage() {}
 
 func (x *Command) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[43]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3652,7 +4686,7 @@ func (x *Command) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Command.ProtoReflect.Descriptor instead.
 func (*Command) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{43}
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *Command) GetArguments() []string {
@@ -3697,7 +4731,7 @@ type Output struct {
 
 func (x *Output) Reset() {
 	*x = Output{}
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[44]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3709,7 +4743,7 @@ func (x *Output) String() string {
 func (*Output) ProtoMessage() {}
 
 func (x *Output) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[44]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3722,7 +4756,7 @@ func (x *Output) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Output.ProtoReflect.Descriptor instead.
 func (*Output) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{44}
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *Output) GetPath() string {
@@ -3759,7 +4793,7 @@ type InputSet struct {
 
 func (x *InputSet) Reset() {
 	*x = InputSet{}
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[45]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3771,7 +4805,7 @@ func (x *InputSet) String() string {
 func (*InputSet) ProtoMessage() {}
 
 func (x *InputSet) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[45]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3784,7 +4818,7 @@ func (x *InputSet) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InputSet.ProtoReflect.Descriptor instead.
 func (*InputSet) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{45}
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *InputSet) GetName() string {
@@ -3832,7 +4866,7 @@ type File struct {
 
 func (x *File) Reset() {
 	*x = File{}
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[46]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3844,7 +4878,7 @@ func (x *File) String() string {
 func (*File) ProtoMessage() {}
 
 func (x *File) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[46]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3857,7 +4891,7 @@ func (x *File) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use File.ProtoReflect.Descriptor instead.
 func (*File) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{46}
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *File) GetPath() string {
@@ -3898,7 +4932,7 @@ type ReconcileRequest struct {
 
 func (x *ReconcileRequest) Reset() {
 	*x = ReconcileRequest{}
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[47]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3910,7 +4944,7 @@ func (x *ReconcileRequest) String() string {
 func (*ReconcileRequest) ProtoMessage() {}
 
 func (x *ReconcileRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[47]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3923,7 +4957,7 @@ func (x *ReconcileRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReconcileRequest.ProtoReflect.Descriptor instead.
 func (*ReconcileRequest) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{47}
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *ReconcileRequest) GetContext() *Context {
@@ -3967,7 +5001,7 @@ type EntityDependencies struct {
 
 func (x *EntityDependencies) Reset() {
 	*x = EntityDependencies{}
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[48]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3979,7 +5013,7 @@ func (x *EntityDependencies) String() string {
 func (*EntityDependencies) ProtoMessage() {}
 
 func (x *EntityDependencies) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[48]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3992,7 +5026,7 @@ func (x *EntityDependencies) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EntityDependencies.ProtoReflect.Descriptor instead.
 func (*EntityDependencies) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{48}
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *EntityDependencies) GetRef() *v1alpha1.EntityRef {
@@ -4036,7 +5070,7 @@ type ReconcileResponse struct {
 
 func (x *ReconcileResponse) Reset() {
 	*x = ReconcileResponse{}
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[49]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4048,7 +5082,7 @@ func (x *ReconcileResponse) String() string {
 func (*ReconcileResponse) ProtoMessage() {}
 
 func (x *ReconcileResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[49]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4061,7 +5095,7 @@ func (x *ReconcileResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReconcileResponse.ProtoReflect.Descriptor instead.
 func (*ReconcileResponse) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{49}
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *ReconcileResponse) GetEdits() []*Edit {
@@ -4093,7 +5127,7 @@ type Edit struct {
 
 func (x *Edit) Reset() {
 	*x = Edit{}
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[50]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4105,7 +5139,7 @@ func (x *Edit) String() string {
 func (*Edit) ProtoMessage() {}
 
 func (x *Edit) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[50]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4118,7 +5152,7 @@ func (x *Edit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Edit.ProtoReflect.Descriptor instead.
 func (*Edit) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{50}
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *Edit) GetPath() string {
@@ -4242,16 +5276,29 @@ const file_frontseat_plugin_v1alpha1_plugin_proto_rawDesc = "" +
 	"\n" +
 	"Coordinate\x12\x1c\n" +
 	"\tecosystem\x18\x01 \x01(\tR\tecosystem\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\"\xb0\x01\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\"\xf0\x01\n" +
 	"\tProvision\x12E\n" +
 	"\n" +
 	"coordinate\x18\x01 \x01(\v2%.frontseat.plugin.v1alpha1.CoordinateR\n" +
 	"coordinate\x12\x18\n" +
 	"\asources\x18\x02 \x01(\tR\asources\x12B\n" +
-	"\tartifacts\x18\x03 \x03(\v2$.frontseat.plugin.v1alpha1.OutputRefR\tartifacts\";\n" +
+	"\tartifacts\x18\x03 \x03(\v2$.frontseat.plugin.v1alpha1.OutputRefR\tartifacts\x12>\n" +
+	"\aexports\x18\x04 \x03(\v2$.frontseat.plugin.v1alpha1.ExportRefR\aexports\";\n" +
 	"\tOutputRef\x12\x16\n" +
 	"\x06action\x18\x01 \x01(\tR\x06action\x12\x16\n" +
-	"\x06output\x18\x02 \x01(\tR\x06output\"\xc3\x01\n" +
+	"\x06output\x18\x02 \x01(\tR\x06output\"\x87\x01\n" +
+	"\x06Export\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
+	"\x04path\x18\x02 \x01(\tH\x00R\x04path\x12G\n" +
+	"\breported\x18\x03 \x01(\v2).frontseat.plugin.v1alpha1.ReportedExportH\x00R\breportedB\n" +
+	"\n" +
+	"\bcontents\"i\n" +
+	"\x0eReportedExport\x12?\n" +
+	"\x06report\x18\x01 \x01(\v2'.frontseat.plugin.v1alpha1.ResultSourceR\x06report\x12\x16\n" +
+	"\x06within\x18\x02 \x01(\tR\x06within\";\n" +
+	"\tExportRef\x12\x16\n" +
+	"\x06action\x18\x01 \x01(\tR\x06action\x12\x16\n" +
+	"\x06export\x18\x02 \x01(\tR\x06export\"\xc3\x01\n" +
 	"\vRequirement\x12E\n" +
 	"\n" +
 	"coordinate\x18\x01 \x01(\v2%.frontseat.plugin.v1alpha1.CoordinateR\n" +
@@ -4261,7 +5308,7 @@ const file_frontseat_plugin_v1alpha1_plugin_proto_rawDesc = "" +
 	"\aoutside\x18\x04 \x01(\bR\aoutside\"0\n" +
 	"\x06Origin\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
-	"\x04line\x18\x02 \x01(\x05R\x04line\"\x8c\a\n" +
+	"\x04line\x18\x02 \x01(\x05R\x04line\"\xad\a\n" +
 	"\x06Action\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12<\n" +
 	"\acommand\x18\x02 \x01(\v2\".frontseat.plugin.v1alpha1.CommandR\acommand\x128\n" +
@@ -4278,14 +5325,22 @@ const file_frontseat_plugin_v1alpha1_plugin_proto_rawDesc = "" +
 	"\aprogram\x18\f \x01(\v2\".frontseat.plugin.v1alpha1.ProgramH\x00R\aprogram\x12>\n" +
 	"\apackage\x18\r \x01(\v2\".frontseat.plugin.v1alpha1.PackageH\x00R\apackage\x12>\n" +
 	"\apublish\x18\x0e \x01(\v2\".frontseat.plugin.v1alpha1.PublishH\x00R\apublish\x12A\n" +
-	"\bevaluate\x18\x0f \x01(\v2#.frontseat.plugin.v1alpha1.EvaluateH\x00R\bevaluate\x12\x1a\n" +
-	"\bobserved\x18\x10 \x01(\bR\bobserved\x12,\n" +
-	"\arefusal\x18\x11 \x01(\v2\x12.google.rpc.StatusR\arefusalB\x06\n" +
+	"\bevaluate\x18\x0f \x01(\v2#.frontseat.plugin.v1alpha1.EvaluateH\x00R\bevaluate\x12,\n" +
+	"\arefusal\x18\x10 \x01(\v2\x12.google.rpc.StatusR\arefusal\x12;\n" +
+	"\aexports\x18\x11 \x03(\v2!.frontseat.plugin.v1alpha1.ExportR\aexportsB\x06\n" +
 	"\x04kind\"\a\n" +
-	"\x05Build\"^\n" +
+	"\x05Build\"u\n" +
 	"\x04Test\x12.\n" +
-	"\x13idle_without_inputs\x18\x01 \x01(\bR\x11idleWithoutInputs\x12&\n" +
-	"\x0fidle_exit_codes\x18\x02 \x03(\x05R\ridleExitCodes\"Y\n" +
+	"\x13idle_without_inputs\x18\x01 \x01(\bR\x11idleWithoutInputs\x12=\n" +
+	"\x06report\x18\x02 \x01(\v2%.frontseat.plugin.v1alpha1.TestReportR\x06report\"z\n" +
+	"\n" +
+	"TestReport\x12?\n" +
+	"\x06source\x18\x01 \x01(\v2'.frontseat.plugin.v1alpha1.ResultSourceR\x06source\x12+\n" +
+	"\x12no_tests_exit_code\x18\x02 \x01(\x05R\x0fnoTestsExitCode\"D\n" +
+	"\n" +
+	"TestResult\x12\x1a\n" +
+	"\bexecuted\x18\x01 \x01(\x04R\bexecuted\x12\x1a\n" +
+	"\bcomplete\x18\x02 \x01(\bR\bcomplete\"Y\n" +
 	"\x05Check\x124\n" +
 	"\x03fix\x18\x01 \x01(\v2\".frontseat.plugin.v1alpha1.CommandR\x03fix\x12\x1a\n" +
 	"\brewrites\x18\x02 \x03(\tR\brewrites\"\a\n" +
@@ -4296,12 +5351,18 @@ const file_frontseat_plugin_v1alpha1_plugin_proto_rawDesc = "" +
 	"\aProgram\"\t\n" +
 	"\aPackage\"+\n" +
 	"\aPublish\x12 \n" +
-	"\venvironment\x18\x01 \x03(\tR\venvironment\"G\n" +
+	"\venvironment\x18\x01 \x03(\tR\venvironment\"\x88\x01\n" +
 	"\bEvaluate\x12;\n" +
-	"\x06covers\x18\x01 \x03(\v2#.frontseat.plugin.v1alpha1.CoverageR\x06covers\"6\n" +
+	"\x06covers\x18\x01 \x03(\v2#.frontseat.plugin.v1alpha1.CoverageR\x06covers\x12?\n" +
+	"\x06result\x18\x02 \x01(\v2'.frontseat.plugin.v1alpha1.ResultSourceR\x06result\"6\n" +
 	"\bCoverage\x12\x12\n" +
 	"\x04root\x18\x01 \x01(\tR\x04root\x12\x16\n" +
-	"\x06output\x18\x02 \x01(\tR\x06output\"\xfe\x01\n" +
+	"\x06output\x18\x02 \x01(\tR\x06output\"s\n" +
+	"\fResultSource\x12\x14\n" +
+	"\x04file\x18\x01 \x01(\tH\x00R\x04file\x12C\n" +
+	"\x06stdout\x18\x02 \x01(\v2).frontseat.plugin.v1alpha1.StandardOutputH\x00R\x06stdoutB\b\n" +
+	"\x06source\"\x10\n" +
+	"\x0eStandardOutput\"\xbe\x02\n" +
 	"\x05Input\x12\x18\n" +
 	"\x06source\x18\x01 \x01(\tH\x00R\x06source\x12\x1d\n" +
 	"\tinput_set\x18\x02 \x01(\tH\x00R\binputSet\x12\x18\n" +
@@ -4311,7 +5372,8 @@ const file_frontseat_plugin_v1alpha1_plugin_proto_rawDesc = "" +
 	"dependency\x12L\n" +
 	"\n" +
 	"repository\x18\x05 \x01(\v2*.frontseat.plugin.v1alpha1.WholeRepositoryH\x00R\n" +
-	"repositoryB\x06\n" +
+	"repository\x12>\n" +
+	"\x06export\x18\x06 \x01(\v2$.frontseat.plugin.v1alpha1.ExportRefH\x00R\x06exportB\x06\n" +
 	"\x04kind\"\x11\n" +
 	"\x0fWholeRepository\"\xbb\x01\n" +
 	"\x0fDependencyInput\x12>\n" +
@@ -4342,20 +5404,45 @@ const file_frontseat_plugin_v1alpha1_plugin_proto_rawDesc = "" +
 	"\x06action\x18\x02 \x01(\tR\x06action\x12\x16\n" +
 	"\x06sha256\x18\x03 \x01(\tR\x06sha256\x12\x12\n" +
 	"\x04size\x18\x04 \x01(\x04R\x04size\x12\x18\n" +
-	"\acontent\x18\x05 \x01(\fR\acontent\"\xd1\x01\n" +
+	"\acontent\x18\x05 \x01(\fR\acontent\"\xa5\x01\n" +
 	"\fPlanResponse\x12;\n" +
-	"\aactions\x18\x01 \x03(\v2!.frontseat.plugin.v1alpha1.ActionR\aactions\x12B\n" +
-	"\brequires\x18\x02 \x03(\v2&.frontseat.plugin.v1alpha1.RequirementR\brequires\x12@\n" +
-	"\bprovides\x18\x03 \x03(\v2$.frontseat.plugin.v1alpha1.ProvisionR\bprovides\"\xc6\x01\n" +
+	"\aactions\x18\x01 \x03(\v2!.frontseat.plugin.v1alpha1.ActionR\aactions\x12X\n" +
+	"\x11planned_interface\x18\x02 \x01(\v2+.frontseat.plugin.v1alpha1.PlannedInterfaceR\x10plannedInterface\"\xa5\x01\n" +
+	"\x10PlannedInterface\x12>\n" +
+	"\x04keep\x18\x01 \x01(\v2(.frontseat.plugin.v1alpha1.KeepInterfaceH\x00R\x04keep\x12G\n" +
+	"\areplace\x18\x02 \x01(\v2+.frontseat.plugin.v1alpha1.ProjectInterfaceH\x00R\areplaceB\b\n" +
+	"\x06choice\"\x0f\n" +
+	"\rKeepInterface\"\x98\x01\n" +
+	"\x10ProjectInterface\x12B\n" +
+	"\brequires\x18\x01 \x03(\v2&.frontseat.plugin.v1alpha1.RequirementR\brequires\x12@\n" +
+	"\bprovides\x18\x02 \x03(\v2$.frontseat.plugin.v1alpha1.ProvisionR\bprovides\"\xb6\x02\n" +
 	"\rReportRequest\x12<\n" +
 	"\acontext\x18\x01 \x01(\v2\".frontseat.plugin.v1alpha1.ContextR\acontext\x12\x12\n" +
 	"\x04root\x18\x02 \x01(\tR\x04root\x12\x16\n" +
-	"\x06action\x18\x03 \x01(\tR\x06action\x12\x1b\n" +
-	"\texit_code\x18\x04 \x01(\x05R\bexitCode\x12\x16\n" +
-	"\x06stdout\x18\x05 \x01(\fR\x06stdout\x12\x16\n" +
-	"\x06stderr\x18\x06 \x01(\fR\x06stderr\"W\n" +
+	"\x06action\x18\x03 \x01(\tR\x06action\x12;\n" +
+	"\x05check\x18\x04 \x01(\v2#.frontseat.plugin.v1alpha1.CheckRunH\x00R\x05check\x128\n" +
+	"\x04test\x18\x05 \x01(\v2\".frontseat.plugin.v1alpha1.TestRunH\x00R\x04test\x12>\n" +
+	"\x06export\x18\x06 \x01(\v2$.frontseat.plugin.v1alpha1.ExportRunH\x00R\x06exportB\x04\n" +
+	"\x02of\"W\n" +
+	"\bCheckRun\x12\x1b\n" +
+	"\texit_code\x18\x01 \x01(\x05R\bexitCode\x12\x16\n" +
+	"\x06stdout\x18\x02 \x01(\fR\x06stdout\x12\x16\n" +
+	"\x06stderr\x18\x03 \x01(\fR\x06stderr\"e\n" +
+	"\aTestRun\x12\x1b\n" +
+	"\texit_code\x18\x01 \x01(\x05R\bexitCode\x12=\n" +
+	"\x06report\x18\x02 \x01(\v2%.frontseat.plugin.v1alpha1.ToolReportR\x06report\"b\n" +
+	"\tExportRun\x12\x16\n" +
+	"\x06export\x18\x01 \x01(\tR\x06export\x12=\n" +
+	"\x06report\x18\x02 \x01(\v2%.frontseat.plugin.v1alpha1.ToolReportR\x06report\"R\n" +
+	"\n" +
+	"ToolReport\x12\x16\n" +
+	"\x06sha256\x18\x01 \x01(\tR\x06sha256\x12\x12\n" +
+	"\x04size\x18\x02 \x01(\x04R\x04size\x12\x18\n" +
+	"\acontent\x18\x03 \x01(\fR\acontent\"\xae\x01\n" +
 	"\x0eReportResponse\x12E\n" +
-	"\vdiagnostics\x18\x01 \x03(\v2#.frontseat.type.v1alpha1.DiagnosticR\vdiagnostics\"\xdc\x01\n" +
+	"\vdiagnostics\x18\x01 \x03(\v2#.frontseat.type.v1alpha1.DiagnosticR\vdiagnostics\x129\n" +
+	"\x04test\x18\x02 \x01(\v2%.frontseat.plugin.v1alpha1.TestResultR\x04test\x12\x1a\n" +
+	"\bexported\x18\x03 \x03(\tR\bexported\"\xdc\x01\n" +
 	"\aCommand\x12\x1c\n" +
 	"\targuments\x18\x01 \x03(\tR\targuments\x12U\n" +
 	"\venvironment\x18\x02 \x03(\v23.frontseat.plugin.v1alpha1.Command.EnvironmentEntryR\venvironment\x12\x1c\n" +
@@ -4417,7 +5504,7 @@ func file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP() []byte {
 	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescData
 }
 
-var file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes = make([]protoimpl.MessageInfo, 55)
+var file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes = make([]protoimpl.MessageInfo, 69)
 var file_frontseat_plugin_v1alpha1_plugin_proto_goTypes = []any{
 	(*Context)(nil),              // 0: frontseat.plugin.v1alpha1.Context
 	(*OptionDeclaration)(nil),    // 1: frontseat.plugin.v1alpha1.OptionDeclaration
@@ -4438,145 +5525,177 @@ var file_frontseat_plugin_v1alpha1_plugin_proto_goTypes = []any{
 	(*Coordinate)(nil),           // 16: frontseat.plugin.v1alpha1.Coordinate
 	(*Provision)(nil),            // 17: frontseat.plugin.v1alpha1.Provision
 	(*OutputRef)(nil),            // 18: frontseat.plugin.v1alpha1.OutputRef
-	(*Requirement)(nil),          // 19: frontseat.plugin.v1alpha1.Requirement
-	(*Origin)(nil),               // 20: frontseat.plugin.v1alpha1.Origin
-	(*Action)(nil),               // 21: frontseat.plugin.v1alpha1.Action
-	(*Build)(nil),                // 22: frontseat.plugin.v1alpha1.Build
-	(*Test)(nil),                 // 23: frontseat.plugin.v1alpha1.Test
-	(*Check)(nil),                // 24: frontseat.plugin.v1alpha1.Check
-	(*Fetch)(nil),                // 25: frontseat.plugin.v1alpha1.Fetch
-	(*SharedFetch)(nil),          // 26: frontseat.plugin.v1alpha1.SharedFetch
-	(*Program)(nil),              // 27: frontseat.plugin.v1alpha1.Program
-	(*Package)(nil),              // 28: frontseat.plugin.v1alpha1.Package
-	(*Publish)(nil),              // 29: frontseat.plugin.v1alpha1.Publish
-	(*Evaluate)(nil),             // 30: frontseat.plugin.v1alpha1.Evaluate
-	(*Coverage)(nil),             // 31: frontseat.plugin.v1alpha1.Coverage
-	(*Input)(nil),                // 32: frontseat.plugin.v1alpha1.Input
-	(*WholeRepository)(nil),      // 33: frontseat.plugin.v1alpha1.WholeRepository
-	(*DependencyInput)(nil),      // 34: frontseat.plugin.v1alpha1.DependencyInput
-	(*AllRequirements)(nil),      // 35: frontseat.plugin.v1alpha1.AllRequirements
-	(*Download)(nil),             // 36: frontseat.plugin.v1alpha1.Download
-	(*Part)(nil),                 // 37: frontseat.plugin.v1alpha1.Part
-	(*PlanRequest)(nil),          // 38: frontseat.plugin.v1alpha1.PlanRequest
-	(*EvaluationResult)(nil),     // 39: frontseat.plugin.v1alpha1.EvaluationResult
-	(*PlanResponse)(nil),         // 40: frontseat.plugin.v1alpha1.PlanResponse
-	(*ReportRequest)(nil),        // 41: frontseat.plugin.v1alpha1.ReportRequest
-	(*ReportResponse)(nil),       // 42: frontseat.plugin.v1alpha1.ReportResponse
-	(*Command)(nil),              // 43: frontseat.plugin.v1alpha1.Command
-	(*Output)(nil),               // 44: frontseat.plugin.v1alpha1.Output
-	(*InputSet)(nil),             // 45: frontseat.plugin.v1alpha1.InputSet
-	(*File)(nil),                 // 46: frontseat.plugin.v1alpha1.File
-	(*ReconcileRequest)(nil),     // 47: frontseat.plugin.v1alpha1.ReconcileRequest
-	(*EntityDependencies)(nil),   // 48: frontseat.plugin.v1alpha1.EntityDependencies
-	(*ReconcileResponse)(nil),    // 49: frontseat.plugin.v1alpha1.ReconcileResponse
-	(*Edit)(nil),                 // 50: frontseat.plugin.v1alpha1.Edit
-	nil,                          // 51: frontseat.plugin.v1alpha1.Context.OptionsEntry
-	nil,                          // 52: frontseat.plugin.v1alpha1.Context.ToolsEntry
-	nil,                          // 53: frontseat.plugin.v1alpha1.Context.LockedEntry
-	nil,                          // 54: frontseat.plugin.v1alpha1.Command.EnvironmentEntry
-	(v1alpha1.Profile)(0),        // 55: frontseat.type.v1alpha1.Profile
-	(*v1alpha1.OptionValue)(nil), // 56: frontseat.type.v1alpha1.OptionValue
-	(*ReleaseRoles)(nil),         // 57: frontseat.plugin.v1alpha1.ReleaseRoles
-	(*v1alpha1.Service)(nil),     // 58: frontseat.type.v1alpha1.Service
-	(*v1alpha1.EntityRef)(nil),   // 59: frontseat.type.v1alpha1.EntityRef
-	(*status.Status)(nil),        // 60: google.rpc.Status
-	(*v1alpha1.Diagnostic)(nil),  // 61: frontseat.type.v1alpha1.Diagnostic
-	(*BranchRequest)(nil),        // 62: frontseat.plugin.v1alpha1.BranchRequest
-	(*VersionRequest)(nil),       // 63: frontseat.plugin.v1alpha1.VersionRequest
-	(*BranchResponse)(nil),       // 64: frontseat.plugin.v1alpha1.BranchResponse
-	(*VersionResponse)(nil),      // 65: frontseat.plugin.v1alpha1.VersionResponse
+	(*Export)(nil),               // 19: frontseat.plugin.v1alpha1.Export
+	(*ReportedExport)(nil),       // 20: frontseat.plugin.v1alpha1.ReportedExport
+	(*ExportRef)(nil),            // 21: frontseat.plugin.v1alpha1.ExportRef
+	(*Requirement)(nil),          // 22: frontseat.plugin.v1alpha1.Requirement
+	(*Origin)(nil),               // 23: frontseat.plugin.v1alpha1.Origin
+	(*Action)(nil),               // 24: frontseat.plugin.v1alpha1.Action
+	(*Build)(nil),                // 25: frontseat.plugin.v1alpha1.Build
+	(*Test)(nil),                 // 26: frontseat.plugin.v1alpha1.Test
+	(*TestReport)(nil),           // 27: frontseat.plugin.v1alpha1.TestReport
+	(*TestResult)(nil),           // 28: frontseat.plugin.v1alpha1.TestResult
+	(*Check)(nil),                // 29: frontseat.plugin.v1alpha1.Check
+	(*Fetch)(nil),                // 30: frontseat.plugin.v1alpha1.Fetch
+	(*SharedFetch)(nil),          // 31: frontseat.plugin.v1alpha1.SharedFetch
+	(*Program)(nil),              // 32: frontseat.plugin.v1alpha1.Program
+	(*Package)(nil),              // 33: frontseat.plugin.v1alpha1.Package
+	(*Publish)(nil),              // 34: frontseat.plugin.v1alpha1.Publish
+	(*Evaluate)(nil),             // 35: frontseat.plugin.v1alpha1.Evaluate
+	(*Coverage)(nil),             // 36: frontseat.plugin.v1alpha1.Coverage
+	(*ResultSource)(nil),         // 37: frontseat.plugin.v1alpha1.ResultSource
+	(*StandardOutput)(nil),       // 38: frontseat.plugin.v1alpha1.StandardOutput
+	(*Input)(nil),                // 39: frontseat.plugin.v1alpha1.Input
+	(*WholeRepository)(nil),      // 40: frontseat.plugin.v1alpha1.WholeRepository
+	(*DependencyInput)(nil),      // 41: frontseat.plugin.v1alpha1.DependencyInput
+	(*AllRequirements)(nil),      // 42: frontseat.plugin.v1alpha1.AllRequirements
+	(*Download)(nil),             // 43: frontseat.plugin.v1alpha1.Download
+	(*Part)(nil),                 // 44: frontseat.plugin.v1alpha1.Part
+	(*PlanRequest)(nil),          // 45: frontseat.plugin.v1alpha1.PlanRequest
+	(*EvaluationResult)(nil),     // 46: frontseat.plugin.v1alpha1.EvaluationResult
+	(*PlanResponse)(nil),         // 47: frontseat.plugin.v1alpha1.PlanResponse
+	(*PlannedInterface)(nil),     // 48: frontseat.plugin.v1alpha1.PlannedInterface
+	(*KeepInterface)(nil),        // 49: frontseat.plugin.v1alpha1.KeepInterface
+	(*ProjectInterface)(nil),     // 50: frontseat.plugin.v1alpha1.ProjectInterface
+	(*ReportRequest)(nil),        // 51: frontseat.plugin.v1alpha1.ReportRequest
+	(*CheckRun)(nil),             // 52: frontseat.plugin.v1alpha1.CheckRun
+	(*TestRun)(nil),              // 53: frontseat.plugin.v1alpha1.TestRun
+	(*ExportRun)(nil),            // 54: frontseat.plugin.v1alpha1.ExportRun
+	(*ToolReport)(nil),           // 55: frontseat.plugin.v1alpha1.ToolReport
+	(*ReportResponse)(nil),       // 56: frontseat.plugin.v1alpha1.ReportResponse
+	(*Command)(nil),              // 57: frontseat.plugin.v1alpha1.Command
+	(*Output)(nil),               // 58: frontseat.plugin.v1alpha1.Output
+	(*InputSet)(nil),             // 59: frontseat.plugin.v1alpha1.InputSet
+	(*File)(nil),                 // 60: frontseat.plugin.v1alpha1.File
+	(*ReconcileRequest)(nil),     // 61: frontseat.plugin.v1alpha1.ReconcileRequest
+	(*EntityDependencies)(nil),   // 62: frontseat.plugin.v1alpha1.EntityDependencies
+	(*ReconcileResponse)(nil),    // 63: frontseat.plugin.v1alpha1.ReconcileResponse
+	(*Edit)(nil),                 // 64: frontseat.plugin.v1alpha1.Edit
+	nil,                          // 65: frontseat.plugin.v1alpha1.Context.OptionsEntry
+	nil,                          // 66: frontseat.plugin.v1alpha1.Context.ToolsEntry
+	nil,                          // 67: frontseat.plugin.v1alpha1.Context.LockedEntry
+	nil,                          // 68: frontseat.plugin.v1alpha1.Command.EnvironmentEntry
+	(v1alpha1.Profile)(0),        // 69: frontseat.type.v1alpha1.Profile
+	(*v1alpha1.OptionValue)(nil), // 70: frontseat.type.v1alpha1.OptionValue
+	(*ReleaseRoles)(nil),         // 71: frontseat.plugin.v1alpha1.ReleaseRoles
+	(*v1alpha1.Service)(nil),     // 72: frontseat.type.v1alpha1.Service
+	(*v1alpha1.EntityRef)(nil),   // 73: frontseat.type.v1alpha1.EntityRef
+	(*status.Status)(nil),        // 74: google.rpc.Status
+	(*v1alpha1.Diagnostic)(nil),  // 75: frontseat.type.v1alpha1.Diagnostic
+	(*BranchRequest)(nil),        // 76: frontseat.plugin.v1alpha1.BranchRequest
+	(*VersionRequest)(nil),       // 77: frontseat.plugin.v1alpha1.VersionRequest
+	(*BranchResponse)(nil),       // 78: frontseat.plugin.v1alpha1.BranchResponse
+	(*VersionResponse)(nil),      // 79: frontseat.plugin.v1alpha1.VersionResponse
 }
 var file_frontseat_plugin_v1alpha1_plugin_proto_depIdxs = []int32{
-	51, // 0: frontseat.plugin.v1alpha1.Context.options:type_name -> frontseat.plugin.v1alpha1.Context.OptionsEntry
-	52, // 1: frontseat.plugin.v1alpha1.Context.tools:type_name -> frontseat.plugin.v1alpha1.Context.ToolsEntry
-	55, // 2: frontseat.plugin.v1alpha1.Context.profile:type_name -> frontseat.type.v1alpha1.Profile
-	53, // 3: frontseat.plugin.v1alpha1.Context.locked:type_name -> frontseat.plugin.v1alpha1.Context.LockedEntry
-	56, // 4: frontseat.plugin.v1alpha1.OptionDeclaration.default:type_name -> frontseat.type.v1alpha1.OptionValue
+	65, // 0: frontseat.plugin.v1alpha1.Context.options:type_name -> frontseat.plugin.v1alpha1.Context.OptionsEntry
+	66, // 1: frontseat.plugin.v1alpha1.Context.tools:type_name -> frontseat.plugin.v1alpha1.Context.ToolsEntry
+	69, // 2: frontseat.plugin.v1alpha1.Context.profile:type_name -> frontseat.type.v1alpha1.Profile
+	67, // 3: frontseat.plugin.v1alpha1.Context.locked:type_name -> frontseat.plugin.v1alpha1.Context.LockedEntry
+	70, // 4: frontseat.plugin.v1alpha1.OptionDeclaration.default:type_name -> frontseat.type.v1alpha1.OptionValue
 	1,  // 5: frontseat.plugin.v1alpha1.DescribeResponse.options:type_name -> frontseat.plugin.v1alpha1.OptionDeclaration
-	57, // 6: frontseat.plugin.v1alpha1.DescribeResponse.release:type_name -> frontseat.plugin.v1alpha1.ReleaseRoles
-	58, // 7: frontseat.plugin.v1alpha1.ServiceRequest.written:type_name -> frontseat.type.v1alpha1.Service
-	58, // 8: frontseat.plugin.v1alpha1.ServiceResponse.service:type_name -> frontseat.type.v1alpha1.Service
+	71, // 6: frontseat.plugin.v1alpha1.DescribeResponse.release:type_name -> frontseat.plugin.v1alpha1.ReleaseRoles
+	72, // 7: frontseat.plugin.v1alpha1.ServiceRequest.written:type_name -> frontseat.type.v1alpha1.Service
+	72, // 8: frontseat.plugin.v1alpha1.ServiceResponse.service:type_name -> frontseat.type.v1alpha1.Service
 	0,  // 9: frontseat.plugin.v1alpha1.AnalyzeRequest.context:type_name -> frontseat.plugin.v1alpha1.Context
 	8,  // 10: frontseat.plugin.v1alpha1.AnalyzeResponse.analyses:type_name -> frontseat.plugin.v1alpha1.Analysis
 	14, // 11: frontseat.plugin.v1alpha1.Analysis.projects:type_name -> frontseat.plugin.v1alpha1.Project
 	9,  // 12: frontseat.plugin.v1alpha1.Analysis.entities:type_name -> frontseat.plugin.v1alpha1.Entity
-	59, // 13: frontseat.plugin.v1alpha1.Entity.ref:type_name -> frontseat.type.v1alpha1.EntityRef
+	73, // 13: frontseat.plugin.v1alpha1.Entity.ref:type_name -> frontseat.type.v1alpha1.EntityRef
 	10, // 14: frontseat.plugin.v1alpha1.Entity.relations:type_name -> frontseat.plugin.v1alpha1.EntityRelation
-	59, // 15: frontseat.plugin.v1alpha1.EntityRelation.target:type_name -> frontseat.type.v1alpha1.EntityRef
+	73, // 15: frontseat.plugin.v1alpha1.EntityRelation.target:type_name -> frontseat.type.v1alpha1.EntityRef
 	0,  // 16: frontseat.plugin.v1alpha1.ArrangeRequest.context:type_name -> frontseat.plugin.v1alpha1.Context
 	12, // 17: frontseat.plugin.v1alpha1.ArrangeRequest.handed:type_name -> frontseat.plugin.v1alpha1.Handoff
 	16, // 18: frontseat.plugin.v1alpha1.Handoff.coordinate:type_name -> frontseat.plugin.v1alpha1.Coordinate
-	46, // 19: frontseat.plugin.v1alpha1.ArrangeResponse.files:type_name -> frontseat.plugin.v1alpha1.File
+	60, // 19: frontseat.plugin.v1alpha1.ArrangeResponse.files:type_name -> frontseat.plugin.v1alpha1.File
 	17, // 20: frontseat.plugin.v1alpha1.Project.provides:type_name -> frontseat.plugin.v1alpha1.Provision
-	19, // 21: frontseat.plugin.v1alpha1.Project.requires:type_name -> frontseat.plugin.v1alpha1.Requirement
-	21, // 22: frontseat.plugin.v1alpha1.Project.actions:type_name -> frontseat.plugin.v1alpha1.Action
-	45, // 23: frontseat.plugin.v1alpha1.Project.input_sets:type_name -> frontseat.plugin.v1alpha1.InputSet
+	22, // 21: frontseat.plugin.v1alpha1.Project.requires:type_name -> frontseat.plugin.v1alpha1.Requirement
+	24, // 22: frontseat.plugin.v1alpha1.Project.actions:type_name -> frontseat.plugin.v1alpha1.Action
+	59, // 23: frontseat.plugin.v1alpha1.Project.input_sets:type_name -> frontseat.plugin.v1alpha1.InputSet
 	15, // 24: frontseat.plugin.v1alpha1.Project.generated_sources:type_name -> frontseat.plugin.v1alpha1.GeneratedSource
 	16, // 25: frontseat.plugin.v1alpha1.Provision.coordinate:type_name -> frontseat.plugin.v1alpha1.Coordinate
 	18, // 26: frontseat.plugin.v1alpha1.Provision.artifacts:type_name -> frontseat.plugin.v1alpha1.OutputRef
-	16, // 27: frontseat.plugin.v1alpha1.Requirement.coordinate:type_name -> frontseat.plugin.v1alpha1.Coordinate
-	20, // 28: frontseat.plugin.v1alpha1.Requirement.origin:type_name -> frontseat.plugin.v1alpha1.Origin
-	43, // 29: frontseat.plugin.v1alpha1.Action.command:type_name -> frontseat.plugin.v1alpha1.Command
-	32, // 30: frontseat.plugin.v1alpha1.Action.inputs:type_name -> frontseat.plugin.v1alpha1.Input
-	44, // 31: frontseat.plugin.v1alpha1.Action.outputs:type_name -> frontseat.plugin.v1alpha1.Output
-	22, // 32: frontseat.plugin.v1alpha1.Action.build:type_name -> frontseat.plugin.v1alpha1.Build
-	23, // 33: frontseat.plugin.v1alpha1.Action.test:type_name -> frontseat.plugin.v1alpha1.Test
-	24, // 34: frontseat.plugin.v1alpha1.Action.check:type_name -> frontseat.plugin.v1alpha1.Check
-	25, // 35: frontseat.plugin.v1alpha1.Action.fetch:type_name -> frontseat.plugin.v1alpha1.Fetch
-	26, // 36: frontseat.plugin.v1alpha1.Action.shared_fetch:type_name -> frontseat.plugin.v1alpha1.SharedFetch
-	27, // 37: frontseat.plugin.v1alpha1.Action.program:type_name -> frontseat.plugin.v1alpha1.Program
-	28, // 38: frontseat.plugin.v1alpha1.Action.package:type_name -> frontseat.plugin.v1alpha1.Package
-	29, // 39: frontseat.plugin.v1alpha1.Action.publish:type_name -> frontseat.plugin.v1alpha1.Publish
-	30, // 40: frontseat.plugin.v1alpha1.Action.evaluate:type_name -> frontseat.plugin.v1alpha1.Evaluate
-	60, // 41: frontseat.plugin.v1alpha1.Action.refusal:type_name -> google.rpc.Status
-	43, // 42: frontseat.plugin.v1alpha1.Check.fix:type_name -> frontseat.plugin.v1alpha1.Command
-	46, // 43: frontseat.plugin.v1alpha1.SharedFetch.files:type_name -> frontseat.plugin.v1alpha1.File
-	36, // 44: frontseat.plugin.v1alpha1.SharedFetch.downloads:type_name -> frontseat.plugin.v1alpha1.Download
-	31, // 45: frontseat.plugin.v1alpha1.Evaluate.covers:type_name -> frontseat.plugin.v1alpha1.Coverage
-	34, // 46: frontseat.plugin.v1alpha1.Input.dependency:type_name -> frontseat.plugin.v1alpha1.DependencyInput
-	33, // 47: frontseat.plugin.v1alpha1.Input.repository:type_name -> frontseat.plugin.v1alpha1.WholeRepository
-	35, // 48: frontseat.plugin.v1alpha1.DependencyInput.all:type_name -> frontseat.plugin.v1alpha1.AllRequirements
-	16, // 49: frontseat.plugin.v1alpha1.DependencyInput.coordinate:type_name -> frontseat.plugin.v1alpha1.Coordinate
-	37, // 50: frontseat.plugin.v1alpha1.Download.parts:type_name -> frontseat.plugin.v1alpha1.Part
-	0,  // 51: frontseat.plugin.v1alpha1.PlanRequest.context:type_name -> frontseat.plugin.v1alpha1.Context
-	39, // 52: frontseat.plugin.v1alpha1.PlanRequest.evaluations:type_name -> frontseat.plugin.v1alpha1.EvaluationResult
-	21, // 53: frontseat.plugin.v1alpha1.PlanResponse.actions:type_name -> frontseat.plugin.v1alpha1.Action
-	19, // 54: frontseat.plugin.v1alpha1.PlanResponse.requires:type_name -> frontseat.plugin.v1alpha1.Requirement
-	17, // 55: frontseat.plugin.v1alpha1.PlanResponse.provides:type_name -> frontseat.plugin.v1alpha1.Provision
-	0,  // 56: frontseat.plugin.v1alpha1.ReportRequest.context:type_name -> frontseat.plugin.v1alpha1.Context
-	61, // 57: frontseat.plugin.v1alpha1.ReportResponse.diagnostics:type_name -> frontseat.type.v1alpha1.Diagnostic
-	54, // 58: frontseat.plugin.v1alpha1.Command.environment:type_name -> frontseat.plugin.v1alpha1.Command.EnvironmentEntry
-	32, // 59: frontseat.plugin.v1alpha1.InputSet.inputs:type_name -> frontseat.plugin.v1alpha1.Input
-	0,  // 60: frontseat.plugin.v1alpha1.ReconcileRequest.context:type_name -> frontseat.plugin.v1alpha1.Context
-	48, // 61: frontseat.plugin.v1alpha1.ReconcileRequest.entities:type_name -> frontseat.plugin.v1alpha1.EntityDependencies
-	59, // 62: frontseat.plugin.v1alpha1.EntityDependencies.ref:type_name -> frontseat.type.v1alpha1.EntityRef
-	59, // 63: frontseat.plugin.v1alpha1.EntityDependencies.depends_on:type_name -> frontseat.type.v1alpha1.EntityRef
-	59, // 64: frontseat.plugin.v1alpha1.EntityDependencies.dependency_of:type_name -> frontseat.type.v1alpha1.EntityRef
-	50, // 65: frontseat.plugin.v1alpha1.ReconcileResponse.edits:type_name -> frontseat.plugin.v1alpha1.Edit
-	56, // 66: frontseat.plugin.v1alpha1.Context.OptionsEntry.value:type_name -> frontseat.type.v1alpha1.OptionValue
-	2,  // 67: frontseat.plugin.v1alpha1.PluginService.Describe:input_type -> frontseat.plugin.v1alpha1.DescribeRequest
-	6,  // 68: frontseat.plugin.v1alpha1.PluginService.Analyze:input_type -> frontseat.plugin.v1alpha1.AnalyzeRequest
-	11, // 69: frontseat.plugin.v1alpha1.PluginService.Arrange:input_type -> frontseat.plugin.v1alpha1.ArrangeRequest
-	38, // 70: frontseat.plugin.v1alpha1.PluginService.Plan:input_type -> frontseat.plugin.v1alpha1.PlanRequest
-	41, // 71: frontseat.plugin.v1alpha1.PluginService.Report:input_type -> frontseat.plugin.v1alpha1.ReportRequest
-	47, // 72: frontseat.plugin.v1alpha1.PluginService.Reconcile:input_type -> frontseat.plugin.v1alpha1.ReconcileRequest
-	4,  // 73: frontseat.plugin.v1alpha1.PluginService.Service:input_type -> frontseat.plugin.v1alpha1.ServiceRequest
-	62, // 74: frontseat.plugin.v1alpha1.PluginService.Branch:input_type -> frontseat.plugin.v1alpha1.BranchRequest
-	63, // 75: frontseat.plugin.v1alpha1.PluginService.Version:input_type -> frontseat.plugin.v1alpha1.VersionRequest
-	3,  // 76: frontseat.plugin.v1alpha1.PluginService.Describe:output_type -> frontseat.plugin.v1alpha1.DescribeResponse
-	7,  // 77: frontseat.plugin.v1alpha1.PluginService.Analyze:output_type -> frontseat.plugin.v1alpha1.AnalyzeResponse
-	13, // 78: frontseat.plugin.v1alpha1.PluginService.Arrange:output_type -> frontseat.plugin.v1alpha1.ArrangeResponse
-	40, // 79: frontseat.plugin.v1alpha1.PluginService.Plan:output_type -> frontseat.plugin.v1alpha1.PlanResponse
-	42, // 80: frontseat.plugin.v1alpha1.PluginService.Report:output_type -> frontseat.plugin.v1alpha1.ReportResponse
-	49, // 81: frontseat.plugin.v1alpha1.PluginService.Reconcile:output_type -> frontseat.plugin.v1alpha1.ReconcileResponse
-	5,  // 82: frontseat.plugin.v1alpha1.PluginService.Service:output_type -> frontseat.plugin.v1alpha1.ServiceResponse
-	64, // 83: frontseat.plugin.v1alpha1.PluginService.Branch:output_type -> frontseat.plugin.v1alpha1.BranchResponse
-	65, // 84: frontseat.plugin.v1alpha1.PluginService.Version:output_type -> frontseat.plugin.v1alpha1.VersionResponse
-	76, // [76:85] is the sub-list for method output_type
-	67, // [67:76] is the sub-list for method input_type
-	67, // [67:67] is the sub-list for extension type_name
-	67, // [67:67] is the sub-list for extension extendee
-	0,  // [0:67] is the sub-list for field type_name
+	21, // 27: frontseat.plugin.v1alpha1.Provision.exports:type_name -> frontseat.plugin.v1alpha1.ExportRef
+	20, // 28: frontseat.plugin.v1alpha1.Export.reported:type_name -> frontseat.plugin.v1alpha1.ReportedExport
+	37, // 29: frontseat.plugin.v1alpha1.ReportedExport.report:type_name -> frontseat.plugin.v1alpha1.ResultSource
+	16, // 30: frontseat.plugin.v1alpha1.Requirement.coordinate:type_name -> frontseat.plugin.v1alpha1.Coordinate
+	23, // 31: frontseat.plugin.v1alpha1.Requirement.origin:type_name -> frontseat.plugin.v1alpha1.Origin
+	57, // 32: frontseat.plugin.v1alpha1.Action.command:type_name -> frontseat.plugin.v1alpha1.Command
+	39, // 33: frontseat.plugin.v1alpha1.Action.inputs:type_name -> frontseat.plugin.v1alpha1.Input
+	58, // 34: frontseat.plugin.v1alpha1.Action.outputs:type_name -> frontseat.plugin.v1alpha1.Output
+	25, // 35: frontseat.plugin.v1alpha1.Action.build:type_name -> frontseat.plugin.v1alpha1.Build
+	26, // 36: frontseat.plugin.v1alpha1.Action.test:type_name -> frontseat.plugin.v1alpha1.Test
+	29, // 37: frontseat.plugin.v1alpha1.Action.check:type_name -> frontseat.plugin.v1alpha1.Check
+	30, // 38: frontseat.plugin.v1alpha1.Action.fetch:type_name -> frontseat.plugin.v1alpha1.Fetch
+	31, // 39: frontseat.plugin.v1alpha1.Action.shared_fetch:type_name -> frontseat.plugin.v1alpha1.SharedFetch
+	32, // 40: frontseat.plugin.v1alpha1.Action.program:type_name -> frontseat.plugin.v1alpha1.Program
+	33, // 41: frontseat.plugin.v1alpha1.Action.package:type_name -> frontseat.plugin.v1alpha1.Package
+	34, // 42: frontseat.plugin.v1alpha1.Action.publish:type_name -> frontseat.plugin.v1alpha1.Publish
+	35, // 43: frontseat.plugin.v1alpha1.Action.evaluate:type_name -> frontseat.plugin.v1alpha1.Evaluate
+	74, // 44: frontseat.plugin.v1alpha1.Action.refusal:type_name -> google.rpc.Status
+	19, // 45: frontseat.plugin.v1alpha1.Action.exports:type_name -> frontseat.plugin.v1alpha1.Export
+	27, // 46: frontseat.plugin.v1alpha1.Test.report:type_name -> frontseat.plugin.v1alpha1.TestReport
+	37, // 47: frontseat.plugin.v1alpha1.TestReport.source:type_name -> frontseat.plugin.v1alpha1.ResultSource
+	57, // 48: frontseat.plugin.v1alpha1.Check.fix:type_name -> frontseat.plugin.v1alpha1.Command
+	60, // 49: frontseat.plugin.v1alpha1.SharedFetch.files:type_name -> frontseat.plugin.v1alpha1.File
+	43, // 50: frontseat.plugin.v1alpha1.SharedFetch.downloads:type_name -> frontseat.plugin.v1alpha1.Download
+	36, // 51: frontseat.plugin.v1alpha1.Evaluate.covers:type_name -> frontseat.plugin.v1alpha1.Coverage
+	37, // 52: frontseat.plugin.v1alpha1.Evaluate.result:type_name -> frontseat.plugin.v1alpha1.ResultSource
+	38, // 53: frontseat.plugin.v1alpha1.ResultSource.stdout:type_name -> frontseat.plugin.v1alpha1.StandardOutput
+	41, // 54: frontseat.plugin.v1alpha1.Input.dependency:type_name -> frontseat.plugin.v1alpha1.DependencyInput
+	40, // 55: frontseat.plugin.v1alpha1.Input.repository:type_name -> frontseat.plugin.v1alpha1.WholeRepository
+	21, // 56: frontseat.plugin.v1alpha1.Input.export:type_name -> frontseat.plugin.v1alpha1.ExportRef
+	42, // 57: frontseat.plugin.v1alpha1.DependencyInput.all:type_name -> frontseat.plugin.v1alpha1.AllRequirements
+	16, // 58: frontseat.plugin.v1alpha1.DependencyInput.coordinate:type_name -> frontseat.plugin.v1alpha1.Coordinate
+	44, // 59: frontseat.plugin.v1alpha1.Download.parts:type_name -> frontseat.plugin.v1alpha1.Part
+	0,  // 60: frontseat.plugin.v1alpha1.PlanRequest.context:type_name -> frontseat.plugin.v1alpha1.Context
+	46, // 61: frontseat.plugin.v1alpha1.PlanRequest.evaluations:type_name -> frontseat.plugin.v1alpha1.EvaluationResult
+	24, // 62: frontseat.plugin.v1alpha1.PlanResponse.actions:type_name -> frontseat.plugin.v1alpha1.Action
+	48, // 63: frontseat.plugin.v1alpha1.PlanResponse.planned_interface:type_name -> frontseat.plugin.v1alpha1.PlannedInterface
+	49, // 64: frontseat.plugin.v1alpha1.PlannedInterface.keep:type_name -> frontseat.plugin.v1alpha1.KeepInterface
+	50, // 65: frontseat.plugin.v1alpha1.PlannedInterface.replace:type_name -> frontseat.plugin.v1alpha1.ProjectInterface
+	22, // 66: frontseat.plugin.v1alpha1.ProjectInterface.requires:type_name -> frontseat.plugin.v1alpha1.Requirement
+	17, // 67: frontseat.plugin.v1alpha1.ProjectInterface.provides:type_name -> frontseat.plugin.v1alpha1.Provision
+	0,  // 68: frontseat.plugin.v1alpha1.ReportRequest.context:type_name -> frontseat.plugin.v1alpha1.Context
+	52, // 69: frontseat.plugin.v1alpha1.ReportRequest.check:type_name -> frontseat.plugin.v1alpha1.CheckRun
+	53, // 70: frontseat.plugin.v1alpha1.ReportRequest.test:type_name -> frontseat.plugin.v1alpha1.TestRun
+	54, // 71: frontseat.plugin.v1alpha1.ReportRequest.export:type_name -> frontseat.plugin.v1alpha1.ExportRun
+	55, // 72: frontseat.plugin.v1alpha1.TestRun.report:type_name -> frontseat.plugin.v1alpha1.ToolReport
+	55, // 73: frontseat.plugin.v1alpha1.ExportRun.report:type_name -> frontseat.plugin.v1alpha1.ToolReport
+	75, // 74: frontseat.plugin.v1alpha1.ReportResponse.diagnostics:type_name -> frontseat.type.v1alpha1.Diagnostic
+	28, // 75: frontseat.plugin.v1alpha1.ReportResponse.test:type_name -> frontseat.plugin.v1alpha1.TestResult
+	68, // 76: frontseat.plugin.v1alpha1.Command.environment:type_name -> frontseat.plugin.v1alpha1.Command.EnvironmentEntry
+	39, // 77: frontseat.plugin.v1alpha1.InputSet.inputs:type_name -> frontseat.plugin.v1alpha1.Input
+	0,  // 78: frontseat.plugin.v1alpha1.ReconcileRequest.context:type_name -> frontseat.plugin.v1alpha1.Context
+	62, // 79: frontseat.plugin.v1alpha1.ReconcileRequest.entities:type_name -> frontseat.plugin.v1alpha1.EntityDependencies
+	73, // 80: frontseat.plugin.v1alpha1.EntityDependencies.ref:type_name -> frontseat.type.v1alpha1.EntityRef
+	73, // 81: frontseat.plugin.v1alpha1.EntityDependencies.depends_on:type_name -> frontseat.type.v1alpha1.EntityRef
+	73, // 82: frontseat.plugin.v1alpha1.EntityDependencies.dependency_of:type_name -> frontseat.type.v1alpha1.EntityRef
+	64, // 83: frontseat.plugin.v1alpha1.ReconcileResponse.edits:type_name -> frontseat.plugin.v1alpha1.Edit
+	70, // 84: frontseat.plugin.v1alpha1.Context.OptionsEntry.value:type_name -> frontseat.type.v1alpha1.OptionValue
+	2,  // 85: frontseat.plugin.v1alpha1.PluginService.Describe:input_type -> frontseat.plugin.v1alpha1.DescribeRequest
+	6,  // 86: frontseat.plugin.v1alpha1.PluginService.Analyze:input_type -> frontseat.plugin.v1alpha1.AnalyzeRequest
+	11, // 87: frontseat.plugin.v1alpha1.PluginService.Arrange:input_type -> frontseat.plugin.v1alpha1.ArrangeRequest
+	45, // 88: frontseat.plugin.v1alpha1.PluginService.Plan:input_type -> frontseat.plugin.v1alpha1.PlanRequest
+	51, // 89: frontseat.plugin.v1alpha1.PluginService.Report:input_type -> frontseat.plugin.v1alpha1.ReportRequest
+	61, // 90: frontseat.plugin.v1alpha1.PluginService.Reconcile:input_type -> frontseat.plugin.v1alpha1.ReconcileRequest
+	4,  // 91: frontseat.plugin.v1alpha1.PluginService.Service:input_type -> frontseat.plugin.v1alpha1.ServiceRequest
+	76, // 92: frontseat.plugin.v1alpha1.PluginService.Branch:input_type -> frontseat.plugin.v1alpha1.BranchRequest
+	77, // 93: frontseat.plugin.v1alpha1.PluginService.Version:input_type -> frontseat.plugin.v1alpha1.VersionRequest
+	3,  // 94: frontseat.plugin.v1alpha1.PluginService.Describe:output_type -> frontseat.plugin.v1alpha1.DescribeResponse
+	7,  // 95: frontseat.plugin.v1alpha1.PluginService.Analyze:output_type -> frontseat.plugin.v1alpha1.AnalyzeResponse
+	13, // 96: frontseat.plugin.v1alpha1.PluginService.Arrange:output_type -> frontseat.plugin.v1alpha1.ArrangeResponse
+	47, // 97: frontseat.plugin.v1alpha1.PluginService.Plan:output_type -> frontseat.plugin.v1alpha1.PlanResponse
+	56, // 98: frontseat.plugin.v1alpha1.PluginService.Report:output_type -> frontseat.plugin.v1alpha1.ReportResponse
+	63, // 99: frontseat.plugin.v1alpha1.PluginService.Reconcile:output_type -> frontseat.plugin.v1alpha1.ReconcileResponse
+	5,  // 100: frontseat.plugin.v1alpha1.PluginService.Service:output_type -> frontseat.plugin.v1alpha1.ServiceResponse
+	78, // 101: frontseat.plugin.v1alpha1.PluginService.Branch:output_type -> frontseat.plugin.v1alpha1.BranchResponse
+	79, // 102: frontseat.plugin.v1alpha1.PluginService.Version:output_type -> frontseat.plugin.v1alpha1.VersionResponse
+	94, // [94:103] is the sub-list for method output_type
+	85, // [85:94] is the sub-list for method input_type
+	85, // [85:85] is the sub-list for extension type_name
+	85, // [85:85] is the sub-list for extension extendee
+	0,  // [0:85] is the sub-list for field type_name
 }
 
 func init() { file_frontseat_plugin_v1alpha1_plugin_proto_init() }
@@ -4585,7 +5704,11 @@ func file_frontseat_plugin_v1alpha1_plugin_proto_init() {
 		return
 	}
 	file_frontseat_plugin_v1alpha1_release_proto_init()
-	file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[21].OneofWrappers = []any{
+	file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[19].OneofWrappers = []any{
+		(*Export_Path)(nil),
+		(*Export_Reported)(nil),
+	}
+	file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[24].OneofWrappers = []any{
 		(*Action_Build)(nil),
 		(*Action_Test)(nil),
 		(*Action_Check)(nil),
@@ -4596,16 +5719,30 @@ func file_frontseat_plugin_v1alpha1_plugin_proto_init() {
 		(*Action_Publish)(nil),
 		(*Action_Evaluate)(nil),
 	}
-	file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[32].OneofWrappers = []any{
+	file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[37].OneofWrappers = []any{
+		(*ResultSource_File)(nil),
+		(*ResultSource_Stdout)(nil),
+	}
+	file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[39].OneofWrappers = []any{
 		(*Input_Source)(nil),
 		(*Input_InputSet)(nil),
 		(*Input_Output)(nil),
 		(*Input_Dependency)(nil),
 		(*Input_Repository)(nil),
+		(*Input_Export)(nil),
 	}
-	file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[34].OneofWrappers = []any{
+	file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[41].OneofWrappers = []any{
 		(*DependencyInput_All)(nil),
 		(*DependencyInput_Coordinate)(nil),
+	}
+	file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[48].OneofWrappers = []any{
+		(*PlannedInterface_Keep)(nil),
+		(*PlannedInterface_Replace)(nil),
+	}
+	file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[51].OneofWrappers = []any{
+		(*ReportRequest_Check)(nil),
+		(*ReportRequest_Test)(nil),
+		(*ReportRequest_Export)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -4613,7 +5750,7 @@ func file_frontseat_plugin_v1alpha1_plugin_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_frontseat_plugin_v1alpha1_plugin_proto_rawDesc), len(file_frontseat_plugin_v1alpha1_plugin_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   55,
+			NumMessages:   69,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

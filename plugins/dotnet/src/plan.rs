@@ -598,7 +598,11 @@ pub(crate) fn plan(
             .map(|e| e.content.as_slice())
     };
     let Some(graph) = left(actions::EVALUATE_RESTORE) else {
-        return Ok(frontseat_plugin::Plan::default());
+        return Ok(frontseat_plugin::Plan::replace(
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        ));
     };
     let graph: RestoreGraph = serde_json::from_slice(graph)
         .map_err(|error| unread(manifest, actions::EVALUATE_RESTORE, &error.to_string()))?;
@@ -691,10 +695,11 @@ pub(crate) fn plan(
         actions.extend(actions::built(repo, root, &built, &fetched)?);
     }
     if !every {
-        return Ok(frontseat_plugin::Plan {
+        return Ok(frontseat_plugin::Plan::replace(
             actions,
-            ..Default::default()
-        });
+            Vec::new(),
+            Vec::new(),
+        ));
     }
 
     let mut requires = Vec::new();
@@ -743,14 +748,14 @@ pub(crate) fn plan(
             });
         }
     }
-    Ok(frontseat_plugin::Plan {
+    Ok(frontseat_plugin::Plan::replace(
         actions,
         requires,
-        provides: vec![Provision {
+        vec![Provision {
             coordinate: Some(project_coordinate(&own.manifest)),
             ..Default::default()
         }],
-    })
+    ))
 }
 
 fn unread(manifest: &str, evaluation: &str, why: &str) -> Error {

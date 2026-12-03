@@ -31,7 +31,7 @@ func helmChecks(inputs ...*pluginv1.Input) []*pluginv1.Action {
 func helmFixture(t *testing.T) conformance.Fixture {
 	context := helmContext()
 	return arrangingNothing(context, conformance.Fixture{
-		Name: "helm", ABI: 31, Description: &pluginv1.DescribeResponse{Name: "helm", Interests: []string{"**/Chart.yaml", "!**/testdata/**"}},
+		Name: "helm", ABI: 32, Description: &pluginv1.DescribeResponse{Name: "helm", Interests: []string{"**/Chart.yaml", "!**/testdata/**"}},
 		Source: fixtureSource(t, "helm", "valid"), Absent: files{}, Malformed: fixtureSource(t, "helm", "malformed"), ErrorCode: "INVALID_MANIFEST",
 		Analyze: &pluginv1.AnalyzeRequest{Context: context, Roots: []string{"app"}},
 		Projects: []*pluginv1.Project{{Root: "app", Name: "web", Kind: "helm-chart", Manifest: "app/Chart.yaml",
@@ -43,8 +43,7 @@ func helmFixture(t *testing.T) conformance.Fixture {
 		Reads: []conformance.Observation{{Import: "read", Argument: "app/Chart.yaml", Found: true}, {Import: "read", Argument: "app/requirements.yaml"}, {Import: "read", Argument: "app/requirements.lock"}, {Import: "read", Argument: "app/Chart.lock"}},
 		// Helm names a template by the chart's name, and the finding is
 		// at its file and line in the chart's directory.
-		Report: &pluginv1.ReportRequest{Context: context, Root: "app", Action: "lint", ExitCode: 1,
-			Stdout: []byte("==> Linting .\n[INFO] Chart.yaml: icon is recommended\n[ERROR] templates/: parse error at (web/templates/configmap.yaml:2): unclosed action\n\nError: 1 chart(s) linted, 1 chart(s) failed\n")},
+		Report:   &pluginv1.ReportRequest{Context: context, Root: "app", Action: "lint", Of: checkRun(1, []byte("==> Linting .\n[INFO] Chart.yaml: icon is recommended\n[ERROR] templates/: parse error at (web/templates/configmap.yaml:2): unclosed action\n\nError: 1 chart(s) linted, 1 chart(s) failed\n"), nil)},
 		Findings: []*typev1.Diagnostic{{RuleId: "helm/lint", Message: "parse error at (web/templates/configmap.yaml:2): unclosed action", SourceLocation: &typev1.SourceLocation{Path: "app/templates/configmap.yaml", Line: 2}, Help: "Fix what helm lint reports; run helm lint --strict in the chart's directory to see it."}},
 	})
 }

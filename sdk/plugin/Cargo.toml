@@ -24,6 +24,8 @@ serde_json = { version = "1", default-features = false, features = ["std"] }
 jsonc-parser = { version = "0.34", default-features = false, features = ["serde"] }
 # Native lock checksums are decoded once for the ecosystem plugins.
 base64 = { version = "0.23", default-features = false, features = ["alloc"] }
+# A test runner's JUnit XML report is read by a library's parse (reports).
+quick-xml = { version = "0.42", default-features = false }
 
 [[example]]
 name = "options"

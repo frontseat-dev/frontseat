@@ -52,17 +52,18 @@ as it does for a developer.
 
 pytest owns discovery, its configuration (`[tool.pytest.ini_options]`,
 `pytest.ini`), conftest files and fixtures. Python runs only on the
-worker. pytest's exit status decides the outcome: one that collected no
-test (5) ran none, and the test ends idle, which fails nothing
-(`Test.idle_exit_codes`); a `frontseat test` whose every test ended so
-ends `NO_TESTS_FOUND`, exit 4. Reports are not
-normalized.
+worker. pytest's own JUnit report (`--junitxml`) says whether tests
+ran: a run that ended 0, or 5, pytest's code for one that collected no
+test, and whose report says none ran ends idle, which fails nothing
+(`Test.report`); one that ended 5 whose report says tests ran fails;
+a `frontseat test` whose every test ended idle ends `NO_TESTS_FOUND`,
+exit 4. Reports are not normalized.
 
 The install must be the workspace's own, at its own root: one of another
 workspace, or none, is refused (`missing-installation`); an unpinned uv
-or Python as `unpinned-tool`. An observed test runs beside no services,
-since nothing is recorded where it runs beside them: a suite whose
-Component is given services is refused when it is staged.
+or Python as `unpinned-tool`. A test given services is not observed,
+since nothing is recorded where it runs beside them: it is kept by the
+whole repository.
 
 A configuration file above the workspace's root is read as pytest finds
 it, walking up from where it runs, since the test is given the whole

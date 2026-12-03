@@ -9,6 +9,7 @@ import (
 	"path"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,6 +27,7 @@ import (
 	"github.com/frontseat-dev/frontseat/build/engine/exec/stage"
 	"github.com/frontseat-dev/frontseat/build/engine/exec/tools"
 	"github.com/frontseat-dev/frontseat/build/engine/model"
+	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/core/telemetry"
 	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
 	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
@@ -53,6 +55,21 @@ type Events struct {
 	// Report asks a check's plugin what the check found, from how it
 	// ended and what it printed. Nil, no check has findings.
 	Report func(ctx context.Context, action plan.Action, exitCode int, stdout, stderr []byte) ([]*typev1.Diagnostic, error)
+	// Tested asks a test's plugin what its runner's report says of a
+	// run that ended exitCode (Test.report): the report whole, with its
+	// digest. Nil, a test that says a report fails, saying so.
+	Tested func(ctx context.Context, action plan.Action, exitCode int, report Report) (*pluginv1.TestResult, error)
+	// Exported asks an action's plugin which files its tool's report
+	// names of what it exports as export (Export.reported). Nil, an
+	// action that exports what a report names fails, saying so.
+	Exported func(ctx context.Context, action plan.Action, export string, report Report) ([]string, error)
+}
+
+// Report is a report a tool wrote of an action, as its plugin is given
+// it: whole, with the hex sha256 the grid keeps it by.
+type Report struct {
+	Content []byte
+	SHA256  string
 }
 
 // Runner owns the execution services shared across a daemon's runs.
@@ -235,13 +252,6 @@ func (ing running) Run(ctx context.Context, action plan.Action, handed []schedul
 	return schedule.Ending{Outcome: ended[outcome], Left: left, Err: err}
 }
 
-// ranNone reports whether a test's tool said, by how it exited, that it
-// ran no test: by a code its plugin says means so (Test.idle_exit_codes),
-// never zero.
-func ranNone(action plan.Action, code int) bool {
-	return code != 0 && slices.Contains(action.Declared.GetTest().GetIdleExitCodes(), int32(code))
-}
-
 // nothingToDo reports whether an action that says it has nothing to do
 // without what it reads (Test.idle_without_inputs) was handed less
 // than its plugin named one by one (plan.Action.IdleWithout), and what
@@ -355,9 +365,7 @@ func selected(tree source.Tree, action plan.Action, handed []schedule.Handed) []
 			there := 0
 			each := each
 			forOutputs(action, parts, each.From, func(read plan.Read) {
-				if _, left := each.Left[stage.Place(tree.Paths[read.Repository], read.ProjectRoot, read.Output)]; left {
-					there++
-				}
+				leftAt(each.Left, stage.Place(tree.Paths[read.Repository], read.ProjectRoot, read.Output), func(string, exec.Held) { there++ })
 			})
 			if there != len(each.Left) {
 				if out == nil {
@@ -366,10 +374,7 @@ func selected(tree source.Tree, action plan.Action, handed []schedule.Handed) []
 				if there > 0 {
 					kept := make(map[string]exec.Held, there)
 					forOutputs(action, parts, each.From, func(read plan.Read) {
-						at := stage.Place(tree.Paths[read.Repository], read.ProjectRoot, read.Output)
-						if held, left := each.Left[at]; left {
-							kept[at] = held
-						}
+						leftAt(each.Left, stage.Place(tree.Paths[read.Repository], read.ProjectRoot, read.Output), func(at string, held exec.Held) { kept[at] = held })
 					})
 					out = append(out, schedule.Handed{From: each.From, Left: kept, Placed: each.Placed})
 				}
@@ -384,6 +389,22 @@ func selected(tree source.Tree, action plan.Action, handed []schedule.Handed) []
 		return handed
 	}
 	return out
+}
+
+// leftAt calls do with what an action left at a place: what it left
+// there, or, where nothing is there, each file it left beneath it, as an
+// action leaves the files of an export its tool reports in place of the
+// directory they are within (exported).
+func leftAt(left map[string]exec.Held, at string, do func(string, exec.Held)) {
+	if held, there := left[at]; there {
+		do(at, held)
+		return
+	}
+	for place, held := range left {
+		if strings.HasPrefix(place, at+"/") {
+			do(place, held)
+		}
+	}
 }
 
 // lookedThrough is how many reads of an action are looked through for
@@ -596,6 +617,17 @@ func (runner Runner) run(ctx context.Context, events Events, snapshot *source.Sn
 	if err == nil && clash == "" && answered && action.IsCheck() && events.Report != nil {
 		diagnostics, err = events.Report(ctx, action, done.ExitCode, done.Stdout, done.Stderr)
 	}
+	// Whether a test ran tests is its runner's report's to say, as its
+	// plugin reads it; and what an action exports of what its tool
+	// reported, that report's.
+	var ran tested
+	if err == nil && clash == "" && answered {
+		ran, err = runner.tested(ctx, events, action, done)
+	}
+	unexported := ""
+	if err == nil && clash == "" && missing == "" && done.ExitCode == 0 && !ran.failed() {
+		unexported, err = runner.exported(ctx, events, snapshot.Tree, action, done, left)
+	}
 	provenance := buildv1.Provenance_PROVENANCE_UNSPECIFIED
 	switch {
 	case !answered:
@@ -637,10 +669,12 @@ func (runner Runner) run(ctx context.Context, events Events, snapshot *source.Sn
 		result.Outcome, result.Message = buildv1.Outcome_OUTCOME_ERRORED, err.Error()
 	case clash != "":
 		result.Outcome, result.Message = buildv1.Outcome_OUTCOME_FAILED, clash
-	case ranNone(action, done.ExitCode):
-		// The test's tool said it ran no test, by a code its plugin
-		// says means so: nothing to do, which fails nothing.
-		result.Outcome, result.Message = buildv1.Outcome_OUTCOME_IDLE, fmt.Sprintf("it ran no test: it ended %d, which its plugin says is a run of none", done.ExitCode)
+	case ran.why != "":
+		result.Outcome, result.Message = buildv1.Outcome_OUTCOME_FAILED, ran.why
+	case ran.none:
+		// The test's runner said it ran no test: nothing to do, which
+		// fails nothing.
+		result.Outcome, result.Message = buildv1.Outcome_OUTCOME_IDLE, "it ran no test, as its runner's report says"
 	case done.ExitCode != 0:
 		result.Outcome = buildv1.Outcome_OUTCOME_FAILED
 	case len(diagnostics) > 0:
@@ -652,6 +686,8 @@ func (runner Runner) run(ctx context.Context, events Events, snapshot *source.Sn
 		}
 	case missing != "":
 		result.Outcome, result.Message = buildv1.Outcome_OUTCOME_FAILED, "it left no "+missing+", which it says it writes"
+	case unexported != "":
+		result.Outcome, result.Message = buildv1.Outcome_OUTCOME_FAILED, unexported
 	case len(drifted) > 0 && !runner.Fix:
 		result.Outcome, result.Message = buildv1.Outcome_OUTCOME_REWRITTEN, changed(action, drifted)+": not what it generated, which the checkout's copy should say: frontseat build --fix writes it"
 	case len(drifted) > 0:

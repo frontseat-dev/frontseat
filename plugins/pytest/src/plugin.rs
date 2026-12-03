@@ -192,6 +192,10 @@ fn workspace(repo: &Repository, root: &str) -> Result<Option<(String, Manifest)>
     Ok(Some((name, manifest)))
 }
 
+/// Where pytest writes its JUnit XML report of the run, relative to the
+/// project: cleared before each run, so only that run's is read.
+const REPORT: &str = ".frontseat-pytest.xml";
+
 impl Plugin for PytestPlugin {
     fn describe(&self) -> Description {
         Description {
@@ -229,8 +233,9 @@ impl Plugin for PytestPlugin {
         repo.pinned("uv", &manifest)?;
         repo.pinned("python", &manifest)?;
         // pytest finds the tests, reads its configuration and the
-        // conftest files, and decides the outcome by its exit status: one
-        // that collected no test (5) ran none, and is idle.
+        // conftest files, decides the outcome by its exit status, and says
+        // which tests ran in its own JUnit XML report, which is what says
+        // whether it ran any.
         // uv runs it in the environment as it was installed, syncing
         // nothing, reaching no network, and with the Python the install
         // was made with, the pinned one, whatever `.python-version` says.
@@ -246,6 +251,7 @@ impl Plugin for PytestPlugin {
                 "--python",
                 "python",
                 "pytest",
+                &format!("--junitxml={REPORT}"),
             ]),
         )
         .tool("uv")
@@ -254,14 +260,14 @@ impl Plugin for PytestPlugin {
             Input::whole_repository(),
             Input::dependency(installation(&name), "{root}"),
         ])
-        .test()
-        // pytest exits 5 where it collected no test: a run of none.
-        .idle_exit_codes(&[5])
-        // Kept by what pytest is seen to read of the workspace, and not by
-        // all of it: pytest finds its tests, its conftest files and its
+        // Held to pytest's own report of the run; pytest exits 5 where it
+        // collected no test, whatever it is told. Kept, as every action
+        // that reaches no network is, by what pytest is seen to read of
+        // the workspace: it finds its tests, its conftest files and its
         // configuration itself, and a file it never reads runs nothing
         // again.
-        .observed();
+        .test_report(ResultSource::file(REPORT))
+        .no_tests_exit_code(5);
         let installed = installation(&name);
         Ok(frontseat_plugin::suite::over(
             root,
@@ -271,6 +277,12 @@ impl Plugin for PytestPlugin {
             installed,
             test,
         ))
+    }
+
+    /// What pytest's JUnit XML report says of the run: how many tests ran
+    /// to an outcome, and whether it finished.
+    fn test_result(&self, report: &ToolReport, _exit_code: i32) -> Result<TestResult, Error> {
+        frontseat_plugin::reports::junit(report.content)
     }
 
     fn arrange(
@@ -344,8 +356,11 @@ mod tests {
         );
         let test = &project.actions[0];
         assert_eq!(
-            test.as_test().map(|test| test.idle_exit_codes.as_slice()),
-            Some(&[5][..])
+            test.as_test().and_then(|test| test.report.as_ref()),
+            Some(&frontseat_plugin::TestReport {
+                source: Some(ResultSource::file(".frontseat-pytest.xml")),
+                no_tests_exit_code: 5,
+            })
         );
         assert_eq!(
             test.command.as_ref().unwrap().arguments,
@@ -358,16 +373,61 @@ mod tests {
                 "--no-python-downloads",
                 "--python",
                 "python",
-                "pytest"
+                "pytest",
+                "--junitxml=.frontseat-pytest.xml"
             ]
         );
         let read = sources(test);
         assert!(read.is_empty(), "{read:?}");
-        assert!(test.observed);
+        assert!(test.inputs.contains(&Input::whole_repository()));
         let without = workspace().with("py/uv.lock", LOCK.replace("pytest", "idna"));
         assert!(analyzed(without).projects().is_empty());
         let nameless = workspace().with("py/pyproject.toml", "[tool.uv.workspace]\nmembers = []\n");
         assert_eq!(analyzed(nameless).projects()[0].name, "py");
+    }
+
+    /// Whether pytest ran tests is what its JUnit XML report says: a run
+    /// whose every test was skipped ran none; a report cut short did not
+    /// finish. The control is a report of tests that ran, which says so.
+    #[test]
+    fn whether_tests_ran_is_what_pytests_report_says() {
+        let plugin = TestPlugin::new(crate::served());
+        let context = plugin
+            .context(Profile::Development)
+            .tool("uv", "0.13.10")
+            .tool("python", "3.13.18");
+        let ran = |report: &str, code: i32| {
+            plugin
+                .test_result(&context, "py", "test", code, report.as_bytes())
+                .answered()
+                .test
+                .unwrap()
+        };
+        let passed = r#"<testsuites><testsuite name="pytest" tests="2"><testcase name="a"/><testcase name="b"/></testsuite></testsuites>"#;
+        assert_eq!(
+            ran(passed, 0),
+            TestResult {
+                executed: 2,
+                complete: true
+            }
+        );
+        let none = r#"<testsuites><testsuite name="pytest" tests="0"/></testsuites>"#;
+        assert_eq!(
+            ran(none, 5),
+            TestResult {
+                executed: 0,
+                complete: true
+            }
+        );
+        let skipped = r#"<testsuites><testsuite name="pytest"><testcase name="a"><skipped/></testcase></testsuite></testsuites>"#;
+        assert_eq!(
+            ran(skipped, 0),
+            TestResult {
+                executed: 0,
+                complete: true
+            }
+        );
+        assert!(!ran(&passed[..60], 0).complete);
     }
 
     /// The suite is arranged only with the workspace's own install at its

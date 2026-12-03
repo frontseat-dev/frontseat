@@ -11,10 +11,41 @@
 //! assert_eq!(install.tools, ["node"]);
 //! ```
 use crate::{
-    wire::{Coverage, Evaluate},
+    wire::{
+        export::Contents, result_source::Source, Coverage, Evaluate, Export, ExportRef,
+        ReportedExport, ResultSource, StandardOutput, TestReport,
+    },
     Action, ActionKind, Build, Check, Command, Download, Fetch, File, Input, Output, Package,
     Program, Publish, SharedFetch, Test,
 };
+
+impl ResultSource {
+    /// A file the command writes, relative to its project, never in its
+    /// home. It is cleared before the command runs, so only this run's
+    /// file is read.
+    pub fn file(path: impl Into<String>) -> Self {
+        Self {
+            source: Some(Source::File(path.into())),
+        }
+    }
+
+    /// What the command prints to its standard output, byte for byte.
+    pub fn stdout() -> Self {
+        Self {
+            source: Some(Source::Stdout(StandardOutput {})),
+        }
+    }
+}
+
+impl ExportRef {
+    /// The export `export` of the action `action` of the same project.
+    pub fn new(action: impl Into<String>, export: impl Into<String>) -> Self {
+        Self {
+            action: action.into(),
+            export: export.into(),
+        }
+    }
+}
 
 impl Command {
     /// A command of these arguments, the program first, in no
@@ -189,17 +220,74 @@ impl Action {
         test
     }
 
-    /// The same action, as a test whose tool says by these exit codes that
-    /// it ran no test, as pytest's 5 says it collected none: a run that
-    /// ends with one ends idle, which fails nothing. The codes are the
-    /// tool's, said by its plugin; zero, a run that passed, is refused.
+    /// The same action, as a test held to its runner's own report of the
+    /// run, written where `source` says: the plugin reads it
+    /// ([`crate::Plugin::test_result`]) into whether tests ran. A test
+    /// that says none passes or fails by its exit code alone.
     #[must_use]
-    pub fn idle_exit_codes(self, codes: &[i32]) -> Self {
+    pub fn test_report(self, source: ResultSource) -> Self {
         let mut test = self.test();
         if let Some(ActionKind::Test(kind)) = test.kind.as_mut() {
-            kind.idle_exit_codes = codes.to_vec();
+            kind.report.get_or_insert_with(TestReport::default).source = Some(source);
         }
         test
+    }
+
+    /// The same test, whose runner ends a run of no tests with `code`
+    /// whatever it is told, as pytest ends 5 where it collected none. It
+    /// is said only with [`Action::test_report`]: the report, and not the
+    /// code, says whether tests ran.
+    #[must_use]
+    pub fn no_tests_exit_code(self, code: i32) -> Self {
+        let mut test = self.test();
+        if let Some(ActionKind::Test(kind)) = test.kind.as_mut() {
+            kind.report
+                .get_or_insert_with(TestReport::default)
+                .no_tests_exit_code = code;
+        }
+        test
+    }
+
+    /// The same action, exporting `path` (a file, or a directory ending
+    /// in "/"), relative to its project, under `name`: what others depend
+    /// on by that name before what it holds is known. The path is one
+    /// your command sets or the repository declares, never one read from
+    /// a script.
+    #[must_use]
+    pub fn export(mut self, name: impl Into<String>, path: impl Into<String>) -> Self {
+        self.exports.push(Export {
+            name: name.into(),
+            contents: Some(Contents::Path(path.into())),
+        });
+        self
+    }
+
+    /// The same action, exporting under `name` the files its tool's
+    /// report names beneath the directory `within`, relative to its
+    /// project, which it also declares a required output:
+    /// [`crate::Plugin::exported`] reads the report.
+    #[must_use]
+    pub fn export_reported(
+        mut self,
+        name: impl Into<String>,
+        report: ResultSource,
+        within: impl Into<String>,
+    ) -> Self {
+        let within = within.into();
+        let directory = if within.ends_with('/') {
+            within.clone()
+        } else {
+            format!("{within}/")
+        };
+        self.outputs.push(Output::required(directory));
+        self.exports.push(Export {
+            name: name.into(),
+            contents: Some(Contents::Reported(ReportedExport {
+                report: Some(report),
+                within,
+            })),
+        });
+        self
     }
 
     /// The same action, as a fetch of what its project's lock names, with
@@ -282,33 +370,27 @@ impl Action {
         }
     }
 
-    /// The same action, kept by what its tool is seen to read of what it
-    /// is given, and not by all it is given: for a tool that reads what
-    /// only it knows, given the whole repository
-    /// ([`Input::whole_repository`]). A fetch, a program and what
-    /// publishes are never observed.
-    #[must_use]
-    pub fn observed(mut self) -> Self {
-        self.observed = true;
-        self
-    }
-
     /// The same action, as an evaluation: it asks the project's own tool
     /// what the project is made of, for [`crate::Plugin::plan`] to read,
-    /// and is no step of a build. It is observed, given the whole
-    /// repository, what a fetch of its project left and what one
-    /// requirement of its project's hands where its provider is built
-    /// before anything is planned (a package's installation, from which a
-    /// JavaScript tool loads its configuration), and leaves one
-    /// file for its project ([`Output::required`]): a tool that prints
-    /// what it says has its command write it there. Name it
+    /// and is no step of a build. It is given the whole repository, what
+    /// a fetch of its project left and what one requirement of its
+    /// project's hands where its provider is built before anything is
+    /// planned (a package's installation, from which a JavaScript tool
+    /// loads its configuration), and says what its project is made of
+    /// where `result` says: a file it writes, or its standard output, as
+    /// `go list -json` prints what it says. Name it
     /// [`crate::kinds::EVALUATE`].
+    ///
+    /// ```
+    /// # use frontseat_plugin::prelude::*;
+    /// let list = Action::new(frontseat_plugin::kinds::EVALUATE, Command::new(["go", "list", "-json", "./..."]))
+    ///     .evaluate(ResultSource::stdout())
+    ///     .inputs([Input::whole_repository()]);
+    /// assert!(list.as_evaluation().is_some_and(|evaluation| evaluation.result.is_some()));
+    /// ```
     #[must_use]
-    pub fn evaluate(mut self) -> Self {
-        if !matches!(self.kind, Some(ActionKind::Evaluate(_))) {
-            self.kind = Some(ActionKind::Evaluate(Evaluate::default()));
-        }
-        self.observed = true;
+    pub fn evaluate(mut self, result: ResultSource) -> Self {
+        self.evaluation().result = Some(result);
         self
     }
 
@@ -339,7 +421,6 @@ impl Action {
     fn evaluation(&mut self) -> &mut Evaluate {
         if !matches!(self.kind, Some(ActionKind::Evaluate(_))) {
             self.kind = Some(ActionKind::Evaluate(Evaluate::default()));
-            self.observed = true;
         }
         match self.kind.as_mut() {
             Some(ActionKind::Evaluate(evaluate)) => evaluate,
@@ -399,7 +480,27 @@ impl Action {
 
 #[cfg(test)]
 mod tests {
+    use crate::wire::{export::Contents, ReportedExport, ResultSource, TestReport};
     use crate::{Action, ActionKind, Check, Command, Input, Output, SharedFetch, Test};
+
+    #[test]
+    fn an_export_is_a_path_or_what_a_report_names_within_an_output() {
+        let built = Action::new("compile", Command::new(["c"]))
+            .export("dist", "dist/")
+            .export_reported("wasm", ResultSource::stdout(), "target");
+        assert_eq!(built.outputs, [Output::required("target/")]);
+        assert_eq!(
+            built.exports[0].contents,
+            Some(Contents::Path("dist/".into()))
+        );
+        assert_eq!(
+            built.exports[1].contents,
+            Some(Contents::Reported(ReportedExport {
+                report: Some(ResultSource::stdout()),
+                within: "target".into(),
+            }))
+        );
+    }
 
     #[test]
     fn an_action_is_built_as_it_is_said() {
@@ -454,10 +555,14 @@ mod tests {
         );
         assert_eq!(
             Action::new("test", Command::new(["t"]))
-                .idle_exit_codes(&[5])
+                .test_report(ResultSource::file("report.xml"))
+                .no_tests_exit_code(5)
                 .kind,
             Some(ActionKind::Test(Test {
-                idle_exit_codes: vec![5],
+                report: Some(TestReport {
+                    source: Some(ResultSource::file("report.xml")),
+                    no_tests_exit_code: 5,
+                }),
                 ..Default::default()
             }))
         );

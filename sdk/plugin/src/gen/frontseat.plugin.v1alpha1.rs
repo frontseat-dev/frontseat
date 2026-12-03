@@ -628,6 +628,13 @@ pub struct Provision {
     /// fetches are not served here.
     #[prost(message, repeated, tag = "3")]
     pub artifacts: ::prost::alloc::vec::Vec<OutputRef>,
+    /// Exports are exports of this project's own finite actions
+    /// (Action.exports), handed as artifacts are: by digest, each file at
+    /// its path beneath the provider's root, under the consumer's dependency
+    /// input placement. An export is never optional: one its action passed
+    /// without leaving has failed that action.
+    #[prost(message, repeated, tag = "4")]
+    pub exports: ::prost::alloc::vec::Vec<ExportRef>,
 }
 /// OutputRef selects one declared output, without exposing another plugin's
 /// action names to consumers of the providing coordinate.
@@ -639,6 +646,68 @@ pub struct OutputRef {
     /// Output is an exact project-relative output of that action.
     #[prost(string, tag = "2")]
     pub output: ::prost::alloc::string::String,
+}
+/// Export is a result of an action that others depend on by its name,
+/// before what it holds is known (Action.exports).
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct Export {
+    /// Name is what it is depended on by, lower-case words of \[a-z0-9\]
+    /// joined by single hyphens: "dist".
+    #[prost(string, tag = "1")]
+    pub name: ::prost::alloc::string::String,
+    /// Contents are what it holds. One must be set.
+    #[prost(oneof = "export::Contents", tags = "2, 3")]
+    pub contents: ::core::option::Option<export::Contents>,
+}
+/// Nested message and enum types in `Export`.
+pub mod export {
+    /// Contents are what it holds. One must be set.
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum Contents {
+        /// Path is a file, or a directory ending in a slash, that the action
+        /// writes, relative to its project, written plainly and never in its
+        /// home. Everything beneath a directory is the export, whatever names
+        /// its tool gave the files. The plugin knows the path because its
+        /// command sets it or the repository declares it, never because it
+        /// read the command's words. It is asked of the grid as an output, and
+        /// is not also one of the action's outputs. An action that passes
+        /// without leaving it has failed.
+        #[prost(string, tag = "2")]
+        Path(::prost::alloc::string::String),
+        /// Reported is the files the tool reports it made, read from its own
+        /// report by the plugin (Report), as Cargo's compiler-artifact
+        /// messages name what a build made.
+        #[prost(message, tag = "3")]
+        Reported(super::ReportedExport),
+    }
+}
+/// ReportedExport is an export whose files the tool's own report names.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ReportedExport {
+    /// Report is where the tool writes the report: a file, cleared before
+    /// the command runs, or its standard output (ResultSource). It is at
+    /// most 16 MiB (16777216 bytes).
+    #[prost(message, optional, tag = "1")]
+    pub report: ::core::option::Option<ResultSource>,
+    /// Within is the directory the reported files are in, relative to the
+    /// project: one of the action's outputs, a directory it is sure to
+    /// leave (target/ for Cargo). The grid keeps it whole; the export is
+    /// only the files the report names beneath it, each a file the grid
+    /// holds there, named once and through no link. A report that names
+    /// anything else fails the action, naming what it named; one that names
+    /// nothing makes an export that holds nothing.
+    #[prost(string, tag = "2")]
+    pub within: ::prost::alloc::string::String,
+}
+/// ExportRef names an export of an action of the same project.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ExportRef {
+    /// Action is the exporting action's name in the project.
+    #[prost(string, tag = "1")]
+    pub action: ::prost::alloc::string::String,
+    /// Export is the export's name (Export.name).
+    #[prost(string, tag = "2")]
+    pub export: ::prost::alloc::string::String,
 }
 /// Requirement is something a project needs. The host finds what provides
 /// it: the project of the requiring project's own repository that does,
@@ -695,8 +764,56 @@ pub struct Origin {
 /// which a reader may name, and the directory above it is then required
 /// where it is. Refused by name, naming both
 /// plugins: the same arguments with another environment or directory,
-/// versioned or observed otherwise, a place one leaves as a file and the
-/// other as a directory, and a file each arranges otherwise.
+/// versioned otherwise, an export of one name said otherwise, a place
+/// one leaves as a file and the other as a directory, and a file each
+/// arranges otherwise.
+///
+/// Every action that reaches no network (all but a fetch, a shared
+/// fetch, a program and what publishes) is observed: it is kept by what
+/// its tool was seen to read of what it was given, and not by all it was
+/// given. So a plugin stages generously, the whole repository
+/// (Input.repository), what it is handed, what a fetch left, and never
+/// lists what its tool will read. What it is kept by is what the worker
+/// saw it touch, as it began to: each file it read, by its content, its
+/// kind and whether it may be run; each name it looked for that was not
+/// there; each directory it listed, by the name and the kind (a file, a
+/// directory, a link) of each thing in it, an empty one among them; and
+/// each link, by where it leads. A change to anything else it was given
+/// is not a change to it. What sees it is the worker's own file system
+/// beneath its root, and the worker writes what it saw into the result it
+/// keeps under the action's exact key; the confiner, which runs the
+/// command, sees nothing of it. An observation that does not hold at
+/// least the command's program and the directory it ran in is not
+/// believed.
+///
+/// It is sent only to workers that see what it touches: its platform
+/// holds a property that only such workers serve (observe, with the
+/// version of what records it), which is part of what the action is. A
+/// grid with no such worker refuses the first such action it is asked to
+/// run, as it refuses any action of a platform no worker serves; the
+/// build then refuses the action by name, and never runs it unobserved.
+///
+/// A build looks for it first by its exact key, then among what was seen
+/// of actions of the same command (as the grid holds it: its arguments,
+/// environment, directory and outputs), platform, instance and recorder,
+/// in its own instance and in each instance it reads: each held to what
+/// would be staged for it now, a dozen at most. What indexes them by
+/// that holds only the exact keys of results, and what was seen is read
+/// only from a result a worker wrote under its exact key: nothing a
+/// client can write is believed, so the index lives where only the
+/// grid's workers write (not the asset service, which any daemon may
+/// push to). Two writers of the index at once lose an entry at worst,
+/// never make a wrong one. What another instance kept is used only where
+/// the build's own instance holds its files, as for any action. An
+/// action a release builds fresh is looked for in neither way. What it
+/// reads outside its root, the system's, is the command's and the
+/// platform's; the tools the repository pins are installed beneath its
+/// root, and so are seen.
+///
+/// A test given services runs beside its services, where nothing records
+/// what it touches: it is kept by all it is given, the whole repository
+/// where it is given that, and runs again when any of it changes. A
+/// check's fix runs where the daemon is, and is not observed either.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Action {
     /// Name is its name within the project: a kind, lower-case words of
@@ -782,61 +899,6 @@ pub struct Action {
     /// value of its own, never inside text a shell reads as a program.
     #[prost(bool, tag = "6")]
     pub versioned: bool,
-    /// Observed says the action is kept by what it is seen to read, and not
-    /// by all it is given: for a tool that reads what only it knows, as
-    /// MSBuild follows imports, wildcards and Exists conditions and reads
-    /// files by property functions. Its inputs then say what is staged for
-    /// it, as any action's do, and may be more than it reads: the whole
-    /// repository (Input.repository), what it is handed, what a fetch left,
-    /// what Arrange writes. What it is kept by is what was seen of it
-    /// touching that, as it began to: each file it read, by its content,
-    /// its kind and whether it may be run; each name it looked for that was
-    /// not there; each directory it listed, by the names in it, an empty one
-    /// among them; and each link, by where it leads. A change to anything
-    /// else it was given is not a change to it. A directory it listed is kept
-    /// by the name and the kind (a file, a directory, a link) of each thing
-    /// in it. What sees it is the worker's
-    /// own file system beneath its root, and the worker writes what it saw,
-    /// into the result it keeps under the action's exact key;
-    /// the confiner, which runs the command, sees nothing of it. An
-    /// observation that does not hold at least the command's program and
-    /// the directory it ran in is not believed.
-    ///
-    /// It is sent only to workers that see what it touches: its platform
-    /// holds a property that only such workers serve (observe, with the
-    /// version of what records it), which is part of what the action is. A
-    /// grid with no such worker refuses the first such action it is asked to
-    /// run, as it refuses any action of a platform no worker serves; the
-    /// build then refuses the action by name, and never runs it unobserved.
-    ///
-    /// A build looks for an observed action first as it looks for any,
-    /// then among what was seen of actions of the same command (as the
-    /// grid holds it: its arguments, environment, directory and outputs),
-    /// platform, instance and recorder, in its own instance and in each
-    /// instance it reads: each held to what would be staged for it now, a
-    /// dozen at most. What indexes them by that holds only the exact keys of
-    /// results, and what was seen is read only from a result a worker wrote
-    /// under its exact key: nothing a client can write is believed, so the
-    /// index lives where only the grid's workers write (not the asset
-    /// service, which any daemon may push to). Two writers of the index at
-    /// once lose an entry at worst, never make a wrong one. What another
-    /// instance kept is used only where the build's own instance holds its
-    /// files, as for any action. An action a release builds fresh is looked for in
-    /// neither way. What it reads outside its root, the system's, is the
-    /// command's and the platform's, as for any action; the tools the
-    /// repository pins are installed beneath its root, and so are seen.
-    ///
-    /// Unset, an action is kept by all it is given, as before. An
-    /// evaluation is always observed. A fetch, a shared fetch, a program
-    /// and what publishes may not be observed, and are refused by name: a
-    /// fetch reaches the network, which is no file, and a program and what
-    /// publishes do not run on a worker. A test given services runs beside
-    /// its services where nothing is recorded, so one that says it is
-    /// observed is run unobserved there: kept by all it is given, as one
-    /// that is not observed is. A check may be observed; its fix
-    /// runs where the daemon is, and is not.
-    #[prost(bool, tag = "16")]
-    pub observed: bool,
     /// Refusal says the plugin knows the action is the project's and cannot
     /// serve it, and why, as a call's failure says why (a canonical code, a
     /// message, the ErrorInfo of its reason in the plugin's domain and one
@@ -849,8 +911,18 @@ pub struct Action {
     /// for: one refusal fails the action refused, not the analysis of every
     /// project. A refused test runs no test, and the run that fails it is a
     /// build that failed, not tests that failed.
-    #[prost(message, optional, tag = "17")]
+    #[prost(message, optional, tag = "16")]
     pub refusal: ::core::option::Option<super::super::super::google::rpc::Status>,
+    /// Exports are what other actions and projects depend on of this action
+    /// by name (ExportRef), before what they hold is known: a directory its
+    /// tool fills with whatever files it chooses, or the files its tool
+    /// reports it made. An export is never guessed from the command's
+    /// words: its path is one the plugin's command sets (an --outDir it
+    /// passes) or the repository declares (an option its entity sets), or
+    /// its files are the ones the tool's own report names. Only a build and
+    /// a package export. Each is named once in its project.
+    #[prost(message, repeated, tag = "17")]
+    pub exports: ::prost::alloc::vec::Vec<Export>,
     /// Kind is what the action is to a build, and is required: the host
     /// refuses an action that says none. What only one kind of action says,
     /// it says in its kind.
@@ -919,14 +991,59 @@ pub struct Test {
     /// action that may not run leaves nothing another can count on.
     #[prost(bool, tag = "1")]
     pub idle_without_inputs: bool,
-    /// Idle_exit_codes are the exit codes with which the test's tool says
-    /// it ran no test: pytest's 5, where it collected none. A run that ends
-    /// with one ends as idle, which fails nothing, and a test run whose
-    /// every test ended so ends NO_TESTS_FOUND, as Bazel's of no tests
-    /// does. The plugin says them, as its tool defines them; the repository
-    /// does not. Zero, a run that passed, is refused.
-    #[prost(int32, repeated, tag = "2")]
-    pub idle_exit_codes: ::prost::alloc::vec::Vec<i32>,
+    /// Report is where the test's runner writes its own report of the run:
+    /// a JUnit XML file, or `go test -json` on its standard output. Set, the
+    /// runner's report, and not its exit code alone, says whether tests
+    /// ran: the plugin reads it (Report) into a TestResult. Unset, the test
+    /// passes or fails by its exit code alone, and a run that passed is
+    /// taken to have run tests.
+    #[prost(message, optional, tag = "2")]
+    pub report: ::core::option::Option<TestReport>,
+}
+/// TestReport is where a test's runner reports the run, and how it ends a
+/// run of no tests.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct TestReport {
+    /// Source is where the report is: a file the runner writes, or its
+    /// standard output (ResultSource). A file is cleared before the command
+    /// runs, so a report in the checkout, or one another action left, is
+    /// never taken for this run's. The report is at most 16 MiB (16777216
+    /// bytes): a larger one fails the test, saying so, and nothing is cut.
+    #[prost(message, optional, tag = "1")]
+    pub source: ::core::option::Option<ResultSource>,
+    /// No_tests_exit_code is the exit code with which the runner ends a
+    /// run in which it ran no test, where it ends so whatever it is told,
+    /// as pytest ends 5 when it collected none; 0, unset, where it ends such
+    /// a run 0 (jest --passWithNoTests). It is not the word that no test
+    /// ran, the report is: it only lets the grid keep such a run as it keeps
+    /// one that passed (the confiner ends it 0 and records the code), and
+    /// the run is idle only where its report is complete and says it ran
+    /// none. A run that ends by it with a report that says otherwise
+    /// fails. Otherwise it is 1 to 255, and a test that says one leaves
+    /// nothing.
+    #[prost(int32, tag = "2")]
+    pub no_tests_exit_code: i32,
+}
+/// TestResult is what a test's runner said of a run, as its plugin read
+/// it from the runner's own report (Report).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct TestResult {
+    /// Executed is how many tests ran to an outcome, passed or failed, as
+    /// the runner counts them: a test it skipped did not run. A complete run
+    /// that executed none ends idle, which fails nothing, and a test run
+    /// whose every test ended so ends NO_TESTS_FOUND, as Bazel's does.
+    #[prost(uint64, tag = "1")]
+    pub executed: u64,
+    /// Complete says the runner finished the run it was asked for and said
+    /// so: the report is whole, closed and readable to its end; it gives
+    /// every test it names an outcome; and it records no error outside a
+    /// test, such as a file that could not be collected, a setup of the
+    /// whole run that failed, or a run that was interrupted. A run whose
+    /// report is not complete fails though it ended 0: a runner that stopped
+    /// part way, or a reporter that crashed, never passes. Whether the tests
+    /// that ran passed is still the exit code's to say.
+    #[prost(bool, tag = "2")]
+    pub complete: bool,
 }
 /// Check is the kind of an action that checks the source and writes
 /// nothing: it fails on what it finds, by its exit code or by the
@@ -1106,10 +1223,10 @@ pub struct Publish {
 /// (Plan).
 ///
 /// It runs on the grid as any action does, confined and with no network,
-/// and is always observed (Action.observed): it is given the whole of its
-/// repository (Input.repository), which it must name, and what a fetch
-/// or a shared fetch of the repository left (Input.output names it),
-/// which runs before it; and it is kept by what it was seen to read of
+/// and is observed as every such action is (Action): it is given the
+/// whole of its repository (Input.repository), which it must name, and
+/// what a fetch or a shared fetch of the repository left (Input.output
+/// names it), which runs before it; and it is kept by what it was seen to read of
 /// them, so it runs again only where that changed.
 ///
 /// It may also be given what its project is handed by a provider whose
@@ -1151,17 +1268,19 @@ pub struct Publish {
 /// RuntimeIdentifier, declares one evaluation for each platform it is
 /// told (Context.platforms), each a piece of its own.
 ///
-/// What it leaves is one file for its own project, and one for each
-/// project it covers: each an output, beneath its project and not in its
-/// home, that it is sure to leave. A tool that prints what it says, as
-/// MSBuild prints what -getProperty and -getItem ask for, has it written
-/// to its file by its command; what it printed to its standard error is
-/// shown where it fails. Each project's Plan is given the files left for
-/// it alone, whole, in its request (EvaluationResult.content), at most 16
-/// MiB (16777216 bytes) of them in all. Where they hold more, the build
-/// fails, naming the project and how much was left for it; nothing is
-/// cut. Its tool says there what it made of the project, in whatever form
-/// the plugin reads.
+/// What it says of its own project is its result (Evaluate.result): a
+/// file it is sure to leave beneath its project, or what it printed to
+/// its standard output, byte for byte, as `go list -json` and `cargo
+/// metadata` print what they say. What it printed to its standard error
+/// is shown where it fails, and is never part of its result. What it says
+/// of each other project it covers is a file (Coverage.output). Each
+/// project's Plan is given what was left for it alone, whole, in its
+/// request (EvaluationResult.content), at most 16 MiB (16777216 bytes) of
+/// it in all. The host knows each one's size from the digest the grid
+/// keeps it by, and brings none of it where they hold more: the build
+/// then fails, naming the project and how much was left for it, and
+/// nothing is cut. Its tool says there what it made of the project, in
+/// whatever form the plugin reads.
 ///
 /// What it leaves names paths beneath the one root every action runs at
 /// (Context.root), so it is the same wherever it runs; Plan is told that
@@ -1183,6 +1302,12 @@ pub struct Evaluate {
     /// here, and its Plan is given each one's file for it.
     #[prost(message, repeated, tag = "1")]
     pub covers: ::prost::alloc::vec::Vec<Coverage>,
+    /// Result is where it says what its own project is made of: a file it
+    /// leaves, or its standard output (ResultSource). It is required. A file
+    /// named here is none of the evaluation's outputs, which are the files
+    /// it leaves for the projects it covers, and nothing but Plan reads it.
+    #[prost(message, optional, tag = "2")]
+    pub result: ::core::option::Option<ResultSource>,
 }
 /// Coverage is a project an evaluation covers, and the file it leaves for
 /// that project.
@@ -1197,12 +1322,46 @@ pub struct Coverage {
     #[prost(string, tag = "2")]
     pub output: ::prost::alloc::string::String,
 }
+/// ResultSource is where an action's tool says what its plugin reads: a
+/// file the command writes, or what it prints. One must be set.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ResultSource {
+    /// Source is the one place.
+    #[prost(oneof = "result_source::Source", tags = "1, 2")]
+    pub source: ::core::option::Option<result_source::Source>,
+}
+/// Nested message and enum types in `ResultSource`.
+pub mod result_source {
+    /// Source is the one place.
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum Source {
+        /// File is a file the command writes, relative to the action's
+        /// project, written plainly and never in its home ("~/"). The host
+        /// asks the grid for it as it asks for an output. The worker's
+        /// confiner removes whatever is there before the command runs, and
+        /// runs nothing where it cannot, so only this run's file is read; an
+        /// action given anything at it is refused. It is a place the action
+        /// leaves, which no action is given as source, and nothing but its
+        /// plugin reads it.
+        #[prost(string, tag = "1")]
+        File(::prost::alloc::string::String),
+        /// Stdout is what the command printed to its standard output, byte
+        /// for byte, as the grid keeps it: never what it printed to standard
+        /// error, and nothing of the confiner's own.
+        #[prost(message, tag = "2")]
+        Stdout(super::StandardOutput),
+    }
+}
+/// StandardOutput selects a command's standard output (ResultSource). It
+/// says nothing more.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct StandardOutput {}
 /// Input is one selection of files an action reads. A kind must be set.
 /// Input sets may contain only source patterns and other input sets.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct Input {
     /// Kind distinguishes source selection from produced files and dependencies.
-    #[prost(oneof = "input::Kind", tags = "1, 2, 3, 4, 5")]
+    #[prost(oneof = "input::Kind", tags = "1, 2, 3, 4, 5, 6")]
     pub kind: ::core::option::Option<input::Kind>,
 }
 /// Nested message and enum types in `Input`.
@@ -1219,7 +1378,8 @@ pub mod input {
         #[prost(string, tag = "2")]
         InputSet(::prost::alloc::string::String),
         /// Output names a declared output of this plugin's own project, or an
-        /// action for all its outputs, including a shared fetch by its whole name.
+        /// action for all its outputs and exports, including a shared fetch by
+        /// its whole name.
         /// There is no leading colon. The name must resolve uniquely; ambiguous,
         /// missing and outputless producers are refused. An exact output keeps
         /// its declared path, including ~/ for an output in the action's home.
@@ -1232,10 +1392,16 @@ pub mod input {
         Dependency(super::DependencyInput),
         /// Repository selects the whole of the action's repository, every file
         /// with its content, but what no action may read as source: see
-        /// WholeRepository. Only an observed action (Action.observed) is given
-        /// it, and only by its own inputs: an input set never holds it.
+        /// WholeRepository. An action that reaches no network may be given it,
+        /// which is kept by what its tool reads of it (Action); a fetch and a
+        /// shared fetch are not. Only an action's own inputs give it: an input
+        /// set never holds it.
         #[prost(message, tag = "5")]
         Repository(super::WholeRepository),
+        /// Export names an export of an action of this plugin's own project
+        /// (Action.exports): what the export holds, each file at its path.
+        #[prost(message, tag = "6")]
+        Export(super::ExportRef),
     }
 }
 /// WholeRepository is every file of the action's repository, with its
@@ -1243,12 +1409,14 @@ pub mod input {
 /// sees the repository: what the repository's own ignore file
 /// (.frontseatignore) names is none of it. Left out are the repository's
 /// .frontseat, every place an action of the repository declares it leaves
-/// (Action.outputs) and every generated region (GeneratedSource): an
-/// action's result is read as what that action left, never from the
-/// checkout. Nothing of the repository's version control is given: a
+/// (its outputs, its exports' paths, the directories its reported exports
+/// are within, and every file a ResultSource names) and every generated
+/// region (GeneratedSource): an action's result is read as what that
+/// action left, never from the checkout. Nothing of the repository's version control is given: a
 /// tool that reads its version from it is given none, and is told the
-/// version where its command names it (Action.versioned). An observed
-/// action is kept only by what its tool reads of it.
+/// version where its command names it (Action.versioned). An action is
+/// kept only by what its tool reads of it, but a test given services,
+/// which is kept by all of it (Action).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct WholeRepository {}
 /// DependencyInput selects project requirements and places their workspace
@@ -1382,9 +1550,9 @@ pub struct PlanResponse {
     /// Actions are more of the project's actions, held to what an action is
     /// as those Analyze declares are, and named in the same way: they may
     /// name the project's input sets and its other actions, as Analyze's
-    /// may. A plugin whose tool reads what only it knows declares them
-    /// observed (Action.observed), given the whole repository. One of a name
-    /// the project has already, a shared fetch and what publishes are
+    /// may. Each that reaches no network is observed (Action), so one whose
+    /// tool reads what only it knows is given the whole repository. One of a
+    /// name the project has already, a shared fetch and what publishes are
     /// refused. A further evaluation is run, and Plan asked again (see Plan).
     ///
     /// An input or an output is a path relative to the project, as for any
@@ -1392,24 +1560,64 @@ pub struct PlanResponse {
     /// left, is refused.
     #[prost(message, repeated, tag = "1")]
     pub actions: ::prost::alloc::vec::Vec<Action>,
+    /// Planned_interface says what becomes of what the project provides and
+    /// needs, and is required: an answer that says neither keep nor replace
+    /// is refused.
+    #[prost(message, optional, tag = "2")]
+    pub planned_interface: ::core::option::Option<PlannedInterface>,
+}
+/// PlannedInterface is what a Plan does with a project's interface: keeps
+/// what Analyze said, or replaces it whole. One must be set.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct PlannedInterface {
+    /// Choice is keep or replace.
+    #[prost(oneof = "planned_interface::Choice", tags = "1, 2")]
+    pub choice: ::core::option::Option<planned_interface::Choice>,
+}
+/// Nested message and enum types in `PlannedInterface`.
+pub mod planned_interface {
+    /// Choice is keep or replace.
+    #[derive(Clone, PartialEq, ::prost::Oneof)]
+    pub enum Choice {
+        /// Keep keeps what Analyze said the project provides and needs, as
+        /// Analyze said it, held as it was: for an evaluation asked something
+        /// else, where Analyze's answer is already the tool's, as a go.mod's
+        /// requirements are where Go is asked which programs a module has for
+        /// a platform.
+        #[prost(message, tag = "1")]
+        Keep(super::KeepInterface),
+        /// Replace is the whole of what the project provides and needs, as
+        /// the tool resolved it, in place of what Analyze said, none of which
+        /// is taken.
+        #[prost(message, tag = "2")]
+        Replace(super::ProjectInterface),
+    }
+}
+/// KeepInterface keeps what Analyze said of a project's interface. It
+/// says nothing more.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct KeepInterface {}
+/// ProjectInterface is what a project provides and needs, as a Plan
+/// replaces it.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ProjectInterface {
     /// Requires are the whole of what the project needs, of the world and
     /// of other projects of the workspace, as the tool resolved it, through
     /// other projects too, each with where the ecosystem's own files say so
-    /// (Requirement.origin): none says it needs nothing, and nothing Analyze
-    /// said of it is taken. Where the tool resolved a coordinate a sibling
-    /// provides from outside, it says so (Requirement.outside), and the
-    /// build follows the tool.
-    #[prost(message, repeated, tag = "2")]
+    /// (Requirement.origin): none says it needs nothing. Where the tool
+    /// resolved a coordinate a sibling provides from outside, it says so
+    /// (Requirement.outside), and the build follows the tool.
+    #[prost(message, repeated, tag = "1")]
     pub requires: ::prost::alloc::vec::Vec<Requirement>,
     /// Provides are the whole of what the project provides, as the tool
     /// says it: a Maven module's coordinate, whose group and version its
     /// parent may give. Each is held as Analyze's are, and names the
     /// project's own actions, Plan's among them. None says it provides
-    /// nothing, and nothing Analyze said of it is taken.
-    #[prost(message, repeated, tag = "3")]
+    /// nothing.
+    #[prost(message, repeated, tag = "2")]
     pub provides: ::prost::alloc::vec::Vec<Provision>,
 }
-/// ReportRequest asks what a check found.
+/// ReportRequest asks a plugin to read what an action's tool reported.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ReportRequest {
     /// Context is what holds where the project is: its options and tools.
@@ -1418,24 +1626,87 @@ pub struct ReportRequest {
     /// Root is the project's directory, relative to the repository.
     #[prost(string, tag = "2")]
     pub root: ::prost::alloc::string::String,
-    /// Action is the check's name.
+    /// Action is the action's name.
     #[prost(string, tag = "3")]
     pub action: ::prost::alloc::string::String,
+    /// Of is what is asked about. One is set.
+    #[prost(oneof = "report_request::Of", tags = "4, 5, 6")]
+    pub of: ::core::option::Option<report_request::Of>,
+}
+/// Nested message and enum types in `ReportRequest`.
+pub mod report_request {
+    /// Of is what is asked about. One is set.
+    #[derive(Clone, PartialEq, Eq, Hash, ::prost::Oneof)]
+    pub enum Of {
+        /// Check is a check that ended, for what it found.
+        #[prost(message, tag = "4")]
+        Check(super::CheckRun),
+        /// Test is a test whose runner reports the run (Test.report), for
+        /// whether tests ran.
+        #[prost(message, tag = "5")]
+        Test(super::TestRun),
+        /// Export is an export its tool reports (Export.reported), for its
+        /// files.
+        #[prost(message, tag = "6")]
+        Export(super::ExportRun),
+    }
+}
+/// CheckRun is how a check ended and what it printed.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CheckRun {
     /// Exit_code is how it ended.
-    #[prost(int32, tag = "4")]
+    #[prost(int32, tag = "1")]
     pub exit_code: i32,
     /// Stdout is what it printed, cut to its first MiB at a line's end.
-    #[prost(bytes = "vec", tag = "5")]
+    #[prost(bytes = "vec", tag = "2")]
     pub stdout: ::prost::alloc::vec::Vec<u8>,
     /// Stderr is what it printed to standard error, cut to its first MiB
     /// at a line's end.
-    #[prost(bytes = "vec", tag = "6")]
+    #[prost(bytes = "vec", tag = "3")]
     pub stderr: ::prost::alloc::vec::Vec<u8>,
 }
-/// ReportResponse is what a check found.
+/// TestRun is how a test's runner ended and its report of the run.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct TestRun {
+    /// Exit_code is how the runner ended: 0, or its code for a run of no
+    /// tests (TestReport.no_tests_exit_code). A run that ended otherwise
+    /// failed, and is not asked about.
+    #[prost(int32, tag = "1")]
+    pub exit_code: i32,
+    /// Report is the runner's report, whole.
+    #[prost(message, optional, tag = "2")]
+    pub report: ::core::option::Option<ToolReport>,
+}
+/// ExportRun is an export a tool reports, and its report.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ExportRun {
+    /// Export is the export's name (Export.name).
+    #[prost(string, tag = "1")]
+    pub export: ::prost::alloc::string::String,
+    /// Report is the tool's report, whole.
+    #[prost(message, optional, tag = "2")]
+    pub report: ::core::option::Option<ToolReport>,
+}
+/// ToolReport is a report a tool wrote, whole, with its digest.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ToolReport {
+    /// Sha256 is the hex sha256 of the report: the digest the grid keeps it
+    /// by. The host keeps the answer by it, so a request with the same
+    /// digest is answered from what it kept.
+    #[prost(string, tag = "1")]
+    pub sha256: ::prost::alloc::string::String,
+    /// Size is how many bytes it holds, at most 16 MiB (16777216).
+    #[prost(uint64, tag = "2")]
+    pub size: u64,
+    /// Content is the report, whole: it is never cut.
+    #[prost(bytes = "vec", tag = "3")]
+    pub content: ::prost::alloc::vec::Vec<u8>,
+}
+/// ReportResponse is what the plugin read: the part the request asked
+/// about, and no other. An answer with another part is refused.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ReportResponse {
-    /// Diagnostics are the findings: each with a rule id the plugin
+    /// Diagnostics are a check's findings: each with a rule id the plugin
     /// qualifies, "go/vet", and a location relative to the repository, the
     /// repository left empty for the host to bind. At most 10,000; more is
     /// refused.
@@ -1443,6 +1714,15 @@ pub struct ReportResponse {
     pub diagnostics: ::prost::alloc::vec::Vec<
         super::super::r#type::v1alpha1::Diagnostic,
     >,
+    /// Test is what a test's runner said of the run. It is required where a
+    /// test is asked about.
+    #[prost(message, optional, tag = "2")]
+    pub test: ::core::option::Option<TestResult>,
+    /// Exported are the files of a reported export, each a path relative to
+    /// the action's project beneath the export's directory
+    /// (ReportedExport.within), in the order the tool reported them.
+    #[prost(string, repeated, tag = "3")]
+    pub exported: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// Command is a command line.
 #[derive(Clone, PartialEq, ::prost::Message)]

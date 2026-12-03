@@ -23,7 +23,7 @@ var installed = &pluginv1.Coordinate{Ecosystem: "javascript-install", Name: "web
 func observedAction(name string, arguments ...string) *pluginv1.Action {
 	return &pluginv1.Action{Name: name, Command: &pluginv1.Command{Arguments: arguments},
 		Inputs: []*pluginv1.Input{{Kind: &pluginv1.Input_Repository{Repository: &pluginv1.WholeRepository{}}}, pluginhost.DependencyInput(installed, "{root}")},
-		Tools:  []string{"node"}, Observed: true}
+		Tools:  []string{"node"}}
 }
 
 // asBuild is an observed action that builds, leaving outputs.
@@ -35,8 +35,7 @@ func asBuild(action *pluginv1.Action, outputs ...*pluginv1.Output) *pluginv1.Act
 
 // asEvaluation is an action that evaluates its project, leaving file.
 func asEvaluation(action *pluginv1.Action, file string) *pluginv1.Action {
-	action.Kind = &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{}}
-	action.Outputs = []*pluginv1.Output{{Path: file}}
+	action.Kind = &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Result: &pluginv1.ResultSource{Source: &pluginv1.ResultSource_File{File: file}}}}
 	return action
 }
 
@@ -57,7 +56,7 @@ func installedFixture(name, kind string, source, absent, malformed files, reads 
 		names = append(names, action.GetName())
 	}
 	return conformance.Fixture{
-		Name: name, ABI: 31, Description: &pluginv1.DescribeResponse{Name: name, Interests: []string{"**/package.json", "!**/node_modules/**", "!**/testdata/**"}},
+		Name: name, ABI: 32, Description: &pluginv1.DescribeResponse{Name: name, Interests: []string{"**/package.json", "!**/node_modules/**", "!**/testdata/**"}},
 		Source: source, Absent: absent, Malformed: malformed, ErrorCode: "INVALID_JSON",
 		Analyze: &pluginv1.AnalyzeRequest{Context: context, Roots: []string{"app"}},
 		Projects: []*pluginv1.Project{{Root: "app", Name: "web", Kind: kind, Manifest: "app/package.json", AlwaysArranged: true,

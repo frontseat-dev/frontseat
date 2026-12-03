@@ -1169,6 +1169,7 @@ func analyze(ctx context.Context, view repositoryView, plugin *pluginhost.Plugin
 // project is planned, and it is always observed.
 func admit(found graph.Project, project *pluginv1.Project, generatesSources bool, context *pluginv1.Context, out *Evaluation) error {
 	name, repository := found.Plugin, found.Repository
+	project = pluginhost.Lowered(project)
 	sets := map[string][]*pluginv1.Input{}
 	declaredSets := map[string]*pluginv1.InputSet{}
 	for _, set := range project.GetInputSets() {
@@ -1297,17 +1298,12 @@ func admit(found graph.Project, project *pluginv1.Project, generatesSources bool
 			Declared:       declared,
 			Context:        context,
 		}
-		// Only an observed action, an evaluation among them, may be
-		// given the whole repository: what it is given of it is known
-		// once every action of the repository is (givenWhole).
-		if (declared.GetObserved() || declared.GetEvaluate() != nil) && pluginhost.WholeRepositoryOf(declared) != nil {
+		// What an action given the whole repository is given of it is
+		// known once every action of the repository is (givenWhole).
+		if pluginhost.WholeRepositoryOf(declared) != nil {
 			out.planningState().wholeIn[repository] = true
 		}
 		if declared.GetEvaluate() != nil {
-			if !declared.GetObserved() {
-				action.Declared = proto.CloneOf(declared)
-				action.Declared.Observed = true
-			}
 			out.Evaluations = append(out.Evaluations, action)
 			continue
 		}

@@ -11,8 +11,8 @@ func wholeRepository() *pluginv1.Input {
 	return &pluginv1.Input{Kind: &pluginv1.Input_Repository{Repository: &pluginv1.WholeRepository{}}}
 }
 
-// evaluationProject is a project with a fetch of its lock, an observed
-// compile given the whole repository and an evaluation given the whole
+// evaluationProject is a project with a fetch of its lock, a compile
+// given the whole repository and an evaluation given the whole
 // repository and what the fetch left, as change leaves the evaluation
 // and more the project.
 func evaluationProject(change func(evaluation *pluginv1.Action), more ...func(*pluginv1.Project)) *pluginv1.Project {
@@ -20,9 +20,8 @@ func evaluationProject(change func(evaluation *pluginv1.Action), more ...func(*p
 		Name:    "evaluate",
 		Command: &pluginv1.Command{Arguments: []string{"dotnet", "msbuild", "app.csproj", "-getItem:Compile", "-getResultOutputFile:obj/evaluation.json"}},
 		Inputs:  []*pluginv1.Input{wholeRepository(), {Kind: &pluginv1.Input_Output{Output: "fetch"}}},
-		Outputs: []*pluginv1.Output{{Path: "obj/evaluation.json"}},
 		Tools:   []string{"dotnet"},
-		Kind:    &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{}},
+		Kind:    &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Result: resultFile("obj/evaluation.json")}},
 	}
 	change(evaluation)
 	project := &pluginv1.Project{
@@ -30,7 +29,7 @@ func evaluationProject(change func(evaluation *pluginv1.Action), more ...func(*p
 		Requires: []*pluginv1.Requirement{{Coordinate: &pluginv1.Coordinate{Ecosystem: "nuget", Name: "Lib"}, Origin: &pluginv1.Origin{Path: "app/app.csproj", Line: 1}}},
 		Actions: []*pluginv1.Action{
 			{Name: "fetch", Command: &pluginv1.Command{Arguments: []string{"dotnet", "restore", "--locked-mode"}}, Inputs: []*pluginv1.Input{SourceInput("app.csproj"), SourceInput("packages.lock.json")}, Outputs: []*pluginv1.Output{{Path: "~/.nuget/packages/"}}, Kind: &pluginv1.Action_Fetch{Fetch: &pluginv1.Fetch{}}},
-			{Name: "compile", Observed: true, Command: &pluginv1.Command{Arguments: []string{"dotnet", "build"}}, Inputs: []*pluginv1.Input{wholeRepository()}, Outputs: []*pluginv1.Output{{Path: "bin/"}}, Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}}},
+			{Name: "compile", Command: &pluginv1.Command{Arguments: []string{"dotnet", "build"}}, Inputs: []*pluginv1.Input{wholeRepository()}, Outputs: []*pluginv1.Output{{Path: "bin/"}}, Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}}},
 			evaluation,
 		},
 	}
@@ -43,15 +42,13 @@ func evaluationProject(change func(evaluation *pluginv1.Action), more ...func(*p
 // An evaluation is given the whole repository, what a fetch left and
 // what one coordinate its project requires hands, and nothing else of
 // what actions leave: what it reads must be there before the workspace
-// is planned. Only an
-// observed action is given the whole repository, and a fetch reads its
-// lock and what restoring reads, never the whole repository. An
-// evaluation leaves one file for its own project, beneath it, that it is
-// sure to leave, or what it prints, and is given no version; it may
-// cover other projects, each once and with a file of its own, and never
-// its own project. The controls are the evaluation as a plugin for
-// MSBuild declares it, one of what it prints, and one handed what one
-// coordinate names.
+// is planned. A fetch reads its lock and what restoring reads, never the
+// whole repository. An evaluation says where its result is, a file
+// beneath its project that is none of its outputs or what it prints, and
+// is given no version; it may cover other projects, each once and with a
+// file of its own, and never its own project. The controls are the
+// evaluation as a plugin for MSBuild declares it, one of what it prints,
+// and one handed what one coordinate names.
 func TestAnEvaluationIsHeldToWhatAnEvaluationIs(t *testing.T) {
 	analysis := func(change func(*pluginv1.Action), more ...func(*pluginv1.Project)) *pluginv1.AnalyzeResponse {
 		return &pluginv1.AnalyzeResponse{Analyses: []*pluginv1.Analysis{{Root: "app", Projects: []*pluginv1.Project{evaluationProject(change, more...)}}}}
@@ -59,7 +56,7 @@ func TestAnEvaluationIsHeldToWhatAnEvaluationIs(t *testing.T) {
 	plain := func(*pluginv1.Action) {}
 	covers := func(coverage ...*pluginv1.Coverage) func(*pluginv1.Action) {
 		return func(a *pluginv1.Action) {
-			a.Kind = &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Covers: coverage}}
+			a.Kind = &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Result: resultFile("obj/evaluation.json"), Covers: coverage}}
 		}
 	}
 	for name, c := range map[string]struct {
@@ -69,9 +66,6 @@ func TestAnEvaluationIsHeldToWhatAnEvaluationIs(t *testing.T) {
 		"a fetch given the whole repository": {func(p *pluginv1.Project) {
 			p.Actions[0].Inputs = []*pluginv1.Input{wholeRepository()}
 		}, `the action fetch is given the whole repository: a fetch reads its lock and what restoring from it reads`},
-		"the whole repository given an action that is not observed": {func(p *pluginv1.Project) {
-			p.Actions[1].Observed = false
-		}, `the action compile is given the whole repository and is not observed`},
 	} {
 		refusedAs(t, name, CheckAnalysis("dotnet", []string{"app"}, analysis(plain, c.project)), c.says)
 	}
@@ -90,11 +84,19 @@ func TestAnEvaluationIsHeldToWhatAnEvaluationIs(t *testing.T) {
 		"not given the repository": {func(a *pluginv1.Action) {
 			a.Inputs = []*pluginv1.Input{SourceInput("app.csproj"), {Kind: &pluginv1.Input_Output{Output: "fetch"}}}
 		}, `the evaluation evaluate is not given the whole repository: a tool that evaluates a project reads wherever its files lead`},
-		"nothing left": {func(a *pluginv1.Action) { a.Outputs = nil }, `the evaluation evaluate leaves nothing for its project`},
-		"a directory":  {func(a *pluginv1.Action) { a.Outputs = []*pluginv1.Output{{Path: "obj/"}} }, `the evaluation evaluate leaves the directory "obj/": it leaves files`},
-		"in its home": {func(a *pluginv1.Action) { a.Outputs = []*pluginv1.Output{{Path: "~/evaluation.json"}} },
-			`the evaluation evaluate leaves "~/evaluation.json" in its home: it leaves files beneath its project`},
-		"what it may not leave": {func(a *pluginv1.Action) { a.Outputs[0].Optional = true }, `the evaluation evaluate may not leave "obj/evaluation.json"`},
+		"no result": {func(a *pluginv1.Action) { a.GetEvaluate().Result = nil }, `the evaluation evaluate says nowhere its result is: a file it writes, or its standard output`},
+		"a result that is a directory": {func(a *pluginv1.Action) { a.GetEvaluate().Result = resultFile("obj/") },
+			`the evaluation evaluate's result says "obj/", which is not a plain file beneath the project`},
+		"a result in its home": {func(a *pluginv1.Action) { a.GetEvaluate().Result = resultFile("~/evaluation.json") },
+			`the evaluation evaluate's result says "~/evaluation.json", which is not a plain file beneath the project`},
+		"its result as an output": {func(a *pluginv1.Action) { a.Outputs = []*pluginv1.Output{{Path: "obj/evaluation.json"}} },
+			`the evaluation evaluate leaves "obj/evaluation.json", which is its result: its result is none of its outputs`},
+		"an output for no project it covers": {func(a *pluginv1.Action) { a.Outputs = []*pluginv1.Output{{Path: "obj/other.json"}} },
+			`the evaluation evaluate leaves "obj/other.json", which is for no project it covers: what it says of its own project is its result`},
+		"a directory": {func(a *pluginv1.Action) { a.Outputs = []*pluginv1.Output{{Path: "obj/"}} }, `the evaluation evaluate leaves the directory "obj/": it leaves files`},
+		"in its home": {func(a *pluginv1.Action) { a.Outputs = []*pluginv1.Output{{Path: "~/lib.json"}} },
+			`the evaluation evaluate leaves "~/lib.json" in its home: it leaves files beneath its project`},
+		"what it may not leave": {func(a *pluginv1.Action) { a.Outputs = []*pluginv1.Output{{Path: "obj/lib.json", Optional: true}} }, `the evaluation evaluate may not leave "obj/lib.json"`},
 		"what a compile left": {func(a *pluginv1.Action) {
 			a.Inputs = append(a.Inputs, &pluginv1.Input{Kind: &pluginv1.Input_Output{Output: "compile"}})
 		}, `the evaluation evaluate reads what compile leaves: an evaluation is given the repository and what a fetch left`},
@@ -116,7 +118,14 @@ func TestAnEvaluationIsHeldToWhatAnEvaluationIs(t *testing.T) {
 		change func(*pluginv1.Action)
 		more   []func(*pluginv1.Project)
 	}{
-		"the control: an evaluation that leaves a file": {change: func(*pluginv1.Action) {}},
+		"the control: an evaluation whose result is a file": {change: func(*pluginv1.Action) {}},
+		"the control: an evaluation whose result is what it prints": {change: func(a *pluginv1.Action) {
+			a.GetEvaluate().Result = &pluginv1.ResultSource{Source: &pluginv1.ResultSource_Stdout{Stdout: &pluginv1.StandardOutput{}}}
+		}},
+		"the control: an evaluation that covers a project with a file of its own": {change: func(a *pluginv1.Action) {
+			a.Outputs = []*pluginv1.Output{{Path: "obj/lib.json"}}
+			a.GetEvaluate().Covers = []*pluginv1.Coverage{{Root: "lib", Output: "obj/lib.json"}}
+		}},
 		"the control: an evaluation handed what one coordinate its project requires names": {change: func(a *pluginv1.Action) {
 			a.Inputs = append(a.Inputs, DependencyInput(installation, "{root}"))
 		}, more: []func(*pluginv1.Project){requiring}},
@@ -127,14 +136,14 @@ func TestAnEvaluationIsHeldToWhatAnEvaluationIs(t *testing.T) {
 	}
 }
 
-// An action that is kept by what it is seen to read runs on a worker
-// that sees what it touches, and reads only files: a fetch and a shared
-// fetch reach the network, and a program and what publishes run where
-// the daemon is; each that says it is observed is refused by name. The
-// control is an observed compile.
-func TestOnlyAnActionThatReadsFilesOnAWorkerIsObserved(t *testing.T) {
-	observed := func(name string, kind func(*pluginv1.Action)) *pluginv1.Action {
-		action := &pluginv1.Action{Name: name, Observed: true, Command: &pluginv1.Command{Arguments: []string{"tool"}}, Outputs: []*pluginv1.Output{{Path: "out/x"}}}
+// An action given the whole repository is kept by what its worker sees
+// it read, and reads only files there: a fetch and a shared fetch reach
+// the network, and a program and what publishes run where the daemon
+// is; each given the whole repository is refused by name, and so is an
+// action given it twice. The control is a compile given it.
+func TestOnlyAnActionThatReadsFilesOnAWorkerIsGivenTheWholeRepository(t *testing.T) {
+	given := func(name string, kind func(*pluginv1.Action)) *pluginv1.Action {
+		action := &pluginv1.Action{Name: name, Inputs: []*pluginv1.Input{wholeRepository()}, Command: &pluginv1.Command{Arguments: []string{"tool"}}, Outputs: []*pluginv1.Output{{Path: "out/x"}}}
 		kind(action)
 		return action
 	}
@@ -145,23 +154,29 @@ func TestOnlyAnActionThatReadsFilesOnAWorkerIsObserved(t *testing.T) {
 		action *pluginv1.Action
 		says   string
 	}{
-		"a fetch": {observed("fetch", func(a *pluginv1.Action) { a.Kind = &pluginv1.Action_Fetch{Fetch: &pluginv1.Fetch{}} }),
-			`the action fetch is observed, and is a fetch: the network is no file`},
-		"a shared fetch": {observed("fetch/x", func(a *pluginv1.Action) {
-			a.Kind = &pluginv1.Action_SharedFetch{SharedFetch: &pluginv1.SharedFetch{}}
-		}), `the action fetch/x is observed, and is a shared fetch: the network is no file`},
-		"a program": {observed("run/app", func(a *pluginv1.Action) {
+		"a fetch": {given("fetch", func(a *pluginv1.Action) { a.Kind = &pluginv1.Action_Fetch{Fetch: &pluginv1.Fetch{}} }),
+			`the action fetch is given the whole repository: a fetch reads its lock and what restoring from it reads`},
+		"a program": {given("run/app", func(a *pluginv1.Action) {
 			a.Outputs = nil
 			a.Kind = &pluginv1.Action_Program{Program: &pluginv1.Program{}}
-		}), `the action run/app is observed, and is a program to run: it runs where the daemon is`},
-		"what publishes": {observed("publish", func(a *pluginv1.Action) {
+		}), `the action run/app is given the whole repository, and is a program to run: it runs where the daemon is`},
+		"what publishes": {given("publish", func(a *pluginv1.Action) {
 			a.Outputs = nil
 			a.Kind = &pluginv1.Action_Publish{Publish: &pluginv1.Publish{}}
-		}), `the action publish is observed, and publishes: it runs where the daemon is`},
+		}), `the action publish is given the whole repository, and publishes: it runs where the daemon is`},
+		"given twice": {given("compile", func(a *pluginv1.Action) {
+			a.Kind = &pluginv1.Action_Build{Build: &pluginv1.Build{}}
+			a.Inputs = append(a.Inputs, wholeRepository())
+		}), `the action compile is given the whole repository twice`},
 	} {
 		refusedAs(t, name, CheckAnalysis("dotnet", []string{"app"}, analysis(c.action)), c.says)
 	}
-	if err := CheckAnalysis("dotnet", []string{"app"}, analysis(observed("compile", func(a *pluginv1.Action) { a.Kind = &pluginv1.Action_Build{Build: &pluginv1.Build{}} }))); err != nil {
-		t.Errorf("the control: an observed compile was refused: %v", err)
+	if err := CheckAnalysis("dotnet", []string{"app"}, analysis(given("compile", func(a *pluginv1.Action) { a.Kind = &pluginv1.Action_Build{Build: &pluginv1.Build{}} }))); err != nil {
+		t.Errorf("the control: a compile given the whole repository was refused: %v", err)
 	}
+}
+
+// resultFile is a result source of a file beneath the project.
+func resultFile(at string) *pluginv1.ResultSource {
+	return &pluginv1.ResultSource{Source: &pluginv1.ResultSource_File{File: at}}
 }
