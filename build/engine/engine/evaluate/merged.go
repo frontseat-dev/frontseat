@@ -146,18 +146,26 @@ func merged(out *Evaluation) error {
 	for i := range out.Generated {
 		rename(&out.Generated[i].Producer)
 	}
+	declared := declaredBy(out.Actions)
 	for _, k := range order {
 		group := groups[k]
 		if len(group) < 2 {
 			continue
 		}
 		one := &out.Actions[group[0]]
+		exporting := exportersOf(one.Repository, out.Actions)
+		places := guarded(*one, exporting)
 		one.Declared = proto.CloneOf(one.Declared)
 		for _, other := range group[1:] {
+			places = append(places, guarded(out.Actions[other], exporting)...)
 			if err := merge(one, out.Actions[other]); err != nil {
 				return err
 			}
 		}
+		// What any of them selected is the one's: each group holds
+		// nothing at a place any of them guards or is handed, whoever's
+		// group it was.
+		filter(one, append(places, handedPlaces(*one, declared)...), nil)
 	}
 	kept := out.Actions[:0]
 	for i, action := range out.Actions {

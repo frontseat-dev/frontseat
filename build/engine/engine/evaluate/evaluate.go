@@ -836,14 +836,9 @@ func handFrom(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 		}
 	}
 	// What each action that may provide an artifact declared, by its
-	// label and by each it answers to (merged).
-	declared := make(map[model.Label]*pluginv1.Action, len(out.Actions))
-	for _, action := range out.Actions {
-		declared[action.Label] = action.Declared
-		for _, as := range action.Also {
-			declared[as] = action.Declared
-		}
-	}
+	// label: hand runs before merged, so no action answers to another's
+	// label yet.
+	declared := declaredBy(out.Actions)
 	// Actions of a project that were handed the same things are arranged
 	// together: the plugin is asked once for them.
 	type arranging struct {
@@ -878,7 +873,6 @@ func handFrom(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 			continue
 		}
 		var handed []*pluginv1.Handoff
-		var guarded []string
 		selections, err := selectedHandoffs(inGraph, project, dependencies)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", action.Label, err)
@@ -899,7 +893,6 @@ func handFrom(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 				artifacts = append(artifacts, plan.Read{From: from, Repository: each.From.Repository, ProjectRoot: each.From.Root, Output: produced.Output, Optional: produced.Optional})
 				if pluginhost.ExportAt(declared[from], produced.Output) != nil {
 					exported = append(exported, path.Clean(produced.Output))
-					guarded = append(guarded, path.Join(action.ProjectRoot, into, produced.Output))
 				}
 			}
 			// What it is handed of the provider's source holds nothing
@@ -915,7 +908,7 @@ func handFrom(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 			})
 			handed = append(handed, &pluginv1.Handoff{Coordinate: wire.Coordinate(each.Provide.Coordinate), Into: into})
 		}
-		withoutHanded(at(i), guarded)
+		filter(at(i), handedPlaces(*at(i), declared), nil)
 		// A project with nothing handed is left as it is, unless its
 		// plugin asks to arrange it for every run: its tool needs files
 		// written for the workspace the project is in, which may hold
