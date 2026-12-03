@@ -157,7 +157,19 @@ fn hidden(path: &str) -> bool {
 /// `pattern.Closed` says.
 fn closed(path: &str) -> bool {
     path.split('/')
-        .any(|part| part.eq_ignore_ascii_case(".git") || part.eq_ignore_ascii_case(".frontseat"))
+        .any(|part| folds(part, ".git") || folds(part, ".frontseat"))
+}
+
+/// Whether a part is a name of ".git" or ".frontseat" under Unicode's
+/// simple case folding, as Go's `strings.EqualFold` says: of the letters
+/// of those names, "s" folds with "ſ" (U+017F) besides its capital, and
+/// every other with its capital alone.
+fn folds(part: &str, name: &str) -> bool {
+    part.chars().count() == name.len()
+        && part
+            .chars()
+            .zip(name.chars())
+            .all(|(c, n)| c.eq_ignore_ascii_case(&n) || (n == 's' && c == '\u{17F}'))
 }
 
 /// Whether a pattern is written in the language the plugin contract
@@ -555,14 +567,16 @@ mod tests {
 
     /// A file system that ignores case takes ".GIT" for ".git", which
     /// the shared table cannot hold, its files being written on one: what
-    /// is so spelled is closed as well. ".github", whose name only begins
-    /// so, is the control.
+    /// is so spelled is closed as well, in Unicode's simple folding as Go's
+    /// is (".frontſeat"). ".github", whose name only begins so, and ".gıt",
+    /// which folds to no ".git", are the controls.
     #[test]
     fn what_is_closed_is_closed_in_any_case() {
         for (file, pattern) in [
             (".GIT/config", ".GIT/**"),
             (".Git/config", ".Git/config"),
             (".FRONTSEAT/home/.npmrc", ".FRONTSEAT/**"),
+            (".frontſeat/home/.npmrc", ".frontſeat/**"),
         ] {
             assert!(
                 !listed("", file, &[pattern]),
@@ -570,6 +584,7 @@ mod tests {
             );
         }
         assert!(listed("", ".github/ci.yml", &[".github/**"]));
+        assert!(listed("", ".gıt/config", &[".gıt/**"]));
     }
 
     #[derive(serde::Deserialize)]
