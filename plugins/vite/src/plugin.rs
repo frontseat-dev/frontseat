@@ -217,15 +217,16 @@ const SHELL: [char; 7] = ['|', '&', ';', '<', '>', '`', '\n'];
 
 const HELP: &str = "Write scripts.test as one vitest command, and keep what runs around it in Vitest's setup files.";
 
-/// A package that depends on Vite itself and holds a Vite configuration
-/// file is evaluated, Vite loading its configuration to say where it
-/// writes, and compiled by its build, where the build runs Vite, else by
-/// `vite build`, as its Plan says (`plan`); one with an `index.html` and
-/// no configuration, or whose build runs Vite and that holds neither, is
-/// compiled so into `dist/`, where Vite writes it, or where its build's
-/// `--outDir` says; one that depends on Vitest itself
-/// and whose test script is a vitest command is tested by that script,
-/// as npm runs it, once and in CI. Each runs what the package's
+/// The actions of a package. One that depends on Vite itself and holds a
+/// Vite configuration file is evaluated, Vite loading its configuration
+/// to say where it writes, and compiled by its build, where the build runs
+/// Vite, else by `vite build`, as its Plan says (`plan`). One with an
+/// `index.html` and no configuration is compiled so into `dist/`, where
+/// Vite writes it, or where its build's `--outDir` says. One whose build
+/// runs Vite and that holds neither has its compile refused by name, as
+/// has one whose build gives Vite what is not read. One that depends on
+/// Vitest itself and whose test script is a vitest command is tested by
+/// that script, as npm runs it, once and in CI. Each runs what the package's
 /// installation holds. A Vite configuration is a program, which may read
 /// and load anything, and Vite and Vitest read what it leads them to:
 /// each action is given the whole repository and the installation, and
@@ -240,23 +241,24 @@ fn actions(repo: &Repository, root: &str, package: &Package) -> Result<Vec<Actio
         Vec::new()
     };
     let manifest = join(root, "package.json");
-    // A build that runs Vite is read whatever files are there, so that
-    // what it gives Vite is followed or refused as it is beside them: the
-    // compile alone is refused, and the package's tests are run.
-    let mut refused = false;
-    // What is not served of it refuses the compile; anything else that
-    // fails (a manifest that cannot be read) fails the analysis.
+    // A build that runs Vite is read whatever files are there. What of it
+    // is not served refuses the compile alone, and the package's tests are
+    // run; anything else that fails (a manifest that cannot be read)
+    // fails the analysis.
+    let refuse = |why: Error| {
+        Action::refused(
+            kinds::COMPILE,
+            ActionKind::Build(Default::default()),
+            VITE.name,
+            why,
+        )
+    };
+    let mut refused = None;
     let build = if package.depends_on("vite") {
         match vite_build(repo, root, package) {
             Ok(build) => build,
             Err(why) if why.code == Code::Unimplemented => {
-                refused = true;
-                actions.push(Action::refused(
-                    kinds::COMPILE,
-                    ActionKind::Build(Default::default()),
-                    VITE.name,
-                    why,
-                ));
+                refused = Some(why);
                 None
             }
             Err(failed) => return Err(failed),
@@ -264,8 +266,19 @@ fn actions(repo: &Repository, root: &str, package: &Package) -> Result<Vec<Actio
     } else {
         None
     };
-    if refused {
-        // Nothing of the build is evaluated or compiled.
+    // Where the package holds neither a configuration nor an index.html,
+    // Vite builds nothing in its directory: the build runs it elsewhere
+    // (`cd site && vite build`), which is not read.
+    if refused.is_none() && found.is_empty() && build.is_some() {
+        refused = Some(javascript::not_served(
+            "build-arguments",
+            &manifest,
+            "the build script runs Vite, and the package holds neither a Vite configuration nor an index.html: what Vite builds, and where, is what only running the build says",
+            BUILD_HELP,
+        ));
+    }
+    if let Some(why) = refused {
+        actions.push(refuse(why));
     } else if found.iter().any(|file| !file.ends_with("index.html")) {
         // Whether the build runs Vite, and the mode it gives it.
         let declared: Vec<String> = match &build {
@@ -280,10 +293,9 @@ fn actions(repo: &Repository, root: &str, package: &Package) -> Result<Vec<Actio
             (RESOLVE, &declared),
             package,
         ));
-    } else if !found.is_empty() || build.is_some() {
-        // An index.html and no configuration, or a build that runs Vite
-        // where Vite finds neither: compiled into dist/, where Vite
-        // writes, and fails as the build does where Vite finds nothing.
+    } else if !found.is_empty() {
+        // An index.html and no configuration: compiled into dist/, where
+        // Vite writes it.
         let build = build.map(|(build, _)| build);
         let given = build
             .as_ref()
@@ -690,14 +702,16 @@ mod tests {
     }
 
     /// A package of Vite whose build runs Vite and that holds neither a
-    /// configuration Vite finds of itself nor an `index.html` is read as
-    /// one that does: a build that names its configuration is refused by
-    /// name, and one that names none is compiled by that build, which
-    /// fails as `npm run build` does where Vite finds nothing to build.
-    /// The controls: the same package whose build does not run Vite, and
-    /// one that does not depend on Vite, are given nothing.
+    /// configuration Vite finds of itself nor an `index.html` has its
+    /// compile refused by name, and nothing declared of where Vite
+    /// writes: Vite builds nothing in the package's own directory, so
+    /// the build runs it elsewhere (`cd site && vite build`) or with what
+    /// it gives it (`--config`). The package's tests are run. The
+    /// controls: the same build beside an `index.html` is compiled into
+    /// `dist/`, and a build that does not run Vite, or a package that
+    /// does not depend on Vite, is given nothing.
     #[test]
-    fn a_build_that_runs_vite_with_no_file_vite_finds_is_read_all_the_same() {
+    fn a_build_that_runs_vite_where_vite_finds_nothing_has_its_compile_refused() {
         let plugin = TestPlugin::new(crate::served());
         let bare = |build: &str, dependencies: &str| {
             package(&format!(
@@ -745,7 +759,17 @@ mod tests {
                 ("test".to_string(), None)
             ]
         );
-        let compiled = actions(bare("vite build", VITE));
+        for build in ["vite build", "cd site && vite build"] {
+            assert_eq!(
+                refused(bare(build, VITE)),
+                [(
+                    "compile".to_string(),
+                    Some("build-arguments-not-served".to_string())
+                )],
+                "{build}"
+            );
+        }
+        let compiled = actions(bare("vite build", VITE).with("app/index.html", "<html></html>"));
         assert_eq!(compiled.len(), 1, "{compiled:?}");
         assert_eq!(
             compiled[0].command.as_ref().unwrap().arguments,
@@ -778,7 +802,11 @@ mod tests {
                 &["app"],
             )
             .refused("invalid-json");
-        assert_eq!(actions(yarn("{}")).len(), 1);
+        let compiled = actions(yarn("{}").with("app/index.html", "<html></html>"));
+        assert!(
+            compiled.len() == 1 && compiled[0].refusal.is_none(),
+            "{compiled:?}"
+        );
     }
 
     /// The mode the build gives `vite build` is the mode the evaluation
