@@ -81,10 +81,10 @@ func TestAModuleIsTheFileCargoSaysItMade(t *testing.T) {
 		laid = append(laid, each.built+" -> "+filepath.ToSlash(each.laid))
 	}
 	want := []string{
-		"/elsewhere/target/wasm32-wasip1/release/frontseat_plugin_go.wasm -> plugins/go/target/wasm32-wasip1/release/frontseat_plugin_go.wasm",
-		"/elsewhere/target/wasm32-wasip1/release/as_cargo_says.wasm -> plugins/odd/target/wasm32-wasip1/release/as_cargo_says.wasm",
-		"/elsewhere/target/wasm32-wasip1/release/examples/options.wasm -> sdk/plugin/target/wasm32-wasip1/release/examples/options.wasm",
-		"/elsewhere/target/wasm32-wasip1/release/examples/runtime_inputs.wasm -> sdk/plugin/target/wasm32-wasip1/release/examples/runtime_inputs.wasm",
+		"/elsewhere/target/wasm32-wasip1/release/frontseat_plugin_go.wasm -> plugins/go/.frontseat-cargo/wasm32-wasip1/release/frontseat_plugin_go.wasm",
+		"/elsewhere/target/wasm32-wasip1/release/as_cargo_says.wasm -> plugins/odd/.frontseat-cargo/wasm32-wasip1/release/as_cargo_says.wasm",
+		"/elsewhere/target/wasm32-wasip1/release/examples/options.wasm -> sdk/plugin/.frontseat-cargo/wasm32-wasip1/release/examples/options.wasm",
+		"/elsewhere/target/wasm32-wasip1/release/examples/runtime_inputs.wasm -> sdk/plugin/.frontseat-cargo/wasm32-wasip1/release/examples/runtime_inputs.wasm",
 	}
 	if !slices.Equal(laid, want) {
 		t.Fatalf("laid out\n%s\nwant\n%s", strings.Join(laid, "\n"), strings.Join(want, "\n"))

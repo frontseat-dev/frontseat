@@ -23,7 +23,7 @@ const Artifacts = "FRONTSEAT_TEST_ARTIFACTS"
 
 // Released is where a crate leaves what it builds for wasm, beneath its
 // own directory: where its module sits in the layout.
-const Released = "target/wasm32-wasip1/release"
+const Released = ".frontseat-cargo/wasm32-wasip1/release"
 
 // Plugin returns the module of the plugin named, e.g. "go": the one
 // module its crate left. What the crate calls it is the crate's to say.

@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use frontseat_plugin::prelude::*;
-use frontseat_plugin::repository::{beneath, join};
+use frontseat_plugin::repository::{beneath, join, up_from};
 use serde::Deserialize;
 
 use crate::actions::{self, Built, Download, Fetched, Runner};
@@ -167,16 +167,11 @@ fn outside(manifest: &str, path: &str) -> Error {
 
 /// A path relative to a project's directory, for an input of its action:
 /// beneath it as it is, above it by "../".
-fn from_project(root: &str, path: &str) -> String {
+fn from_project(root: &str, path: &str) -> Result<String, Error> {
     if let Some(rest) = beneath(root, path) {
-        return rest.to_string();
+        return Ok(rest.to_string());
     }
-    let depth = if root.is_empty() {
-        0
-    } else {
-        root.split('/').count()
-    };
-    format!("{}{path}", "../".repeat(depth))
+    Ok(format!("{}{path}", up_from(root)?))
 }
 
 fn graph_of<'a>(
@@ -405,7 +400,10 @@ fn restored(
             // The project's own sources are what NuGet reads where it runs:
             // its configuration, credentials and mappings among them.
             sources: (group != 0).then_some(feeds),
-            inputs: inputs.iter().map(|path| from_project(root, path)).collect(),
+            inputs: inputs
+                .iter()
+                .map(|path| from_project(root, path))
+                .collect::<Result<_, _>>()?,
         });
     }
     Ok(restored)

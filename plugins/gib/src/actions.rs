@@ -39,8 +39,8 @@ fn reads_later_digests(crane: &str) -> bool {
 
 /// The pulled base, from the image's directory, as crane writes it and
 /// gib reads it: each of them is told a path, and neither reads `~`.
-fn pulled(root: &str) -> String {
-    format!("{}/{PULLED}", home_from(root))
+fn pulled(root: &str) -> Result<String, Error> {
+    Ok(format!("{}/{PULLED}", home_from(root)?))
 }
 
 /// What a file another action leaves is required by: its path from the
@@ -144,7 +144,7 @@ pub(crate) fn image(
             )
             .at_line(&manifest, *line));
         }
-        let pulled = pulled(root);
+        let pulled = pulled(root)?;
         arguments.extend(["--from".into(), format!("tar://{pulled}")]);
         actions.push(
             Action::new(
