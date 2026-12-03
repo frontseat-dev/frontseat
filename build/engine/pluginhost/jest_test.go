@@ -8,6 +8,7 @@ import (
 	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
 	"github.com/frontseat-dev/frontseat/testsupport/testbudget"
 	"github.com/frontseat-dev/frontseat/testsupport/testmodule"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"strings"
 	"testing"
 	"time"
@@ -39,15 +40,30 @@ func TestJestKeepsInvocationSemanticsAndRequiresItsOwnInstallation(t *testing.T)
 		t.Fatal(err)
 	}
 	plugin := conformance.Load(t, module)
-	// A script that is more than jest is valid and not run yet: its test
-	// alone is refused, and the analysis answered.
-	var answer pluginv1.AnalyzeResponse
-	more := files{"app/package.json": strings.Replace(npmPackage, `"test":"jest"`, `"test":"jest --passWithNoTests"`, 1)}
-	if _, err := plugin.Call(t.Context(), more, "Analyze", &pluginv1.AnalyzeRequest{Roots: []string{"app"}, Context: jestContext()}, &answer); err != nil {
-		t.Fatalf("a test script that is more than jest refused the analysis: %v", err)
-	}
-	if test := answer.GetAnalyses()[0].GetProjects()[0].GetActions()[0]; test.GetRefusal() == nil || test.GetTest() == nil {
-		t.Fatalf("a test script that is more than jest is not its test refused: %v", test)
+	// A test script other than jest is valid and not run yet: its test
+	// alone is refused, by name, and the analysis answered. The control
+	// is the script jest, whose test is run.
+	for script, reason := range map[string]string{
+		`"test":"jest"`:                   "",
+		`"test":"jest --passWithNoTests"`: "TEST_SCRIPT_NOT_SERVED",
+		`"test":"vitest"`:                 "TEST_SCRIPT_NOT_SERVED",
+	} {
+		var answer pluginv1.AnalyzeResponse
+		s := files{"app/package.json": strings.Replace(npmPackage, `"test":"jest"`, script, 1)}
+		if _, err := plugin.Call(t.Context(), s, "Analyze", &pluginv1.AnalyzeRequest{Roots: []string{"app"}, Context: jestContext()}, &answer); err != nil {
+			t.Fatalf("%s refused the analysis: %v", script, err)
+		}
+		test := answer.GetAnalyses()[0].GetProjects()[0].GetActions()[0]
+		said := ""
+		for _, detail := range test.GetRefusal().GetDetails() {
+			var info errdetails.ErrorInfo
+			if detail.UnmarshalTo(&info) == nil {
+				said = info.GetReason()
+			}
+		}
+		if test.GetTest() == nil || said != reason || (reason == "") != (test.GetCommand() != nil) {
+			t.Fatalf("%s: the test is refused by %q, want %q: %v", script, said, reason, test)
+		}
 	}
 	// A hook beside it is valid and not run yet, refused as not served.
 	for name, refused := range map[string]struct{ from, to, reason string }{

@@ -41,22 +41,17 @@ impl Plugin for JestPlugin {
                 "Jest workspace installations are not run yet",
             ));
         }
-        // A package with no test script has no test for Jest to run.
-        // Nor has one whose test script names no jest as a word, as a
-        // script that runs a tool names it (`Build::runs`): another runner's.
-        let Some(script) = package
-            .scripts
-            .get("test")
-            .filter(|script| script.split_whitespace().any(|word| word == "jest"))
-        else {
-            return Ok(Analysis::default());
-        };
         let name = package.install_name(root);
         let installation = frontseat_plugin::javascript::installation(&name);
-        // A test script that is more than jest is valid, and its test
-        // alone is refused: a build that asks for no test of the package
-        // runs.
-        let test = if script == "jest" {
+        // A package that depends on Jest is a suite. Its test is run where
+        // its test script is what the plugin runs, `jest`; any other, or
+        // none, refuses the test alone: a build that asks for no test of
+        // the package runs.
+        let test = if package
+            .scripts
+            .get("test")
+            .is_some_and(|script| script == "jest")
+        {
             package.unhooked(&manifest, "test", HELP)?;
             let script = package.script(&manifest, "test", &["--ci"])?;
             Action::new(TEST, Command::new(script))
@@ -75,7 +70,7 @@ impl Plugin for JestPlugin {
                 not_served(
                     "test-script",
                     &manifest,
-                    "scripts.test is not jest alone; a script that is more is not run yet",
+                    "scripts.test is not jest: a test script that is anything else, or none, is not run yet",
                 ),
             )
         };
@@ -177,51 +172,51 @@ mod tests {
             .refused("invalid-option");
     }
 
-    /// A test script that is not jest alone (`jest --ci`, which is valid)
-    /// refuses the test of the package by name, and nothing else: the
-    /// analysis is answered, its one action refused, so a build that
-    /// asks for no test of it runs. The control is the script `jest`,
-    /// whose test is a command.
+    /// A package that depends on Jest directly is a suite, and its test is
+    /// run where its test script is `jest`, what the plugin runs. Any
+    /// other test script (`jest --ci`, another runner, Jest started
+    /// otherwise, a script of other scripts) or none refuses the test
+    /// alone, by name, and nothing else: the analysis is answered, so a
+    /// build that asks for no test of it runs. The control is the script
+    /// `jest`, whose test is a command.
     #[test]
-    fn a_test_script_the_plugin_does_not_run_refuses_the_test_alone() {
+    fn a_suite_whose_test_script_is_not_jest_has_its_test_refused_alone() {
         let plugin = TestPlugin::new(crate::served());
         let context = plugin.context(Profile::Development);
         let test = |package: String| {
             let host = TestHost::new(Files::new().with("app/package.json", package));
             let projects = plugin.analyze(&host, &context, &["app"]).projects();
-            assert_eq!(projects.len(), 1);
+            assert_eq!(projects.len(), 1, "{projects:?}");
             let mut actions = projects.into_iter().next().unwrap().actions;
             assert_eq!(actions.len(), 1);
             actions.remove(0)
         };
-        let no_suite = |from: &str, to: &str| {
-            let host =
-                TestHost::new(Files::new().with("app/package.json", PACKAGE.replace(from, to)));
-            assert!(plugin
-                .analyze(&host, &context, &["app"])
-                .projects()
-                .is_empty());
-        };
-        // A package with no test script has nothing for Jest to run.
-        no_suite(r#""test":"jest""#, r#""test:unit":"jest""#);
         let control = test(PACKAGE.into());
         assert!(control.refusal.is_none() && control.command.is_some());
-        let refused = test(PACKAGE.replace(r#""test":"jest""#, r#""test":"jest --ci""#));
-        let refusal = refused.refusal.as_ref().expect("the test is refused");
-        let said = String::from_utf8_lossy(&refusal.details[0].value).into_owned();
-        assert!(
-            said.contains("TEST_SCRIPT_NOT_SERVED") && said.contains("jest.plugins.frontseat.dev"),
-            "{said}"
-        );
-        assert!(
-            refused.command.is_none()
-                && refused.inputs.is_empty()
-                && refused.outputs.is_empty()
-                && refused.tools.is_empty()
-        );
-        assert!(matches!(refused.kind, Some(ActionKind::Test(_))));
-        // A package that depends on Jest and tests with another runner has
-        // nothing for Jest to run either.
-        no_suite(r#""test":"jest""#, r#""test":"vitest""#);
+        for script in [
+            r#""test":"jest --ci""#,
+            r#""test":"vitest""#,
+            r#""test":"node node_modules/jest/bin/jest.js""#,
+            r#""test":"npm run test:unit","test:unit":"jest""#,
+            r#""test":"jest&&eslint .""#,
+            r#""test":"craco test""#,
+            r#""test:unit":"jest""#,
+        ] {
+            let refused = test(PACKAGE.replace(r#""test":"jest""#, script));
+            let refusal = refused.refusal.as_ref().expect("the test is refused");
+            let said = String::from_utf8_lossy(&refusal.details[0].value).into_owned();
+            assert!(
+                said.contains("TEST_SCRIPT_NOT_SERVED")
+                    && said.contains("jest.plugins.frontseat.dev"),
+                "{script}: {said}"
+            );
+            assert!(
+                refused.command.is_none()
+                    && refused.inputs.is_empty()
+                    && refused.outputs.is_empty()
+                    && refused.tools.is_empty()
+            );
+            assert!(matches!(refused.kind, Some(ActionKind::Test(_))));
+        }
     }
 }
