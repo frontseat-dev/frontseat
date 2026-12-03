@@ -144,10 +144,13 @@ func TestAUvResolveIsKeptByWhatItResolvesAlone(t *testing.T) {
 }
 
 // uv / A record that holds a backend older than the newest is what the
-// install builds with: hlib's build fails unless the hatchling that
-// builds it is the one the record holds. The control: the same build
-// without the record held below the newest fails, saying the hatchling
-// it was built with.
+// install builds with: hlib requires hatchling by no version, and its
+// build fails unless the hatchling that builds it is of 1.25, which is
+// the newest the record holds where the settings say nothing of
+// hatchling newer than 2024-10-01 (1.25.0; 1.26.0 was uploaded on
+// 2024-11-10). The control: the same build with nothing said of when,
+// whose record holds the newest, fails, saying the hatchling it was
+// built with.
 func TestAUvWorkspaceIsBuiltWithTheBackendItsRecordHolds(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
@@ -158,19 +161,42 @@ func TestAUvWorkspaceIsBuiltWithTheBackendItsRecordHolds(t *testing.T) {
 	// not of 1.25, saying which it is.
 	workspace.write("packages/hlib/hatch_build.py", "from hatchling.__about__ import __version__\nfrom hatchling.builders.hooks.plugin.interface import BuildHookInterface\n\n\nclass Held(BuildHookInterface):\n    def initialize(self, version, build_data):\n        if not __version__.startswith(\"1.25.\"):\n            raise SystemExit(f\"built with hatchling {__version__}\")\n")
 	manifest := "packages/hlib/pyproject.toml"
-	hooked := workspace.file(manifest) + "\n[tool.hatch.build.hooks.custom]\n"
-	workspace.write(manifest, strings.Replace(hooked, `requires = ["hatchling"]`, `requires = ["hatchling>=1.25,<1.26"]`, 1))
+	workspace.write(manifest, workspace.file(manifest)+"\n[tool.hatch.build.hooks.custom]\n")
+	root := workspace.file("pyproject.toml")
+	workspace.write("pyproject.toml", root+"\n[tool.uv]\nexclude-newer-package = { hatchling = \"2024-10-01T00:00:00Z\" }\n")
 	held := workspace.build(of(install))
 	spec.Expect(held.outcome()).To(Equal("SUCCESS"), "%s\n%s\n%s", held.diagnostics(), held.printed(resolve), held.printed(install))
-	spec.Expect(held.printed(resolve)).To(MatchRegexp(`(?m)^hatchling==1\.25\.`))
+	spec.Expect(held.printed(resolve)).To(MatchRegexp(`(?m)^hatchling==1\.25\.0 `))
 	spec.Expect(held.printed(install)).To(ContainSubstring("+ hlib==0.1.0"))
 
-	// The control: hatchling named by no version is the newest, which the
-	// hook refuses, saying it.
-	workspace.write(manifest, hooked)
+	// The control: nothing said of when, the record holds the newest
+	// hatchling, which the hook refuses, saying it.
+	workspace.write("pyproject.toml", root)
 	newest := workspace.build(of(install))
 	spec.Expect(newest.outcome()).To(Equal("BUILD_FAILURE"), newest.diagnostics())
+	spec.Expect(newest.printed(resolve)).NotTo(MatchRegexp(`(?m)^hatchling==1\.25\.`))
 	spec.Expect(newest.printed(install)).To(MatchRegexp(`built with hatchling 1\.(2[6-9]|[3-9]\d)\.`))
+}
+
+// uv / Every build is held to the build constraints the lock records,
+// where uv sync takes them, which uv records of the root's manifest
+// though a uv.toml is there: hlib's backend is resolved below 1.20, as the
+// root's build-constraint-dependencies says, and the install builds hlib
+// offline with it.
+func TestAUvWorkspacesBuildsAreHeldToTheConstraintsItsLockRecords(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	workspace := spec.uvWorkspace("uv: {}", "uv", "uv")
+	const resolve, install = "//:uv.fetch/build", "//:uv.install"
+	workspace.write("uv.toml", "# What uv reads in place of the manifest's [tool.uv].\n")
+	workspace.write("pyproject.toml", workspace.file("pyproject.toml")+"\n[tool.uv]\nbuild-constraint-dependencies = [\"hatchling<1.20\"]\n")
+	// What uv lock writes of it, after the members.
+	workspace.write("uv.lock", strings.Replace(workspace.file("uv.lock"), "    \"lib\",\n]\n", "    \"lib\",\n]\nbuild-constraints = [{ name = \"hatchling\", specifier = \"<1.20\" }]\n", 1))
+	built := workspace.build(of(install))
+	spec.Expect(built.outcome()).To(Equal("SUCCESS"), "%s\n%s\n%s", built.diagnostics(), built.printed(resolve), built.printed(install))
+	spec.Expect(built.printed(resolve)).To(MatchRegexp(`(?m)^hatchling==1\.1\d\.`))
+	spec.Expect(built.printed(install)).To(ContainSubstring("+ hlib==0.1.0"))
 }
 
 // uv / A wheel beneath the workspace that a project depends on by path is
