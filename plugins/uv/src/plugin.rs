@@ -359,7 +359,6 @@ mod tests {
                 "uv",
                 "pip",
                 "compile",
-                "--no-config",
                 "--default-index=https://pypi.org/simple",
                 "--python",
                 "python",
@@ -373,7 +372,7 @@ mod tests {
                 "setuptools>=40.8.0"
             ]
         );
-        assert!(resolve.inputs.is_empty());
+        assert_eq!(sources(resolve), ["pyproject.toml", ".python-version"]);
         assert_eq!(
             resolve.outputs,
             [Output::required(".frontseat-uv/build.txt")]
@@ -387,7 +386,6 @@ mod tests {
                 "uv",
                 "pip",
                 "install",
-                "--no-config",
                 "--default-index=https://pypi.org/simple",
                 "--python",
                 "python",
@@ -865,6 +863,43 @@ wheels = [
             arguments[given + 1..],
             ["hatch-fancy-pypi-readme", "hatchling<2", "hatchling>=1.27"]
         );
+        // What is no requirement, which the resolve would read as an
+        // option of its file or as more than one line, is refused by
+        // name; the control, a requirement after white space, as PEP 508
+        // allows one, is resolved.
+        for written in [
+            "--extra-index-url=https://example.invalid/simple",
+            "-r other.txt",
+            "six\n--find-links=x",
+        ] {
+            let requires = format!(
+                "\n[build-system]\nrequires = [{written:?}]\nbuild-backend = \"hatchling.build\"\n"
+            );
+            let refused = analyzed(
+                workspace().with("py/packages/lib/pyproject.toml", format!("{LIB}{requires}")),
+                &["py"],
+            )
+            .refused("invalid-manifest");
+            assert!(!refused.message.contains("example"), "{refused:?}");
+        }
+        analyzed(
+            workspace().with(
+                "py/packages/lib/pyproject.toml",
+                format!("{LIB}\n[build-system]\nrequires = [\" hatchling\"]\nbuild-backend = \"hatchling.build\"\n"),
+            ),
+            &["py"],
+        )
+        .answered();
+        // An index `uv pip` reads of `[tool.uv.pip]` is refused as one of
+        // `[tool.uv]` is.
+        analyzed(
+            workspace().with(
+                "py/pyproject.toml",
+                format!("{ROOT}\n[tool.uv.pip]\nextra-index-url = [\"https://example.invalid/simple\"]\n"),
+            ),
+            &["py"],
+        )
+        .refused("registry-not-served");
         // The control: a workspace of which uv builds no project resolves
         // nothing, and its fetch is the sync alone, reading no record.
         let virtual_ = workspace().with(

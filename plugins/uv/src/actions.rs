@@ -42,16 +42,10 @@ const SYNC: [&str; 7] = [
 const PYPI: &str = "--default-index=https://pypi.org/simple";
 
 /// How `uv pip` is run over build requirements: from PyPI alone, for the
-/// pinned Python, and reading no file of settings (`--no-config`), so that
-/// what it is told is all of it. The resolve prints the record as it
-/// writes it.
-const PIP: [&str; 5] = [
-    "--no-config",
-    PYPI,
-    "--python",
-    "python",
-    "--no-python-downloads",
-];
+/// pinned Python, reading the workspace's settings as the sync does
+/// (`exclude-newer` among them), so that the record is what the install
+/// may build with. The resolve prints the record as it writes it.
+const PIP: [&str; 4] = [PYPI, "--python", "python", "--no-python-downloads"];
 
 /// How the resolve starts `uv pip compile`, which reads requirements from
 /// a file alone: by the pinned Python, which writes the requirements given
@@ -158,7 +152,7 @@ pub(super) fn read(
     wheels: &[String],
     members: &[Member],
     beyond: &[String],
-) -> (Vec<Input>, Vec<Input>) {
+) -> Read {
     let mut fetched: Vec<String> = ["pyproject.toml", "uv.lock"]
         .into_iter()
         .map(String::from)
@@ -186,7 +180,24 @@ pub(super) fn read(
         }
     }
     let inputs = |read: Vec<String>| read.into_iter().map(Input::source).collect();
-    (inputs(fetched), inputs(installed))
+    // The resolve reads the settings uv reads where it runs: the
+    // workspace's manifest, and those beside it.
+    let settings = ["pyproject.toml".to_string()]
+        .into_iter()
+        .chain(present.iter().cloned())
+        .collect();
+    Read {
+        settings: inputs(settings),
+        fetched: inputs(fetched),
+        installed: inputs(installed),
+    }
+}
+
+/// What each action reads of the repository.
+pub(super) struct Read {
+    settings: Vec<Input>,
+    fetched: Vec<Input>,
+    installed: Vec<Input>,
 }
 
 /// How the install starts uv: by the Python `mise.toml` pins, which copies
@@ -206,7 +217,11 @@ os.execvp(sys.argv[1], sys.argv[1:] + ["--cache-dir", copy])
 "#;
 
 pub(super) fn of(
-    (fetched, installed): (Vec<Input>, Vec<Input>),
+    Read {
+        settings,
+        fetched,
+        installed,
+    }: Read,
     building: &[String],
     local: bool,
 ) -> Vec<Action> {
@@ -219,6 +234,7 @@ pub(super) fn of(
             Action::new(RESOLVE, resolve(building))
                 .tool("uv")
                 .tool("python")
+                .inputs(settings)
                 .output(Output::required(RECORD))
                 .fetch(),
         );

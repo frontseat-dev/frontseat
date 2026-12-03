@@ -157,7 +157,12 @@ const SETTINGS: [&str; 2] = ["cache-dir", "extra-build-variables"];
 /// requirements beside the backends, each of which a constraint then
 /// leaves at a version it allows.
 fn uv(settings: &Table, path: &str, building: &mut Vec<String>) -> Result<(), Error> {
-    if let Some(setting) = INDEXES.iter().find(|name| settings.contains_key(**name)) {
+    // What `uv pip` reads of `[tool.uv.pip]`, which the resolve and the
+    // fetch run, is held as the rest is.
+    let pip = settings.get("pip").and_then(Value::as_table);
+    if let Some(setting) = INDEXES.iter().find(|name| {
+        settings.contains_key(**name) || pip.is_some_and(|pip| pip.contains_key(**name))
+    }) {
         return Err(Error::not_served(
             "registry",
             format!("{setting} says where uv fetches from or how, which is not served: the fetch reaches PyPI alone"),
@@ -245,10 +250,27 @@ fn strings(value: &Value) -> impl Iterator<Item = &str> {
 }
 
 /// Refuses a requirement of an address (`name @ url`), which uv would
-/// fetch from where it names, as it builds and with no lock to check it.
+/// fetch from where it names, as it builds and with no lock to check it;
+/// and one that is no requirement, as PEP 508 begins one with its name's
+/// letter or digit, and that the resolve would read as an option of a
+/// requirements file (`--extra-index-url=…`) or as more than one line.
 fn direct<'a>(requirements: impl IntoIterator<Item = &'a str>, path: &str) -> Result<(), Error> {
+    let requirements: Vec<&str> = requirements.into_iter().collect();
+    if requirements.iter().any(|requirement| {
+        !requirement
+            .trim_start()
+            .starts_with(|c: char| c.is_ascii_alphanumeric())
+            || requirement.contains(['\n', '\r'])
+    }) {
+        return Err(Error::invalid(
+            "invalid-manifest",
+            path,
+            "a build requirement is no requirement: one begins with its name",
+            "Name each build requirement as PEP 508 writes one, its name first.",
+        ));
+    }
     if requirements
-        .into_iter()
+        .iter()
         .any(|requirement| requirement.contains('@'))
     {
         return Err(Error::not_served(
