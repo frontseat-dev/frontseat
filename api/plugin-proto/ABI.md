@@ -21,7 +21,7 @@ or host imports of its own.
 
 | Export | Signature | What it does |
 |---|---|---|
-| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 31. |
+| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 32. |
 | `frontseat_alloc` | `(size: i32) -> i32` | Returns the address of `size` bytes the host may write to. |
 | `frontseat_free` | `(ptr: i32, size: i32)` | Gives back what `frontseat_alloc` returned. |
 | `frontseat_call` | `(ptr: i32, size: i32) -> i64` | Takes a serialized `Call`, returns a serialized `Reply`. |
@@ -605,6 +605,15 @@ runs.
   The codes are the tool's, said by its plugin; zero is refused, and so
   is a code outside 1 to 255, which no process exits with, and a test
   that says them and says it leaves something.
+- **A test may say so by a marker** (`Test.idle_marker`): a file its tool
+  leaves where it ran no test, relative to its project as an output is,
+  as mojo-io leaves one where Maven ran no test of a module and keeps
+  Maven's own exit code. A run that ends 0 and leaves it ends idle, as for
+  an idle exit code; one that ends otherwise is what its code says,
+  whatever it left, and one that ends 0 without it passed. The host asks
+  the grid for it beside what the test leaves and hands it to no one. A
+  marker that is not a plain path beneath the project is refused, and so
+  is a test that names one and says it leaves something.
 - **Not served yet, and refused by name**: a `directory` said by a fix or
   by a program to run.
 

@@ -97,15 +97,29 @@ func TestATestThatExitsWithACodeOfNoTestRanNone(t *testing.T) {
 	test := func(codes ...int32) plan.Action {
 		return plan.Action{Declared: &pluginv1.Action{Name: "test", Kind: &pluginv1.Action_Test{Test: &pluginv1.Test{IdleExitCodes: codes}}}}
 	}
-	if !ranNone(test(5), 5) {
+	if _, none := ranNone(test(5), exec.Result{ExitCode: 5}); !none {
 		t.Error("pytest's 5 is a run of no test, and the test ran some")
 	}
 	for name, c := range map[string]struct {
 		action plan.Action
 		code   int
 	}{"another code": {test(5), 1}, "a pass": {test(5), 0}, "no code named": {test(), 5}} {
-		if ranNone(c.action, c.code) {
+		if _, none := ranNone(c.action, exec.Result{ExitCode: c.code}); none {
 			t.Errorf("%s: the test ran none", name)
 		}
+	}
+}
+
+// A test that ended 0 and left the marker its plugin names ran none,
+// and says which it left. The control: the same exit, the marker not
+// left, which is a run that passed.
+func TestATestThatLeftItsMarkerRanNone(t *testing.T) {
+	test := plan.Action{Declared: &pluginv1.Action{Name: "test", Kind: &pluginv1.Action_Test{Test: &pluginv1.Test{IdleMarker: "target/mojo-io/idle"}}}}
+	why, none := ranNone(test, exec.Result{Outputs: map[string]exec.Held{"target/mojo-io/idle": {}}})
+	if !none || why != "it ran no test: it left target/mojo-io/idle, which its plugin says is a run of none" {
+		t.Errorf("a test that left its marker: none %v, %q", none, why)
+	}
+	if _, none := ranNone(test, exec.Result{}); none {
+		t.Error("a test that ended 0 and left no marker ran none")
 	}
 }

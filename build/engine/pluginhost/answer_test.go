@@ -698,7 +698,14 @@ func TestTestsInPiecesAndWhereACommandRunsAreHeldToTheContract(t *testing.T) {
 		"a test that may run none and says it leaves something": {func(a *pluginv1.AnalyzeResponse) {
 			piece(a).GetTest().IdleExitCodes, piece(a).Outputs = []int32{5}, []*pluginv1.Output{{Path: "internal/ledger/report.txt"}}
 		}, "a run of no test leaves nothing"},
-		"one piece twice": {func(a *pluginv1.AnalyzeResponse) { piece(a).Name = "test/." }, "twice"},
+		"a test that may leave a marker and says it leaves something": {func(a *pluginv1.AnalyzeResponse) {
+			piece(a).GetTest().IdleMarker, piece(a).Outputs = "target/idle", []*pluginv1.Output{{Path: "internal/ledger/report.txt"}}
+		}, "a run of no test leaves nothing"},
+		"a marker above the project":    {func(a *pluginv1.AnalyzeResponse) { piece(a).GetTest().IdleMarker = "../idle" }, "not a plain path beneath the project"},
+		"a marker by its full path":     {func(a *pluginv1.AnalyzeResponse) { piece(a).GetTest().IdleMarker = "/tmp/idle" }, "not a plain path beneath the project"},
+		"a marker in the action's home": {func(a *pluginv1.AnalyzeResponse) { piece(a).GetTest().IdleMarker = "~/idle" }, "not a plain path beneath the project"},
+		"a marker that is a directory":  {func(a *pluginv1.AnalyzeResponse) { piece(a).GetTest().IdleMarker = "target/" }, "not a plain path beneath the project"},
+		"one piece twice":               {func(a *pluginv1.AnalyzeResponse) { piece(a).Name = "test/." }, "twice"},
 		"the whole of the tests beside pieces of them": {func(a *pluginv1.AnalyzeResponse) {
 			p := a.GetAnalyses()[0].GetProjects()[0]
 			p.Actions = append(p.Actions, &pluginv1.Action{Name: "test", Command: &pluginv1.Command{Arguments: []string{"go", "test"}}, Kind: &pluginv1.Action_Test{Test: &pluginv1.Test{}}})
@@ -740,6 +747,13 @@ func TestTestsInPiecesAndWhereACommandRunsAreHeldToTheContract(t *testing.T) {
 	}
 	if err := pluginhost.CheckAnalysis("go", roots, idle); err != nil {
 		t.Errorf("a test that has nothing to do without its program was refused: %v", err)
+	}
+	// The control for a marker of no test: a plain path beneath the
+	// project, by a test that leaves nothing.
+	marked := pieced()
+	piece(marked).GetTest().IdleMarker = "target/mojo-io/idle"
+	if err := pluginhost.CheckAnalysis("go", roots, marked); err != nil {
+		t.Errorf("a test that may leave a marker of no test was refused: %v", err)
 	}
 	// The control for a shard's name: a piece cut into two.
 	cut := pieced()

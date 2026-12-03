@@ -237,9 +237,16 @@ func (ing running) Run(ctx context.Context, action plan.Action, handed []schedul
 
 // ranNone reports whether a test's tool said, by how it exited, that it
 // ran no test: by a code its plugin says means so (Test.idle_exit_codes),
-// never zero.
-func ranNone(action plan.Action, code int) bool {
-	return code != 0 && slices.Contains(action.Declared.GetTest().GetIdleExitCodes(), int32(code))
+// never zero, or by ending zero and leaving the marker its plugin names
+// (Test.idle_marker); and why, in words.
+func ranNone(action plan.Action, done exec.Result) (why string, none bool) {
+	if done.ExitCode != 0 && slices.Contains(action.Declared.GetTest().GetIdleExitCodes(), int32(done.ExitCode)) {
+		return fmt.Sprintf("it ran no test: it ended %d, which its plugin says is a run of none", done.ExitCode), true
+	}
+	if stage.Marked(action, done) {
+		return "it ran no test: it left " + action.Declared.GetTest().GetIdleMarker() + ", which its plugin says is a run of none", true
+	}
+	return "", false
 }
 
 // nothingToDo reports whether an action that says it has nothing to do
@@ -596,6 +603,7 @@ func (runner Runner) run(ctx context.Context, events Events, snapshot *source.Sn
 	if err == nil && clash == "" && answered && action.IsCheck() && events.Report != nil {
 		diagnostics, err = events.Report(ctx, action, done.ExitCode, done.Stdout, done.Stderr)
 	}
+	idle, _ := ranNone(action, done)
 	provenance := buildv1.Provenance_PROVENANCE_UNSPECIFIED
 	switch {
 	case !answered:
@@ -637,10 +645,10 @@ func (runner Runner) run(ctx context.Context, events Events, snapshot *source.Sn
 		result.Outcome, result.Message = buildv1.Outcome_OUTCOME_ERRORED, err.Error()
 	case clash != "":
 		result.Outcome, result.Message = buildv1.Outcome_OUTCOME_FAILED, clash
-	case ranNone(action, done.ExitCode):
-		// The test's tool said it ran no test, by a code its plugin
-		// says means so: nothing to do, which fails nothing.
-		result.Outcome, result.Message = buildv1.Outcome_OUTCOME_IDLE, fmt.Sprintf("it ran no test: it ended %d, which its plugin says is a run of none", done.ExitCode)
+	case idle != "":
+		// The test's tool said it ran no test, by a code or a marker its
+		// plugin says means so: nothing to do, which fails nothing.
+		result.Outcome, result.Message = buildv1.Outcome_OUTCOME_IDLE, idle
 	case done.ExitCode != 0:
 		result.Outcome = buildv1.Outcome_OUTCOME_FAILED
 	case len(diagnostics) > 0:

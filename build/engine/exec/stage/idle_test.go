@@ -74,3 +74,49 @@ func TestATestEndedByTheCodeItsMarkSays(t *testing.T) {
 		}
 	}
 }
+
+// marking is a test, in a directory beneath its project, whose tool
+// leaves the marker given where it ran no test.
+func marking(marker string) plan.Action {
+	action := idling()
+	action.Declared.GetTest().IdleMarker = marker
+	return action
+}
+
+// A test whose tool may leave a marker of no test asks the grid for it,
+// from where its command runs, and tells its confiner no code. The
+// control: a test that names no marker asks for none.
+func TestATestThatMayLeaveAMarkerOfNoTestAsksForIt(t *testing.T) {
+	snapshot := sourcetest.Taken(t, nil)
+	spec, staged := confinedOf(t, snapshot, marking("target/mojo-io/idle"))
+	if len(spec.Idle) != 0 || !slices.Contains(staged.Outputs, "../target/mojo-io/idle") {
+		t.Errorf("a test that may leave a marker was told %v and asks for %v", spec.Idle, staged.Outputs)
+	}
+	if _, staged := confinedOf(t, snapshot, marking("")); slices.Contains(staged.Outputs, "../target/mojo-io/idle") {
+		t.Errorf("a test that names no marker asks for %v", staged.Outputs)
+	}
+}
+
+// A test that ended 0 and left its marker ran no test. The controls:
+// the same exit without the marker, which passed; the marker left by a
+// run that failed, which is what its code says; a directory where the
+// marker is; and a marker of a test that names none.
+func TestATestThatEndedZeroAndLeftItsMarkerRanNone(t *testing.T) {
+	left := map[string]exec.Held{"../target/mojo-io/idle": {}}
+	if !Marked(marking("target/mojo-io/idle"), exec.Result{Outputs: left}) {
+		t.Error("a test that ended 0 and left its marker ran some")
+	}
+	for name, c := range map[string]struct {
+		action plan.Action
+		done   exec.Result
+	}{
+		"no marker left":    {marking("target/mojo-io/idle"), exec.Result{}},
+		"a run that failed": {marking("target/mojo-io/idle"), exec.Result{ExitCode: 1, Outputs: left}},
+		"a directory":       {marking("target/mojo-io/idle"), exec.Result{Outputs: map[string]exec.Held{"../target/mojo-io/idle": {Directory: true}}}},
+		"no marker named":   {marking(""), exec.Result{Outputs: left}},
+	} {
+		if Marked(c.action, c.done) {
+			t.Errorf("%s: the test ran none", name)
+		}
+	}
+}

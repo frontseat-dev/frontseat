@@ -202,6 +202,20 @@ impl Action {
         test
     }
 
+    /// The same action, as a test whose tool leaves a file where it ran no
+    /// test, at this path relative to its project as an output is: a run
+    /// that ends 0 and leaves it ends idle, which fails nothing; one that
+    /// ends otherwise is what its code says. The host asks the grid for
+    /// it, and hands it to no one: it is no output of the action.
+    #[must_use]
+    pub fn idle_marker(self, path: &str) -> Self {
+        let mut test = self.test();
+        if let Some(ActionKind::Test(kind)) = test.kind.as_mut() {
+            kind.idle_marker = path.to_owned();
+        }
+        test
+    }
+
     /// The same action, as a fetch of what its project's lock names, with
     /// the ecosystem's own tool: the one kind of project action that
     /// reaches outside its sandbox.
@@ -458,6 +472,15 @@ mod tests {
                 .kind,
             Some(ActionKind::Test(Test {
                 idle_exit_codes: vec![5],
+                ..Default::default()
+            }))
+        );
+        assert_eq!(
+            Action::new("test", Command::new(["t"]))
+                .idle_marker("target/mojo-io/idle")
+                .kind,
+            Some(ActionKind::Test(Test {
+                idle_marker: "target/mojo-io/idle".to_owned(),
                 ..Default::default()
             }))
         );

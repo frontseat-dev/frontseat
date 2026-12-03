@@ -39,8 +39,15 @@ import (
 // told so through its confiner, which ends it 0 and says by which code at
 // confine.IdleMark, asked of the grid as one more output, so that the
 // grid keeps what it left as it keeps a run that passed (Ended).
+//
+// A test whose tool leaves a marker where it ran no test
+// (Test.idle_marker) asks the grid for it as one more output, which is
+// handed to no one (Marked).
 func Of(ctx context.Context, snapshot *source.Snapshot, action plan.Action, provisioner *tools.Provisioner, downloads download.Fetcher, left map[string]exec.Held) (staged exec.Action, err error) {
 	staged, err = of(ctx, snapshot, action, provisioner, downloads, left, false, nil)
+	if marker := action.Declared.GetTest().GetIdleMarker(); err == nil && marker != "" {
+		staged.Outputs = append(staged.Outputs, markerAsked(action, marker))
+	}
 	codes := action.Declared.GetTest().GetIdleExitCodes()
 	if err != nil || len(codes) == 0 {
 		return staged, err
@@ -73,6 +80,25 @@ func Ended(action plan.Action, done exec.Result) int {
 		}
 	}
 	return done.ExitCode
+}
+
+// Marked reports whether a test ran no test by the marker its plugin
+// names (Test.idle_marker): it ended 0 and left the marker, a file.
+func Marked(action plan.Action, done exec.Result) bool {
+	marker := action.Declared.GetTest().GetIdleMarker()
+	if marker == "" || done.ExitCode != 0 {
+		return false
+	}
+	held, there := done.Outputs[markerAsked(action, marker)]
+	return there && !held.Directory
+}
+
+// markerAsked is where a test's tool leaves its marker of no test, as it
+// is asked of the grid: relative to where the command runs, as every
+// output is.
+func markerAsked(action plan.Action, marker string) string {
+	_, asked, _ := Sits(own, action.ProjectRoot, action.Declared.GetCommand().GetDirectory(), marker)
+	return asked
 }
 
 // idleAsked is where an action's confiner says by which code its tool

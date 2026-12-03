@@ -108,8 +108,8 @@ the change that fixes it.
   build that keeps the actions their plugins say run tests (the
   contract's action kind `Test`, never an action's name), and ends
   `NO_TESTS_FOUND`, exit 4, where there are none, or where each it ran
-  ran none, as its tool said by an exit code its plugin names
-  (`Test.idle_exit_codes`). `--only NAME` keeps the
+  ran none, as its tool said by an exit code or a marker its plugin
+  names (`Test.idle_exit_codes`, `Test.idle_marker`). `--only NAME` keeps the
   actions of a name, or of a kind: an action is named a kind or a kind,
   a slash and a piece of it (`generate/sdk`), and `--only generate` keeps
   every one of that kind, whichever plugin declared it. `frontseat run PROGRAM` runs a program (a run, of

@@ -23,7 +23,7 @@ func pytestFixture() conformance.Fixture {
 	coordinate := &pluginv1.Coordinate{Ecosystem: "python-install", Name: "app"}
 	run := []string{"uv", "run", "--frozen", "--no-sync", "--offline", "--no-python-downloads", "--python", "python", "pytest"}
 	return conformance.Fixture{
-		Name: "pytest", ABI: 31, Description: &pluginv1.DescribeResponse{Name: "pytest", Interests: []string{"**/uv.lock", "!**/.venv/**", "!**/testdata/**"}},
+		Name: "pytest", ABI: 32, Description: &pluginv1.DescribeResponse{Name: "pytest", Interests: []string{"**/uv.lock", "!**/.venv/**", "!**/testdata/**"}},
 		Source: pytestSource(), Absent: uvSource(), Malformed: files{"app/uv.lock": "version = \n"}, ErrorCode: "INVALID_TOML",
 		Analyze: &pluginv1.AnalyzeRequest{Context: uvContext(), Roots: []string{"app"}},
 		Projects: []*pluginv1.Project{{Root: "app", Name: "app", Kind: "pytest-suite", Manifest: "app/pyproject.toml", AlwaysArranged: true,
