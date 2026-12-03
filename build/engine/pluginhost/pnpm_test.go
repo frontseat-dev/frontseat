@@ -86,7 +86,7 @@ func pnpmFixture() conformance.Fixture {
 	malformed := pnpmSource()
 	malformed["app/pnpm-lock.yaml"] = strings.Replace(pnpmLock, "{integrity: sha512-Wu1V", "{integrity: sha256-Wu1V", 1)
 	install := &pluginv1.Command{
-		Arguments:   append([]string{"node", "-e", yarnLaunch}, pnpm("install", "--offline", "--frozen-lockfile")...),
+		Arguments:   append([]string{"node", "-e", nodeHeadersLaunch}, pnpm("install", "--offline", "--frozen-lockfile")...),
 		Environment: map[string]string{"npm_config_build_from_source": "true"},
 	}
 	return arrangingNothing(context, conformance.Fixture{

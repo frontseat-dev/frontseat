@@ -21,7 +21,7 @@ func jestFixture() conformance.Fixture {
 	coordinate := &pluginv1.Coordinate{Ecosystem: "javascript-install", Name: "web"}
 	return conformance.Fixture{
 		Name: "jest", ABI: 31, Description: &pluginv1.DescribeResponse{Name: "jest", Interests: []string{"**/package.json", "!**/node_modules/**", "!**/testdata/**"}},
-		Source: files{"app/package.json": npmPackage}, Absent: files{"app/package.json": `{"name":"library"}`}, Malformed: files{"app/package.json": strings.Replace(npmPackage, `"test":"jest"`, `"test":"jest --passWithNoTests"`, 1)}, ErrorCode: "INVALID_MANIFEST",
+		Source: files{"app/package.json": npmPackage}, Absent: files{"app/package.json": `{"name":"library"}`}, Malformed: files{"app/package.json": strings.Replace(npmPackage, `"name":"web"`, `"name":" "`, 1)}, ErrorCode: "INVALID_JSON",
 		Analyze: &pluginv1.AnalyzeRequest{Context: jestContext(), Roots: []string{"app"}},
 		Projects: []*pluginv1.Project{{Root: "app", Name: "web", Kind: "jest-suite", Manifest: "app/package.json", AlwaysArranged: true,
 			Requires: []*pluginv1.Requirement{{Coordinate: coordinate, Origin: &pluginv1.Origin{Path: "app/package.json", Line: 1}}},
@@ -39,10 +39,18 @@ func TestJestKeepsInvocationSemanticsAndRequiresItsOwnInstallation(t *testing.T)
 		t.Fatal(err)
 	}
 	plugin := conformance.Load(t, module)
-	// A script that is not jest is wrong; a hook beside it is valid and
-	// not run yet, refused as not served.
+	// A script that is more than jest is valid and not run yet: its test
+	// alone is refused, and the analysis answered.
+	var answer pluginv1.AnalyzeResponse
+	more := files{"app/package.json": strings.Replace(npmPackage, `"test":"jest"`, `"test":"jest --passWithNoTests"`, 1)}
+	if _, err := plugin.Call(t.Context(), more, "Analyze", &pluginv1.AnalyzeRequest{Roots: []string{"app"}, Context: jestContext()}, &answer); err != nil {
+		t.Fatalf("a test script that is more than jest refused the analysis: %v", err)
+	}
+	if test := answer.GetAnalyses()[0].GetProjects()[0].GetActions()[0]; test.GetRefusal() == nil || test.GetTest() == nil {
+		t.Fatalf("a test script that is more than jest is not its test refused: %v", test)
+	}
+	// A hook beside it is valid and not run yet, refused as not served.
 	for name, refused := range map[string]struct{ from, to, reason string }{
-		"script":   {`"test":"jest"`, `"test":"jest --passWithNoTests"`, "INVALID_MANIFEST"},
 		"pretest":  {`"test":"jest"`, `"test":"jest","pretest":"node setup.js"`, "TEST_HOOKS_NOT_SERVED"},
 		"posttest": {`"test":"jest"`, `"test":"jest","posttest":"node finish.js"`, "TEST_HOOKS_NOT_SERVED"},
 	} {
