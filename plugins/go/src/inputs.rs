@@ -113,10 +113,8 @@ pub(super) fn input_sets(repo: &Repository, root: &str) -> Result<Read, Error> {
         }
         for pattern in embedded(&raw) {
             // A pattern names a file, or a directory and all beneath it.
-            for input in [
-                join(&literal(directory), &pattern),
-                format!("{}/**", join(&literal(directory), &pattern)),
-            ] {
+            let named = within_directory(directory, &pattern);
+            for input in [named.clone(), format!("{named}/**")] {
                 if !within.ends_with("_test.go") {
                     module.push(input.clone());
                 }
@@ -146,6 +144,58 @@ pub(super) fn input_sets(repo: &Repository, root: &str) -> Result<Read, Error> {
         tested,
         nested,
     })
+}
+
+/// What an embed pattern of a package's directory selects, written as a
+/// pattern of the module: the directory by its name, then the pattern
+/// as the go command reads it (`path.Match`) said in the host's pattern
+/// language. The two agree but in three things, each written so here:
+/// braces and what is between them are themselves to the go command
+/// (`\{`, `\}`); stars together are one star to it (`*`), where a whole
+/// part of two is any number of parts to the host; and a class that
+/// begins with `!` holds the `!` to it (`[\!…]`), where it is a class of
+/// what is not listed to the host. A pattern of the module's own
+/// directory that begins with `!` names a file, where the host would
+/// read an exclusion (`\!`).
+fn within_directory(directory: &str, pattern: &str) -> String {
+    let mut out = String::with_capacity(pattern.len() + 8);
+    let mut letters = pattern.chars().peekable();
+    let mut in_class = false;
+    while let Some(letter) = letters.next() {
+        match letter {
+            '\\' => {
+                out.push('\\');
+                if let Some(escaped) = letters.next() {
+                    out.push(escaped);
+                }
+            }
+            '[' if !in_class => {
+                in_class = true;
+                out.push('[');
+                if letters.peek() == Some(&'!') {
+                    letters.next();
+                    out.push_str("\\!");
+                }
+            }
+            ']' if in_class => {
+                in_class = false;
+                out.push(']');
+            }
+            '{' | '}' if !in_class => {
+                out.push('\\');
+                out.push(letter);
+            }
+            '*' if !in_class => {
+                while letters.next_if_eq(&'*').is_some() {}
+                out.push('*');
+            }
+            _ => out.push(letter),
+        }
+    }
+    if directory.is_empty() && out.starts_with('!') {
+        out.insert(0, '\\');
+    }
+    join(&literal(directory), &out)
 }
 
 /// The patterns a Go file embeds: those of each //go:embed directive, as
@@ -254,7 +304,32 @@ fn quoted(letters: &mut impl Iterator<Item = char>) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::embedded;
+    use super::{embedded, within_directory};
+
+    /// What the go command reads of an embed pattern is said in the
+    /// host's pattern language: braces are themselves, stars together are
+    /// one, a class that begins with `!` holds it, and a pattern that
+    /// begins with `!` names a file; the rest is said as it is written,
+    /// beneath the package's directory by its name.
+    #[test]
+    fn an_embed_pattern_is_said_as_the_go_command_reads_it() {
+        for (directory, pattern, said) in [
+            ("", "{a,b}.txt", "\\{a,b\\}.txt"),
+            ("static", "x{1}/*.css", "static/x\\{1\\}/*.css"),
+            ("", "assets/**", "assets/*"),
+            ("", "a/***b", "a/*b"),
+            ("", "[!a]x", "[\\!a]x"),
+            ("", "[^a]x", "[^a]x"),
+            ("", "[{}]x", "[{}]x"),
+            ("", "!x.txt", "\\!x.txt"),
+            ("sub", "!x.txt", "sub/!x.txt"),
+            ("pkg[1]", "a?.txt", "pkg\\[1\\]/a?.txt"),
+            ("", "a\\*b", "a\\*b"),
+            ("", "a,b.txt", "a,b.txt"),
+        ] {
+            assert_eq!(within_directory(directory, pattern), said, "{pattern}");
+        }
+    }
     #[test]
     fn a_directive_names_its_patterns_as_the_go_command_reads_them() {
         let source = "package p\n\nimport \"embed\"\n\n//go:embed asset.txt\nvar a string\n\n//go:embed static \"with space.txt\" `back quoted.txt`\t all:hidden\n//go:embed templates/*.tmpl\nvar files embed.FS\n";

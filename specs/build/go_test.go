@@ -65,6 +65,25 @@ func TestAModuleDirectoryIsALiteralNameWhenDiscoveringEmbeddedFiles(t *testing.T
 	}
 }
 
+// What a Go module is built from / A file embedded by a name that holds braces is the file of that name, as the go command reads a pattern: its braces are no alternatives. The control: the files the braces would name, beside it, are not what is embedded.
+func TestAFileEmbeddedByANameThatHoldsBracesIsTheFileOfThatName(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	workspace := spec.embeddedModule("app")
+	workspace.write("app/main.go", "package main\n\nimport _ \"embed\"\n\n//go:embed x{a,b}.txt\nvar asset string\n\nfunc main() { println(asset) }")
+	workspace.write("app/x{a,b}.txt", "the braced asset\n")
+	workspace.write("app/xa.txt", "an asset the braces would name\n")
+	workspace.write("app/xb.txt", "another asset the braces would name\n")
+	build := workspace.build(of("./app"), only("compile"))
+	spec.Expect(build.outcome()).To(Equal("SUCCESS"), build.diagnostics())
+	// xa.txt, which is not embedded, changed: the compile is as it was.
+	workspace.write("app/xa.txt", "changed, and embedded by no one\n")
+	again := workspace.build(of("./app"), only("compile"))
+	spec.Expect(again.outcome()).To(Equal("SUCCESS"), again.diagnostics())
+	spec.Expect(again.action("//app:go.compile")).To(Equal(build.action("//app:go.compile")))
+}
+
 // What a Go module is built from / A module is built with the files it embeds.
 func TestAModuleIsBuiltWithTheFilesItEmbeds(t *testing.T) {
 	t.Parallel()
