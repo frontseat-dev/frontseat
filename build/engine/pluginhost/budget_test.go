@@ -2,6 +2,13 @@ package pluginhost_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"strings"
+
+	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
+
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost/conformance"
@@ -187,4 +194,78 @@ func BenchmarkReport(b *testing.B) {
 // allowed is ten times that, the allocations a tenth more.
 func TestBudgetOfReadingACheckForItsFindings(t *testing.T) {
 	testbudget.Hold(t, testbudget.Budget{Time: 1 * time.Millisecond, Allocs: 400}, BenchmarkReport)
+}
+
+// reportRead is a Report call of what a tool reported, read through a
+// plugin and held to the part asked, in each round of a benchmark: what a
+// test or an export costs once for each report it has not read before.
+func reportRead(b *testing.B, plugin *pluginhost.Plugin, name string, request *pluginv1.ReportRequest, read func(*pluginv1.ReportResponse) bool) {
+	b.Helper()
+	for b.Loop() {
+		response := new(pluginv1.ReportResponse)
+		if _, err := plugin.Call(b.Context(), nil, "Report", request, response); err != nil {
+			b.Fatal(err)
+		}
+		if err := pluginhost.CheckReport(name, request, response); err != nil || !read(response) {
+			b.Fatalf("%v %v", response, err)
+		}
+	}
+}
+
+// toolReport is a report of content as a plugin is given it.
+func toolReport(content []byte) *pluginv1.ToolReport {
+	sum := sha256.Sum256(content)
+	return &pluginv1.ToolReport{Sha256: hex.EncodeToString(sum[:]), Size: uint64(len(content)), Content: content}
+}
+
+// BenchmarkReadingATestReport is a JUnit XML report of a thousand tests
+// read for how many ran through the pytest plugin.
+func BenchmarkReadingATestReport(b *testing.B) {
+	var junit strings.Builder
+	junit.WriteString(`<?xml version="1.0" encoding="utf-8"?><testsuites><testsuite name="pytest" tests="1000">`)
+	for i := range 1000 {
+		fmt.Fprintf(&junit, `<testcase classname="tests.test_m%04d" name="test_%d" time="0.001"/>`, i, i)
+	}
+	junit.WriteString(`</testsuite></testsuites>`)
+	request := &pluginv1.ReportRequest{
+		Context: &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT, Tools: map[string]string{"uv": "0.13.10", "python": "3.13.18"}},
+		Root:    "py", Action: "test",
+		Of: &pluginv1.ReportRequest_Test{Test: &pluginv1.TestRun{Report: toolReport([]byte(junit.String()))}},
+	}
+	reportRead(b, conformance.Plugin(b, "pytest"), "pytest", request, func(r *pluginv1.ReportResponse) bool {
+		return r.GetTest().GetExecuted() == 1000 && r.GetTest().GetComplete()
+	})
+}
+
+// BenchmarkReadingAReportedExport is a tool's report of a thousand files
+// it made read for what is exported, through the SDK's example.
+func BenchmarkReadingAReportedExport(b *testing.B) {
+	var made strings.Builder
+	for i := range 1000 {
+		fmt.Fprintf(&made, "made out/m%04d.js\n", i)
+	}
+	request := &pluginv1.ReportRequest{
+		Context: &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT},
+		Root:    "app", Action: "compile",
+		Of: &pluginv1.ReportRequest_Export{Export: &pluginv1.ExportRun{Export: "dist", Report: toolReport([]byte(made.String()))}},
+	}
+	reportRead(b, conformance.SDKExample(b, "evaluating"), "evaluating", request, func(r *pluginv1.ReportResponse) bool {
+		return len(r.GetExported()) == 1000
+	})
+}
+
+// Measured 2026-12-03 on an Apple M4 Max, three runs of
+// `go test -run '^$' -bench 'ReadingATestReport|ReadingAReportedExport'
+// -benchmem -count=3 ./build/engine/pluginhost/`: a thousand tests' JUnit
+// report through the pytest plugin 1.84 to 1.86 ms and 664 to 666
+// allocations; a thousand files a report names through the SDK's
+// example 0.89 to 0.90 ms and 1,376. The time allowed is ten times that,
+// the allocations a tenth more. Each is paid once for a report a daemon
+// has not read: one it answered is not brought again (askReport).
+func TestBudgetOfReadingATestReport(t *testing.T) {
+	testbudget.Hold(t, testbudget.Budget{Time: 19 * time.Millisecond, Allocs: 740}, BenchmarkReadingATestReport)
+}
+
+func TestBudgetOfReadingAReportedExport(t *testing.T) {
+	testbudget.Hold(t, testbudget.Budget{Time: 9 * time.Millisecond, Allocs: 1520}, BenchmarkReadingAReportedExport)
 }

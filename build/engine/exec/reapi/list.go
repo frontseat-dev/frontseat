@@ -5,13 +5,19 @@ import (
 	"fmt"
 	"path"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/bazelbuild/remote-apis-sdks/go/pkg/digest"
+	repb "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
 	"github.com/frontseat-dev/frontseat/build/engine/exec"
 	"github.com/frontseat-dev/frontseat/build/engine/exec/access"
 )
 
-var _ exec.Listing = (*Grid)(nil)
+var (
+	_ exec.Listing = (*Grid)(nil)
+	_ exec.Finding = (*Grid)(nil)
+)
 
 // List implements exec.Listing without downloading any file bytes. Only
 // validated CAS directory metadata becomes paths in a consumer input root.
@@ -22,6 +28,76 @@ func (g *Grid) List(ctx context.Context, directory exec.Held) (map[string]exec.H
 	ctx = access.Watch(ctx)
 	files, err := list(ctx, g.directoryStore(), digest.Digest{Hash: directory.Digest.Hash, Size: directory.Digest.Size})
 	return files, g.said(ctx, executionError(err))
+}
+
+// Find implements exec.Finding, reading only the directories on the way
+// to each path, each once.
+func (g *Grid) Find(ctx context.Context, directory exec.Held, paths []string) (map[string]exec.Held, error) {
+	if !directory.Directory {
+		return nil, fmt.Errorf("what was found in is not a directory")
+	}
+	ctx = access.Watch(ctx)
+	found, err := find(ctx, g.directoryStore(), digest.Digest{Hash: directory.Digest.Hash, Size: directory.Digest.Size}, paths)
+	return found, g.said(ctx, executionError(err))
+}
+
+// find is, of each path beneath root, the file there, reached through
+// directories alone: a path that holds nothing, a directory or a link,
+// or that passes through a link or a file, is not among what it returns.
+func find(ctx context.Context, store directoriesOf, root digest.Digest, paths []string) (map[string]exec.Held, error) {
+	read := map[digest.Digest]*repb.Directory{}
+	directoryAt := func(at digest.Digest) (*repb.Directory, error) {
+		if held, there := read[at]; there {
+			return held, nil
+		}
+		held, err := store.read(ctx, at)
+		if err == nil {
+			err = named(held)
+		}
+		if err != nil {
+			return nil, err
+		}
+		read[at] = held
+		return held, nil
+	}
+	out := make(map[string]exec.Held, len(paths))
+	for _, each := range paths {
+		names := strings.Split(each, "/")
+		at, through := root, true
+		for _, name := range names[:len(names)-1] {
+			directory, err := directoryAt(at)
+			if err != nil {
+				return nil, err
+			}
+			child := slices.IndexFunc(directory.GetDirectories(), func(d *repb.DirectoryNode) bool { return d.GetName() == name })
+			if child < 0 {
+				through = false
+				break
+			}
+			if at, err = digest.NewFromProto(directory.GetDirectories()[child].GetDigest()); err != nil {
+				return nil, err
+			}
+		}
+		if !through {
+			continue
+		}
+		directory, err := directoryAt(at)
+		if err != nil {
+			return nil, err
+		}
+		last := names[len(names)-1]
+		for _, file := range directory.GetFiles() {
+			if file.GetName() != last {
+				continue
+			}
+			blob, err := digest.NewFromProto(file.GetDigest())
+			if err != nil {
+				return nil, err
+			}
+			out[each] = exec.Held{Digest: exec.Digest{Hash: blob.Hash, Size: blob.Size}, Executable: file.GetIsExecutable()}
+		}
+	}
+	return out, nil
 }
 
 // A bounded traversal prevents an untrusted directory DAG from expanding to

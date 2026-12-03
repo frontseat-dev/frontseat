@@ -20,8 +20,8 @@ import (
 	"github.com/frontseat-dev/frontseat/common/confine"
 )
 
-// What an observing worker writes, and the daemon reads (Action.observed
-// in the plugin contract), is Buildbarn's input root access recording
+// What an observing worker writes, and the daemon reads, for every action
+// that reaches no network at the grid's root (exec.Action.Observed), is Buildbarn's input root access recording
 // (doc/input_root_access_recording.md, bb-remote-execution at
 // frontseat/observe; its messages, buildbarn.inputrootaccess, are copied
 // into api/third-party-proto):

@@ -3186,10 +3186,10 @@ type ResultSource_File struct {
 	// project, written plainly and never in its home ("~/"). The host
 	// asks the grid for it as it asks for an output. The worker's
 	// confiner removes whatever is there before the command runs, and
-	// runs nothing where it cannot, so only this run's file is read; an
-	// action given anything at it is refused. It is a place the action
-	// leaves, which no action is given as source, and nothing but its
-	// plugin reads it.
+	// runs nothing where it cannot, so only this run's file is read. It is
+	// none of the action's outputs, and a place it leaves: the whole
+	// repository and what any action's patterns select leave it out, and
+	// nothing but its plugin reads it.
 	File string `protobuf:"bytes,1,opt,name=file,proto3,oneof"`
 }
 

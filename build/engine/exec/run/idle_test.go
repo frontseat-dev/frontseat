@@ -104,14 +104,17 @@ func TestATestRanWhatItsRunnersReportSays(t *testing.T) {
 			Source: &pluginv1.ResultSource{Source: &pluginv1.ResultSource_Stdout{Stdout: &pluginv1.StandardOutput{}}}, NoTestsExitCode: code,
 		}}}}}
 	}
-	saying := func(executed uint64, complete bool) (Events, *int) {
+	saying := func(executed uint64, complete bool, why string) (Events, *int) {
 		asked := new(int)
-		return Events{Tested: func(_ context.Context, _ plan.Action, _ int, report Report) (*pluginv1.TestResult, error) {
+		return Events{Tested: func(_ context.Context, _ plan.Action, _ int, report Report) (*pluginv1.TestResult, string, error) {
 			*asked++
 			if string(report.Content) != "the report" {
 				t.Errorf("the plugin was given %q", report.Content)
 			}
-			return &pluginv1.TestResult{Executed: executed, Complete: complete}, nil
+			if why != "" {
+				return nil, why, nil
+			}
+			return &pluginv1.TestResult{Executed: executed, Complete: complete}, "", nil
 		}}, asked
 	}
 	printed := exec.Result{Stdout: []byte("the report")}
@@ -123,17 +126,20 @@ func TestATestRanWhatItsRunnersReportSays(t *testing.T) {
 		complete bool
 		want     tested
 		asked    int
+		refused  string
 	}{
-		"a complete report of none":                    {test(0), printed, 0, true, tested{none: true}, 1},
-		"pytest's 5 with a report of none":             {test(5), ended(5), 0, true, tested{none: true}, 1},
-		"an incomplete report":                         {test(0), printed, 3, false, tested{why: "its runner's report says the run did not finish"}, 1},
-		"the code for none with a report of tests run": {test(5), ended(5), 2, true, tested{why: "it ended 5, which its plugin says is a run of none, and its runner's report says 2 tests ran"}, 1},
-		"a report over what a plugin is given":         {test(0), exec.Result{StdoutNotBrought: ReportAtMost + 1}, 0, true, tested{why: "it reported 16777217 bytes, more than the 16777216 (16 MiB) its plugin is given; nothing is cut"}, 0},
-		"the control: a report of tests that ran":      {test(0), printed, 3, true, tested{}, 1},
-		"the control: a run that failed":               {test(5), ended(1), 0, true, tested{}, 0},
-		"the control: a test that says no report":      {plan.Action{Declared: &pluginv1.Action{Name: "test", Kind: &pluginv1.Action_Test{Test: &pluginv1.Test{}}}}, printed, 0, true, tested{}, 0},
+		"a report its plugin serves no Report to read": {action: test(0), done: printed, want: tested{why: "plugin p says test reports whether tests ran, and serves no Report to read it"}, asked: 1, refused: "plugin p says test reports whether tests ran, and serves no Report to read it"},
+		"a report its plugin cannot read":              {action: test(0), done: printed, want: tested{why: "plugin p could not read whether tests ran of test from its tool's report: not XML"}, asked: 1, refused: "plugin p could not read whether tests ran of test from its tool's report: not XML"},
+		"a complete report of none":                    {test(0), printed, 0, true, tested{none: true}, 1, ""},
+		"pytest's 5 with a report of none":             {test(5), ended(5), 0, true, tested{none: true}, 1, ""},
+		"an incomplete report":                         {test(0), printed, 3, false, tested{why: "its runner's report says the run did not finish"}, 1, ""},
+		"the code for none with a report of tests run": {test(5), ended(5), 2, true, tested{why: "it ended 5, which its plugin says is a run of none, and its runner's report says 2 tests ran"}, 1, ""},
+		"a report over what a plugin is given":         {test(0), exec.Result{StdoutNotBrought: plan.ReportAtMost + 1}, 0, true, tested{why: "it reported 16777217 bytes, more than the 16777216 its plugin is given; nothing is cut"}, 0, ""},
+		"the control: a report of tests that ran":      {test(0), printed, 3, true, tested{}, 1, ""},
+		"the control: a run that failed":               {test(5), ended(1), 0, true, tested{}, 0, ""},
+		"the control: a test that says no report":      {plan.Action{Declared: &pluginv1.Action{Name: "test", Kind: &pluginv1.Action_Test{Test: &pluginv1.Test{}}}}, printed, 0, true, tested{}, 0, ""},
 	} {
-		events, asked := saying(c.executed, c.complete)
+		events, asked := saying(c.executed, c.complete, c.refused)
 		got, err := Runner{}.tested(t.Context(), events, c.action, c.done)
 		if err != nil || got != c.want || *asked != c.asked {
 			t.Errorf("%s: %+v, %v, asked %d times; want %+v, asked %d", name, got, err, *asked, c.want, c.asked)

@@ -14,7 +14,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/frontseat-dev/frontseat/build/engine/engine/evaluate"
+	"github.com/frontseat-dev/frontseat/build/engine/engine/plan"
 	"github.com/frontseat-dev/frontseat/build/engine/exec"
 	"github.com/frontseat-dev/frontseat/build/engine/exec/tools/toolstest"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
@@ -293,7 +293,7 @@ func TestAPlansRequirementOfASiblingIsHeldToWhatItsEvaluationRead(t *testing.T) 
 }
 
 // A file an evaluation left that is larger than a Plan is given
-// (evaluate.EvaluatedAtMost) is not brought from the grid: the build
+// (plan.ReportAtMost) is not brought from the grid: the build
 // fails, naming the project and how much was left, and nothing is cut.
 // The control is a file of exactly as much, brought and planned from.
 func TestAnEvaluationsFileLargerThanAPlanIsGivenIsNotBrought(t *testing.T) {
@@ -301,8 +301,8 @@ func TestAnEvaluationsFileLargerThanAPlanIsGivenIsNotBrought(t *testing.T) {
 		claims int64
 		fails  string
 	}{
-		"a file of 16 MiB and a byte":   {evaluate.EvaluatedAtMost + 1, "16777217 bytes"},
-		"the control: a file of 16 MiB": {evaluate.EvaluatedAtMost, ""},
+		"a file of 16 MiB and a byte":   {plan.ReportAtMost + 1, "16777217 bytes"},
+		"the control: a file of 16 MiB": {plan.ReportAtMost, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			grid := &evaluatingGrid{claims: c.claims}
@@ -314,8 +314,8 @@ func TestAnEvaluationsFileLargerThanAPlanIsGivenIsNotBrought(t *testing.T) {
 				}
 				return
 			}
-			if ended.GetExitCode() != exitBuildFailure || !strings.Contains(ended.GetFailure(), c.fails) || !strings.Contains(ended.GetFailure(), "app") || !strings.Contains(ended.GetFailure(), "16 MiB") || grid.bringing() != 0 {
-				t.Errorf("the build ended %s: %q, the grid bringing %d files; want it failed saying %q and 16 MiB of app, nothing brought", ended.GetExitCode(), ended.GetFailure(), grid.bringing(), c.fails)
+			if ended.GetExitCode() != exitBuildFailure || !strings.Contains(ended.GetFailure(), c.fails) || !strings.Contains(ended.GetFailure(), "app") || !strings.Contains(ended.GetFailure(), "16777216") || grid.bringing() != 0 {
+				t.Errorf("the build ended %s: %q, the grid bringing %d files; want it failed saying %q and 16777216 of app, nothing brought", ended.GetExitCode(), ended.GetFailure(), grid.bringing(), c.fails)
 			}
 		})
 	}
@@ -323,7 +323,7 @@ func TestAnEvaluationsFileLargerThanAPlanIsGivenIsNotBrought(t *testing.T) {
 
 // What an evaluation prints is the result its Plan reads where its
 // plugin says so, and what it prints beyond what a Plan is given
-// (evaluate.EvaluatedAtMost) is not brought: the build fails, naming the
+// (plan.ReportAtMost) is not brought: the build fails, naming the
 // project and how much it printed, and nothing is cut. The control is
 // exactly as much, brought with the answer and planned from.
 func TestAnEvaluationThatPrintsMoreThanAPlanIsGivenFailsBeforeItIsBrought(t *testing.T) {
@@ -331,14 +331,14 @@ func TestAnEvaluationThatPrintsMoreThanAPlanIsGivenFailsBeforeItIsBrought(t *tes
 		claims int64
 		fails  string
 	}{
-		"16 MiB and a byte printed":   {evaluate.EvaluatedAtMost + 1, "16777217 bytes"},
-		"the control: 16 MiB printed": {evaluate.EvaluatedAtMost, ""},
+		"16 MiB and a byte printed":   {plan.ReportAtMost + 1, "16777217 bytes"},
+		"the control: 16 MiB printed": {plan.ReportAtMost, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			grid := &evaluatingGrid{claims: c.claims}
 			daemon := evaluatingCheckout(t, map[string]string{"app/evaluating.txt": "build first.txt\nstdout\n", "app/first.txt": "first\n"}, false, grid)
 			ended := builtOf(t, daemon, "app/")
-			if asked := grid.staged(t, "//app:evaluating.evaluate").StdoutAtMost; asked != evaluate.EvaluatedAtMost {
+			if asked := grid.staged(t, "//app:evaluating.evaluate").StdoutAtMost; asked != plan.ReportAtMost {
 				t.Errorf("the grid was asked to bring %d bytes of what the evaluation printed, want what a Plan is given", asked)
 			}
 			if c.fails == "" {
@@ -347,8 +347,8 @@ func TestAnEvaluationThatPrintsMoreThanAPlanIsGivenFailsBeforeItIsBrought(t *tes
 				}
 				return
 			}
-			if ended.GetExitCode() != exitBuildFailure || !strings.Contains(ended.GetFailure(), c.fails) || !strings.Contains(ended.GetFailure(), "app") || !strings.Contains(ended.GetFailure(), "16 MiB") {
-				t.Errorf("the build ended %s: %q; want it failed saying %q and 16 MiB of app", ended.GetExitCode(), ended.GetFailure(), c.fails)
+			if ended.GetExitCode() != exitBuildFailure || !strings.Contains(ended.GetFailure(), c.fails) || !strings.Contains(ended.GetFailure(), "app") || !strings.Contains(ended.GetFailure(), "16777216") {
+				t.Errorf("the build ended %s: %q; want it failed saying %q and 16777216 of app", ended.GetExitCode(), ended.GetFailure(), c.fails)
 			}
 		})
 	}

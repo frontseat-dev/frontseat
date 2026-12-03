@@ -218,13 +218,17 @@ func (a *Answers) keep(key string, response proto.Message, reads []pluginhost.Re
 // was told alone, and is the same for every repository that asks the
 // same. It reports whether the answer was given again.
 func (a *Answers) askAlone(ctx context.Context, plugin *pluginhost.Plugin, method string, request, response proto.Message) (again bool, err error) {
-	again, _, err = a.answerAlone(ctx, plugin, method, request, response)
+	again, _, err = a.answerAlone(ctx, plugin, method, request, response, nil)
 	return again, err
 }
 
 // answerAlone is askAlone, and returns the answer that is kept as well,
 // for a session to know what its evaluation rests on.
-func (a *Answers) answerAlone(ctx context.Context, plugin *pluginhost.Plugin, method string, request, response proto.Message) (again bool, kept *answer, err error) {
+//
+// Where fill is not nil, it fills in what the request is not kept by
+// (keyOf), and only where no answer is kept: what a tool reported is
+// brought only to be read.
+func (a *Answers) answerAlone(ctx context.Context, plugin *pluginhost.Plugin, method string, request, response proto.Message, fill func(context.Context) error) (again bool, kept *answer, err error) {
 	asked, err := proto.MarshalOptions{Deterministic: true}.Marshal(keyOf(request))
 	if err != nil {
 		return false, nil, err
@@ -243,9 +247,21 @@ func (a *Answers) answerAlone(ctx context.Context, plugin *pluginhost.Plugin, me
 	if before != nil {
 		return true, before, proto.Unmarshal(before.response, response)
 	}
+	if fill != nil {
+		if err := fill(ctx); err != nil {
+			return false, nil, &unreadReport{err}
+		}
+	}
 	if _, err := plugin.Call(ctx, nil, method, request, response); err != nil {
 		return false, nil, err
 	}
 	kept, err = a.keep(key, response, nil)
 	return false, kept, err
 }
+
+// unreadReport is what a tool reported that could not be brought to be
+// read: the grid's failure, and no plugin's.
+type unreadReport struct{ err error }
+
+func (u *unreadReport) Error() string { return u.err.Error() }
+func (u *unreadReport) Unwrap() error { return u.err }

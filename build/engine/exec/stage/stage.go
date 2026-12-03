@@ -41,7 +41,7 @@ import (
 // evaluation's result, a test's report, an export's report), a file is
 // asked of the grid as one more output and cleared by the confiner before
 // the command runs, so that only this run's is read; and what it prints
-// is brought only up to what a plugin is given (ReportAtMost). A test
+// is brought only up to what a plugin is given (plan.ReportAtMost). A test
 // whose runner ends a run of no tests otherwise than 0
 // (TestReport.no_tests_exit_code) is told so through its confiner, which
 // ends it 0 and says so at confine.IdleMark, asked of the grid as one more
@@ -56,9 +56,9 @@ func Of(ctx context.Context, snapshot *source.Snapshot, action plan.Action, prov
 	noTests := int(action.Declared.GetTest().GetReport().GetNoTestsExitCode())
 	var cleared []string
 	for _, source := range sources {
-		file := pluginhost.ResultFile(source)
+		file := source.GetFile()
 		if file == "" {
-			staged.StdoutAtMost = pluginhost.ReportAtMost
+			staged.StdoutAtMost = plan.ReportAtMost
 			continue
 		}
 		at, asked, err := Sits(own, action.ProjectRoot, action.Declared.GetCommand().GetDirectory(), file)
@@ -91,7 +91,7 @@ func Of(ctx context.Context, snapshot *source.Snapshot, action plan.Action, prov
 // printed, and how many bytes it holds; there is false where it left no
 // file there.
 func Reported(action plan.Action, source *pluginv1.ResultSource, done exec.Result) (held exec.Held, printed []byte, size int64, there bool, err error) {
-	file := pluginhost.ResultFile(source)
+	file := source.GetFile()
 	if file == "" {
 		if done.StdoutNotBrought > 0 {
 			return exec.Held{}, nil, done.StdoutNotBrought, true, nil
@@ -770,7 +770,3 @@ func Place(repository, projectRoot, output string) string {
 	}
 	return path.Join(repository, projectRoot, output)
 }
-
-// ReportAtMost is the most a tool's report may hold
-// (pluginhost.ReportAtMost), for whoever reads one and not the contract.
-const ReportAtMost = pluginhost.ReportAtMost

@@ -20,12 +20,6 @@ import (
 	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
 )
 
-// EvaluatedAtMost is the most the evaluations that cover a project may
-// leave for it in all, which its Plan is given whole in its request
-// (EvaluationResult.content): more fails the build by name, and nothing
-// is cut.
-const EvaluatedAtMost = 16 << 20
-
 // EvaluationRounds is the most rounds evaluations run in, the first of
 // them Analyze's and each after it of what Plans declared: a fifth is
 // refused by name, as a Plan that declares evaluations for ever would
@@ -126,7 +120,7 @@ func covered(out Evaluation) error {
 // resolved among the others, and what its project requires and provides,
 // in place of what Analyze said. A file the tool says it read that its
 // evaluation was not given, a path of the worker's in the answer, an
-// evaluation that failed or left more than EvaluatedAtMost, and a fifth
+// evaluation that failed or left more than plan.ReportAtMost, and a fifth
 // round of evaluations, each fail the plan by name. A workspace with no
 // evaluation is left as it is, at no cost. Where it is listing, for a
 // query of the whole graph, a project whose evaluation failed is kept in
@@ -325,9 +319,10 @@ func givenKey(evaluation plan.Action) string {
 // is not planned provides and requires nothing: only its Plan says.
 func (p *planner) fresh() (*Evaluation, error) {
 	e := p.st.analyzed.Clone()
+	planned := map[string]bool{}
 	for _, ref := range p.st.order {
-		planned := p.plans[ref]
-		if planned == nil {
+		answered := p.plans[ref]
+		if answered == nil {
 			continue
 		}
 		at := slices.IndexFunc(e.Projects, func(project graph.Project) bool { return project.Ref() == ref })
@@ -344,34 +339,28 @@ func (p *planner) fresh() (*Evaluation, error) {
 		e.Evaluations = slices.DeleteFunc(e.Evaluations, of)
 		found := p.st.projects[ref]
 		before, evaluations := len(e.Actions), len(e.Evaluations)
-		if err := admit(base, planned.merged, found.generates, found.context, &e); err != nil {
+		if err := admit(base, answered.merged, found.generates, found.context, &e); err != nil {
 			return nil, err
 		}
 		// What a Plan added that is given the whole repository is given
-		// it as Analyze's actions are; an action that is no evaluation,
-		// less what the Plan's actions leave too, which Analyze's did
-		// not, so that a test never reads, from the checkout, what its
-		// runner reports. An evaluation is given it as it was, so that
-		// it is the evaluation it was; and a further evaluation the Plan
-		// no longer declares is not run again.
+		// it as Analyze's actions are (leftOut gives every action that is
+		// no evaluation what it is given once every Plan has added what
+		// it adds); and a further evaluation it no longer declares is not
+		// run again.
 		if whole := p.st.wholes[ref.Repository]; whole != nil {
-			var left []string
-			for _, action := range e.Actions[before:] {
-				left = leftBy(left, action)
-			}
 			for _, added := range [][]plan.Action{e.Actions[before:], e.Evaluations[evaluations:]} {
 				for i := range added {
-					switch {
-					case pluginhost.WholeRepositoryOf(added[i].Declared) == nil:
-					case added[i].Declared.GetEvaluate() != nil:
+					if pluginhost.WholeRepositoryOf(added[i].Declared) != nil {
 						added[i].Sources = append(added[i].Sources, whole.group())
-					default:
-						added[i].Sources = append(added[i].Sources, whole.group(left...))
 					}
 				}
 			}
 		}
+		planned[ref.Repository] = true
 		e.Projects[len(e.Projects)-1].Closed = true
+	}
+	for repository := range planned {
+		leftOut(repository, &e, p.st.wholes[repository])
 	}
 	for i := range e.Projects {
 		if ref := e.Projects[i].Ref(); p.plans[ref] == nil && len(p.covering(ref, &e)) > 0 {
@@ -406,7 +395,7 @@ func (p *planner) plan(ctx context.Context, fresh *Evaluation) (bool, error) {
 			return false, err
 		}
 		// What was asked is kept by its digests, not its files: a
-		// project's evaluations may leave it 16 MiB.
+		// project's evaluations may leave it plan.ReportAtMost.
 		encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(keyOf(request))
 		if err != nil {
 			return false, err
@@ -440,7 +429,7 @@ func (f *failedEvaluation) Unwrap() error { return f.Mistake }
 
 // request is what Plan is asked of a project: the files the evaluations
 // that cover it left for it, whole, with their digests, at most
-// EvaluatedAtMost of them in all; and the files they were seen to read.
+// plan.ReportAtMost of them in all; and the files they were seen to read.
 func (p *planner) request(ref model.ProjectRef, covering []covers) (*pluginv1.PlanRequest, map[string]bool, error) {
 	found := p.st.projects[ref]
 	context := proto.CloneOf(found.context)
@@ -481,8 +470,8 @@ func (p *planner) request(ref model.ProjectRef, covering []covers) (*pluginv1.Pl
 			Root: each.evaluation.ProjectRoot, Action: each.evaluation.Name(), Sha256: file.SHA256, Size: uint64(len(file.Content)), Content: file.Content,
 		})
 	}
-	if left > EvaluatedAtMost {
-		return nil, nil, failing("its evaluations left %d bytes for it, more than the %d (16 MiB) its Plan is given; nothing is cut", left, EvaluatedAtMost)
+	if left > plan.ReportAtMost {
+		return nil, nil, failing("its evaluations left %d bytes for it, more than the %d its Plan is given; nothing is cut", left, plan.ReportAtMost)
 	}
 	return request, touched, nil
 }
@@ -593,9 +582,11 @@ func (p *planner) finish(ctx context.Context) error {
 	return nil
 }
 
-// seen holds what each Plan says its project needs of the workspace to
-// what the evaluations that cover it were seen to read: a requirement of
-// a project of the repository whose manifest none read is refused.
+// seen holds what each Plan that replaces its project's interface says
+// it needs of the workspace to what the evaluations that cover it were
+// seen to read: a requirement of a project of the repository whose
+// manifest none read is refused. A Plan that keeps what Analyze said is
+// not held to it: Analyze's checks held that.
 func (p *planner) seen(e *Evaluation) error {
 	resolved, err := graph.Resolve(e.Projects)
 	if err != nil {
@@ -603,7 +594,7 @@ func (p *planner) seen(e *Evaluation) error {
 	}
 	for _, project := range e.Projects {
 		planned := p.plans[project.Ref()]
-		if planned == nil {
+		if planned == nil || planned.answer.GetPlannedInterface().GetReplace() == nil {
 			continue
 		}
 		for _, requirement := range project.Requires {

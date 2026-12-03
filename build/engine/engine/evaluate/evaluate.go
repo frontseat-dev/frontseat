@@ -226,6 +226,11 @@ func evaluate(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 		if out.planning != nil && out.planning.wholeIn[repository] {
 			givenWhole(repository, &out)
 		}
+		var whole *wholeRepository
+		if out.planning != nil {
+			whole = out.planning.wholes[repository]
+		}
+		leftOut(repository, &out, whole)
 		out.Releases = append(out.Releases, configured.Releases()...)
 		out.Listed[repository] = configured.Plugins()
 		claimed, err := claimants(repository, selected)
@@ -1194,8 +1199,10 @@ func admit(found graph.Project, project *pluginv1.Project, generatesSources bool
 		})
 	}
 	optional := map[string]map[string]bool{}
+	byName := map[string]*pluginv1.Action{}
 	if slices.ContainsFunc(project.GetProvides(), func(p *pluginv1.Provision) bool { return len(p.GetArtifacts()) > 0 }) {
 		for _, declared := range project.GetActions() {
+			byName[declared.GetName()] = declared
 			for _, output := range declared.GetOutputs() {
 				if output.GetOptional() {
 					if optional[declared.GetName()] == nil {
@@ -1209,7 +1216,10 @@ func admit(found graph.Project, project *pluginv1.Project, generatesSources bool
 	for _, provide := range project.GetProvides() {
 		provided := graph.Provide{Coordinate: wire.ReadCoordinate(provide.GetCoordinate())}
 		for _, artifact := range provide.GetArtifacts() {
-			provided.Artifacts = append(provided.Artifacts, graph.Produced{Action: artifact.GetAction(), Output: artifact.GetOutput(), Optional: optional[artifact.GetAction()][artifact.GetOutput()]})
+			// A reported export whose report named nothing is an empty
+			// export, as it is to an action of its project that reads it.
+			empty := optional[artifact.GetAction()][artifact.GetOutput()] || pluginhost.Reported(byName[artifact.GetAction()], artifact.GetOutput())
+			provided.Artifacts = append(provided.Artifacts, graph.Produced{Action: artifact.GetAction(), Output: artifact.GetOutput(), Optional: empty})
 		}
 		if set := provide.GetSources(); set != "" {
 			resolved, err := pluginhost.ResolveInputs([]*pluginv1.Input{pluginhost.SetInput(set)}, sets)
@@ -1275,6 +1285,16 @@ func admit(found graph.Project, project *pluginv1.Project, generatesSources bool
 				return fmt.Errorf("plugin %s: %s: action %s: %w", name, project.GetRoot(), declared.GetName(), err)
 			}
 			references = append(references, plan.Reference{Reference: reference, Plugin: name, Shared: repository})
+		}
+		// What it reads of an export is of the action that exports it,
+		// where the export sits (pluginhost.ExportedAt).
+		for _, input := range inputs {
+			if ref := input.GetExport(); ref != nil {
+				references = append(references, plan.Reference{
+					Reference: model.Reference{Path: at, Rest: pluginhost.ExportedAt(project, ref), Written: fmt.Sprintf("the export %s of %s", ref.GetExport(), ref.GetAction())},
+					Plugin:    name, Shared: repository, Action: ref.GetAction(),
+				})
+			}
 		}
 		sources := []pattern.Group{{Directory: project.GetRoot(), Patterns: patterns, Generated: generatedInputs}}
 		// What a Plan's action reads above its project is a group of

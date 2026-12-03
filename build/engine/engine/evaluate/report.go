@@ -75,51 +75,66 @@ func cut(printed []byte) []byte {
 // the run finished. The plugin is told the report alone, and reads
 // nothing through the host (askAlone), so its answer is one of the
 // report, kept by its digest.
-func Tested(ctx context.Context, plugins []*pluginhost.Plugin, answers *Answers, action plan.Action, exitCode int, report []byte, sha256 string) (*pluginv1.TestResult, error) {
-	request := &pluginv1.ReportRequest{Of: &pluginv1.ReportRequest_Test{Test: &pluginv1.TestRun{
-		ExitCode: int32(exitCode),
-		Report:   toolReport(report, sha256),
-	}}}
-	response, err := askReport(ctx, plugins, answers, action, request, "whether tests ran")
-	return response.GetTest(), err
+func Tested(ctx context.Context, plugins []*pluginhost.Plugin, answers *Answers, action plan.Action, exitCode int, report ToolReport) (*pluginv1.TestResult, string, error) {
+	told := &pluginv1.ToolReport{Sha256: report.SHA256, Size: uint64(report.Size)}
+	request := &pluginv1.ReportRequest{Of: &pluginv1.ReportRequest_Test{Test: &pluginv1.TestRun{ExitCode: int32(exitCode), Report: told}}}
+	response, why, err := askReport(ctx, plugins, answers, action, request, told, report.Read, "whether tests ran")
+	return response.GetTest(), why, err
 }
 
 // Exported asks the plugin that declared an action what its tool's report
 // says it exports as export: files beneath the export's directory,
 // relative to the action's project. The plugin is told the report alone,
 // as Tested is.
-func Exported(ctx context.Context, plugins []*pluginhost.Plugin, answers *Answers, action plan.Action, export string, report []byte, sha256 string) ([]string, error) {
-	request := &pluginv1.ReportRequest{Of: &pluginv1.ReportRequest_Export{Export: &pluginv1.ExportRun{
-		Export: export,
-		Report: toolReport(report, sha256),
-	}}}
-	response, err := askReport(ctx, plugins, answers, action, request, "what it exports as "+export)
-	return response.GetExported(), err
+func Exported(ctx context.Context, plugins []*pluginhost.Plugin, answers *Answers, action plan.Action, export string, report ToolReport) ([]string, string, error) {
+	told := &pluginv1.ToolReport{Sha256: report.SHA256, Size: uint64(report.Size)}
+	request := &pluginv1.ReportRequest{Of: &pluginv1.ReportRequest_Export{Export: &pluginv1.ExportRun{Export: export, Report: told}}}
+	response, why, err := askReport(ctx, plugins, answers, action, request, told, report.Read, "what it exports as "+export)
+	return response.GetExported(), why, err
 }
 
-func toolReport(content []byte, sha256 string) *pluginv1.ToolReport {
-	return &pluginv1.ToolReport{Sha256: sha256, Size: uint64(len(content)), Content: content}
+// ToolReport is a report a tool wrote, as a plugin is asked of it: kept by
+// its hex sha256 and its size, and read whole only where no answer of it
+// is kept.
+type ToolReport struct {
+	SHA256 string
+	Size   int64
+	Read   func(context.Context) ([]byte, error)
 }
 
 // askReport asks the plugin that declared an action about what its tool
 // reported, told nothing of a repository, and holds its answer to the
-// part asked. A plugin that is not loaded, or does not serve the call,
-// fails the action: it said its tool reports, and nothing else reads it.
-func askReport(ctx context.Context, plugins []*pluginhost.Plugin, answers *Answers, action plan.Action, request *pluginv1.ReportRequest, what string) (*pluginv1.ReportResponse, error) {
+// part asked. A plugin that is not loaded, does not serve the call or
+// cannot read the report is why the action fails, naming the plugin: it
+// said its tool reports, and nothing else reads it. A report the grid
+// could not bring is an error, and no plugin's.
+func askReport(ctx context.Context, plugins []*pluginhost.Plugin, answers *Answers, action plan.Action, request *pluginv1.ReportRequest, told *pluginv1.ToolReport, read func(context.Context) ([]byte, error), what string) (*pluginv1.ReportResponse, string, error) {
 	plugin := pluginhost.Named(plugins, action.Label.Plugin)
 	if plugin == nil || action.Context == nil {
-		return nil, fmt.Errorf("plugin %s, which declared %s, is not loaded to read %s", action.Label.Plugin, action.Label, what)
+		return nil, fmt.Sprintf("plugin %s, which declared %s, is not loaded to read %s", action.Label.Plugin, action.Label, what), nil
 	}
 	request.Context, request.Root, request.Action = action.Context, action.ProjectRoot, action.Name()
 	response := &pluginv1.ReportResponse{}
-	if _, err := answers.askAlone(ctx, plugin, "Report", request, response); err != nil {
-		if errors.Is(err, pluginhost.ErrUnsupported) {
-			return nil, fmt.Errorf("plugin %s says %s reports %s, and serves no Report to read it", action.Label.Plugin, action.Label, what)
+	// The report is read only where no answer of its digest is kept.
+	fill := func(ctx context.Context) error {
+		content, err := read(ctx)
+		told.Content = content
+		return err
+	}
+	if _, _, err := answers.answerAlone(ctx, plugin, "Report", request, response, fill); err != nil {
+		var unread *unreadReport
+		switch {
+		case errors.As(err, &unread):
+			return nil, "", unread.err
+		case ctx.Err() != nil:
+			return nil, "", ctx.Err()
+		case errors.Is(err, pluginhost.ErrUnsupported):
+			return nil, fmt.Sprintf("plugin %s says %s reports %s, and serves no Report to read it", action.Label.Plugin, action.Label, what), nil
 		}
-		return nil, mistaken(action.Repository, err)
+		return nil, fmt.Sprintf("plugin %s could not read %s of %s from its tool's report: %v", action.Label.Plugin, what, action.Label, err), nil
 	}
 	if err := pluginhost.CheckReport(action.Label.Plugin, request, response); err != nil {
-		return nil, fmt.Errorf("plugin %s, asked %s of %s: %w", action.Label.Plugin, what, action.Label, err)
+		return nil, fmt.Sprintf("plugin %s, asked %s of %s: %v", action.Label.Plugin, what, action.Label, err), nil
 	}
-	return response, nil
+	return response, "", nil
 }

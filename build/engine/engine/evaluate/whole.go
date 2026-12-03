@@ -102,3 +102,99 @@ func leftBy(places []string, action plan.Action) []string {
 	}
 	return places
 }
+
+// leftOut gives each action of a repository that is no evaluation what
+// it is given once every action of the repository is known, Plans' too:
+// given the whole repository, everything but every place any action of
+// it leaves (wholeRepository.group, more than Analyze's alone); and of
+// what its patterns select, nothing at a place an action exports or
+// beneath a directory a reported export is within, so that no copy the
+// checkout holds there is given to it or joins what an export hands. An
+// evaluation is given what it was, so that it is the evaluation it was.
+// What it changes it changes in copies: an evaluation's actions may share
+// what they are given with another's.
+func leftOut(repository string, out *Evaluation, whole *wholeRepository) {
+	var exported []string
+	var more []string
+	known := map[string]bool{}
+	if whole != nil {
+		for _, place := range whole.left {
+			known[place] = true
+		}
+	}
+	for _, actions := range [][]plan.Action{out.Actions, out.Evaluations} {
+		for _, action := range actions {
+			if action.Repository != repository {
+				continue
+			}
+			for _, export := range action.Declared.GetExports() {
+				at := export.GetPath()
+				if at == "" {
+					at = export.GetReported().GetWithin()
+				}
+				exported = append(exported, path.Join(action.ProjectRoot, strings.TrimSuffix(at, "/")))
+			}
+			for _, source := range pluginhost.ResultSources(action.Declared) {
+				if file := source.GetFile(); file != "" {
+					exported = append(exported, path.Join(action.ProjectRoot, file))
+				}
+			}
+			if whole != nil {
+				for _, place := range leftBy(nil, action) {
+					if !known[place] {
+						known[place] = true
+						more = append(more, place)
+					}
+				}
+			}
+		}
+	}
+	if len(exported) == 0 && len(more) == 0 {
+		return
+	}
+	var plain, wider pattern.Group
+	if whole != nil {
+		plain, wider = whole.group(), whole.group(more...)
+	}
+	for i := range out.Actions {
+		action := &out.Actions[i]
+		if action.Repository != repository || action.IsShared() || action.Declared.GetEvaluate() != nil {
+			continue
+		}
+		sources := slices.Clone(action.Sources)
+		for j, group := range sources {
+			if whole != nil && group.Directory == "" && slices.Equal(group.Patterns, plain.Patterns) {
+				sources[j] = wider
+				continue
+			}
+			sources[j].Patterns = withoutPlaces(group, exported)
+		}
+		action.Sources = sources
+	}
+}
+
+// withoutPlaces is what a group's patterns select, less each place, each
+// relative to the repository, that is beneath the group's directory: each
+// written once.
+func withoutPlaces(group pattern.Group, places []string) []string {
+	patterns := group.Patterns
+	if !slices.ContainsFunc(patterns, func(each string) bool { return !strings.HasPrefix(each, "!") }) {
+		// It selects nothing to leave anything out of.
+		return patterns
+	}
+	for _, place := range places {
+		rel := place
+		if group.Directory != "" {
+			var beneath bool
+			if rel, beneath = strings.CutPrefix(place, group.Directory+"/"); !beneath {
+				continue
+			}
+		}
+		for _, excluded := range []string{"!" + literal(rel), "!" + literal(rel) + "/**"} {
+			if !slices.Contains(patterns, excluded) {
+				patterns = append(slices.Clip(patterns), excluded)
+			}
+		}
+	}
+	return patterns
+}

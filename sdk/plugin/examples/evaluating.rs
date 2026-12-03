@@ -31,8 +31,9 @@
 //! files beneath `<directory>` that the lines `made <path>` it prints
 //! name, each relative to the project; each beside a build,
 //! `compile/consume`,
-//! given that export alone, that prints the path and content of each
-//! file it was given beneath the directory.
+//! given that export and the project's input set `site`, `site/**`, that
+//! prints the path and content of each file it was given beneath the
+//! directory.
 //!
 //! Its Plan says each project provides itself, `evaluating:<directory>`,
 //! and requires the project of each line `requires <directory>`, whose
@@ -102,6 +103,11 @@ impl Plugin for Evaluating {
                 },
                 kind: "evaluating-project".into(),
                 manifest,
+                input_sets: vec![InputSet {
+                    name: "site".into(),
+                    inputs: vec![Input::source("site/**")],
+                    ..Default::default()
+                }],
                 actions: vec![evaluate],
                 ..Default::default()
             }],
@@ -212,7 +218,7 @@ impl Plugin for Evaluating {
                         directory,
                     ]),
                 )
-                .inputs([Input::export(kinds::COMPILE, "dist")]);
+                .inputs([Input::export(kinds::COMPILE, "dist"), Input::set("site")]);
                 return Ok(Plan::replace(vec![compile, consume], requires, provides));
             }
             _ => return Ok(Plan::replace(Vec::new(), requires, provides)),

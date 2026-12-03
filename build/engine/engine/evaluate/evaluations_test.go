@@ -805,20 +805,28 @@ func TestAPlanDeclaresTheFetchOfWhatItsProjectRestores(t *testing.T) {
 
 // What a Plan says of the workspace is held to what its evaluation was
 // seen to read: a requirement of a project whose manifest no evaluation
-// covering this one read is refused by name. The control is the same
-// Plan where the evaluation read the lib's project file.
+// covering this one read is refused by name. The controls are the same
+// Plan where the evaluation read the lib's project file, and a Plan that
+// keeps what Analyze said the project requires, which Analyze's checks
+// held, and which no evaluation is held to.
 func TestWhatAPlanSaysOfTheWorkspaceIsHeldToWhatItsEvaluationSaw(t *testing.T) {
 	blind := evaluatedOf("{}")
 	blind.Touched = slices.DeleteFunc(slices.Clone(blind.Touched), func(file string) bool { return file == "lib/lib.csproj" })
+	keeping := &pluginv1.PlannedInterface{Choice: &pluginv1.PlannedInterface_Keep{Keep: &pluginv1.KeepInterface{}}}
 	for name, c := range map[string]struct {
-		left   Evaluated
-		answer *pluginv1.PlanResponse
-		says   string
+		left     Evaluated
+		analyzed []*pluginv1.Requirement
+		answer   *pluginv1.PlanResponse
+		says     string
 	}{
-		"a project it did not see":      {blind, &pluginv1.PlanResponse{Actions: []*pluginv1.Action{compile("app", nil)}, PlannedInterface: replacing(needs(requires("app", "Lib", false)))}, "lib"},
-		"the control: a project it saw": {evaluatedOf("{}"), &pluginv1.PlanResponse{Actions: []*pluginv1.Action{compile("app", nil)}, PlannedInterface: replacing(needs(requires("app", "Lib", false)))}, ""},
+		"a project it did not see":                      {blind, nil, &pluginv1.PlanResponse{Actions: []*pluginv1.Action{compile("app", nil)}, PlannedInterface: replacing(needs(requires("app", "Lib", false)))}, "lib"},
+		"the control: a project it saw":                 {evaluatedOf("{}"), nil, &pluginv1.PlanResponse{Actions: []*pluginv1.Action{compile("app", nil)}, PlannedInterface: replacing(needs(requires("app", "Lib", false)))}, ""},
+		"the control: what Analyze said of it, kept":    {blind, needs(requires("app", "Lib", false)), &pluginv1.PlanResponse{Actions: []*pluginv1.Action{compile("app", nil)}, PlannedInterface: keeping}, ""},
+		"what Analyze said of it, replaced by the same": {blind, needs(requires("app", "Lib", false)), &pluginv1.PlanResponse{Actions: []*pluginv1.Action{compile("app", nil)}, PlannedInterface: replacing(needs(requires("app", "Lib", false)))}, "lib"},
 	} {
-		out, fake, _ := evaluated(t, func(*pluginv1.PlanRequest) *pluginv1.PlanResponse { return c.answer }, dotnet("app", "App", true), built("lib", "Lib"))
+		app := dotnet("app", "App", true)
+		app.Requires = c.analyzed
+		out, fake, _ := evaluated(t, func(*pluginv1.PlanRequest) *pluginv1.PlanResponse { return c.answer }, app, built("lib", "Lib"))
 		_, err := plansBuild(t, fake, &out, map[model.Label]Evaluated{label("app", "evaluate"): c.left})
 		answeredAs(t, name, err, c.says)
 	}
@@ -857,7 +865,7 @@ func TestABuildEvaluatesEveryProjectWithAnEvaluation(t *testing.T) {
 }
 
 // What the evaluations that cover a project left for it is given to its
-// Plan whole, in the request, at most EvaluatedAtMost (16 MiB) of it in
+// Plan whole, in the request, at most plan.ReportAtMost (16 MiB) of it in
 // all: two evaluations of the project that leave more between them fail
 // the build, naming the project and how much they left, before Plan is
 // asked; nothing is cut. The control is two that leave exactly as much,
@@ -870,12 +878,12 @@ func TestWhatEvaluationsLeaveAProjectBeyondWhatItsPlanIsGivenFailsByName(t *test
 		app.Actions = append(app.Actions, more)
 		out, fake, asked := evaluated(t, compiles, app)
 		own, other := evaluatedOf(""), evaluatedOf("")
-		own.Content, own.SHA256 = bytes.Repeat([]byte("x"), EvaluatedAtMost/2), strings.Repeat("a", 64)
-		other.Content, other.SHA256 = bytes.Repeat([]byte("y"), EvaluatedAtMost/2+extra), strings.Repeat("b", 64)
+		own.Content, own.SHA256 = bytes.Repeat([]byte("x"), plan.ReportAtMost/2), strings.Repeat("a", 64)
+		other.Content, other.SHA256 = bytes.Repeat([]byte("y"), plan.ReportAtMost/2+extra), strings.Repeat("b", 64)
 		_, err := plansBuild(t, fake, &out, map[model.Label]Evaluated{label("app", "evaluate"): own, label("app", "evaluate/more"): other})
 		if extra == 0 {
 			if err != nil || len(*asked) != 1 {
-				t.Fatalf("the control: evaluations of %d bytes in all: %v, Plan asked %d times", EvaluatedAtMost, err, len(*asked))
+				t.Fatalf("the control: evaluations of %d bytes in all: %v, Plan asked %d times", plan.ReportAtMost, err, len(*asked))
 			}
 			given := (*asked)[0].GetEvaluations()
 			if len(given) != 2 || !bytes.Equal(given[0].GetContent(), own.Content) || !bytes.Equal(given[1].GetContent(), other.Content) || given[1].GetSize() != uint64(len(other.Content)) {
@@ -883,9 +891,9 @@ func TestWhatEvaluationsLeaveAProjectBeyondWhatItsPlanIsGivenFailsByName(t *test
 			}
 			continue
 		}
-		left := fmt.Sprint(EvaluatedAtMost + extra)
-		if err == nil || !strings.Contains(err.Error(), "app") || !strings.Contains(err.Error(), left) || !strings.Contains(err.Error(), "16 MiB") || len(*asked) != 0 {
-			t.Errorf("evaluations of %s bytes in all: %v, Plan asked %d times; want it refused naming app, %s bytes and 16 MiB, and Plan asked nothing", left, err, len(*asked), left)
+		left := fmt.Sprint(plan.ReportAtMost + extra)
+		if err == nil || !strings.Contains(err.Error(), "app") || !strings.Contains(err.Error(), left) || !strings.Contains(err.Error(), "16777216") || len(*asked) != 0 {
+			t.Errorf("evaluations of %s bytes in all: %v, Plan asked %d times; want it refused naming app, %s bytes and 16777216, and Plan asked nothing", left, err, len(*asked), left)
 		}
 	}
 }

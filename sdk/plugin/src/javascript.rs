@@ -697,9 +697,9 @@ pub fn compile(
 /// `command` and leaving where the evaluation said `tool` writes
 /// ([`compile`]), and where the build gives it an option that says so
 /// (`given`, [`moved`]), and none where neither says the tool writes
-/// anything; the
-/// whole of what it requires, its own installation; and nothing it
-/// provides.
+/// anything; keeping what its analysis said it requires, its own
+/// installation, and that it provides nothing ([`runs_installed`]), which
+/// is the whole of it.
 pub fn planned(
     repo: &crate::Repository,
     root: &str,
@@ -719,11 +719,7 @@ pub fn planned(
     } else {
         vec![compile(command, package, &written)]
     };
-    Ok(crate::Plan::replace(
-        actions,
-        vec![package.requires_installation(&crate::repository::join(root, "package.json"))],
-        Vec::new(),
-    ))
+    Ok(crate::Plan::keep(actions))
 }
 
 /// The Plan of a package an evaluation covers ([`planned`]) whose

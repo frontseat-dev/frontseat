@@ -49,10 +49,14 @@ func (runner Runner) tested(ctx context.Context, events Events, action plan.Acti
 	if events.Tested == nil {
 		return tested{why: "its runner's report is read by no plugin"}, nil
 	}
-	said, err := events.Tested(ctx, action, done.ExitCode, content)
+	said, why, err := events.Tested(ctx, action, done.ExitCode, content)
 	switch {
 	case err != nil:
 		return tested{}, err
+	case why != "":
+		// What its plugin could not read, or would not, fails the test:
+		// it said its runner reports, and nothing else says what ran.
+		return tested{why: why}, nil
 	case !said.GetComplete():
 		return tested{why: "its runner's report says the run did not finish"}, nil
 	case said.GetExecuted() == 0:
@@ -66,9 +70,10 @@ func (runner Runner) tested(ctx context.Context, events Events, action plan.Acti
 // exported puts, in place of the directory each export its tool reports
 // (Export.reported) is within, what the action left there that its
 // plugin reads of the report: each a file the grid holds beneath that
-// directory, named once, by where it sits in the workspace. What else the
-// tool left there is the export's no more, and is read by no one. It
-// says why the action failed where the report could not be read or named
+// directory, reached through no link, named once, by where it sits in the
+// workspace. What else the tool left there is the export's no more, and
+// is read by no one: only what the report names is looked at. It says
+// why the action failed where the report could not be read or named
 // anything else.
 func (runner Runner) exported(ctx context.Context, events Events, tree source.Tree, action plan.Action, done exec.Result, left map[string]exec.Held) (string, error) {
 	for _, export := range action.Declared.GetExports() {
@@ -84,9 +89,9 @@ func (runner Runner) exported(ctx context.Context, events Events, tree source.Tr
 		if events.Exported == nil {
 			return "what it exports as " + name + " is read by no plugin", nil
 		}
-		files, err := events.Exported(ctx, action, name, content)
-		if err != nil {
-			return "", err
+		files, why, err := events.Exported(ctx, action, name, content)
+		if err != nil || why != "" {
+			return why, err
 		}
 		within := strings.TrimSuffix(reported.GetWithin(), "/")
 		at := stage.Place(tree.Paths[action.Repository], action.ProjectRoot, within)
@@ -94,24 +99,29 @@ func (runner Runner) exported(ctx context.Context, events Events, tree source.Tr
 		if !there {
 			return "it left no " + within + ", within which it exports " + name, nil
 		}
-		held, err := runner.Answers.List(ctx, directory)
-		if err != nil {
-			return fmt.Sprintf("what it left in %s, within which it exports %s, could not be listed: %v", within, name, err), nil
-		}
-		delete(left, at)
-		named := make(map[string]bool, len(files))
+		named, seen := make([]string, 0, len(files)), make(map[string]bool, len(files))
 		for _, said := range files {
 			rel, inside := strings.CutPrefix(said, within+"/")
-			file, ok := held[rel]
 			switch {
-			case !inside || rel == "" || path.Clean(rel) != rel || strings.HasPrefix(rel, "../"):
+			case !inside || rel == "" || path.Clean(rel) != rel || rel == ".." || strings.HasPrefix(rel, "../"):
 				return fmt.Sprintf("its tool's report names %q as what it exports as %s, which is not a file beneath %s", said, name, within), nil
-			case named[rel]:
-				return fmt.Sprintf("its tool's report names %q twice as what it exports as %s", path.Join(within, rel), name), nil
-			case !ok || file.Directory:
+			case seen[rel]:
+				return fmt.Sprintf("its tool's report names %q twice as what it exports as %s", said, name), nil
+			}
+			named, seen[rel] = append(named, rel), true
+		}
+		held := map[string]exec.Held{}
+		if len(named) > 0 {
+			if held, err = runner.Answers.Find(ctx, directory, named); err != nil {
+				return "", err
+			}
+		}
+		delete(left, at)
+		for _, rel := range named {
+			file, ok := held[rel]
+			if !ok {
 				return fmt.Sprintf("its tool's report names %q as what it exports as %s, which it did not leave as a file", path.Join(within, rel), name), nil
 			}
-			named[rel] = true
 			left[path.Join(at, rel)] = file
 		}
 	}
@@ -128,29 +138,27 @@ func (runner Runner) reported(ctx context.Context, action plan.Action, source *p
 		return Report{}, "", err
 	case !there:
 		return Report{}, missing, nil
-	case size > ReportAtMost:
-		return Report{}, fmt.Sprintf("it reported %d bytes, more than the %d (16 MiB) its plugin is given; nothing is cut", size, ReportAtMost), nil
+	case size > plan.ReportAtMost:
+		return Report{}, fmt.Sprintf("it reported %d bytes, more than the %d its plugin is given; nothing is cut", size, plan.ReportAtMost), nil
 	case printed != nil || size == 0:
 		sum := sha256.Sum256(printed)
-		return Report{Content: printed, SHA256: hex.EncodeToString(sum[:])}, "", nil
+		return Report{Content: printed, SHA256: hex.EncodeToString(sum[:]), Size: int64(len(printed))}, "", nil
 	}
-	content, err := runner.Answers.Bring(ctx, held)
-	if err != nil {
-		return Report{}, "", err
-	}
-	return Report{Content: content, SHA256: held.Digest.Hash}, "", nil
+	bring := func(ctx context.Context) ([]byte, error) { return runner.Answers.Bring(ctx, held) }
+	return Report{SHA256: held.Digest.Hash, Size: held.Digest.Size, bring: bring}, "", nil
 }
-
-// ReportAtMost is the most a tool's report may hold: what a plugin is
-// given whole, and never cut (pluginhost.ReportAtMost).
-const ReportAtMost = stage.ReportAtMost
 
 // EvaluationResult is what an evaluation that passed says of the projects it is
 // asked of, whole (Evaluate.result): brought from the grid, or what it
 // printed. It says why not where it left none, or more than a Plan is
 // given.
 func (runner Runner) EvaluationResult(ctx context.Context, action plan.Action, done exec.Result) (Report, string, error) {
-	return runner.reported(ctx, action, action.Declared.GetEvaluate().GetResult(), done, "it left no "+describe(action.Declared.GetEvaluate().GetResult()))
+	report, why, err := runner.reported(ctx, action, action.Declared.GetEvaluate().GetResult(), done, "it left no "+describe(action.Declared.GetEvaluate().GetResult()))
+	if err != nil || why != "" {
+		return Report{}, why, err
+	}
+	content, err := report.Read(ctx)
+	return Report{Content: content, SHA256: report.SHA256, Size: report.Size}, "", err
 }
 
 // describe is where a result source says its tool says what its plugin
