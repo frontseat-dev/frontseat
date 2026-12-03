@@ -225,8 +225,9 @@ const HELP: &str = "Write scripts.test as one vitest command, and keep what runs
 /// Vite writes it, or where its build's `--outDir` says. One whose build
 /// runs Vite and that holds neither has its compile refused by name, as
 /// has one whose build gives Vite what is not read. One that depends on
-/// Vitest itself and whose test script is a vitest command is tested by
-/// that script, as npm runs it, once and in CI. Each runs what the package's
+/// Vitest itself is a suite: tested by its test script, as npm runs it,
+/// once and in CI, where that script is one vitest command, and its test
+/// alone refused by name where it is any other, or none. Each runs what the package's
 /// installation holds. A Vite configuration is a program, which may read
 /// and load anything, and Vite and Vitest read what it leads them to:
 /// each action is given the whole repository and the installation, and
@@ -311,25 +312,34 @@ fn actions(repo: &Repository, root: &str, package: &Package) -> Result<Vec<Actio
         let command = compiled(&manifest, package, build.as_ref())?;
         actions.push(javascript::compile(command, package, &written));
     }
-    let script = package
-        .scripts
-        .get("test")
-        .map(String::as_str)
-        .unwrap_or_default();
-    if package.depends_on("vitest") && script.split_whitespace().next() == Some("vitest") {
-        if script.contains(SHELL) {
-            return Err(Error::not_served(
-                "test-script",
-                "the test script runs more than one vitest command",
-            )
-            .at(&manifest)
-            .help(HELP));
-        }
+    if !package.depends_on("vitest") {
+        return Ok(actions);
+    }
+    // A package that depends on Vitest is a suite. Its test is run where
+    // its test script is a vitest command, one alone; any other, or none,
+    // refuses the test alone: a build that asks for no test of the
+    // package runs.
+    let runs = package.scripts.get("test").is_some_and(|script| {
+        script.split_whitespace().next() == Some("vitest") && !script.contains(SHELL)
+    });
+    if runs {
         package.unhooked(&manifest, "test", HELP)?;
         // Vitest writes a snapshot that is not there, and passes, unless
         // it is told it runs in CI, where it fails as Jest's --ci does.
         let test = Command::new(package.script(&manifest, "test", &["--run"])?).env("CI", "true");
         actions.push(javascript::observed(kinds::TEST, test, package).test());
+    } else {
+        actions.push(Action::refused(
+            kinds::TEST,
+            ActionKind::Test(Default::default()),
+            VITE.name,
+            Error::not_served(
+                "test-script",
+                "scripts.test is not one vitest command: a test script that is anything else, or none, is not run yet",
+            )
+            .at(&manifest)
+            .help(HELP),
+        ));
     }
     Ok(actions)
 }
@@ -363,7 +373,7 @@ mod tests {
     /// vitest command is tested by that script once, in CI; each observed,
     /// given the whole repository and its installation. The controls: a
     /// configuration without Vite of the package's own, Vite without a
-    /// configuration, and a test script that is not Vitest give neither.
+    /// configuration, and a vitest script without Vitest give neither.
     #[test]
     fn vite_builds_and_vitest_tests_a_package_observed() {
         let found = actions(package(BOTH).with("app/vite.config.ts", "export default {}"));
@@ -446,14 +456,13 @@ mod tests {
         )
         .is_empty());
         assert!(actions(package(
-            &BOTH.replace(r#""test":"vitest""#, r#""test":"jest""#)
+            r#"{"name":"web","scripts":{"test":"vitest"},"devDependencies":{"vite":"8.4.0"}}"#
         ))
         .is_empty());
     }
 
-    /// A hook npm runs around the test script, and a test script that
-    /// runs more than Vitest, are refused by name; the control is the
-    /// script alone.
+    /// A hook npm runs around the test script is refused by name; the
+    /// control is the script alone.
     #[test]
     fn a_hook_around_vitest_is_refused_by_name() {
         let plugin = TestPlugin::new(crate::served());
@@ -465,13 +474,50 @@ mod tests {
         plugin
             .analyze(&TestHost::new(package(&hooked)), &context, &["app"])
             .refused("test-hooks-not-served");
-        let more = BOTH.replace(r#""test":"vitest""#, r#""test":"vitest && node report.js""#);
-        plugin
-            .analyze(&TestHost::new(package(&more)), &context, &["app"])
-            .refused("test-script-not-served");
         plugin
             .analyze(&TestHost::new(package(BOTH)), &context, &["app"])
             .answered();
+    }
+
+    /// A package that depends on Vitest directly is a suite, and its test
+    /// is run where its test script is a vitest command the plugin runs.
+    /// Any other test script (`CI=1 vitest`, a script of other scripts,
+    /// Vitest and more) or none refuses the test alone, by name, and
+    /// nothing else: the analysis is answered, so a build that asks for
+    /// no test of it runs. The control is the script `vitest run`, whose
+    /// test is a command.
+    #[test]
+    fn a_suite_whose_test_script_is_not_vitest_has_its_test_refused_alone() {
+        let test = |json: String| {
+            let found = actions(package(&json));
+            assert_eq!(found.len(), 1, "{json}: {found:?}");
+            found.into_iter().next().unwrap()
+        };
+        let control = test(BOTH.replace(r#""test":"vitest""#, r#""test":"vitest run""#));
+        assert!(control.refusal.is_none() && control.command.is_some());
+        for script in [
+            r#""test":"CI=1 vitest""#,
+            r#""test":"npm run test:unit","test:unit":"vitest""#,
+            r#""test":"vitest run && eslint .""#,
+            r#""test:unit":"vitest""#,
+            r#""test":"jest""#,
+        ] {
+            let refused = test(BOTH.replace(r#""test":"vitest""#, script));
+            let refusal = Error::from_status(refused.refusal.clone().expect("the test is refused"));
+            assert_eq!(
+                (refusal.reason.as_str(), refusal.path.as_str()),
+                ("test-script-not-served", "app/package.json"),
+                "{script}"
+            );
+            assert_eq!(refused.name, "test");
+            assert!(
+                refused.command.is_none()
+                    && refused.inputs.is_empty()
+                    && refused.outputs.is_empty()
+                    && refused.tools.is_empty()
+            );
+            assert!(matches!(refused.kind, Some(ActionKind::Test(_))));
+        }
     }
 
     /// Where the evaluation says Vite writes, beneath the package, is

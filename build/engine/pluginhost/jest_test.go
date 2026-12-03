@@ -14,6 +14,19 @@ import (
 	"time"
 )
 
+// refusedFor is the reason an action is refused by, or nothing where it
+// is not refused.
+func refusedFor(action *pluginv1.Action) string {
+	said := ""
+	for _, detail := range action.GetRefusal().GetDetails() {
+		var info errdetails.ErrorInfo
+		if detail.UnmarshalTo(&info) == nil {
+			said = info.GetReason()
+		}
+	}
+	return said
+}
+
 func jestContext() *pluginv1.Context {
 	return &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT}
 }
@@ -54,13 +67,7 @@ func TestJestKeepsInvocationSemanticsAndRequiresItsOwnInstallation(t *testing.T)
 			t.Fatalf("%s refused the analysis: %v", script, err)
 		}
 		test := answer.GetAnalyses()[0].GetProjects()[0].GetActions()[0]
-		said := ""
-		for _, detail := range test.GetRefusal().GetDetails() {
-			var info errdetails.ErrorInfo
-			if detail.UnmarshalTo(&info) == nil {
-				said = info.GetReason()
-			}
-		}
+		said := refusedFor(test)
 		if test.GetTest() == nil || said != reason || (reason == "") != (test.GetCommand() != nil) {
 			t.Fatalf("%s: the test is refused by %q, want %q: %v", script, said, reason, test)
 		}

@@ -16,9 +16,8 @@ plugins:
 A package whose `package.json` names `vite` among its own dependencies and
 that holds a Vite configuration file (`vite.config.js`, `.mjs`, `.ts`,
 `.cjs`, `.mts` or `.cts`) or an `index.html`, or whose build runs Vite,
-or names `vitest` and whose
-`scripts.test` is a `vitest` command (`vitest`, `vitest run --coverage`),
-is a project of kind `vite-project`. Its actions
+or that names `vitest` among its own dependencies, a suite, is a project
+of kind `vite-project`. Its actions
 are:
 
 | Action | What it does |
@@ -49,7 +48,7 @@ that says so in that tool's own commands, up to the next shell operator,
 never another's (`tsc -d && tsdown` gives tsdown no `-d`). No other
 script is read.
 
-| `//web:vite.test` | `npm run test -- --run`, with `CI=true`: the test script, as npm runs it, once, never watching, and in CI, where the package has Vitest |
+| `//web:vite.test` | `npm run test -- --run`, with `CI=true`: the test script, as npm runs it, once, never watching, and in CI, where the package has Vitest and its `scripts.test` is one `vitest` command (`vitest`, `vitest run --coverage`); refused by name (`test-script-not-served`) where it is any other (`CI=1 vitest`, `npm run test:unit`, `vitest run && eslint .`) or none, the rest of a build still run |
 
 A package whose build also type-checks (`tsc -b && vite build`, as Vite's
 templates write) is a TypeScript project too, where the `typescript`
@@ -119,15 +118,11 @@ package that holds neither a configuration nor an `index.html`, where
 Vite builds nothing in the package's own directory (`cd site && vite
 build`) (`build-arguments-not-served`), each of which refuses the compile
 alone, the package's test still run; a `pretest` or `posttest` hook, which npm
-runs around the test script (`test-hooks-not-served`); a test script that
-runs more than one vitest command, an operator or a redirection among it
-(`test-script-not-served`); and a
+runs around the test script (`test-hooks-not-served`); and a
 `packageManager` that names another manager than npm
 (`package-manager-not-served`), as for
 Jest. The actions require the package's own installation at its own root
-(`missing-installation`). A package whose test script runs something else
-(`"test:unit": "vitest"` beside it among them) is tested by none of this
-plugin's actions. Not served by the host:
+(`missing-installation`). Not served by the host:
 a test given services is not observed, so a Vitest test of a Component that
 consumes an API is refused by the host.
 
