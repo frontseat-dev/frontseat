@@ -20,10 +20,18 @@ pub(super) fn of() -> Vec<Action> {
     .output(Output::optional("~/.npm/_cacache/"))
     .fetch();
     // npm owns layout, optional/platform dependencies and dependency install
-    // hooks. They run without a network and leave only node_modules.
+    // hooks. They run without a network and leave only node_modules. npm
+    // is started by the pinned Node, so that node-gyp builds a native
+    // module offline against that Node's own headers.
     let install = Action::new(
         INSTALL,
-        Command::new(["npm", "ci", "--offline", "--no-audit", "--no-fund"]),
+        frontseat_plugin::javascript::with_node_headers(Command::new([
+            "npm",
+            "ci",
+            "--offline",
+            "--no-audit",
+            "--no-fund",
+        ])),
     )
     .tool("node")
     .inputs([
