@@ -462,9 +462,9 @@ pub fn runs_installed(
 
 /// An action of a package that runs what the package's installation
 /// holds, given the whole repository and the installation, and kept by
-/// what its tool was seen to read ([`crate::Action::observed`]): for a
-/// tool whose configuration is a program, or that reads what only it
-/// knows.
+/// what its tool was seen to read of them, as every action that reaches
+/// no network is: for a tool whose configuration is a program, or that
+/// reads what only it knows.
 pub fn observed(
     name: impl Into<String>,
     command: crate::Command,
@@ -472,7 +472,6 @@ pub fn observed(
 ) -> crate::Action {
     crate::Action::new(name, command)
         .tool("node")
-        .observed()
         .inputs([crate::Input::whole_repository(), package.installed()])
 }
 
@@ -485,8 +484,8 @@ pub fn observed(
 /// may not write into one, `"optionalOutDirs": [...]`, and, where it
 /// writes over a file it reads (tsdown its package.json's exports),
 /// `"rewrites": [...]`, each file, which [`written`] refuses. It is given the whole
-/// repository and the package's installation, and leaves `file` for
-/// [`written`] to read. What follows `file` among its arguments is
+/// repository and the package's installation, and writes `file`, its
+/// result ([`crate::ResultSource::file`]), for [`written`] to read. What follows `file` among its arguments is
 /// `arguments`.
 pub fn evaluation(
     file: &str,
@@ -499,9 +498,8 @@ pub fn evaluation(
         .chain(arguments.iter().cloned());
     crate::Action::new(crate::kinds::EVALUATE, crate::Command::new(command))
         .tool("node")
-        .evaluate()
+        .evaluate(crate::ResultSource::file(file))
         .inputs([crate::Input::whole_repository(), package.installed()])
-        .output(crate::Output::required(file))
 }
 
 /// Where a package's tool writes, as a path relative to the package at
@@ -721,13 +719,11 @@ pub fn planned(
     } else {
         vec![compile(command, package, &written)]
     };
-    Ok(crate::Plan {
+    Ok(crate::Plan::replace(
         actions,
-        requires: vec![
-            package.requires_installation(&crate::repository::join(root, "package.json"))
-        ],
-        provides: Vec::new(),
-    })
+        vec![package.requires_installation(&crate::repository::join(root, "package.json"))],
+        Vec::new(),
+    ))
 }
 
 /// The Plan of a package an evaluation covers ([`planned`]) whose

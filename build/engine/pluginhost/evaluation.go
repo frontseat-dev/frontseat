@@ -33,26 +33,14 @@ func plainDirectoryOf(directory string) bool {
 	return pattern.Local(directory) && path.Clean(directory) == directory && !strings.ContainsAny(directory, "*?[]{}!\\")
 }
 
-// checkObserved holds what an action says of being kept by what it is
-// seen to touch, and of the whole repository, which only such an action
-// is given: a fetch and a shared fetch reach the network, which is no
-// file, and a program and what publishes run where the daemon is. A
-// fetch reads its lock and what restoring from it reads, never the whole
-// repository.
-func checkObserved(action *pluginv1.Action) error {
+// checkWholeRepository holds who is given the whole repository: an
+// action that reaches no network, which is kept by what its tool is seen
+// to read of it, and only once. A fetch and a shared fetch reach the
+// network, which is no file, and read their lock and what restoring
+// from it reads; a program and what publishes run where the daemon is,
+// where nothing is seen.
+func checkWholeRepository(action *pluginv1.Action) error {
 	n := action.GetName()
-	if action.GetObserved() {
-		switch action.GetKind().(type) {
-		case *pluginv1.Action_Fetch:
-			return fmt.Errorf("the action %s is observed, and is a fetch: the network is no file", n)
-		case *pluginv1.Action_SharedFetch:
-			return fmt.Errorf("the action %s is observed, and is a shared fetch: the network is no file", n)
-		case *pluginv1.Action_Program:
-			return fmt.Errorf("the action %s is observed, and is a program to run: it runs where the daemon is", n)
-		case *pluginv1.Action_Publish:
-			return fmt.Errorf("the action %s is observed, and publishes: it runs where the daemon is", n)
-		}
-	}
 	// Named only where something is refused: most actions are given no
 	// whole repository, and nothing is made to look at them.
 	what := func() string {
@@ -72,8 +60,10 @@ func checkObserved(action *pluginv1.Action) error {
 			return fmt.Errorf("%s is given the whole repository twice", what())
 		case action.GetFetch() != nil || action.GetSharedFetch() != nil:
 			return fmt.Errorf("the action %s is given the whole repository: a fetch reads its lock and what restoring from it reads", n)
-		case !action.GetObserved() && !IsEvaluation(action):
-			return fmt.Errorf("the action %s is given the whole repository and is not observed", n)
+		case action.GetProgram() != nil:
+			return fmt.Errorf("the action %s is given the whole repository, and is a program to run: it runs where the daemon is, where nothing sees what it reads", n)
+		case action.GetPublish() != nil:
+			return fmt.Errorf("the action %s is given the whole repository, and publishes: it runs where the daemon is, where nothing sees what it reads", n)
 		}
 	}
 	return nil
@@ -82,9 +72,10 @@ func checkObserved(action *pluginv1.Action) error {
 // checkEvaluation holds an evaluation to what one is: given the whole
 // repository, what a fetch of its project left and what one coordinate
 // its project requires hands, and nothing else another action leaves;
-// leaving one
-// file beneath its project that it is sure to leave for its own
-// project, and one for each other project it covers, each covered once.
+// saying what its own project is made of where its result is (a file
+// beneath its project that is none of its outputs, or its standard
+// output), and leaving one file beneath its project for each other
+// project it covers, each covered once, and nothing else.
 // Whether a covered project is one the plugin found is known once every
 // project of the repository is (evaluate).
 func checkEvaluation(project *pluginv1.Project, action *pluginv1.Action) error {
@@ -107,7 +98,15 @@ func checkEvaluation(project *pluginv1.Project, action *pluginv1.Action) error {
 			if leaver := leaverOf(project, kind.Output); leaver != nil && leaver.GetFetch() == nil && leaver.GetSharedFetch() == nil {
 				return fmt.Errorf("%s reads what %s leaves: an evaluation is given the repository and what a fetch left", what, leaver.GetName())
 			}
+		case *pluginv1.Input_Export:
+			return fmt.Errorf("%s reads what %s exports: an evaluation is given the repository and what a fetch left", what, kind.Export.GetAction())
 		}
+	}
+	if evaluate.GetResult() == nil {
+		return fmt.Errorf("%s says nowhere its result is: a file it writes, or its standard output", what)
+	}
+	if err := checkResultSource(func() string { return what + "'s result" }, evaluate.GetResult()); err != nil {
+		return err
 	}
 	if !given {
 		return fmt.Errorf("%s is not given the whole repository: a tool that evaluates a project reads wherever its files lead", what)
@@ -147,30 +146,18 @@ func checkEvaluation(project *pluginv1.Project, action *pluginv1.Action) error {
 		}
 		byCover[cover.GetOutput()] = true
 	}
-	own := 0
+	// What it leaves is for the projects it covers: what it says of its
+	// own is its result, which is none of its outputs.
+	result := strings.TrimSuffix(evaluate.GetResult().GetFile(), "/")
 	for _, output := range action.GetOutputs() {
-		if !byCover[output.GetPath()] {
-			own++
+		switch {
+		case result != "" && strings.TrimSuffix(output.GetPath(), "/") == result:
+			return fmt.Errorf("%s leaves %q, which is its result: its result is none of its outputs", what, output.GetPath())
+		case !byCover[output.GetPath()]:
+			return fmt.Errorf("%s leaves %q, which is for no project it covers: what it says of its own project is its result", what, output.GetPath())
 		}
-	}
-	switch {
-	case own == 0:
-		return fmt.Errorf("%s leaves nothing for its project: it leaves a file for it, which its Plan is given", what)
-	case own > 1:
-		return fmt.Errorf("%s leaves more than one file for its project: one is read by its Plan", what)
 	}
 	return nil
-}
-
-// EvaluationLeaves is the output an evaluation leaves for its own
-// project: its one output no project it covers is left.
-func EvaluationLeaves(action *pluginv1.Action) string {
-	for _, output := range action.GetOutputs() {
-		if !slices.ContainsFunc(action.GetEvaluate().GetCovers(), func(c *pluginv1.Coverage) bool { return c.GetOutput() == output.GetPath() }) {
-			return output.GetPath()
-		}
-	}
-	return ""
 }
 
 // leaverOf is the action of a project an input that names what an action
@@ -194,9 +181,11 @@ func leaverOf(project *pluginv1.Project, named string) *pluginv1.Action {
 
 // CheckPlan holds a Plan answer to the contract, for the project Analyze
 // found that it was asked of, and returns the project as it then is:
-// Analyze's, with the Plan's actions added, and the Plan's requirements
-// and what it provides in place of Analyze's, which are not taken: a
-// Plan that says none provides and requires none. Each action is held as
+// Analyze's, with the Plan's actions added, and what the Plan says of
+// the project's interface (PlannedInterface): Analyze's requirements and
+// what it provides, kept as they are; or the Plan's, in place of
+// Analyze's, which are not taken, so that a Plan that replaces them with
+// none provides and requires none. A Plan that says neither is refused. Each action is held as
 // one Analyze declares is; one of a name the project has already, a
 // shared fetch and what publishes are refused, and so is a path that is
 // absolute, where one is read or left. Which projects of the workspace
@@ -209,6 +198,14 @@ func CheckPlan(plugin string, analyzed *pluginv1.Project, answer *pluginv1.PlanR
 	}
 	wrong := func(format string, args ...any) error {
 		return fmt.Errorf("plugin %s: the Plan of project %s: %s", plugin, at, fmt.Sprintf(format, args...))
+	}
+	provides, requires := analyzed.GetProvides(), analyzed.GetRequires()
+	switch choice := answer.GetPlannedInterface().GetChoice().(type) {
+	case *pluginv1.PlannedInterface_Keep:
+	case *pluginv1.PlannedInterface_Replace:
+		provides, requires = choice.Replace.GetProvides(), choice.Replace.GetRequires()
+	default:
+		return nil, wrong("it says neither that it keeps what Analyze said the project provides and needs, nor what replaces it")
 	}
 	for _, action := range answer.GetActions() {
 		switch {
@@ -244,7 +241,7 @@ func CheckPlan(plugin string, analyzed *pluginv1.Project, answer *pluginv1.PlanR
 	merged := &pluginv1.Project{
 		Root: analyzed.GetRoot(), Kind: analyzed.GetKind(), Name: analyzed.GetName(), Manifest: analyzed.GetManifest(),
 		InputSets: analyzed.GetInputSets(), GeneratedSources: analyzed.GetGeneratedSources(), WorkspaceFiles: analyzed.GetWorkspaceFiles(),
-		Provides: answer.GetProvides(), Requires: answer.GetRequires(), AlwaysArranged: analyzed.GetAlwaysArranged(),
+		Provides: provides, Requires: requires, AlwaysArranged: analyzed.GetAlwaysArranged(),
 	}
 	merged.Actions = append(slices.Clip(analyzed.GetActions()), answer.GetActions()...)
 	held := merged

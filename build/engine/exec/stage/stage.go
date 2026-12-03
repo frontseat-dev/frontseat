@@ -19,6 +19,8 @@ import (
 	"github.com/frontseat-dev/frontseat/build/engine/exec"
 	"github.com/frontseat-dev/frontseat/build/engine/exec/download"
 	"github.com/frontseat-dev/frontseat/build/engine/exec/tools"
+	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
+	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
 	"github.com/frontseat-dev/frontseat/common/confine"
 	"github.com/frontseat-dev/frontseat/common/runner/testservice"
 	"github.com/frontseat-dev/frontseat/core/telemetry"
@@ -35,49 +37,102 @@ import (
 // its tools; one that downloads is given what the asset service fetched
 // for it, by digest, and a command that unpacks it, with no network.
 //
-// A test whose tool may say it ran no test (Test.idle_exit_codes) is
-// told so through its confiner, which ends it 0 and says by which code at
-// confine.IdleMark, asked of the grid as one more output, so that the
-// grid keeps what it left as it keeps a run that passed (Ended).
+// Where its tool says what its plugin reads (pluginhost.ResultSources: an
+// evaluation's result, a test's report, an export's report), a file is
+// asked of the grid as one more output and cleared by the confiner before
+// the command runs, so that only this run's is read; and what it prints
+// is brought only up to what a plugin is given (ReportAtMost). A test
+// whose runner ends a run of no tests otherwise than 0
+// (TestReport.no_tests_exit_code) is told so through its confiner, which
+// ends it 0 and says so at confine.IdleMark, asked of the grid as one more
+// output, so that the grid keeps what it left as it keeps a run that
+// passed (Ended).
 func Of(ctx context.Context, snapshot *source.Snapshot, action plan.Action, provisioner *tools.Provisioner, downloads download.Fetcher, left map[string]exec.Held) (staged exec.Action, err error) {
 	staged, err = of(ctx, snapshot, action, provisioner, downloads, left, false, nil)
-	codes := action.Declared.GetTest().GetIdleExitCodes()
-	if err != nil || len(codes) == 0 {
+	sources := pluginhost.ResultSources(action.Declared)
+	if err != nil || len(sources) == 0 {
 		return staged, err
 	}
-	idle := make([]int, 0, len(codes))
-	for _, code := range codes {
-		idle = append(idle, int(code))
+	noTests := int(action.Declared.GetTest().GetReport().GetNoTestsExitCode())
+	var cleared []string
+	for _, source := range sources {
+		file := pluginhost.ResultFile(source)
+		if file == "" {
+			staged.StdoutAtMost = pluginhost.ReportAtMost
+			continue
+		}
+		at, asked, err := Sits(own, action.ProjectRoot, action.Declared.GetCommand().GetDirectory(), file)
+		if err != nil {
+			return exec.Action{}, err
+		}
+		// What its tool reports into is this run's alone: nothing it is
+		// given is there.
+		if slices.Contains(staged.Inputs, at) {
+			return exec.Action{}, fmt.Errorf("%s is given %s, which is where its tool says what its plugin reads", action.Label, path.Join(snapshot.Paths[action.Repository], action.ProjectRoot, file))
+		}
+		if !slices.Contains(cleared, at) {
+			cleared = append(cleared, at)
+			staged.Outputs = append(staged.Outputs, asked)
+		}
 	}
-	if staged.Arguments, err = confine.Idle(staged.Arguments, idle); err != nil {
+	if staged.Arguments, err = confine.Told(staged.Arguments, noTests, cleared); err != nil {
 		return exec.Action{}, err
 	}
-	staged.Outputs = append(staged.Outputs, idleAsked(action))
+	if noTests != 0 {
+		staged.Outputs = append(staged.Outputs, idleAsked(action))
+	}
 	return staged, nil
 }
 
+// Reported is what an action's tool left where a result source of it
+// says, as the grid answered the action: a file it was asked for as one
+// more output (Of), or what it printed, which is brought only where it
+// is no more than a plugin is given. It returns what is held, or what was
+// printed, and how many bytes it holds; there is false where it left no
+// file there.
+func Reported(action plan.Action, source *pluginv1.ResultSource, done exec.Result) (held exec.Held, printed []byte, size int64, there bool, err error) {
+	file := pluginhost.ResultFile(source)
+	if file == "" {
+		if done.StdoutNotBrought > 0 {
+			return exec.Held{}, nil, done.StdoutNotBrought, true, nil
+		}
+		return exec.Held{}, done.Stdout, int64(len(done.Stdout)), true, nil
+	}
+	_, asked, err := Sits(own, action.ProjectRoot, action.Declared.GetCommand().GetDirectory(), file)
+	if err != nil {
+		return exec.Held{}, nil, 0, false, err
+	}
+	held, there = done.Outputs[asked]
+	if held.Directory {
+		return exec.Held{}, nil, 0, false, nil
+	}
+	return held, nil, held.Digest.Size, there, nil
+}
+
 // Ended returns the code by which an action's command ended: the one its
-// confiner says at confine.IdleMark, where it ended 0 for a code by which
-// the action's tool says it ran no test, and the code it ended by
-// otherwise. A mark that holds anything else says nothing.
+// confiner says at confine.IdleMark, where it ended 0 for the code by
+// which the action's test's runner ends a run of no tests, and the code
+// it ended by otherwise. A mark that holds anything else says nothing.
 func Ended(action plan.Action, done exec.Result) int {
-	held, there := done.Outputs[idleAsked(action)]
-	if done.ExitCode != 0 || !there || held.Directory {
+	code := int(action.Declared.GetTest().GetReport().GetNoTestsExitCode())
+	if code == 0 || done.ExitCode != 0 {
 		return done.ExitCode
 	}
-	for _, code := range action.Declared.GetTest().GetIdleExitCodes() {
-		said := strconv.Itoa(int(code))
-		sum := sha256.Sum256([]byte(said))
-		if code != 0 && held.Digest == (exec.Digest{Hash: hex.EncodeToString(sum[:]), Size: int64(len(said))}) {
-			return int(code)
-		}
+	held, there := done.Outputs[idleAsked(action)]
+	if !there || held.Directory {
+		return done.ExitCode
+	}
+	said := strconv.Itoa(code)
+	sum := sha256.Sum256([]byte(said))
+	if held.Digest == (exec.Digest{Hash: hex.EncodeToString(sum[:]), Size: int64(len(said))}) {
+		return code
 	}
 	return done.ExitCode
 }
 
-// idleAsked is where an action's confiner says by which code its tool
-// said it ran no test, as it is asked of the grid: relative to where the
-// command runs, as every output is.
+// idleAsked is where an action's confiner says that its test's runner
+// ended a run of no tests, as it is asked of the grid: relative to where
+// the command runs, as every output is.
 func idleAsked(action plan.Action) string {
 	asked, _ := askedFrom(path.Join(own, action.ProjectRoot, action.Declared.GetCommand().GetDirectory()), confine.IdleMark)
 	return asked
@@ -404,24 +459,21 @@ func of(ctx context.Context, snapshot *source.Snapshot, action plan.Action, prov
 	// (provisioner.Root) and is recorded: it is sent to the workers that
 	// run there and record what it touches (exec.Recorded), so its
 	// platform says so, and its key, and the confiner is told the root,
-	// to run it nowhere else. What reaches the network, a fetch and a
-	// program, runs where no root is fixed and is never recorded. A test
-	// given services runs in a build directory of its own, two at once,
-	// where the root is no place it has, and is refused where it names it.
-	// Its runner records nothing of what it touches, so one its plugin
-	// says is observed is run unobserved there: kept by all it is given,
-	// the whole repository where it is given that, as a test that is not
-	// observed is.
+	// to run it nowhere else; and it is kept by what they saw it touch
+	// (observed), and found again by that. What reaches the network, a
+	// fetch and a program, runs where no root is fixed and is never
+	// recorded. A test given services runs in a build directory of its
+	// own, two at once, where the root is no place it has, and is refused
+	// where it names it; its runner records nothing of what it touches,
+	// so it is kept by all it is given, the whole repository where it is
+	// given that.
 	atRoot := provisioner.Root != "" && !network
-	observed := action.Declared.GetObserved() && action.Beside == nil
+	observed := atRoot && action.Beside == nil
 	if action.Beside != nil && namesRoot(provisioner.Root, arguments, environment, within) {
 		return exec.Action{}, fmt.Errorf("%s names the grid's root %s, and is a test given services, which runs in a build directory of its own: it is held to no root", action.Label, provisioner.Root)
 	}
-	switch {
-	case atRoot:
+	if atRoot {
 		platform = provisioner.Recorded()
-	case observed:
-		platform = exec.Recorded(platform)
 	}
 	staged, err = provisioner.Use(ctx, exec.Action{
 		Label: action.Label.String(),
@@ -718,3 +770,7 @@ func Place(repository, projectRoot, output string) string {
 	}
 	return path.Join(repository, projectRoot, output)
 }
+
+// ReportAtMost is the most a tool's report may hold
+// (pluginhost.ReportAtMost), for whoever reads one and not the contract.
+const ReportAtMost = pluginhost.ReportAtMost

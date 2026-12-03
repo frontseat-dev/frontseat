@@ -45,7 +45,7 @@ func pluginFixtures(t *testing.T) map[string]conformance.Fixture {
 		"release":    releaseFixture(),
 		"github":     githubFixture(),
 		"go": {
-			ABI: 31, Description: &pluginv1.DescribeResponse{Name: "go", Interests: []string{"**/go.mod", "**/go.sum", "**/*.go", "!**/testdata/**"}, Options: []*pluginv1.OptionDeclaration{{Name: "test-timeout", Default: &typev1.OptionValue{Value: &typev1.OptionValue_StringValue{StringValue: "10m"}}, EntitySettable: true}, {Name: "test-shards", Default: &typev1.OptionValue{Value: &typev1.OptionValue_IntValue{IntValue: 1}}, EntitySettable: true}, {Name: "tags", Default: &typev1.OptionValue{Value: &typev1.OptionValue_StringListValue{StringListValue: &typev1.OptionValue_StringList{}}}, EntitySettable: true}, {Name: "version", Default: &typev1.OptionValue{Value: &typev1.OptionValue_StringListValue{StringListValue: &typev1.OptionValue_StringList{}}}, EntitySettable: true}}},
+			ABI: 32, Description: &pluginv1.DescribeResponse{Name: "go", Interests: []string{"**/go.mod", "**/go.sum", "**/*.go", "!**/testdata/**"}, Options: []*pluginv1.OptionDeclaration{{Name: "test-timeout", Default: &typev1.OptionValue{Value: &typev1.OptionValue_StringValue{StringValue: "10m"}}, EntitySettable: true}, {Name: "test-shards", Default: &typev1.OptionValue{Value: &typev1.OptionValue_IntValue{IntValue: 1}}, EntitySettable: true}, {Name: "tags", Default: &typev1.OptionValue{Value: &typev1.OptionValue_StringListValue{StringListValue: &typev1.OptionValue_StringList{}}}, EntitySettable: true}, {Name: "version", Default: &typev1.OptionValue{Value: &typev1.OptionValue_StringListValue{StringListValue: &typev1.OptionValue_StringList{}}}, EntitySettable: true}}},
 			Name: "go", Source: fixtureSource(t, "go", "valid"),
 			Absent: files{}, Malformed: fixtureSource(t, "go", "malformed"), ErrorCode: "INVALID_MANIFEST",
 			Projects:       []*pluginv1.Project{{Root: "app", Name: "example.com/hello", Kind: "go-module", Manifest: "app/go.mod", Actions: expectedGoActions(), InputSets: []*pluginv1.InputSet{{Name: "sources", AcceptsGenerated: true, Inputs: []*pluginv1.Input{pluginhost.SourceInput("go.mod"), pluginhost.SourceInput("go.sum"), pluginhost.SourceInput("**/*.go"), pluginhost.SourceInput("**/*.s"), pluginhost.SourceInput("**/*.h"), pluginhost.SourceInput("**/*.syso"), pluginhost.SourceInput("!**/testdata/**")}}, {Name: "module", AcceptsGenerated: true, Inputs: []*pluginv1.Input{pluginhost.SourceInput("go.mod"), pluginhost.SourceInput("go.sum"), pluginhost.SourceInput("**/*.go"), pluginhost.SourceInput("**/*.s"), pluginhost.SourceInput("**/*.h"), pluginhost.SourceInput("**/*.syso"), pluginhost.SourceInput("!**/testdata/**"), pluginhost.SourceInput("!**/*_test.go")}}}, Provides: []*pluginv1.Provision{{Coordinate: &pluginv1.Coordinate{Ecosystem: "go", Name: "example.com/hello"}, Sources: "module"}}, Requires: []*pluginv1.Requirement{{Coordinate: &pluginv1.Coordinate{Ecosystem: "go", Name: "example.com/dep"}, Origin: &pluginv1.Origin{Path: "app/go.mod", Line: 5}, Version: "v0.0.0"}}}},
@@ -147,12 +147,17 @@ func arrangingNothing(context *pluginv1.Context, fixture conformance.Fixture) co
 // where vet printed this and failed.
 func vetFailed(stderr string) *pluginv1.ReportRequest {
 	return &pluginv1.ReportRequest{
-		Context:  &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT, Options: goContext().Options, Tools: map[string]string{"go": "1.27.3"}},
-		Root:     "app",
-		Action:   "lint",
-		ExitCode: 1,
-		Stderr:   []byte(stderr),
+		Context: &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT, Options: goContext().Options, Tools: map[string]string{"go": "1.27.3"}},
+		Root:    "app",
+		Action:  "lint",
+		Of:      checkRun(1, nil, []byte(stderr)),
 	}
+}
+
+// checkRun is a check that ended by code and printed stdout and stderr,
+// as a plugin is asked what it found.
+func checkRun(code int32, stdout, stderr []byte) *pluginv1.ReportRequest_Check {
+	return &pluginv1.ReportRequest_Check{Check: &pluginv1.CheckRun{ExitCode: code, Stdout: stdout, Stderr: stderr}}
 }
 
 // What vet printed of the fixture's module, and what the plugin says it
@@ -327,7 +332,7 @@ func TestAStrategyFixtureThatProvesTooLittleIsRefused(t *testing.T) {
 func githubFixture() conformance.Fixture {
 	context := &pluginv1.Context{Profile: typev1.Profile_PROFILE_PRODUCTION, Tools: map[string]string{"gh": "2.105.0"}}
 	fixture := arrangingNothing(context, conformance.Fixture{
-		Name: "github", ABI: 31, Description: &pluginv1.DescribeResponse{Name: "github", Interests: []string{"frontseat.yaml", "!**/testdata/**"}},
+		Name: "github", ABI: 32, Description: &pluginv1.DescribeResponse{Name: "github", Interests: []string{"frontseat.yaml", "!**/testdata/**"}},
 		Source: files{"frontseat.yaml": "plugins:\n  github: {}\n"}, Absent: files{},
 		Analyze: &pluginv1.AnalyzeRequest{Context: context, Roots: []string{""}},
 		Projects: []*pluginv1.Project{{Kind: "github-repository", Name: "github", Manifest: "frontseat.yaml", Actions: []*pluginv1.Action{{

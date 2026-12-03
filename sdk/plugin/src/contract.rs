@@ -306,31 +306,91 @@ pub struct Description {
     pub services: Vec<String>,
 }
 
+/// What a Plan does with what its project provides and needs.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Interface {
+    /// Keep what analysis said of it, as it said it: for an evaluation
+    /// asked something else, as which programs a Go module has.
+    Keep,
+    /// Replace it whole with what the tool resolved: what analysis said
+    /// of it is not taken.
+    Replace {
+        /// The whole of what the project needs, through other projects
+        /// too, as its tool resolved it: none says it needs nothing. Each
+        /// requirement says whether the tool resolved it from outside the
+        /// workspace though a project there provides it (`outside`).
+        requires: Vec<crate::Requirement>,
+        /// The whole of what the project provides: none says it provides
+        /// nothing.
+        provides: Vec<crate::Provision>,
+    },
+}
+
 /// What a plugin says of a project once its evaluations have run
-/// ([`Plugin::plan`]), added to what its analysis found.
-#[derive(Clone, Debug, Default, PartialEq)]
+/// ([`Plugin::plan`]): more actions, and what becomes of what its
+/// analysis said the project provides and needs, which a Plan always
+/// says ([`Interface`]).
+#[derive(Clone, Debug, PartialEq)]
 pub struct Plan {
     /// More of the project's actions, further evaluations among them,
     /// each held as an action its analysis declares is. A path is
     /// relative to the project: never one of the root an evaluation names.
     pub actions: Vec<crate::Action>,
-    /// The whole of what the project needs, through other projects too,
-    /// as its tool resolved it: what analysis said of it is not taken, and
-    /// none says it needs nothing. Each requirement says whether the tool
-    /// resolved it from outside the workspace though a project there
-    /// provides it (`outside`).
-    pub requires: Vec<crate::Requirement>,
-    /// The whole of what the project provides: what analysis said of it
-    /// is not taken, and none says it provides nothing.
-    pub provides: Vec<crate::Provision>,
+    /// What becomes of what the project provides and needs.
+    pub interface: Interface,
+}
+
+impl Plan {
+    /// More actions; what analysis said of the project stands.
+    pub fn keep(actions: Vec<crate::Action>) -> Self {
+        Self {
+            actions,
+            interface: Interface::Keep,
+        }
+    }
+
+    /// More actions, and the whole of what the project needs and
+    /// provides as its tool resolved it, in place of what analysis said.
+    pub fn replace(
+        actions: Vec<crate::Action>,
+        requires: Vec<crate::Requirement>,
+        provides: Vec<crate::Provision>,
+    ) -> Self {
+        Self {
+            actions,
+            interface: Interface::Replace { requires, provides },
+        }
+    }
 }
 
 impl From<Plan> for crate::wire::PlanResponse {
     fn from(plan: Plan) -> Self {
+        use crate::wire::{
+            planned_interface::Choice, KeepInterface, PlannedInterface, ProjectInterface,
+        };
+        let choice = match plan.interface {
+            Interface::Keep => Choice::Keep(KeepInterface {}),
+            Interface::Replace { requires, provides } => {
+                Choice::Replace(ProjectInterface { requires, provides })
+            }
+        };
         Self {
             actions: plan.actions,
-            requires: plan.requires,
-            provides: plan.provides,
+            planned_interface: Some(PlannedInterface {
+                choice: Some(choice),
+            }),
+        }
+    }
+}
+
+impl crate::wire::PlanResponse {
+    /// The interface a Plan says replaces what analysis said: what the
+    /// project needs and provides, as its tool resolved them; `None`
+    /// where it keeps what analysis said, or says neither.
+    pub fn replaced(&self) -> Option<&crate::wire::ProjectInterface> {
+        match self.planned_interface.as_ref()?.choice.as_ref()? {
+            crate::wire::planned_interface::Choice::Replace(interface) => Some(interface),
+            crate::wire::planned_interface::Choice::Keep(_) => None,
         }
     }
 }
@@ -452,6 +512,35 @@ impl Printed {
     }
 }
 
+/// A report a tool wrote of an action, as its plugin is given it to read
+/// ([`Plugin::test_result`], [`Plugin::exported`]): whole, never cut.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ToolReport<'a> {
+    /// The project's directory, relative to the repository.
+    pub root: &'a str,
+    /// The action's name.
+    pub action: &'a str,
+    /// The one absolute directory every action runs at: a tool's report
+    /// names paths beneath it.
+    pub action_root: &'a str,
+    /// The report, whole.
+    pub content: &'a [u8],
+}
+
+impl<'a> ToolReport<'a> {
+    /// A report of the action `action` of the project at `root`, run at
+    /// `action_root`.
+    pub fn new(root: &'a str, action: &'a str, action_root: &'a str, content: &'a [u8]) -> Self {
+        Self {
+            root,
+            action,
+            action_root,
+            content,
+        }
+    }
+}
+
 /// What every plugin implements.
 pub trait Plugin {
     /// Says what the plugin is. It reads nothing.
@@ -562,6 +651,37 @@ pub trait Plugin {
             "this plugin reads no findings from what its checks print",
         )
         .help("A check of this plugin passes or fails by its exit code; read what it printed."))
+    }
+
+    /// Reads a test's runner's own report of the run into whether tests
+    /// ran ([`crate::TestResult`]), for a test that says where its runner
+    /// reports ([`crate::Action::test_report`]); `exit_code` is how the
+    /// runner ended: 0, or its code for a run of none. It translates what
+    /// the runner said and reads nothing else: the host refuses a read of
+    /// the repository through it. A plugin none of whose tests says a
+    /// report leaves this.
+    fn test_result(
+        &self,
+        _report: &ToolReport,
+        _exit_code: i32,
+    ) -> Result<crate::TestResult, Error> {
+        Err(
+            Error::not_served("report", "this plugin reads no test report")
+                .help("Only a plugin whose tests say where their runner reports reads the report."),
+        )
+    }
+
+    /// Reads a tool's report into the files of a reported export
+    /// ([`crate::Action::export_reported`]), each relative to the project
+    /// and beneath the export's directory, in the order the tool reported
+    /// them. It translates what the tool said and reads nothing else. A
+    /// plugin that exports nothing a report names leaves this.
+    fn exported(&self, _report: &ToolReport, _export: &str) -> Result<Vec<String>, Error> {
+        Err(Error::not_served(
+            "report",
+            "this plugin reads no report of what an action exports",
+        )
+        .help("Only a plugin whose actions export what a report names reads the report."))
     }
 
     /// Says how a service the plugin claims by name

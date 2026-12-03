@@ -14,7 +14,7 @@ import (
 func bufFixture(t *testing.T) conformance.Fixture {
 	context := &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT}
 	return arrangingNothing(context, conformance.Fixture{
-		Name: "buf", ABI: 31, Description: &pluginv1.DescribeResponse{Name: "buf", Interests: []string{"**/buf.yaml", "!**/testdata/**"}, GeneratesSources: true},
+		Name: "buf", ABI: 32, Description: &pluginv1.DescribeResponse{Name: "buf", Interests: []string{"**/buf.yaml", "!**/testdata/**"}, GeneratesSources: true},
 		Source: fixtureSource(t, "buf", "valid"), Absent: files{}, Malformed: fixtureSource(t, "buf", "malformed"), ErrorCode: "INVALID_MANIFEST",
 		Analyze: &pluginv1.AnalyzeRequest{Context: context, Roots: []string{"app"}},
 		Projects: []*pluginv1.Project{{Root: "app", Name: "app", Kind: "buf-workspace", Manifest: "app/buf.yaml",
@@ -32,9 +32,8 @@ func bufFixture(t *testing.T) conformance.Fixture {
 				{Action: "generate/buf.gen.yaml", Output: "gen/go/", Directory: "gen/go", Patterns: []string{"**/*.pb.go", "**/*.pb.go.meta", "**/*.connect.go"}},
 			},
 		}},
-		Reads: []conformance.Observation{{Import: "read", Argument: "app/buf.yaml", Found: true}, {Import: "glob", Argument: "buf.gen.yaml\x00buf.gen.*.yaml", Directory: "app", Found: true}, {Import: "read", Argument: "app/buf.gen.lib.yaml", Found: true}, {Import: "read", Argument: "app/buf.gen.yaml", Found: true}},
-		Report: &pluginv1.ReportRequest{Context: context, Root: "app", Action: "format", ExitCode: 100,
-			Stdout: []byte("--- hello/v1/hello.proto.orig\t2026-11-08 12:00:00.000000000 +0000\n+++ hello/v1/hello.proto\t2026-11-08 12:00:00.000000000 +0000\n@@ -1,3 +1,5 @@\n-message Hello {string message=1;}\n+message Hello {\n+  string message = 1;\n+}\n")},
+		Reads:    []conformance.Observation{{Import: "read", Argument: "app/buf.yaml", Found: true}, {Import: "glob", Argument: "buf.gen.yaml\x00buf.gen.*.yaml", Directory: "app", Found: true}, {Import: "read", Argument: "app/buf.gen.lib.yaml", Found: true}, {Import: "read", Argument: "app/buf.gen.yaml", Found: true}},
+		Report:   &pluginv1.ReportRequest{Context: context, Root: "app", Action: "format", Of: checkRun(100, []byte("--- hello/v1/hello.proto.orig\t2026-11-08 12:00:00.000000000 +0000\n+++ hello/v1/hello.proto\t2026-11-08 12:00:00.000000000 +0000\n@@ -1,3 +1,5 @@\n-message Hello {string message=1;}\n+message Hello {\n+  string message = 1;\n+}\n"), nil)},
 		Findings: []*typev1.Diagnostic{{RuleId: "buf/format", Message: "it is not formatted as buf formats it", SourceLocation: &typev1.SourceLocation{Path: "app/hello/v1/hello.proto"}, Help: "Run `frontseat build --fix`, which runs buf format -w where the checkout is."}},
 	})
 }

@@ -373,7 +373,9 @@ mod tests {
             analyze(workspace(&configured), Profile::Development)[0].outputs[0].path,
             "out/dev/"
         );
-        assert!(actions.iter().all(|action| action.observed));
+        assert!(actions
+            .iter()
+            .all(|action| action.inputs.contains(&Input::whole_repository())));
         let production = analyze(workspace(ANGULAR), Profile::Production);
         assert!(arguments(&production[0]).contains(&"--configuration=production".to_string()));
         let placed = ANGULAR.replace(

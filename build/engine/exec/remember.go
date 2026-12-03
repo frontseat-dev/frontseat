@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -171,6 +173,21 @@ func (r *Remembering) Materialize(ctx context.Context, directory Held, into stri
 		r.Forget()
 	}
 	return err
+}
+
+// Bring is the bytes of a file the grid holds, brought to where the
+// daemon is: what a plugin reads of what an action left.
+func (r *Remembering) Bring(ctx context.Context, file Held) ([]byte, error) {
+	directory, err := os.MkdirTemp("", "frontseat-brought-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(directory)
+	into := filepath.Join(directory, "brought")
+	if err := r.Materialize(ctx, file, into); err != nil {
+		return nil, err
+	}
+	return os.ReadFile(into)
 }
 
 // Merge implements Merging. What was put together is kept as an answer

@@ -174,7 +174,7 @@ func BenchmarkReport(b *testing.B) {
 		if _, err := plugin.Call(ctx, files{}, "Report", request, response); err != nil {
 			b.Fatal(err)
 		}
-		if err := pluginhost.CheckReport("go", response); err != nil || len(response.GetDiagnostics()) != 2 {
+		if err := pluginhost.CheckReport("go", request, response); err != nil || len(response.GetDiagnostics()) != 2 {
 			b.Fatalf("%v %v", response, err)
 		}
 	}

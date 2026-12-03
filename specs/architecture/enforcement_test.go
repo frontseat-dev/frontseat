@@ -530,6 +530,10 @@ func TestFeaturePoliciesHaveAllowedAndForbiddenControls(t *testing.T) {
 		{"build/engine/exec/download/download.go", "build/engine/exec/access", true},
 		{"build/daemon/build/build.go", "build/engine/exec/access", true},
 		{"build/engine/exec/stage/stage.go", "build/engine/exec/access", false},
+		// Staging asks the grid for what a plugin reads of a run where the
+		// contract says its tool writes it (pluginhost.ResultSources).
+		{"build/engine/exec/stage/stage.go", "build/engine/pluginhost", true},
+		{"build/engine/exec/run/run.go", "build/engine/pluginhost", false},
 		{"build/engine/exec/tools/tools.go", "build/engine/exec/access", false},
 		{"build/engine/exec/access/access.go", "build/engine/exec", false},
 		{"build/daemon/life/serve.go", "build/engine/exec/access", false},

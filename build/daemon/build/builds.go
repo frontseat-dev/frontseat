@@ -34,6 +34,7 @@ import (
 	runexec "github.com/frontseat-dev/frontseat/build/engine/exec/run"
 	"github.com/frontseat-dev/frontseat/build/engine/history"
 	"github.com/frontseat-dev/frontseat/build/engine/model"
+	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
 	"github.com/frontseat-dev/frontseat/common/record"
 	"github.com/frontseat-dev/frontseat/core/telemetry"
@@ -593,6 +594,8 @@ func (bs *builds) work(ctx context.Context, r *build) (code buildv1.ExitCode, fa
 		Report: func(ctx context.Context, action plan.Action, exitCode int, stdout, stderr []byte) ([]*typev1.Diagnostic, error) {
 			return evaluate.Report(ctx, snapshot, bs.plugins, bs.answers, action, exitCode, stdout, stderr)
 		},
+		Tested:   bs.tested,
+		Exported: bs.exported,
 	})
 	if err != nil {
 		return exitInternal, err, ctx.Err() != nil
@@ -1053,4 +1056,16 @@ type buildRecord interface {
 	Close() error
 	Print([]byte) (*buildv1.Digest, error)
 	Printed(*buildv1.Digest) (io.ReadCloser, error)
+}
+
+// tested asks the plugin that declared a test what its runner's report
+// says of a run.
+func (bs *builds) tested(ctx context.Context, action plan.Action, exitCode int, report runexec.Report) (*pluginv1.TestResult, error) {
+	return evaluate.Tested(ctx, bs.plugins, bs.answers, action, exitCode, report.Content, report.SHA256)
+}
+
+// exported asks the plugin that declared an action what its tool's report
+// says it exports.
+func (bs *builds) exported(ctx context.Context, action plan.Action, export string, report runexec.Report) ([]string, error) {
+	return evaluate.Exported(ctx, bs.plugins, bs.answers, action, export, report.Content, report.SHA256)
 }

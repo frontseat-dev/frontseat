@@ -1,6 +1,7 @@
 package build
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -90,6 +91,17 @@ func (g *evaluatingGrid) Execute(_ context.Context, action exec.Action) (exec.Re
 	g.held[digest] = printed
 	g.mu.Unlock()
 	result := exec.Result{Outputs: map[string]exec.Held{}}
+	// What it prints is its result where its plugin says so: brought
+	// whole with what the grid answers, up to what the action asks.
+	if action.StdoutAtMost > 0 {
+		result.Stdout = printed
+		if g.claims != 0 {
+			result.Stdout = append(slices.Clone(printed), bytes.Repeat([]byte("#"), int(g.claims)-len(printed))...)
+		}
+		if int64(len(result.Stdout)) > action.StdoutAtMost {
+			result.Stdout, result.StdoutNotBrought = nil, int64(len(result.Stdout))
+		}
+	}
 	for _, output := range action.Outputs {
 		size := int64(len(printed))
 		if g.claims != 0 {
@@ -304,6 +316,39 @@ func TestAnEvaluationsFileLargerThanAPlanIsGivenIsNotBrought(t *testing.T) {
 			}
 			if ended.GetExitCode() != exitBuildFailure || !strings.Contains(ended.GetFailure(), c.fails) || !strings.Contains(ended.GetFailure(), "app") || !strings.Contains(ended.GetFailure(), "16 MiB") || grid.bringing() != 0 {
 				t.Errorf("the build ended %s: %q, the grid bringing %d files; want it failed saying %q and 16 MiB of app, nothing brought", ended.GetExitCode(), ended.GetFailure(), grid.bringing(), c.fails)
+			}
+		})
+	}
+}
+
+// What an evaluation prints is the result its Plan reads where its
+// plugin says so, and what it prints beyond what a Plan is given
+// (evaluate.EvaluatedAtMost) is not brought: the build fails, naming the
+// project and how much it printed, and nothing is cut. The control is
+// exactly as much, brought with the answer and planned from.
+func TestAnEvaluationThatPrintsMoreThanAPlanIsGivenFailsBeforeItIsBrought(t *testing.T) {
+	for name, c := range map[string]struct {
+		claims int64
+		fails  string
+	}{
+		"16 MiB and a byte printed":   {evaluate.EvaluatedAtMost + 1, "16777217 bytes"},
+		"the control: 16 MiB printed": {evaluate.EvaluatedAtMost, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			grid := &evaluatingGrid{claims: c.claims}
+			daemon := evaluatingCheckout(t, map[string]string{"app/evaluating.txt": "build first.txt\nstdout\n", "app/first.txt": "first\n"}, false, grid)
+			ended := builtOf(t, daemon, "app/")
+			if asked := grid.staged(t, "//app:evaluating.evaluate").StdoutAtMost; asked != evaluate.EvaluatedAtMost {
+				t.Errorf("the grid was asked to bring %d bytes of what the evaluation printed, want what a Plan is given", asked)
+			}
+			if c.fails == "" {
+				if ended.GetExitCode() != exitSuccess || grid.bringing() != 0 {
+					t.Errorf("the control: the build ended %s: %q, the grid bringing %d files; want it planned from what was printed, nothing brought", ended.GetExitCode(), ended.GetFailure(), grid.bringing())
+				}
+				return
+			}
+			if ended.GetExitCode() != exitBuildFailure || !strings.Contains(ended.GetFailure(), c.fails) || !strings.Contains(ended.GetFailure(), "app") || !strings.Contains(ended.GetFailure(), "16 MiB") {
+				t.Errorf("the build ended %s: %q; want it failed saying %q and 16 MiB of app", ended.GetExitCode(), ended.GetFailure(), c.fails)
 			}
 		})
 	}

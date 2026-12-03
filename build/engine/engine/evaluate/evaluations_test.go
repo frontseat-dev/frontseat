@@ -53,7 +53,11 @@ func (p planning) askObserved(ctx context.Context, plugin *pluginhost.Plugin, vi
 	case "Plan":
 		asked := request.(*pluginv1.PlanRequest)
 		*p.asked = append(*p.asked, asked)
-		proto.Merge(response, p.plan(asked))
+		answer := p.plan(asked)
+		// A Plan of these fakes that says nothing of its project's
+		// interface replaces it, with what it says or with none.
+		replaced(answer)
+		proto.Merge(response, answer)
 	default:
 		return p.asking.askObserved(ctx, plugin, view, method, request, response)
 	}
@@ -101,9 +105,8 @@ func dotnet(root, name string, evaluation bool) *pluginv1.Project {
 			Name:    "evaluate",
 			Command: &pluginv1.Command{Arguments: []string{"dotnet", "msbuild", root + ".csproj", "-getProperty:TargetPath", "-getItem:Compile;ProjectReference;PackageReference"}},
 			Inputs:  []*pluginv1.Input{whole(), pluginhosttest.OutputInput("fetch")},
-			Outputs: []*pluginv1.Output{{Path: "obj/evaluation.txt"}},
 			Tools:   []string{"dotnet"},
-			Kind:    &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{}},
+			Kind:    &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Result: resultIn("obj/evaluation.txt")}},
 		})
 	}
 	return project
@@ -125,18 +128,16 @@ func built(root, name string) *pluginv1.Project {
 	return project
 }
 
-// compile is the action a Plan declares from what MSBuild said: observed,
-// given the whole repository but the project's bin and obj, what was
+// compile is the action a Plan declares from what MSBuild said: given the whole repository but the project's bin and obj, what was
 // fetched and more, leaving bin/.
 func compile(root string, arguments []string, inputs ...*pluginv1.Input) *pluginv1.Action {
 	return &pluginv1.Action{
-		Name:     "compile",
-		Observed: true,
-		Command:  &pluginv1.Command{Arguments: append([]string{"dotnet", "build", "--no-restore"}, arguments...)},
-		Inputs:   append([]*pluginv1.Input{whole(), pluginhosttest.OutputInput("fetch")}, inputs...),
-		Outputs:  []*pluginv1.Output{{Path: "bin/"}},
-		Tools:    []string{"dotnet"},
-		Kind:     &pluginv1.Action_Build{Build: &pluginv1.Build{}},
+		Name:    "compile",
+		Command: &pluginv1.Command{Arguments: append([]string{"dotnet", "build", "--no-restore"}, arguments...)},
+		Inputs:  append([]*pluginv1.Input{whole(), pluginhosttest.OutputInput("fetch")}, inputs...),
+		Outputs: []*pluginv1.Output{{Path: "bin/"}},
+		Tools:   []string{"dotnet"},
+		Kind:    &pluginv1.Action_Build{Build: &pluginv1.Build{}},
 	}
 }
 
@@ -319,9 +320,6 @@ func TestAProjectIsPlannedFromWhatItsEvaluationLeft(t *testing.T) {
 	if !slices.Contains(out.Evaluations[0].Needs, label("app", "fetch")) {
 		t.Errorf("the evaluation needs %v, want the fetch it reads, which runs before it", out.Evaluations[0].Needs)
 	}
-	if !out.Evaluations[0].Declared.GetObserved() {
-		t.Errorf("the evaluation is not observed: an evaluation always is")
-	}
 	if slices.Contains(labels(out.Actions), label("app", "evaluate")) {
 		t.Errorf("the evaluation is among the build's actions %v: it is no step of a build", labels(out.Actions))
 	}
@@ -459,8 +457,8 @@ func TestAPlanAddsToItsProjectAndReadsNoAbsolutePath(t *testing.T) {
 		"an input of the root":         {&pluginv1.PlanResponse{Actions: []*pluginv1.Action{compile("app", nil, pluginhost.SourceInput("/slot/build/action/root/app/**"))}}, "/slot/build/action/root/app/**"},
 		"what it leaves, the worker's": {&pluginv1.PlanResponse{Actions: []*pluginv1.Action{leaves("/worker/build/1a2b/root/app/bin/")}}, "/worker/build/1a2b/root/app/bin/"},
 		"the control": {&pluginv1.PlanResponse{
-			Actions:  []*pluginv1.Action{control},
-			Requires: needs(requires("app", "Lib", false), requires("app", "Newtonsoft.Json", false)),
+			Actions:          []*pluginv1.Action{control},
+			PlannedInterface: replacing(needs(requires("app", "Lib", false), requires("app", "Newtonsoft.Json", false))),
 		}, ""},
 	} {
 		out, fake, _ := evaluated(t, func(*pluginv1.PlanRequest) *pluginv1.PlanResponse { return c.answer }, dotnet("app", "App", true), built("lib", "Lib"))
@@ -490,7 +488,7 @@ func plannedNeeding(t *testing.T, planned []*pluginv1.Requirement, projects ...*
 	t.Helper()
 	all := &pluginv1.Input{Kind: &pluginv1.Input_Dependency{Dependency: &pluginv1.DependencyInput{Selection: &pluginv1.DependencyInput_All{All: &pluginv1.AllRequirements{}}, Into: ".deps/{name}"}}}
 	out, fake, _ := evaluated(t, func(*pluginv1.PlanRequest) *pluginv1.PlanResponse {
-		return &pluginv1.PlanResponse{Actions: []*pluginv1.Action{compile("app", nil, all)}, Requires: planned}
+		return &pluginv1.PlanResponse{Actions: []*pluginv1.Action{compile("app", nil, all)}, PlannedInterface: replacing(planned)}
 	}, projects...)
 	_, err := plansBuild(t, fake, &out, map[model.Label]Evaluated{label("app", "evaluate"): evaluatedOf("{}")})
 	return out, err
@@ -582,13 +580,13 @@ func TestWhatAProjectProvidesIsWhatItsPlanSays(t *testing.T) {
 			if asked.GetRoot() == "lib" {
 				answer := &pluginv1.PlanResponse{Actions: []*pluginv1.Action{compile("lib", nil)}}
 				if c.provides {
-					answer.Provides = []*pluginv1.Provision{{Coordinate: coordinate("Lib.Real"), Artifacts: []*pluginv1.OutputRef{{Action: "compile", Output: "bin/"}}}}
+					replaced(answer).Provides = []*pluginv1.Provision{{Coordinate: coordinate("Lib.Real"), Artifacts: []*pluginv1.OutputRef{{Action: "compile", Output: "bin/"}}}}
 				}
 				return answer
 			}
 			return &pluginv1.PlanResponse{
-				Actions:  []*pluginv1.Action{compile("app", nil, pluginhost.DependencyInput(coordinate(c.needs), ".deps/{name}"))},
-				Requires: needs(requires("app", c.needs, false)),
+				Actions:          []*pluginv1.Action{compile("app", nil, pluginhost.DependencyInput(coordinate(c.needs), ".deps/{name}"))},
+				PlannedInterface: replacing(needs(requires("app", c.needs, false))),
 			}
 		}, dotnet("app", "App", true), dotnet("lib", "Lib", true))
 		grid, err := plansBuild(t, fake, &out, map[model.Label]Evaluated{label("app", "evaluate"): evaluatedOf("{}"), label("lib", "evaluate"): evaluatedOf("{}")})
@@ -614,14 +612,14 @@ func TestWhatAProjectProvidesIsWhatItsPlanSays(t *testing.T) {
 func TestOneEvaluationCoversTheProjectsOfAReactor(t *testing.T) {
 	reactor := func(covers ...string) []*pluginv1.Project {
 		coverage := make([]*pluginv1.Coverage, 0, len(covers))
-		outputs := []*pluginv1.Output{{Path: "target/evaluation.json"}}
+		var outputs []*pluginv1.Output
 		for _, root := range covers {
 			coverage = append(coverage, &pluginv1.Coverage{Root: root, Output: "target/" + root + ".json"})
 			outputs = append(outputs, &pluginv1.Output{Path: "target/" + root + ".json"})
 		}
 		root := &pluginv1.Project{Root: "", Kind: "maven-reactor", Name: "reactor", Manifest: "pom.xml", Actions: []*pluginv1.Action{
 			{Name: "fetch", Command: &pluginv1.Command{Arguments: []string{"mvn", "dependency:go-offline"}}, Inputs: []*pluginv1.Input{pluginhost.SourceInput("**/pom.xml")}, Outputs: []*pluginv1.Output{{Path: "~/.m2/repository/"}}, Kind: &pluginv1.Action_Fetch{Fetch: &pluginv1.Fetch{}}},
-			{Name: "evaluate", Command: &pluginv1.Command{Arguments: []string{"mvn", "-o", "io.mojo:graph"}}, Inputs: []*pluginv1.Input{whole(), pluginhosttest.OutputInput("fetch")}, Outputs: outputs, Kind: &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Covers: coverage}}},
+			{Name: "evaluate", Command: &pluginv1.Command{Arguments: []string{"mvn", "-o", "io.mojo:graph"}}, Inputs: []*pluginv1.Input{whole(), pluginhosttest.OutputInput("fetch")}, Outputs: outputs, Kind: &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Result: resultIn("target/evaluation.json"), Covers: coverage}}},
 		}}
 		module := func(dir, name string) *pluginv1.Project {
 			return &pluginv1.Project{Root: dir, Kind: "maven-module", Name: name, Manifest: dir + "/pom.xml", Provides: []*pluginv1.Provision{{Coordinate: coordinate(name)}}}
@@ -634,7 +632,7 @@ func TestOneEvaluationCoversTheProjectsOfAReactor(t *testing.T) {
 		// A module has no fetch of its own: the reactor's root fetches.
 		answer.Actions[0].Inputs = answer.Actions[0].Inputs[:1]
 		if request.GetRoot() == "app" {
-			answer.Requires = needs(requires("app", "Lib", false))
+			replaced(answer).Requires = needs(requires("app", "Lib", false))
 		}
 		return answer
 	}, reactor("app", "lib")...)
@@ -671,7 +669,7 @@ func TestOneEvaluationCoversTheProjectsOfAReactor(t *testing.T) {
 // The control is the reactor's Plan, given its own alone.
 func TestAPlanIsGivenWhatCoversItsProjectByLabel(t *testing.T) {
 	root := &pluginv1.Project{Root: "", Kind: "maven-reactor", Name: "reactor", Manifest: "pom.xml", Actions: []*pluginv1.Action{
-		{Name: "evaluate", Command: &pluginv1.Command{Arguments: []string{"mvn", "-o", "io.mojo:graph"}}, Inputs: []*pluginv1.Input{whole()}, Outputs: []*pluginv1.Output{{Path: "target/evaluation.json"}, {Path: "target/app.json"}}, Kind: &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Covers: []*pluginv1.Coverage{{Root: "app", Output: "target/app.json"}}}}},
+		{Name: "evaluate", Command: &pluginv1.Command{Arguments: []string{"mvn", "-o", "io.mojo:graph"}}, Inputs: []*pluginv1.Input{whole()}, Outputs: []*pluginv1.Output{{Path: "target/app.json"}}, Kind: &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Result: resultIn("target/evaluation.json"), Covers: []*pluginv1.Coverage{{Root: "app", Output: "target/app.json"}}}}},
 	}}
 	out, fake, asked := evaluated(t, func(request *pluginv1.PlanRequest) *pluginv1.PlanResponse {
 		answer := compiles(request)
@@ -713,11 +711,11 @@ func TestAPlanIsGivenWhatCoversItsProjectByLabel(t *testing.T) {
 // each of three rounds, which run in four.
 func TestAPlanMayDeclareFurtherEvaluationsForFourRounds(t *testing.T) {
 	further := func(name, command string, covers ...*pluginv1.Coverage) *pluginv1.Action {
-		outputs := []*pluginv1.Output{{Path: "obj/tests.txt"}}
+		var outputs []*pluginv1.Output
 		for _, cover := range covers {
 			outputs = append(outputs, &pluginv1.Output{Path: cover.GetOutput()})
 		}
-		return &pluginv1.Action{Name: name, Command: &pluginv1.Command{Arguments: []string{"dotnet", "msbuild", command}}, Inputs: []*pluginv1.Input{whole()}, Outputs: outputs, Kind: &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Covers: covers}}}
+		return &pluginv1.Action{Name: name, Command: &pluginv1.Command{Arguments: []string{"dotnet", "msbuild", command}}, Inputs: []*pluginv1.Input{whole()}, Outputs: outputs, Kind: &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Result: resultIn("obj/tests.txt"), Covers: covers}}}
 	}
 	// declaring declares a new further evaluation in each round to the
 	// last of them, and then plans.
@@ -784,7 +782,7 @@ func TestAPlanMayDeclareFurtherEvaluationsForFourRounds(t *testing.T) {
 // Analyze declared.
 func TestAPlanDeclaresTheFetchOfWhatItsProjectRestores(t *testing.T) {
 	packages := &pluginv1.Action{Name: "fetch/packages", Command: &pluginv1.Command{Arguments: []string{"dotnet", "restore", "--locked-mode"}}, Inputs: []*pluginv1.Input{pluginhost.SourceInput("app.csproj"), pluginhost.SourceInput("packages.lock.json"), pluginhost.SourceInput("../lib/lib.csproj")}, Outputs: []*pluginv1.Output{{Path: "~/.nuget/packages/"}}, Kind: &pluginv1.Action_Fetch{Fetch: &pluginv1.Fetch{}}}
-	restored := &pluginv1.Action{Name: "evaluate/restored", Command: &pluginv1.Command{Arguments: []string{"dotnet", "msbuild", "-graph", "-getItem:Compile"}}, Inputs: []*pluginv1.Input{whole(), pluginhosttest.OutputInput("fetch/packages")}, Outputs: []*pluginv1.Output{{Path: "obj/evaluation.txt"}}, Kind: &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{}}}
+	restored := &pluginv1.Action{Name: "evaluate/restored", Command: &pluginv1.Command{Arguments: []string{"dotnet", "msbuild", "-graph", "-getItem:Compile"}}, Inputs: []*pluginv1.Input{whole(), pluginhosttest.OutputInput("fetch/packages")}, Kind: &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Result: resultIn("obj/evaluation.txt")}}}
 	round := 0
 	out, fake, _ := evaluated(t, func(asked *pluginv1.PlanRequest) *pluginv1.PlanResponse {
 		round++
@@ -817,8 +815,8 @@ func TestWhatAPlanSaysOfTheWorkspaceIsHeldToWhatItsEvaluationSaw(t *testing.T) {
 		answer *pluginv1.PlanResponse
 		says   string
 	}{
-		"a project it did not see":      {blind, &pluginv1.PlanResponse{Actions: []*pluginv1.Action{compile("app", nil)}, Requires: needs(requires("app", "Lib", false))}, "lib"},
-		"the control: a project it saw": {evaluatedOf("{}"), &pluginv1.PlanResponse{Actions: []*pluginv1.Action{compile("app", nil)}, Requires: needs(requires("app", "Lib", false))}, ""},
+		"a project it did not see":      {blind, &pluginv1.PlanResponse{Actions: []*pluginv1.Action{compile("app", nil)}, PlannedInterface: replacing(needs(requires("app", "Lib", false)))}, "lib"},
+		"the control: a project it saw": {evaluatedOf("{}"), &pluginv1.PlanResponse{Actions: []*pluginv1.Action{compile("app", nil)}, PlannedInterface: replacing(needs(requires("app", "Lib", false)))}, ""},
 	} {
 		out, fake, _ := evaluated(t, func(*pluginv1.PlanRequest) *pluginv1.PlanResponse { return c.answer }, dotnet("app", "App", true), built("lib", "Lib"))
 		_, err := plansBuild(t, fake, &out, map[model.Label]Evaluated{label("app", "evaluate"): c.left})
@@ -837,7 +835,7 @@ func TestABuildEvaluatesEveryProjectWithAnEvaluation(t *testing.T) {
 		out, fake, _ := evaluated(t, func(asked *pluginv1.PlanRequest) *pluginv1.PlanResponse {
 			answer := compiles(asked)
 			if asked.GetRoot() == "app" {
-				answer.Requires = needs(requires("app", "Lib", false))
+				replaced(answer).Requires = needs(requires("app", "Lib", false))
 			}
 			return answer
 		}, dotnet("app", "App", true), dotnet("lib", "Lib", true), dotnet("broken", "Broken", true))
@@ -868,7 +866,7 @@ func TestWhatEvaluationsLeaveAProjectBeyondWhatItsPlanIsGivenFailsByName(t *test
 	for _, extra := range []int{0, 1} {
 		app := dotnet("app", "App", true)
 		more := proto.CloneOf(app.GetActions()[1])
-		more.Name, more.Outputs = "evaluate/more", []*pluginv1.Output{{Path: "obj/more.txt"}}
+		more.Name, more.Kind = "evaluate/more", &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Result: resultIn("obj/more.txt")}}
 		app.Actions = append(app.Actions, more)
 		out, fake, asked := evaluated(t, compiles, app)
 		own, other := evaluatedOf(""), evaluatedOf("")
@@ -904,9 +902,9 @@ func TestAQueryOfTheWholeGraphListsAProjectWhoseEvaluationFailed(t *testing.T) {
 			answer := compiles(asked)
 			switch asked.GetRoot() {
 			case "app":
-				answer.Requires = needs(requires("app", "Broken", false))
+				replaced(answer).Requires = needs(requires("app", "Broken", false))
 			case "broken":
-				answer.Provides = []*pluginv1.Provision{{Coordinate: coordinate("Broken")}}
+				replaced(answer).Provides = []*pluginv1.Provision{{Coordinate: coordinate("Broken")}}
 			}
 			return answer
 		}, dotnet("app", "App", true), dotnet("broken", "Broken", true))
@@ -1102,4 +1100,23 @@ func TestARunAndAReleaseWorkOnWhatAPlanDeclares(t *testing.T) {
 	if _, _, err := plan.Program(plain.Actions, program); err == nil {
 		t.Errorf("the control: the program is there as Analyze left the workspace, want it planned by its project's Plan alone")
 	}
+}
+
+// resultIn is an evaluation's result in a file beneath its project.
+func resultIn(file string) *pluginv1.ResultSource {
+	return &pluginv1.ResultSource{Source: &pluginv1.ResultSource_File{File: file}}
+}
+
+// replaced is what a Plan answer replaces its project's interface with,
+// made where it says nothing of it yet.
+func replaced(answer *pluginv1.PlanResponse) *pluginv1.ProjectInterface {
+	if answer.GetPlannedInterface() == nil {
+		answer.PlannedInterface = &pluginv1.PlannedInterface{Choice: &pluginv1.PlannedInterface_Replace{Replace: &pluginv1.ProjectInterface{}}}
+	}
+	return answer.GetPlannedInterface().GetReplace()
+}
+
+// replacing is a Plan's interface in place of Analyze's: what it requires.
+func replacing(requires []*pluginv1.Requirement) *pluginv1.PlannedInterface {
+	return &pluginv1.PlannedInterface{Choice: &pluginv1.PlannedInterface_Replace{Replace: &pluginv1.ProjectInterface{Requires: requires}}}
 }

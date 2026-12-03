@@ -40,7 +40,7 @@ func TestAnEvaluationIsHandedOnlyWhatIsBuiltBeforePlanning(t *testing.T) {
 	// evaluation is handed among it, as any Plan says it.
 	stillNeeding := func(asked *pluginv1.PlanRequest) *pluginv1.PlanResponse {
 		planned := compiles(asked)
-		planned.Requires = needs(requires("app", "Lib", false))
+		replaced(planned).Requires = needs(requires("app", "Lib", false))
 		return planned
 	}
 	out, fake, _ := evaluated(t, stillNeeding, handedApp(), built("lib", "Lib"))

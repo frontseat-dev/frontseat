@@ -386,7 +386,10 @@ mod tests {
             ["node", "--input-type=module", "-e"]
         );
         assert!(evaluate.command.as_ref().unwrap().arguments[3].contains("resolveConfig"));
-        assert_eq!(evaluate.outputs[0].path, ".frontseat-vite.json");
+        assert_eq!(
+            evaluate.as_evaluation().unwrap().result,
+            Some(ResultSource::file(".frontseat-vite.json"))
+        );
         assert!(evaluate.inputs.iter().any(|input| matches!(
             input.kind,
             Some(frontseat_plugin::wire::input::Kind::Dependency(_))
@@ -418,7 +421,9 @@ mod tests {
             1,
             "a vitest command with options"
         );
-        assert!(found.iter().all(|action| action.observed));
+        assert!(found
+            .iter()
+            .all(|action| action.inputs.contains(&Input::whole_repository())));
         assert_eq!(
             evaluate.command.as_ref().unwrap().arguments.len(),
             5,
@@ -549,8 +554,9 @@ mod tests {
             .map(|output| (output.path.as_str(), output.optional))
             .collect();
         assert_eq!(outputs, [("build/", false), ("dist/server/", false)]);
-        assert_eq!(planned.requires.len(), 1);
-        assert!(planned.provides.is_empty());
+        let replaced = planned.replaced().unwrap();
+        assert_eq!(replaced.requires.len(), 1);
+        assert!(replaced.provides.is_empty());
         let own =
             plan(r#"{"outDirs":[],"optionalOutDirs":["/r/app/dist/client","/r/app/dist/server"]}"#)
                 .answered();
@@ -562,7 +568,7 @@ mod tests {
         assert_eq!(outputs, [("dist/client/", true), ("dist/server/", true)]);
         let nothing = plan(r#"{"outDirs":[]}"#).answered();
         assert!(nothing.actions.is_empty(), "{nothing:?}");
-        assert_eq!(nothing.requires.len(), 1);
+        assert_eq!(nothing.replaced().unwrap().requires.len(), 1);
         plan(r#"{"outDirs":["/r/app/build","/r/elsewhere"]}"#).refused("output-outside-not-served");
         plan("not json").refused("invalid-evaluation");
     }
@@ -585,7 +591,10 @@ mod tests {
         let required = analyzed[0].requires[0].coordinate.clone().unwrap();
         assert_eq!(required.name, "./app");
         let planned = planned(&host, r#"{"outDirs":["/r/app/dist"]}"#);
-        assert_eq!(planned.requires[0].coordinate.as_ref(), Some(&required));
+        assert_eq!(
+            planned.replaced().unwrap().requires[0].coordinate.as_ref(),
+            Some(&required)
+        );
         let handed: Vec<_> = planned.actions[0]
             .inputs
             .iter()

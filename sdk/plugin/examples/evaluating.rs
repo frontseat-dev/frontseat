@@ -1,10 +1,12 @@
 //! Contract fixture: a project planned from what its own tool says of
 //! it. Wherever `evaluating.txt` is, a project is found whose evaluation
-//! writes that file to `out/evaluation.txt`, beneath its project, given
-//! the whole repository, and reads the file of each project a line
-//! `requires <directory>` names, as a tool reads the projects its project
-//! names; its Plan reads what the evaluation wrote, given whole in its
-//! request, and declares a compile of each file the first line names
+//! writes that file to `out/evaluation.txt`, beneath its project, its
+//! result, or, where a line of it is `stdout`, prints it, its standard
+//! output its result, that line left out either way; given the whole repository, it reads the file of
+//! each project a line `requires <directory>` names, as a tool reads the
+//! projects its project names. Its Plan reads what the evaluation said,
+//! given whole in its request, and declares a compile of each file the
+//! first line names
 //! after `build`, printing them and leaving them in `out/built.txt`. A
 //! line `lines` is answered by a compile that says how many lines were
 //! read, so that a test sees a file of many lines read whole; a line
@@ -14,7 +16,23 @@
 //! observed and given the whole repository, that runs the script with
 //! `sh -c` and prints and leaves what it printed; and a line
 //! `test <script>` by a test, observed and given the whole repository,
-//! that runs the script with `sh -c` and passes where it exits 0.
+//! that runs the script with `sh -c` and passes where it exits 0; a line
+//! `digest` by a compile that prints the sha256 of what the Plan was
+//! given; and a line `read <file> <given>...` by a compile given each
+//! file named, which prints the first alone.
+//!
+//! A line `report-test <code> <script>` is answered by a test that runs
+//! the script, held to the JUnit XML report it writes to
+//! `.frontseat-report.xml` (read by the SDK's JUnit reader), its runner
+//! ending a run of no tests with `<code>`, 0 for none. A line
+//! `export <directory> <script>` is answered by a compile that runs the
+//! script and exports `<directory>` as `dist`, and `reported <directory>
+//! <script>` by one that runs the script and exports, as `dist`, the
+//! files beneath `<directory>` that the lines `made <path>` it prints
+//! name, each relative to the project; each beside a build,
+//! `compile/consume`,
+//! given that export alone, that prints the path and content of each
+//! file it was given beneath the directory.
 //!
 //! Its Plan says each project provides itself, `evaluating:<directory>`,
 //! and requires the project of each line `requires <directory>`, whose
@@ -22,7 +40,7 @@
 //! <directory>`, whose file it did not.
 use frontseat_plugin::prelude::*;
 use frontseat_plugin::repository::join;
-use frontseat_plugin::{kinds, Evaluation, Plan};
+use frontseat_plugin::{kinds, Evaluation, Plan, ToolReport};
 
 struct Evaluating;
 
@@ -48,22 +66,32 @@ impl Plugin for Evaluating {
 
     fn analyze(&self, repo: &Repository, root: &str) -> Result<Analysis, Error> {
         let manifest = join(root, "evaluating.txt");
-        if repo.read(&manifest)?.is_none() {
+        let Some(said) = repo.read(&manifest)? else {
             return Ok(Analysis::default());
-        }
+        };
         // The repository's top, from the project's directory.
         let top = if root.is_empty() {
             String::new()
         } else {
             "../".repeat(root.split('/').count())
         };
+        let printed = String::from_utf8_lossy(&said)
+            .lines()
+            .any(|line| line.trim() == "stdout");
+        let (into, result) = if printed {
+            ("", ResultSource::stdout())
+        } else {
+            (
+                "mkdir -p out && exec > out/evaluation.txt && ",
+                ResultSource::file("out/evaluation.txt"),
+            )
+        };
         let script = format!(
-            "mkdir -p out && {{ cat evaluating.txt && echo \"evaluated-at $PWD\"; }} > out/evaluation.txt && sed -n 's/^requires //p' evaluating.txt | while read -r d; do cat \"{top}$d/evaluating.txt\" >/dev/null; done"
+            "sed -n 's/^requires //p' evaluating.txt | while read -r d; do cat \"{top}$d/evaluating.txt\" >/dev/null; done && {into}sed '/^stdout$/d' evaluating.txt && echo \"evaluated-at $PWD\""
         );
         let evaluate = Action::new(kinds::EVALUATE, Command::new(["sh", "-c", script.as_str()]))
-            .evaluate()
-            .inputs([Input::whole_repository()])
-            .output(Output::required("out/evaluation.txt"));
+            .evaluate(result)
+            .inputs([Input::whole_repository()]);
         Ok(Analysis {
             projects: vec![Project {
                 root: root.into(),
@@ -88,7 +116,7 @@ impl Plugin for Evaluating {
         evaluations: &[Evaluation],
     ) -> Result<Plan, Error> {
         let Some(evaluation) = evaluations.first() else {
-            return Ok(Plan::default());
+            return Ok(Plan::replace(Vec::new(), Vec::new(), Vec::new()));
         };
         let text = String::from_utf8_lossy(&evaluation.content);
         let mut lines = text.lines();
@@ -115,14 +143,19 @@ impl Plugin for Evaluating {
         }];
         let mut sources: Vec<String> = Vec::new();
         let mut arguments: Vec<String> = vec!["cat".into()];
-        let mut observed = false;
+        let mut whole = false;
         match first.split_whitespace().collect::<Vec<_>>().as_slice() {
             ["build", named @ ..] => {
                 sources = named.iter().map(|s| s.to_string()).collect();
                 arguments.extend(sources.iter().cloned());
             }
+            ["read", named @ ..] => {
+                sources = named.iter().map(|s| s.to_string()).collect();
+                arguments.extend(sources.first().cloned());
+            }
             ["lines"] => arguments = vec!["echo".into(), format!("{}", 1 + lines.count())],
             ["root"] => arguments = vec!["echo".into(), repo.root().into()],
+            ["digest"] => arguments = vec!["echo".into(), evaluation.sha256.clone()],
             ["where"] => {
                 let at = text
                     .lines()
@@ -137,7 +170,7 @@ impl Plugin for Evaluating {
                     .unwrap_or_default()
                     .trim();
                 arguments = vec!["sh".into(), "-c".into(), script.into()];
-                observed = true;
+                whole = true;
             }
             ["test", ..] => {
                 let script = first
@@ -147,21 +180,42 @@ impl Plugin for Evaluating {
                     .trim();
                 let test = Action::new(kinds::TEST, Command::new(["sh", "-c", script]))
                     .test()
+                    .inputs([Input::whole_repository()]);
+                return Ok(Plan::replace(vec![test], requires, provides));
+            }
+            ["report-test", code, ..] => {
+                let script = rest(first, 2);
+                let mut test = Action::new(kinds::TEST, Command::new(["sh", "-c", script]))
                     .inputs([Input::whole_repository()])
-                    .observed();
-                return Ok(Plan {
-                    actions: vec![test],
-                    requires,
-                    provides,
-                });
+                    .test_report(ResultSource::file(".frontseat-report.xml"));
+                let code: i32 = code.parse().unwrap_or_default();
+                if code != 0 {
+                    test = test.no_tests_exit_code(code);
+                }
+                return Ok(Plan::replace(vec![test], requires, provides));
             }
-            _ => {
-                return Ok(Plan {
-                    requires,
-                    provides,
-                    ..Default::default()
-                })
+            ["export" | "reported", directory, ..] => {
+                let script = rest(first, 2);
+                let compile = Action::new(kinds::COMPILE, Command::new(["sh", "-c", script]))
+                    .inputs([Input::whole_repository()]);
+                let compile = if first.starts_with("export ") {
+                    compile.export("dist", format!("{directory}/"))
+                } else {
+                    compile.export_reported("dist", ResultSource::stdout(), *directory)
+                };
+                let consume = Action::new(
+                    format!("{}/consume", kinds::COMPILE),
+                    Command::new([
+                        "sh",
+                        "-c",
+                        "if [ -d \"$0\" ]; then cd \"$0\" && find . -type f | sort | while read -r f; do echo \"$f: $(cat \"$f\")\"; done; fi; echo consumed",
+                        directory,
+                    ]),
+                )
+                .inputs([Input::export(kinds::COMPILE, "dist")]);
+                return Ok(Plan::replace(vec![compile, consume], requires, provides));
             }
+            _ => return Ok(Plan::replace(Vec::new(), requires, provides)),
         }
         let script = [
             "sh",
@@ -173,15 +227,35 @@ impl Plugin for Evaluating {
         let mut compile = Action::new(kinds::COMPILE, command)
             .inputs(sources.iter().map(Input::source))
             .output(Output::required("out/built.txt"));
-        if observed {
-            compile = compile.inputs([Input::whole_repository()]).observed();
+        if whole {
+            compile = compile.inputs([Input::whole_repository()]);
         }
-        Ok(Plan {
-            actions: vec![compile],
-            requires,
-            provides,
-        })
+        Ok(Plan::replace(vec![compile], requires, provides))
     }
+
+    fn test_result(&self, report: &ToolReport, _exit_code: i32) -> Result<TestResult, Error> {
+        frontseat_plugin::reports::junit(report.content)
+    }
+
+    fn exported(&self, report: &ToolReport, _export: &str) -> Result<Vec<String>, Error> {
+        Ok(String::from_utf8_lossy(report.content)
+            .lines()
+            .filter_map(|line| line.strip_prefix("made "))
+            .map(|path| path.trim().to_string())
+            .collect())
+    }
+}
+
+/// What follows the first `words` words of a line.
+fn rest(line: &str, words: usize) -> &str {
+    let mut rest = line.trim_start();
+    for _ in 0..words {
+        rest = rest
+            .split_once(char::is_whitespace)
+            .map_or("", |(_, after)| after)
+            .trim_start();
+    }
+    rest
 }
 
 frontseat_plugin::serve!(Evaluating);

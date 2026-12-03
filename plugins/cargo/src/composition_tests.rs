@@ -142,8 +142,7 @@ fn a_package_is_a_project_requiring_what_it_depends_on_by_path() {
     for action in &project.actions[2..] {
         assert!(
             action.inputs.contains(&Input::dependencies("{root}"))
-                && action.inputs.contains(&Input::whole_repository())
-                && action.observed,
+                && action.inputs.contains(&Input::whole_repository()),
             "{}",
             action.name
         );
@@ -314,7 +313,7 @@ fn a_package_of_a_workspace_locked_from_crates_io_is_built_in_place() {
         ]
     );
     let compile = &greet.projects[0].actions[2];
-    assert!(compile.observed);
+    assert!(compile.inputs.contains(&Input::whole_repository()));
     assert_eq!(
         compile.inputs,
         [
@@ -352,7 +351,10 @@ fn a_package_of_a_workspace_locked_from_crates_io_is_built_in_place() {
     );
     let greet = analyze(&narrowed, &repo, "greet").unwrap();
     assert!(greet.projects[0].always_arranged);
-    assert!(greet.projects[0].actions.iter().all(|a| !a.observed));
+    assert!(greet.projects[0]
+        .actions
+        .iter()
+        .all(|a| !a.inputs.contains(&Input::whole_repository())));
 }
 
 #[test]

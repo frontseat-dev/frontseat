@@ -114,7 +114,8 @@ fn a_build_file_is_an_image_built_into_a_tarball_named_for_its_directory() {
             artifacts: vec![OutputRef {
                 action: "package".into(),
                 output: "app.tar".into()
-            }]
+            }],
+            ..Default::default()
         }]
     );
     assert!(project.requires.is_empty());

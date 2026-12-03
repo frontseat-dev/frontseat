@@ -13,7 +13,7 @@ import (
 func backstageFixture(t *testing.T) conformance.Fixture {
 	context := &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT}
 	return arrangingNothing(context, conformance.Fixture{
-		Name: "backstage", ABI: 31, Description: &pluginv1.DescribeResponse{Name: "backstage", Interests: []string{"**/catalog-info.yaml", "**/package.json", "!**/node_modules/**", "!**/testdata/**"}},
+		Name: "backstage", ABI: 32, Description: &pluginv1.DescribeResponse{Name: "backstage", Interests: []string{"**/catalog-info.yaml", "**/package.json", "!**/node_modules/**", "!**/testdata/**"}},
 		Source: fixtureSource(t, "backstage", "valid"), Absent: files{}, Malformed: fixtureSource(t, "backstage", "malformed"), ErrorCode: "INVALID_CATALOG",
 		Analyze: &pluginv1.AnalyzeRequest{Context: context, Roots: []string{"app"}},
 		Entities: []*pluginv1.Entity{
@@ -29,8 +29,7 @@ func backstageFixture(t *testing.T) conformance.Fixture {
 		Reads: []conformance.Observation{{Import: "read", Argument: "app/catalog-info.yaml", Found: true}},
 		// A package's lint prints each finding as ESLint's unix format
 		// does, its file named whole; one beyond the package is none of it.
-		Report: &pluginv1.ReportRequest{Context: context, Root: "app", Action: "lint", ExitCode: 1,
-			Stdout: []byte("/w/root/app/src/index.ts:3:7: 'unused' is assigned a value but never used. [Error/@typescript-eslint/no-unused-vars]\n/w/root/lib/src/a.ts:1:1: elsewhere [Error/x]\n\n2 problems\n")},
+		Report:   &pluginv1.ReportRequest{Context: context, Root: "app", Action: "lint", Of: checkRun(1, []byte("/w/root/app/src/index.ts:3:7: 'unused' is assigned a value but never used. [Error/@typescript-eslint/no-unused-vars]\n/w/root/lib/src/a.ts:1:1: elsewhere [Error/x]\n\n2 problems\n"), nil)},
 		Findings: []*typev1.Diagnostic{{RuleId: "backstage/lint", Message: "'unused' is assigned a value but never used. [Error/@typescript-eslint/no-unused-vars]", SourceLocation: &typev1.SourceLocation{Path: "app/src/index.ts", Line: 3}, Help: "Fix what ESLint reports, by the rule it names, as `backstage-cli package lint` runs it."}},
 		// The source says the gateway depends on billing: the file's first
 		// document gets spec.dependsOn, written bare as billing is of the

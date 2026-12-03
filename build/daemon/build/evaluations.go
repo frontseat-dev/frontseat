@@ -6,9 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"os"
 	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -19,17 +17,15 @@ import (
 	"github.com/frontseat-dev/frontseat/build/engine/exec"
 	runexec "github.com/frontseat-dev/frontseat/build/engine/exec/run"
 	"github.com/frontseat-dev/frontseat/build/engine/model"
-	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
 	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
 	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
 )
 
 // evaluationEnded is how an evaluation ended on the grid, as the runner says it.
 type evaluationEnded struct {
-	result  *buildv1.ActionResult
-	stderr  []byte
-	touched *exec.Observation
-	left    map[string]exec.Held
+	result *buildv1.ActionResult
+	done   exec.Result
+	left   map[string]exec.Held
 }
 
 // evaluations runs a workspace's evaluations on the grid, as a run runs
@@ -65,11 +61,12 @@ func (bs *builds) evaluations(ctx context.Context, src evaluate.Source, actions,
 		Evaluated: func(action plan.Action, result *buildv1.ActionResult, done exec.Result, left map[string]exec.Held) {
 			mu.Lock()
 			defer mu.Unlock()
-			ended[action.Label] = evaluationEnded{result: result, stderr: done.Stderr, touched: done.Observation, left: left}
+			ended[action.Label] = evaluationEnded{result: result, done: done, left: left}
 		},
 	}
 	quiet := runexec.Events{
 		Planned: func() {}, Restarted: func(string, string) {}, Started: func(plan.Action) {},
+		Tested: bs.tested, Exported: bs.exported,
 		Entity: func(string) *typev1.EntityRef { return nil }, Patched: func(string, []string) {},
 		Finished: func(result *buildv1.ActionResult) {
 			mu.Lock()
@@ -91,7 +88,7 @@ func (bs *builds) evaluations(ctx context.Context, src evaluate.Source, actions,
 		return failAll(err)
 	}
 	for _, evaluation := range evaluations {
-		evaluated := bs.evaluated(ctx, snapshot.Tree, evaluation, ended[evaluation.Label])
+		evaluated := bs.evaluated(ctx, runner, snapshot.Tree, evaluation, ended[evaluation.Label])
 		if _, ran := ended[evaluation.Label]; !ran {
 			evaluated.Failed = unrunBecause(evaluation.Label.String(), finished, printed)
 		}
@@ -156,7 +153,7 @@ func unrunBecause(label string, finished map[string]*buildv1.ActionResult, print
 }
 
 // evaluated is what one evaluation left, as it ended.
-func (bs *builds) evaluated(ctx context.Context, tree source.Tree, evaluation plan.Action, ended evaluationEnded) evaluate.Evaluated {
+func (bs *builds) evaluated(ctx context.Context, runner runexec.Runner, tree source.Tree, evaluation plan.Action, ended evaluationEnded) evaluate.Evaluated {
 	switch {
 	case ended.result == nil:
 		return evaluate.Evaluated{Failed: errors.New("it did not run: an action it reads did not pass")}
@@ -165,7 +162,7 @@ func (bs *builds) evaluated(ctx context.Context, tree source.Tree, evaluation pl
 		if why == "" {
 			why = fmt.Sprintf("it exited %d", ended.result.GetExitCode())
 		}
-		why += saidOf("standard error", ended.stderr)
+		why += saidOf("standard error", ended.done.Stderr)
 		return evaluate.Evaluated{Failed: errors.New(why)}
 	}
 	read := func(output string) ([]byte, error) {
@@ -179,20 +176,23 @@ func (bs *builds) evaluated(ctx context.Context, tree source.Tree, evaluation pl
 		if held.Digest.Size > evaluate.EvaluatedAtMost {
 			return nil, fmt.Errorf("it left %d bytes in %s, more than the %d (16 MiB) a Plan is given; nothing is cut", held.Digest.Size, output, evaluate.EvaluatedAtMost)
 		}
-		return bs.brought(ctx, held)
+		return bs.answered.Bring(ctx, held)
 	}
-	content, err := read(pluginhost.EvaluationLeaves(evaluation.Declared))
-	if err != nil {
+	result, why, err := runner.EvaluationResult(ctx, evaluation, ended.done)
+	switch {
+	case err != nil:
 		return evaluate.Evaluated{Failed: err}
+	case why != "":
+		return evaluate.Evaluated{Failed: errors.New(why)}
 	}
-	left := evaluate.Evaluated{Content: content, SHA256: digest(content)}
+	left := evaluate.Evaluated{Content: result.Content, SHA256: result.SHA256}
 	// What it touched is what a Plan's requirements of its repository are
 	// held to: a grid that kept no record of it ran it unobserved, which
 	// is the grid's failure and no mistake of the plugin's.
-	if ended.touched == nil {
+	if ended.done.Observation == nil {
 		return evaluate.Evaluated{Failed: fmt.Errorf("the grid kept no record of what it touched: %w", exec.ErrUnobserved), Unrun: true}
 	}
-	left.Touched = touched(ended.touched)
+	left.Touched = touched(ended.done.Observation)
 	for _, cover := range evaluation.Declared.GetEvaluate().GetCovers() {
 		content, err := read(cover.GetOutput())
 		if err != nil {
@@ -221,21 +221,6 @@ func touched(seen *exec.Observation) []string {
 	}
 	slices.Sort(out)
 	return out
-}
-
-// brought is the bytes of a file the grid holds, brought to where the
-// daemon is.
-func (bs *builds) brought(ctx context.Context, held exec.Held) ([]byte, error) {
-	directory, err := os.MkdirTemp("", "frontseat-evaluation-")
-	if err != nil {
-		return nil, err
-	}
-	defer os.RemoveAll(directory)
-	into := filepath.Join(directory, "left")
-	if err := bs.answered.Materialize(ctx, held, into); err != nil {
-		return nil, err
-	}
-	return os.ReadFile(into)
 }
 
 // digest is the hex sha256 of bytes, as the grid keeps a file by.

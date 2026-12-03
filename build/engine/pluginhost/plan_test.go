@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
@@ -48,5 +49,83 @@ func TestAPluginPlansFromWhatItsEvaluationLeftInItsRequest(t *testing.T) {
 	// reason.
 	if _, err := conformance.SDKExample(t, "make").Call(t.Context(), files{}, "Plan", request, &pluginv1.PlanResponse{}); !errors.Is(err, pluginhost.ErrUnsupported) {
 		t.Errorf("a plugin with no evaluation asked to plan: %v, want it unserved", err)
+	}
+}
+
+// planOf is a Plan of one compile that says interface of its project's.
+func planOf(planned *pluginv1.PlannedInterface) *pluginv1.PlanResponse {
+	return &pluginv1.PlanResponse{
+		Actions:          []*pluginv1.Action{{Name: "compile", Command: &pluginv1.Command{Arguments: []string{"cat", "a.txt"}}, Inputs: []*pluginv1.Input{pluginhost.SourceInput("a.txt")}, Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}}}},
+		PlannedInterface: planned,
+	}
+}
+
+// analyzedRequiring is a project Analyze found, requiring lib and
+// providing itself.
+func analyzedRequiring() *pluginv1.Project {
+	return &pluginv1.Project{
+		Root: "app", Kind: "evaluating-project", Name: "app", Manifest: "app/evaluating.txt",
+		Requires: []*pluginv1.Requirement{{Coordinate: &pluginv1.Coordinate{Ecosystem: "evaluating", Name: "lib"}, Origin: &pluginv1.Origin{Path: "app/evaluating.txt", Line: 1}}},
+		Provides: []*pluginv1.Provision{{Coordinate: &pluginv1.Coordinate{Ecosystem: "evaluating", Name: "app"}}},
+	}
+}
+
+// A Plan that keeps its project's interface keeps what Analyze said the
+// project requires and provides, as Analyze said it, beside the actions
+// it declares. The control: one that replaces it with nothing requires
+// and provides nothing.
+func TestAPlanThatKeepsItsInterfaceKeepsWhatAnalyzeRequired(t *testing.T) {
+	kept, err := pluginhost.CheckPlan("evaluating", analyzedRequiring(), planOf(&pluginv1.PlannedInterface{Choice: &pluginv1.PlannedInterface_Keep{Keep: &pluginv1.KeepInterface{}}}))
+	if err != nil {
+		t.Fatalf("a Plan that keeps its interface was refused: %v", err)
+	}
+	if len(kept.GetRequires()) != 1 || kept.GetRequires()[0].GetCoordinate().GetName() != "lib" || len(kept.GetProvides()) != 1 || len(kept.GetActions()) != 1 {
+		t.Errorf("a Plan that keeps its interface requires %v and provides %v with %d actions, want Analyze's and its compile", kept.GetRequires(), kept.GetProvides(), len(kept.GetActions()))
+	}
+	replaced, err := pluginhost.CheckPlan("evaluating", analyzedRequiring(), planOf(&pluginv1.PlannedInterface{Choice: &pluginv1.PlannedInterface_Replace{Replace: &pluginv1.ProjectInterface{}}}))
+	if err != nil {
+		t.Fatalf("the control: a Plan that replaces its interface was refused: %v", err)
+	}
+	if len(replaced.GetRequires())+len(replaced.GetProvides()) != 0 {
+		t.Errorf("the control: a Plan that replaces its interface with nothing requires %v and provides %v", replaced.GetRequires(), replaced.GetProvides())
+	}
+}
+
+// A Plan that says neither that it keeps its project's interface nor
+// what replaces it is refused by name: nothing it says is taken for one.
+// The control is the same Plan keeping it.
+func TestAPlanThatSaysNothingOfItsInterfaceIsRefused(t *testing.T) {
+	_, err := pluginhost.CheckPlan("evaluating", analyzedRequiring(), planOf(nil))
+	if err == nil || !strings.Contains(err.Error(), "it says neither that it keeps what Analyze said the project provides and needs, nor what replaces it") {
+		t.Errorf("a Plan that says nothing of its interface: %v, want it refused by name", err)
+	}
+	if _, err := pluginhost.CheckPlan("evaluating", analyzedRequiring(), planOf(&pluginv1.PlannedInterface{Choice: &pluginv1.PlannedInterface_Keep{Keep: &pluginv1.KeepInterface{}}})); err != nil {
+		t.Errorf("the control: a Plan that keeps its interface was refused: %v", err)
+	}
+}
+
+// What a test's runner reported is read by its plugin from the report
+// alone: asked with no source at all, as the host asks it, the plugin
+// answers, so its answer is of the report and nothing else. The control
+// is the same plugin's Analyze asked with no source, which reads through
+// the host and fails.
+func TestAReportOfATestReadsNothingThroughTheHost(t *testing.T) {
+	plugin := conformance.SDKExample(t, "evaluating")
+	report := []byte(`<testsuites><testsuite name="s"><testcase name="a"/><testcase name="b"><skipped/></testcase></testsuite></testsuites>`)
+	sum := sha256.Sum256(report)
+	request := &pluginv1.ReportRequest{
+		Context: &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT}, Root: "app", Action: "test",
+		Of: &pluginv1.ReportRequest_Test{Test: &pluginv1.TestRun{Report: &pluginv1.ToolReport{Sha256: hex.EncodeToString(sum[:]), Size: uint64(len(report)), Content: report}}},
+	}
+	answer := &pluginv1.ReportResponse{}
+	if _, err := plugin.Call(t.Context(), nil, "Report", request, answer); err != nil {
+		t.Fatalf("a test's report asked with no source: %v", err)
+	}
+	if err := pluginhost.CheckReport("evaluating", request, answer); err != nil || answer.GetTest().GetExecuted() != 1 || !answer.GetTest().GetComplete() {
+		t.Errorf("the report of one test run and one skipped is read as %v (%v), want one executed of a complete run", answer.GetTest(), err)
+	}
+	analyze := &pluginv1.AnalyzeRequest{Context: &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT}, Roots: []string{"app"}}
+	if _, err := plugin.Call(t.Context(), nil, "Analyze", analyze, &pluginv1.AnalyzeResponse{}); err == nil {
+		t.Errorf("the control: Analyze asked with no source answered, so no source refuses nothing")
 	}
 }

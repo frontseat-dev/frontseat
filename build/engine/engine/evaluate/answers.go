@@ -225,7 +225,7 @@ func (a *Answers) askAlone(ctx context.Context, plugin *pluginhost.Plugin, metho
 // answerAlone is askAlone, and returns the answer that is kept as well,
 // for a session to know what its evaluation rests on.
 func (a *Answers) answerAlone(ctx context.Context, plugin *pluginhost.Plugin, method string, request, response proto.Message) (again bool, kept *answer, err error) {
-	asked, err := proto.MarshalOptions{Deterministic: true}.Marshal(request)
+	asked, err := proto.MarshalOptions{Deterministic: true}.Marshal(keyOf(request))
 	if err != nil {
 		return false, nil, err
 	}

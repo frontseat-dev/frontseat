@@ -41,6 +41,50 @@ func TestAProjectIsBuiltAsItsOwnToolSaysItIsMadeOnTheGrid(t *testing.T) {
 	spec.Expect(again.printed("//app:evaluating.compile")).To(ContainSubstring("what the second file holds"), again.diagnostics())
 }
 
+// What a project's evaluation prints is the result its Plan reads where
+// its plugin says so (ResultSource.stdout): the Plan is given what was
+// printed, byte for byte, and plans the compile that says its digest.
+// The control is the same evaluation writing the same answer to a file,
+// which plans the same compile from a result of the same digest.
+func TestAnEvaluationsStandardOutputIsWhatItsPlanReads(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	workspace := evaluatingWorkspace(spec)
+	word := nonce(spec)
+	workspace.write("app/evaluating.txt", "digest\n# "+word+"\n")
+	written := workspace.build(of("app/")).succeeded()
+	digest := written.printed("//app:evaluating.compile")
+	spec.Expect(digest).To(HaveLen(64), written.diagnostics())
+
+	workspace.write("app/evaluating.txt", "digest\nstdout\n# "+word+"\n")
+	printed := workspace.build(of("app/")).succeeded()
+	spec.Expect(printed.printed("//app:evaluating.compile")).To(Equal(digest), printed.diagnostics())
+}
+
+// An action that reaches no network is kept by what it is seen to read,
+// whatever its plugin says: a compile given two files that reads one is
+// not run again when the other changes, and is when the one it reads
+// does, the control.
+func TestAnActionGivenAFileItNeverReadsIsNotRunAgainWhenItChanges(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	workspace := evaluatingWorkspace(spec)
+	workspace.write("app/evaluating.txt", "read a.txt b.txt\n")
+	workspace.write("app/a.txt", "a "+nonce(spec)+"\n")
+	workspace.write("app/b.txt", "b\n")
+	const compile = "//app:evaluating.compile"
+	first := workspace.build(of("app/")).succeeded()
+	spec.Expect(first.cameFrom(compile)).To(Equal("executed"), first.diagnostics())
+
+	workspace.write("app/b.txt", "b, changed "+nonce(spec)+"\n")
+	unread := workspace.build(of("app/")).succeeded()
+	spec.Expect(unread.cameFrom(compile)).To(Equal("grid_cache"), unread.diagnostics())
+
+	workspace.write("app/a.txt", "a, changed "+nonce(spec)+"\n")
+	read := workspace.build(of("app/")).succeeded()
+	spec.Expect(read.cameFrom(compile)).To(Equal("executed"), read.diagnostics())
+}
+
 // evaluatingWorkspace is a checkout the SDK's evaluating example plans,
 // with a daemon that loads it.
 func evaluatingWorkspace(spec *scenario) *Workspace {

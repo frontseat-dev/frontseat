@@ -32,12 +32,7 @@ func wholeOf(repository string, out *Evaluation) *wholeRepository {
 			if action.Repository != repository {
 				continue
 			}
-			for _, output := range action.Declared.GetOutputs() {
-				if strings.HasPrefix(output.GetPath(), "~/") {
-					continue
-				}
-				w.left = append(w.left, path.Join(action.ProjectRoot, strings.TrimSuffix(output.GetPath(), "/")))
-			}
+			w.left = leftBy(w.left, action)
 		}
 	}
 	for _, generated := range out.Generated {
@@ -50,10 +45,10 @@ func wholeOf(repository string, out *Evaluation) *wholeRepository {
 
 // group is what an action given the whole repository is given of it, as
 // a selection of the repository's files: everything, but what is left
-// out.
-func (w *wholeRepository) group() pattern.Group {
+// out, and the places more says, relative to the repository.
+func (w *wholeRepository) group(more ...string) pattern.Group {
 	patterns := []string{"**", "!.frontseat/**", "!.frontseat"}
-	for _, place := range slices.Concat(w.left, w.generated) {
+	for _, place := range slices.Concat(w.left, w.generated, more) {
 		patterns = append(patterns, "!"+literal(place), "!"+literal(place)+"/**")
 	}
 	return pattern.Group{Patterns: patterns}
@@ -95,4 +90,15 @@ func givenWhole(repository string, out *Evaluation) {
 			action.Sources = append(action.Sources, whole.group())
 		}
 	}
+}
+
+// leftBy is places, with each place an action leaves, but in its home,
+// relative to the repository.
+func leftBy(places []string, action plan.Action) []string {
+	for _, at := range pluginhost.Leaves(action.Declared) {
+		if !strings.HasPrefix(at, "~/") {
+			places = append(places, path.Join(action.ProjectRoot, at))
+		}
+	}
+	return places
 }

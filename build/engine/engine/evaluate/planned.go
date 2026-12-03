@@ -348,13 +348,25 @@ func (p *planner) fresh() (*Evaluation, error) {
 			return nil, err
 		}
 		// What a Plan added that is given the whole repository is given
-		// it as Analyze's actions are; and a further evaluation it no
-		// longer declares is not run again.
+		// it as Analyze's actions are; an action that is no evaluation,
+		// less what the Plan's actions leave too, which Analyze's did
+		// not, so that a test never reads, from the checkout, what its
+		// runner reports. An evaluation is given it as it was, so that
+		// it is the evaluation it was; and a further evaluation the Plan
+		// no longer declares is not run again.
 		if whole := p.st.wholes[ref.Repository]; whole != nil {
+			var left []string
+			for _, action := range e.Actions[before:] {
+				left = leftBy(left, action)
+			}
 			for _, added := range [][]plan.Action{e.Actions[before:], e.Evaluations[evaluations:]} {
 				for i := range added {
-					if pluginhost.WholeRepositoryOf(added[i].Declared) != nil {
+					switch {
+					case pluginhost.WholeRepositoryOf(added[i].Declared) == nil:
+					case added[i].Declared.GetEvaluate() != nil:
 						added[i].Sources = append(added[i].Sources, whole.group())
+					default:
+						added[i].Sources = append(added[i].Sources, whole.group(left...))
 					}
 				}
 			}
@@ -479,6 +491,9 @@ func (p *planner) request(ref model.ProjectRef, covering []covers) (*pluginv1.Pl
 // evaluation left by its digest alone, not its content, which the
 // digest says. Any other request is itself.
 func keyOf(request proto.Message) proto.Message {
+	if reporting, ok := request.(*pluginv1.ReportRequest); ok {
+		return reportKey(reporting)
+	}
 	planning, ok := request.(*pluginv1.PlanRequest)
 	if !ok {
 		return request
@@ -486,6 +501,24 @@ func keyOf(request proto.Message) proto.Message {
 	keyed := &pluginv1.PlanRequest{Context: planning.GetContext(), Root: planning.GetRoot()}
 	for _, each := range planning.GetEvaluations() {
 		keyed.Evaluations = append(keyed.Evaluations, &pluginv1.EvaluationResult{Root: each.GetRoot(), Action: each.GetAction(), Sha256: each.GetSha256(), Size: each.GetSize()})
+	}
+	return keyed
+}
+
+// reportKey is a Report request about a tool's report as it is kept and
+// known by: the report by its digest alone. Any other is itself.
+func reportKey(request *pluginv1.ReportRequest) proto.Message {
+	strip := func(report *pluginv1.ToolReport) *pluginv1.ToolReport {
+		return &pluginv1.ToolReport{Sha256: report.GetSha256(), Size: report.GetSize()}
+	}
+	keyed := &pluginv1.ReportRequest{Context: request.GetContext(), Root: request.GetRoot(), Action: request.GetAction()}
+	switch of := request.GetOf().(type) {
+	case *pluginv1.ReportRequest_Test:
+		keyed.Of = &pluginv1.ReportRequest_Test{Test: &pluginv1.TestRun{ExitCode: of.Test.GetExitCode(), Report: strip(of.Test.GetReport())}}
+	case *pluginv1.ReportRequest_Export:
+		keyed.Of = &pluginv1.ReportRequest_Export{Export: &pluginv1.ExportRun{Export: of.Export.GetExport(), Report: strip(of.Export.GetReport())}}
+	default:
+		return request
 	}
 	return keyed
 }

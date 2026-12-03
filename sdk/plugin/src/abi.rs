@@ -160,16 +160,46 @@ fn report(
     host: &dyn Host,
     request: &[u8],
 ) -> Result<Vec<u8>, Error> {
-    let req = wire::ReportRequest::decode(request).map_err(invalid_request)?;
+    use wire::report_request::Of;
+    let mut req = wire::ReportRequest::decode(request).map_err(invalid_request)?;
+    let of = req.of.take();
     let repo = Repository::new(host, req.context);
     repo.validate_context(&described.options)?;
-    let printed = crate::Printed {
-        exit_code: req.exit_code,
-        stdout: req.stdout,
-        stderr: req.stderr,
+    let reported =
+        |report: Option<wire::ToolReport>| report.map(|report| report.content).unwrap_or_default();
+    let answer = match of {
+        Some(Of::Check(check)) => {
+            let printed = crate::Printed {
+                exit_code: check.exit_code,
+                stdout: check.stdout,
+                stderr: check.stderr,
+            };
+            wire::ReportResponse {
+                diagnostics: plugin.report(&repo, &req.root, &req.action, &printed)?,
+                ..Default::default()
+            }
+        }
+        // What a test's runner or an export's tool reported is read from
+        // the report alone: the plugin is given no repository to read.
+        Some(Of::Test(test)) => {
+            let content = reported(test.report);
+            let report = crate::ToolReport::new(&req.root, &req.action, repo.root(), &content);
+            wire::ReportResponse {
+                test: Some(plugin.test_result(&report, test.exit_code)?),
+                ..Default::default()
+            }
+        }
+        Some(Of::Export(export)) => {
+            let content = reported(export.report);
+            let report = crate::ToolReport::new(&req.root, &req.action, repo.root(), &content);
+            wire::ReportResponse {
+                exported: plugin.exported(&report, &export.export)?,
+                ..Default::default()
+            }
+        }
+        None => return Err(invalid_request("the request asks about nothing")),
     };
-    let diagnostics = plugin.report(&repo, &req.root, &req.action, &printed)?;
-    Ok(wire::ReportResponse { diagnostics }.encode_to_vec())
+    Ok(answer.encode_to_vec())
 }
 
 /// Branch and Version are asked only of a strategy the plugin claims, as

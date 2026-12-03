@@ -218,7 +218,7 @@ var policies = []policy{
 	{"build/daemon/life/lifetest", []string{"sdk/go/bearer"}},
 	{"build/engine/exec/reapi/reapitest", []string{"build/engine/exec", "build/engine/exec/reapi"}},
 	{"build/engine/engine/plan/plantest", []string{"build/engine/engine/plan", "build/engine/model"}},
-	{"build/engine/exec/stage", []string{"core/telemetry", "build/engine/exec", "build/engine/exec/download", "build/engine/exec/tools", "build/engine/engine/plan", "build/engine/engine/source", "sdk/go/api/**", "build/engine/pluginapi/**", "common/confine", "core/image", "common/runner/testservice", "common/runner/runnerapi/**"}},
+	{"build/engine/exec/stage", []string{"core/telemetry", "build/engine/exec", "build/engine/exec/download", "build/engine/exec/tools", "build/engine/engine/plan", "build/engine/engine/source", "sdk/go/api/**", "build/engine/pluginapi/**", "build/engine/pluginhost", "common/confine", "core/image", "common/runner/testservice", "common/runner/runnerapi/**"}},
 	{"build/engine/exec/schedule", []string{"core/telemetry", "build/engine/exec", "build/engine/engine/plan", "build/engine/model"}},
 	{"build/engine/exec/here", []string{"build/engine/exec", "build/engine/exec/tools", "build/engine/engine/source", "build/engine/pluginapi/**", "core/keyed"}},
 	{"build/engine/exec/publish", []string{"common/confine", "build/engine/exec", "build/engine/exec/here", "build/engine/exec/tools", "build/engine/engine/plan", "build/engine/engine/source", "core/plain", "build/engine/pluginhost"}},

@@ -11,17 +11,17 @@ or host imports of its own.
 ## A plugin is a wasm module
 
 - Target `wasm32-wasip1`, built as a reactor: the host calls `_initialize`
-  once, then the exports below, any number of times.
+  once, then the functions below, any number of times.
 - It is given no directory, no clock it can rely on, no network and no
   environment. Everything it reads comes through the imports below.
 - The host bounds its memory to 256 MiB, and ends a call whose caller has
   gone.
 
-## Exports
+## The module's functions
 
-| Export | Signature | What it does |
+| Function | Signature | What it does |
 |---|---|---|
-| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 31. |
+| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 32. |
 | `frontseat_alloc` | `(size: i32) -> i32` | Returns the address of `size` bytes the host may write to. |
 | `frontseat_free` | `(ptr: i32, size: i32)` | Gives back what `frontseat_alloc` returned. |
 | `frontseat_call` | `(ptr: i32, size: i32) -> i64` | Takes a serialized `Call`, returns a serialized `Reply`. |
@@ -92,30 +92,45 @@ The methods are `Describe`, `Analyze`, `Plan`, `Arrange`, `Report`,
 the files the plugin's interests selected directly in them (`matched`):
 a plugin learns from them whether a file it looks for is at a root
 without reading it, and a file read by name, there or not, is asked of
-the host again whenever the analysis is to be kept. `Report` is
-asked of a check once it has ended, with its exit code and what it
-printed, each cut to its first MiB; a plugin that does not serve it
-(`UNIMPLEMENTED`, `REPORT_NOT_SERVED`) has checks with no findings but
-their exit code and what they printed, and the host records none.
-`UNIMPLEMENTED` for any other reason is a failure of the call, as any
-other code is. A check writes nothing on the
+the host again whenever the analysis is to be kept. `Report` reads
+what an action's tool reported, and is asked of three things, one in
+each request (`ReportRequest.of`): a check once it has ended, with its
+exit code and what it printed, each cut to its first MiB, for its
+findings; a test that says where its runner reports the run
+(`Test.report`), once it ended 0 or by its runner's code for a run of
+no tests, for a `TestResult`; and an export its tool reports
+(`Export.reported`), once its action passed, for the files that are
+the export. A test's or an export's report is given whole, at most
+16 MiB, with its sha256, and the host keeps the answer by that digest.
+A plugin that does not serve `Report` (`UNIMPLEMENTED`,
+`REPORT_NOT_SERVED`) has checks with no findings but their exit code
+and what they printed, and the host records none; a test or an export
+that needs it fails, naming the plugin. An answer that holds a part the
+request did not ask about is refused. `UNIMPLEMENTED` for any other
+reason is a failure of the call, as any other code is. A check writes nothing on the
 grid. What a check's fix may change is declared on the action
 (`rewrites`); the fix runs where the checkout is, over a copy, and the
 host compares the copy with what the run read. A plugin writes nothing
 itself.
 
-A plugin runs nothing itself, while it analyzes or ever. An action may
-be observed (`Action.observed`): its inputs say what is staged for it,
-the whole repository among them, and it is kept by what the worker saw
-it touch of that (files by content, names looked for and not there,
-directories by what they list, links by where they lead), found again
-among what the grid kept of the same command and platform; it is sent
-only to a worker that sees what it touches, and refused where none can. Where only a
-project's own tool can say what the project is made of (MSBuild, Maven),
-`Analyze` declares an evaluation (`Action.evaluate`), always observed,
-which may cover other projects of the plugin's (`Evaluate.covers`, a
-Maven reactor) and leaves one file, an output, for its own project and
-one for each project it covers. It may be handed what its project's
+A plugin runs nothing itself, while it analyzes or ever. Every action
+that reaches no network is observed (there is no flag to say so): its
+inputs say what is staged for it, the whole repository among them, and
+it is kept by what the worker saw it touch of that (files by content,
+names looked for and not there, directories by what they list, links
+by where they lead), found again among what the grid kept of the same
+command and platform; it is sent only to a worker that sees what it
+touches, and refused by name where none can. A test given services is
+the one exception: nothing records it beside its services, and it is
+kept by all it is given. Where only a
+project's own tool can say what the project is made of (MSBuild, Maven,
+`go list`, `cargo metadata`),
+`Analyze` declares an evaluation (`Action.evaluate`), observed as every
+such action is, which may cover other projects of the plugin's
+(`Evaluate.covers`, a Maven reactor) and leaves one file for each
+project it covers. What it says of its own project is its result
+(`Evaluate.result`): a file it leaves, or its standard output, byte for
+byte. It may be handed what its project's
 `Analyze` requires of a provider that has no evaluation and whose
 handoff its own `Analyze` actions leave (`Input.dependency`, a
 JavaScript package's installation, which runs Vite or tsdown to load
@@ -125,14 +140,19 @@ recorded, and the confiner refuses to run it elsewhere, so what an
 evaluation leaves names paths beneath that root and is the same wherever
 it runs. Once the evaluations
 that cover a project have run, the host asks `Plan` of the project with
-the files they left for it, whole, in the request (`EvaluationResult.content`,
-beside each one's sha256 and size), at most 16 MiB of them in all: more
-fails the build, naming the project, and nothing is cut; they are given
-sorted by their labels. `Plan` answers the project's further actions
-(further evaluations among them, run in at most four rounds, the first
-Analyze's: a fifth is refused by name), and always the whole of what it
-provides and its whole resolved closure of requirements, in place of
-what `Analyze` said, which is not taken; it finds no project and no
+what they left for it, whole, in the request (`EvaluationResult.content`,
+beside each one's sha256 and size), at most 16 MiB of it in all: the
+host reads each size from the digest the grid keeps it by, so more
+fails the build before anything is brought, naming the project, and
+nothing is cut; they are given sorted by their labels. `Plan` answers
+the project's further actions (further evaluations among them, run in
+at most four rounds, the first Analyze's: a fifth is refused by name),
+and always says what becomes of the project's interface
+(`PlanResponse.planned_interface`): `keep`, what `Analyze` said, as it
+said it; or `replace`, the whole of what it provides and its whole
+resolved closure of requirements, in place of what `Analyze` said,
+none of which is taken. An answer that says neither is refused, and a
+Plan never adds to `Analyze`'s interface. It finds no project and no
 entity. Whatever needs the graph (a build, a run, a release's plan, a
 query) evaluates every project with an evaluation, as Nx computes its
 whole project graph: an evaluation that fails fails a build, naming its
@@ -215,8 +235,8 @@ as that, whatever the module did after.
 - **Each call is made on an instance of its own.** Nothing a call
   leaves in memory is there for the next, and calls do not wait for
   each other.
-- **Exports have the shapes above.** The host checks each export's
-  parameters and results, and that the module exports a memory, before
+- **The module's functions have the shapes above.** The host checks each
+  function's parameters and results, and that the module exports a memory, before
   it runs any of the module; one that differs is not loaded.
 
 ## A catalog's files
@@ -304,6 +324,11 @@ action reads, encoded as `Input` messages with an explicit `kind`:
 - `dependency`: a selection of all declared project requirements or one declared
   coordinate, with a required `into` placement. Transitive workspace handoffs
   are included; requirements with no workspace provider remain external.
+- `repository`: the whole of the action's repository, but what actions leave
+  and generated regions. Any action that reaches no network may be given it;
+  a fetch and a shared fetch are not.
+- `export`: an export of an action of this plugin's project, by the action's
+  name and the export's (`ExportRef`): what the export holds, at its paths.
 
 An input without a supported kind is refused. Input sets may contain only
 source and nested-set variants. Repeated transitive handoffs are included once;
@@ -598,15 +623,71 @@ runs.
   package is idle where the go command built no test program for it. A
   test that says so and reads, by itself, no output another action may
   pass without leaving is refused, as is one that says it leaves something.
-- **A test may run none** (`Test.idle_exit_codes`): the exit codes by
-  which its tool says it ran no test, as pytest's 5 says it collected
-  none. A run that ends with one ends idle, which fails nothing, and a
-  `frontseat test` whose every test ended idle ends `NO_TESTS_FOUND`, 4.
-  The codes are the tool's, said by its plugin; zero is refused, and so
-  is a code outside 1 to 255, which no process exits with, and a test
-  that says them and says it leaves something.
+- **A test may say where its runner reports the run** (`Test.report`):
+  a file it writes or its standard output (`TestReport.source`). The
+  report, not the exit code alone, then says whether tests ran: see
+  "A test's report", below.
 - **Not served yet, and refused by name**: a `directory` said by a fix or
   by a program to run.
+
+## A test's report
+
+A test that says where its runner reports the run (`Test.report`) is
+held to that report, read by its plugin's `Report` into a `TestResult`:
+how many tests ran to an outcome (`executed`, a skipped one not among
+them), and whether the run finished as it was asked to and said so
+(`complete`). The plugin reads the runner's own report and nothing else:
+a JUnit XML file, `go test -json` events, Cargo's libtest JSON. It never
+counts tests from the repository's files.
+
+- A report file is cleared before the command runs: the worker's
+  confiner removes whatever is there and runs nothing where it cannot,
+  so a report in the checkout, or one another action left, is never
+  taken for this run's.
+- A run that ended 0 with a complete report that says tests ran passed;
+  one with a complete report that says none ran ends idle, and a
+  `frontseat test` whose every test ended idle ends `NO_TESTS_FOUND`, 4.
+- A run that ended 0 with no report, a report over 16 MiB, or a report
+  that is not complete, failed, saying which.
+- A runner that ends a run of no tests otherwise than 0, whatever it is
+  told, as pytest ends 5, has that code said
+  (`TestReport.no_tests_exit_code`, 1 to 255): the confiner then ends
+  the run 0 and records the code, so that the grid keeps it, and the run
+  is idle only where its report is complete and says none ran; with a
+  report that says otherwise it fails. A test that says a code leaves
+  nothing.
+- A run that ended any other way failed, and its report is not read.
+  Whether the tests that ran passed is the exit code's to say, never the
+  report's.
+- A test that says no report passes or fails by its exit code, and a run
+  that passed is taken to have run tests.
+
+## Exports
+
+An action may export what others depend on by name before what it holds
+is known (`Action.exports`): these are an action's exports, no export
+of the module's. Only a build and a package export, and each is named
+once in its project. An export is one of:
+
+- `path`: a file, or a directory ending in a slash, that the command
+  writes, relative to its project and never in its home. The plugin
+  knows it because its command sets it or the repository declares it,
+  never because it read the command's words. It is asked of the grid as
+  an output, and is not also listed among the action's outputs; an
+  action that passes without leaving it has failed.
+- `reported`: the files the tool's own report names (Cargo's
+  compiler-artifact messages), beneath a directory the action leaves
+  (`within`, one of its required directory outputs). The plugin's
+  `Report` reads the report into those paths. Each must be a file the
+  grid holds beneath `within`, named once and through no link; a report
+  that names anything else fails the action, naming it. A report that
+  names nothing makes an export that holds nothing.
+
+Another action of the project reads an export by `Input.export`; a
+project hands one to what requires it by `Provision.exports`, by
+digest, each file at its path beneath the provider's root under the
+consumer's placement, as an artifact is. An action given anything at an
+export's path, or beneath a reported export's directory, is refused.
 
 ## Artifacts
 

@@ -43,17 +43,18 @@ func (runner Runner) generated(ctx context.Context, tree source.Tree, action pla
 	for _, h := range action.Handed {
 		for _, artifact := range h.Artifacts {
 			from := path.Join(tree.Paths[artifact.Repository], artifact.ProjectRoot, strings.TrimSuffix(artifact.Output, "/"))
-			held, found := byProducer[artifact.From][from]
-			if !found {
+			into := path.Join(tree.Paths[action.Repository], action.ProjectRoot, h.Into, strings.TrimSuffix(artifact.Output, "/"))
+			bound := map[string]exec.Held{}
+			leftAt(byProducer[artifact.From], from, func(at string, held exec.Held) { bound[into+strings.TrimPrefix(at, from)] = held })
+			if len(bound) == 0 {
 				if artifact.Optional {
 					continue
 				}
 				return nil, fmt.Errorf("%s left no provided output %s", artifact.From, artifact.Output)
 			}
-			into := path.Join(tree.Paths[action.Repository], action.ProjectRoot, h.Into, strings.TrimSuffix(artifact.Output, "/"))
 			// Keep bindings separate: together and the REAPI input tree check
 			// collisions; no map assignment may silently pick one producer.
-			out = append(out, schedule.Handed{From: artifact.From, Left: map[string]exec.Held{into: held}, Placed: into != from})
+			out = append(out, schedule.Handed{From: artifact.From, Left: bound, Placed: into != from})
 		}
 	}
 	for _, binding := range action.Artifacts {

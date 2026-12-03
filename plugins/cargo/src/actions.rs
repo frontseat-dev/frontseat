@@ -135,7 +135,7 @@ pub(super) fn actions(
         .collect();
     let placed = |action: Action| {
         if in_place {
-            action.observed().inputs([Input::whole_repository()])
+            action.inputs([Input::whole_repository()])
         } else {
             action
         }

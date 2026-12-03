@@ -41,7 +41,7 @@ func quietly(more map[string]string) map[string]string {
 func dotnetFixture(t *testing.T) conformance.Fixture {
 	context := dotnetContext()
 	return arrangingNothing(context, conformance.Fixture{
-		Name: "dotnet", ABI: 31, Description: &pluginv1.DescribeResponse{Name: "dotnet", Interests: []string{"**/*.csproj", "**/*.fsproj", "!**/testdata/**"}},
+		Name: "dotnet", ABI: 32, Description: &pluginv1.DescribeResponse{Name: "dotnet", Interests: []string{"**/*.csproj", "**/*.fsproj", "!**/testdata/**"}},
 		Source: fixtureSource(t, "dotnet", "valid"), Absent: files{}, Malformed: fixtureSource(t, "dotnet", "malformed"), ErrorCode: "INVALID_MANIFEST",
 		Analyze: &pluginv1.AnalyzeRequest{Context: context, Roots: []string{"app"}},
 		Projects: []*pluginv1.Project{{Root: "app", Name: "app", Kind: "dotnet-project", Manifest: "app/app.csproj",
@@ -51,7 +51,7 @@ func dotnetFixture(t *testing.T) conformance.Fixture {
 				{Name: "evaluate/restore", Command: &pluginv1.Command{Arguments: []string{"dotnet", "msbuild", "app.csproj", "-nologo", "-fl", "-flp:LogFile=/dev/stderr;ErrorsOnly", "-t:GenerateRestoreGraphFile", "-p:RestoreGraphOutputPath=/slot/build/action/root/app/.frontseat-dotnet/restore.json", "-p:Configuration=Debug"},
 					Environment: quietly(map[string]string{"NUGET_PACKAGES": "/slot/build/action/root/app/.frontseat-dotnet/sdks"})},
 					Tools: []string{"dotnet"}, Inputs: []*pluginv1.Input{{Kind: &pluginv1.Input_Repository{Repository: &pluginv1.WholeRepository{}}}, {Kind: &pluginv1.Input_Output{Output: "fetch/sdk"}}},
-					Outputs: []*pluginv1.Output{{Path: ".frontseat-dotnet/restore.json"}}, Kind: &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{}}, Observed: true},
+					Kind: &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Result: &pluginv1.ResultSource{Source: &pluginv1.ResultSource_File{File: ".frontseat-dotnet/restore.json"}}}}},
 			},
 		}},
 		Reads: []conformance.Observation{

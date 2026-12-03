@@ -33,15 +33,16 @@ the lock as they are, and resolves the workspace whole, as it does to
 write the lock, whichever package it builds; the package is the one of
 the directory it runs in. Each such action is given the whole
 repository and kept by what cargo, and what it runs, were seen to read
-of it (`Action.observed`): every member's manifest, the files that tell
+of it, as every action that reaches no network is: every member's manifest, the files that tell
 cargo a member's targets, the lock, and what the package's build
 reads. So a change to another member's manifest, or to
 the file at the root of one of its targets (`src/lib.rs`,
 `src/main.rs`), runs the package's actions again, and a change to
 another file of it does not. Only a worker that sees what an action
-touches runs such an action (`observe=v1`): on a grid that holds no
+touches runs such an action (`observe=v1`): on a grid that holds a
 root and has none, the package is refused by name, and is not run
-unobserved. A test given services is not observed, and is kept by the
+unobserved; on a grid that holds no root, it is kept by the whole
+repository. A test given services is not observed, and is kept by the
 whole repository. Otherwise, before any action, the plugin writes the
 workspace manifest narrowed to the packages present: the package and
 the dependencies it was handed, each at its own root.

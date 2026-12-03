@@ -70,7 +70,7 @@ fn a_project_files_directory_is_a_project_whose_restore_graph_is_evaluated() {
     assert_eq!(tests.workspace_files, ["nuget.config", "global.json"]);
     assert!(tests.requires.is_empty() && tests.provides.is_empty());
     let fetch = named(&tests.actions, "fetch/sdk");
-    assert!(fetch.is_fetch() && !fetch.observed);
+    assert!(fetch.is_fetch());
     assert_eq!(
         arguments(fetch),
         [
@@ -84,7 +84,7 @@ fn a_project_files_directory_is_a_project_whose_restore_graph_is_evaluated() {
     );
     assert_eq!(fetch.outputs, [Output::required(".frontseat-dotnet/sdks/")]);
     let evaluate = named(&tests.actions, "evaluate/restore");
-    assert!(evaluate.as_evaluation().is_some() && evaluate.observed);
+    assert!(evaluate.as_evaluation().is_some());
     assert_eq!(
         arguments(evaluate),
         [
@@ -103,9 +103,10 @@ fn a_project_files_directory_is_a_project_whose_restore_graph_is_evaluated() {
         evaluate.inputs,
         [Input::whole_repository(), Input::output("fetch/sdk")]
     );
+    assert!(evaluate.outputs.is_empty());
     assert_eq!(
-        evaluate.outputs,
-        [Output::required(".frontseat-dotnet/restore.json")]
+        evaluate.as_evaluation().unwrap().result,
+        Some(ResultSource::file(".frontseat-dotnet/restore.json"))
     );
     assert_eq!(evaluate.tools, ["dotnet"]);
 
@@ -426,7 +427,8 @@ fn the_restore_graph_says_what_the_fetch_brings_and_the_build_is_evaluated() {
         command.environment.get("NUGET_FALLBACK_PACKAGES").map(String::as_str),
         Some("/slot/build/action/root/tests/Lib.Tests/.frontseat-dotnet/sdks;/slot/build/action/root/tests/Lib.Tests/.frontseat-dotnet/packages/0")
     );
-    assert!(planned.requires.is_empty() && planned.provides.is_empty());
+    let replaced = planned.replaced().unwrap();
+    assert!(replaced.requires.is_empty() && replaced.provides.is_empty());
 }
 
 /// A project of the graph with packages and no lock is refused by name,
@@ -575,7 +577,6 @@ fn a_project_restored_is_compiled_and_tested() {
             "-p:RestoreFallbackFolders=/slot/build/action/root/tests/Lib.Tests/.frontseat-dotnet/sdks%3B/slot/build/action/root/tests/Lib.Tests/.frontseat-dotnet/packages/0"
         ]
     );
-    assert!(compile.observed);
     assert_eq!(
         compile.inputs,
         [
@@ -592,7 +593,7 @@ fn a_project_restored_is_compiled_and_tested() {
         ]
     );
     let test = named(&planned.actions, "test");
-    assert!(test.as_test().is_some() && test.observed);
+    assert!(test.as_test().is_some());
     // Run as dotnet test runs it: its RunCommand and RunArguments, where
     // dotnet test runs, writing its TRX report, which it must leave.
     assert_eq!(
@@ -616,7 +617,7 @@ fn a_project_restored_is_compiled_and_tested() {
     );
     assert!(test.inputs.contains(&Input::output("compile")));
     assert_eq!(
-        planned.provides,
+        planned.replaced().unwrap().provides,
         [Provision {
             coordinate: Some(Coordinate {
                 ecosystem: "msbuild".into(),
@@ -626,7 +627,7 @@ fn a_project_restored_is_compiled_and_tested() {
         }]
     );
     assert_eq!(
-        planned.requires,
+        planned.replaced().unwrap().requires,
         [
             Requirement {
                 coordinate: Some(Coordinate {
@@ -793,9 +794,12 @@ fn a_project_of_several_frameworks_is_built_and_tested_for_each() {
     assert!(!arguments(evaluate)
         .iter()
         .any(|argument| argument.starts_with("-rp:TargetFramework")));
+    assert!(evaluate.outputs.is_empty());
     assert_eq!(
-        evaluate.outputs,
-        [Output::required(".frontseat-dotnet.evaluation.net8.0.json")]
+        evaluate.as_evaluation().unwrap().result,
+        Some(ResultSource::file(
+            ".frontseat-dotnet.evaluation.net8.0.json"
+        ))
     );
     let planned = plugin
         .plan(
@@ -841,7 +845,7 @@ fn a_project_of_several_frameworks_is_built_and_tested_for_each() {
             ".frontseat-dotnet/results/net8.0/test.trx"
         )]
     );
-    assert!(!planned.requires.is_empty());
+    assert!(!planned.replaced().unwrap().requires.is_empty());
 }
 
 /// global.json is read as the .NET SDK reads it, comments among it; a
@@ -1213,6 +1217,8 @@ fn a_package_locked_at_a_version_for_each_framework_is_fetched_at_each() {
     );
     let planned = planned_whole(&host, &context, evaluated(&[], &[])).answered();
     let lines: Vec<(&str, i32)> = planned
+        .replaced()
+        .unwrap()
         .requires
         .iter()
         .filter(|r| {

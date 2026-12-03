@@ -7,10 +7,8 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-// pytest / A uv workspace's tests run by pytest over its install, and a
-// run that collects no test is idle, which fails nothing: a test of it
-// alone ends NO_TESTS_FOUND, as Bazel's of no tests does, and is kept,
-// so that it runs again only where what it reads changed.
+// pytest / A uv workspace's tests run by pytest over its install, kept
+// by what they read, and fail where a test does.
 func TestAUvWorkspacesTestsRunByPytestOverItsInstall(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
@@ -39,14 +37,37 @@ func TestAUvWorkspacesTestsRunByPytestOverItsInstall(t *testing.T) {
 	workspace.write("packages/app/src/app/__init__.py", "def greeting():\n    return \"goodbye\"\n")
 	failed := workspace.build(testsOnly())
 	spec.Expect(failed.outcomeOf(test)).To(Equal("failed"), failed.diagnostics())
+}
 
-	// No test left to collect: pytest exits 5, which its plugin says is
-	// a run of no test, and the test is idle; the run, of no other test,
-	// ends NO_TESTS_FOUND, 4.
+// pytest / A run of pytest that collects no test is idle, as pytest's own
+// report says, and fails nothing: a test of it alone ends
+// NO_TESTS_FOUND, as Bazel's of no tests does, and is kept, so that it
+// runs again only where what it reads changed. The controls: a run that
+// collects and passes passes; and a run that ends 5, pytest's code for
+// none, whose report says tests ran, fails, saying so.
+func TestPytestThatCollectsNothingEndsNoTestsFoundAndIsNotRunAgain(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	workspace := spec.uvWorkspace("uv: {}, pytest: {}", "pytest", "uv", "pytest")
+	const test = "//:pytest.test"
+	workspace.appends("packages/app/src/app/__init__.py", "# "+nonce(spec)+"\n")
+	tested := workspace.build(testsOnly()).succeeded()
+	spec.Expect(tested.outcomeOf(test)).To(Equal("passed"), tested.diagnostics())
+
+	// A run that passed, made to end 5 whatever it ran: its report says a
+	// test ran, and it fails.
+	workspace.write("packages/app/tests/conftest.py", "def pytest_sessionfinish(session, exitstatus):\n    session.exitstatus = 5\n")
+	forced := workspace.build(testsOnly())
+	spec.Expect(forced.outcomeOf(test)).To(Equal("failed"), forced.diagnostics())
+	spec.Expect(forced.saysOf(test)).To(ContainSubstring("it ended 5, which its plugin says is a run of none"))
+	workspace.remove("packages/app/tests/conftest.py")
+
+	// No test left to collect: pytest exits 5, and its report says none
+	// ran: the test is idle; the run, of no other test, ends
+	// NO_TESTS_FOUND, 4.
 	workspace.remove("packages/app/tests/test_app.py")
 	none := workspace.build(testsOnly())
 	spec.Expect(none.outcomeOf(test)).To(Equal("idle"), none.diagnostics())
-	spec.Expect(none.printed(test)).To(ContainSubstring("no tests ran"))
 	spec.Expect(none.outcome()).To(Equal("NO_TESTS_FOUND"), none.diagnostics())
 	spec.Expect(none.run.GetExitCode()).To(Equal(buildv1.ExitCode_EXIT_CODE_NO_TESTS_FOUND))
 

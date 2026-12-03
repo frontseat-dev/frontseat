@@ -24,20 +24,20 @@ impl Plugin for Planning {
         evaluations: &[Evaluation],
     ) -> Result<Plan, Error> {
         let said = String::from_utf8_lossy(&evaluations[0].content);
-        Ok(Plan {
-            actions: vec![
+        Ok(Plan::replace(
+            vec![
                 Action::new(kinds::COMPILE, Command::new(["cp", said.trim(), "out/"]))
                     .output(Output::required("out/")),
             ],
-            provides: vec![Provision {
+            Vec::new(),
+            vec![Provision {
                 coordinate: Some(Coordinate {
                     ecosystem: "planning".into(),
                     name: "app".into(),
                 }),
                 ..Default::default()
             }],
-            ..Default::default()
-        })
+        ))
     }
 }
 
@@ -64,13 +64,14 @@ fn a_plugin_plans_from_what_its_evaluation_left_given_in_its_request() {
     let arguments = &planned.actions[0].command.as_ref().unwrap().arguments;
     assert_eq!(arguments, &["cp", "src/main.c", "out/"]);
     assert!(host.reads().is_empty(), "it read {:?}", host.reads());
-    let provided: Vec<_> = planned
+    let replaced = planned.replaced().unwrap();
+    let provided: Vec<_> = replaced
         .provides
         .iter()
         .map(|p| p.coordinate.as_ref().unwrap().name.as_str())
         .collect();
     assert_eq!(provided, ["app"]);
-    assert!(planned.requires.is_empty());
+    assert!(replaced.requires.is_empty());
 }
 
 #[test]
@@ -92,17 +93,16 @@ fn a_plugin_that_declares_no_evaluation_serves_no_plan() {
 }
 
 #[test]
-fn an_evaluation_is_observed_given_the_whole_repository_and_leaves_a_file() {
+fn an_evaluation_is_given_the_whole_repository_and_says_where_its_result_is() {
     let evaluate = Action::new(kinds::EVALUATE, Command::new(["dotnet", "msbuild"]))
-        .evaluate()
-        .inputs([Input::whole_repository()])
-        .output(Output::required("obj/evaluation.txt"));
-    assert!(evaluate.observed);
-    assert!(evaluate
-        .as_evaluation()
-        .is_some_and(|e| e.covers.is_empty()));
+        .evaluate(ResultSource::file("obj/evaluation.txt"))
+        .inputs([Input::whole_repository()]);
+    assert!(evaluate.outputs.is_empty());
+    assert!(evaluate.as_evaluation().is_some_and(
+        |e| e.covers.is_empty() && e.result == Some(ResultSource::file("obj/evaluation.txt"))
+    ));
     let reactor = Action::new(kinds::EVALUATE, Command::new(["mvn", "-o"]))
-        .output(Output::required("target/evaluation.json"))
+        .evaluate(ResultSource::stdout())
         .covers("lib", "target/lib.json");
     let covered = &reactor.as_evaluation().unwrap().covers;
     assert_eq!(
@@ -110,6 +110,6 @@ fn an_evaluation_is_observed_given_the_whole_repository_and_leaves_a_file() {
         ("lib", "target/lib.json")
     );
     assert!(reactor.outputs.iter().any(|o| o.path == "target/lib.json"));
-    let compile = Action::new(kinds::COMPILE, Command::new(["make"])).observed();
-    assert!(compile.observed && compile.as_evaluation().is_none());
+    let compile = Action::new(kinds::COMPILE, Command::new(["make"]));
+    assert!(compile.as_evaluation().is_none());
 }

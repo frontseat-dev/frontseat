@@ -90,22 +90,53 @@ func TestWhatLeftNothingAtAllLeavesItsReadersWithNothingToDo(t *testing.T) {
 	}
 }
 
-// A test whose tool exits with a code its plugin says is a run of no
-// test ran none; the controls: another code, a pass, and a test that
-// names no code.
-func TestATestThatExitsWithACodeOfNoTestRanNone(t *testing.T) {
-	test := func(codes ...int32) plan.Action {
-		return plan.Action{Declared: &pluginv1.Action{Name: "test", Kind: &pluginv1.Action_Test{Test: &pluginv1.Test{IdleExitCodes: codes}}}}
+// Whether a test ran tests is its runner's report's to say, as its
+// plugin reads it, where the run ended 0 or by the code its runner ends a
+// run of none by: a complete report of none is a run of none; an
+// incomplete one, one over what a plugin is given, and one
+// that ended by the code for none whose report says tests ran, fail,
+// saying why. The controls: a complete report of tests that ran, a run
+// that failed by another code, which its plugin is not asked of, and a
+// test that says no report.
+func TestATestRanWhatItsRunnersReportSays(t *testing.T) {
+	test := func(code int32) plan.Action {
+		return plan.Action{Declared: &pluginv1.Action{Name: "test", Kind: &pluginv1.Action_Test{Test: &pluginv1.Test{Report: &pluginv1.TestReport{
+			Source: &pluginv1.ResultSource{Source: &pluginv1.ResultSource_Stdout{Stdout: &pluginv1.StandardOutput{}}}, NoTestsExitCode: code,
+		}}}}}
 	}
-	if !ranNone(test(5), 5) {
-		t.Error("pytest's 5 is a run of no test, and the test ran some")
+	saying := func(executed uint64, complete bool) (Events, *int) {
+		asked := new(int)
+		return Events{Tested: func(_ context.Context, _ plan.Action, _ int, report Report) (*pluginv1.TestResult, error) {
+			*asked++
+			if string(report.Content) != "the report" {
+				t.Errorf("the plugin was given %q", report.Content)
+			}
+			return &pluginv1.TestResult{Executed: executed, Complete: complete}, nil
+		}}, asked
 	}
+	printed := exec.Result{Stdout: []byte("the report")}
+	ended := func(code int) exec.Result { done := printed; done.ExitCode = code; return done }
 	for name, c := range map[string]struct {
-		action plan.Action
-		code   int
-	}{"another code": {test(5), 1}, "a pass": {test(5), 0}, "no code named": {test(), 5}} {
-		if ranNone(c.action, c.code) {
-			t.Errorf("%s: the test ran none", name)
+		action   plan.Action
+		done     exec.Result
+		executed uint64
+		complete bool
+		want     tested
+		asked    int
+	}{
+		"a complete report of none":                    {test(0), printed, 0, true, tested{none: true}, 1},
+		"pytest's 5 with a report of none":             {test(5), ended(5), 0, true, tested{none: true}, 1},
+		"an incomplete report":                         {test(0), printed, 3, false, tested{why: "its runner's report says the run did not finish"}, 1},
+		"the code for none with a report of tests run": {test(5), ended(5), 2, true, tested{why: "it ended 5, which its plugin says is a run of none, and its runner's report says 2 tests ran"}, 1},
+		"a report over what a plugin is given":         {test(0), exec.Result{StdoutNotBrought: ReportAtMost + 1}, 0, true, tested{why: "it reported 16777217 bytes, more than the 16777216 (16 MiB) its plugin is given; nothing is cut"}, 0},
+		"the control: a report of tests that ran":      {test(0), printed, 3, true, tested{}, 1},
+		"the control: a run that failed":               {test(5), ended(1), 0, true, tested{}, 0},
+		"the control: a test that says no report":      {plan.Action{Declared: &pluginv1.Action{Name: "test", Kind: &pluginv1.Action_Test{Test: &pluginv1.Test{}}}}, printed, 0, true, tested{}, 0},
+	} {
+		events, asked := saying(c.executed, c.complete)
+		got, err := Runner{}.tested(t.Context(), events, c.action, c.done)
+		if err != nil || got != c.want || *asked != c.asked {
+			t.Errorf("%s: %+v, %v, asked %d times; want %+v, asked %d", name, got, err, *asked, c.want, c.asked)
 		}
 	}
 }

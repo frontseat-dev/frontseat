@@ -9,9 +9,9 @@
 // any other, before it asks the plugin to plan the project from what the
 // evaluation left (Plan).
 //
-// What this file says of evaluations, Plan and observed actions holds
-// from the change that serves it, host and contract together, and never
-// before.
+// What this file says of evaluations, Plan, observation, exports and
+// test reports holds from the change that serves it, host and contract
+// together, and never before.
 //
 // This file, host.proto, release.proto, abi.proto and the ABI document
 // beside them (ABI.md) are the whole contract. A plugin in any language
@@ -76,19 +76,24 @@ service PluginService {
   // what it answers is kept by its request and those reads, as Analyze's
   // is.
   //
-  // It says, of a project Analyze found, its further actions, and the
-  // whole of what it provides and needs, of the world and of other
-  // projects of the workspace, as the tool resolved them, in place of
-  // what Analyze said, which is not taken: a Maven BOM decides whether a
-  // dependency is a sibling module, a module's coordinate comes from its
-  // parent, MSBuild computes a ProjectReference. A requirement of a
-  // project of the workspace whose manifest no evaluation that covers
-  // this project was seen to read is refused by name. What it needs is
-  // the whole of what the tool resolved, what it needs through other
-  // projects too: the host hands the project that and nothing else, and
-  // follows no other project's requirements for it. It finds no project
-  // and no entity: what projects and entities a workspace holds is known
-  // without running anything.
+  // It says, of a project Analyze found, its further actions, and,
+  // always, what becomes of the project's interface, what it provides
+  // and what it needs (PlannedInterface). Either it keeps what Analyze
+  // said, where the evaluation was asked something else (which programs
+  // a Go module has for a platform), or it replaces it whole with what
+  // the tool resolved, where only the tool can say it: a Maven BOM
+  // decides whether a dependency is a sibling module, a module's
+  // coordinate comes from its parent, MSBuild computes a
+  // ProjectReference. A Plan never adds to what Analyze said: the
+  // interface is one answer or the other, so that no requirement stands
+  // because two answers each said half of it. A replacing requirement of
+  // a project of the workspace whose manifest no evaluation that covers
+  // this project was seen to read is refused by name. A replacing
+  // interface needs the whole of what the tool resolved, what it needs
+  // through other projects too: the host hands the project that and
+  // nothing else, and follows no other project's requirements for it. It
+  // finds no project and no entity: what projects and entities a
+  // workspace holds is known without running anything.
   //
   // Its actions may be further evaluations, of the same project or of
   // projects the evaluation that led to this Plan covers, and no other;
@@ -118,12 +123,26 @@ service PluginService {
   // project.
   rpc Plan(PlanRequest) returns (PlanResponse);
 
-  // Report says what a check found, from what it printed: findings a
-  // client need not parse. It is asked of each check that ran, once it
-  // has ended, whatever its exit code. A plugin that does not serve it
-  // answers UNIMPLEMENTED for the reason REPORT_NOT_SERVED, and its
-  // checks have no findings but their exit code and what they printed.
-  // UNIMPLEMENTED for another reason is a failure of the call.
+  // Report reads what an action's tool reported once the action has
+  // ended, and says it in the contract's terms. It translates what the
+  // tool said; it never reads the repository to guess it. It is asked of
+  // three things:
+  //
+  //   - a check, whatever its exit code, for what it found, from what it
+  //     printed: findings a client need not parse;
+  //   - a test that says where its runner reports the run (Test.report),
+  //     once it has ended 0 or by its runner's code for a run of no
+  //     tests, for whether tests ran (TestResult);
+  //   - an export its tool reports (Export.reported), once its action
+  //     has passed, for the files that are the export.
+  //
+  // A test's or an export's report is given whole, with the digest the
+  // grid keeps it by, and the host keeps the answer by that digest: a
+  // report it has read is not asked about again. A plugin that does not
+  // serve Report answers UNIMPLEMENTED for the reason REPORT_NOT_SERVED:
+  // its checks then have no findings but their exit code and what they
+  // printed, and a test or an export that needs it fails, naming the
+  // plugin. UNIMPLEMENTED for another reason is a failure of the call.
   rpc Report(ReportRequest) returns (ReportResponse);
   // Reconcile asks a plugin that finds catalog entities what their
   // files should say of what the source says: for each entity, the
@@ -474,6 +493,12 @@ message Provision {
   // a missing optional output contributes no files. Home outputs and shared
   // fetches are not served here.
   repeated OutputRef artifacts = 3;
+  // Exports are exports of this project's own finite actions
+  // (Action.exports), handed as artifacts are: by digest, each file at
+  // its path beneath the provider's root, under the consumer's dependency
+  // input placement. An export is never optional: one its action passed
+  // without leaving has failed that action.
+  repeated ExportRef exports = 4;
 }
 
 // OutputRef selects one declared output, without exposing another plugin's
@@ -483,6 +508,54 @@ message OutputRef {
   string action = 1;
   // Output is an exact project-relative output of that action.
   string output = 2;
+}
+
+// Export is a result of an action that others depend on by its name,
+// before what it holds is known (Action.exports).
+message Export {
+  // Name is what it is depended on by, lower-case words of [a-z0-9]
+  // joined by single hyphens: "dist".
+  string name = 1;
+  // Contents are what it holds. One must be set.
+  oneof contents {
+    // Path is a file, or a directory ending in a slash, that the action
+    // writes, relative to its project, written plainly and never in its
+    // home. Everything beneath a directory is the export, whatever names
+    // its tool gave the files. The plugin knows the path because its
+    // command sets it or the repository declares it, never because it
+    // read the command's words. It is asked of the grid as an output, and
+    // is not also one of the action's outputs. An action that passes
+    // without leaving it has failed.
+    string path = 2;
+    // Reported is the files the tool reports it made, read from its own
+    // report by the plugin (Report), as Cargo's compiler-artifact
+    // messages name what a build made.
+    ReportedExport reported = 3;
+  }
+}
+
+// ReportedExport is an export whose files the tool's own report names.
+message ReportedExport {
+  // Report is where the tool writes the report: a file, cleared before
+  // the command runs, or its standard output (ResultSource). It is at
+  // most 16 MiB (16777216 bytes).
+  ResultSource report = 1;
+  // Within is the directory the reported files are in, relative to the
+  // project: one of the action's outputs, a directory it is sure to
+  // leave (target/ for Cargo). The grid keeps it whole; the export is
+  // only the files the report names beneath it, each a file the grid
+  // holds there, named once and through no link. A report that names
+  // anything else fails the action, naming what it named; one that names
+  // nothing makes an export that holds nothing.
+  string within = 2;
+}
+
+// ExportRef names an export of an action of the same project.
+message ExportRef {
+  // Action is the exporting action's name in the project.
+  string action = 1;
+  // Export is the export's name (Export.name).
+  string export = 2;
 }
 
 // Requirement is something a project needs. The host finds what provides
@@ -534,8 +607,56 @@ message Origin {
 // which a reader may name, and the directory above it is then required
 // where it is. Refused by name, naming both
 // plugins: the same arguments with another environment or directory,
-// versioned or observed otherwise, a place one leaves as a file and the
-// other as a directory, and a file each arranges otherwise.
+// versioned otherwise, an export of one name said otherwise, a place
+// one leaves as a file and the other as a directory, and a file each
+// arranges otherwise.
+//
+// Every action that reaches no network (all but a fetch, a shared
+// fetch, a program and what publishes) is observed: it is kept by what
+// its tool was seen to read of what it was given, and not by all it was
+// given. So a plugin stages generously, the whole repository
+// (Input.repository), what it is handed, what a fetch left, and never
+// lists what its tool will read. What it is kept by is what the worker
+// saw it touch, as it began to: each file it read, by its content, its
+// kind and whether it may be run; each name it looked for that was not
+// there; each directory it listed, by the name and the kind (a file, a
+// directory, a link) of each thing in it, an empty one among them; and
+// each link, by where it leads. A change to anything else it was given
+// is not a change to it. What sees it is the worker's own file system
+// beneath its root, and the worker writes what it saw into the result it
+// keeps under the action's exact key; the confiner, which runs the
+// command, sees nothing of it. An observation that does not hold at
+// least the command's program and the directory it ran in is not
+// believed.
+//
+// It is sent only to workers that see what it touches: its platform
+// holds a property that only such workers serve (observe, with the
+// version of what records it), which is part of what the action is. A
+// grid with no such worker refuses the first such action it is asked to
+// run, as it refuses any action of a platform no worker serves; the
+// build then refuses the action by name, and never runs it unobserved.
+//
+// A build looks for it first by its exact key, then among what was seen
+// of actions of the same command (as the grid holds it: its arguments,
+// environment, directory and outputs), platform, instance and recorder,
+// in its own instance and in each instance it reads: each held to what
+// would be staged for it now, a dozen at most. What indexes them by
+// that holds only the exact keys of results, and what was seen is read
+// only from a result a worker wrote under its exact key: nothing a
+// client can write is believed, so the index lives where only the
+// grid's workers write (not the asset service, which any daemon may
+// push to). Two writers of the index at once lose an entry at worst,
+// never make a wrong one. What another instance kept is used only where
+// the build's own instance holds its files, as for any action. An
+// action a release builds fresh is looked for in neither way. What it
+// reads outside its root, the system's, is the command's and the
+// platform's; the tools the repository pins are installed beneath its
+// root, and so are seen.
+//
+// A test given services runs beside its services, where nothing records
+// what it touches: it is kept by all it is given, the whole repository
+// where it is given that, and runs again when any of it changes. A
+// check's fix runs where the daemon is, and is not observed either.
 message Action {
   // Name is its name within the project: a kind, lower-case words of
   // [a-z0-9] joined by single hyphens, or a kind, a slash and what piece
@@ -640,60 +761,6 @@ message Action {
     // for Plan to read.
     Evaluate evaluate = 15;
   }
-  // Observed says the action is kept by what it is seen to read, and not
-  // by all it is given: for a tool that reads what only it knows, as
-  // MSBuild follows imports, wildcards and Exists conditions and reads
-  // files by property functions. Its inputs then say what is staged for
-  // it, as any action's do, and may be more than it reads: the whole
-  // repository (Input.repository), what it is handed, what a fetch left,
-  // what Arrange writes. What it is kept by is what was seen of it
-  // touching that, as it began to: each file it read, by its content,
-  // its kind and whether it may be run; each name it looked for that was
-  // not there; each directory it listed, by the names in it, an empty one
-  // among them; and each link, by where it leads. A change to anything
-  // else it was given is not a change to it. A directory it listed is kept
-  // by the name and the kind (a file, a directory, a link) of each thing
-  // in it. What sees it is the worker's
-  // own file system beneath its root, and the worker writes what it saw,
-  // into the result it keeps under the action's exact key;
-  // the confiner, which runs the command, sees nothing of it. An
-  // observation that does not hold at least the command's program and
-  // the directory it ran in is not believed.
-  //
-  // It is sent only to workers that see what it touches: its platform
-  // holds a property that only such workers serve (observe, with the
-  // version of what records it), which is part of what the action is. A
-  // grid with no such worker refuses the first such action it is asked to
-  // run, as it refuses any action of a platform no worker serves; the
-  // build then refuses the action by name, and never runs it unobserved.
-  //
-  // A build looks for an observed action first as it looks for any,
-  // then among what was seen of actions of the same command (as the
-  // grid holds it: its arguments, environment, directory and outputs),
-  // platform, instance and recorder, in its own instance and in each
-  // instance it reads: each held to what would be staged for it now, a
-  // dozen at most. What indexes them by that holds only the exact keys of
-  // results, and what was seen is read only from a result a worker wrote
-  // under its exact key: nothing a client can write is believed, so the
-  // index lives where only the grid's workers write (not the asset
-  // service, which any daemon may push to). Two writers of the index at
-  // once lose an entry at worst, never make a wrong one. What another
-  // instance kept is used only where the build's own instance holds its
-  // files, as for any action. An action a release builds fresh is looked for in
-  // neither way. What it reads outside its root, the system's, is the
-  // command's and the platform's, as for any action; the tools the
-  // repository pins are installed beneath its root, and so are seen.
-  //
-  // Unset, an action is kept by all it is given, as before. An
-  // evaluation is always observed. A fetch, a shared fetch, a program
-  // and what publishes may not be observed, and are refused by name: a
-  // fetch reaches the network, which is no file, and a program and what
-  // publishes do not run on a worker. A test given services runs beside
-  // its services where nothing is recorded, so one that says it is
-  // observed is run unobserved there: kept by all it is given, as one
-  // that is not observed is. A check may be observed; its fix
-  // runs where the daemon is, and is not.
-  bool observed = 16;
   // Refusal says the plugin knows the action is the project's and cannot
   // serve it, and why, as a call's failure says why (a canonical code, a
   // message, the ErrorInfo of its reason in the plugin's domain and one
@@ -706,7 +773,16 @@ message Action {
   // for: one refusal fails the action refused, not the analysis of every
   // project. A refused test runs no test, and the run that fails it is a
   // build that failed, not tests that failed.
-  google.rpc.Status refusal = 17;
+  google.rpc.Status refusal = 16;
+  // Exports are what other actions and projects depend on of this action
+  // by name (ExportRef), before what they hold is known: a directory its
+  // tool fills with whatever files it chooses, or the files its tool
+  // reports it made. An export is never guessed from the command's
+  // words: its path is one the plugin's command sets (an --outDir it
+  // passes) or the repository declares (an option its entity sets), or
+  // its files are the ones the tool's own report names. Only a build and
+  // a package export. Each is named once in its project.
+  repeated Export exports = 17;
 }
 
 // Build is the kind of an ordinary step of a build. It says nothing more.
@@ -731,13 +807,54 @@ message Test {
   // action that may not run leaves nothing another can count on.
   bool idle_without_inputs = 1;
 
-  // Idle_exit_codes are the exit codes with which the test's tool says
-  // it ran no test: pytest's 5, where it collected none. A run that ends
-  // with one ends as idle, which fails nothing, and a test run whose
-  // every test ended so ends NO_TESTS_FOUND, as Bazel's of no tests
-  // does. The plugin says them, as its tool defines them; the repository
-  // does not. Zero, a run that passed, is refused.
-  repeated int32 idle_exit_codes = 2;
+  // Report is where the test's runner writes its own report of the run:
+  // a JUnit XML file, or `go test -json` on its standard output. Set, the
+  // runner's report, and not its exit code alone, says whether tests
+  // ran: the plugin reads it (Report) into a TestResult. Unset, the test
+  // passes or fails by its exit code alone, and a run that passed is
+  // taken to have run tests.
+  TestReport report = 2;
+}
+
+// TestReport is where a test's runner reports the run, and how it ends a
+// run of no tests.
+message TestReport {
+  // Source is where the report is: a file the runner writes, or its
+  // standard output (ResultSource). A file is cleared before the command
+  // runs, so a report in the checkout, or one another action left, is
+  // never taken for this run's. The report is at most 16 MiB (16777216
+  // bytes): a larger one fails the test, saying so, and nothing is cut.
+  ResultSource source = 1;
+  // No_tests_exit_code is the exit code with which the runner ends a
+  // run in which it ran no test, where it ends so whatever it is told,
+  // as pytest ends 5 when it collected none; 0, unset, where it ends such
+  // a run 0 (jest --passWithNoTests). It is not the word that no test
+  // ran, the report is: it only lets the grid keep such a run as it keeps
+  // one that passed (the confiner ends it 0 and records the code), and
+  // the run is idle only where its report is complete and says it ran
+  // none. A run that ends by it with a report that says otherwise
+  // fails. Otherwise it is 1 to 255, and a test that says one leaves
+  // nothing.
+  int32 no_tests_exit_code = 2;
+}
+
+// TestResult is what a test's runner said of a run, as its plugin read
+// it from the runner's own report (Report).
+message TestResult {
+  // Executed is how many tests ran to an outcome, passed or failed, as
+  // the runner counts them: a test it skipped did not run. A complete run
+  // that executed none ends idle, which fails nothing, and a test run
+  // whose every test ended so ends NO_TESTS_FOUND, as Bazel's does.
+  uint64 executed = 1;
+  // Complete says the runner finished the run it was asked for and said
+  // so: the report is whole, closed and readable to its end; it gives
+  // every test it names an outcome; and it records no error outside a
+  // test, such as a file that could not be collected, a setup of the
+  // whole run that failed, or a run that was interrupted. A run whose
+  // report is not complete fails though it ended 0: a runner that stopped
+  // part way, or a reporter that crashed, never passes. Whether the tests
+  // that ran passed is still the exit code's to say.
+  bool complete = 2;
 }
 
 // Check is the kind of an action that checks the source and writes
@@ -913,10 +1030,10 @@ message Publish {
 // (Plan).
 //
 // It runs on the grid as any action does, confined and with no network,
-// and is always observed (Action.observed): it is given the whole of its
-// repository (Input.repository), which it must name, and what a fetch
-// or a shared fetch of the repository left (Input.output names it),
-// which runs before it; and it is kept by what it was seen to read of
+// and is observed as every such action is (Action): it is given the
+// whole of its repository (Input.repository), which it must name, and
+// what a fetch or a shared fetch of the repository left (Input.output
+// names it), which runs before it; and it is kept by what it was seen to read of
 // them, so it runs again only where that changed.
 //
 // It may also be given what its project is handed by a provider whose
@@ -958,17 +1075,19 @@ message Publish {
 // RuntimeIdentifier, declares one evaluation for each platform it is
 // told (Context.platforms), each a piece of its own.
 //
-// What it leaves is one file for its own project, and one for each
-// project it covers: each an output, beneath its project and not in its
-// home, that it is sure to leave. A tool that prints what it says, as
-// MSBuild prints what -getProperty and -getItem ask for, has it written
-// to its file by its command; what it printed to its standard error is
-// shown where it fails. Each project's Plan is given the files left for
-// it alone, whole, in its request (EvaluationResult.content), at most 16
-// MiB (16777216 bytes) of them in all. Where they hold more, the build
-// fails, naming the project and how much was left for it; nothing is
-// cut. Its tool says there what it made of the project, in whatever form
-// the plugin reads.
+// What it says of its own project is its result (Evaluate.result): a
+// file it is sure to leave beneath its project, or what it printed to
+// its standard output, byte for byte, as `go list -json` and `cargo
+// metadata` print what they say. What it printed to its standard error
+// is shown where it fails, and is never part of its result. What it says
+// of each other project it covers is a file (Coverage.output). Each
+// project's Plan is given what was left for it alone, whole, in its
+// request (EvaluationResult.content), at most 16 MiB (16777216 bytes) of
+// it in all. The host knows each one's size from the digest the grid
+// keeps it by, and brings none of it where they hold more: the build
+// then fails, naming the project and how much was left for it, and
+// nothing is cut. Its tool says there what it made of the project, in
+// whatever form the plugin reads.
 //
 // What it leaves names paths beneath the one root every action runs at
 // (Context.root), so it is the same wherever it runs; Plan is told that
@@ -988,6 +1107,11 @@ message Evaluate {
   // project is covered by its own evaluations and by those that name it
   // here, and its Plan is given each one's file for it.
   repeated Coverage covers = 1;
+  // Result is where it says what its own project is made of: a file it
+  // leaves, or its standard output (ResultSource). It is required. A file
+  // named here is none of the evaluation's outputs, which are the files
+  // it leaves for the projects it covers, and nothing but Plan reads it.
+  ResultSource result = 2;
 }
 
 // Coverage is a project an evaluation covers, and the file it leaves for
@@ -1001,6 +1125,31 @@ message Coverage {
   string output = 2;
 }
 
+// ResultSource is where an action's tool says what its plugin reads: a
+// file the command writes, or what it prints. One must be set.
+message ResultSource {
+  // Source is the one place.
+  oneof source {
+    // File is a file the command writes, relative to the action's
+    // project, written plainly and never in its home ("~/"). The host
+    // asks the grid for it as it asks for an output. The worker's
+    // confiner removes whatever is there before the command runs, and
+    // runs nothing where it cannot, so only this run's file is read; an
+    // action given anything at it is refused. It is a place the action
+    // leaves, which no action is given as source, and nothing but its
+    // plugin reads it.
+    string file = 1;
+    // Stdout is what the command printed to its standard output, byte
+    // for byte, as the grid keeps it: never what it printed to standard
+    // error, and nothing of the confiner's own.
+    StandardOutput stdout = 2;
+  }
+}
+
+// StandardOutput selects a command's standard output (ResultSource). It
+// says nothing more.
+message StandardOutput {}
+
 // Input is one selection of files an action reads. A kind must be set.
 // Input sets may contain only source patterns and other input sets.
 message Input {
@@ -1013,7 +1162,8 @@ message Input {
     // Input_set is the name of a source input set declared by the project.
     string input_set = 2;
     // Output names a declared output of this plugin's own project, or an
-    // action for all its outputs, including a shared fetch by its whole name.
+    // action for all its outputs and exports, including a shared fetch by
+    // its whole name.
     // There is no leading colon. The name must resolve uniquely; ambiguous,
     // missing and outputless producers are refused. An exact output keeps
     // its declared path, including ~/ for an output in the action's home.
@@ -1024,9 +1174,14 @@ message Input {
     DependencyInput dependency = 4;
     // Repository selects the whole of the action's repository, every file
     // with its content, but what no action may read as source: see
-    // WholeRepository. Only an observed action (Action.observed) is given
-    // it, and only by its own inputs: an input set never holds it.
+    // WholeRepository. An action that reaches no network may be given it,
+    // which is kept by what its tool reads of it (Action); a fetch and a
+    // shared fetch are not. Only an action's own inputs give it: an input
+    // set never holds it.
     WholeRepository repository = 5;
+    // Export names an export of an action of this plugin's own project
+    // (Action.exports): what the export holds, each file at its path.
+    ExportRef export = 6;
   }
 }
 
@@ -1035,12 +1190,14 @@ message Input {
 // sees the repository: what the repository's own ignore file
 // (.frontseatignore) names is none of it. Left out are the repository's
 // .frontseat, every place an action of the repository declares it leaves
-// (Action.outputs) and every generated region (GeneratedSource): an
-// action's result is read as what that action left, never from the
-// checkout. Nothing of the repository's version control is given: a
+// (its outputs, its exports' paths, the directories its reported exports
+// are within, and every file a ResultSource names) and every generated
+// region (GeneratedSource): an action's result is read as what that
+// action left, never from the checkout. Nothing of the repository's version control is given: a
 // tool that reads its version from it is given none, and is told the
-// version where its command names it (Action.versioned). An observed
-// action is kept only by what its tool reads of it.
+// version where its command names it (Action.versioned). An action is
+// kept only by what its tool reads of it, but a test given services,
+// which is kept by all of it (Action).
 message WholeRepository {}
 
 // DependencyInput selects project requirements and places their workspace
@@ -1146,55 +1303,138 @@ message PlanResponse {
   // Actions are more of the project's actions, held to what an action is
   // as those Analyze declares are, and named in the same way: they may
   // name the project's input sets and its other actions, as Analyze's
-  // may. A plugin whose tool reads what only it knows declares them
-  // observed (Action.observed), given the whole repository. One of a name
-  // the project has already, a shared fetch and what publishes are
+  // may. Each that reaches no network is observed (Action), so one whose
+  // tool reads what only it knows is given the whole repository. One of a
+  // name the project has already, a shared fetch and what publishes are
   // refused. A further evaluation is run, and Plan asked again (see Plan).
   //
   // An input or an output is a path relative to the project, as for any
   // action: one that is absolute, as a path of the root an evaluation
   // left, is refused.
   repeated Action actions = 1;
+  // Planned_interface says what becomes of what the project provides and
+  // needs, and is required: an answer that says neither keep nor replace
+  // is refused.
+  PlannedInterface planned_interface = 2;
+}
+
+// PlannedInterface is what a Plan does with a project's interface: keeps
+// what Analyze said, or replaces it whole. One must be set.
+message PlannedInterface {
+  // Choice is keep or replace.
+  oneof choice {
+    // Keep keeps what Analyze said the project provides and needs, as
+    // Analyze said it, held as it was: for an evaluation asked something
+    // else, where Analyze's answer is already the tool's, as a go.mod's
+    // requirements are where Go is asked which programs a module has for
+    // a platform.
+    KeepInterface keep = 1;
+    // Replace is the whole of what the project provides and needs, as
+    // the tool resolved it, in place of what Analyze said, none of which
+    // is taken.
+    ProjectInterface replace = 2;
+  }
+}
+
+// KeepInterface keeps what Analyze said of a project's interface. It
+// says nothing more.
+message KeepInterface {}
+
+// ProjectInterface is what a project provides and needs, as a Plan
+// replaces it.
+message ProjectInterface {
   // Requires are the whole of what the project needs, of the world and
   // of other projects of the workspace, as the tool resolved it, through
   // other projects too, each with where the ecosystem's own files say so
-  // (Requirement.origin): none says it needs nothing, and nothing Analyze
-  // said of it is taken. Where the tool resolved a coordinate a sibling
-  // provides from outside, it says so (Requirement.outside), and the
-  // build follows the tool.
-  repeated Requirement requires = 2;
+  // (Requirement.origin): none says it needs nothing. Where the tool
+  // resolved a coordinate a sibling provides from outside, it says so
+  // (Requirement.outside), and the build follows the tool.
+  repeated Requirement requires = 1;
   // Provides are the whole of what the project provides, as the tool
   // says it: a Maven module's coordinate, whose group and version its
   // parent may give. Each is held as Analyze's are, and names the
   // project's own actions, Plan's among them. None says it provides
-  // nothing, and nothing Analyze said of it is taken.
-  repeated Provision provides = 3;
+  // nothing.
+  repeated Provision provides = 2;
 }
 
-// ReportRequest asks what a check found.
+// ReportRequest asks a plugin to read what an action's tool reported.
 message ReportRequest {
   // Context is what holds where the project is: its options and tools.
   Context context = 1;
   // Root is the project's directory, relative to the repository.
   string root = 2;
-  // Action is the check's name.
+  // Action is the action's name.
   string action = 3;
-  // Exit_code is how it ended.
-  int32 exit_code = 4;
-  // Stdout is what it printed, cut to its first MiB at a line's end.
-  bytes stdout = 5;
-  // Stderr is what it printed to standard error, cut to its first MiB
-  // at a line's end.
-  bytes stderr = 6;
+  // Of is what is asked about. One is set.
+  oneof of {
+    // Check is a check that ended, for what it found.
+    CheckRun check = 4;
+    // Test is a test whose runner reports the run (Test.report), for
+    // whether tests ran.
+    TestRun test = 5;
+    // Export is an export its tool reports (Export.reported), for its
+    // files.
+    ExportRun export = 6;
+  }
 }
 
-// ReportResponse is what a check found.
+// CheckRun is how a check ended and what it printed.
+message CheckRun {
+  // Exit_code is how it ended.
+  int32 exit_code = 1;
+  // Stdout is what it printed, cut to its first MiB at a line's end.
+  bytes stdout = 2;
+  // Stderr is what it printed to standard error, cut to its first MiB
+  // at a line's end.
+  bytes stderr = 3;
+}
+
+// TestRun is how a test's runner ended and its report of the run.
+message TestRun {
+  // Exit_code is how the runner ended: 0, or its code for a run of no
+  // tests (TestReport.no_tests_exit_code). A run that ended otherwise
+  // failed, and is not asked about.
+  int32 exit_code = 1;
+  // Report is the runner's report, whole.
+  ToolReport report = 2;
+}
+
+// ExportRun is an export a tool reports, and its report.
+message ExportRun {
+  // Export is the export's name (Export.name).
+  string export = 1;
+  // Report is the tool's report, whole.
+  ToolReport report = 2;
+}
+
+// ToolReport is a report a tool wrote, whole, with its digest.
+message ToolReport {
+  // Sha256 is the hex sha256 of the report: the digest the grid keeps it
+  // by. The host keeps the answer by it, so a request with the same
+  // digest is answered from what it kept.
+  string sha256 = 1;
+  // Size is how many bytes it holds, at most 16 MiB (16777216).
+  uint64 size = 2;
+  // Content is the report, whole: it is never cut.
+  bytes content = 3;
+}
+
+// ReportResponse is what the plugin read: the part the request asked
+// about, and no other. An answer with another part is refused.
 message ReportResponse {
-  // Diagnostics are the findings: each with a rule id the plugin
+  // Diagnostics are a check's findings: each with a rule id the plugin
   // qualifies, "go/vet", and a location relative to the repository, the
   // repository left empty for the host to bind. At most 10,000; more is
   // refused.
   repeated frontseat.type.v1alpha1.Diagnostic diagnostics = 1;
+  // Test is what a test's runner said of the run. It is required where a
+  // test is asked about.
+  TestResult test = 2;
+  // Exported are the files of a reported export, each a path relative to
+  // the action's project beneath the export's directory
+  // (ReportedExport.within), in the order the tool reported them.
+  repeated string exported = 3;
 }
 
 // Command is a command line.
