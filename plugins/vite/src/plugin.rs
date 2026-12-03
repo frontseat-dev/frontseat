@@ -221,8 +221,9 @@ const HELP: &str = "Write scripts.test as one vitest command, and keep what runs
 /// file is evaluated, Vite loading its configuration to say where it
 /// writes, and compiled by its build, where the build runs Vite, else by
 /// `vite build`, as its Plan says (`plan`); one with an `index.html` and
-/// no configuration is compiled so into `dist/`, where Vite writes it, or
-/// where its build's `--outDir` says; one that depends on Vitest itself
+/// no configuration, or whose build runs Vite and that holds neither, is
+/// compiled so into `dist/`, where Vite writes it, or where its build's
+/// `--outDir` says; one that depends on Vitest itself
 /// and whose test script is a vitest command is tested by that script,
 /// as npm runs it, once and in CI. Each runs what the package's
 /// installation holds. A Vite configuration is a program, which may read
@@ -239,10 +240,12 @@ fn actions(repo: &Repository, root: &str, package: &Package) -> Result<Vec<Actio
         Vec::new()
     };
     let manifest = join(root, "package.json");
-    let build = if found.is_empty() {
-        None
-    } else {
+    // A build that runs Vite is read whatever files are there, so that
+    // what it gives Vite is refused or followed as it is beside them.
+    let build = if package.depends_on("vite") {
         vite_build(repo, root, package)?
+    } else {
+        None
     };
     if found.iter().any(|file| !file.ends_with("index.html")) {
         // Whether the build runs Vite, and the mode it gives it.
@@ -258,7 +261,10 @@ fn actions(repo: &Repository, root: &str, package: &Package) -> Result<Vec<Actio
             (RESOLVE, &declared),
             package,
         ));
-    } else if !found.is_empty() {
+    } else if !found.is_empty() || build.is_some() {
+        // An index.html and no configuration, or a build that runs Vite
+        // where Vite finds neither: compiled into dist/, where Vite
+        // writes, and fails as the build does where Vite finds nothing.
         let build = build.map(|(build, _)| build);
         let given = build
             .as_ref()
@@ -645,6 +651,46 @@ mod tests {
         ] {
             analyze(build).refused(reason);
         }
+    }
+
+    /// A package of Vite whose build runs Vite and that holds neither a
+    /// configuration Vite finds of itself nor an `index.html` is read as
+    /// one that does: a build that names its configuration is refused by
+    /// name, and one that names none is compiled by that build, which
+    /// fails as `npm run build` does where Vite finds nothing to build.
+    /// The controls: the same package whose build does not run Vite, and
+    /// one that does not depend on Vite, are given nothing.
+    #[test]
+    fn a_build_that_runs_vite_with_no_file_vite_finds_is_read_all_the_same() {
+        let plugin = TestPlugin::new(crate::served());
+        let bare = |build: &str, dependencies: &str| {
+            package(&format!(
+                r#"{{"name":"lib","scripts":{{"build":"{build}"}},"devDependencies":{{{dependencies}}}}}"#
+            ))
+        };
+        const VITE: &str = r#""vite":"8.4.0""#;
+        plugin
+            .analyze(
+                &TestHost::new(bare("vite build --config config/library.ts", VITE)),
+                &plugin.context(Profile::Development),
+                &["app"],
+            )
+            .refused("build-arguments-not-served");
+        let compiled = actions(bare("vite build", VITE));
+        assert_eq!(compiled.len(), 1, "{compiled:?}");
+        assert_eq!(
+            compiled[0].command.as_ref().unwrap().arguments,
+            ["npm", "run", "build", "--"]
+        );
+        assert_eq!(
+            (
+                compiled[0].outputs[0].path.as_str(),
+                compiled[0].outputs[0].optional
+            ),
+            ("dist/", false)
+        );
+        assert!(actions(bare("tsc -b", VITE)).is_empty());
+        assert!(actions(bare("vite build --config config/library.ts", r#""rollup":"4.0.0""#)).is_empty());
     }
 
     /// The mode the build gives `vite build` is the mode the evaluation

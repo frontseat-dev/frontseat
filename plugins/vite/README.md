@@ -15,7 +15,8 @@ plugins:
 
 A package whose `package.json` names `vite` among its own dependencies and
 that holds a Vite configuration file (`vite.config.js`, `.mjs`, `.ts`,
-`.cjs`, `.mts` or `.cts`) or an `index.html`, or names `vitest` and whose
+`.cjs`, `.mts` or `.cts`) or an `index.html`, or whose build runs Vite,
+or names `vitest` and whose
 `scripts.test` is a `vitest` command (`vitest`, `vitest run --coverage`),
 is a project of kind `vite-project`. Its actions
 are:
@@ -23,7 +24,7 @@ are:
 | Action | What it does |
 |---|---|
 | `//web:vite.evaluate` | Vite's own `resolveConfig`, run by Node from the package's installation as `vite build` resolves the configuration, in production or the mode the build gives it, saying where it writes; where the package has Vite and its configuration (an evaluation, run as the package is planned) |
-| `//web:vite.compile` | `npm run build`, the package's build as npm runs it, where it runs `vite`, whatever else it runs (`tsc -b && vite build`, `npm run build:client && npm run build:server`); else `npm exec --offline -- vite build`; where the package has Vite and its configuration and Vite writes something (declared by the package's Plan, from what the evaluation said) or an `index.html` and no configuration |
+| `//web:vite.compile` | `npm run build`, the package's build as npm runs it, where it runs `vite`, whatever else it runs (`tsc -b && vite build`, `npm run build:client && npm run build:server`); else `npm exec --offline -- vite build`; where the package has Vite and its configuration and Vite writes something (declared by the package's Plan, from what the evaluation said) or an `index.html` and no configuration, or a build that runs Vite and neither, which fails as that build does where Vite finds nothing to build |
 
 `vite build` builds the client, or the server where `build.ssr` says so,
 and every environment where the configuration has a `builder`; an
