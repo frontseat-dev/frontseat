@@ -558,6 +558,29 @@ fn line_in(repo: &Repository, path: &str, needle: &str) -> Result<i32, Error> {
         .unwrap_or(1))
 }
 
+/// The line of a lock where it pins `id` at `version`: the line that opens
+/// the package's entry (`"id": {`) whose `resolved` is the version, as
+/// NuGet writes an entry, its `resolved` before anything nested in it;
+/// else the first line that names the package, else the first.
+fn pinned_at(repo: &Repository, lock: &str, id: &str, version: &str) -> Result<i32, Error> {
+    let text = repo.text(lock)?.unwrap_or_default();
+    let named = format!("\"{id}\"");
+    let resolved = format!("\"resolved\": \"{version}\"");
+    let lines: Vec<&str> = text.lines().collect();
+    let entry = lines.iter().enumerate().find_map(|(at, line)| {
+        let opens = line.trim_start().starts_with(&named) && line.trim_end().ends_with('{');
+        let pins = lines[at + 1..]
+            .iter()
+            .take_while(|line| !line.contains('{') && !line.contains('}'))
+            .any(|line| line.contains(&resolved));
+        (opens && pins).then_some(at)
+    });
+    match entry {
+        Some(at) => Ok(i32::try_from(at + 1).unwrap_or(1)),
+        None => line_in(repo, lock, &named),
+    }
+}
+
 /// Plans a project from what its evaluations left: after the restore
 /// graph's, the fetches of what restoring it brings and the evaluation of
 /// it restored, for each framework the graph says it builds for; after
@@ -713,7 +736,7 @@ pub(crate) fn plan(
                 coordinate: Some(coordinate(&id)),
                 origin: Some(Origin {
                     path: lock.clone(),
-                    line: line_in(repo, &lock, &format!("\"{id}\""))?,
+                    line: pinned_at(repo, &lock, &id, &version)?,
                 }),
                 version,
                 // A package comes from its feed, whatever of the workspace
