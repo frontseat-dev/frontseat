@@ -107,7 +107,6 @@ pub(super) fn held(
     members: &[Member],
 ) -> Result<Held, Error> {
     let mut held = Held::default();
-    let mut added = Added::default();
     // uv reads its settings at the workspace's root from uv.toml where
     // there is one, and from the manifest's `[tool.uv]` where there is
     // none, which uv.toml masks. Sources are the manifest's alike.
@@ -124,20 +123,18 @@ pub(super) fn held(
         true => repo.toml_table(&join(root, "uv.toml"))?,
         false => None,
     };
-    let masked = configured.is_some();
-    let settings = match configured {
-        Some(settings) => {
-            uv(&settings, &join(root, "uv.toml"), &mut added)?;
-            Some(settings)
-        }
-        None => tool(manifest),
+    let settings_path = match configured {
+        Some(_) => join(root, "uv.toml"),
+        None => path.clone(),
     };
-    if !masked {
-        if let Some(settings) = &settings {
-            uv(settings, &path, &mut added)?;
-        }
-    }
+    let settings = configured.or_else(|| tool(manifest));
+    // What the settings add to a build's requirements, by the package
+    // built: the root's settings alone, as uv reads them, and none of a
+    // member's, which uv does not read.
+    let mut extra = Vec::new();
     if let Some(settings) = &settings {
+        uv(settings, &settings_path)?;
+        extra = extras(settings, &settings_path)?;
         held.resolving = resolving(settings);
     }
     let workspace = tool(manifest).unwrap_or_default();
@@ -154,7 +151,7 @@ pub(super) fn held(
             continue;
         };
         if let Some(settings) = tool(&document.value) {
-            uv(&settings, &path, &mut added)?;
+            uv(&settings, &path)?;
             sources(&settings, &path)?;
         }
         read.push((member, path, Some(document.value)));
@@ -188,7 +185,7 @@ pub(super) fn held(
         )?;
         let name = name_of(manifest);
         if let Some(name) = &name {
-            for (package, extra) in &added.extra {
+            for (package, extra) in &extra {
                 if package == name {
                     requires.extend(extra.iter().cloned());
                 }
@@ -205,24 +202,35 @@ pub(super) fn held(
             .unwrap_or(&empty);
         let mut group = Vec::new();
         for requirement in requires {
+            // A member's own sources are read from its directory, and the
+            // root's from the root's, as uv reads a source's path.
             let source = own
                 .iter()
-                .chain(shared.iter())
-                .find(|(package, _)| named(package) == named(&requirement))
-                .map(|(_, source)| source);
-            match source.map(local) {
-                None | Some(Local::No) => group.push(requirement),
+                .map(|source| (source, member.directory.as_str()))
+                .chain(shared.iter().map(|source| (source, "")))
+                .find(|((package, _), _)| named(package) == named(&requirement))
+                .map(|((_, source), base)| (local(source), base));
+            match source {
+                None | Some((Local::No, _)) => group.push(requirement),
                 // uv builds a project of the workspace it takes a build
                 // requirement from with the workspace, with its own
-                // build requirements, which are resolved as its own.
-                Some(Local::Workspace)
+                // build requirements, which are resolved as its own: one
+                // of the workspace's (`workspace = true`), or one the lock
+                // holds uv builds from the directory a path names.
+                Some((Local::Workspace, _))
                     if projects.iter().any(|(project, built)| {
                         *built && project.as_deref() == Some(&named(&requirement))
+                    }) => {}
+                Some((Local::Path(directory), base))
+                    if resolve(base, &directory).is_some_and(|directory| {
+                        members
+                            .iter()
+                            .any(|member| member.built && member.directory == directory)
                     }) => {}
                 Some(_) => {
                     return Err(Error::not_served(
                         "resolution",
-                        "a build requirement is taken from a path, or from a project of the workspace uv does not build, which the resolve cannot hold to one build",
+                        "a build requirement is taken from a path that is no project the lock holds uv builds, or from a project of the workspace uv does not build, which the resolve cannot hold to one build",
                     )
                     .at(path.as_str())
                     .help("Build the project with what it requires of PyPI, or of a project of the workspace uv builds."));
@@ -233,7 +241,7 @@ pub(super) fn held(
     }
     // What the settings add to a package no project of the workspace is,
     // is resolved apart.
-    for (package, extra) in &added.extra {
+    for (package, extra) in &extra {
         if !projects
             .iter()
             .any(|(project, _)| project.as_deref() == Some(package.as_str()))
@@ -245,7 +253,6 @@ pub(super) fn held(
         .into_iter()
         .filter(|group| !group.is_empty())
         .map(|mut group| {
-            group.extend(added.constraints.iter().cloned());
             group.sort();
             group.dedup();
             group
@@ -347,23 +354,9 @@ fn resolving(settings: &Table) -> Vec<String> {
 /// build runs with: not served.
 const SETTINGS: [&str; 2] = ["cache-dir", "extra-build-variables"];
 
-/// Holds uv's settings, a `[tool.uv]` or a `uv.toml`, to PyPI alone, and
-/// adds what they add to a build's requirements (`extra-build-dependencies`)
-/// or hold them to (`build-constraint-dependencies`): fetched as
-/// requirements beside the backends, each of which a constraint then
-/// leaves at a version it allows.
-/// What uv's settings add to a build's requirements, by the package
-/// built, and hold every build to.
-#[derive(Default)]
-struct Added {
-    /// `extra-build-dependencies`: each package's, by its name as uv
-    /// normalizes it.
-    extra: Vec<(String, Vec<String>)>,
-    /// `build-constraint-dependencies`.
-    constraints: Vec<String>,
-}
-
-fn uv(settings: &Table, path: &str, added: &mut Added) -> Result<(), Error> {
+/// Holds uv's settings, a `[tool.uv]` or a `uv.toml`, to PyPI alone and
+/// to what moves nothing the actions keep.
+fn uv(settings: &Table, path: &str) -> Result<(), Error> {
     if let Some(setting) = INDEXES.iter().find(|name| settings.contains_key(**name)) {
         return Err(Error::not_served(
             "registry",
@@ -382,19 +375,21 @@ fn uv(settings: &Table, path: &str, added: &mut Added) -> Result<(), Error> {
         .at(path)
         .help("Leave cache-dir and extra-build-variables out of pyproject.toml and uv.toml."));
     }
-    let build = settings
-        .get("build-constraint-dependencies")
-        .map(|constraints| (None, constraints))
+    Ok(())
+}
+
+/// What the root's settings add to a build's requirements
+/// (`extra-build-dependencies`), by the package built, as uv normalizes
+/// its name. What holds every build (`build-constraint-dependencies`) is
+/// read from the lock, where uv recorded it.
+fn extras(settings: &Table, path: &str) -> Result<Vec<(String, Vec<String>)>, Error> {
+    let mut extra = Vec::new();
+    for (package, requirements) in settings
+        .get("extra-build-dependencies")
+        .and_then(Value::as_table)
         .into_iter()
-        .chain(
-            settings
-                .get("extra-build-dependencies")
-                .and_then(Value::as_table)
-                .into_iter()
-                .flatten()
-                .map(|(package, extra)| (Some(named(package)), extra)),
-        );
-    for (package, requirements) in build {
+        .flatten()
+    {
         // A requirement of a table (`match-runtime`) takes its version
         // from what is installed, which the fetch cannot know.
         if requirements
@@ -409,31 +404,33 @@ fn uv(settings: &Table, path: &str, added: &mut Added) -> Result<(), Error> {
             .help("Name each build requirement as a string."));
         }
         direct(strings(requirements), path)?;
-        let requirements = strings(requirements).map(String::from).collect();
-        match package {
-            Some(package) => added.extra.push((package, requirements)),
-            None => added.constraints.extend(requirements),
-        }
+        extra.push((
+            named(package),
+            strings(requirements).map(String::from).collect(),
+        ));
     }
-    Ok(())
+    Ok(extra)
 }
 
 /// Whether uv takes a package from the workspace by its source: from one
-/// of its projects (`workspace = true`), from a path, or from neither.
+/// of its projects (`workspace = true`), from a path, from neither, or,
+/// of a list of sources, one for each marker, extra or group, from some
+/// and not others (`Mixed`).
 enum Local {
     No,
     Workspace,
-    Path,
+    Path(String),
+    Mixed,
 }
 
 /// Where a source of `[tool.uv.sources]` takes its package from: a list
-/// of sources, one for each marker, is the workspace's only where each
-/// is.
+/// of sources is the workspace's, or of no path, only where each is.
 fn local(source: &Value) -> Local {
     let one = |source: &Value| {
         let table = source.as_table();
-        if table.is_some_and(|table| table.contains_key("path")) {
-            Local::Path
+        if let Some(path) = table.and_then(|table| table.get("path")) {
+            path.as_str()
+                .map_or(Local::Mixed, |path| Local::Path(path.to_string()))
         } else if table
             .is_some_and(|table| table.get("workspace").and_then(Value::as_bool) == Some(true))
         {
@@ -450,7 +447,7 @@ fn local(source: &Value) -> Local {
             } else if each.iter().all(|local| matches!(local, Local::Workspace)) {
                 Local::Workspace
             } else {
-                Local::Path
+                Local::Mixed
             }
         }
         one_source => one(one_source),
@@ -553,17 +550,22 @@ fn direct<'a>(requirements: impl IntoIterator<Item = &'a str>, path: &str) -> Re
     Ok(())
 }
 
-/// A requirement's name as Python's packaging normalizes it.
+/// A requirement's name as Python's packaging normalizes it (PEP 503):
+/// lower case, each run of `-`, `_` and `.` one `-`.
 fn named(requirement: &str) -> String {
-    requirement
+    let mut name = String::new();
+    for c in requirement
         .trim()
         .chars()
         .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-        .map(|c| match c {
-            '_' | '.' => '-',
-            c => c.to_ascii_lowercase(),
-        })
-        .collect()
+    {
+        match c {
+            '-' | '_' | '.' if name.ends_with('-') => {}
+            '-' | '_' | '.' => name.push('-'),
+            c => name.push(c.to_ascii_lowercase()),
+        }
+    }
+    name
 }
 
 /// Holds a project uv builds: its build requirements to no address, no

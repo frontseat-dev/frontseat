@@ -56,12 +56,15 @@ const PIP: [&str; 5] = [
     "--no-python-downloads",
 ];
 
-/// How the resolve starts `uv pip compile`, which reads requirements from
-/// a file alone: by the pinned Python, which takes the directory of the
-/// records, then the command, then after `--` each project's requirements,
-/// each group after a `--` of its own; and, for each group, writes it into
-/// a file of the action's own temporary directory, a line each, and runs
-/// the command over that file into a record of its own.
+/// How the resolve starts `uv pip compile`, which reads requirements and
+/// constraints from files alone: by the pinned Python, which takes the
+/// directory of the records, then the command, then after `--` the build
+/// constraints, then each project's requirements, each group after a `--`
+/// of its own; writes each into a file of the action's own temporary
+/// directory, a line each, and, for each group, runs the command over its
+/// file, held to the constraints' (`--constraints`) where there are any,
+/// into a record of its own. A constraint is no requirement: what it names
+/// that no build requires is neither resolved nor fetched.
 const COMPILE: &str = r#"import os, subprocess, sys, tempfile
 records = sys.argv[1]
 words = sys.argv[2:]
@@ -72,12 +75,17 @@ for word in words[at + 1:]:
         groups.append([])
     else:
         groups[-1].append(word)
+def written(lines):
+    handle, path = tempfile.mkstemp(suffix=".in")
+    os.write(handle, "".join(line + "\n" for line in lines).encode())
+    os.close(handle)
+    return path
+constraints, groups = groups[0], groups[1:]
+if constraints:
+    command = command + ["--constraints", written(constraints)]
 os.makedirs(records, exist_ok=True)
 for n, group in enumerate(groups):
-    handle, path = tempfile.mkstemp(suffix=".in")
-    os.write(handle, "".join(line + "\n" for line in group).encode())
-    os.close(handle)
-    ran = subprocess.run(command + ["--output-file", os.path.join(records, f"{n}.txt"), path]).returncode
+    ran = subprocess.run(command + ["--output-file", os.path.join(records, f"{n}.txt"), written(group)]).returncode
     if ran != 0:
         sys.exit(ran if ran > 0 else 128 - ran)
 "#;
@@ -117,12 +125,14 @@ fn launched<'a>(launch: &'a str, arguments: impl IntoIterator<Item = &'a str>) -
 /// alone), so the records are what the fetch brings, by the versions and
 /// hashes they hold. Its command says all it resolves, and it reads no
 /// file: so it is kept by what it resolves, and the fetch, and so the
-/// install, by its records.
-fn resolve(building: &[Vec<String>], resolving: &[String]) -> Command {
+/// install, by its records. It is held to the build constraints the lock
+/// records (`constraints`), as the sync's builds are.
+fn resolve(building: &[Vec<String>], resolving: &[String], constraints: &[String]) -> Command {
     let mut arguments: Vec<&str> = vec![RECORDS, "uv", "pip", "compile"];
     arguments.extend(PIP);
     arguments.extend(resolving.iter().map(String::as_str));
-    arguments.extend(["--generate-hashes", "--no-header", "--no-annotate"]);
+    arguments.extend(["--generate-hashes", "--no-header", "--no-annotate", "--"]);
+    arguments.extend(constraints.iter().map(String::as_str));
     for group in building {
         arguments.push("--");
         arguments.extend(group.iter().map(String::as_str));
@@ -232,6 +242,7 @@ pub(super) fn of(
     Read { fetched, installed }: Read,
     building: &[Vec<String>],
     resolving: &[String],
+    constraints: &[String],
     local: bool,
 ) -> Vec<Action> {
     let mut actions = Vec::new();
@@ -241,7 +252,7 @@ pub(super) fn of(
     let recorded = !building.is_empty();
     if recorded {
         actions.push(
-            Action::new(RESOLVE, resolve(building, resolving))
+            Action::new(RESOLVE, resolve(building, resolving, constraints))
                 .tool("uv")
                 .tool("python")
                 .output(Output::required(RECORDS))
