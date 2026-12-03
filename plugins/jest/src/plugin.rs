@@ -42,7 +42,13 @@ impl Plugin for JestPlugin {
             ));
         }
         // A package with no test script has no test for Jest to run.
-        let Some(script) = package.scripts.get("test") else {
+        // Nor has one whose test script names no jest as a word, as a
+        // script that runs a tool names it (`Build::runs`): another runner's.
+        let Some(script) = package
+            .scripts
+            .get("test")
+            .filter(|script| script.split_whitespace().any(|word| word == "jest"))
+        else {
             return Ok(Analysis::default());
         };
         let name = package.install_name(root);
@@ -188,15 +194,16 @@ mod tests {
             assert_eq!(actions.len(), 1);
             actions.remove(0)
         };
+        let no_suite = |from: &str, to: &str| {
+            let host =
+                TestHost::new(Files::new().with("app/package.json", PACKAGE.replace(from, to)));
+            assert!(plugin
+                .analyze(&host, &context, &["app"])
+                .projects()
+                .is_empty());
+        };
         // A package with no test script has nothing for Jest to run.
-        let host = TestHost::new(Files::new().with(
-            "app/package.json",
-            PACKAGE.replace(r#""test":"jest""#, r#""test:unit":"jest""#),
-        ));
-        assert!(plugin
-            .analyze(&host, &context, &["app"])
-            .projects()
-            .is_empty());
+        no_suite(r#""test":"jest""#, r#""test:unit":"jest""#);
         let control = test(PACKAGE.into());
         assert!(control.refusal.is_none() && control.command.is_some());
         let refused = test(PACKAGE.replace(r#""test":"jest""#, r#""test":"jest --ci""#));
@@ -213,5 +220,8 @@ mod tests {
                 && refused.tools.is_empty()
         );
         assert!(matches!(refused.kind, Some(ActionKind::Test(_))));
+        // A package that depends on Jest and tests with another runner has
+        // nothing for Jest to run either.
+        no_suite(r#""test":"jest""#, r#""test":"vitest""#);
     }
 }
