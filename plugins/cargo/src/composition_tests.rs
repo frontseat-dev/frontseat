@@ -77,7 +77,8 @@ fn a_package_is_a_project_requiring_what_it_depends_on_by_path() {
     assert_eq!(project.requires[0].origin.as_ref().unwrap().line, 7);
     // At the version its lock holds it at.
     assert_eq!(project.requires[0].version, "0.1.0");
-    assert!(project.workspace_files.is_empty() && project.always_arranged);
+    // Built in place: nothing is written for it.
+    assert!(project.workspace_files.is_empty() && !project.always_arranged);
     let names: Vec<&str> = project.actions.iter().map(|a| a.name.as_str()).collect();
     assert_eq!(
         names,
@@ -136,9 +137,13 @@ fn a_package_is_a_project_requiring_what_it_depends_on_by_path() {
         outputs,
         ["~/.cargo/vendor/itoa-1.0.18/", "~/.cargo/config.toml"]
     );
+    // Each action that runs cargo is given the whole repository, and is
+    // kept by what it was seen to read of it.
     for action in &project.actions[2..] {
         assert!(
-            action.inputs.contains(&Input::dependencies("{root}")),
+            action.inputs.contains(&Input::dependencies("{root}"))
+                && action.inputs.contains(&Input::whole_repository())
+                && action.observed,
             "{}",
             action.name
         );
@@ -162,7 +167,12 @@ fn a_package_is_a_project_requiring_what_it_depends_on_by_path() {
         format.as_check().is_some()
             && format.as_check().unwrap().fix.is_some()
             && format.as_check().unwrap().rewrites == ["**/*.rs"]
-            && format.inputs == [Input::set("package"), Input::dependencies("{root}")]
+            && format.inputs
+                == [
+                    Input::set("package"),
+                    Input::dependencies("{root}"),
+                    Input::whole_repository()
+                ]
     );
     let compile = project
         .actions
@@ -181,7 +191,8 @@ fn a_package_is_a_project_requiring_what_it_depends_on_by_path() {
                     Input::set("package"),
                     Input::output("fetch/cfg-if@1.0.0"),
                     Input::output("fetch/itoa@1.0.18"),
-                    Input::dependencies("{root}")
+                    Input::dependencies("{root}"),
+                    Input::whole_repository()
                 ]
     );
     assert_eq!(
@@ -196,16 +207,6 @@ fn a_package_is_a_project_requiring_what_it_depends_on_by_path() {
     // greet inherits itoa from the workspace, a version: nothing of the repository.
     let greet = analyze(&host, &repo, "greet").unwrap();
     assert!(greet.projects[0].requires.is_empty());
-    // greet needs its one crate, and not hello's.
-    let greet_names: Vec<&str> = greet.projects[0]
-        .actions
-        .iter()
-        .map(|a| a.name.as_str())
-        .collect();
-    assert_eq!(
-        greet_names,
-        ["fetch/itoa@1.0.18", "compile", "test", "lint", "format"]
-    );
     // The root is a workspace alone: no project.
     assert!(analyze(&host, &repo, "").unwrap().projects.is_empty());
 }
@@ -215,14 +216,7 @@ fn a_package_is_a_project_requiring_what_it_depends_on_by_path() {
 /// through the proxy's registry, which every action of it then names.
 #[test]
 fn a_lock_with_a_crate_cargo_alone_can_fetch_is_fetched_whole() {
-    let files = valid().with(
-        "Cargo.lock",
-        LOCK.replace(
-            "source = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"baf1de4339761588bc0619e3cbc0120ee582ebb74b53b4efbf79117bd2da40fd\"",
-            "source = \"git+https://github.com/rust-lang/cfg-if?rev=abc#abc\"",
-        ),
-    );
-    let host = TestHost::new(files);
+    let host = TestHost::new(valid().with("Cargo.lock", from_git()));
     let repo = context(&[("rust", "1.99.1")]);
     let got = analyze(&host, &repo, "hello").unwrap();
     let names: Vec<&str> = got.projects[0]
@@ -283,9 +277,81 @@ fn production_compiles_in_release() {
         .contains(&"--release".to_string()));
 }
 
+/// The fixture's lock with cfg-if from a git repository: a crate cargo
+/// alone can fetch, which hello locks and greet does not.
+fn from_git() -> String {
+    LOCK.replace(
+        "source = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"baf1de4339761588bc0619e3cbc0120ee582ebb74b53b4efbf79117bd2da40fd\"",
+        "source = \"git+https://github.com/rust-lang/cfg-if?rev=abc#abc\"",
+    )
+}
+
+/// A package of a workspace whose lock holds crates of crates.io alone
+/// is built by cargo in the workspace as it is: nothing is written, and
+/// it fetches every crate the lock holds, which cargo reads to resolve
+/// the workspace whole, though greet depends on itoa alone. The
+/// control: where the lock holds a crate cargo alone can fetch, greet is
+/// written a workspace and a lock of its own.
+#[test]
+fn a_package_of_a_workspace_locked_from_crates_io_is_built_in_place() {
+    let host = TestHost::new(valid());
+    let repo = context(&[("rust", "1.99.1")]);
+    let greet = analyze(&host, &repo, "greet").unwrap();
+    let names: Vec<&str> = greet.projects[0]
+        .actions
+        .iter()
+        .map(|a| a.name.as_str())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "fetch/cfg-if@1.0.0",
+            "fetch/itoa@1.0.18",
+            "compile",
+            "test",
+            "lint",
+            "format"
+        ]
+    );
+    let compile = &greet.projects[0].actions[2];
+    assert!(compile.observed);
+    assert_eq!(
+        compile.inputs,
+        [
+            Input::set("package"),
+            Input::output("fetch/cfg-if@1.0.0"),
+            Input::output("fetch/itoa@1.0.18"),
+            Input::dependencies("{root}"),
+            Input::whole_repository()
+        ]
+    );
+    // cargo chooses the package by where it runs, its own directory.
+    assert_eq!(
+        compile.command.as_ref().unwrap().arguments,
+        ["cargo", "build", "--locked", "--offline"]
+    );
+    assert!(plugin()
+        .arrange(&host, &repo, "greet", &[], &[])
+        .answered()
+        .files
+        .is_empty());
+    let narrowed = TestHost::new(valid().with("Cargo.lock", from_git()));
+    assert_eq!(
+        plugin()
+            .arrange(&narrowed, &repo, "greet", &[], &[])
+            .answered()
+            .files
+            .len(),
+        2
+    );
+    let greet = analyze(&narrowed, &repo, "greet").unwrap();
+    assert!(greet.projects[0].always_arranged);
+    assert!(greet.projects[0].actions.iter().all(|a| !a.observed));
+}
+
 #[test]
 fn the_workspace_manifest_is_narrowed_to_the_packages_present() {
-    let host = TestHost::new(valid());
+    let host = TestHost::new(valid().with("Cargo.lock", from_git()));
     let repo = context(&[("rust", "1.99.1")]);
     let handed = [Handoff {
         coordinate: Some(Coordinate {
@@ -304,7 +370,10 @@ fn the_workspace_manifest_is_narrowed_to_the_packages_present() {
         ("Cargo.toml", "Cargo.lock")
     );
     // Both packages present: the lock is the whole lock, as cargo wrote it.
-    assert_eq!(String::from_utf8(files[1].content.clone()).unwrap(), LOCK);
+    assert_eq!(
+        String::from_utf8(files[1].content.clone()).unwrap(),
+        from_git()
+    );
     let content = String::from_utf8(files[0].content.clone()).unwrap();
     let table: frontseat_plugin::repository::TomlTable = content.parse().unwrap();
     let workspace = table["workspace"].as_table().unwrap();

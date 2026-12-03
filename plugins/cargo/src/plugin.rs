@@ -4,15 +4,16 @@ use frontseat_plugin::toml::{self, Value};
 
 use crate::actions::{actions, report, RUST, WASM};
 use crate::inputs::input_sets;
-use crate::lock::Lock;
+use crate::lock::{Fetching, Lock};
 use crate::manifest::{read, workspace_root};
 
 pub(super) struct CargoPlugin;
 
 /// What cargo reads of a workspace besides a package's own files, each
 /// at the workspace's root: the configuration of rustfmt and clippy.
-/// The workspace's manifest and lock are written for each run, narrowed
-/// to the packages present (`arrange`).
+/// The workspace's manifest and lock are the repository's where the
+/// package is built in place, and are otherwise written for each run,
+/// narrowed to the packages present (`arrange`).
 const AT_THE_ROOT: &[&str] = &[
     "rustfmt.toml",
     ".rustfmt.toml",
@@ -50,15 +51,21 @@ impl Plugin for CargoPlugin {
         }
     }
 
-    // Every action of a package in a workspace is run under the one
-    // manifest and lock narrowed to the packages present: the package and
-    // what it was handed, so the answer is the same whichever actions were
-    // named. cargo loads every member a workspace names, so one that is not
-    // there would stop the build; the rest of the root manifest, what the
-    // members inherit and how they are built, is kept as it is. The lock is
-    // cargo's own text with only the packages present and what they depend
-    // on, which is what cargo would write for the narrowed workspace, so
-    // `--locked` holds. A package in no workspace needs nothing written.
+    // A package of a workspace whose lock holds crates of crates.io alone
+    // is built in place (`in_place`), and nothing is written for it.
+    //
+    // Every action of a package of any other workspace is run under the
+    // one manifest and lock narrowed to the packages present: the package
+    // and what it was handed, so the answer is the same whichever actions
+    // were named. cargo loads every member a workspace names, so one that
+    // is not there would stop the build; the rest of the root manifest,
+    // what the members inherit and how they are built, is kept as it is.
+    // The lock is cargo's own text with only the packages present and what
+    // the lock says they depend on. That is what cargo would write for the
+    // narrowed workspace only where no member left out turns on a feature
+    // of a crate kept that brings a crate of its own: cargo then refuses
+    // it under `--locked`, and nothing here can tell. A package in no
+    // workspace needs nothing written.
     fn arrange(
         &self,
         repo: &Repository,
@@ -89,6 +96,9 @@ impl Plugin for CargoPlugin {
         let Some(parsed) = Lock::read(repo, &lock)? else {
             return Err(missing_lock(&manifest, &join(root, "Cargo.toml")));
         };
+        if in_place(&parsed) {
+            return Ok(Vec::new());
+        }
         let mut present: Vec<String> = handed
             .iter()
             .filter_map(|each| each.coordinate.as_ref().map(|c| c.name.clone()))
@@ -190,8 +200,15 @@ impl Plugin for CargoPlugin {
             return Err(missing_lock(&join(ws_dir, "Cargo.toml"), &manifest));
         };
         // What the package depends on from outside, and how it is
-        // fetched: each crate on its own, or the whole lock at once.
-        let fetching = lock.fetching(std::slice::from_ref(&package.name));
+        // fetched: each crate on its own, or the whole lock at once. A
+        // package built in place is built by cargo resolving the
+        // workspace whole, which reads every crate the lock holds.
+        let in_place = ws_dir != root && in_place(&lock);
+        let fetching = if in_place {
+            lock.fetching_all()
+        } else {
+            lock.fetching(std::slice::from_ref(&package.name))
+        };
         let mut workspace_files = Vec::new();
         let mut asked = Vec::new();
         if ws_dir != root {
@@ -248,13 +265,14 @@ impl Plugin for CargoPlugin {
                 &examples,
                 &package.name,
                 &fetching,
+                in_place,
             )?,
             input_sets: input_sets(repo, root)?,
             manifest,
             workspace_files,
-            // In a workspace, the manifest and lock are written for every
-            // run, narrowed to the packages present.
-            always_arranged: ws_dir != root,
+            // In a workspace not built in place, the manifest and lock
+            // are written for every run, narrowed to the packages present.
+            always_arranged: ws_dir != root && !in_place,
             ..Default::default()
         };
         Ok(Analysis {
@@ -262,6 +280,28 @@ impl Plugin for CargoPlugin {
             ..Default::default()
         })
     }
+}
+
+/// Whether a package of a workspace of this lock is built in place: by
+/// cargo, in the workspace as the repository holds it, every member and
+/// the lock as they are, the package chosen by the directory cargo runs
+/// in, and every action given the whole repository and kept by what it
+/// was seen to read of it. cargo resolves the workspace whole, as it
+/// does to write the lock, so the lock holds under `--locked` whatever
+/// the package. It needs every crate the lock
+/// holds, so it is done where each is fetched on its own: where the lock
+/// holds crates of crates.io alone, with their checksums. A lock that
+/// holds one cargo alone can fetch (a git repository's, another
+/// registry's) is fetched by cargo, which loads every member of the
+/// workspace, and a fetch is given nothing but the package: such a
+/// workspace is still narrowed (`arrange`).
+///
+/// This is how Bazel's rules_rust (crate_universe, `cargo tree
+/// --workspace` per platform over the workspace spliced whole) and
+/// Buck2's reindeer (`cargo metadata` over one manifest of all) have
+/// cargo resolve: once, over everything, never over a part.
+fn in_place(lock: &Lock) -> bool {
+    matches!(lock.fetching_all(), Fetching::Crates(_))
 }
 
 /// A workspace with no lock, refused about the package's own manifest.
