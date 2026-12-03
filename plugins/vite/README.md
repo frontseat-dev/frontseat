@@ -24,7 +24,7 @@ are:
 | Action | What it does |
 |---|---|
 | `//web:vite.evaluate` | Vite's own `resolveConfig`, run by Node from the package's installation as `vite build` resolves the configuration, in production or the mode the build gives it, saying where it writes; where the package has Vite and its configuration (an evaluation, run as the package is planned) |
-| `//web:vite.compile` | `npm run build`, the package's build as npm runs it, where it runs `vite`, whatever else it runs (`tsc -b && vite build`, `npm run build:client && npm run build:server`); else `npm exec --offline -- vite build`; where the package has Vite and its configuration and Vite writes something (declared by the package's Plan, from what the evaluation said) or an `index.html` and no configuration, or a build that runs Vite and neither, which fails as that build does where Vite finds nothing to build |
+| `//web:vite.compile` | `npm run build`, the package's build as npm runs it, where it runs `vite`, whatever else it runs (`tsc -b && vite build`, `npm run build:client && npm run build:server`); else `npm exec --offline -- vite build`; where the package has Vite and its configuration and Vite writes something (declared by the package's Plan, from what the evaluation said) or an `index.html` and no configuration; refused by name (`build-arguments-not-served`) where the build runs Vite and the package holds neither, since Vite then builds nothing in the package's own directory (`cd site && vite build`) |
 
 `vite build` builds the client, or the server where `build.ssr` says so,
 and every environment where the configuration has a `builder`; an
@@ -114,8 +114,11 @@ configuration (`-c`, `--config`), every environment (`--app`), two modes
 one is the evaluation's, as `vite build --mode` resolves it, and read as
 cac reads it, a number where it is one: `--mode 0123` is 123 to both), a
 mode or an `--outDir` the shell expands, or a server entry (`--ssr`) where no
-`--outDir` says where it is written (`build-arguments-not-served`), each
-of which refuses the compile alone, the package's test still run; a `pretest` or `posttest` hook, which npm
+`--outDir` says where it is written; and a build that runs Vite in a
+package that holds neither a configuration nor an `index.html`, where
+Vite builds nothing in the package's own directory (`cd site && vite
+build`) (`build-arguments-not-served`), each of which refuses the compile
+alone, the package's test still run; a `pretest` or `posttest` hook, which npm
 runs around the test script (`test-hooks-not-served`); a test script that
 runs more than one vitest command, an operator or a redirection among it
 (`test-script-not-served`); and a
