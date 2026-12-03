@@ -327,14 +327,15 @@ func TestWhatABuildReadsThatIsNotCommittedIsRefused(t *testing.T) {
 
 // What a build opens beneath a directory whose name begins with a dot
 // is read as what it lists is: a file there git ignores, which the
-// build would stage all the same, refuses the release. The controls: a
-// committed file beside it, and a file git ignores in such a directory
-// that nothing opens, let it be made.
+// build would stage all the same, refuses the release, and so does a
+// directory git ignores whole that holds one. What is opened is what
+// the release's own build plans, of what moves. The controls: a
+// committed file beside it; a file git ignores in such a directory that
+// nothing opens; a directory git ignores whole that holds a place the
+// build opens with nothing there; and what an entity the release does
+// not build opens: each lets it be made.
 func TestWhatABuildOpensBeneathADotDirectoryThatIsNotCommittedIsRefused(t *testing.T) {
-	c, clone := releasingClients(t, scripted{}, "release/1.0", func(remote string) {
-		write(t, remote, "greet/catalog-info.yaml", "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata:\n  name: greet\nspec:\n  type: library\n  lifecycle: production\n  owner: team\n  frontseat:\n    actions:\n      configure:\n        command: [tool, configure]\n        inputs: [\".tool/**\"]\n")
-		write(t, remote, "greet/.tool/settings.toml", "committed = true\n")
-	})
+	c, clone := releasingClients(t, scripted{}, "release/1.0", configuring)
 	s := &releaseService{graph: c.daemon.releases.graph, releases: c.daemon.releases}
 	create := func() error {
 		planned, err := s.PlanRelease(context.Background(), releaseOf("greet"))
@@ -344,17 +345,77 @@ func TestWhatABuildOpensBeneathADotDirectoryThatIsNotCommittedIsRefused(t *testi
 		_, err = s.CreateRelease(context.Background(), &buildv1.CreateReleaseRequest{Entities: releaseOf("greet").GetEntities(), Etag: planned.GetPlan().GetEtag()})
 		return err
 	}
-	write(t, clone, ".git/info/exclude", "local.toml\n.idea/\n")
+	write(t, clone, ".git/info/exclude", "local.toml\n.idea/\n.cargo/\n.cache/\n")
 	write(t, clone, "greet/.tool/local.toml", "mine = true\n")
 	write(t, clone, "greet/.idea/workspace.xml", "<project/>\n")
-	if err := create(); connect.CodeOf(err) != connect.CodeFailedPrecondition || !strings.Contains(err.Error(), "greet/.tool/local.toml") || strings.Contains(err.Error(), ".idea") {
+	write(t, clone, "greet/.cargo/registry/index", "fetched\n")
+	write(t, clone, "log/.cache/kept", "kept\n")
+	if err := create(); connect.CodeOf(err) != connect.CodeFailedPrecondition || !strings.Contains(err.Error(), "greet/.tool/local.toml") || strings.Contains(err.Error(), ".idea") || strings.Contains(err.Error(), ".cargo") || strings.Contains(err.Error(), ".cache") {
 		t.Errorf("a file git ignores where the build opens: %v", err)
 	}
 	if err := os.Remove(filepath.Join(clone, "greet/.tool/local.toml")); err != nil {
 		t.Fatal(err)
 	}
+	write(t, clone, "greet/.cargo/config.toml", "[build]\n")
+	if err := create(); connect.CodeOf(err) != connect.CodeFailedPrecondition || !strings.Contains(err.Error(), "greet/.cargo/") {
+		t.Errorf("a directory git ignores whole that holds what the build opens: %v", err)
+	}
+	if err := os.Remove(filepath.Join(clone, "greet/.cargo/config.toml")); err != nil {
+		t.Fatal(err)
+	}
 	if err := create(); err != nil {
-		t.Errorf("a committed file where the build opens, beside an ignored one where nothing opens, refused the release: %v", err)
+		t.Errorf("what the build opens committed, beside what git ignores where nothing it builds opens, refused the release: %v", err)
+	}
+}
+
+// configuring writes into a remote an action of greet's that opens two
+// places beneath directories whose names begin with a dot, one with a
+// file committed there, and one of log's, which a release of greet does
+// not build.
+func configuring(remote string) {
+	for name, inputs := range map[string]string{"greet": `".tool/**", ".cargo/config.toml"`, "log": `".cache/**"`} {
+		catalog := "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata:\n  name: " + name + "\nspec:\n  type: library\n  lifecycle: production\n  owner: team\n  frontseat:\n    actions:\n      configure:\n        command: [tool, configure]\n        inputs: [" + inputs + "]\n"
+		if err := os.WriteFile(filepath.Join(remote, name, "catalog-info.yaml"), []byte(catalog), 0o644); err != nil {
+			panic(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(remote, "greet", ".tool"), 0o755); err != nil {
+		panic(err)
+	}
+	if err := os.WriteFile(filepath.Join(remote, "greet", ".tool", "settings.toml"), []byte("committed = true\n"), 0o644); err != nil {
+		panic(err)
+	}
+}
+
+// What the build opens is held to the commit when the release tags, as
+// when it began: a file git ignores written there while the build runs
+// refuses the tagging. The control is the same release with nothing
+// written, which tags.
+func TestWhatABuildOpensThatIsWrittenWhileItIsBuiltIsNotTagged(t *testing.T) {
+	for name, written := range map[string]bool{"written": true, "nothing written": false} {
+		t.Run(name, func(t *testing.T) {
+			gate, entered := make(chan struct{}), make(chan struct{})
+			c, clone := releasingClients(t, entering{scripted: scripted{gate: gate}, once: &sync.Once{}, entered: entered}, "release/1.0", configuring)
+			s := &releaseService{graph: c.daemon.releases.graph, releases: c.daemon.releases}
+			write(t, clone, ".git/info/exclude", "local.toml\n")
+			going := releaseBegun(t, s, "greet")
+			select {
+			case <-entered:
+			case <-time.After(time.Minute):
+				t.Fatal("the production build never reached the executor")
+			}
+			if written {
+				write(t, clone, "greet/.tool/local.toml", "mine = true\n")
+			}
+			close(gate)
+			release := releaseEnded(t, s, going.GetId())
+			switch {
+			case written && (release.GetState() != buildv1.Release_STATE_FAILED || !strings.Contains(release.GetFailure(), "is no longer the commit") || !strings.Contains(release.GetFailure(), "greet/.tool/local.toml") || tagsOf(t, clone) != ""):
+				t.Errorf("a release whose build's opened place was written while it ran ended %v (%s) with the tags %q", release.GetState(), release.GetFailure(), tagsOf(t, clone))
+			case !written && release.GetState() != buildv1.Release_STATE_SUCCEEDED:
+				t.Errorf("a release nothing was written under ended %v (%s)", release.GetState(), release.GetFailure())
+			}
+		})
 	}
 }
 

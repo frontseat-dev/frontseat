@@ -76,11 +76,11 @@ pub(crate) fn within(directory: &str, file: &str, patterns: &[&str]) -> bool {
 /// only what is beneath a path a pattern names by its literal part
 /// (`literal`), from the directory, as ".yarn/patches/**" names
 /// ".yarn/patches", where no directory whose name begins with a dot
-/// stands between and the path is not `closed`: Go's `pattern.Opened`
-/// and `Snapshot.Within`.
+/// stands between; and never a file that is `closed`, a gitfile among
+/// them: Go's `pattern.Opened` and `Snapshot.Within`.
 /// `testdata/listed.json` is the table both run.
 pub(crate) fn listed(directory: &str, file: &str, patterns: &[&str]) -> bool {
-    within(directory, file, patterns) && taken(directory, file, patterns)
+    !closed(file) && within(directory, file, patterns) && taken(directory, file, patterns)
 }
 
 /// Whether a run's listing takes a file, for patterns written from a
@@ -108,7 +108,7 @@ fn taken(directory: &str, file: &str, patterns: &[&str]) -> bool {
                 file.strip_prefix(at.as_str())
                     .and_then(|rest| rest.strip_prefix('/'))
             };
-            !closed(&at) && rest.is_some_and(|rest| !hidden(parent(rest)))
+            hidden(&at) && rest.is_some_and(|rest| !hidden(parent(rest)))
         })
 }
 
@@ -151,11 +151,13 @@ fn hidden(path: &str) -> bool {
 }
 
 /// Whether a path is, or is beneath, a place no run opens whatever names
-/// it: a repository's version control (".git") and the host's own places
-/// in an action's root (".frontseat"), as Go's `pattern.Closed` says.
+/// it: a repository's version control (".git", a gitfile too) and the
+/// host's own places in an action's root (".frontseat"), in any case,
+/// since a file system that ignores case takes ".GIT" for ".git": as Go's
+/// `pattern.Closed` says.
 fn closed(path: &str) -> bool {
     path.split('/')
-        .any(|part| part == ".git" || part == ".frontseat")
+        .any(|part| part.eq_ignore_ascii_case(".git") || part.eq_ignore_ascii_case(".frontseat"))
 }
 
 /// Whether a pattern is written in the language the plugin contract
@@ -549,6 +551,25 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// A file system that ignores case takes ".GIT" for ".git", which
+    /// the shared table cannot hold, its files being written on one: what
+    /// is so spelled is closed as well. ".github", whose name only begins
+    /// so, is the control.
+    #[test]
+    fn what_is_closed_is_closed_in_any_case() {
+        for (file, pattern) in [
+            (".GIT/config", ".GIT/**"),
+            (".Git/config", ".Git/config"),
+            (".FRONTSEAT/home/.npmrc", ".FRONTSEAT/**"),
+        ] {
+            assert!(
+                !listed("", file, &[pattern]),
+                "{file} is listed by {pattern}"
+            );
+        }
+        assert!(listed("", ".github/ci.yml", &[".github/**"]));
     }
 
     #[derive(serde::Deserialize)]

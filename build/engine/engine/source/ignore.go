@@ -129,11 +129,13 @@ func (i ignores) ignored(name string, isDir bool) bool {
 // would read: not named by the repository's ignore file, and either in
 // no directory whose name begins with a dot, which a run's listing
 // passes over, or where the run opens one, at a place of those given
-// (pattern.Opened), as a run lists what is there: the place opened,
-// what is beneath it with no such directory between, and a directory
-// that holds it. What is in a repository's version control or the
-// host's own places (pattern.Closed) is never read. A path that ends in
-// a slash is a directory, and is seen where what is in it would be.
+// (pattern.Opened), as a run lists what is there: the place opened and
+// what is beneath it with no such directory between. A path that ends
+// in a slash is a directory, and is seen where a file in it would be:
+// one in no directory whose name begins with a dot by its being there,
+// one in such a directory only where a file it holds now is one a run
+// would read, so that a directory a run opens nothing of, or opens a
+// place of that holds nothing, is not.
 func Seen(directory string, opened []string, paths []string) ([]string, error) {
 	root, err := os.OpenRoot(directory)
 	if err != nil {
@@ -144,17 +146,51 @@ func Seen(directory string, opened []string, paths []string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	reached := func(name string, isDir bool) bool {
+		return slices.ContainsFunc(opened, func(at string) bool { return pattern.Reaches(at, name, isDir) })
+	}
 	var seen []string
 	for _, each := range paths {
 		name, isDir := strings.TrimSuffix(each, "/"), strings.HasSuffix(each, "/")
-		if name == "" || pattern.Closed(name) || ignore.ignored(name, isDir) {
+		if name == "" || ignore.ignored(name, isDir) {
 			continue
 		}
-		if listed(name, isDir) || slices.ContainsFunc(opened, func(at string) bool { return pattern.Reaches(at, name, isDir) }) {
-			seen = append(seen, each)
+		switch {
+		case !isDir && (listed(name, false) || reached(name, false)):
+		case isDir && listed(name, true):
+		case isDir && reached(name, true) && opensAFile(root, name, ignore, reached):
+		default:
+			continue
 		}
+		seen = append(seen, each)
 	}
 	return seen, nil
+}
+
+// opensAFile reports whether a directory of the repository holds a file a
+// run would read where it opens what reached says: entered only where
+// what is opened is in it, as a run's listing is.
+func opensAFile(root *os.Root, name string, ignore ignores, reached func(string, bool) bool) bool {
+	found := false
+	_ = fs.WalkDir(root.FS(), name, func(at string, entry fs.DirEntry, err error) error {
+		switch {
+		case err != nil || found:
+			return fs.SkipAll
+		case ignore.ignored(at, entry.IsDir()):
+		case entry.IsDir():
+			if at == name || reached(at, true) {
+				return nil
+			}
+		default:
+			found = reached(at, false)
+			return nil
+		}
+		if entry.IsDir() {
+			return fs.SkipDir
+		}
+		return nil
+	})
+	return found
 }
 
 // listed reports whether a run's listing takes a path: one in no

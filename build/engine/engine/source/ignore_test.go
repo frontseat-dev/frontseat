@@ -186,18 +186,22 @@ func TestWhichPathsARunWouldReadIsSaid(t *testing.T) {
 // What a run opens beneath a directory whose name begins with a dot
 // (pattern.Opened) is read as what it lists is: a path there is said to
 // be read where it is what is opened, beneath it with no such directory
-// between, or a directory that holds it. The controls: what nothing
-// opens, what is beneath another such directory within what is opened,
-// what the ignore file names and what is in a repository's version
-// control are not.
+// between, or a directory that holds a file so. The controls: what
+// nothing opens, what is beneath another such directory within what is
+// opened, what the ignore file names, what is in a repository's version
+// control, and a directory that holds a place opened with nothing there,
+// or only what the run would not read, are not.
 func TestWhatARunOpensBeneathADotDirectoryIsSaidToBeRead(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, source.IgnoreFile), []byte("*.secret\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	for _, file := range []string{".yarn/patches/a.patch", "app/.cargo/config.toml", ".tool/other.toml", ".kept/c.secret", ".kept/.deeper/d.toml"} {
+		write(t, filepath.Join(dir, filepath.FromSlash(file)), file)
+	}
 	var opened []string
 	for _, group := range []pattern.Group{
-		{Directory: "", Patterns: []string{".yarn/patches/**", "package.json"}},
+		{Directory: "", Patterns: []string{".yarn/patches/**", "package.json", ".tool/local.toml", ".kept/**"}},
 		{Directory: "app", Patterns: []string{"**", ".cargo/config.toml", ".git/**"}},
 		{Directory: "", Patterns: []string{"**"}},
 	} {
@@ -207,6 +211,7 @@ func TestWhatARunOpensBeneathADotDirectoryIsSaidToBeRead(t *testing.T) {
 		".yarn/patches/a.patch", ".yarn/patches/", ".yarn/", ".yarn/patches/.hidden/b.patch", ".yarn/cache/c.zip",
 		"app/.cargo/config.toml", "app/.cargo/", "app/.cargo/other.toml", ".cargo/config.toml",
 		".yarn/patches/c.secret", "app/.git/config", ".idea/x.xml", "gen.go",
+		".tool/", ".kept/", ".absent/",
 	})
 	if err != nil {
 		t.Fatal(err)
