@@ -41,21 +41,34 @@ impl Plugin for JestPlugin {
                 "Jest workspace installations are not run yet",
             ));
         }
-        if package.scripts.get("test").map(String::as_str) != Some("jest") {
-            return Err(invalid(&manifest, "scripts.test must be jest; arbitrary scripts and command-line options are not supported"));
-        }
-        package.unhooked(&manifest, "test", HELP)?;
-        let script = package.script(&manifest, "test", &["--ci"])?;
         let name = package.install_name(root);
         let installation = frontseat_plugin::javascript::installation(&name);
-        let test = Action::new(TEST, Command::new(script))
-            .tool("node")
-            .inputs([
-                Input::source("**"),
-                Input::source("!node_modules/**"),
-                Input::dependency(installation.clone(), "{root}"),
-            ])
-            .test();
+        // A test script that is more than jest is valid, and its test
+        // alone is refused: a build that asks for no test of the package
+        // runs.
+        let test = if package.scripts.get("test").map(String::as_str) == Some("jest") {
+            package.unhooked(&manifest, "test", HELP)?;
+            let script = package.script(&manifest, "test", &["--ci"])?;
+            Action::new(TEST, Command::new(script))
+                .tool("node")
+                .inputs([
+                    Input::source("**"),
+                    Input::source("!node_modules/**"),
+                    Input::dependency(installation.clone(), "{root}"),
+                ])
+                .test()
+        } else {
+            Action::refused(
+                TEST,
+                ActionKind::Test(Default::default()),
+                &Plugin::describe(self).name,
+                not_served(
+                    "test-script",
+                    &manifest,
+                    "scripts.test is not jest alone; a script that is more is not run yet",
+                ),
+            )
+        };
         Ok(frontseat_plugin::suite::over(
             root,
             name,
@@ -142,8 +155,6 @@ mod tests {
                 (Code::Unimplemented, "app/package.json")
             );
         }
-        analyze(PACKAGE.replace(r#""test":"jest""#, r#""test":"jest --ci""#))
-            .refused("invalid-manifest");
         analyze(PACKAGE.replace(r#""name":"web""#, r#""name":" ""#)).refused("invalid-json");
         assert!(plugin.describe().options.is_empty());
         let host = TestHost::new(Files::new().with("app/package.json", PACKAGE));
@@ -154,5 +165,40 @@ mod tests {
                 &["app"],
             )
             .refused("invalid-option");
+    }
+
+    /// A test script that is not jest alone (`jest --ci`, which is valid)
+    /// refuses the test of the package by name, and nothing else: the
+    /// analysis is answered, its one action refused, so a build that
+    /// asks for no test of it runs. The control is the script `jest`,
+    /// whose test is a command.
+    #[test]
+    fn a_test_script_the_plugin_does_not_run_refuses_the_test_alone() {
+        let plugin = TestPlugin::new(crate::served());
+        let context = plugin.context(Profile::Development);
+        let test = |package: String| {
+            let host = TestHost::new(Files::new().with("app/package.json", package));
+            let projects = plugin.analyze(&host, &context, &["app"]).projects();
+            assert_eq!(projects.len(), 1);
+            let mut actions = projects.into_iter().next().unwrap().actions;
+            assert_eq!(actions.len(), 1);
+            actions.remove(0)
+        };
+        let control = test(PACKAGE.into());
+        assert!(control.refusal.is_none() && control.command.is_some());
+        let refused = test(PACKAGE.replace(r#""test":"jest""#, r#""test":"jest --ci""#));
+        let refusal = refused.refusal.as_ref().expect("the test is refused");
+        let said = String::from_utf8_lossy(&refusal.details[0].value).into_owned();
+        assert!(
+            said.contains("TEST_SCRIPT_NOT_SERVED") && said.contains("jest.plugins.frontseat.dev"),
+            "{said}"
+        );
+        assert!(
+            refused.command.is_none()
+                && refused.inputs.is_empty()
+                && refused.outputs.is_empty()
+                && refused.tools.is_empty()
+        );
+        assert!(matches!(refused.kind, Some(ActionKind::Test(_))));
     }
 }
