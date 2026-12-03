@@ -26,7 +26,19 @@ lock alone.
 ## What it runs
 
 Every action runs cargo in the package's directory, with the Rust the
-repository pins, from the lock, offline. Before any action, the plugin
+repository pins, from the lock, offline. A package of a workspace whose
+lock holds crates of crates.io alone is built in place: cargo runs in
+the workspace as the repository holds it, every member's manifest and
+the lock as they are, and resolves the workspace whole, as it does to
+write the lock, whichever package it builds; the package is the one of
+the directory it runs in. Each such action is
+given the whole repository and kept by what cargo, and what it runs,
+were seen to read of it (`Action.observed`): every member's manifest,
+the files that tell cargo a member's targets, the lock, and what the
+package's build reads. So a change to another member's manifest, or to
+the file at the root of one of its targets (`src/lib.rs`,
+`src/main.rs`), runs the package's actions again, and a change to
+another file of it does not. Otherwise, before any action, the plugin
 writes the workspace manifest narrowed to the packages present: the
 package and the dependencies it was handed, each at its own root.
 
@@ -44,7 +56,8 @@ that directory. The archive is unpacked over no file that is there
 already: a crate whose archive carries a `.cargo-checksum.json` of its
 own is refused by its fetch (`tar: File exists`), since that file is
 the lock's to write. The actions that build wait for every crate of the
-package's closure of the lock and read them from there; cargo checks
+lock, which cargo reads to resolve the workspace, and read them from
+there; cargo checks
 each against the lock again (`--locked`). A change to one entry of the
 lock fetches that crate again and no other; a change to the source
 fetches nothing.
@@ -52,7 +65,10 @@ fetches nothing.
 A lock that names a crate from a git repository or another registry, or
 one with no checksum, is fetched whole by cargo instead, in one `fetch`
 per package through the proxy's registry (`source.crates-io.replace-with`,
-a registry the worker names), since only cargo fetches from those.
+a registry the worker names), since only cargo fetches from those; and
+since a fetch is given the package and not the workspace, such a
+package is built under the workspace manifest and lock narrowed to the
+packages present, and the closure of the lock it depends on is fetched.
 
 | Action | Command | Kind |
 |---|---|---|
@@ -100,11 +116,12 @@ spec:
 
 ## Not built yet
 
-A lock is narrowed to a package by leaving entries out, each kept as
+Where the lock holds a crate from a git repository or another registry,
+a lock is narrowed to a package by leaving entries out, each kept as
 cargo wrote it. Where one member of the workspace turns on a feature of
-a shared crate that brings that crate a dependency (`winnow`'s `std`
-and `memchr`), the entry says so for every member, and a package that
-does not turn it on is refused by cargo under `--locked`. Such a
+a shared crate that brings that crate a dependency (`memchr`'s
+`logging` and `log`), the entry says so for every member, and a package
+that does not turn it on is refused by cargo under `--locked`. Such a
 workspace does not build yet.
 
 A package that is also its workspace's root with members is refused as

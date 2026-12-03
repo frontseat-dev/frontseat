@@ -244,8 +244,18 @@ impl Lock {
 
     /// How the packages named have their crates fetched (Fetching).
     pub(super) fn fetching(&self, present: &[String]) -> Fetching {
+        Self::fetching_of(self.closure(present))
+    }
+
+    /// How every crate the lock holds is fetched (Fetching): what cargo
+    /// reads to resolve the workspace whole, whichever package it builds.
+    pub(super) fn fetching_all(&self) -> Fetching {
+        Self::fetching_of(self.packages.iter())
+    }
+
+    fn fetching_of<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> Fetching {
         let mut crates = Vec::new();
-        for entry in self.closure(present) {
+        for entry in entries {
             let Some(source) = &entry.source else {
                 continue;
             };

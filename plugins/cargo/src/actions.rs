@@ -91,6 +91,12 @@ fn cargo(arguments: &[&str]) -> Command {
 /// wait for every one of them and read them from cargo's home; where it
 /// does not, one fetch of the whole lock by cargo, through the proxy's
 /// registry, which every action then names.
+///
+/// `in_place` says the package is built in its workspace as it is (see
+/// `crate::plugin`): every action that runs cargo is then given the
+/// whole repository and kept by what cargo and what it runs were seen
+/// to read of it (`Action::observed`), cargo choosing the package by
+/// the directory it runs in.
 pub(super) fn actions(
     repo: &Repository,
     manifest: &str,
@@ -98,6 +104,7 @@ pub(super) fn actions(
     examples: &[Example],
     package: &str,
     fetching: &Fetching,
+    in_place: bool,
 ) -> Result<Vec<Action>, Error> {
     let (fetches, replace): (Vec<Action>, Vec<&str>) = match fetching {
         Fetching::Crates(crates) => (crates.iter().map(fetch).collect(), Vec::new()),
@@ -121,10 +128,19 @@ pub(super) fn actions(
         .chain(fetches.iter().map(|f| Input::output(&f.name)))
         .chain([Input::dependencies("{root}")])
         .collect();
+    let placed = |action: Action| {
+        if in_place {
+            action.observed().inputs([Input::whole_repository()])
+        } else {
+            action
+        }
+    };
     let action = |name: &str, arguments: &[&str]| {
-        Action::new(name, cargo(&[arguments, &replace].concat()))
-            .tool(RUST)
-            .inputs(inputs.clone())
+        placed(
+            Action::new(name, cargo(&[arguments, &replace].concat()))
+                .tool(RUST)
+                .inputs(inputs.clone()),
+        )
     };
     let mut compile_arguments = vec!["build", "--locked", "--offline"];
     if repo.profile()? == Profile::Production {
@@ -152,11 +168,13 @@ pub(super) fn actions(
     // rustfmt names what it would change and writes nothing: a check.
     // Its fix, cargo fmt, runs where the checkout is and nowhere else.
     // Formatting reads no dependency, so it reads nothing of a fetch.
-    let format = Action::new(FORMAT, cargo(&["fmt", "--", "--check"]))
-        .tool(RUST)
-        .inputs([Input::set("package"), Input::dependencies("{root}")])
-        .check()
-        .fix(cargo(&["fmt"]), ["**/*.rs"]);
+    let format = placed(
+        Action::new(FORMAT, cargo(&["fmt", "--", "--check"]))
+            .tool(RUST)
+            .inputs([Input::set("package"), Input::dependencies("{root}")]),
+    )
+    .check()
+    .fix(cargo(&["fmt"]), ["**/*.rs"]);
     let mut actions = fetches;
     actions.extend([compile, test, lint, format]);
     // A library built as a C-style dynamic library is a wasm module, and
