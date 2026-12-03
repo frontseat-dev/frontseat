@@ -1173,3 +1173,45 @@ fn a_project_whose_audit_would_fail_its_restore_is_refused_by_name() {
     .answered();
     plan(serde_json::json!({"warnAsError": ["NU1603"]}), on).answered();
 }
+
+/// A lock of several frameworks that pins one package at a version for
+/// each is fetched at both, as the offline restore of each framework
+/// asks for its own; the control, one version for both, is fetched once.
+#[test]
+fn a_package_locked_at_a_version_for_each_framework_is_fetched_at_each() {
+    let plugin = TestPlugin::new(crate::served());
+    let context = context(&plugin);
+    let lock = |net8: &str| {
+        format!(
+            "{{\"version\":1,\"dependencies\":{{\
+             \"net10.0\":{{\"Newtonsoft.Json\":{{\"type\":\"Direct\",\"requested\":\"[13.0.3, )\",\"resolved\":\"13.0.3\",\"contentHash\":\"x\"}}}},\
+             \"net8.0\":{{\"Newtonsoft.Json\":{{\"type\":\"Direct\",\"requested\":\"[{net8}, )\",\"resolved\":\"{net8}\",\"contentHash\":\"y\"}}}}}}}}"
+        )
+    };
+    let fetched = |lock: String| {
+        let host = TestHost::new(
+            repository()
+                .with("src/Lib/packages.lock.json", lock)
+                .with("tests/Lib.Tests/packages.lock.json", LIB_LOCK),
+        );
+        let planned = plugin
+            .plan(
+                &host,
+                &context,
+                "tests/Lib.Tests",
+                &[left("tests/Lib.Tests", "evaluate/restore", tests_graph())],
+            )
+            .answered();
+        let fetch = named(&planned.actions, "fetch/packages");
+        arguments(fetch)
+            .into_iter()
+            .filter(|a| a.starts_with("Newtonsoft.Json@"))
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        fetched(lock("12.0.1")),
+        ["Newtonsoft.Json@12.0.1", "Newtonsoft.Json@13.0.3"]
+    );
+    assert_eq!(fetched(lock("13.0.3")), ["Newtonsoft.Json@13.0.3"]);
+}

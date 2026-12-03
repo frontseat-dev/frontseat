@@ -221,13 +221,14 @@ fn lock_of(repo: &Repository, member: &Member) -> Result<String, Error> {
     Ok(join(directory, "packages.lock.json"))
 }
 
-/// The packages a lock pins, `id@version` by id: each of every framework
-/// that is no project's.
-fn locked(repo: &Repository, lock: &str) -> Result<Option<BTreeMap<String, String>>, Error> {
+/// The packages a lock pins, each `(id, version)` once: each of every
+/// framework that is no project's, so a package one framework locks at
+/// one version and another at another is pinned at both.
+fn locked(repo: &Repository, lock: &str) -> Result<Option<BTreeSet<(String, String)>>, Error> {
     let Some(read) = repo.json::<Lock>(lock)? else {
         return Ok(None);
     };
-    let mut pinned = BTreeMap::new();
+    let mut pinned = BTreeSet::new();
     for packages in read.value.dependencies.values() {
         for (id, entry) in packages {
             if entry.kind == "Project" {
@@ -244,7 +245,7 @@ fn locked(repo: &Repository, lock: &str) -> Result<Option<BTreeMap<String, Strin
                     "Restore the project again to write its lock as NuGet writes one.",
                 ));
             }
-            pinned.insert(id.clone(), version);
+            pinned.insert((id.clone(), version));
         }
     }
     Ok(Some(pinned))
