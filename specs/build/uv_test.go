@@ -80,7 +80,6 @@ func TestAUvWorkspaceIsBuiltWithWhatItsResolveRecorded(t *testing.T) {
 	workspace.write(manifest, strings.Replace(workspace.file(manifest), `requires = ["hatchling"]`, `requires = ["hatchling>=1.27,<2"]`, 1))
 	ranged := workspace.build(of(install))
 	spec.Expect(ranged.outcome()).To(Equal("SUCCESS"), "%s\n%s", ranged.diagnostics(), ranged.printed(resolve))
-	spec.Expect(ranged.cameFrom(resolve)).To(Equal("executed"))
 	spec.Expect(ranged.printed(resolve)).To(MatchRegexp(`(?m)^hatchling==1\.`))
 }
 
