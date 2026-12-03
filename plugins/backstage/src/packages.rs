@@ -613,7 +613,7 @@ pub(super) fn linted(root: &str, printed: &Printed) -> Vec<Diagnostic> {
 mod tests {
     use frontseat_plugin::prelude::*;
     use frontseat_plugin::wire::input::Kind;
-    use frontseat_plugin_test::{Files, Read, TestHost, TestPlugin};
+    use frontseat_plugin_test::{named, Files, Read, TestHost, TestPlugin};
 
     /// A repository as `backstage-cli new` lays one out: the manifests of
     /// the archive's `backstage-hello`, whose lock Yarn 4 wrote.
@@ -638,22 +638,18 @@ mod tests {
             .unwrap_or_else(|| panic!("no project at {root}"))
     }
 
-    fn action<'a>(project: &'a Project, name: &str) -> &'a Action {
-        project
-            .actions
-            .iter()
-            .find(|action| action.name == name)
-            .unwrap_or_else(|| panic!("{} has no {name}", project.name))
-    }
-
     fn arguments(project: &Project, name: &str) -> Vec<String> {
-        action(project, name).command.clone().unwrap().arguments
+        named(&project.actions, name)
+            .command
+            .clone()
+            .unwrap()
+            .arguments
     }
 
     /// What an action is handed of other projects, each as
     /// `ecosystem:name`, and the input sets it reads.
     fn handed(project: &Project, name: &str) -> Vec<String> {
-        action(project, name)
+        named(&project.actions, name)
             .inputs
             .iter()
             .map(|input| match input.kind.as_ref() {
@@ -901,7 +897,7 @@ mod tests {
             arguments(&found[1], "test"),
             ["node", cli, "package", "test", "--no-watch", "--ci"]
         );
-        let test = action(&found[1], "test");
+        let test = named(&found[1].actions, "test");
         assert_eq!(
             test.command
                 .as_ref()
@@ -915,7 +911,7 @@ mod tests {
         // placed in a sandbox's own directories.
         for name in ["compile", "lint", "test"] {
             assert_eq!(
-                action(&found[1], name)
+                named(&found[1].actions, name)
                     .command
                     .as_ref()
                     .unwrap()
@@ -926,7 +922,7 @@ mod tests {
                 "{name}"
             );
         }
-        assert!(test.as_test().is_some() && action(&found[1], "lint").as_check().is_some());
+        assert!(test.as_test().is_some() && named(&found[1].actions, "lint").as_check().is_some());
         let provided = &found[1].provides[0];
         assert_eq!(
             (
@@ -1154,7 +1150,7 @@ mod tests {
     #[test]
     fn a_backends_build_is_its_package_of_what_it_packed() {
         let backend = project(repository(), "packages/backend");
-        let compile = action(&backend, "package");
+        let compile = named(&backend.actions, "package");
         assert!(compile.is_package());
         assert!(!backend
             .actions
@@ -1176,7 +1172,7 @@ mod tests {
                 == 1
         );
         let library = project(repository(), "plugins/hello");
-        let compile = action(&library, "compile");
+        let compile = named(&library.actions, "compile");
         assert!(!compile.is_package());
         assert_eq!(compile.outputs[0].path, "dist/");
     }

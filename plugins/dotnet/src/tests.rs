@@ -2,7 +2,7 @@
 //! beside the same thing served.
 use frontseat_plugin::prelude::*;
 use frontseat_plugin::Evaluation;
-use frontseat_plugin_test::{Files, TestContext, TestHost, TestPlugin};
+use frontseat_plugin_test::{named, Files, TestContext, TestHost, TestPlugin};
 
 const ROOT: &str = "/slot/build/action/root";
 
@@ -38,18 +38,6 @@ fn arguments(action: &Action) -> Vec<&str> {
         .iter()
         .map(String::as_str)
         .collect()
-}
-
-fn named<'a>(actions: &'a [Action], name: &str) -> &'a Action {
-    actions
-        .iter()
-        .find(|action| action.name == name)
-        .unwrap_or_else(|| {
-            panic!(
-                "no action {name} among {:?}",
-                actions.iter().map(|a| &a.name).collect::<Vec<_>>()
-            )
-        })
 }
 
 /// A directory that holds a project file is a project, named as its file
