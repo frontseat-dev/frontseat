@@ -1214,4 +1214,25 @@ fn a_package_locked_at_a_version_for_each_framework_is_fetched_at_each() {
         ["Newtonsoft.Json@12.0.1", "Newtonsoft.Json@13.0.3"]
     );
     assert_eq!(fetched(lock("13.0.3")), ["Newtonsoft.Json@13.0.3"]);
+    // Each version is required at the line of the lock that pins it, and
+    // not at the first that names the package: in the lock's dependencies
+    // of another package, or its entry for another framework.
+    let written = "{\n  \"version\": 1,\n  \"dependencies\": {\n    \"net10.0\": {\n      \"Other\": {\n        \"type\": \"Direct\",\n        \"resolved\": \"1.0.0\",\n        \"dependencies\": {\n          \"Newtonsoft.Json\": \"13.0.1\"\n        }\n      },\n      \"Newtonsoft.Json\": {\n        \"type\": \"Transitive\",\n        \"resolved\": \"13.0.3\"\n      }\n    },\n    \"net8.0\": {\n      \"Newtonsoft.Json\": {\n        \"type\": \"Direct\",\n        \"resolved\": \"12.0.1\"\n      }\n    }\n  }\n}\n";
+    let host = TestHost::new(
+        repository()
+            .with("src/Lib/packages.lock.json", LIB_LOCK)
+            .with("tests/Lib.Tests/packages.lock.json", written),
+    );
+    let planned = planned_whole(&host, &context, evaluated(&[], &[])).answered();
+    let lines: Vec<(&str, i32)> = planned
+        .requires
+        .iter()
+        .filter(|r| {
+            r.coordinate
+                .as_ref()
+                .is_some_and(|c| c.name == "Newtonsoft.Json")
+        })
+        .map(|r| (r.version.as_str(), r.origin.as_ref().unwrap().line))
+        .collect();
+    assert_eq!(lines, [("12.0.1", 18), ("13.0.3", 12)]);
 }
