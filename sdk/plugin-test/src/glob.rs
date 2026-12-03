@@ -155,7 +155,7 @@ fn hidden(path: &str) -> bool {
 /// host's own places in an action's root (".frontseat"), in any case,
 /// since a file system that ignores case takes ".GIT" for ".git": as Go's
 /// `pattern.Closed` says.
-fn closed(path: &str) -> bool {
+pub(crate) fn closed(path: &str) -> bool {
     path.split('/')
         .any(|part| folds(part, ".git") || folds(part, ".frontseat"))
 }

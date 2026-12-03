@@ -14,8 +14,8 @@ import (
 // place (pattern.Closed), is neither listed, read nor written, however
 // it is reached: by a spelling a file system that ignores case takes for
 // it, through a link that leads into it, by ".." after such a link, or as
-// a gitfile, a worktree's or a submodule's ".git" that is a file. A file beside, and a link to one,
-// are the controls.
+// a gitfile, a worktree's or a submodule's ".git" that is a file. A file
+// beside, and a link to one, are the controls.
 func TestNothingClosedIsListedReadOrWrittenHoweverItIsReached(t *testing.T) {
 	tree := repository(t)
 	for name, content := range map[string]string{
