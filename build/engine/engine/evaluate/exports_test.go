@@ -320,32 +320,21 @@ func TestAReportWhoseAnswerIsKeptIsNotReadAgain(t *testing.T) {
 // dependency input puts it, is never also what the checkout holds there:
 // a root project whose patterns select web/** and that is handed what
 // web provides at web's root is given neither web/dist nor anything
-// beneath it from the checkout, whether the label the provision names
-// is the build's own or one merged into another plugin's of the same
-// command (plan.Action.Also). The controls: the rest of web is given,
+// beneath it from the checkout. The controls: the rest of web is given,
 // and a root project not handed the export reads the checkout at
 // web/dist as it is.
 func TestAnExportHandedToAnotherProjectWinsOverTheCheckout(t *testing.T) {
 	coordinate := model.Coordinate{Ecosystem: "fixture-install", Name: "web"}
 	vite := model.Label{Path: "web", Plugin: "vite", Name: "build"}
-	tsc := model.Label{Path: "web", Plugin: "typescript", Name: "build"}
-	for name, c := range map[string]struct {
-		label  model.Label
-		also   []model.Label
-		handed bool
-	}{
-		"handed of the build's own label":       {vite, nil, true},
-		"handed of a label merged into another": {tsc, []model.Label{vite}, true},
-		"the control: not handed":               {vite, nil, false},
-	} {
+	for name, handed := range map[string]bool{"handed": true, "the control: not handed": false} {
 		provider := graph.Project{Root: "web", Plugin: "vite", Provides: []graph.Provide{{Coordinate: coordinate, Artifacts: []graph.Produced{{Action: "build", Output: "dist"}}}}}
 		consumer := graph.Project{Root: "", Plugin: "go", Requires: []graph.Requirement{{Coordinate: coordinate}}}
 		read := &pluginv1.Action{Name: "compile", Inputs: []*pluginv1.Input{pluginhost.SourceInput("web/**")}}
-		if c.handed {
+		if handed {
 			read.Inputs = append(read.Inputs, pluginhosttest.AllDependencies("{root}"))
 		}
 		out := Evaluation{Projects: []graph.Project{provider, consumer}, Actions: []plan.Action{
-			{Label: c.label, Also: c.also, ProjectRoot: "web", Declared: exportsOf("build", exportedPath("dist", "dist/"))},
+			{Label: vite, ProjectRoot: "web", Declared: exportsOf("build", exportedPath("dist", "dist/"))},
 			{Label: model.Label{Plugin: "go", Name: "compile"}, Declared: read, Sources: []pattern.Group{{Patterns: []string{"web/**"}}}},
 		}}
 		if _, err := hand(t.Context(), nil, nil, nil, &assembly{profile: typev1.Profile_PROFILE_DEVELOPMENT}, &out); err != nil {
@@ -356,8 +345,8 @@ func TestAnExportHandedToAnotherProjectWinsOverTheCheckout(t *testing.T) {
 			t.Errorf("the control: %s, the root's compile is not given web/src/a.ts", name)
 		}
 		for _, stale := range []string{"web/dist/old.html", "web/dist"} {
-			if given(compile, stale) == c.handed {
-				t.Errorf("%s, the root's compile is given %s: %v, want %v", name, stale, given(compile, stale), !c.handed)
+			if given(compile, stale) == handed {
+				t.Errorf("%s, the root's compile is given %s: %v, want %v", name, stale, given(compile, stale), !handed)
 			}
 		}
 	}
@@ -387,5 +376,43 @@ func TestAGroupBeneathAnExportOfWhatMakesOrReadsItSelectsNothing(t *testing.T) {
 	}
 	if !given(out.Actions[2], "app/site/dist/sub/a.txt") {
 		t.Errorf("the control: the nested project is not given what it selects: %v", out.Actions[2].Sources)
+	}
+}
+
+// One action made of two plugins' builds of one command holds nothing at
+// the place of an export either was handed, whichever plugin's group
+// selects it: the other's, which was never handed it, is held so too
+// once they are one. The controls: the rest of what they select is
+// given, and two builds neither of which was handed it read the checkout
+// there as it is.
+func TestABuildMadeOfTwoPluginsHoldsNothingWhereAnExportEitherWasHandedSits(t *testing.T) {
+	provider := model.Label{Path: "web", Plugin: "vite", Name: "build"}
+	for name, handed := range map[string]bool{"one handed": true, "the control: neither handed": false} {
+		build := func(plugin string) plan.Action {
+			return plan.Action{
+				Label:    model.Label{Plugin: plugin, Name: "compile"},
+				Declared: &pluginv1.Action{Name: "compile", Command: &pluginv1.Command{Arguments: []string{"npm", "run", "build"}}, Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}}},
+				Sources:  []pattern.Group{{Patterns: []string{"web/**", "!" + plugin + ".txt"}}},
+			}
+		}
+		vite, tsc := build("vite"), build("typescript")
+		if handed {
+			vite.Handed = []plan.Handed{{Root: "web", Into: "web", Artifacts: []plan.Read{{From: provider, ProjectRoot: "web", Output: "dist"}}}}
+			filter(&vite, handedPlaces(vite, map[model.Label]*pluginv1.Action{provider: exportsOf("build", exportedPath("dist", "dist/"))}), nil)
+		}
+		out := Evaluation{Actions: []plan.Action{
+			{Label: provider, ProjectRoot: "web", Declared: exportsOf("build", exportedPath("dist", "dist/"))},
+			vite, tsc,
+		}}
+		if err := merged(&out); err != nil || len(out.Actions) != 2 {
+			t.Fatalf("%s: %v, %v: want the two builds one", name, err, labels(out.Actions))
+		}
+		one := out.Actions[1]
+		if !given(one, "web/src/a.ts") {
+			t.Errorf("the control: %s, the build is not given web/src/a.ts: %v", name, one.Sources)
+		}
+		if given(one, "web/dist/old.html") == handed {
+			t.Errorf("%s, the build is given web/dist/old.html: %v, want %v (%v)", name, given(one, "web/dist/old.html"), !handed, one.Sources)
+		}
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/frontseat-dev/frontseat/build/engine/engine/plan"
+	"github.com/frontseat-dev/frontseat/build/engine/model"
 	"github.com/frontseat-dev/frontseat/build/engine/pattern"
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
@@ -151,15 +152,9 @@ func leftOut(repository string, out *Evaluation, whole *wholeRepository) {
 		if len(places) == 0 && len(more) == 0 {
 			continue
 		}
-		sources := slices.Clone(action.Sources)
-		for j, group := range sources {
-			if whole != nil && path.Clean(group.Directory) == "." && slices.Equal(group.Patterns, plain.Patterns) {
-				sources[j] = wider
-				continue
-			}
-			sources[j].Patterns = withoutPlaces(group, places)
-		}
-		action.Sources = sources
+		filter(action, places, func(group pattern.Group) (pattern.Group, bool) {
+			return wider, whole != nil && path.Clean(group.Directory) == "." && slices.Equal(group.Patterns, plain.Patterns)
+		})
 	}
 }
 
@@ -205,19 +200,42 @@ func guarded(action plan.Action, exporting map[exporter]*pluginv1.Action) []stri
 	return places
 }
 
-// withoutHanded gives an action what its patterns select, less each
-// place, relative to its repository, where an export it is handed sits:
-// what is handed wins over what the checkout holds there, whichever way
-// it was handed. What it changes it changes in copies, as leftOut does.
-func withoutHanded(action *plan.Action, places []string) {
-	if len(places) == 0 || action.IsShared() {
+// filter gives an action what its patterns select less each place,
+// relative to its repository (withoutPlaces), and a group replaced says
+// stands in its place where it says so. What it changes it changes in
+// copies: an evaluation's actions may share what they are given with
+// another's.
+func filter(action *plan.Action, places []string, replaced func(pattern.Group) (pattern.Group, bool)) {
+	if action.IsShared() {
 		return
 	}
 	sources := slices.Clone(action.Sources)
 	for j, group := range sources {
+		if replaced != nil {
+			if instead, is := replaced(group); is {
+				sources[j] = instead
+				continue
+			}
+		}
 		sources[j].Patterns = withoutPlaces(group, places)
 	}
 	action.Sources = sources
+}
+
+// handedPlaces are the places, relative to its repository, where an
+// export an action is handed of another project sits (Handed.Into): what
+// is handed wins over what the checkout holds there, whichever way it
+// was handed. declared is what each action declared, by its label.
+func handedPlaces(action plan.Action, declared map[model.Label]*pluginv1.Action) []string {
+	var places []string
+	for _, handed := range action.Handed {
+		for _, read := range handed.Artifacts {
+			if pluginhost.ExportAt(declared[read.From], read.Output) != nil {
+				places = append(places, path.Join(action.ProjectRoot, handed.Into, read.Output))
+			}
+		}
+	}
+	return places
 }
 
 // withoutPlaces is what a group's patterns select, less each place, each
@@ -252,4 +270,13 @@ func withoutPlaces(group pattern.Group, places []string) []string {
 		}
 	}
 	return patterns
+}
+
+// declaredBy is what each action declared, by its label.
+func declaredBy(actions []plan.Action) map[model.Label]*pluginv1.Action {
+	declared := make(map[model.Label]*pluginv1.Action, len(actions))
+	for _, action := range actions {
+		declared[action.Label] = action.Declared
+	}
+	return declared
 }
