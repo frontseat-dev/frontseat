@@ -135,7 +135,7 @@ fn leaves_out_local(release: Release) -> bool {
 #[cfg(test)]
 mod tests {
     use frontseat_plugin::prelude::*;
-    use frontseat_plugin_test::{fetch_and_install, said, sources, Files, TestHost, TestPlugin};
+    use frontseat_plugin_test::{said, sources, Files, TestHost, TestPlugin};
 
     const ROOT: &str = "[project]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\"lib\", \"idna==3.10\"]\n\n[tool.uv.sources]\nlib = { workspace = true }\n\n[tool.uv.workspace]\nmembers = [\"packages/*\"]\n";
     const LIB: &str = "[project]\nname = \"lib\"\nversion = \"0.1.0\"\n";
@@ -146,6 +146,22 @@ mod tests {
             .with("py/uv.lock", crate::lock::tests::LOCK)
             .with("py/.python-version", "3.13\n")
             .with("py/packages/lib/pyproject.toml", LIB)
+    }
+
+    /// The action of a project named `name`.
+    fn named<'a>(project: &'a Project, name: &str) -> &'a Action {
+        project
+            .actions
+            .iter()
+            .find(|action| action.name == name)
+            .unwrap_or_else(|| panic!("no {name} among {:?}", project.actions))
+    }
+
+    /// The fetch of a project, which reaches the network, and its install.
+    fn fetch_and_install(project: &Project) -> (&Action, &Action) {
+        let fetch = named(project, "fetch/packages");
+        assert!(fetch.is_fetch(), "{fetch:?}");
+        (fetch, named(project, "install"))
     }
 
     /// What the plugin answers of these roots, uv and Python pinned.
@@ -196,7 +212,11 @@ mod tests {
         let (fetch, install) = fetch_and_install(&projects[0]);
         assert_eq!(
             fetched_last(fetch),
-            ["--no-install-workspace", "--active", "--no-install-local"]
+            [
+                "--no-python-downloads",
+                "--no-install-workspace",
+                "--no-install-local"
+            ]
         );
         assert!(sources(fetch).contains(&"vendored/pyproject.toml"));
         assert!(!sources(fetch).contains(&"vendored/**"));
@@ -248,7 +268,7 @@ mod tests {
             let projects = analyzed_by(uv, workspace(), &["py"]).projects();
             assert_eq!(
                 fetched_last(fetch_and_install(&projects[0]).0),
-                ["--all-packages", "--no-install-workspace", "--active"],
+                ["python", "--no-python-downloads", "--no-install-workspace"],
                 "{uv}"
             );
         }
@@ -323,28 +343,79 @@ mod tests {
         );
         assert_eq!(provided.artifacts[0].output, ".venv/");
         let (fetch, install) = fetch_and_install(project);
-        // The fetch syncs what the lock names of PyPI, and none of the
-        // workspace's own projects, in a throwaway environment of what lib
-        // is built with: setuptools, as PEP 517 says, since it names none.
+        // What lib is built with, setuptools, as PEP 517 says, since it
+        // names none, is resolved by uv into a record of each requirement
+        // at one version with its files' sha256; the fetch reads the
+        // record, brings what it names into the cache checked, and syncs
+        // what the lock names of PyPI, and none of the workspace's own
+        // projects.
+        let resolve = named(project, "fetch/build");
+        assert!(resolve.is_fetch());
+        let arguments = &resolve.command.as_ref().unwrap().arguments;
+        assert_eq!(arguments[..2], ["python", "-c"]);
         assert_eq!(
-            fetch.command.as_ref().unwrap().arguments,
+            arguments[3..],
             [
                 "uv",
-                "run",
-                "--no-project",
+                "pip",
+                "compile",
+                "--no-config",
                 "--default-index=https://pypi.org/simple",
                 "--python",
                 "python",
                 "--no-python-downloads",
-                "--with=setuptools>=40.8.0",
+                "--generate-hashes",
+                "--no-header",
+                "--no-annotate",
+                "--output-file",
+                ".frontseat-uv/build.txt",
+                "--",
+                "setuptools>=40.8.0"
+            ]
+        );
+        assert!(resolve.inputs.is_empty());
+        assert_eq!(
+            resolve.outputs,
+            [Output::required(".frontseat-uv/build.txt")]
+        );
+        assert_eq!(resolve.tools, ["uv", "python"]);
+        let arguments = &fetch.command.as_ref().unwrap().arguments;
+        assert_eq!(arguments[..2], ["python", "-c"]);
+        assert_eq!(
+            arguments[3..],
+            [
+                "uv",
+                "pip",
+                "install",
+                "--no-config",
+                "--default-index=https://pypi.org/simple",
+                "--python",
+                "python",
+                "--no-python-downloads",
+                "--require-hashes",
+                "--target",
+                ".frontseat-uv/build",
+                "--requirements",
+                ".frontseat-uv/build.txt",
                 "--",
                 "uv",
                 "sync",
                 "--locked",
                 "--all-packages",
-                "--no-install-workspace",
-                "--active"
+                "--python",
+                "python",
+                "--no-python-downloads",
+                "--no-install-workspace"
             ]
+        );
+        assert!(fetch.inputs.contains(&Input::output("fetch/build")));
+        assert_eq!(
+            project
+                .actions
+                .iter()
+                .map(|a| a.name.as_str())
+                .collect::<Vec<_>>(),
+            ["fetch/build", "fetch/packages", "install"]
         );
         // uv is started by the pinned Python, which copies the handed cache
         // into the action's own temporary directory and runs uv over it.
@@ -765,9 +836,10 @@ wheels = [
         analyzed(backend("\"hatchling\""), &["py"]).answered();
     }
 
-    /// The fetch brings what the projects uv builds are built with: each
-    /// one's `[build-system].requires` and what uv's settings add to them
-    /// or hold them to, once each. A `setup_requires`, which only a build
+    /// The resolve records what the projects uv builds are built with,
+    /// which the fetch brings: each one's `[build-system].requires` and
+    /// what uv's settings add to them or hold them to, once each, ranges
+    /// as they are written. A `setup_requires`, which only a build
     /// reveals, is refused by name, in a `setup.py` or a `setup.cfg`, and
     /// so is a backend of the checkout's own (`backend-path`); the
     /// control: a `setup.py` that names none is built.
@@ -781,20 +853,42 @@ wheels = [
                 format!("{ROOT}\n[tool.uv]\nbuild-constraint-dependencies = [\"hatchling<2\"]\n\n[tool.uv.extra-build-dependencies]\nlib = [\"hatchling>=1.27\"]\n"),
             );
         let project = &analyzed(files.clone(), &["py"]).projects()[0];
-        let arguments = &fetch_and_install(project)
-            .0
+        let arguments = &named(project, "fetch/build")
             .command
             .as_ref()
             .unwrap()
             .arguments;
-        let with: Vec<&str> = arguments
-            .iter()
-            .filter_map(|argument| argument.strip_prefix("--with="))
-            .collect();
+        // Ranges are uv's to resolve: each requirement is given as it is
+        // written, after the command, and the record holds what uv chose.
+        let given = arguments.iter().position(|a| a == "--").unwrap();
         assert_eq!(
-            with,
+            arguments[given + 1..],
             ["hatch-fancy-pypi-readme", "hatchling<2", "hatchling>=1.27"]
         );
+        // The control: a workspace of which uv builds no project resolves
+        // nothing, and its fetch is the sync alone, reading no record.
+        let virtual_ = workspace().with(
+            "py/uv.lock",
+            crate::lock::tests::LOCK.replace(
+                "source = { editable = \"packages/lib\" }",
+                "source = { virtual = \"packages/lib\" }",
+            ),
+        );
+        let project = &analyzed(virtual_, &["py"]).projects()[0];
+        assert_eq!(
+            project
+                .actions
+                .iter()
+                .map(|a| a.name.as_str())
+                .collect::<Vec<_>>(),
+            ["fetch/packages", "install"]
+        );
+        let (fetch, _) = fetch_and_install(project);
+        assert_eq!(
+            fetch.command.as_ref().unwrap().arguments[..2],
+            ["uv", "sync"]
+        );
+        assert!(!fetch.inputs.contains(&Input::output("fetch/build")));
         for setup in ["setup.py", "setup.cfg"] {
             let refused = analyzed(
                 files.clone().with(

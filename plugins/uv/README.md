@@ -28,7 +28,8 @@ everything beneath `node_modules` and `.venv`. The actions of a workspace in `py
 
 | Action | What it does |
 |---|---|
-| `//py:uv.fetch` | `uv run --no-project --default-index=https://pypi.org/simple --python python --no-python-downloads --with=<each build requirement> -- uv sync --locked --all-packages --no-install-workspace --active [--no-install-local]`, with the network; retains only uv's cache, `~/.cache/uv/` |
+| `//py:uv.fetch/build` | `uv pip compile --no-config --default-index=https://pypi.org/simple --python python --no-python-downloads --generate-hashes --no-header --no-annotate --output-file .frontseat-uv/build.txt` over each build requirement, with the network; retains the record it writes, `.frontseat-uv/build.txt`, where uv builds a project of the workspace |
+| `//py:uv.fetch/packages` | `uv pip install --no-config --default-index=https://pypi.org/simple --python python --no-python-downloads --require-hashes --target .frontseat-uv/build --requirements .frontseat-uv/build.txt`, where there is a record, then `uv sync --locked --all-packages --python python --no-python-downloads --no-install-workspace [--no-install-local]`, with the network; retains only uv's cache, `~/.cache/uv/` |
 | `//py:uv.install` | `uv sync --locked --all-packages --python python --no-python-downloads --offline --no-editable` from a copy of that cache; retains `.venv/` |
 
 The workspace provides `python-install:<name>` with `.venv/`, named by its
@@ -54,20 +55,38 @@ root that is no member of the workspace, which `--no-install-workspace`
 leaves in, the fetch leaves out every package uv takes from a path
 (`--no-install-local`, which uv knows by its source, so a package of
 PyPI of the same name, under another marker, is fetched); what such a
-project depends on of PyPI is fetched all the same. It syncs them into a throwaway environment that `uv run` makes
-of what those projects are built with (`--with=`): each built project's
+project depends on of PyPI is fetched all the same.
+
+uv's lock locks no build backend ("uv will always use the latest
+versions for build dependencies", its resolution concepts say), and uv
+takes build constraints of a file from no command of a project's:
+`--build-constraint` is `uv pip`'s, `uv build`'s and `uv tool`'s alone,
+and `uv sync` reads them from the lock, which holds only what
+`build-constraint-dependencies` says. So uv resolves what the projects
+are built with first, as its documentation records build constraints
+with hashes (`uv pip compile --generate-hashes`): each built project's
 `[build-system].requires` (setuptools, as PEP 517 says, where it names
 none), and what `extra-build-dependencies` adds and
-`build-constraint-dependencies` holds them to. That brings the build
-backends into the cache too. uv locks no build backend, so they are
-resolved unlocked, at the newest version each requirement allows when
-the fetch runs, as uv resolves them for a developer, and as Pants and
-moon leave them. The fetch reads the workspace's manifest and lock, the
+`build-constraint-dependencies` holds them to, a range as it is written,
+at the newest version each allows when it is resolved, as uv resolves
+them for a developer. The resolve writes, and prints, a record of each
+at one version with the sha256 of each of its files, and keeps it alone;
+it reads no file of settings (`--no-config`), and is kept by what it
+resolves. The fetch reads the record, so it is kept by it, and brings
+what it names into the cache checked against those sha256
+(`--require-hashes`; `uv run --with-requirements` checks none), before
+it syncs. The install, offline, builds with what the cache holds, which
+is what the record names: uv offline takes the version it has. The
+fetch reads the workspace's manifest and lock, the
 `.python-version` and `uv.toml` beside them where they are, each
 project's `pyproject.toml`, and each wheel beneath the workspace's root
 that a project depends on by path (`{ path = "vendor/….whl" }`), which
 uv reads, and checks by the sha256 the lock holds where it installs it,
-running nothing of it; and nothing else. So an edit of a project's
+running nothing of it, and the record; and nothing else. The resolve
+and the fetch each start uv by the pinned Python (`python -c`): the
+resolve to write the requirements into a file of its own, which `uv pip
+compile` reads requirements from, and the fetch to sync once the record
+is in the cache. So an edit of a project's
 source installs again and fetches nothing; a change to the lock, a
 manifest or a setting fetches again.
 
@@ -123,7 +142,7 @@ what a build runs with (`cache-dir`, `extra-build-variables`)
 (`match-runtime`), whose version is what is installed
 (`resolution-not-served`).
 
-The fetch resolves build requirements from PyPI, held on its command
+The resolve and the fetch reach PyPI alone, held on their command
 line (`--default-index`), which wins over every file uv reads; the
 settings refused by name are those that pinning cannot hold, another
 index or `find-links` beside it among them, and those that change what
@@ -141,8 +160,9 @@ that `mise.lock` resolves to none either, which may be one, as
 release.
 
 Not held: two projects whose build requirements no one version
-satisfies fail the fetch, by uv's own words, since the fetch resolves
-them together; a backend whose wheel build asks for more than its
+satisfies fail the resolve, by uv's own words, since it resolves them
+together; a record is resolved again, and may name newer versions, only
+where what is resolved changed or the grid no longer keeps it; a backend whose wheel build asks for more than its
 static requirements (scikit-build-core's cmake or ninja where the
 worker has none, setuptools older than 70.1, which asks for `wheel`)
 fails the offline install, naming what is not in the cache.
