@@ -167,9 +167,9 @@ func list(ctx context.Context, at, directory string, watched bool) (*taken, erro
 // walk lists the files beneath a directory of the repository, from,
 // and from itself where it is a file, as a run lists them: a link is the
 // file it leads to where that is a file of the repository, and nothing
-// where it is not; neither a directory whose name begins with a dot,
-// from itself aside, nor what the ignore file names is entered or
-// listed. Each file is given to add with how it looked, and each link
+// where it is not or where it is closed (taken.closed); neither a
+// directory whose name begins with a dot, from itself aside, nor what
+// the ignore file names, nor what is closed, is entered or listed. Each file is given to add with how it looked, and each link
 // followed is said in links where links is not nil (itself).
 func (t *taken) walk(ctx context.Context, root *os.Root, from string, add func(name string, as looked), links map[string]looked) error {
 	start := filepath.Join(t.directory, filepath.FromSlash(from))
@@ -182,6 +182,15 @@ func (t *taken) walk(ctx context.Context, root *os.Root, from string, add func(n
 			return err
 		}
 		name := filepath.ToSlash(rel)
+		// What is closed (pattern.Closed) is neither entered nor listed,
+		// however it came to be asked for: a repository's version
+		// control, its gitfile among it, and the host's own places.
+		if pattern.Closed(name) {
+			if entry.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
 		if entry.IsDir() {
 			// Not entered: what is beneath is never looked at, as git
 			// never looks beneath a directory it ignores.
@@ -200,6 +209,10 @@ func (t *taken) walk(ctx context.Context, root *os.Root, from string, add func(n
 			// nowhere.
 			if err := itself(links, name, entry); err != nil {
 				return err
+			}
+			// A link that leads into what is closed is nothing.
+			if t.closed(name) {
+				return nil
 			}
 			if info, err = root.Stat(rel); err != nil {
 				return nil
@@ -285,6 +298,26 @@ func itself(links map[string]looked, name string, entry fs.DirEntry) error {
 	}
 	links[name] = look(info)
 	return nil
+}
+
+// closed reports whether a name of the repository is in a place no run
+// lists, reads or writes (pattern.Closed): by its own spelling, or by
+// where a link on its way leads, followed as far as there is something
+// to follow. It is the one boundary of what is closed: the listing, a
+// read by name and a write each ask it.
+func (t *taken) closed(key string) bool {
+	if pattern.Closed(key) {
+		return true
+	}
+	at, rest := filepath.Join(t.directory, filepath.FromSlash(key)), ""
+	for len(at) > len(t.directory) {
+		if real, err := filepath.EvalSymlinks(at); err == nil {
+			rel, err := filepath.Rel(t.directory, real)
+			return err == nil && pattern.Closed(path.Join(filepath.ToSlash(rel), rest))
+		}
+		at, rest = filepath.Dir(at), path.Join(filepath.Base(at), rest)
+	}
+	return false
 }
 
 // Hashed returns how many files the run has read to know what they held:
@@ -594,6 +627,9 @@ func (s *Snapshot) Apply(repository string, change Change) error {
 	}
 	if t.ignores.ignored(key, false) {
 		return fmt.Errorf("%s is a file the repository ignores", shown)
+	}
+	if t.closed(key) {
+		return fmt.Errorf("%s is in the repository's version control or the host's own place, which no run writes", shown)
 	}
 	// Whatever asks about the file from here on waits, and finds it as
 	// the change left it.
@@ -905,6 +941,14 @@ func (s *Snapshot) ask(repository, name string, read func(*os.File) (hash string
 	key := path.Clean(filepath.ToSlash(name))
 	if t.ignores.ignored(key, false) {
 		// Named or not, what the repository ignores is not there to the run.
+		return held{}, false, nil
+	}
+	// Nor is what is closed. A file the listing took was looked at on
+	// its way already.
+	s.mu.Lock()
+	_, listed := t.listed[key]
+	s.mu.Unlock()
+	if pattern.Closed(key) || !listed && t.closed(key) {
 		return held{}, false, nil
 	}
 	for range asksAtMost {

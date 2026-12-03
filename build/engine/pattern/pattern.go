@@ -245,16 +245,19 @@ func Hidden(at string) bool {
 	return false
 }
 
-// Closed reports whether a path is, or is beneath, a place no run opens
-// whatever names it: a repository's version control (".git"), which
-// holds what was never committed and may hold a credential, and the
-// host's own places in an action's root (".frontseat"), where nothing of
-// the repository may land.
+// Closed reports whether a path is, or is beneath, a place no run
+// lists, reads or writes whatever names it: a repository's version
+// control (".git", a directory or a worktree's or a submodule's file),
+// which holds what was never committed and may hold a credential, and
+// the host's own places in an action's root (".frontseat"), where
+// nothing of the repository may land. A name is compared in any case,
+// as a file system that does not tell cases apart finds ".GIT" at
+// ".git".
 func Closed(at string) bool {
 	for at != "" {
 		var part string
 		part, at, _ = strings.Cut(at, "/")
-		if part == ".git" || part == ".frontseat" {
+		if strings.EqualFold(part, ".git") || strings.EqualFold(part, ".frontseat") {
 			return true
 		}
 	}
@@ -298,18 +301,6 @@ func Opened(directory string, patterns []string) []string {
 // anything made of it.
 func dotted(p string) bool {
 	return strings.HasPrefix(p, ".") || strings.HasPrefix(p, `\.`) || strings.Contains(p, "/.") || strings.Contains(p, `/\.`)
-}
-
-// Takes reports whether a run's listing, for patterns written from a
-// directory, takes a file: one beneath no directory whose name begins
-// with a dot, or one beneath a path the patterns open (Opened), with
-// none between. What a run selects of a repository is what the patterns
-// select (Within) of what the listing takes.
-func Takes(directory string, patterns []string, file string) bool {
-	if !Hidden(path.Dir(file)) {
-		return true
-	}
-	return slices.ContainsFunc(Opened(directory, patterns), func(at string) bool { return Reaches(at, file, false) })
 }
 
 // Reaches reports whether what a run lists of a place it opened

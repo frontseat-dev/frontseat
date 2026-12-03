@@ -15,11 +15,13 @@
   "app/.cargo/config.toml",
   "app/.git/HEAD",
   "app/src/main.rs",
+  "lib/.git",
+  "lib/x.go",
   "package.json",
   "pkg/.env"
  ],
  "cases": [
-  {"patterns": ["**"], "selected": [".npmrc", ".yarnrc.yml", "app/src/main.rs", "package.json", "pkg/.env"]},
+  {"patterns": ["**"], "selected": [".npmrc", ".yarnrc.yml", "app/src/main.rs", "lib/x.go", "package.json", "pkg/.env"]},
   {"patterns": [".yarn/patches/**"], "selected": [".yarn/patches/a.patch"]},
   {"patterns": [".yarn/**"], "selected": [".yarn/cache/c.zip", ".yarn/patches/a.patch"]},
   {"patterns": [".yarn/patches/.hidden/*.patch"], "selected": [".yarn/patches/.hidden/b.patch"]},
@@ -47,6 +49,12 @@
   {"directory": ".frontseat/external", "patterns": ["**"], "selected": []},
   {"directory": ".git", "patterns": ["config"], "selected": []},
   {"directory": "app", "patterns": [".git/**", ".cargo/config.toml"], "selected": ["app/.cargo/config.toml"]},
-  {"patterns": [".git/**", ".yarn/patches/**"], "selected": [".yarn/patches/a.patch"]}
+  {"patterns": [".git/**", ".yarn/patches/**"], "selected": [".yarn/patches/a.patch"]},
+  {"patterns": [".GIT/**"], "selected": []},
+  {"patterns": [".Git/config"], "selected": []},
+  {"patterns": [".FRONTSEAT/**"], "selected": []},
+  {"patterns": ["lib/**"], "selected": ["lib/x.go"]},
+  {"patterns": ["lib/.git"], "selected": []},
+  {"directory": "lib", "patterns": ["**"], "selected": ["lib/x.go"]}
  ]
 }
