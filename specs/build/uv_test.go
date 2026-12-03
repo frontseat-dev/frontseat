@@ -1,8 +1,10 @@
 package build_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	. "github.com/onsi/gomega"
 )
@@ -119,17 +121,26 @@ func TestAUvResolveIsKeptByWhatItResolvesAlone(t *testing.T) {
 	spec.Expect(described.cameFrom(resolve)).NotTo(Equal("executed"), described.diagnostics())
 
 	// The control: a build requirement changed, and it is resolved again.
+	// A resolve is kept by what it resolves alone, so each run changes it
+	// to what no run before resolved: a version that does not exist is
+	// left out.
+	now := time.Now()
 	manifest := "packages/hlib/pyproject.toml"
-	workspace.write(manifest, strings.Replace(workspace.file(manifest), `requires = ["hatchling"]`, `requires = ["hatchling>=1.20"]`, 1))
+	workspace.write(manifest, strings.Replace(workspace.file(manifest), `requires = ["hatchling"]`, fmt.Sprintf(`requires = ["hatchling>=1.20,!=0.0.%d"]`, now.UnixNano()), 1))
 	required := workspace.build(of(resolve)).succeeded()
 	spec.Expect(required.cameFrom(resolve)).To(Equal("executed"), required.diagnostics())
 
 	// A setting the sync resolves build requirements by changed, and it
-	// is resolved again, by it: nothing newer than the date.
-	workspace.write("pyproject.toml", workspace.file("pyproject.toml")+"\n[tool.uv]\nexclude-newer = \"2024-06-01T00:00:00Z\"\n")
+	// is resolved again, by it: nothing newer than the date, so the
+	// hatchling of then (1.32.4) and not the newest (1.33.0, uploaded on
+	// 2026-10-28), while the uv-build another member asks for is there
+	// (0.13.0, uploaded on 2026-10-09). A time of that day's first hour,
+	// of no run before.
+	cutoff := time.Date(2026, 10, 15, 0, 0, 0, 0, time.UTC).Add(time.Duration(now.UnixNano() % int64(time.Hour)))
+	workspace.write("pyproject.toml", workspace.file("pyproject.toml")+"\n[tool.uv]\nexclude-newer = \""+cutoff.Format(time.RFC3339Nano)+"\"\n")
 	dated := workspace.build(of(resolve)).succeeded()
 	spec.Expect(dated.cameFrom(resolve)).To(Equal("executed"), dated.diagnostics())
-	spec.Expect(dated.printed(resolve)).To(MatchRegexp(`(?m)^hatchling==1\.(1\d|2[0-4])\.`))
+	spec.Expect(dated.printed(resolve)).To(MatchRegexp(`(?m)^hatchling==1\.32\.4 `))
 }
 
 // uv / A record that holds a backend older than the newest is what the
