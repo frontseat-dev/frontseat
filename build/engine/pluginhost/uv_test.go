@@ -178,7 +178,9 @@ func BenchmarkUvAnalyze(b *testing.B) {
 // ./pluginhost` (in build/engine) measured 316–345 us and 781 allocations
 // on 2026-12-01: the manifest and the lock read as TOML, the settings
 // beside them globbed, and two actions held by the host. npm's, beside
-// it, measured 123–129 us and 596.
+// it, measured 123–129 us and 596. On 2026-12-03 main measured 791, and
+// the resolve of build requirements, an action of its own whose record
+// the fetch reads, 849–852: the owner raised the budget to 855 for it.
 func TestBudgetOfUvAnalysis(t *testing.T) {
-	testbudget.Hold(t, testbudget.Budget{Time: 1500 * time.Microsecond, Allocs: 827}, BenchmarkUvAnalyze)
+	testbudget.Hold(t, testbudget.Budget{Time: 1500 * time.Microsecond, Allocs: 855}, BenchmarkUvAnalyze)
 }
