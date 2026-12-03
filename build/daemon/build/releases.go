@@ -184,25 +184,6 @@ func (rs *releases) create(ctx context.Context, request *buildv1.CreateReleaseRe
 	if planned.Plan.GetEtag() != request.GetEtag() {
 		return nil, &refusedRelease{codes.Aborted, "ETAG_MISMATCH", "the plan is no longer what releasing would do; plan again"}
 	}
-	// A release is of commits: what is not committed is in no tag, and
-	// what a unit is built from is in every repository of the workspace.
-	opening := plan.Opened(evaluated.Actions)
-	for _, at := range planned.Plan.GetCommits() {
-		if err := rs.committed(ctx, at.GetRepository(), opening[at.GetRepository()]); err != nil {
-			return nil, err
-		}
-	}
-	// A workspace's daemon publishes nothing yet: what publishes runs
-	// where the daemon is, which is the workspace's sandbox, and that is
-	// let through to no forge or registry. It is refused before anything
-	// is built or tagged, and not once the tags are pushed, where a
-	// publish that fails leaves a release that is not finished by making
-	// it again. A daemon given a checkout, as a job's is, publishes.
-	if !workspace.Alone() {
-		if label, found := publishedBy(evaluated.Actions, evaluated.Entities, planned); found {
-			return nil, &refusedRelease{codes.Unimplemented, "PUBLISH_NOT_SERVED", fmt.Sprintf("%s publishes what this release ships, and a release from a workspace publishes nothing: release from a checkout the daemon was given, a directory with no workspace's manifest, as a job does", label)}
-		}
-	}
 	// What moves is built for production, as a production build builds
 	// it: every member that has something to build, in every directory of
 	// its own. A member that builds nothing, as an API described beside
@@ -218,6 +199,32 @@ func (rs *releases) create(ctx context.Context, request *buildv1.CreateReleaseRe
 			if _, err := plan.Pointed(evaluated.Actions, evaluated.Entities, []string{target}, nil); err == nil {
 				targets = append(targets, target)
 			}
+		}
+	}
+	// A release is of commits: what is not committed is in no tag, and
+	// what a unit is built from is in every repository of the workspace.
+	// What its build opens beneath a directory whose name begins with a
+	// dot is what that build plans, for production, of what moves: a
+	// package built for production alone among it, and no check or test
+	// it does not run.
+	opening, err := rs.opening(ctx, targets)
+	if err != nil {
+		return nil, err
+	}
+	for _, at := range planned.Plan.GetCommits() {
+		if err := rs.committed(ctx, at.GetRepository(), opening[at.GetRepository()]); err != nil {
+			return nil, err
+		}
+	}
+	// A workspace's daemon publishes nothing yet: what publishes runs
+	// where the daemon is, which is the workspace's sandbox, and that is
+	// let through to no forge or registry. It is refused before anything
+	// is built or tagged, and not once the tags are pushed, where a
+	// publish that fails leaves a release that is not finished by making
+	// it again. A daemon given a checkout, as a job's is, publishes.
+	if !workspace.Alone() {
+		if label, found := publishedBy(evaluated.Actions, evaluated.Entities, planned); found {
+			return nil, &refusedRelease{codes.Unimplemented, "PUBLISH_NOT_SERVED", fmt.Sprintf("%s publishes what this release ships, and a release from a workspace publishes nothing: release from a checkout the daemon was given, a directory with no workspace's manifest, as a job does", label)}
 		}
 	}
 	rs.mu.Lock()
@@ -284,6 +291,25 @@ func versionsOf(planned *buildv1.ReleasePlan) *versions {
 		}
 	}
 	return out
+}
+
+// opening is, by repository, where the production build of targets
+// opens a directory whose name begins with a dot (plan.Opened), as the
+// build a release makes of them plans it; nothing where there is no
+// target.
+func (rs *releases) opening(ctx context.Context, targets []string) (map[string][]string, error) {
+	if len(targets) == 0 {
+		return nil, nil
+	}
+	src, entities, err := rs.graph.source(ctx)
+	if err != nil {
+		return nil, graphFailure(err)
+	}
+	production, err := rs.graph.runs.evaluation.Build(ctx, src, typev1.Profile_PROFILE_PRODUCTION, entities, targets, nil)
+	if err != nil {
+		return nil, graphFailure(err)
+	}
+	return plan.Opened(production.Needed), nil
 }
 
 // committed holds a repository of the workspace to being its commit, as
