@@ -2,6 +2,7 @@ package pluginhost
 
 import (
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 
@@ -46,11 +47,24 @@ func Leaves(action *pluginv1.Action) []string {
 	for _, output := range action.GetOutputs() {
 		add(output.GetPath())
 	}
-	for _, source := range ResultSources(action) {
-		add(source.GetFile())
+	for _, file := range ResultFiles(action) {
+		add(file)
 	}
 	for _, export := range action.GetExports() {
 		add(export.GetPath())
+	}
+	return out
+}
+
+// ResultFiles are the files, relative to its project, where an action's
+// tool says what its plugin reads (ResultSources), those it prints left
+// out.
+func ResultFiles(action *pluginv1.Action) []string {
+	var out []string
+	for _, source := range ResultSources(action) {
+		if file := source.GetFile(); file != "" {
+			out = append(out, file)
+		}
 	}
 	return out
 }
@@ -251,19 +265,33 @@ func ExportedAt(project *pluginv1.Project, ref *pluginv1.ExportRef) string {
 }
 
 // PlaceOf is where, relative to its project, an export sits: its path,
-// or the directory its tool reports it within, with no slash at its end.
+// or the directory its tool reports it within, clean.
 func PlaceOf(export *pluginv1.Export) string {
-	if at := export.GetPath(); at != "" {
-		return strings.TrimSuffix(at, "/")
+	at := export.GetPath()
+	if at == "" {
+		at = export.GetReported().GetWithin()
 	}
-	return strings.TrimSuffix(export.GetReported().GetWithin(), "/")
+	if at == "" {
+		return ""
+	}
+	return path.Clean(at)
+}
+
+// ExportAt is the export of an action that sits at a place of its
+// project, however the place is spelled, or nil where none does.
+func ExportAt(action *pluginv1.Action, place string) *pluginv1.Export {
+	place = path.Clean(place)
+	for _, export := range action.GetExports() {
+		if PlaceOf(export) == place {
+			return export
+		}
+	}
+	return nil
 }
 
 // Reported says whether an action's output, as a provided artifact names
 // it, is the directory a reported export of it is within: one its tool
 // may report nothing of, which hands nothing.
 func Reported(action *pluginv1.Action, output string) bool {
-	return slices.ContainsFunc(action.GetExports(), func(export *pluginv1.Export) bool {
-		return export.GetReported() != nil && PlaceOf(export) == output
-	})
+	return ExportAt(action, output).GetReported() != nil
 }

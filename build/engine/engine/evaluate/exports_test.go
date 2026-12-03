@@ -14,6 +14,7 @@ import (
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost/conformance"
+	"github.com/frontseat-dev/frontseat/build/engine/pluginhost/pluginhosttest"
 	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
 )
 
@@ -312,5 +313,79 @@ func TestAReportWhoseAnswerIsKeptIsNotReadAgain(t *testing.T) {
 		if err != nil || why != "" || !slices.Equal(files, []string{"out/a.js"}) || read != want {
 			t.Errorf("round %d: %v, %q, %v, the report read %d times; want out/a.js, read %d", round, files, why, err, read, want)
 		}
+	}
+}
+
+// What an action is handed of another project's export, at the place its
+// dependency input puts it, is never also what the checkout holds there:
+// a root project whose patterns select web/** and that is handed what
+// web provides at web's root is given neither web/dist nor anything
+// beneath it from the checkout, whether the label the provision names
+// is the build's own or one merged into another plugin's of the same
+// command (plan.Action.Also). The controls: the rest of web is given,
+// and a root project not handed the export reads the checkout at
+// web/dist as it is.
+func TestAnExportHandedToAnotherProjectWinsOverTheCheckout(t *testing.T) {
+	coordinate := model.Coordinate{Ecosystem: "fixture-install", Name: "web"}
+	vite := model.Label{Path: "web", Plugin: "vite", Name: "build"}
+	tsc := model.Label{Path: "web", Plugin: "typescript", Name: "build"}
+	for name, c := range map[string]struct {
+		label  model.Label
+		also   []model.Label
+		handed bool
+	}{
+		"handed of the build's own label":       {vite, nil, true},
+		"handed of a label merged into another": {tsc, []model.Label{vite}, true},
+		"the control: not handed":               {vite, nil, false},
+	} {
+		provider := graph.Project{Root: "web", Plugin: "vite", Provides: []graph.Provide{{Coordinate: coordinate, Artifacts: []graph.Produced{{Action: "build", Output: "dist"}}}}}
+		consumer := graph.Project{Root: "", Plugin: "go", Requires: []graph.Requirement{{Coordinate: coordinate}}}
+		read := &pluginv1.Action{Name: "compile", Inputs: []*pluginv1.Input{pluginhost.SourceInput("web/**")}}
+		if c.handed {
+			read.Inputs = append(read.Inputs, pluginhosttest.AllDependencies("{root}"))
+		}
+		out := Evaluation{Projects: []graph.Project{provider, consumer}, Actions: []plan.Action{
+			{Label: c.label, Also: c.also, ProjectRoot: "web", Declared: exportsOf("build", exportedPath("dist", "dist/"))},
+			{Label: model.Label{Plugin: "go", Name: "compile"}, Declared: read, Sources: []pattern.Group{{Patterns: []string{"web/**"}}}},
+		}}
+		if _, err := hand(t.Context(), nil, nil, nil, &assembly{profile: typev1.Profile_PROFILE_DEVELOPMENT}, &out); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		compile := out.Actions[1]
+		if !given(compile, "web/src/a.ts") {
+			t.Errorf("the control: %s, the root's compile is not given web/src/a.ts", name)
+		}
+		for _, stale := range []string{"web/dist/old.html", "web/dist"} {
+			if given(compile, stale) == c.handed {
+				t.Errorf("%s, the root's compile is given %s: %v, want %v", name, stale, given(compile, stale), !c.handed)
+			}
+		}
+	}
+}
+
+// A group of what exports a place, or of what reads the export, that is
+// at the place or beneath it selects nothing of the checkout there. The
+// control: a group of another project nested beneath the place, which
+// neither exports it nor reads it, keeps what it selects.
+func TestAGroupBeneathAnExportOfWhatMakesOrReadsItSelectsNothing(t *testing.T) {
+	compile := exportsOf("compile", exportedPath("site", "site/dist/"))
+	deploy := readingExport("deploy", "compile", "site")
+	nested := &pluginv1.Action{Name: "lint", Command: &pluginv1.Command{Arguments: []string{"lint"}}, Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}}}
+	beneath := func(directory string) []pattern.Group {
+		return []pattern.Group{{Directory: directory, Patterns: []string{"**"}}}
+	}
+	out := Evaluation{Actions: []plan.Action{
+		{Label: model.Label{Path: "app", Plugin: evaluating, Name: "compile"}, ProjectRoot: "app", Declared: compile, Sources: beneath("app/site/dist/css")},
+		{Label: model.Label{Path: "app", Plugin: evaluating, Name: "deploy"}, ProjectRoot: "app", Declared: deploy, Sources: beneath("app/site/dist")},
+		{Label: model.Label{Path: "app/site/dist/sub", Plugin: "other", Name: "lint"}, ProjectRoot: "app/site/dist/sub", Declared: nested, Sources: beneath("app/site/dist/sub")},
+	}}
+	leftOut("", &out, nil)
+	for i, file := range []string{"app/site/dist/css/a.css", "app/site/dist/index.html"} {
+		if given(out.Actions[i], file) {
+			t.Errorf("%s, whose group is beneath what it exports or reads, is given %s: %v", out.Actions[i].Label, file, out.Actions[i].Sources)
+		}
+	}
+	if !given(out.Actions[2], "app/site/dist/sub/a.txt") {
+		t.Errorf("the control: the nested project is not given what it selects: %v", out.Actions[2].Sources)
 	}
 }
