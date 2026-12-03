@@ -68,16 +68,48 @@ pub fn said(project: &frontseat_plugin::Project) -> (&str, &str, &str) {
     (&project.root, &project.name, &project.kind)
 }
 
-/// The two actions of a project that fetches and then installs what it
-/// fetched: the fetch, which reaches the network, and the install.
+/// The action of `actions` named `name`.
+#[track_caller]
+pub fn named<'a>(
+    actions: &'a [frontseat_plugin::Action],
+    name: &str,
+) -> &'a frontseat_plugin::Action {
+    actions
+        .iter()
+        .find(|action| action.name == name)
+        .unwrap_or_else(|| {
+            panic!(
+                "no action {name} among {:?}",
+                actions
+                    .iter()
+                    .map(|action| &action.name)
+                    .collect::<Vec<_>>()
+            )
+        })
+}
+
+/// The install of a project that fetches and then installs what it
+/// fetched (its action `install`), and the fetch it reads, which reaches
+/// the network.
 #[track_caller]
 pub fn fetch_and_install(
     project: &frontseat_plugin::Project,
 ) -> (&frontseat_plugin::Action, &frontseat_plugin::Action) {
-    let [fetch, install] = &project.actions[..] else {
-        panic!("not a fetch and an install: {:?}", project.actions)
+    let install = named(&project.actions, "install");
+    let fetches: Vec<&frontseat_plugin::Action> = install
+        .inputs
+        .iter()
+        .filter_map(|input| match input.kind.as_ref() {
+            Some(frontseat_plugin::wire::input::Kind::Output(read)) => project
+                .actions
+                .iter()
+                .find(|action| &action.name == read && action.is_fetch()),
+            _ => None,
+        })
+        .collect();
+    let [fetch] = fetches[..] else {
+        panic!("the install reads not one fetch: {:?}", project.actions)
     };
-    assert!(fetch.is_fetch(), "{fetch:?}");
     (fetch, install)
 }
 
