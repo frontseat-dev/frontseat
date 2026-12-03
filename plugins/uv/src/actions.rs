@@ -2,14 +2,24 @@ use crate::lock::Member;
 use frontseat_plugin::prelude::*;
 use frontseat_plugin::repository::{join, literal};
 
+/// The action that resolves what the workspace's projects are built
+/// with into a record, which the fetch reads.
+const RESOLVE: &str = "fetch/build";
 /// The action that fills uv's cache, which the install reads.
-const FETCH: &str = frontseat_plugin::kinds::FETCH;
+const FETCH: &str = "fetch/packages";
 /// The action that installs the workspace, and the environment it
 /// leaves: what the workspace provides.
 pub(super) const INSTALL: &str = "install";
 pub(super) const INSTALLED: &str = ".venv/";
 /// uv's cache, where uv keeps it beneath the action's home.
 const CACHE: &str = "~/.cache/uv/";
+/// What the projects are built with, resolved: each requirement at one
+/// version, with the sha256 of each of its files, as `uv pip compile
+/// --generate-hashes` writes it.
+const RECORD: &str = ".frontseat-uv/build.txt";
+/// Where the fetch installs the record, to bring it into the cache
+/// checked: nothing of it is kept but the cache.
+const CHECKED: &str = ".frontseat-uv/build";
 
 /// uv's sync of every project of the workspace (`--all-packages`), each
 /// with its default groups, so that each project's tests find what they
@@ -27,40 +37,110 @@ const SYNC: [&str; 7] = [
     "--no-python-downloads",
 ];
 
-/// The index the fetch resolves build requirements from, held on its
-/// command line, which wins over every file of settings uv reads.
+/// The index build requirements are resolved and fetched from, held on
+/// the command line, which wins over every file of settings uv reads.
 const PYPI: &str = "--default-index=https://pypi.org/simple";
 
-/// The fetch: uv's sync of what the lock names of PyPI alone, with the
-/// network (`--no-install-workspace`: none of the workspace's own
+/// How `uv pip` is run over build requirements: from PyPI alone, for the
+/// pinned Python, and reading no file of settings (`--no-config`), so that
+/// what it is told is all of it. The resolve prints the record as it
+/// writes it.
+const PIP: [&str; 5] = [
+    "--no-config",
+    PYPI,
+    "--python",
+    "python",
+    "--no-python-downloads",
+];
+
+/// How the resolve starts `uv pip compile`, which reads requirements from
+/// a file alone: by the pinned Python, which writes the requirements given
+/// after the first `--` into a file of the action's own temporary
+/// directory, a line each, and runs the command before it over that file.
+const COMPILE: &str = r#"import os, sys, tempfile
+at = sys.argv.index("--")
+handle, path = tempfile.mkstemp(suffix=".in")
+os.write(handle, "".join(line + "\n" for line in sys.argv[at + 1:]).encode())
+os.close(handle)
+os.execvp(sys.argv[1], sys.argv[1:at] + [path])
+"#;
+
+/// How the fetch starts its two commands: by the pinned Python, which
+/// runs the one before the first `--` and, where it succeeded, the one
+/// after it.
+const THEN: &str = r#"import os, subprocess, sys
+at = sys.argv.index("--")
+ran = subprocess.run(sys.argv[1:at]).returncode
+if ran != 0:
+    sys.exit(ran if ran > 0 else 128 - ran)
+os.execvp(sys.argv[at + 1], sys.argv[at + 1:])
+"#;
+
+/// A command the pinned Python starts by `launch`, with these arguments.
+fn launched<'a>(launch: &'a str, arguments: impl IntoIterator<Item = &'a str>) -> Command {
+    Command::new(
+        ["python", "-c", launch]
+            .into_iter()
+            .chain(arguments)
+            .map(String::from),
+    )
+}
+
+/// The resolve: uv resolves what the projects uv builds are built with
+/// (`building`), ranges and all, from PyPI, and records each requirement
+/// at the version it chose with the sha256 of its files (`uv pip compile
+/// --generate-hashes`): uv's lock locks no build backend, and uv takes
+/// build constraints of a file from no command of a project's
+/// (`--build-constraint` is `uv pip`'s, `uv build`'s and `uv tool`'s
+/// alone), so the record is what the fetch brings, by the versions and
+/// hashes it holds. The record is kept by what was resolved: the fetch,
+/// and so the install, are kept by the record.
+fn resolve(building: &[String]) -> Command {
+    let mut arguments: Vec<&str> = vec!["uv", "pip", "compile"];
+    arguments.extend(PIP);
+    arguments.extend([
+        "--generate-hashes",
+        "--no-header",
+        "--no-annotate",
+        "--output-file",
+        RECORD,
+        "--",
+    ]);
+    arguments.extend(building.iter().map(String::as_str));
+    launched(COMPILE, arguments)
+}
+
+/// The fetch: uv brings the record into its cache, each file checked
+/// against the sha256 the record holds (`uv pip install --require-hashes`,
+/// into a directory nothing keeps), and then syncs what the lock names of
+/// PyPI alone (`--no-install-workspace`: none of the workspace's own
 /// projects, and, where the workspace depends by path on a project that is
 /// no member of it, `--no-install-local`, `local`: nothing uv takes from a
 /// path, which uv knows by its source and not its name, so that nothing of
 /// the checkout is built or run; what that depends on of PyPI is fetched
-/// all the same), run by
-/// `uv run` in a throwaway environment of what those projects are built
-/// with (`--with=`), which brings that into the cache too: uv's lock
-/// locks no build backend, and has no command of its own that fetches
-/// one. The sync is of that environment (`--active`), whose Python is the
-/// pinned one `uv run` made it with; nothing of it is kept but the cache.
-fn fetch(building: &[String], local: bool) -> Command {
-    let mut arguments: Vec<String> = ["uv", "run", "--no-project", PYPI]
-        .into_iter()
-        .chain(SYNC[4..].iter().copied())
-        .map(String::from)
-        .collect();
-    arguments.extend(
-        building
-            .iter()
-            .map(|requirement| format!("--with={requirement}")),
-    );
-    arguments.push("--".into());
-    arguments.extend(SYNC[..4].iter().map(|argument| argument.to_string()));
-    arguments.extend(["--no-install-workspace".into(), "--active".into()]);
+/// all the same). Where uv builds none of the workspace's projects there
+/// is no record, and the fetch is the sync alone.
+fn fetch(recorded: bool, local: bool) -> Command {
+    let mut sync: Vec<&str> = SYNC.to_vec();
+    sync.push("--no-install-workspace");
     if local {
-        arguments.push("--no-install-local".into());
+        sync.push("--no-install-local");
     }
-    Command::new(arguments)
+    if !recorded {
+        return Command::new(sync);
+    }
+    let mut arguments: Vec<&str> = vec!["uv", "pip", "install"];
+    arguments.extend(PIP);
+    arguments.extend([
+        "--require-hashes",
+        "--target",
+        CHECKED,
+        "--requirements",
+        RECORD,
+        "--",
+    ]);
+    arguments.extend(sync);
+    launched(THEN, arguments)
 }
 
 /// What the fetch reads: the workspace's manifest and lock, the settings
@@ -130,29 +210,47 @@ pub(super) fn of(
     building: &[String],
     local: bool,
 ) -> Vec<Action> {
+    let mut actions = Vec::new();
+    // The resolve reaches PyPI for what the projects are built with, and
+    // keeps its record alone.
+    let recorded = !building.is_empty();
+    if recorded {
+        actions.push(
+            Action::new(RESOLVE, resolve(building))
+                .tool("uv")
+                .tool("python")
+                .output(Output::required(RECORD))
+                .fetch(),
+        );
+    }
     // The fetch downloads each package the lock names, checking each
-    // archive against the lock's sha256, and what the workspace's
-    // projects are built with, which no lock pins. Only the cache is kept.
-    let fetch = Action::new(FETCH, fetch(building, local))
+    // archive against the lock's sha256, and each the record names,
+    // checking each against the record's. Only the cache is kept.
+    let mut fetch = Action::new(FETCH, fetch(recorded, local))
         .tool("uv")
         .tool("python")
-        .inputs(fetched)
-        .output(Output::optional(CACHE))
-        .fetch();
+        .inputs(fetched);
+    if recorded {
+        fetch = fetch.inputs([Input::output(RESOLVE)]);
+    }
+    actions.push(fetch.output(Output::optional(CACHE)).fetch());
     // The install syncs again from a copy of that cache alone, with no
     // network, building the workspace's own projects into wheels
-    // (`--no-editable`), whose builds need what the fetch brought and
-    // nothing an editable build of hatchling's would add (`editables`),
-    // and keeps the environment it made: what each project ships.
+    // (`--no-editable`), whose builds find in it what the record names
+    // and nothing an editable build of hatchling's would add
+    // (`editables`), and keeps the environment it made: what each
+    // project ships.
     let offline = ["python", "-c", LAUNCH]
         .into_iter()
         .chain(SYNC)
         .chain(["--offline", "--no-editable"])
         .map(String::from);
-    let install = Action::new(INSTALL, Command::new(offline))
-        .tool("uv")
-        .tool("python")
-        .inputs(installed.into_iter().chain([Input::output(FETCH)]))
-        .output(Output::required(INSTALLED));
-    vec![fetch, install]
+    actions.push(
+        Action::new(INSTALL, Command::new(offline))
+            .tool("uv")
+            .tool("python")
+            .inputs(installed.into_iter().chain([Input::output(FETCH)]))
+            .output(Output::required(INSTALLED)),
+    );
+    actions
 }

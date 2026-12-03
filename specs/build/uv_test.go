@@ -23,7 +23,7 @@ func TestAUvWorkspaceIsInstalledOfflineFromWhatItsFetchKept(t *testing.T) {
 		kinds = append(kinds, project.GetKind())
 	}
 	spec.Expect(kinds).To(ConsistOf("uv-workspace"))
-	const fetch, install = "//:uv.fetch", "//:uv.install"
+	const fetch, install = "//:uv.fetch/packages", "//:uv.install"
 	built := workspace.build(of(install))
 	spec.Expect(built.outcome()).To(Equal("SUCCESS"), "%s\n%s\n%s", built.diagnostics(), built.printed(fetch), built.printed(install))
 	spec.Expect(built.printed(install)).To(SatisfyAll(ContainSubstring("+ hlib==0.1.0"), ContainSubstring("+ idna==3.10"), ContainSubstring("+ lib==0.1.0")))
@@ -56,6 +56,34 @@ func TestAUvWorkspaceIsInstalledOfflineFromWhatItsFetchKept(t *testing.T) {
 	spec.Expect(stale.outcomeOf(install)).To(Equal("skipped"))
 }
 
+// uv / What a workspace's projects are built with is resolved by uv, a
+// range as it is written, into a record of each requirement at one
+// version with the sha256 of each of its files, which the fetch reads and
+// brings into the cache checked, and so is kept by: the install builds
+// offline with what the record holds.
+func TestAUvWorkspaceIsBuiltWithWhatItsResolveRecorded(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	// hlib is built by hatchling, named by no version.
+	workspace := spec.uvWorkspace("uv: {}", "uv", "uv")
+	const resolve, fetch, install = "//:uv.fetch/build", "//:uv.fetch/packages", "//:uv.install"
+	built := workspace.build(of(install))
+	spec.Expect(built.outcome()).To(Equal("SUCCESS"), "%s\n%s\n%s\n%s", built.diagnostics(), built.printed(resolve), built.printed(fetch), built.printed(install))
+	spec.Expect(built.printed(resolve)).To(SatisfyAll(MatchRegexp(`(?m)^hatchling==\S+ \\$`), ContainSubstring("--hash=sha256:")))
+	spec.Expect(built.needsOf(fetch)).To(ContainElement(resolve))
+	spec.Expect(built.printed(install)).To(ContainSubstring("+ hlib==0.1.0"))
+
+	// The control: hatchling named by a range is resolved as uv resolves
+	// it, and not refused.
+	manifest := "packages/hlib/pyproject.toml"
+	workspace.write(manifest, strings.Replace(workspace.file(manifest), `requires = ["hatchling"]`, `requires = ["hatchling>=1.27,<2"]`, 1))
+	ranged := workspace.build(of(install))
+	spec.Expect(ranged.outcome()).To(Equal("SUCCESS"), "%s\n%s", ranged.diagnostics(), ranged.printed(resolve))
+	spec.Expect(ranged.cameFrom(resolve)).To(Equal("executed"))
+	spec.Expect(ranged.printed(resolve)).To(MatchRegexp(`(?m)^hatchling==1\.`))
+}
+
 // uv / A wheel beneath the workspace that a project depends on by path is
 // given to the fetch and the install, which each check it by the sha256
 // the lock holds.
@@ -66,7 +94,7 @@ func TestAUvWorkspacesWheelOfItsOwnIsInstalledCheckedByItsHash(t *testing.T) {
 	// A virtual root that depends on vendor/thing-1.0.0-py3-none-any.whl
 	// by path, as uv 0.13 wrote its lock.
 	workspace := spec.uvWorkspace("uv: {}", "uv-wheel", "uv")
-	const fetch, install = "//:uv.fetch", "//:uv.install"
+	const fetch, install = "//:uv.fetch/packages", "//:uv.install"
 	built := workspace.build(of(install))
 	spec.Expect(built.outcome()).To(Equal("SUCCESS"), "%s\n%s\n%s", built.diagnostics(), built.printed(fetch), built.printed(install))
 	spec.Expect(built.printed(install)).To(ContainSubstring("+ thing==1.0.0"))
@@ -92,7 +120,7 @@ func TestAUvWorkspacesPathDependencyIsBuiltByTheInstall(t *testing.T) {
 	// project built by uv_build that depends on six of PyPI, which
 	// nothing else does, as uv 0.13 wrote its lock.
 	workspace := spec.uvWorkspace("uv: {}", "uv-path", "uv")
-	const fetch, install = "//:uv.fetch", "//:uv.install"
+	const fetch, install = "//:uv.fetch/packages", "//:uv.install"
 	built := workspace.build(of(install))
 	spec.Expect(built.outcome()).To(Equal("SUCCESS"), "%s\n%s\n%s", built.diagnostics(), built.printed(fetch), built.printed(install))
 	spec.Expect(built.printed(install)).To(SatisfyAll(ContainSubstring("+ vendored==0.1.0"), ContainSubstring("+ six==1.17.0")))
@@ -116,7 +144,7 @@ func TestAUvWorkspacesPathDependencyIsBuiltByTheInstall(t *testing.T) {
 // fetch, which reads no project's source, does not.
 func installsAgainAndFetchesNothing(spec *scenario, workspace *Workspace, module string) {
 	spec.Helper()
-	const fetch, install = "//:uv.fetch", "//:uv.install"
+	const fetch, install = "//:uv.fetch/packages", "//:uv.install"
 	workspace.write(module, workspace.file(module)+"\nWORD = \""+nonce(spec)+"\"\n")
 	edited := workspace.build(of(install)).succeeded()
 	spec.Expect(edited.cameFrom(install)).To(Equal("executed"), edited.diagnostics())
