@@ -690,7 +690,11 @@ mod tests {
             ("dist/", false)
         );
         assert!(actions(bare("tsc -b", VITE)).is_empty());
-        assert!(actions(bare("vite build --config config/library.ts", r#""rollup":"4.0.0""#)).is_empty());
+        assert!(actions(bare(
+            "vite build --config config/library.ts",
+            r#""rollup":"4.0.0""#
+        ))
+        .is_empty());
     }
 
     /// The mode the build gives `vite build` is the mode the evaluation
