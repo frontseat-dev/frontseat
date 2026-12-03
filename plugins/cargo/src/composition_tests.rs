@@ -330,6 +330,12 @@ fn a_package_of_a_workspace_locked_from_crates_io_is_built_in_place() {
         compile.command.as_ref().unwrap().arguments,
         ["cargo", "build", "--locked", "--offline"]
     );
+    // What cargo builds is kept in the action's home, and never in a
+    // target directory the repository may hold, which it is given.
+    assert_eq!(
+        compile.command.as_ref().unwrap().environment["CARGO_TARGET_DIR"],
+        "../.frontseat/home/target"
+    );
     assert!(plugin()
         .arrange(&host, &repo, "greet", &[], &[])
         .answered()

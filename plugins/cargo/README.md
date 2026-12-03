@@ -38,7 +38,18 @@ the files that tell cargo a member's targets, the lock, and what the
 package's build reads. So a change to another member's manifest, or to
 the file at the root of one of its targets (`src/lib.rs`,
 `src/main.rs`), runs the package's actions again, and a change to
-another file of it does not. Otherwise, before any action, the plugin
+another file of it does not. A target directory the repository holds,
+a member's or the workspace's, is given too, and read by no action
+but a wasm module's: cargo keeps what it builds in the action's home
+(`~/target`), never in the source, where it would take what it built
+before for what it builds. A wasm module's build keeps it beneath the
+package (`target`), where the module is left for what reads it, so a
+package's own target directory, held in the source, is read by that
+build; put it in the repository's `.frontseatignore`. Only a worker that sees what an action touches runs such an
+action (`observe=v1`): on a grid that holds no root and has none, the
+package is refused by name, and is not run unobserved. A test given
+services is not observed, and is kept by the whole repository.
+Otherwise, before any action, the plugin
 writes the workspace manifest narrowed to the packages present: the
 package and the dependencies it was handed, each at its own root.
 
@@ -122,6 +133,12 @@ cargo wrote it. Where one member of the workspace turns on a feature of
 a shared crate that brings that crate a dependency (`memchr`'s
 `logging` and `log`), the entry says so for every member, and a package
 that does not turn it on is refused by cargo under `--locked`. Such a
+workspace does not build yet.
+
+A package built in place is given the whole repository, which holds no
+generated region: a member whose manifest or the file at the root of a
+target is generated (`spec.frontseat.generated`) is not there, cargo
+cannot load the workspace, and every other package of it fails. Such a
 workspace does not build yet.
 
 A package that is also its workspace's root with members is refused as

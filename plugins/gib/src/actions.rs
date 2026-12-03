@@ -4,7 +4,7 @@
 
 use frontseat_plugin::kinds;
 use frontseat_plugin::prelude::*;
-use frontseat_plugin::repository::{join, literal};
+use frontseat_plugin::repository::{home_from, join, literal};
 
 use crate::build_file::{Base, BuildFile, Read, FILE, LATER_DIGEST};
 
@@ -28,11 +28,6 @@ const FETCH: &str = "fetch/base";
 /// image copies it.
 const PULLED: &str = "gib-base.tar";
 
-/// An action's home, from the top of its root, where its repository is:
-/// a tool that is told a path, and reads no `HOME`, is told it from its
-/// project's directory through this.
-const HOME: &str = ".frontseat/home";
-
 /// Whether a crane of the version the repository pins reads a digest of
 /// sha384 or sha512: one of no version this reads is taken for one that
 /// does not.
@@ -45,12 +40,7 @@ fn reads_later_digests(crane: &str) -> bool {
 /// The pulled base, from the image's directory, as crane writes it and
 /// gib reads it: each of them is told a path, and neither reads `~`.
 fn pulled(root: &str) -> String {
-    let up = root
-        .split('/')
-        .filter(|part| !part.is_empty())
-        .map(|_| "../")
-        .collect::<String>();
-    format!("{up}{HOME}/{PULLED}")
+    format!("{}/{PULLED}", home_from(root))
 }
 
 /// What a file another action leaves is required by: its path from the
