@@ -927,6 +927,17 @@ pub struct Test {
     /// does not. Zero, a run that passed, is refused.
     #[prost(int32, repeated, tag = "2")]
     pub idle_exit_codes: ::prost::alloc::vec::Vec<i32>,
+    /// Idle_marker is a file the test's tool leaves where it ran no test,
+    /// relative to the test's project as an output is: mojo-io's, where
+    /// Maven ran no test of a module and ended 0, its own exit code kept.
+    /// A run that ends 0 and leaves it ends as idle, as for an idle exit
+    /// code; one that ends otherwise is what its code says, whatever it
+    /// left, and one that ends 0 without it passed. The host asks the grid
+    /// for it beside what the test leaves and hands it to no one: it is no
+    /// output. It is a plain path beneath the project, and a test that says
+    /// it says it leaves nothing, as one that names idle exit codes does.
+    #[prost(string, tag = "3")]
+    pub idle_marker: ::prost::alloc::string::String,
 }
 /// Check is the kind of an action that checks the source and writes
 /// nothing: it fails on what it finds, by its exit code or by the

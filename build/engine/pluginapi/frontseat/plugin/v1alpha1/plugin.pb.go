@@ -2085,6 +2085,16 @@ type Test struct {
 	// does. The plugin says them, as its tool defines them; the repository
 	// does not. Zero, a run that passed, is refused.
 	IdleExitCodes []int32 `protobuf:"varint,2,rep,packed,name=idle_exit_codes,json=idleExitCodes,proto3" json:"idle_exit_codes,omitempty"`
+	// Idle_marker is a file the test's tool leaves where it ran no test,
+	// relative to the test's project as an output is: mojo-io's, where
+	// Maven ran no test of a module and ended 0, its own exit code kept.
+	// A run that ends 0 and leaves it ends as idle, as for an idle exit
+	// code; one that ends otherwise is what its code says, whatever it
+	// left, and one that ends 0 without it passed. The host asks the grid
+	// for it beside what the test leaves and hands it to no one: it is no
+	// output. It is a plain path beneath the project, and a test that says
+	// it says it leaves nothing, as one that names idle exit codes does.
+	IdleMarker    string `protobuf:"bytes,3,opt,name=idle_marker,json=idleMarker,proto3" json:"idle_marker,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2131,6 +2141,13 @@ func (x *Test) GetIdleExitCodes() []int32 {
 		return x.IdleExitCodes
 	}
 	return nil
+}
+
+func (x *Test) GetIdleMarker() string {
+	if x != nil {
+		return x.IdleMarker
+	}
+	return ""
 }
 
 // Check is the kind of an action that checks the source and writes
@@ -4282,10 +4299,12 @@ const file_frontseat_plugin_v1alpha1_plugin_proto_rawDesc = "" +
 	"\bobserved\x18\x10 \x01(\bR\bobserved\x12,\n" +
 	"\arefusal\x18\x11 \x01(\v2\x12.google.rpc.StatusR\arefusalB\x06\n" +
 	"\x04kind\"\a\n" +
-	"\x05Build\"^\n" +
+	"\x05Build\"\x7f\n" +
 	"\x04Test\x12.\n" +
 	"\x13idle_without_inputs\x18\x01 \x01(\bR\x11idleWithoutInputs\x12&\n" +
-	"\x0fidle_exit_codes\x18\x02 \x03(\x05R\ridleExitCodes\"Y\n" +
+	"\x0fidle_exit_codes\x18\x02 \x03(\x05R\ridleExitCodes\x12\x1f\n" +
+	"\vidle_marker\x18\x03 \x01(\tR\n" +
+	"idleMarker\"Y\n" +
 	"\x05Check\x124\n" +
 	"\x03fix\x18\x01 \x01(\v2\".frontseat.plugin.v1alpha1.CommandR\x03fix\x12\x1a\n" +
 	"\brewrites\x18\x02 \x03(\tR\brewrites\"\a\n" +
