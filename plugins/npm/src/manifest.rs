@@ -223,8 +223,8 @@ mod tests {
 
     /// The install is started by the pinned Node, which tells node-gyp
     /// where its own headers are, so that a native module a dependency
-    /// depends on is built from its source offline, as Yarn's and pnpm's
-    /// installs are; the fetch runs no script, and so is npm's alone.
+    /// depends on is built from its source offline where its install
+    /// script builds it; the fetch runs no script, and so is npm's alone.
     #[test]
     fn the_install_builds_a_native_module_against_the_pinned_nodes_headers() {
         let plugin = TestPlugin::new(crate::served());
@@ -250,13 +250,8 @@ mod tests {
             install.arguments[3..],
             ["npm", "ci", "--offline", "--no-audit", "--no-fund"]
         );
-        assert_eq!(
-            install
-                .environment
-                .get("npm_config_build_from_source")
-                .map(String::as_str),
-            Some("true")
-        );
+        // Whether a package builds is its install script's to say.
+        assert!(install.environment.is_empty());
         assert_eq!(
             command("fetch").arguments,
             ["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"]

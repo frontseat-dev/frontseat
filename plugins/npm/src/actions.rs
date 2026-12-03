@@ -22,24 +22,26 @@ pub(super) fn of() -> Vec<Action> {
     // npm owns layout, optional/platform dependencies and dependency install
     // hooks. They run without a network and leave only node_modules. npm
     // is started by the pinned Node, so that node-gyp builds a native
-    // module offline against that Node's own headers.
-    let install = Action::new(
-        INSTALL,
-        frontseat_plugin::javascript::with_node_headers(Command::new([
-            "npm",
-            "ci",
-            "--offline",
-            "--no-audit",
-            "--no-fund",
-        ])),
-    )
-    .tool("node")
-    .inputs([
-        Input::source("package.json"),
-        Input::source("package-lock.json"),
-        Input::output(FETCH),
-    ])
-    .output(Output::optional(INSTALLED));
+    // module offline against that Node's own headers; each package's own
+    // install script chooses whether to build, as it does for a developer:
+    // told to build from source, sharp 0.34 builds with what only its own
+    // development installs, and fails.
+    let mut offline = frontseat_plugin::javascript::with_node_headers(Command::new([
+        "npm",
+        "ci",
+        "--offline",
+        "--no-audit",
+        "--no-fund",
+    ]));
+    offline.environment.remove("npm_config_build_from_source");
+    let install = Action::new(INSTALL, offline)
+        .tool("node")
+        .inputs([
+            Input::source("package.json"),
+            Input::source("package-lock.json"),
+            Input::output(FETCH),
+        ])
+        .output(Output::optional(INSTALLED));
     // npm may omit every dependency for this platform, or have none to
     // install. It owns that decision; absent optional outputs stay absent.
     vec![fetch, install]
