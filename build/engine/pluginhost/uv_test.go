@@ -66,8 +66,9 @@ os.execvp(sys.argv[1], sys.argv[1:] + ["--cache-dir", copy])
 `
 
 // uvCompile is how the resolve starts uv pip compile: the pinned Python
-// writes the requirements after the first "--" into a file of its own,
-// and runs the command before it over that file.
+// writes the build constraints after the first "--", and each group of
+// requirements after a "--" of its own, into a file each, and runs the
+// command before them over each group's file, held to the constraints'.
 const uvCompile = `import os, subprocess, sys, tempfile
 records = sys.argv[1]
 words = sys.argv[2:]
@@ -78,12 +79,17 @@ for word in words[at + 1:]:
         groups.append([])
     else:
         groups[-1].append(word)
+def written(lines):
+    handle, path = tempfile.mkstemp(suffix=".in")
+    os.write(handle, "".join(line + "\n" for line in lines).encode())
+    os.close(handle)
+    return path
+constraints, groups = groups[0], groups[1:]
+if constraints:
+    command = command + ["--constraints", written(constraints)]
 os.makedirs(records, exist_ok=True)
 for n, group in enumerate(groups):
-    handle, path = tempfile.mkstemp(suffix=".in")
-    os.write(handle, "".join(line + "\n" for line in group).encode())
-    os.close(handle)
-    ran = subprocess.run(command + ["--output-file", os.path.join(records, f"{n}.txt"), path]).returncode
+    ran = subprocess.run(command + ["--output-file", os.path.join(records, f"{n}.txt"), written(group)]).returncode
     if ran != 0:
         sys.exit(ran if ran > 0 else 128 - ran)
 `
@@ -123,7 +129,7 @@ func uvFixture() conformance.Fixture {
 	// the cache checked, then syncs what the lock names of PyPI and none
 	// of the workspace's own projects.
 	pip := []string{"--no-config", "--default-index=https://pypi.org/simple", "--python", "python", "--no-python-downloads"}
-	resolve := &pluginv1.Command{Arguments: append(append(append([]string{"python", "-c", uvCompile, ".frontseat-uv/records/", "uv", "pip", "compile"}, pip...), "--generate-hashes", "--no-header", "--no-annotate", "--"), "setuptools>=40.8.0")}
+	resolve := &pluginv1.Command{Arguments: append(append(append([]string{"python", "-c", uvCompile, ".frontseat-uv/records/", "uv", "pip", "compile"}, pip...), "--generate-hashes", "--no-header", "--no-annotate", "--", "--"), "setuptools>=40.8.0")}
 	fetch := &pluginv1.Command{Arguments: append(append(append(append([]string{"python", "-c", uvThen, ".frontseat-uv/records/", ".frontseat-uv/checked", "uv", "pip", "install"}, pip...), "--require-hashes", "--"), sync...), "--no-install-workspace")}
 	// Offline, uv is started by the pinned Python, which copies the
 	// handed cache into the action's own temporary directory, and builds

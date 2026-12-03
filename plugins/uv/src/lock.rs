@@ -22,8 +22,8 @@ struct Lock {
     #[serde(default, rename = "package")]
     packages: Vec<Package>,
     /// What the lock says of the workspace beyond its packages, of which
-    /// only its members are read: by name, left out where the workspace is
-    /// its root's project alone.
+    /// its members are read, by name, left out where the workspace is its
+    /// root's project alone, and the build constraints uv recorded.
     manifest: Option<frontseat_plugin::toml::Table>,
 }
 
@@ -80,6 +80,9 @@ pub(super) struct Locked {
     pub(super) members: Vec<Member>,
     pub(super) wheels: Vec<String>,
     pub(super) by_path: bool,
+    /// The build constraints uv holds every build of the workspace to,
+    /// each a requirement as PEP 508 writes it.
+    pub(super) constraints: Vec<String>,
 }
 
 /// A project of the workspace that uv takes from the checkout: its
@@ -121,6 +124,12 @@ pub(super) fn read(repo: &Repository, root: &str) -> Result<Option<Locked>, Erro
                 .collect()
         })
         .unwrap_or_default();
+    let constraints = constrained(
+        &path,
+        lock.manifest
+            .as_ref()
+            .and_then(|manifest| manifest.get("build-constraints")),
+    )?;
     let mut members = Vec::new();
     let mut wheels = Vec::new();
     let mut by_path = false;
@@ -247,7 +256,113 @@ pub(super) fn read(repo: &Repository, root: &str) -> Result<Option<Locked>, Erro
         members,
         wheels,
         by_path,
+        constraints,
     }))
+}
+
+/// The build constraints the lock records (`[manifest] build-constraints`),
+/// which are where `uv sync` takes them from: uv writes there what the
+/// workspace's root says (its manifest's `build-constraint-dependencies`,
+/// whatever a uv.toml says, and nothing of a member's), and holds every
+/// build of the sync to them (`build_constraints` of uv-lock's
+/// `lock/mod.rs`, read by uv-environment-operations' `sync.rs` at
+/// 9440111cb). Each is a package of PyPI by its name, a specifier, a
+/// marker and extras, written as PEP 508 writes a requirement. One that
+/// names another source is refused, as one holding hashes is, which the
+/// resolve's record would be held to and is not.
+fn constrained(
+    path: &str,
+    constraints: Option<&frontseat_plugin::toml::Value>,
+) -> Result<Vec<String>, Error> {
+    use frontseat_plugin::toml::Value;
+    let Some(constraints) = constraints else {
+        return Ok(Vec::new());
+    };
+    let invalid = |what: &str| {
+        Error::invalid(
+            "invalid-lock",
+            path,
+            format!("a build constraint {what}, which uv does not write"),
+            HELP,
+        )
+    };
+    let Some(constraints) = constraints.as_array() else {
+        return Err(invalid("list is no list"));
+    };
+    let mut written = Vec::new();
+    for constraint in constraints {
+        let Some(constraint) = constraint.as_table() else {
+            return Err(invalid("is no table"));
+        };
+        if constraint.contains_key("hashes") {
+            return Err(Error::not_served(
+                "resolution",
+                "the lock holds a build constraint with hashes, to which the resolve's record of what the projects are built with is not held",
+            )
+            .at(path)
+            .help("Constrain what the projects are built with by a version alone, in build-constraint-dependencies."));
+        }
+        if constraint
+            .keys()
+            .any(|key| !matches!(key.as_str(), "name" | "specifier" | "marker" | "extras"))
+        {
+            return Err(Error::not_served(
+                "resolution",
+                "the lock holds a build constraint of a source other than PyPI, which the resolve cannot hold a build to",
+            )
+            .at(path)
+            .help(HELP));
+        }
+        // What is written is a line of a requirements file: no part of it
+        // may end the line, continue it or comment it.
+        let text = |key: &str| match constraint.get(key) {
+            None => Ok(None),
+            Some(Value::String(text)) if !text.contains(['\n', '\r', '\\', '#']) => {
+                Ok(Some(text.as_str()))
+            }
+            Some(_) => Err(invalid("is not written as uv writes one")),
+        };
+        let name = text("name")?
+            .filter(|name| named(name))
+            .ok_or_else(|| invalid("names no package"))?;
+        let extras = match constraint.get("extras") {
+            None => Vec::new(),
+            Some(Value::Array(extras)) => extras
+                .iter()
+                .map(|extra| extra.as_str().filter(|extra| named(extra)))
+                .collect::<Option<Vec<&str>>>()
+                .ok_or_else(|| invalid("names an extra that is no name"))?,
+            Some(_) => return Err(invalid("names extras that are no list")),
+        };
+        let mut line = name.to_string();
+        if !extras.is_empty() {
+            line.push_str(&format!("[{}]", extras.join(",")));
+        }
+        if let Some(specifier) = text("specifier")? {
+            line.push_str(specifier);
+        }
+        if let Some(marker) = text("marker")? {
+            line.push_str(&format!(" ; {marker}"));
+        }
+        written.push(line);
+    }
+    written.sort();
+    written.dedup();
+    Ok(written)
+}
+
+/// Whether a name is one as Python's packaging writes one: letters,
+/// digits, `.`, `_` and `-`, begun and ended by a letter or a digit.
+fn named(name: &str) -> bool {
+    let edge = |c: u8| c.is_ascii_alphanumeric();
+    let bytes = name.as_bytes();
+    !bytes.is_empty()
+        && bytes.len() <= 128
+        && edge(bytes[0])
+        && edge(bytes[bytes.len() - 1])
+        && bytes
+            .iter()
+            .all(|c| edge(*c) || matches!(c, b'.' | b'_' | b'-'))
 }
 
 /// A package uv takes from a file beneath the workspace's root (`source =
@@ -287,16 +402,7 @@ fn wheel(
 /// Python's packaging writes a name, else by its place in the lock, so
 /// that a refusal never repeats what else a name holds.
 fn called(name: &str, index: usize) -> String {
-    let edge = |c: u8| c.is_ascii_alphanumeric();
-    let bytes = name.as_bytes();
-    let valid = !bytes.is_empty()
-        && bytes.len() <= 128
-        && edge(bytes[0])
-        && edge(bytes[bytes.len() - 1])
-        && bytes
-            .iter()
-            .all(|c| edge(*c) || matches!(c, b'.' | b'_' | b'-'));
-    if valid {
+    if named(name) {
         format!("package {name}")
     } else {
         format!("package {} of the lock", index + 1)

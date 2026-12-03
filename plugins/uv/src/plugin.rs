@@ -34,6 +34,7 @@ impl Plugin for UvPlugin {
             members,
             wheels,
             by_path,
+            constraints,
         }) = crate::lock::read(repo, root)?
         else {
             return Ok(Analysis::default());
@@ -115,6 +116,7 @@ impl Plugin for UvPlugin {
                 crate::actions::read(&present, &wheels, &members, &held.beyond),
                 &held.building,
                 &held.resolving,
+                &constraints,
                 by_path,
             ),
             ..Default::default()
@@ -355,6 +357,7 @@ mod tests {
                 "--generate-hashes",
                 "--no-header",
                 "--no-annotate",
+                "--",
                 "--",
                 "setuptools>=40.8.0"
             ]
@@ -822,8 +825,8 @@ wheels = [
 
     /// The resolve records what the projects uv builds are built with,
     /// which the fetch brings: each one's `[build-system].requires` and
-    /// what uv's settings add to them or hold them to, once each, ranges
-    /// as they are written. A `setup_requires`, which only a build
+    /// what uv's settings add to them, once each, ranges as they are
+    /// written, held to the build constraints the lock records. A `setup_requires`, which only a build
     /// reveals, is refused by name, in a `setup.py` or a `setup.cfg`, and
     /// so is a backend of the checkout's own (`backend-path`); the
     /// control: a `setup.py` that names none is built.
@@ -835,6 +838,13 @@ wheels = [
             .with(
                 "py/pyproject.toml",
                 format!("{ROOT}\n[tool.uv]\nbuild-constraint-dependencies = [\"hatchling<2\"]\n\n[tool.uv.extra-build-dependencies]\nlib = [\"hatchling>=1.27\"]\n"),
+            )
+            .with(
+                "py/uv.lock",
+                crate::lock::tests::LOCK.replace(
+                    "[manifest]\n",
+                    "[manifest]\nbuild-constraints = [{ name = \"hatchling\", specifier = \"<2\" }]\n",
+                ),
             );
         let project = &analyzed(files.clone(), &["py"]).projects()[0];
         let arguments = &named(&project.actions, "fetch/build")
@@ -847,7 +857,12 @@ wheels = [
         let given = arguments.iter().position(|a| a == "--").unwrap();
         assert_eq!(
             arguments[given + 1..],
-            ["hatch-fancy-pypi-readme", "hatchling<2", "hatchling>=1.27"]
+            [
+                "hatchling<2",
+                "--",
+                "hatch-fancy-pypi-readme",
+                "hatchling>=1.27"
+            ]
         );
         // What is no requirement, which the resolve would read as an
         // option of its file or as more than one line, is refused by
@@ -984,7 +999,18 @@ wheels = [
     /// A workspace whose root names an `other` project beside `lib`, each
     /// built, `other` by `requires` and holding `more` beside them.
     fn two_built(requires: &str, more: &str) -> Files {
+        constrained(requires, more, "")
+    }
+
+    /// `two_built`, of a lock that records the build constraints written
+    /// (`[manifest] build-constraints`), as uv writes them.
+    fn constrained(requires: &str, more: &str, constraints: &str) -> Files {
+        let recorded = match constraints {
+            "" => String::new(),
+            constraints => format!("build-constraints = [{constraints}]\n"),
+        };
         let lock = crate::lock::tests::LOCK
+            .replace("[manifest]\n", &format!("[manifest]\n{recorded}"))
             .replace("    \"lib\",\n]", "    \"lib\",\n    \"other\",\n]")
             .replace(
                 "source = { editable = \"packages/lib\" }\n",
@@ -998,16 +1024,206 @@ wheels = [
 
     /// The requirements the resolve is given, each project's apart.
     fn resolved(files: Files) -> Vec<Vec<String>> {
+        given(files).1
+    }
+
+    /// The build constraints the resolve is given, and the requirements,
+    /// each project's apart.
+    fn given(files: Files) -> (Vec<String>, Vec<Vec<String>>) {
         let projects = analyzed(files, &["py"]).projects();
         let resolve = named(&projects[0].actions, "fetch/build");
         // Its command is all it reads: no file of the repository.
         assert!(sources(resolve).is_empty(), "{:?}", resolve.inputs);
         let arguments = &resolve.command.as_ref().unwrap().arguments;
         let given = arguments.iter().position(|a| a == "--").unwrap();
-        arguments[given + 1..]
+        let mut groups = arguments[given + 1..]
             .split(|a| a == "--")
-            .map(<[String]>::to_vec)
-            .collect()
+            .map(<[String]>::to_vec);
+        let constraints = groups.next().unwrap();
+        (constraints, groups.collect())
+    }
+
+    /// Every build is held to the build constraints where `uv sync` takes
+    /// them, the lock (`[manifest] build-constraints`), which uv records
+    /// of the root's manifest whether a uv.toml is there or not; given to
+    /// the resolve as constraints, and no requirement, so that one of a
+    /// package no build requires is neither resolved nor fetched. A
+    /// member's `build-constraint-dependencies` and a uv.toml's, which uv
+    /// records nowhere and holds no build to, hold none; the control: the
+    /// same constraint the lock records holds each.
+    #[test]
+    fn the_builds_are_held_to_the_build_constraints_the_lock_records() {
+        let recorded = constrained(
+            "[\"hatchling\"]",
+            "",
+            "{ name = \"hatchling\", specifier = \"<1.20\" }, { name = \"cffi\", specifier = \"<2\" }",
+        )
+        .with("py/uv.toml", "# settings of uv\n");
+        assert_eq!(
+            given(recorded),
+            (
+                vec!["cffi<2".to_string(), "hatchling<1.20".to_string()],
+                vec![
+                    vec!["hatchling".to_string()],
+                    vec!["setuptools>=40.8.0".to_string()]
+                ]
+            )
+        );
+        let unrecorded = two_built(
+            "[\"hatchling\"]",
+            "\n[tool.uv]\nbuild-constraint-dependencies = [\"setuptools<60\"]\n",
+        )
+        .with(
+            "py/uv.toml",
+            "build-constraint-dependencies = [\"setuptools<60\"]\n",
+        );
+        assert_eq!(
+            given(unrecorded),
+            (
+                vec![],
+                vec![
+                    vec!["hatchling".to_string()],
+                    vec!["setuptools>=40.8.0".to_string()]
+                ]
+            )
+        );
+        let marked = constrained(
+            "[\"hatchling\"]",
+            "",
+            "{ name = \"setuptools\", extras = [\"core\"], specifier = \"<60\", marker = \"python_full_version >= '3.12'\" }",
+        );
+        assert_eq!(
+            given(marked).0,
+            ["setuptools[core]<60 ; python_full_version >= '3.12'"]
+        );
+    }
+
+    /// A build constraint the lock records with hashes, or of a source
+    /// other than PyPI, is refused by name, each saying which; the
+    /// control: the same constraint by its version alone is resolved. One
+    /// uv does not write is refused as such, and nothing of what it holds
+    /// is repeated.
+    #[test]
+    fn a_build_constraint_the_resolve_cannot_hold_is_refused() {
+        let hashed = analyzed(
+            constrained(
+                "[\"hatchling\"]",
+                "",
+                "{ name = \"hatchling\", specifier = \"==1.19.1\", hashes = [\"sha256:0000000000000000000000000000000000000000000000000000000000000000\"] }",
+            ),
+            &["py"],
+        )
+        .refused("resolution-not-served");
+        assert!(hashed.message.contains("hashes"), "{hashed:?}");
+        let indexed = analyzed(
+            constrained(
+                "[\"hatchling\"]",
+                "",
+                "{ name = \"hatchling\", index = \"https://example.invalid/simple\" }",
+            ),
+            &["py"],
+        )
+        .refused("resolution-not-served");
+        assert!(!indexed.message.contains("example"), "{indexed:?}");
+        assert!(!indexed.message.contains("hashes"), "{indexed:?}");
+        analyzed(
+            constrained(
+                "[\"hatchling\"]",
+                "",
+                "{ name = \"hatchling\", specifier = \"==1.19.1\" }",
+            ),
+            &["py"],
+        )
+        .answered();
+        for written in [
+            "{ name = \"hatchling\", specifier = \"<2\\n--index-url=https://example.invalid\" }",
+            "{ name = \"--index-url\" }",
+            "\"hatchling<2\"",
+        ] {
+            let refused = analyzed(constrained("[\"hatchling\"]", "", written), &["py"])
+                .refused("invalid-lock");
+            assert!(!refused.message.contains("example"), "{refused:?}");
+        }
+    }
+
+    /// A build requirement uv takes from a path is built by the install
+    /// where the lock holds uv builds a project from that directory, as one
+    /// of a source of `workspace = true` is, and is no requirement of the
+    /// resolve; a path is read from the directory of the manifest whose
+    /// source names it. One of a path the lock holds no project of, or of a
+    /// file, is refused by name.
+    #[test]
+    fn a_build_requirement_from_a_project_the_lock_builds_is_no_requirement() {
+        for (requires, more, root) in [
+            (
+                "[\"hatchling\", \"lib\"]",
+                "\n[tool.uv.sources]\nlib = { path = \"../lib\" }\n",
+                ROOT.to_string(),
+            ),
+            (
+                "[\"hatchling\", \"lib\"]",
+                "",
+                ROOT.replace(
+                    "lib = { workspace = true }",
+                    "lib = { path = \"packages/lib\" }",
+                ),
+            ),
+        ] {
+            assert_eq!(
+                resolved(two_built(requires, more).with("py/pyproject.toml", root)),
+                [vec!["hatchling"], vec!["setuptools>=40.8.0"]]
+            );
+        }
+        for path in [
+            "../near",
+            "../lib/dist/lib-0.1.0-py3-none-any.whl",
+            "../../../lib",
+        ] {
+            analyzed(
+                two_built(
+                    "[\"hatchling\", \"lib\"]",
+                    &format!("\n[tool.uv.sources]\nlib = {{ path = \"{path}\" }}\n"),
+                ),
+                &["py"],
+            )
+            .refused("resolution-not-served");
+        }
+    }
+
+    /// What uv's settings add to a build's requirements is the root's
+    /// alone, as uv reads its settings: a member's
+    /// `extra-build-dependencies` adds nothing; the control: the root's
+    /// adds what it names.
+    #[test]
+    fn what_a_build_requires_is_added_by_the_roots_settings_alone() {
+        let added = "\n[tool.uv.extra-build-dependencies]\nother = [\"cffi\"]\n";
+        assert_eq!(
+            resolved(two_built("[\"hatchling\"]", added)),
+            [vec!["hatchling"], vec!["setuptools>=40.8.0"]]
+        );
+        assert_eq!(
+            resolved(
+                two_built("[\"hatchling\"]", "")
+                    .with("py/pyproject.toml", format!("{ROOT}\n[tool.uv]{added}"))
+            ),
+            [vec!["cffi", "hatchling"], vec!["setuptools>=40.8.0"]]
+        );
+    }
+
+    /// A name is matched as PEP 503 normalizes it, a run of `-`, `_` and
+    /// `.` one `-`: a package `dependency-metadata` describes that a build
+    /// requires, written otherwise, is refused all the same; the control:
+    /// one no build requires is resolved.
+    #[test]
+    fn a_name_is_matched_as_pep_503_normalizes_it() {
+        let described = |name: &str| {
+            two_built("[\"hatchling\", \"zope__interface\"]", "").with(
+                "py/pyproject.toml",
+                format!("{ROOT}\n[[tool.uv.dependency-metadata]]\nname = \"{name}\"\nversion = \"1.0\"\n"),
+            )
+        };
+        analyzed(described("Zope.Interface"), &["py"]).refused("settings-not-served");
+        analyzed(described("zope-interfaces"), &["py"]).answered();
     }
 
     /// The resolve reads no file: its command says all it resolves. Each

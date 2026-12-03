@@ -74,14 +74,21 @@ with hashes (`uv pip compile --generate-hashes`), each project's apart, as
 uv gives each project a build environment of its own, and projects built
 with the same once: each built project's `[build-system].requires`
 (setuptools, as PEP 517 says, where it names none), what
-`extra-build-dependencies` adds to it, and what
-`build-constraint-dependencies` holds every build to, a range as it is
-written, at the newest version each allows when it is resolved, as uv
-resolves them for a developer. A build requirement uv takes from a
-project of the workspace it builds (a source of `workspace = true`) is
-built by the install, with that project's own build requirements, which
-are resolved as its own; one uv would take from a path, or from a project
-it does not build, is refused (`resolution-not-served`), and so is a
+`extra-build-dependencies` adds to it, of the root's settings alone, as
+uv reads them, a range as it is written, at the newest version each
+allows when it is resolved, as uv resolves them for a developer. Each is
+held to the build constraints where `uv sync` takes them: the lock's
+`[manifest] build-constraints`, which uv records of the root's
+`build-constraint-dependencies`, whether a uv.toml is there or not, and
+of nothing a member or a uv.toml says. They are given to `uv pip compile`
+as constraints (`--constraints`), and no requirement, so that one of a
+package no build requires is neither resolved nor fetched. A build
+requirement uv takes from a project it builds, of the workspace (a source
+of `workspace = true`) or of a directory a path names that the lock holds
+uv builds, is built by the install, with that project's own build
+requirements, which are resolved as its own; one uv would take from
+another path, or from a project it does not build, is refused
+(`resolution-not-served`), and so is a
 package `dependency-metadata` describes that a build requires by name
 (`settings-not-served`), since the resolve is not given what it says.
 Where nothing is built with anything of PyPI, nothing is resolved. The
@@ -160,9 +167,10 @@ source that names an index (`registry-not-served`); a package of git, an
 address, a file beyond the workspace's root, or an sdist the workspace
 holds, which uv would build as it fetches, with the network, by a
 backend only its archive names; a source of git or an address, a build requirement of
-an address (`name @ url`, in `[build-system]`,
-`build-constraint-dependencies` or `extra-build-dependencies`) and a
-project beyond the workspace's root (`resolution-not-served`); a file a
+an address (`name @ url`, in `[build-system]` or
+`extra-build-dependencies`), a build constraint the lock records of a
+source other than PyPI or with hashes, to which the record is not held,
+and a project beyond the workspace's root (`resolution-not-served`); a file a
 built project names beyond the workspace's root
 (`files-beyond-workspace-not-served`); and a version a build backend
 reads from version control (`setuptools-scm`, `hatch-vcs` and their
@@ -185,7 +193,8 @@ is installed or run. A setting the plugin does not know is let
 through: refusing every one would refuse what uv serves. A
 lock of another version than 1, a package with no source, an archive
 with no address or no sha256, and a file of the workspace's locked as
-other than one wheel with its sha256 are refused as `invalid-lock`; an unpinned
+other than one wheel with its sha256, and a build constraint uv would not
+write, are refused as `invalid-lock`; an unpinned
 uv or Python as `unpinned-tool`. Where the workspace depends by path on
 a project that is no member of it, a uv older than 0.8.14, which has no
 `--no-install-local`, a pre-release of 0.8.14 among them, is refused as
@@ -199,11 +208,17 @@ where what is resolved changed or the grid no longer keeps it, and one
 that names a version yanked since fails the offline install, which takes
 no yanked version, until it is: to resolve it again, change what it
 resolves, a build requirement (`hatchling>=1.27` for `hatchling`) or a
-setting it is given (`exclude-newer`); a constraint of
-`build-constraint-dependencies` is resolved as a requirement of each
-project's build, and fetched where no build needs it; a package
+setting it is given (`exclude-newer`); a package
 `dependency-metadata` describes that a build requires through another is
-resolved as the index says; a backend whose wheel build asks for more than its
+resolved as the index says; a source uv takes only for an extra, a
+group or a marker (`extra`, `group`, `marker`) is taken for every build
+requirement of its name, and a list of sources that are not all of the
+workspace, or all of none, is refused; a build requirement of a project
+uv builds, taken with extras (`lib[fast]`), is resolved without what
+those extras require; and a build requirement of a project of the
+workspace uv does not build (a virtual one) is refused: each fails the
+build, or the offline install, where uv would build, and none builds
+with what uv would not; a backend whose wheel build asks for more than its
 static requirements (scikit-build-core's cmake or ninja where the
 worker has none, setuptools older than 70.1, which asks for `wheel`)
 fails the offline install, naming what is not in the cache.
