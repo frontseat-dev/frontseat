@@ -33,14 +33,14 @@ spec:
 	if c.daemon.Busy() {
 		t.Fatal("the control: a daemon asked for nothing has something in hand")
 	}
-	run := create(t, c.runs)
+	run := create(t, c.builds)
 	if !c.daemon.Busy() {
 		t.Error("a daemon with a build that has not ended has nothing in hand")
 	}
-	if _, err := c.runs.CancelBuild(context.Background(), &buildv1.CancelBuildRequest{BuildId: run.GetId()}); err != nil {
+	if _, err := c.builds.CancelBuild(context.Background(), &buildv1.CancelBuildRequest{BuildId: run.GetId()}); err != nil {
 		t.Fatal(err)
 	}
-	wait(t, c.runs, run.GetId())
+	wait(t, c.builds, run.GetId())
 	for begun := time.Now(); c.daemon.Busy(); time.Sleep(5 * time.Millisecond) {
 		if time.Since(begun) > 30*time.Second {
 			t.Fatal("thirty seconds after its build ended the daemon still has it in hand")

@@ -14,7 +14,7 @@ import (
 // daemon runs.
 type runService struct {
 	buildv1alpha1connect.UnimplementedRunServiceHandler
-	programs *runs
+	runs *runs
 	// asked are the runs each request id made.
 	asked requests
 }
@@ -30,17 +30,17 @@ func (s *runService) CreateRun(ctx context.Context, request *buildv1.CreateRunRe
 	if err != nil {
 		return nil, refuse(connect.CodeInvalidArgument, "PROFILE_UNKNOWN", err.Error())
 	}
-	find := func(id string) (*programRun, bool) {
-		r, err := s.programs.get(id)
+	find := func(id string) (*run, bool) {
+		r, err := s.runs.get(id)
 		return r, err == nil
 	}
 	// A run asked for again is the one its request made, whatever the
 	// directory is now: only one made is held to it.
-	made, err := once(&s.asked, request.GetRequestId(), find, func() (*programRun, string, error) {
-		if _, _, err := sourceOf(s.programs.builds.workspace, nil); err != nil {
+	made, err := once(&s.asked, request.GetRequestId(), find, func() (*run, string, error) {
+		if _, _, err := sourceOf(s.runs.builds.workspace, nil); err != nil {
 			return nil, "", refuse(connect.CodeFailedPrecondition, "WORKSPACE_NOT_READY", err.Error())
 		}
-		made, err := s.programs.create(ctx, profile, request)
+		made, err := s.runs.create(ctx, profile, request)
 		switch {
 		case errors.Is(err, errStopped):
 			return nil, "", refuse(connect.CodeUnavailable, "DAEMON_ENDING", "the daemon is ending, and runs nothing")
@@ -57,8 +57,8 @@ func (s *runService) CreateRun(ctx context.Context, request *buildv1.CreateRunRe
 	return &buildv1.CreateRunResponse{Run: made.snapshot()}, nil
 }
 
-func (s *runService) find(id string) (*programRun, error) {
-	found, err := s.programs.get(id)
+func (s *runService) find(id string) (*run, error) {
+	found, err := s.runs.get(id)
 	if err != nil {
 		return nil, refuse(connect.CodeNotFound, "RUN_NOT_FOUND", "no run has the id asked for")
 	}
@@ -76,7 +76,7 @@ func (s *runService) DescribeRun(_ context.Context, request *buildv1.DescribeRun
 
 // ListRuns returns the runs the daemon remembers, newest first.
 func (s *runService) ListRuns(_ context.Context, request *buildv1.ListRunsRequest) (*buildv1.ListRunsResponse, error) {
-	listed, next, err := paged(s.programs.list(), request.GetPageSize(), request.GetPageToken())
+	listed, next, err := paged(s.runs.list(), request.GetPageSize(), request.GetPageToken())
 	if err != nil {
 		return nil, err
 	}

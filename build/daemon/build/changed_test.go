@@ -29,7 +29,7 @@ func waited(t *testing.T, c clients, id string, within time.Duration) ([]string,
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), within)
 	defer cancel()
-	said, err := c.runs.WaitSourceChanged(ctx, &buildv1.WaitSourceChangedRequest{BuildId: id})
+	said, err := c.builds.WaitSourceChanged(ctx, &buildv1.WaitSourceChangedRequest{BuildId: id})
 	return said.GetSourceChanged().GetPaths(), err
 }
 
@@ -55,8 +55,8 @@ func built(t *testing.T, workspace string, config configuration, plugins func() 
 	}
 	config.Workspace, config.Mounted, config.Executor = workspace, true, scripted{}
 	c := serveWith(t, config, loaded)
-	c.daemon.runs.every = time.Millisecond
-	return c, wait(t, c.runs, create(t, c.runs).GetId())
+	c.daemon.builds.every = time.Millisecond
+	return c, wait(t, c.builds, create(t, c.builds).GetId())
 }
 
 // beside is files looked at beside a build at a time, and then read,
@@ -169,8 +169,8 @@ func TestAWaitNamesWhatTheBuildListedAndWhatItIsMadeOf(t *testing.T) {
 // goes on.
 func TestAWaitReturnsOnceItsCallerGivesUp(t *testing.T) {
 	c, build := built(t, oneModule(t), configuration{}, goAndCatalog)
-	c.daemon.runs.every = time.Hour
-	service := &buildService{runs: c.daemon.runs}
+	c.daemon.builds.every = time.Hour
+	service := &buildService{builds: c.daemon.builds}
 	for name, after := range map[string]time.Duration{"given up on": 50 * time.Millisecond, "the control, not given up on": time.Hour} {
 		ctx, cancel := context.WithCancel(t.Context())
 		time.AfterFunc(after, cancel)
@@ -204,7 +204,7 @@ func TestAWaitOfABuildWhoseReadIsNotKeptIsRefusedByName(t *testing.T) {
 	c, first := built(t, workspace, config, goAndCatalog)
 	var newest *buildv1.Build
 	for range readKept {
-		newest = wait(t, c.runs, create(t, c.runs).GetId())
+		newest = wait(t, c.builds, create(t, c.builds).GetId())
 	}
 	for name, tc := range map[string]struct {
 		id     string
@@ -313,7 +313,7 @@ func serveHeld(t *testing.T, workspace string, executor scripted) clients {
 		t.Fatal(err)
 	}
 	c := serveWith(t, configuration{Workspace: workspace, Executor: executor}, plugins)
-	c.daemon.runs.every = time.Millisecond
+	c.daemon.builds.every = time.Millisecond
 	return c
 }
 
@@ -341,11 +341,11 @@ func TestAManifestWrittenAsABuildBeganIsReadAgainAndNotAnsweredByTheWait(t *test
 		t.Fatal(err)
 	}
 	c := serveWith(t, configuration{Workspace: workspace, Executor: scripted{}, Now: func() time.Time { return info.ModTime() }}, plugins)
-	c.daemon.runs.every = time.Millisecond
-	build := wait(t, c.runs, create(t, c.runs).GetId())
-	c.daemon.runs.mu.Lock()
-	ran := c.daemon.runs.byID[build.GetId()]
-	c.daemon.runs.mu.Unlock()
+	c.daemon.builds.every = time.Millisecond
+	build := wait(t, c.builds, create(t, c.builds).GetId())
+	c.daemon.builds.mu.Lock()
+	ran := c.daemon.builds.byID[build.GetId()]
+	c.daemon.builds.mu.Unlock()
 	if looks := ran.readLooks(nil); looks == nil || looks.Settled() {
 		t.Fatal("the manifest, looked at the moment it was written, is not doubted")
 	}
@@ -378,7 +378,7 @@ func TestABuildThatCouldNotListARepositoryIsWaitedOnPatiently(t *testing.T) {
 	c := serveHeld(t, workspace, scripted{})
 	failed := func() string {
 		t.Helper()
-		build := wait(t, c.runs, create(t, c.runs).GetId())
+		build := wait(t, c.builds, create(t, c.builds).GetId())
 		if build.GetState() != buildv1.Build_STATE_FAILED {
 			t.Fatalf("a build of a repository that cannot be listed ended %v", build.GetState())
 		}
@@ -410,8 +410,8 @@ func TestAWaitAnswersOnlyOnceTheBuildHasEnded(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := serveWith(t, configuration{Workspace: workspace, Mounted: true, Executor: scripted{gate: gate, reached: reached}}, plugins)
-	c.daemon.runs.every = time.Millisecond
-	id := create(t, c.runs).GetId()
+	c.daemon.builds.every = time.Millisecond
+	id := create(t, c.builds).GetId()
 	// An action of the build waits at the gate: the build has listed
 	// what it reads.
 	<-reached
@@ -434,7 +434,7 @@ func TestAWaitAnswersOnlyOnceTheBuildHasEnded(t *testing.T) {
 	got := <-answered
 	// Answered only once the build had ended: described after the
 	// answer, and before anything is waited for, it has.
-	described, err := c.runs.DescribeBuild(t.Context(), &buildv1.DescribeBuildRequest{BuildId: id})
+	described, err := c.builds.DescribeBuild(t.Context(), &buildv1.DescribeBuildRequest{BuildId: id})
 	if err != nil {
 		t.Fatal(err)
 	}

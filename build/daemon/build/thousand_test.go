@@ -62,10 +62,10 @@ func daemonOver(b testing.TB, workspace string) (clients, *tracetest.SpanRecorde
 	return serveAs(b, configuration{Workspace: workspace, Mounted: true, Executor: asking{edited: &sync.Once{}}, Telemetry: traceSignals(b, provider)}), recorder
 }
 
-// build builds the workspace and holds the run to having passed.
-func build(b testing.TB, c clients) {
+// buildPassing builds the workspace and holds the run to having passed.
+func buildPassing(b testing.TB, c clients) {
 	b.Helper()
-	run := wait(b, c.runs, create(b, c.runs).GetId())
+	run := wait(b, c.builds, create(b, c.builds).GetId())
 	if run.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS {
 		b.Fatalf("the run ended %v %s: %s", run.GetState(), run.GetExitCode(), run.GetFailure())
 	}
@@ -95,7 +95,7 @@ func BenchmarkAThousandModulesFirst(b *testing.B) {
 		c, recorder = daemonOver(b, workspace)
 		from = len(recorder.Ended())
 		b.StartTimer()
-		build(b, c)
+		buildPassing(b, c)
 	}
 	// The last daemon's run stands for each.
 	report(b, recorder, from, 1)
@@ -105,10 +105,10 @@ func BenchmarkAThousandModulesFirst(b *testing.B) {
 // since the build before.
 func BenchmarkAThousandModulesUnchanged(b *testing.B) {
 	c, recorder := daemonOver(b, thousand(b))
-	build(b, c)
+	buildPassing(b, c)
 	from := len(recorder.Ended())
 	for b.Loop() {
-		build(b, c)
+		buildPassing(b, c)
 	}
 	report(b, recorder, from, b.N)
 }
@@ -118,7 +118,7 @@ func BenchmarkAThousandModulesUnchanged(b *testing.B) {
 func BenchmarkAThousandModulesOneFileChanged(b *testing.B) {
 	workspace := thousand(b)
 	c, recorder := daemonOver(b, workspace)
-	build(b, c)
+	buildPassing(b, c)
 	from := len(recorder.Ended())
 	edit := 0
 	for b.Loop() {
@@ -126,7 +126,7 @@ func BenchmarkAThousandModulesOneFileChanged(b *testing.B) {
 		edit++
 		write(b, workspace, "m0500/word.go", fmt.Sprintf("package main\n\nfunc word() string { return \"edit %d\" }\n", edit))
 		b.StartTimer()
-		build(b, c)
+		buildPassing(b, c)
 	}
 	report(b, recorder, from, b.N)
 }
@@ -206,10 +206,10 @@ func BenchmarkAThousandEntitiesUnchanged(b *testing.B) {
 		b.Fatal(err)
 	}
 	c, recorder := daemonOver(b, workspace)
-	build(b, c)
+	buildPassing(b, c)
 	from := len(recorder.Ended())
 	for b.Loop() {
-		build(b, c)
+		buildPassing(b, c)
 	}
 	report(b, recorder, from, b.N)
 }

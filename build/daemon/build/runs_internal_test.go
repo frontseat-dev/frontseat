@@ -10,8 +10,8 @@ import (
 	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
 )
 
-func aRun() *programRun {
-	return &programRun{changed: make(chan struct{}), stop: make(chan struct{}), lasting: lasting[*buildv1.Run]{ended: make(chan struct{}), state: &buildv1.Run{}}}
+func aRun() *run {
+	return &run{changed: make(chan struct{}), stop: make(chan struct{}), lasting: lasting[*buildv1.Run]{ended: make(chan struct{}), state: &buildv1.Run{}}}
 }
 
 // What a program printed is kept by its newest lines, each by its place
@@ -119,7 +119,7 @@ func TestADaemonHasOnlySoManyRunsAtOnce(t *testing.T) {
 // at once: whoever made it follows the build without asking again.
 func TestARunIsMadeWithItsBuild(t *testing.T) {
 	c := serve(t, printing(), oneModule(t), true)
-	rs := c.daemon.programs
+	rs := c.daemon.runs
 	made, err := rs.create(t.Context(), typev1.Profile_PROFILE_DEVELOPMENT, &buildv1.CreateRunRequest{Target: "//hello:go.run/none"})
 	if err != nil {
 		t.Fatal(err)
@@ -141,7 +141,7 @@ func TestARunIsMadeWithItsBuild(t *testing.T) {
 func TestCancellingARunReturnsAtOnceAndWaitFollows(t *testing.T) {
 	going := aRun()
 	going.state.Id, going.state.State = "run_0123456789ab", buildv1.Run_STATE_RUNNING
-	s := &runService{programs: &runs{made: []*programRun{going}}}
+	s := &runService{runs: &runs{made: []*run{going}}}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 

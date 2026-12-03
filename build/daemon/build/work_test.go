@@ -21,13 +21,13 @@ func TestADaemonClearsTheWorkOfTheDaemonBefore(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(config.Builds, "work", "tools", "stale")); !os.IsNotExist(err) {
 		t.Fatalf("the work of the daemon before is still there: %v", err)
 	}
-	run := wait(t, first.runs, create(t, first.runs).GetId())
+	run := wait(t, first.builds, create(t, first.builds).GetId())
 	first.daemon.Close()
 	if _, err := os.Stat(filepath.Join(config.Builds, "work")); !os.IsNotExist(err) {
 		t.Fatalf("a daemon that stopped left its work: %v", err)
 	}
 	second := serveAs(t, config)
-	if _, err := second.runs.DescribeBuild(t.Context(), &buildv1.DescribeBuildRequest{BuildId: run.GetId()}); err != nil {
+	if _, err := second.builds.DescribeBuild(t.Context(), &buildv1.DescribeBuildRequest{BuildId: run.GetId()}); err != nil {
 		t.Fatalf("the run beside the work was not kept: %v", err)
 	}
 }

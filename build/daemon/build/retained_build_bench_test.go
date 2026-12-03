@@ -30,11 +30,11 @@ func groupedModules(b testing.TB) (string, []string) {
 	return workspace, names
 }
 
-// BenchmarkRetainedRunAPI measures complete warm run requests through
+// BenchmarkRetainedBuildAPI measures complete warm build requests through
 // Connect: creation, waiting for completion, and reading the projected
 // action results. The workspace has 100 Go modules, with each group of
 // ten requiring its first module as source.
-func BenchmarkRetainedRunAPI(b *testing.B) {
+func BenchmarkRetainedBuildAPI(b *testing.B) {
 	for _, scenario := range []struct {
 		name, target string
 		compiles     int
@@ -52,15 +52,15 @@ func BenchmarkRetainedRunAPI(b *testing.B) {
 				request.Targets = []string{scenario.target}
 			}
 			run := func() error {
-				created, err := clients.runs.CreateBuild(ctx, request)
+				created, err := clients.builds.CreateBuild(ctx, request)
 				if err != nil {
 					return fmt.Errorf("CreateBuild: %w", err)
 				}
-				finished := wait(b, clients.runs, created.GetBuild().GetId())
+				finished := wait(b, clients.builds, created.GetBuild().GetId())
 				if finished.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS {
 					return fmt.Errorf("run ended %s: %s", finished.GetExitCode(), finished.GetFailure())
 				}
-				listed, err := clients.runs.ListBuildActions(ctx, &buildv1.ListBuildActionsRequest{BuildId: finished.GetId()})
+				listed, err := clients.builds.ListBuildActions(ctx, &buildv1.ListBuildActionsRequest{BuildId: finished.GetId()})
 				if err != nil {
 					return fmt.Errorf("ListBuildActions: %w", err)
 				}

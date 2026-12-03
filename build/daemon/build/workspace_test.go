@@ -22,9 +22,9 @@ import (
 // planned returns the labels a build of a daemon's directory plans.
 func planned(t *testing.T, c clients) string {
 	t.Helper()
-	run := create(t, c.runs)
+	run := create(t, c.builds)
 	var labels []string
-	for _, e := range events(t, c.runs, run.GetId(), 0) {
+	for _, e := range events(t, c.builds, run.GetId(), 0) {
 		for _, a := range e.GetPlanned().GetActions() {
 			labels = append(labels, a.GetLabel())
 		}
@@ -74,7 +74,7 @@ func TestADirectoryOfEntitiesInSeveralRepositoriesBuildsOnTheGrid(t *testing.T) 
 	ended := ranGateway(t, c, forge)
 
 	if ended.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS || ended.GetCounts().GetPassed() != 6 {
-		actions, _ := c.runs.ListBuildActions(context.Background(), &buildv1.ListBuildActionsRequest{BuildId: ended.GetId()})
+		actions, _ := c.builds.ListBuildActions(context.Background(), &buildv1.ListBuildActionsRequest{BuildId: ended.GetId()})
 		t.Fatalf("the run ended %s (%s) with %d passed, want SUCCESS and 6: %v", ended.GetExitCode(), ended.GetFailure(), ended.GetCounts().GetPassed(), actions.GetActions())
 	}
 }

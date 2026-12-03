@@ -13,8 +13,8 @@ import (
 func TestAClientReadsEveryLineAnActionPrinted(t *testing.T) {
 	printed := strings.Repeat("0123456789\n", 20_000)
 	c := serve(t, answering{as: func(r *exec.Result) { r.Stdout, r.Stderr = []byte(printed), []byte("wrong\n") }}, oneModule(t), true)
-	run := wait(t, c.runs, create(t, c.runs).GetId())
-	lines, err := logsOf(c.runs, run.GetId(), "//hello:go.lint")
+	run := wait(t, c.builds, create(t, c.builds).GetId())
+	lines, err := logsOf(c.builds, run.GetId(), "//hello:go.lint")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,8 +31,8 @@ func TestAClientReadsEveryLineAnActionPrinted(t *testing.T) {
 func lintPrinted(t *testing.T, stdout string) ([]*typev1.LogLine, error) {
 	t.Helper()
 	c := serve(t, answering{as: func(r *exec.Result) { r.Stdout = []byte(stdout) }}, oneModule(t), true)
-	run := wait(t, c.runs, create(t, c.runs).GetId())
-	return logsOf(c.runs, run.GetId(), "//hello:go.lint")
+	run := wait(t, c.builds, create(t, c.builds).GetId())
+	return logsOf(c.builds, run.GetId(), "//hello:go.lint")
 }
 
 // What an action printed that is no text is read all the same, each

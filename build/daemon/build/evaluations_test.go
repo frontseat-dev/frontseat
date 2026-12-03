@@ -166,11 +166,11 @@ func evaluatingCheckout(t *testing.T, files map[string]string, commit bool, grid
 // builtOf builds what targets point at, and returns the build as it ended.
 func builtOf(t *testing.T, c clients, targets ...string) *buildv1.Build {
 	t.Helper()
-	created, err := c.runs.CreateBuild(t.Context(), &buildv1.CreateBuildRequest{Targets: targets})
+	created, err := c.builds.CreateBuild(t.Context(), &buildv1.CreateBuildRequest{Targets: targets})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return wait(t, c.runs, created.GetBuild().GetId())
+	return wait(t, c.builds, created.GetBuild().GetId())
 }
 
 // The daemon tells every plugin the one root every action of its grid
@@ -223,8 +223,8 @@ func TestAnEvaluationIsGivenTheRepositoryAsEveryActionSeesIt(t *testing.T) {
 			grid := &evaluatingGrid{}
 			daemon := evaluatingCheckout(t, files, commit, grid)
 			// What a developer's own build left, after the commit.
-			write(t, daemon.daemon.runs.workspace.Root(), "app/out/stale.txt", "stale\n")
-			write(t, daemon.daemon.runs.workspace.Root(), "scratch/notes.txt", "untracked\n")
+			write(t, daemon.daemon.builds.workspace.Root(), "app/out/stale.txt", "stale\n")
+			write(t, daemon.daemon.builds.workspace.Root(), "scratch/notes.txt", "untracked\n")
 			if ended := builtOf(t, daemon, "app/"); ended.GetExitCode() != exitSuccess {
 				t.Fatalf("the build ended %s: %s", ended.GetExitCode(), ended.GetFailure())
 			}

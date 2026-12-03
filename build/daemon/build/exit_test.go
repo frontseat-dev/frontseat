@@ -21,7 +21,7 @@ func TestATestThatWasNeverRunIsABuildThatFailed(t *testing.T) {
 		"it ran":       {buildv1.Provenance_PROVENANCE_EXECUTED, exitTestsFailed},
 		"it never ran": {buildv1.Provenance_PROVENANCE_UNSPECIFIED, exitBuildFailure},
 	} {
-		r := &run{tests: map[string]bool{label: true}, results: map[string]*buildv1.ActionResult{label: {Label: label, Outcome: buildv1.Outcome_OUTCOME_FAILED, Provenance: c.provenance}}}
+		r := &build{tests: map[string]bool{label: true}, results: map[string]*buildv1.ActionResult{label: {Label: label, Outcome: buildv1.Outcome_OUTCOME_FAILED, Provenance: c.provenance}}}
 		if got := r.exitCode(); got != c.want {
 			t.Errorf("%s: %s, want %s", name, got, c.want)
 		}
@@ -46,7 +46,7 @@ func TestARunOfTestsWhoseEveryTestWasIdleFoundNoTests(t *testing.T) {
 		"one failed":                {true, ended(buildv1.Outcome_OUTCOME_FAILED), exitTestsFailed},
 		"no run of tests, all idle": {false, ended(buildv1.Outcome_OUTCOME_IDLE), exitSuccess},
 	} {
-		r := &run{testsOnly: c.testsOnly, tests: map[string]bool{idle: true, other: true}, results: map[string]*buildv1.ActionResult{
+		r := &build{testsOnly: c.testsOnly, tests: map[string]bool{idle: true, other: true}, results: map[string]*buildv1.ActionResult{
 			idle:  {Label: idle, Outcome: buildv1.Outcome_OUTCOME_IDLE, Provenance: buildv1.Provenance_PROVENANCE_EXECUTED},
 			other: c.other,
 		}}
@@ -84,7 +84,7 @@ func TestATestItsPluginRefusesIsABuildThatFailed(t *testing.T) {
 		"refused":     {true, buildv1.Provenance_PROVENANCE_DAEMON, exitBuildFailure},
 		"the control": {false, buildv1.Provenance_PROVENANCE_EXECUTED, exitTestsFailed},
 	} {
-		r := &run{changed: make(chan struct{}), record: kept{}, state: &buildv1.Build{Counts: &buildv1.Counts{}}, tests: map[string]bool{}, results: map[string]*buildv1.ActionResult{}}
+		r := &build{changed: make(chan struct{}), record: kept{}, state: &buildv1.Build{Counts: &buildv1.Counts{}}, tests: map[string]bool{}, results: map[string]*buildv1.ActionResult{}}
 		action := test(c.refused)
 		r.planned([]plan.Action{action}, []plan.Action{action})
 		label := action.Label.String()

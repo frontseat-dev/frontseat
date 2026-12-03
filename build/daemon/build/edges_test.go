@@ -23,7 +23,7 @@ func TestAWorkspaceGivenThroughALinkIsBuilt(t *testing.T) {
 			}
 			c := serveAs(t, configuration{Workspace: workspace, Mounted: true, Executor: scripted{}})
 
-			run := wait(t, c.runs, create(t, c.runs).GetId())
+			run := wait(t, c.builds, create(t, c.builds).GetId())
 
 			if ran := len(actions(t, c, run)); ran == 0 {
 				t.Errorf("the run ended %s (%q) with %d actions; want the module's actions", run.GetExitCode(), run.GetFailure(), ran)

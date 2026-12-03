@@ -63,19 +63,19 @@ type told struct {
 func tellOf(t *testing.T, c clients, id string) told {
 	t.Helper()
 	ctx := context.Background()
-	described, err := c.runs.DescribeBuild(ctx, &buildv1.DescribeBuildRequest{BuildId: id})
+	described, err := c.builds.DescribeBuild(ctx, &buildv1.DescribeBuildRequest{BuildId: id})
 	if err != nil {
 		t.Fatal(err)
 	}
-	listed, err := c.runs.ListBuildActions(ctx, &buildv1.ListBuildActionsRequest{BuildId: id})
+	listed, err := c.builds.ListBuildActions(ctx, &buildv1.ListBuildActionsRequest{BuildId: id})
 	if err != nil {
 		t.Fatal(err)
 	}
-	printed, err := logsOf(c.runs, id, "//hello:go.lint")
+	printed, err := logsOf(c.builds, id, "//hello:go.lint")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return told{run: described.GetBuild(), actions: listed, events: events(t, c.runs, id, 0), printed: printed}
+	return told{run: described.GetBuild(), actions: listed, events: events(t, c.builds, id, 0), printed: printed}
 }
 
 // same holds what one daemon says of a run to what another did.
@@ -113,7 +113,7 @@ func printing() exec.Executor {
 func TestARunOutlivesTheDaemonThatRanIt(t *testing.T) {
 	config := configuration{Workspace: oneModule(t), Mounted: true, Executor: printing(), Builds: t.TempDir()}
 	first := serveAs(t, config)
-	run := wait(t, first.runs, create(t, first.runs).GetId())
+	run := wait(t, first.builds, create(t, first.builds).GetId())
 	want := tellOf(t, first, run.GetId())
 	if got := want.run.GetCost().GetWorkerTime().AsDuration(); got != 6*time.Second || len(want.printed) != 3 {
 		t.Fatalf("the run cost %v of workers' time and its lint printed %d lines; want six seconds and three lines to find again", got, len(want.printed))
@@ -135,7 +135,7 @@ func TestAPluginDiagnosticOutlivesItsDaemon(t *testing.T) {
 	write(t, workspace, "hello/go.mod", "go 1.27\n")
 	config := configuration{Workspace: workspace, Mounted: true, Executor: printing(), Builds: t.TempDir()}
 	first := serveAs(t, config)
-	run := wait(t, first.runs, create(t, first.runs).GetId())
+	run := wait(t, first.builds, create(t, first.builds).GetId())
 	// The failure is said, and what the plugin found is kept as it said
 	// it: its rule, its file and what to do, read without the message.
 	if run.GetFailure() == "" || len(run.GetDiagnostics()) != 1 {
@@ -148,14 +148,14 @@ func TestAPluginDiagnosticOutlivesItsDaemon(t *testing.T) {
 	if finding.GetSourceLocation().GetPath() != "hello/go.mod" || finding.GetHelp() == "" {
 		t.Fatalf("finding lost its source or help: %v", finding)
 	}
-	for _, event := range events(t, first.runs, run.GetId(), 0) {
+	for _, event := range events(t, first.builds, run.GetId(), 0) {
 		if finished := event.GetFinished(); finished != nil && !proto.Equal(finished.GetBuild(), run) {
 			t.Fatal("finished event lost run details")
 		}
 	}
 	first.daemon.Close()
 	second := serveAs(t, config)
-	got, err := second.runs.DescribeBuild(t.Context(), &buildv1.DescribeBuildRequest{BuildId: run.GetId()})
+	got, err := second.builds.DescribeBuild(t.Context(), &buildv1.DescribeBuildRequest{BuildId: run.GetId()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +163,7 @@ func TestAPluginDiagnosticOutlivesItsDaemon(t *testing.T) {
 		t.Fatalf("reopening changed the run: %v; want %v", got.GetBuild(), run)
 	}
 	write(t, workspace, "hello/go.mod", "module example.com/hello\n\ngo 1.27\n")
-	control := wait(t, second.runs, create(t, second.runs).GetId())
+	control := wait(t, second.builds, create(t, second.builds).GetId())
 	if control.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS || control.GetFailure() != "" || len(control.GetDiagnostics()) != 0 {
 		t.Fatalf("valid control failed: %v", control)
 	}
@@ -189,7 +189,7 @@ func underWay(t *testing.T) (id, left string, workspace string) {
 	workspace = oneModule(t)
 	kept := t.TempDir()
 	c := serveAs(t, configuration{Workspace: workspace, Mounted: true, Executor: halting{}, Builds: kept})
-	id = create(t, c.runs).GetId()
+	id = create(t, c.builds).GetId()
 	onePassed(t, c, id)
 	// An event is in the record a moment after it happened: the daemon
 	// dies after that moment, and not in it.
@@ -231,7 +231,7 @@ func TestARunItsDaemonDiedUnderIsEndedByTheNext(t *testing.T) {
 func TestAnEventCutShortIsNotPartOfARun(t *testing.T) {
 	config := configuration{Workspace: oneModule(t), Mounted: true, Executor: printing(), Builds: t.TempDir()}
 	first := serveAs(t, config)
-	run := wait(t, first.runs, create(t, first.runs).GetId())
+	run := wait(t, first.builds, create(t, first.builds).GetId())
 	want := tellOf(t, first, run.GetId())
 	first.daemon.Close()
 	record := filepath.Join(config.Builds, run.GetId(), "record")
@@ -274,7 +274,7 @@ func TestOnlyTheNewestRunsAreKept(t *testing.T) {
 	c := serveAs(t, config)
 	var ids []string
 	for range 14 {
-		ids = append(ids, wait(t, c.runs, create(t, c.runs).GetId()).GetId())
+		ids = append(ids, wait(t, c.builds, create(t, c.builds).GetId()).GetId())
 	}
 	// Ended within the moment a run lingers, all fourteen are kept,
 	// though they are more than the twelve the daemon keeps.
@@ -282,7 +282,7 @@ func TestOnlyTheNewestRunsAreKept(t *testing.T) {
 		t.Fatalf("of fourteen runs just ended the daemon lists %d and holds %d, want every one", len(listed), on)
 	}
 	ahead.Store(int64(time.Hour))
-	ids = append(ids, wait(t, c.runs, create(t, c.runs).GetId()).GetId())
+	ids = append(ids, wait(t, c.builds, create(t, c.builds).GetId()).GetId())
 
 	kept := func(c clients) {
 		t.Helper()
@@ -296,7 +296,7 @@ func TestOnlyTheNewestRunsAreKept(t *testing.T) {
 			}
 		}
 		for _, gone := range ids[:len(ids)-12] {
-			if _, err := c.runs.DescribeBuild(context.Background(), &buildv1.DescribeBuildRequest{BuildId: gone}); connect.CodeOf(err) != connect.CodeNotFound {
+			if _, err := c.builds.DescribeBuild(context.Background(), &buildv1.DescribeBuildRequest{BuildId: gone}); connect.CodeOf(err) != connect.CodeNotFound {
 				t.Errorf("asking after %s, a run let go: %v; want it not found", gone, err)
 			}
 		}
@@ -321,7 +321,7 @@ func TestWhatIsNotARunIsLeftWhereItIs(t *testing.T) {
 
 	c := serveAs(t, config)
 
-	listed, err := c.runs.ListBuilds(context.Background(), &buildv1.ListBuildsRequest{})
+	listed, err := c.builds.ListBuilds(context.Background(), &buildv1.ListBuildsRequest{})
 	if err != nil || len(listed.GetBuilds()) != 0 {
 		t.Errorf("the daemon lists %v, %v; want no run", listed.GetBuilds(), err)
 	}
@@ -354,12 +354,12 @@ func runsIn(t *testing.T, dir string) int {
 func TestARunThatHasJustEndedIsKeptHoweverManyHaveEndedSince(t *testing.T) {
 	config := configuration{Workspace: oneModule(t), Mounted: true, Executor: scripted{}, Builds: t.TempDir()}
 	c := serveAs(t, config)
-	first := wait(t, c.runs, create(t, c.runs).GetId()).GetId()
+	first := wait(t, c.builds, create(t, c.builds).GetId()).GetId()
 	for range 14 {
-		wait(t, c.runs, create(t, c.runs).GetId())
+		wait(t, c.builds, create(t, c.builds).GetId())
 	}
 
-	if _, err := c.runs.DescribeBuild(context.Background(), &buildv1.DescribeBuildRequest{BuildId: first}); err != nil {
+	if _, err := c.builds.DescribeBuild(context.Background(), &buildv1.DescribeBuildRequest{BuildId: first}); err != nil {
 		t.Errorf("asking after a run that ended a moment ago, fourteen runs later: %v; want it kept", err)
 	}
 }

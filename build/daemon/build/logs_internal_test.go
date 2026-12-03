@@ -43,8 +43,8 @@ func printedBy(t *testing.T, stdout, stderr string, kept ...string) (*buildServi
 			t.Fatal(err)
 		}
 	}
-	rs := readRuns(t, dir)
-	return &buildService{runs: rs}, id
+	rs := readBuilds(t, dir)
+	return &buildService{builds: rs}, id
 }
 
 func digestOf(content string) *buildv1.Digest {

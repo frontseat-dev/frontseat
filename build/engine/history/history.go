@@ -73,18 +73,18 @@ const (
 // given another's says so and does not start.
 func Open(dir string) (*Store, error) {
 	if dir == "" {
-		return nil, errors.New("the daemon was given no directory to keep its runs in (--state)")
+		return nil, errors.New("the daemon was given no directory to keep its builds in (--state)")
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, fmt.Errorf("the runs' records: %w", err)
+		return nil, fmt.Errorf("the builds' records: %w", err)
 	}
 	file, err := os.OpenFile(filepath.Join(dir, lockFile), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
-		return nil, fmt.Errorf("the runs' records: %w", err)
+		return nil, fmt.Errorf("the builds' records: %w", err)
 	}
 	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		file.Close()
-		return nil, fmt.Errorf("the directory %s is where another daemon keeps its runs: a directory is one daemon's at a time", dir)
+		return nil, fmt.Errorf("the directory %s is where another daemon keeps its builds: a directory is one daemon's at a time", dir)
 	}
 	return &Store{dir: dir, held: file}, nil
 }
@@ -115,18 +115,18 @@ const settles = 250 * time.Millisecond
 func (h *Store) Begin(made *buildv1.Build) (*Record, error) {
 	dir := filepath.Join(h.dir, made.GetId())
 	if err := os.MkdirAll(filepath.Join(dir, printedDir), 0o700); err != nil {
-		return nil, fmt.Errorf("keeping the run %s: %w", made.GetId(), err)
+		return nil, fmt.Errorf("keeping the build %s: %w", made.GetId(), err)
 	}
 	file, err := os.OpenFile(filepath.Join(dir, recordFile), os.O_WRONLY|os.O_CREATE|os.O_EXCL|os.O_APPEND, 0o600)
 	if err != nil {
-		return nil, fmt.Errorf("keeping the run %s: %w", made.GetId(), err)
+		return nil, fmt.Errorf("keeping the build %s: %w", made.GetId(), err)
 	}
 	r := &Record{dir: dir, file: file, events: bufio.NewWriterSize(file, 64<<10)}
 	// The run as it was made is in its record at once: a record without
 	// it is no run.
 	if _, err := protodelim.MarshalTo(file, made); err != nil {
 		file.Close()
-		return nil, fmt.Errorf("keeping the run %s: %w", made.GetId(), err)
+		return nil, fmt.Errorf("keeping the build %s: %w", made.GetId(), err)
 	}
 	return r, nil
 }
@@ -137,7 +137,7 @@ func (r *Record) Event(e *buildv1.BuildEvent) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.closed {
-		return errors.New("the run's record is closed")
+		return errors.New("the build's record is closed")
 	}
 	if r.failed != nil {
 		return r.failed
@@ -275,7 +275,7 @@ func (h *Store) All() ([]Read, error) {
 		}
 		one, err := h.one(entry.Name())
 		if err != nil {
-			return nil, fmt.Errorf("the run %s: %w", entry.Name(), err)
+			return nil, fmt.Errorf("the build %s: %w", entry.Name(), err)
 		}
 		if one.Made == nil {
 			if err := h.Drop(entry.Name()); err != nil {
@@ -343,7 +343,7 @@ func (h *Store) one(id string) (Read, error) {
 		// run's or no event of it: what a record names is not gone by to
 		// find the run, or to let it go.
 		if ended := event.GetFinished().GetBuild(); err == nil && event.GetFinished() != nil && ended.GetId() != id {
-			err = errors.New("the event ends another run")
+			err = errors.New("the event ends another build")
 		}
 		// What follows the last whole event is what was being written
 		// when its writer died.

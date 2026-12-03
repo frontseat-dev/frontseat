@@ -79,7 +79,7 @@ func TestAReleaseRunsItsVersionedAndPackagingActionsWhateverWasKept(t *testing.T
 	const logPack, logSays = "//services/log:custom.pack", "//services/log:custom.says"
 	production := func(when string) {
 		t.Helper()
-		if ended := wait(t, c.runs, createAs(t, c.runs, typev1.Profile_PROFILE_PRODUCTION).GetId()); ended.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS {
+		if ended := wait(t, c.builds, createAs(t, c.builds, typev1.Profile_PROFILE_PRODUCTION).GetId()); ended.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS {
 			t.Fatalf("%s: a build for production ended %s: %s", when, ended.GetExitCode(), ended.GetFailure())
 		}
 	}

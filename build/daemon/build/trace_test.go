@@ -39,7 +39,7 @@ func countSpans(spans []sdktrace.ReadOnlySpan) string {
 func TestARunIsOneTraceOfWhatItDid(t *testing.T) {
 	c, recorder := traced(t, oneModule(t), true)
 
-	run := wait(t, c.runs, create(t, c.runs).GetId())
+	run := wait(t, c.builds, create(t, c.builds).GetId())
 
 	if run.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS {
 		t.Fatalf("the run ended %v %s", run.GetState(), run.GetExitCode())
@@ -102,7 +102,7 @@ func TestAPluginIsAskedAboutEachModuleOfARepository(t *testing.T) {
 	c, recorder := traced(t, t.TempDir(), false)
 	brought(t, c, nil, taken(forge, "services"))
 
-	wait(t, c.runs, create(t, c.runs).GetId())
+	wait(t, c.builds, create(t, c.builds).GetId())
 
 	var asked []string
 	for _, span := range recorder.Ended() {

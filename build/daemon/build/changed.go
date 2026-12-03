@@ -36,7 +36,7 @@ type read struct {
 }
 
 // reading tells the run what it read as it reads it.
-func (r *run) reading(as func(*read)) {
+func (r *build) reading(as func(*read)) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.read != nil {
@@ -50,7 +50,7 @@ func (r *run) reading(as func(*read)) {
 // or never did: the run is one a daemon before it made. A run that got
 // no further than its manifest read none of its repositories, and is
 // held to the manifest alone.
-func (r *run) readLooks(made *source.Looks) *source.Looks {
+func (r *build) readLooks(made *source.Looks) *source.Looks {
 	r.mu.Lock()
 	of := r.read
 	r.mu.Unlock()
@@ -65,7 +65,7 @@ func (r *run) readLooks(made *source.Looks) *source.Looks {
 
 // forget lets go of what the run read: whoever waits for it to change is
 // refused (BUILD_SOURCE_NOT_KEPT).
-func (r *run) forget() {
+func (r *build) forget() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.read = nil
@@ -80,11 +80,11 @@ func (s *buildService) WaitSourceChanged(ctx context.Context, req *buildv1.WaitS
 	if !r.wait(ctx.Done()) {
 		return nil, ctx.Err()
 	}
-	looks := r.readLooks(s.runs.made)
+	looks := r.readLooks(s.builds.made)
 	if looks == nil {
 		return nil, refuse(connect.CodeFailedPrecondition, "BUILD_SOURCE_NOT_KEPT", "the daemon no longer keeps what the build read: a build made now reads the files as they are")
 	}
-	changed, err := looks.Await(ctx, s.runs.every)
+	changed, err := looks.Await(ctx, s.builds.every)
 	if err != nil {
 		return nil, err
 	}

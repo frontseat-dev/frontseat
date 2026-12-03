@@ -21,7 +21,7 @@ import (
 func TestABuildIsOfWhatItsDirectoryHoldsWhoeverFilledIt(t *testing.T) {
 	workspace := t.TempDir()
 	c := serve(t, scripted{}, workspace, false)
-	if _, err := c.runs.CreateBuild(context.Background(), &buildv1.CreateBuildRequest{}); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+	if _, err := c.builds.CreateBuild(context.Background(), &buildv1.CreateBuildRequest{}); connect.CodeOf(err) != connect.CodeFailedPrecondition {
 		t.Fatalf("a build of a directory that holds nothing: %v; want it refused", err)
 	}
 
@@ -52,7 +52,7 @@ func TestABuildIsOfWhatItsDirectoryHoldsWhoeverFilledIt(t *testing.T) {
 		if err := manifest.Write(workspace, held); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := c.runs.CreateBuild(context.Background(), &buildv1.CreateBuildRequest{}); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		if _, err := c.builds.CreateBuild(context.Background(), &buildv1.CreateBuildRequest{}); connect.CodeOf(err) != connect.CodeFailedPrecondition {
 			t.Errorf("a build of a directory whose manifest says %q: %v; want it refused", state, err)
 		}
 	}
@@ -73,11 +73,11 @@ func TestARequestAskedAgainIsAnsweredThoughTheDirectoryIsNoLongerReady(t *testin
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	built, err := c.runs.CreateBuild(ctx, &buildv1.CreateBuildRequest{RequestId: "build-1"})
+	built, err := c.builds.CreateBuild(ctx, &buildv1.CreateBuildRequest{RequestId: "build-1"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	ran, err := c.programs.CreateRun(ctx, &buildv1.CreateRunRequest{RequestId: "run-1", Target: "//code/hello:go.run/hello"})
+	ran, err := c.runs.CreateRun(ctx, &buildv1.CreateRunRequest{RequestId: "run-1", Target: "//code/hello:go.run/hello"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,16 +85,16 @@ func TestARequestAskedAgainIsAnsweredThoughTheDirectoryIsNoLongerReady(t *testin
 	if err := manifest.Write(workspace, held); err != nil {
 		t.Fatal(err)
 	}
-	if again, err := c.runs.CreateBuild(ctx, &buildv1.CreateBuildRequest{RequestId: "build-1"}); err != nil || again.GetBuild().GetId() != built.GetBuild().GetId() {
+	if again, err := c.builds.CreateBuild(ctx, &buildv1.CreateBuildRequest{RequestId: "build-1"}); err != nil || again.GetBuild().GetId() != built.GetBuild().GetId() {
 		t.Errorf("the build asked again: %v, %v; want %s", again.GetBuild().GetId(), err, built.GetBuild().GetId())
 	}
-	if again, err := c.programs.CreateRun(ctx, &buildv1.CreateRunRequest{RequestId: "run-1", Target: "//code/hello:go.run/hello"}); err != nil || again.GetRun().GetId() != ran.GetRun().GetId() {
+	if again, err := c.runs.CreateRun(ctx, &buildv1.CreateRunRequest{RequestId: "run-1", Target: "//code/hello:go.run/hello"}); err != nil || again.GetRun().GetId() != ran.GetRun().GetId() {
 		t.Errorf("the run asked again: %v, %v; want %s", again.GetRun().GetId(), err, ran.GetRun().GetId())
 	}
-	if _, err := c.runs.CreateBuild(ctx, &buildv1.CreateBuildRequest{RequestId: "build-2"}); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+	if _, err := c.builds.CreateBuild(ctx, &buildv1.CreateBuildRequest{RequestId: "build-2"}); connect.CodeOf(err) != connect.CodeFailedPrecondition {
 		t.Errorf("the control: another build: %v; want it refused", err)
 	}
-	if _, err := c.programs.CreateRun(ctx, &buildv1.CreateRunRequest{RequestId: "run-2", Target: "//code/hello:go.run/hello"}); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+	if _, err := c.runs.CreateRun(ctx, &buildv1.CreateRunRequest{RequestId: "run-2", Target: "//code/hello:go.run/hello"}); connect.CodeOf(err) != connect.CodeFailedPrecondition {
 		t.Errorf("the control: another run: %v; want it refused", err)
 	}
 }

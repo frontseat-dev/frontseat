@@ -80,11 +80,11 @@ func TestWhatAReleaseBuildsIsGivenItsVersion(t *testing.T) {
 	const says, compile = "//services/greet:custom.says", "//services/greet:go.compile"
 	development := func(when string) {
 		t.Helper()
-		made, err := c.runs.CreateBuild(context.Background(), &buildv1.CreateBuildRequest{})
+		made, err := c.builds.CreateBuild(context.Background(), &buildv1.CreateBuildRequest{})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if ended := wait(t, c.runs, made.GetBuild().GetId()); ended.GetState() != buildv1.Build_STATE_SUCCEEDED || ended.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS {
+		if ended := wait(t, c.builds, made.GetBuild().GetId()); ended.GetState() != buildv1.Build_STATE_SUCCEEDED || ended.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS {
 			t.Fatalf("%s: a build ended %v", when, ended.GetState())
 		}
 		if sent := grid.last(t, says); !strings.HasSuffix(sent, "echo 0.0.0-dev   ") {
