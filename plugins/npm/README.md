@@ -11,7 +11,7 @@ The actions of a package in `web/` are:
 | Action | What it does |
 |---|---|
 | `//web:npm.fetch` | `npm ci --ignore-scripts --no-audit --no-fund`, through the registry proxy; retains only npm's content cache |
-| `//web:npm.install` | `npm ci --offline --no-audit --no-fund`, started by the pinned Node, which tells node-gyp where its own headers are, so that a native module whose install script builds it is built from its source offline (`npm_config_nodedir`); retains `node_modules/` |
+| `//web:npm.install` | `npm ci --offline --no-audit --no-fund`; retains `node_modules/` |
 
 The project provides `javascript-install:<package name>` (a package that
 says no name, or an empty one, by its directory, written as no package can
