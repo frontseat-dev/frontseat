@@ -101,6 +101,67 @@ func TestWhatUvPipAloneReadsChangesNothingAWorkspaceIsBuiltWith(t *testing.T) {
 	spec.Expect(built.printed(install)).To(ContainSubstring("+ hlib==0.1.0"))
 }
 
+// uv / The resolve is kept by what it resolves alone: it reads no file,
+// so an edit of the workspace's manifest that changes no build
+// requirement resolves nothing again, and a build requirement or a
+// setting the sync resolves build requirements by, changed, does.
+func TestAUvResolveIsKeptByWhatItResolvesAlone(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	workspace := spec.uvWorkspace("uv: {}", "uv", "uv")
+	const resolve = "//:uv.fetch/build"
+	workspace.build(of(resolve)).succeeded()
+
+	// The root's description changed: the resolve is not run again.
+	workspace.write("pyproject.toml", strings.Replace(workspace.file("pyproject.toml"), `version = "0.1.0"`, `version = "0.1.0"`+"\ndescription = \""+nonce(spec)+"\"", 1))
+	described := workspace.build(of(resolve)).succeeded()
+	spec.Expect(described.cameFrom(resolve)).NotTo(Equal("executed"), described.diagnostics())
+
+	// The control: a build requirement changed, and it is resolved again.
+	manifest := "packages/hlib/pyproject.toml"
+	workspace.write(manifest, strings.Replace(workspace.file(manifest), `requires = ["hatchling"]`, `requires = ["hatchling>=1.20"]`, 1))
+	required := workspace.build(of(resolve)).succeeded()
+	spec.Expect(required.cameFrom(resolve)).To(Equal("executed"), required.diagnostics())
+
+	// A setting the sync resolves build requirements by changed, and it
+	// is resolved again, by it: nothing newer than the date.
+	workspace.write("pyproject.toml", workspace.file("pyproject.toml")+"\n[tool.uv]\nexclude-newer = \"2024-06-01T00:00:00Z\"\n")
+	dated := workspace.build(of(resolve)).succeeded()
+	spec.Expect(dated.cameFrom(resolve)).To(Equal("executed"), dated.diagnostics())
+	spec.Expect(dated.printed(resolve)).To(MatchRegexp(`(?m)^hatchling==1\.(1\d|2[0-4])\.`))
+}
+
+// uv / A record that holds a backend older than the newest is what the
+// install builds with: hlib's build fails unless the hatchling that
+// builds it is the one the record holds. The control: the same build
+// without the record held below the newest fails, saying the hatchling
+// it was built with.
+func TestAUvWorkspaceIsBuiltWithTheBackendItsRecordHolds(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	workspace := spec.uvWorkspace("uv: {}", "uv", "uv")
+	const resolve, install = "//:uv.fetch/build", "//:uv.install"
+	// A build hook of hlib's own that fails its build where hatchling is
+	// not of 1.25, saying which it is.
+	workspace.write("packages/hlib/hatch_build.py", "from hatchling.__about__ import __version__\nfrom hatchling.builders.hooks.plugin.interface import BuildHookInterface\n\n\nclass Held(BuildHookInterface):\n    def initialize(self, version, build_data):\n        if not __version__.startswith(\"1.25.\"):\n            raise SystemExit(f\"built with hatchling {__version__}\")\n")
+	manifest := "packages/hlib/pyproject.toml"
+	hooked := workspace.file(manifest) + "\n[tool.hatch.build.hooks.custom]\n"
+	workspace.write(manifest, strings.Replace(hooked, `requires = ["hatchling"]`, `requires = ["hatchling>=1.25,<1.26"]`, 1))
+	held := workspace.build(of(install))
+	spec.Expect(held.outcome()).To(Equal("SUCCESS"), "%s\n%s\n%s", held.diagnostics(), held.printed(resolve), held.printed(install))
+	spec.Expect(held.printed(resolve)).To(MatchRegexp(`(?m)^hatchling==1\.25\.`))
+	spec.Expect(held.printed(install)).To(ContainSubstring("+ hlib==0.1.0"))
+
+	// The control: hatchling named by no version is the newest, which the
+	// hook refuses, saying it.
+	workspace.write(manifest, hooked)
+	newest := workspace.build(of(install))
+	spec.Expect(newest.outcome()).To(Equal("BUILD_FAILURE"), newest.diagnostics())
+	spec.Expect(newest.printed(install)).To(MatchRegexp(`built with hatchling 1\.(2[6-9]|[3-9]\d)\.`))
+}
+
 // uv / A wheel beneath the workspace that a project depends on by path is
 // given to the fetch and the install, which each check it by the sha256
 // the lock holds.
