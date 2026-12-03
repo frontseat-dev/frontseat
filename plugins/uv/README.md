@@ -28,9 +28,15 @@ everything beneath `node_modules` and `.venv`. The actions of a workspace in `py
 
 | Action | What it does |
 |---|---|
-| `//py:uv.fetch/build` | `uv pip compile --default-index=https://pypi.org/simple --python python --no-python-downloads --generate-hashes --no-header --no-annotate --output-file .frontseat-uv/build.txt` over each build requirement, with the network; retains the record it writes, `.frontseat-uv/build.txt`, where uv builds a project of the workspace |
-| `//py:uv.fetch/packages` | `uv pip install --default-index=https://pypi.org/simple --python python --no-python-downloads --require-hashes --target .frontseat-uv/build --requirements .frontseat-uv/build.txt`, where there is a record, then `uv sync --locked --all-packages --python python --no-python-downloads --no-install-workspace [--no-install-local]`, with the network; retains only uv's cache, `~/.cache/uv/` |
+| `//py:uv.fetch/build` | `uv pip compile --no-config --default-index=https://pypi.org/simple --python python --no-python-downloads [SETTINGS] --generate-hashes --no-header --no-annotate --output-file .frontseat-uv/records/N.txt` over each project's build requirements apart, with the network, reading no file; retains the records it writes, `.frontseat-uv/records/`, where uv builds a project of the workspace with anything of PyPI |
+| `//py:uv.fetch/packages` | `uv pip install --no-config --default-index=https://pypi.org/simple --python python --no-python-downloads [SETTINGS] --require-hashes --target .frontseat-uv/checked/N.txt --requirements .frontseat-uv/records/N.txt` over each record, where there are records, then `uv sync --locked --all-packages --python python --no-python-downloads --no-install-workspace [--no-install-local]`, with the network; retains only uv's cache, `~/.cache/uv/` |
 | `//py:uv.install` | `uv sync --locked --all-packages --python python --no-python-downloads --offline --no-editable` from a copy of that cache; retains `.venv/` |
+
+`[SETTINGS]` is what of uv's settings at the workspace's root the sync
+resolves build requirements by, as options of `uv pip`:
+`--exclude-newer=…`, `--exclude-newer-package=NAME=…`, `--no-build`,
+`--only-binary=NAME` (`no-build-package`), `--no-binary=:all:` and
+`--no-binary=NAME` (`no-binary-package`).
 
 The workspace provides `python-install:<name>` with `.venv/`, named by its
 root's `[project]`, or, where the root is no project, by its directory
@@ -64,36 +70,52 @@ takes build constraints of a file from no command of a project's:
 and `uv sync` reads them from the lock, which holds only what
 `build-constraint-dependencies` says. So uv resolves what the projects
 are built with first, as its documentation records build constraints
-with hashes (`uv pip compile --generate-hashes`): each built project's
-`[build-system].requires` (setuptools, as PEP 517 says, where it names
-none), and what `extra-build-dependencies` adds and
-`build-constraint-dependencies` holds them to, a range as it is written,
-at the newest version each allows when it is resolved, as uv resolves
-them for a developer. The resolve writes, and prints, a record of each
-at one version with the sha256 of each of its files, and keeps it alone;
-it reads no settings of uv's (`--no-config`, since `uv pip` reads
-`[tool.uv.pip]`, which the sync does not), and is given, as options of
-`uv pip`, what of the settings at the workspace's root the sync resolves
-build requirements by (`exclude-newer`, `exclude-newer-package`,
-`no-build`, `no-build-package`, `no-binary`, `no-binary-package`: what uv's
-`BuildDispatch` gives its resolver, crates/uv-dispatch/src/lib.rs at
-9440111cb), which the fetch is given too; it is kept by the settings and
-by what it resolves. The fetch reads the record, so it is kept by it, and brings
-what it names into the cache checked against those sha256
-(`--require-hashes`; `uv run --with-requirements` checks none), before
-it syncs. The install, offline, builds with what the cache holds: what
-the record names, or, of a package the lock also names, the newer of the
-two, since uv offline takes the newest version it has. The
+with hashes (`uv pip compile --generate-hashes`), each project's apart, as
+uv gives each project a build environment of its own, and projects built
+with the same once: each built project's `[build-system].requires`
+(setuptools, as PEP 517 says, where it names none), what
+`extra-build-dependencies` adds to it, and what
+`build-constraint-dependencies` holds every build to, a range as it is
+written, at the newest version each allows when it is resolved, as uv
+resolves them for a developer. A build requirement uv takes from a
+project of the workspace it builds (a source of `workspace = true`) is
+built by the install, with that project's own build requirements, which
+are resolved as its own; one uv would take from a path, or from a project
+it does not build, is refused (`resolution-not-served`), and so is a
+package `dependency-metadata` describes that a build requires by name
+(`settings-not-served`), since the resolve is not given what it says.
+Where nothing is built with anything of PyPI, nothing is resolved. The
+resolve writes, and prints, a record of each at one version with the
+sha256 of each of its files, and keeps them alone. It reads no file: no
+settings of uv's (`--no-config`, since `uv pip` reads `[tool.uv.pip]`,
+which the sync does not), and the requirements and the settings it
+resolves by on its command line, the settings as options of `uv pip`
+(`exclude-newer`, `exclude-newer-package`, `no-build`, `no-build-package`,
+`no-binary`, `no-binary-package`: what uv's `BuildDispatch` gives its
+resolver, crates/uv-dispatch/src/lib.rs at 9440111cb), which the fetch is
+given too. So it is kept by what it resolves, and an edit of a manifest
+that changes neither resolves nothing again. Where uv.toml is at the
+root, uv reads its settings and not the manifest's `[tool.uv]`, and so
+does the plugin; sources are the manifest's alike. The fetch reads the
+records, so it is kept by them, and brings what each names into the cache
+checked against those sha256 (`--require-hashes`; `uv run
+--with-requirements` checks none), each into a directory of its own,
+before it syncs. The install, offline, builds each project with the
+newest version the cache holds of each package its build requires that
+its requirements allow, since uv offline takes the newest it has: what
+the record names, unless the cache holds a newer version of the same
+package that the project's requirements allow too, one the lock names
+or another project's record holds. The
 fetch reads the workspace's manifest and lock, the
 `.python-version` and `uv.toml` beside them where they are, each
 project's `pyproject.toml`, and each wheel beneath the workspace's root
 that a project depends on by path (`{ path = "vendor/….whl" }`), which
 uv reads, and checks by the sha256 the lock holds where it installs it,
-running nothing of it, and the record; and nothing else. The resolve
+running nothing of it, and the records; and nothing else. The resolve
 and the fetch each start uv by the pinned Python (`python -c`): the
-resolve to write the requirements into a file of its own, which `uv pip
-compile` reads requirements from, and the fetch to sync once the record
-is in the cache. So an edit of a project's
+resolve to write each project's requirements into a file of its own,
+which `uv pip compile` reads requirements from, and the fetch to install
+each record before it syncs. So an edit of a project's
 source installs again and fetches nothing; a change to the lock, a
 manifest or a setting fetches again.
 
@@ -109,9 +131,11 @@ workspace's root: its `readme`, its `license` file and its
 `license-files`, a list or Hatch's table of `paths` and `globs`. A
 `license` of a string is an SPDX expression, no file, and a readme or a
 license that names a directory is refused as `invalid-manifest`, and so
-is a build requirement that does not begin with its name, as PEP 508
-writes one, which the resolve would read as an option of a requirements
-file (`--extra-index-url=…`), or that is more than one line.
+is a build requirement that is not a name and what PEP 508 writes after
+one (extras, a specifier, a marker), which the resolve would read as an
+option of a requirements file (`--extra-index-url=…`), an address or a
+path (`https://…/pkg.whl`, `vendor/thing`, a name uv reads as an
+archive's file), or that is more than one line.
 
 uv takes a lock in its cache and writes to it as it reads it, and an
 action is handed what another left to read, not to write. So the install
@@ -170,12 +194,16 @@ that `mise.lock` resolves to none either, which may be one, as
 `inexact-uv`; a pin the lock resolves to one release is held to that
 release.
 
-Not held: two projects whose build requirements no one version
-satisfies fail the resolve, by uv's own words, since it resolves them
-together; a record is resolved again, and may name newer versions, only
+Not held: a record is resolved again, and may name newer versions, only
 where what is resolved changed or the grid no longer keeps it, and one
 that names a version yanked since fails the offline install, which takes
-no yanked version, until it is; a backend whose wheel build asks for more than its
+no yanked version, until it is: to resolve it again, change what it
+resolves, a build requirement (`hatchling>=1.27` for `hatchling`) or a
+setting it is given (`exclude-newer`); a constraint of
+`build-constraint-dependencies` is resolved as a requirement of each
+project's build, and fetched where no build needs it; a package
+`dependency-metadata` describes that a build requires through another is
+resolved as the index says; a backend whose wheel build asks for more than its
 static requirements (scikit-build-core's cmake or ninja where the
 worker has none, setuptools older than 70.1, which asks for `wheel`)
 fails the offline install, naming what is not in the cache.

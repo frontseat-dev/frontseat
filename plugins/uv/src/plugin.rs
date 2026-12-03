@@ -136,7 +136,9 @@ fn leaves_out_local(release: Release) -> bool {
 #[cfg(test)]
 mod tests {
     use frontseat_plugin::prelude::*;
-    use frontseat_plugin_test::{said, sources, Files, TestHost, TestPlugin};
+    use frontseat_plugin_test::{
+        fetch_and_install, named, said, sources, Files, TestHost, TestPlugin,
+    };
 
     const ROOT: &str = "[project]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\"lib\", \"idna==3.10\"]\n\n[tool.uv.sources]\nlib = { workspace = true }\n\n[tool.uv.workspace]\nmembers = [\"packages/*\"]\n";
     const LIB: &str = "[project]\nname = \"lib\"\nversion = \"0.1.0\"\n";
@@ -147,22 +149,6 @@ mod tests {
             .with("py/uv.lock", crate::lock::tests::LOCK)
             .with("py/.python-version", "3.13\n")
             .with("py/packages/lib/pyproject.toml", LIB)
-    }
-
-    /// The action of a project named `name`.
-    fn named<'a>(project: &'a Project, name: &str) -> &'a Action {
-        project
-            .actions
-            .iter()
-            .find(|action| action.name == name)
-            .unwrap_or_else(|| panic!("no {name} among {:?}", project.actions))
-    }
-
-    /// The fetch of a project, which reaches the network, and its install.
-    fn fetch_and_install(project: &Project) -> (&Action, &Action) {
-        let fetch = named(project, "fetch/packages");
-        assert!(fetch.is_fetch(), "{fetch:?}");
-        (fetch, named(project, "install"))
     }
 
     /// What the plugin answers of these roots, uv and Python pinned.
@@ -346,17 +332,18 @@ mod tests {
         let (fetch, install) = fetch_and_install(project);
         // What lib is built with, setuptools, as PEP 517 says, since it
         // names none, is resolved by uv into a record of each requirement
-        // at one version with its files' sha256; the fetch reads the
-        // record, brings what it names into the cache checked, and syncs
+        // at one version with its files' sha256, reading no file; the fetch
+        // reads the record, brings what it names into the cache checked, and syncs
         // what the lock names of PyPI, and none of the workspace's own
         // projects.
-        let resolve = named(project, "fetch/build");
+        let resolve = named(&project.actions, "fetch/build");
         assert!(resolve.is_fetch());
         let arguments = &resolve.command.as_ref().unwrap().arguments;
         assert_eq!(arguments[..2], ["python", "-c"]);
         assert_eq!(
             arguments[3..],
             [
+                ".frontseat-uv/records/",
                 "uv",
                 "pip",
                 "compile",
@@ -368,16 +355,14 @@ mod tests {
                 "--generate-hashes",
                 "--no-header",
                 "--no-annotate",
-                "--output-file",
-                ".frontseat-uv/build.txt",
                 "--",
                 "setuptools>=40.8.0"
             ]
         );
-        assert_eq!(sources(resolve), ["pyproject.toml", ".python-version"]);
+        assert!(resolve.inputs.is_empty(), "{:?}", resolve.inputs);
         assert_eq!(
             resolve.outputs,
-            [Output::required(".frontseat-uv/build.txt")]
+            [Output::required(".frontseat-uv/records/")]
         );
         assert_eq!(resolve.tools, ["uv", "python"]);
         let arguments = &fetch.command.as_ref().unwrap().arguments;
@@ -385,6 +370,8 @@ mod tests {
         assert_eq!(
             arguments[3..],
             [
+                ".frontseat-uv/records/",
+                ".frontseat-uv/checked",
                 "uv",
                 "pip",
                 "install",
@@ -394,10 +381,6 @@ mod tests {
                 "python",
                 "--no-python-downloads",
                 "--require-hashes",
-                "--target",
-                ".frontseat-uv/build",
-                "--requirements",
-                ".frontseat-uv/build.txt",
                 "--",
                 "uv",
                 "sync",
@@ -854,7 +837,7 @@ wheels = [
                 format!("{ROOT}\n[tool.uv]\nbuild-constraint-dependencies = [\"hatchling<2\"]\n\n[tool.uv.extra-build-dependencies]\nlib = [\"hatchling>=1.27\"]\n"),
             );
         let project = &analyzed(files.clone(), &["py"]).projects()[0];
-        let arguments = &named(project, "fetch/build")
+        let arguments = &named(&project.actions, "fetch/build")
             .command
             .as_ref()
             .unwrap()
@@ -965,8 +948,8 @@ wheels = [
             let projects = analyzed(files, &["py"]).projects();
             let project = &projects[0];
             [
-                named(project, "fetch/build"),
-                named(project, "fetch/packages"),
+                named(&project.actions, "fetch/build"),
+                named(&project.actions, "fetch/packages"),
             ]
             .map(|action| {
                 let arguments = &action.command.as_ref().unwrap().arguments;
@@ -996,5 +979,159 @@ wheels = [
         for found in options(workspace()) {
             assert!(found.is_empty(), "{found:?}");
         }
+    }
+
+    /// A workspace whose root names an `other` project beside `lib`, each
+    /// built, `other` by `requires` and holding `more` beside them.
+    fn two_built(requires: &str, more: &str) -> Files {
+        let lock = crate::lock::tests::LOCK
+            .replace("    \"lib\",\n]", "    \"lib\",\n    \"other\",\n]")
+            .replace(
+                "source = { editable = \"packages/lib\" }\n",
+                "source = { editable = \"packages/lib\" }\n\n[[package]]\nname = \"other\"\nversion = \"0.1.0\"\nsource = { editable = \"packages/other\" }\n",
+            );
+        workspace().with("py/uv.lock", lock).with(
+            "py/packages/other/pyproject.toml",
+            format!("[project]\nname = \"other\"\nversion = \"0.1.0\"\n\n[build-system]\nrequires = {requires}\nbuild-backend = \"hatchling.build\"\n{more}"),
+        )
+    }
+
+    /// The requirements the resolve is given, each project's apart.
+    fn resolved(files: Files) -> Vec<Vec<String>> {
+        let projects = analyzed(files, &["py"]).projects();
+        let resolve = named(&projects[0].actions, "fetch/build");
+        // Its command is all it reads: no file of the repository.
+        assert!(sources(resolve).is_empty(), "{:?}", resolve.inputs);
+        let arguments = &resolve.command.as_ref().unwrap().arguments;
+        let given = arguments.iter().position(|a| a == "--").unwrap();
+        arguments[given + 1..]
+            .split(|a| a == "--")
+            .map(<[String]>::to_vec)
+            .collect()
+    }
+
+    /// The resolve reads no file: its command says all it resolves. Each
+    /// project's build requirements are resolved apart, as uv gives each
+    /// project a build environment of its own, so that backends that
+    /// conflict across projects are each resolved, and projects built with
+    /// the same are resolved once. A build requirement uv takes from the
+    /// workspace (a source of `workspace = true`) is built by the install
+    /// with the workspace's project, and is no requirement of the resolve:
+    /// that project's own build requirements are. One uv would take from a
+    /// path, or from a project of the workspace uv does not build, is
+    /// refused by name, as is a package `dependency-metadata` describes that
+    /// a build requires; their controls are resolved. Where nothing is to
+    /// be built with anything, nothing is resolved.
+    #[test]
+    fn each_projects_build_requirements_are_resolved_as_uv_builds_it() {
+        assert_eq!(
+            resolved(two_built("[\"hatchling<1.20\"]", "")),
+            [vec!["hatchling<1.20"], vec!["setuptools>=40.8.0"]]
+        );
+        let lib = "\n[build-system]\nrequires = [\"hatchling>=1.27\"]\nbuild-backend = \"hatchling.build\"\n";
+        let conflicting = two_built("[\"hatchling<1.20\"]", "")
+            .with("py/packages/lib/pyproject.toml", format!("{LIB}{lib}"));
+        assert_eq!(
+            resolved(conflicting),
+            [vec!["hatchling<1.20"], vec!["hatchling>=1.27"]]
+        );
+        let alike = two_built("[\"hatchling>=1.27\"]", "")
+            .with("py/packages/lib/pyproject.toml", format!("{LIB}{lib}"));
+        assert_eq!(resolved(alike), [vec!["hatchling>=1.27"]]);
+        // lib is the workspace's, by the root's source.
+        assert_eq!(
+            resolved(two_built("[\"hatchling\", \"lib\"]", "")),
+            [vec!["hatchling"], vec!["setuptools>=40.8.0"]]
+        );
+        assert_eq!(
+            resolved(two_built("[\"hatchling\", \"idna\"]", "")),
+            [vec!["hatchling", "idna"], vec!["setuptools>=40.8.0"]]
+        );
+        for (requires, more) in [
+            (
+                "[\"hatchling\", \"near\"]",
+                "\n[tool.uv.sources]\nnear = { path = \"../near\" }\n",
+            ),
+            (
+                "[\"hatchling\", \"app\"]",
+                "\n[tool.uv.sources]\napp = { workspace = true }\n",
+            ),
+        ] {
+            analyzed(two_built(requires, more), &["py"]).refused("resolution-not-served");
+        }
+        let described = |name: &str| {
+            two_built("[\"hatchling\"]", "").with(
+                "py/pyproject.toml",
+                format!("{ROOT}\n[[tool.uv.dependency-metadata]]\nname = \"{name}\"\nversion = \"1.0\"\n"),
+            )
+        };
+        analyzed(described("hatchling"), &["py"]).refused("settings-not-served");
+        analyzed(described("idna"), &["py"]).answered();
+        let nothing = workspace().with(
+            "py/packages/lib/pyproject.toml",
+            format!("{LIB}\n[build-system]\nrequires = []\nbuild-backend = \"build\"\n"),
+        );
+        let projects = analyzed(nothing, &["py"]).projects();
+        assert!(projects[0].actions.iter().all(|a| a.name != "fetch/build"));
+    }
+
+    /// A build requirement is a name and what PEP 508 writes after one:
+    /// extras, a specifier, a marker. One of no name, an address or a
+    /// path, is refused by name; the controls are resolved.
+    #[test]
+    fn a_build_requirement_of_no_name_is_refused() {
+        let built = |requires: &str| {
+            workspace().with(
+                "py/packages/lib/pyproject.toml",
+                format!("{LIB}\n[build-system]\nrequires = [{requires:?}]\nbuild-backend = \"hatchling.build\"\n"),
+            )
+        };
+        for written in [
+            "https://example.invalid/pkg.whl",
+            "vendor/thing",
+            "./thing",
+            "thing.whl ; x",
+        ] {
+            let refused = analyzed(built(written), &["py"]).refused("invalid-manifest");
+            assert!(!refused.message.contains("example"), "{refused:?}");
+        }
+        for written in [
+            "hatchling",
+            "hatchling[x]>=1; python_version>'3'",
+            "Hatch.Ling (>=1)",
+            "hatchling~=1.2",
+        ] {
+            analyzed(built(written), &["py"]).answered();
+        }
+    }
+
+    /// Where there is a uv.toml, uv reads its settings and not the
+    /// manifest's `[tool.uv]`, which is not held: a setting there that
+    /// would be refused is not. Sources are the manifest's alike.
+    #[test]
+    fn the_settings_uv_toml_masks_are_not_read() {
+        let manifest = format!("{ROOT}\n[tool.uv]\ncache-dir = \"elsewhere\"\n");
+        analyzed(
+            workspace().with("py/pyproject.toml", manifest.clone()),
+            &["py"],
+        )
+        .refused("settings-not-served");
+        analyzed(
+            workspace()
+                .with("py/pyproject.toml", manifest.clone())
+                .with("py/uv.toml", "exclude-newer = \"2026-10-20T00:00:00Z\"\n"),
+            &["py"],
+        )
+        .answered();
+        analyzed(
+            workspace()
+                .with(
+                    "py/pyproject.toml",
+                    manifest.replace("lib = { workspace = true }", "lib = { index = \"other\" }"),
+                )
+                .with("py/uv.toml", ""),
+            &["py"],
+        )
+        .refused("registry-not-served");
     }
 }
