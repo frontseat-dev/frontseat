@@ -28,17 +28,17 @@ Services come from the owning Component's Resource dependencies and consumed
 APIs through the same runtime mechanism as other tests.
 
 The plugin takes no option: a suite is one piece, never cut into shards. A
-test script that names `jest` and is more than `jest` (that passes
-arguments) refuses the package's test alone, `UNIMPLEMENTED` by name
-(`test-script-not-served`): the rest of a build runs. A package with no
-test script, or one that names no `jest` (another runner's), is no suite. It refuses a `package.json` whose name is white
-space alone (`invalid-json`); a package that says no name, or an empty one, is named by
-its directory, as the npm plugin names it. Valid and not run yet, and refused `UNIMPLEMENTED` by
-name: pretest/posttest hooks (`test-hooks-not-served`), npm workspaces
-(`workspaces-not-served`) and a `packageManager` that names another
-manager than npm (`package-manager-not-served`); one that names npm is
-npm's. pnpm, Yarn, JUnit and Playwright adapters and
-smaller Jest pieces remain unimplemented.
+package that depends on Jest directly is a suite. A test script other
+than `jest`, or none, refuses the package's test alone, `UNIMPLEMENTED`
+by name (`test-script-not-served`): the rest of a build runs. It refuses
+a `package.json` whose name is white space alone (`invalid-json`); a
+package that says no name, or an empty one, is named by its directory,
+as the npm plugin names it. Valid and not run yet, and refused
+`UNIMPLEMENTED` by name: pretest/posttest hooks (`test-hooks-not-served`),
+npm workspaces (`workspaces-not-served`) and a `packageManager` that names
+another manager than npm (`package-manager-not-served`); one that names
+npm is npm's. pnpm, Yarn, JUnit and Playwright adapters and smaller Jest
+pieces remain unimplemented.
 
 ## Options
 
