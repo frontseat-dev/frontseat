@@ -83,6 +83,24 @@ func TestAUvWorkspaceIsBuiltWithWhatItsResolveRecorded(t *testing.T) {
 	spec.Expect(ranged.printed(resolve)).To(MatchRegexp(`(?m)^hatchling==1\.`))
 }
 
+// uv / What `uv pip` alone reads of a workspace's settings,
+// `[tool.uv.pip]`, which the developer's `uv sync` does not, changes
+// nothing of what its projects are built with: a valid workspace whose
+// pip settings would leave its build backends out of a record, and reach
+// no index, is built.
+func TestWhatUvPipAloneReadsChangesNothingAWorkspaceIsBuiltWith(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	workspace := spec.uvWorkspace("uv: {}", "uv", "uv")
+	const resolve, install = "//:uv.fetch/build", "//:uv.install"
+	workspace.write("pyproject.toml", workspace.file("pyproject.toml")+"\n[tool.uv.pip]\nno-emit-package = [\"hatchling\", \"setuptools\", \"uv-build\"]\nno-index = true\n")
+	built := workspace.build(of(install))
+	spec.Expect(built.outcome()).To(Equal("SUCCESS"), "%s\n%s\n%s", built.diagnostics(), built.printed(resolve), built.printed(install))
+	spec.Expect(built.printed(resolve)).To(MatchRegexp(`(?m)^hatchling==\S+ \\$`))
+	spec.Expect(built.printed(install)).To(ContainSubstring("+ hlib==0.1.0"))
+}
+
 // uv / A wheel beneath the workspace that a project depends on by path is
 // given to the fetch and the install, which each check it by the sha256
 // the lock holds.
