@@ -303,8 +303,11 @@ func itself(links map[string]looked, name string, entry fs.DirEntry) error {
 // closed reports whether a name of the repository is in a place no run
 // lists, reads or writes (pattern.Closed): by its own spelling, or by
 // where a link on its way leads, followed as far as there is something
-// to follow. It is the one boundary of what is closed: the listing, a
-// read by name and a write each ask it.
+// to follow. It is the one boundary of what is closed: the listing asks
+// it of each link, and a read by name of a file it did not list that is
+// there; a write asks pattern.Closed, since it replaces only what was
+// read and creates through no link. Links are followed only so, which
+// keeps their cost off every read of a file listed or not there.
 func (t *taken) closed(key string) bool {
 	if pattern.Closed(key) {
 		return true
@@ -628,7 +631,11 @@ func (s *Snapshot) Apply(repository string, change Change) error {
 	if t.ignores.ignored(key, false) {
 		return fmt.Errorf("%s is a file the repository ignores", shown)
 	}
-	if t.closed(key) {
+	// What is closed is written by no run. A link on the way is not
+	// looked at here: a file is replaced or deleted only once the run has
+	// read it, which a link into what is closed gives nothing, and none
+	// is created through a link (below).
+	if pattern.Closed(key) {
 		return fmt.Errorf("%s is in the repository's version control or the host's own place, which no run writes", shown)
 	}
 	// Whatever asks about the file from here on waits, and finds it as
@@ -943,12 +950,9 @@ func (s *Snapshot) ask(repository, name string, read func(*os.File) (hash string
 		// Named or not, what the repository ignores is not there to the run.
 		return held{}, false, nil
 	}
-	// Nor is what is closed. A file the listing took was looked at on
-	// its way already.
-	s.mu.Lock()
-	_, listed := t.listed[key]
-	s.mu.Unlock()
-	if pattern.Closed(key) || !listed && t.closed(key) {
+	// Nor is what is closed, by its name; by where a link on its way
+	// leads, below, once it is found there.
+	if pattern.Closed(key) {
 		return held{}, false, nil
 	}
 	for range asksAtMost {
@@ -1047,6 +1051,10 @@ func (s *Snapshot) once(t *taken, repository, name, key string, when knew, read 
 	case !hidden(key):
 		// It would have been listed had it been there: it came after the
 		// run began, and is of the next one.
+		return held{}, false, nil
+	case t.closed(key):
+		// What leads into what is closed is not there to the run. A file
+		// the listing took was looked at so on its way already.
 		return held{}, false, nil
 	case when.asked && when.known.looked != now:
 		return held{}, false, &Changed{Repository: repository, Path: key}
