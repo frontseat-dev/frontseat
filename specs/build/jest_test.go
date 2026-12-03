@@ -192,3 +192,19 @@ func TestNpmInstallsAPackageThatNamesNpmAsItsPackageManager(t *testing.T) {
 	refused := workspace.build(of("//web:npm.install"))
 	spec.Expect(refused.says()).To(ContainSubstring("is not npm, which is the one served"))
 }
+
+// Jest test atoms / npm builds a native addon a dependency of its package depends on from the addon's own source, offline.
+func TestNpmBuildsATransitiveNativeAddonFromItsSourceOffline(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	// @keyv/sqlite depends on better-sqlite3 12, whose install script
+	// downloads a module built elsewhere or else builds its own with
+	// node-gyp, as npm wrote its lock.
+	workspace := spec.jestWorkspace()
+	workspace.write("frontseat.yaml", "plugins: {npm: {}, backstage: {}}\n")
+	spec.copied(filepath.Join("testdata", "npm-native"), filepath.Join(workspace.directory, "web"))
+	installed := workspace.build(of("//web:npm.install"))
+	spec.Expect(installed.says()).To(BeEmpty())
+	spec.Expect(installed.outcome()).To(Equal("SUCCESS"), "%s\n%s", installed.diagnostics(), installed.printed("//web:npm.install"))
+}
