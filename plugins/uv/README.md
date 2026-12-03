@@ -71,8 +71,14 @@ none), and what `extra-build-dependencies` adds and
 at the newest version each allows when it is resolved, as uv resolves
 them for a developer. The resolve writes, and prints, a record of each
 at one version with the sha256 of each of its files, and keeps it alone;
-it reads the settings the sync reads (`exclude-newer` among them), and is
-kept by them and by what it resolves. The fetch reads the record, so it is kept by it, and brings
+it reads no settings of uv's (`--no-config`, since `uv pip` reads
+`[tool.uv.pip]`, which the sync does not), and is given, as options of
+`uv pip`, what of the settings at the workspace's root the sync resolves
+build requirements by (`exclude-newer`, `exclude-newer-package`,
+`no-build`, `no-build-package`, `no-binary`, `no-binary-package`: what uv's
+`BuildDispatch` gives its resolver, crates/uv-dispatch/src/lib.rs at
+9440111cb), which the fetch is given too; it is kept by the settings and
+by what it resolves. The fetch reads the record, so it is kept by it, and brings
 what it names into the cache checked against those sha256
 (`--require-hashes`; `uv run --with-requirements` checks none), before
 it syncs. The install, offline, builds with what the cache holds: what
@@ -124,8 +130,8 @@ there: a package of an index other than PyPI's, an archive the lock
 names anywhere but PyPI's files over https, a setting of uv's that says
 where it fetches from or how (`index`, `index-url`, `extra-index-url`,
 `find-links`, `allow-insecure-host`, `keyring-provider` and the mirrors
-of Python, in the root's or a project's `[tool.uv]`, its `[tool.uv.pip]`,
-or in `uv.toml`), and a
+of Python, in the root's or a project's `[tool.uv]`, or in `uv.toml`),
+and a
 source that names an index (`registry-not-served`); a package of git, an
 address, a file beyond the workspace's root, or an sdist the workspace
 holds, which uv would build as it fetches, with the network, by a
