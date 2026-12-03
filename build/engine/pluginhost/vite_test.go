@@ -1,6 +1,7 @@
 package pluginhost_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -31,6 +32,36 @@ func viteFixture() conformance.Fixture {
 		},
 		asEvaluation(observedAction("evaluate", "node", "--input-type=module", "-e", viteResolve, ".frontseat-vite.json"), ".frontseat-vite.json"),
 		asTest(observedAction("test", "npm", "run", "test", "--", "--run")))
+}
+
+// TestAVitestSuiteWhoseTestScriptIsNotRunHasItsTestRefusedAlone holds
+// that a package that depends on Vitest is a suite: a test script that is
+// not one vitest command, or none, refuses its test alone, by name, and
+// the analysis is answered. The control is a vitest command, whose test
+// is run.
+func TestAVitestSuiteWhoseTestScriptIsNotRunHasItsTestRefusedAlone(t *testing.T) {
+	plugin := conformance.Plugin(t, "vite")
+	for script, reason := range map[string]string{
+		`"test":"vitest run"`:                             "",
+		`"test":"CI=1 vitest"`:                            "TEST_SCRIPT_NOT_SERVED",
+		`"test":"npm run test:unit","test:unit":"vitest"`: "TEST_SCRIPT_NOT_SERVED",
+		`"test":"vitest run && eslint ."`:                 "TEST_SCRIPT_NOT_SERVED",
+		`"test:unit":"vitest"`:                            "TEST_SCRIPT_NOT_SERVED",
+	} {
+		s := files{"app/package.json": strings.Replace(`{"name":"web","scripts":{"test":"vitest"},"devDependencies":{"vitest":"5.1.2"}}`, `"test":"vitest"`, script, 1)}
+		var answer pluginv1.AnalyzeResponse
+		if _, err := plugin.Call(t.Context(), s, "Analyze", &pluginv1.AnalyzeRequest{Roots: []string{"app"}, Context: installedContext()}, &answer); err != nil {
+			t.Fatalf("%s refused the analysis: %v", script, err)
+		}
+		actions := answer.GetAnalyses()[0].GetProjects()[0].GetActions()
+		if len(actions) != 1 {
+			t.Fatalf("%s: %v", script, actions)
+		}
+		test := actions[0]
+		if said := refusedFor(test); test.GetTest() == nil || said != reason || (reason == "") != (test.GetCommand() != nil) {
+			t.Fatalf("%s: the test is refused by %q, want %q: %v", script, said, reason, test)
+		}
+	}
 }
 
 func BenchmarkViteAnalyze(b *testing.B) {
