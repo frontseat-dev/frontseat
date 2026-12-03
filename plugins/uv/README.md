@@ -28,8 +28,8 @@ everything beneath `node_modules` and `.venv`. The actions of a workspace in `py
 
 | Action | What it does |
 |---|---|
-| `//py:uv.fetch/build` | `uv pip compile --no-config --default-index=https://pypi.org/simple --python python --no-python-downloads --generate-hashes --no-header --no-annotate --output-file .frontseat-uv/build.txt` over each build requirement, with the network; retains the record it writes, `.frontseat-uv/build.txt`, where uv builds a project of the workspace |
-| `//py:uv.fetch/packages` | `uv pip install --no-config --default-index=https://pypi.org/simple --python python --no-python-downloads --require-hashes --target .frontseat-uv/build --requirements .frontseat-uv/build.txt`, where there is a record, then `uv sync --locked --all-packages --python python --no-python-downloads --no-install-workspace [--no-install-local]`, with the network; retains only uv's cache, `~/.cache/uv/` |
+| `//py:uv.fetch/build` | `uv pip compile --default-index=https://pypi.org/simple --python python --no-python-downloads --generate-hashes --no-header --no-annotate --output-file .frontseat-uv/build.txt` over each build requirement, with the network; retains the record it writes, `.frontseat-uv/build.txt`, where uv builds a project of the workspace |
+| `//py:uv.fetch/packages` | `uv pip install --default-index=https://pypi.org/simple --python python --no-python-downloads --require-hashes --target .frontseat-uv/build --requirements .frontseat-uv/build.txt`, where there is a record, then `uv sync --locked --all-packages --python python --no-python-downloads --no-install-workspace [--no-install-local]`, with the network; retains only uv's cache, `~/.cache/uv/` |
 | `//py:uv.install` | `uv sync --locked --all-packages --python python --no-python-downloads --offline --no-editable` from a copy of that cache; retains `.venv/` |
 
 The workspace provides `python-install:<name>` with `.venv/`, named by its
@@ -71,12 +71,13 @@ none), and what `extra-build-dependencies` adds and
 at the newest version each allows when it is resolved, as uv resolves
 them for a developer. The resolve writes, and prints, a record of each
 at one version with the sha256 of each of its files, and keeps it alone;
-it reads no file of settings (`--no-config`), and is kept by what it
-resolves. The fetch reads the record, so it is kept by it, and brings
+it reads the settings the sync reads (`exclude-newer` among them), and is
+kept by them and by what it resolves. The fetch reads the record, so it is kept by it, and brings
 what it names into the cache checked against those sha256
 (`--require-hashes`; `uv run --with-requirements` checks none), before
-it syncs. The install, offline, builds with what the cache holds, which
-is what the record names: uv offline takes the version it has. The
+it syncs. The install, offline, builds with what the cache holds: what
+the record names, or, of a package the lock also names, the newer of the
+two, since uv offline takes the newest version it has. The
 fetch reads the workspace's manifest and lock, the
 `.python-version` and `uv.toml` beside them where they are, each
 project's `pyproject.toml`, and each wheel beneath the workspace's root
@@ -101,7 +102,10 @@ whole directory and the files its manifest names beyond it, beneath the
 workspace's root: its `readme`, its `license` file and its
 `license-files`, a list or Hatch's table of `paths` and `globs`. A
 `license` of a string is an SPDX expression, no file, and a readme or a
-license that names a directory is refused as `invalid-manifest`.
+license that names a directory is refused as `invalid-manifest`, and so
+is a build requirement that does not begin with its name, as PEP 508
+writes one, which the resolve would read as an option of a requirements
+file (`--extra-index-url=…`), or that is more than one line.
 
 uv takes a lock in its cache and writes to it as it reads it, and an
 action is handed what another left to read, not to write. So the install
@@ -120,7 +124,8 @@ there: a package of an index other than PyPI's, an archive the lock
 names anywhere but PyPI's files over https, a setting of uv's that says
 where it fetches from or how (`index`, `index-url`, `extra-index-url`,
 `find-links`, `allow-insecure-host`, `keyring-provider` and the mirrors
-of Python, in the root's or a project's `[tool.uv]` or in `uv.toml`), and a
+of Python, in the root's or a project's `[tool.uv]`, its `[tool.uv.pip]`,
+or in `uv.toml`), and a
 source that names an index (`registry-not-served`); a package of git, an
 address, a file beyond the workspace's root, or an sdist the workspace
 holds, which uv would build as it fetches, with the network, by a
@@ -162,7 +167,9 @@ release.
 Not held: two projects whose build requirements no one version
 satisfies fail the resolve, by uv's own words, since it resolves them
 together; a record is resolved again, and may name newer versions, only
-where what is resolved changed or the grid no longer keeps it; a backend whose wheel build asks for more than its
+where what is resolved changed or the grid no longer keeps it, and one
+that names a version yanked since fails the offline install, which takes
+no yanked version, until it is; a backend whose wheel build asks for more than its
 static requirements (scikit-build-core's cmake or ninja where the
 worker has none, setuptools older than 70.1, which asks for `wheel`)
 fails the offline install, naming what is not in the cache.
