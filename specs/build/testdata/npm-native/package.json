@@ -1,1 +1,1 @@
-{"name":"native-transitive","version":"1.0.0","dependencies":{"@keyv/sqlite":"6.0.0-beta.4"}}
+{"name":"native-transitive","version":"1.0.0","dependencies":{"@keyv/sqlite":"6.0.0-beta.4","sharp":"0.34.5"}}

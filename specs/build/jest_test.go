@@ -200,7 +200,10 @@ func TestNpmBuildsATransitiveNativeAddonFromItsSourceOffline(t *testing.T) {
 
 	// @keyv/sqlite depends on better-sqlite3 12, whose install script
 	// downloads a module built elsewhere or else builds its own with
-	// node-gyp, as npm wrote its lock.
+	// node-gyp; and sharp 0.34, whose install script takes the module its
+	// platform's package holds unless told to build from source, which it
+	// cannot without what only its own development installs; as npm
+	// wrote the lock.
 	workspace := spec.jestWorkspace()
 	workspace.write("frontseat.yaml", "plugins: {npm: {}, backstage: {}}\n")
 	spec.copied(filepath.Join("testdata", "npm-native"), filepath.Join(workspace.directory, "web"))
