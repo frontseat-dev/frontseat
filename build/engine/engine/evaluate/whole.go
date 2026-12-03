@@ -206,7 +206,7 @@ func guarded(action plan.Action, exporting map[exporter]*pluginv1.Action) []stri
 // copies: an evaluation's actions may share what they are given with
 // another's.
 func filter(action *plan.Action, places []string, replaced func(pattern.Group) (pattern.Group, bool)) {
-	if action.IsShared() {
+	if action.IsShared() || len(places) == 0 && replaced == nil {
 		return
 	}
 	sources := slices.Clone(action.Sources)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -414,5 +415,43 @@ func TestABuildMadeOfTwoPluginsHoldsNothingWhereAnExportEitherWasHandedSits(t *t
 		if given(one, "web/dist/old.html") == handed {
 			t.Errorf("%s, the build is given web/dist/old.html: %v, want %v (%v)", name, given(one, "web/dist/old.html"), !handed, one.Sources)
 		}
+	}
+}
+
+// Two builds of one command that select alike are one group once they
+// are one action and held to what either was handed: what the key is
+// made of does not grow by a copy. Groups alike but for the order of the
+// places they leave out at their end are one, the first kept. The
+// controls: a group whose order matters, a place left out and then
+// selected again, and a group of another directory, are each kept.
+func TestABuildMadeOfTwoPluginsKeepsEachGroupOnce(t *testing.T) {
+	provider := model.Label{Path: "web", Plugin: "vite", Name: "build"}
+	build := func(plugin string) plan.Action {
+		return plan.Action{
+			Label:    model.Label{Plugin: plugin, Name: "compile"},
+			Declared: &pluginv1.Action{Name: "compile", Command: &pluginv1.Command{Arguments: []string{"npm", "run", "build"}}, Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}}},
+			Sources:  []pattern.Group{{Patterns: []string{"web/**"}}},
+		}
+	}
+	vite, tsc := build("vite"), build("typescript")
+	vite.Handed = []plan.Handed{{Root: "web", Into: "web", Artifacts: []plan.Read{{From: provider, ProjectRoot: "web", Output: "dist"}}}}
+	filter(&vite, handedPlaces(vite, map[model.Label]*pluginv1.Action{provider: exportsOf("build", exportedPath("dist", "dist/"))}), nil)
+	out := Evaluation{Actions: []plan.Action{{Label: provider, ProjectRoot: "web", Declared: exportsOf("build", exportedPath("dist", "dist/"))}, vite, tsc}}
+	if err := merged(&out); err != nil {
+		t.Fatal(err)
+	}
+	if sources := out.Actions[1].Sources; len(sources) != 1 {
+		t.Errorf("the build selects %v, want one group", sources)
+	}
+
+	groups := []pattern.Group{
+		{Patterns: []string{"**", "!a", "!b"}},
+		{Patterns: []string{"**", "!b", "!a"}},
+		{Patterns: []string{"**", "!a", "a/keep", "!b"}},
+		{Patterns: []string{"**", "!b", "a/keep", "!a"}},
+		{Directory: "lib", Patterns: []string{"**", "!a", "!b"}},
+	}
+	if got := distinctGroups(groups); !reflect.DeepEqual(got, []pattern.Group{groups[0], groups[2], groups[3], groups[4]}) {
+		t.Errorf("distinct groups are %v, want all but the second", got)
 	}
 }

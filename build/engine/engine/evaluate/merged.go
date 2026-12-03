@@ -12,6 +12,7 @@ import (
 
 	"github.com/frontseat-dev/frontseat/build/engine/engine/plan"
 	"github.com/frontseat-dev/frontseat/build/engine/model"
+	"github.com/frontseat-dev/frontseat/build/engine/pattern"
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 )
 
@@ -147,13 +148,18 @@ func merged(out *Evaluation) error {
 		rename(&out.Generated[i].Producer)
 	}
 	declared := declaredBy(out.Actions)
+	exporters := map[string]map[exporter]*pluginv1.Action{}
 	for _, k := range order {
 		group := groups[k]
 		if len(group) < 2 {
 			continue
 		}
 		one := &out.Actions[group[0]]
-		exporting := exportersOf(one.Repository, out.Actions)
+		exporting, known := exporters[one.Repository]
+		if !known {
+			exporting = exportersOf(one.Repository, out.Actions)
+			exporters[one.Repository] = exporting
+		}
 		places := guarded(*one, exporting)
 		one.Declared = proto.CloneOf(one.Declared)
 		for _, other := range group[1:] {
@@ -166,6 +172,7 @@ func merged(out *Evaluation) error {
 		// nothing at a place any of them guards or is handed, whoever's
 		// group it was.
 		filter(one, append(places, handedPlaces(*one, declared)...), nil)
+		one.Sources = distinctGroups(one.Sources)
 	}
 	kept := out.Actions[:0]
 	for i, action := range out.Actions {
@@ -237,6 +244,36 @@ func union[T any](ours, theirs []T) []T {
 		}
 	}
 	return out
+}
+
+// distinctGroups are groups less each that selects what one before it
+// selects: two alike but for the order of the places their patterns
+// leave out at their end, after which no pattern selects again, select
+// the same. The first of those alike is kept, where it was.
+func distinctGroups(groups []pattern.Group) []pattern.Group {
+	out := make([]pattern.Group, 0, len(groups))
+	for _, group := range groups {
+		if !slices.ContainsFunc(out, func(had pattern.Group) bool { return alike(had, group) }) {
+			out = append(out, group)
+		}
+	}
+	return out
+}
+
+// alike says whether two groups select the same, read as distinctGroups
+// reads them.
+func alike(a, b pattern.Group) bool {
+	return a.Directory == b.Directory && a.Committed == b.Committed && reflect.DeepEqual(a.Generated, b.Generated) && slices.Equal(canonical(a.Patterns), canonical(b.Patterns))
+}
+
+// canonical is patterns with the places they leave out at their end, after
+// their last pattern that selects, in order.
+func canonical(patterns []string) []string {
+	last := len(patterns)
+	for last > 0 && strings.HasPrefix(patterns[last-1], "!") {
+		last--
+	}
+	return slices.Concat(patterns[:last], slices.Sorted(slices.Values(patterns[last:])))
 }
 
 // leftByEither is what either of two actions leaves, each place once: a
