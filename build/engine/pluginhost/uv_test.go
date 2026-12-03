@@ -81,8 +81,7 @@ for word in words[at + 1:]:
 os.makedirs(records, exist_ok=True)
 for n, group in enumerate(groups):
     handle, path = tempfile.mkstemp(suffix=".in")
-    os.write(handle, "".join(line + "
-" for line in group).encode())
+    os.write(handle, "".join(line + "\n" for line in group).encode())
     os.close(handle)
     ran = subprocess.run(command + ["--output-file", os.path.join(records, f"{n}.txt"), path]).returncode
     if ran != 0:
