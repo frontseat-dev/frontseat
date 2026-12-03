@@ -41,12 +41,16 @@ impl Plugin for JestPlugin {
                 "Jest workspace installations are not run yet",
             ));
         }
+        // A package with no test script has no test for Jest to run.
+        let Some(script) = package.scripts.get("test") else {
+            return Ok(Analysis::default());
+        };
         let name = package.install_name(root);
         let installation = frontseat_plugin::javascript::installation(&name);
         // A test script that is more than jest is valid, and its test
         // alone is refused: a build that asks for no test of the package
         // runs.
-        let test = if package.scripts.get("test").map(String::as_str) == Some("jest") {
+        let test = if script == "jest" {
             package.unhooked(&manifest, "test", HELP)?;
             let script = package.script(&manifest, "test", &["--ci"])?;
             Action::new(TEST, Command::new(script))
@@ -184,6 +188,15 @@ mod tests {
             assert_eq!(actions.len(), 1);
             actions.remove(0)
         };
+        // A package with no test script has nothing for Jest to run.
+        let host = TestHost::new(Files::new().with(
+            "app/package.json",
+            PACKAGE.replace(r#""test":"jest""#, r#""test:unit":"jest""#),
+        ));
+        assert!(plugin
+            .analyze(&host, &context, &["app"])
+            .projects()
+            .is_empty());
         let control = test(PACKAGE.into());
         assert!(control.refusal.is_none() && control.command.is_some());
         let refused = test(PACKAGE.replace(r#""test":"jest""#, r#""test":"jest --ci""#));

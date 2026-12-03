@@ -30,7 +30,7 @@ APIs through the same runtime mechanism as other tests.
 The plugin takes no option: a suite is one piece, never cut into shards. A
 test script that is not `jest`, or that passes arguments, refuses the
 package's test alone, `UNIMPLEMENTED` by name (`test-script-not-served`):
-the rest of a build runs. It refuses a `package.json` whose name is white
+the rest of a build runs. A package with no test script is no suite. It refuses a `package.json` whose name is white
 space alone (`invalid-json`); a package that says no name, or an empty one, is named by
 its directory, as the npm plugin names it. Valid and not run yet, and refused `UNIMPLEMENTED` by
 name: pretest/posttest hooks (`test-hooks-not-served`), npm workspaces
