@@ -100,3 +100,23 @@ func TestWhatAProjectExportsIsHeldToTheContract(t *testing.T) {
 		}
 	}
 }
+
+// Where an export sits is one place however it or what names it is
+// spelled: an export of dist/ is the export at dist, and a reported
+// export within out/ is reported at out. The controls: a place beside
+// it and beneath it, which no export sits at, and an export of a path,
+// which is not reported.
+func TestAnExportIsFoundAtItsPlaceHoweverItIsSpelled(t *testing.T) {
+	action := &pluginv1.Action{Exports: []*pluginv1.Export{
+		{Name: "site", Contents: &pluginv1.Export_Path{Path: "dist/"}},
+		{Name: "bundle", Contents: &pluginv1.Export_Reported{Reported: &pluginv1.ReportedExport{Within: "out/"}}},
+	}}
+	for place, want := range map[string]string{"dist": "site", "dist/": "site", "./dist": "site", "out": "bundle", "out/": "bundle", "dist/x": "", "distant": "", "": ""} {
+		if got := ExportAt(action, place).GetName(); got != want {
+			t.Errorf("the export at %q is %q, want %q", place, got, want)
+		}
+	}
+	if !Reported(action, "out") || !Reported(action, "out/") || Reported(action, "dist") {
+		t.Error("a reported export is not said reported at its place however it is spelled, or an export of a path is")
+	}
+}

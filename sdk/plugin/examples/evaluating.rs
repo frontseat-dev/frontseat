@@ -33,7 +33,12 @@
 //! `compile/consume`,
 //! given that export and the project's input set `site`, `site/**`, that
 //! prints the path and content of each file it was given beneath the
-//! directory.
+//! directory. A project of such a line provides that export with
+//! itself. A line `show <directory> [<provider>]` is answered by a
+//! compile given what the project's `<directory>/**` selects, and, where
+//! a provider is named, what the project at that directory provides,
+//! placed at its root, that prints each file beneath the directory as
+//! `compile/consume` does.
 //!
 //! Its Plan says each project provides itself, `evaluating:<directory>`,
 //! and requires the project of each line `requires <directory>`, whose
@@ -200,6 +205,17 @@ impl Plugin for Evaluating {
                 }
                 return Ok(Plan::replace(vec![test], requires, provides));
             }
+            ["show", directory, provider @ ..] => {
+                let mut show = Action::new(
+                    kinds::COMPILE,
+                    Command::new(["sh", "-c", LISTED, directory]),
+                )
+                .inputs([Input::source(format!("{directory}/**"))]);
+                if let Some(provider) = provider.first() {
+                    show = show.inputs([Input::dependency(coordinate(provider), "{root}")]);
+                }
+                return Ok(Plan::replace(vec![show], requires, provides));
+            }
             ["export" | "reported", directory, ..] => {
                 let script = rest(first, 2);
                 let compile = Action::new(kinds::COMPILE, Command::new(["sh", "-c", script]))
@@ -211,14 +227,14 @@ impl Plugin for Evaluating {
                 };
                 let consume = Action::new(
                     format!("{}/consume", kinds::COMPILE),
-                    Command::new([
-                        "sh",
-                        "-c",
-                        "if [ -d \"$0\" ]; then cd \"$0\" && find . -type f | sort | while read -r f; do echo \"$f: $(cat \"$f\")\"; done; fi; echo consumed",
-                        directory,
-                    ]),
+                    Command::new(["sh", "-c", LISTED, directory]),
                 )
                 .inputs([Input::export(kinds::COMPILE, "dist"), Input::set("site")]);
+                let provides = vec![Provision {
+                    coordinate: Some(coordinate(root)),
+                    exports: vec![ExportRef::new(kinds::COMPILE, "dist")],
+                    ..Default::default()
+                }];
                 return Ok(Plan::replace(vec![compile, consume], requires, provides));
             }
             _ => return Ok(Plan::replace(Vec::new(), requires, provides)),
@@ -239,6 +255,18 @@ impl Plugin for Evaluating {
         Ok(Plan::replace(vec![compile], requires, provides))
     }
 
+    /// What a `show` compile is handed is placed where it reads it: it
+    /// needs nothing written to find it.
+    fn arrange(
+        &self,
+        _repo: &Repository,
+        _root: &str,
+        _actions: &[String],
+        _handed: &[Handoff],
+    ) -> Result<Vec<File>, Error> {
+        Ok(Vec::new())
+    }
+
     fn test_result(&self, report: &ToolReport, _exit_code: i32) -> Result<TestResult, Error> {
         frontseat_plugin::reports::junit(report.content)
     }
@@ -251,6 +279,10 @@ impl Plugin for Evaluating {
             .collect())
     }
 }
+
+/// A script that prints the path and content of each file beneath the
+/// directory it is given, and then `consumed`.
+const LISTED: &str = "if [ -d \"$0\" ]; then cd \"$0\" && find . -type f | sort | while read -r f; do echo \"$f: $(cat \"$f\")\"; done; fi; echo consumed";
 
 /// What follows the first `words` words of a line.
 fn rest(line: &str, words: usize) -> &str {

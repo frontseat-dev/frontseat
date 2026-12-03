@@ -188,10 +188,8 @@ func guarded(action plan.Action, exporting map[exporter]*pluginv1.Action) []stri
 	for _, export := range action.Declared.GetExports() {
 		places = append(places, path.Join(action.ProjectRoot, pluginhost.PlaceOf(export)))
 	}
-	for _, source := range pluginhost.ResultSources(action.Declared) {
-		if file := source.GetFile(); file != "" {
-			places = append(places, path.Join(action.ProjectRoot, file))
-		}
+	for _, file := range pluginhost.ResultFiles(action.Declared) {
+		places = append(places, path.Join(action.ProjectRoot, file))
 	}
 	for _, input := range action.Declared.GetInputs() {
 		ref := input.GetExport()
@@ -207,10 +205,19 @@ func guarded(action plan.Action, exporting map[exporter]*pluginv1.Action) []stri
 	return places
 }
 
-// exports says whether an action exports what sits at a place of its
-// project (pluginhost.PlaceOf).
-func exports(action *pluginv1.Action, place string) bool {
-	return slices.ContainsFunc(action.GetExports(), func(export *pluginv1.Export) bool { return pluginhost.PlaceOf(export) == place })
+// withoutHanded gives an action what its patterns select, less each
+// place, relative to its repository, where an export it is handed sits:
+// what is handed wins over what the checkout holds there, whichever way
+// it was handed. What it changes it changes in copies, as leftOut does.
+func withoutHanded(action *plan.Action, places []string) {
+	if len(places) == 0 || action.IsShared() {
+		return
+	}
+	sources := slices.Clone(action.Sources)
+	for j, group := range sources {
+		sources[j].Patterns = withoutPlaces(group, places)
+	}
+	action.Sources = sources
 }
 
 // withoutPlaces is what a group's patterns select, less each place, each

@@ -92,3 +92,26 @@ func TestWhatTheCheckoutHoldsWhereAnActionExportsIsSourceToEveryOtherAction(t *t
 	spec.Expect(built.outcomeOf("//app:go.compile")).To(Equal("passed"), built.diagnostics())
 	spec.Expect(built.printed(consumer)).To(Equal("./index.html: fresh\nconsumed"), built.diagnostics())
 }
+
+// What a project is handed of another's export, placed where the
+// checkout holds the export's place, is the export alone: app, whose
+// compile selects site/dist/** and is handed what app/site provides at
+// app/site's root, prints app/site's fresh build and nothing the
+// checkout holds there. The control: app not handed it reads the
+// checkout at site/dist as it is.
+func TestAnExportHandedToAnotherProjectIsWhatItIsGivenAtItsPlace(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	for name, c := range map[string]struct{ line, want string }{
+		"handed":                  {"show site/dist app/site\nrequires app/site", "./index.html: fresh\nconsumed"},
+		"the control: not handed": {"show site/dist", "./index.html: committed\n./old.html: old\nconsumed"},
+	} {
+		workspace := evaluatingWorkspace(spec)
+		workspace.write("app/site/evaluating.txt", "export dist mkdir -p dist && echo fresh > dist/index.html # "+nonce(spec)+"\n")
+		workspace.write("app/site/dist/index.html", "committed\n")
+		workspace.write("app/site/dist/old.html", "old\n")
+		workspace.write("app/evaluating.txt", c.line+"\n# "+nonce(spec)+"\n")
+		built := workspace.build().succeeded()
+		spec.Expect(built.printed("//app:evaluating.compile")).To(Equal(c.want), name+"\n"+built.diagnostics())
+	}
+}
