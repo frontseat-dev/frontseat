@@ -244,17 +244,23 @@ fn actions(repo: &Repository, root: &str, package: &Package) -> Result<Vec<Actio
     // what it gives Vite is followed or refused as it is beside them: the
     // compile alone is refused, and the package's tests are run.
     let mut refused = false;
+    // What is not served of it refuses the compile; anything else that
+    // fails (a manifest that cannot be read) fails the analysis.
     let build = if package.depends_on("vite") {
-        vite_build(repo, root, package).unwrap_or_else(|why| {
-            refused = true;
-            actions.push(Action::refused(
-                kinds::COMPILE,
-                ActionKind::Build(Default::default()),
-                VITE.name,
-                why,
-            ));
-            None
-        })
+        match vite_build(repo, root, package) {
+            Ok(build) => build,
+            Err(why) if why.code == Code::Unimplemented => {
+                refused = true;
+                actions.push(Action::refused(
+                    kinds::COMPILE,
+                    ActionKind::Build(Default::default()),
+                    VITE.name,
+                    why,
+                ));
+                None
+            }
+            Err(failed) => return Err(failed),
+        }
     } else {
         None
     };
@@ -758,6 +764,21 @@ mod tests {
             r#""rollup":"4.0.0""#
         ))
         .is_empty());
+        // What fails that is no refusal fails the analysis: a manifest
+        // above the package, read for which Yarn runs a script, that
+        // cannot be read; the control is one that can.
+        let yarn = |above: &str| {
+            package(r#"{"name":"lib","scripts":{"build":"yarn run lib","lib":"vite build"},"devDependencies":{"vite":"8.4.0"}}"#)
+                .with("package.json", above)
+        };
+        plugin
+            .analyze(
+                &TestHost::new(yarn("{")),
+                &plugin.context(Profile::Development),
+                &["app"],
+            )
+            .refused("invalid-json");
+        assert_eq!(actions(yarn("{}")).len(), 1);
     }
 
     /// The mode the build gives `vite build` is the mode the evaluation
