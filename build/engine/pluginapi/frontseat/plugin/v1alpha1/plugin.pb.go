@@ -3187,9 +3187,9 @@ type ResultSource_File struct {
 	// asks the grid for it as it asks for an output. The worker's
 	// confiner removes whatever is there before the command runs, and
 	// runs nothing where it cannot, so only this run's file is read. It is
-	// none of the action's outputs, and a place it leaves: the whole
-	// repository and what any action's patterns select leave it out, and
-	// nothing but its plugin reads it.
+	// none of the action's outputs, and a place it leaves: neither the
+	// action nor one given the whole repository is given what the
+	// checkout holds there, and nothing but its plugin reads it.
 	File string `protobuf:"bytes,1,opt,name=file,proto3,oneof"`
 }
 

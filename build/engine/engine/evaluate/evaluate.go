@@ -835,6 +835,11 @@ func handFrom(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 			analyzedProjects[project.Ref()] = project
 		}
 	}
+	// What each action that may provide an artifact declared, by its label.
+	declared := make(map[model.Label]*pluginv1.Action, len(out.Actions))
+	for _, action := range out.Actions {
+		declared[action.Label] = action.Declared
+	}
 	// Actions of a project that were handed the same things are arranged
 	// together: the plugin is asked once for them.
 	type arranging struct {
@@ -883,13 +888,21 @@ func handFrom(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 				return nil, fmt.Errorf("%s: %w", action.Label, err)
 			}
 			var artifacts []plan.Read
+			var exported []string
 			for _, produced := range each.Provide.Artifacts {
-				artifacts = append(artifacts, plan.Read{From: model.Label{Path: each.From.Path(), Plugin: each.From.Plugin, Name: produced.Action}, Repository: each.From.Repository, ProjectRoot: each.From.Root, Output: produced.Output, Optional: produced.Optional})
+				from := model.Label{Path: each.From.Path(), Plugin: each.From.Plugin, Name: produced.Action}
+				artifacts = append(artifacts, plan.Read{From: from, Repository: each.From.Repository, ProjectRoot: each.From.Root, Output: produced.Output, Optional: produced.Optional})
+				if exports(declared[from], produced.Output) {
+					exported = append(exported, produced.Output)
+				}
 			}
+			// What it is handed of the provider's source holds nothing
+			// at the place of an export it is handed: the checkout's copy
+			// there would pose as what the export's run left.
 			at(i).Handed = append(at(i).Handed, plan.Handed{
 				Repository: each.From.Repository,
 				Root:       each.From.Root,
-				Patterns:   each.Provide.Sources,
+				Patterns:   withoutPlaces(pattern.Group{Patterns: each.Provide.Sources}, exported),
 				Generated:  each.Provide.Generated,
 				Artifacts:  artifacts,
 				Into:       into,

@@ -244,10 +244,15 @@ func Lowered(project *pluginv1.Project) *pluginv1.Project {
 }
 
 // ExportedAt is where, relative to its project, an export an ExportRef
-// names sits: its path, or the directory its tool reports it within, with
-// no slash at its end.
+// names sits (PlaceOf).
 func ExportedAt(project *pluginv1.Project, ref *pluginv1.ExportRef) string {
 	_, export := exportOf(project, ref)
+	return PlaceOf(export)
+}
+
+// PlaceOf is where, relative to its project, an export sits: its path,
+// or the directory its tool reports it within, with no slash at its end.
+func PlaceOf(export *pluginv1.Export) string {
 	if at := export.GetPath(); at != "" {
 		return strings.TrimSuffix(at, "/")
 	}
@@ -259,7 +264,6 @@ func ExportedAt(project *pluginv1.Project, ref *pluginv1.ExportRef) string {
 // may report nothing of, which hands nothing.
 func Reported(action *pluginv1.Action, output string) bool {
 	return slices.ContainsFunc(action.GetExports(), func(export *pluginv1.Export) bool {
-		within := export.GetReported().GetWithin()
-		return within != "" && strings.TrimSuffix(within, "/") == output
+		return export.GetReported() != nil && PlaceOf(export) == output
 	})
 }

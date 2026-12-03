@@ -73,3 +73,22 @@ func TestAnExportIsNeverTakenFromTheCheckout(t *testing.T) {
 	spec.Expect(built.printed(exporter)).NotTo(ContainSubstring("stale"), built.diagnostics())
 	spec.Expect(built.printed(consumer)).To(Equal("./a.txt: fresh\nconsumed"), built.diagnostics())
 }
+
+// What the repository holds at a place an action exports is source to
+// every action that neither exports it nor is handed it, read as its own
+// tool would read it: a Go program that embeds site/dist builds from what
+// the checkout holds there, which keeps it. The guard, that neither what
+// exports the place nor what is handed the export is given that copy, is
+// TestAnExportIsNeverTakenFromTheCheckout.
+func TestWhatTheCheckoutHoldsWhereAnActionExportsIsSourceToEveryOtherAction(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	workspace := exported(spec, "export site/dist", "mkdir -p site/dist && echo fresh > site/dist/index.html")
+	workspace.write("frontseat.yaml", "plugins: {evaluating: {}, go: {}}\n")
+	workspace.write("app/go.mod", "module example.com/site\n\ngo 1.27\n")
+	workspace.write("app/main.go", "package main\n\nimport \"embed\"\n\n//go:embed site/dist\nvar site embed.FS\n\nfunc main() {\n\tread, _ := site.ReadFile(\"site/dist/index.html\")\n\tprint(string(read))\n}\n")
+	workspace.write("app/site/dist/index.html", "committed\n")
+	built := workspace.build(of("app/"), only("compile")).succeeded()
+	spec.Expect(built.outcomeOf("//app:go.compile")).To(Equal("passed"), built.diagnostics())
+	spec.Expect(built.printed(consumer)).To(Equal("./index.html: fresh\nconsumed"), built.diagnostics())
+}

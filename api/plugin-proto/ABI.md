@@ -686,11 +686,14 @@ once in its project. An export is one of:
 Another action of the project reads an export by `Input.export`; a
 project hands one to what requires it by `Provision.exports`, by
 digest, each file at its path beneath the provider's root under the
-consumer's placement, as an artifact is. Nothing at an export's path, or
-beneath a reported export's directory, is given to an action as source:
-the whole repository and what any action's patterns select leave it
-out, so a copy the checkout holds there is neither read nor handed with
-the export.
+consumer's placement, as an artifact is. What the checkout holds at an
+export's path, or beneath a reported export's directory, is given
+neither to the action that exports it, nor to an action that reads the
+export, nor with what a provider hands of its source beside the export:
+a stale copy there is never read or handed as the export. Every other
+action reads the checkout there as it is, as its tool would on its own
+(a program that embeds what the repository commits there), and an
+action given the whole repository is given no place an action leaves.
 
 ## Artifacts
 
