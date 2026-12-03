@@ -967,7 +967,7 @@ func (s *Snapshot) ask(repository, name string, read func(*os.File) (hash string
 		}
 		return found, there, err
 	}
-	return held{}, false, fmt.Errorf("reading %s of the repository: it was rewritten each time it was read", name)
+	return held{}, false, fmt.Errorf("reading %s of the repository: it was rewritten each time it was read", key)
 }
 
 // asksAtMost is how many times a file the run keeps rewriting is asked
@@ -1035,7 +1035,7 @@ func (s *Snapshot) once(t *taken, repository, name, key string, when knew, read 
 			as = unlooked
 		}
 		s.unreadable(t, key, when, as)
-		return held{}, false, fmt.Errorf("reading %s of the repository: %w", name, err)
+		return held{}, false, fmt.Errorf("reading %s of the repository: %w", key, err)
 	}
 	defer file.Close()
 	now := look(info)
@@ -1050,7 +1050,7 @@ func (s *Snapshot) once(t *taken, repository, name, key string, when knew, read 
 		}
 	case !info.Mode().IsRegular():
 		s.unreadable(t, key, when, noFile(info))
-		return held{}, false, fmt.Errorf("reading %s of the repository: it is not a file", name)
+		return held{}, false, fmt.Errorf("reading %s of the repository: it is not a file", key)
 	case !hidden(key):
 		// It would have been listed had it been there: it came after the
 		// run began, and is of the next one.
@@ -1090,7 +1090,7 @@ func (s *Snapshot) once(t *taken, repository, name, key string, when knew, read 
 	}
 	if err != nil {
 		s.unreadable(t, key, when, now)
-		return held{}, false, fmt.Errorf("reading %s of the repository: %w", name, err)
+		return held{}, false, fmt.Errorf("reading %s of the repository: %w", key, err)
 	}
 	// What was read is of the file as it looked when it was opened only
 	// if it looks the same now that it has been read.

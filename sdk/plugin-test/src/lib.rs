@@ -287,9 +287,15 @@ impl Host for TestHost {
                 .help("Read a file; list a directory's files with a glob."),
             ));
         }
-        let found = self.files.0.get(path).cloned();
+        // The file is the one at the path as the host cleans it, and
+        // what is closed is not there to a run, whatever names it.
+        let found = if glob::closed(&within) {
+            None
+        } else {
+            self.files.0.get(&within).cloned()
+        };
         self.reads.borrow_mut().push(Read::File {
-            path: path.into(),
+            path: within.clone(),
             found: found.is_some(),
         });
         // The host answers a file larger than a plugin takes as too
@@ -963,6 +969,31 @@ mod tests {
         let host = TestHost::new(files).fail_everything(unavailable());
         assert!(host.read("app/a.go").is_err() && host.glob("app", &["**"]).is_err());
         assert!(host.reads().is_empty());
+    }
+
+    /// A read is of the path as the host cleans it, and nothing in a
+    /// repository's version control or the host's own place is there, in
+    /// any case, as the host reads them. A plain read is the control.
+    #[test]
+    fn a_read_is_of_the_cleaned_path_and_finds_nothing_closed() {
+        let host = TestHost::new(
+            Files::new()
+                .with("a/b", "b")
+                .with("b", "top")
+                .with(".git/config", "[core]")
+                .with(".GIT/config", "[core]")
+                .with(".frontseat/home/.npmrc", "token"),
+        );
+        assert_eq!(host.read("a/b").unwrap(), Some(b"b".to_vec()));
+        assert_eq!(host.read("a/../b").unwrap(), Some(b"top".to_vec()));
+        for closed in [
+            ".git/config",
+            ".GIT/config",
+            ".frontseat/home/.npmrc",
+            "a/../.git/config",
+        ] {
+            assert_eq!(host.read(closed).unwrap(), None, "{closed} was read");
+        }
     }
 
     #[test]
