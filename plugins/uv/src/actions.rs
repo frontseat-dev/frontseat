@@ -42,10 +42,19 @@ const SYNC: [&str; 7] = [
 const PYPI: &str = "--default-index=https://pypi.org/simple";
 
 /// How `uv pip` is run over build requirements: from PyPI alone, for the
-/// pinned Python, reading the workspace's settings as the sync does
-/// (`exclude-newer` among them), so that the record is what the install
-/// may build with. The resolve prints the record as it writes it.
-const PIP: [&str; 4] = [PYPI, "--python", "python", "--no-python-downloads"];
+/// pinned Python, and reading no settings (`--no-config`): what of them
+/// `uv sync` resolves build requirements by is given as options
+/// (`resolving`, from the workspace's settings), so that the record is
+/// what the install may build with, and nothing of `[tool.uv.pip]`, which
+/// `uv sync` does not read, changes it. The resolve prints the record as
+/// it writes it.
+const PIP: [&str; 5] = [
+    "--no-config",
+    PYPI,
+    "--python",
+    "python",
+    "--no-python-downloads",
+];
 
 /// How the resolve starts `uv pip compile`, which reads requirements from
 /// a file alone: by the pinned Python, which writes the requirements given
@@ -89,9 +98,10 @@ fn launched<'a>(launch: &'a str, arguments: impl IntoIterator<Item = &'a str>) -
 /// alone), so the record is what the fetch brings, by the versions and
 /// hashes it holds. The record is kept by what was resolved: the fetch,
 /// and so the install, are kept by the record.
-fn resolve(building: &[String]) -> Command {
+fn resolve(building: &[String], resolving: &[String]) -> Command {
     let mut arguments: Vec<&str> = vec!["uv", "pip", "compile"];
     arguments.extend(PIP);
+    arguments.extend(resolving.iter().map(String::as_str));
     arguments.extend([
         "--generate-hashes",
         "--no-header",
@@ -114,7 +124,7 @@ fn resolve(building: &[String]) -> Command {
 /// the checkout is built or run; what that depends on of PyPI is fetched
 /// all the same). Where uv builds none of the workspace's projects there
 /// is no record, and the fetch is the sync alone.
-fn fetch(recorded: bool, local: bool) -> Command {
+fn fetch(recorded: bool, resolving: &[String], local: bool) -> Command {
     let mut sync: Vec<&str> = SYNC.to_vec();
     sync.push("--no-install-workspace");
     if local {
@@ -125,6 +135,7 @@ fn fetch(recorded: bool, local: bool) -> Command {
     }
     let mut arguments: Vec<&str> = vec!["uv", "pip", "install"];
     arguments.extend(PIP);
+    arguments.extend(resolving.iter().map(String::as_str));
     arguments.extend([
         "--require-hashes",
         "--target",
@@ -223,6 +234,7 @@ pub(super) fn of(
         installed,
     }: Read,
     building: &[String],
+    resolving: &[String],
     local: bool,
 ) -> Vec<Action> {
     let mut actions = Vec::new();
@@ -231,7 +243,7 @@ pub(super) fn of(
     let recorded = !building.is_empty();
     if recorded {
         actions.push(
-            Action::new(RESOLVE, resolve(building))
+            Action::new(RESOLVE, resolve(building, resolving))
                 .tool("uv")
                 .tool("python")
                 .inputs(settings)
@@ -242,7 +254,7 @@ pub(super) fn of(
     // The fetch downloads each package the lock names, checking each
     // archive against the lock's sha256, and each the record names,
     // checking each against the record's. Only the cache is kept.
-    let mut fetch = Action::new(FETCH, fetch(recorded, local))
+    let mut fetch = Action::new(FETCH, fetch(recorded, resolving, local))
         .tool("uv")
         .tool("python")
         .inputs(fetched);

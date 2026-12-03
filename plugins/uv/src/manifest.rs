@@ -85,6 +85,9 @@ pub(super) struct Held {
     /// hold them to, which the fetch brings into the cache for the
     /// install to build with offline.
     pub(super) building: Vec<String>,
+    /// What uv's settings at the workspace's root say of how build
+    /// requirements are resolved, as `uv pip`'s options (`resolving`).
+    pub(super) resolving: Vec<String>,
 }
 
 /// Holds uv's settings at the workspace's root (its manifest's
@@ -102,11 +105,26 @@ pub(super) fn held(
     members: &[Member],
 ) -> Result<Held, Error> {
     let mut held = Held::default();
+    // uv reads its settings at the workspace's root from uv.toml where
+    // there is one, and from the manifest's `[tool.uv]` where there is
+    // none.
+    let mut root_settings = None;
     if configured {
         let path = join(root, "uv.toml");
         if let Some(settings) = repo.toml_table(&path)? {
             uv(&settings, &path, &mut held.building)?;
+            root_settings = Some(settings);
         }
+    }
+    let settings = root_settings.as_ref().or_else(|| {
+        manifest
+            .tool
+            .as_ref()
+            .and_then(|tool| tool.get("uv"))
+            .and_then(Value::as_table)
+    });
+    if let Some(settings) = settings {
+        held.resolving = resolving(settings);
     }
     for member in members {
         let path = join(&join(root, &member.directory), "pyproject.toml");
@@ -147,6 +165,66 @@ pub(super) fn held(
     Ok(held)
 }
 
+/// What uv's settings say of how a build's requirements are resolved, as
+/// the options of `uv pip` that say the same: what `uv sync` resolves
+/// them by (uv's `BuildDispatch`, which gives its resolver the settings'
+/// `exclude-newer` and build options and nothing else of them,
+/// crates/uv-dispatch/src/lib.rs at 9440111cb), each written with its
+/// value in one argument, so that no value is read as an option. The
+/// resolve and the fetch read no settings of their own (`--no-config`),
+/// since `uv pip` reads `[tool.uv.pip]` too, which `uv sync` does not.
+fn resolving(settings: &Table) -> Vec<String> {
+    let value = |value: &Value| match value {
+        Value::String(text) => Some(text.clone()),
+        Value::Boolean(false) => Some("false".to_string()),
+        _ => None,
+    };
+    let names = |name: &str| -> Vec<String> {
+        settings
+            .get(name)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(String::from)
+            .collect()
+    };
+    let mut options = Vec::new();
+    if let Some(date) = settings.get("exclude-newer").and_then(value) {
+        options.push(format!("--exclude-newer={date}"));
+    }
+    for (package, date) in settings
+        .get("exclude-newer-package")
+        .and_then(Value::as_table)
+        .into_iter()
+        .flatten()
+    {
+        if let Some(date) = value(date) {
+            options.push(format!("--exclude-newer-package={package}={date}"));
+        }
+    }
+    let on = |name: &str| settings.get(name).and_then(Value::as_bool) == Some(true);
+    if on("no-build") {
+        options.push("--no-build".to_string());
+    } else {
+        options.extend(
+            names("no-build-package")
+                .into_iter()
+                .map(|name| format!("--only-binary={name}")),
+        );
+        if on("no-binary") {
+            options.push("--no-binary=:all:".to_string());
+        } else {
+            options.extend(
+                names("no-binary-package")
+                    .into_iter()
+                    .map(|name| format!("--no-binary={name}")),
+            );
+        }
+    }
+    options
+}
+
 /// The settings of uv that move what the actions keep or set what a
 /// build runs with: not served.
 const SETTINGS: [&str; 2] = ["cache-dir", "extra-build-variables"];
@@ -157,12 +235,7 @@ const SETTINGS: [&str; 2] = ["cache-dir", "extra-build-variables"];
 /// requirements beside the backends, each of which a constraint then
 /// leaves at a version it allows.
 fn uv(settings: &Table, path: &str, building: &mut Vec<String>) -> Result<(), Error> {
-    // What `uv pip` reads of `[tool.uv.pip]`, which the resolve and the
-    // fetch run, is held as the rest is.
-    let pip = settings.get("pip").and_then(Value::as_table);
-    if let Some(setting) = INDEXES.iter().find(|name| {
-        settings.contains_key(**name) || pip.is_some_and(|pip| pip.contains_key(**name))
-    }) {
+    if let Some(setting) = INDEXES.iter().find(|name| settings.contains_key(**name)) {
         return Err(Error::not_served(
             "registry",
             format!("{setting} says where uv fetches from or how, which is not served: the fetch reaches PyPI alone"),

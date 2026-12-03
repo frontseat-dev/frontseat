@@ -107,7 +107,7 @@ func uvFixture() conformance.Fixture {
 	// version with its files' sha256; the fetch brings the record into
 	// the cache checked, then syncs what the lock names of PyPI and none
 	// of the workspace's own projects.
-	pip := []string{"--default-index=https://pypi.org/simple", "--python", "python", "--no-python-downloads"}
+	pip := []string{"--no-config", "--default-index=https://pypi.org/simple", "--python", "python", "--no-python-downloads"}
 	resolve := &pluginv1.Command{Arguments: append(append(append([]string{"python", "-c", uvCompile, "uv", "pip", "compile"}, pip...), "--generate-hashes", "--no-header", "--no-annotate", "--output-file", ".frontseat-uv/build.txt", "--"), "setuptools>=40.8.0")}
 	fetch := &pluginv1.Command{Arguments: append(append(append(append([]string{"python", "-c", uvThen, "uv", "pip", "install"}, pip...), "--require-hashes", "--target", ".frontseat-uv/build", "--requirements", ".frontseat-uv/build.txt", "--"), sync...), "--no-install-workspace")}
 	// Offline, uv is started by the pinned Python, which copies the

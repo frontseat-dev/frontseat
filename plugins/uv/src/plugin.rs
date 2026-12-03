@@ -114,6 +114,7 @@ impl Plugin for UvPlugin {
             actions: crate::actions::of(
                 crate::actions::read(&present, &wheels, &members, &held.beyond),
                 &held.building,
+                &held.resolving,
                 by_path,
             ),
             ..Default::default()
@@ -359,6 +360,7 @@ mod tests {
                 "uv",
                 "pip",
                 "compile",
+                "--no-config",
                 "--default-index=https://pypi.org/simple",
                 "--python",
                 "python",
@@ -386,6 +388,7 @@ mod tests {
                 "uv",
                 "pip",
                 "install",
+                "--no-config",
                 "--default-index=https://pypi.org/simple",
                 "--python",
                 "python",
@@ -890,16 +893,6 @@ wheels = [
             &["py"],
         )
         .answered();
-        // An index `uv pip` reads of `[tool.uv.pip]` is refused as one of
-        // `[tool.uv]` is.
-        analyzed(
-            workspace().with(
-                "py/pyproject.toml",
-                format!("{ROOT}\n[tool.uv.pip]\nextra-index-url = [\"https://example.invalid/simple\"]\n"),
-            ),
-            &["py"],
-        )
-        .refused("registry-not-served");
         // The control: a workspace of which uv builds no project resolves
         // nothing, and its fetch is the sync alone, reading no record.
         let virtual_ = workspace().with(
@@ -951,5 +944,57 @@ wheels = [
             &["py"],
         )
         .answered();
+    }
+
+    /// What uv's settings at the workspace's root say of how `uv sync`
+    /// resolves build requirements is given to the resolve and the fetch
+    /// as options, and nothing of `[tool.uv.pip]`, which `uv sync` does
+    /// not read, is: they read no settings of their own. Where there is a
+    /// uv.toml, uv reads it and not the manifest's `[tool.uv]`.
+    #[test]
+    fn the_resolve_is_given_what_the_sync_resolves_build_requirements_by() {
+        let settings = "\n[tool.uv]\nexclude-newer = \"2026-10-20T00:00:00Z\"\nno-build-package = [\"lib\"]\nno-binary-package = [\"setuptools\"]\n\n[tool.uv.exclude-newer-package]\nsetuptools = \"1 week\"\nidna = false\n\n[tool.uv.pip]\nno-index = true\nno-emit-package = [\"setuptools\"]\nextra-index-url = [\"https://example.invalid/simple\"]\n";
+        let given = [
+            "--exclude-newer=2026-10-20T00:00:00Z",
+            "--exclude-newer-package=idna=false",
+            "--exclude-newer-package=setuptools=1 week",
+            "--only-binary=lib",
+            "--no-binary=setuptools",
+        ];
+        let options = |files: Files| {
+            let projects = analyzed(files, &["py"]).projects();
+            let project = &projects[0];
+            [
+                named(project, "fetch/build"),
+                named(project, "fetch/packages"),
+            ]
+            .map(|action| {
+                let arguments = &action.command.as_ref().unwrap().arguments;
+                let at = arguments
+                    .iter()
+                    .position(|a| a == "--no-python-downloads")
+                    .unwrap();
+                let end = arguments
+                    .iter()
+                    .position(|a| a == "--generate-hashes" || a == "--require-hashes")
+                    .unwrap();
+                arguments[at + 1..end].to_vec()
+            })
+        };
+        for found in options(workspace().with("py/pyproject.toml", format!("{ROOT}{settings}"))) {
+            assert_eq!(found, given);
+        }
+        // uv.toml is read in the manifest's place, and an exclusion of
+        // every build says so alone.
+        let configured = workspace()
+            .with("py/pyproject.toml", format!("{ROOT}{settings}"))
+            .with("py/uv.toml", "no-build = true\nno-binary = true\n");
+        for found in options(configured) {
+            assert_eq!(found, ["--no-build"]);
+        }
+        // The control: settings that say none of it give nothing.
+        for found in options(workspace()) {
+            assert!(found.is_empty(), "{found:?}");
+        }
     }
 }
