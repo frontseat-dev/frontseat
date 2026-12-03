@@ -114,7 +114,8 @@ configuration (`-c`, `--config`), every environment (`--app`), two modes
 one is the evaluation's, as `vite build --mode` resolves it, and read as
 cac reads it, a number where it is one: `--mode 0123` is 123 to both), a
 mode or an `--outDir` the shell expands, or a server entry (`--ssr`) where no
-`--outDir` says where it is written (`build-arguments-not-served`); a `pretest` or `posttest` hook, which npm
+`--outDir` says where it is written (`build-arguments-not-served`), each
+of which refuses the compile alone, the package's test still run; a `pretest` or `posttest` hook, which npm
 runs around the test script (`test-hooks-not-served`); a test script that
 runs more than one vitest command, an operator or a redirection among it
 (`test-script-not-served`); and a

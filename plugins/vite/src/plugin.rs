@@ -241,13 +241,26 @@ fn actions(repo: &Repository, root: &str, package: &Package) -> Result<Vec<Actio
     };
     let manifest = join(root, "package.json");
     // A build that runs Vite is read whatever files are there, so that
-    // what it gives Vite is refused or followed as it is beside them.
+    // what it gives Vite is followed or refused as it is beside them: the
+    // compile alone is refused, and the package's tests are run.
+    let mut refused = false;
     let build = if package.depends_on("vite") {
-        vite_build(repo, root, package)?
+        vite_build(repo, root, package).unwrap_or_else(|why| {
+            refused = true;
+            actions.push(Action::refused(
+                kinds::COMPILE,
+                ActionKind::Build(Default::default()),
+                VITE.name,
+                why,
+            ));
+            None
+        })
     } else {
         None
     };
-    if found.iter().any(|file| !file.ends_with("index.html")) {
+    if refused {
+        // Nothing of the build is evaluated or compiled.
+    } else if found.iter().any(|file| !file.ends_with("index.html")) {
         // Whether the build runs Vite, and the mode it gives it.
         let declared: Vec<String> = match &build {
             Some((_, mode)) => ["declared".to_string()]
@@ -561,6 +574,23 @@ mod tests {
         .with("app/vite.config.ts", "export default {}")
     }
 
+    /// The refusal of the compile of a package whose build script is
+    /// `build`, which is refused alone, for `reason`.
+    fn compile_refused(build: &str, reason: &str) -> Error {
+        let actions: Vec<Action> = analyze(build)
+            .projects()
+            .into_iter()
+            .flat_map(|project| project.actions)
+            .collect();
+        assert_eq!(actions.len(), 1, "{build}: {actions:?}");
+        assert_eq!(actions[0].name, "compile");
+        assert!(matches!(actions[0].kind, Some(ActionKind::Build(_))));
+        let refused =
+            Error::from_status(actions[0].refusal.clone().expect("the compile is refused"));
+        assert_eq!(refused.reason, reason, "{build}: {refused:?}");
+        refused
+    }
+
     /// The analysis of a package whose build script is `build`.
     fn analyze(build: &str) -> frontseat_plugin_test::Answer<frontseat_plugin::AnalyzeResponse> {
         let plugin = TestPlugin::new(crate::served());
@@ -649,7 +679,7 @@ mod tests {
             ("vite build --app", "build-arguments-not-served"),
             ("vite build --ssr src/a.js", "build-arguments-not-served"),
         ] {
-            analyze(build).refused(reason);
+            compile_refused(build, reason);
         }
     }
 
@@ -669,13 +699,46 @@ mod tests {
             ))
         };
         const VITE: &str = r#""vite":"8.4.0""#;
-        plugin
-            .analyze(
-                &TestHost::new(bare("vite build --config config/library.ts", VITE)),
-                &plugin.context(Profile::Development),
-                &["app"],
-            )
-            .refused("build-arguments-not-served");
+        let refused = |files: Files| {
+            plugin
+                .analyze(
+                    &TestHost::new(files),
+                    &plugin.context(Profile::Development),
+                    &["app"],
+                )
+                .projects()
+                .into_iter()
+                .flat_map(|project| project.actions)
+                .map(|action| {
+                    (
+                        action.name,
+                        action.refusal.map(|r| Error::from_status(r).reason),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            refused(bare("vite build --config config/library.ts", VITE)),
+            [(
+                "compile".to_string(),
+                Some("build-arguments-not-served".to_string())
+            )]
+        );
+        // Beside a Vitest test, the compile alone is refused, and the
+        // test is run.
+        let tested = package(
+            r#"{"name":"lib","scripts":{"build":"vite build --config config/library.ts","test":"vitest"},"devDependencies":{"vite":"8.4.0","vitest":"5.1.2"}}"#,
+        );
+        assert_eq!(
+            refused(tested),
+            [
+                (
+                    "compile".to_string(),
+                    Some("build-arguments-not-served".to_string())
+                ),
+                ("test".to_string(), None)
+            ]
+        );
         let compiled = actions(bare("vite build", VITE));
         assert_eq!(compiled.len(), 1, "{compiled:?}");
         assert_eq!(
@@ -831,7 +894,7 @@ mod tests {
             ("vite build --out-dir lib", "build-arguments-not-served"),
             ("vite build -dc vite.lib.ts", "build-arguments-not-served"),
         ] {
-            analyze(build).refused(reason);
+            compile_refused(build, reason);
         }
     }
 
@@ -874,7 +937,7 @@ mod tests {
             ("vite build -h", "--help"),
             ("vite --version=x build", "--version"),
         ] {
-            let refused = analyze(build).refused("build-arguments-not-served");
+            let refused = compile_refused(build, "build-arguments-not-served");
             assert!(
                 refused.message.contains(&format!("gives Vite {option},")),
                 "{build}: {}",
