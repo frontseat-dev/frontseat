@@ -15,13 +15,13 @@ import (
 func TestARunThatHasNotEndedIsNeverLetGo(t *testing.T) {
 	dir := t.TempDir()
 	endedRuns(t, dir, 1, endedKept+1)
-	rs := readRuns(t, dir)
+	rs := readBuilds(t, dir)
 	defer rs.stop()
 	// The oldest of all, and still under way.
 	under := begun(t, rs.history, "build_aaaaaaaaaaaa")
 	rs.mu.Lock()
 	rs.byID["build_aaaaaaaaaaaa"] = under
-	rs.order = append([]*run{under}, rs.order...)
+	rs.order = append([]*build{under}, rs.order...)
 	rs.mu.Unlock()
 	late := "build_bbbbbbbbbbbb"
 	crafted(t, dir, late, whole(late, 30, late)...)
@@ -71,14 +71,14 @@ func TestWhatWasCutShortIsTakenOffTheRecord(t *testing.T) {
 	}
 	file.Close()
 
-	first := readRuns(t, dir)
+	first := readBuilds(t, dir)
 	said := first.list()[0].snapshot()
 	first.stop()
 	left, err := os.Stat(filepath.Join(dir, id, recordFile))
 	if err != nil {
 		t.Fatal(err)
 	}
-	next := readRuns(t, dir)
+	next := readBuilds(t, dir)
 	defer next.stop()
 
 	// The run was ended by the daemon before: this one has nothing to
@@ -109,7 +109,7 @@ func TestWhatWasBeingWrittenWhenADaemonDiedIsClearedAway(t *testing.T) {
 		}
 	}
 
-	rs := readRuns(t, dir)
+	rs := readBuilds(t, dir)
 	defer rs.stop()
 
 	if _, err := os.Stat(left); err == nil {

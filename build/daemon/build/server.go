@@ -71,28 +71,28 @@ type Daemon struct {
 	// nothing else: what a client asks, through the control plane or on
 	// the daemon's own port inside its sandbox.
 	Handler http.Handler
-	runs    *builds
+	builds  *builds
 	graph   *graphService
-	// releases are stopped before the runs they wait on, and the
-	// programs run too, which end with the daemon.
+	// releases are stopped before the builds they wait on, and the
+	// runs too, whose programs end with the daemon.
 	releases *releases
-	programs *runs
+	runs     *runs
 	once     sync.Once
 	release  func()
 	// Plugins lists the loaded plugin names in configuration order.
 	Plugins []string
 }
 
-// Close ends the daemon's runs: each is cancelled, and Close returns once
-// all have ended. No run is made after it. What the daemon runs actions
+// Close ends the daemon's releases, runs and builds: each is cancelled,
+// and Close returns once all have ended. No build is made after it. What the daemon runs actions
 // with is let go only after it.
 func (d *Daemon) Close() {
 	d.once.Do(func() {
-		// A release waits on a run, so it is stopped before the runs are.
+		// A release waits on a build, so it is stopped before the builds are.
 		d.releases.stop()
-		d.programs.stop()
 		d.runs.stop()
-		// Cancel run-owned contexts before ending their shared evaluation owner.
+		d.builds.stop()
+		// Cancel build-owned contexts before ending their shared evaluation owner.
 		d.graph.session.Close()
 		if d.release != nil {
 			d.release()
@@ -105,7 +105,7 @@ func (d *Daemon) Close() {
 // answered later, with no call waiting on it meanwhile, so a daemon that
 // ends itself when it has nothing to do asks this first.
 func (d *Daemon) Busy() bool {
-	return d.runs.busy() || d.programs.busy() || d.releases.busy()
+	return d.builds.busy() || d.runs.busy() || d.releases.busy()
 }
 
 // newDaemon composes the APIs over the supplied services. Close it when done.
@@ -115,37 +115,37 @@ func newDaemon(config configuration) (*Daemon, error) {
 		return nil, err
 	}
 	api := connect.NewServer()
-	runs, err := newBuilds(held, config.Plugins, config.Executor, config.Downloads, config.Platform, config.Telemetry, config.Builds, config.Now)
+	builds, err := newBuilds(held, config.Plugins, config.Executor, config.Downloads, config.Platform, config.Telemetry, config.Builds, config.Now)
 	if err != nil {
 		return nil, err
 	}
-	runs.given, runs.said, runs.made = config.Given, config.Log, config.Made
+	builds.given, builds.said, builds.made = config.Given, config.Log, config.Made
 	if config.Files != "" {
 		// What the daemon before this one knew of the directory's files,
-		// where it ended as a daemon ends. No run has begun yet.
-		runs.files = source.OpenKeeper(config.Files, config.Program)
+		// where it ended as a daemon ends. No build has begun yet.
+		builds.files = source.OpenKeeper(config.Files, config.Program)
 	}
-	buildv1alpha1connect.RegisterBuildServiceHandler(api, &buildService{runs: runs})
-	graph := &graphService{runs: runs}
+	buildv1alpha1connect.RegisterBuildServiceHandler(api, &buildService{builds: builds})
+	graph := &graphService{builds: builds}
 	// What the daemon keeps of an evaluation, and how many graph requests
 	// own source at once (retained.go).
-	graph.session, err = evaluate.NewSession(config.Plugins, evaluate.RetentionLimits{Records: retainedRecords, WireBytes: retainedWireBytes}, graphRequestsAdmitted, runs.answers, graph.source)
+	graph.session, err = evaluate.NewSession(config.Plugins, evaluate.RetentionLimits{Records: retainedRecords, WireBytes: retainedWireBytes}, graphRequestsAdmitted, builds.answers, graph.source)
 	if err != nil {
-		runs.stop()
+		builds.stop()
 		return nil, err
 	}
 	// A project whose plugin asks its own tool what it is made of is
 	// planned from what that left, run on the grid as a run's actions
 	// are; and every plugin is told the root every action of the grid
 	// runs at, from Analyze on.
-	graph.session.Evaluating(exec.HeldRoot, runs.evaluations)
-	runs.evaluation = graph.session
+	graph.session.Evaluating(exec.HeldRoot, builds.evaluations)
+	builds.evaluation = graph.session
 	buildv1alpha1connect.RegisterGraphServiceHandler(api, graph)
 	made := newReleases(graph)
 	buildv1alpha1connect.RegisterReleaseServiceHandler(api, &releaseService{graph: graph, releases: made})
-	programs := newRuns(runs)
-	buildv1alpha1connect.RegisterRunServiceHandler(api, &runService{programs: programs})
+	runs := newRuns(builds)
+	buildv1alpha1connect.RegisterRunServiceHandler(api, &runService{runs: runs})
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, api)
-	return &Daemon{Handler: config.Telemetry.Handler(mux, "build API"), runs: runs, graph: graph, releases: made, programs: programs}, nil
+	return &Daemon{Handler: config.Telemetry.Handler(mux, "build API"), builds: builds, graph: graph, releases: made, runs: runs}, nil
 }

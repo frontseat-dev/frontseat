@@ -36,7 +36,7 @@ func (s *releaseService) PlanRelease(ctx context.Context, request *buildv1.PlanR
 	if err != nil {
 		return nil, err
 	}
-	plan, err := release.Plan(ctx, releasing(evaluated), strategies(s.graph.runs.plugins), s.graph.runs.workspace, request)
+	plan, err := release.Plan(ctx, releasing(evaluated), strategies(s.graph.builds.plugins), s.graph.builds.workspace, request)
 	if err != nil {
 		return nil, releaseFailure(err)
 	}

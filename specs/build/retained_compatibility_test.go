@@ -10,7 +10,7 @@ import (
 
 // Retained plans preserve npm's installed artifacts and the application's
 // prepared service program, while execution still reads changed source.
-func TestRetainedRunKeepsArtifactHandoffsAndRebuildsChangedServicePrograms(t *testing.T) {
+func TestRetainedBuildKeepsArtifactHandoffsAndRebuildsChangedServicePrograms(t *testing.T) {
 	spec := newScenario(t)
 	collector := spec.observeBuilds()
 	w := spec.applicationServiceWorkspace()

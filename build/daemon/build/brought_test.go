@@ -26,7 +26,7 @@ func brought(t testing.TB, c clients, known []record.Located, checkouts ...recor
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	workspace := c.daemon.runs.workspace.Root()
+	workspace := c.daemon.builds.workspace.Root()
 	recorded := manifest.Manifest{}
 	for _, each := range checkouts {
 		revision, err := chosen.System().Clone(ctx, filepath.Join(workspace, each.Name), vcs.Source{Remote: each.Remote, Ref: each.Ref, Roots: each.Roots})
@@ -71,7 +71,7 @@ func broughtGateway(t testing.TB, c clients, forge testforge.Forge) string {
 func ranGateway(t *testing.T, c clients, forge testforge.Forge) *buildv1.Build {
 	t.Helper()
 	broughtGateway(t, c, forge)
-	return wait(t, c.runs, create(t, c.runs).GetId())
+	return wait(t, c.builds, create(t, c.builds).GetId())
 }
 
 // exists is whether a path, of parts joined, is there.

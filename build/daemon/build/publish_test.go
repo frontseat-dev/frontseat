@@ -83,15 +83,15 @@ func TestAReleasePublishesWhatItShippedWhereTheDaemonIs(t *testing.T) {
 	t.Setenv("RELEASE_TOKEN", "a-token-of-this-tests")
 	t.Setenv("OTHER_TOKEN", "another-of-this-tests")
 	c, clone, remote := givenACheckoutWith(t, bringing{}, "release/1.0", publishingSource(t, into, false, false), 3)
-	c.daemon.releases.graph.runs.given = []string{"RELEASE_TOKEN"}
+	c.daemon.releases.graph.builds.given = []string{"RELEASE_TOKEN"}
 	// A build is of everything, and publishes nothing.
-	if ended := wait(t, c.runs, create(t, c.runs).GetId()); ended.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS || readAt(t, into, "greet_v1.0.0") != "" {
+	if ended := wait(t, c.builds, create(t, c.builds).GetId()); ended.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS || readAt(t, into, "greet_v1.0.0") != "" {
 		t.Fatalf("a build ended %s, and published %q", ended.GetExitCode(), readAt(t, into, "greet_v1.0.0"))
 	}
 	refusal := ""
-	if pointed, err := c.runs.CreateBuild(context.Background(), &buildv1.CreateBuildRequest{Targets: []string{"//greet:custom.release"}}); err != nil {
+	if pointed, err := c.builds.CreateBuild(context.Background(), &buildv1.CreateBuildRequest{Targets: []string{"//greet:custom.release"}}); err != nil {
 		refusal = err.Error()
-	} else if ended := wait(t, c.runs, pointed.GetBuild().GetId()); ended.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS {
+	} else if ended := wait(t, c.builds, pointed.GetBuild().GetId()); ended.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS {
 		refusal = ended.GetFailure()
 	}
 	if !strings.Contains(refusal, "publishes, which no build runs") || readAt(t, into, "greet_v1.0.0") != "" {
@@ -139,7 +139,7 @@ func TestAPublishThatFailsFailsTheReleaseAndItsTagsStay(t *testing.T) {
 	t.Setenv("RELEASE_TOKEN", "a-token-of-this-tests")
 	t.Setenv("FAILS", "yes")
 	c, _, remote := givenACheckoutWith(t, bringing{}, "release/1.0", publishingSource(t, into, true, false), 3)
-	c.daemon.releases.graph.runs.given = []string{"RELEASE_TOKEN", "FAILS"}
+	c.daemon.releases.graph.builds.given = []string{"RELEASE_TOKEN", "FAILS"}
 	s := &releaseService{graph: c.daemon.releases.graph, releases: c.daemon.releases}
 	release := releaseEnded(t, s, releaseBegun(t, s, "greet").GetId())
 	if release.GetState() != buildv1.Release_STATE_FAILED || !strings.Contains(release.GetFailure(), "//greet:custom.release of greet could not be published; every tag is pushed") {
@@ -221,7 +221,7 @@ func TestTheGitHubPluginsPublishIsRunByARelease(t *testing.T) {
 		}
 	}
 	c, _, remote := givenACheckoutWith(t, bringing{}, "release/1.0", listing("  github: {}\n", true), 4)
-	if ended := wait(t, c.runs, create(t, c.runs).GetId()); ended.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS {
+	if ended := wait(t, c.builds, create(t, c.builds).GetId()); ended.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS {
 		t.Fatalf("a build ended %s (%s)", ended.GetExitCode(), ended.GetFailure())
 	}
 	s := &releaseService{graph: c.daemon.releases.graph, releases: c.daemon.releases}
@@ -237,7 +237,7 @@ func TestTheGitHubPluginsPublishIsRunByARelease(t *testing.T) {
 		t.Errorf("the remote has the tags %q", tagsOf(t, remote))
 	}
 	unpinned, bare, _ := givenACheckoutWith(t, bringing{}, "release/1.0", listing("  github: {}\n", false), 4)
-	if ended := wait(t, unpinned.runs, create(t, unpinned.runs).GetId()); ended.GetExitCode() == buildv1.ExitCode_EXIT_CODE_SUCCESS || !strings.Contains(ended.GetFailure(), "pins no gh") || tagsOf(t, bare) != "" {
+	if ended := wait(t, unpinned.builds, create(t, unpinned.builds).GetId()); ended.GetExitCode() == buildv1.ExitCode_EXIT_CODE_SUCCESS || !strings.Contains(ended.GetFailure(), "pins no gh") || tagsOf(t, bare) != "" {
 		t.Errorf("a build of a repository that pins no gh ended %s (%s), with the tags %q", ended.GetExitCode(), ended.GetFailure(), tagsOf(t, bare))
 	}
 	control, _, _ := givenACheckoutWith(t, bringing{}, "release/1.0", listing("", false), 3)
@@ -265,7 +265,7 @@ func TestAReleaseFromAWorkspaceThatWouldPublishIsRefusedBeforeItBuilds(t *testin
 	if reason, domain := frontseat.Reason(err); connect.CodeOf(err) != connect.CodeUnimplemented || reason != "PUBLISH_NOT_SERVED" || domain != refusal.Build || !strings.Contains(err.Error(), "//services/greet:custom.release publishes") {
 		t.Errorf("a release from a workspace that would publish: %v (%s, %s), want UNIMPLEMENTED, PUBLISH_NOT_SERVED, naming what publishes", err, reason, domain)
 	}
-	if listed, err := c.runs.ListBuilds(ctx, &buildv1.ListBuildsRequest{}); err != nil || len(listed.GetBuilds()) != 0 {
+	if listed, err := c.builds.ListBuilds(ctx, &buildv1.ListBuildsRequest{}); err != nil || len(listed.GetBuilds()) != 0 {
 		t.Errorf("the refused release built %v (%v)", listed.GetBuilds(), err)
 	}
 	if tagsOf(t, clone) != "" || readAt(t, into, "greet_v1.0.0") != "" {

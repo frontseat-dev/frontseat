@@ -19,8 +19,8 @@ import (
 // builds.
 type buildService struct {
 	buildv1alpha1connect.UnimplementedBuildServiceHandler
-	runs *builds
-	// asked are the runs each request id made.
+	builds *builds
+	// asked are the builds each request id made.
 	asked requests
 }
 
@@ -31,17 +31,17 @@ func (s *buildService) CreateBuild(ctx context.Context, req *buildv1.CreateBuild
 	if err != nil {
 		return nil, refuse(connect.CodeInvalidArgument, "PROFILE_UNKNOWN", err.Error())
 	}
-	find := func(id string) (*run, bool) {
-		r, err := s.runs.get(id)
+	find := func(id string) (*build, bool) {
+		r, err := s.builds.get(id)
 		return r, err == nil
 	}
 	// A build asked for again is the one its request made, whatever the
 	// directory is now: only one made is held to it.
-	r, err := once(&s.asked, req.GetRequestId(), find, func() (*run, string, error) {
-		if _, _, err := sourceOf(s.runs.workspace, nil); err != nil {
+	r, err := once(&s.asked, req.GetRequestId(), find, func() (*build, string, error) {
+		if _, _, err := sourceOf(s.builds.workspace, nil); err != nil {
 			return nil, "", refuse(connect.CodeFailedPrecondition, "WORKSPACE_NOT_READY", err.Error())
 		}
-		r, err := s.runs.create(ctx, profile, req.GetTargets(), req.GetOnly(), req.GetFix(), req.GetTests(), nil, nil)
+		r, err := s.builds.create(ctx, profile, req.GetTargets(), req.GetOnly(), req.GetFix(), req.GetTests(), nil, nil)
 		switch {
 		case errors.Is(err, errStopped):
 			return nil, "", refuse(connect.CodeUnavailable, "DAEMON_ENDING", err.Error())
@@ -56,8 +56,8 @@ func (s *buildService) CreateBuild(ctx context.Context, req *buildv1.CreateBuild
 	return &buildv1.CreateBuildResponse{Build: r.snapshot()}, nil
 }
 
-func (s *buildService) find(id string) (*run, error) {
-	r, err := s.runs.get(id)
+func (s *buildService) find(id string) (*build, error) {
+	r, err := s.builds.get(id)
 	if errors.Is(err, errNotFound) {
 		return nil, refuse(connect.CodeNotFound, "BUILD_NOT_FOUND", "no build has the id asked for")
 	}
@@ -73,7 +73,7 @@ func (s *buildService) DescribeBuild(_ context.Context, req *buildv1.DescribeBui
 }
 
 func (s *buildService) ListBuilds(_ context.Context, req *buildv1.ListBuildsRequest) (*buildv1.ListBuildsResponse, error) {
-	listed, next, err := paged(s.runs.list(), req.GetPageSize(), req.GetPageToken())
+	listed, next, err := paged(s.builds.list(), req.GetPageSize(), req.GetPageToken())
 	if err != nil {
 		return nil, err
 	}

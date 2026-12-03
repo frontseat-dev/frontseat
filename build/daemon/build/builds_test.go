@@ -54,7 +54,7 @@ func TestMain(m *testing.M) {
 // every daemon the tests of this package start: a daemon closes nothing
 // of a plugin, and a plugin is instantiated anew for each call. Compiled
 // for each daemon, as they were, they cost about 3.6 s a test under the
-// race detector (`go test -race -run '^TestARunThatDoesNotExistIsNotFound$'
+// race detector (`go test -race -run '^TestABuildThatDoesNotExistIsNotFound$'
 // ./build/`, 2026-11-12), nearly all of what the package took.
 var loaded = sync.OnceValues(func() ([]*pluginhost.Plugin, error) { return load(module, catalog, strategy, forge) })
 
@@ -81,10 +81,10 @@ func load(modules ...[]byte) ([]*pluginhost.Plugin, error) {
 }
 
 // daemon serves the build API over a workspace that holds one Go module,
-// mounted, and returns a client of its runs.
+// mounted, and returns a client of its builds.
 func daemon(t *testing.T, executor exec.Executor) buildv1alpha1connect.BuildServiceClient {
 	t.Helper()
-	return serve(t, executor, oneModule(t), true).runs
+	return serve(t, executor, oneModule(t), true).builds
 }
 
 // oneModule is a directory that holds one Go module, which has no
@@ -101,10 +101,10 @@ func oneModule(t *testing.T) string {
 // clients are one daemon and the clients of it.
 type clients struct {
 	daemon *Daemon
-	runs   buildv1alpha1connect.BuildServiceClient
+	builds buildv1alpha1connect.BuildServiceClient
 	graph  buildv1alpha1connect.GraphServiceClient
-	// programs is the run service's: the programs a workspace runs.
-	programs buildv1alpha1connect.RunServiceClient
+	// runs is the run service's: the programs a workspace runs.
+	runs buildv1alpha1connect.RunServiceClient
 	// releases is the release service's.
 	releases buildv1alpha1connect.ReleaseServiceClient
 }
@@ -150,7 +150,7 @@ func serveWith(t testing.TB, config configuration, plugins []*pluginhost.Plugin)
 	srv := httptest.NewServer(served.Handler)
 	t.Cleanup(srv.Close)
 	api := connect.NewClient(connecthttp.NewTransport(srv.Client(), srv.URL))
-	return clients{daemon: served, runs: buildv1alpha1connect.NewBuildServiceClient(api), graph: buildv1alpha1connect.NewGraphServiceClient(api), programs: buildv1alpha1connect.NewRunServiceClient(api), releases: buildv1alpha1connect.NewReleaseServiceClient(api)}
+	return clients{daemon: served, builds: buildv1alpha1connect.NewBuildServiceClient(api), graph: buildv1alpha1connect.NewGraphServiceClient(api), runs: buildv1alpha1connect.NewRunServiceClient(api), releases: buildv1alpha1connect.NewReleaseServiceClient(api)}
 }
 
 // write writes a file of a workspace, named by its path beneath root
@@ -233,7 +233,7 @@ func create(t testing.TB, client buildv1alpha1connect.BuildServiceClient) *build
 	return created.GetBuild()
 }
 
-// wait follows a run to its end and returns it as it ended. A run on the
+// wait follows a build to its end and returns it as it ended. A build on the
 // grid shares its workers with every other test that is running.
 func wait(t testing.TB, client buildv1alpha1connect.BuildServiceClient, id string) *buildv1.Build {
 	t.Helper()
@@ -246,7 +246,7 @@ func wait(t testing.TB, client buildv1alpha1connect.BuildServiceClient, id strin
 	return ended.GetBuild()
 }
 
-// events reads a run's events from a sequence to the run's end.
+// events reads a build's events from a sequence to the build's end.
 func events(t *testing.T, client buildv1alpha1connect.BuildServiceClient, id string, from int64) []*buildv1.BuildEvent {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -289,14 +289,14 @@ func (w watched) Execute(ctx context.Context, action exec.Action) (exec.Result, 
 	return w.scripted.Execute(ctx, action)
 }
 
-func TestADaemonThatEndsLeavesNoRunGoing(t *testing.T) {
+func TestADaemonThatEndsLeavesNoBuildGoing(t *testing.T) {
 	executor := watched{scripted: scripted{hang: true}, began: make(chan struct{}, 1), running: new(atomic.Int32)}
 	served := serve(t, executor, oneModule(t), true)
-	going := create(t, served.runs)
+	going := create(t, served.builds)
 	select {
 	case <-executor.began:
 	case <-time.After(30 * time.Second):
-		t.Fatal("no action of the run began")
+		t.Fatal("no action of the build began")
 	}
 
 	served.daemon.Close()
@@ -304,20 +304,20 @@ func TestADaemonThatEndsLeavesNoRunGoing(t *testing.T) {
 	if still := executor.running.Load(); still != 0 {
 		t.Errorf("%d actions still run after the daemon ended", still)
 	}
-	described, err := served.runs.DescribeBuild(context.Background(), &buildv1.DescribeBuildRequest{BuildId: going.GetId()})
+	described, err := served.builds.DescribeBuild(context.Background(), &buildv1.DescribeBuildRequest{BuildId: going.GetId()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := described.GetBuild().GetState(); got != buildv1.Build_STATE_CANCELLED {
-		t.Errorf("the run is %v after the daemon ended, want cancelled", got)
+		t.Errorf("the build is %v after the daemon ended, want cancelled", got)
 	}
-	_, err = served.runs.CreateBuild(context.Background(), &buildv1.CreateBuildRequest{})
+	_, err = served.builds.CreateBuild(context.Background(), &buildv1.CreateBuildRequest{})
 	if connect.CodeOf(err) != connect.CodeUnavailable {
-		t.Errorf("a run asked of a daemon that ended: %v, want unavailable", err)
+		t.Errorf("a build asked of a daemon that ended: %v, want unavailable", err)
 	}
 }
 
-func TestARunIsMadeAtOnceAndGoesOnWithoutItsCaller(t *testing.T) {
+func TestABuildIsMadeAtOnceAndGoesOnWithoutItsCaller(t *testing.T) {
 	gate := make(chan struct{})
 	client := daemon(t, scripted{gate: gate})
 
@@ -327,22 +327,22 @@ func TestARunIsMadeAtOnceAndGoesOnWithoutItsCaller(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := created.GetBuild().GetState(); got != buildv1.Build_STATE_RUNNING {
-		t.Errorf("the run was returned %v, want running", got)
+		t.Errorf("the build was returned %v, want running", got)
 	}
 	leave()
 	close(gate)
 
 	ended := wait(t, client, created.GetBuild().GetId())
 	if ended.GetState() != buildv1.Build_STATE_SUCCEEDED || ended.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS {
-		t.Errorf("the run ended %v %s, want finished SUCCESS", ended.GetState(), ended.GetExitCode())
+		t.Errorf("the build ended %v %s, want finished SUCCESS", ended.GetState(), ended.GetExitCode())
 	}
 }
 
-func TestEventsAreNumberedFromOneWithNoGapsAndEndWithTheRun(t *testing.T) {
+func TestEventsAreNumberedFromOneWithNoGapsAndEndWithTheBuild(t *testing.T) {
 	client := daemon(t, scripted{})
-	run := create(t, client)
+	built := create(t, client)
 
-	got := events(t, client, run.GetId(), 0)
+	got := events(t, client, built.GetId(), 0)
 
 	for i, e := range got {
 		if e.GetSequence() != int64(i+1) {
@@ -361,20 +361,20 @@ func TestEventsAreNumberedFromOneWithNoGapsAndEndWithTheRun(t *testing.T) {
 	}
 	last := got[len(got)-1].GetFinished().GetBuild()
 	if last == nil {
-		t.Fatalf("the last event is %v, want the run's end", got[len(got)-1])
+		t.Fatalf("the last event is %v, want the build's end", got[len(got)-1])
 	}
 	if last.GetCounts().GetPassed() != 3 || last.GetLastSequence() != int64(len(got)) {
-		t.Errorf("the run ended with %d passed at sequence %d, want 3 at %d", last.GetCounts().GetPassed(), last.GetLastSequence(), len(got))
+		t.Errorf("the build ended with %d passed at sequence %d, want 3 at %d", last.GetCounts().GetPassed(), last.GetLastSequence(), len(got))
 	}
 }
 
 func TestAStreamThatBrokeCarriesOnFromTheSequenceAfterTheLastItSaw(t *testing.T) {
 	client := daemon(t, scripted{})
-	run := create(t, client)
-	all := events(t, client, run.GetId(), 0)
+	built := create(t, client)
+	all := events(t, client, built.GetId(), 0)
 
 	const seen = 4
-	rest := events(t, client, run.GetId(), seen+1)
+	rest := events(t, client, built.GetId(), seen+1)
 
 	if len(rest) != len(all)-seen || rest[0].GetSequence() != seen+1 {
 		t.Errorf("carrying on after %d gave %d events from sequence %d, want %d from %d", seen, len(rest), rest[0].GetSequence(), len(all)-seen, seen+1)
@@ -386,13 +386,13 @@ func TestAStreamThatBrokeCarriesOnFromTheSequenceAfterTheLastItSaw(t *testing.T)
 // control is its last event, which is streamed.
 func TestAnEndedBuildIsStreamedFromNoSequenceBeyondItsLast(t *testing.T) {
 	client := daemon(t, scripted{})
-	run := create(t, client)
-	all := events(t, client, run.GetId(), 0)
+	built := create(t, client)
+	all := events(t, client, built.GetId(), 0)
 	last := all[len(all)-1].GetSequence()
-	if got := events(t, client, run.GetId(), last); len(got) != 1 || got[0].GetSequence() != last {
+	if got := events(t, client, built.GetId(), last); len(got) != 1 || got[0].GetSequence() != last {
 		t.Fatalf("the control: from its last event, %d events", len(got))
 	}
-	stream, err := client.StreamBuildEvents(t.Context(), &buildv1.StreamBuildEventsRequest{BuildId: run.GetId(), FromSequence: last + 1})
+	stream, err := client.StreamBuildEvents(t.Context(), &buildv1.StreamBuildEventsRequest{BuildId: built.GetId(), FromSequence: last + 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -408,7 +408,7 @@ func TestAnEndedBuildIsStreamedFromNoSequenceBeyondItsLast(t *testing.T) {
 	}
 }
 
-func TestACancelledRunEndsInterruptedAndStartsNothingMore(t *testing.T) {
+func TestACancelledBuildEndsInterruptedAndStartsNothingMore(t *testing.T) {
 	// An entity with two actions of its own, the second reading what the
 	// first leaves: while the first runs, the second has not started.
 	workspace := t.TempDir()
@@ -430,12 +430,12 @@ spec:
         command: ["true"]
         inputs: [":custom.first"]
 `)
-	client := serve(t, scripted{hang: true}, workspace, true).runs
-	run := create(t, client)
-	// The first is running once the run says it started one: its fourth
+	client := serve(t, scripted{hang: true}, workspace, true).builds
+	built := create(t, client)
+	// The first is running once the build says it started one: its fourth
 	// event, after two stages and its plan.
 	for {
-		got, err := client.DescribeBuild(context.Background(), &buildv1.DescribeBuildRequest{BuildId: run.GetId()})
+		got, err := client.DescribeBuild(context.Background(), &buildv1.DescribeBuildRequest{BuildId: built.GetId()})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -445,29 +445,29 @@ spec:
 		time.Sleep(5 * time.Millisecond)
 	}
 
-	if _, err := client.CancelBuild(context.Background(), &buildv1.CancelBuildRequest{BuildId: run.GetId()}); err != nil {
+	if _, err := client.CancelBuild(context.Background(), &buildv1.CancelBuildRequest{BuildId: built.GetId()}); err != nil {
 		t.Fatal(err)
 	}
 
-	ended := wait(t, client, run.GetId())
+	ended := wait(t, client, built.GetId())
 	if ended.GetState() != buildv1.Build_STATE_CANCELLED || ended.GetExitCode() != buildv1.ExitCode_EXIT_CODE_INTERRUPTED {
-		t.Errorf("the run ended %v %v, want cancelled and interrupted", ended.GetState(), ended.GetExitCode())
+		t.Errorf("the build ended %v %v, want cancelled and interrupted", ended.GetState(), ended.GetExitCode())
 	}
 	if ended.GetCounts().GetUnreached() != 1 || ended.GetCounts().GetSkipped() != 0 {
 		t.Errorf("%d actions were unreached and %d skipped, want the 1 that never started unreached", ended.GetCounts().GetUnreached(), ended.GetCounts().GetSkipped())
 	}
 }
 
-func TestAFailedActionFailsTheRunAndTheOthersStillRun(t *testing.T) {
+func TestAFailedActionFailsTheBuildAndTheOthersStillRun(t *testing.T) {
 	client := daemon(t, scripted{fails: []string{"go.lint"}})
-	run := create(t, client)
+	built := create(t, client)
 
-	ended := wait(t, client, run.GetId())
+	ended := wait(t, client, built.GetId())
 	if ended.GetState() != buildv1.Build_STATE_FAILED || ended.GetExitCode() != buildv1.ExitCode_EXIT_CODE_BUILD_FAILURE || ended.GetCounts().GetPassed() != 2 || ended.GetCounts().GetFailed() != 1 {
-		t.Errorf("the run ended %s, %s with %d passed and %d failed, want failed, BUILD_FAILURE with 2 and 1", ended.GetState(), ended.GetExitCode(), ended.GetCounts().GetPassed(), ended.GetCounts().GetFailed())
+		t.Errorf("the build ended %s, %s with %d passed and %d failed, want failed, BUILD_FAILURE with 2 and 1", ended.GetState(), ended.GetExitCode(), ended.GetCounts().GetPassed(), ended.GetCounts().GetFailed())
 	}
 
-	listed, err := client.ListBuildActions(context.Background(), &buildv1.ListBuildActionsRequest{BuildId: run.GetId()})
+	listed, err := client.ListBuildActions(context.Background(), &buildv1.ListBuildActionsRequest{BuildId: built.GetId()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -481,7 +481,7 @@ func TestAFailedActionFailsTheRunAndTheOthersStillRun(t *testing.T) {
 		t.Fatalf("the failed actions are %v, want //hello:go.lint alone", failed)
 	}
 
-	logs, err := logsOf(client, run.GetId(), "//hello:go.lint")
+	logs, err := logsOf(client, built.GetId(), "//hello:go.lint")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -490,18 +490,18 @@ func TestAFailedActionFailsTheRunAndTheOthersStillRun(t *testing.T) {
 	}
 }
 
-func TestARunExecutesItsActionsOnTheGridAndTheNextIsAnsweredFromWhatItKept(t *testing.T) {
+func TestABuildExecutesItsActionsOnTheGridAndTheNextIsAnsweredFromWhatItKept(t *testing.T) {
 	grid := reapitest.Dial(t)
 	workspace := t.TempDir()
 	write(t, workspace, "hello/go.mod", "module example.com/hello\n\ngo 1.27\n")
 	write(t, workspace, "hello/main.go", fmt.Sprintf("package main\n\nfunc main() { println(%d) }\n", time.Now().UnixNano()))
 	testpins.Go(t, workspace)
-	client := serve(t, grid, workspace, true).runs
+	client := serve(t, grid, workspace, true).builds
 
 	first := wait(t, client, create(t, client).GetId())
 	if first.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS {
 		actions, _ := client.ListBuildActions(context.Background(), &buildv1.ListBuildActionsRequest{BuildId: first.GetId()})
-		t.Fatalf("the run ended %s (%s): %v", first.GetExitCode(), first.GetFailure(), actions.GetActions())
+		t.Fatalf("the build ended %s (%s): %v", first.GetExitCode(), first.GetFailure(), actions.GetActions())
 	}
 	if first.GetCost().GetActionsExecuted() != 3 {
 		t.Errorf("%d actions were executed, want 3", first.GetCost().GetActionsExecuted())
@@ -509,12 +509,12 @@ func TestARunExecutesItsActionsOnTheGridAndTheNextIsAnsweredFromWhatItKept(t *te
 
 	second := wait(t, client, create(t, client).GetId())
 	if second.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS || second.GetCounts().GetPassed() != 3 || second.GetCost().GetActionsExecuted() != 0 {
-		t.Errorf("the second run ended %s with %d passed and %d executed; want all 3 answered from the grid's cache", second.GetExitCode(), second.GetCounts().GetPassed(), second.GetCost().GetActionsExecuted())
+		t.Errorf("the second build ended %s with %d passed and %d executed; want all 3 answered from the grid's cache", second.GetExitCode(), second.GetCounts().GetPassed(), second.GetCost().GetActionsExecuted())
 	}
-	t.Logf("first run %s, second %s", first.GetCost().GetWallTime().AsDuration().Round(time.Millisecond), second.GetCost().GetWallTime().AsDuration().Round(time.Millisecond))
+	t.Logf("first build %s, second %s", first.GetCost().GetWallTime().AsDuration().Round(time.Millisecond), second.GetCost().GetWallTime().AsDuration().Round(time.Millisecond))
 }
 
-func TestARunThatDoesNotExistIsNotFound(t *testing.T) {
+func TestABuildThatDoesNotExistIsNotFound(t *testing.T) {
 	client := daemon(t, scripted{})
 
 	_, err := client.DescribeBuild(context.Background(), &buildv1.DescribeBuildRequest{BuildId: "build_nothing"})

@@ -19,11 +19,11 @@ func TestARunAskedAgainWithItsRequestIDIsTheRunTheFirstMade(t *testing.T) {
 	c := serve(t, printing(), oneModule(t), true)
 	ask := func(id string) string {
 		t.Helper()
-		created, err := c.runs.CreateBuild(context.Background(), &buildv1.CreateBuildRequest{RequestId: id})
+		created, err := c.builds.CreateBuild(context.Background(), &buildv1.CreateBuildRequest{RequestId: id})
 		if err != nil {
 			t.Fatal(err)
 		}
-		wait(t, c.runs, created.GetBuild().GetId())
+		wait(t, c.builds, created.GetBuild().GetId())
 		return created.GetBuild().GetId()
 	}
 	first := ask("retry-1")
@@ -36,7 +36,7 @@ func TestARunAskedAgainWithItsRequestIDIsTheRunTheFirstMade(t *testing.T) {
 	if none, more := ask(""), ask(""); none == more || none == first {
 		t.Errorf("two calls with no request id made %s and %s; want two runs of their own", none, more)
 	}
-	_, err := c.runs.CreateBuild(context.Background(), &buildv1.CreateBuildRequest{RequestId: strings.Repeat("r", refusal.RequestIDMost+1)})
+	_, err := c.builds.CreateBuild(context.Background(), &buildv1.CreateBuildRequest{RequestId: strings.Repeat("r", refusal.RequestIDMost+1)})
 	if reason, domain := frontseat.Reason(err); connect.CodeOf(err) != connect.CodeInvalidArgument || reason != "REQUEST_ID_INVALID" || domain != refusal.Build {
 		t.Errorf("a request id too long: %v (%s, %s); want it refused by name", err, reason, domain)
 	}
@@ -49,13 +49,13 @@ func TestRunsAreListedAPageAtATime(t *testing.T) {
 	c := serve(t, printing(), oneModule(t), true)
 	var made []string
 	for range 3 {
-		made = append(made, wait(t, c.runs, create(t, c.runs).GetId()).GetId())
+		made = append(made, wait(t, c.builds, create(t, c.builds).GetId()).GetId())
 	}
-	first, err := c.runs.ListBuilds(context.Background(), &buildv1.ListBuildsRequest{PageSize: 2})
+	first, err := c.builds.ListBuilds(context.Background(), &buildv1.ListBuildsRequest{PageSize: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
-	rest, err := c.runs.ListBuilds(context.Background(), &buildv1.ListBuildsRequest{PageSize: 2, PageToken: first.GetNextPageToken()})
+	rest, err := c.builds.ListBuilds(context.Background(), &buildv1.ListBuildsRequest{PageSize: 2, PageToken: first.GetNextPageToken()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,23 +66,23 @@ func TestRunsAreListedAPageAtATime(t *testing.T) {
 	if len(first.GetBuilds()) != 2 || first.GetNextPageToken() == "" || rest.GetNextPageToken() != "" || strings.Join(listed, " ") != strings.Join([]string{made[2], made[1], made[0]}, " ") {
 		t.Errorf("listed %v over pages of two (next %q, then %q); want %v newest first", listed, first.GetNextPageToken(), rest.GetNextPageToken(), made)
 	}
-	_, err = c.runs.ListBuilds(context.Background(), &buildv1.ListBuildsRequest{PageToken: "made-up"})
+	_, err = c.builds.ListBuilds(context.Background(), &buildv1.ListBuildsRequest{PageToken: "made-up"})
 	if reason, _ := frontseat.Reason(err); connect.CodeOf(err) != connect.CodeInvalidArgument || reason != refusal.PageTokenInvalid {
 		t.Errorf("a token no list gave: %v (%s); want it refused by name", err, reason)
 	}
-	_, err = c.runs.DescribeBuild(context.Background(), &buildv1.DescribeBuildRequest{BuildId: "build_v4lue"})
+	_, err = c.builds.DescribeBuild(context.Background(), &buildv1.DescribeBuildRequest{BuildId: "build_v4lue"})
 	if reason, domain := frontseat.Reason(err); connect.CodeOf(err) != connect.CodeNotFound || reason != "BUILD_NOT_FOUND" || domain != refusal.Build || strings.Contains(err.Error(), "v4lue") {
 		t.Errorf("a run no one made: %v (%s, %s); want it refused by name, without the id asked for", err, reason, domain)
 	}
 	// The control: a run that was made is found, and so is its action.
-	if _, err := logsOf(c.runs, made[0], "//hello:go.lint"); err != nil {
+	if _, err := logsOf(c.builds, made[0], "//hello:go.lint"); err != nil {
 		t.Fatalf("what a run made printed: %v", err)
 	}
-	_, err = logsOf(c.runs, made[0], "//v4lue:compile")
+	_, err = logsOf(c.builds, made[0], "//v4lue:compile")
 	if reason, _ := frontseat.Reason(err); connect.CodeOf(err) != connect.CodeNotFound || reason != "ACTION_NOT_FOUND" || strings.Contains(err.Error(), "v4lue") {
 		t.Errorf("an action the run has not: %v (%s); want it refused by name, without the label asked for", err, reason)
 	}
-	_, err = c.programs.DescribeRun(context.Background(), &buildv1.DescribeRunRequest{RunId: "run_v4lue"})
+	_, err = c.runs.DescribeRun(context.Background(), &buildv1.DescribeRunRequest{RunId: "run_v4lue"})
 	if reason, _ := frontseat.Reason(err); connect.CodeOf(err) != connect.CodeNotFound || reason != "RUN_NOT_FOUND" || strings.Contains(err.Error(), "v4lue") {
 		t.Errorf("a program run no one made: %v (%s); want it refused by name, without the id asked for", err, reason)
 	}
