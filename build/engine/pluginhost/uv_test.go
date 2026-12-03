@@ -65,6 +65,27 @@ if os.path.isdir(cache):
 os.execvp(sys.argv[1], sys.argv[1:] + ["--cache-dir", copy])
 `
 
+// uvCompile is how the resolve starts uv pip compile: the pinned Python
+// writes the requirements after the first "--" into a file of its own,
+// and runs the command before it over that file.
+const uvCompile = `import os, sys, tempfile
+at = sys.argv.index("--")
+handle, path = tempfile.mkstemp(suffix=".in")
+os.write(handle, "".join(line + "\n" for line in sys.argv[at + 1:]).encode())
+os.close(handle)
+os.execvp(sys.argv[1], sys.argv[1:at] + [path])
+`
+
+// uvThen is how the fetch starts its two commands: the pinned Python runs
+// the one before the first "--" and, where it succeeded, the one after.
+const uvThen = `import os, subprocess, sys
+at = sys.argv.index("--")
+ran = subprocess.run(sys.argv[1:at]).returncode
+if ran != 0:
+    sys.exit(ran if ran > 0 else 128 - ran)
+os.execvp(sys.argv[at + 1], sys.argv[at + 1:])
+`
+
 func uvContext() *pluginv1.Context {
 	return &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT, Tools: map[string]string{"uv": "0.13.10", "python": "3.13.18"}}
 }
@@ -82,16 +103,21 @@ func uvSource() files {
 func uvFixture() conformance.Fixture {
 	context := uvContext()
 	sync := []string{"uv", "sync", "--locked", "--all-packages", "--python", "python", "--no-python-downloads"}
-	// The fetch syncs what the lock names of PyPI, none of the workspace's
-	// own projects, in a throwaway environment of what lib is built with.
-	fetch := &pluginv1.Command{Arguments: append(append([]string{"uv", "run", "--no-project", "--default-index=https://pypi.org/simple", "--python", "python", "--no-python-downloads", "--with=setuptools>=40.8.0", "--"}, sync[:4]...), "--no-install-workspace", "--active")}
+	// The resolve records what lib is built with, setuptools, at one
+	// version with its files' sha256; the fetch brings the record into
+	// the cache checked, then syncs what the lock names of PyPI and none
+	// of the workspace's own projects.
+	pip := []string{"--default-index=https://pypi.org/simple", "--python", "python", "--no-python-downloads"}
+	resolve := &pluginv1.Command{Arguments: append(append(append([]string{"python", "-c", uvCompile, "uv", "pip", "compile"}, pip...), "--generate-hashes", "--no-header", "--no-annotate", "--output-file", ".frontseat-uv/build.txt", "--"), "setuptools>=40.8.0")}
+	fetch := &pluginv1.Command{Arguments: append(append(append(append([]string{"python", "-c", uvThen, "uv", "pip", "install"}, pip...), "--require-hashes", "--target", ".frontseat-uv/build", "--requirements", ".frontseat-uv/build.txt", "--"), sync...), "--no-install-workspace")}
 	// Offline, uv is started by the pinned Python, which copies the
 	// handed cache into the action's own temporary directory, and builds
 	// the workspace's projects into wheels.
 	install := &pluginv1.Command{Arguments: append(append([]string{"python", "-c", uvLaunch}, sync...), "--offline", "--no-editable")}
 	settings := []*pluginv1.Input{pluginhost.SourceInput("pyproject.toml"), pluginhost.SourceInput("uv.lock"), pluginhost.SourceInput(".python-version")}
-	fetched := append(append([]*pluginv1.Input{}, settings...), pluginhost.SourceInput("packages/lib/pyproject.toml"))
-	installed := append(append([]*pluginv1.Input{}, settings...), pluginhost.SourceInput("packages/lib/**"), pluginhosttest.OutputInput("fetch"))
+	read := []*pluginv1.Input{pluginhost.SourceInput("pyproject.toml"), pluginhost.SourceInput(".python-version")}
+	fetched := append(append([]*pluginv1.Input{}, settings...), pluginhost.SourceInput("packages/lib/pyproject.toml"), pluginhosttest.OutputInput("fetch/build"))
+	installed := append(append([]*pluginv1.Input{}, settings...), pluginhost.SourceInput("packages/lib/**"), pluginhosttest.OutputInput("fetch/packages"))
 	malformed := uvSource()
 	malformed["app/uv.lock"] = strings.Replace(uvLock, "hash = \"sha256:946d", "hash = \"md5:946d", 1)
 	return arrangingNothing(context, conformance.Fixture{
@@ -101,7 +127,8 @@ func uvFixture() conformance.Fixture {
 		Absent: files{"app/pyproject.toml": "[tool.ruff]\n"}, Malformed: malformed, ErrorCode: "INVALID_LOCK",
 		Analyze: &pluginv1.AnalyzeRequest{Context: context, Roots: []string{"app"}},
 		Projects: []*pluginv1.Project{{Root: "app", Name: "app", Kind: "uv-workspace", Manifest: "app/pyproject.toml", Provides: []*pluginv1.Provision{{Coordinate: &pluginv1.Coordinate{Ecosystem: "python-install", Name: "app"}, Artifacts: []*pluginv1.OutputRef{{Action: "install", Output: ".venv/"}}}}, Actions: []*pluginv1.Action{
-			{Name: "fetch", Command: fetch, Inputs: fetched, Outputs: []*pluginv1.Output{{Path: "~/.cache/uv/", Optional: true}}, Tools: []string{"uv", "python"}, Kind: &pluginv1.Action_Fetch{Fetch: &pluginv1.Fetch{}}},
+			{Name: "fetch/build", Command: resolve, Inputs: read, Outputs: []*pluginv1.Output{{Path: ".frontseat-uv/build.txt"}}, Tools: []string{"uv", "python"}, Kind: &pluginv1.Action_Fetch{Fetch: &pluginv1.Fetch{}}},
+			{Name: "fetch/packages", Command: fetch, Inputs: fetched, Outputs: []*pluginv1.Output{{Path: "~/.cache/uv/", Optional: true}}, Tools: []string{"uv", "python"}, Kind: &pluginv1.Action_Fetch{Fetch: &pluginv1.Fetch{}}},
 			{Name: "install", Command: install, Inputs: installed, Outputs: []*pluginv1.Output{{Path: ".venv/"}}, Tools: []string{"uv", "python"}, Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}}},
 		}}},
 		Reads: []conformance.Observation{
