@@ -1018,7 +1018,10 @@ func (s *Snapshot) once(t *taken, repository, name, key string, when knew, read 
 		return held{}, false, err
 	}
 	defer root.Close()
-	file, info, err := opened(root, name)
+	// Opened by the name every check above was made of: the name as
+	// asked, with "..", is resolved by the system after a link it leads
+	// through, and could reach what is closed.
+	file, info, err := opened(root, key)
 	if errors.Is(err, fs.ErrNotExist) {
 		return s.gone(t, repository, key, when)
 	}
