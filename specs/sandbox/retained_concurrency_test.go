@@ -49,12 +49,13 @@ func TestRetainedWorkspaceAnswersConcurrentGraphCallersDuringABuild(t *testing.T
 	// The program changed, and what its plugin answers of it did not: the
 	// evaluation kept stands, and whichever came first to the changed
 	// file, this build or a graph caller beside it, asked its one plugin
-	// again. The build asked it or was spared it; it asked no other.
+	// again. The build asked it or was spared it; it asked no other. Its
+	// plan is made anew, of the one module's Plan, given again or not.
 	stages := built.stages(collector)
 	spec.Expect(testtelemetry.RequireBool(spec.TB, stages.evaluate, "retained")).To(BeTrue())
 	spec.Expect(testtelemetry.RequireBool(spec.TB, stages.plan, "retained")).To(BeFalse())
 	spec.Expect(testtelemetry.RequireInt(spec.TB, stages.evaluate, "asked")).To(BeNumerically("<=", 1))
-	spec.Expect(testtelemetry.RequireInt(spec.TB, stages.evaluate, "again")).To(BeZero())
+	spec.Expect(testtelemetry.RequireInt(spec.TB, stages.evaluate, "again")).To(BeNumerically("<=", 1))
 	group.Wait()
 	for range callers {
 		got := <-answers

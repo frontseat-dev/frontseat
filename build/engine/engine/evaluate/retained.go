@@ -56,9 +56,10 @@ type retainedEngine struct {
 	grid Grid
 	root string
 	// reached is what was planned of the evaluation kept for a request,
-	// kept while the evaluation is and what its evaluations left is the
-	// same (keptPlanning).
-	reached *keptPlanning
+	// a build's and a query's of the whole graph each (kind), kept while
+	// the evaluation is and what its evaluations left is the same
+	// (keptPlanning).
+	reached [2]*keptPlanning
 }
 
 // operationSelected admits one request, and gives it its own copy of the
@@ -95,14 +96,14 @@ func (p *retainedEngine) operationSelected(ctx context.Context, src Source, prof
 	default:
 		return projectionResult{}, fmt.Errorf("evaluate: projection %d is not one the engine makes", kind)
 	}
-	return p.projected(ctx, src, profile, targets, only, supplied, kind == projectPlan || kind == projectPlanned, own)
+	return p.projected(ctx, src, profile, targets, only, supplied, kind == projectPlan || kind == projectPlanned, kind == projectPlan, own)
 }
 
 // projected is one admitted request: it holds what is kept to src, or
 // evaluates again, plans where the request is for a plan (planned), and
 // has own take the request's copy of what is then kept. The caller holds
 // the engine's gate.
-func (p *retainedEngine) projected(ctx context.Context, src Source, profile typev1.Profile, targets, only []string, supplied []record.Located, planned bool, own func(kept retainedResult, asked []plan.Action, out *projectionResult)) (out projectionResult, err error) {
+func (p *retainedEngine) projected(ctx context.Context, src Source, profile typev1.Profile, targets, only []string, supplied []record.Located, planned, selects bool, own func(kept retainedResult, asked []plan.Action, out *projectionResult)) (out projectionResult, err error) {
 	// What is kept is changed only by what succeeded, below: a request
 	// that fails takes nothing with it. An evaluation that failed leaves
 	// the one before, which the next request holds to its source again; a
@@ -171,17 +172,22 @@ func (p *retainedEngine) projected(ctx context.Context, src Source, profile type
 	}
 	// A workspace whose projects have evaluations is planned from what
 	// they leave, every one of them, for any request.
+	// Its evaluations, and the Plan asked of what they left, are of
+	// evaluating it, and what they read is counted so; what is then
+	// selected of what was planned is planning.
 	if len(result.evaluation.Evaluations) > 0 {
-		if planned {
-			endEvaluation(nil)
-			_, planning = telemetry.Start(parent, "plan")
-		}
 		if !same {
-			p.reached = nil
+			p.reached = [2]*keptPlanning{}
+		}
+		selecting := func() {
+			if planned {
+				endEvaluation(nil)
+				_, planning = telemetry.Start(parent, "plan")
+			}
 		}
 		var kept retainedResult
 		var asked []plan.Action
-		kept, asked, out.work.PlanRetained, err = p.planEvaluations(ctx, src, result, targets, only, planned)
+		kept, asked, out.work.PlanRetained, err = p.planEvaluations(ctx, src, result, targets, only, planned, selects, &out.work, selecting)
 		if err != nil {
 			return out, err
 		}

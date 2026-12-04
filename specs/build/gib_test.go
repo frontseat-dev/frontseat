@@ -270,7 +270,9 @@ func TestAParameterOfABuildFileIsFilledAsGibFillsIt(t *testing.T) {
 	workspace := spec.gibWorkspace()
 	written := workspace.file("app/jib.yaml")
 	plain := workspace.build(of(gibDigest)).succeeded()
-	workspace.write("app/jib.yaml", strings.Replace(written, "src: static", "src: ${layer:-static} # $${not a parameter}", 1))
+	// The comment is one no build has had, so that the grid has kept no
+	// package of it and this one is run.
+	workspace.write("app/jib.yaml", strings.Replace(written, "src: static", "src: ${layer:-static} # $${not a parameter} "+nonce(spec), 1))
 	filled := workspace.build(of(gibDigest)).succeeded()
 	spec.Expect(filled.cameFrom(gibPackage)).To(Equal("executed"))
 	spec.Expect(tarballDigest(filled.printed(gibDigest))).To(Equal(tarballDigest(plain.printed(gibDigest))))

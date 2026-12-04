@@ -12,11 +12,20 @@ import (
 // Clone gives a caller its own evaluation: nothing that can be changed
 // through the copy is shared with the original. A session answers a graph
 // request with a clone of the evaluation it keeps (Session.Facts).
-func (e Evaluation) Clone() Evaluation {
+func (e Evaluation) Clone() Evaluation { return e.clone(plan.CloneActions) }
+
+// copied is a clone the engine plans with, of its own evaluation: each
+// action's Declared and Context shared, which nothing changes in place
+// (plan.CopyActions). What it gives a caller is a Clone of it.
+func (e Evaluation) copied() Evaluation { return e.clone(plan.CopyActions) }
+
+// clone is e with its own values, its actions given by actions.
+func (e Evaluation) clone(actions func([]plan.Action) []plan.Action) Evaluation {
 	out := e
-	out.Actions = plan.CloneActions(e.Actions)
-	out.Evaluations = plan.CloneActions(e.Evaluations)
+	out.Actions = actions(e.Actions)
+	out.Evaluations = actions(e.Evaluations)
 	out.Unplanned = maps.Clone(e.Unplanned)
+	out.reaching, out.reaches, out.servicesUnplanned = maps.Clone(e.reaching), maps.Clone(e.reaches), maps.Clone(e.servicesUnplanned)
 	// What planning keeps is never changed once evaluate has returned,
 	// and is shared: what plans works on a copy of what it holds.
 	out.Projects = graph.CloneProjects(e.Projects)

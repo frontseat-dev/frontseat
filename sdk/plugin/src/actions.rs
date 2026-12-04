@@ -372,7 +372,10 @@ impl Action {
 
     /// The same action, as an evaluation: it asks the project's own tool
     /// what the project is made of, for [`crate::Plugin::plan`] to read,
-    /// and is no step of a build. It is given the whole repository, what
+    /// and is no step of a build. It is given the whole repository, or,
+    /// where its tool reads nothing above its project, its project's own
+    /// directory (`**`, less each project of the plugin nested in it,
+    /// `!<directory>/**` after it), what
     /// a fetch of its project left and what one requirement of its
     /// project's hands where its provider is built before anything is
     /// planned (a package's installation, from which a JavaScript tool

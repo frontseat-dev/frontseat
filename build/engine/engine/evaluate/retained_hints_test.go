@@ -53,7 +53,8 @@ func TestRetainedHintsAreNeverEvidenceOfFreshness(t *testing.T) {
 			p, files := hintedRunner{engine: newRetainedEngine(), value: value}, &source.Keeper{}
 			profile := typev1.Profile_PROFILE_DEVELOPMENT
 			retainedOracle(t, p, files, root, profile, nil)
-			retainedWrite(t, root, "m0001/main.go", "package library\nfunc Exported() {}\n")
+			// What m0001 requires is what its Analyze answers.
+			retainedWrite(t, root, "m0001/go.mod", "module example.com/m0001\n\ngo 1.27\n")
 			retainedOracle(t, p, files, root, profile, nil)
 			if p.engine.evaluations != 2 {
 				t.Fatal("wrong hints hid changed analysis")
@@ -78,7 +79,7 @@ func (s *hintedProbe) MayHaveChanged(repository, path string) bool {
 }
 
 func (s *hintedProbe) Digest(ctx context.Context, repository, path string) (string, bool, error) {
-	if strings.HasSuffix(path, "/main.go") {
+	if strings.HasSuffix(path, "/go.mod") {
 		s.mu.Lock()
 		if s.first == "" {
 			s.first = path
@@ -105,7 +106,7 @@ func TestRetainedHintsCheckTheChangedAnalysisFirst(t *testing.T) {
 		}
 		found := false
 		for _, read := range q.value.reads {
-			if read.Import == "read" && read.Argument == "m0000/main.go" {
+			if read.Import == "read" && read.Argument == "m0001/go.mod" {
 				found = true
 			}
 		}
@@ -119,14 +120,14 @@ func TestRetainedHintsCheckTheChangedAnalysisFirst(t *testing.T) {
 		t.Fatal("fixture did not capture independent analyses")
 	}
 	p.trace.queries = append(append(analyses, changed...), arrangements...)
-	retainedWrite(t, root, "m0000/main.go", "package library\nfunc Exported() {}\n")
+	retainedWrite(t, root, "m0001/go.mod", "module example.com/m0001\n\ngo 1.27\n")
 	probe := &hintedProbe{Source: retainedTake(t, files, root)}
 	got, err := p.run(t.Context(), probe, profile, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if probe.first != "m0000/main.go" {
-		t.Errorf("first checked %q; want changed analysis m0000/main.go", probe.first)
+	if probe.first != "m0001/go.mod" {
+		t.Errorf("first checked %q; want changed analysis m0001/go.mod", probe.first)
 	}
 	if p.evaluations != 2 {
 		t.Fatal("changed analysis did not rebuild")

@@ -20,9 +20,28 @@ func CloneActions(actions []Action) []Action {
 	return out
 }
 
+// CopyActions gives the engine its own action values to plan with,
+// sharing with the originals each one's Declared and Context, which
+// nothing changes in place: whatever changes one replaces it with a
+// clone (proto.CloneOf), as merging and filling a version do. What it
+// gives a caller is cloned whole (CloneActions). Cloning every
+// declaration again each round of planning was most of what a
+// workspace's evaluations cost.
+func CopyActions(actions []Action) []Action {
+	out := slices.Clone(actions)
+	for i := range out {
+		cloneAction(&out[i], nil)
+	}
+	return out
+}
+
+// cloneAction gives a its own values; where contexts is nil, it keeps
+// its Declared and Context (CopyActions).
 func cloneAction(a *Action, contexts map[*pluginv1.Context]*pluginv1.Context) {
-	a.Declared = proto.CloneOf(a.Declared)
-	if a.Context != nil {
+	if contexts != nil {
+		a.Declared = proto.CloneOf(a.Declared)
+	}
+	if a.Context != nil && contexts != nil {
 		cloned, exists := contexts[a.Context]
 		if !exists {
 			cloned = proto.CloneOf(a.Context)

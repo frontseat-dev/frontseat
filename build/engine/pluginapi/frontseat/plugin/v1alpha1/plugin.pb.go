@@ -318,8 +318,9 @@ type DescribeResponse struct {
 	// committed manifests. The host asks these plugins before other plugins and
 	// refuses discovery that reads any generated region. No action runs during
 	// analysis; generated files cannot supply analysis metadata. An
-	// evaluation (Evaluate) runs after analysis, and reads no generated
-	// file either: what it reads is the repository, and what a fetch left.
+	// evaluation (Evaluate) runs after analysis, and is given what a
+	// producer generates into an input set of its that accepts generated
+	// source, as any action is: the producer runs first (Evaluate).
 	GeneratesSources bool `protobuf:"varint,4,opt,name=generates_sources,json=generatesSources,proto3" json:"generates_sources,omitempty"`
 	// Release is what it serves of releasing; unset, nothing.
 	Release *ReleaseRoles `protobuf:"bytes,5,opt,name=release,proto3" json:"release,omitempty"`
@@ -1347,7 +1348,20 @@ type Provision struct {
 	// its path beneath the provider's root, under the consumer's dependency
 	// input placement. An export is never optional: one its action passed
 	// without leaving has failed that action.
-	Exports       []*ExportRef `protobuf:"bytes,4,rep,name=exports,proto3" json:"exports,omitempty"`
+	Exports []*ExportRef `protobuf:"bytes,4,rep,name=exports,proto3" json:"exports,omitempty"`
+	// Files are more of the project's own files handed over with what
+	// sources names, each as it is: a path relative to the project, written
+	// plainly (no pattern, no "..", nothing of .git or .frontseat), as the
+	// project's tool named it to Plan, beneath a directory whose name
+	// begins with a dot among them, as a Go module's embedded
+	// ".well-known/x.json" is. Only a Plan says them, as it replaces the
+	// project's interface (PlannedInterface.replace), or as it keeps it
+	// (KeepInterface.files): Analyze knows none, and its are refused. Each must be a file of the project, or one
+	// generated into it, of no project of the plugin nested in it, and is
+	// refused by name where it is not; a link is handed as the file it
+	// leads to, and one in a generated region as that region's producer
+	// left it.
+	Files         []string `protobuf:"bytes,5,rep,name=files,proto3" json:"files,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1406,6 +1420,13 @@ func (x *Provision) GetArtifacts() []*OutputRef {
 func (x *Provision) GetExports() []*ExportRef {
 	if x != nil {
 		return x.Exports
+	}
+	return nil
+}
+
+func (x *Provision) GetFiles() []string {
+	if x != nil {
+		return x.Files
 	}
 	return nil
 }
@@ -2919,10 +2940,21 @@ func (x *Publish) GetEnvironment() []string {
 //
 // It runs on the grid as any action does, confined and with no network,
 // and is observed as every such action is (Action): it is given the
-// whole of its repository (Input.repository), which it must name, and
-// what a fetch or a shared fetch of the repository left (Input.output
-// names it), which runs before it; and it is kept by what it was seen to read of
-// them, so it runs again only where that changed.
+// whole of its repository (Input.repository) or, where its tool reads
+// nothing above its project, its project's own directory, and must name
+// one of them; and what a fetch or a shared fetch of the
+// repository left (Input.output names it), which runs before it; and it
+// is kept by what it was seen to read of them, so it runs again only
+// where that changed. Its project's own directory is source patterns of
+// the project (Input.source), "**", less each project of its plugin
+// nested in it, which a pattern after every one that may select beneath
+// it leaves out whole ("!<directory>/**"), as `go list ./...` stops at a
+// nested module: only the project's files are given it, and nothing of
+// another project of its plugin, whatever that comes to hold. A pattern
+// that reaches above the project ("../"), and patterns that may select a
+// file of a project of its plugin nested in its own, are refused by
+// name; one given neither the repository nor any of its directory is
+// too.
 //
 // It may also be given what its project is handed by a provider whose
 // tool the evaluation runs (Input.dependency, of one coordinate its
@@ -2939,8 +2971,18 @@ func (x *Publish) GetEnvironment() []string {
 // project's Plan answers anew, as for any requirement. What the
 // evaluation is handed is placed as for any action (DependencyInput.into)
 // and arranged (Arrange) as for any action. It is given nothing else
-// another action leaves and no generated file: each would have a build of
-// the workspace run before it is planned.
+// another action leaves.
+//
+// It is given what a producer generates into its project
+// (GeneratedSource), where an input set it reads accepts generated
+// source (InputSet.accepts_generated), as any action is, and no copy of
+// it the checkout holds: a package whose files are all generated is one
+// its tool sees, as `go list` sees it where the go command builds it. The
+// producer runs before the workspace is planned, as a provider that is
+// handed does: its action is one its Analyze declared, reading no
+// generated file and nothing handed. A producer that is not, and one
+// whose project awaits the plan of the project it generates into, are
+// refused by name, naming both.
 //
 // It traverses everything that decides its project's closure, so that
 // what it was seen to read is all a change to its closure can touch: an
@@ -3243,7 +3285,8 @@ func (*StandardOutput) Descriptor() ([]byte, []int) {
 }
 
 // Input is one selection of files an action reads. A kind must be set.
-// Input sets may contain only source patterns and other input sets.
+// Input sets may contain only source patterns (source, source_all) and
+// other input sets.
 type Input struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Kind distinguishes source selection from produced files and dependencies.
@@ -3256,6 +3299,7 @@ type Input struct {
 	//	*Input_Dependency
 	//	*Input_Repository
 	//	*Input_Export
+	//	*Input_SourceAll
 	Kind          isInput_Kind `protobuf_oneof:"kind"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3352,6 +3396,15 @@ func (x *Input) GetExport() *ExportRef {
 	return nil
 }
 
+func (x *Input) GetSourceAll() string {
+	if x != nil {
+		if x, ok := x.Kind.(*Input_SourceAll); ok {
+			return x.SourceAll
+		}
+	}
+	return ""
+}
+
 type isInput_Kind interface {
 	isInput_Kind()
 }
@@ -3401,6 +3454,20 @@ type Input_Export struct {
 	Export *ExportRef `protobuf:"bytes,6,opt,name=export,proto3,oneof"`
 }
 
+type Input_SourceAll struct {
+	// Source_all is a pattern as source is, that selects too what is
+	// beneath a directory whose name begins with a dot, at any depth and
+	// whether a part of the pattern names it or a wildcard matches it, as
+	// the go command's embed patterns take it: "all:static" takes
+	// "static/.well-known/x", and ".c*/a.json" takes ".cfg/a.json". A
+	// source pattern selects there only beneath what its literal part
+	// names. It never selects the repository's .git or .frontseat, nor
+	// what its ignore file names, as no input does. It takes no !
+	// exclusion: a source pattern after it excludes from it, as from any.
+	// An input set may hold it.
+	SourceAll string `protobuf:"bytes,7,opt,name=source_all,json=sourceAll,proto3,oneof"`
+}
+
 func (*Input_Source) isInput_Kind() {}
 
 func (*Input_InputSet) isInput_Kind() {}
@@ -3412,6 +3479,8 @@ func (*Input_Dependency) isInput_Kind() {}
 func (*Input_Repository) isInput_Kind() {}
 
 func (*Input_Export) isInput_Kind() {}
+
+func (*Input_SourceAll) isInput_Kind() {}
 
 // WholeRepository is every file of the action's repository, with its
 // content, at its place beneath the action's root, as every other action
@@ -4089,10 +4158,16 @@ func (*PlannedInterface_Keep) isPlannedInterface_Choice() {}
 
 func (*PlannedInterface_Replace) isPlannedInterface_Choice() {}
 
-// KeepInterface keeps what Analyze said of a project's interface. It
-// says nothing more.
+// KeepInterface keeps what Analyze said of a project's interface, and
+// may hand more of the project's files with what it provides: what only
+// the tool can say, as a Go module's embedded files are.
 type KeepInterface struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Files are more of the project's files handed over with what it
+	// provides, each list with the provision of its coordinate, as
+	// Provision.files are said and held: a coordinate the project does
+	// not provide is refused by name.
+	Files         []*HandedFiles `protobuf:"bytes,1,rep,name=files,proto3" json:"files,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4127,6 +4202,69 @@ func (*KeepInterface) Descriptor() ([]byte, []int) {
 	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{49}
 }
 
+func (x *KeepInterface) GetFiles() []*HandedFiles {
+	if x != nil {
+		return x.Files
+	}
+	return nil
+}
+
+// HandedFiles are more of a project's files handed over with one of
+// what it provides.
+type HandedFiles struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Coordinate is the provision's, as Analyze said it.
+	Coordinate *Coordinate `protobuf:"bytes,1,opt,name=coordinate,proto3" json:"coordinate,omitempty"`
+	// Files are the files, each as Provision.files are written.
+	Files         []string `protobuf:"bytes,2,rep,name=files,proto3" json:"files,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HandedFiles) Reset() {
+	*x = HandedFiles{}
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[50]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HandedFiles) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HandedFiles) ProtoMessage() {}
+
+func (x *HandedFiles) ProtoReflect() protoreflect.Message {
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[50]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HandedFiles.ProtoReflect.Descriptor instead.
+func (*HandedFiles) Descriptor() ([]byte, []int) {
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{50}
+}
+
+func (x *HandedFiles) GetCoordinate() *Coordinate {
+	if x != nil {
+		return x.Coordinate
+	}
+	return nil
+}
+
+func (x *HandedFiles) GetFiles() []string {
+	if x != nil {
+		return x.Files
+	}
+	return nil
+}
+
 // ProjectInterface is what a project provides and needs, as a Plan
 // replaces it.
 type ProjectInterface struct {
@@ -4150,7 +4288,7 @@ type ProjectInterface struct {
 
 func (x *ProjectInterface) Reset() {
 	*x = ProjectInterface{}
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[50]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4162,7 +4300,7 @@ func (x *ProjectInterface) String() string {
 func (*ProjectInterface) ProtoMessage() {}
 
 func (x *ProjectInterface) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[50]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4175,7 +4313,7 @@ func (x *ProjectInterface) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProjectInterface.ProtoReflect.Descriptor instead.
 func (*ProjectInterface) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{50}
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *ProjectInterface) GetRequires() []*Requirement {
@@ -4215,7 +4353,7 @@ type ReportRequest struct {
 
 func (x *ReportRequest) Reset() {
 	*x = ReportRequest{}
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[51]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4227,7 +4365,7 @@ func (x *ReportRequest) String() string {
 func (*ReportRequest) ProtoMessage() {}
 
 func (x *ReportRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[51]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4240,7 +4378,7 @@ func (x *ReportRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReportRequest.ProtoReflect.Descriptor instead.
 func (*ReportRequest) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{51}
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *ReportRequest) GetContext() *Context {
@@ -4341,7 +4479,7 @@ type CheckRun struct {
 
 func (x *CheckRun) Reset() {
 	*x = CheckRun{}
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[52]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4353,7 +4491,7 @@ func (x *CheckRun) String() string {
 func (*CheckRun) ProtoMessage() {}
 
 func (x *CheckRun) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[52]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4366,7 +4504,7 @@ func (x *CheckRun) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckRun.ProtoReflect.Descriptor instead.
 func (*CheckRun) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{52}
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *CheckRun) GetExitCode() int32 {
@@ -4405,7 +4543,7 @@ type TestRun struct {
 
 func (x *TestRun) Reset() {
 	*x = TestRun{}
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[53]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4417,7 +4555,7 @@ func (x *TestRun) String() string {
 func (*TestRun) ProtoMessage() {}
 
 func (x *TestRun) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[53]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4430,7 +4568,7 @@ func (x *TestRun) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TestRun.ProtoReflect.Descriptor instead.
 func (*TestRun) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{53}
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *TestRun) GetExitCode() int32 {
@@ -4460,7 +4598,7 @@ type ExportRun struct {
 
 func (x *ExportRun) Reset() {
 	*x = ExportRun{}
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[54]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4472,7 +4610,7 @@ func (x *ExportRun) String() string {
 func (*ExportRun) ProtoMessage() {}
 
 func (x *ExportRun) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[54]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4485,7 +4623,7 @@ func (x *ExportRun) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExportRun.ProtoReflect.Descriptor instead.
 func (*ExportRun) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{54}
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *ExportRun) GetExport() string {
@@ -4519,7 +4657,7 @@ type ToolReport struct {
 
 func (x *ToolReport) Reset() {
 	*x = ToolReport{}
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[55]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4531,7 +4669,7 @@ func (x *ToolReport) String() string {
 func (*ToolReport) ProtoMessage() {}
 
 func (x *ToolReport) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[55]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4544,7 +4682,7 @@ func (x *ToolReport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ToolReport.ProtoReflect.Descriptor instead.
 func (*ToolReport) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{55}
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *ToolReport) GetSha256() string {
@@ -4590,7 +4728,7 @@ type ReportResponse struct {
 
 func (x *ReportResponse) Reset() {
 	*x = ReportResponse{}
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[56]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4602,7 +4740,7 @@ func (x *ReportResponse) String() string {
 func (*ReportResponse) ProtoMessage() {}
 
 func (x *ReportResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[56]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4615,7 +4753,7 @@ func (x *ReportResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReportResponse.ProtoReflect.Descriptor instead.
 func (*ReportResponse) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{56}
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *ReportResponse) GetDiagnostics() []*v1alpha1.Diagnostic {
@@ -4661,7 +4799,7 @@ type Command struct {
 
 func (x *Command) Reset() {
 	*x = Command{}
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[57]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4673,7 +4811,7 @@ func (x *Command) String() string {
 func (*Command) ProtoMessage() {}
 
 func (x *Command) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[57]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4686,7 +4824,7 @@ func (x *Command) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Command.ProtoReflect.Descriptor instead.
 func (*Command) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{57}
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *Command) GetArguments() []string {
@@ -4731,7 +4869,7 @@ type Output struct {
 
 func (x *Output) Reset() {
 	*x = Output{}
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[58]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4743,7 +4881,7 @@ func (x *Output) String() string {
 func (*Output) ProtoMessage() {}
 
 func (x *Output) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[58]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4756,7 +4894,7 @@ func (x *Output) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Output.ProtoReflect.Descriptor instead.
 func (*Output) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{58}
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *Output) GetPath() string {
@@ -4793,7 +4931,7 @@ type InputSet struct {
 
 func (x *InputSet) Reset() {
 	*x = InputSet{}
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[59]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4805,7 +4943,7 @@ func (x *InputSet) String() string {
 func (*InputSet) ProtoMessage() {}
 
 func (x *InputSet) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[59]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4818,7 +4956,7 @@ func (x *InputSet) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InputSet.ProtoReflect.Descriptor instead.
 func (*InputSet) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{59}
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *InputSet) GetName() string {
@@ -4866,7 +5004,7 @@ type File struct {
 
 func (x *File) Reset() {
 	*x = File{}
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[60]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4878,7 +5016,7 @@ func (x *File) String() string {
 func (*File) ProtoMessage() {}
 
 func (x *File) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[60]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4891,7 +5029,7 @@ func (x *File) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use File.ProtoReflect.Descriptor instead.
 func (*File) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{60}
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *File) GetPath() string {
@@ -4932,7 +5070,7 @@ type ReconcileRequest struct {
 
 func (x *ReconcileRequest) Reset() {
 	*x = ReconcileRequest{}
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[61]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4944,7 +5082,7 @@ func (x *ReconcileRequest) String() string {
 func (*ReconcileRequest) ProtoMessage() {}
 
 func (x *ReconcileRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[61]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4957,7 +5095,7 @@ func (x *ReconcileRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReconcileRequest.ProtoReflect.Descriptor instead.
 func (*ReconcileRequest) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{61}
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *ReconcileRequest) GetContext() *Context {
@@ -5001,7 +5139,7 @@ type EntityDependencies struct {
 
 func (x *EntityDependencies) Reset() {
 	*x = EntityDependencies{}
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[62]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5013,7 +5151,7 @@ func (x *EntityDependencies) String() string {
 func (*EntityDependencies) ProtoMessage() {}
 
 func (x *EntityDependencies) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[62]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5026,7 +5164,7 @@ func (x *EntityDependencies) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EntityDependencies.ProtoReflect.Descriptor instead.
 func (*EntityDependencies) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{62}
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *EntityDependencies) GetRef() *v1alpha1.EntityRef {
@@ -5070,7 +5208,7 @@ type ReconcileResponse struct {
 
 func (x *ReconcileResponse) Reset() {
 	*x = ReconcileResponse{}
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[63]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5082,7 +5220,7 @@ func (x *ReconcileResponse) String() string {
 func (*ReconcileResponse) ProtoMessage() {}
 
 func (x *ReconcileResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[63]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5095,7 +5233,7 @@ func (x *ReconcileResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReconcileResponse.ProtoReflect.Descriptor instead.
 func (*ReconcileResponse) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{63}
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *ReconcileResponse) GetEdits() []*Edit {
@@ -5127,7 +5265,7 @@ type Edit struct {
 
 func (x *Edit) Reset() {
 	*x = Edit{}
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[64]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5139,7 +5277,7 @@ func (x *Edit) String() string {
 func (*Edit) ProtoMessage() {}
 
 func (x *Edit) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[64]
+	mi := &file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5152,7 +5290,7 @@ func (x *Edit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Edit.ProtoReflect.Descriptor instead.
 func (*Edit) Descriptor() ([]byte, []int) {
-	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{64}
+	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *Edit) GetPath() string {
@@ -5276,14 +5414,15 @@ const file_frontseat_plugin_v1alpha1_plugin_proto_rawDesc = "" +
 	"\n" +
 	"Coordinate\x12\x1c\n" +
 	"\tecosystem\x18\x01 \x01(\tR\tecosystem\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\"\xf0\x01\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\"\x86\x02\n" +
 	"\tProvision\x12E\n" +
 	"\n" +
 	"coordinate\x18\x01 \x01(\v2%.frontseat.plugin.v1alpha1.CoordinateR\n" +
 	"coordinate\x12\x18\n" +
 	"\asources\x18\x02 \x01(\tR\asources\x12B\n" +
 	"\tartifacts\x18\x03 \x03(\v2$.frontseat.plugin.v1alpha1.OutputRefR\tartifacts\x12>\n" +
-	"\aexports\x18\x04 \x03(\v2$.frontseat.plugin.v1alpha1.ExportRefR\aexports\";\n" +
+	"\aexports\x18\x04 \x03(\v2$.frontseat.plugin.v1alpha1.ExportRefR\aexports\x12\x14\n" +
+	"\x05files\x18\x05 \x03(\tR\x05files\";\n" +
 	"\tOutputRef\x12\x16\n" +
 	"\x06action\x18\x01 \x01(\tR\x06action\x12\x16\n" +
 	"\x06output\x18\x02 \x01(\tR\x06output\"\x87\x01\n" +
@@ -5362,7 +5501,7 @@ const file_frontseat_plugin_v1alpha1_plugin_proto_rawDesc = "" +
 	"\x04file\x18\x01 \x01(\tH\x00R\x04file\x12C\n" +
 	"\x06stdout\x18\x02 \x01(\v2).frontseat.plugin.v1alpha1.StandardOutputH\x00R\x06stdoutB\b\n" +
 	"\x06source\"\x10\n" +
-	"\x0eStandardOutput\"\xbe\x02\n" +
+	"\x0eStandardOutput\"\xdf\x02\n" +
 	"\x05Input\x12\x18\n" +
 	"\x06source\x18\x01 \x01(\tH\x00R\x06source\x12\x1d\n" +
 	"\tinput_set\x18\x02 \x01(\tH\x00R\binputSet\x12\x18\n" +
@@ -5373,7 +5512,9 @@ const file_frontseat_plugin_v1alpha1_plugin_proto_rawDesc = "" +
 	"\n" +
 	"repository\x18\x05 \x01(\v2*.frontseat.plugin.v1alpha1.WholeRepositoryH\x00R\n" +
 	"repository\x12>\n" +
-	"\x06export\x18\x06 \x01(\v2$.frontseat.plugin.v1alpha1.ExportRefH\x00R\x06exportB\x06\n" +
+	"\x06export\x18\x06 \x01(\v2$.frontseat.plugin.v1alpha1.ExportRefH\x00R\x06export\x12\x1f\n" +
+	"\n" +
+	"source_all\x18\a \x01(\tH\x00R\tsourceAllB\x06\n" +
 	"\x04kind\"\x11\n" +
 	"\x0fWholeRepository\"\xbb\x01\n" +
 	"\x0fDependencyInput\x12>\n" +
@@ -5411,8 +5552,14 @@ const file_frontseat_plugin_v1alpha1_plugin_proto_rawDesc = "" +
 	"\x10PlannedInterface\x12>\n" +
 	"\x04keep\x18\x01 \x01(\v2(.frontseat.plugin.v1alpha1.KeepInterfaceH\x00R\x04keep\x12G\n" +
 	"\areplace\x18\x02 \x01(\v2+.frontseat.plugin.v1alpha1.ProjectInterfaceH\x00R\areplaceB\b\n" +
-	"\x06choice\"\x0f\n" +
-	"\rKeepInterface\"\x98\x01\n" +
+	"\x06choice\"M\n" +
+	"\rKeepInterface\x12<\n" +
+	"\x05files\x18\x01 \x03(\v2&.frontseat.plugin.v1alpha1.HandedFilesR\x05files\"j\n" +
+	"\vHandedFiles\x12E\n" +
+	"\n" +
+	"coordinate\x18\x01 \x01(\v2%.frontseat.plugin.v1alpha1.CoordinateR\n" +
+	"coordinate\x12\x14\n" +
+	"\x05files\x18\x02 \x03(\tR\x05files\"\x98\x01\n" +
 	"\x10ProjectInterface\x12B\n" +
 	"\brequires\x18\x01 \x03(\v2&.frontseat.plugin.v1alpha1.RequirementR\brequires\x12@\n" +
 	"\bprovides\x18\x02 \x03(\v2$.frontseat.plugin.v1alpha1.ProvisionR\bprovides\"\xb6\x02\n" +
@@ -5504,7 +5651,7 @@ func file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP() []byte {
 	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescData
 }
 
-var file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes = make([]protoimpl.MessageInfo, 69)
+var file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes = make([]protoimpl.MessageInfo, 70)
 var file_frontseat_plugin_v1alpha1_plugin_proto_goTypes = []any{
 	(*Context)(nil),              // 0: frontseat.plugin.v1alpha1.Context
 	(*OptionDeclaration)(nil),    // 1: frontseat.plugin.v1alpha1.OptionDeclaration
@@ -5556,62 +5703,63 @@ var file_frontseat_plugin_v1alpha1_plugin_proto_goTypes = []any{
 	(*PlanResponse)(nil),         // 47: frontseat.plugin.v1alpha1.PlanResponse
 	(*PlannedInterface)(nil),     // 48: frontseat.plugin.v1alpha1.PlannedInterface
 	(*KeepInterface)(nil),        // 49: frontseat.plugin.v1alpha1.KeepInterface
-	(*ProjectInterface)(nil),     // 50: frontseat.plugin.v1alpha1.ProjectInterface
-	(*ReportRequest)(nil),        // 51: frontseat.plugin.v1alpha1.ReportRequest
-	(*CheckRun)(nil),             // 52: frontseat.plugin.v1alpha1.CheckRun
-	(*TestRun)(nil),              // 53: frontseat.plugin.v1alpha1.TestRun
-	(*ExportRun)(nil),            // 54: frontseat.plugin.v1alpha1.ExportRun
-	(*ToolReport)(nil),           // 55: frontseat.plugin.v1alpha1.ToolReport
-	(*ReportResponse)(nil),       // 56: frontseat.plugin.v1alpha1.ReportResponse
-	(*Command)(nil),              // 57: frontseat.plugin.v1alpha1.Command
-	(*Output)(nil),               // 58: frontseat.plugin.v1alpha1.Output
-	(*InputSet)(nil),             // 59: frontseat.plugin.v1alpha1.InputSet
-	(*File)(nil),                 // 60: frontseat.plugin.v1alpha1.File
-	(*ReconcileRequest)(nil),     // 61: frontseat.plugin.v1alpha1.ReconcileRequest
-	(*EntityDependencies)(nil),   // 62: frontseat.plugin.v1alpha1.EntityDependencies
-	(*ReconcileResponse)(nil),    // 63: frontseat.plugin.v1alpha1.ReconcileResponse
-	(*Edit)(nil),                 // 64: frontseat.plugin.v1alpha1.Edit
-	nil,                          // 65: frontseat.plugin.v1alpha1.Context.OptionsEntry
-	nil,                          // 66: frontseat.plugin.v1alpha1.Context.ToolsEntry
-	nil,                          // 67: frontseat.plugin.v1alpha1.Context.LockedEntry
-	nil,                          // 68: frontseat.plugin.v1alpha1.Command.EnvironmentEntry
-	(v1alpha1.Profile)(0),        // 69: frontseat.type.v1alpha1.Profile
-	(*v1alpha1.OptionValue)(nil), // 70: frontseat.type.v1alpha1.OptionValue
-	(*ReleaseRoles)(nil),         // 71: frontseat.plugin.v1alpha1.ReleaseRoles
-	(*v1alpha1.Service)(nil),     // 72: frontseat.type.v1alpha1.Service
-	(*v1alpha1.EntityRef)(nil),   // 73: frontseat.type.v1alpha1.EntityRef
-	(*status.Status)(nil),        // 74: google.rpc.Status
-	(*v1alpha1.Diagnostic)(nil),  // 75: frontseat.type.v1alpha1.Diagnostic
-	(*BranchRequest)(nil),        // 76: frontseat.plugin.v1alpha1.BranchRequest
-	(*VersionRequest)(nil),       // 77: frontseat.plugin.v1alpha1.VersionRequest
-	(*BranchResponse)(nil),       // 78: frontseat.plugin.v1alpha1.BranchResponse
-	(*VersionResponse)(nil),      // 79: frontseat.plugin.v1alpha1.VersionResponse
+	(*HandedFiles)(nil),          // 50: frontseat.plugin.v1alpha1.HandedFiles
+	(*ProjectInterface)(nil),     // 51: frontseat.plugin.v1alpha1.ProjectInterface
+	(*ReportRequest)(nil),        // 52: frontseat.plugin.v1alpha1.ReportRequest
+	(*CheckRun)(nil),             // 53: frontseat.plugin.v1alpha1.CheckRun
+	(*TestRun)(nil),              // 54: frontseat.plugin.v1alpha1.TestRun
+	(*ExportRun)(nil),            // 55: frontseat.plugin.v1alpha1.ExportRun
+	(*ToolReport)(nil),           // 56: frontseat.plugin.v1alpha1.ToolReport
+	(*ReportResponse)(nil),       // 57: frontseat.plugin.v1alpha1.ReportResponse
+	(*Command)(nil),              // 58: frontseat.plugin.v1alpha1.Command
+	(*Output)(nil),               // 59: frontseat.plugin.v1alpha1.Output
+	(*InputSet)(nil),             // 60: frontseat.plugin.v1alpha1.InputSet
+	(*File)(nil),                 // 61: frontseat.plugin.v1alpha1.File
+	(*ReconcileRequest)(nil),     // 62: frontseat.plugin.v1alpha1.ReconcileRequest
+	(*EntityDependencies)(nil),   // 63: frontseat.plugin.v1alpha1.EntityDependencies
+	(*ReconcileResponse)(nil),    // 64: frontseat.plugin.v1alpha1.ReconcileResponse
+	(*Edit)(nil),                 // 65: frontseat.plugin.v1alpha1.Edit
+	nil,                          // 66: frontseat.plugin.v1alpha1.Context.OptionsEntry
+	nil,                          // 67: frontseat.plugin.v1alpha1.Context.ToolsEntry
+	nil,                          // 68: frontseat.plugin.v1alpha1.Context.LockedEntry
+	nil,                          // 69: frontseat.plugin.v1alpha1.Command.EnvironmentEntry
+	(v1alpha1.Profile)(0),        // 70: frontseat.type.v1alpha1.Profile
+	(*v1alpha1.OptionValue)(nil), // 71: frontseat.type.v1alpha1.OptionValue
+	(*ReleaseRoles)(nil),         // 72: frontseat.plugin.v1alpha1.ReleaseRoles
+	(*v1alpha1.Service)(nil),     // 73: frontseat.type.v1alpha1.Service
+	(*v1alpha1.EntityRef)(nil),   // 74: frontseat.type.v1alpha1.EntityRef
+	(*status.Status)(nil),        // 75: google.rpc.Status
+	(*v1alpha1.Diagnostic)(nil),  // 76: frontseat.type.v1alpha1.Diagnostic
+	(*BranchRequest)(nil),        // 77: frontseat.plugin.v1alpha1.BranchRequest
+	(*VersionRequest)(nil),       // 78: frontseat.plugin.v1alpha1.VersionRequest
+	(*BranchResponse)(nil),       // 79: frontseat.plugin.v1alpha1.BranchResponse
+	(*VersionResponse)(nil),      // 80: frontseat.plugin.v1alpha1.VersionResponse
 }
 var file_frontseat_plugin_v1alpha1_plugin_proto_depIdxs = []int32{
-	65, // 0: frontseat.plugin.v1alpha1.Context.options:type_name -> frontseat.plugin.v1alpha1.Context.OptionsEntry
-	66, // 1: frontseat.plugin.v1alpha1.Context.tools:type_name -> frontseat.plugin.v1alpha1.Context.ToolsEntry
-	69, // 2: frontseat.plugin.v1alpha1.Context.profile:type_name -> frontseat.type.v1alpha1.Profile
-	67, // 3: frontseat.plugin.v1alpha1.Context.locked:type_name -> frontseat.plugin.v1alpha1.Context.LockedEntry
-	70, // 4: frontseat.plugin.v1alpha1.OptionDeclaration.default:type_name -> frontseat.type.v1alpha1.OptionValue
+	66, // 0: frontseat.plugin.v1alpha1.Context.options:type_name -> frontseat.plugin.v1alpha1.Context.OptionsEntry
+	67, // 1: frontseat.plugin.v1alpha1.Context.tools:type_name -> frontseat.plugin.v1alpha1.Context.ToolsEntry
+	70, // 2: frontseat.plugin.v1alpha1.Context.profile:type_name -> frontseat.type.v1alpha1.Profile
+	68, // 3: frontseat.plugin.v1alpha1.Context.locked:type_name -> frontseat.plugin.v1alpha1.Context.LockedEntry
+	71, // 4: frontseat.plugin.v1alpha1.OptionDeclaration.default:type_name -> frontseat.type.v1alpha1.OptionValue
 	1,  // 5: frontseat.plugin.v1alpha1.DescribeResponse.options:type_name -> frontseat.plugin.v1alpha1.OptionDeclaration
-	71, // 6: frontseat.plugin.v1alpha1.DescribeResponse.release:type_name -> frontseat.plugin.v1alpha1.ReleaseRoles
-	72, // 7: frontseat.plugin.v1alpha1.ServiceRequest.written:type_name -> frontseat.type.v1alpha1.Service
-	72, // 8: frontseat.plugin.v1alpha1.ServiceResponse.service:type_name -> frontseat.type.v1alpha1.Service
+	72, // 6: frontseat.plugin.v1alpha1.DescribeResponse.release:type_name -> frontseat.plugin.v1alpha1.ReleaseRoles
+	73, // 7: frontseat.plugin.v1alpha1.ServiceRequest.written:type_name -> frontseat.type.v1alpha1.Service
+	73, // 8: frontseat.plugin.v1alpha1.ServiceResponse.service:type_name -> frontseat.type.v1alpha1.Service
 	0,  // 9: frontseat.plugin.v1alpha1.AnalyzeRequest.context:type_name -> frontseat.plugin.v1alpha1.Context
 	8,  // 10: frontseat.plugin.v1alpha1.AnalyzeResponse.analyses:type_name -> frontseat.plugin.v1alpha1.Analysis
 	14, // 11: frontseat.plugin.v1alpha1.Analysis.projects:type_name -> frontseat.plugin.v1alpha1.Project
 	9,  // 12: frontseat.plugin.v1alpha1.Analysis.entities:type_name -> frontseat.plugin.v1alpha1.Entity
-	73, // 13: frontseat.plugin.v1alpha1.Entity.ref:type_name -> frontseat.type.v1alpha1.EntityRef
+	74, // 13: frontseat.plugin.v1alpha1.Entity.ref:type_name -> frontseat.type.v1alpha1.EntityRef
 	10, // 14: frontseat.plugin.v1alpha1.Entity.relations:type_name -> frontseat.plugin.v1alpha1.EntityRelation
-	73, // 15: frontseat.plugin.v1alpha1.EntityRelation.target:type_name -> frontseat.type.v1alpha1.EntityRef
+	74, // 15: frontseat.plugin.v1alpha1.EntityRelation.target:type_name -> frontseat.type.v1alpha1.EntityRef
 	0,  // 16: frontseat.plugin.v1alpha1.ArrangeRequest.context:type_name -> frontseat.plugin.v1alpha1.Context
 	12, // 17: frontseat.plugin.v1alpha1.ArrangeRequest.handed:type_name -> frontseat.plugin.v1alpha1.Handoff
 	16, // 18: frontseat.plugin.v1alpha1.Handoff.coordinate:type_name -> frontseat.plugin.v1alpha1.Coordinate
-	60, // 19: frontseat.plugin.v1alpha1.ArrangeResponse.files:type_name -> frontseat.plugin.v1alpha1.File
+	61, // 19: frontseat.plugin.v1alpha1.ArrangeResponse.files:type_name -> frontseat.plugin.v1alpha1.File
 	17, // 20: frontseat.plugin.v1alpha1.Project.provides:type_name -> frontseat.plugin.v1alpha1.Provision
 	22, // 21: frontseat.plugin.v1alpha1.Project.requires:type_name -> frontseat.plugin.v1alpha1.Requirement
 	24, // 22: frontseat.plugin.v1alpha1.Project.actions:type_name -> frontseat.plugin.v1alpha1.Action
-	59, // 23: frontseat.plugin.v1alpha1.Project.input_sets:type_name -> frontseat.plugin.v1alpha1.InputSet
+	60, // 23: frontseat.plugin.v1alpha1.Project.input_sets:type_name -> frontseat.plugin.v1alpha1.InputSet
 	15, // 24: frontseat.plugin.v1alpha1.Project.generated_sources:type_name -> frontseat.plugin.v1alpha1.GeneratedSource
 	16, // 25: frontseat.plugin.v1alpha1.Provision.coordinate:type_name -> frontseat.plugin.v1alpha1.Coordinate
 	18, // 26: frontseat.plugin.v1alpha1.Provision.artifacts:type_name -> frontseat.plugin.v1alpha1.OutputRef
@@ -5620,9 +5768,9 @@ var file_frontseat_plugin_v1alpha1_plugin_proto_depIdxs = []int32{
 	37, // 29: frontseat.plugin.v1alpha1.ReportedExport.report:type_name -> frontseat.plugin.v1alpha1.ResultSource
 	16, // 30: frontseat.plugin.v1alpha1.Requirement.coordinate:type_name -> frontseat.plugin.v1alpha1.Coordinate
 	23, // 31: frontseat.plugin.v1alpha1.Requirement.origin:type_name -> frontseat.plugin.v1alpha1.Origin
-	57, // 32: frontseat.plugin.v1alpha1.Action.command:type_name -> frontseat.plugin.v1alpha1.Command
+	58, // 32: frontseat.plugin.v1alpha1.Action.command:type_name -> frontseat.plugin.v1alpha1.Command
 	39, // 33: frontseat.plugin.v1alpha1.Action.inputs:type_name -> frontseat.plugin.v1alpha1.Input
-	58, // 34: frontseat.plugin.v1alpha1.Action.outputs:type_name -> frontseat.plugin.v1alpha1.Output
+	59, // 34: frontseat.plugin.v1alpha1.Action.outputs:type_name -> frontseat.plugin.v1alpha1.Output
 	25, // 35: frontseat.plugin.v1alpha1.Action.build:type_name -> frontseat.plugin.v1alpha1.Build
 	26, // 36: frontseat.plugin.v1alpha1.Action.test:type_name -> frontseat.plugin.v1alpha1.Test
 	29, // 37: frontseat.plugin.v1alpha1.Action.check:type_name -> frontseat.plugin.v1alpha1.Check
@@ -5632,12 +5780,12 @@ var file_frontseat_plugin_v1alpha1_plugin_proto_depIdxs = []int32{
 	33, // 41: frontseat.plugin.v1alpha1.Action.package:type_name -> frontseat.plugin.v1alpha1.Package
 	34, // 42: frontseat.plugin.v1alpha1.Action.publish:type_name -> frontseat.plugin.v1alpha1.Publish
 	35, // 43: frontseat.plugin.v1alpha1.Action.evaluate:type_name -> frontseat.plugin.v1alpha1.Evaluate
-	74, // 44: frontseat.plugin.v1alpha1.Action.refusal:type_name -> google.rpc.Status
+	75, // 44: frontseat.plugin.v1alpha1.Action.refusal:type_name -> google.rpc.Status
 	19, // 45: frontseat.plugin.v1alpha1.Action.exports:type_name -> frontseat.plugin.v1alpha1.Export
 	27, // 46: frontseat.plugin.v1alpha1.Test.report:type_name -> frontseat.plugin.v1alpha1.TestReport
 	37, // 47: frontseat.plugin.v1alpha1.TestReport.source:type_name -> frontseat.plugin.v1alpha1.ResultSource
-	57, // 48: frontseat.plugin.v1alpha1.Check.fix:type_name -> frontseat.plugin.v1alpha1.Command
-	60, // 49: frontseat.plugin.v1alpha1.SharedFetch.files:type_name -> frontseat.plugin.v1alpha1.File
+	58, // 48: frontseat.plugin.v1alpha1.Check.fix:type_name -> frontseat.plugin.v1alpha1.Command
+	61, // 49: frontseat.plugin.v1alpha1.SharedFetch.files:type_name -> frontseat.plugin.v1alpha1.File
 	43, // 50: frontseat.plugin.v1alpha1.SharedFetch.downloads:type_name -> frontseat.plugin.v1alpha1.Download
 	36, // 51: frontseat.plugin.v1alpha1.Evaluate.covers:type_name -> frontseat.plugin.v1alpha1.Coverage
 	37, // 52: frontseat.plugin.v1alpha1.Evaluate.result:type_name -> frontseat.plugin.v1alpha1.ResultSource
@@ -5653,49 +5801,51 @@ var file_frontseat_plugin_v1alpha1_plugin_proto_depIdxs = []int32{
 	24, // 62: frontseat.plugin.v1alpha1.PlanResponse.actions:type_name -> frontseat.plugin.v1alpha1.Action
 	48, // 63: frontseat.plugin.v1alpha1.PlanResponse.planned_interface:type_name -> frontseat.plugin.v1alpha1.PlannedInterface
 	49, // 64: frontseat.plugin.v1alpha1.PlannedInterface.keep:type_name -> frontseat.plugin.v1alpha1.KeepInterface
-	50, // 65: frontseat.plugin.v1alpha1.PlannedInterface.replace:type_name -> frontseat.plugin.v1alpha1.ProjectInterface
-	22, // 66: frontseat.plugin.v1alpha1.ProjectInterface.requires:type_name -> frontseat.plugin.v1alpha1.Requirement
-	17, // 67: frontseat.plugin.v1alpha1.ProjectInterface.provides:type_name -> frontseat.plugin.v1alpha1.Provision
-	0,  // 68: frontseat.plugin.v1alpha1.ReportRequest.context:type_name -> frontseat.plugin.v1alpha1.Context
-	52, // 69: frontseat.plugin.v1alpha1.ReportRequest.check:type_name -> frontseat.plugin.v1alpha1.CheckRun
-	53, // 70: frontseat.plugin.v1alpha1.ReportRequest.test:type_name -> frontseat.plugin.v1alpha1.TestRun
-	54, // 71: frontseat.plugin.v1alpha1.ReportRequest.export:type_name -> frontseat.plugin.v1alpha1.ExportRun
-	55, // 72: frontseat.plugin.v1alpha1.TestRun.report:type_name -> frontseat.plugin.v1alpha1.ToolReport
-	55, // 73: frontseat.plugin.v1alpha1.ExportRun.report:type_name -> frontseat.plugin.v1alpha1.ToolReport
-	75, // 74: frontseat.plugin.v1alpha1.ReportResponse.diagnostics:type_name -> frontseat.type.v1alpha1.Diagnostic
-	28, // 75: frontseat.plugin.v1alpha1.ReportResponse.test:type_name -> frontseat.plugin.v1alpha1.TestResult
-	68, // 76: frontseat.plugin.v1alpha1.Command.environment:type_name -> frontseat.plugin.v1alpha1.Command.EnvironmentEntry
-	39, // 77: frontseat.plugin.v1alpha1.InputSet.inputs:type_name -> frontseat.plugin.v1alpha1.Input
-	0,  // 78: frontseat.plugin.v1alpha1.ReconcileRequest.context:type_name -> frontseat.plugin.v1alpha1.Context
-	62, // 79: frontseat.plugin.v1alpha1.ReconcileRequest.entities:type_name -> frontseat.plugin.v1alpha1.EntityDependencies
-	73, // 80: frontseat.plugin.v1alpha1.EntityDependencies.ref:type_name -> frontseat.type.v1alpha1.EntityRef
-	73, // 81: frontseat.plugin.v1alpha1.EntityDependencies.depends_on:type_name -> frontseat.type.v1alpha1.EntityRef
-	73, // 82: frontseat.plugin.v1alpha1.EntityDependencies.dependency_of:type_name -> frontseat.type.v1alpha1.EntityRef
-	64, // 83: frontseat.plugin.v1alpha1.ReconcileResponse.edits:type_name -> frontseat.plugin.v1alpha1.Edit
-	70, // 84: frontseat.plugin.v1alpha1.Context.OptionsEntry.value:type_name -> frontseat.type.v1alpha1.OptionValue
-	2,  // 85: frontseat.plugin.v1alpha1.PluginService.Describe:input_type -> frontseat.plugin.v1alpha1.DescribeRequest
-	6,  // 86: frontseat.plugin.v1alpha1.PluginService.Analyze:input_type -> frontseat.plugin.v1alpha1.AnalyzeRequest
-	11, // 87: frontseat.plugin.v1alpha1.PluginService.Arrange:input_type -> frontseat.plugin.v1alpha1.ArrangeRequest
-	45, // 88: frontseat.plugin.v1alpha1.PluginService.Plan:input_type -> frontseat.plugin.v1alpha1.PlanRequest
-	51, // 89: frontseat.plugin.v1alpha1.PluginService.Report:input_type -> frontseat.plugin.v1alpha1.ReportRequest
-	61, // 90: frontseat.plugin.v1alpha1.PluginService.Reconcile:input_type -> frontseat.plugin.v1alpha1.ReconcileRequest
-	4,  // 91: frontseat.plugin.v1alpha1.PluginService.Service:input_type -> frontseat.plugin.v1alpha1.ServiceRequest
-	76, // 92: frontseat.plugin.v1alpha1.PluginService.Branch:input_type -> frontseat.plugin.v1alpha1.BranchRequest
-	77, // 93: frontseat.plugin.v1alpha1.PluginService.Version:input_type -> frontseat.plugin.v1alpha1.VersionRequest
-	3,  // 94: frontseat.plugin.v1alpha1.PluginService.Describe:output_type -> frontseat.plugin.v1alpha1.DescribeResponse
-	7,  // 95: frontseat.plugin.v1alpha1.PluginService.Analyze:output_type -> frontseat.plugin.v1alpha1.AnalyzeResponse
-	13, // 96: frontseat.plugin.v1alpha1.PluginService.Arrange:output_type -> frontseat.plugin.v1alpha1.ArrangeResponse
-	47, // 97: frontseat.plugin.v1alpha1.PluginService.Plan:output_type -> frontseat.plugin.v1alpha1.PlanResponse
-	56, // 98: frontseat.plugin.v1alpha1.PluginService.Report:output_type -> frontseat.plugin.v1alpha1.ReportResponse
-	63, // 99: frontseat.plugin.v1alpha1.PluginService.Reconcile:output_type -> frontseat.plugin.v1alpha1.ReconcileResponse
-	5,  // 100: frontseat.plugin.v1alpha1.PluginService.Service:output_type -> frontseat.plugin.v1alpha1.ServiceResponse
-	78, // 101: frontseat.plugin.v1alpha1.PluginService.Branch:output_type -> frontseat.plugin.v1alpha1.BranchResponse
-	79, // 102: frontseat.plugin.v1alpha1.PluginService.Version:output_type -> frontseat.plugin.v1alpha1.VersionResponse
-	94, // [94:103] is the sub-list for method output_type
-	85, // [85:94] is the sub-list for method input_type
-	85, // [85:85] is the sub-list for extension type_name
-	85, // [85:85] is the sub-list for extension extendee
-	0,  // [0:85] is the sub-list for field type_name
+	51, // 65: frontseat.plugin.v1alpha1.PlannedInterface.replace:type_name -> frontseat.plugin.v1alpha1.ProjectInterface
+	50, // 66: frontseat.plugin.v1alpha1.KeepInterface.files:type_name -> frontseat.plugin.v1alpha1.HandedFiles
+	16, // 67: frontseat.plugin.v1alpha1.HandedFiles.coordinate:type_name -> frontseat.plugin.v1alpha1.Coordinate
+	22, // 68: frontseat.plugin.v1alpha1.ProjectInterface.requires:type_name -> frontseat.plugin.v1alpha1.Requirement
+	17, // 69: frontseat.plugin.v1alpha1.ProjectInterface.provides:type_name -> frontseat.plugin.v1alpha1.Provision
+	0,  // 70: frontseat.plugin.v1alpha1.ReportRequest.context:type_name -> frontseat.plugin.v1alpha1.Context
+	53, // 71: frontseat.plugin.v1alpha1.ReportRequest.check:type_name -> frontseat.plugin.v1alpha1.CheckRun
+	54, // 72: frontseat.plugin.v1alpha1.ReportRequest.test:type_name -> frontseat.plugin.v1alpha1.TestRun
+	55, // 73: frontseat.plugin.v1alpha1.ReportRequest.export:type_name -> frontseat.plugin.v1alpha1.ExportRun
+	56, // 74: frontseat.plugin.v1alpha1.TestRun.report:type_name -> frontseat.plugin.v1alpha1.ToolReport
+	56, // 75: frontseat.plugin.v1alpha1.ExportRun.report:type_name -> frontseat.plugin.v1alpha1.ToolReport
+	76, // 76: frontseat.plugin.v1alpha1.ReportResponse.diagnostics:type_name -> frontseat.type.v1alpha1.Diagnostic
+	28, // 77: frontseat.plugin.v1alpha1.ReportResponse.test:type_name -> frontseat.plugin.v1alpha1.TestResult
+	69, // 78: frontseat.plugin.v1alpha1.Command.environment:type_name -> frontseat.plugin.v1alpha1.Command.EnvironmentEntry
+	39, // 79: frontseat.plugin.v1alpha1.InputSet.inputs:type_name -> frontseat.plugin.v1alpha1.Input
+	0,  // 80: frontseat.plugin.v1alpha1.ReconcileRequest.context:type_name -> frontseat.plugin.v1alpha1.Context
+	63, // 81: frontseat.plugin.v1alpha1.ReconcileRequest.entities:type_name -> frontseat.plugin.v1alpha1.EntityDependencies
+	74, // 82: frontseat.plugin.v1alpha1.EntityDependencies.ref:type_name -> frontseat.type.v1alpha1.EntityRef
+	74, // 83: frontseat.plugin.v1alpha1.EntityDependencies.depends_on:type_name -> frontseat.type.v1alpha1.EntityRef
+	74, // 84: frontseat.plugin.v1alpha1.EntityDependencies.dependency_of:type_name -> frontseat.type.v1alpha1.EntityRef
+	65, // 85: frontseat.plugin.v1alpha1.ReconcileResponse.edits:type_name -> frontseat.plugin.v1alpha1.Edit
+	71, // 86: frontseat.plugin.v1alpha1.Context.OptionsEntry.value:type_name -> frontseat.type.v1alpha1.OptionValue
+	2,  // 87: frontseat.plugin.v1alpha1.PluginService.Describe:input_type -> frontseat.plugin.v1alpha1.DescribeRequest
+	6,  // 88: frontseat.plugin.v1alpha1.PluginService.Analyze:input_type -> frontseat.plugin.v1alpha1.AnalyzeRequest
+	11, // 89: frontseat.plugin.v1alpha1.PluginService.Arrange:input_type -> frontseat.plugin.v1alpha1.ArrangeRequest
+	45, // 90: frontseat.plugin.v1alpha1.PluginService.Plan:input_type -> frontseat.plugin.v1alpha1.PlanRequest
+	52, // 91: frontseat.plugin.v1alpha1.PluginService.Report:input_type -> frontseat.plugin.v1alpha1.ReportRequest
+	62, // 92: frontseat.plugin.v1alpha1.PluginService.Reconcile:input_type -> frontseat.plugin.v1alpha1.ReconcileRequest
+	4,  // 93: frontseat.plugin.v1alpha1.PluginService.Service:input_type -> frontseat.plugin.v1alpha1.ServiceRequest
+	77, // 94: frontseat.plugin.v1alpha1.PluginService.Branch:input_type -> frontseat.plugin.v1alpha1.BranchRequest
+	78, // 95: frontseat.plugin.v1alpha1.PluginService.Version:input_type -> frontseat.plugin.v1alpha1.VersionRequest
+	3,  // 96: frontseat.plugin.v1alpha1.PluginService.Describe:output_type -> frontseat.plugin.v1alpha1.DescribeResponse
+	7,  // 97: frontseat.plugin.v1alpha1.PluginService.Analyze:output_type -> frontseat.plugin.v1alpha1.AnalyzeResponse
+	13, // 98: frontseat.plugin.v1alpha1.PluginService.Arrange:output_type -> frontseat.plugin.v1alpha1.ArrangeResponse
+	47, // 99: frontseat.plugin.v1alpha1.PluginService.Plan:output_type -> frontseat.plugin.v1alpha1.PlanResponse
+	57, // 100: frontseat.plugin.v1alpha1.PluginService.Report:output_type -> frontseat.plugin.v1alpha1.ReportResponse
+	64, // 101: frontseat.plugin.v1alpha1.PluginService.Reconcile:output_type -> frontseat.plugin.v1alpha1.ReconcileResponse
+	5,  // 102: frontseat.plugin.v1alpha1.PluginService.Service:output_type -> frontseat.plugin.v1alpha1.ServiceResponse
+	79, // 103: frontseat.plugin.v1alpha1.PluginService.Branch:output_type -> frontseat.plugin.v1alpha1.BranchResponse
+	80, // 104: frontseat.plugin.v1alpha1.PluginService.Version:output_type -> frontseat.plugin.v1alpha1.VersionResponse
+	96, // [96:105] is the sub-list for method output_type
+	87, // [87:96] is the sub-list for method input_type
+	87, // [87:87] is the sub-list for extension type_name
+	87, // [87:87] is the sub-list for extension extendee
+	0,  // [0:87] is the sub-list for field type_name
 }
 
 func init() { file_frontseat_plugin_v1alpha1_plugin_proto_init() }
@@ -5730,6 +5880,7 @@ func file_frontseat_plugin_v1alpha1_plugin_proto_init() {
 		(*Input_Dependency)(nil),
 		(*Input_Repository)(nil),
 		(*Input_Export)(nil),
+		(*Input_SourceAll)(nil),
 	}
 	file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[41].OneofWrappers = []any{
 		(*DependencyInput_All)(nil),
@@ -5739,7 +5890,7 @@ func file_frontseat_plugin_v1alpha1_plugin_proto_init() {
 		(*PlannedInterface_Keep)(nil),
 		(*PlannedInterface_Replace)(nil),
 	}
-	file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[51].OneofWrappers = []any{
+	file_frontseat_plugin_v1alpha1_plugin_proto_msgTypes[52].OneofWrappers = []any{
 		(*ReportRequest_Check)(nil),
 		(*ReportRequest_Test)(nil),
 		(*ReportRequest_Export)(nil),
@@ -5750,7 +5901,7 @@ func file_frontseat_plugin_v1alpha1_plugin_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_frontseat_plugin_v1alpha1_plugin_proto_rawDesc), len(file_frontseat_plugin_v1alpha1_plugin_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   69,
+			NumMessages:   70,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

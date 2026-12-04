@@ -21,7 +21,7 @@ type answering struct {
 
 func (a answering) Execute(ctx context.Context, action exec.Action) (exec.Result, error) {
 	result, err := a.scripted.Execute(ctx, action)
-	if err == nil && !installs(action) {
+	if err == nil && !installs(action) && !listing(action) {
 		a.as(&result)
 	}
 	return result, err
@@ -98,7 +98,7 @@ func TestALineOfAnyLengthIsReturnedWithAllThatFollowsIt(t *testing.T) {
 type refusing struct{ scripted }
 
 func (r refusing) Execute(ctx context.Context, action exec.Action) (exec.Result, error) {
-	if !installs(action) {
+	if !installs(action) && !listing(action) {
 		return exec.Result{}, errors.New("the grid is away")
 	}
 	return r.scripted.Execute(ctx, action)

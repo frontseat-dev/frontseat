@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/frontseat-dev/frontseat/build/engine/pattern"
 	"io"
 	"io/fs"
 	"maps"
@@ -355,7 +356,8 @@ func (l *Looks) lookAt(ctx context.Context, now time.Time) (*Looks, error) {
 			}
 			if err != nil {
 				// As what cannot be looked at: otherwise than it was.
-				seen.files[path.Join(repository, at)] = unlooked
+				place, _ := pattern.Place(at)
+				seen.files[path.Join(repository, place)] = unlooked
 				continue
 			}
 			listings = append(listings, o)

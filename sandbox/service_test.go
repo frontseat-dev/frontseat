@@ -72,11 +72,17 @@ func create(t *testing.T, client sandboxv1alpha1connect.SandboxServiceClient, sp
 	return testsandbox.Settled(t, client, created.GetSandbox().GetId())
 }
 
+// opening is a sandbox of the box image, let reach anywhere, that opens
+// the port.
+func opening(port int32) *sandboxv1.SandboxSpec {
+	return &sandboxv1.SandboxSpec{Egress: &sandboxv1.Egress{Mode: sandboxv1.Egress_MODE_ALLOW_ALL}, Image: "box", Ports: []int32{port}}
+}
+
 func TestASandboxIsMadeAndRuns(t *testing.T) {
 	t.Parallel()
 	client, _ := serve(t)
 
-	made := create(t, client, &sandboxv1.SandboxSpec{Egress: &sandboxv1.Egress{Mode: sandboxv1.Egress_MODE_ALLOW_ALL}, Image: "box", Ports: []int32{7600}})
+	made := create(t, client, opening(7600))
 
 	if !strings.HasPrefix(made.GetId(), "sbx_") || made.GetDriver() != "memory" {
 		t.Errorf("made %s by %s, want an sbx_ id by the memory driver", made.GetId(), made.GetDriver())
@@ -126,9 +132,10 @@ func TestAStartupGateIsNotSilentlyDroppedByAnotherDriver(t *testing.T) {
 }
 
 func TestASandboxsPortIsReachedBeneathItsPath(t *testing.T) {
-	t.Parallel()
+	// It sets the process's logger, so it runs beside no other test: one
+	// that reads what the logger is told would lose it.
 	client, srv := serve(t)
-	made := create(t, client, &sandboxv1.SandboxSpec{Egress: &sandboxv1.Egress{Mode: sandboxv1.Egress_MODE_ALLOW_ALL}, Image: "box", Ports: []int32{7600}})
+	made := create(t, client, opening(7600))
 
 	endpoint := made.GetEndpoints()[0]
 	if want := srv.URL + "/sandboxes/" + made.GetId() + "/ports/7600"; endpoint.GetUri() != want {

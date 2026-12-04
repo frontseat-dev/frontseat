@@ -86,6 +86,17 @@ func coordinate(name string) *pluginv1.Coordinate {
 // whole repository but the project's bin and obj, and what was fetched.
 // Without evaluation, it is a project as one is today. It provides its
 // name, and reads the props above it for the whole workspace.
+// unplannedOf is why the project at a root of the workspace could not
+// be planned, and whether it is listed so.
+func unplannedOf(e Evaluation, root string) (string, bool) {
+	for ref, why := range e.Unplanned {
+		if ref.Root == root {
+			return why, true
+		}
+	}
+	return "", false
+}
+
 func dotnet(root, name string, evaluation bool) *pluginv1.Project {
 	project := &pluginv1.Project{
 		Root: root, Kind: "dotnet-project", Name: name, Manifest: root + "/" + root + ".csproj",
@@ -834,10 +845,10 @@ func TestWhatAPlanSaysOfTheWorkspaceIsHeldToWhatItsEvaluationSaw(t *testing.T) {
 
 // A build evaluates every project with an evaluation, as a graph of the
 // whole workspace is computed, whatever it is pointed at and whatever
-// its projects need: so an evaluation that fails fails the build, naming
-// its project and why, though nothing the build is pointed at needs it.
-// The control is the same workspace whose evaluations all pass, every
-// one evaluated in one round.
+// its projects need. An evaluation that fails fails a build that reaches
+// its project, naming it and why: one of the whole workspace; and one
+// pointed at what does not reach it is planned. The control is the same
+// workspace whose evaluations all pass, every one evaluated in one round.
 func TestABuildEvaluatesEveryProjectWithAnEvaluation(t *testing.T) {
 	for name, broken := range map[string]bool{"a project nothing needs, broken": true, "the control: none broken": false} {
 		out, fake, _ := evaluated(t, func(asked *pluginv1.PlanRequest) *pluginv1.PlanResponse {
@@ -854,6 +865,9 @@ func TestABuildEvaluatesEveryProjectWithAnEvaluation(t *testing.T) {
 		grid, err := plansBuild(t, fake, &out, left)
 		if want := [][]model.Label{{label("app", "evaluate"), label("broken", "evaluate"), label("lib", "evaluate")}}; !slices.EqualFunc(grid.labelled(), want, slices.Equal) {
 			t.Errorf("%s: evaluated %v, want %v", name, grid.labelled(), want)
+		}
+		if apart := builtOf(out, "app/"); apart != nil {
+			t.Errorf("%s: a build of app, which reaches no broken project: %v", name, apart)
 		}
 		switch {
 		case broken && (err == nil || !strings.Contains(err.Error(), "broken") || !strings.Contains(err.Error(), "MSB4025")):
@@ -907,11 +921,8 @@ func TestWhatEvaluationsLeaveAProjectBeyondWhatItsPlanIsGivenFailsByName(t *test
 func TestAQueryOfTheWholeGraphListsAProjectWhoseEvaluationFailed(t *testing.T) {
 	for name, broken := range map[string]bool{"one broken": true, "the control: none broken": false} {
 		out, fake, _ := evaluated(t, func(asked *pluginv1.PlanRequest) *pluginv1.PlanResponse {
-			answer := compiles(asked)
-			switch asked.GetRoot() {
-			case "app":
-				replaced(answer).Requires = needs(requires("app", "Broken", false))
-			case "broken":
+			answer := compilesRequiring(asked, map[string]string{"app": "Broken"})
+			if asked.GetRoot() == "broken" {
 				replaced(answer).Provides = []*pluginv1.Provision{{Coordinate: coordinate("Broken")}}
 			}
 			return answer
@@ -925,7 +936,7 @@ func TestAQueryOfTheWholeGraphListsAProjectWhoseEvaluationFailed(t *testing.T) {
 			t.Errorf("%s: the query failed: %v, want the rest answered", name, err)
 			continue
 		}
-		why, unplanned := out.Unplanned["broken"]
+		why, unplanned := unplannedOf(out, "broken")
 		if unplanned != broken || (broken && !strings.Contains(why, "MSB4025")) {
 			t.Errorf("%s: unplanned %v, want broken listed with why: %v", name, out.Unplanned, broken)
 		}

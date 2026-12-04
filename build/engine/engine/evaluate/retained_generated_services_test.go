@@ -57,7 +57,7 @@ func newReadiness(t *testing.T, root string, names ...string) *readiness {
 }
 
 func (r *readiness) fresh() (Evaluation, error) {
-	return Evaluate(r.t.Context(), retainedTake(r.t, &source.Keeper{}, r.root), r.plugins, &Answers{}, typev1.Profile_PROFILE_DEVELOPMENT, nil)
+	return goPlanned(r.t.Context(), retainedTake(r.t, &source.Keeper{}, r.root), r.plugins, &Answers{}, typev1.Profile_PROFILE_DEVELOPMENT, nil)
 }
 
 func (r *readiness) facts() Evaluation {
@@ -135,6 +135,9 @@ func TestRetainedGeneratedAuthorityTransitions(t *testing.T) {
 	const connectFile = "api/gen/go/hello/v1/stale.connect.go"
 	retainedWrite(t, root, pbFile, "package hello\n//go:embed pb-secret.txt\nvar pb string\n")
 	retainedWrite(t, root, connectFile, "package hello\n//go:embed connect-secret.txt\nvar rpc string\n")
+	// What each embeds is there: the go command lists what is.
+	retainedWrite(t, root, "api/gen/go/hello/v1/pb-secret.txt", "pb\n")
+	retainedWrite(t, root, "api/gen/go/hello/v1/connect-secret.txt", "connect\n")
 	r := newReadiness(t, root, "go", "buf")
 	const target = "//api/gen/go:go.compile"
 	check := func(pbGenerated, connectGenerated bool) BuildPlan {

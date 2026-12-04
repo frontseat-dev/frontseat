@@ -102,6 +102,14 @@ type Runner struct {
 	// Kept is the directory the daemon keeps tool trees in, for fixes,
 	// for as long as it runs.
 	Kept string
+	// Tools is where the build's tools are, as the grid answered what
+	// came before the run in the same build (its evaluations): the run
+	// holds that answer, so that one build asks once for each tool, and
+	// whoever gave it ends it (Shared.Join) once every run of it has. A
+	// run that starts over renews it (Shared.Renew), so that it and every
+	// run after it ask again. Nil, the run asks the grid itself, and again
+	// where it starts over.
+	Tools *tools.Shared
 	// Deliver is told of the program a run's build ends with, once all
 	// it reads has been built: the action, and what the actions it needs
 	// left, by the path each sits at in the action's root. It brings
@@ -124,6 +132,7 @@ type Runner struct {
 // It returns an error where the run could not begin: what its checks
 // may change could not be read.
 func (runner Runner) Run(ctx context.Context, snapshot *source.Snapshot, needed []plan.Action, events Events) error {
+	var stale *tools.Provisioner
 	for again := false; ; again = true {
 		events.Planned()
 		// Where its tools are is asked of the grid by this run, and held
@@ -131,7 +140,17 @@ func (runner Runner) Run(ctx context.Context, snapshot *source.Snapshot, needed 
 		// free to let a tool go in between.
 		// Every action that reaches no network runs at the grid's one
 		// root (exec.HeldRoot), recorded.
-		held := &tools.Provisioner{Executor: runner.Executor, Platform: runner.Platform, Root: exec.HeldRoot}
+		var held *tools.Provisioner
+		own := runner.Tools == nil
+		switch {
+		case own:
+			held = &tools.Provisioner{Executor: runner.Executor, Platform: runner.Platform, Root: exec.HeldRoot}
+		case again:
+			held = runner.Tools.Renew(stale)
+		default:
+			held = runner.Tools.Current()
+		}
+		stale = held
 		// A grid is free to let go of what it kept while the run is under
 		// way, too: a tool, or what one action left for another. The
 		// action handed it was not run. The run stops there and starts
@@ -156,8 +175,11 @@ func (runner Runner) Run(ctx context.Context, snapshot *source.Snapshot, needed 
 		stop()
 		// Every action has ended; what it had the grid install for it
 		// may not have, where the last to wait gave up. The attempt is
-		// over once that has stopped too.
-		held.Join()
+		// over once that has stopped too. What the build holds for runs
+		// after this one is the build's to end (Tools).
+		if own {
+			held.Join()
+		}
 		label, reason, went := let.first()
 		if !went || ctx.Err() != nil {
 			break

@@ -16,10 +16,29 @@ import (
 	"github.com/frontseat-dev/frontseat/build/engine/engine/source"
 	"github.com/frontseat-dev/frontseat/build/engine/exec"
 	runexec "github.com/frontseat-dev/frontseat/build/engine/exec/run"
+	"github.com/frontseat-dev/frontseat/build/engine/exec/tools"
 	"github.com/frontseat-dev/frontseat/build/engine/model"
 	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
 	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
 )
+
+// toolsOfBuild is the key of where a build's tools are, in the context
+// its evaluations run in.
+type toolsOfBuild struct{}
+
+// withTools has the evaluations a build runs in ctx hold the build's
+// answer of where its tools are (held), which its actions hold after
+// them: one build asks the grid once for each tool.
+func withTools(ctx context.Context, held *tools.Shared) context.Context {
+	return context.WithValue(ctx, toolsOfBuild{}, held)
+}
+
+// toolsOf is where the tools are of the build ctx is of; nil, for
+// evaluations no build runs (a query's), which ask the grid themselves.
+func toolsOf(ctx context.Context) *tools.Shared {
+	held, _ := ctx.Value(toolsOfBuild{}).(*tools.Shared)
+	return held
+}
 
 // evaluationEnded is how an evaluation ended on the grid, as the runner says it.
 type evaluationEnded struct {
@@ -58,6 +77,7 @@ func (bs *builds) evaluations(ctx context.Context, src evaluate.Source, actions,
 	printed := map[string][]byte{}
 	runner := runexec.Runner{
 		Executor: bs.executor, Answers: bs.answered, Downloads: bs.downloads, Platform: bs.platform, Kept: bs.tools,
+		Tools: toolsOf(ctx),
 		Evaluated: func(action plan.Action, result *buildv1.ActionResult, done exec.Result, left map[string]exec.Held) {
 			mu.Lock()
 			defer mu.Unlock()

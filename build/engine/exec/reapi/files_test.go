@@ -29,7 +29,7 @@ func reading(dir string, inputs []string, files exec.Files, command string) exec
 		Inputs:    inputs,
 		Files:     files,
 		Arguments: []string{"/bin/sh", "-c", command},
-		Platform:  testgrid.Platform(),
+		Platform:  exec.Recorded(testgrid.Platform()),
 	}
 }
 

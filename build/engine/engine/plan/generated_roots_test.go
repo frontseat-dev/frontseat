@@ -22,7 +22,7 @@ func TestGeneratedRootAuthorityCannotOverlapChild(t *testing.T) {
 				{Label: model.Label{Path: child, Plugin: "go", Name: "compile"}, ProjectRoot: child, Sources: []pattern.Group{{Directory: child, Patterns: []string{"**/*.go"}, Generated: []pattern.Selection{{{"**/*.go"}}}}}},
 			}
 			claims := []GeneratedSource{{Producer: producer, Directory: root, Output: "out/", Patterns: []string{"**/*.go"}}, {Producer: childProducer, Directory: child, Output: "out/", Patterns: []string{"**/*.go"}}}
-			if err := BindGenerated(actions, claims); err == nil {
+			if err := BindGenerated(actions, claims, nil); err == nil {
 				t.Fatal("accepted overlapping root and child generated authority")
 			}
 		})
@@ -31,7 +31,7 @@ func TestGeneratedRootAuthorityCannotOverlapChild(t *testing.T) {
 		a := model.Label{Path: "p", Plugin: "x", Name: "a"}
 		b := model.Label{Path: "p", Plugin: "x", Name: "b"}
 		actions := []Action{{Label: a}, {Label: b}, {Label: model.Label{Path: "one", Plugin: "go", Name: "compile"}, ProjectRoot: "one", Sources: []pattern.Group{{Directory: "one", Patterns: []string{"**/*.go"}, Generated: []pattern.Selection{{{"**/*.go"}}}}}}, {Label: model.Label{Path: "two", Plugin: "go", Name: "compile"}, ProjectRoot: "two", Sources: []pattern.Group{{Directory: "two", Patterns: []string{"**/*.go"}, Generated: []pattern.Selection{{{"**/*.go"}}}}}}}
-		if err := BindGenerated(actions, []GeneratedSource{{Producer: a, Directory: "one", Output: "out/", Patterns: []string{"**/*.go"}}, {Producer: b, Directory: "two", Output: "out/", Patterns: []string{"**/*.go"}}}); err != nil {
+		if err := BindGenerated(actions, []GeneratedSource{{Producer: a, Directory: "one", Output: "out/", Patterns: []string{"**/*.go"}}, {Producer: b, Directory: "two", Output: "out/", Patterns: []string{"**/*.go"}}}, nil); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -51,7 +51,7 @@ func TestAGeneratedClaimBindsBeneathTheDeepestRootThatHoldsIt(t *testing.T) {
 	actions := []Action{{Label: producer}, module("."), module("lib"), module("libx"),
 		{Label: model.Label{Path: "app", Plugin: "go", Name: "compile"}, ProjectRoot: "app", Handed: []Handed{{Root: "lib", Into: ".frontseat/go/lib", Patterns: []string{"**/*.go"}, Generated: selected}}}}
 	claim := GeneratedSource{Producer: producer, ProjectRoot: "api", Directory: "lib/gen", Output: ".gen-lib/lib/gen/", Patterns: []string{"**/*.pb.go"}}
-	if err := BindGenerated(actions, []GeneratedSource{claim}); err != nil {
+	if err := BindGenerated(actions, []GeneratedSource{claim}, nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, each := range actions[1:] {
@@ -73,12 +73,12 @@ func TestAGeneratedClaimBindsBeneathTheDeepestRootThatHoldsIt(t *testing.T) {
 	}
 	// A root beneath the claim does not hold it.
 	inner := []Action{{Label: producer}, module("lib/gen/inner")}
-	if err := BindGenerated(inner, []GeneratedSource{claim}); err == nil {
+	if err := BindGenerated(inner, []GeneratedSource{claim}, nil); err == nil {
 		t.Fatal("a claim bound to a root beneath it")
 	}
 	// Where a root is the claim's directory, it alone is bound, as before.
 	exact := []Action{{Label: producer}, module("lib"), module("lib/gen")}
-	if err := BindGenerated(exact, []GeneratedSource{claim}); err != nil {
+	if err := BindGenerated(exact, []GeneratedSource{claim}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(exact[1].Artifacts) != 0 || len(exact[2].Artifacts) != 1 || exact[2].Artifacts[0].Within != "" {

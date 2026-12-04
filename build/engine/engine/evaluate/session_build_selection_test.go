@@ -126,6 +126,26 @@ func TestRetainedBuildFilterKeysAndOwnedPlansAcrossGraphQueries(t *testing.T) {
 	buildMatches(t, s, files, root, profile, []string{"m0002/"}, []string{"format"})
 }
 
+// What was planned of what the evaluations left is every project's,
+// whatever a build asks for: a build that asks for other actions selects
+// them of it again, and asks nothing of a plugin, as a fresh one would
+// select them. The control is the same build asked for again, which
+// keeps what was selected too.
+func TestRetainedBuildOfOtherActionsSelectsThemOfWhatWasPlannedAndAsksNothing(t *testing.T) {
+	root := retainedFixture(t, 2)
+	s, files := buildSession(t, root)
+	profile := typev1.Profile_PROFILE_DEVELOPMENT
+	if first := buildMatches(t, s, files, root, profile, nil, []string{"compile"}); first.Work.PlanRetained {
+		t.Fatalf("the first build kept a plan: %+v", first.Work)
+	}
+	if same := buildMatches(t, s, files, root, profile, nil, []string{"compile"}); same.Work != (Work{Retained: true, PlanRetained: true}) {
+		t.Fatalf("the control: the same build again %+v", same.Work)
+	}
+	if other := buildMatches(t, s, files, root, profile, nil, []string{"lint"}); other.Work != (Work{Retained: true}) {
+		t.Fatalf("a build of other actions: %+v", other.Work)
+	}
+}
+
 func TestRetainedBuildGlobalCycleIsNotHiddenByTargetsOrFilters(t *testing.T) {
 	root := retainedFixture(t, 2)
 	writeCycle(t, root, "outside")
@@ -242,7 +262,10 @@ func TestRetainedBuildWorkMatchesSuccessfulPluginSpansOnSuccessAndFailure(t *tes
 		t.Fatalf("warm: %+v", warm.Work)
 	}
 	retainedWrite(t, root, "m0000/go.mod", "module example.com/m0000\n\ngo 1.27\n// equal response\n")
-	if equal := call("equal", nil, false, true); equal.Work != (Work{Asked: 1, Retained: true, PlanRetained: true}) {
+	// Analyze of m0000 answers as it did, and so does the Plan of
+	// m0000, which reads its go.mod too, asked again: what was planned
+	// is kept.
+	if equal := call("equal", nil, false, true); equal.Work != (Work{Asked: 2, Retained: true, PlanRetained: true}) {
 		t.Fatalf("equal: %+v", equal.Work)
 	}
 	if refused := call("filter refusal", []string{"unknown"}, true, true); refused.Work.Asked != 0 || !refused.Work.Retained || refused.Work.PlanRetained {

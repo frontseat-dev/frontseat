@@ -28,11 +28,13 @@ var _ buildv1alpha1connect.GraphServiceHandler = (*graphService)(nil)
 // evaluated returns what there is to build in the workspace as it
 // stands: what a release plans from. Each project whose plugin asks its
 // own tool what it is made of is planned from what that left, run on the
-// grid, as a build of the whole workspace plans it and kept as a build's
+// grid, as a production build of the whole workspace plans it, which is
+// what a release builds, and kept as a build's
 // plan is, so that what a Plan declares (an action, what publishes) is
 // what the release sees. A mistake in what a repository or an entity
-// says, and an evaluation that failed, are whoever asked's to hear of,
-// as a precondition that failed.
+// says is whoever asked's to hear of, as a precondition that failed; a
+// project whose evaluation failed is kept unplanned, and refused to what
+// reaches it (reachesUnplanned).
 func (s *graphService) evaluated(ctx context.Context) (evaluate.Evaluation, error) {
 	evaluated, err := s.session.Planned(ctx)
 	return evaluated, graphFailure(err)

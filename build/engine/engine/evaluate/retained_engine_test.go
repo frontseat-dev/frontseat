@@ -18,10 +18,11 @@ import (
 // and the whole of what is kept, owned, which no request of a session takes.
 
 // newRetainedEngine is an engine over the test plugins that keeps without
-// limit, as a session's does where nothing goes over its limits.
+// limit, as a session's does where nothing goes over its limits, and runs
+// the Go plugin's evaluations as the go command would answer them.
 func newRetainedEngine() *retainedEngine {
 	plugins, _ := retainedLoaded()
-	return &retainedEngine{plugins: plugins, answers: &Answers{}, retention: RetentionLimits{Records: math.MaxInt64, WireBytes: math.MaxInt64}}
+	return &retainedEngine{plugins: plugins, answers: &Answers{}, retention: RetentionLimits{Records: math.MaxInt64, WireBytes: math.MaxInt64}, grid: (&goListing{}).run, root: heldRoot}
 }
 
 // projectFull is the whole evaluation and its plan.
@@ -76,7 +77,7 @@ func (p *retainedEngine) operation(ctx context.Context, src Source, profile type
 	defer release()
 	var full retainedResult
 	copies := fullCopies(p)
-	out, err := p.projected(ctx, src, profile, targets, nil, nil, true, func(kept retainedResult, _ []plan.Action, _ *projectionResult) {
+	out, err := p.projected(ctx, src, profile, targets, nil, nil, true, true, func(kept retainedResult, _ []plan.Action, _ *projectionResult) {
 		*copies++
 		full = kept.owned()
 	})

@@ -321,6 +321,60 @@ func (p *Provisioner) Join() {
 	p.environs.join()
 }
 
+// Shared is where a build's tools are, for each of its runs (its
+// evaluations, then its actions): one provisioner, so that one build asks
+// the grid once for each tool, until a run finds the grid let go of what
+// it was answered and starts over. That run renews it (Renew), and every
+// run after it holds the new answer. Join ends every provisioner it held,
+// once the build's runs have ended.
+type Shared struct {
+	// Executor, Platform and Root are each provisioner's.
+	Executor exec.Executor
+	Platform map[string]string
+	Root     string
+
+	mu      sync.Mutex
+	current *Provisioner
+	held    []*Provisioner
+}
+
+// Current is the provisioner a run of the build begins with.
+func (s *Shared) Current() *Provisioner {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.current == nil {
+		s.renew()
+	}
+	return s.current
+}
+
+// Renew is the provisioner a run that held stale starts over with: a new
+// one, which asks the grid again, where stale is still the current one,
+// and the current one where another run renewed it already.
+func (s *Shared) Renew(stale *Provisioner) *Provisioner {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.current == nil || s.current == stale {
+		s.renew()
+	}
+	return s.current
+}
+
+func (s *Shared) renew() {
+	s.current = &Provisioner{Executor: s.Executor, Platform: s.Platform, Root: s.Root}
+	s.held = append(s.held, s.current)
+}
+
+// Join ends every provisioner the build held (Provisioner.Join).
+func (s *Shared) Join() {
+	s.mu.Lock()
+	held := s.held
+	s.mu.Unlock()
+	for _, each := range held {
+		each.Join()
+	}
+}
+
 // asked is a tool as a run was answered for it: its tree, and the name
 // of the directory mise keeps it in.
 type asked struct {

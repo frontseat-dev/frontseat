@@ -70,8 +70,11 @@ func (a ArtifactInput) Accepts(file string) bool {
 // A claim binds to the source root that holds it, at it or beneath it (a
 // directory inside a module), never by intersecting arbitrary globs; where
 // several roots hold it, the deepest alone. Overlapping authoritative
-// directories are refused before any action runs.
-func BindGenerated(actions []Action, generated []GeneratedSource) error {
+// directories are refused before any action runs. A claim no action
+// holds is refused, unless awaiting says the project that holds it is
+// still to be planned: its Plan declares what reads it, and it is bound
+// then.
+func BindGenerated(actions []Action, generated []GeneratedSource, awaiting func(GeneratedSource) bool) error {
 	if len(generated) == 0 {
 		return nil
 	}
@@ -81,66 +84,11 @@ func BindGenerated(actions []Action, generated []GeneratedSource) error {
 				return &model.Mistake{Message: fmt.Sprintf("%s and %s claim overlapping generated source directories %s and %s", before.Producer, claim.Producer, before.Directory, claim.Directory)}
 			}
 		}
-		// What holds the claim, and how deep: the claim is bound at the
-		// deepest root that holds it, the module it is in, in every
-		// action that reads that root, as Go reads a file in the nearest
-		// module alone. A root equal to the claim's directory is deepest.
-		depth := func(repository, root string, selected []pattern.Selection) (int, string) {
-			if repository != claim.Repository || len(selected) == 0 {
-				return -1, ""
-			}
-			root = path.Clean(root)
-			within, beneath := holds(root, claim.Directory)
-			switch {
-			case !beneath:
-				return -1, ""
-			case root == ".":
-				return 0, within
-			}
-			return 1 + strings.Count(root, "/"), within
+		bound, err := bindClaim(actions, claim)
+		if err != nil {
+			return err
 		}
-		best := -1
-		for i := range actions {
-			for _, group := range actions[i].Sources {
-				if d, _ := depth(actions[i].Repository, group.Directory, group.Generated); d > best {
-					best = d
-				}
-			}
-			for _, handed := range actions[i].Handed {
-				if d, _ := depth(handed.Repository, handed.Root, handed.Generated); d > best {
-					best = d
-				}
-			}
-		}
-		bound := false
-		for i := range actions {
-			action := &actions[i]
-			bind := func(into, within string, patterns []string, selections []pattern.Selection) {
-				bound = true
-				action.Artifacts = append(action.Artifacts, ArtifactInput{Source: claim, Into: into, Within: within, Patterns: patterns, Generated: selections})
-				if !slices.Contains(action.Needs, claim.Producer) {
-					action.Needs = append(action.Needs, claim.Producer)
-					action.ArtifactOnly = append(action.ArtifactOnly, claim.Producer)
-				}
-			}
-			for _, group := range action.Sources {
-				d, within := depth(action.Repository, group.Directory, group.Generated)
-				if d < 0 || d != best {
-					continue
-				}
-				into, err := filepath.Rel(filepath.FromSlash("/"+action.ProjectRoot), filepath.FromSlash("/"+group.Directory))
-				if err != nil {
-					return err
-				}
-				bind(filepath.ToSlash(into), within, group.Patterns, group.Generated)
-			}
-			for _, handed := range action.Handed {
-				if d, within := depth(handed.Repository, handed.Root, handed.Generated); d >= 0 && d == best {
-					bind(handed.Into, within, handed.Patterns, handed.Generated)
-				}
-			}
-		}
-		if !bound {
+		if !bound && (awaiting == nil || !awaiting(claim)) {
 			return &model.Mistake{Message: fmt.Sprintf("%s contributes generated source at %s, which has no accepting project", claim.Producer, claim.Directory)}
 		}
 	}
@@ -148,6 +96,85 @@ func BindGenerated(actions []Action, generated []GeneratedSource) error {
 		actions[i].GeneratedSources = generated
 	}
 	return Check(actions)
+}
+
+// bindClaim binds a claim into each action that reads the deepest root
+// that holds it (BindGenerated), and says whether any does.
+func bindClaim(actions []Action, claim GeneratedSource) (bool, error) {
+	// What holds the claim, and how deep: the claim is bound at the
+	// deepest root that holds it, the module it is in, in every
+	// action that reads that root, as Go reads a file in the nearest
+	// module alone. A root equal to the claim's directory is deepest.
+	depth := func(repository, root string, selected []pattern.Selection) (int, string) {
+		if repository != claim.Repository || len(selected) == 0 {
+			return -1, ""
+		}
+		root = path.Clean(root)
+		within, beneath := holds(root, claim.Directory)
+		switch {
+		case !beneath:
+			return -1, ""
+		case root == ".":
+			return 0, within
+		}
+		return 1 + strings.Count(root, "/"), within
+	}
+	best := -1
+	for i := range actions {
+		for _, group := range actions[i].Sources {
+			if d, _ := depth(actions[i].Repository, group.Directory, group.Generated); d > best {
+				best = d
+			}
+		}
+		for _, handed := range actions[i].Handed {
+			if d, _ := depth(handed.Repository, handed.Root, handed.Generated); d > best {
+				best = d
+			}
+		}
+	}
+	bound := false
+	for i := range actions {
+		action := &actions[i]
+		bind := func(into, within string, patterns []string, selections []pattern.Selection) {
+			bound = true
+			action.Artifacts = append(action.Artifacts, ArtifactInput{Source: claim, Into: into, Within: within, Patterns: patterns, Generated: selections})
+			if !slices.Contains(action.Needs, claim.Producer) {
+				action.Needs = append(action.Needs, claim.Producer)
+				action.ArtifactOnly = append(action.ArtifactOnly, claim.Producer)
+			}
+		}
+		for _, group := range action.Sources {
+			d, within := depth(action.Repository, group.Directory, group.Generated)
+			if d < 0 || d != best {
+				continue
+			}
+			into, err := filepath.Rel(filepath.FromSlash("/"+action.ProjectRoot), filepath.FromSlash("/"+group.Directory))
+			if err != nil {
+				return false, err
+			}
+			bind(filepath.ToSlash(into), within, group.Patterns, group.Generated)
+		}
+		for _, handed := range action.Handed {
+			if d, within := depth(handed.Repository, handed.Root, handed.Generated); d >= 0 && d == best {
+				bind(handed.Into, within, handed.Patterns, handed.Generated)
+			}
+		}
+	}
+	return bound, nil
+}
+
+// BindEvaluations binds into evaluations what each claim generates
+// where an input set they read accepts it, as BindGenerated binds it
+// into actions: each then needs the claim's producer, which runs before
+// the workspace is planned (Evaluate). A claim no evaluation reads binds
+// nothing.
+func BindEvaluations(evaluations []Action, generated []GeneratedSource) error {
+	for _, claim := range generated {
+		if _, err := bindClaim(evaluations, claim); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // holds reports whether a root holds a directory, at it or beneath it, and

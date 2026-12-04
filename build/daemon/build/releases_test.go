@@ -136,6 +136,45 @@ func TestAReleaseBuildsThenTagsWhatMoves(t *testing.T) {
 	}
 }
 
+// A release whose unit reaches a project that could not be planned is
+// refused when it is planned, by name, saying why: only its Plan could
+// say what the unit is built of. The control beside it, a unit that
+// reaches no such project, is planned, built and tagged.
+func TestAReleaseThatReachesAProjectThatCouldNotBePlannedIsRefusedByName(t *testing.T) {
+	s, _, clone := releasingDaemon(t, scripted{unlisted: []string{"greet"}})
+	_, err := s.PlanRelease(context.Background(), releaseOf("greet"))
+	if reason, _ := frontseat.Reason(err); connect.CodeOf(err) != connect.CodeFailedPrecondition || reason != "SOURCE_MISTAKEN" || err == nil || !strings.Contains(err.Error(), "greet") || !strings.Contains(err.Error(), "errors parsing go.mod") {
+		t.Errorf("a release of greet, whose evaluation failed: %v (%s), want it refused naming greet and why", err, reason)
+	}
+	logReleased(t, s, clone)
+}
+
+// A release plans what it builds as a production build does, which asks
+// each platform an entity ships for of its tool: a unit whose module
+// the go command cannot list for one of them alone is refused when it
+// is planned, by name, saying why. The control beside it is log, which
+// ships for none, and is released.
+func TestAReleaseIsRefusedAProjectThatCouldNotBePlannedForAPlatformItShipsFor(t *testing.T) {
+	c, clone := releasingClients(t, scripted{unlisted: []string{"greet:go.evaluate/darwin-arm64"}}, "release/1.0", func(remote string) {
+		write(t, remote, "greet/catalog-info.yaml", "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata:\n  name: greet\nspec:\n  type: library\n  lifecycle: production\n  owner: team\n  frontseat:\n    platforms: [darwin/arm64]\n")
+	})
+	s := &releaseService{graph: c.daemon.releases.graph, releases: c.daemon.releases}
+	_, err := s.PlanRelease(context.Background(), releaseOf("greet"))
+	if reason, _ := frontseat.Reason(err); connect.CodeOf(err) != connect.CodeFailedPrecondition || reason != "SOURCE_MISTAKEN" || err == nil || !strings.Contains(err.Error(), "greet") || !strings.Contains(err.Error(), "errors parsing go.mod") {
+		t.Errorf("a release of greet, whose module could not be listed for darwin/arm64: %v (%s), want it refused naming greet and why", err, reason)
+	}
+	logReleased(t, s, clone)
+}
+
+// logReleased is the control of a release spec: log, whose build passes
+// and which reaches nothing that failed, is released and tagged.
+func logReleased(t *testing.T, s *releaseService, clone string) {
+	t.Helper()
+	if passed := releaseEnded(t, s, releaseBegun(t, s, "log").GetId()); passed.GetState() != buildv1.Release_STATE_SUCCEEDED || tagsOf(t, clone) != "log/v1.0.0" {
+		t.Errorf("the control ended %v (%s) with the tags %q", passed.GetState(), passed.GetFailure(), tagsOf(t, clone))
+	}
+}
+
 // A unit whose build fails is not tagged, and the control beside it,
 // whose build passes, is.
 func TestABuildThatFailsTagsNothing(t *testing.T) {
@@ -144,9 +183,7 @@ func TestABuildThatFailsTagsNothing(t *testing.T) {
 	if failed.GetState() != buildv1.Release_STATE_FAILED || !strings.Contains(failed.GetFailure(), "the production build "+failed.GetBuildId()) || tagsOf(t, clone) != "" {
 		t.Errorf("a release whose build failed ended %v (%s) with the tags %q", failed.GetState(), failed.GetFailure(), tagsOf(t, clone))
 	}
-	if passed := releaseEnded(t, s, releaseBegun(t, s, "log").GetId()); passed.GetState() != buildv1.Release_STATE_SUCCEEDED || tagsOf(t, clone) != "log/v1.0.0" {
-		t.Errorf("the control ended %v (%s) with the tags %q", passed.GetState(), passed.GetFailure(), tagsOf(t, clone))
-	}
+	logReleased(t, s, clone)
 }
 
 // A daemon makes one release at a time: the same plan asked again is the

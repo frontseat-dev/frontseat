@@ -1,4 +1,3 @@
-use crate::inputs::Tested;
 use crate::manifest::{Entry, Locked};
 use crate::plugin;
 use frontseat_plugin::prelude::*;
@@ -96,17 +95,49 @@ const FORMAT: &str = kinds::FORMAT;
 /// it, `compile-tests/<n>`.
 const COMPILE_TESTS: &str = "compile-tests";
 
-/// What was found of a module, read from its files.
+/// What the go command said of a module (`crate::listed`), as its
+/// actions are planned from it.
 #[derive(Clone, Copy)]
 pub(super) struct Found<'a> {
-    /// The directories of its packages.
+    /// The directories of its packages, on any worker.
     pub(super) packages: &'a [String],
     /// The modules nested in it, each a module of its own.
     pub(super) nested: &'a [String],
     /// Its packages that have tests.
     pub(super) tested: &'a [Tested],
-    /// The directories of its programs.
-    pub(super) programs: &'a [String],
+    /// Its programs, for each platform its entity ships for.
+    pub(super) shipped: &'a [Shipped],
+    /// The files its packages embed, within it.
+    pub(super) embeds: &'a [String],
+    /// The files its packages' tests embed, within it.
+    pub(super) test_embeds: &'a [String],
+}
+
+/// A directory of a module whose package has tests, by the names of
+/// those its files declare.
+#[derive(Default)]
+pub(super) struct Tested {
+    /// The directory, within the module; empty for the module's own.
+    pub(super) directory: String,
+    /// The tests its files declare, by name, in order: read only where
+    /// they are cut into shards.
+    pub(super) names: std::collections::BTreeSet<String>,
+    /// Whether the go command builds its tests on every worker, and so
+    /// leaves its test program wherever its tests are compiled.
+    pub(super) everywhere: bool,
+}
+
+/// The programs of a module the go command builds for a platform its
+/// entity ships for, each by the name of its target and its directory.
+pub(super) struct Shipped {
+    pub(super) os: String,
+    pub(super) arch: String,
+    pub(super) programs: Vec<(String, String)>,
+}
+
+/// Each file named, as an input that names it alone.
+fn named(files: &[String]) -> impl Iterator<Item = Input> + '_ {
+    files.iter().map(|file| Input::source(literal(file)))
 }
 
 /// Where a module's packages are left, beneath it: a directory the go
@@ -199,6 +230,17 @@ fn told(entry: &Entry) -> Vec<File> {
     ]
 }
 
+/// The name of the fetch of one module a go.sum locks: a module whose
+/// archive is fetched is named for it; one whose go.mod alone is, for
+/// that go.mod: each a piece of the kind fetch.
+fn fetched(entry: &Entry) -> String {
+    if entry.archive {
+        format!("{}/{}", kinds::FETCH, entry.module)
+    } else {
+        format!("{}/{}/go.mod", kinds::FETCH, entry.module)
+    }
+}
+
 /// Fetches one module a go.sum locks into the go command's module cache,
 /// which is in the action's home. The go command checks it against the
 /// lines of the go.sum it is told, and that is the only check there is:
@@ -214,20 +256,13 @@ fn told(entry: &Entry) -> Vec<File> {
 ///
 /// The fetch is shared: it reads nothing of the project, and is the same
 /// whichever module of the repository locks the module alike.
-fn fetch(entry: &Entry) -> Action {
-    // A module whose archive is fetched is named for it; one whose
-    // go.mod alone is, for that go.mod: each a piece of the kind fetch.
-    let (name, arguments) = if entry.archive {
-        (
-            format!("{}/{}", kinds::FETCH, entry.module),
-            vec!["go", "mod", "download", "-x"],
-        )
+pub(super) fn fetch(entry: &Entry) -> Action {
+    let arguments = if entry.archive {
+        vec!["go", "mod", "download", "-x"]
     } else {
-        (
-            format!("{}/{}/go.mod", kinds::FETCH, entry.module),
-            vec!["go", "list", "-x", "-m", "-json"],
-        )
+        vec!["go", "list", "-x", "-m", "-json"]
     };
+    let name = fetched(entry);
     let command = Command::new(arguments.into_iter().chain([entry.module.as_str()]))
         .env("GOFLAGS", "-modcacherw")
         .env("GOSUMDB", "off")
@@ -242,6 +277,57 @@ fn fetch(entry: &Entry) -> Action {
     )
 }
 
+/// What a repository or an entity sets for a module, read as the go
+/// command would read it, and refused by the option's name where it
+/// would not: where the module is analyzed, and again where it is
+/// planned.
+pub(super) struct Options<'a> {
+    pub(super) tags: &'a [String],
+    timeout: &'a str,
+    pub(super) shards: usize,
+    version: Option<String>,
+}
+
+impl<'a> Options<'a> {
+    pub(super) fn read(repo: &'a Repository, root: &str) -> Result<Self, Error> {
+        let tags = repo.option_list(plugin::TAGS)?;
+        let timeout = repo.option_str(plugin::TEST_TIMEOUT)?;
+        // The go command's own reading, before a worker is asked: what it
+        // would not read fails every test of the module, far from where it
+        // was set. Less than nothing is no limit to the go command, which
+        // is written 0: it is refused too. The value is not repeated.
+        if crate::duration::nanoseconds(timeout).is_none_or(|nanoseconds| nanoseconds < 0) {
+            return Err(Error::invalid(
+            "invalid-test-timeout",
+            &join(root, "go.mod"),
+            "test-timeout for this module is no length of time as the go command writes one, or is less than nothing",
+            "Set test-timeout to a number and a unit, as 90s, 10m or 1h30m, or to 0 for no limit, in frontseat.yaml or the entity's catalog file.",
+        ));
+        }
+        let shards = repo.option_int(plugin::TEST_SHARDS)?;
+        if shards < 1 {
+            // A plugin is told what an option is set to and not where: the
+            // mistake is said of the module it was set for.
+            return Err(Error::invalid(
+            "invalid-test-shards",
+            &join(root, "go.mod"),
+            format!(
+                "test-shards is {shards} for this module: a package's tests are cut into one action or more"
+            ),
+            "Set test-shards to 1 or more, in frontseat.yaml or the entity's catalog file.",
+        ));
+        }
+        Ok(Self {
+            tags,
+            timeout,
+            // More than a worker's word holds is more than any package
+            // has tests: as many as there are.
+            shards: usize::try_from(shards).unwrap_or(usize::MAX),
+            version: linked_version(repo.option_list(plugin::VERSION)?, &join(root, "go.mod"))?,
+        })
+    }
+}
+
 pub(super) fn actions(
     repo: &Repository,
     locked: &Locked,
@@ -253,28 +339,22 @@ pub(super) fn actions(
         packages,
         nested,
         tested,
-        programs,
+        shipped,
+        embeds,
+        test_embeds,
     } = *found;
-    let tags = repo.option_list(plugin::TAGS)?;
-    let timeout = repo.option_str(plugin::TEST_TIMEOUT)?;
-    // The go command's own reading, before a worker is asked: what it
-    // would not read fails every test of the module, far from where it
-    // was set. Less than nothing is no limit to the go command, which
-    // is written 0: it is refused too. The value is not repeated.
-    if crate::duration::nanoseconds(timeout).is_none_or(|nanoseconds| nanoseconds < 0) {
-        return Err(Error::invalid(
-            "invalid-test-timeout",
-            &join(root, "go.mod"),
-            "test-timeout for this module is no length of time as the go command writes one, or is less than nothing",
-            "Set test-timeout to a number and a unit, as 90s, 10m or 1h30m, or to 0 for no limit, in frontseat.yaml or the entity's catalog file.",
-        ));
-    }
-    let fetches: Vec<Action> = locked.entries.iter().map(fetch).collect();
+    let Options {
+        tags,
+        timeout,
+        shards,
+        version,
+    } = Options::read(repo, root)?;
+    let fetched: Vec<String> = locked.entries.iter().map(fetched).collect();
     // Each is named as every plugin names its like, reads the modules
     // this one requires of the workspace, and waits for the ones it
     // requires from outside. It reaches nothing, and is told so, so that
     // a module that was not fetched is said to be missing.
-    let action = |name: &str, arguments: Vec<String>| {
+    let action = |name: &str, arguments: Vec<String>, given: &[&[String]]| {
         // Pure Go: with cgo, the go command reaches for whatever C compiler
         // the worker has, which is no input of the action.
         let command = Command::new(arguments)
@@ -286,28 +366,15 @@ pub(super) fn actions(
             // command installs a program where it keeps programs: go/bin
             // in the action's home.
             .env("MISE_GO_SET_GOBIN", "false");
-        // Its sources, and all each fetch left: what it reads is what it
-        // waits for.
+        // Its sources, what the go command says they embed, and all
+        // each fetch left: what it reads is what it waits for.
         Action::new(name, command)
             .tool("go")
             .inputs([Input::set("sources")])
-            .inputs(fetches.iter().map(|fetch| Input::output(&fetch.name)))
+            .inputs(given.iter().flat_map(|files| named(files)))
+            .inputs(fetched.iter().map(Input::output))
             .inputs([Input::dependencies(format!("{REQUIRED}/{{name}}"))])
     };
-    let shards = repo.option_int(plugin::TEST_SHARDS)?;
-    if shards < 1 {
-        // A plugin is told what an option is set to and not where: the
-        // mistake is said of the module it was set for.
-        return Err(Error::invalid(
-            "invalid-test-shards",
-            &join(root, "go.mod"),
-            format!(
-                "test-shards is {shards} for this module: a package's tests are cut into one action or more"
-            ),
-            "Set test-shards to 1 or more, in frontseat.yaml or the entity's catalog file.",
-        ));
-    }
-    let fetched: Vec<String> = fetches.iter().map(|fetch| fetch.name.clone()).collect();
     let testing = Testing {
         root,
         module,
@@ -315,20 +382,18 @@ pub(super) fn actions(
         nested,
         tested,
         fetched: &fetched,
-        // More than a worker's word holds is more than any package has
-        // tests: as many as there are.
-        shards: usize::try_from(shards).unwrap_or(usize::MAX),
+        given: &[embeds, test_embeds],
+        shards,
         timeout,
         tags,
     };
     let tests = tests(&testing, &action)?;
     let mut compiling = over_module(compile(repo.profile()?), tags);
-    let version = linked_version(repo.option_list(plugin::VERSION)?, &join(root, "go.mod"))?;
     // A flag of the go command's, before the packages it is given.
     if let Some(flag) = &version {
         compiling.insert(compiling.len() - 1, flag.clone());
     }
-    let mut compile = action(COMPILE, compiling).output(Output::optional(PROGRAMS));
+    let mut compile = action(COMPILE, compiling, &[embeds]).output(Output::optional(PROGRAMS));
     // Only the action that links the programs is given the version: the
     // tests and the checks of a module are the same from one release to
     // the next.
@@ -337,52 +402,59 @@ pub(super) fn actions(
     }
     // vet passes or fails on what it finds, and what it found is read
     // from what it printed (report).
-    let lint = action(LINT, over_module(&["go", "vet"], tags)).check();
+    let lint = action(
+        LINT,
+        over_module(&["go", "vet"], tags),
+        &[embeds, test_embeds],
+    )
+    .check();
     // gofmt -l names what it would change and writes nothing: a check.
     // Its fix, gofmt -w, runs where the checkout is and nowhere else.
-    let format = action(FORMAT, ["gofmt", "-l", "."].map(str::to_string).to_vec())
-        .check()
-        .fix(Command::new(["gofmt", "-w", "."]), ["**/*.go"]);
+    let format = action(
+        FORMAT,
+        ["gofmt", "-l", "."].map(str::to_string).to_vec(),
+        &[],
+    )
+    .check()
+    .fix(Command::new(["gofmt", "-w", "."]), ["**/*.go"]);
     // What the module ships: each of its programs, made for each
     // platform its entity ships for, as the go command makes one for
     // another system, and named for both. It is what a release builds,
     // and no development build pays for it.
     let mut packages = Vec::new();
-    if repo.profile()? == Profile::Production {
-        for platform in repo.platforms() {
-            let Some((os, arch)) = platform.split_once('/') else {
-                continue;
-            };
-            for (name, directory) in crate::programs::offered(module, programs) {
-                let file = format!("{PACKAGES}{name}-{os}-{arch}");
-                let mut arguments: Vec<String> =
-                    ["go", "build", "-trimpath"].map(str::to_string).to_vec();
-                if !tags.is_empty() {
-                    arguments.extend(["-tags".to_string(), tags.join(",")]);
-                }
-                arguments.extend(version.clone());
-                arguments.extend(["-o".to_string(), file.clone()]);
-                arguments.push(if directory.is_empty() {
-                    ".".to_string()
-                } else {
-                    format!("./{directory}")
-                });
-                let mut package = action(&format!("package/{name}-{os}-{arch}"), arguments)
-                    .output(Output::required(file))
-                    .package();
-                if let Some(command) = package.command.as_mut() {
-                    command.environment.insert("GOOS".into(), os.into());
-                    command.environment.insert("GOARCH".into(), arch.into());
-                }
-                if version.is_some() {
-                    package = package.versioned();
-                }
-                packages.push(package);
+    for Shipped { os, arch, programs } in shipped {
+        for (target, directory) in programs {
+            // Named for the program and the platform, as the go command
+            // names it for a worker; a program for Windows is named so
+            // too, and not for what its target ends in there.
+            let name = target.strip_suffix(".exe").unwrap_or(target);
+            let file = format!("{PACKAGES}{name}-{os}-{arch}");
+            let mut arguments: Vec<String> =
+                ["go", "build", "-trimpath"].map(str::to_string).to_vec();
+            if !tags.is_empty() {
+                arguments.extend(["-tags".to_string(), tags.join(",")]);
             }
+            arguments.extend(version.clone());
+            arguments.extend(["-o".to_string(), file.clone()]);
+            arguments.push(if directory.is_empty() {
+                ".".to_string()
+            } else {
+                format!("./{directory}")
+            });
+            let mut package = action(&format!("package/{name}-{os}-{arch}"), arguments, &[embeds])
+                .output(Output::required(file))
+                .package();
+            if let Some(command) = package.command.as_mut() {
+                command.environment.insert("GOOS".into(), os.clone());
+                command.environment.insert("GOARCH".into(), arch.clone());
+            }
+            if version.is_some() {
+                package = package.versioned();
+            }
+            packages.push(package);
         }
     }
-    let mut actions = fetches;
-    actions.extend([lint, format, compile]);
+    let mut actions = vec![lint, format, compile];
     actions.extend(packages);
     actions.extend(tests);
     Ok(actions)
@@ -400,6 +472,8 @@ struct Testing<'a> {
     tested: &'a [Tested],
     // The modules its module's compile is given.
     fetched: &'a [String],
+    // What the go command says its packages and their tests embed.
+    given: &'a [&'a [String]],
     shards: usize,
     timeout: &'a str,
     tags: &'a [String],
@@ -423,10 +497,11 @@ struct Testing<'a> {
 /// by each test file's build constraint and the worker's platform.
 /// Nothing here foretells it. A directory that holds a file named as a
 /// test file has a test; the go command builds a program for those
-/// whose tests it builds there, and passes by the rest. Each program is
-/// an output the build may not leave, and a test whose program was not
-/// left has nothing to do and is not run (`idle_without_inputs`): one
-/// whose tests are for another system, or behind a tag nobody gave.
+/// whose tests it builds there, and passes by the rest. A program the
+/// go command builds on every worker is an output the build leaves; one
+/// it builds on some alone is one the build may not leave, and a test
+/// whose program was not left has nothing to do and is not run
+/// (`idle_without_inputs`): one whose tests are for another platform.
 ///
 /// The go command is handed each such directory: as a pattern
 /// (`./dir/...`) where no package this reading sees is beneath it, since
@@ -443,7 +518,7 @@ struct Testing<'a> {
 /// test is then run again.
 fn tests(
     testing: &Testing,
-    action: &impl Fn(&str, Vec<String>) -> Action,
+    action: &impl Fn(&str, Vec<String>, &[&[String]]) -> Action,
 ) -> Result<Vec<Action>, Error> {
     let Testing {
         root,
@@ -452,6 +527,7 @@ fn tests(
         nested,
         tested,
         fetched,
+        given,
         shards,
         timeout,
         tags,
@@ -541,14 +617,19 @@ fn tests(
         for each in group {
             arguments.push(each.argument.clone());
         }
-        let mut build = action(&built, arguments);
+        let mut build = action(&built, arguments, given);
         let mut pieces = Vec::new();
         for (each, name) in group.iter().map(|each| (each.tested, &each.name)) {
             let directory = &each.directory;
             let program = format!("{TESTS}/{number}/{name}.test");
-            // Left where the go command builds one for the package on
-            // this worker, which is its to say.
-            build.outputs.push(Output::optional(program.clone()));
+            // Left wherever the go command says it builds the package's
+            // tests; where it says so of one worker alone, where it is
+            // built on that one.
+            build.outputs.push(if each.everywhere {
+                Output::required(program.clone())
+            } else {
+                Output::optional(program.clone())
+            });
             // From the package's directory back to the module's, where
             // the program was left.
             let up = match up_from(directory)? {
@@ -595,7 +676,7 @@ fn tests(
                     }
                     arguments.push(selection);
                 }
-                let mut test = action(&named, arguments).test();
+                let mut test = action(&named, arguments, &[]).test();
                 if let Some(command) = test.command.as_mut() {
                     command.directory = directory.to_string();
                 }
@@ -631,7 +712,12 @@ fn tests(
                 .chain([Input::source(join(&literal(directory), "testdata/**"))])
                 .chain(fetched.iter().map(Input::output))
                 .collect();
-                pieces.push(test.idle_without_inputs());
+                // A program the build is sure to leave is always there.
+                pieces.push(if each.everywhere {
+                    test
+                } else {
+                    test.idle_without_inputs()
+                });
             }
         }
         actions.push(build);
@@ -790,7 +876,9 @@ mod tests {
                 packages: &owned(packages),
                 nested: &owned(nested),
                 tested,
-                programs: &[],
+                shipped: &[],
+                embeds: &[],
+                test_embeds: &[],
             },
         )
     }
@@ -800,6 +888,7 @@ mod tests {
         Tested {
             directory: directory.to_string(),
             names: names.iter().map(|name| name.to_string()).collect(),
+            everywhere: false,
         }
     }
 
@@ -1251,21 +1340,23 @@ mod tests {
     #[test]
     fn a_test_timeout_that_is_no_duration_is_refused_by_name() {
         let plugin = TestPlugin::new(crate::served());
-        let host = TestHost::new(
-            frontseat_plugin_test::Files::new()
-                .with("app/go.mod", "module example.com/hello\n\ngo 1.27\n")
-                .with("app/hello.go", "package hello\n")
-                .with("app/hello_test.go", "package hello\nfunc TestA() {}\n"),
+        let written = crate::evaluated::Written::new(
+            "timeout",
+            &[
+                ("app/go.mod", "module example.com/hello\n\ngo 1.27\n"),
+                ("app/hello.go", "package hello\n"),
+                ("app/hello_test.go", "package hello\nfunc TestA() {}\n"),
+            ],
         );
-        let timed = |timeout: &str| {
-            let context = plugin
+        let host = written.host();
+        let context = |timeout: &str| {
+            plugin
                 .context(Profile::Development)
-                .option("test-timeout", Value::String(timeout.into()));
-            plugin.analyze(&host, &context, &["app"])
+                .option("test-timeout", Value::String(timeout.into()))
         };
-        let answered = timed("1h30m").answered();
-        let test = answered.analyses[0].projects[0]
-            .actions
+        let timed = |timeout: &str| plugin.analyze(&host, &context(timeout), &["app"]);
+        let (_, planned) = written.planned(&plugin, &context("1h30m"), "app");
+        let test = planned
             .iter()
             .find(|action| action.name == "test/.")
             .expect("the module's own package has a test");

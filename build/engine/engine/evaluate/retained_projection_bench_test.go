@@ -32,7 +32,7 @@ func projectionRun(ctx context.Context, src Source, mode, operation string, answ
 	if err != nil {
 		return out, err
 	}
-	e, err := Evaluate(ctx, src, plugins, answers, profile, nil)
+	e, err := goPlanned(ctx, src, plugins, answers, profile, nil)
 	if err != nil {
 		return out, err
 	}

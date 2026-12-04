@@ -1510,7 +1510,9 @@ func spanAttribute(span *tracepb.Span, key string) string {
 }
 
 // actionSpans waits for the final run span as the export control, then requires
-// one action span for each action in this run's API plan.
+// one action span for each action in this run's API plan, and returns those.
+// A project's evaluation, which ran on the grid for this run and is no step
+// of its build, has a span too: every other span of a task is one.
 func (spec *scenario) actionSpans(collector *testtelemetry.Collector, b *Build) map[string]*tracepb.Span {
 	spec.Helper()
 	var out map[string]*tracepb.Span
@@ -1524,17 +1526,32 @@ func (spec *scenario) actionSpans(collector *testtelemetry.Collector, b *Build) 
 		}
 		g.Expect(id).NotTo(BeEmpty(), "the run span must reach the collector")
 		out = map[string]*tracepb.Span{}
+		planned := b.actions()
 		for _, span := range all {
 			if bytes.Equal(span.TraceId, id) {
-				if label := spanAttribute(span, "cicd.pipeline.task.name"); label != "" {
-					g.Expect(out).NotTo(HaveKey(label))
-					out[label] = span
+				label := spanAttribute(span, "cicd.pipeline.task.name")
+				if label == "" {
+					continue
 				}
+				if !slices.Contains(planned, label) {
+					g.Expect(isEvaluation(label)).To(BeTrue(), "%s has a span and is neither an action of the run nor an evaluation", label)
+					continue
+				}
+				g.Expect(out).NotTo(HaveKey(label))
+				out[label] = span
 			}
 		}
-		g.Expect(out).To(HaveLen(len(b.actions())), "every planned action must have a span")
+		g.Expect(out).To(HaveLen(len(planned)), "every planned action must have a span")
 	}, 5*time.Second).Should(Succeed())
 	return out
+}
+
+// isEvaluation reports whether a label is an evaluation's: its name, the
+// part after the plugin's, is evaluate or of that kind.
+func isEvaluation(label string) bool {
+	_, action, _ := strings.Cut(label, ":")
+	_, name, _ := strings.Cut(action, ".")
+	return name == "evaluate" || strings.HasPrefix(name, "evaluate/")
 }
 
 func (spec *scenario) expectTraceDependencies(b *Build, spans map[string]*tracepb.Span) {

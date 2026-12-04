@@ -51,7 +51,7 @@ func through(t *testing.T, server, sandbox string, port int) (string, *http.Resp
 func TestAPortOfASandboxIsReachedAsBytesThroughTheServer(t *testing.T) {
 	t.Parallel()
 	client, srv := serve(t)
-	made := create(t, client, &sandboxv1.SandboxSpec{Egress: &sandboxv1.Egress{Mode: sandboxv1.Egress_MODE_ALLOW_ALL}, Image: "box", Ports: []int32{2222}})
+	made := create(t, client, opening(2222))
 
 	said, _, err := through(t, srv.URL, made.GetId(), 2222)
 
@@ -69,7 +69,7 @@ func TestAPortOfASandboxIsReachedAsBytesThroughTheServer(t *testing.T) {
 func TestATunnelPassesWhatStandsInFrontOfTheServer(t *testing.T) {
 	t.Parallel()
 	client, srv := serve(t)
-	made := create(t, client, &sandboxv1.SandboxSpec{Egress: &sandboxv1.Egress{Mode: sandboxv1.Egress_MODE_ALLOW_ALL}, Image: "box", Ports: []int32{2222}})
+	made := create(t, client, opening(2222))
 	behind, err := url.Parse(srv.URL)
 	if err != nil {
 		t.Fatal(err)
@@ -87,7 +87,7 @@ func TestATunnelPassesWhatStandsInFrontOfTheServer(t *testing.T) {
 func TestATunnelIsOpenedOnlyToAPortOfASandboxTheServerMade(t *testing.T) {
 	t.Parallel()
 	client, srv := serve(t)
-	made := create(t, client, &sandboxv1.SandboxSpec{Egress: &sandboxv1.Egress{Mode: sandboxv1.Egress_MODE_ALLOW_ALL}, Image: "box", Ports: []int32{2222}})
+	made := create(t, client, opening(2222))
 
 	for name, to := range map[string]struct {
 		sandbox string
@@ -155,14 +155,15 @@ func (to rewritten) RoundTrip(r *http.Request) (*http.Response, error) {
 // logged. The control is a port that is reached, which is refused
 // neither way and says what the port says.
 func TestAPortThatIsNotReachedIsRefusedByNameAndNothingOfTheDriversWordsIsSaid(t *testing.T) {
-	t.Parallel()
+	// It reads what the process's logger is told, so it runs beside no
+	// other test: one that sets the logger too would take what it reads.
 	const word = "t0ken-of-the-gateway"
 	var logged bytes.Buffer
 	before := log.Writer()
 	log.SetOutput(&logged)
 	t.Cleanup(func() { log.SetOutput(before) })
 	client, srv := serveOver(t, unreaching{drivertest.NewMemory(), errors.New("gateway: reaching the port with " + word + ": refused")})
-	made := create(t, client, &sandboxv1.SandboxSpec{Egress: &sandboxv1.Egress{Mode: sandboxv1.Egress_MODE_ALLOW_ALL}, Image: "box", Ports: []int32{2222}})
+	made := create(t, client, opening(2222))
 
 	err := tunnelRefused(srv.URL, made.GetId(), 9)
 	if reason, domain := frontseat.Reason(err); connect.CodeOf(err) != connect.CodeFailedPrecondition || reason != "PORT_UNREACHED" || domain != refusal.Sandbox {

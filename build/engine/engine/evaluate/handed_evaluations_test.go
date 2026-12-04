@@ -141,7 +141,7 @@ func TestAQueryListsAProjectWhoseEvaluationFailedThoughACatalogActionReadsItsPla
 			t.Errorf("%s: the query failed: %v, want the project listed with why", name, err)
 			continue
 		}
-		if why := out.Unplanned["app"]; !strings.Contains(why, "MSB4025") {
+		if why, _ := unplannedOf(out, "app"); !strings.Contains(why, "MSB4025") {
 			t.Errorf("%s: unplanned %v, want app listed with its evaluation's failure", name, out.Unplanned)
 		}
 	}

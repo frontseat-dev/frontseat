@@ -220,7 +220,7 @@ func TestRetainedProjectionSelectionCannotHideInvalidOutsideProvider(t *testing.
 		}
 		retainedWrite(t, root, "m0002/go.mod", "module example.com/m0000\n\ngo 1.27\n")
 		plugins := retainedPlugins(t)
-		_, wantErr := Evaluate(t.Context(), retainedTake(t, &source.Keeper{}, root), plugins, &Answers{}, profile, nil)
+		_, wantErr := goPlanned(t.Context(), retainedTake(t, &source.Keeper{}, root), plugins, &Answers{}, profile, nil)
 		_, gotErr := p.operation(t.Context(), retainedTake(t, files, root), profile, targets, kind)
 		if wantErr == nil || gotErr == nil || wantErr.Error() != gotErr.Error() {
 			t.Fatalf("outside provider: retained=%v ordinary=%v", gotErr, wantErr)

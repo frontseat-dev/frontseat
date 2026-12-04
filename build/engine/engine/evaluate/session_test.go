@@ -13,7 +13,8 @@ import (
 	"time"
 )
 
-// newSession is a session NewSession made of what it is given; a
+// newSession is a session NewSession made of what it is given, which runs
+// the Go plugin's evaluations as the go command would answer them; a
 // session that cannot be made fails the test. Closing it is the caller's.
 func newSession(t testing.TB, plugins []*pluginhost.Plugin, limits RetentionLimits, admitted int, answers *Answers, provide func(context.Context) (Source, []record.Located, error)) *Session {
 	t.Helper()
@@ -21,6 +22,7 @@ func newSession(t testing.TB, plugins []*pluginhost.Plugin, limits RetentionLimi
 	if err != nil {
 		t.Fatal(err)
 	}
+	s.Evaluating(heldRoot, (&goListing{}).run)
 	return s
 }
 
@@ -102,7 +104,7 @@ func TestRetainedSessionSuppliedEntitiesInvalidateFacts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		fresh, err := Evaluate(t.Context(), retainedTake(t, &source.Keeper{}, root), plugins, &Answers{}, typev1.Profile_PROFILE_DEVELOPMENT, entities)
+		fresh, err := goPlanned(t.Context(), retainedTake(t, &source.Keeper{}, root), plugins, &Answers{}, typev1.Profile_PROFILE_DEVELOPMENT, entities)
 		if err != nil {
 			t.Fatal(err)
 		}

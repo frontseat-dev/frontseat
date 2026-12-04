@@ -46,7 +46,7 @@ func TestWhatACallReadIsTheSameOrIsNot(t *testing.T) {
 		"as it was":                 {files{"go.mod": goMod, "go.sum": goSum, "main.go": "package main\n"}, true},
 		"a file it read changed":    {files{"go.mod": goMod + "\n// a word more\n", "go.sum": goSum, "main.go": "package main\n"}, false},
 		"a file it read is gone":    {files{"go.mod": goMod, "main.go": "package main\n"}, false},
-		"a file its patterns match": {files{"go.mod": goMod, "go.sum": goSum, "main.go": "package main\n", "more.go": "package main\n"}, false},
+		"a file its patterns match": {files{"go.mod": goMod, "go.sum": goSum, "main.go": "package main\n", "sub/go.mod": goMod}, false},
 	} {
 		same, err := pluginhost.Same(ctx, c.now, reads)
 		if err != nil || same != c.same {
@@ -66,9 +66,9 @@ func TestScopedGlobDependenciesFollowOnlyTheirLiteralDirectory(t *testing.T) {
 		path string
 		same bool
 	}{
-		{"pkg1/neighbor.go", true},
+		{"pkg1/sub/go.mod", true},
 		{"pkg[1]/notes.txt", true},
-		{"pkg[1]/new.go", false},
+		{"pkg[1]/sub/go.mod", false},
 	} {
 		read[change.path] = "new content"
 		same, err := pluginhost.Same(t.Context(), read, reads)

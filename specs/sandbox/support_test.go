@@ -1055,8 +1055,11 @@ func (b *Build) retainedStages(c *testtelemetry.Collector, retained, planned, di
 	} else {
 		b.Expect(testtelemetry.RequireInt(b.TB, stages.evaluate, "asked")).To(BeZero())
 	}
+	// Where the evaluation and its plan are each what was kept, nothing
+	// is given again; a plan made anew of a kept evaluation is made of
+	// the Plans its projects were answered, given again.
 	again := testtelemetry.RequireInt(b.TB, stages.evaluate, "again")
-	if retained {
+	if retained && planned {
 		b.Expect(again).To(BeZero())
 	}
 	return stages

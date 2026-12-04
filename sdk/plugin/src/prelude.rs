@@ -15,8 +15,8 @@ pub use crate::{
     service_ready, Action, ActionKind, Analysis, BranchRequest, BranchResponse, Bump, Code,
     Command, Coordinate, Description, Diagnostic, Download, Duration, Edit, Entity,
     EntityDependencies, EntityRef, EntityRelation, Error, ExportRef, File, GeneratedSource,
-    Handoff, Input, InputSet, Origin, Output, OutputRef, Part, Plugin, PluginOption, Printed,
-    Profile, Project, Provision, ReleaseCommit, Repository, Requirement, ResultSource, Service,
-    ServiceApi, ServiceCommandReady, ServiceHttpReady, ServiceReady, SourceLocation, TestResult,
-    ToolReport, Value, VersionReason, VersionRequest, VersionResponse,
+    HandedFiles, Handoff, Input, InputSet, Origin, Output, OutputRef, Part, Plugin, PluginOption,
+    Printed, Profile, Project, Provision, ReleaseCommit, Repository, Requirement, ResultSource,
+    Service, ServiceApi, ServiceCommandReady, ServiceHttpReady, ServiceReady, SourceLocation,
+    TestResult, ToolReport, Value, VersionReason, VersionRequest, VersionResponse,
 };

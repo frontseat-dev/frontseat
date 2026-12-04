@@ -45,7 +45,7 @@ func TestAStagedActionIsKnownByTheSameKeyEveryTime(t *testing.T) {
 		Arguments:        []string{"/bin/sh", "-c", "true"},
 		Environment:      map[string]string{"A": "1", "B": "2", "C": "3"},
 		Outputs:          []string{"out", "bin/"},
-		Platform:         testgrid.Platform(),
+		Platform:         exec.Recorded(testgrid.Platform()),
 	}
 	first, err := grid.Key(context.Background(), action)
 	if err != nil {
@@ -121,7 +121,7 @@ func TestAnActionIsKnownWithoutTheGrid(t *testing.T) {
 		Inputs:    []string{"greeting.txt"},
 		Files:     said{filepath.Join(dir, "greeting.txt"): "hello\n"},
 		Arguments: []string{"/bin/sh", "-c", "cat greeting.txt"},
-		Platform:  testgrid.Platform(),
+		Platform:  exec.Recorded(testgrid.Platform()),
 	}
 	before, err := grid.Key(context.Background(), action)
 	if err != nil {

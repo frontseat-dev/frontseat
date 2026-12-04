@@ -16,7 +16,7 @@ import (
 func projectionFresh(t testing.TB, src Source, profile typev1.Profile) Evaluation {
 	t.Helper()
 	plugins := retainedPlugins(t)
-	e, err := Evaluate(t.Context(), src, plugins, &Answers{}, profile, nil)
+	e, err := goPlanned(t.Context(), src, plugins, &Answers{}, profile, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

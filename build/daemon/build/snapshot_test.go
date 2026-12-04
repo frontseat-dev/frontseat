@@ -6,9 +6,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -20,8 +22,9 @@ import (
 
 // asking is an executor that asks, as a grid does, what each input of
 // an action held, and runs nothing where it is not told. Where edit is
-// set, the first action it is given has one of its inputs written to
-// before it asks: a file changed while the run was under way.
+// set, the first action of the build it is given, past the evaluations
+// that plan it, has one of its inputs written to before it asks: a file
+// changed while the run was under way.
 type asking struct {
 	scripted
 	edit   bool
@@ -52,11 +55,34 @@ func (r *ran) since() []string {
 	return out
 }
 
+// askedOfEachBuild serves the workspace over a grid that notes what it
+// is asked to run, and returns what builds it once, successfully, and says
+// what the grid was asked to run since the last time.
+func askedOfEachBuild(t *testing.T, workspace string) func() []string {
+	t.Helper()
+	asked := &ran{}
+	c := serve(t, asking{edited: &sync.Once{}, ran: asked}, workspace, true)
+	return func() []string {
+		t.Helper()
+		succeeded(t, c, create(t, c.builds))
+		return asked.since()
+	}
+}
+
 // Key says what an action is as a grid does: by what it runs, where, and
-// what each of its inputs held.
+// what each of its inputs held. Each part is written with its length
+// before it, so no two actions are written alike.
 func (a asking) Key(_ context.Context, action exec.Action) (string, error) {
-	sum := sha256.New()
-	fmt.Fprintln(sum, action.Arguments, action.WorkingDirectory, action.Environment, action.Outputs, action.Platform, action.Held, action.Copies)
+	k := keying{sum: sha256.New()}
+	k.strings(action.Arguments...)
+	k.strings(action.WorkingDirectory)
+	k.mapped(action.Environment)
+	k.strings(action.Outputs...)
+	k.mapped(action.Platform)
+	if len(action.Held) > 0 || len(action.Copies) > 0 {
+		// Rare, and written as fmt writes them: its maps sorted.
+		k.strings(fmt.Sprint(action.Held, action.Copies))
+	}
 	// What is written for it is by its content's digest, as a grid has it.
 	written := make([]string, 0, len(action.Written))
 	for at := range action.Written {
@@ -64,19 +90,81 @@ func (a asking) Key(_ context.Context, action exec.Action) (string, error) {
 	}
 	sort.Strings(written)
 	for _, at := range written {
-		fmt.Fprintf(sum, "%s %x %v\n", at, sha256.Sum256(action.Written[at].Content), action.Written[at].Executable)
+		digest := sha256.Sum256(action.Written[at].Content)
+		k.strings(at, string(digest[:]))
+		k.flag(action.Written[at].Executable)
 	}
-	if action.Files == nil && len(action.Inputs) > 0 {
+	if action.Files == nil && (len(action.Inputs) > 0 || len(action.Copies) > 0) {
 		return "", errors.New("the action was sent without what its files held")
+	}
+	// What is copied for it is by what each file held too.
+	copies := make([]string, 0, len(action.Copies))
+	for at := range action.Copies {
+		copies = append(copies, at)
+	}
+	sort.Strings(copies)
+	for _, at := range copies {
+		for _, file := range action.Copies[at].Files {
+			hash, _, executable, err := action.Files.File(filepath.Join(action.Copies[at].From, filepath.FromSlash(file)))
+			if err != nil {
+				return "", err
+			}
+			k.strings(at, file, hash)
+			k.flag(executable)
+		}
 	}
 	for _, input := range action.Inputs {
 		hash, size, executable, err := action.Files.File(filepath.Join(action.Root, filepath.FromSlash(input)))
 		if err != nil {
 			return "", err
 		}
-		fmt.Fprintln(sum, input, hash, size, executable)
+		k.strings(input, hash)
+		k.number(size)
+		k.flag(executable)
 	}
-	return hex.EncodeToString(sum.Sum(nil)), nil
+	return hex.EncodeToString(k.sum.Sum(nil)), nil
+}
+
+// keying writes the parts of an action's key, each after its length,
+// through one buffer.
+type keying struct {
+	sum hash.Hash
+	buf []byte
+}
+
+func (k *keying) strings(values ...string) {
+	k.number(int64(len(values)))
+	for _, value := range values {
+		k.buf = strconv.AppendInt(k.buf[:0], int64(len(value)), 10)
+		k.buf = append(append(k.buf, ':'), value...)
+		k.sum.Write(k.buf)
+	}
+}
+
+func (k *keying) number(n int64) {
+	k.buf = append(strconv.AppendInt(k.buf[:0], n, 10), ';')
+	k.sum.Write(k.buf)
+}
+
+func (k *keying) flag(b bool) {
+	k.buf = append(strconv.AppendBool(k.buf[:0], b), ';')
+	k.sum.Write(k.buf)
+}
+
+// mapped writes a map by its keys, sorted.
+func (k *keying) mapped(values map[string]string) {
+	k.number(int64(len(values)))
+	if len(values) == 0 {
+		return
+	}
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		k.strings(key, values[key])
+	}
 }
 
 func (a asking) Execute(ctx context.Context, action exec.Action) (exec.Result, error) {
@@ -89,7 +177,9 @@ func (a asking) Execute(ctx context.Context, action exec.Action) (exec.Result, e
 	if a.ran != nil {
 		a.ran.note(action.Label)
 	}
-	if a.edit && len(action.Inputs) > 0 {
+	// What is edited is an input of an action of the build, past the
+	// evaluations that plan it.
+	if a.edit && len(action.Inputs) > 0 && !listing(action) {
 		var failed error
 		a.edited.Do(func() {
 			file, err := os.OpenFile(filepath.Join(action.Root, filepath.FromSlash(action.Inputs[0])), os.O_APPEND|os.O_WRONLY, 0)

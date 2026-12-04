@@ -84,7 +84,7 @@ func (p *retainedEngine) forget(ctx context.Context) error {
 func (p *retainedEngine) discardDerived() {
 	p.valid, p.trace, p.result, p.targets = false, nil, retainedResult{}, nil
 	p.planValid, p.asked, p.profile, p.supplied, p.only = false, nil, 0, nil, nil
-	p.reached = nil
+	p.reached = [2]*keptPlanning{}
 }
 
 func (p *retainedEngine) discardAll() {
@@ -139,6 +139,13 @@ func (p *retainedEngine) keepWhatIsRestedOn() {
 	for _, value := range p.trace.rested {
 		rested[value] = true
 	}
+	for _, kept := range p.reached {
+		if kept != nil {
+			for _, value := range kept.rested {
+				rested[value] = true
+			}
+		}
+	}
 	p.answers.mu.Lock()
 	defer p.answers.mu.Unlock()
 	for key, value := range p.answers.kept {
@@ -148,8 +155,9 @@ func (p *retainedEngine) keepWhatIsRestedOn() {
 	}
 }
 
-// stillAsked says the answers the evaluation kept rests on, and what the
-// repositories it read said, were asked for now: a request answered from what is
+// stillAsked says the answers the evaluation kept rests on, those its
+// projects were planned with (reached), and what the repositories it
+// read said, were asked for now: a request answered from what is
 // kept asks no plugin, and would otherwise leave them to be let go as
 // answers nothing asked for (Answers.begin), though every request rests
 // on them. What nothing rests on is then let go by the clock as before.
@@ -161,6 +169,13 @@ func (p *retainedEngine) stillAsked() {
 	}
 	for _, value := range p.trace.rested {
 		value.last = now
+	}
+	for _, kept := range p.reached {
+		if kept != nil {
+			for _, value := range kept.rested {
+				value.last = now
+			}
+		}
 	}
 	for _, repository := range p.trace.repositories {
 		if said := p.answers.repositories[repository]; said != nil {
