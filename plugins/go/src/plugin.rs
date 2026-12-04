@@ -1,10 +1,13 @@
 use crate::{
-    actions::actions,
+    actions::{Found, Options, Shipped, Tested},
     inputs::input_sets,
+    listed::{Listed, WORKERS},
     manifest::{locked, Module},
+    programs::{offered, programs},
 };
 use frontseat_plugin::prelude::*;
-use frontseat_plugin::repository::join;
+use frontseat_plugin::repository::{join, Evaluation};
+use frontseat_plugin::Plan;
 
 pub(super) struct GoPlugin;
 
@@ -98,6 +101,58 @@ impl Plugin for GoPlugin {
         Ok(crate::actions::report(root, action, printed))
     }
 
+    // What a module is made of is the go command's to say: its
+    // evaluations ask it, and the module is planned from what they left.
+    fn plan(
+        &self,
+        repo: &Repository,
+        root: &str,
+        evaluations: &[Evaluation],
+    ) -> Result<Plan, Error> {
+        let manifest = join(root, "go.mod");
+        let Some(raw) = repo.text(&manifest)? else {
+            return Ok(Plan::keep(Vec::new()));
+        };
+        let module = Module::parse(&manifest, &raw)?;
+        let locked = locked(repo, root)?;
+        let options = Options::read(repo, root)?;
+        let nested = repo.nested(root, "go.mod", &[])?;
+        let listed = crate::listed::read(repo, root, evaluations, options.tags)?;
+        if !listed.complete {
+            return Ok(Plan::keep(listed.further));
+        }
+        let planned = Planned::of(repo, root, &listed, options.shards)?;
+        let mut actions = listed.further;
+        actions.extend(crate::actions::actions(
+            repo,
+            &locked,
+            root,
+            &module.path,
+            &Found {
+                packages: &planned.packages,
+                nested: &nested,
+                tested: &planned.tested,
+                shipped: &planned.shipped,
+                embeds: &planned.embeds,
+                test_embeds: &listed.test_embeds,
+            },
+        )?);
+        actions.extend(programs(&planned.programs));
+        // What Analyze said of the module stands, and a module that
+        // requires it is handed what its packages embed by name as well,
+        // as the go command resolved it: beneath a directory whose name
+        // begins with a dot, or in a fixture's, too.
+        let handed = if planned.embeds.is_empty() {
+            Vec::new()
+        } else {
+            vec![HandedFiles {
+                coordinate: Some(coordinate(module.path)),
+                files: planned.embeds,
+            }]
+        };
+        Ok(Plan::keep_handing(actions, handed))
+    }
+
     fn analyze(&self, repo: &Repository, root: &str) -> Result<Analysis, Error> {
         let manifest = join(root, "go.mod");
         let Some(raw) = repo.text(&manifest)? else {
@@ -105,52 +160,36 @@ impl Plugin for GoPlugin {
         };
         let module = Module::parse(&manifest, &raw)?;
         let locked = locked(repo, root)?;
-        let read = input_sets(repo, root)?;
-        let (input_sets, directories) = (read.sets, read.programs);
-        let mut actions = actions(
-            repo,
-            &locked,
-            root,
-            &module.path,
-            &crate::actions::Found {
-                packages: &read.packages,
-                nested: &read.nested,
-                tested: &read.tested,
-                programs: &directories,
-            },
-        )?;
-        actions.extend(crate::programs::programs(&module.path, &directories));
+        // What is set for the module is refused where it is read, before
+        // anything is asked of the go command.
+        let options = Options::read(repo, root)?;
+        let nested = repo.nested(root, "go.mod", &[])?;
+        let mut actions: Vec<Action> = locked.entries.iter().map(crate::actions::fetch).collect();
+        // The module is evaluated for each worker's platform, and, where
+        // it is built for a release, for each its entity ships for.
+        let mut platforms: Vec<(&str, &str)> = WORKERS.to_vec();
+        let shipped = repo.platforms();
+        if repo.profile()? == Profile::Production {
+            for platform in shipped {
+                if let Some(each) = platform.split_once('/') {
+                    if !platforms.contains(&each) {
+                        platforms.push(each);
+                    }
+                }
+            }
+        }
+        for (os, arch) in platforms {
+            actions.push(crate::listed::evaluate(os, arch, options.tags));
+        }
+        let input_sets = input_sets(&nested);
+        let name = module.path.clone();
+        let (provides, requires) = interface(module, &manifest);
         let project = Project {
             root: root.into(),
             kind: "go-module".into(),
-            name: module.path.clone(),
-            // A module is required by its path, and whatever requires it
-            // is handed its source: the go command builds a module it
-            // requires from source.
-            provides: vec![Provision {
-                coordinate: Some(Coordinate {
-                    ecosystem: "go".into(),
-                    name: module.path,
-                }),
-                sources: "module".into(),
-                ..Default::default()
-            }],
-            requires: module
-                .requires
-                .into_iter()
-                .map(|required| Requirement {
-                    outside: false,
-                    coordinate: Some(Coordinate {
-                        ecosystem: "go".into(),
-                        name: required.path,
-                    }),
-                    origin: Some(Origin {
-                        path: manifest.clone(),
-                        line: required.line,
-                    }),
-                    version: required.version,
-                })
-                .collect(),
+            name,
+            provides,
+            requires,
             actions,
             input_sets,
             manifest,
@@ -159,6 +198,141 @@ impl Plugin for GoPlugin {
         Ok(Analysis {
             projects: vec![project],
             ..Default::default()
+        })
+    }
+}
+
+/// A Go module's coordinate: its path.
+fn coordinate(path: String) -> Coordinate {
+    Coordinate {
+        ecosystem: "go".into(),
+        name: path,
+    }
+}
+
+/// What a module provides and requires: it is required by its path, and
+/// whatever requires it is handed its source, since the go command
+/// builds a module it requires from source (what its packages embed its
+/// Plan hands beside it); it requires what its go.mod says.
+fn interface(module: Module, manifest: &str) -> (Vec<Provision>, Vec<Requirement>) {
+    let provides = vec![Provision {
+        coordinate: Some(coordinate(module.path)),
+        sources: "module".into(),
+        ..Default::default()
+    }];
+    let requires = module
+        .requires
+        .into_iter()
+        .map(|required| Requirement {
+            outside: false,
+            coordinate: Some(coordinate(required.path)),
+            origin: Some(Origin {
+                path: manifest.to_string(),
+                line: required.line,
+            }),
+            version: required.version,
+        })
+        .collect();
+    (provides, requires)
+}
+
+/// What a module's actions are planned from: what the go command said
+/// of it on each platform, gathered.
+struct Planned {
+    /// The directories of its packages, on any worker.
+    packages: Vec<String>,
+    tested: Vec<Tested>,
+    /// Its programs on the workers, offered.
+    programs: Vec<(String, String)>,
+    shipped: Vec<Shipped>,
+    /// What its packages embed, on any platform it was evaluated for.
+    embeds: Vec<String>,
+}
+
+impl Planned {
+    fn of(repo: &Repository, root: &str, listed: &Listed, shards: usize) -> Result<Self, Error> {
+        let workers: Vec<_> = WORKERS
+            .iter()
+            .filter_map(|(os, arch)| listed.of(os, arch))
+            .collect();
+        let mut packages = std::collections::BTreeSet::new();
+        // Each directory with tests, by how many workers build them and
+        // the files that declare them.
+        let mut tests = std::collections::BTreeMap::<&str, (usize, Vec<&str>)>::new();
+        for listing in &workers {
+            for package in &listing.packages {
+                packages.insert(package.directory.clone());
+                if !package.tests.is_empty() {
+                    let held = tests.entry(&package.directory).or_default();
+                    held.0 += 1;
+                    held.1.extend(package.tests.iter().map(String::as_str));
+                }
+            }
+        }
+        let mut tested = Vec::with_capacity(tests.len());
+        for (directory, (built, files)) in tests {
+            let mut names = std::collections::BTreeSet::new();
+            // A package's tests are read for their names only where
+            // they are cut into shards.
+            if shards > 1 {
+                let mut files = files;
+                files.sort_unstable();
+                files.dedup();
+                for file in files {
+                    if let Some(source) = repo.text(&join(root, file))? {
+                        crate::programs::test_names(&source, &mut names);
+                    }
+                }
+            }
+            tested.push(Tested {
+                directory: directory.to_string(),
+                names,
+                everywhere: built == WORKERS.len(),
+            });
+        }
+        let programs_of = |listing: &crate::listed::Listing| {
+            listing
+                .packages
+                .iter()
+                .filter_map(|package| Some((package.program.clone()?, package.directory.clone())))
+                .collect::<Vec<_>>()
+        };
+        let on_workers: Vec<(String, String)> = workers
+            .iter()
+            .flat_map(|listing| programs_of(listing))
+            .collect();
+        let programs = offered(on_workers.iter().map(|(n, d)| (n.as_str(), d.as_str())));
+        let mut shipped = Vec::new();
+        if repo.profile()? == Profile::Production {
+            for platform in repo.platforms() {
+                let Some((os, arch)) = platform.split_once('/') else {
+                    continue;
+                };
+                let Some(listing) = listed.of(os, arch) else {
+                    continue;
+                };
+                let on = programs_of(listing);
+                shipped.push(Shipped {
+                    os: os.to_string(),
+                    arch: arch.to_string(),
+                    programs: offered(on.iter().map(|(n, d)| (n.as_str(), d.as_str()))),
+                });
+            }
+        }
+        let mut embeds: Vec<String> = listed
+            .listings
+            .iter()
+            .flat_map(|listing| listing.packages.iter())
+            .flat_map(|package| package.embeds.iter().cloned())
+            .collect();
+        embeds.sort();
+        embeds.dedup();
+        Ok(Self {
+            packages: packages.into_iter().collect(),
+            tested,
+            programs,
+            shipped,
+            embeds,
         })
     }
 }

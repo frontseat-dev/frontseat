@@ -183,7 +183,7 @@ func TestRetainedOwnedMutableFieldInventory(t *testing.T) {
 		value  any
 		fields []string
 	}{
-		{Evaluation{}, []string{"Actions", "Evaluations", "Unplanned", "Projects", "Generated", "producerReads", "Entities", "Catalog", "descriptors", "Graph", "Releases", "Listed", "DependsOn", "shared", "planning"}},
+		{Evaluation{}, []string{"Actions", "Evaluations", "Unplanned", "reaching", "reaches", "servicesUnplanned", "Projects", "Generated", "producerReads", "Entities", "Catalog", "descriptors", "Graph", "Releases", "Listed", "DependsOn", "shared", "planning"}},
 		{plan.Action{}, []string{"Also", "Declared", "Context", "Sources", "References", "Reads", "IdleWithout", "Needs", "ArtifactOnly", "Artifacts", "GeneratedSources", "WorkspaceFiles", "Handed", "Arranged", "Environment", "InStep", "Beside"}},
 		{pattern.Group{}, []string{"Patterns", "Generated"}},
 		{graph.Project{}, []string{"Options", "Platforms", "Provides", "Requires"}},
@@ -308,7 +308,7 @@ func (s *ownedTransient) Digest(ctx context.Context, repo, path string) (string,
 }
 
 func TestRetainedOwnedTransientPreflightErrorsAreNotCached(t *testing.T) {
-	for _, path := range []string{"frontseat.yaml", "m0000/main.go"} {
+	for _, path := range []string{"frontseat.yaml", "m0000/go.mod"} {
 		for _, failure := range []error{errors.New("transient source refusal"), context.Canceled, context.DeadlineExceeded} {
 			root, p, files := warmRetained(t, 1)
 			profile := typev1.Profile_PROFILE_DEVELOPMENT

@@ -145,14 +145,7 @@ func handedBeforePlanning(out *Evaluation) error {
 	}) {
 		return nil
 	}
-	byLabel := make(map[model.Label]plan.Action, len(out.Actions))
-	for _, action := range out.Actions {
-		byLabel[action.Label] = action
-	}
-	generators := map[model.Label]bool{}
-	for _, generated := range out.Generated {
-		generators[generated.Producer] = true
-	}
+	byLabel, generators := declared(out)
 	refused := func(evaluation plan.Action, why string) error {
 		return &model.Mistake{Repository: evaluation.Repository, Message: fmt.Sprintf("%s is handed %s: an evaluation is handed only what is built before the workspace is planned", evaluation.Label, why)}
 	}
@@ -171,25 +164,83 @@ func handedBeforePlanning(out *Evaluation) error {
 				if coveredBy(out.Evaluations, handed.Repository, handed.Root, artifact.From.Plugin) {
 					return refused(evaluation, fmt.Sprintf("what %s provides, which an evaluation covers", path.Join(handed.Repository, handed.Root)))
 				}
-				seen := map[model.Label]bool{}
-				for next := []model.Label{artifact.From}; len(next) > 0; {
-					label := next[len(next)-1]
-					next = next[:len(next)-1]
-					if seen[label] {
-						continue
-					}
-					seen[label] = true
-					producer, found := byLabel[label]
-					switch {
-					case !found:
-						return refused(evaluation, fmt.Sprintf("what %s leaves, which no action Analyze declared leaves", label))
-					case generators[label]:
-						return refused(evaluation, fmt.Sprintf("what %s leaves, which generates source", label))
-					case len(producer.Handed) > 0:
-						return refused(evaluation, fmt.Sprintf("what %s leaves, which is handed what another project provides", label))
-					}
-					next = append(next, producer.Needs...)
+				if why := unbuilt(byLabel, generators, artifact.From, false); why != "" {
+					return refused(evaluation, fmt.Sprintf("what %s", why))
 				}
+			}
+		}
+	}
+	return nil
+}
+
+// declared is each action of the evaluation by its label, and which of
+// them generate source, as unbuilt reads them.
+func declared(out *Evaluation) (map[model.Label]plan.Action, map[model.Label]bool) {
+	byLabel := make(map[model.Label]plan.Action, len(out.Actions))
+	for _, action := range out.Actions {
+		byLabel[action.Label] = action
+	}
+	generators := map[model.Label]bool{}
+	for _, generated := range out.Generated {
+		generators[generated.Producer] = true
+	}
+	return byLabel, generators
+}
+
+// unbuilt says why what an action leaves cannot be built before the
+// workspace is planned, or nothing where it can: it and every action it
+// needs are ones Analyze declared, generate no source, the action
+// itself aside where it is a producer asked of (producing), and are
+// handed nothing.
+func unbuilt(byLabel map[model.Label]plan.Action, generators map[model.Label]bool, from model.Label, producing bool) string {
+	seen := map[model.Label]bool{}
+	for next := []model.Label{from}; len(next) > 0; {
+		label := next[len(next)-1]
+		next = next[:len(next)-1]
+		if seen[label] {
+			continue
+		}
+		seen[label] = true
+		producer, found := byLabel[label]
+		switch {
+		case !found:
+			return fmt.Sprintf("%s leaves, which no action Analyze declared leaves", label)
+		case generators[label] && !(producing && label == from):
+			return fmt.Sprintf("%s leaves, which generates source", label)
+		case len(producer.Handed) > 0:
+			return fmt.Sprintf("%s leaves, which is handed what another project provides", label)
+		}
+		next = append(next, producer.Needs...)
+	}
+	return ""
+}
+
+// generatedBeforePlanning gives each evaluation what a producer
+// generates where an input set it reads accepts it (plan.BindEvaluations),
+// and holds each such producer to what can be built before anything is
+// planned (Evaluate): an action Analyze declared, of a project no
+// evaluation covers, that reads no generated file and is handed nothing,
+// nor is anything it needs. One that is not is refused by name, naming
+// the evaluation and the producer.
+func generatedBeforePlanning(out *Evaluation) error {
+	if len(out.Evaluations) == 0 || len(out.Generated) == 0 {
+		return nil
+	}
+	if err := plan.BindEvaluations(out.Evaluations, out.Generated); err != nil {
+		return err
+	}
+	byLabel, generators := declared(out)
+	for _, evaluation := range out.Evaluations {
+		for _, bound := range evaluation.Artifacts {
+			claim := bound.Source
+			refused := func(why string) error {
+				return &model.Mistake{Repository: evaluation.Repository, Message: fmt.Sprintf("%s is given what %s generates at %s: %s; an evaluation is given only what is built before the workspace is planned", evaluation.Label, claim.Producer, claim.Directory, why)}
+			}
+			if coveredBy(out.Evaluations, claim.Repository, claim.ProjectRoot, claim.Producer.Plugin) {
+				return refused(fmt.Sprintf("an evaluation covers %s, whose Plan is still to be made", path.Join(claim.Repository, claim.ProjectRoot)))
+			}
+			if why := unbuilt(byLabel, generators, claim.Producer, true); why != "" {
+				return refused(why)
 			}
 		}
 	}

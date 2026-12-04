@@ -9,7 +9,7 @@ spec:
   lifecycle: experimental
   owner: jbadeau
   system: grid
-  dependsOn: [component:api, component:core, component:stack]
+  dependsOn: [component:core, component:stack]
   frontseat:
     # The program is shipped for where it runs: each platform is a file
     # of its own in a release, frontseat-stack-<os>-<arch>.

@@ -174,7 +174,7 @@ func TestAPluginDiagnosticOutlivesItsDaemon(t *testing.T) {
 type halting struct{ scripted }
 
 func (h halting) Execute(ctx context.Context, action exec.Action) (exec.Result, error) {
-	if installs(action) || strings.HasSuffix(action.Label, "go.lint") {
+	if installs(action) || listing(action) || strings.HasSuffix(action.Label, "go.lint") {
 		return h.scripted.Execute(ctx, action)
 	}
 	<-ctx.Done()

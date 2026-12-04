@@ -58,9 +58,9 @@ func TestTheBaselineIsConfinedAsFrontseatsActionsAre(t *testing.T) {
 // reach nothing, or, egress, to those that may reach the network, as
 // frontseat sends a fetch.
 func probe(name, command string, egress bool) string {
-	properties := ""
+	properties := testworkload.Properties(offline)
 	if egress {
-		properties = `, exec_properties = {"network": "egress"}`
+		properties = testworkload.Properties(map[string]string{"network": "egress"})
 	}
 	return `run(name = "` + name + `", cmd = ` + strconv.Quote(command) + properties + ")\n"
 }

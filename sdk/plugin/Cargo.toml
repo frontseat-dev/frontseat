@@ -47,6 +47,10 @@ crate-type = ["cdylib"]
 name = "evaluating"
 crate-type = ["cdylib"]
 
+[[example]]
+name = "generating"
+crate-type = ["cdylib"]
+
 # The example a plugin's author starts from (README.md).
 [[example]]
 name = "make"

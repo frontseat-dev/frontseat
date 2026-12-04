@@ -64,7 +64,7 @@ func BenchmarkGeneratedBindings(b *testing.B) {
 	actions := make([]Action, len(baseline))
 	for b.Loop() {
 		copy(actions, baseline)
-		if err := BindGenerated(actions, claims); err != nil {
+		if err := BindGenerated(actions, claims, nil); err != nil {
 			b.Fatal(err)
 		}
 	}

@@ -5,10 +5,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/frontseat-dev/frontseat/build/engine/engine/source"
-	"github.com/frontseat-dev/frontseat/build/engine/pattern"
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
 )
@@ -21,7 +21,12 @@ func (s snapshotSource) Read(ctx context.Context, path string) ([]byte, bool, er
 func (s snapshotSource) Glob(ctx context.Context, directory string, patterns []string) ([]string, error) {
 	return s.snapshot.Within(ctx, "", directory, patterns)
 }
-func TestProjectRootIsLiteralDuringEmbedDiscovery(t *testing.T) {
+
+// A module's evaluation is given its own directory, by its name, and
+// nothing of a neighbour whose name its root would match as a pattern;
+// analysis reads no Go file of either, since what is built and embedded
+// is the go command's to say. The control is a root that is no pattern.
+func TestAnEvaluationIsGivenItsProjectsDirectoryByItsName(t *testing.T) {
 	for _, c := range []struct {
 		name, root string
 		neighbor   bool
@@ -54,13 +59,6 @@ func TestProjectRootIsLiteralDuringEmbedDiscovery(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			within, err := snapshot.Within(t.Context(), "", c.root, []string{"**/*.go"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !slices.Contains(within, c.root+"/main.go") {
-				t.Fatalf("Snapshot.Within control missed main.go: %v", within)
-			}
 			plugin := load(t)
 			reply := new(pluginv1.AnalyzeResponse)
 			reads, err := plugin.Call(t.Context(), snapshotSource{snapshot}, "Analyze", &pluginv1.AnalyzeRequest{Context: goContext(), Roots: []string{c.root}}, reply)
@@ -71,23 +69,41 @@ func TestProjectRootIsLiteralDuringEmbedDiscovery(t *testing.T) {
 				t.Fatal(err)
 			}
 			project := reply.GetAnalyses()[0].GetProjects()[0]
-			for _, set := range project.GetInputSets() {
-				patterns, _ := pluginhost.SplitInputs(set.GetInputs())
-				if !pattern.Select(patterns, "asset.txt") {
-					t.Errorf("%s did not include its embedded asset: patterns %v; observed reads %+v", set.GetName(), set.GetInputs(), reads)
+			evaluations := 0
+			for _, action := range project.GetActions() {
+				if action.GetEvaluate() == nil {
+					continue
+				}
+				evaluations++
+				sets := map[string][]*pluginv1.Input{}
+				for _, set := range project.GetInputSets() {
+					sets[set.GetName()] = set.GetInputs()
+				}
+				resolved, err := pluginhost.ResolveInputs(action.GetInputs(), sets)
+				if err != nil {
+					t.Fatal(err)
+				}
+				patterns, _ := pluginhost.SplitInputs(resolved)
+				given, err := snapshot.Within(t.Context(), "", c.root, patterns)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !slices.Contains(given, c.root+"/asset.txt") || !slices.Contains(given, c.root+"/main.go") {
+					t.Errorf("%s is given %v, want its module's files, what they embed among them", action.GetName(), given)
+				}
+				for _, file := range given {
+					if strings.HasPrefix(file, "pkg1/") {
+						t.Errorf("%s is given its neighbour's %s", action.GetName(), file)
+					}
 				}
 			}
-			ownRead := false
+			if evaluations != 2 {
+				t.Errorf("%d evaluations, want one for each worker's platform", evaluations)
+			}
 			for _, read := range reads {
-				if read.Import == "read" && read.Argument == c.root+"/main.go" {
-					ownRead = true
+				if read.Import == "read" && strings.HasSuffix(read.Argument, ".go") {
+					t.Errorf("analysis read %s: which files are built is the go command's to say", read.Argument)
 				}
-				if read.Import == "read" && read.Argument == "pkg1/main.go" {
-					t.Errorf("read neighboring project: %+v", read)
-				}
-			}
-			if !ownRead {
-				t.Error("never read this project's embedding directive")
 			}
 		})
 	}

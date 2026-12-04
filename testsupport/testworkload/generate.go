@@ -102,10 +102,33 @@ func Frontseat(dir string, shape Shape, repository string) error {
 // way up to the action's root, as frontseat's daemon writes them
 // (confine.Arguments). The grid's runner runs no other command; each
 // action is confined as frontseat's are.
+//
+// Held is what the workers that reach no network add to the platform
+// they serve (on the local stack, observe=v1): each action that is no
+// fetch says it, as frontseat sends one there, and a fetch says instead
+// where it may reach the network.
 type Grid struct {
 	Address  string
 	Platform map[string]string
+	Held     map[string]string
 	Confined []string
+}
+
+// Properties writes properties as a target's exec_properties, to be
+// added to its arguments: nothing where there are none.
+func Properties(properties map[string]string) string {
+	if len(properties) == 0 {
+		return ""
+	}
+	names := make([]string, 0, len(properties))
+	for name := range properties {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for n, name := range names {
+		names[n] = strconv.Quote(name) + ": " + strconv.Quote(properties[name])
+	}
+	return ", exec_properties = {" + strings.Join(names, ", ") + "}"
 }
 
 // rules are the rules a Bazel workspace on a grid has, each running its
@@ -197,9 +220,9 @@ package(default_visibility = ["//visibility:public"])
 
 [cat(
     name = name,
-    srcs = [%s]%s,
+    srcs = [%s]%s%s,
 ) for name in [%s]]
-`, quoted(Sources), needs, quoted(Actions))
+`, quoted(Sources), needs, Properties(grid.Held), quoted(Actions))
 		})
 	}
 	return shape.modules(dir, "BUILD.bazel", func(_, first int) string {

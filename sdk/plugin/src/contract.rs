@@ -311,7 +311,13 @@ pub struct Description {
 pub enum Interface {
     /// Keep what analysis said of it, as it said it: for an evaluation
     /// asked something else, as which programs a Go module has.
-    Keep,
+    Keep {
+        /// More of the project's files handed over with what it
+        /// provides, each list with the provision of its coordinate, as
+        /// a Go module's embedded files are: a file named plainly,
+        /// relative to the project, as its tool named it.
+        files: Vec<crate::HandedFiles>,
+    },
     /// Replace it whole with what the tool resolved: what analysis said
     /// of it is not taken.
     Replace {
@@ -343,9 +349,15 @@ pub struct Plan {
 impl Plan {
     /// More actions; what analysis said of the project stands.
     pub fn keep(actions: Vec<crate::Action>) -> Self {
+        Self::keep_handing(actions, Vec::new())
+    }
+
+    /// More actions; what analysis said of the project stands, and
+    /// hands these files over beside what it provides.
+    pub fn keep_handing(actions: Vec<crate::Action>, files: Vec<crate::HandedFiles>) -> Self {
         Self {
             actions,
-            interface: Interface::Keep,
+            interface: Interface::Keep { files },
         }
     }
 
@@ -369,7 +381,7 @@ impl From<Plan> for crate::wire::PlanResponse {
             planned_interface::Choice, KeepInterface, PlannedInterface, ProjectInterface,
         };
         let choice = match plan.interface {
-            Interface::Keep => Choice::Keep(KeepInterface {}),
+            Interface::Keep { files } => Choice::Keep(KeepInterface { files }),
             Interface::Replace { requires, provides } => {
                 Choice::Replace(ProjectInterface { requires, provides })
             }
@@ -391,6 +403,15 @@ impl crate::wire::PlanResponse {
         match self.planned_interface.as_ref()?.choice.as_ref()? {
             crate::wire::planned_interface::Choice::Replace(interface) => Some(interface),
             crate::wire::planned_interface::Choice::Keep(_) => None,
+        }
+    }
+
+    /// What a Plan that keeps what analysis said hands over beside it;
+    /// `None` where it replaces it, or says neither.
+    pub fn kept(&self) -> Option<&crate::wire::KeepInterface> {
+        match self.planned_interface.as_ref()?.choice.as_ref()? {
+            crate::wire::planned_interface::Choice::Keep(kept) => Some(kept),
+            crate::wire::planned_interface::Choice::Replace(_) => None,
         }
     }
 }

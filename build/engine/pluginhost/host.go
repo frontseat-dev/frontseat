@@ -24,8 +24,8 @@ import (
 
 // The plugin ABIs this host loads.
 const (
-	MinABI = 32
-	MaxABI = 32
+	MinABI = 33
+	MaxABI = 33
 )
 
 // memoryLimitPages bounds a module's memory, in 64 KiB pages: 256 MiB.

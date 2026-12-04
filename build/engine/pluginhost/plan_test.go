@@ -129,3 +129,27 @@ func TestAReportOfATestReadsNothingThroughTheHost(t *testing.T) {
 		t.Errorf("the control: Analyze asked with no source answered, so no source refuses nothing")
 	}
 }
+
+// An evaluation a Plan declares is given its project's own directory or
+// the whole repository, and reads nothing above its project: one whose
+// pattern reaches above it is refused by name, as Analyze's pattern
+// that does is. The control is a compile the same Plan declares reading
+// the same pattern, which an action that is no evaluation may.
+func TestAnEvaluationAPlanDeclaresReadsNothingAboveItsProject(t *testing.T) {
+	declaring := func(kind *pluginv1.Action) *pluginv1.PlanResponse {
+		answer := planOf(&pluginv1.PlannedInterface{Choice: &pluginv1.PlannedInterface_Keep{Keep: &pluginv1.KeepInterface{}}})
+		answer.Actions = []*pluginv1.Action{kind}
+		return answer
+	}
+	above := []*pluginv1.Input{pluginhost.SourceInput("**"), pluginhost.SourceInput("../shared/**")}
+	evaluation := &pluginv1.Action{Name: "evaluate/more", Command: &pluginv1.Command{Arguments: []string{"tool", "list"}}, Inputs: above,
+		Kind: &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Result: &pluginv1.ResultSource{Source: &pluginv1.ResultSource_Stdout{Stdout: &pluginv1.StandardOutput{}}}}}}
+	_, err := pluginhost.CheckPlan("evaluating", analyzedRequiring(), declaring(evaluation))
+	if err == nil || !strings.Contains(err.Error(), `the evaluation evaluate/more reads "../shared/**", above its project: an evaluation is given the whole repository or its project's own directory`) {
+		t.Errorf("an evaluation a Plan declares reading above its project: %v, want it refused by name", err)
+	}
+	compile := &pluginv1.Action{Name: "compile", Command: &pluginv1.Command{Arguments: []string{"tool", "build"}}, Inputs: above, Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}}}
+	if _, err := pluginhost.CheckPlan("evaluating", analyzedRequiring(), declaring(compile)); err != nil {
+		t.Errorf("the control: a compile a Plan declares reading above its project was refused: %v", err)
+	}
+}

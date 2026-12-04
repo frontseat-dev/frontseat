@@ -98,12 +98,13 @@ func TestRetainedOwnedDiagnosticsUseOrdinaryEvaluationOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := retainedTake(t, files, root)
-	retainedWrite(t, root, "m0000/main.go", "package main\nfunc main() { println(100) }\n")
-	retainedWrite(t, root, "m0001/main.go", "package main\nfunc main() { println(200) }\n")
-	prioritized := hintsOrderSource{Source: old, hint: func(_, path string) bool { return path == "m0001/main.go" }}
+	// Each module's go.mod, which its Analyze reads.
+	retainedWrite(t, root, "m0000/go.mod", "module example.com/m0000\n\ngo 1.27\n// 100\n")
+	retainedWrite(t, root, "m0001/go.mod", "module example.com/m0001\n\ngo 1.27\n\nrequire example.com/m0000 v0.0.0\n// 200\n")
+	prioritized := hintsOrderSource{Source: old, hint: func(_, path string) bool { return path == "m0001/go.mod" }}
 	_, want := retainedFresh(t.Context(), prioritized, profile, nil, ordinary)
 	var expected *source.Changed
-	if !errors.As(want, &expected) || expected.Path != "m0000/main.go" {
+	if !errors.As(want, &expected) || expected.Path != "m0000/go.mod" {
 		t.Fatalf("ordinary control: %v", want)
 	}
 	_, got := p.run(t.Context(), prioritized, profile, nil)

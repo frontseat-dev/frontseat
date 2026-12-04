@@ -44,7 +44,7 @@ func confiner(t *testing.T) string {
 
 func provisioner(t *testing.T) *tools.Provisioner {
 	t.Helper()
-	return &tools.Provisioner{Executor: reapitest.Dial(t), Platform: testgrid.Platform()}
+	return &tools.Provisioner{Executor: reapitest.Dial(t), Platform: testgrid.Platform(), Root: exec.HeldRoot}
 }
 
 // used is the action as the provisioner gives it the tools named, of the
@@ -54,6 +54,12 @@ func used(t *testing.T, ctx context.Context, p *tools.Provisioner, action exec.A
 	given, err := p.Use(ctx, action, repository, named, fetch, within)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// Sent where the stage sends it: a fetch where the network is
+	// reached, and every other action at the grid's root, recorded.
+	given.Platform = p.Recorded()
+	if fetch {
+		given.Platform = exec.Reaching(p.Platform)
 	}
 	return given
 }
@@ -112,7 +118,7 @@ func TestAnActionRunsWithTheToolItsRepositoryPins(t *testing.T) {
 		Inputs:           []string{"repo/module/nonce"},
 		WorkingDirectory: "repo/module",
 		Arguments:        []string{"go", "env", "GOVERSION", "GOROOT", "GOCACHE"},
-		Platform:         p.Platform,
+		Platform:         p.Recorded(),
 	}, "repo", []string{"go"})
 	if len(lines) != 3 || !strings.HasPrefix(lines[0], "go1.") {
 		t.Fatalf("stdout = %q", result.Stdout)
@@ -138,7 +144,7 @@ func TestAnActionRunsWithRustAndIsToldWhereTheWasmLibraryIs(t *testing.T) {
 		Label:     "//:rust",
 		Root:      root,
 		Arguments: []string{"/bin/sh", "-c", `rustc --version && cargo --version && echo "$CARGO_TARGET_WASM32_WASIP1_RUSTFLAGS"`},
-		Platform:  p.Platform,
+		Platform:  p.Recorded(),
 	}, "", []string{"rust", "rust-std-wasm32-wasip1"})
 	if len(lines) != 3 || !strings.HasPrefix(lines[0], "rustc 1.") || !strings.HasPrefix(lines[1], "cargo 1.") {
 		t.Fatalf("stdout = %q", result.Stdout)
@@ -162,7 +168,7 @@ func rooted(t *testing.T, p *tools.Provisioner, arguments ...string) exec.Action
 	if err := os.WriteFile(filepath.Join(root, "nonce"), []byte(time.Now().String()), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	return exec.Action{Label: "//test:probe", Root: root, Inputs: []string{"nonce"}, Arguments: arguments, Platform: p.Platform}
+	return exec.Action{Label: "//test:probe", Root: root, Inputs: []string{"nonce"}, Arguments: arguments, Platform: p.Recorded()}
 }
 
 // named are the tools of each way an action is given its command: with
@@ -194,7 +200,9 @@ func TestAnActionIsConfinedInTheWorkersImage(t *testing.T) {
 	workers := strings.TrimPrefix(testgrid.Platform()["container-image"], "docker://")
 	run := func(command ...string) string {
 		t.Helper()
-		args := append([]string{"run", "--rm", "--user", "65534", "-v", beside + ":" + beside, "-v", bb + ":/bb:ro", "-w", action.Root, "--entrypoint", command[0], workers}, command[1:]...)
+		// The action's root where the worker runs it: at the grid's one
+		// root, which the confiner holds it to.
+		args := append([]string{"run", "--rm", "--user", "65534", "-v", beside + ":" + beside, "-v", action.Root + ":" + exec.HeldRoot, "-v", bb + ":/bb:ro", "-w", exec.HeldRoot, "--entrypoint", command[0], workers}, command[1:]...)
 		out, err := osexec.Command("docker", args...).CombinedOutput()
 		if err != nil {
 			t.Fatalf("%v: %s", err, out)
@@ -286,7 +294,7 @@ func environments(t *testing.T, p *tools.Provisioner, repository string, tools [
 	// The action reads the repository's pins, so mise x, asked inside
 	// it, reads what the action was given its environment by.
 	action := exec.Action{
-		Label: "//" + repository + ":env", Root: root, WorkingDirectory: repository, Platform: p.Platform,
+		Label: "//" + repository + ":env", Root: root, WorkingDirectory: repository, Platform: p.Recorded(),
 		Inputs:      []string{path.Join(repository, "mise.toml"), path.Join(repository, "mise.lock")},
 		Arguments:   []string{"/bin/sh", "-c", "env; echo -----; mise x -- env"},
 		Environment: map[string]string{"GIVEN_BY_THE_ACTION": "given", "UNSET_BY_THE_REPOSITORY": "given by the action"},
@@ -400,7 +408,7 @@ func TestARepositorysEnvironmentReachesNothingThatConfinesItsAction(t *testing.T
 		return root
 	}
 	action := func(root string, arguments ...string) exec.Action {
-		return exec.Action{Label: "//repo:probe", Root: root, WorkingDirectory: "repo", Inputs: []string{"repo/bin/mkdir"}, Arguments: arguments, Platform: p.Platform}
+		return exec.Action{Label: "//repo:probe", Root: root, WorkingDirectory: "repo", Inputs: []string{"repo/bin/mkdir"}, Arguments: arguments, Platform: p.Recorded()}
 	}
 
 	root := repository(t)
@@ -470,7 +478,7 @@ func TestAToolThatIsNotWhatTheLockSaysIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err = p.Use(context.Background(), exec.Action{Root: root, Arguments: []string{"go", "version"}, Platform: p.Platform}, "", []string{"go"}, false, nil)
+	_, err = p.Use(context.Background(), exec.Action{Root: root, Arguments: []string{"go", "version"}, Platform: p.Recorded()}, "", []string{"go"}, false, nil)
 
 	if err == nil || !strings.Contains(err.Error(), "the tool go: mise install exited") {
 		t.Errorf("err = %v, want the fetch of go refused", err)
@@ -564,7 +572,7 @@ func hooked(t *testing.T, step string) string {
 func TestAToolIsInstalledConfinedToItsOwnRoot(t *testing.T) {
 	p := provisioner(t)
 	use := func(step string) error {
-		_, err := p.Use(context.Background(), exec.Action{Root: hooked(t, step), Arguments: []string{"nono", "--version"}, Platform: p.Platform}, "", []string{"github:nolabs-ai/nono"}, false, nil)
+		_, err := p.Use(context.Background(), exec.Action{Root: hooked(t, step), Arguments: []string{"nono", "--version"}, Platform: p.Recorded()}, "", []string{"github:nolabs-ai/nono"}, false, nil)
 		return err
 	}
 
@@ -619,7 +627,7 @@ func TestNothingWrittenForAnActionStandsInPlaceOfThePins(t *testing.T) {
 				Label:     "//repo:go.fetch/a.com/x@v1.0.0",
 				Root:      root,
 				Arguments: []string{"go", "version"},
-				Platform:  p.Platform,
+				Platform:  p.Recorded(),
 				Written:   map[string]exec.Written{at: {Content: []byte("[tools]\n")}},
 			}
 			if read {
@@ -664,7 +672,7 @@ func TestAnActionIsGivenThePinsOfItsToolsAlone(t *testing.T) {
 			t.Fatal(err)
 		}
 		action, err := p.Use(context.Background(), exec.Action{
-			Label: "//repo:go.compile", Root: root, Arguments: []string{"go", "version"}, Platform: p.Platform,
+			Label: "//repo:go.compile", Root: root, Arguments: []string{"go", "version"}, Platform: p.Recorded(),
 		}, "repo", []string{"go"}, false, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -726,7 +734,7 @@ func TestWhatAnActionMustBeGivenAsWrittenIsRefusedWhereAnythingElseSetsIt(t *tes
 	}
 	action := func(root string) exec.Action {
 		return exec.Action{
-			Label: "//repo:go.test", Root: root, WorkingDirectory: "repo", Platform: p.Platform,
+			Label: "//repo:go.test", Root: root, WorkingDirectory: "repo", Platform: p.Recorded(),
 			Arguments:   []string{"/bin/sh", "-c", `echo "$CACHE_URL|$PLUGINS"`},
 			Environment: map[string]string{"PLUGINS": "the plugin's"},
 		}
@@ -781,7 +789,7 @@ func TestNothingAnActionIsGivenReachesWhatStartsOrConfinesIt(t *testing.T) {
 	fresh := time.Now().Format(time.RFC3339Nano)
 	action := func(environment map[string]string) exec.Action {
 		return exec.Action{
-			Label: "//repo:go.test", Root: root, WorkingDirectory: "repo", Platform: p.Platform,
+			Label: "//repo:go.test", Root: root, WorkingDirectory: "repo", Platform: p.Recorded(),
 			Arguments:   []string{"/bin/sh", "-c", `printf '%s|%s\n' "$LD_PRELOAD" "$NODE_OPTIONS"`, fresh},
 			Environment: environment,
 		}

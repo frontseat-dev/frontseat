@@ -30,7 +30,8 @@ func TestRetainedUnchangedAnswerIsSharedAcrossReassembly(t *testing.T) {
 	}
 	retainedOracle(t, p, files, root, profile, nil)
 	before := answer()
-	retainedWrite(t, root, "m0001/main.go", "package library\nfunc Exported() {}\n")
+	// What m0001 requires is what its Analyze answers.
+	retainedWrite(t, root, "m0001/go.mod", "module example.com/m0001\n\ngo 1.27\n")
 	retainedOracle(t, p, files, root, profile, nil)
 	if p.evaluations != 2 {
 		t.Fatal("control did not reconstruct the evaluation")
@@ -40,6 +41,13 @@ func TestRetainedUnchangedAnswerIsSharedAcrossReassembly(t *testing.T) {
 	}
 }
 
+// An equal answer keeps the evaluation and the plan; what changes the
+// plan alone is planned again, and analyzed not at all. A comment in a
+// go.mod keeps what Analyze answers, and what the module's Plan, which
+// reads its go.mod too, answers: each is asked again, and the plan is
+// kept. A Go file is read by no Analyze: one whose change leaves what
+// the go command says the same is neither analyzed nor planned again,
+// and one that changes it is planned again.
 func TestRetainedEqualValuesKeepEvaluationAndChangedValuesRebuild(t *testing.T) {
 	root, p, files := warmRetained(t, 20)
 	profile := typev1.Profile_PROFILE_DEVELOPMENT
@@ -50,12 +58,12 @@ func TestRetainedEqualValuesKeepEvaluationAndChangedValuesRebuild(t *testing.T) 
 	}
 	retainedWrite(t, root, "m0001/main.go", "package main\nfunc main() { println(3) }\n")
 	retainedOracle(t, p, files, root, profile, nil)
-	if p.evaluations != 1 || p.reasked != 2 {
-		t.Fatal("equal source reply reconstructed evaluation")
+	if p.evaluations != 1 || p.plans != 1 || p.reasked != 1 {
+		t.Fatalf("a Go file the go command lists the same: evaluations=%d plans=%d reasked=%d", p.evaluations, p.plans, p.reasked)
 	}
 	retainedWrite(t, root, "m0001/main.go", "package library\nfunc Exported() {}\n")
 	retainedOracle(t, p, files, root, profile, nil)
-	if p.evaluations != 2 || p.plans != 2 {
-		t.Fatal("changed source reply did not reconstruct evaluation and plan")
+	if p.evaluations != 1 || p.plans != 2 {
+		t.Fatalf("a Go file the go command lists otherwise: evaluations=%d plans=%d", p.evaluations, p.plans)
 	}
 }

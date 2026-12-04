@@ -15,7 +15,7 @@ spec:
   providesApis: [api:plugin-api]
   dependsOn: [component:plugin-sdk, component:plugin-test]
   frontseat:
-    # Its tests hold the plugin's reading of Go files to the go command
-    # itself (differs_from_the_go_command_nowhere).
+    # Its tests hold what it plans to what the go command itself builds
+    # (plans_what_the_go_command_builds_and_gives_each_action_what_it_reads).
     test:
       tools: [go]

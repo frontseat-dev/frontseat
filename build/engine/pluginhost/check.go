@@ -114,6 +114,13 @@ func CheckAnalysis(plugin string, roots []string, a *pluginv1.AnalyzeResponse) e
 			if err := checkProject(plugin, analysis.GetRoot(), project, found); err != nil {
 				return err
 			}
+			// What files a project hands is known once its tool is asked:
+			// only a Plan says them (Provision.files).
+			for _, provide := range project.GetProvides() {
+				if len(provide.GetFiles()) > 0 {
+					return fmt.Errorf("plugin %s: project %s: Analyze says files it hands over with %s, which only a Plan says, as it keeps or replaces what it provides", plugin, project.GetRoot(), provide.GetCoordinate().GetName())
+				}
+			}
 		}
 		for _, entity := range analysis.GetEntities() {
 			if err := checkEntity(analysis.GetRoot(), entity); err != nil {
@@ -179,7 +186,7 @@ func checkPatterns(what string, inputs []*pluginv1.Input, sets map[string]bool) 
 			return err
 		}
 		switch input.GetKind().(type) {
-		case *pluginv1.Input_Source, *pluginv1.Input_InputSet:
+		case *pluginv1.Input_Source, *pluginv1.Input_SourceAll, *pluginv1.Input_InputSet:
 		default:
 			return fmt.Errorf("%s holds a produced or dependency input: a set is of source, and what an action left is named in an action's own inputs", what)
 		}
@@ -199,6 +206,15 @@ func checkInput(what string, input *pluginv1.Input, sets map[string]bool) error 
 		}
 	case *pluginv1.Input_Source:
 		if err := checkSourcePattern(what, kind.Source); err != nil {
+			return err
+		}
+	case *pluginv1.Input_SourceAll:
+		// What it selects is what it matches, dot parts and all, so
+		// what would be taken out is written in a source of its own.
+		if strings.HasPrefix(kind.SourceAll, "!") {
+			return fmt.Errorf("%s holds %q among the patterns of every file, which take nothing out: a source excludes", what, kind.SourceAll)
+		}
+		if err := checkSourcePattern(what, kind.SourceAll); err != nil {
 			return err
 		}
 	case *pluginv1.Input_Dependency:
@@ -274,6 +290,13 @@ func plainOutput(output string) bool {
 	return pattern.Local(place) && place != "." && place != "~" && path.Clean(place) == place && !strings.ContainsAny(output, "\\\x00")
 }
 
+// PlainFile reports whether a file a provision hands over
+// (Provision.files) is written as one: a path beneath the project, one
+// spelling for one place, of nothing closed.
+func PlainFile(file string) bool {
+	return pattern.Local(file) && file != "." && path.Clean(file) == file && !pattern.Closed(file) && !strings.ContainsRune(file, 0)
+}
+
 // SplitInputs extracts source patterns and planner references after input-set
 // expansion. Dependency handoffs are resolved separately through the graph.
 func SplitInputs(inputs []*pluginv1.Input) (patterns, references []string) {
@@ -281,7 +304,7 @@ func SplitInputs(inputs []*pluginv1.Input) (patterns, references []string) {
 	var sources, outputs int
 	for _, input := range inputs {
 		switch input.GetKind().(type) {
-		case *pluginv1.Input_Source:
+		case *pluginv1.Input_Source, *pluginv1.Input_SourceAll:
 			sources++
 		case *pluginv1.Input_Output:
 			outputs++
@@ -297,6 +320,8 @@ func SplitInputs(inputs []*pluginv1.Input) (patterns, references []string) {
 		switch kind := input.GetKind().(type) {
 		case *pluginv1.Input_Source:
 			patterns = append(patterns, kind.Source)
+		case *pluginv1.Input_SourceAll:
+			patterns = append(patterns, pattern.All(kind.SourceAll))
 		case *pluginv1.Input_Output:
 			// Of its own project, always: a plugin names no other's.
 			references = append(references, ":"+kind.Output)
@@ -440,6 +465,11 @@ func checkProject(plugin, root string, project *pluginv1.Project, found map[stri
 		}
 		if provide.GetSources() != "" && !sets[provide.GetSources()] {
 			return wrong("it hands over the input set %q, which it does not declare", provide.GetSources())
+		}
+		for _, file := range provide.GetFiles() {
+			if !PlainFile(file) {
+				return wrong("it hands over %q with %s, which is not a plain path of a file of the project", file, provide.GetCoordinate().GetName())
+			}
 		}
 	}
 	for _, requirement := range project.GetRequires() {

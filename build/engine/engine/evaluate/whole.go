@@ -51,25 +51,9 @@ func wholeOf(repository string, out *Evaluation) *wholeRepository {
 func (w *wholeRepository) group(more ...string) pattern.Group {
 	patterns := []string{"**", "!.frontseat/**", "!.frontseat"}
 	for _, place := range slices.Concat(w.left, w.generated, more) {
-		patterns = append(patterns, "!"+literal(place), "!"+literal(place)+"/**")
+		patterns = append(patterns, "!"+pattern.Escaped(place), "!"+pattern.Escaped(place)+"/**")
 	}
 	return pattern.Group{Patterns: patterns}
-}
-
-// literal is a path written as a pattern that selects it alone: what a
-// pattern reads as more than itself is escaped.
-func literal(at string) string {
-	if !strings.ContainsAny(at, `*?[]{}\!`) {
-		return at
-	}
-	var b strings.Builder
-	for _, c := range at {
-		if strings.ContainsRune(`*?[]{}\!`, c) {
-			b.WriteByte('\\')
-		}
-		b.WriteRune(c)
-	}
-	return b.String()
 }
 
 // givenWhole gives each action of a repository that is given the whole of
@@ -261,9 +245,9 @@ func withoutPlaces(group pattern.Group, places []string) []string {
 		var excluding []string
 		switch {
 		case directory == ".":
-			excluding = []string{"!" + literal(place), "!" + literal(place) + "/**"}
+			excluding = []string{"!" + pattern.Escaped(place), "!" + pattern.Escaped(place) + "/**"}
 		case beneath:
-			excluding = []string{"!" + literal(rel), "!" + literal(rel) + "/**"}
+			excluding = []string{"!" + pattern.Escaped(rel), "!" + pattern.Escaped(rel) + "/**"}
 		case place == directory || strings.HasPrefix(directory, place+"/"):
 			// The group is at the place, or beneath it: all of it.
 			excluding = []string{"!**"}

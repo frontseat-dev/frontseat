@@ -14,6 +14,7 @@ import (
 	"github.com/frontseat-dev/frontseat/build/engine/engine/graph"
 	"github.com/frontseat-dev/frontseat/build/engine/engine/plan"
 	"github.com/frontseat-dev/frontseat/build/engine/model"
+	"github.com/frontseat-dev/frontseat/build/engine/pattern"
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
 	"github.com/frontseat-dev/frontseat/common/record"
@@ -120,20 +121,29 @@ func covered(out Evaluation) error {
 // resolved among the others, and what its project requires and provides,
 // in place of what Analyze said. A file the tool says it read that its
 // evaluation was not given, a path of the worker's in the answer, an
-// evaluation that failed or left more than plan.ReportAtMost, and a fifth
-// round of evaluations, each fail the plan by name. A workspace with no
-// evaluation is left as it is, at no cost. Where it is listing, for a
-// query of the whole graph, a project whose evaluation failed is kept in
-// out.Unplanned, by its path, with why, and the rest are answered. It
-// says what each Plan read of the repository, by which what was planned
-// is held to a later source.
-func plannedReads(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers asking, out *Evaluation, evaluate Evaluator, universe *[]plan.Action, listing bool) (map[model.ProjectRef][]pluginhost.Read, error) {
+// evaluation that left more than plan.ReportAtMost, and a fifth round of
+// evaluations, each fail the plan by name. A workspace with no
+// evaluation is left as it is, at no cost. A project whose evaluation
+// failed, or what it reads before it runs (a producer of what is
+// generated into it), is kept in out.Unplanned, by its path, with why,
+// and the rest are planned: what is then built, run or released is
+// refused where it reaches that project (ReachesUnplanned,
+// NeedsUnplanned), and a query of the whole graph lists it. It says what
+// each Plan read of the repository, by which what was planned is held to
+// a later source.
+func plannedReads(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers asking, out *Evaluation, evaluate Evaluator, universe *[]plan.Action) (map[model.ProjectRef]*askedPlan, error) {
 	if len(out.Evaluations) == 0 {
 		return nil, nil
 	}
-	p := newPlanner(src, plugins, answers, out, evaluate, listing)
+	p := newPlanner(src, plugins, answers, out, evaluate)
 	p.universe = universe
-	return p.reads, p.run(ctx)
+	err := p.run(ctx)
+	// An evaluation stopped because the request was given up failed for
+	// that, and not for anything of the workspace's: it is no mistake.
+	if ctx.Err() != nil {
+		return p.reads, ctx.Err()
+	}
+	return p.reads, err
 }
 
 // planner plans the projects of one evaluation, round by round.
@@ -144,9 +154,6 @@ type planner struct {
 	out      *Evaluation
 	evaluate Evaluator
 	st       *basis
-	// listing says it plans for a query of the whole graph, where an
-	// evaluation that failed is listed and the rest answered.
-	listing bool
 
 	plans  map[model.ProjectRef]*planAnswer
 	failed map[model.ProjectRef]string
@@ -157,11 +164,31 @@ type planner struct {
 	// ran: each
 	// covers what it covers whether or not a later Plan declares it.
 	furtherRan map[model.Label]plan.Action
-	// reads are what each Plan read of the repository.
-	reads map[model.ProjectRef][]pluginhost.Read
+	// reads are each project's Plan as it was last asked, with what it
+	// read of the repository.
+	reads map[model.ProjectRef]*askedPlan
 	// universe, where it is given, is told the actions of each round
 	// before its evaluations run: what they may need.
 	universe *[]plan.Action
+	// encodings are the declarations of evaluations encoded, by where
+	// each is (encoded).
+	encodings map[*pluginv1.Action][]byte
+	// roots are the directories of the projects each plugin found in a
+	// repository, sorted, by the repository and plugin (nestedIn).
+	roots map[model.ProjectRef][]string
+	// contexts are what each project's Plan is told of where it is
+	// (told).
+	contexts map[model.ProjectRef]*toldContext
+}
+
+// askedPlan is a project's Plan as it was asked: what it was asked, and
+// the bytes that request is kept by, what it answered, and what it read
+// of the repository to answer.
+type askedPlan struct {
+	request *pluginv1.PlanRequest
+	key     []byte
+	answer  *pluginv1.PlanResponse
+	reads   []pluginhost.Read
 }
 
 // planAnswer is a project's Plan, as it was last asked and answered.
@@ -172,19 +199,21 @@ type planAnswer struct {
 	touched map[string]bool
 }
 
-// ran is an evaluation as it ran: what it was declared as and given, by
-// one key, and what it left.
+// ran is an evaluation as it ran: what it was declared as, encoded
+// (planner.encoded), and the sources it was given, and what it left.
 type ran struct {
-	given string
-	left  Evaluated
+	declared []byte
+	sources  []pattern.Group
+	left     Evaluated
 }
 
-func newPlanner(src Source, plugins []*pluginhost.Plugin, answers asking, out *Evaluation, evaluate Evaluator, listing bool) *planner {
+func newPlanner(src Source, plugins []*pluginhost.Plugin, answers asking, out *Evaluation, evaluate Evaluator) *planner {
 	return &planner{
-		src: src, plugins: plugins, answers: answers, out: out, evaluate: evaluate, st: out.planning, listing: listing,
+		src: src, plugins: plugins, answers: answers, out: out, evaluate: evaluate, st: out.planning,
 		plans: map[model.ProjectRef]*planAnswer{}, failed: map[model.ProjectRef]string{},
-		ran: map[model.Label]*ran{}, reads: map[model.ProjectRef][]pluginhost.Read{},
-		furtherRan: map[model.Label]plan.Action{},
+		ran: map[model.Label]*ran{}, reads: map[model.ProjectRef]*askedPlan{},
+		furtherRan: map[model.Label]plan.Action{}, encodings: map[*pluginv1.Action][]byte{}, roots: map[model.ProjectRef][]string{},
+		contexts: map[model.ProjectRef]*toldContext{},
 	}
 }
 
@@ -259,12 +288,17 @@ func (p *planner) run(ctx context.Context) error {
 			if round++; round > EvaluationRounds {
 				return endless(due)
 			}
+			for _, evaluation := range due {
+				if err := p.givenNoNested(evaluation); err != nil {
+					return err
+				}
+			}
 			if p.universe != nil {
 				*p.universe = fresh.Actions
 			}
 			left := p.evaluate(ctx, due)
 			for _, evaluation := range due {
-				p.ran[evaluation.Label] = &ran{given: givenKey(evaluation), left: left[evaluation.Label]}
+				p.ran[evaluation.Label] = &ran{declared: p.encoded(evaluation.Declared), sources: pattern.CloneGroups(evaluation.Sources), left: left[evaluation.Label]}
 				if !slices.ContainsFunc(p.st.analyzed.Evaluations, func(a plan.Action) bool { return a.Label == evaluation.Label }) {
 					p.furtherRan[evaluation.Label] = evaluation
 				}
@@ -281,6 +315,55 @@ func (p *planner) run(ctx context.Context) error {
 	return p.finish(ctx)
 }
 
+// givenNoNested holds an evaluation given its project's own directory,
+// and not the whole repository, to selecting nothing of a project of its
+// plugin nested in its own (Evaluate): each is excluded whole by the
+// patterns it is given of its directory, whatever that project comes to
+// hold, or it is refused by name, before anything runs.
+func (p *planner) givenNoNested(evaluation plan.Action) error {
+	if pluginhost.WholeRepositoryOf(evaluation.Declared) != nil {
+		return nil
+	}
+	root := model.NewProjectRef(evaluation.Repository, evaluation.ProjectRoot, evaluation.Label.Plugin).Root
+	for _, nested := range p.nestedIn(evaluation.Repository, evaluation.Label.Plugin, root) {
+		beneath := nested
+		if root != "" {
+			beneath = nested[len(root)+1:]
+		}
+		for _, group := range evaluation.Sources {
+			if directory(path.Clean(group.Directory)) != root || pattern.Excludes(group.Patterns, beneath) {
+				continue
+			}
+			return &model.Mistake{Repository: evaluation.Repository, Message: fmt.Sprintf("the evaluation %s may be given files of %s, a project of plugin %s nested in its own: an evaluation given its project's own directory excludes each one nested in it, %q",
+				evaluation.Label, path.Join(evaluation.Repository, nested), evaluation.Label.Plugin, "!"+pattern.Escaped(beneath)+"/**")}
+		}
+	}
+	return nil
+}
+
+// nestedIn are the directories of the projects a plugin found in a
+// repository beneath root, the repository's root being "".
+func (p *planner) nestedIn(repository, plugin, root string) []string {
+	key := model.NewProjectRef(repository, "", plugin)
+	roots, known := p.roots[key]
+	if !known {
+		for _, ref := range p.st.order {
+			if ref.Repository == repository && ref.Plugin == plugin {
+				roots = append(roots, ref.Root)
+			}
+		}
+		slices.Sort(roots)
+		p.roots[key] = roots
+	}
+	if root == "" {
+		from, _ := slices.BinarySearch(roots, "\x00")
+		return roots[from:]
+	}
+	from, _ := slices.BinarySearch(roots, root+"/")
+	to, _ := slices.BinarySearch(roots, root+"0")
+	return roots[from:to]
+}
+
 // endless refuses evaluations that would run in a round past the last
 // (EvaluationRounds), naming each and its project.
 func endless(due []plan.Action) error {
@@ -291,25 +374,28 @@ func endless(due []plan.Action) error {
 	return &model.Mistake{Repository: due[0].Repository, Message: fmt.Sprintf("Plans declared evaluations to run in a round past the %d there are, and are refused: %s", EvaluationRounds, strings.Join(named, "; "))}
 }
 
-// due says whether an evaluation is to run: it has not, or not given
-// what it is given now.
+// due says whether an evaluation is to run: it has not, or not as it is
+// declared and given now: another declaration or other sources are
+// another run of it. It is asked of every evaluation each round, and
+// makes nothing.
 func (p *planner) due(evaluation plan.Action) bool {
 	had := p.ran[evaluation.Label]
-	return had == nil || had.given != givenKey(evaluation)
+	return had == nil || !bytes.Equal(had.declared, p.encoded(evaluation.Declared)) ||
+		!slices.EqualFunc(had.sources, evaluation.Sources, func(a, b pattern.Group) bool {
+			return a.Directory == b.Directory && slices.Equal(a.Patterns, b.Patterns)
+		})
 }
 
-// givenKey is what an evaluation is declared as and given, as one key:
-// another key is another run of it.
-func givenKey(evaluation plan.Action) string {
-	declared := proto.CloneOf(evaluation.Declared)
-	declared.Name = ""
-	encoded, _ := proto.MarshalOptions{Deterministic: true}.Marshal(declared)
-	var b strings.Builder
-	b.Write(encoded)
-	for _, group := range evaluation.Sources {
-		fmt.Fprintf(&b, "\x00%s\x00%s", group.Directory, strings.Join(group.Patterns, "\x00"))
+// encoded is an action as it is declared, encoded deterministically,
+// once for each declaration: nothing changes a declaration in place
+// (plan.CopyActions), so one encoded is known by where it is.
+func (p *planner) encoded(declared *pluginv1.Action) []byte {
+	if encoded, known := p.encodings[declared]; known {
+		return encoded
 	}
-	return b.String()
+	encoded, _ := proto.MarshalOptions{Deterministic: true}.Marshal(declared)
+	p.encodings[declared] = encoded
+	return encoded
 }
 
 // fresh is the evaluation as analysis left it, with each project planned
@@ -318,7 +404,7 @@ func givenKey(evaluation plan.Action) string {
 // each reads of the others resolved. A project an evaluation covers that
 // is not planned provides and requires nothing: only its Plan says.
 func (p *planner) fresh() (*Evaluation, error) {
-	e := p.st.analyzed.Clone()
+	e := p.st.analyzed.copied()
 	planned := map[string]bool{}
 	for _, ref := range p.st.order {
 		answered := p.plans[ref]
@@ -337,10 +423,21 @@ func (p *planner) fresh() (*Evaluation, error) {
 		}
 		e.Actions = slices.DeleteFunc(e.Actions, of)
 		e.Evaluations = slices.DeleteFunc(e.Evaluations, of)
+		// What the project generates is admitted again with it, as
+		// Analyze said it (CheckPlan): the claims analysis admitted go
+		// first, so that the workspace claims each once.
+		e.Generated = slices.DeleteFunc(slices.Clone(e.Generated), func(claim plan.GeneratedSource) bool {
+			return claim.Repository == ref.Repository && claim.Producer.Plugin == ref.Plugin && model.NewProjectRef(claim.Repository, claim.ProjectRoot, ref.Plugin).Root == ref.Root
+		})
 		found := p.st.projects[ref]
 		before, evaluations := len(e.Actions), len(e.Evaluations)
 		if err := admit(base, answered.merged, found.generates, found.context, &e); err != nil {
 			return nil, err
+		}
+		// A further evaluation reads no checkout copy of what a producer
+		// generates, as the evaluations of analysis do (evaluate).
+		for i := range e.Evaluations[evaluations:] {
+			e.Evaluations[evaluations+i].GeneratedSources = e.Generated
 		}
 		// What a Plan added that is given the whole repository is given
 		// it as Analyze's actions are (leftOut gives every action that is
@@ -386,24 +483,18 @@ func (p *planner) plan(ctx context.Context, fresh *Evaluation) (bool, error) {
 		if len(covering) == 0 || slices.ContainsFunc(covering, func(c covers) bool { return p.due(c.evaluation) }) {
 			continue
 		}
-		request, touched, err := p.request(ref, covering)
+		request, encoded, touched, err := p.request(ref, covering)
 		if err != nil {
-			if p.listing && errors.As(err, new(*failedEvaluation)) {
+			if errors.As(err, new(*failedEvaluation)) {
 				p.failed[ref] = err.Error()
 				continue
 			}
 			return false, err
 		}
-		// What was asked is kept by its digests, not its files: a
-		// project's evaluations may leave it plan.ReportAtMost.
-		encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(keyOf(request))
-		if err != nil {
-			return false, err
-		}
 		if before := p.plans[ref]; before != nil && bytes.Equal(before.request, encoded) {
 			continue
 		}
-		answer, err := p.ask(ctx, ref, request)
+		answer, err := p.ask(ctx, ref, request, encoded)
 		if err != nil {
 			return false, err
 		}
@@ -413,6 +504,9 @@ func (p *planner) plan(ctx context.Context, fresh *Evaluation) (bool, error) {
 			return false, err
 		}
 		if err := p.declaredFurther(ref, covering, answer); err != nil {
+			return false, err
+		}
+		if err := p.handsFiles(ctx, ref, merged); err != nil {
 			return false, err
 		}
 		p.plans[ref] = &planAnswer{request: encoded, answer: answer, merged: merged, touched: touched}
@@ -429,15 +523,15 @@ func (f *failedEvaluation) Unwrap() error { return f.Mistake }
 
 // request is what Plan is asked of a project: the files the evaluations
 // that cover it left for it, whole, with their digests, at most
-// plan.ReportAtMost of them in all; and the files they were seen to read.
-func (p *planner) request(ref model.ProjectRef, covering []covers) (*pluginv1.PlanRequest, map[string]bool, error) {
-	found := p.st.projects[ref]
-	context := proto.CloneOf(found.context)
-	if context == nil {
-		context = &pluginv1.Context{}
+// plan.ReportAtMost of them in all; the bytes it is kept by (keyOf):
+// what was asked is kept by its digests, not its files, which may be
+// plan.ReportAtMost; and the files they were seen to read.
+func (p *planner) request(ref model.ProjectRef, covering []covers) (*pluginv1.PlanRequest, []byte, map[string]bool, error) {
+	told, err := p.told(ref)
+	if err != nil {
+		return nil, nil, nil, err
 	}
-	context.Root = p.out.Root
-	request := &pluginv1.PlanRequest{Context: context, Root: ref.Root}
+	request := &pluginv1.PlanRequest{Context: told.context, Root: ref.Root}
 	left := 0
 	touched := map[string]bool{}
 	at := path.Join(ref.Repository, ref.Root)
@@ -450,10 +544,10 @@ func (p *planner) request(ref model.ProjectRef, covering []covers) (*pluginv1.Pl
 	for _, each := range covering {
 		had := p.ran[each.evaluation.Label].left
 		if had.Failed != nil && had.Unrun {
-			return nil, nil, fmt.Errorf("the project at %s cannot be planned: its evaluation %s could not be run on the grid: %w", at, each.evaluation.Label, had.Failed)
+			return nil, nil, nil, fmt.Errorf("the project at %s cannot be planned: its evaluation %s could not be run on the grid: %w", at, each.evaluation.Label, had.Failed)
 		}
 		if had.Failed != nil {
-			return nil, nil, failing("its evaluation %s failed: %v", each.evaluation.Label, had.Failed)
+			return nil, nil, nil, failing("its evaluation %s failed: %v", each.evaluation.Label, had.Failed)
 		}
 		for _, file := range had.Touched {
 			touched[file] = true
@@ -463,7 +557,7 @@ func (p *planner) request(ref model.ProjectRef, covering []covers) (*pluginv1.Pl
 			file = had.Shards[each.shard]
 		}
 		if file.SHA256 == "" {
-			return nil, nil, failing("its evaluation %s left nothing for it", each.evaluation.Label)
+			return nil, nil, nil, failing("its evaluation %s left nothing for it", each.evaluation.Label)
 		}
 		left += len(file.Content)
 		request.Evaluations = append(request.Evaluations, &pluginv1.EvaluationResult{
@@ -471,9 +565,9 @@ func (p *planner) request(ref model.ProjectRef, covering []covers) (*pluginv1.Pl
 		})
 	}
 	if left > plan.ReportAtMost {
-		return nil, nil, failing("its evaluations left %d bytes for it, more than the %d its Plan is given; nothing is cut", left, plan.ReportAtMost)
+		return nil, nil, nil, failing("its evaluations left %d bytes for it, more than the %d its Plan is given; nothing is cut", left, plan.ReportAtMost)
 	}
-	return request, touched, nil
+	return request, planKey(told.encoded, request), touched, nil
 }
 
 // keyOf is a Plan request as it is kept and known by: each file an
@@ -513,22 +607,57 @@ func reportKey(request *pluginv1.ReportRequest) proto.Message {
 }
 
 // ask asks a project's plugin to plan it.
-func (p *planner) ask(ctx context.Context, ref model.ProjectRef, request *pluginv1.PlanRequest) (*pluginv1.PlanResponse, error) {
+func (p *planner) ask(ctx context.Context, ref model.ProjectRef, request *pluginv1.PlanRequest, key []byte) (*pluginv1.PlanResponse, error) {
 	plugin := pluginhost.Named(p.st.plugins, ref.Plugin)
 	if plugin == nil {
 		return nil, fmt.Errorf("plugin %s, which found %s, is not loaded", ref.Plugin, ref)
 	}
 	view := repositoryView{source: p.src, repository: ref.Repository}
 	answer := &pluginv1.PlanResponse{}
-	_, reads, err := p.answers.askObserved(ctx, plugin, view, "Plan", request, answer)
+	again, reads, err := p.answers.askObserved(keyed(ctx, request, key), plugin, view, "Plan", request, answer)
+	if err == nil {
+		// Counted as Analyze's answers are: a run of a program or a
+		// release says the plugins it asked to plan as a build does.
+		p.out.count(again)
+	}
 	switch {
 	case errors.Is(err, pluginhost.ErrUnsupported):
 		return nil, &model.Mistake{Repository: ref.Repository, Message: fmt.Sprintf("plugin %s declares an evaluation of %s and serves no Plan: the project cannot be planned", ref.Plugin, ref)}
 	case err != nil:
 		return nil, mistaken(ref.Repository, err)
 	}
-	p.reads[ref] = reads
+	p.reads[ref] = &askedPlan{request: request, key: key, answer: answer, reads: reads}
 	return answer, nil
+}
+
+// handsFiles holds the files a Plan says its project hands over
+// (Provision.files) to what they may be: each a file of the project, or
+// one its producer generates there, and of no project of the plugin
+// nested in it.
+func (p *planner) handsFiles(ctx context.Context, ref model.ProjectRef, merged *pluginv1.Project) error {
+	nested := p.nestedIn(ref.Repository, ref.Plugin, ref.Root)
+	for _, provide := range merged.GetProvides() {
+		for _, file := range provide.GetFiles() {
+			at := path.Join(ref.Root, file)
+			refused := func(why string) error {
+				return &model.Mistake{Repository: ref.Repository, Message: fmt.Sprintf("the Plan of %s hands over %s with %s, which %s", ref, file, provide.GetCoordinate().GetName(), why)}
+			}
+			if i := slices.IndexFunc(nested, func(root string) bool { return strings.HasPrefix(at, root+"/") }); i >= 0 {
+				return refused(fmt.Sprintf("is of the project at %s nested in it", nested[i]))
+			}
+			if slices.ContainsFunc(p.st.analyzed.Generated, func(claim plan.GeneratedSource) bool { return claim.Covers(ref.Repository, at) }) {
+				continue
+			}
+			there, err := p.src.Within(ctx, ref.Repository, ref.Root, []string{pattern.All(pattern.Escaped(file))})
+			if err != nil {
+				return err
+			}
+			if !slices.Contains(there, at) {
+				return refused("is no file of it")
+			}
+		}
+	}
+	return nil
 }
 
 // declaredFurther holds the evaluations a Plan declares to what it may:
@@ -564,9 +693,7 @@ func (p *planner) finish(ctx context.Context) error {
 	if err := p.seen(e); err != nil {
 		return err
 	}
-	if p.listing {
-		p.unplanned(e)
-	}
+	p.unplanned(e)
 	labels := make(map[model.Label]bool, len(e.Actions)+len(e.Evaluations))
 	if err := distinct(labels, e.Actions); err != nil {
 		return err
@@ -578,6 +705,7 @@ func (p *planner) finish(ctx context.Context) error {
 		return err
 	}
 	e.Root, e.Asked, e.Again, e.planning = p.out.Root, p.out.Asked, p.out.Again, p.out.planning
+	e.reaching, e.reaches = reachingUnplanned(p.st.analyzed, e)
 	*p.out = *e
 	return nil
 }
@@ -618,12 +746,12 @@ func (p *planner) unplanned(e *Evaluation) {
 	if len(p.failed) == 0 {
 		return
 	}
-	e.Unplanned = map[string]string{}
+	e.Unplanned = map[model.ProjectRef]string{}
 	for i := range e.Projects {
 		project := &e.Projects[i]
 		if why := p.failed[project.Ref()]; why != "" {
 			project.Failure, project.Provides, project.Requires = why, nil, nil
-			e.Unplanned[project.Path()] = why
+			e.Unplanned[project.Ref()] = why
 		}
 	}
 }
@@ -632,10 +760,12 @@ func (p *planner) unplanned(e *Evaluation) {
 // one root every action of the grid runs at (Context.root), and plans each project with an
 // evaluation from what its evaluations left, run on the grid. What a run
 // of a program and a release work on is planned as a build's is, so that
-// a program, an action or a member a Plan declares is there. An
-// evaluation that fails, or a workspace with evaluations and no grid to
-// run them on, fails it by name, as it fails a build. A workspace with
-// no evaluation is Evaluate's, at no cost more.
+// a program, an action or a member a Plan declares is there. A project
+// whose evaluation fails is kept unplanned (Unplanned), as a build keeps
+// it: what reaches it is refused (ReachesUnplanned, NeedsUnplanned). A
+// workspace with evaluations and no grid to run them on fails it by
+// name, as it fails a build. A workspace with no evaluation is
+// Evaluate's, at no cost more.
 func Planned(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers *Answers, profile typev1.Profile, entities []record.Located, root string, grid Grid) (Evaluation, error) {
 	return plannedWhole(ctx, src, plugins, answers, profile, entities, root, grid)
 }
@@ -653,6 +783,6 @@ func plannedWhole(ctx context.Context, src Source, plugins []*pluginhost.Plugin,
 	evaluator := func(ctx context.Context, evaluations []plan.Action) map[model.Label]Evaluated {
 		return grid(ctx, src, universe, evaluations)
 	}
-	_, err = plannedReads(ctx, src, plugins, answers, &out, evaluator, &universe, false)
+	_, err = plannedReads(ctx, src, plugins, answers, &out, evaluator, &universe)
 	return out, err
 }

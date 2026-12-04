@@ -185,8 +185,18 @@ func BenchmarkAThousandModulesOneFileChanged(b *testing.B) {
 // within what one run of them differs from the next. What holds it is
 // TestEventsAreWrittenTogether.
 
+// The owner raised its allocations on 2026-12-04 for the move to
+// `go list`, to be brought back down: a module is planned from what its
+// evaluations leave, the go command's listing of it for each platform,
+// which two thousand evaluations more, their listings read and a Plan
+// asked of each module cost. Measured that day on an Apple M4 Max, five
+// runs of `go test -run '^TestBudgetOfAThousandModulesFirst$' -v
+// ./build/daemon/build/`: 1.56 to 1.61 s and 5,329,976 to 5,341,638
+// allocations, the median 5,334,456, where main (c47ee327) made
+// 3,772,716 to 3,774,536. The allocations allowed are a tenth more than
+// the median, as the others here; the time allowed still holds it.
 func TestBudgetOfAThousandModulesFirst(t *testing.T) {
-	testbudget.Hold(t, testbudget.Budget{Time: 4300 * time.Millisecond, Allocs: 3_830_000}, BenchmarkAThousandModulesFirst)
+	testbudget.Hold(t, testbudget.Budget{Time: 4300 * time.Millisecond, Allocs: 5_870_000}, BenchmarkAThousandModulesFirst)
 }
 
 func TestBudgetOfAThousandModulesUnchanged(t *testing.T) {

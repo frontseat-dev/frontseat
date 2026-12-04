@@ -32,6 +32,7 @@ import (
 	"github.com/frontseat-dev/frontseat/build/engine/exec/download"
 	"github.com/frontseat-dev/frontseat/build/engine/exec/program"
 	runexec "github.com/frontseat-dev/frontseat/build/engine/exec/run"
+	"github.com/frontseat-dev/frontseat/build/engine/exec/tools"
 	"github.com/frontseat-dev/frontseat/build/engine/history"
 	"github.com/frontseat-dev/frontseat/build/engine/model"
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
@@ -506,9 +507,15 @@ func (bs *builds) work(ctx context.Context, r *build) (code buildv1.ExitCode, fa
 	// get right: a mistake in any fails the build before anything runs,
 	// as a mistake in the source does.
 	var needed, asked []plan.Action
+	// Where the build's tools are is asked of the grid once, by whichever
+	// of its evaluations and actions needs a tool first, and held for the
+	// rest of the build.
+	held := &tools.Shared{Executor: bs.executor, Platform: bs.platform, Root: exec.HeldRoot}
+	defer held.Join()
+	evaluating := withTools(ctx, held)
 	if r.running == nil {
 		var selected evaluate.BuildPlan
-		selected, err = bs.evaluation.Build(ctx, snapshot, r.base, entities, r.state.GetTargets(), r.only)
+		selected, err = bs.evaluation.Build(evaluating, snapshot, r.base, entities, r.state.GetTargets(), r.only)
 		if err == nil {
 			needed, asked, entities = selected.Needed, selected.Asked, selected.Entities
 			r.owned(entities)
@@ -524,7 +531,7 @@ func (bs *builds) work(ctx context.Context, r *build) (code buildv1.ExitCode, fa
 			needed, asked, err = plan.Tests(needed, asked, r.state.GetTargets())
 		}
 	} else {
-		evaluating, evaluation := telemetry.Start(ctx, "evaluate")
+		evaluating, evaluation := telemetry.Start(evaluating, "evaluate")
 		var evaluated evaluate.Evaluation
 		// What the workspace's projects are made of is planned as a
 		// build's is, from what their evaluations leave: a program a Plan
@@ -537,7 +544,14 @@ func (bs *builds) work(ctx context.Context, r *build) (code buildv1.ExitCode, fa
 			r.owned(entities)
 			_, planning := telemetry.Start(ctx, "plan")
 			var run plan.Action
-			needed, run, err = plan.Program(evaluated.Actions, r.state.GetTargets()[0])
+			// A program that reaches a project that could not be
+			// planned is refused; any other runs.
+			if err = evaluated.ReachesUnplanned(r.state.GetTargets()[:1]); err == nil {
+				needed, run, err = plan.Program(evaluated.Actions, r.state.GetTargets()[0])
+			}
+			if err == nil {
+				err = evaluated.NeedsUnplanned(needed)
+			}
 			asked = []plan.Action{run}
 			telemetry.End(planning, err)
 		}
@@ -564,7 +578,7 @@ func (bs *builds) work(ctx context.Context, r *build) (code buildv1.ExitCode, fa
 		}
 		telemetry.End(execution, failed)
 	}()
-	runner := runexec.Runner{Executor: bs.executor, Answers: bs.answered, Downloads: bs.downloads, Platform: bs.platform, Fix: r.fix, Kept: bs.tools}
+	runner := runexec.Runner{Executor: bs.executor, Answers: bs.answered, Downloads: bs.downloads, Platform: bs.platform, Fix: r.fix, Kept: bs.tools, Tools: held}
 	// What a release's build packages is what the release ships.
 	if r.released != nil {
 		runner.Packaged = func(action plan.Action, left map[string]exec.Held) { r.packaged(action, left) }

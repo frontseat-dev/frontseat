@@ -175,9 +175,10 @@ func TestAPackageTheGoCommandBuildsNoTestsForOnAWorkerHasNothingToDoThereAndFail
 
 	build := source.workspaceOf("fixtures").build(only("test")).succeeded()
 
-	for _, idle := range []string{"elsewhere", "nowhere", "tagged", "e2e"} {
-		spec.Expect(build.outcomeOf("//lab/fixtures:go.test/"+idle)).To(Equal("idle"), idle)
-		spec.Expect(build.saysOf("//lab/fixtures:go.test/" + idle)).To(ContainSubstring("left no _tests/0/" + idle + ".test"))
+	// The go command lists no test of theirs for a worker, so nothing
+	// is planned to test them, and nothing fails.
+	for _, untested := range []string{"elsewhere", "nowhere", "tagged", "e2e"} {
+		spec.Expect(build.actions()).NotTo(ContainElement("//lab/fixtures:go.test/"+untested), untested)
 	}
 
 	// The control: the module's own package has tests for a worker,
@@ -186,6 +187,9 @@ func TestAPackageTheGoCommandBuildsNoTestsForOnAWorkerHasNothingToDoThereAndFail
 }
 
 // A Go module's tests, one action for each package / A module whose every test is behind a tag nobody gave has nothing to test, and its build passes.
+// The go command lists no test of the module for a worker: nothing is
+// planned to compile or run one, the module's build passes, and a test
+// of it ends NO_TESTS_FOUND, as a test of what holds no tests does.
 func TestAModuleWhoseEveryTestIsBehindATagNobodyGaveHasNothingToTestAndItsBuildPasses(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
@@ -194,12 +198,16 @@ func TestAModuleWhoseEveryTestIsBehindATagNobodyGaveHasNothingToTestAndItsBuildP
 	// The module greet has no test of its own: these are its only ones.
 	source.says("services", "greet/tagged/tagged.go", "package tagged\n")
 	source.says("services", "greet/tagged/tagged_test.go", "//go:build integration\n\npackage tagged\n\nimport \"testing\"\n\nfunc TestTagged(t *testing.T) { t.Fatal(\"nobody gave the tag\") }\n")
+	workspace := source.workspaceOf("greet")
 
-	build := source.workspaceOf("greet").build(only("test"))
-
+	build := workspace.build()
 	spec.Expect(build.outcome()).To(Equal("SUCCESS"), build.diagnostics())
-	spec.Expect(build.outcomeOf("//services/greet:go.compile-tests")).To(Equal("passed"))
-	spec.Expect(build.outcomeOf("//services/greet:go.test/tagged")).To(Equal("idle"))
+	spec.Expect(build.actions()).NotTo(ContainElement("//services/greet:go.compile-tests"))
+	spec.Expect(build.actions()).NotTo(ContainElement("//services/greet:go.test/tagged"))
+	spec.Expect(build.outcomeOf("//services/greet:go.compile")).To(Equal("passed"))
+
+	tested := workspace.build(testsOnly())
+	spec.Expect(tested.outcome()).To(Equal("NO_TESTS_FOUND"), tested.diagnostics())
 }
 
 // A Go module's tests, one action for each package / Two packages of one name, one of them with no tests, do not stand in each other's way.

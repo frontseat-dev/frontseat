@@ -25,7 +25,7 @@ func TestAnActionIsKnownByWhatItIsMadeFrom(t *testing.T) {
 		Files:       said{greeting: "hello\n"},
 		Arguments:   []string{"/bin/sh", "-c", "cat greeting.txt"},
 		Environment: map[string]string{"A": "1"},
-		Platform:    testgrid.Platform(),
+		Platform:    exec.Recorded(testgrid.Platform()),
 	}
 	key, err := grid.Key(context.Background(), action)
 	if err != nil || key == "" {

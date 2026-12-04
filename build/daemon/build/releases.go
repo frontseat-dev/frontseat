@@ -12,6 +12,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/frontseat-dev/frontseat/build/engine/engine/evaluate"
 	"github.com/frontseat-dev/frontseat/build/engine/engine/graph"
 	"github.com/frontseat-dev/frontseat/build/engine/engine/plan"
 	"github.com/frontseat-dev/frontseat/build/engine/engine/release"
@@ -184,6 +185,9 @@ func (rs *releases) create(ctx context.Context, request *buildv1.CreateReleaseRe
 	if planned.Plan.GetEtag() != request.GetEtag() {
 		return nil, &refusedRelease{codes.Aborted, "ETAG_MISMATCH", "the plan is no longer what releasing would do; plan again"}
 	}
+	if err := reachesUnplanned(evaluated, planned.Plan); err != nil {
+		return nil, err
+	}
 	// What moves is built for production, as a production build builds
 	// it: every member that has something to build, in every directory of
 	// its own. A member that builds nothing, as an API described beside
@@ -271,6 +275,42 @@ func (rs *releases) create(ctx context.Context, request *buildv1.CreateReleaseRe
 		rs.carryOut(m, planned, built)
 	}()
 	return m, nil
+}
+
+// reachesUnplanned refuses a plan where a member of a unit it moves, or
+// what building it needs, reaches a project that could not be planned
+// (evaluate.Evaluation.ReachesUnplanned): only its Plan could say what
+// it is built of. A plan that moves nothing that reaches one is made.
+func reachesUnplanned(evaluated evaluate.Evaluation, planned *buildv1.ReleasePlan) error {
+	var members []string
+	for _, unit := range planned.GetUnits() {
+		if unit.GetNextVersion() == "" {
+			continue
+		}
+		for _, member := range unit.GetMembers() {
+			members = append(members, entity.FromProto(member).String())
+		}
+	}
+	if len(members) == 0 {
+		return nil
+	}
+	if err := evaluated.ReachesUnplanned(members); err != nil {
+		return err
+	}
+	var pointing []string
+	for _, member := range members {
+		if _, err := plan.Pointed(evaluated.Actions, evaluated.Entities, []string{member}, nil); err == nil {
+			pointing = append(pointing, member)
+		}
+	}
+	if len(pointing) == 0 {
+		return nil
+	}
+	needed, _, err := plan.Of(evaluated.Actions, evaluated.Entities, pointing, nil)
+	if err != nil {
+		return err
+	}
+	return evaluated.NeedsUnplanned(needed)
 }
 
 // versionsOf is what a plan tells the build made for it: each member of
