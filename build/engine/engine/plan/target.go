@@ -83,6 +83,28 @@ func Pointed(actions []Action, entities []record.Located, targets, only []string
 	return out, nil
 }
 
+// Reached returns the actions targets point at, of any name and whether
+// or not a build runs them: what a run pointed at reaches. None at all
+// point at every action; a target that points at nothing points at none,
+// as Of refuses it.
+func Reached(actions []Action, entities []record.Located, targets []string) []Action {
+	if len(targets) == 0 {
+		return actions
+	}
+	var out []Action
+	seen := map[int]bool{}
+	for _, target := range targets {
+		at, _ := pointed(actions, entities, target)
+		for _, i := range at {
+			if !seen[i] {
+				seen[i] = true
+				out = append(out, actions[i])
+			}
+		}
+	}
+	return out
+}
+
 // asked reports whether a run asked for these names is asked for an
 // action: by its own name, or by its kind, the part of its name before
 // the first slash, so that whoever asks for "test" is given every piece

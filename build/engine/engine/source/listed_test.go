@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/frontseat-dev/frontseat/build/engine/engine/source"
+	"github.com/frontseat-dev/frontseat/build/engine/pattern"
 	"github.com/frontseat-dev/frontseat/testsupport/testmodule"
 )
 
@@ -15,7 +16,9 @@ import (
 // dot, and selects there only what a pattern names by its literal part:
 // ".yarn/patches/**" selects the patches, "**/*.patch" does not, and a
 // directory whose name begins with a dot beneath what is named is passed
-// over still. The plugin testkit (sdk/plugin-test) selects as a run does,
+// over still. What an action's source_all input selects is all of it,
+// at any depth, whether a part or a wildcard names it (".c*/*.json"),
+// but what is closed, and a source pattern after it excludes from it. The plugin testkit (sdk/plugin-test) selects as a run does,
 // by the same table (testdata/listed.json, its
 // `selects_as_a_run_lists_every_case_of_the_shared_table`), each case its
 // own control.
@@ -28,6 +31,7 @@ func TestARunSelectsBeneathADotDirectoryOnlyWhatAPatternNamesThere(t *testing.T)
 		Files []string `json:"files"`
 		Cases []struct {
 			Directory string   `json:"directory"`
+			All       []string `json:"all"`
 			Patterns  []string `json:"patterns"`
 			Selected  []string `json:"selected"`
 		} `json:"cases"`
@@ -46,7 +50,14 @@ func TestARunSelectsBeneathADotDirectoryOnlyWhatAPatternNamesThere(t *testing.T)
 		// A run of its own for each, so that what one case listed is no
 		// part of another's.
 		run := taken(t, source.Tree{Root: repository, Paths: map[string]string{"": "."}})
-		got, err := run.Within(t.Context(), "", c.Directory, c.Patterns)
+		// What an action's source_all inputs select, before its source
+		// inputs, which may exclude from them.
+		patterns := make([]string, 0, len(c.All)+len(c.Patterns))
+		for _, all := range c.All {
+			patterns = append(patterns, pattern.All(all))
+		}
+		patterns = append(patterns, c.Patterns...)
+		got, err := run.Within(t.Context(), "", c.Directory, patterns)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -54,10 +65,10 @@ func TestARunSelectsBeneathADotDirectoryOnlyWhatAPatternNamesThere(t *testing.T)
 			got = []string{}
 		}
 		if !slices.Equal(got, c.Selected) {
-			t.Errorf("%q beneath %q selects %q, the table says %q", c.Patterns, c.Directory, got, c.Selected)
+			t.Errorf("%q beneath %q selects %q, the table says %q", patterns, c.Directory, got, c.Selected)
 		}
 		if c.Directory == "" {
-			globbed, err := run.Glob(t.Context(), "", c.Patterns)
+			globbed, err := run.Glob(t.Context(), "", patterns)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -65,7 +76,7 @@ func TestARunSelectsBeneathADotDirectoryOnlyWhatAPatternNamesThere(t *testing.T)
 				globbed = []string{}
 			}
 			if !slices.Equal(globbed, c.Selected) {
-				t.Errorf("%q globs %q, the table says %q", c.Patterns, globbed, c.Selected)
+				t.Errorf("%q globs %q, the table says %q", patterns, globbed, c.Selected)
 			}
 		}
 	}

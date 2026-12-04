@@ -711,8 +711,11 @@ the change that fixes it.
   most; more fails the build by name. A Plan may declare further
   evaluations for four rounds; a fifth fails the build by name. The
   evaluations covering a project are given sorted by label. A failed
-  evaluation fails a build by name whatever it points at; a query lists
-  its project with why (`Project.failure`). A Plan's requirement of a
+  evaluation, or a producer of what is generated into its project that
+  failed before it, fails a build, a run or a release by name only where
+  what it selects reaches that project, through its actions or a
+  requirement; what else it selects is built as usual, and a query lists
+  the project with why (`Project.failure`). A Plan's requirement of a
   project of the same repository is held to what the worker saw the
   evaluation read. `--only evaluate` is refused as a name no action has.
   Held by: the specs of `build/engine/engine/evaluate/evaluations_test.go`
@@ -722,7 +725,11 @@ the change that fixes it.
   `TestAnEvaluationsFileLargerThanAPlanIsGivenIsNotBrought`,
   `TestAPlanMayDeclareFurtherEvaluationsForFourRounds`,
   `TestABuildEvaluatesEveryProjectWithAnEvaluation`,
-  `TestAnEvaluationThatFailsWhereABuildDoesNotPointFailsItByName`,
+  `TestAnEvaluationThatFailsFailsOnlyABuildThatReachesIt`,
+  `TestAnEvaluationThatFailedFailsOnlyWhatReachesItsProject`,
+  `TestAReleaseThatReachesAProjectThatCouldNotBePlannedIsRefusedByName`,
+  `TestABuildThatReachesNoProjectThatCouldNotBePlannedPassesAndOneThatRequiresItFailsNamingWhy`,
+  `TestAProgramThatReachesNoProjectThatCouldNotBePlannedRunsAndOneThatRequiresItIsRefused`,
   `TestABuildOfOnlyAnEvaluationIsRefusedAsNoActions`,
   `TestARunAndAReleaseWorkOnWhatAPlanDeclares` and the stack specs
   `TestAnEvaluationRunsOnAWorkerAtTheGridsRoot` and
@@ -1060,10 +1067,7 @@ the change that fixes it.
   `TestWhatADirectoryShipsForIsWhatTheNearestEntityAboveItSays` and the
   Go plugin's
   `served_plugin_packages_each_program_for_each_platform_it_ships_for`.
-  Not held: a Go program is found by what builds for Linux, so one
-  that does not build for a platform its entity names fails its
-  package, and the release, and one that builds for another system
-  alone is not packaged; each package compiles its module anew, and
+  Not held: each package compiles its module anew, and
   what that costs a release of this repository is not measured; no Go
   package was run on a grid; what a package left is listed for the
   entity that owns its action, and dropped where that entity is no

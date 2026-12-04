@@ -156,7 +156,7 @@ func list(ctx context.Context, at, directory string, watched bool) (*taken, erro
 	} else {
 		t.absent[IgnoreFile] = true
 	}
-	err = t.walk(ctx, root, ".", func(name string, as looked) {
+	err = t.walk(ctx, root, ".", false, func(name string, as looked) {
 		t.names = append(t.names, name)
 		t.listed[name] = as
 	}, t.links)
@@ -169,9 +169,11 @@ func list(ctx context.Context, at, directory string, watched bool) (*taken, erro
 // file it leads to where that is a file of the repository, and nothing
 // where it is not or where it is closed (taken.closed); neither a
 // directory whose name begins with a dot, from itself aside, nor what
-// the ignore file names, nor what is closed, is entered or listed. Each file is given to add with how it looked, and each link
+// the ignore file names, nor what is closed, is entered or listed;
+// where all, a directory whose name begins with a dot is entered as any
+// is (pattern.All). Each file is given to add with how it looked, and each link
 // followed is said in links where links is not nil (itself).
-func (t *taken) walk(ctx context.Context, root *os.Root, from string, add func(name string, as looked), links map[string]looked) error {
+func (t *taken) walk(ctx context.Context, root *os.Root, from string, all bool, add func(name string, as looked), links map[string]looked) error {
 	start := filepath.Join(t.directory, filepath.FromSlash(from))
 	return filepath.WalkDir(start, func(at string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -194,7 +196,7 @@ func (t *taken) walk(ctx context.Context, root *os.Root, from string, add func(n
 		if entry.IsDir() {
 			// Not entered: what is beneath is never looked at, as git
 			// never looks beneath a directory it ignores.
-			if at != start && (strings.HasPrefix(entry.Name(), ".") || t.ignores.ignored(name, true)) {
+			if at != start && (!all && strings.HasPrefix(entry.Name(), ".") || t.ignores.ignored(name, true)) {
 				return filepath.SkipDir
 			}
 			return ctx.Err()
@@ -249,7 +251,8 @@ type listing struct {
 // path that is not there, that is no directory nor file, or that is
 // reached through a link, holds nothing: the run reads by the names the
 // repository holds them by.
-func (t *taken) listAt(ctx context.Context, at string, watched bool) (*listing, error) {
+func (t *taken) listAt(ctx context.Context, place string, watched bool) (*listing, error) {
+	at, all := pattern.Place(place)
 	o := &listing{listed: map[string]looked{}}
 	if watched {
 		o.links = map[string]looked{}
@@ -274,7 +277,7 @@ func (t *taken) listAt(ctx context.Context, at string, watched bool) (*listing, 
 		}
 		return nil, err
 	}
-	err = t.walk(ctx, root, at, func(name string, as looked) {
+	err = t.walk(ctx, root, at, all, func(name string, as looked) {
 		o.names = append(o.names, name)
 		o.listed[name] = as
 	}, o.links)
@@ -474,8 +477,11 @@ func (s *Snapshot) passedOver(ctx context.Context, repository, directory string,
 		if err != nil {
 			return nil, fmt.Errorf("listing %s of the repository: %w", each, err)
 		}
+		// Beneath a place All's pattern opened, what no pattern of the
+		// listing's would reach is selected by All's alone.
+		_, all := pattern.Place(each)
 		for _, name := range o.names {
-			if pattern.Within(directory, name, patterns) {
+			if all && pattern.WithinAll(directory, name, patterns) || !all && pattern.Within(directory, name, patterns) {
 				out = append(out, name)
 			}
 		}

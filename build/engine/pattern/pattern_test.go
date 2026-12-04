@@ -48,3 +48,19 @@ func TestTheSpellingOfNoPatternsIsAnEmptyList(t *testing.T) {
 		t.Errorf("the spelling of a pattern it spells is %#v", got)
 	}
 }
+
+// What only the host carries of an action's source_all input is no
+// pattern a plugin writes: a plugin's glob that names it is read without
+// it, and lists nothing beneath a directory whose name begins with a dot
+// that way. The control is the same pattern as a plugin writes it.
+func TestAPluginWritesNoPatternOfEveryFile(t *testing.T) {
+	if got := Spelling([]string{All("**"), "**"}); len(got) != 1 || got[0] != "**" {
+		t.Errorf("a plugin's patterns are read as %q, want the one it can write", got)
+	}
+	if Valid(All("**")) {
+		t.Errorf("%q is taken for a pattern of an action's inputs", All("**"))
+	}
+	if !Valid("**") {
+		t.Error("the control: ** is no pattern")
+	}
+}

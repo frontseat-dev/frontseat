@@ -2,6 +2,7 @@
 mod actions;
 mod duration;
 mod inputs;
+mod listed;
 mod manifest;
 mod plugin;
 mod programs;
@@ -10,6 +11,10 @@ frontseat_plugin::serve!(plugin::GoPlugin);
 
 #[cfg(test)]
 mod composition_tests;
+#[cfg(test)]
+mod evaluated;
+#[cfg(test)]
+mod go_command_tests;
 
 #[cfg(test)]
 frontseat_plugin_test::readme_says_the_options!();

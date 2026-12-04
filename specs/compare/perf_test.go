@@ -71,6 +71,11 @@ var allowances = map[string]float64{
 // cases are the cases in the order they are built.
 var cases = []string{"the first build", "nothing changed", "a file nothing else needs changed", "a file its group needs changed"}
 
+// offline is what the grid's workers that reach no network add to its
+// platform, which frontseat's daemon sends every action that is no fetch
+// with (exec.Recorded): no worker serves the bare platform.
+var offline = map[string]string{"observe": "v1"}
+
 // bazelOnGrid is Bazel, as this repository pins it, building a workspace
 // on the local grid, its actions confined as frontseat's are. Before it
 // is timed its server is started, as frontseat's daemon is, and the
@@ -91,7 +96,7 @@ func bazelOnGrid(t *testing.T, shape testworkload.Shape, log *string) tool {
 	version := strings.TrimPrefix(strings.TrimSpace(output(t, t.TempDir(), nil, path, "--version")), "bazel ")
 	platform := testgrid.Platform()
 	dir := t.TempDir()
-	if err := testworkload.Bazel(dir, shape, version, &testworkload.Grid{Address: testgrid.Address(t), Platform: platform, Confined: testgrid.Confined(t)}); err != nil {
+	if err := testworkload.Bazel(dir, shape, version, &testworkload.Grid{Address: testgrid.Address(t), Platform: platform, Held: offline, Confined: testgrid.Confined(t)}); err != nil {
 		t.Fatal(err)
 	}
 	output(t, dir, nil, path, "mod", "deps")

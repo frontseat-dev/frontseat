@@ -160,7 +160,7 @@ func (a *Answers) askObserved(ctx context.Context, plugin *pluginhost.Plugin, vi
 // The request bytes, response bytes and reads are immutable. Only last changes,
 // under Answers.mu. Callers still receive their own decoded response to modify.
 func (a *Answers) answerObserved(ctx context.Context, plugin *pluginhost.Plugin, view repositoryView, method string, request, response proto.Message) (again bool, asked []byte, value *answer, err error) {
-	asked, err = proto.MarshalOptions{Deterministic: true}.Marshal(keyOf(request))
+	asked, err = askedOf(ctx, request)
 	if err != nil {
 		return false, nil, nil, err
 	}

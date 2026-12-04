@@ -2,6 +2,8 @@
  "files": [
   ".cargo/config",
   ".cargo/config.toml",
+  ".cfg/!x",
+  ".cfg/{a}.json",
   ".frontseat/external/other/x",
   ".frontseat/home/.config/y",
   ".git/config",
@@ -18,10 +20,13 @@
   "lib/.git",
   "lib/x.go",
   "package.json",
-  "pkg/.env"
+  "pkg/.env",
+  "static/.h/.deep/y",
+  "static/.well-known/x.json",
+  "static/a.txt"
  ],
  "cases": [
-  {"patterns": ["**"], "selected": [".npmrc", ".yarnrc.yml", "app/src/main.rs", "lib/x.go", "package.json", "pkg/.env"]},
+  {"patterns": ["**"], "selected": [".npmrc", ".yarnrc.yml", "app/src/main.rs", "lib/x.go", "package.json", "pkg/.env", "static/a.txt"]},
   {"patterns": [".yarn/patches/**"], "selected": [".yarn/patches/a.patch"]},
   {"patterns": [".yarn/**"], "selected": [".yarn/cache/c.zip", ".yarn/patches/a.patch"]},
   {"patterns": [".yarn/patches/.hidden/*.patch"], "selected": [".yarn/patches/.hidden/b.patch"]},
@@ -55,6 +60,16 @@
   {"patterns": [".FRONTSEAT/**"], "selected": []},
   {"patterns": ["lib/**"], "selected": ["lib/x.go"]},
   {"patterns": ["lib/.git"], "selected": []},
-  {"directory": "lib", "patterns": ["**"], "selected": ["lib/x.go"]}
+  {"directory": "lib", "patterns": ["**"], "selected": ["lib/x.go"]},
+  {"patterns": [".cfg/[!]x", "**"], "selected": [".npmrc", ".yarnrc.yml", "app/src/main.rs", "lib/x.go", "package.json", "pkg/.env", "static/a.txt"]},
+  {"patterns": [".cfg/{a}.json", "**"], "selected": [".cfg/!x", ".cfg/{a}.json", ".npmrc", ".yarnrc.yml", "app/src/main.rs", "lib/x.go", "package.json", "pkg/.env", "static/a.txt"]},
+  {"all": ["**"], "patterns": [], "selected": [".cargo/config", ".cargo/config.toml", ".cfg/!x", ".cfg/{a}.json", ".npmrc", ".yarn/cache/c.zip", ".yarn/patches/.hidden/b.patch", ".yarn/patches/a.patch", ".yarnrc.yml", "a/.b/.c/d", "a/.b/e", "app/.cargo/config.toml", "app/src/main.rs", "lib/x.go", "package.json", "pkg/.env", "static/.h/.deep/y", "static/.well-known/x.json", "static/a.txt"]},
+  {"all": ["**"], "patterns": ["!a/**", "!.yarn/**"], "selected": [".cargo/config", ".cargo/config.toml", ".cfg/!x", ".cfg/{a}.json", ".npmrc", ".yarnrc.yml", "app/.cargo/config.toml", "app/src/main.rs", "lib/x.go", "package.json", "pkg/.env", "static/.h/.deep/y", "static/.well-known/x.json", "static/a.txt"]},
+  {"all": [".c*/*.json"], "patterns": [], "selected": [".cfg/{a}.json"]},
+  {"all": ["static/**"], "patterns": [], "selected": ["static/.h/.deep/y", "static/.well-known/x.json", "static/a.txt"]},
+  {"all": ["static/*"], "patterns": [], "selected": ["static/a.txt"]},
+  {"directory": "a", "all": ["**"], "patterns": [], "selected": ["a/.b/.c/d", "a/.b/e"]},
+  {"all": [".git/**"], "patterns": [], "selected": []},
+  {"all": ["static/**"], "patterns": ["**"], "selected": [".npmrc", ".yarnrc.yml", "app/src/main.rs", "lib/x.go", "package.json", "pkg/.env", "static/.h/.deep/y", "static/.well-known/x.json", "static/a.txt"]}
  ]
 }

@@ -62,9 +62,9 @@ pub use wire::action::Kind as ActionKind;
 pub use wire::{
     Action, Analysis, BranchRequest, BranchResponse, Command, Coordinate, DependencyInput,
     Download, Edit, Entity, EntityDependencies, EntityRelation, Export, ExportRef, File,
-    GeneratedSource, Handoff, Input, InputSet, Origin, Output, OutputRef, Part, Project, Provision,
-    ReleaseCommit, ReportedExport, Requirement, ResultSource, TestReport, TestResult,
-    VersionReason, VersionRequest, VersionResponse,
+    GeneratedSource, HandedFiles, Handoff, Input, InputSet, Origin, Output, OutputRef, Part,
+    Project, Provision, ReleaseCommit, ReportedExport, Requirement, ResultSource, TestReport,
+    TestResult, VersionReason, VersionRequest, VersionResponse,
 };
 /// What a call is told beside its request, and what the calls answer as
 /// the host reads them: what a test of a plugin is answered
@@ -82,7 +82,7 @@ pub use wire::{
 };
 
 /// The plugin ABI this SDK speaks.
-pub const ABI: u32 = 32;
+pub const ABI: u32 = 33;
 
 mod actions;
 mod contract;

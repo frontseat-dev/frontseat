@@ -17,7 +17,7 @@ type leaving struct{ scripted }
 
 func (l leaving) Execute(ctx context.Context, action exec.Action) (exec.Result, error) {
 	result, err := l.scripted.Execute(ctx, action)
-	if err != nil || installs(action) {
+	if err != nil || installs(action) || listing(action) {
 		return result, err
 	}
 	for output := range result.Outputs {

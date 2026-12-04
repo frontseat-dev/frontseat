@@ -59,7 +59,9 @@ var address = regexp.MustCompile(`\{(?:host|(?:([a-z0-9][a-z0-9-]*)\.)?port\.(` 
 // whichever of the component's projects it is of; nothing else is. A
 // Resource that is not started is none of a test's: it is what
 // Backstage says of the component, and frontseat leaves it as it is.
-func services(out *Evaluation, services map[entity.Ref]config.Service) error {
+// A program of a project still to be planned (waits) waits for its Plan,
+// which declares it: the evaluation is assembled again then.
+func services(out *Evaluation, services map[entity.Ref]config.Service, waits func(plan.Reference) []string) error {
 	if len(services) == 0 {
 		return nil
 	}
@@ -68,7 +70,7 @@ func services(out *Evaluation, services map[entity.Ref]config.Service) error {
 	if err != nil {
 		return err
 	}
-	programs, err := servicePrograms(out, services)
+	programs, unplanned, err := servicePrograms(out, services, waits)
 	if err != nil {
 		return err
 	}
@@ -101,6 +103,12 @@ func services(out *Evaluation, services map[entity.Ref]config.Service) error {
 			given.TestNeeds = slices.Clone(action.Needs)
 			given.Programs = map[string]plan.Action{}
 			for _, service := range of.services {
+				if why := unplanned[service.ref]; why != "" {
+					if out.servicesUnplanned == nil {
+						out.servicesUnplanned = map[model.Label]string{}
+					}
+					out.servicesUnplanned[action.Label] = why
+				}
 				if program, found := programs[service.ref]; found {
 					given.Programs[service.name] = program
 					for _, need := range program.Needs {
@@ -182,8 +190,12 @@ func serviceRelationships(nodes []catalog.Node, descriptors []catalog.Descriptor
 
 // servicePrograms selects declared programs before preparation. Runtime ownership
 // stays with the selecting entity, including when a Resource selects a program.
-func servicePrograms(out *Evaluation, services map[entity.Ref]config.Service) (map[entity.Ref]plan.Action, error) {
+// One of a project whose Plan is still to be made (waits) is selected once
+// it is planned; one of a project that could not be planned is none, and
+// is said, by the service, with why.
+func servicePrograms(out *Evaluation, services map[entity.Ref]config.Service, waits func(plan.Reference) []string) (map[entity.Ref]plan.Action, map[entity.Ref]string, error) {
 	programs := map[entity.Ref]plan.Action{}
+	unplanned := map[entity.Ref]string{}
 	byLabel := map[string]plan.Action{}
 	for _, action := range out.Actions {
 		byLabel[action.Label.String()] = action
@@ -203,7 +215,7 @@ func servicePrograms(out *Evaluation, services map[entity.Ref]config.Service) (m
 		l := services[ref]
 		for _, api := range slices.Sorted(maps.Keys(l.Said.GetApis())) {
 			if ref.Kind != "component" || !provided[ref][api] {
-				return nil, l.Mistake(fmt.Errorf("%s maps API %s, which it does not provide", ref, api))
+				return nil, nil, l.Mistake(fmt.Errorf("%s maps API %s, which it does not provide", ref, api))
 			}
 		}
 		if l.Program == "" {
@@ -211,19 +223,25 @@ func servicePrograms(out *Evaluation, services map[entity.Ref]config.Service) (m
 		}
 		selected, err := model.ParseReference(l.Repository, l.Directory, l.Program)
 		if err != nil {
-			return nil, l.Mistake(err)
+			return nil, nil, l.Mistake(err)
 		}
 		program, found := byLabel["//"+selected.Path+":"+selected.Rest]
+		if reference := (plan.Reference{Reference: selected}); !found && len(waits(reference)) > 0 {
+			if why := failureAt(out.Projects, reference); why != "" {
+				unplanned[ref] = why
+			}
+			continue
+		}
 		if !found || !program.IsProgram() {
-			return nil, l.Mistake(fmt.Errorf("%s names no program action", l.Program))
+			return nil, nil, l.Mistake(fmt.Errorf("%s names no program action", l.Program))
 		}
 		owner, owned := graph.Owner(out.Entities, program.Label.Path)
 		if !owned || owner.Ref.Kind != "component" || (ref.Kind == "component" && owner.Ref != ref) {
-			return nil, l.Mistake(fmt.Errorf("%s selects a program it does not own", ref))
+			return nil, nil, l.Mistake(fmt.Errorf("%s selects a program it does not own", ref))
 		}
 		programs[ref] = program
 	}
-	return programs, nil
+	return programs, unplanned, nil
 }
 
 // besideOf derives one independent network for every service and grants only

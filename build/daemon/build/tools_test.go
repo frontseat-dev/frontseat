@@ -167,3 +167,74 @@ func TestARunStartsOverNoMoreThanOnce(t *testing.T) {
 		t.Errorf("the run ended %s, its lint %s (%s); want the run not to succeed and the lint in error for what the grid let go", run.GetExitCode(), lint.GetOutcome(), lint.GetMessage())
 	}
 }
+
+// forgetting is a grid that installs a tool anew each time it is asked,
+// as a tree of its own, and lets go of the first once an evaluation has
+// been handed it: whatever is handed that tree after is refused, as the
+// grid refuses what it no longer keeps.
+type forgetting struct {
+	scripted
+
+	mu        sync.Mutex
+	installed int
+	let       string
+}
+
+func (f *forgetting) Execute(ctx context.Context, action exec.Action) (exec.Result, error) {
+	if strings.HasPrefix(action.Label, "mise install ") {
+		f.mu.Lock()
+		f.installed++
+		tree := exec.Digest{Hash: fmt.Sprintf("%064d", f.installed), Size: 1}
+		f.mu.Unlock()
+		outputs := map[string]exec.Held{}
+		for _, output := range action.Outputs {
+			outputs[output] = exec.Held{Digest: tree, Directory: true}
+		}
+		return exec.Result{Outputs: outputs}, nil
+	}
+	first := fmt.Sprintf("%064d", 1)
+	f.mu.Lock()
+	handed := false
+	for _, held := range action.Held {
+		handed = handed || held.Digest.Hash == first
+	}
+	if handed && f.let == "" && listing(action) {
+		f.let = first
+	}
+	gone := handed && f.let == first
+	f.mu.Unlock()
+	if gone {
+		return exec.Result{}, fmt.Errorf("the grid: its tools: %w", exec.ErrNotKept)
+	}
+	return f.scripted.Execute(ctx, action)
+}
+
+// What a build's evaluations found the grid let go of, its actions are
+// not handed: the evaluations start over and ask the grid again where the
+// tool is, and the actions after them hold that answer, and so do not
+// start over themselves. The control is the same grid letting go of
+// nothing, where the tool is installed once for the whole build.
+func TestWhatABuildsEvaluationsFoundTheGridLetGoOfItsActionsAreNotHanded(t *testing.T) {
+	for name, lets := range map[string]bool{"let go": true, "the control: kept": false} {
+		t.Run(name, func(t *testing.T) {
+			grid := &forgetting{}
+			if !lets {
+				grid.let = "nothing"
+			}
+			c := serve(t, grid, oneModule(t), true)
+			run := succeeded(t, c, create(t, c.builds))
+			if over, _ := startedOver(t, c, run.GetId()); len(over) != 0 {
+				t.Errorf("the build's actions started over %v; want them handed where the tool is now", over)
+			}
+			want := 1
+			if lets {
+				want = 2
+			}
+			grid.mu.Lock()
+			defer grid.mu.Unlock()
+			if grid.installed != want {
+				t.Errorf("the tool was installed %d times, want %d", grid.installed, want)
+			}
+		})
+	}
+}

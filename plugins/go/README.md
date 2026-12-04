@@ -4,9 +4,12 @@ It builds Go modules: it finds a module wherever a `go.mod` is, declares
 the go command's actions for it (fetch, lint, format, compile, test, and
 a program to run for each `package main`), arranges the modules it was
 handed as a Go workspace, and reads what its checks found from what they
-printed. One Rust crate produces one wasm module. It serves Describe,
-Analyze, Arrange and Report; the rest of the contract it answers
-`UNIMPLEMENTED`.
+printed. What a module is made of (which files are built and embedded,
+which packages have tests, which are programs and what they are named)
+is the go command's to say: the plugin asks it (`go list`) and plans
+from its answer. One Rust crate produces one wasm module. It serves
+Describe, Analyze, Plan, Arrange and Report; the rest of the contract it
+answers `UNIMPLEMENTED`.
 
 It is the largest plugin, not the place to start writing one: the small
 example is `sdk/plugin/examples/make.rs`, and how a plugin is written,
@@ -19,10 +22,12 @@ built, enabled and tested is in `sdk/plugin/README.md`.
 | `src/lib.rs` | Private module declarations and SDK `serve!` registration |
 | `src/plugin.rs` | Composition of the plugin methods; `arrange` writes the `go.work` bytes for inferred local dependencies |
 | `src/manifest.rs` | `go.mod`, dependency origins, and archive/metadata entries from `go.sum` |
-| `src/inputs.rs` | Named source sets, embedded assets and test-data selection |
+| `src/inputs.rs` | Named source sets: what the go command is asked of, what a module is linted, compiled and tested from, and what a module that requires it is given |
+| `src/listed.rs` | The evaluations of a module (`go list`, offline, for each platform) and the reading of what they printed |
 | `src/actions.rs` | Go fetch, metadata, lint, format, compile and test actions, a test for each package that has any, run with a program built apart; the format check's fix; profile choices; the findings `report` reads |
-| `src/programs.rs` | Which directories are programs, read as go/build reads them and held to the go command by a differential test, and the action that runs each |
+| `src/programs.rs` | The name of a package's test program, which programs are offered, and the action that runs each |
 | `src/composition_tests.rs` | Native tests through the registered `served()` plugin |
+| `src/go_command_tests.rs`, `src/evaluated.rs` | What is planned, held to the go command by a differential run with hard files: each evaluation run with the go command, and each action given only its inputs |
 | `testdata/` | Independent valid and malformed ecosystem fixtures |
 
 `plugin.rs` composes the other modules. They use contract types and repository
@@ -60,7 +65,8 @@ encoding do not belong in a plugin.
 | Method | Go behavior | Error/control |
 |---|---|---|
 | Describe | Names the plugin, interests, `test-timeout`, `test-shards`, `tags` and `version` options | Shared SDK refuses incompatible ABI; method reads no source |
-| Analyze | Finds a module, provides/requires coordinates with origins, named inputs and complete actions | Absent manifest yields no project; a malformed go.mod or go.sum is refused `invalid-manifest`, and a `replace` or a directive it does not read `directive-not-served` (`UNIMPLEMENTED`), each with its path, line and help |
+| Analyze | Finds a module, provides/requires coordinates with origins and named inputs; declares its fetches and its evaluations, `go list -e -find` for each worker's platform (`linux/amd64`, `linux/arm64`) and, for production, each platform it ships for, each given all of the module but what is nested in it, beneath every directory whose name begins with a dot too (`source_all`), and what is generated into it, its producer run first. It reads no Go file | Absent manifest yields no project; a malformed go.mod or go.sum is refused `invalid-manifest`, and a `replace` or a directive it does not read `directive-not-served` (`UNIMPLEMENTED`), each with its path, line and help |
+| Plan | Declares lint, format, compile, the test programs and tests, the packages and the programs to run from what the evaluations printed: what a package embeds is given by name; where a package's tests embed files, a further evaluation (`evaluate/tests/<os>-<arch>`, `go list -e -test`) says which. It keeps what Analyze said the module provides, what it compiles less its tests, and requires, and hands beside it, by name, what its packages embed (`KeepInterface.files`), so a module that requires it is handed those and nothing else of it. | What is printed otherwise than an evaluation writes is refused (`unread-evaluation`); a pattern that matches nothing fails as the go command fails it |
 | Arrange | Writes a workspace using the pinned Go version and replacements for handed modules | Missing tool pin (`unpinned-tool`) or invalid handover is refused; valid calls work afterwards |
 | Report | Reads `go vet`'s `path:line[:col]: message` lines and `gofmt -l`'s files into findings | A line that names no file beneath the module is no finding |
 
@@ -89,13 +95,14 @@ unless its Component's catalog file names it (`spec.frontseat.test.inputs`,
 relative to it, or from the repository's root written `/…`). A directory with tests is handed to the
 go command as a pattern where no package this reading sees is beneath it,
 so one it has nothing to build of is passed by, and outright where
-packages are beneath it, so that it never reaches one analysis does not
-see (generated source); what could write two test programs of one name is
+packages are beneath it, so that it never reaches one its evaluation was
+not shown (generated source); what could write two test programs of one name is
 built by an action each (`compile-tests/1`). A module with
 no test file has no test action. Which packages have tests on a worker is
-the go command's to say there: a test whose program it did not build, as
-for tests of another system or behind a tag nobody gave, is not run and
-ends idle. Refused by name: a directory with test files whose name the go
+the go command's to say there: a test program it builds on every worker
+is one `compile-tests` must leave, and its test always runs; one it
+builds on some alone may be left, and a test whose program was not left
+is not run and ends idle. Refused by name: a directory with test files whose name the go
 command would refuse too. Every test program is started with
 `test-timeout`, a length of time as the go command writes one (`90s`,
 `1h30m`; `0` is no limit): one it would not read, or less than nothing, is
@@ -112,11 +119,10 @@ production profile, an action `package/<program>-<os>-<arch>` for each
 program and platform, the go command building that program for that
 system (`GOOS`, `GOARCH`), which leaves `_package/<program>-<os>-<arch>`:
 an artifact of a release. Without cgo, a program is made for any system
-from any worker. Not served: which directories hold a program is read
-for Linux, as for everything else of a module, so a program that has no
-files for a platform its entity names fails its package, and one that
-has files for another system alone is not packaged; `.exe` is not added
-for Windows; each package compiles the module anew.
+from any worker. A program is packaged for each platform the go command
+says it is one on (the module's evaluation for that platform), and for
+no other. Not served: `.exe` is not added for Windows; each package
+compiles the module anew.
 
 A module's programs say the version they were released at where the
 `version` option names the variables that hold it, each

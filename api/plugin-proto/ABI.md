@@ -21,7 +21,7 @@ or host imports of its own.
 
 | Function | Signature | What it does |
 |---|---|---|
-| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 32. |
+| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 33. |
 | `frontseat_alloc` | `(size: i32) -> i32` | Returns the address of `size` bytes the host may write to. |
 | `frontseat_free` | `(ptr: i32, size: i32)` | Gives back what `frontseat_alloc` returned. |
 | `frontseat_call` | `(ptr: i32, size: i32) -> i64` | Takes a serialized `Call`, returns a serialized `Reply`. |
@@ -126,7 +126,13 @@ kept by all it is given. Where only a
 project's own tool can say what the project is made of (MSBuild, Maven,
 `go list`, `cargo metadata`),
 `Analyze` declares an evaluation (`Action.evaluate`), observed as every
-such action is, which may cover other projects of the plugin's
+such action is, given the whole repository or, where its tool reads
+nothing above its project, its project's own directory: `**` of the
+project, less each project of the plugin nested in it, which a pattern
+after every one that may select beneath it leaves out whole
+(`!<directory>/**`); one that reaches above its project, or may be given
+a file of a project of its plugin nested in its own, is refused by name.
+It may cover other projects of the plugin's
 (`Evaluate.covers`, a Maven reactor) and leaves one file for each
 project it covers. What it says of its own project is its result
 (`Evaluate.result`): a file it leaves, or its standard output, byte for
@@ -155,8 +161,10 @@ none of which is taken. An answer that says neither is refused, and a
 Plan never adds to `Analyze`'s interface. It finds no project and no
 entity. Whatever needs the graph (a build, a run, a release's plan, a
 query) evaluates every project with an evaluation, as Nx computes its
-whole project graph: an evaluation that fails fails a build, naming its
-project, and a query lists the project with why. An action's arguments
+whole project graph: an evaluation that fails fails a build, a run or a
+release, naming its project, only where what it selects reaches that
+project, through its actions or a requirement; what else it selects is
+planned and built as usual, and a query lists the project with why. An action's arguments
 name the fixed root plainly where its tool needs it.
 
 The shared SDK encodes each failure with `google.rpc.ErrorInfo` and
@@ -310,13 +318,37 @@ the owning module and downstream source consumers. A copy of generated files
 the checkout already holds is kept in step with what the worker generated, and
 `build --fix` writes it there; a checkout that holds no copy is never given one.
 
+An evaluation is given generated source as any action is: where an input set it
+reads accepts it, the producer runs before the workspace is planned, and the
+evaluation reads what it generated, never the checkout's copy. The producer's
+action is one its Analyze declared and reads no generated file and nothing
+handed; one that does not, or whose project awaits the plan of the project it
+generates into, is refused by name.
+
+A Plan may hand more of a project's files with a provision: one that replaces
+the project's interface says them in the provision (`Provision.files`), and one
+that keeps it says them beside the provision of their coordinate
+(`KeepInterface.files`), so that nothing Analyze said is said again. Each is a
+file of the project named plainly, as its tool named it, so that what a
+dependent reads beneath a directory whose name begins with a dot is handed by
+name. Analyze's provisions name none, and a Keep that hands files with a
+coordinate the project does not provide is refused by name. One that
+is no file of the project, nor generated into it, or that is of a project
+nested in it, is refused by name.
+
 ## What an action reads
 
 `Action.inputs` is the one list of what an
 action reads, encoded as `Input` messages with an explicit `kind`:
 
 - `source`: a project-relative source glob, including exclusions. No reference
-  prefixes are interpreted within it.
+  prefixes are interpreted within it. Beneath a directory whose name begins
+  with a dot it selects only where its literal part names that directory.
+- `source_all`: a source glob that selects what is beneath directories whose
+  names begin with a dot too, at any depth, whether a part names the directory
+  or a wildcard matches it (`all:static` takes `static/.well-known/x`,
+  `.c*/a.json` takes `.cfg/a.json`); never `.git`, `.frontseat` or what the
+  ignore file names. It takes no exclusion.
 - `input_set`: a named set, expanded with its generated-source acceptance scopes.
 - `output`: a declared output, or an action for all its outputs, of this plugin's
   project. The name has no leading colon. Missing, ambiguous and outputless
@@ -331,7 +363,7 @@ action reads, encoded as `Input` messages with an explicit `kind`:
   name and the export's (`ExportRef`): what the export holds, at its paths.
 
 An input without a supported kind is refused. Input sets may contain only
-source and nested-set variants. Repeated transitive handoffs are included once;
+`source`, `source_all` and nested-set variants. Repeated transitive handoffs are included once;
 conflicting placements are refused. Arrangement groups use the actual handed
 coordinates and placements, not just a common destination template.
 

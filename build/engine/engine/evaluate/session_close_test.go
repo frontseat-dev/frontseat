@@ -203,7 +203,7 @@ func TestRetainedSessionSuppliedEntitiesAndProviderErrorsMatchFresh(t *testing.T
 	for i, variant := range variants {
 		entities = slices.Clone(variant)
 		got, gotErr := s.Facts(t.Context())
-		want, wantErr := Evaluate(t.Context(), retainedTake(t, &source.Keeper{}, root), plugins, &Answers{}, typev1.Profile_PROFILE_DEVELOPMENT, slices.Clone(variant))
+		want, wantErr := goPlanned(t.Context(), retainedTake(t, &source.Keeper{}, root), plugins, &Answers{}, typev1.Profile_PROFILE_DEVELOPMENT, slices.Clone(variant))
 		if (gotErr == nil) != (wantErr == nil) || gotErr != nil && gotErr.Error() != wantErr.Error() {
 			t.Fatalf("variant %d: retained=%v fresh=%v", i, gotErr, wantErr)
 		}

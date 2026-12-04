@@ -394,31 +394,34 @@ func TestAReleasePlansFromWhatAPlanDeclares(t *testing.T) {
 }
 
 // Whatever needs the graph evaluates every project with an evaluation,
-// as Nx computes its whole project graph: a build pointed at the app
-// fails where the evaluation of a project nothing it builds needs fails,
-// naming that project and why; and a query lists that project with why,
-// and the app as usual. The control is the same workspace whose
-// evaluations all pass, built.
-func TestAnEvaluationThatFailsWhereABuildDoesNotPointFailsItByName(t *testing.T) {
+// as Nx computes its whole project graph: a build pointed at the app,
+// which reaches no project whose evaluation failed, is built as usual;
+// one pointed at that project fails, naming it and why; and a query
+// lists that project with why, and the app as usual. The control is the
+// same workspace whose evaluations all pass, where both builds pass.
+func TestAnEvaluationThatFailsFailsOnlyABuildThatReachesIt(t *testing.T) {
 	files := map[string]string{
 		"app/evaluating.txt":    "build first.txt\n",
 		"app/first.txt":         "first\n",
 		"broken/evaluating.txt": "build broken.txt\n",
 		"broken/broken.txt":     "broken\n",
 	}
-	for name, broken := range map[string]string{"a broken project the build does not point at": "broken", "the control: none broken": ""} {
+	for name, broken := range map[string]string{"a broken project the app does not reach": "broken", "the control: none broken": ""} {
 		t.Run(name, func(t *testing.T) {
 			grid := &evaluatingGrid{broken: broken}
 			daemon := evaluatingCheckout(t, files, false, grid)
-			ended := builtOf(t, daemon, "app/")
+			if ended := builtOf(t, daemon, "app/"); ended.GetExitCode() != exitSuccess {
+				t.Errorf("the build of the app ended %s: %s; want it built as usual", ended.GetExitCode(), ended.GetFailure())
+			}
+			reaching := builtOf(t, daemon, "broken/")
 			if broken == "" {
-				if ended.GetExitCode() != exitSuccess {
-					t.Errorf("the control: the build ended %s: %s", ended.GetExitCode(), ended.GetFailure())
+				if reaching.GetExitCode() != exitSuccess {
+					t.Errorf("the control: the build ended %s: %s", reaching.GetExitCode(), reaching.GetFailure())
 				}
 				return
 			}
-			if ended.GetExitCode() != exitBuildFailure || !strings.Contains(ended.GetFailure(), "broken") || !strings.Contains(ended.GetFailure(), "MSB4025") {
-				t.Errorf("the build ended %s: %q; want it failed naming broken and why", ended.GetExitCode(), ended.GetFailure())
+			if reaching.GetExitCode() != exitBuildFailure || !strings.Contains(reaching.GetFailure(), "broken") || !strings.Contains(reaching.GetFailure(), "MSB4025") {
+				t.Errorf("the build of broken ended %s: %q; want it failed naming broken and why", reaching.GetExitCode(), reaching.GetFailure())
 			}
 			listed, err := daemon.graph.ListProjects(t.Context(), &buildv1.ListProjectsRequest{})
 			if err != nil {

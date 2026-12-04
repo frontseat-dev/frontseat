@@ -106,21 +106,22 @@ func TestRetainedHintsLiteralNamesAndMissingHintInterface(t *testing.T) {
 	for _, mode := range []string{"all missed", "all dirty", "interface absent"} {
 		t.Run(mode, func(t *testing.T) {
 			root := retainedFixture(t, 2)
-			if err := os.Rename(filepath.Join(root, "m0000"), filepath.Join(root, "pkg[1]")); err != nil {
+			if err := os.Rename(filepath.Join(root, "m0001"), filepath.Join(root, "pkg[1]")); err != nil {
 				t.Fatal(err)
 			}
 			p, files := newRetainedEngine(), &source.Keeper{}
 			runner := hintsOrderRunner{engine: p, mode: mode}
 			profile := typev1.Profile_PROFILE_DEVELOPMENT
 			retainedOracle(t, runner, files, root, profile, nil)
-			retainedWrite(t, root, "pkg[1]/main.go", "package library\nfunc Exported() {}\n")
+			// What it requires is what its Analyze answers.
+			retainedWrite(t, root, "pkg[1]/go.mod", "module example.com/m0001\n\ngo 1.27\n")
 			retainedOracle(t, runner, files, root, profile, nil)
 			if p.evaluations != 2 {
 				t.Fatal("literal named project's change was hidden")
 			}
-			retainedWrite(t, root, "pkg[1]/go.mod", "module example.com/m0001\n\ngo 1.27\n")
-			retainedCompare(t, runner, files, root, profile, nil, true)
 			retainedWrite(t, root, "pkg[1]/go.mod", "module example.com/m0000\n\ngo 1.27\n")
+			retainedCompare(t, runner, files, root, profile, nil, true)
+			retainedWrite(t, root, "pkg[1]/go.mod", "module example.com/m0001\n\ngo 1.27\n")
 			retainedOracle(t, runner, files, root, profile, nil)
 		})
 	}

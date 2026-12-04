@@ -43,10 +43,11 @@ func TestAnswersAKeptEvaluationRestsOnAreNotLetGo(t *testing.T) {
 			}
 			retainedWrite(t, root, "m0003/go.mod", "module example.com/m0003\n\ngo 1.27\n// changed\n")
 			got := build()
-			if askedMeanwhile && got.Asked != 1 {
-				t.Errorf("after five hours of requests, one module changed had %d plugins asked again, want its one: %+v", got.Asked, got)
+			// Its Analyze, and its Plan.
+			if askedMeanwhile && got.Asked != 2 {
+				t.Errorf("after five hours of requests, one module changed had %d plugins asked again, want its two: %+v", got.Asked, got)
 			}
-			if !askedMeanwhile && got.Asked <= 1 {
+			if !askedMeanwhile && got.Asked <= 2 {
 				t.Errorf("answers nothing asked for in five hours were kept: %d asked again, of %d at first, so this test proves nothing", got.Asked, first.Asked)
 			}
 		})
@@ -103,7 +104,8 @@ func TestAWorkspaceOverTheLimitsAsksNoPluginAgain(t *testing.T) {
 			}
 			for i := range 8 {
 				retainedWrite(t, root, "m0003/go.mod", "module example.com/m0003\n\ngo 1.27\n// "+string(rune('a'+i))+"\n")
-				if got := build(); got.Asked != 1 {
+				// Its Analyze, and its Plan.
+				if got := build(); got.Asked != 2 {
 					t.Fatalf("one module changed had %d plugins asked: %+v", got.Asked, got)
 				}
 			}

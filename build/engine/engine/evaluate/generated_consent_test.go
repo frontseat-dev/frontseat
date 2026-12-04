@@ -58,7 +58,7 @@ func TestAGeneratedDestinationNeedsTheConsentOfItsComponent(t *testing.T) {
 	testforge.GeneratedElsewhere(t, r.root)
 	retainedWrite(t, r.root, "app/catalog-info.yaml", testforge.ConsentingComponent("app", ""))
 	evaluated := func(answers asking) (Evaluation, error) {
-		return evaluate(t.Context(), retainedTake(t, &source.Keeper{}, r.root), r.plugins, answers, typev1.Profile_PROFILE_DEVELOPMENT, nil, "")
+		return goPlanned(t.Context(), retainedTake(t, &source.Keeper{}, r.root), r.plugins, answers, typev1.Profile_PROFILE_DEVELOPMENT, nil)
 	}
 	consented, err := evaluated(&Answers{})
 	if err != nil {
@@ -156,5 +156,44 @@ func TestAClaimOfTheWholeRepositoryHoldsEveryNestedComponent(t *testing.T) {
 	nested.Entities = append(nested.Entities, record.Located{Ref: entity.New("", "", "server"), Root: "server"})
 	if err := consented(nested, nil); err == nil || !strings.Contains(err.Error(), "holds component:default/server at server") {
 		t.Fatalf("a claim of the whole repository over a nested Component: %v", err)
+	}
+}
+
+// A query of the whole graph lists a module whose evaluations failed with
+// why, though a generator writes into it: nothing of the module reads the
+// claim, which no Plan was made to declare, and the query answers the
+// rest. The control: a build of the whole of it is refused, naming what
+// the go command said.
+func TestAQueryListsAModuleWhoseEvaluationFailedThoughSourceIsGeneratedIntoIt(t *testing.T) {
+	r := newReadiness(t, t.TempDir(), "go", "buf", "backstage")
+	testforge.GeneratedElsewhere(t, r.root)
+	retainedWrite(t, r.root, "app/catalog-info.yaml", testforge.ConsentingComponent("app", ""))
+	for name, listing := range map[string]bool{"a query": true, "the control: a build": false} {
+		src := retainedTake(t, &source.Keeper{}, r.root)
+		out, err := evaluate(t.Context(), src, r.plugins, &Answers{}, typev1.Profile_PROFILE_DEVELOPMENT, nil, heldRoot)
+		if err != nil {
+			t.Fatalf("%s: refused before its projects were planned: %v", name, err)
+		}
+		grid := &goListing{failing: "lib"}
+		var universe []plan.Action
+		evaluator := func(ctx context.Context, evaluations []plan.Action) map[model.Label]Evaluated {
+			return grid.run(ctx, src, universe, evaluations)
+		}
+		_, err = plannedReads(t.Context(), src, r.plugins, &Answers{}, &out, evaluator, &universe)
+		if !listing {
+			if err == nil {
+				err = out.ReachesUnplanned(nil)
+			}
+			if err == nil || !strings.Contains(err.Error(), "errors parsing go.mod") {
+				t.Errorf("%s: %v, want the failure of lib's evaluation", name, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("%s: %v, want lib listed with why", name, err)
+		}
+		if why, _ := unplannedOf(out, "lib"); !strings.Contains(why, "errors parsing go.mod") {
+			t.Errorf("%s: unplanned %v, want lib listed with its evaluation's failure", name, out.Unplanned)
+		}
 	}
 }

@@ -40,6 +40,9 @@ func TestRetainedWorkspaceSharesGraphAnalysisAndValidatesChangedSource(t *testin
 	w.uniqueRetainedProgram()
 	equal := w.build(retainedCompileOnly)
 	spec.Expect(equal.retainedCompileResult().GetProvenance()).To(Equal(buildv1.Provenance_PROVENANCE_EXECUTED))
+	// Analyze answers as it did, so the evaluation is kept; the module's
+	// Plan reads its go.mod too, and asked again answers as it did, so
+	// its plan is kept.
 	equal.retainedStages(collector, true, true, true)
 
 	w.retainedModule("example.com/changed")

@@ -23,6 +23,44 @@ func IsReference(input string) bool {
 	return strings.HasPrefix(input, ":") || strings.HasPrefix(input, "//")
 }
 
+// allPrefix is how the host carries a pattern that selects beneath a
+// directory whose name begins with a dot too (Input.source_all) among
+// the source patterns it carries: written before the pattern, it is
+// nothing a pattern of the contract's language begins with, since
+// Spelled refuses a leading "/". Only All writes it.
+const allPrefix = "/all:"
+
+// All is a pattern, as an action's source_all input writes it, carried
+// among source patterns: it selects what the pattern selects, and its
+// place (Opened) is listed with every directory beneath it whose name
+// begins with a dot.
+func All(p string) string { return allPrefix + p }
+
+// IsAll returns the pattern All carried, and whether it was carried so;
+// any other pattern is itself.
+func IsAll(p string) (string, bool) {
+	if !strings.HasPrefix(p, allPrefix) {
+		return p, false
+	}
+	return p[len(allPrefix):], true
+}
+
+// Escaped is a path written as a pattern that selects it alone: each
+// character that stands for more than itself escaped.
+func Escaped(at string) string {
+	if !strings.ContainsAny(at, `*?[]{}\!`) {
+		return at
+	}
+	var b strings.Builder
+	for _, c := range at {
+		if strings.ContainsRune(`*?[]{}\!`, c) {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(c)
+	}
+	return b.String()
+}
+
 // Local reports whether a path stays where it is relative to: it is
 // there, it is no full path, and no step of it leads up and out.
 func Local(at string) bool {
@@ -108,12 +146,44 @@ func Spelling(patterns []string) []string {
 func Select(patterns []string, p string) bool {
 	keep := false
 	for _, pattern := range patterns {
+		pattern, _ = IsAll(pattern)
 		negated := strings.HasPrefix(pattern, "!")
 		if matched, err := doublestar.Match(strings.TrimPrefix(pattern, "!"), p); err == nil && matched {
 			keep = !negated
 		}
 	}
 	return keep
+}
+
+// SelectAll reports whether patterns select a path beneath a directory
+// whose name begins with a dot that no pattern names but by a wildcard
+// or within a place All listed: as Select does, of the patterns All
+// carried and those that exclude, the rest selecting nothing there.
+func SelectAll(patterns []string, p string) bool {
+	keep := false
+	for _, pattern := range patterns {
+		inner, all := IsAll(pattern)
+		negated := strings.HasPrefix(inner, "!")
+		if !all && !negated {
+			continue
+		}
+		if matched, err := doublestar.Match(strings.TrimPrefix(inner, "!"), p); err == nil && matched {
+			keep = !negated
+		}
+	}
+	return keep
+}
+
+// WithinAll is Within, as SelectAll selects.
+func WithinAll(directory, file string, patterns []string) bool {
+	if directory = path.Clean(directory); directory != "." {
+		var inside bool
+		file, inside = strings.CutPrefix(file, directory+"/")
+		if !inside {
+			return false
+		}
+	}
+	return SelectAll(patterns, file)
 }
 
 // Selection intersects nested input-set scopes. A generated file must match
@@ -181,6 +251,7 @@ func Within(directory, file string, patterns []string) bool {
 func Under(patterns []string) (directories []string, anywhere bool) {
 	seen := map[string]bool{}
 	for _, pattern := range patterns {
+		pattern, _ = IsAll(pattern)
 		if strings.HasPrefix(pattern, "!") {
 			continue
 		}
@@ -208,27 +279,40 @@ func Under(patterns []string) (directories []string, anywhere bool) {
 // A pattern with no such character names one path, and is the whole of
 // it; one with such a character in its first part names nothing, "".
 func Literal(p string) string {
-	written := make([]byte, 0, len(p))
-	slash := -1
+	written, slash, plain := literalOf(p)
+	switch {
+	case plain:
+		return written
+	case slash < 0:
+		return ""
+	}
+	return written[:slash]
+}
+
+// literalOf is what a pattern names before its first character that
+// stands for more than itself, with what is escaped written as itself,
+// where the last "/" of that is (-1 where there is none), and whether
+// there is no such character, so that it names one path, the whole of
+// what was written.
+func literalOf(p string) (written string, slash int, plain bool) {
+	out := make([]byte, 0, len(p))
+	slash = -1
 	for i := 0; i < len(p); i++ {
 		switch c := p[i]; c {
 		case '\\':
 			if i+1 < len(p) {
 				i++
-				written = append(written, p[i])
+				out = append(out, p[i])
 			}
 			continue
 		case '*', '?', '[', '{':
-			if slash < 0 {
-				return ""
-			}
-			return string(written[:slash])
+			return string(out), slash, false
 		case '/':
-			slash = len(written)
+			slash = len(out)
 		}
-		written = append(written, p[i])
+		out = append(out, p[i])
 	}
-	return string(written)
+	return string(out), slash, true
 }
 
 // Hidden reports whether a path has a part whose name begins with a dot
@@ -274,26 +358,45 @@ func Closed(at string) bool {
 // whose name begins with a dot is passed over still.
 // "**/.cargo/config.toml" names nothing literally, and opens nothing. A
 // pattern that excludes opens nothing.
+//
+// A pattern All carried opens its literal part, from the directory,
+// whatever it is named, and is said as All says it (Place): what is
+// beneath it is listed with every directory whose name begins with a
+// dot, at any depth, so that ".c*/a.json" and "static" (of "all:static")
+// select there what the go command embeds.
 func Opened(directory string, patterns []string) []string {
 	asked := Hidden(directory)
 	for _, p := range patterns {
-		asked = asked || !strings.HasPrefix(p, "!") && dotted(p)
+		_, all := IsAll(p)
+		asked = asked || all || !strings.HasPrefix(p, "!") && dotted(p)
 	}
 	if !asked {
 		return nil
 	}
 	var out []string
 	for _, p := range patterns {
-		if strings.HasPrefix(p, "!") || !Spelled(p) {
+		inner, all := IsAll(p)
+		if strings.HasPrefix(inner, "!") || !Spelled(inner) {
 			continue
 		}
-		if at := path.Join(directory, Literal(p)); Local(at) && Hidden(at) && !Closed(at) {
+		// The repository's root, however it was written ("" or ".").
+		at := path.Clean(path.Join(directory, Literal(inner)))
+		switch {
+		case Closed(at) || at != "." && !Local(at):
+		case all:
+			out = append(out, All(at))
+		case Hidden(at):
 			out = append(out, at)
 		}
 	}
 	sort.Strings(out)
 	return slices.Compact(out)
 }
+
+// Place returns a path Opened returned, and whether it is one All's
+// pattern opened: listed with every directory beneath it whose name
+// begins with a dot.
+func Place(at string) (string, bool) { return IsAll(at) }
 
 // dotted reports whether a pattern may name a part that begins with a
 // dot, written as itself or escaped (".yarn", "\\.yarn"): what Opened
@@ -305,18 +408,71 @@ func dotted(p string) bool {
 
 // Reaches reports whether what a run lists of a place it opened
 // (Opened) holds a path: the place itself, what is beneath it with no
-// directory whose name begins with a dot between, or, where the path is
-// a directory, one that holds the place.
+// directory whose name begins with a dot between (with any, where All's
+// pattern opened it, but what is Closed), or, where the path is a
+// directory, one that holds the place.
 func Reaches(at, name string, isDir bool) bool {
+	at, all := Place(at)
 	if name == at || isDir && strings.HasPrefix(at, name+"/") {
 		return true
 	}
 	rest, beneath := strings.CutPrefix(name, at+"/")
+	if at == "." {
+		rest, beneath = name, true
+	}
 	if !beneath {
 		return false
+	}
+	if all {
+		return !Closed(rest)
 	}
 	if isDir {
 		return !Hidden(rest)
 	}
 	return !Hidden(path.Dir(rest))
+}
+
+// Excludes reports whether patterns select nothing beneath a directory
+// (relative to where they are written), whatever it comes to hold: the
+// last of them that may select a path beneath it leaves out the whole of
+// it or of a directory above it ("!inner/**"), or none may select one.
+// A pattern that is not Spelled selects nothing and decides nothing.
+func Excludes(patterns []string, directory string) bool {
+	for i := len(patterns) - 1; i >= 0; i-- {
+		inner, _ := IsAll(patterns[i])
+		p, excluding := strings.CutPrefix(inner, "!")
+		if !Spelled(p) {
+			continue
+		}
+		if excluding {
+			if above, whole := strings.CutSuffix(p, "/**"); whole {
+				if at, _, plain := literalOf(above); plain && (directory == at || strings.HasPrefix(directory, at+"/")) {
+					return true
+				}
+			}
+			continue
+		}
+		if mayReach(p, directory) {
+			return false
+		}
+	}
+	return true
+}
+
+// mayReach reports whether a Spelled pattern may match a path beneath a
+// directory: one that begins with the directory's parts and has one more
+// at least. Each part of the pattern is matched with the part of the
+// directory it would meet, as doublestar matches it; "**" meets any.
+func mayReach(p, directory string) bool {
+	parts, at := strings.Split(p, "/"), strings.Split(directory, "/")
+	for i, part := range parts {
+		switch {
+		case part == "**", i >= len(at):
+			return true
+		}
+		if matched, err := doublestar.Match(part, at[i]); err != nil || !matched {
+			return false
+		}
+	}
+	return false
 }

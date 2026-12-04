@@ -46,11 +46,15 @@ func TestRetainedBuildReportsOnlyThisOperationsWork(t *testing.T) {
 		t.Fatalf("unchanged operation: %+v", second.Work)
 	}
 	retainedWrite(t, root, "m0000/go.mod", "module example.com/m0000\n\ngo 1.27\n// equivalent answer\n")
+	// Analyze of m0000 answers as it did, and so does the Plan of
+	// m0000, which reads its go.mod too, asked again: what was planned
+	// is kept.
 	equal := build()
-	if equal.Work != (Work{Asked: 1, Retained: true, PlanRetained: true}) {
+	if equal.Work != (Work{Asked: 2, Retained: true, PlanRetained: true}) {
 		t.Fatalf("equal changed answer: %+v", equal.Work)
 	}
-	retainedWrite(t, root, "m0000/main_test.go", "package main\nimport \"testing\"\nfunc TestNew(t *testing.T) {}\n")
+	// What m0001 requires is what its Analyze answers.
+	retainedWrite(t, root, "m0001/go.mod", "module example.com/m0001\n\ngo 1.27\n")
 	changed := build()
 	if changed.Work.Asked == 0 || changed.Work.Retained || changed.Work.PlanRetained {
 		t.Fatalf("changed answer: %+v", changed.Work)

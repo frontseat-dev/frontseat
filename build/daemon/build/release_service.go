@@ -37,6 +37,9 @@ func (s *releaseService) PlanRelease(ctx context.Context, request *buildv1.PlanR
 		return nil, err
 	}
 	plan, err := release.Plan(ctx, releasing(evaluated), strategies(s.graph.builds.plugins), s.graph.builds.workspace, request)
+	if err == nil {
+		err = reachesUnplanned(evaluated, plan)
+	}
 	if err != nil {
 		return nil, releaseFailure(err)
 	}

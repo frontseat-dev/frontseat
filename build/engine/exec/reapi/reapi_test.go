@@ -33,7 +33,7 @@ type confining struct{ *reapi.Grid }
 
 // confined is an action's command as the daemon writes it.
 func confined(action exec.Action) exec.Action {
-	spec, err := confine.Encode(confine.Spec{Home: ".frontseat/home", Temporary: ".frontseat/tmp"})
+	spec, err := confine.Encode(confine.Spec{Home: ".frontseat/home", Temporary: ".frontseat/tmp", Root: exec.HeldRoot})
 	if err != nil {
 		panic(err)
 	}
@@ -82,7 +82,7 @@ func shell(dir, script string) exec.Action {
 		Root:      dir,
 		Inputs:    []string{"."},
 		Arguments: []string{"/bin/sh", "-c", script},
-		Platform:  testgrid.Platform(),
+		Platform:  exec.Recorded(testgrid.Platform()),
 	}
 }
 

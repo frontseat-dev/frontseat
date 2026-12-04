@@ -60,18 +60,23 @@ func TestARunIsOneTraceOfWhatItDid(t *testing.T) {
 			spans = append(spans, span)
 		}
 	}
-	// One module: its files are listed once, the plugin is asked for it
-	// once and, once each of its two checks has ended, what the check
-	// found; its three actions are each staged and run. The tool the
-	// actions name is fetched once (what confines them is the worker's
-	// own); and mise is asked once what it puts in their environment.
-	if got, want := countSpans(spans), "BUILD build |, POST |, action |||, environment |, evaluate |, execute |, plan |, plugin |||, snapshot |, stage |||, tool |"; got != want {
+	// One module: its files are listed once, the plugin is asked to find
+	// it once, to plan it once from what its two evaluations left (the go
+	// command's listing of it for each platform) and, once each of its
+	// two checks has ended, what the check found; its two evaluations and
+	// three actions are each staged and run. The tool they name is
+	// fetched once (what confines them is the worker's own); and mise is
+	// asked what it puts in their environment once for each environment
+	// they run in: the actions' one, and each evaluation's, which names
+	// its platform.
+	if got, want := countSpans(spans), "BUILD build |, POST |, action |||||, environment |||, evaluate |, execute |, plan |, plugin ||||, snapshot |, stage |||||, tool |"; got != want {
 		t.Errorf("the run's spans are %s, want %s", got, want)
 	}
 	byID := map[string]sdktrace.ReadOnlySpan{}
 	for _, span := range spans {
 		byID[span.SpanContext().SpanID().String()] = span
 	}
+	evaluations := 0
 	for _, span := range spans {
 		if span.SpanContext().TraceID() != spans[0].SpanContext().TraceID() {
 			t.Errorf("%s is in a trace of its own", span.Name())
@@ -85,12 +90,21 @@ func TestARunIsOneTraceOfWhatItDid(t *testing.T) {
 			if span.Name() == "plugin" && got == "action" {
 				want = "action"
 			}
+			// An evaluation runs as the workspace is evaluated, before
+			// anything is executed.
+			if span.Name() == "action" && got == "evaluate" {
+				want = "evaluate"
+				evaluations++
+			}
 			if got != want {
 				t.Errorf("%s is beneath %q, want %q", span.Name(), got, want)
 			}
 		} else if want != "" {
 			t.Errorf("%s is beneath nothing, want %q", span.Name(), want)
 		}
+	}
+	if evaluations != 2 {
+		t.Errorf("%d actions ran as the workspace was evaluated, want its two evaluations", evaluations)
 	}
 }
 
@@ -117,10 +131,11 @@ func TestAPluginIsAskedAboutEachModuleOfARepository(t *testing.T) {
 	}
 	sort.Strings(asked)
 	// services holds two modules, and hello requires greet: each is
-	// found by a call of its own, hello's actions are told of greet by
-	// one, and each module's two checks are asked what they found.
-	if got := strings.Join(asked, " "); got != "Analyze Analyze Arrange Report Report Report Report" {
-		t.Errorf("the plugin was asked %q, want an Analyze for each of the two modules, one Arrange for the module that was handed one, and a Report for each of the four checks", got)
+	// found by a call of its own and planned by one, from what the go
+	// command listed of it, hello's actions are told of greet by one,
+	// and each module's two checks are asked what they found.
+	if got := strings.Join(asked, " "); got != "Analyze Analyze Arrange Plan Plan Report Report Report Report" {
+		t.Errorf("the plugin was asked %q, want an Analyze and a Plan for each of the two modules, one Arrange for the module that was handed one, and a Report for each of the four checks", got)
 	}
 }
 

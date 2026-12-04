@@ -46,9 +46,17 @@ type Evaluation struct {
 	// Root is the one root every action of the grid runs at, as Plan is
 	// told it (Context.root).
 	Root string
-	// Unplanned are the projects, by path, whose evaluation failed where
-	// a query of the whole graph evaluated every project, each with why.
-	Unplanned map[string]string
+	// Unplanned are the projects whose evaluation failed, or what it read
+	// before it ran, each with why: each project of a directory apart,
+	// whatever plugin it is of.
+	Unplanned map[model.ProjectRef]string
+	// reaching are the projects that reach one of Unplanned, and reaches
+	// the actions that read what the Plan of one would have declared,
+	// each with why (reachingUnplanned); servicesUnplanned are the tests
+	// a service's program of one is kept from.
+	reaching          map[model.ProjectRef]string
+	reaches           map[model.Label]string
+	servicesUnplanned map[model.Label]string
 	// Projects are its projects, each with the options it is built with.
 	Projects []graph.Project
 	// Generated sources are discovered before consumer analysis.
@@ -294,11 +302,17 @@ func evaluate(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 	if err := consented(out, consents); err != nil {
 		return out, err
 	}
+	// An evaluation reads no checkout copy of what a producer generates,
+	// as no action does: what its tool says of a project is of the source
+	// written by hand.
+	for i := range out.Evaluations {
+		out.Evaluations[i].GeneratedSources = out.Generated
+	}
 	built := assembly{profile: profile, pinned: pinnedBy, tests: tests, started: started, catalog: catalogGraph}
 	// What a project's evaluations leave plans it (plannedReads): the
 	// evaluation as analysis left it is kept to be planned again from.
 	if out.planning != nil {
-		analyzed, kept := out.Clone(), built
+		analyzed, kept := out.copied(), built
 		kept.analyzed = analyzed.Projects
 		out.planning.analyzed, out.planning.assembly, out.planning.plugins = &analyzed, &kept, slices.Clone(plugins)
 	}
@@ -364,15 +378,40 @@ func assemble(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 	if err := bindProvided(out); err != nil {
 		return err
 	}
-	if err := plan.BindGenerated(out.Actions, out.Generated); err != nil {
+	// Until each project is planned, a claim in a project an evaluation
+	// covers waits for its Plan too: what reads the claim is declared
+	// there, and bound when the evaluation is assembled again. A claim in
+	// a project a query lists as unplanned, its evaluation having failed,
+	// waits for a Plan that was not made, as a reference into it does.
+	var awaiting func(plan.GeneratedSource) bool
+	if len(out.Evaluations) > 0 {
+		awaiting = func(claim plan.GeneratedSource) bool {
+			holds := func(root string) bool {
+				root = path.Clean(root)
+				return root == "." || strings.HasPrefix(path.Clean(claim.Directory)+"/", root+"/")
+			}
+			if slices.ContainsFunc(out.Projects, func(project graph.Project) bool {
+				return project.Failure != "" && project.Repository == claim.Repository && holds(project.Root)
+			}) {
+				return true
+			}
+			return a.analyzed == nil && slices.ContainsFunc(out.Evaluations, func(evaluation plan.Action) bool {
+				return evaluation.Repository == claim.Repository && (holds(evaluation.ProjectRoot) || slices.ContainsFunc(evaluation.Declared.GetEvaluate().GetCovers(), func(cover *pluginv1.Coverage) bool { return holds(cover.GetRoot()) }))
+			})
+		}
+	}
+	if err := plan.BindGenerated(out.Actions, out.Generated, awaiting); err != nil {
 		return err
 	}
 	if err := handedBeforePlanning(out); err != nil {
 		return err
 	}
+	if err := generatedBeforePlanning(out); err != nil {
+		return err
+	}
 	out.DependsOn = dependsOn(out.Graph, out.Projects, out.Entities, out.Actions)
 	out.Catalog = a.catalog
-	if err := services(out, a.started); err != nil {
+	if err := services(out, a.started, waits); err != nil {
 		return err
 	}
 	inStep, err := kept(ctx, src, plugins, answers, *out)
@@ -478,16 +517,26 @@ func evaluatedAt(evaluations []plan.Action, ref plan.Reference) []string {
 // file, names that a query lists unplanned, whose evaluation failed:
 // whose Plan, never made, would have declared what it names.
 func unplannedAt(projects []graph.Project, ref plan.Reference) []string {
-	var plugins []string
 	if ref.Plugin != "" {
 		return nil
 	}
-	for _, project := range projects {
-		if project.Failure != "" && path.Join(project.Repository, project.Root) == ref.Path {
-			plugins = append(plugins, project.Plugin)
-		}
+	var plugins []string
+	for _, project := range failedAt(projects, ref.Path) {
+		plugins = append(plugins, project.Plugin)
 	}
 	return plugins
+}
+
+// failedAt is the projects at a path of the workspace that could not be
+// planned, each with its Failure.
+func failedAt(projects []graph.Project, at string) []graph.Project {
+	var out []graph.Project
+	for _, project := range projects {
+		if project.Failure != "" && project.Path() == at {
+			out = append(out, project)
+		}
+	}
+	return out
 }
 
 // bindProvided schedules what each action and each evaluation is handed
@@ -808,7 +857,10 @@ func handEvaluations(ctx context.Context, src Source, plugins []*pluginhost.Plug
 	if err := bindProvided(out); err != nil {
 		return err
 	}
-	return handedBeforePlanning(out)
+	if err := handedBeforePlanning(out); err != nil {
+		return err
+	}
+	return generatedBeforePlanning(out)
 }
 
 // handFrom is hand of the actions and evaluations numbered from first,
@@ -1246,6 +1298,13 @@ func admit(found graph.Project, project *pluginv1.Project, generatesSources bool
 			if provided.Generated, err = pluginhost.GeneratedInputs([]*pluginv1.Input{pluginhost.SetInput(set)}, declaredSets); err != nil {
 				return err
 			}
+		}
+		// Each file its Plan names is handed as itself, beneath a
+		// directory whose name begins with a dot too (pattern.All), and
+		// as its producer left it where it is generated.
+		for _, file := range provide.GetFiles() {
+			provided.Sources = append(provided.Sources, pattern.All(pattern.Escaped(file)))
+			provided.Generated = append(provided.Generated, pattern.Selection{{pattern.Escaped(file)}})
 		}
 		found.Provides = append(found.Provides, provided)
 	}

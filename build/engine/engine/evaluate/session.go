@@ -94,7 +94,7 @@ func (s *Session) start(ctx context.Context) (context.Context, func(), error) {
 	}, nil
 }
 
-func (s *Session) operation(ctx context.Context, kind projectionKind) (projectionResult, error) {
+func (s *Session) operation(ctx context.Context, profile typev1.Profile, kind projectionKind) (projectionResult, error) {
 	ctx, finish, err := s.start(ctx)
 	if err != nil {
 		return projectionResult{}, err
@@ -108,27 +108,30 @@ func (s *Session) operation(ctx context.Context, kind projectionKind) (projectio
 	if err != nil {
 		return projectionResult{}, err
 	}
-	return s.core.operationSelected(ctx, src, typev1.Profile_PROFILE_DEVELOPMENT, nil, nil, kind, entities)
+	return s.core.operationSelected(ctx, src, profile, nil, nil, kind, entities)
 }
 
 // Projects returns an owned projection without materializing a full graph copy.
 func (s *Session) Projects(ctx context.Context) (*buildv1.ListProjectsResponse, error) {
-	out, err := s.operation(ctx, projectProjects)
+	out, err := s.operation(ctx, typev1.Profile_PROFILE_DEVELOPMENT, projectProjects)
 	return out.projects, err
 }
 
 // Facts returns owned semantic evaluation facts without planning a build.
 func (s *Session) Facts(ctx context.Context) (Evaluation, error) {
-	out, err := s.operation(ctx, projectFacts)
+	out, err := s.operation(ctx, typev1.Profile_PROFILE_DEVELOPMENT, projectFacts)
 	return out.facts, err
 }
 
-// Planned returns the facts of the whole workspace as a build of all of
-// it plans them, kept as a build's are: each project with an evaluation
-// planned from what it left, run on the grid, and an evaluation that
-// fails failing it. A release plans from it.
+// Planned returns the facts of the whole workspace as a production build
+// of all of it plans them, which is what a release builds, kept as a
+// build's are: each project with an evaluation planned from what it
+// left, run on the grid, every evaluation production asks for among
+// them, and a project whose evaluation fails kept unplanned (Unplanned).
+// A release plans from it, and refuses what reaches such a project
+// (ReachesUnplanned).
 func (s *Session) Planned(ctx context.Context) (Evaluation, error) {
-	out, err := s.operation(ctx, projectPlanned)
+	out, err := s.operation(ctx, typev1.Profile_PROFILE_PRODUCTION, projectPlanned)
 	return out.facts, err
 }
 

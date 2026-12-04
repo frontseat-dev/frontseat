@@ -142,7 +142,7 @@ func elsewhere(action *pluginv1.Action) string {
 	}
 	for _, input := range action.GetInputs() {
 		dependency := input.GetDependency()
-		if strings.Contains(input.GetSource(), begins) || strings.Contains(input.GetInputSet(), begins) || strings.Contains(input.GetOutput(), begins) || strings.Contains(dependency.GetInto(), begins) {
+		if strings.Contains(input.GetSource(), begins) || strings.Contains(input.GetSourceAll(), begins) || strings.Contains(input.GetInputSet(), begins) || strings.Contains(input.GetOutput(), begins) || strings.Contains(dependency.GetInto(), begins) {
 			return "what it reads"
 		}
 	}

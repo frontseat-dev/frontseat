@@ -60,7 +60,7 @@ func TestAnAPIConsumersServicesComeFromItsProvider(t *testing.T) {
 				}},
 				{Entity: catalog.Entity{Ref: database}},
 			})
-			if err := services(&out, started); err != nil {
+			if err := services(&out, started, noneWaiting); err != nil {
 				t.Fatal(err)
 			}
 			beside := out.Actions[0].Beside
@@ -224,7 +224,7 @@ func TestRecursiveAPIProvidersHaveDirectBindingsAndRejectStartupCycles(t *testin
 		started[item.ref] = l
 	}
 	out := serviceCatalog(t, consumer, descriptors)
-	if err := services(&out, started); err != nil {
+	if err := services(&out, started, noneWaiting); err != nil {
 		t.Fatal(err)
 	}
 	beside := out.Actions[0].Beside
@@ -244,7 +244,7 @@ func TestRecursiveAPIProvidersHaveDirectBindingsAndRejectStartupCycles(t *testin
 	// requires dependencies to be ready first, diagnoses it separately.
 	descriptors[2].Relations = append(descriptors[2].Relations, catalog.DeclaredRelation{Type: "consumesApi", InverseType: "apiConsumedBy", Target: public})
 	cyclic := serviceCatalog(t, consumer, descriptors)
-	if err := services(&cyclic, started); err == nil || !strings.Contains(err.Error(), "runtime service startup cycle") {
+	if err := services(&cyclic, started, noneWaiting); err == nil || !strings.Contains(err.Error(), "runtime service startup cycle") {
 		t.Fatalf("want a runtime cycle diagnostic, got %v", err)
 	}
 }
@@ -411,14 +411,14 @@ func TestATestIsToldWhereItReachesEachServiceAndNoMore(t *testing.T) {
 		return map[entity.Ref]config.Service{provider: app, database: db}
 	}
 	control := serviceCatalog(t, consumer, descriptors)
-	if err := services(&control, given(false)); err != nil {
+	if err := services(&control, given(false), noneWaiting); err != nil {
 		t.Fatal(err)
 	}
 	if told, found := control.Actions[0].Beside.Environment[endpointsVariable]; found {
 		t.Fatalf("services with no endpoint told the test %s=%s", endpointsVariable, told)
 	}
 	out := serviceCatalog(t, consumer, descriptors)
-	if err := services(&out, given(true)); err != nil {
+	if err := services(&out, given(true), noneWaiting); err != nil {
 		t.Fatal(err)
 	}
 	want := `{"component:default/orders-service":{"web":"http://127.0.0.1:8080/"},"resource:default/orders-db":{"sql":"postgres://127.0.0.1:5432/orders"}}`
@@ -451,7 +451,7 @@ func TestNoExportIsNamedWhereEndpointsAreTold(t *testing.T) {
 			db.Said.Endpoints = map[string]string{"sql": "{host}:{port.sql}"}
 		}
 		out := serviceCatalog(t, consumer, descriptors)
-		err := services(&out, map[entity.Ref]config.Service{database: db})
+		err := services(&out, map[entity.Ref]config.Service{database: db}, noneWaiting)
 		if refused := err != nil && strings.Contains(err.Error(), endpointsVariable); refused != c.refused {
 			t.Errorf("an export %s, endpoints %v: %v", c.export, c.endpoints, err)
 		}
@@ -509,12 +509,12 @@ func TestAMistakeInATestsServicesIsSaidOfItsComponentsFile(t *testing.T) {
 		})
 	}
 	sound := catalogOf("app/catalog-info.yaml")
-	if err := services(&sound, map[entity.Ref]config.Service{db: resource("default", "db", map[string]int32{"sql": 5432})}); err != nil {
+	if err := services(&sound, map[entity.Ref]config.Service{db: resource("default", "db", map[string]int32{"sql": 5432})}, noneWaiting); err != nil {
 		t.Fatalf("a sound service: %v", err)
 	}
 	for _, manifest := range []string{"app/catalog-info.yaml", ""} {
 		out := catalogOf(manifest)
-		err := services(&out, map[entity.Ref]config.Service{db: exporting})
+		err := services(&out, map[entity.Ref]config.Service{db: exporting}, noneWaiting)
 		var mistake *model.Mistake
 		if !errors.As(err, &mistake) || mistake.Where() != manifest {
 			t.Errorf("described in %q: %v, want a mistake of that file", manifest, err)
@@ -557,3 +557,7 @@ func TestAConsentNotItsToGiveIsNamedTheSameEachTime(t *testing.T) {
 		}
 	}
 }
+
+// noneWaiting says of every reference that no project it names waits
+// for its Plan: the workspace is planned.
+func noneWaiting(plan.Reference) []string { return nil }

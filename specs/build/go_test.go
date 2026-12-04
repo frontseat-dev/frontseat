@@ -106,9 +106,14 @@ func TestAFileAModuleEmbedsIsOneItIsBuiltFromChangedTheModuleIsBuiltAgain(t *tes
 	second := workspace.write("lab/embeds/static/deep/more.css", "/* "+time.Now().Format(time.RFC3339Nano)+" */").build()
 
 	spec.Expect(second.outcome()).To(Equal("SUCCESS"))
-	// Its lint, format and compile, the program of its tests, and its
-	// test, whose program embeds the file too.
-	spec.Expect(second.ranOnAWorker()).To(Equal(5))
+	// Its lint and compile, the program of its tests, and its test, whose
+	// program embeds the file too. Its format is given the file as well,
+	// and read none of it: what it left is found by what it touched.
+	for _, ran := range []string{"go.lint", "go.compile", "go.compile-tests", "go.test/."} {
+		spec.Expect(second.cameFrom("//lab/embeds:"+ran)).To(Equal("executed"), ran)
+	}
+	spec.Expect(second.cameFrom("//lab/embeds:go.format")).To(Equal("grid_cache"))
+	spec.Expect(second.ranOnAWorker()).To(Equal(4))
 }
 
 // What a Go module is built from / A file a module does not embed is not one it is built from.
@@ -117,18 +122,20 @@ func TestAFileAModuleDoesNotEmbedIsNotOneItIsBuiltFrom(t *testing.T) {
 	spec := newScenario(t)
 
 	workspace := spec.workspaceOf("embeds")
-	workspace.build()
+	first := workspace.build()
 
 	// What it is changed to, no build before this one was made from.
 	second := workspace.write("lab/embeds/notes.txt", "nothing reads this "+time.Now().Format(time.RFC3339Nano)+"\n").build()
 
-	// Nothing is built again; its test is run again alone, given its
-	// package's directory as the go command runs it there, where it may
-	// read the file.
+	// Nothing is built again. Its test is given the file, with its
+	// package's directory, as the go command runs it there, where it may
+	// read it: it is another action. It read none of it, so what it left
+	// is found by what it touched, and nothing runs on a worker.
 	spec.Expect(second.outcome()).To(Equal("SUCCESS"))
-	spec.Expect(second.cameFrom("//lab/embeds:go.compile")).NotTo(Equal("executed"))
-	spec.Expect(second.cameFrom("//lab/embeds:go.test/.")).To(Equal("executed"))
-	spec.Expect(second.ranOnAWorker()).To(Equal(1))
+	spec.Expect(second.action("//lab/embeds:go.compile")).To(Equal(first.action("//lab/embeds:go.compile")))
+	spec.Expect(second.action("//lab/embeds:go.test/.")).NotTo(Equal(first.action("//lab/embeds:go.test/.")))
+	spec.Expect(second.cameFrom("//lab/embeds:go.test/.")).To(Equal("grid_cache"))
+	spec.Expect(second.ranOnAWorker()).To(BeZero())
 }
 
 // What a Go module is built from / A module's tests read their fixtures.

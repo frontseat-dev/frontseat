@@ -54,8 +54,15 @@ func TestRetainedBuildSharesGraphEvaluationAndPlan(t *testing.T) {
 		if stats.Evaluations != 1 || stats.Plans != 1 {
 			t.Fatalf("round %d: graph and runs did not reuse evaluation/plan: %+v", round, stats)
 		}
-		if cost := costOf(t, recorder); cost.asked != 0 || cost.again != 0 {
-			t.Fatalf("retained value replayed old evaluation counters: %+v", cost)
+		// The graph listed what hello's evaluations left; the first build
+		// plans it for a build, given hello's Plan again, and the second
+		// holds to that plan.
+		again := 0
+		if round == 0 {
+			again = 1
+		}
+		if cost := costOf(t, recorder); cost.asked != 0 || cost.again != again {
+			t.Fatalf("round %d: retained value replayed old evaluation counters: %+v", round, cost)
 		}
 		if !lastRetainedSpan(t, recorder, "evaluate") || lastRetainedSpan(t, recorder, "plan") != (round > 0) {
 			t.Fatal("stage reuse observation differs")

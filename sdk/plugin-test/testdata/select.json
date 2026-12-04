@@ -196,5 +196,16 @@
  {"patterns": ["a\\*b"], "path": "a*b", "selected": true},
  {"patterns": ["a\\*b"], "path": "axb", "selected": false},
  {"patterns": ["pkg\\[1\\]/a\\*b"], "path": "pkg[1]/a*b", "selected": true},
- {"patterns": ["pkg\\[1\\]/a\\*b"], "path": "pkg1/axb", "selected": false}
+ {"patterns": ["pkg\\[1\\]/a\\*b"], "path": "pkg1/axb", "selected": false},
+ {"patterns": [".cfg/{a}.json"], "path": ".cfg/{a}.json", "selected": false},
+ {"patterns": [".cfg/{a}.json"], "path": ".cfg/a.json", "selected": true},
+ {"patterns": ["{a}.json"], "path": "{a}.json", "selected": false},
+ {"patterns": ["{a}.json"], "path": "a.json", "selected": true},
+ {"patterns": [".cfg/\\{a\\}.json"], "path": ".cfg/{a}.json", "selected": true},
+ {"patterns": [".cfg/[\\!]x"], "path": ".cfg/!x", "selected": true},
+ {"patterns": [".cfg/[!]x"], "path": ".cfg/!x", "selected": false},
+ {"patterns": [".cfg/{a}.json"], "directory": "app", "path": "app/.cfg/{a}.json", "selected": false},
+ {"patterns": [".cfg/{a}.json"], "directory": "app", "path": "app/.cfg/a.json", "selected": true},
+ {"patterns": [".cfg/\\{a\\}.json"], "directory": "app", "path": "app/.cfg/{a}.json", "selected": true},
+ {"patterns": [".cfg/[\\!]x"], "directory": "app", "path": "app/.cfg/!x", "selected": true}
 ]

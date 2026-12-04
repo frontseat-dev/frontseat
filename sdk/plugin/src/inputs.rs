@@ -9,6 +9,16 @@ impl Input {
         }
     }
 
+    /// Select source files by pattern, as `source` does, and beneath
+    /// every directory whose name begins with a dot within what it
+    /// selects too, as the go command's `//go:embed all:` takes them
+    /// (`Input.source_all`).
+    pub fn source_all(pattern: impl Into<String>) -> Self {
+        Self {
+            kind: Some(wire::input::Kind::SourceAll(pattern.into())),
+        }
+    }
+
     /// Select a source input set declared by this project.
     pub fn set(name: impl Into<String>) -> Self {
         Self {

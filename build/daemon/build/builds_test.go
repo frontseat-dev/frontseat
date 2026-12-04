@@ -168,8 +168,13 @@ type scripted struct {
 	// set, is told so as each action comes to it, where it is listening.
 	gate    chan struct{}
 	reached chan struct{}
-	// hang makes every action run until it is cancelled.
-	hang bool
+	// hang makes every action run until it is cancelled, and evaluating
+	// every evaluation too.
+	hang, evaluating bool
+	// unlisted are words; an evaluation by the go command whose label
+	// holds one fails, as the go command fails on a go.mod it cannot
+	// read.
+	unlisted []string
 }
 
 // installs is whether an action is one the daemon asks of the grid
@@ -200,6 +205,19 @@ func (s scripted) Execute(ctx context.Context, action exec.Action) (exec.Result,
 	}
 	if installs(action) {
 		return exec.Result{Outputs: left(action)}, nil
+	}
+	if s.evaluating && listing(action) {
+		<-ctx.Done()
+		return exec.Result{}, ctx.Err()
+	}
+	for _, word := range s.unlisted {
+		if listing(action) && strings.Contains(action.Label, word) {
+			return exec.Result{ExitCode: 1, Stderr: []byte("go: errors parsing go.mod\n")}, nil
+		}
+	}
+	// The go command says at once what a Go module is made of.
+	if result, listed, err := goListed(action); listed {
+		return result, err
 	}
 	if s.gate != nil {
 		select {
@@ -289,8 +307,19 @@ func (w watched) Execute(ctx context.Context, action exec.Action) (exec.Result, 
 	return w.scripted.Execute(ctx, action)
 }
 
+// A daemon that ends cancels the builds it has going, whether they are
+// running their actions or evaluating the workspace, and runs nothing
+// after it has ended.
 func TestADaemonThatEndsLeavesNoBuildGoing(t *testing.T) {
-	executor := watched{scripted: scripted{hang: true}, began: make(chan struct{}, 1), running: new(atomic.Int32)}
+	for name, hangs := range map[string]scripted{"running": {hang: true}, "evaluating": {evaluating: true}} {
+		t.Run(name, func(t *testing.T) { endedWhile(t, hangs) })
+	}
+}
+
+// endedWhile ends a daemon once its build has come to an action that
+// hangs, and holds the build to having been cancelled.
+func endedWhile(t *testing.T, hangs scripted) {
+	executor := watched{scripted: hangs, began: make(chan struct{}, 1), running: new(atomic.Int32)}
 	served := serve(t, executor, oneModule(t), true)
 	going := create(t, served.builds)
 	select {

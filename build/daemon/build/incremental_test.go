@@ -152,11 +152,14 @@ func TestARunAsksAndReadsOnlyWhatChanged(t *testing.T) {
 		t.Errorf("with nothing changed a run cost %+v; want retained evaluation with no query replay", second)
 	}
 
-	// A file no plugin read has changed: it alone is read, and no plugin
-	// is asked.
+	// A file no plugin read has changed: no plugin is asked. It is in
+	// what the module's evaluations list (the go command's listing of
+	// the module's directory), so it is read evaluating, to know that
+	// they are no longer what they were; what they leave is as it was,
+	// so the plan holds and running reads nothing.
 	write(t, workspace, "hello/notes.txt", "more notes\n")
-	if third := built(); third.asked != 0 || third.again != 0 || third.readEvaluating != 0 || third.readRunning > 1 {
-		t.Errorf("with a file no plugin read changed, a run cost %+v; want no plugin asked and at most that file read", third)
+	if third := built(); third.asked != 0 || third.again != 0 || third.readEvaluating == 0 || third.readRunning != 0 {
+		t.Errorf("with a file no plugin read changed, a run cost %+v; want no plugin asked, the file read evaluating and nothing running", third)
 	}
 
 	// A file a plugin read has changed: the plugin is asked again.
@@ -175,19 +178,22 @@ func TestARunAsksAndReadsOnlyWhatChanged(t *testing.T) {
 
 // A plugin is asked about each module on its own, so that what it
 // answered for one holds whatever becomes of another: with one module
-// changed, it is asked about that one and no other.
+// changed, it is asked about that one and no other. It is asked to find
+// each module (Analyze) and to plan it (Plan).
 func TestOnlyTheModuleThatChangedIsAskedAbout(t *testing.T) {
 	workspace := twoModules(t)
 	built, recorder := costing(t, workspace)
 
-	if first := built(); first.asked != 2 || first.again != 0 {
-		t.Fatalf("the first run cost %+v; want the plugin asked about each of the two modules", first)
+	if first := built(); first.asked != 4 || first.again != 0 {
+		t.Fatalf("the first run cost %+v; want the plugin asked to find and to plan each of the two modules", first)
 	}
 
 	write(t, workspace, "hello/go.mod", "module example.com/hello\n\ngo 1.27\n\n// a word more\n")
 
-	if second := built(); second.asked != 1 || second.again != 0 || !lastRetainedSpan(t, recorder, "evaluate") {
-		t.Errorf("with one module changed a run cost %+v; want one equal answer checked and the derived evaluation retained", second)
+	// hello is found and planned again, answering as it did: the plan
+	// is kept, and nothing of other is asked or given again.
+	if second := built(); second.asked != 2 || second.again != 0 || !lastRetainedSpan(t, recorder, "evaluate") {
+		t.Errorf("with one module changed a run cost %+v; want the changed module found and planned again, nothing of the other given again and the derived evaluation retained", second)
 	}
 }
 
@@ -205,8 +211,10 @@ func TestARunAsksTheGridOnlyAboutTheActionsThatChanged(t *testing.T) {
 	}
 
 	built()
-	if first := asked.since(); len(first) != 6 {
-		t.Fatalf("the first run asked the grid about %v; want the three actions of each of the two modules", first)
+	// Each module is listed by the go command for each platform it is
+	// built for (go.evaluate/linux-*), and then its three actions run.
+	if first := asked.since(); len(first) != 10 {
+		t.Fatalf("the first run asked the grid about %v; want the two evaluations and three actions of each of the two modules", first)
 	}
 
 	second := built()
@@ -224,7 +232,8 @@ func TestARunAsksTheGridOnlyAboutTheActionsThatChanged(t *testing.T) {
 
 	write(t, workspace, "hello/main.go", "package main\n\nfunc main() { println() }\n")
 	built()
-	want := []string{"//hello:go.compile", "//hello:go.format", "//hello:go.lint"}
+	// The module is listed again, as what it lists may have changed.
+	want := []string{"//hello:go.compile", "//hello:go.evaluate/linux-amd64", "//hello:go.evaluate/linux-arm64", "//hello:go.format", "//hello:go.lint"}
 	if third := asked.since(); !reflect.DeepEqual(third, want) {
 		t.Errorf("with a file of one module changed a run asked the grid about %v; want %v", third, want)
 	}
@@ -239,7 +248,7 @@ type losing struct {
 }
 
 func (l losing) Execute(ctx context.Context, action exec.Action) (exec.Result, error) {
-	if !installs(action) && l.lost.CompareAndSwap(true, false) {
+	if !installs(action) && !listing(action) && l.lost.CompareAndSwap(true, false) {
 		l.ran.note(action.Label)
 		return exec.Result{}, fmt.Errorf("%s: %w", action.Label, exec.ErrNotKept)
 	}
@@ -291,7 +300,7 @@ type crowded struct {
 }
 
 func (c *crowded) Execute(ctx context.Context, action exec.Action) (exec.Result, error) {
-	if installs(action) {
+	if installs(action) || listing(action) {
 		return c.scripted.Execute(ctx, action)
 	}
 	c.mu.Lock()

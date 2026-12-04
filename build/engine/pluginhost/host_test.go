@@ -2,6 +2,8 @@ package pluginhost_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
@@ -16,6 +18,7 @@ import (
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost/pluginhosttest"
 	"github.com/frontseat-dev/frontseat/testsupport/testmodule"
+	"google.golang.org/protobuf/proto"
 )
 
 // The Go plugin, as the wasm module the tests load.
@@ -82,28 +85,35 @@ func TestAnalyzeCrossesTheBoundaryAndTheHostSeesWhatWasRead(t *testing.T) {
 		t.Errorf("the answer breaks the contract: %v", err)
 	}
 	project := got.GetAnalyses()[0].GetProjects()[0]
-	if project.GetName() != "example.com/hello" || len(project.GetActions()) != 6 {
-		t.Errorf("project %q with %d actions, want example.com/hello with 6: three of a build, its tests' program and its one test, and its one program", project.GetName(), len(project.GetActions()))
+	if project.GetName() != "example.com/hello" || len(project.GetActions()) != 2 {
+		t.Errorf("project %q with %d actions, want example.com/hello with 2: the go command asked of it on each worker's platform", project.GetName(), len(project.GetActions()))
 	}
-	if len(reads) != 6 || reads[0].Import != "read" || reads[0].Argument != "services/hello/go.mod" || !reads[0].Found || reads[0].Digest == "" {
-		t.Fatalf("reads = %+v, want six, the read of the go.mod first, found, with its digest", reads)
+	if len(reads) != 3 || reads[0].Import != "read" || reads[0].Argument != "services/hello/go.mod" || !reads[0].Found || reads[0].Digest == "" {
+		t.Fatalf("reads = %+v, want three, the read of the go.mod first, found, with its digest", reads)
 	}
 	// That a file was not there is something the answer depended on too.
 	if reads[1].Argument != "services/hello/go.sum" || reads[1].Found {
 		t.Errorf("reads = %+v, want the read of the go.sum second, not found", reads)
 	}
-	// Which modules are nested in this one, which Go files there are,
-	// and what each embeds, decide what the module is built from.
-	if reads[2].Import != "glob" || reads[3].Import != "glob" || reads[4].Import != "read" || reads[4].Argument != "services/hello/main.go" || !reads[4].Found || reads[5].Argument != "services/hello/main_test.go" || !reads[5].Found {
-		t.Errorf("reads = %+v, want the nested modules and the module's Go files asked for and then its two Go files read", reads)
+	// Which modules are nested in this one decides what the module is
+	// evaluated over; which of its files are built is the go command's.
+	if reads[2].Import != "glob" {
+		t.Errorf("reads = %+v, want the nested modules asked for, and no Go file read", reads)
+	}
+	planned, err := planGo(t, plugin, source, goContext(), "services/hello")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(planned.GetActions()) != 6 {
+		t.Errorf("%d actions planned, want 6: three of a build, its tests' program and its one test, and its one program", len(planned.GetActions()))
 	}
 	// A compile may leave the module's programs, what builds its tests
 	// leaves their program, and nothing else leaves anything.
-	for _, action := range project.GetActions() {
+	for _, action := range planned.GetActions() {
 		outputs := action.GetOutputs()
 		if action.GetName() == "compile-tests" {
-			if len(outputs) != 1 || outputs[0].GetPath() != "_tests/0/hello.test" || !outputs[0].GetOptional() {
-				t.Errorf("%s leaves %v; want the program of the module's one tested package", action.GetName(), outputs)
+			if len(outputs) != 1 || outputs[0].GetPath() != "_tests/0/hello.test" || outputs[0].GetOptional() {
+				t.Errorf("%s leaves %v; want the program of the module's one tested package, which the go command builds on every worker", action.GetName(), outputs)
 			}
 			continue
 		}
@@ -111,6 +121,36 @@ func TestAnalyzeCrossesTheBoundaryAndTheHostSeesWhatWasRead(t *testing.T) {
 			t.Errorf("%s leaves %v; want the compile alone to leave ~/go/bin/, where it has programs to", action.GetName(), outputs)
 		}
 	}
+}
+
+// planGo asks the Go module to plan a module of the source at root from
+// what its evaluation on each worker prints, as the go command would
+// print it there (pluginhosttest.GoListed), the root actions run at
+// being "/r".
+func planGo(t *testing.T, plugin *pluginhost.Plugin, source files, asked *pluginv1.Context, root string) (*pluginv1.PlanResponse, error) {
+	t.Helper()
+	module := map[string]string{}
+	for path, content := range source {
+		if within, ok := strings.CutPrefix(path, root+"/"); ok || root == "" {
+			if root == "" {
+				within = path
+			}
+			module[within] = content
+		}
+	}
+	at := strings.TrimSuffix("/r/"+root, "/")
+	listed := pluginhosttest.GoListed(module, at)
+	sum := sha256.Sum256(listed)
+	request := &pluginv1.PlanRequest{Context: proto.CloneOf(asked), Root: root}
+	request.Context.Root = "/r"
+	for _, arch := range []string{"amd64", "arm64"} {
+		request.Evaluations = append(request.Evaluations, &pluginv1.EvaluationResult{Root: root, Action: "evaluate/linux-" + arch, Sha256: hex.EncodeToString(sum[:]), Size: uint64(len(listed)), Content: listed})
+	}
+	planned := &pluginv1.PlanResponse{}
+	if _, err := plugin.Call(t.Context(), source, "Plan", request, planned); err != nil {
+		return nil, err
+	}
+	return planned, nil
 }
 
 // A go.sum of one module the build is made with, and of the go.mod of
@@ -164,6 +204,16 @@ func TestAModuleWithALockFetchesEachModuleTheLockHoldsOnItsOwn(t *testing.T) {
 		}
 	}
 	for _, action := range actions[len(want):] {
+		if action.GetEvaluate() == nil {
+			t.Errorf("%s is declared beside the fetches, want only evaluations", action.GetName())
+		}
+	}
+	// What is planned of the module reads all each fetch left.
+	planned, err := planGo(t, plugin, source, goContext(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range planned.GetActions() {
 		for _, w := range want {
 			if !slices.ContainsFunc(action.GetInputs(), func(input *pluginv1.Input) bool { return input.GetOutput() == w.name }) {
 				t.Errorf("%s reads %v, want all that %s left", action.GetName(), action.GetInputs(), w.name)
@@ -521,8 +571,12 @@ func sharded(t *testing.T, shards int64, source files) ([]string, error) {
 	if err := pluginhost.CheckAnalysis("go", roots, got); err != nil {
 		return nil, fmt.Errorf("the answer breaks the contract: %w", err)
 	}
+	planned, err := planGo(t, plugin, source, asked, "m")
+	if err != nil {
+		return nil, err
+	}
 	var tests []string
-	for _, action := range got.GetAnalyses()[0].GetProjects()[0].GetActions() {
+	for _, action := range planned.GetActions() {
 		if action.GetTest() != nil {
 			tests = append(tests, action.GetName())
 		}

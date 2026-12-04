@@ -70,8 +70,11 @@ func checkWholeRepository(action *pluginv1.Action) error {
 }
 
 // checkEvaluation holds an evaluation to what one is: given the whole
-// repository, what a fetch of its project left and what one coordinate
-// its project requires hands, and nothing else another action leaves;
+// repository or its project's own directory (source patterns of it,
+// which select nothing of a project of its plugin nested in it: that is
+// held where the workspace's projects are known, evaluate), what a fetch
+// of its project left and what one coordinate its project requires
+// hands, and nothing else another action leaves;
 // saying what its own project is made of where its result is (a file
 // beneath its project that is none of its outputs, or its standard
 // output), and leaving one file beneath its project for each other
@@ -85,7 +88,7 @@ func checkEvaluation(project *pluginv1.Project, action *pluginv1.Action) error {
 	given := false
 	for _, input := range action.GetInputs() {
 		switch kind := input.GetKind().(type) {
-		case *pluginv1.Input_Repository:
+		case *pluginv1.Input_Repository, *pluginv1.Input_Source, *pluginv1.Input_SourceAll, *pluginv1.Input_InputSet:
 			given = true
 		case *pluginv1.Input_Dependency:
 			// What a provider built before planning hands (Evaluate), by
@@ -109,7 +112,7 @@ func checkEvaluation(project *pluginv1.Project, action *pluginv1.Action) error {
 		return err
 	}
 	if !given {
-		return fmt.Errorf("%s is not given the whole repository: a tool that evaluates a project reads wherever its files lead", what)
+		return fmt.Errorf("%s is given neither the whole repository nor its project's own directory: a tool that evaluates a project reads its files", what)
 	}
 	for _, output := range action.GetOutputs() {
 		at := output.GetPath()
@@ -156,6 +159,28 @@ func checkEvaluation(project *pluginv1.Project, action *pluginv1.Action) error {
 	return nil
 }
 
+// handing is what a project provides, as Analyze said it, with the
+// files a Plan that keeps it hands over beside each provision
+// (KeepInterface.files), which are held where the project's are
+// (checkProject). A coordinate the project does not provide is refused.
+func handing(provides []*pluginv1.Provision, files []*pluginv1.HandedFiles) ([]*pluginv1.Provision, error) {
+	if len(files) == 0 {
+		return provides, nil
+	}
+	provides = slices.Clone(provides)
+	for _, handed := range files {
+		at := slices.IndexFunc(provides, func(provide *pluginv1.Provision) bool {
+			return provide.GetCoordinate().GetEcosystem() == handed.GetCoordinate().GetEcosystem() && provide.GetCoordinate().GetName() == handed.GetCoordinate().GetName()
+		})
+		if at < 0 {
+			return nil, fmt.Errorf("it keeps what Analyze said and hands files over with %s:%s, which the project does not provide", handed.GetCoordinate().GetEcosystem(), handed.GetCoordinate().GetName())
+		}
+		provides[at] = proto.CloneOf(provides[at])
+		provides[at].Files = append(provides[at].Files, handed.GetFiles()...)
+	}
+	return provides, nil
+}
+
 // leaverOf is the action of a project an input that names what an action
 // left names: the action of that name, or the one that leaves that place.
 func leaverOf(project *pluginv1.Project, named string) *pluginv1.Action {
@@ -198,6 +223,10 @@ func CheckPlan(plugin string, analyzed *pluginv1.Project, answer *pluginv1.PlanR
 	provides, requires := analyzed.GetProvides(), analyzed.GetRequires()
 	switch choice := answer.GetPlannedInterface().GetChoice().(type) {
 	case *pluginv1.PlannedInterface_Keep:
+		var err error
+		if provides, err = handing(provides, choice.Keep.GetFiles()); err != nil {
+			return nil, wrong("%v", err)
+		}
 	case *pluginv1.PlannedInterface_Replace:
 		provides, requires = choice.Replace.GetProvides(), choice.Replace.GetRequires()
 	default:
@@ -220,6 +249,11 @@ func CheckPlan(plugin string, analyzed *pluginv1.Project, answer *pluginv1.PlanR
 			selection := input.GetSource()
 			if !strings.HasPrefix(selection, "../") {
 				continue
+			}
+			// An evaluation is given the whole repository or its
+			// project's own directory (Evaluate).
+			if IsEvaluation(action) {
+				return nil, wrong("the evaluation %s reads %q, above its project: an evaluation is given the whole repository or its project's own directory", action.GetName(), selection)
 			}
 			_, rest, ok := Above(analyzed.GetRoot(), selection)
 			if !ok {

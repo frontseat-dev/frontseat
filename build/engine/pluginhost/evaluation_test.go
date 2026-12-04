@@ -39,16 +39,18 @@ func evaluationProject(change func(evaluation *pluginv1.Action), more ...func(*p
 	return project
 }
 
-// An evaluation is given the whole repository, what a fetch left and
-// what one coordinate its project requires hands, and nothing else of
-// what actions leave: what it reads must be there before the workspace
-// is planned. A fetch reads its lock and what restoring reads, never the
+// An evaluation is given the whole repository, or its project's own
+// directory, what a fetch left and what one coordinate its project
+// requires hands, and nothing else of what actions leave: what it reads
+// must be there before the workspace is planned. One given neither the
+// repository nor its directory is refused by name. A fetch reads its lock and what restoring reads, never the
 // whole repository. An evaluation says where its result is, a file
 // beneath its project that is none of its outputs or what it prints, and
 // is given no version; it may cover other projects, each once and with a
 // file of its own, and never its own project. The controls are the
 // evaluation as a plugin for MSBuild declares it, one of what it prints,
-// and one handed what one coordinate names.
+// one handed what one coordinate names, and one given its project's own
+// directory less the project nested in it.
 func TestAnEvaluationIsHeldToWhatAnEvaluationIs(t *testing.T) {
 	analysis := func(change func(*pluginv1.Action), more ...func(*pluginv1.Project)) *pluginv1.AnalyzeResponse {
 		return &pluginv1.AnalyzeResponse{Analyses: []*pluginv1.Analysis{{Root: "app", Projects: []*pluginv1.Project{evaluationProject(change, more...)}}}}
@@ -81,9 +83,9 @@ func TestAnEvaluationIsHeldToWhatAnEvaluationIs(t *testing.T) {
 			`the evaluation evaluate covers lib twice`},
 		"covering a project with a file it does not leave": {covers(&pluginv1.Coverage{Root: "lib", Output: "obj/lib.json"}),
 			`the evaluation evaluate covers lib with "obj/lib.json", which it does not leave`},
-		"not given the repository": {func(a *pluginv1.Action) {
-			a.Inputs = []*pluginv1.Input{SourceInput("app.csproj"), {Kind: &pluginv1.Input_Output{Output: "fetch"}}}
-		}, `the evaluation evaluate is not given the whole repository: a tool that evaluates a project reads wherever its files lead`},
+		"given neither the repository nor its project": {func(a *pluginv1.Action) {
+			a.Inputs = []*pluginv1.Input{{Kind: &pluginv1.Input_Output{Output: "fetch"}}}
+		}, `the evaluation evaluate is given neither the whole repository nor its project's own directory`},
 		"no result": {func(a *pluginv1.Action) { a.GetEvaluate().Result = nil }, `the evaluation evaluate says nowhere its result is: a file it writes, or its standard output`},
 		"a result that is a directory": {func(a *pluginv1.Action) { a.GetEvaluate().Result = resultFile("obj/") },
 			`the evaluation evaluate's result says "obj/", which is not a plain file beneath the project`},
@@ -119,6 +121,9 @@ func TestAnEvaluationIsHeldToWhatAnEvaluationIs(t *testing.T) {
 		more   []func(*pluginv1.Project)
 	}{
 		"the control: an evaluation whose result is a file": {change: func(*pluginv1.Action) {}},
+		"the control: an evaluation given its project's own directory": {change: func(a *pluginv1.Action) {
+			a.Inputs = []*pluginv1.Input{SourceInput("**"), SourceInput("!inner/**"), {Kind: &pluginv1.Input_Output{Output: "fetch"}}}
+		}},
 		"the control: an evaluation whose result is what it prints": {change: func(a *pluginv1.Action) {
 			a.GetEvaluate().Result = &pluginv1.ResultSource{Source: &pluginv1.ResultSource_Stdout{Stdout: &pluginv1.StandardOutput{}}}
 		}},

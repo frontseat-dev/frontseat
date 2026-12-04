@@ -1,48 +1,57 @@
+use crate::evaluated::Written;
 use frontseat_plugin::prelude::*;
 use frontseat_plugin_test::{Files, Read, TestHost, TestPlugin};
 
 /// The module these tests read, spelled here: it holds more than the
 /// fixture the conformance harness reads (testdata/), which is that
-/// harness's to keep small. A malformed go.mod names no module; an
-/// unlocked module has no go.sum.
+/// harness's to keep small.
+const MODULE: &[(&str, &str)] = &[
+    (
+        "app/go.mod",
+        "module example.com/hello\n\ngo 1.27\n\nrequire example.com/dep v1.0.0\n",
+    ),
+    (
+        "app/go.sum",
+        "example.com/dep v1.0.0 h1:archive\nexample.com/dep v1.0.0/go.mod h1:metadata\n",
+    ),
+    ("app/main.go", "package main\nfunc main() {}\n"),
+    ("app/main_test.go", "package main\n"),
+    ("app/internal/ledger/ledger.go", "package ledger\n"),
+    (
+        "app/internal/ledger/ledger_test.go",
+        "package ledger_test\n",
+    ),
+    // A directory with nothing but a test of another system's: the go
+    // command builds it no program on a worker, and lists no package.
+    (
+        "app/internal/other/other_windows_test.go",
+        "package other\n",
+    ),
+    // A module nested in it, which is a module of its own: nothing of
+    // it is its tests'.
+    ("app/tools/go.mod", "module example.com/tools\n\ngo 1.27\n"),
+    ("app/tools/tool.go", "package tools\n"),
+    // A fixture's go.mod, which is no module of the repository's.
+    (
+        "app/testdata/fixture/go.mod",
+        "module example.com/fixture\n",
+    ),
+];
+
+/// The module, malformed (its go.mod names no module) or unlocked (it
+/// has no go.sum), held in memory.
 fn files(malformed: bool, locked: bool) -> Files {
-    let go_mod: &str = if malformed {
-        "go 1.27\n"
-    } else {
-        "module example.com/hello\n\ngo 1.27\n\nrequire example.com/dep v1.0.0\n"
-    };
-    let files = Files::new()
-        .with("app/go.mod", go_mod)
-        .with("app/main.go", "package main\nfunc main() {}\n")
-        .with("app/main_test.go", "package main\n")
-        .with("app/internal/ledger/ledger.go", "package ledger\n")
-        .with(
-            "app/internal/ledger/ledger_test.go",
-            "package ledger_test\n",
-        )
-        // A directory with nothing but a test of another system's: the
-        // go command builds it no program on a worker.
-        .with(
-            "app/internal/other/other_windows_test.go",
-            "package other\n",
-        )
-        // A module nested in it, which is a module of its own: nothing
-        // of it is its tests'.
-        .with("app/tools/go.mod", "module example.com/tools\n\ngo 1.27\n")
-        .with("app/tools/tool.go", "package tools\n")
-        // A fixture's go.mod, which is no module of the repository's.
-        .with(
-            "app/testdata/fixture/go.mod",
-            "module example.com/fixture\n",
-        );
-    if locked {
-        files.with(
-            "app/go.sum",
-            "example.com/dep v1.0.0 h1:archive\nexample.com/dep v1.0.0/go.mod h1:metadata\n",
-        )
-    } else {
-        files
+    let mut files = Files::new();
+    for (path, content) in MODULE {
+        if (*path == "app/go.sum" && !locked) || (*path == "app/go.mod" && malformed) {
+            continue;
+        }
+        files = files.with(path, *content);
     }
+    if malformed {
+        files = files.with("app/go.mod", "go 1.27\n");
+    }
+    files
 }
 
 fn plugin() -> TestPlugin<impl Plugin> {
@@ -53,6 +62,7 @@ fn plugin() -> TestPlugin<impl Plugin> {
 fn served_plugin_composes_manifest_inputs_and_profile_actions() {
     let plugin = plugin();
     assert_eq!(plugin.describe().name, "go");
+    let written = Written::new("composed", MODULE);
     for profile in [Profile::Development, Profile::Production] {
         let host = TestHost::new(files(false, true));
         let got = plugin
@@ -71,9 +81,59 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
         // its go.sum locks.
         assert_eq!(project.requires[0].version, "v1.0.0");
         assert_eq!(project.provides[0].sources, "module");
-        assert!(project.input_sets[1]
-            .inputs
-            .contains(&Input::source("!**/*_test.go")));
+        let set = |name: &str| {
+            &project
+                .input_sets
+                .iter()
+                .find(|set| set.name == name)
+                .unwrap()
+                .inputs
+        };
+        assert!(set("module").contains(&Input::source("!**/*_test.go")));
+        // The go command is asked of all of the module, beneath a
+        // directory whose name begins with a dot too, and nothing of the
+        // module nested in it.
+        assert_eq!(
+            set("listed"),
+            &[Input::source_all("**"), Input::source("!tools/**")]
+        );
+        // Analysis fetches what the module locks, and asks the go command
+        // what the module is made of, on each worker's platform.
+        let names: Vec<_> = project.actions.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "fetch/example.com/dep@v1.0.0",
+                "evaluate/linux-amd64",
+                "evaluate/linux-arm64"
+            ]
+        );
+        let evaluate = &project.actions[1];
+        assert_eq!(evaluate.inputs, [Input::set("listed")]);
+        assert_eq!(
+            evaluate.command.as_ref().unwrap().environment["GOARCH"],
+            "amd64"
+        );
+        // What it read: the module's go.mod and go.sum, and the go.mod of
+        // each module beneath it, and no Go file: which are built is the
+        // go command's to say.
+        let reads = host.reads();
+        assert!(reads.contains(&Read::File {
+            path: "app/go.sum".into(),
+            found: true
+        }));
+        assert!(!reads.iter().any(|read| matches!(
+            read,
+            Read::File { path, .. } if path.ends_with(".go") || path.contains("testdata")
+        )));
+        let fetch = &project.actions[0];
+        let (_, planned) = written.planned(&plugin, &plugin.context(profile), "app");
+        let mut actions = vec![fetch.clone()];
+        actions.extend(planned);
+        let project = &Project {
+            actions,
+            ..project.clone()
+        };
         let names: Vec<_> = project.actions.iter().map(|a| a.name.as_str()).collect();
         assert_eq!(
             names,
@@ -83,12 +143,11 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
                 "format",
                 "compile",
                 // The programs of its tests, then a test for each package
-                // that holds a test file: the module's own and two
+                // the go command says has tests: the module's own and one
                 // beneath it.
                 "compile-tests",
                 "test/.",
                 "test/internal/ledger",
-                "test/internal/other",
                 // The module's own directory says package main: a program.
                 "run/hello",
             ]
@@ -171,8 +230,7 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
                 "-o",
                 "_tests/0/",
                 ".",
-                "./internal/ledger/...",
-                "./internal/other/..."
+                "./internal/ledger/..."
             ]
         );
         let left: Vec<_> = build
@@ -180,32 +238,25 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
             .iter()
             .map(|o| (o.path.as_str(), o.optional))
             .collect();
+        // Each is left on every worker, as the go command says.
         assert_eq!(
             left,
             [
-                ("_tests/0/hello.test", true),
-                ("_tests/0/ledger.test", true),
-                ("_tests/0/other.test", true)
+                ("_tests/0/hello.test", false),
+                ("_tests/0/ledger.test", false)
             ]
         );
-        // The third has nothing to do on a worker, where the go command
-        // builds it no program: its one file is named for another system.
-        let other = &project.actions[7];
-        assert!(
-            other.as_test().is_some()
-                && other.as_test().is_some_and(|test| test.idle_without_inputs)
-        );
-        assert_eq!(other.inputs[0], Input::output("_tests/0/other.test"));
         // A test runs its own program in its package's directory, and
         // reads that program, what stands beside its package and its
         // fixtures: nothing of a fetch, and nothing of another package.
         let (own, ledger) = (&project.actions[5], &project.actions[6]);
         assert!(own.as_test().is_some() && ledger.as_test().is_some());
+        // Each program is left, and each test always run.
         assert!(
-            own.as_test().is_some_and(|test| test.idle_without_inputs)
+            own.as_test().is_some_and(|test| !test.idle_without_inputs)
                 && ledger
                     .as_test()
-                    .is_some_and(|test| test.idle_without_inputs)
+                    .is_some_and(|test| !test.idle_without_inputs)
         );
         let command = own.command.as_ref().unwrap();
         assert_eq!(
@@ -230,7 +281,6 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
                 Input::source("!**/vendor/**"),
                 Input::source("!**/node_modules/**"),
                 Input::source("!internal/ledger/**"),
-                Input::source("!internal/other/**"),
                 Input::source("!tools/**"),
                 Input::source("testdata/**"),
                 // What the compile is given of the module's lock, for a
@@ -286,22 +336,6 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
                 .arguments,
             ["gofmt", "-w", "."]
         );
-        // What it read: the module's go.mod and go.sum and its Go files,
-        // each listed beneath it and none beneath a fixture.
-        let reads = host.reads();
-        assert!(reads.contains(&Read::Glob {
-            directory: "app".into(),
-            patterns: vec!["**/*.go".into(), "!**/testdata/**".into()],
-            found: true
-        }));
-        assert!(reads.contains(&Read::File {
-            path: "app/go.sum".into(),
-            found: true
-        }));
-        assert!(!reads.iter().any(|read| matches!(
-            read,
-            Read::File { path, .. } if path.contains("testdata")
-        )));
     }
 }
 #[test]
@@ -352,11 +386,9 @@ fn served_plugin_arranges_local_dependencies_using_the_pinned_tool() {
 fn served_plugin_links_the_version_where_the_option_names_its_variables() {
     let plugin = plugin();
     let host = TestHost::new(files(false, true));
-    let actions = |context: &frontseat_plugin_test::TestContext| {
-        plugin.analyze(&host, context, &["app"]).answered().analyses[0].projects[0]
-            .actions
-            .clone()
-    };
+    let written = Written::new("versioned", MODULE);
+    let actions =
+        |context: &frontseat_plugin_test::TestContext| written.planned(&plugin, context, "app").1;
     let named = plugin.context(Profile::Production).option(
         "version",
         Value::StringList(vec![
@@ -419,10 +451,11 @@ fn served_plugin_links_the_version_where_the_option_names_its_variables() {
 #[test]
 fn served_plugin_packages_each_program_for_each_platform_it_ships_for() {
     let plugin = plugin();
-    let host = TestHost::new(files(false, true));
+    let written = Written::new("packaged", MODULE);
     let packages = |context: &frontseat_plugin_test::TestContext| -> Vec<Action> {
-        plugin.analyze(&host, context, &["app"]).answered().analyses[0].projects[0]
-            .actions
+        written
+            .planned(&plugin, context, "app")
+            .1
             .iter()
             .filter(|action| action.is_package())
             .cloned()

@@ -267,8 +267,9 @@ message DescribeResponse {
   // committed manifests. The host asks these plugins before other plugins and
   // refuses discovery that reads any generated region. No action runs during
   // analysis; generated files cannot supply analysis metadata. An
-  // evaluation (Evaluate) runs after analysis, and reads no generated
-  // file either: what it reads is the repository, and what a fetch left.
+  // evaluation (Evaluate) runs after analysis, and is given what a
+  // producer generates into an input set of its that accepts generated
+  // source, as any action is: the producer runs first (Evaluate).
   bool generates_sources = 4;
   // Release is what it serves of releasing; unset, nothing.
   ReleaseRoles release = 5;
@@ -499,6 +500,19 @@ message Provision {
   // input placement. An export is never optional: one its action passed
   // without leaving has failed that action.
   repeated ExportRef exports = 4;
+  // Files are more of the project's own files handed over with what
+  // sources names, each as it is: a path relative to the project, written
+  // plainly (no pattern, no "..", nothing of .git or .frontseat), as the
+  // project's tool named it to Plan, beneath a directory whose name
+  // begins with a dot among them, as a Go module's embedded
+  // ".well-known/x.json" is. Only a Plan says them, as it replaces the
+  // project's interface (PlannedInterface.replace), or as it keeps it
+  // (KeepInterface.files): Analyze knows none, and its are refused. Each must be a file of the project, or one
+  // generated into it, of no project of the plugin nested in it, and is
+  // refused by name where it is not; a link is handed as the file it
+  // leads to, and one in a generated region as that region's producer
+  // left it.
+  repeated string files = 5;
 }
 
 // OutputRef selects one declared output, without exposing another plugin's
@@ -1031,10 +1045,21 @@ message Publish {
 //
 // It runs on the grid as any action does, confined and with no network,
 // and is observed as every such action is (Action): it is given the
-// whole of its repository (Input.repository), which it must name, and
-// what a fetch or a shared fetch of the repository left (Input.output
-// names it), which runs before it; and it is kept by what it was seen to read of
-// them, so it runs again only where that changed.
+// whole of its repository (Input.repository) or, where its tool reads
+// nothing above its project, its project's own directory, and must name
+// one of them; and what a fetch or a shared fetch of the
+// repository left (Input.output names it), which runs before it; and it
+// is kept by what it was seen to read of them, so it runs again only
+// where that changed. Its project's own directory is source patterns of
+// the project (Input.source), "**", less each project of its plugin
+// nested in it, which a pattern after every one that may select beneath
+// it leaves out whole ("!<directory>/**"), as `go list ./...` stops at a
+// nested module: only the project's files are given it, and nothing of
+// another project of its plugin, whatever that comes to hold. A pattern
+// that reaches above the project ("../"), and patterns that may select a
+// file of a project of its plugin nested in its own, are refused by
+// name; one given neither the repository nor any of its directory is
+// too.
 //
 // It may also be given what its project is handed by a provider whose
 // tool the evaluation runs (Input.dependency, of one coordinate its
@@ -1051,8 +1076,18 @@ message Publish {
 // project's Plan answers anew, as for any requirement. What the
 // evaluation is handed is placed as for any action (DependencyInput.into)
 // and arranged (Arrange) as for any action. It is given nothing else
-// another action leaves and no generated file: each would have a build of
-// the workspace run before it is planned.
+// another action leaves.
+//
+// It is given what a producer generates into its project
+// (GeneratedSource), where an input set it reads accepts generated
+// source (InputSet.accepts_generated), as any action is, and no copy of
+// it the checkout holds: a package whose files are all generated is one
+// its tool sees, as `go list` sees it where the go command builds it. The
+// producer runs before the workspace is planned, as a provider that is
+// handed does: its action is one its Analyze declared, reading no
+// generated file and nothing handed. A producer that is not, and one
+// whose project awaits the plan of the project it generates into, are
+// refused by name, naming both.
 //
 // It traverses everything that decides its project's closure, so that
 // what it was seen to read is all a change to its closure can touch: an
@@ -1151,7 +1186,8 @@ message ResultSource {
 message StandardOutput {}
 
 // Input is one selection of files an action reads. A kind must be set.
-// Input sets may contain only source patterns and other input sets.
+// Input sets may contain only source patterns (source, source_all) and
+// other input sets.
 message Input {
   // Kind distinguishes source selection from produced files and dependencies.
   oneof kind {
@@ -1182,6 +1218,17 @@ message Input {
     // Export names an export of an action of this plugin's own project
     // (Action.exports): what the export holds, each file at its path.
     ExportRef export = 6;
+    // Source_all is a pattern as source is, that selects too what is
+    // beneath a directory whose name begins with a dot, at any depth and
+    // whether a part of the pattern names it or a wildcard matches it, as
+    // the go command's embed patterns take it: "all:static" takes
+    // "static/.well-known/x", and ".c*/a.json" takes ".cfg/a.json". A
+    // source pattern selects there only beneath what its literal part
+    // names. It never selects the repository's .git or .frontseat, nor
+    // what its ignore file names, as no input does. It takes no !
+    // exclusion: a source pattern after it excludes from it, as from any.
+    // An input set may hold it.
+    string source_all = 7;
   }
 }
 
@@ -1336,9 +1383,25 @@ message PlannedInterface {
   }
 }
 
-// KeepInterface keeps what Analyze said of a project's interface. It
-// says nothing more.
-message KeepInterface {}
+// KeepInterface keeps what Analyze said of a project's interface, and
+// may hand more of the project's files with what it provides: what only
+// the tool can say, as a Go module's embedded files are.
+message KeepInterface {
+  // Files are more of the project's files handed over with what it
+  // provides, each list with the provision of its coordinate, as
+  // Provision.files are said and held: a coordinate the project does
+  // not provide is refused by name.
+  repeated HandedFiles files = 1;
+}
+
+// HandedFiles are more of a project's files handed over with one of
+// what it provides.
+message HandedFiles {
+  // Coordinate is the provision's, as Analyze said it.
+  Coordinate coordinate = 1;
+  // Files are the files, each as Provision.files are written.
+  repeated string files = 2;
+}
 
 // ProjectInterface is what a project provides and needs, as a Plan
 // replaces it.

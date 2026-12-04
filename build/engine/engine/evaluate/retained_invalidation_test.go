@@ -62,8 +62,10 @@ func TestRetainedCatalogConfigurationAndCutoff(t *testing.T) {
 		retainedWrite(t, root, "m0000/go.mod", fmt.Sprintf("module example.com/m0000\n\ngo 1.27\n// comment %d\n", i))
 		retainedSuccess(t, p, tree, files, nil)
 	}
-	if p.plans != 1 {
-		t.Fatalf("equal values replanned %d times", p.plans)
+	// What Analyze answered is the same each time, and so is what the
+	// Plan of m0000, which reads its go.mod, answers asked again.
+	if p.evaluations != 1 || p.plans != 1 {
+		t.Fatalf("equal values evaluated %d and planned %d times", p.evaluations, p.plans)
 	}
 	retainedWrite(t, root, "m0000/catalog-info.yaml", "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata:\n  name: alpha\nspec:\n  type: service\n  lifecycle: experimental\n  owner: team\n")
 	withCatalog := retainedSuccess(t, p, tree, files, nil)

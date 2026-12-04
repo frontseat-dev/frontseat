@@ -152,6 +152,44 @@ impl Files {
         self
     }
 
+    /// The files an action's inputs select, as the host selects them:
+    /// its sets resolved and its `source` and `source_all` patterns, in
+    /// order, beneath its project, sorted; what another action left is
+    /// no file of the repository.
+    pub fn selected(
+        &self,
+        project: &frontseat_plugin::Project,
+        action: &frontseat_plugin::Action,
+    ) -> Vec<String> {
+        use frontseat_plugin::wire::input::Kind;
+        fn patterns(
+            inputs: &[frontseat_plugin::wire::Input],
+            sets: &[frontseat_plugin::wire::InputSet],
+            into: &mut Vec<String>,
+        ) {
+            for input in inputs {
+                match input.kind.as_ref() {
+                    Some(Kind::Source(pattern)) => into.push(pattern.clone()),
+                    Some(Kind::SourceAll(pattern)) => into.push(format!("{}{pattern}", glob::ALL)),
+                    Some(Kind::InputSet(name)) => {
+                        if let Some(set) = sets.iter().find(|set| &set.name == name) {
+                            patterns(&set.inputs, sets, into);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let mut selecting = Vec::new();
+        patterns(&action.inputs, &project.input_sets, &mut selecting);
+        let selecting: Vec<&str> = selecting.iter().map(String::as_str).collect();
+        self.0
+            .keys()
+            .filter(|file| glob::listed(&project.root, file, &selecting))
+            .cloned()
+            .collect()
+    }
+
     /// Reads a directory on disk, such as `testdata/valid`, into memory:
     /// each file beneath it, by its path relative to it. A link is read
     /// as the host reads one: as the file it leads to, where that is a
@@ -355,11 +393,12 @@ impl Host for TestHost {
             ));
         }
         // The files are held sorted, so what is selected is too.
+        let written = glob::written(patterns);
         let paths: Vec<String> = self
             .files
             .0
             .keys()
-            .filter(|file| glob::listed(directory, file, patterns))
+            .filter(|file| glob::listed(directory, file, &written))
             .cloned()
             .collect();
         self.reads.borrow_mut().push(Read::Glob {

@@ -12,6 +12,7 @@ import (
 	"github.com/frontseat-dev/frontseat/build/engine/engine/plan"
 	"github.com/frontseat-dev/frontseat/build/engine/engine/source"
 	"github.com/frontseat-dev/frontseat/build/engine/engine/source/sourcetest"
+	"github.com/frontseat-dev/frontseat/build/engine/exec"
 	"github.com/frontseat-dev/frontseat/build/engine/exec/fix"
 	"github.com/frontseat-dev/frontseat/build/engine/exec/reapi/reapitest"
 	"github.com/frontseat-dev/frontseat/build/engine/exec/tools"
@@ -91,7 +92,7 @@ func TestAFixRunsWithWhatItsRepositorysMiseTomlPutsInTheEnvironment(t *testing.T
 		t.Helper()
 		snapshot := sourcetest.Taken(t, map[string]string{"mise.toml": config, "app/f.txt": "before\n"})
 		action := appFix("sh", "-c", `printf '%s\n%s\n' "$FROM_THE_REPOSITORY" "$PATH" > f.txt`)
-		runner := fix.Runner{Tools: &tools.Provisioner{Executor: grid, Platform: testgrid.Platform()}, Kept: t.TempDir()}
+		runner := fix.Runner{Tools: &tools.Provisioner{Executor: grid, Platform: testgrid.Platform(), Root: exec.HeldRoot}, Kept: t.TempDir()}
 		changes, err := runner.Run(context.Background(), snapshot, action)
 		if err != nil {
 			t.Fatal(err)
@@ -127,7 +128,7 @@ func TestAFixIsNotGivenWhatMiseSets(t *testing.T) {
 			Sources:  []pattern.Group{{Directory: "app", Patterns: []string{"f.txt"}}},
 			Declared: &pluginv1.Action{Name: "own", Kind: &pluginv1.Action_Check{Check: &pluginv1.Check{Fix: &pluginv1.Command{Arguments: []string{"sh", "-c", `printf '%s' "$GIVEN" > f.txt`}}, Rewrites: []string{"f.txt"}}}, Inputs: []*pluginv1.Input{{Kind: &pluginv1.Input_Source{Source: "f.txt"}}}, Command: &pluginv1.Command{Arguments: []string{"true"}}},
 		}
-		return fix.Runner{Tools: &tools.Provisioner{Executor: grid, Platform: testgrid.Platform()}, Kept: t.TempDir()}.Run(context.Background(), snapshot, action)
+		return fix.Runner{Tools: &tools.Provisioner{Executor: grid, Platform: testgrid.Platform(), Root: exec.HeldRoot}, Kept: t.TempDir()}.Run(context.Background(), snapshot, action)
 	}
 	if changes, err := fixed(map[string]string{"GIVEN": "configured"}); err != nil || len(changes) != 1 || string(changes[0].Content) != "configured" {
 		t.Fatalf("a name mise does not give was not given: %+v, %v", changes, err)

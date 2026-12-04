@@ -38,6 +38,7 @@ use regex_automata::meta::Regex;
 pub(crate) fn select(patterns: &[&str], path: &str) -> bool {
     let mut keep = false;
     for pattern in patterns {
+        let pattern = &carried(pattern).0;
         let (negated, plain) = match pattern.strip_prefix('!') {
             Some(plain) => (true, plain),
             None => (false, *pattern),
@@ -80,7 +81,83 @@ pub(crate) fn within(directory: &str, file: &str, patterns: &[&str]) -> bool {
 /// them: Go's `pattern.Opened` and `Snapshot.Within`.
 /// `testdata/listed.json` is the table both run.
 pub(crate) fn listed(directory: &str, file: &str, patterns: &[&str]) -> bool {
-    !closed(file) && within(directory, file, patterns) && taken(directory, file, patterns)
+    !closed(file)
+        && (within(directory, file, patterns) && taken(directory, file, patterns)
+            || within_all(directory, file, patterns))
+}
+
+/// The patterns a plugin wrote that are in the contract's language, in
+/// their order: what the host globs by (Go's `pattern.Spelling`), so
+/// that no plugin asks for what only `source_all` carries.
+pub(crate) fn written<'a>(patterns: &[&'a str]) -> Vec<&'a str> {
+    patterns
+        .iter()
+        .copied()
+        .filter(|pattern| spelled(pattern.strip_prefix('!').unwrap_or(pattern)))
+        .collect()
+}
+
+/// How the testkit carries a pattern of an action's `source_all` input
+/// among its source patterns, as Go's `pattern.All` does: a form the
+/// contract's language refuses (`spelled`), so that no other pattern is
+/// read as one.
+pub(crate) const ALL: &str = "/all:";
+
+/// A pattern as it was written, and whether it was `source_all`'s.
+fn carried(pattern: &str) -> (&str, bool) {
+    match pattern.strip_prefix(ALL) {
+        Some(inner) => (inner, true),
+        None => (pattern, false),
+    }
+}
+
+/// Whether patterns written from a directory select a file through a
+/// `source_all` pattern: beneath what one names by its literal part,
+/// whatever directories whose names begin with a dot stand between, as
+/// that pattern and those that exclude select it, the rest selecting
+/// nothing there: Go's `pattern.WithinAll` of what `Snapshot.Within`
+/// lists from a place `pattern.All` opened.
+fn within_all(directory: &str, file: &str, patterns: &[&str]) -> bool {
+    let reached = patterns.iter().any(|pattern| match carried(pattern) {
+        (inner, true) if spelled(inner) => {
+            let at = clean(&joined(directory, &literal(inner)));
+            at == "." || file == at || file.starts_with(&format!("{at}/"))
+        }
+        _ => false,
+    });
+    if !reached {
+        return false;
+    }
+    let directory = clean(directory);
+    let Some(file) = (if directory == "." {
+        Some(file)
+    } else {
+        file.strip_prefix(directory.as_str())
+            .and_then(|rest| rest.strip_prefix('/'))
+    }) else {
+        return false;
+    };
+    let mut keep = false;
+    for pattern in patterns {
+        let (inner, all) = carried(pattern);
+        let (negated, plain) = match inner.strip_prefix('!') {
+            Some(plain) => (true, plain),
+            None => (false, inner),
+        };
+        if (all || negated) && matches(plain, file) {
+            keep = !negated;
+        }
+    }
+    keep
+}
+
+/// A path written from a directory, "" being the root.
+fn joined(directory: &str, named: &str) -> String {
+    match (directory, named) {
+        ("", named) => named.to_string(),
+        (directory, "") => directory.to_string(),
+        (directory, named) => format!("{directory}/{named}"),
+    }
 }
 
 /// Whether a run's listing takes a file, for patterns written from a
@@ -94,12 +171,7 @@ fn taken(directory: &str, file: &str, patterns: &[&str]) -> bool {
         .iter()
         .filter(|pattern| !pattern.starts_with('!') && spelled(pattern))
         .any(|pattern| {
-            let named = literal(pattern);
-            let at = clean(&match (directory, named.as_str()) {
-                ("", named) => named.to_string(),
-                (directory, "") => directory.to_string(),
-                (directory, named) => format!("{directory}/{named}"),
-            });
+            let at = clean(&joined(directory, &literal(pattern)));
             let rest = if at == "." {
                 Some(file)
             } else if file == at {
@@ -175,9 +247,10 @@ fn folds(part: &str, name: &str) -> bool {
 /// Whether a pattern is written in the language the plugin contract
 /// says (`host.proto`), as Go's `pattern.Spelled` holds it: no empty
 /// part, no run of three stars, no `/` in a class, in braces or escaped,
-/// no braces with nothing in them and no `}` that closes nothing. What
-/// doublestar refuses besides is refused where it is read (`expand`,
-/// `class_end`).
+/// no braces with nothing in them and no `}` that closes nothing; and
+/// what doublestar's `ValidatePattern` refuses: a class with nothing in
+/// it (`[]`, `[!]`, `[^]`, the `]` after them closing it), one not
+/// closed, and a `\` that escapes nothing.
 fn spelled(pattern: &str) -> bool {
     if pattern.is_empty()
         || pattern.starts_with('/')
@@ -191,18 +264,22 @@ fn spelled(pattern: &str) -> bool {
     let mut chars = pattern.chars().peekable();
     while let Some(c) = chars.next() {
         match c {
-            '\\' => {
-                if chars.next() == Some('/') {
+            '\\' => match chars.next() {
+                None | Some('/') => return false,
+                Some(_) => {}
+            },
+            _ if class => match c {
+                '/' => return false,
+                ']' => class = false,
+                _ => {}
+            },
+            '[' => {
+                chars.next_if(|&c| c == '!' || c == '^');
+                if matches!(chars.peek(), None | Some(']')) {
                     return false;
                 }
+                class = true;
             }
-            _ if class => {
-                if c == '/' {
-                    return false;
-                }
-                class = c != ']';
-            }
-            '[' => class = true,
             '{' if chars.peek() == Some(&'}') => return false,
             '{' => braces += 1,
             '}' if braces == 0 => return false,
@@ -211,7 +288,7 @@ fn spelled(pattern: &str) -> bool {
             _ => {}
         }
     }
-    true
+    !class
 }
 
 /// One pattern against one path, as the host's `Select` matches one it
@@ -529,6 +606,8 @@ mod tests {
     struct ListedCase {
         #[serde(default)]
         directory: String,
+        #[serde(default)]
+        all: Vec<String>,
         patterns: Vec<String>,
         selected: Vec<String>,
     }
@@ -545,7 +624,17 @@ mod tests {
         assert!(!table.cases.is_empty());
         let mut wrong = Vec::new();
         for case in &table.cases {
-            let patterns: Vec<&str> = case.patterns.iter().map(String::as_str).collect();
+            // An action's source_all inputs, before its source inputs.
+            let carried: Vec<String> = case
+                .all
+                .iter()
+                .map(|all| format!("{}{all}", super::ALL))
+                .collect();
+            let patterns: Vec<&str> = carried
+                .iter()
+                .chain(&case.patterns)
+                .map(String::as_str)
+                .collect();
             let got: Vec<&String> = table
                 .files
                 .iter()
@@ -557,8 +646,8 @@ mod tests {
                 .ne(case.selected.iter().map(String::as_str))
             {
                 wrong.push(format!(
-                    "{:?} beneath {:?} selects {got:?}, the table says {:?}",
-                    case.patterns, case.directory, case.selected
+                    "{patterns:?} beneath {:?} selects {got:?}, the table says {:?}",
+                    case.directory, case.selected
                 ));
             }
         }

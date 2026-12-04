@@ -7,7 +7,9 @@ import (
 
 	"github.com/frontseat-dev/frontseat/build/engine/engine/plan"
 	"github.com/frontseat-dev/frontseat/build/engine/model"
+	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
+	"google.golang.org/protobuf/proto"
 )
 
 // Grid runs evaluations on a grid, of a source, with what each needs of
@@ -21,25 +23,37 @@ var errNoGrid = errors.New("the workspace's projects ask their own tools what th
 
 // keptPlanning is what was planned of a kept evaluation for a request:
 // the plan, and what holds it: each evaluation that ran, as it
-// was given, with the digests of what it left, and what each Plan read.
-// It is used again for the same request while the evaluation is kept and
-// each evaluation, run again, leaves the same; what failed is never kept.
+// was given, with the digests of what it left, and each Plan as it was
+// asked.
+// It is used again while the evaluation is kept and each evaluation, run
+// again, leaves the same, an evaluation that failed failing again; what
+// is selected of it is kept for the request it was selected for.
 type keptPlanning struct {
 	targets, only []string
-	listing       bool
-	result        retainedResult
-	asked         []plan.Action
-	ran           []plan.Action
-	needed        []plan.Action
-	left          map[model.Label][]string
-	reads         map[model.ProjectRef][]pluginhost.Read
+	// selected says what was planned was selected of for targets and
+	// only, and selectedFor that it was for a build, held to what
+	// reaches a project that could not be planned.
+	selected, selectedFor bool
+	result                retainedResult
+	asked                 []plan.Action
+	ran                   []plan.Action
+	needed                []plan.Action
+	left                  map[model.Label][]string
+	reads                 map[model.ProjectRef]*askedPlan
+	// rested are the answers it was planned with: what is kept rests on
+	// them as it does on the evaluation's own (keepWhatIsRestedOn).
+	rested []*answer
 }
 
 // planEvaluations plans every project of a kept evaluation that has an
 // evaluation, for a request (plannedReads): for a build, failing where
 // an evaluation fails, and for a query of the whole graph, listing it.
-// It gives what was kept for the same request where that still holds.
-func (p *retainedEngine) planEvaluations(ctx context.Context, src Source, result retainedResult, targets, only []string, build bool) (retainedResult, []plan.Action, bool, error) {
+// It gives what was kept where that still holds: for the same request
+// as it was, and for another selected of it again.
+// The plugins it asks are counted in work, as evaluating's are. It calls
+// selecting once what is planned is known, before selecting of it what
+// the request asked for.
+func (p *retainedEngine) planEvaluations(ctx context.Context, src Source, result retainedResult, targets, only []string, build, selects bool, work *Work, selecting func()) (retainedResult, []plan.Action, bool, error) {
 	if p.grid == nil {
 		if build {
 			return retainedResult{}, nil, false, errNoGrid
@@ -52,17 +66,33 @@ func (p *retainedEngine) planEvaluations(ctx context.Context, src Source, result
 	evaluate := func(ctx context.Context, evaluations []plan.Action) map[model.Label]Evaluated {
 		return p.grid(ctx, src, universe, evaluations)
 	}
-	if kept := p.reached; kept != nil && kept.listing == !build && slices.Equal(kept.targets, targets) && slices.Equal(kept.only, only) {
-		if held, err := kept.holds(ctx, src, p.grid); err != nil {
+	slot := kind(build)
+	if kept := p.reached[slot]; kept != nil {
+		if held, err := kept.holds(ctx, src, p.grid, p.plugins, p.answers, work); err != nil {
 			return retainedResult{}, nil, false, err
 		} else if held {
-			return kept.result, kept.asked, true, nil
+			selecting()
+			if !build || kept.selected && slices.Equal(kept.targets, targets) && slices.Equal(kept.only, only) {
+				if err := reachesNone(kept, selects); err != nil {
+					return retainedResult{}, nil, false, err
+				}
+				return kept.result, kept.asked, true, nil
+			}
+			// What was planned is every project's, whatever a request
+			// asks for: another request selects of it again, and asks
+			// nothing of a plugin or a grid. One that fails leaves it.
+			if err := p.selected(kept, targets, only, selects); err != nil {
+				return retainedResult{}, nil, false, err
+			}
+			return kept.result, kept.asked, false, nil
 		}
 	}
-	p.reached = nil
-	e := result.evaluation.Clone()
+	// What was kept stays until a plan replaces it: a request that fails,
+	// as one for a target that names nothing or whose caller gave up,
+	// leaves it for the next, which holds it to the source as any does.
+	e := result.evaluation.copied()
 	e.Root = p.root
-	traced := &keptPlanning{targets: slices.Clone(targets), only: slices.Clone(only), listing: !build, left: map[model.Label][]string{}}
+	traced := &keptPlanning{left: map[model.Label][]string{}}
 	tracing := func(ctx context.Context, evaluations []plan.Action) map[model.Label]Evaluated {
 		left := evaluate(ctx, evaluations)
 		for _, need := range plan.With(universe, evaluations) {
@@ -76,44 +106,129 @@ func (p *retainedEngine) planEvaluations(ctx context.Context, src Source, result
 		}
 		return left
 	}
-	reads, err := plannedReads(ctx, src, p.plugins, p.answers, &e, tracing, &universe, !build)
+	// Observing a source no Plan is asked of, every answer is one the
+	// plan rests on and is not held to its source by (retainedAsking).
+	answers := &retainedAsking{Answers: p.answers, observed: &trackedSource{}}
+	reads, err := plannedReads(ctx, src, p.plugins, answers, &e, tracing, &universe)
+	measured := answers.measured()
+	work.Asked += measured.Asked
+	work.Again += measured.Again
 	if err != nil {
 		return retainedResult{}, nil, false, err
 	}
-	traced.reads = reads
+	traced.reads, traced.rested = reads, answers.rested
 	kept := retainedResult{evaluation: e}
 	for _, a := range e.Actions {
 		if a.IsPublish() {
 			kept.publishes = append(kept.publishes, a)
 		}
 	}
+	selecting()
+	traced.result = kept
+	p.reached[slot] = traced
 	if build {
-		actions, asked, err := plan.Of(e.Actions, e.Entities, targets, only)
-		if err != nil {
+		if err := p.selected(traced, targets, only, selects); err != nil {
 			return retainedResult{}, nil, false, err
 		}
-		p.plans++
-		kept.actions, traced.asked = actions, asked
 	}
-	traced.result = kept
-	p.reached = traced
-	return kept, traced.asked, false, nil
+	return traced.result, traced.asked, false, nil
+}
+
+// selected selects of what was planned what a request asks for, and
+// keeps it as what was selected for that request. Where the request is
+// a build's (selects), what it points at and what that needs are
+// refused where they reach a project that could not be planned
+// (ReachesUnplanned, NeedsUnplanned); what was planned is kept all the
+// same, for the next request.
+func (p *retainedEngine) selected(kept *keptPlanning, targets, only []string, selects bool) error {
+	e := kept.result.evaluation
+	if selects {
+		if err := e.ReachesUnplanned(targets); err != nil {
+			return err
+		}
+	}
+	actions, asked, err := plan.Of(e.Actions, e.Entities, targets, only)
+	if err != nil {
+		return err
+	}
+	if selects {
+		if err := e.NeedsUnplanned(actions); err != nil {
+			return err
+		}
+	}
+	p.plans++
+	kept.selected, kept.selectedFor = true, selects
+	kept.targets, kept.only = slices.Clone(targets), slices.Clone(only)
+	kept.result.actions, kept.asked = actions, asked
+	return nil
+}
+
+// reachesNone holds what was selected for one request to a build's
+// (selects) refusal of what reaches a project that could not be
+// planned, where what selected it was no build.
+func reachesNone(kept *keptPlanning, selects bool) error {
+	if !selects || kept.selectedFor {
+		return nil
+	}
+	e := kept.result.evaluation
+	if err := e.ReachesUnplanned(kept.targets); err != nil {
+		return err
+	}
+	return e.NeedsUnplanned(kept.result.actions)
+}
+
+// kind is where what was planned is kept for a request: a build's apart
+// from a query's of the whole graph, so that neither takes the other's.
+func kind(build bool) int {
+	if build {
+		return 0
+	}
+	return 1
 }
 
 // holds says whether what was planned still holds: each evaluation that
 // ran, run again as it was given, leaves the same, none fails, and each
-// Plan read what it read.
-func (k *keptPlanning) holds(ctx context.Context, src Source, grid Grid) (bool, error) {
+// Plan read what it read, or, asked again as it was, answers what it
+// answered, as a project's Analyze holds an evaluation
+// (retainedTrace.same): what it reads then is what holds the plan. The
+// Plans it asks are counted in work.
+func (k *keptPlanning) holds(ctx context.Context, src Source, grid Grid, plugins []*pluginhost.Plugin, answers *Answers, work *Work) (bool, error) {
 	left := grid(ctx, src, k.needed, k.ran)
 	for _, evaluation := range k.ran {
 		if !slices.Equal(digestsOf(left[evaluation.Label]), k.left[evaluation.Label]) {
 			return false, ctx.Err()
 		}
 	}
-	for ref, reads := range k.reads {
-		same, err := pluginhost.Same(ctx, repositoryView{source: src, repository: ref.Repository}, reads)
-		if err != nil || !same {
+	for ref, asked := range k.reads {
+		view := repositoryView{source: src, repository: ref.Repository}
+		same, err := pluginhost.Same(ctx, view, asked.reads)
+		if err != nil {
 			return false, err
+		}
+		if same {
+			continue
+		}
+		plugin := pluginhost.Named(plugins, ref.Plugin)
+		if plugin == nil {
+			return false, nil
+		}
+		after := &pluginv1.PlanResponse{}
+		again, _, value, err := answers.answerObserved(keyed(ctx, asked.request, asked.key), plugin, view, "Plan", asked.request, after)
+		if err != nil {
+			// Planning again owns what the plugin refused.
+			return false, ctx.Err()
+		}
+		if again {
+			work.Again++
+		} else {
+			work.Asked++
+		}
+		if !proto.Equal(asked.answer, after) {
+			return false, nil
+		}
+		asked.reads = value.reads
+		if !slices.Contains(k.rested, value) {
+			k.rested = append(k.rested, value)
 		}
 	}
 	return true, nil

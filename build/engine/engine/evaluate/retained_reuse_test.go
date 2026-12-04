@@ -87,7 +87,7 @@ func retainedFresh(ctx context.Context, src Source, profile typev1.Profile, targ
 	if err != nil {
 		return retainedResult{}, err
 	}
-	e, err := Evaluate(ctx, src, plugins, answers, profile, nil)
+	e, err := goPlanned(ctx, src, plugins, answers, profile, nil)
 	if err != nil {
 		return retainedResult{}, err
 	}
@@ -220,6 +220,8 @@ func TestRetainedChangesAgreeWithFreshEvaluation(t *testing.T) {
 			t.Fatal("unobserved content reran evaluation")
 		}
 	})
+	// A comment keeps what Analyze answers, and what the module's Plan,
+	// which reads its go.mod too, answers asked again.
 	t.Run("comment keeps semantic value", func(t *testing.T) {
 		beforeEval, beforePlan := p.evaluations, p.plans
 		retainedWrite(t, root, "m0000/go.mod", "module example.com/m0000\n\ngo 1.27\n// comment\n")
