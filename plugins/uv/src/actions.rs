@@ -21,21 +21,15 @@ const RECORDS: &str = ".frontseat-uv/records/";
 /// checked: nothing of it is kept but the cache.
 const CHECKED: &str = ".frontseat-uv/checked";
 
-/// uv's sync of every project of the workspace (`--all-packages`), each
-/// with its default groups, so that each project's tests find what they
-/// need; held to the lock (`--locked`: a lock the manifests no longer
-/// match is refused) and to the Python the repository pins: the first
-/// `python` on the path, which is the pinned one, never another uv would
-/// find or download.
-const SYNC: [&str; 7] = [
-    "uv",
-    "sync",
-    "--locked",
-    "--all-packages",
-    "--python",
-    "python",
-    "--no-python-downloads",
-];
+/// uv's sync of every project of the workspace, each with its default
+/// groups, so that each project's tests find what they need
+/// (`python::SYNC`), held to the lock (`--locked`: a lock the manifests
+/// no longer match is refused) and to the Python the repository pins.
+fn sync() -> impl Iterator<Item = &'static str> {
+    ["uv", "sync", "--locked"]
+        .into_iter()
+        .chain(frontseat_plugin::python::SYNC)
+}
 
 /// The index build requirements are resolved and fetched from, held on
 /// the command line, which wins over every file of settings uv reads.
@@ -151,7 +145,7 @@ fn resolve(building: &[Vec<String>], resolving: &[String], constraints: &[String
 /// all the same). Where uv builds none of the workspace's projects there
 /// is no record, and the fetch is the sync alone.
 fn fetch(recorded: bool, resolving: &[String], local: bool) -> Command {
-    let mut sync: Vec<&str> = SYNC.to_vec();
+    let mut sync: Vec<&str> = sync().collect();
     sync.push("--no-install-workspace");
     if local {
         sync.push("--no-install-local");
@@ -227,7 +221,8 @@ pub(super) struct Read {
 /// write, into the action's own temporary directory, each file writable,
 /// and runs uv over the copy (`--cache-dir`), since uv takes a lock in its
 /// cache and writes to it as it reads it.
-const LAUNCH: &str = r#"import os, shutil, sys, tempfile
+const LAUNCH: &str = r#"import os, shutil, subprocess, sys, tempfile
+from pathlib import Path
 def copied(source, target):
     shutil.copy2(source, target)
     os.chmod(target, os.stat(target).st_mode | 0o200)
@@ -235,7 +230,17 @@ cache = os.path.expanduser("~/.cache/uv")
 copy = os.path.join(tempfile.mkdtemp(), "uv")
 if os.path.isdir(cache):
     shutil.copytree(cache, copy, symlinks=True, copy_function=copied)
-os.execvp(sys.argv[1], sys.argv[1:] + ["--cache-dir", copy])
+subprocess.run(["uv", "venv", "--relocatable", "--python", "python", "--no-python-downloads", "--offline", "--cache-dir", copy, ".venv"], check=True)
+subprocess.run(sys.argv[1:] + ["--cache-dir", copy], check=True)
+# uv makes the scripts relocatable. The staged interpreter moves with
+# the action root too, so keep its path relative to the environment.
+python = Path(".venv/bin/python")
+target = python.resolve(strict=True)
+python.unlink()
+python.symlink_to(os.path.relpath(target, python.parent))
+# With no fixed base home CPython follows the interpreter symlink.
+config = Path(".venv/pyvenv.cfg")
+config.write_text("".join(line for line in config.read_text().splitlines(keepends=True) if not line.startswith("home = ")))
 "#;
 
 pub(super) fn of(
@@ -276,10 +281,12 @@ pub(super) fn of(
     // and nothing an editable build of hatchling's would add
     // (`editables`), and keeps the environment it made: what each
     // project ships.
-    let offline = ["python", "-c", LAUNCH]
+    let offline = ["python", "-I", "-S", "-c", LAUNCH]
         .into_iter()
-        .chain(SYNC)
-        .chain(["--offline", "--no-editable"])
+        .chain(sync())
+        // The installed environment outlives the action's scratch cache.
+        // Use uv's Linux default so its package files survive that cache.
+        .chain(["--offline", "--no-editable", "--link-mode", "hardlink"])
         .map(String::from);
     actions.push(
         Action::new(INSTALL, Command::new(offline))

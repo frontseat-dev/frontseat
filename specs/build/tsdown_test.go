@@ -2,6 +2,7 @@ package build_test
 
 import (
 	"path"
+	"slices"
 	"strings"
 	"testing"
 
@@ -49,44 +50,65 @@ func TestAPackageIsBundledAsTsdownBundlesItAndKeptByWhatItsConfigurationRead(t *
 	spec.Expect(missing.printed(tsdownCompile)).To(ContainSubstring("Cannot resolve entry module src/absent.ts"), missing.diagnostics())
 }
 
-// tsdown / A package whose build script runs tsdown is bundled as that script runs it, where its arguments say it writes, and what reads the compile is given that.
-func TestAPackageIsBundledAsItsBuildScriptRunsTsdownWhereItsArgumentsSay(t *testing.T) {
+// tsdown / A package is bundled where its configuration, or tsdown's defaults where it has none, say, whatever its build script says, and what reads the compile is given that.
+func TestAPackageIsBundledWhereItsConfigurationSaysWhateverItsBuildScriptSays(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
 	for _, c := range []struct {
-		name, script, place, file string
-		// named: no configuration, the entry the script names alone.
-		named bool
+		name, script string
+		// bare: no configuration, tsdown's defaults alone.
+		bare bool
 	}{
-		// The control: no argument says where, tsdown writes dist/.
-		{"the default", "tsdown --minify", "dist", "index.mjs", false},
-		// An argument the build script gives, which no configuration says.
-		{"an output directory the script names", "tsdown --minify -d lib", "lib", "index.mjs", false},
-		// The entry the script names, with no configuration and no
-		// src/index.ts that tsdown would take without one.
-		{"an entry the script names", "tsdown src/cli.ts -d lib", "lib", "cli.mjs", true},
-		// Entries the script names by a glob it quotes, for tsdown to read.
-		{"entries a quoted glob names", "tsdown 'src/*.ts' --out-dir lib", "lib", "cli.mjs", true},
-		// What the build runs beside tsdown, before it, runs as npm runs it.
-		{"a clean before it", "rm -rf lib && tsdown -d lib", "lib", "index.mjs", false},
+		// The control: no script, the configuration's place.
+		{"no script", "", false},
+		// A script that gives tsdown another place is not read.
+		{"a script that names another place", "tsdown --minify -d lib", false},
+		// No configuration: tsdown's defaults, src/index.ts into dist.
+		{"no configuration", "tsdown src/cli.ts -d lib", true},
 	} {
 		workspace := spec.npmWorkspace("npm: {}, tsdown: {}, backstage: {}", "tsdown")
-		manifest := workspace.file("web/package.json")
-		workspace.write("web/package.json", strings.Replace(manifest, `"private": true,`, `"private": true,`+"\n  \"scripts\": {\"build\": \""+c.script+"\"},", 1))
-		source := workspace.file("web/src/index.ts") + "\n// " + nonce(spec) + "\n"
-		if c.named {
-			workspace.remove("web/tsdown.config.ts").remove("web/src/index.ts")
-			workspace.write("web/src/cli.ts", source)
-		} else {
-			workspace.write("web/src/index.ts", source)
+		if c.script != "" {
+			manifest := workspace.file("web/package.json")
+			workspace.write("web/package.json", strings.Replace(manifest, `"private": true,`, `"private": true,`+"\n  \"scripts\": {\"build\": \""+c.script+"\"},", 1))
 		}
+		if c.bare {
+			workspace.remove("web/tsdown.config.ts")
+		}
+		workspace.write("web/src/index.ts", workspace.file("web/src/index.ts")+"\n// "+nonce(spec)+"\n")
 		// What reads the compile: the Component's own action, which
 		// fails where the bundle tsdown wrote is not where it is given.
-		workspace.write("web/catalog-info.yaml", "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata: {name: web}\nspec:\n  type: service\n  lifecycle: production\n  owner: team\n  frontseat:\n    actions:\n      bundled:\n        command: [node, -e, \"require('node:fs').accessSync('"+c.place+"/"+c.file+"')\"]\n        tools: [node]\n        inputs: [\":tsdown.compile\"]\n")
+		workspace.write("web/catalog-info.yaml", "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata: {name: web}\nspec:\n  type: service\n  lifecycle: production\n  owner: team\n  frontseat:\n    actions:\n      bundled:\n        command: [node, -e, \"require('node:fs').accessSync('dist/index.mjs')\"]\n        tools: [node]\n        inputs: [\":tsdown.compile\"]\n")
 		const bundled = "//web:custom.bundled"
 		built := workspace.build(of(bundled))
 		spec.Expect(built.says()).To(BeEmpty(), c.name)
 		spec.Expect(built.outcome()).To(Equal("SUCCESS"), "%s: %s\n%s\n%s", c.name, built.diagnostics(), built.printed(tsdownCompile), built.printed(bundled))
+	}
+}
+
+// tsdown / A package that depends on tsdown but gives it no input, no configuration and no src/index.ts, as a plugin of tsdown's that keeps it to test with, is given no bundle, as tsdown says it has no input files; with src/index.ts it is bundled.
+func TestAPackageThatGivesTsdownNoInputIsGivenNoBundle(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	for _, c := range []struct {
+		name string
+		// entry: the package holds tsdown's default entry.
+		entry bool
+	}{
+		{"no input", false},
+		// The control: tsdown's default entry, which it bundles.
+		{"the default entry", true},
+	} {
+		workspace := spec.npmWorkspace("npm: {}, tsdown: {}, backstage: {}", "tsdown")
+		workspace.remove("web/tsdown.config.ts")
+		source := workspace.file("web/src/index.ts") + "\n// " + nonce(spec) + "\n"
+		if c.entry {
+			workspace.write("web/src/index.ts", source)
+		} else {
+			workspace.remove("web/src/index.ts").write("web/src/main.ts", source)
+		}
+		built := workspace.build()
+		spec.Expect(built.outcome()).To(Equal("SUCCESS"), "%s: %s", c.name, built.diagnostics())
+		spec.Expect(slices.Contains(built.actions(), tsdownCompile)).To(Equal(c.entry), "%s: %v", c.name, built.actions())
 	}
 }
 
@@ -113,7 +135,7 @@ func TestAPackageWhoseTsdownWritesItsExportsIsRefusedByName(t *testing.T) {
 			spec.Expect(built.rules()).To(ContainElement("tsdown/rewrite-not-served"), "%s: %s", c.name, built.diagnostics())
 			continue
 		}
-		spec.Expect(built.outcome()).To(Equal("SUCCESS"), "%s: %s\n%s", c.name, built.diagnostics(), built.printed(tsdownCompile))
+		spec.Expect(built.outcome()).To(Equal("SUCCESS"), "%s: %s", c.name, built.diagnostics())
 	}
 }
 

@@ -400,9 +400,15 @@ func (spec *scenario) yarnWorkspace(plugins, fixture, directory string) *Workspa
 // those named beside, beside those every daemon of a test loads.
 func (spec *scenario) npmWorkspace(plugins, fixture string, beside ...string) *Workspace {
 	spec.Helper()
+	return spec.npmFixture(plugins, fixture, append([]string{fixture}, beside...)...)
+}
+
+// npmFixture loads an npm fixture with the plugins that build it.
+func (spec *scenario) npmFixture(plugins, fixture string, names ...string) *Workspace {
+	spec.Helper()
 	root := spec.TB.TempDir()
 	testpins.Node(spec.TB, root)
-	modules := spec.plugins(append([]string{fixture}, beside...)...)
+	modules := spec.plugins(names...)
 	spec.Expect(os.WriteFile(filepath.Join(root, "frontseat.yaml"), []byte("plugins: {"+plugins+"}\n"), 0o644)).To(Succeed())
 	spec.copied(filepath.Join("testdata", fixture), root)
 	return &Workspace{scenario: spec, directory: root, at: buildtest.MountedWith(spec.TB, root, buildtest.Options{Plugins: modules})}

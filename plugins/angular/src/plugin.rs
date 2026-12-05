@@ -1,4 +1,4 @@
-use frontseat_plugin::javascript::{self, Build, Package, Runner};
+use frontseat_plugin::javascript::{self, Package, Runner};
 use frontseat_plugin::kinds;
 use frontseat_plugin::prelude::*;
 use frontseat_plugin::repository::join;
@@ -13,6 +13,8 @@ pub(crate) const ANGULAR: Runner = Runner {
     uses: &["@angular/cli"],
     actions,
     plan: None,
+    test_report: Some(frontseat_plugin::reports::junit),
+    options: Vec::new,
 };
 
 /// The builders of an application the plugin builds: Angular's own, by
@@ -31,9 +33,28 @@ const KARMA: [&str; 2] = [
     "@angular-devkit/build-angular:karma",
 ];
 
-/// The options of `ng build` that say where it writes, which a build
-/// script may give it.
-const OUTPUT_PATH: [&str; 2] = ["--output-path", "--outputPath"];
+/// Where the builder's Vitest writes its JUnit report of a project's
+/// test, relative to the workspace, whose directory is Vitest's root:
+/// cleared before each run, so only that run's is read.
+const REPORT: &str = ".frontseat-vitest.xml";
+
+/// The first major of `@angular/build` whose unit-test builder writes its
+/// report to a file (`outputFile`, added in 21.0.0).
+const REPORTS_FROM: u64 = 21;
+
+/// The lowest major of `@angular/build` the package's range for it can
+/// install, where the range holds its major: one release (`20.3.0`,
+/// `=20.3.0`) or a caret or tilde range of one (`^20.3.0`, `~20.3.0`),
+/// none of which installs another major. None where the package names
+/// none, or its range says no one major (`>=20`, `latest`).
+fn lowest_major(package: &Package) -> Option<u64> {
+    let range = package
+        .dev_dependencies
+        .get("@angular/build")
+        .or_else(|| package.dependencies.get("@angular/build"))?;
+    let release = range.strip_prefix(['^', '~', '=']).unwrap_or(range);
+    frontseat_plugin::tool_version::major(release)
+}
 
 const HELP: &str = "Test projects with @angular/build:unit-test on Vitest, and name each project in letters, digits and ._~+-/ alone.";
 
@@ -61,6 +82,14 @@ struct Target {
     #[serde(default)]
     configurations: BTreeMap<String, TargetOptions>,
     default_configuration: Option<String>,
+}
+
+impl Target {
+    fn default_configurations(&self) -> impl DoubleEndedIterator<Item = &str> {
+        self.default_configuration
+            .iter()
+            .flat_map(|configurations| configurations.split(',').map(str::trim))
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -98,8 +127,8 @@ fn piece(name: &str) -> Option<&str> {
 
 /// A package that depends on the Angular CLI itself and holds an
 /// `angular.json` is an Angular workspace: each application of it is built
-/// by `ng build`, as angular.json says, whatever its build script runs, a
-/// build script that gives ng an output path refused by name, and each project tested by Vitest through `ng test`,
+/// by `ng build`, as angular.json says, no script of the package read,
+/// and each project tested by Vitest through `ng test`,
 /// with the CLI of the package's installation. What the CLI and its
 /// builders read (each project's sources, styles, assets, tsconfig files
 /// and what they extend, PostCSS and browserslist configuration, what is
@@ -113,19 +142,6 @@ fn actions(repo: &Repository, root: &str, package: &Package) -> Result<Vec<Actio
     let Some(workspace) = javascript::jsonc::<Workspace>(repo, &path)? else {
         return Ok(Vec::new());
     };
-    // Each application is built as angular.json says, and not as the
-    // build script runs ng: one that moves where it writes would pass
-    // keeping nothing of what it wrote.
-    let moved = Build::of(repo, root, package)?
-        .filter(|build| build.runs("ng"))
-        .and_then(|build| build.gives("ng", &OUTPUT_PATH).map(str::to_string));
-    if let Some(option) = moved {
-        return Err(javascript::unread_option(
-            &join(root, "package.json"),
-            ("ng", &option),
-            "Say where each application is written in angular.json (outputPath), which ng build follows.",
-        ));
-    }
     let configuration = match repo.profile()? {
         Profile::Production => "production",
         _ => "development",
@@ -151,7 +167,7 @@ fn actions(repo: &Repository, root: &str, package: &Package) -> Result<Vec<Actio
             actions.push(compile(root, (name, piece), build, configuration, package)?);
         }
         if let Some(test) = project.architect.get("test") {
-            actions.push(self::test(&path, (name, piece), test, package)?);
+            actions.push(self::test((root, &path), (name, piece), test, package)?);
         }
     }
     Ok(actions)
@@ -159,7 +175,7 @@ fn actions(repo: &Repository, root: &str, package: &Package) -> Result<Vec<Actio
 
 /// The CLI, `ng`, as the package's installation holds it.
 fn ng(name: String, arguments: Vec<String>, package: &Package) -> Action {
-    javascript::observed(name, javascript::exec("ng", arguments), package)
+    javascript::observed(name, javascript::entry("ng", arguments), package)
 }
 
 /// The compile of a project: `ng build <project>`, in the configuration
@@ -184,11 +200,7 @@ fn compile(
         arguments.push(format!("--configuration={configuration}"));
         vec![configuration]
     } else {
-        build
-            .default_configuration
-            .as_deref()
-            .map(|chosen| chosen.split(',').map(str::trim).collect())
-            .unwrap_or_default()
+        build.default_configurations().collect()
     };
     let written = chosen
         .iter()
@@ -217,14 +229,20 @@ fn compile(
 /// test in Karma, or of a builder the plugin does not run, is refused by
 /// name, and alone: the rest of the workspace is built.
 fn test(
-    path: &str,
+    (root, path): (&str, &str),
     (name, piece): (&str, &str),
     test: &Target,
     package: &Package,
 ) -> Result<Action, Error> {
     let named = format!("{}/{piece}", kinds::TEST);
+    let runner = test
+        .default_configurations()
+        .rev()
+        .filter_map(|configuration| test.configurations.get(configuration))
+        .find_map(|options| options.runner.as_deref())
+        .or(test.options.runner.as_deref());
     let karma = KARMA.contains(&test.builder.as_str())
-        || (test.builder == UNIT_TEST && test.options.runner.as_deref() == Some("karma"));
+        || (test.builder == UNIT_TEST && runner == Some("karma"));
     let refused = |what: &str, message: String| {
         Ok(Action::refused(
             named.clone(),
@@ -245,8 +263,34 @@ fn test(
             format!("the tests of {name} are not run by @angular/build:unit-test"),
         );
     }
-    let arguments = vec!["test".into(), name.into(), "--watch=false".into()];
-    let mut action = ng(named, arguments, package).test();
+    // The builder writes its report to a file from 21 on: a range of an
+    // older major can install no release that does.
+    if let Some(major) = lowest_major(package).filter(|major| *major < REPORTS_FROM) {
+        return Ok(Action::refused(
+            named,
+            ActionKind::Test(Default::default()),
+            ANGULAR.name,
+            Error::not_served(
+                "unit-test-builder",
+                format!("@angular/build {major} writes no report of the tests of {name} to a file (--output-file), which @angular/build {REPORTS_FROM} and later do"),
+            )
+            .at(join(root, "package.json"))
+            .help("Depend on @angular/build 21 or later, whose unit tests say which ran."),
+        ));
+    }
+    // Vitest says which tests ran in its own JUnit report, beside what
+    // it prints, which is what says whether it ran any, and which holds
+    // no coverage. A project of no
+    // test file the builder fails before Vitest runs, as `ng test` does.
+    let arguments = vec![
+        "test".into(),
+        name.into(),
+        "--watch=false".into(),
+        "--reporters=default".into(),
+        "--reporters=junit".into(),
+        format!("--output-file={REPORT}"),
+    ];
+    let mut action = ng(named, arguments, package).test_report(ResultSource::file(REPORT));
     // Vitest writes a snapshot that is not there, and passes, unless it is
     // told it runs in CI, where it fails it.
     if let Some(command) = action.command.as_mut() {
@@ -319,11 +363,7 @@ mod tests {
         assert_eq!(
             arguments(&actions[0]),
             [
-                "npm",
-                "exec",
-                "--offline",
-                "--",
-                "ng",
+                "node_modules/.bin/ng",
                 "build",
                 "web",
                 "--configuration=development"
@@ -334,17 +374,38 @@ mod tests {
         assert_eq!(
             arguments(&actions[1]),
             [
-                "npm",
-                "exec",
-                "--offline",
-                "--",
-                "ng",
+                "node_modules/.bin/ng",
                 "test",
                 "web",
-                "--watch=false"
+                "--watch=false",
+                "--reporters=default",
+                "--reporters=junit",
+                "--output-file=.frontseat-vitest.xml"
             ]
         );
-        assert!(actions[1].as_test().is_some());
+        // Whether tests ran is what Vitest's own JUnit report says, which
+        // the builder's Vitest writes where the test says, and which holds
+        // no coverage.
+        assert_eq!(
+            actions[1].as_test().and_then(|test| test.report.as_ref()),
+            Some(&frontseat_plugin::TestReport {
+                source: Some(ResultSource::file(".frontseat-vitest.xml")),
+                no_tests_exit_code: 0,
+            })
+        );
+        let plugin = TestPlugin::new(crate::served());
+        let context = plugin.context(Profile::Development);
+        let ran = br#"<testsuites><testsuite name="src/app/app.spec.ts" tests="2"><testcase name="a"/><testcase name="b"/></testsuite></testsuites>"#;
+        assert_eq!(
+            plugin
+                .test_result(&context, "app", "test/web", 0, ran)
+                .answered()
+                .test,
+            Some(TestResult {
+                executed: 2,
+                complete: true
+            })
+        );
         assert_eq!(
             actions[1]
                 .command
@@ -403,7 +464,7 @@ mod tests {
                 r#""defaultConfiguration": "production,staging,qa""#,
             );
         let chosen = &analyze(workspace(&defaults), Profile::Development)[0];
-        assert_eq!(arguments(chosen)[5..], ["build", "web"]);
+        assert_eq!(arguments(chosen), ["node_modules/.bin/ng", "build", "web"]);
         assert_eq!(chosen.outputs[0].path, "out/staging/");
         assert!(analyze(
             workspace(ANGULAR).with("app/package.json", r#"{"name":"web"}"#),
@@ -415,6 +476,21 @@ mod tests {
             Profile::Development
         )
         .is_empty());
+    }
+
+    /// Angular applies each default configuration in order. The last one
+    /// to name the runner decides whether the plugin may run the test.
+    #[test]
+    fn the_effective_angular_test_runner_decides_whether_the_test_is_served() {
+        for (chosen, refused) in [("browser, common", true), ("browser, node", false)] {
+            let target = format!(
+                r#"{{"builder": "@angular/build:unit-test", "defaultConfiguration": "{chosen}", "configurations": {{"browser": {{"runner": "karma"}}, "node": {{"runner": "vitest"}}, "common": {{"watch": false}}}}}}"#,
+            );
+            let config = ANGULAR.replace(r#"{"builder": "@angular/build:unit-test"}"#, &target);
+            let actions = analyze(workspace(&config), Profile::Development);
+            let test = actions.iter().find(|a| a.name == "test/web").unwrap();
+            assert_eq!(test.refusal.is_some(), refused, "{chosen}");
+        }
     }
 
     /// Tests in Karma, and tests of a builder the plugin does not run, are
@@ -516,28 +592,68 @@ mod tests {
         analyze("{\"projects\": {".into()).refused("invalid-json");
     }
 
-    /// A build script that runs ng build and says where it writes
-    /// (`--output-path`) is refused by name, since each application is
-    /// built as angular.json says; the controls: one that runs ng build in
-    /// another configuration, and one that writes nowhere else.
+    /// No script of the package is read: a build script that gives ng
+    /// build another output path, or none at all, changes nothing of
+    /// what each application is built as, which angular.json says.
     #[test]
-    fn a_build_script_that_moves_where_ng_writes_is_refused_by_name() {
+    fn a_build_script_changes_nothing_of_what_ng_builds() {
         let plugin = TestPlugin::new(crate::served());
         let context = plugin.context(Profile::Development);
-        let scripted = |build: &str| {
+        let scripted = |scripts: &str| {
             workspace(ANGULAR).with(
                 "app/package.json",
-                format!(r#"{{"name":"web","scripts":{{"build":"{build}"}},"devDependencies":{{"@angular/cli":"22.3.0"}}}}"#),
+                format!(r#"{{"name":"web","scripts":{{{scripts}}},"devDependencies":{{"@angular/cli":"22.3.0"}}}}"#),
             )
         };
-        let analyze =
-            |build: &str| plugin.analyze(&TestHost::new(scripted(build)), &context, &["app"]);
-        analyze("ng build").answered();
-        analyze("ng build --configuration production").answered();
-        // What another command gives another tool is no option of ng's.
-        analyze("ng build && cpy dist --output-path out").answered();
-        for build in ["ng build --output-path out", "ng build --outputPath=out"] {
-            analyze(build).refused("build-arguments-not-served");
+        let analyze = |scripts: &str| {
+            plugin
+                .analyze(&TestHost::new(scripted(scripts)), &context, &["app"])
+                .projects()
+        };
+        let none = analyze("");
+        assert!(!none.is_empty());
+        for build in [
+            r#""build":"ng build --output-path out""#,
+            r#""build":"ng build --outputPath=out""#,
+        ] {
+            assert_eq!(analyze(build), none, "{build}");
+        }
+    }
+
+    /// The unit-test builder writes its report to a file
+    /// (`--output-file`) from `@angular/build` 21 on: a package whose
+    /// range for it holds an older major has its tests refused by name,
+    /// alone, saying the release that serves them. The controls: 21 and
+    /// later, and a range whose lowest release is not known, run.
+    #[test]
+    fn a_unit_test_builder_before_21_has_its_tests_refused_by_name() {
+        let tested = |range: &str| {
+            let package = format!(
+                r#"{{"name":"web","devDependencies":{{"@angular/cli":"22.3.0","@angular/build":"{range}"}}}}"#
+            );
+            let files = Files::new()
+                .with("app/package.json", package)
+                .with("app/angular.json", ANGULAR);
+            let actions = analyze(files, Profile::Development);
+            actions.into_iter().find(|a| a.name == "test/web").unwrap()
+        };
+        for range in ["^21.0.0", "22.3.0", "~21.2.1", ">=20.0.0", "latest"] {
+            let control = tested(range);
+            assert!(
+                control.refusal.is_none() && control.command.is_some(),
+                "{range}"
+            );
+        }
+        for range in ["^20.3.0", "~20.1.0", "20.0.0", "=19.2.0", "^17"] {
+            let refused = tested(range);
+            let refusal = Error::from_status(refused.refusal.clone().expect("the test is refused"));
+            assert_eq!(
+                (refusal.reason.as_str(), refusal.path.as_str()),
+                ("unit-test-builder-not-served", "app/package.json"),
+                "{range}"
+            );
+            assert!(refusal.message.contains("21"), "{}", refusal.message);
+            assert!(refused.command.is_none() && matches!(refused.kind, Some(ActionKind::Test(_))));
         }
     }
 }

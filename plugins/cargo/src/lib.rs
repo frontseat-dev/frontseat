@@ -3,6 +3,7 @@ mod actions;
 mod inputs;
 mod lock;
 mod manifest;
+mod metadata;
 mod plugin;
 
 frontseat_plugin::serve!(plugin::CargoPlugin);

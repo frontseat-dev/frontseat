@@ -59,23 +59,6 @@ pub(super) fn read(repo: &Repository, root: &str) -> Result<Option<Package>, Err
         ));
     }
     package.managed_by_npm(&path)?;
-    for hook in [
-        "preinstall",
-        "install",
-        "postinstall",
-        "prepublish",
-        "preprepare",
-        "prepare",
-        "postprepare",
-    ] {
-        if package.scripts.contains_key(hook) {
-            return Err(not_served(
-                "install-hooks",
-                &path,
-                &format!("the root {hook} hook is not run yet: its outputs and lifecycle must be declared before it can run"),
-            ));
-        }
-    }
     // npm reads each of these differently. What a repository asks for is
     // not replaced with the layout this plugin builds.
     for (file, what) in [
@@ -142,6 +125,19 @@ mod tests {
     const PACKAGE: &str = r#"{"name":"web","devDependencies":{"jest":"30.5.2"}}"#;
     const LOCK: &str = r#"{"lockfileVersion":3,"packages":{"":{},"node_modules/jest":{"resolved":"https://registry.npmjs.org/jest/-/jest-30.5.2.tgz","integrity":"sha512-41Cifkg6e8TylSpdtTpeLVMqvSBEVzTttHvERD741+pnZ8ANv0004MRL43QKPDlK9cGvNp6NZWZUBlbGXYxxng=="}}}"#;
 
+    #[test]
+    fn a_native_install_accepts_a_manifest_with_lifecycle_scripts() {
+        let files = Files::new()
+            .with("app/package.json", r#"{"name":"web","scripts":{"preinstall":"exit 73","preprepare":"exit 73","postinstall":"exit 73"}}"#)
+            .with("app/package-lock.json", LOCK);
+        let plugin = TestPlugin::new(crate::served());
+        let context = plugin.context(Profile::Development);
+        let projects = plugin
+            .analyze(&TestHost::new(files), &context, &["app"])
+            .projects();
+        assert_eq!(projects[0].actions.len(), 2);
+    }
+
     /// What a package says that npm reads and this plugin does not build
     /// yet is refused as not served, each by its own reason; a lock that
     /// is wrong, and a name that is blank, are refused as invalid; the
@@ -173,11 +169,6 @@ mod tests {
             (
                 saying(r#""packageManager":"pnpm@11""#),
                 "package-manager-not-served",
-                "app/package.json",
-            ),
-            (
-                saying(r#""scripts":{"prepare":"node build.js"}"#),
-                "install-hooks-not-served",
                 "app/package.json",
             ),
             (

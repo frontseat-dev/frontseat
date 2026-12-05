@@ -59,11 +59,21 @@ impl Plugin for HelmPlugin {
                 provides: vec![Provision {
                     coordinate: Some(coordinate_of(&chart.directory)),
                     sources: CHART.into(),
+                    // What its fetch left in charts/ is handed with it,
+                    // where Helm reads it.
+                    artifacts: chart
+                        .fetched
+                        .iter()
+                        .map(|_| OutputRef {
+                            action: actions::FETCH.into(),
+                            output: actions::FETCHED.into(),
+                        })
+                        .collect(),
                     ..Default::default()
                 }],
                 requires,
                 actions: actions::of(&chart),
-                input_sets: vec![actions::chart_files()],
+                input_sets: vec![actions::chart_files(&chart)],
                 ..Default::default()
             }],
             ..Default::default()
@@ -198,7 +208,8 @@ mod analysis_tests {
     /// served: it requires that chart, at the line it names it, at the
     /// version its lock says, and is handed its files into charts/, where
     /// Helm looks, and not a copy the checkout holds there. One that
-    /// depends on a chart fetched from outside is refused by name, as is a
+    /// depends on a chart fetched from outside, with no lock to fetch it
+    /// from, is refused by name, as is a
     /// dependency's own dependency outside it; a dependency in the chart's
     /// own charts/ is in its files, and requires nothing.
     #[test]
@@ -213,6 +224,13 @@ mod analysis_tests {
             Files::new()
                 .with("web/Chart.yaml", web)
                 .with("web/Chart.lock", "dependencies:\n- name: common\n  repository: file://../library\n  version: 0.2.0\ndigest: sha256:0\ngenerated: \"2026-11-26T00:00:00Z\"\n")
+                .with("library/Chart.yaml", common)
+        };
+        // With no lock, which a fetch fetches from, as `helm dependency
+        // build` does.
+        let unlocked = |web: String| {
+            Files::new()
+                .with("web/Chart.yaml", web)
                 .with("library/Chart.yaml", common)
         };
         let analysis = plugin
@@ -265,33 +283,59 @@ mod analysis_tests {
             "chart"
         );
 
+        // With no lock, and nothing in charts/, Helm fetches the chart
+        // and writes the lock (`helm dependency update`); one named by an
+        // alias of a machine's own Helm is refused by name.
+        let fetches = |files: Files| -> bool {
+            plugin
+                .analyze(&TestHost::new(files), &context, &["web"])
+                .answered()
+                .analyses[0]
+                .projects[0]
+                .actions
+                .iter()
+                .any(|action| action.is_fetch())
+        };
         for remote in [
             "oci://registry.example.com/charts",
             "https://charts.example.com",
-            "\"@stable\"",
         ] {
-            let refused = plugin
-                .analyze(&TestHost::new(files(depending(remote))), &context, &["web"])
-                .refused("remote-dependencies-not-served");
-            assert_eq!(refused.code, Code::Unimplemented, "{remote}");
+            assert!(fetches(unlocked(depending(remote))), "{remote}");
         }
-        // A remote dependency whose chart the checkout holds in charts/ is
-        // read there, as Helm reads it, and fetches nothing.
+        let refused = plugin
+            .analyze(
+                &TestHost::new(unlocked(depending("\"@stable\""))),
+                &context,
+                &["web"],
+            )
+            .refused("repository-aliases-not-served");
+        assert_eq!(refused.code, Code::Unimplemented);
+        // A remote dependency whose chart the checkout holds in charts/,
+        // with no lock, is read there, as Helm reads it, and fetches
+        // nothing.
         for held in [
             "web/charts/common-0.2.0.tgz",
             "web/charts/common/Chart.yaml",
+            "web/charts/by-hand/Chart.yaml",
+            "web/charts/common-v0.2.0.tgz",
         ] {
+            let held = unlocked(depending("oci://registry.example.com/charts")).with(held, "held");
+            assert!(!fetches(held.clone()));
             let served = plugin
-                .analyze(
-                    &TestHost::new(
-                        files(depending("oci://registry.example.com/charts")).with(held, "held"),
-                    ),
-                    &context,
-                    &["web"],
-                )
+                .analyze(&TestHost::new(held), &context, &["web"])
                 .answered();
-            assert!(served.analyses[0].projects[0].requires.is_empty(), "{held}");
+            assert!(served.analyses[0].projects[0].requires.is_empty());
         }
+        // Helm knows a chart of charts/ by the name inside it, whatever
+        // its directory or archive is named (by-hand, common-v0.2.0.tgz,
+        // above), and loads none whose name begins "_" or ".": whether
+        // one is the dependency is Helm's to say, as its lint and
+        // template do. A chart Helm passes over is none, and the chart is
+        // fetched.
+        assert!(fetches(
+            unlocked(depending("oci://registry.example.com/charts"))
+                .with("web/charts/_passed/Chart.yaml", common)
+        ));
         // A directory within the chart that is not of its charts/ is not
         // where Helm looks.
         let within = files(depending("file://./sub")).with("web/sub/Chart.yaml", common);
@@ -306,6 +350,46 @@ mod analysis_tests {
         plugin
             .analyze(&TestHost::new(deeper), &context, &["web"])
             .refused("transitive-dependencies-not-served");
+        // Helm says nothing of a dependency's own dependency that is
+        // missing: it renders without it. One fetched from outside, where
+        // the dependency's charts/ holds a chart and it holds no lock, is
+        // fetched by nothing and refused by name; the control, one of no
+        // repository, which nothing fetches, is served as Helm renders it.
+        let library = |dependency: &str| {
+            files(depending("file://../library"))
+                .with(
+                    "library/Chart.yaml",
+                    format!("apiVersion: v2\nname: common\nversion: 0.2.0\ndependencies:\n  - name: base\n    version: 1.0.0\n{dependency}"),
+                )
+                .with("library/charts/other/Chart.yaml", "apiVersion: v2\nname: other\nversion: 1.0.0\n")
+        };
+        plugin
+            .analyze(
+                &TestHost::new(library(
+                    "    repository: oci://registry.example.com/charts\n",
+                )),
+                &context,
+                &["web"],
+            )
+            .refused("transitive-dependencies-not-served");
+        plugin
+            .analyze(&TestHost::new(library("")), &context, &["web"])
+            .answered();
+        // A dependency that holds nothing in its charts/ and no lock is
+        // fetched by its own fetch, which writes its lock, and handed with
+        // what it left.
+        let fetching = files(depending("file://../library")).with(
+            "library/Chart.yaml",
+            "apiVersion: v2\nname: common\nversion: 0.2.0\ndependencies:\n  - name: base\n    version: 1.0.0\n    repository: oci://registry.example.com/charts\n",
+        );
+        let analysis = plugin
+            .analyze(&TestHost::new(fetching), &context, &["web", "library"])
+            .answered();
+        assert_eq!(analysis.analyses[0].projects[0].requires.len(), 1);
+        assert_eq!(
+            analysis.analyses[1].projects[0].provides[0].artifacts.len(),
+            1
+        );
         for (wrong, why) in [
             ("file://../elsewhere", "holds no chart"),
             ("file://../../outside", "outside the repository"),
@@ -319,6 +403,295 @@ mod analysis_tests {
                 refused.message
             );
         }
+    }
+
+    /// A chart that depends on charts fetched from outside, and holds the
+    /// lock `helm dependency update` wrote, is fetched as `helm
+    /// dependency build` fetches it: by Helm, from the lock, on the grid,
+    /// given the chart's manifest and lock and nothing else, so that only
+    /// a change to them fetches again, and told the chart repositories it
+    /// fetches from, which Helm reads from its own file. What it leaves
+    /// in charts/ is what lint and template read there, in place of what
+    /// the checkout holds, and what the chart hands to a chart that
+    /// depends on it. The control: a chart that fetches nothing has no
+    /// fetch.
+    #[test]
+    fn a_chart_that_depends_on_charts_fetched_from_outside_is_fetched_from_its_lock() {
+        let plugin = TestPlugin::new(crate::served());
+        let context = pinned(&plugin);
+        let web = "apiVersion: v2\nname: web\nversion: 0.1.0\ndependencies:\n  - name: podinfo\n    version: 6.7.1\n    repository: oci://ghcr.io/stefanprodan/charts\n  - name: podinfo\n    alias: legacy\n    version: 6.6.3\n    repository: https://stefanprodan.github.io/podinfo\n";
+        let host = TestHost::new(
+            Files::new()
+                .with("web/Chart.yaml", web)
+                .with("web/Chart.lock", "dependencies:\n- name: podinfo\n  repository: oci://ghcr.io/stefanprodan/charts\n  version: 6.7.1\n- name: podinfo\n  repository: https://stefanprodan.github.io/podinfo\n  version: 6.6.3\ndigest: sha256:0\ngenerated: \"2026-12-05T00:00:00Z\"\n")
+                .with("web/charts/podinfo-6.0.0.tgz", "stale"),
+        );
+        let analysis = plugin.analyze(&host, &context, &["web"]).answered();
+        let project = &analysis.analyses[0].projects[0];
+        let action = |name: &str| {
+            project
+                .actions
+                .iter()
+                .find(|action| action.name == name)
+                .unwrap_or_else(|| panic!("no {name} among {:?}", project.actions))
+        };
+        let repositories = action("fetch/helm/repositories/web");
+        assert_eq!(
+            repositories.as_shared_fetch().unwrap().files,
+            [File {
+                path: "~/.config/helm/repositories.yaml".into(),
+                content: b"repositories:\n- name: \"0\"\n  url: \"https://stefanprodan.github.io/podinfo\"\n".to_vec(),
+                executable: false,
+            }]
+        );
+        let fetch = action("fetch");
+        assert!(fetch.is_fetch());
+        assert_eq!(
+            fetch.command.as_ref().unwrap().arguments,
+            ["helm", "dependency", "build", "."]
+        );
+        assert_eq!(fetch.tools, ["helm"]);
+        assert_eq!(
+            fetch.inputs,
+            [
+                Input::source("Chart.yaml"),
+                Input::source("Chart.lock"),
+                Input::source("requirements.yaml"),
+                Input::source("requirements.lock"),
+                Input::output("fetch/helm/repositories/web"),
+            ]
+        );
+        assert_eq!(fetch.outputs, [Output::required("charts/")]);
+        for name in ["lint", "template"] {
+            assert_eq!(
+                action(name).inputs,
+                [Input::set("chart"), Input::output("fetch")],
+                "{name}"
+            );
+        }
+        assert!(project.input_sets[0]
+            .inputs
+            .contains(&Input::source("!charts/**")));
+        assert_eq!(
+            project.provides[0].artifacts,
+            [OutputRef {
+                action: "fetch".into(),
+                output: "charts/".into()
+            }]
+        );
+
+        // An OCI registry alone is told no chart repository.
+        let oci = TestHost::new(
+            Files::new()
+                .with("web/Chart.yaml", "apiVersion: v2\nname: web\nversion: 0.1.0\ndependencies:\n  - name: podinfo\n    version: 6.7.1\n    repository: oci://ghcr.io/stefanprodan/charts\n")
+                .with("web/Chart.lock", "dependencies: []\n"),
+        );
+        let names: Vec<String> = plugin.analyze(&oci, &context, &["web"]).answered().analyses[0]
+            .projects[0]
+            .actions
+            .iter()
+            .map(|action| action.name.clone())
+            .collect();
+        assert_eq!(names, ["fetch", "lint", "template"]);
+
+        // The control.
+        let none = TestHost::new(
+            Files::new()
+                .with(
+                    "web/Chart.yaml",
+                    "apiVersion: v2\nname: web\nversion: 0.1.0\n",
+                )
+                .with("web/Chart.lock", "dependencies: []\n"),
+        );
+        let project = plugin
+            .analyze(&none, &context, &["web"])
+            .answered()
+            .analyses[0]
+            .projects[0]
+            .clone();
+        assert!(project
+            .actions
+            .iter()
+            .all(|action| !action.is_fetch() && action.as_shared_fetch().is_none()));
+        assert!(project.provides[0].artifacts.is_empty());
+    }
+
+    /// A chart with no lock is fetched by `helm dependency update`, which
+    /// resolves each dependency and writes the lock, kept beside what it
+    /// fetched. Only a version that is one version, as Helm reads a
+    /// constraint (Masterminds' semver: no operator or `=`, a `v` or not,
+    /// all three numbers), resolves the same whenever it is fetched: any
+    /// other floats, and is refused by name at its line, a constraint Helm
+    /// cannot read among them. The controls are the exact ones, served.
+    #[test]
+    fn a_chart_with_no_lock_is_fetched_where_each_version_is_one_version() {
+        let plugin = TestPlugin::new(crate::served());
+        let context = pinned(&plugin);
+        let chart = |version: &str| {
+            Files::new().with(
+                "web/Chart.yaml",
+                format!("apiVersion: v2\nname: web\nversion: 0.1.0\ndependencies:\n  - name: podinfo\n    version: {version}\n    repository: oci://ghcr.io/stefanprodan/charts\n"),
+            )
+        };
+        for exact in [
+            "6.7.1",
+            "\"=6.7.1\"",
+            "v6.7.1",
+            "\" = v6.7.1 \"",
+            "6.7.1-rc.1",
+            "6.7.1+build.5",
+        ] {
+            let project = plugin
+                .analyze(&TestHost::new(chart(exact)), &context, &["web"])
+                .answered()
+                .analyses[0]
+                .projects[0]
+                .clone();
+            let fetch = project
+                .actions
+                .iter()
+                .find(|action| action.is_fetch())
+                .unwrap_or_else(|| panic!("{exact} is fetched"));
+            assert_eq!(
+                fetch.command.as_ref().unwrap().arguments,
+                ["helm", "dependency", "update", "."],
+                "{exact}"
+            );
+            assert_eq!(
+                fetch.outputs,
+                [
+                    Output::required("charts/"),
+                    Output::optional("Chart.lock"),
+                    Output::optional("requirements.lock"),
+                ],
+                "{exact}"
+            );
+        }
+        for floating in [
+            "^6.7.1",
+            "~6.7.1",
+            "\">=6.7.1\"",
+            "\"!=6.7.1\"",
+            "\"6.7\"",
+            "6.x",
+            "\"*\"",
+            "\"\"",
+            "\"6.7.1 || 6.7.2\"",
+            "\"6.7.1 - 6.7.2\"",
+            "\">6.7.0 <6.7.2\"",
+            "06.7.1",
+            "6.7.1-01",
+            "\"==6.7.1\"",
+        ] {
+            let refused = plugin
+                .analyze(&TestHost::new(chart(floating)), &context, &["web"])
+                .refused("floating-version");
+            assert_eq!(
+                (refused.path.as_str(), refused.line),
+                ("web/Chart.yaml", 5),
+                "{floating}"
+            );
+        }
+        // A dependency that names no version floats too.
+        plugin
+            .analyze(
+                &TestHost::new(Files::new().with(
+                    "web/Chart.yaml",
+                    "apiVersion: v2\nname: web\nversion: 0.1.0\ndependencies:\n  - name: podinfo\n    repository: oci://ghcr.io/stefanprodan/charts\n",
+                )),
+                &context,
+                &["web"],
+            )
+            .refused("floating-version");
+        // The lock holds it: with one, a range is Helm's to build from it.
+        plugin
+            .analyze(
+                &TestHost::new(chart("^6.7.1").with("web/Chart.lock", "dependencies: []\n")),
+                &context,
+                &["web"],
+            )
+            .answered();
+    }
+
+    /// What a fetch from the lock does not serve beside it is refused by
+    /// name: a chart repository named by an alias of the machine's own
+    /// Helm, a dependency on a chart of the repository, which Helm would
+    /// archive from where it is, and a chart the checkout holds in
+    /// charts/ as a directory, which Helm would read beside what it
+    /// fetched. A dependency of a chart of the repository that is fetched
+    /// from its own lock is the dependency's to fetch, and served. The
+    /// controls: each chart without what is refused.
+    #[test]
+    fn what_a_fetch_does_not_serve_beside_it_is_refused_by_name() {
+        let plugin = TestPlugin::new(crate::served());
+        let context = pinned(&plugin);
+        let chart = |more: &str| {
+            format!("apiVersion: v2\nname: web\nversion: 0.1.0\ndependencies:\n  - name: podinfo\n    version: 6.7.1\n    repository: oci://ghcr.io/stefanprodan/charts\n{more}")
+        };
+        let files = |chart: String| {
+            Files::new()
+                .with("web/Chart.yaml", chart)
+                .with("web/Chart.lock", "dependencies: []\n")
+                .with(
+                    "library/Chart.yaml",
+                    "apiVersion: v2\nname: common\nversion: 0.2.0\n",
+                )
+        };
+        let analyze = |files: Files| plugin.analyze(&TestHost::new(files), &context, &["web"]);
+        analyze(files(chart(""))).answered();
+        for (files, reason) in [
+            (
+                files(chart(
+                    "  - name: other\n    version: 1.0.0\n    repository: \"@stable\"\n",
+                )),
+                "repository-aliases-not-served",
+            ),
+            (
+                files(chart(
+                    "  - name: common\n    version: 0.2.0\n    repository: file://../library\n",
+                )),
+                "fetched-beside-local-not-served",
+            ),
+            (
+                files(chart("")).with(
+                    "web/charts/held/Chart.yaml",
+                    "apiVersion: v2\nname: held\nversion: 1.0.0\n",
+                ),
+                "fetched-beside-held-not-served",
+            ),
+        ] {
+            assert_eq!(
+                analyze(files).refused(reason).code,
+                Code::Unimplemented,
+                "{reason}"
+            );
+        }
+        // A chart Helm passes over, and an archive the fetch replaces.
+        analyze(
+            files(chart(""))
+                .with("web/charts/_held/Chart.yaml", "x")
+                .with("web/charts/podinfo-1.0.0.tgz", "x"),
+        )
+        .answered();
+
+        // web depends on library by file://, which depends on podinfo,
+        // fetched from library's own lock: web is handed library with
+        // what library's fetch left.
+        let transitive = Files::new()
+            .with("web/Chart.yaml", "apiVersion: v2\nname: web\nversion: 0.1.0\ndependencies:\n  - name: common\n    version: 0.2.0\n    repository: file://../library\n")
+            .with("library/Chart.yaml", "apiVersion: v2\nname: common\nversion: 0.2.0\ndependencies:\n  - name: podinfo\n    version: 6.7.1\n    repository: oci://ghcr.io/stefanprodan/charts\n")
+            .with("library/Chart.lock", "dependencies: []\n");
+        let analysis = plugin
+            .analyze(&TestHost::new(transitive), &context, &["web", "library"])
+            .answered();
+        assert_eq!(analysis.analyses[0].projects[0].requires.len(), 1);
+        assert_eq!(
+            analysis.analyses[1].projects[0].provides[0].artifacts,
+            [OutputRef {
+                action: "fetch".into(),
+                output: "charts/".into()
+            }]
+        );
     }
 
     /// Helm reads a chart's dependencies from requirements.yaml over

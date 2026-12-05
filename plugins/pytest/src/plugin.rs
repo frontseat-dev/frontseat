@@ -1,21 +1,20 @@
 use frontseat_plugin::prelude::*;
 use frontseat_plugin::python::{installation, workspace as named};
-use frontseat_plugin::repository::{join, resolve};
-use frontseat_plugin::toml::{Table, Value};
+use frontseat_plugin::repository::{join, literal, resolve, Evaluation};
+use frontseat_plugin::Plan;
 use serde::Deserialize;
-use std::collections::BTreeMap;
 
 pub(crate) struct PytestPlugin;
 
 /// The one action of a suite: its tests, which are what is arranged.
 const TEST: &str = frontseat_plugin::kinds::TEST;
+/// What a suite's test is planned from.
+const EVALUATE: &str = frontseat_plugin::kinds::EVALUATE;
 
-/// What the plugin reads of a workspace's `pyproject.toml`: its name, and
-/// the dependency groups uv installs by default.
+/// What the plugin reads of a workspace's `pyproject.toml`: its name.
 #[derive(Deserialize)]
 struct Manifest {
     project: Option<Named>,
-    tool: Option<Tool>,
 }
 
 #[derive(Deserialize)]
@@ -23,157 +22,106 @@ struct Named {
     name: Option<String>,
 }
 
-#[derive(Deserialize)]
-struct Tool {
-    uv: Option<Uv>,
-}
-
-#[derive(Deserialize)]
-struct Uv {
-    #[serde(rename = "default-groups")]
-    default_groups: Option<Value>,
-}
-
-/// What the plugin reads of a `uv.lock`: each package, where it comes
-/// from, and what it depends on, by default, by an extra and by a group.
+/// What the plugin reads of a `uv.lock`: the name of each package, so
+/// that a workspace that locks no pytest is asked nothing.
 #[derive(Deserialize)]
 struct Lock {
     #[serde(default, rename = "package")]
     packages: Vec<Locked>,
-    manifest: Option<LockManifest>,
-}
-
-/// What a lock says of the workspace beyond its packages: the groups of
-/// a root that is no project, which uv installs as a project's own.
-#[derive(Deserialize)]
-struct LockManifest {
-    #[serde(rename = "dependency-groups", default)]
-    groups: BTreeMap<String, Vec<Dependency>>,
 }
 
 #[derive(Deserialize)]
 struct Locked {
     name: String,
-    source: Option<Table>,
     #[serde(default)]
-    dependencies: Vec<Dependency>,
-    #[serde(rename = "optional-dependencies", default)]
-    extras: BTreeMap<String, Vec<Dependency>>,
-    #[serde(rename = "dev-dependencies", default)]
-    groups: BTreeMap<String, Vec<Dependency>>,
+    source: LocalSource,
+}
+
+#[derive(Default, Deserialize)]
+struct LocalSource {
+    path: Option<String>,
+    directory: Option<String>,
+    editable: Option<String>,
+    #[serde(rename = "virtual")]
+    virtual_project: Option<String>,
+}
+
+/// The first release of uv whose report of a sync made dry says what it
+/// installs (`changes`): astral-sh/uv c2e1983cd (#16981), first in 0.9.19.
+/// uv writes such a report from 0.7.21, saying no changes before it.
+const REPORTS_CHANGES: (u64, u64, u64) = (0, 9, 19);
+
+/// The version of the schema of uv's report the plugin reads, as uv
+/// writes it from 0.9.19 to 0.13.10 at least.
+const SCHEMA: &str = "preview";
+
+/// The schema uv's report is written in, which is read before the rest.
+#[derive(Deserialize)]
+struct Schemed {
+    schema: Schema,
 }
 
 #[derive(Deserialize)]
-struct Dependency {
+struct Schema {
+    version: String,
+}
+
+/// What uv answers of a sync made dry (`uv sync --dry-run --output-format
+/// json`), in the schema read: what the sync would change in the
+/// environment, which is none before.
+#[derive(Deserialize)]
+struct Synced {
+    sync: Changes,
+}
+
+#[derive(Deserialize)]
+struct Changes {
+    changes: Vec<Change>,
+}
+
+/// A package the sync changes, and what it does to it: `installed`,
+/// `reinstalled` or `uninstalled` (uv-install-operations' report.rs).
+#[derive(Deserialize)]
+struct Change {
     name: String,
-    #[serde(default, alias = "extras")]
-    extra: Vec<String>,
+    action: String,
 }
 
-impl Locked {
-    /// The directory of a project of the workspace, relative to its
-    /// root: one uv takes from the checkout.
-    fn member(&self) -> Option<String> {
-        let source = self.source.as_ref()?;
-        ["editable", "virtual", "directory"]
-            .iter()
-            .find_map(|key| source.get(*key).and_then(Value::as_str))
-            .and_then(|directory| resolve("", directory))
-    }
-}
-
-/// The dependency groups uv installs by default: `tool.uv.default-groups`,
-/// a list of names or `"all"`, else `dev` alone.
-enum Groups {
-    Dev,
-    All,
-    Named(Vec<String>),
-}
-
-impl Groups {
-    fn of(manifest: &Manifest) -> Self {
-        match manifest
-            .tool
-            .as_ref()
-            .and_then(|tool| tool.uv.as_ref())
-            .and_then(|uv| uv.default_groups.as_ref())
-        {
-            Some(Value::String(all)) if all == "all" => Self::All,
-            Some(Value::Array(names)) => Self::Named(
-                names
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .map(String::from)
-                    .collect(),
-            ),
-            _ => Self::Dev,
-        }
-    }
-
-    fn installs(&self, group: &str) -> bool {
-        match self {
-            Self::Dev => group == "dev",
-            Self::All => true,
-            Self::Named(names) => names.iter().any(|name| name == group),
-        }
-    }
-}
-
-/// Whether the workspace's install, `uv sync --all-packages`, installs
-/// pytest: whether it is reached from a project of the workspace, or a
-/// root that is none, by what it depends on, its default groups, and the
-/// extras those name. pytest
-/// locked only for an extra nothing asks for, or for a group not
-/// installed by default, is not in the environment.
-fn installs_pytest(lock: &Lock, groups: &Groups) -> bool {
-    fn reach<'a>(dependencies: &'a [Dependency], next: &mut Vec<(&'a str, Option<&'a str>)>) {
-        for dependency in dependencies {
-            next.push((dependency.name.as_str(), None));
-            for extra in &dependency.extra {
-                next.push((dependency.name.as_str(), Some(extra.as_str())));
-            }
-        }
-    }
-    let mut next: Vec<(&str, Option<&str>)> = Vec::new();
-    let mut seen: Vec<(&str, Option<&str>)> = Vec::new();
-    for (group, dependencies) in lock.manifest.iter().flat_map(|manifest| &manifest.groups) {
-        if groups.installs(group) {
-            reach(dependencies, &mut next);
-        }
-    }
-    for package in lock
-        .packages
+/// Whether uv's sync, as uv answered it, installs pytest.
+fn installs_pytest(evaluations: &[Evaluation], manifest: &str) -> Result<bool, Error> {
+    let unread = |why: String| {
+        Error::invalid(
+            "unread-evaluation",
+            manifest,
+            format!("what uv said of the workspace's sync could not be read: {why}"),
+            "Run `uv sync --dry-run --output-format json` in the workspace, and fix what it says.",
+        )
+    };
+    let Some(evaluation) = evaluations
         .iter()
-        .filter(|package| package.member().is_some())
-    {
-        next.push((package.name.as_str(), None));
-        for (group, dependencies) in &package.groups {
-            if groups.installs(group) {
-                reach(dependencies, &mut next);
-            }
-        }
+        .find(|evaluation| evaluation.action == EVALUATE)
+    else {
+        return Err(unread("uv was not asked".into()));
+    };
+    // The schema is read first, so that a report of another is refused
+    // by what it is, and never read as this one.
+    let schemed: Schemed =
+        serde_json::from_slice(&evaluation.content).map_err(|error| unread(error.to_string()))?;
+    if schemed.schema.version != SCHEMA {
+        return Err(Error::invalid(
+            "unsupported-uv",
+            manifest,
+            format!(
+                "uv said what the workspace's sync installs in a schema the plugin does not read; it reads the schema {SCHEMA}"
+            ),
+            "Pin a uv whose `uv sync --output-format json` writes the schema the plugin reads, as 0.9.19 to 0.13.10 do.",
+        ));
     }
-    while let Some((name, extra)) = next.pop() {
-        if seen.contains(&(name, extra)) {
-            continue;
-        }
-        seen.push((name, extra));
-        if name == "pytest" {
-            return true;
-        }
-        let Some(package) = lock.packages.iter().find(|package| package.name == name) else {
-            continue;
-        };
-        match extra {
-            None => reach(&package.dependencies, &mut next),
-            Some(extra) => {
-                if let Some(dependencies) = package.extras.get(extra) {
-                    reach(dependencies, &mut next);
-                }
-            }
-        }
-    }
-    false
+    let synced: Synced =
+        serde_json::from_slice(&evaluation.content).map_err(|error| unread(error.to_string()))?;
+    Ok(synced.sync.changes.iter().any(|change| {
+        change.name == "pytest" && matches!(change.action.as_str(), "installed" | "reinstalled")
+    }))
 }
 
 /// What the workspace at `root` is named, as the uv plugin names it.
@@ -196,6 +144,88 @@ fn workspace(repo: &Repository, root: &str) -> Result<Option<(String, Manifest)>
 /// project: cleared before each run, so only that run's is read.
 const REPORT: &str = ".frontseat-pytest.xml";
 
+/// What a suite is planned from: uv asked what the workspace's install
+/// installs, on the worker, as the uv plugin's install syncs it
+/// (`python::SYNC`, offline and building nothing editable), made dry and
+/// keeping nothing and checking that the manifests still match the lock. It is given the
+/// whole repository, since uv reads its settings above the workspace
+/// where the workspace's root says none, and is kept by what uv is seen
+/// to read.
+fn evaluation(lock: Lock) -> Action {
+    let arguments = ["uv", "sync", "--locked"]
+        .into_iter()
+        .chain(frontseat_plugin::python::SYNC)
+        .chain([
+            "--offline",
+            "--no-editable",
+            "--dry-run",
+            "--no-cache",
+            "--output-format",
+            "json",
+        ]);
+    // A whole-repository input skips dot directories. Open exactly the
+    // locked files there that uv uses when it checks a local distribution.
+    let mut inputs = vec![Input::whole_repository()];
+    for package in lock.packages {
+        let source = package.source;
+        let manifests = [source.directory, source.editable, source.virtual_project]
+            .into_iter()
+            .flatten()
+            .map(|directory| join(&directory, "pyproject.toml"));
+        for file in source.path.into_iter().chain(manifests) {
+            if let Some(file) =
+                resolve("", &file).filter(|file| file.split('/').any(|part| part.starts_with('.')))
+            {
+                let input = Input::source(literal(&file));
+                if !inputs.contains(&input) {
+                    inputs.push(input);
+                }
+            }
+        }
+    }
+    Action::new(EVALUATE, Command::new(arguments))
+        .tool("uv")
+        .tool("python")
+        .evaluate(ResultSource::stdout())
+        .inputs(inputs)
+}
+
+/// Activate the installed environment for pytest and the commands its tests
+/// start. Execute the installed entry point with its original arguments.
+const ACTIVATE: &str = r#"import os, sys
+environment = os.path.abspath(".venv")
+os.environ["VIRTUAL_ENV"] = environment
+os.environ["PATH"] = os.path.join(environment, "bin") + os.pathsep + os.environ["PATH"]
+os.execv(sys.argv[1], sys.argv[1:])
+"#;
+
+fn test(name: &str) -> Action {
+    Action::new(
+        TEST,
+        Command::new([
+            "python",
+            "-I",
+            "-S",
+            "-c",
+            ACTIVATE,
+            ".venv/bin/pytest",
+            &format!("--junitxml={REPORT}"),
+        ]),
+    )
+    .tool("python")
+    .inputs([
+        Input::whole_repository(),
+        Input::dependency(installation(name), "{root}"),
+    ])
+    // Held to pytest's own report of the run; pytest exits 5 where it
+    // collected no test, whatever it is told. Kept, as every action that
+    // reaches no network is, by what pytest is seen to read of the
+    // workspace: it finds its tests, its conftest files and its
+    // configuration itself, and a file it never reads runs nothing again.
+    .test_report(ResultSource::file(REPORT))
+    .no_tests_exit_code(5)
+}
+
 impl Plugin for PytestPlugin {
     fn describe(&self) -> Description {
         Description {
@@ -206,9 +236,8 @@ impl Plugin for PytestPlugin {
     }
 
     fn analyze(&self, repo: &Repository, root: &str) -> Result<Analysis, Error> {
-        // A suite is a uv workspace whose install installs pytest: its tests are
-        // run as a developer runs them, `uv run pytest` at its root, over
-        // the environment the workspace's install leaves.
+        // A suite is a uv workspace whose install installs pytest. One
+        // whose lock locks no pytest is asked nothing.
         let lock = join(root, "uv.lock");
         let Some(locked) = repo.toml::<Lock>(&lock)?.map(|document| document.value) else {
             return Ok(Analysis::default());
@@ -220,54 +249,21 @@ impl Plugin for PytestPlugin {
         {
             return Ok(Analysis::default());
         }
-        let Some((name, manifest)) = workspace(repo, root)? else {
+        let Some((name, _)) = workspace(repo, root)? else {
             return Ok(Analysis::default());
         };
-        // pytest locked where the install does not install it, for an
-        // extra nothing asks for or a group not installed by default,
-        // would leave a test that could not start.
-        if !installs_pytest(&locked, &Groups::of(&manifest)) {
-            return Ok(Analysis::default());
-        }
         let manifest = join(root, "pyproject.toml");
         repo.pinned("uv", &manifest)?;
         repo.pinned("python", &manifest)?;
-        // pytest finds the tests, reads its configuration and the
-        // conftest files, decides the outcome by its exit status, and says
-        // which tests ran in its own JUnit XML report, which is what says
-        // whether it ran any.
-        // uv runs it in the environment as it was installed, syncing
-        // nothing, reaching no network, and with the Python the install
-        // was made with, the pinned one, whatever `.python-version` says.
-        let test = Action::new(
-            TEST,
-            Command::new([
-                "uv",
-                "run",
-                "--frozen",
-                "--no-sync",
-                "--offline",
-                "--no-python-downloads",
-                "--python",
-                "python",
-                "pytest",
-                &format!("--junitxml={REPORT}"),
-            ]),
-        )
-        .tool("uv")
-        .tool("python")
-        .inputs([
-            Input::whole_repository(),
-            Input::dependency(installation(&name), "{root}"),
-        ])
-        // Held to pytest's own report of the run; pytest exits 5 where it
-        // collected no test, whatever it is told. Kept, as every action
-        // that reaches no network is, by what pytest is seen to read of
-        // the workspace: it finds its tests, its conftest files and its
-        // configuration itself, and a file it never reads runs nothing
-        // again.
-        .test_report(ResultSource::file(REPORT))
-        .no_tests_exit_code(5);
+        // Whether the install installs pytest is uv's to say: the sync the
+        // install makes, made dry where the tests run, as uv answers it,
+        // which a uv before 0.9.19 does not say.
+        frontseat_plugin::python::uv_from(
+            repo,
+            &manifest,
+            REPORTS_CHANGES,
+            "uv's report of what a sync installs (`uv sync --dry-run --output-format json`), which says whether its install installs pytest",
+        )?;
         let installed = installation(&name);
         Ok(frontseat_plugin::suite::over(
             root,
@@ -275,8 +271,25 @@ impl Plugin for PytestPlugin {
             "pytest-suite",
             manifest,
             installed,
-            test,
+            evaluation(locked),
         ))
+    }
+
+    // The suite's test is planned where uv says the install installs
+    // pytest, and nothing where it does not, whose test could not start.
+    fn plan(
+        &self,
+        repo: &Repository,
+        root: &str,
+        evaluations: &[Evaluation],
+    ) -> Result<Plan, Error> {
+        let Some((name, _)) = workspace(repo, root)? else {
+            return Ok(Plan::keep(Vec::new()));
+        };
+        if !installs_pytest(evaluations, &join(root, "pyproject.toml"))? {
+            return Ok(Plan::keep(Vec::new()));
+        }
+        Ok(Plan::keep(vec![test(&name)]))
     }
 
     /// What pytest's JUnit XML report says of the run: how many tests ran
@@ -313,6 +326,7 @@ impl Plugin for PytestPlugin {
 #[cfg(test)]
 mod tests {
     use frontseat_plugin::prelude::*;
+    use frontseat_plugin::repository::Evaluation;
     use frontseat_plugin_test::{sources, Files, TestHost, TestPlugin};
 
     /// A workspace's lock: a virtual root whose dev group holds pytest,
@@ -335,10 +349,76 @@ mod tests {
         )
     }
 
-    /// A workspace whose lock locks pytest is a suite, whose one test runs
-    /// pytest through uv in the workspace's install, at its root, with
-    /// every file of the workspace but its environment; the control: one
-    /// whose lock locks no pytest is no suite.
+    #[test]
+    fn evaluation_reads_a_locked_wheel_in_a_hidden_directory() {
+        let wheel = ".wheelhouse/pytest-8.4.2-py3-none-any.whl";
+        let lock = LOCK.replace(
+            r#"registry = "https://pypi.org/simple""#,
+            &format!("path = {wheel:?}"),
+        );
+        let projects = analyzed(workspace().with("py/uv.lock", lock)).projects();
+        assert!(projects[0].actions[0]
+            .inputs
+            .contains(&Input::source(wheel)));
+    }
+
+    /// What uv answers of the sync the workspace's install makes, dry
+    /// (`uv sync --dry-run --output-format json`), as uv 0.13.10 writes
+    /// it, where it would install these.
+    fn synced(installed: &[&str]) -> Evaluation {
+        let changes: Vec<(&str, &str)> =
+            installed.iter().map(|name| (*name, "installed")).collect();
+        reported("preview", &changes)
+    }
+
+    /// uv's report of a schema's version, of these changes, each a
+    /// package and what the sync does to it.
+    fn reported(schema: &str, changes: &[(&str, &str)]) -> Evaluation {
+        let changes: Vec<String> = changes
+            .iter()
+            .map(|(name, action)| {
+                format!(r#"{{"name": "{name}", "version": "1.0", "action": "{action}"}}"#)
+            })
+            .collect();
+        said(format!(
+            r#"{{"schema": {{"version": "{schema}"}}, "target": "project", "sync": {{"environment": {{"path": "/root/py/.venv"}}, "action": "create", "changes": [{}]}}, "lock": {{"path": "/root/py/uv.lock", "action": "use"}}, "dry_run": true}}"#,
+            changes.join(", ")
+        ))
+    }
+
+    /// An evaluation of the workspace that printed this.
+    fn said(content: impl Into<Vec<u8>>) -> Evaluation {
+        let content = content.into();
+        Evaluation {
+            root: "py".into(),
+            action: "evaluate".into(),
+            sha256: "0".repeat(64),
+            size: content.len() as u64,
+            content,
+        }
+    }
+
+    /// What the plugin plans of the workspace at py, given what uv said.
+    fn planned(
+        evaluation: Evaluation,
+    ) -> frontseat_plugin_test::Answer<frontseat_plugin::wire::PlanResponse> {
+        let plugin = TestPlugin::new(crate::served());
+        let context = plugin
+            .context(Profile::Development)
+            .tool("uv", "0.13.10")
+            .tool("python", "3.13.18");
+        plugin.plan(&TestHost::new(workspace()), &context, "py", &[evaluation])
+    }
+
+    /// A workspace whose lock locks pytest is a suite, which asks uv
+    /// whether its install installs pytest on the worker: the sync the uv
+    /// plugin's install makes, dry, offline, reading the lock as it is
+    /// and keeping nothing, given the whole repository, since uv looks
+    /// above the workspace for its settings. Where uv says pytest is
+    /// installed, its one test runs pytest directly in the workspace's
+    /// install, at its root, with every file of the workspace but its
+    /// environment; the control: one whose lock locks no pytest is no
+    /// suite.
     #[test]
     fn a_workspace_whose_lock_locks_pytest_is_a_suite() {
         let projects = analyzed(workspace()).projects();
@@ -354,7 +434,36 @@ mod tests {
                 .map(|c| (c.ecosystem.as_str(), c.name.as_str())),
             Some(("python-install", "app"))
         );
-        let test = &project.actions[0];
+        assert_eq!(project.actions.len(), 1, "{:?}", project.actions);
+        let evaluation = &project.actions[0];
+        assert_eq!(evaluation.name, "evaluate");
+        assert_eq!(
+            evaluation.as_evaluation().and_then(|e| e.result.clone()),
+            Some(ResultSource::stdout())
+        );
+        assert_eq!(
+            evaluation.command.as_ref().unwrap().arguments,
+            [
+                "uv",
+                "sync",
+                "--locked",
+                "--all-packages",
+                "--python",
+                "python",
+                "--no-python-downloads",
+                "--offline",
+                "--no-editable",
+                "--dry-run",
+                "--no-cache",
+                "--output-format",
+                "json"
+            ]
+        );
+        assert_eq!(evaluation.inputs, [Input::whole_repository()]);
+        assert_eq!(evaluation.tools, ["uv", "python"]);
+        let answered = planned(synced(&["app", "iniconfig", "pytest"])).answered();
+        assert_eq!(answered.actions.len(), 1);
+        let test = &answered.actions[0];
         assert_eq!(
             test.as_test().and_then(|test| test.report.as_ref()),
             Some(&frontseat_plugin::TestReport {
@@ -362,28 +471,103 @@ mod tests {
                 no_tests_exit_code: 5,
             })
         );
+        let arguments = &test.command.as_ref().unwrap().arguments;
+        assert_eq!(arguments[0], "python");
         assert_eq!(
-            test.command.as_ref().unwrap().arguments,
-            [
-                "uv",
-                "run",
-                "--frozen",
-                "--no-sync",
-                "--offline",
-                "--no-python-downloads",
-                "--python",
-                "python",
-                "pytest",
-                "--junitxml=.frontseat-pytest.xml"
-            ]
+            &arguments[5..],
+            [".venv/bin/pytest", "--junitxml=.frontseat-pytest.xml"]
         );
+        assert_eq!(test.tools, ["python"]);
         let read = sources(test);
         assert!(read.is_empty(), "{read:?}");
         assert!(test.inputs.contains(&Input::whole_repository()));
+        assert!(test.inputs.contains(&Input::dependency(
+            frontseat_plugin::python::installation("app"),
+            "{root}"
+        )));
         let without = workspace().with("py/uv.lock", LOCK.replace("pytest", "idna"));
         assert!(analyzed(without).projects().is_empty());
         let nameless = workspace().with("py/pyproject.toml", "[tool.uv.workspace]\nmembers = []\n");
         assert_eq!(analyzed(nameless).projects()[0].name, "py");
+    }
+
+    /// Whether the install installs pytest is uv's to say, on the worker:
+    /// where its sync would install no pytest (locked for another
+    /// platform alone, for an extra nothing asks for, for a group not
+    /// installed by default), the suite has no test, which could not
+    /// start. The control: where uv would install it, the suite has its
+    /// test. What is not uv's answer is refused by name.
+    #[test]
+    fn whether_the_install_installs_pytest_is_what_uv_says() {
+        assert!(planned(synced(&["app"])).answered().actions.is_empty());
+        assert_eq!(
+            planned(synced(&["app", "pytest"])).answered().actions[0].name,
+            "test"
+        );
+        // A sync that reinstalls pytest installs it; one that uninstalls
+        // it does not.
+        assert_eq!(
+            planned(reported("preview", &[("pytest", "reinstalled")]))
+                .answered()
+                .actions[0]
+                .name,
+            "test"
+        );
+        assert!(planned(reported("preview", &[("pytest", "uninstalled")]))
+            .answered()
+            .actions
+            .is_empty());
+        planned(said("Would install 1 package\n + pytest==8.4.2\n")).refused("unread-evaluation");
+        // A report of uv 0.8.0 to 0.9.18, which says no changes, is not
+        // read as one of none.
+        planned(said(
+            r#"{"schema": {"version": "preview"}, "target": "project", "sync": {"action": "create"}, "dry_run": true}"#,
+        ))
+        .refused("unread-evaluation");
+        // A report of another schema than the one read is refused by
+        // name, and never guessed at; its control, the schema read, above.
+        let refused = planned(reported("1", &[("pytest", "installed")])).refused("unsupported-uv");
+        assert!(refused.message.contains("preview"), "{refused:?}");
+    }
+
+    /// uv says what a sync installs, made dry, from 0.9.19 (astral-sh/uv
+    /// c2e1983cd, #16981): a uv before it, a pre-release of it among
+    /// them, is refused by name before it is asked, and so is a pin that
+    /// says no one release, which may be either; each refusal names the
+    /// release. The control: the same suite at 0.9.19, and at a pin that
+    /// mise.lock resolves to it, asks uv.
+    #[test]
+    fn a_uv_that_cannot_say_what_its_sync_installs_is_refused_by_name() {
+        let plugin = TestPlugin::new(crate::served());
+        let pinned = |uv: &str| {
+            TestPlugin::new(crate::served()).analyze_pinning(
+                workspace(),
+                &[("uv", uv), ("python", "3.13.18")],
+                &["py"],
+            )
+        };
+        for (uv, reason) in [
+            ("0.8.14", "unsupported-uv"),
+            ("0.9.18", "unsupported-uv"),
+            ("0.9.19rc1", "unsupported-uv"),
+            ("0.9", "inexact-uv"),
+            ("latest", "inexact-uv"),
+        ] {
+            let refused = pinned(uv).refused(reason);
+            assert!(refused.help.contains("0.9.19"), "{uv}: {refused:?}");
+        }
+        for uv in ["0.9.19", "0.13.10"] {
+            assert_eq!(pinned(uv).projects()[0].actions[0].name, "evaluate", "{uv}");
+        }
+        let context = plugin
+            .context(Profile::Development)
+            .tool("python", "3.13.18")
+            .tool("uv", "0.9")
+            .locked("uv", "0.9.19");
+        let projects = plugin
+            .analyze(&TestHost::new(workspace()), &context, &["py"])
+            .projects();
+        assert_eq!(projects[0].actions[0].name, "evaluate");
     }
 
     /// Whether pytest ran tests is what its JUnit XML report says: a run
@@ -477,74 +661,5 @@ mod tests {
                 &["py"],
             )
             .refused("unpinned-tool");
-    }
-
-    /// pytest is tested only where the workspace's install installs it:
-    /// not where only an extra nothing asks for, or a group uv does not
-    /// install by default, locks it, whose test could not start. The
-    /// controls: an extra a project asks for, a group the root installs
-    /// by default (`default-groups`, or `"all"`), and a dependency.
-    #[test]
-    fn pytest_the_install_does_not_install_is_no_suite() {
-        let extra = LOCK.replace(
-            "[package.dev-dependencies]\ndev = [",
-            "[package.optional-dependencies]\ntest = [",
-        );
-        let lint = LOCK.replace("dev = [", "lint = [");
-        let root = |more: &str| format!("[project]\nname = \"app\"\n{more}");
-        let tests = |lock: String, manifest: String| {
-            analyzed(
-                workspace()
-                    .with("py/uv.lock", lock)
-                    .with("py/pyproject.toml", manifest),
-            )
-            .projects()
-            .len()
-        };
-        for (lock, manifest) in [
-            (extra.clone(), root("")),
-            (lint.clone(), root("")),
-            (
-                lint.clone(),
-                root("\n[tool.uv]\ndefault-groups = [\"dev\"]\n"),
-            ),
-        ] {
-            assert_eq!(tests(lock, manifest), 0);
-        }
-        let asked = extra.replace(
-            "source = { editable = \"packages/lib\" }\n",
-            "source = { editable = \"packages/lib\" }\ndependencies = [\n    { name = \"app\", extra = [\"test\"] },\n]\n",
-        );
-        let dependency = LOCK
-            .replace(
-                "source = { virtual = \".\" }\n",
-                "source = { virtual = \".\" }\ndependencies = [\n    { name = \"pytest\" },\n]\n",
-            )
-            .replace("dev = [\n    { name = \"pytest\" },\n]", "dev = []");
-        for (lock, manifest) in [
-            (LOCK.to_string(), root("")),
-            (asked, root("")),
-            (
-                lint.clone(),
-                root("\n[tool.uv]\ndefault-groups = [\"lint\"]\n"),
-            ),
-            (lint, root("\n[tool.uv]\ndefault-groups = \"all\"\n")),
-            (dependency, root("")),
-        ] {
-            assert_eq!(tests(lock, manifest), 1);
-        }
-        // A virtual root's own groups are the lock's manifest's, as uv
-        // writes them for a root that is no project; a group of them not
-        // installed by default is the control.
-        let virtual_root = |group: &str| {
-            LOCK.replace(
-                "revision = 5\n",
-                &format!("revision = 5\n\n[manifest.dependency-groups]\n{group} = [\n    {{ name = \"pytest\", specifier = \"==8.4.2\" }},\n]\n"),
-            )
-            .replace("[package.dev-dependencies]\ndev = [\n    { name = \"pytest\" },\n]\n", "")
-        };
-        let members = "[tool.uv.workspace]\nmembers = [\"packages/*\"]\n".to_string();
-        assert_eq!(tests(virtual_root("dev"), members.clone()), 1);
-        assert_eq!(tests(virtual_root("lint"), members), 0);
     }
 }

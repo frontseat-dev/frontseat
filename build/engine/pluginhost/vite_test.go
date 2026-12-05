@@ -1,7 +1,6 @@
 package pluginhost_test
 
 import (
-	"strings"
 	"testing"
 	"time"
 
@@ -12,7 +11,7 @@ import (
 
 // viteResolve is the program the Vite plugin's evaluation runs: Vite's
 // own resolveConfig, as vite build resolves its configuration.
-const viteResolve = `const {resolveConfig} = await import("vite"); const {resolve} = await import("node:path"); const {existsSync} = await import("node:fs"); const declared = process.argv[2] === "declared"; const given = process.argv[3]; const mode = given !== undefined && Number.isFinite(+given) ? +given : given; let custom = false; const seen = {name: "frontseat-builder", enforce: "post", config(user) { custom = typeof user.builder?.buildApp === "function"; }}; const config = await resolveConfig({plugins: [seen], mode}, "build", "production", "production"); const builds = (name) => { const build = config.environments[name].build; const input = build.rolldownOptions?.input ?? build.rollupOptions?.input; return Boolean(build.lib) || typeof build.ssr === "string" || input != null || (name === "client" && existsSync(resolve(config.root, "index.html"))); }; const names = config.builder ? Object.keys(config.environments) : [config.build.ssr ? "ssr" : "client"]; const chosen = Boolean(config.builder) && (custom || config.getSortedPlugins("buildApp").length > 0); const outDirs = names.filter((name) => declared || builds(name)).map((name) => resolve(config.root, config.environments[name].build.outDir)); await (await import("node:fs/promises")).writeFile(process.argv[1], JSON.stringify(chosen ? {outDirs: [], optionalOutDirs: outDirs} : {outDirs}));`
+const viteResolve = `const {resolveConfig} = await import("vite"); const {resolve} = await import("node:path"); const {existsSync} = await import("node:fs"); let custom = false; const seen = {name: "frontseat-builder", enforce: "post", config(user) { custom = typeof user.builder?.buildApp === "function"; }}; const config = await resolveConfig({plugins: [seen]}, "build", "production", "production"); const builds = (name) => { const build = config.environments[name].build; const input = build.rolldownOptions?.input ?? build.rollupOptions?.input; return Boolean(build.lib) || typeof build.ssr === "string" || input != null || (name === "client" && existsSync(resolve(config.root, "index.html"))); }; const names = config.builder ? Object.keys(config.environments) : [config.build.ssr ? "ssr" : "client"]; const chosen = Boolean(config.builder) && (custom || config.getSortedPlugins("buildApp").length > 0); const outputs = {outDirs: [], optionalOutDirs: []}; for (const name of names.filter(builds)) { const {outDir, write} = config.environments[name].build; const dirs = chosen || write === false ? outputs.optionalOutDirs : outputs.outDirs; dirs.push(resolve(config.root, outDir)); }; await (await import("node:fs/promises")).writeFile(process.argv[1], JSON.stringify(outputs));`
 
 // viteSource is a package that Vite builds and Vitest tests.
 func viteSource() files {
@@ -31,37 +30,41 @@ func viteFixture() conformance.Fixture {
 			{Import: "glob", Argument: "vite.config.js\x00vite.config.mjs\x00vite.config.ts\x00vite.config.cjs\x00vite.config.mts\x00vite.config.cts\x00index.html", Directory: "app", Found: true},
 		},
 		asEvaluation(observedAction("evaluate", "node", "--input-type=module", "-e", viteResolve, ".frontseat-vite.json"), ".frontseat-vite.json"),
-		asTest(observedAction("test", "npm", "run", "test", "--", "--run")))
+		asTest(observedAction("test", vitest()...), ".frontseat-vitest.xml"))
 }
 
-// TestAVitestSuiteWhoseTestScriptIsNotRunHasItsTestRefusedAlone holds
-// that a package that depends on Vitest is a suite: a test script that is
-// not one vitest command, or none, refuses its test alone, by name, and
-// the analysis is answered. The control is a vitest command, whose test
-// is run.
-func TestAVitestSuiteWhoseTestScriptIsNotRunHasItsTestRefusedAlone(t *testing.T) {
-	plugin := conformance.Plugin(t, "vite")
-	for script, reason := range map[string]string{
-		`"test":"vitest run"`:                             "",
-		`"test":"CI=1 vitest"`:                            "TEST_SCRIPT_NOT_SERVED",
-		`"test":"npm run test:unit","test:unit":"vitest"`: "TEST_SCRIPT_NOT_SERVED",
-		`"test":"vitest run && eslint ."`:                 "TEST_SCRIPT_NOT_SERVED",
-		`"test:unit":"vitest"`:                            "TEST_SCRIPT_NOT_SERVED",
-	} {
-		s := files{"app/package.json": strings.Replace(`{"name":"web","scripts":{"test":"vitest"},"devDependencies":{"vitest":"5.1.2"}}`, `"test":"vitest"`, script, 1)}
-		var answer pluginv1.AnalyzeResponse
-		if _, err := plugin.Call(t.Context(), s, "Analyze", &pluginv1.AnalyzeRequest{Roots: []string{"app"}, Context: installedContext()}, &answer); err != nil {
-			t.Fatalf("%s refused the analysis: %v", script, err)
-		}
-		actions := answer.GetAnalyses()[0].GetProjects()[0].GetActions()
-		if len(actions) != 1 {
-			t.Fatalf("%s: %v", script, actions)
-		}
-		test := actions[0]
-		if said := refusedFor(test); test.GetTest() == nil || said != reason || (reason == "") != (test.GetCommand() != nil) {
-			t.Fatalf("%s: the test is refused by %q, want %q: %v", script, said, reason, test)
-		}
+// vitest is what tests web, setting the JUnit report path from the package
+// directory where the action runs.
+func vitest() []string {
+	return []string{"node", "--input-type=module", "-e", `import { resolve } from "node:path";
+import { startVitest } from "vitest/node";
+
+await startVitest("test", [], {
+    watch: false,
+    passWithNoTests: true,
+    reporters: ["default", ["junit", { outputFile: resolve(process.argv[1]) }]],
+});
+`, ".frontseat-vitest.xml"}
+}
+
+// TestAVitestSuiteIsTestedByVitestItselfWhateverItsScriptsSay holds that
+// a package that depends on Vitest is a suite, tested by Vitest itself,
+// whatever its scripts say, hooks around them among it: no script is run
+// or read. The control is a package whose test script is vitest and that
+// does not depend on Vitest, which is no suite.
+func TestAVitestSuiteIsTestedByVitestItselfWhateverItsScriptsSay(t *testing.T) {
+	manifest := func(scripts string) string {
+		return `{"name":"web","scripts":{` + scripts + `},"devDependencies":{"vitest":"5.1.2"}}`
 	}
+	assertScriptIndependentSuite(t, conformance.Plugin(t, "vite"), installedContext(), vitest(), manifest,
+		`{"name":"web","scripts":{"test":"vitest"},"devDependencies":{"vite":"8.4.0"}}`,
+		`"test":"vitest"`,
+		`"lint":"eslint ."`,
+		`"test":"CI=1 vitest run && eslint ."`,
+		`"test":"npm run test:unit","test:unit":"vitest"`,
+		`"test":"vitest --reporter=junit --outputFile=junit.xml"`,
+		`"pretest":"node setup.js","test":"vitest","posttest":"node finish.js"`,
+	)
 }
 
 func BenchmarkViteAnalyze(b *testing.B) {

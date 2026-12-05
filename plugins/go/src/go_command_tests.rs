@@ -4,9 +4,9 @@
 //! run over what its inputs select, as a worker is given them, and held
 //! to the same command run over the whole module.
 
-use crate::evaluated::Written;
 use frontseat_plugin::prelude::*;
 use frontseat_plugin_test::TestPlugin;
+use frontseat_plugin_test::Written;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -205,7 +205,7 @@ fn whole(written: &Written, project: &Project) -> Vec<String> {
 /// offered without it, Windows among them.
 #[test]
 fn a_program_is_named_wherever_the_go_command_would_install_it() {
-    let written = Written::new("gobin", HARD);
+    let written = crate::programs::written("gobin", HARD);
     let plugin = TestPlugin::new(crate::served());
     let context = plugin
         .context(Profile::Production)
@@ -241,7 +241,7 @@ fn a_program_is_named_wherever_the_go_command_would_install_it() {
 /// without what they embed, does not build.
 #[test]
 fn plans_what_the_go_command_builds_and_gives_each_action_what_it_reads() {
-    let written = Written::new("hard", HARD);
+    let written = crate::programs::written("hard", HARD);
     let plugin = TestPlugin::new(crate::served());
     let context = plugin
         .context(Profile::Production)
@@ -433,7 +433,7 @@ fn a_module_at_its_repositorys_root_is_planned_from_what_the_go_command_says() {
         .collect();
     // The module's own package is tested by "test/.".
     for (name, files, root) in [("top", TOP, ""), ("top-beneath", &beneath[..], "app")] {
-        let written = Written::new(name, files);
+        let written = crate::programs::written(name, files);
         let (_, actions) = written.planned(&plugin, &context, root);
         let names: Vec<&str> = actions.iter().map(|action| action.name.as_str()).collect();
         for want in ["compile", "test/.", "run/top"] {
@@ -453,7 +453,7 @@ fn a_module_at_its_repositorys_root_is_planned_from_what_the_go_command_says() {
 #[test]
 fn what_is_embedded_from_beneath_a_dot_directory_is_given_to_what_reads_it() {
     let module = |name: &str, embedded: &str| {
-        Written::new(
+        crate::programs::written(
             name,
             &[
                 ("app/go.mod", "module example.com/dotted\n\ngo 1.21\n"),
@@ -541,7 +541,7 @@ fn compiled_alike(written: &Written, names: &[&str]) -> Vec<String> {
 /// no action but the evaluations is given.
 #[test]
 fn what_a_wildcard_or_all_embeds_beneath_a_dot_directory_is_given_to_what_reads_it() {
-    let written = Written::new(
+    let written = crate::programs::written(
         "dotted-wild",
         &[
             ("app/go.mod", "module example.com/wild\n\ngo 1.21\n"),
@@ -586,7 +586,7 @@ fn what_a_wildcard_or_all_embeds_beneath_a_dot_directory_is_given_to_what_reads_
 /// not name and which the compile is not given.
 #[test]
 fn an_embed_pattern_beneath_a_dot_directory_is_read_as_the_go_command_reads_it() {
-    let written = Written::new(
+    let written = crate::programs::written(
         "dotted-spelled",
         &[
             ("app/go.mod", "module example.com/spelled\n\ngo 1.21\n"),
@@ -619,7 +619,7 @@ fn an_embed_pattern_beneath_a_dot_directory_is_read_as_the_go_command_reads_it()
 /// control is Analyze, which names none.
 #[test]
 fn a_module_hands_what_its_packages_embed_by_name_to_what_requires_it() {
-    let written = Written::new(
+    let written = crate::programs::written(
         "handed-embeds",
         &[
             ("app/go.mod", "module example.com/handed\n\ngo 1.21\n"),

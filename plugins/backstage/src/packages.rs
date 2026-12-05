@@ -440,6 +440,11 @@ fn repository_project(repository: &Repo) -> Project {
     }
 }
 
+/// Where the CLI's Jest writes its JSON report of a package's test,
+/// relative to the package: cleared before each run, so only that run's
+/// is read.
+const REPORT: &str = ".frontseat-jest.json";
+
 /// A package's project: its build, lint and test, each the CLI's command
 /// for its role, run from the install, and each handed only what it reads:
 ///
@@ -539,14 +544,24 @@ fn package_project(
     .tool("node")
     .inputs(every())
     .check();
-    // Once, not watching, as continuous integration runs Jest.
+    // Once, not watching, as continuous integration runs Jest. Jest
+    // says which tests ran in its own JSON report, which is what says
+    // whether it ran any: a run of none, which the CLI has Jest pass
+    // (`--passWithNoTests`), is one the report says ran none.
     let test = Action::new(
         frontseat_plugin::kinds::TEST,
-        command(&["test", "--no-watch", "--ci"]).env("CI", "true"),
+        command(&[
+            "test",
+            "--no-watch",
+            "--ci",
+            "--json",
+            &format!("--outputFile={REPORT}"),
+        ])
+        .env("CI", "true"),
     )
     .tool("node")
     .inputs(every().into_iter().chain(linked_sources()))
-    .test();
+    .test_report(ResultSource::file(REPORT));
     let mut requires = vec![
         requirement(installation(&repository.name), &manifest, 1),
         requirement(configuration(&repository.name), &manifest, 1),
@@ -895,9 +910,41 @@ mod tests {
         );
         assert_eq!(
             arguments(&found[1], "test"),
-            ["node", cli, "package", "test", "--no-watch", "--ci"]
+            [
+                "node",
+                cli,
+                "package",
+                "test",
+                "--no-watch",
+                "--ci",
+                "--json",
+                "--outputFile=.frontseat-jest.json"
+            ]
         );
         let test = named(&found[1].actions, "test");
+        // Whether tests ran is what Jest's own JSON report says, which the
+        // CLI's Jest writes where the test says: a run of none, which the
+        // CLI passes (`--passWithNoTests`), is one it says ran none.
+        assert_eq!(
+            test.as_test().and_then(|test| test.report.as_ref()),
+            Some(&frontseat_plugin::TestReport {
+                source: Some(ResultSource::file(".frontseat-jest.json")),
+                no_tests_exit_code: 0,
+            })
+        );
+        let none = br#"{"numFailedTests":0,"numPassedTests":0,"testResults":[]}"#;
+        let plugin = TestPlugin::new(crate::served());
+        let context = plugin.context(Profile::Development);
+        assert_eq!(
+            plugin
+                .test_result(&context, &found[1].root, "test", 0, none)
+                .answered()
+                .test,
+            Some(TestResult {
+                executed: 0,
+                complete: true
+            })
+        );
         assert_eq!(
             test.command
                 .as_ref()

@@ -77,10 +77,55 @@ func TestAConfiguredJestSuiteKeepsNativeSetupAndRetriesCachesAndReportsAChangedT
 	spec.Expect(changed.printed(label)).To(ContainSubstring("Expected: 41"))
 	workspace.write("web/value.cjs", "module.exports = 41;\n")
 	workspace.write("web/jest.config.cjs", "module.exports = {testMatch:['**/absent/*.test.cjs']};\n")
-	empty := workspace.build(of(label))
+	empty := workspace.build(of(label), testsOnly())
 	spec.Expect(empty.cameFrom(label)).To(Equal("executed"))
-	spec.Expect(empty.outcome()).To(Equal("TESTS_FAILED"), empty.diagnostics())
+	spec.Expect(empty.outcomeOf(label)).To(Equal("idle"), empty.diagnostics())
+	spec.Expect(empty.outcome()).To(Equal("NO_TESTS_FOUND"), empty.diagnostics())
 	spec.Expect(empty.printed(label)).To(ContainSubstring("No tests found"))
+}
+
+// Jest test atoms / Whether Jest ran tests is what its own JSON report
+// says, and not its exit code: a run that ended 0 and whose report says
+// the run was interrupted fails, saying so. The control is the same
+// suite, whose report says it finished, which passes.
+func TestAJestRunWhoseReportSaysItDidNotFinishFails(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	workspace := spec.jestWorkspace()
+	workspace.write("frontseat.yaml", "plugins: {npm: {}, jest: {}, backstage: {}}\n")
+	const label = "//web:jest.test"
+	finished := workspace.build(of(label))
+	spec.Expect(finished.outcomeOf(label)).To(Equal("passed"), "%s\n%s", finished.diagnostics(), finished.printed(label))
+	// Jest's own configuration rewrites its results before it writes the
+	// report (testResultsProcessor), saying the run was interrupted; Jest
+	// still ends 0, by the results as they were.
+	workspace.write("web/interrupted.cjs", "module.exports = (results) => ({...results, wasInterrupted: true});\n")
+	workspace.appends("web/jest.config.cjs", "module.exports.testResultsProcessor = './interrupted.cjs'; // "+nonce(spec)+"\n")
+	interrupted := workspace.build(of(label))
+	spec.Expect(interrupted.cameFrom(label)).To(Equal("executed"))
+	spec.Expect(interrupted.outcomeOf(label)).To(Equal("failed"), interrupted.diagnostics())
+	spec.Expect(interrupted.saysOf(label)).To(ContainSubstring("its runner's report says the run did not finish"))
+}
+
+// Jest test atoms / A Jest suite is tested by Jest itself, and no script of its package runs.
+// A package's scripts are neither run nor read: its test script, which
+// would fail, and the hooks npm runs around it (pretest, posttest), which
+// would leave a file the suite looks for, are not run, and Jest is.
+func TestAJestSuiteIsTestedByJestItselfAndNoScriptOfItsPackageRuns(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	workspace := spec.jestWorkspace()
+	workspace.write("frontseat.yaml", "plugins: {npm: {}, jest: {}, backstage: {}}\n")
+	hook := func(name string) string {
+		return `node -e \"require('fs').writeFileSync('hooked-` + name + `', '')\"`
+	}
+	workspace.write("web/package.json", `{"name":"frontseat-jest-fixture","version":"1.0.0","private":true,"scripts":{"pretest":"`+hook("pre")+`","test":"node -e \"process.exit(3)\"","posttest":"`+hook("post")+`"},"devDependencies":{"jest":"30.5.2"}}`)
+	workspace.write("web/hooks.test.cjs", "const fs = require('node:fs');\ntest('no hook of the package ran', () => {\n  expect(fs.existsSync('hooked-pre')).toBe(false);\n  expect(fs.existsSync('hooked-post')).toBe(false);\n});\n")
+	const label = "//web:jest.test"
+	tested := workspace.build(of(label))
+	spec.Expect(tested.outcomeOf(label)).To(Equal("passed"), "%s\n%s", tested.diagnostics(), tested.printed(label))
 }
 
 // Jest test atoms / Jest requires its package manager and npm can prepare a package without a test runner.

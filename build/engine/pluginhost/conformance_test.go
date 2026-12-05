@@ -36,7 +36,7 @@ func pluginFixtures(t *testing.T) map[string]conformance.Fixture {
 		"postgres":   postgresFixture(t),
 		"npm":        npmFixture(),
 		"jest":       jestFixture(),
-		"typescript": typescriptFixture(),
+		"typescript": typescriptFixture(t),
 		"esbuild":    esbuildFixture(),
 		"tsdown":     tsdownFixture(),
 		"vite":       viteFixture(),

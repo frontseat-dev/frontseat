@@ -28,22 +28,22 @@ func reachingUnplanned(analyzed, e *Evaluation) (map[model.ProjectRef]string, ma
 	if analyzed != nil {
 		said, _ = graph.Resolve(analyzed.Projects)
 	}
-	byRef := make(map[model.ProjectRef]graph.Project, len(e.Projects))
-	for _, project := range e.Projects {
-		byRef[project.Ref()] = project
+	byRef := make(map[model.ProjectRef]int, len(e.Projects))
+	for index, project := range e.Projects {
+		byRef[project.Ref()] = index
 	}
+	type dependent struct {
+		index      int
+		coordinate model.Coordinate
+	}
+	dependents := make([][]dependent, len(e.Projects))
 	reaching := map[model.ProjectRef]string{}
-	visited := map[model.ProjectRef]bool{}
-	var reach func(project graph.Project) string
-	reach = func(project graph.Project) string {
-		ref := project.Ref()
-		if visited[ref] {
-			return reaching[ref]
-		}
-		visited[ref] = true
+	var failed []int
+	for index, project := range e.Projects {
 		if project.Failure != "" {
-			reaching[ref] = project.Failure
-			return project.Failure
+			reaching[project.Ref()] = project.Failure
+			failed = append(failed, index)
+			continue
 		}
 		for _, requirement := range project.Requires {
 			if requirement.Outside {
@@ -53,19 +53,25 @@ func reachingUnplanned(analyzed, e *Evaluation) (map[model.ProjectRef]string, ma
 			if !held && said != nil {
 				provider, held = said.ProvidedBy(project.Repository, requirement.Coordinate)
 			}
-			current, known := byRef[provider.Ref()]
-			if !held || !known {
-				continue
-			}
-			if why := reach(current); why != "" {
-				reaching[ref] = fmt.Sprintf("%s requires %s, of %s: %s", project.Path(), requirement.Coordinate, current.Path(), why)
-				return reaching[ref]
+			if current, known := byRef[provider.Ref()]; held && known {
+				dependents[current] = append(dependents[current], dependent{index, requirement.Coordinate})
 			}
 		}
-		return ""
 	}
-	for _, project := range e.Projects {
-		reach(project)
+	// Walk from failures to their dependents. Each project enters the queue
+	// once, even when several projects require each other.
+	for next := 0; next < len(failed); next++ {
+		current := failed[next]
+		provider := e.Projects[current]
+		why := reaching[provider.Ref()]
+		for _, edge := range dependents[current] {
+			project := e.Projects[edge.index]
+			ref := project.Ref()
+			if reaching[ref] == "" {
+				reaching[ref] = fmt.Sprintf("%s requires %s, of %s: %s", project.Path(), edge.coordinate, provider.Path(), why)
+				failed = append(failed, edge.index)
+			}
+		}
 	}
 	reaches := map[model.Label]string{}
 	waits := waitsForPlan(slices.Concat(e.Actions, e.Evaluations), func(ref plan.Reference) []string { return unplannedAt(e.Projects, ref) })

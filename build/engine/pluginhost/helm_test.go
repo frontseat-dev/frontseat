@@ -2,6 +2,8 @@ package pluginhost_test
 
 import (
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -48,12 +50,9 @@ func helmFixture(t *testing.T) conformance.Fixture {
 	})
 }
 
-// A chart that depends on another of the repository by file:// requires
-// it, and is handed it into charts/, where Helm looks; one whose
-// dependency is fetched from outside is refused by name, and nothing of
-// it is answered. The control is the same chart depending on a chart of
-// the repository.
-func TestAHelmChartWithARemoteDependencyIsRefusedByNameAndALocalOneServed(t *testing.T) {
+// Local dependencies are handed to Helm. Exact remote dependencies are
+// fetched, and an unlocked range is refused at its declaration.
+func TestHelmFetchesExactRemoteDependenciesAndRequiresALockForRanges(t *testing.T) {
 	plugin := conformance.Plugin(t, "helm")
 	request := &pluginv1.AnalyzeRequest{Roots: []string{"web"}, Context: helmContext()}
 	depending := func(repository string) files {
@@ -80,9 +79,24 @@ func TestAHelmChartWithARemoteDependencyIsRefusedByNameAndALocalOneServed(t *tes
 		t.Fatalf("a chart of a local dependency is %v, want %v", got, want)
 	}
 	for _, remote := range []string{"oci://registry.example.com/charts", "https://charts.example.com"} {
-		_, err := plugin.Call(t.Context(), depending(remote), "Analyze", request, new(pluginv1.AnalyzeResponse))
+		source := depending(remote)
+		fetched := new(pluginv1.AnalyzeResponse)
+		if _, err := plugin.Call(t.Context(), source, "Analyze", request, fetched); err != nil {
+			t.Fatal(err)
+		}
+		if err := pluginhost.CheckAnalysis("helm", request.Roots, fetched); err != nil {
+			t.Fatal(err)
+		}
+		actions := fetched.GetAnalyses()[0].GetProjects()[0].GetActions()
+		if !slices.ContainsFunc(actions, func(action *pluginv1.Action) bool {
+			return action.GetFetch() != nil && slices.Equal(action.GetCommand().GetArguments(), []string{"helm", "dependency", "update", "."})
+		}) {
+			t.Fatalf("%s: missing Helm dependency update in %v", remote, actions)
+		}
+		source["web/Chart.yaml"] = strings.Replace(source["web/Chart.yaml"], "version: 0.2.0", "version: ^0.2.0", 1)
+		_, err := plugin.Call(t.Context(), source, "Analyze", request, new(pluginv1.AnalyzeResponse))
 		var refused *pluginhost.Error
-		if !errors.As(err, &refused) || refused.Reason != "REMOTE_DEPENDENCIES_NOT_SERVED" || codes.Code(refused.Status.GetCode()) != codes.Unimplemented {
+		if !errors.As(err, &refused) || refused.Reason != "FLOATING_VERSION" || codes.Code(refused.Status.GetCode()) != codes.FailedPrecondition {
 			t.Errorf("%s: %v", remote, err)
 			continue
 		}

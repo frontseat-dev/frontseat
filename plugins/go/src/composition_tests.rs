@@ -1,4 +1,3 @@
-use crate::evaluated::Written;
 use frontseat_plugin::prelude::*;
 use frontseat_plugin_test::{Files, Read, TestHost, TestPlugin};
 
@@ -62,7 +61,7 @@ fn plugin() -> TestPlugin<impl Plugin> {
 fn served_plugin_composes_manifest_inputs_and_profile_actions() {
     let plugin = plugin();
     assert_eq!(plugin.describe().name, "go");
-    let written = Written::new("composed", MODULE);
+    let written = crate::programs::written("composed", MODULE);
     for profile in [Profile::Development, Profile::Production] {
         let host = TestHost::new(files(false, true));
         let got = plugin
@@ -386,7 +385,7 @@ fn served_plugin_arranges_local_dependencies_using_the_pinned_tool() {
 fn served_plugin_links_the_version_where_the_option_names_its_variables() {
     let plugin = plugin();
     let host = TestHost::new(files(false, true));
-    let written = Written::new("versioned", MODULE);
+    let written = crate::programs::written("versioned", MODULE);
     let actions =
         |context: &frontseat_plugin_test::TestContext| written.planned(&plugin, context, "app").1;
     let named = plugin.context(Profile::Production).option(
@@ -451,7 +450,7 @@ fn served_plugin_links_the_version_where_the_option_names_its_variables() {
 #[test]
 fn served_plugin_packages_each_program_for_each_platform_it_ships_for() {
     let plugin = plugin();
-    let written = Written::new("packaged", MODULE);
+    let written = crate::programs::written("packaged", MODULE);
     let packages = |context: &frontseat_plugin_test::TestContext| -> Vec<Action> {
         written
             .planned(&plugin, context, "app")

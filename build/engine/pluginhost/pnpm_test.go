@@ -96,7 +96,7 @@ func pnpmFixture() conformance.Fixture {
 		Absent: files{"package.json": `{"name":"root"}`, "pnpm-lock.yaml": pnpmLock, "app/package.json": `{"name":"web"}`}, Malformed: malformed, ErrorCode: "INVALID_LOCK",
 		Analyze: &pluginv1.AnalyzeRequest{Context: context, Roots: []string{"app"}},
 		Projects: []*pluginv1.Project{{Root: "app", Name: "./app", Kind: "pnpm-install", Manifest: "app/package.json", Provides: []*pluginv1.Provision{{Coordinate: &pluginv1.Coordinate{Ecosystem: "javascript-install", Name: "./app"}, Artifacts: []*pluginv1.OutputRef{{Action: "install", Output: "node_modules/"}, {Action: "install", Output: "packages/app/node_modules/"}, {Action: "install", Output: "packages/lib/node_modules/"}}}}, Actions: []*pluginv1.Action{
-			{Name: "fetch", Command: &pluginv1.Command{Arguments: pnpm("fetch", "--ignore-pnpmfile")}, Inputs: read, Outputs: []*pluginv1.Output{{Path: ".pnpm-store/", Optional: true}, {Path: ".pnpm-cache/", Optional: true}}, Tools: []string{"node", "pnpm"}, Kind: &pluginv1.Action_Fetch{Fetch: &pluginv1.Fetch{}}},
+			{Name: "fetch", Command: &pluginv1.Command{Arguments: pnpm("fetch", "--ignore-pnpmfile", "--ignore-scripts")}, Inputs: read, Outputs: []*pluginv1.Output{{Path: ".pnpm-store/", Optional: true}, {Path: ".pnpm-cache/", Optional: true}}, Tools: []string{"node", "pnpm"}, Kind: &pluginv1.Action_Fetch{Fetch: &pluginv1.Fetch{}}},
 			{Name: "install", Command: install, Inputs: append(append([]*pluginv1.Input{}, read...), pluginhosttest.OutputInput("fetch")), Outputs: []*pluginv1.Output{{Path: "node_modules/", Optional: true}, {Path: "packages/app/node_modules/", Optional: true}, {Path: "packages/lib/node_modules/", Optional: true}}, Tools: []string{"node", "pnpm"}, Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}}},
 		}}},
 		Reads: []conformance.Observation{
@@ -127,10 +127,9 @@ func TestPnpmRefusesWhatItDoesNotServeAndNpmAndYarnRefuseItsWorkspaces(t *testin
 	for name, c := range map[string]struct {
 		file, content, reason string
 	}{
-		"npmrc":        {"app/.npmrc", "registry=https://example.com/\n", "NPMRC_NOT_SERVED"},
-		"store":        {"app/pnpm-workspace.yaml", "packages:\n  - packages/*\nstoreDir: /tmp/store\n", "SETTINGS_NOT_SERVED"},
-		"git":          {"app/pnpm-lock.yaml", strings.Replace(pnpmLock, "{integrity: sha512-Wu1V", "{type: git, integrity: sha512-Wu1V", 1), "RESOLUTION_NOT_SERVED"},
-		"install hook": {"app/packages/lib/package.json", `{"name":"lib","scripts":{"postinstall":"node build.js"}}`, "INSTALL_HOOKS_NOT_SERVED"},
+		"npmrc": {"app/.npmrc", "registry=https://example.com/\n", "NPMRC_NOT_SERVED"},
+		"store": {"app/pnpm-workspace.yaml", "packages:\n  - packages/*\nstoreDir: /tmp/store\n", "SETTINGS_NOT_SERVED"},
+		"git":   {"app/pnpm-lock.yaml", strings.Replace(pnpmLock, "{integrity: sha512-Wu1V", "{type: git, integrity: sha512-Wu1V", 1), "RESOLUTION_NOT_SERVED"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			source := pnpmSource()

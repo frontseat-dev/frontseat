@@ -21,6 +21,7 @@ import (
 	"github.com/frontseat-dev/frontseat/sdk/go"
 	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
 	"github.com/frontseat-dev/frontseat/testsupport/testfiles"
+	"github.com/frontseat-dev/frontseat/testsupport/testpins"
 )
 
 // waited asks a daemon to wait for what a build read to change, for at
@@ -108,7 +109,14 @@ func TestAWaitNamesAFileTheBuildReadByNameBeneathADotDirectory(t *testing.T) {
 				".idea/workspace.xml": "<project/>",
 				"frontseat.yaml":      "plugins:\n  cargo: {}\n",
 			})
+			// Rust pinned as this repository pins it, as every action of a
+			// package runs it.
+			testpins.Own(t, workspace)
 			c, build := built(t, workspace, configuration{}, cargoLoaded)
+			// Planned from what cargo said of the package, and built.
+			if build.GetState() != buildv1.Build_STATE_SUCCEEDED || build.GetCounts().GetPassed() == 0 {
+				t.Fatalf("the build of the Cargo workspace ended %v, %d passed: %s", build.GetState(), build.GetCounts().GetPassed(), build.GetFailure())
+			}
 			write(t, workspace, tc.written, "written again")
 			changed, err := waited(t, c, build.GetId(), 2*time.Second)
 			answers(t, tc.written+" written", changed, err, tc.want)

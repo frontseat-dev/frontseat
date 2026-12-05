@@ -69,13 +69,16 @@ pub(super) fn of(install: &Install) -> Vec<Action> {
     // each against the lock's integrity, and runs nothing: no dependency's
     // code, and no pnpmfile of the workspace's (`--ignore-pnpmfile`), runs
     // with a network. Only the store and the cache are kept.
-    let fetch = Action::new(FETCH, pnpm(&["fetch", "--ignore-pnpmfile"]))
-        .tool("node")
-        .tool("pnpm")
-        .inputs(read.clone())
-        .output(Output::optional(format!("{STORE}/")))
-        .output(Output::optional(format!("{CACHE}/")))
-        .fetch();
+    let fetch = Action::new(
+        FETCH,
+        pnpm(&["fetch", "--ignore-pnpmfile", "--ignore-scripts"]),
+    )
+    .tool("node")
+    .tool("pnpm")
+    .inputs(read.clone())
+    .output(Output::optional(format!("{STORE}/")))
+    .output(Output::optional(format!("{CACHE}/")))
+    .fetch();
     // The install runs offline from that store, refusing a lock that no
     // longer matches the manifests. pnpm owns the layout and what it
     // builds, started by the pinned Node, so that a native module is
@@ -116,6 +119,18 @@ pub(super) fn of(install: &Install) -> Vec<Action> {
         if !beside.contains(&pattern) {
             beside.push(pattern);
         }
+    }
+    if !beside.is_empty() {
+        // A binding.gyp can make pnpm start node-gyp even with no script
+        // in the workspace manifest. Copied dependency packages keep
+        // their own binding.gyp and native build policy.
+        beside.push("!binding.gyp".into());
+        beside.extend(
+            install
+                .importers
+                .iter()
+                .map(|importer| format!("!{}", join(&literal(importer), "binding.gyp"))),
+        );
     }
     let read = read
         .into_iter()

@@ -58,7 +58,7 @@ role (`backstage.role`), one of the twelve the pinned CLI knows
 | Each package (`backstage-package`) | `compile` | `backstage-cli package build`, writing `dist/` |
 | A `backend` package | `package`, in `compile`'s place | `backstage-cli package build --skip-build-dependencies`, which packs each workspace package it links as that package's own build left it, into `dist/bundle.tar.gz` and `dist/skeleton.tar.gz`, what a release ships |
 | | `lint` | `backstage-cli package lint --format unix`, a check whose findings are reported at their files and lines |
-| | `test` | `backstage-cli package test --no-watch --ci`, with `CI=true` |
+| | `test` | `backstage-cli package test --no-watch --ci --json --outputFile=.frontseat-jest.json`, with `CI=true`: whether it ran tests is what Jest's own JSON report says, so a package of none, which the CLI has Jest pass, is idle, not passed |
 
 Each runs the CLI the install laid out (`node_modules/@backstage/cli`) with
 the Node `mise.toml` pins, and is handed only what its command reads, each

@@ -27,7 +27,7 @@ install in `web/` are:
 
 | Action | What it does |
 |---|---|
-| `//web:pnpm.fetch` | `pnpm fetch --ignore-pnpmfile --config.registry=https://registry.npmjs.org/`, from npm's registry; retains only pnpm's store and cache, `.pnpm-store/` and `.pnpm-cache/` |
+| `//web:pnpm.fetch` | `pnpm fetch --ignore-pnpmfile --ignore-scripts --config.registry=https://registry.npmjs.org/`, from npm's registry; retains only pnpm's store and cache, `.pnpm-store/` and `.pnpm-cache/` |
 | `//web:pnpm.install` | `pnpm install --offline --frozen-lockfile --config.registry=https://registry.npmjs.org/` from that store; retains `node_modules/`, the root's and each package's |
 
 The install provides `javascript-install:<name>` with the root's
@@ -55,7 +55,11 @@ and a native module is built from the source its checked archive holds
 lets it: pnpm 10 and later run no dependency's install script unless
 `pnpm-workspace.yaml` allows that package (`onlyBuiltDependencies`), or
 allows every one (`dangerouslyAllowAllBuilds`), which runs them offline
-as any other. Both actions read the manifests, the lock,
+as any other. A root or member manifest may declare its own install
+lifecycle scripts, including `pnpm:devPreinstall`, `preprepare` and
+`postprepare`. The offline install stages a copy of each affected manifest at
+its usual path with those lifecycle entries removed. Both actions read
+the manifests, the lock,
 `pnpm-workspace.yaml`, an `.npmrc` that says nothing refused below, and
 each patch `patchedDependencies` names, wherever it is, in
 `pnpm-workspace.yaml` or, for pnpm 9 and 10, the root's `"pnpm"`. The
@@ -119,12 +123,7 @@ scoped registry, a key of a variable (`${…}`) or a pnpmfile there
 (`npmrc-not-served`), the `.npmrc` read as npm's `ini` reads it (lines
 split at any carriage return or line feed, a byte-order mark dropped,
 keys and values unquoted and cut at an inline comment); a patch or a pnpmfile beyond the
-workspace's root (`files-beyond-workspace-not-served`); the root's
-`pnpm:devPreinstall` and a `preinstall`, `install`, `postinstall` or
-`prepare` script of a package of the workspace
-(`install-hooks-not-served`), the root's own among them, as husky's: pnpm
-runs it as it installs, offline, and what it writes beside what the
-install keeps would be dropped, though a build may need it; and a
+workspace's root (`files-beyond-workspace-not-served`); and a
 package locked from a tarball other than npm's registry's over https or
 one beneath the workspace's root, from a git repository, or from a
 directory or a link beyond the root or that is the root itself

@@ -54,6 +54,24 @@ func TestAnApplicationIsBuiltAndTestedByTheAngularCLIEachKeptByWhatItRead(t *tes
 	spec.Expect(changed.printed(angularTest)).To(ContainSubstring("Hello, grid"))
 }
 
+// Angular / Whether tests ran is what Vitest's own JUnit report says, and a
+// project of no test file fails, as ng test fails it, before Vitest runs:
+// the builder refuses it and writes no report. The control is the
+// project with its test file, which passes, its report read.
+func TestAProjectOfNoTestFileFailsAsNgTestFailsIt(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	workspace := spec.npmWorkspace("npm: {}, angular: {}, backstage: {}", "angular")
+	tested := workspace.build(of(angularTest), testsOnly())
+	spec.Expect(tested.outcomeOf(angularTest)).To(Equal("passed"), "%s\n%s", tested.diagnostics(), tested.printed(angularTest))
+
+	workspace.remove("web/src/app/app.spec.ts")
+	none := workspace.build(of(angularTest), testsOnly())
+	spec.Expect(none.cameFrom(angularTest)).To(Equal("executed"), none.diagnostics())
+	spec.Expect(none.outcomeOf(angularTest)).To(Equal("failed"), none.diagnostics())
+	spec.Expect(none.printed(angularTest)).To(ContainSubstring("No tests found"))
+}
+
 // Angular / Tests in Karma are refused by name and alone: the test fails saying why, and the application is built.
 func TestATestInKarmaIsRefusedAloneAndTheApplicationIsBuilt(t *testing.T) {
 	t.Parallel()
@@ -79,4 +97,37 @@ func TestATestInKarmaIsRefusedAloneAndTheApplicationIsBuilt(t *testing.T) {
 	// No test ran: the run is a build that failed, and not tests that
 	// failed.
 	spec.Expect(built.outcome()).To(Equal("BUILD_FAILURE"), built.diagnostics())
+}
+
+// Angular / The CLI owns the configurations used to build the app and run its
+// unit tests. A plain TypeScript project in the same solution is still checked.
+func TestAngularAndTypeScriptEachBuildTheirOwnConfigurations(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	workspace := spec.npmWorkspace("npm: {}, angular: {}, typescript: {}, backstage: {}", "angular", "typescript")
+	workspace.write("shared/greeting.ts", workspace.file("shared/greeting.ts")+"\n// "+nonce(spec)+"\n")
+
+	angular := workspace.build()
+	spec.Expect(angular.outcome()).To(Equal("SUCCESS"), angular.diagnostics())
+	spec.Expect(angular.actions()).To(ContainElements(angularCompile, angularTest))
+	spec.Expect(angular.actions()).NotTo(ContainElement(typescriptCompile))
+	const check = "//web:typescript.check"
+	spec.Expect(angular.actions()).NotTo(ContainElement(check))
+
+	solution := workspace.file("web/tsconfig.json")
+	workspace.write("web/tsconfig.json", strings.Replace(solution, `"references": [`, `"references": [{"path": "./tsconfig.tools.json"},`, 1))
+	workspace.write("web/tsconfig.tools.json", `{"include":["tools/**/*.ts"]}`)
+	empty := workspace.build()
+	spec.Expect(empty.outcome()).To(Equal("SUCCESS"), empty.diagnostics())
+	spec.Expect(empty.actions()).NotTo(ContainElement(check))
+
+	workspace.write("web/tools/check.ts", "export const answer: number = 42;")
+	good := workspace.build(of(check))
+	spec.Expect(good.outcome()).To(Equal("SUCCESS"), good.diagnostics())
+	spec.Expect(good.actions()).To(ContainElement(check))
+
+	workspace.write("web/tools/check.ts", "export const answer: number = 'wrong';")
+	bad := workspace.build(of(check))
+	spec.Expect(bad.outcome()).To(Equal("BUILD_FAILURE"), bad.diagnostics())
+	spec.Expect(bad.printed(check)).To(ContainSubstring("TS2322"))
 }

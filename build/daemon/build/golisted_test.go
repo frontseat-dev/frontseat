@@ -15,11 +15,17 @@ import (
 // test's grid answers as the go command would (goListed), before the
 // actions of a build are planned.
 func listing(action exec.Action) bool {
+	return asks(action, "go", "list")
+}
+
+// asks is whether an action is an evaluation whose command runs a tool
+// with a subcommand, wherever what confines it puts the command.
+func asks(action exec.Action, tool, subcommand string) bool {
 	if action.StdoutAtMost == 0 {
 		return false
 	}
 	for i := 0; i+1 < len(action.Arguments); i++ {
-		if action.Arguments[i] == "go" && action.Arguments[i+1] == "list" {
+		if action.Arguments[i] == tool && action.Arguments[i+1] == subcommand {
 			return true
 		}
 	}
@@ -36,19 +42,68 @@ func goListed(action exec.Action) (exec.Result, bool, error) {
 		return exec.Result{}, false, nil
 	}
 	module := strings.TrimSuffix(action.WorkingDirectory, "/")
+	observation := &exec.Observation{Files: make(map[string]exec.Entry)}
+	files, err := given(action, module, observation, func(input string) bool {
+		return path.Ext(input) == ".go" || path.Base(input) == "go.mod"
+	})
+	if err != nil {
+		return exec.Result{}, true, err
+	}
+	said := pluginhosttest.GoListed(files, path.Join(exec.HeldRoot, module))
+	return exec.Result{Stdout: said, Observation: observation}, true, nil
+}
+
+// cargoMetadata answers an evaluation of the Cargo plugin, `cargo
+// metadata` of the package its `--manifest-path` names, else of the
+// directory it runs in, as cargo would (pluginhosttest.CargoMetadata),
+// from the files it was given, the whole repository, and says it read
+// what cargo reads and nothing else: for a grid of a test, where no
+// cargo runs. It is no such evaluation where it says so.
+func cargoMetadata(action exec.Action) (exec.Result, bool, error) {
+	if !asks(action, "cargo", "metadata") {
+		return exec.Result{}, false, nil
+	}
+	files, err := given(action, "", nil, func(input string) bool {
+		return path.Base(input) == "Cargo.toml"
+	})
+	if err != nil {
+		return exec.Result{}, true, err
+	}
+	dir := path.Clean(strings.TrimSuffix(action.WorkingDirectory, "/"))
+	for i := 0; i+1 < len(action.Arguments); i++ {
+		if action.Arguments[i] == "--manifest-path" {
+			dir = path.Dir(path.Join(dir, action.Arguments[i+1]))
+		}
+	}
+	said, read, err := pluginhosttest.CargoMetadata(files, dir, exec.HeldRoot)
+	if err != nil {
+		return exec.Result{ExitCode: 101, Stderr: []byte("error: " + err.Error() + "\n")}, true, nil
+	}
+	observation := &exec.Observation{Files: make(map[string]exec.Entry, len(read))}
+	for _, file := range read {
+		observation.Files[file] = exec.Entry{}
+	}
+	return exec.Result{Stdout: said, Observation: observation}, true, nil
+}
+
+// given is what an evaluation was given beneath a directory ("" or "."
+// the whole of its root), each file by its path beneath it, with the
+// content of those read wants, as the run began.
+func given(action exec.Action, dir string, observed *exec.Observation, read func(input string) bool) (map[string]string, error) {
 	files := make(map[string]string, len(action.Inputs))
-	observation := &exec.Observation{Files: make(map[string]exec.Entry, len(action.Inputs))}
 	for _, input := range action.Inputs {
 		within := input
-		if module != "" && module != "." {
+		if dir != "" && dir != "." {
 			var beneath bool
-			if within, beneath = strings.CutPrefix(input, module+"/"); !beneath {
+			if within, beneath = strings.CutPrefix(input, dir+"/"); !beneath {
 				continue
 			}
 		}
-		observation.Files[input] = exec.Entry{}
+		if observed != nil {
+			observed.Files[input] = exec.Entry{}
+		}
 		files[within] = ""
-		if path.Ext(input) != ".go" && path.Base(input) != "go.mod" {
+		if !read(input) {
 			continue
 		}
 		// As the run began, where it says what each file held.
@@ -61,10 +116,9 @@ func goListed(action exec.Action) (exec.Result, bool, error) {
 			content, err = os.ReadFile(at)
 		}
 		if err != nil {
-			return exec.Result{}, true, err
+			return nil, err
 		}
 		files[within] = string(content)
 	}
-	said := pluginhosttest.GoListed(files, path.Join(exec.HeldRoot, module))
-	return exec.Result{Stdout: said, Observation: observation}, true, nil
+	return files, nil
 }

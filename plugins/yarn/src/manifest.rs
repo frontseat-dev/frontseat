@@ -16,6 +16,7 @@ pub(super) struct Install {
     pub(super) workspaces: Vec<String>,
     /// The patterns of its workspaces' manifests, which the install reads.
     pub(super) manifests: Vec<String>,
+    pub(super) hooked: Vec<String>,
     /// Whether it says how Yarn is configured, in its `.yarnrc.yml`.
     pub(super) configured: bool,
 }
@@ -182,6 +183,10 @@ pub(super) fn read(repo: &Repository, root: &str) -> Result<Option<Install>, Err
         .as_ref()
         .map(frontseat_plugin::javascript::Workspaces::manifests)
         .unwrap_or_default();
+    let mut hooked = Vec::new();
+    if frontseat_plugin::javascript::has_install_hooks(&package, "yarn") {
+        hooked.push("package.json".into());
+    }
     let mut workspaces = Vec::new();
     if !manifests.is_empty() {
         let patterns: Vec<&str> = manifests
@@ -196,7 +201,9 @@ pub(super) fn read(repo: &Repository, root: &str) -> Result<Option<Install>, Err
                 continue;
             };
             if let Some(member) = repo.json::<Package>(&manifest)? {
-                hooks(&member.value, &manifest)?;
+                if frontseat_plugin::javascript::has_install_hooks(&member.value, "yarn") {
+                    hooked.push(join(directory, "package.json"));
+                }
                 if member.value.workspaces.is_some() {
                     return Err(not_served(
                         "nested-workspaces",
@@ -210,29 +217,13 @@ pub(super) fn read(repo: &Repository, root: &str) -> Result<Option<Install>, Err
         }
         workspaces.sort();
     }
-    hooks(&package, &path)?;
     Ok(Some(Install {
         package,
         workspaces,
         manifests,
+        hooked,
         configured,
     }))
-}
-
-/// Refuses a workspace whose scripts Yarn runs as it installs: what they
-/// write, and need, would have to be declared first.
-fn hooks(package: &Package, manifest: &str) -> Result<(), Error> {
-    for hook in ["preinstall", "install", "postinstall"] {
-        if package.scripts.contains_key(hook) {
-            return Err(not_served(
-                "install-hooks",
-                manifest,
-                &format!("the workspace's {hook} hook is not run yet: its outputs and lifecycle must be declared before it can run"),
-                "Run it as a script of its own, or leave it out.",
-            ));
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]

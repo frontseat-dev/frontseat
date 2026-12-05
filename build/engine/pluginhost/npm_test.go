@@ -8,6 +8,7 @@ import (
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost/pluginhosttest"
 	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
 	"github.com/frontseat-dev/frontseat/testsupport/testbudget"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -56,9 +57,6 @@ func TestNpmRefusesPreparationSemanticsItDoesNotServe(t *testing.T) {
 		"package manager": func(s files, _ *pluginv1.Context) {
 			s["app/package.json"] = strings.Replace(npmPackage, `"name":"web"`, `"name":"web","packageManager":"pnpm@11"`, 1)
 		},
-		"install hook": func(s files, _ *pluginv1.Context) {
-			s["app/package.json"] = strings.Replace(npmPackage, `"test":"jest"`, `"test":"jest","prepare":"node build.js"`, 1)
-		},
 		"shrinkwrap":          func(s files, _ *pluginv1.Context) { s["app/npm-shrinkwrap.json"] = npmLock },
 		"alternate lock":      func(s files, _ *pluginv1.Context) { s["app/pnpm-lock.yaml"] = "lockfileVersion: 9.0" },
 		"config":              func(s files, _ *pluginv1.Context) { s["app/.npmrc"] = "ignore-scripts=true" },
@@ -97,7 +95,7 @@ func TestNpmRefusesPreparationSemanticsItDoesNotServe(t *testing.T) {
 			// invalid.
 			want := map[string]string{
 				"workspace": "WORKSPACES_NOT_SERVED", "package manager": "PACKAGE_MANAGER_NOT_SERVED",
-				"install hook": "INSTALL_HOOKS_NOT_SERVED", "shrinkwrap": "SHRINKWRAP_NOT_SERVED",
+				"shrinkwrap":     "SHRINKWRAP_NOT_SERVED",
 				"alternate lock": "PNPM_NOT_SERVED", "config": "NPMRC_NOT_SERVED",
 				"implicit root build": "NATIVE_ADDONS_NOT_SERVED",
 			}[name]
@@ -109,8 +107,33 @@ func TestNpmRefusesPreparationSemanticsItDoesNotServe(t *testing.T) {
 			}
 		})
 	}
-	if err := invoke(valid(), npmContext()); err != nil {
+	withHook := valid()
+	withHook["app/package.json"] = strings.Replace(npmPackage, `"test":"jest"`, `"test":"jest","prepare":"exit 73"`, 1)
+	var analysis pluginv1.AnalyzeResponse
+	if _, err := plugin.Call(t.Context(), withHook, "Analyze", &pluginv1.AnalyzeRequest{Roots: []string{"app"}, Context: npmContext()}, &analysis); err != nil {
 		t.Fatal(err)
+	}
+	project := analysis.GetAnalyses()[0].GetProjects()[0]
+	install := project.GetActions()[1]
+	native := []string{"npm", "ci", "--offline", "--no-audit", "--no-fund"}
+	if !project.GetAlwaysArranged() || !slices.Equal(install.GetCommand().GetArguments(), native) {
+		t.Fatalf("install does not arrange the native command: %v", install)
+	}
+	if !slices.ContainsFunc(install.GetInputs(), func(input *pluginv1.Input) bool {
+		return input.GetSource() == "!package.json"
+	}) || len(pluginhost.Dependencies(install.GetInputs())) != 1 {
+		t.Fatalf("install does not exclude and arrange the manifest: %v", install.GetInputs())
+	}
+	var arrangement pluginv1.ArrangeResponse
+	if _, err := plugin.Call(t.Context(), withHook, "Arrange", &pluginv1.ArrangeRequest{Root: "app", Actions: []string{"install"}, Context: npmContext()}, &arrangement); err != nil {
+		t.Fatal(err)
+	}
+	if err := pluginhost.CheckArrangement("npm", "app", &arrangement); err != nil {
+		t.Fatal(err)
+	}
+	manifest := arrangement.GetFiles()
+	if len(manifest) != 1 || manifest[0].GetPath() != "app/package.json" || !strings.Contains(string(manifest[0].GetContent()), `"test":"jest"`) || strings.Contains(string(manifest[0].GetContent()), "prepare") {
+		t.Fatalf("expected the manifest at its own path with its test script: %v", manifest)
 	}
 }
 

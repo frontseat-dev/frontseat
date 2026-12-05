@@ -2,7 +2,7 @@ use frontseat_plugin::kinds;
 use frontseat_plugin::prelude::*;
 
 use crate::lock::{Crate, Fetching};
-use crate::manifest::{Example, Lib};
+use crate::metadata::Target;
 
 /// The tool every action runs with: the Rust the repository pins, which
 /// brings cargo, clippy and rustfmt with it.
@@ -91,11 +91,32 @@ fn cargo(arguments: &[&str]) -> Command {
         .env("CARGO_INCREMENTAL", "0")
 }
 
-/// The actions of a package. Its crates are fetched each on its own
-/// where the lock allows (lock::Fetching), and the actions that build
-/// wait for every one of them and read them from cargo's home; where it
-/// does not, one fetch of the whole lock by cargo, through the proxy's
-/// registry, which every action then names.
+/// The fetches of a package, which its Analyze declares: its crates
+/// each on its own where the lock allows (lock::Fetching), unpacked into
+/// cargo's home; where it does not, one fetch of the whole lock by
+/// cargo, through the proxy's registry, which every action then names.
+pub(super) fn fetches(fetching: &Fetching) -> Vec<Action> {
+    match fetching {
+        Fetching::Crates(crates) => crates.iter().map(fetch).collect(),
+        Fetching::Whole => {
+            // Fetches what the lock names into cargo's home, which is
+            // handed on: the one action that reaches the registry,
+            // through the proxy. A package of path dependencies alone
+            // fetches nothing.
+            vec![
+                Action::new("fetch", cargo(&["fetch", "--locked", "--config", REPLACE]))
+                    .tool(RUST)
+                    .inputs([Input::set("package"), Input::dependencies("{root}")])
+                    .output(Output::optional("~/.cargo/"))
+                    .fetch(),
+            ]
+        }
+    }
+}
+
+/// The actions of a package that build it, which its Plan declares from
+/// what cargo said its targets are: each waits for every fetch Analyze
+/// declared (`fetches`) and reads what it left from cargo's home.
 ///
 /// `in_place` says the package is built in its workspace as it is (see
 /// `crate::plugin`): every action that runs cargo is then given the
@@ -105,26 +126,14 @@ fn cargo(arguments: &[&str]) -> Command {
 pub(super) fn actions(
     repo: &Repository,
     manifest: &str,
-    lib: Option<&Lib>,
-    examples: &[Example],
-    package: &str,
+    targets: &[Target],
     fetching: &Fetching,
     in_place: bool,
 ) -> Result<Vec<Action>, Error> {
-    let (fetches, replace): (Vec<Action>, Vec<&str>) = match fetching {
-        Fetching::Crates(crates) => (crates.iter().map(fetch).collect(), Vec::new()),
-        Fetching::Whole => {
-            // Fetches what the lock names into cargo's home, which is
-            // handed on: the one action that reaches the registry,
-            // through the proxy. A package of path dependencies alone
-            // fetches nothing.
-            let whole = Action::new("fetch", cargo(&["fetch", "--locked", "--config", REPLACE]))
-                .tool(RUST)
-                .inputs([Input::set("package"), Input::dependencies("{root}")])
-                .output(Output::optional("~/.cargo/"))
-                .fetch();
-            (vec![whole], vec!["--config", REPLACE])
-        }
+    let fetches = fetches(fetching);
+    let replace: Vec<&str> = match fetching {
+        Fetching::Crates(_) => Vec::new(),
+        Fetching::Whole => vec!["--config", REPLACE],
     };
     // The package, and all each fetch left: what an action reads is
     // what it waits for.
@@ -182,8 +191,7 @@ pub(super) fn actions(
     // Run where the checkout is, it builds nothing: it is told nothing of
     // where cargo builds.
     .fix(Command::new(["cargo", "fmt"]), ["**/*.rs"]);
-    let mut actions = fetches;
-    actions.extend([compile, test, lint, format]);
+    let mut actions = vec![compile, test, lint, format];
     // A library built as a C-style dynamic library is a wasm module, and
     // so are its examples so built, where the option says so: built in
     // release, as a module is shipped, the examples together.
@@ -205,20 +213,23 @@ pub(super) fn actions(
         .concat();
         action(name, &arguments).tool(WASM_STD)
     };
-    let cdylib = |kinds: &[String]| kinds.iter().any(|kind| kind == "cdylib");
-    let modules: Vec<&Example> = examples
+    // What cargo says the package's targets are built as: its library,
+    // whose kinds are its crate types, and its examples.
+    let cdylib = |target: &&Target| target.crate_types.iter().any(|kind| kind == "cdylib");
+    let modules: Vec<&Target> = targets
         .iter()
-        .filter(|example| cdylib(&example.crate_type))
+        .filter(|target| target.kind.iter().any(|kind| kind == "example"))
+        .filter(cdylib)
         .collect();
-    let lib = lib.filter(|lib| cdylib(&lib.crate_type));
+    let lib = targets
+        .iter()
+        .filter(|target| target.kind.iter().any(|kind| kind == "cdylib"))
+        .find(cdylib);
     if lib.is_some() || !modules.is_empty() {
         repo.pinned(WASM_STD, manifest)?;
     }
     if let Some(lib) = lib {
-        let name = lib
-            .name
-            .clone()
-            .unwrap_or_else(|| package.replace('-', "_"));
+        let name = &lib.name;
         // The module is what a crate that is a wasm module ships.
         actions.push(
             wasm(&format!("{}/{WASM_TARGET}", kinds::PACKAGE), &[])
@@ -244,10 +255,21 @@ pub(super) fn actions(
         examples.outputs = modules
             .iter()
             .map(|example| {
-                Output::required(format!(
+                let path = format!(
                     "{TARGET}/{WASM_TARGET}/release/examples/{}.wasm",
                     example.name
-                ))
+                );
+                // Cargo's `--examples` skips targets whose required
+                // features are inactive in the resolved build.
+                if example
+                    .required_features
+                    .as_ref()
+                    .is_some_and(|features| !features.is_empty())
+                {
+                    Output::optional(path)
+                } else {
+                    Output::required(path)
+                }
             })
             .collect();
         actions.push(examples);

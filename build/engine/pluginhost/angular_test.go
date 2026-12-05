@@ -25,7 +25,7 @@ func angularSource() files {
 
 func angularFixture() conformance.Fixture {
 	ng := func(name string, arguments ...string) *pluginv1.Action {
-		return observedAction(name, append([]string{"npm", "exec", "--offline", "--", "ng"}, arguments...)...)
+		return observedAction(name, fromInstallation("ng", arguments...)...)
 	}
 	return installedFixture("angular", "angular-workspace", angularSource(),
 		files{"app/package.json": `{"name":"web","devDependencies":{"@angular/cli":"22.3.0"}}`},
@@ -35,7 +35,7 @@ func angularFixture() conformance.Fixture {
 			{Import: "read", Argument: "app/angular.json", Found: true},
 		},
 		asBuild(ng("compile/web", "build", "web", "--configuration=development"), &pluginv1.Output{Path: "dist/web/"}),
-		asTest(ng("test/web", "test", "web", "--watch=false")))
+		asTest(ng("test/web", "test", "web", "--watch=false", "--reporters=default", "--reporters=junit", "--output-file=.frontseat-vitest.xml"), ".frontseat-vitest.xml"))
 }
 
 func BenchmarkAngularAnalyze(b *testing.B) {

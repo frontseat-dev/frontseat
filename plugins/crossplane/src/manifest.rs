@@ -81,25 +81,25 @@ pub(crate) fn read(repo: &Repository, root: &str) -> Result<Option<Configuration
     }
     if !is_name(&name) {
         return Err(invalid(
-            "the Configuration's metadata.name is not a name its package file can be named for: lower-case letters, digits, '-' and '.', beginning and ending with a letter or a digit, each part between dots of at most 63, and of at most 250 in all".into(),
+            "the Configuration's metadata.name is not a name its package file can be named for and shipped as: letters, digits and \"._+-\", of at most 250, beginning with neither '-' nor '.'".into(),
         ));
     }
     Ok(Some(Configuration { name }))
 }
 
-/// Whether a name is one Kubernetes takes for an object, a DNS subdomain
-/// (RFC 1123), as Crossplane names a package, and short enough that its
-/// package file, `<name>.xpkg`, is a name every file system takes.
+/// Whether a name is one its package file, `<name>.xpkg`, can be named
+/// for and shipped as, by the host's rule for what a release ships
+/// (`publish.Named`): letters, digits and "._+-", beginning as no option
+/// and no hidden file does, and of at most 250 bytes so that the file's
+/// name is one every file system takes. Crossplane holds the name to
+/// nothing more when it builds the package.
 fn is_name(name: &str) -> bool {
-    let alphanumeric = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
-    name.len() <= 250
-        && name.split('.').all(|label| {
-            !label.is_empty()
-                && label.len() <= 63
-                && label.starts_with(alphanumeric)
-                && label.ends_with(alphanumeric)
-                && label.chars().all(|c| alphanumeric(c) || c == '-')
-        })
+    !name.is_empty()
+        && name.len() <= 250
+        && !name.starts_with(['-', '.'])
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b))
 }
 
 #[cfg(test)]
@@ -133,10 +133,9 @@ mod tests {
         assert_eq!(analysis.analyses[0].projects[0].name, "network");
         for (metadata, reason) in [
             ("apiVersion: meta.pkg.crossplane.io/v1\nkind: Configuration\nspec: {}\n", "invalid-manifest"),
-            ("apiVersion: meta.pkg.crossplane.io/v1\nkind: Configuration\nmetadata:\n  name: Network\n", "invalid-manifest"),
             ("apiVersion: meta.pkg.crossplane.io/v1\nkind: Configuration\nmetadata:\n  name: a/b\n", "invalid-manifest"),
-            ("apiVersion: meta.pkg.crossplane.io/v1\nkind: Configuration\nmetadata:\n  name: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n", "invalid-manifest"),
-            ("apiVersion: meta.pkg.crossplane.io/v1\nkind: Configuration\nmetadata:\n  name: a..b\n", "invalid-manifest"),
+            ("apiVersion: meta.pkg.crossplane.io/v1\nkind: Configuration\nmetadata:\n  name: ..\n", "invalid-manifest"),
+            ("apiVersion: meta.pkg.crossplane.io/v1\nkind: Configuration\nmetadata:\n  name: -x\n", "invalid-manifest"),
             ("apiVersion: meta.pkg.crossplane.io/v1\nkind: Package\nmetadata:\n  name: network\n", "invalid-manifest"),
             ("apiVersion: meta.pkg.crossplane.io/v1\nkind: Configuration\nmetadata: {name: [network\n", "invalid-yaml"),
             ("apiVersion: meta.pkg.crossplane.io/v1beta1\nkind: Function\nmetadata:\n  name: function-x\n", "functions-not-served"),
@@ -149,6 +148,52 @@ mod tests {
             assert!(!refused.help.is_empty(), "{metadata}");
             // What it refused is not said again: a value may hold a token.
             assert!(!refused.message.contains("Network") && !refused.message.contains("a/b"), "{refused:?}");
+        }
+    }
+
+    /// A Configuration is named as `crossplane xpkg build` takes it, which
+    /// holds the name to nothing: the plugin refuses only a name its
+    /// package file cannot be named for, one of more than one part of a
+    /// path, one that begins as an option or a hidden file does, or past
+    /// what a file system takes (`a/b`, `..`, `-x` and a name of
+    /// 251 characters, above, and here), and one a release could not
+    /// ship it as. The controls are names xpkg builds and a release ships
+    /// that are no name Kubernetes takes for an object.
+    #[test]
+    fn a_configuration_is_named_as_xpkg_takes_it() {
+        let plugin = TestPlugin::new(crate::served());
+        let context = plugin
+            .context(Profile::Development)
+            .tool("crossplane", "2.5.0");
+        let metadata = |name: &str| {
+            format!("apiVersion: meta.pkg.crossplane.io/v1\nkind: Configuration\nmetadata:\n  name: {name}\n")
+        };
+        for name in [
+            "Network",
+            "a..b",
+            "net_work",
+            &"a".repeat(64),
+            &"a".repeat(250),
+        ] {
+            let analysis = plugin
+                .analyze(&analyzed(&metadata(name)), &context, &["app"])
+                .answered();
+            assert_eq!(analysis.analyses[0].projects[0].name, name);
+        }
+        // What a release could not ship it as (`publish.Named`): a name of
+        // anything but letters, digits and "._+-", each quoted as YAML
+        // reads it, and one past what a file system takes.
+        for name in [
+            "\"net work\"",
+            "\"net\\\\work\"",
+            "\"net:work\"",
+            "\"nét\"",
+            "\"net\\twork\"",
+            &"a".repeat(251),
+        ] {
+            plugin
+                .analyze(&analyzed(&metadata(name)), &context, &["app"])
+                .refused("invalid-manifest");
         }
     }
 

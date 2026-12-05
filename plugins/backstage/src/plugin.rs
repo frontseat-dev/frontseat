@@ -119,6 +119,12 @@ impl Plugin for BackstagePlugin {
         Ok(Vec::new())
     }
 
+    /// What Jest's JSON report of a package's test says of the run: how
+    /// many tests ran to an outcome, and whether it finished.
+    fn test_result(&self, report: &ToolReport, _exit_code: i32) -> Result<TestResult, Error> {
+        frontseat_plugin::reports::jest(report.content)
+    }
+
     // What a package's lint found, read from what ESLint printed.
     fn report(
         &self,

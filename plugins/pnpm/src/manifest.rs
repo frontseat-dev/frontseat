@@ -21,6 +21,7 @@ pub(super) struct Install {
     pub(super) npmrc: bool,
     pub(super) patches: Vec<String>,
     pub(super) pnpmfiles: Vec<String>,
+    pub(super) hooked: Vec<String>,
 }
 
 /// What the plugin reads of `pnpm-workspace.yaml`: the settings whose
@@ -336,13 +337,16 @@ pub(super) fn read(repo: &Repository, root: &str) -> Result<Option<Install>, Err
         copied,
         tarballs,
     } = crate::lock::read(&lock, &text)?;
-    for manifest in std::iter::once(path.clone()).chain(
-        importers
-            .iter()
-            .map(|importer| join(&join(root, importer), "package.json")),
-    ) {
-        if let Some(member) = repo.json::<Package>(&manifest)? {
-            hooks(&member.value, &manifest)?;
+    let mut hooked = Vec::new();
+    if frontseat_plugin::javascript::has_install_hooks(&package, "pnpm") {
+        hooked.push("package.json".into());
+    }
+    for importer in &importers {
+        let relative = join(importer, "package.json");
+        if let Some(member) = repo.json::<Package>(&join(root, &relative))? {
+            if frontseat_plugin::javascript::has_install_hooks(&member.value, "pnpm") {
+                hooked.push(relative);
+            }
         }
     }
     Ok(Some(Install {
@@ -354,27 +358,6 @@ pub(super) fn read(repo: &Repository, root: &str) -> Result<Option<Install>, Err
         npmrc: has_npmrc,
         patches,
         pnpmfiles,
+        hooked,
     }))
-}
-
-/// Refuses a package whose scripts pnpm runs as it installs the
-/// workspace: what they write, and need, would have to be declared first.
-fn hooks(package: &Package, manifest: &str) -> Result<(), Error> {
-    for hook in [
-        "pnpm:devPreinstall",
-        "preinstall",
-        "install",
-        "postinstall",
-        "prepare",
-    ] {
-        if package.scripts.contains_key(hook) {
-            return Err(Error::not_served(
-                "install-hooks",
-                format!("the package's {hook} hook is not run yet: its outputs and lifecycle must be declared before it can run"),
-            )
-            .at(manifest)
-            .help("Run it as a script of its own, or leave it out."));
-        }
-    }
-    Ok(())
 }

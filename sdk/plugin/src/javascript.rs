@@ -5,9 +5,12 @@ use crate::{Coordinate, Error};
 use serde::{de::IgnoredAny, Deserialize};
 use std::collections::BTreeMap;
 
-pub mod build;
+mod install;
 
-pub use build::Build;
+// The exported arrangement macro expands in the plugin crate.
+#[doc(hidden)]
+pub use install::arrange_install_manifests;
+pub use install::{has_install_hooks, with_install_manifests};
 
 /// What a plugin that reads JavaScript packages is, by its name: one
 /// interested in each `package.json`, and in none of what a package
@@ -417,18 +420,16 @@ pub fn installed_by_another(install: &Install, listed: &str) -> Error {
         ))
 }
 
-/// The command that runs a program the package's installation holds, as
-/// npm runs one (`npm exec`): from the package's own `node_modules/.bin`,
-/// with the environment npm gives a script, and offline, so that a
-/// program the installation does not hold is not fetched.
-pub fn exec<A: Into<String>>(
+/// Run the executable the package manager installed in the package's
+/// own bin directory. npm can link to a Node entry point, and pnpm can
+/// install a shell launcher there. Both find the pinned Node on PATH.
+pub fn entry<A: Into<String>>(
     program: &str,
     arguments: impl IntoIterator<Item = A>,
 ) -> crate::Command {
     crate::Command::new(
-        ["npm", "exec", "--offline", "--", program]
+        [format!("node_modules/.bin/{program}")]
             .into_iter()
-            .map(String::from)
             .chain(arguments.into_iter().map(Into::into)),
     )
 }
@@ -516,10 +517,38 @@ pub fn within(root: &str, relative: &str) -> Option<String> {
 /// The path of the repository `place` relative to the package at `root`,
 /// where it is beneath the package and not in its installation: what
 /// [`within`] says of a path the tool wrote relative to the package.
-fn inside(root: &str, place: &str) -> Option<String> {
+#[must_use]
+pub fn inside(root: &str, place: &str) -> Option<String> {
     let within = crate::repository::beneath(root, place)?;
     let installed = within == "node_modules" || within.starts_with("node_modules/");
     (!installed).then(|| within.to_string())
+}
+
+/// What an [`evaluation`] left, read as `T`: what it left that is not
+/// is refused by name (`invalid-evaluation`), said of the package's
+/// `manifest`.
+pub fn left<T: serde::de::DeserializeOwned>(
+    evaluation: &crate::Evaluation,
+    manifest: &str,
+) -> Result<T, Error> {
+    serde_json::from_slice(&evaluation.content).map_err(|error| {
+        Error::new(
+            crate::Code::InvalidArgument,
+            "invalid-evaluation",
+            format!("the evaluation left what its tool does not say: {error}"),
+        )
+        .at(manifest)
+    })
+}
+
+/// The path of the repository `place` written beneath the root every
+/// action runs at (`top`, as [`crate::Repository::root`] says it), as
+/// the repository's own: none where it is not beneath that root.
+#[must_use]
+pub fn of_root<'a>(top: &str, place: &'a str) -> Option<&'a str> {
+    place
+        .strip_prefix(top.trim_end_matches('/'))?
+        .strip_prefix('/')
 }
 
 /// The refusal, by name (`<what>-not-served`), of what a package says
@@ -569,21 +598,11 @@ pub fn written(
         rewrites: Vec<String>,
     }
     let manifest = crate::repository::join(root, "package.json");
-    // Beneath the root every action runs at: the root itself, then a
-    // slash, so that a root of /r says nothing of /rx.
-    let top = format!("{}/", repo.root().trim_end_matches('/'));
     let mut places: Vec<crate::Output> = Vec::new();
     for evaluation in evaluations {
-        let said: Said = serde_json::from_slice(&evaluation.content).map_err(|error| {
-            Error::new(
-                crate::Code::InvalidArgument,
-                "invalid-evaluation",
-                format!("the evaluation left no list of the directories its tool writes: {error}"),
-            )
-            .at(&manifest)
-        })?;
+        let said: Said = left(evaluation, &manifest)?;
         if let Some(file) = said.rewrites.first() {
-            let file = file.strip_prefix(&top).unwrap_or(file);
+            let file = of_root(repo.root(), file).unwrap_or(file);
             return Err(Error::not_served(
                 "rewrite",
                 format!("{tool} writes over {file}, a source of the repository, which no action may write: its build would change what it read"),
@@ -597,8 +616,7 @@ pub fn written(
                 .map(|place| (place, true)),
         );
         for (place, optional) in said {
-            let Some(within) = place
-                .strip_prefix(&top)
+            let Some(within) = of_root(repo.root(), &place)
                 .and_then(|place| inside(root, place.trim_end_matches('/')))
             else {
                 return Err(written_outside(tool, &manifest));
@@ -614,35 +632,11 @@ pub fn written(
     Ok(places)
 }
 
-/// What a compile leaves where its build gives `tool` an option that
-/// says where it writes (`given`: directories relative to the package at
-/// `root`, as [`Build::values`] reads them), beside what its
-/// configuration says (`configured`): each given directory required,
-/// since a command of the build names it, and what the configuration
-/// says made optional where any is given, since the tool writes there
-/// only for a command that gives it none; what is beneath another of
-/// them is kept by that one, which is required where either is. A given
-/// directory out of the package, at its own directory or in its
-/// installation is refused by name ([`written_outside`]), said of the
-/// package's `manifest`.
-pub fn moved(
-    root: &str,
-    (manifest, tool): (&str, &str),
-    given: &[&str],
-    configured: Vec<crate::Output>,
-) -> Result<Vec<crate::Output>, Error> {
-    let mut places: Vec<crate::Output> = if given.is_empty() {
-        configured
-    } else {
-        configured
-            .into_iter()
-            .map(|output| crate::Output::optional(output.path))
-            .collect()
-    };
-    for directory in given {
-        let within = within(root, directory).ok_or_else(|| written_outside(tool, manifest))?;
-        places.push(crate::Output::required(format!("{within}/")));
-    }
+/// What a compile keeps of the places a tool writes, `places`: each
+/// once, and none beneath a directory among them, which keeps it; each
+/// required where any said of it, or beneath it, is.
+#[must_use]
+pub fn outermost(places: Vec<crate::Output>) -> Vec<crate::Output> {
     let mut kept: Vec<crate::Output> = Vec::new();
     for place in places {
         let holds = |outer: &crate::Output, inner: &crate::Output| {
@@ -664,20 +658,7 @@ pub fn moved(
             crate::Output::optional(place.path)
         });
     }
-    Ok(kept)
-}
-
-/// The refusal, by name (`build-arguments-not-served`), of a build that
-/// gives `tool` an option (`option`, as the build writes its name) whose
-/// effect on what it writes no configuration and no path says: said of
-/// the package's `manifest`, with `help` saying what to write instead.
-pub fn unread_option(manifest: &str, (tool, option): (&str, &str), help: &str) -> Error {
-    not_served(
-        "build-arguments",
-        manifest,
-        format!("the build script gives {tool} {option}, which changes what it writes as only running it says"),
-        help,
-    )
+    kept
 }
 
 /// The compile of a package that runs `command`, observed, leaving
@@ -695,54 +676,24 @@ pub fn compile(
 
 /// The Plan of a package an [`evaluation`] covers: its compile, running
 /// `command` and leaving where the evaluation said `tool` writes
-/// ([`compile`]), and where the build gives it an option that says so
-/// (`given`, [`moved`]), and none where neither says the tool writes
-/// anything; keeping what its analysis said it requires, its own
+/// ([`compile`], [`outermost`]), and none where it says the tool writes
+/// nothing; keeping what its analysis said it requires, its own
 /// installation, and that it provides nothing ([`runs_installed`]), which
 /// is the whole of it.
 pub fn planned(
     repo: &crate::Repository,
     root: &str,
-    (package, tool, given): (&Package, &str, &[&str]),
+    (package, tool): (&Package, &str),
     evaluations: &[crate::Evaluation],
     command: crate::Command,
 ) -> Result<crate::Plan, Error> {
-    let manifest = crate::repository::join(root, "package.json");
-    let written = moved(
-        root,
-        (&manifest, tool),
-        given,
-        written(repo, root, evaluations, tool)?,
-    )?;
+    let written = outermost(written(repo, root, evaluations, tool)?);
     let actions = if written.is_empty() {
         Vec::new()
     } else {
         vec![compile(command, package, &written)]
     };
     Ok(crate::Plan::keep(actions))
-}
-
-/// The Plan of a package an evaluation covers ([`planned`]) whose
-/// `build` runs `tool`, the program of that name (`word`): compiled by
-/// that build, as npm runs it, leaving where the build gives the program
-/// an option of `out_dir` ([`Build::paths`]) besides; or, with no such
-/// build, by `alone`.
-pub fn planned_by(
-    repo: &crate::Repository,
-    root: &str,
-    (package, (word, tool), build, out_dir): (&Package, (&str, &str), Option<&Build>, &[&str]),
-    evaluations: &[crate::Evaluation],
-    alone: crate::Command,
-) -> Result<crate::Plan, Error> {
-    let manifest = crate::repository::join(root, "package.json");
-    let (command, given) = match build {
-        Some(build) => (
-            crate::Command::new(package.script(&manifest, "build", &[])?),
-            build.paths((word, out_dir, false), (&manifest, tool))?,
-        ),
-        None => (alone, Vec::new()),
-    };
-    planned(repo, root, (package, tool, &given), evaluations, command)
 }
 
 /// What plans a package from what its evaluations left
@@ -772,11 +723,25 @@ pub struct Runner {
     /// What the package's evaluations say of it, where its actions hold
     /// one (`Action::evaluate`): none where they hold none.
     pub plan: Option<Planner>,
+    /// The reader of the report its tests say their runner writes
+    /// (`Action::test_report`), in the runner's own format
+    /// ([`crate::reports`]): none where its tests say no report.
+    pub test_report: Option<TestReader>,
+    /// The options the plugin takes, which its actions and plan read
+    /// through the repository.
+    pub options: fn() -> Vec<crate::PluginOption>,
 }
+
+/// What reads a test runner's report of a run into whether tests ran
+/// ([`crate::reports::junit`], [`crate::reports::jest`]).
+pub type TestReader = fn(&[u8]) -> Result<crate::TestResult, Error>;
 
 impl crate::Plugin for Runner {
     fn describe(&self) -> crate::Description {
-        description(self.name)
+        crate::Description {
+            options: (self.options)(),
+            ..description(self.name)
+        }
     }
 
     fn analyze(&self, repo: &crate::Repository, root: &str) -> Result<crate::Analysis, Error> {
@@ -822,6 +787,21 @@ impl crate::Plugin for Runner {
         handed: &[crate::Handoff],
     ) -> Result<Vec<crate::File>, Error> {
         arranged(repo, root, handed, (self.tool, self.name))
+    }
+
+    /// What a test's runner said of the run in the report its test says
+    /// it writes ([`crate::Action::test_report`]), read by the plugin's
+    /// own reader of its format (`test_report`); not served where its
+    /// tests say no report.
+    fn test_result(
+        &self,
+        report: &crate::ToolReport,
+        _exit_code: i32,
+    ) -> Result<crate::TestResult, Error> {
+        match self.test_report {
+            Some(read) => read(report.content),
+            None => Err(crate::contract::no_test_report()),
+        }
     }
 
     fn plan(
@@ -1022,23 +1002,6 @@ impl Package {
         crate::Input::dependency(self.own_installation(), "{root}")
     }
 
-    /// Refuses, by name (`<script>-hooks-not-served`), a hook npm runs
-    /// around one of its scripts (`pretest`, `posttest`), which a plugin
-    /// that runs the script does not run yet; `help` says what to write.
-    pub fn unhooked(&self, manifest: &str, script: &str, help: &str) -> Result<(), Error> {
-        for hook in [format!("pre{script}"), format!("post{script}")] {
-            if self.scripts.contains_key(&hook) {
-                return Err(not_served(
-                    &format!("{script}-hooks"),
-                    manifest,
-                    format!("the {hook} lifecycle is not run yet"),
-                    help,
-                ));
-            }
-        }
-        Ok(())
-    }
-
     /// A dependency declared directly by the native package manifest.
     pub fn depends_on(&self, name: &str) -> bool {
         self.dependencies.contains_key(name) || self.dev_dependencies.contains_key(name)
@@ -1063,25 +1026,6 @@ impl Package {
         )
         .at(manifest)
         .help("Name npm in packageManager, or leave it out: the npm pinned Node brings runs the package."))
-    }
-
-    /// The command that runs one of its scripts with arguments, as its
-    /// package manager runs it, keeping the script's environment and the
-    /// package's own programs; or a refusal where it names another
-    /// package manager than npm ([`Package::managed_by_npm`]), since npm,
-    /// which pinned Node brings, is the only one served.
-    pub fn script(
-        &self,
-        manifest: &str,
-        name: &str,
-        arguments: &[&str],
-    ) -> Result<Vec<String>, Error> {
-        self.managed_by_npm(manifest)?;
-        Ok(["npm", "run", name, "--"]
-            .into_iter()
-            .chain(arguments.iter().copied())
-            .map(String::from)
-            .collect())
     }
 }
 

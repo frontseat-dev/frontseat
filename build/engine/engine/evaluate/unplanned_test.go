@@ -77,3 +77,47 @@ func TestAnActionOfAnotherPluginInTheDirectoryOfAProjectThatFailedIsBuilt(t *tes
 		t.Errorf("a build of the Go module's compile: %v, want it refused saying why", err)
 	}
 }
+
+// A project may require another through a cycle, even where their
+// actions do not depend on one another.
+func TestAProjectReachesAFailedPlanThroughACycle(t *testing.T) {
+	for _, outside := range []bool{false, true} {
+		name := "workspace requirement"
+		if outside {
+			name = "external requirement"
+		}
+		t.Run(name, func(t *testing.T) {
+			app := dotnet("app", "App", true)
+			lib := dotnet("lib", "Lib", true)
+			broken := dotnet("broken", "Broken", true)
+			out, fake, _ := evaluated(t, func(asked *pluginv1.PlanRequest) *pluginv1.PlanResponse {
+				answer := compiles(asked)
+				switch asked.GetRoot() {
+				case "app":
+					replaced(answer).Provides = []*pluginv1.Provision{{Coordinate: coordinate("App")}}
+					replaced(answer).Requires = needs(requires("app", "Lib", false), requires("app", "Broken", outside))
+				case "lib":
+					replaced(answer).Provides = []*pluginv1.Provision{{Coordinate: coordinate("Lib")}}
+					replaced(answer).Requires = needs(requires("lib", "App", false))
+				}
+				return answer
+			}, app, lib, broken)
+			const failure = "MSB4025: the project file could not be loaded"
+			left := map[model.Label]Evaluated{
+				label("app", "evaluate"):    evaluatedOf("{}"),
+				label("lib", "evaluate"):    evaluatedOf("{}"),
+				label("broken", "evaluate"): {Failed: errors.New(failure)},
+			}
+			if _, err := plansBuild(t, fake, &out, left); err == nil || !strings.Contains(err.Error(), failure) {
+				t.Fatalf("whole workspace build: %v, want failure of broken", err)
+			}
+			for _, target := range []string{"app/", "lib/", label("lib", "compile").String()} {
+				why := failure
+				if outside {
+					why = ""
+				}
+				answeredAs(t, target, builtOf(out, target), why)
+			}
+		})
+	}
+}

@@ -1,3 +1,4 @@
+use frontseat_plugin::javascript;
 use frontseat_plugin::prelude::*;
 
 pub(crate) struct YarnPlugin;
@@ -11,14 +12,22 @@ impl Plugin for YarnPlugin {
         let Some(install) = crate::manifest::read(repo, root)? else {
             return Ok(Analysis::default());
         };
-        Ok(frontseat_plugin::javascript::installs_workspace(
+        let analysis = javascript::installs_workspace(
             root,
             &install.package,
             "yarn-install",
             &crate::actions::installed(&install),
             crate::actions::of(&install),
+        );
+        Ok(javascript::with_install_manifests(
+            analysis,
+            &install.hooked,
         ))
     }
+
+    frontseat_plugin::arrange_javascript_install!("yarn", |repo, root| {
+        Ok(crate::manifest::read(repo, root)?.map_or_else(Vec::new, |install| install.hooked))
+    });
 }
 
 #[cfg(test)]
@@ -29,6 +38,28 @@ pub(crate) mod tests {
     const ROOT: &str = r#"{"name":"portal","private":true,"workspaces":["packages/*"]}"#;
     const APP: &str = r#"{"name":"app","dependencies":{"@scope/is-number":"7.0.0"}}"#;
     const RC: &str = "nodeLinker: node-modules\n";
+
+    #[test]
+    fn a_native_install_accepts_a_manifest_with_lifecycle_scripts() {
+        let files = workspace()
+            .with(
+                "js/package.json",
+                ROOT.replace(
+                    r#""name":"portal""#,
+                    r#""name":"portal","scripts":{"preinstall":"exit 73"}"#,
+                ),
+            )
+            .with(
+                "js/packages/app/package.json",
+                r#"{"name":"app","scripts":{"postinstall":"exit 73"}}"#,
+            );
+        let plugin = TestPlugin::new(crate::served());
+        let context = plugin.context(Profile::Development).tool("yarn", "4.19.0");
+        let projects = plugin
+            .analyze(&TestHost::new(files), &context, &["js"])
+            .projects();
+        assert_eq!(projects[0].actions.len(), 2);
+    }
 
     pub(crate) fn workspace() -> Files {
         Files::new()
@@ -93,9 +124,20 @@ pub(crate) mod tests {
         // Yarn, started by the pinned Node, which tells node-gyp where its
         // headers are, so that a native module is built offline.
         assert_eq!(command.arguments[..2], ["node", "-e"]);
-        assert!(command.arguments[2].contains("npm_config_nodedir"));
+        assert!(command.arguments[2].contains("renameSync"));
         assert_eq!(
-            command.arguments[3..],
+            command.arguments[3..7],
+            [
+                "3",
+                "package.json",
+                "packages/app/package.json",
+                "packages/backend/package.json"
+            ]
+        );
+        assert_eq!(command.arguments[7..9], ["node", "-e"]);
+        assert!(command.arguments[9].contains("npm_config_nodedir"));
+        assert_eq!(
+            command.arguments[10..],
             ["yarn", "install", "--immutable", "--immutable-cache"]
         );
         for (name, value) in [
@@ -273,22 +315,6 @@ pub(crate) mod tests {
                 ),
                 "registry-not-served",
                 "js/.yarnrc.yml",
-            ),
-            (
-                workspace().with(
-                    "js/package.json",
-                    named(r#""scripts":{"postinstall":"node x.js"}"#),
-                ),
-                "install-hooks-not-served",
-                "js/package.json",
-            ),
-            (
-                workspace().with(
-                    "js/packages/app/package.json",
-                    r#"{"name":"app","scripts":{"preinstall":"x"}}"#,
-                ),
-                "install-hooks-not-served",
-                "js/packages/app/package.json",
             ),
             (
                 workspace().with(

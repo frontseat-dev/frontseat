@@ -35,7 +35,7 @@ pub fn junit(content: &[u8]) -> Result<TestResult, Error> {
                 complete = false;
                 break;
             }
-            Err(error) => return Err(not_junit(error)),
+            Err(_) => return Err(not_junit("it is no well-formed XML")),
         };
         match event {
             Event::Start(element) => {
@@ -84,13 +84,79 @@ pub fn junit(content: &[u8]) -> Result<TestResult, Error> {
     Ok(TestResult { executed, complete })
 }
 
+/// What a Jest report says of a run, as `jest --json` writes it and
+/// Vitest's `json` reporter writes it in the same form: how many tests
+/// ran to an outcome, by the runner's own counts of those that passed
+/// and failed (one skipped or todo did not run), and whether the report
+/// is whole and says the run finished: read to its end, not interrupted
+/// (Jest's `wasInterrupted`), and no file that could not be run, which
+/// Jest counts (`numRuntimeErrorTestSuites`) and Vitest says by a file
+/// that failed where none of its tests did (one it could not parse, or
+/// whose setup threw). A report cut short is one the runner did not
+/// finish writing; one that is no JSON, or no Jest report, is refused,
+/// saying so.
+pub fn jest(content: &[u8]) -> Result<TestResult, Error> {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Report {
+        num_passed_tests: u64,
+        num_failed_tests: u64,
+        #[serde(default)]
+        num_runtime_error_test_suites: u64,
+        #[serde(default)]
+        was_interrupted: bool,
+        test_results: Vec<File>,
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct File {
+        status: String,
+        assertion_results: Vec<Case>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Case {
+        status: String,
+    }
+    let report: Report = match serde_json::from_slice(content) {
+        Ok(report) => report,
+        // An object begun and cut short is a report the runner did not
+        // finish writing.
+        Err(error) if error.is_eof() && content.trim_ascii_start().starts_with(b"{") => {
+            return Ok(TestResult {
+                executed: 0,
+                complete: false,
+            })
+        }
+        Err(error) => return Err(not_report("Jest JSON", "as Jest's --json writes it", error)),
+    };
+    let unrun = report.test_results.iter().any(|file| {
+        file.status == "failed"
+            && !file
+                .assertion_results
+                .iter()
+                .any(|case| case.status == "failed")
+    });
+    Ok(TestResult {
+        executed: report.num_passed_tests + report.num_failed_tests,
+        complete: !report.was_interrupted && report.num_runtime_error_test_suites == 0 && !unrun,
+    })
+}
+
 fn not_junit(why: impl std::fmt::Display) -> Error {
+    not_report("JUnit XML", "as JUnit XML", why)
+}
+
+/// The refusal of a report that is not of the `format` its plugin reads,
+/// and how a runner is to write it (`written`).
+fn not_report(format: &str, written: &str, why: impl std::fmt::Display) -> Error {
     Error::new(
         Code::InvalidArgument,
         "report-not-read",
-        format!("the test's report is no JUnit XML report: {why}"),
+        format!("the test's report is no {format} report: {why}"),
     )
-    .help("Have the runner write its report as JUnit XML where the test says it does.")
+    .help(format!(
+        "Have the runner write its report {written} where the test says it does."
+    ))
 }
 
 #[cfg(test)]
@@ -147,5 +213,54 @@ mod tests {
         assert!(!junit(half).unwrap().complete);
         assert!(junit(b"<html><body/></html>").is_err());
         assert!(junit(b"").is_err());
+    }
+
+    /// What a Jest report says of a run, as Jest's `--json` and Vitest's
+    /// `json` reporter each wrote it of the same cases: tests that ran to
+    /// an outcome, by the runner's own counts (a skipped and a todo test
+    /// did not run); a run of none, which is complete; a file that could
+    /// not run (Jest's runtime error, Vitest's file that failed with no
+    /// test failed), a run that was interrupted and a report cut short,
+    /// none of them complete; and what is no Jest report, refused.
+    #[test]
+    fn a_jest_report_says_how_many_tests_ran_and_whether_it_finished() {
+        let ran = |executed, complete| TestResult { executed, complete };
+        // Jest 30.5.2: one test passed, one skipped, one todo.
+        let jest = br#"{"numFailedTestSuites":0,"numFailedTests":0,"numPassedTestSuites":1,"numPassedTests":1,"numPendingTestSuites":0,"numPendingTests":1,"numRuntimeErrorTestSuites":0,"numTodoTests":1,"numTotalTestSuites":1,"numTotalTests":3,"openHandles":[],"snapshot":{},"startTime":1,"success":true,"testResults":[{"assertionResults":[{"status":"passed","title":"passes"},{"status":"pending","title":"skipped"},{"status":"todo","title":"todo"}],"endTime":2,"message":"","name":"/w/a.test.cjs","startTime":1,"status":"focused","summary":""}],"wasInterrupted":false}
+"#;
+        assert_eq!(jest_report(jest), ran(1, true));
+        // Vitest 5.1.2, of the same file.
+        let vitest = br#"{"numTotalTestSuites":1,"numPassedTestSuites":1,"numFailedTestSuites":0,"numPendingTestSuites":0,"numTotalTests":3,"numPassedTests":1,"numFailedTests":0,"numPendingTests":1,"numTodoTests":1,"snapshot":{},"startTime":1,"success":true,"testResults":[{"assertionResults":[{"status":"passed","title":"passes"},{"status":"skipped","title":"skipped"},{"status":"todo","title":"todo"}],"startTime":1,"endTime":2,"status":"passed","message":"","name":"/w/src/a.test.js"}]}"#;
+        assert_eq!(jest_report(vitest), ran(1, true));
+        // A run of none, each told to pass with no tests.
+        let none = br#"{"numFailedTests":0,"numPassedTests":0,"numPendingTests":0,"numRuntimeErrorTestSuites":0,"numTotalTests":0,"success":true,"testResults":[],"wasInterrupted":false}"#;
+        assert_eq!(jest_report(none), ran(0, true));
+        let failed = br#"{"numFailedTests":1,"numPassedTests":1,"numRuntimeErrorTestSuites":0,"testResults":[{"assertionResults":[{"status":"failed"}],"status":"failed"},{"assertionResults":[{"status":"passed"}],"status":"passed"}],"wasInterrupted":false}"#;
+        assert_eq!(jest_report(failed), ran(2, true));
+        // Jest: a file that could not be run.
+        let runtime = br#"{"numFailedTests":0,"numPassedTests":1,"numRuntimeErrorTestSuites":1,"testResults":[{"assertionResults":[],"status":"failed","message":"SyntaxError"},{"assertionResults":[{"status":"passed"}],"status":"focused"}],"wasInterrupted":false}"#;
+        assert_eq!(jest_report(runtime), ran(1, false));
+        // Vitest: a file that failed, none of its tests having failed: it
+        // could not be parsed, or its setup threw.
+        let unrun = br#"{"numFailedTests":0,"numPassedTests":1,"testResults":[{"assertionResults":[{"status":"passed"}],"status":"passed","message":""},{"assertionResults":[{"status":"skipped"}],"status":"failed","message":"setup broke"}]}"#;
+        assert_eq!(jest_report(unrun), ran(1, false));
+        let interrupted = br#"{"numFailedTests":0,"numPassedTests":1,"numRuntimeErrorTestSuites":0,"testResults":[],"wasInterrupted":true}"#;
+        assert_eq!(jest_report(interrupted), ran(1, false));
+        assert!(!jest_report(&jest[..200]).complete);
+        for not in [
+            &b""[..],
+            b"<testsuites/>",
+            b"[]",
+            br#"{"numPassedTests":1}"#,
+            br#"{"numPassedTests":-1,"numFailedTests":0,"testResults":[]}"#,
+            br#"{"numPassedTests":1,"numFailedTests":0,"testResults":[]} {}"#,
+        ] {
+            let refused = super::jest(not).expect_err("no Jest report");
+            assert_eq!(refused.reason, "report-not-read", "{not:?}");
+        }
+    }
+
+    fn jest_report(content: &[u8]) -> TestResult {
+        super::jest(content).expect("a Jest report")
     }
 }

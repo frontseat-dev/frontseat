@@ -12,6 +12,12 @@ crate-type = ["cdylib"]
 [dependencies]
 frontseat-plugin = { path = "../../sdk/plugin" }
 serde = { version = "1", features = ["derive"] }
+# Writes each chart repository's address into Helm's file of them as a
+# JSON string, which YAML reads as it is.
+serde_json = { version = "1", default-features = false, features = ["std"] }
+# Reads a dependency's version as SemVer 2.0.0, as Masterminds' semver
+# reads one Helm takes for one version.
+semver = "1"
 # The SDK reads YAML with serde-saphyr and says no line of a value; its
 # Spanned says the line of each dependency a chart names.
 serde-saphyr = { version = "2.1.1", default-features = false, features = ["deserialize"] }

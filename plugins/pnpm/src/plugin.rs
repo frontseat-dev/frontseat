@@ -1,3 +1,4 @@
+use frontseat_plugin::javascript;
 use frontseat_plugin::prelude::*;
 
 pub(crate) struct PnpmPlugin;
@@ -11,15 +12,20 @@ impl Plugin for PnpmPlugin {
         // A directory that is no install's root is no project of pnpm's.
         let found = crate::manifest::read(repo, root)?;
         Ok(found.map_or_else(Analysis::default, |install| {
-            frontseat_plugin::javascript::installs_workspace(
+            let analysis = javascript::installs_workspace(
                 root,
                 &install.package,
                 "pnpm-install",
                 &crate::actions::installed(&install),
                 crate::actions::of(&install),
-            )
+            );
+            javascript::with_install_manifests(analysis, &install.hooked)
         }))
     }
+
+    frontseat_plugin::arrange_javascript_install!("pnpm", |repo, root| {
+        Ok(crate::manifest::read(repo, root)?.map_or_else(Vec::new, |install| install.hooked))
+    });
 }
 
 #[cfg(test)]
@@ -69,6 +75,7 @@ mod tests {
                 "pnpm",
                 "fetch",
                 "--ignore-pnpmfile",
+                "--ignore-scripts",
                 "--config.registry=https://registry.npmjs.org/",
                 "--store-dir",
                 ".pnpm-store",
@@ -176,14 +183,6 @@ mod tests {
                 ),
                 "settings-not-served",
                 "js/pnpm-workspace.yaml",
-            ),
-            (
-                workspace().with(
-                    "js/packages/lib/package.json",
-                    r#"{"name":"lib","scripts":{"postinstall":"node build.js"}}"#,
-                ),
-                "install-hooks-not-served",
-                "js/packages/lib/package.json",
             ),
             (
                 workspace().with(
@@ -322,6 +321,8 @@ mod tests {
                 assert!(installed.contains(&file.to_string()), "{installed:?}");
                 assert!(!fetched.contains(&file.to_string()), "{fetched:?}");
             }
+            assert!(installed.contains(&"!binding.gyp".to_string()));
+            assert!(installed.contains(&"!packages/app/binding.gyp".to_string()));
         }
         // The install is given every file of what pnpm copies into it, a
         // workspace package it copies and a directory a package depends
@@ -489,14 +490,13 @@ mod tests {
         .answered();
     }
 
-    /// The root's `pnpm:devPreinstall`, which pnpm runs before it installs,
-    /// is refused with the other hooks.
+    /// pnpm accepts the workspace and its members when they declare hooks.
     #[test]
-    fn a_dev_preinstall_is_refused_with_the_install_hooks() {
-        let root = workspace().with(
-            "js/package.json",
-            r#"{"name":"portal","scripts":{"pnpm:devPreinstall":"node setup.js"}}"#,
-        );
-        analyzed(root, &["js"]).refused("install-hooks-not-served");
+    fn a_native_install_accepts_a_manifest_with_lifecycle_scripts() {
+        let root = workspace()
+            .with("js/package.json", r#"{"name":"portal","scripts":{"pnpm:devPreinstall":"exit 73","preprepare":"exit 73"}}"#)
+            .with("js/packages/lib/package.json", r#"{"name":"lib","scripts":{"postprepare":"exit 73","postinstall":"exit 73"}}"#);
+        let answer = analyzed(root, &["js"]).projects();
+        assert_eq!(answer[0].actions.len(), 2);
     }
 }

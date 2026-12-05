@@ -1,11 +1,12 @@
 use frontseat_plugin::prelude::*;
-use frontseat_plugin::repository::{beneath, join, resolve, TomlTable};
+use frontseat_plugin::repository::{beneath, join, resolve, Evaluation, TomlTable};
 use frontseat_plugin::toml::{self, Value};
+use frontseat_plugin::Plan;
 
-use crate::actions::{actions, report, RUST, WASM};
+use crate::actions::{fetches, report, RUST, WASM};
 use crate::inputs::input_sets;
 use crate::lock::{Fetching, Lock};
-use crate::manifest::{read, workspace_root};
+use crate::manifest::{read, workspace_root, Read};
 
 pub(super) struct CargoPlugin;
 
@@ -74,7 +75,7 @@ impl Plugin for CargoPlugin {
         handed: &[Handoff],
     ) -> Result<Vec<File>, Error> {
         repo.pinned(RUST, &join(root, "Cargo.toml"))?;
-        let Some(mut own) = read(repo, root)? else {
+        let Some(own) = read(repo, root)? else {
             return Err(Error::invalid(
                 "invalid-manifest",
                 &join(root, "Cargo.toml"),
@@ -82,17 +83,17 @@ impl Plugin for CargoPlugin {
                 "Add a Cargo.toml with a [package] table.",
             ));
         };
-        let Some(ws) = workspace_root(repo, root, &mut own)? else {
+        let Some(ws) = workspace_root(repo, root, &own)? else {
             return Ok(Vec::new());
         };
-        if ws.dir == root {
+        if ws == root {
             return Ok(Vec::new());
         }
-        let manifest = join(&ws.dir, "Cargo.toml");
+        let manifest = join(&ws, "Cargo.toml");
         let Some(table) = repo.toml_table(&manifest)? else {
             return Ok(Vec::new());
         };
-        let lock = join(&ws.dir, "Cargo.lock");
+        let lock = join(&ws, "Cargo.lock");
         let Some(parsed) = Lock::read(repo, &lock)? else {
             return Err(missing_lock(&manifest, &join(root, "Cargo.toml")));
         };
@@ -118,7 +119,7 @@ impl Plugin for CargoPlugin {
             .iter()
             .filter_map(|each| resolve(root, &each.into))
             .chain([root.to_string()])
-            .map(|dir| beneath(&ws.dir, &dir).unwrap_or(&dir).to_string())
+            .map(|dir| beneath(&ws, &dir).unwrap_or(&dir).to_string())
             .collect();
         members.sort();
         members.dedup();
@@ -163,52 +164,93 @@ impl Plugin for CargoPlugin {
         printed: &Printed,
     ) -> Result<Vec<Diagnostic>, Error> {
         let workspace = match read(repo, root)? {
-            Some(mut own) => {
-                workspace_root(repo, root, &mut own)?.map_or(root.to_string(), |ws| ws.dir)
-            }
+            Some(own) => workspace_root(repo, root, &own)?.unwrap_or_else(|| root.to_string()),
             None => root.to_string(),
         };
         Ok(report(root, &workspace, action, printed))
     }
 
+    // What a package is, of what it depends on by path and what its
+    // targets are, is cargo's to say: its evaluation asks it, and the
+    // package is planned from what it left.
+    fn plan(
+        &self,
+        repo: &Repository,
+        root: &str,
+        evaluations: &[Evaluation],
+    ) -> Result<Plan, Error> {
+        let manifest = join(root, "Cargo.toml");
+        let Some(found) = Found::of(repo, root)? else {
+            return Ok(Plan::keep(Vec::new()));
+        };
+        let Some(mut said) = crate::metadata::read(repo, root, evaluations)? else {
+            return Ok(Plan::keep(Vec::new()));
+        };
+        if !said.complete {
+            return Ok(Plan::keep(said.further));
+        }
+        // The lock the package's crates were fetched from is its
+        // workspace's as cargo says it, or it is not built.
+        if said.workspace != found.workspace {
+            return Err(Error::invalid(
+                "workspace-unlike-cargo",
+                &manifest,
+                format!(
+                    "cargo says the package's workspace is at {}, and its crates were fetched from the lock of {}",
+                    shown(&said.workspace),
+                    shown(&found.workspace),
+                ),
+                "Say where the workspace's root is as cargo documents it: a [workspace] table above the package, or `package.workspace`.",
+            ));
+        }
+        if said.workspace == root && said.others {
+            return Err(Error::not_served(
+                "package-at-a-workspace-root",
+                "the package is also the root of a workspace with members, which is not built: its manifest would have to be both the package's and the workspace's narrowed to the packages present",
+            )
+            .at(manifest)
+            .help("Make the root a workspace alone, with the package as a member, or a package alone."));
+        }
+        let requires = said
+            .by_path
+            .iter()
+            .map(|dependency| Requirement {
+                outside: false,
+                // The version the lock holds the package at, which is the
+                // one built.
+                version: found
+                    .lock
+                    .workspace_version(&dependency.name)
+                    .unwrap_or_default()
+                    .into(),
+                coordinate: Some(coordinate(&dependency.name)),
+                origin: Some(Origin {
+                    path: manifest.clone(),
+                    line: found.own.line_of_dependency(&dependency.key),
+                }),
+            })
+            .collect();
+        let mut actions = std::mem::take(&mut said.further);
+        actions.extend(crate::actions::actions(
+            repo,
+            &manifest,
+            &said.targets,
+            &found.fetching,
+            found.in_place,
+        )?);
+        Ok(Plan::replace(
+            actions,
+            requires,
+            vec![provision(&found.name)],
+        ))
+    }
+
     fn analyze(&self, repo: &Repository, root: &str) -> Result<Analysis, Error> {
         let manifest = join(root, "Cargo.toml");
-        let Some(mut own) = read(repo, root)? else {
+        let Some(found) = Found::of(repo, root)? else {
             return Ok(Analysis::default());
         };
-        // A manifest with no package is a workspace's root alone, which
-        // is no project: its packages are.
-        let Some(package) = own.manifest.package.take() else {
-            return Ok(Analysis::default());
-        };
-        let lib = own.manifest.lib.take();
-        let examples = std::mem::take(&mut own.manifest.example);
-        let ws = workspace_root(repo, root, &mut own)?;
-        if let Some(ws) = &ws {
-            if ws.dir == root && !ws.workspace.members.is_empty() {
-                return Err(Error::not_served(
-                    "package-at-a-workspace-root",
-                    "the package is also the root of a workspace with members, which is not built: its manifest would have to be both the package's and the workspace's narrowed to the packages present",
-                )
-                .at(manifest)
-                .help("Make the root a workspace alone, with the package as a member, or a package alone."));
-            }
-        }
-        let ws_dir = ws.as_ref().map_or(root, |ws| ws.dir.as_str());
-        let lock_path = join(ws_dir, "Cargo.lock");
-        let Some(lock) = Lock::read(repo, &lock_path)? else {
-            return Err(missing_lock(&join(ws_dir, "Cargo.toml"), &manifest));
-        };
-        // What the package depends on from outside, and how it is
-        // fetched: each crate on its own, or the whole lock at once. A
-        // package built in place is built by cargo resolving the
-        // workspace whole, which reads every crate the lock holds.
-        let in_place = ws_dir != root && in_place(&lock);
-        let fetching = if in_place {
-            lock.fetching_all()
-        } else {
-            lock.fetching(std::slice::from_ref(&package.name))
-        };
+        let ws_dir = found.workspace.as_str();
         let mut workspace_files = Vec::new();
         let mut asked = Vec::new();
         if ws_dir != root {
@@ -224,61 +266,104 @@ impl Plugin for CargoPlugin {
                 workspace_files.push(path);
             }
         }
-        let requires = own
-            .path_dependencies(ws.as_ref().map(|ws| &ws.workspace))
-            .into_iter()
-            .map(|dependency| Requirement {
-                outside: false,
-                // The version the lock holds the package at, which is the
-                // one built.
-                version: lock
-                    .workspace_version(&dependency.name)
-                    .unwrap_or_default()
-                    .into(),
-                coordinate: Some(Coordinate {
-                    ecosystem: "cargo".into(),
-                    name: dependency.name,
-                }),
-                origin: Some(Origin {
-                    path: manifest.clone(),
-                    line: dependency.line,
-                }),
-            })
-            .collect();
+        let mut actions = fetches(&found.fetching);
+        actions.push(crate::metadata::evaluate());
         let project = Project {
             root: root.into(),
             kind: "cargo-package".into(),
-            name: package.name.clone(),
-            provides: vec![Provision {
-                coordinate: Some(Coordinate {
-                    ecosystem: "cargo".into(),
-                    name: package.name.clone(),
-                }),
-                sources: "package".into(),
-                ..Default::default()
-            }],
-            requires,
-            actions: actions(
-                repo,
-                &manifest,
-                lib.as_ref(),
-                &examples,
-                &package.name,
-                &fetching,
-                in_place,
-            )?,
+            name: found.name.clone(),
+            // What it requires is what cargo says (`plan`).
+            provides: vec![provision(&found.name)],
+            actions,
             input_sets: input_sets(repo, root)?,
             manifest,
             workspace_files,
             // In a workspace not built in place, the manifest and lock
             // are written for every run, narrowed to the packages present.
-            always_arranged: ws_dir != root && !in_place,
+            always_arranged: ws_dir != root && !found.in_place,
             ..Default::default()
         };
         Ok(Analysis {
             projects: vec![project],
             ..Default::default()
         })
+    }
+}
+
+/// A workspace's directory as a message says it.
+fn shown(directory: &str) -> &str {
+    if directory.is_empty() {
+        "the repository's root"
+    } else {
+        directory
+    }
+}
+
+/// A package's coordinate: its name.
+fn coordinate(name: &str) -> Coordinate {
+    Coordinate {
+        ecosystem: "cargo".into(),
+        name: name.into(),
+    }
+}
+
+/// What a package provides: itself, by its name, with its files.
+fn provision(name: &str) -> Provision {
+    Provision {
+        coordinate: Some(coordinate(name)),
+        sources: "package".into(),
+        ..Default::default()
+    }
+}
+
+/// What is read of a package before cargo is asked, and again when it
+/// is planned: its name, the lock of its workspace, and how its crates
+/// are fetched from it.
+struct Found {
+    own: Read,
+    name: String,
+    /// The directory of its workspace's root, or its own where it is in
+    /// none.
+    workspace: String,
+    lock: Lock,
+    fetching: Fetching,
+    in_place: bool,
+}
+
+impl Found {
+    /// A package's, or none where the directory holds none: a manifest
+    /// with no package is a workspace's root alone, which is no project.
+    fn of(repo: &Repository, root: &str) -> Result<Option<Self>, Error> {
+        let manifest = join(root, "Cargo.toml");
+        let Some(own) = read(repo, root)? else {
+            return Ok(None);
+        };
+        let Some(name) = own.manifest.package.as_ref().map(|p| p.name.clone()) else {
+            return Ok(None);
+        };
+        let workspace = workspace_root(repo, root, &own)?.unwrap_or_else(|| root.to_string());
+        let lock_path = join(&workspace, "Cargo.lock");
+        let Some(lock) = Lock::read(repo, &lock_path)? else {
+            return Err(missing_lock(&join(&workspace, "Cargo.toml"), &manifest));
+        };
+        // What the package depends on from outside, and how it is
+        // fetched: each crate on its own, or the whole lock at once. A
+        // package built in place is built by cargo resolving the
+        // workspace whole, which reads every crate the lock holds.
+        let in_place = workspace != root && in_place(&lock);
+        let fetching = if in_place {
+            lock.fetching_all()
+        } else {
+            lock.fetching(std::slice::from_ref(&name))
+        };
+        Ok(Some(Self {
+            own,
+            name,
+            workspace,
+            lock,
+            fetching,
+            in_place,
+        }))
     }
 }
 

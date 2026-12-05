@@ -4,6 +4,19 @@
 use crate::actions::{COMPILE, PROGRAMS};
 use frontseat_plugin::prelude::*;
 
+/// A module written to disk for a test, its evaluations run by the go
+/// command the test is given (`go_command`).
+#[cfg(test)]
+pub(super) fn written(name: &str, files: &[(&str, &str)]) -> frontseat_plugin_test::Written {
+    frontseat_plugin_test::Written::new(&format!("go-{name}"), files).starting(|kept, program| {
+        if program == "go" {
+            go_command(kept)
+        } else {
+            std::process::Command::new(program)
+        }
+    })
+}
+
 /// The go command a differential test holds the plugin to, as the
 /// test is given it: it fetches nothing, takes no other toolchain and
 /// no workspace, and keeps what it keeps where it is told.

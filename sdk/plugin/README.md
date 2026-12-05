@@ -129,6 +129,24 @@ cargo build --release --target wasm32-wasip1
 
 The module is `target/wasm32-wasip1/release/<crate>.wasm`.
 
+## Upgrade a plugin
+
+The host in this checkout loads Wasm plugins built for ABI 33. A plugin
+built for Frontseat 0.2.0 uses ABI 25. Rebuild custom modules with the
+SDK from the same release as the host and replace their Wasm files before
+starting the new daemon. Install the bundled plugins from that same release.
+
+When porting an evaluator, declare where its tool writes its result with
+`Action::evaluate(ResultSource::stdout())` or `ResultSource::file(path)`.
+Return `Plan::keep` when analysis already describes the project's public
+interface, or `Plan::replace` with the complete requirements and provisions
+from the tool. JavaScript plugins that launch a package CLI can use
+`javascript::entry`. Plugins using `javascript::Runner` must supply
+its options function and optional test-report reader.
+
+The wire contract and the host's rules for loading modules are in the
+[plugin ABI](../../api/plugin-proto/ABI.md).
+
 ## Enable it
 
 A build daemon loads every `<name>.wasm` of the directory its settings

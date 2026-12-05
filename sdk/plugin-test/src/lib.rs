@@ -49,7 +49,10 @@
 //!
 //! Those are checked by running the built `.wasm` in the host.
 
+mod evaluated;
 mod glob;
+
+pub use evaluated::Written;
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -183,9 +186,17 @@ impl Files {
         let mut selecting = Vec::new();
         patterns(&action.inputs, &project.input_sets, &mut selecting);
         let selecting: Vec<&str> = selecting.iter().map(String::as_str).collect();
+        // The whole repository is what the host lists of it.
+        let whole = action
+            .inputs
+            .iter()
+            .any(|input| matches!(input.kind, Some(Kind::Repository(_))));
         self.0
             .keys()
-            .filter(|file| glob::listed(&project.root, file, &selecting))
+            .filter(|file| {
+                glob::listed(&project.root, file, &selecting)
+                    || (whole && glob::listed("", file, &["**"]))
+            })
             .cloned()
             .collect()
     }
@@ -1001,27 +1012,18 @@ fn unreadable() -> TestHost {
     ))
 }
 
-/// Panics unless `action` is a JavaScript package's compile by its own
-/// build, as npm runs it, given the whole repository: one action, run
-/// once, however many plugins declare it.
-#[track_caller]
-pub fn assert_compiled_by_its_build(action: &frontseat_plugin::Action) {
-    assert_eq!(action.name, "compile", "{action:?}");
-    assert_eq!(
-        action
-            .command
-            .as_ref()
-            .map(|command| command.arguments.as_slice()),
-        Some(&["npm", "run", "build", "--"].map(String::from)[..]),
-        "{action:?}"
-    );
-    assert!(
-        action
-            .inputs
-            .iter()
-            .any(|input| matches!(input.kind, Some(wire::input::Kind::Repository(_)))),
-        "{action:?}"
-    );
+/// What the evaluation of the project at `root` left, `content`, as the
+/// host hands it to Plan: by the action named `evaluate`, its size the
+/// bytes it holds.
+#[must_use]
+pub fn left(root: &str, content: &str) -> frontseat_plugin::Evaluation {
+    frontseat_plugin::Evaluation {
+        root: root.into(),
+        action: frontseat_plugin::kinds::EVALUATE.into(),
+        sha256: String::new(),
+        size: content.len() as u64,
+        content: content.into(),
+    }
 }
 
 /// A test, in the crate of the plugin `served()` answers with, that its
@@ -1151,11 +1153,41 @@ mod tests {
         }
     }
 
+    /// An action given the whole repository is given every file the host
+    /// lists of it, beyond its project and beneath no directory whose
+    /// name begins with a dot. The control: one given its project's
+    /// files alone.
+    #[test]
+    fn an_action_given_the_whole_repository_selects_what_the_host_lists() {
+        let files = Files::new()
+            .with("Cargo.toml", "")
+            .with("app/src/lib.rs", "")
+            .with("other/lib.rs", "")
+            .with(".cargo/config.toml", "");
+        let project = frontseat_plugin::Project {
+            root: "app".into(),
+            ..Default::default()
+        };
+        let command = frontseat_plugin::Command::new(["true"]);
+        let whole = frontseat_plugin::Action::new("whole", command.clone())
+            .inputs([frontseat_plugin::Input::whole_repository()]);
+        assert_eq!(
+            files.selected(&project, &whole),
+            ["Cargo.toml", "app/src/lib.rs", "other/lib.rs"]
+        );
+        let own = frontseat_plugin::Action::new("own", command)
+            .inputs([frontseat_plugin::Input::source("**")]);
+        assert_eq!(files.selected(&project, &own), ["app/src/lib.rs"]);
+    }
+
     #[test]
     fn files_are_read_from_a_directory_by_their_paths_beneath_it() {
         let files = Files::from_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src")).unwrap();
         let host = TestHost::new(files);
-        assert_eq!(host.glob("", &["**"]).unwrap(), ["glob.rs", "lib.rs"]);
+        assert_eq!(
+            host.glob("", &["**"]).unwrap(),
+            ["evaluated.rs", "glob.rs", "lib.rs"]
+        );
     }
 
     /// A link is the entry it is, and is not followed: a directory

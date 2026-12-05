@@ -30,8 +30,10 @@ The SDK first checks that each lock integrity is one canonical SHA-512 value;
 npm verifies the downloaded bytes against it. npm itself accepts some malformed
 integrity values as though no checksum were supplied, so its verifier alone
 is insufficient. Dependency install hooks
-run only during offline installation. Acquisition currently uses the whole
-lock: npm's single-URL cache command cannot be given the lock's integrity,
+run only during offline installation. A root manifest may declare scripts
+such as `prepare` or `postinstall`. The offline install stages a copy of the
+manifest with those lifecycle entries removed, at the usual package path.
+Acquisition currently uses the whole lock: npm's single-URL cache command cannot be given the lock's integrity,
 and Frontseat's archive download contract does not yet support npm's SHA-512
 tarball handoff. This costs extraction twice and invalidates acquisition when
 the lock changes.
@@ -45,8 +47,7 @@ The first adapter accepts npm v3 locks of SHA-512-locked archives from
 `registry.npmjs.org`. What npm reads and the plugin does not build yet is
 refused `UNIMPLEMENTED`, each by its own reason: npm workspaces
 (`workspaces-not-served`), a `packageManager` that names another manager
-than npm (`package-manager-not-served`), root install hooks
-(`install-hooks-not-served`), a shrinkwrap (`shrinkwrap-not-served`), a
+than npm (`package-manager-not-served`), a shrinkwrap (`shrinkwrap-not-served`), a
 package Yarn or pnpm installs (`yarn-not-served`, `pnpm-not-served`),
 `.npmrc`
 (`npmrc-not-served`) and an implicit root `binding.gyp` build

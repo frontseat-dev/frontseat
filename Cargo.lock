@@ -252,6 +252,7 @@ dependencies = [
  "frontseat-plugin",
  "frontseat-plugin-test",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -333,8 +334,10 @@ version = "0.0.0"
 dependencies = [
  "frontseat-plugin",
  "frontseat-plugin-test",
+ "semver",
  "serde",
  "serde-saphyr",
+ "serde_json",
 ]
 
 [[package]]
@@ -380,6 +383,7 @@ dependencies = [
  "frontseat-plugin",
  "frontseat-plugin-test",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
