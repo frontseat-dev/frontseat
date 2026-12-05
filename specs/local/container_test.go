@@ -163,6 +163,7 @@ func curled(out []byte) (status string, answer []byte) {
 // becomes ready fails the spec with its startup log.
 func ownerOf(t *testing.T, ctx context.Context, own string, answered func(token string) string) string {
 	t.Helper()
+	testrequired.Stack(t)
 	var status string
 	for deadline := time.Now().Add(3 * time.Minute); time.Now().Before(deadline); time.Sleep(2 * time.Second) {
 		// Probe from a separate container before entering this one. During
