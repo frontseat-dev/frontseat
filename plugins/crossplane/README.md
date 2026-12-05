@@ -79,9 +79,10 @@ None: nothing a catalog file says reaches the plugin.
 ## Refused by name
 
 - Package metadata (`meta.pkg.crossplane.io`) of a kind that is no
-  package's, or of a Configuration that names no package or names one by
-  what is no name Kubernetes takes (or of more than 250 characters, so that
-  `<name>.xpkg` is a file name), is refused as a manifest that is wrong
+  package's, or of a Configuration that names no package or names one its
+  package file, `<name>.xpkg`, cannot be named for and shipped as (anything
+  but letters, digits and `._+-`, more than 250 characters, or a name that
+  begins with `-` or `.`), is refused as a manifest that is wrong
   (`invalid-manifest`), saying which field, and not what it holds. Crossplane itself builds a Configuration of no name;
   the plugin names its package for it.
 - A Function's and a Provider's metadata are valid, and refused as not built

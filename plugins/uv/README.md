@@ -30,7 +30,7 @@ everything beneath `node_modules` and `.venv`. The actions of a workspace in `py
 |---|---|
 | `//py:uv.fetch/build` | `uv pip compile --no-config --default-index=https://pypi.org/simple --python python --no-python-downloads [SETTINGS] --generate-hashes --no-header --no-annotate --output-file .frontseat-uv/records/N.txt` over each project's build requirements apart, with the network, reading no file; retains the records it writes, `.frontseat-uv/records/`, where uv builds a project of the workspace with anything of PyPI |
 | `//py:uv.fetch/packages` | `uv pip install --no-config --default-index=https://pypi.org/simple --python python --no-python-downloads [SETTINGS] --require-hashes --target .frontseat-uv/checked/N.txt --requirements .frontseat-uv/records/N.txt` over each record, where there are records, then `uv sync --locked --all-packages --python python --no-python-downloads --no-install-workspace [--no-install-local]`, with the network; retains only uv's cache, `~/.cache/uv/` |
-| `//py:uv.install` | `uv sync --locked --all-packages --python python --no-python-downloads --offline --no-editable` from a copy of that cache; retains `.venv/` |
+| `//py:uv.install` | `uv sync --locked --all-packages --python python --no-python-downloads --offline --no-editable --link-mode hardlink` from a copy of that cache, in a relocatable environment made with the pinned Python; retains `.venv/` with its own package files |
 
 `[SETTINGS]` is what of uv's settings at the workspace's root the sync
 resolves build requirements by, as options of `uv pip`:

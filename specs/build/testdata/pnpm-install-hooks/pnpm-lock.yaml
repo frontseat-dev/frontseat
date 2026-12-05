@@ -1,0 +1,25 @@
+lockfileVersion: '9.0'
+
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+
+importers:
+
+  .: {}
+
+  packages/app:
+    dependencies:
+      hook-dependency:
+        specifier: file:../../hook-dependency.tgz
+        version: file:hook-dependency.tgz
+
+packages:
+
+  hook-dependency@file:hook-dependency.tgz:
+    resolution: {integrity: sha512-wb+84IiujGjrJgpOhMFV4dw+B2Wk5SO8DLQ14J1WmYOtOrP86HH35pf7kAjPhZYsLZwJkiEUbudqS57P4cjT2Q==, tarball: file:hook-dependency.tgz}
+    version: 1.0.0
+
+snapshots:
+
+  hook-dependency@file:hook-dependency.tgz: {}

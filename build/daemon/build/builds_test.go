@@ -219,6 +219,10 @@ func (s scripted) Execute(ctx context.Context, action exec.Action) (exec.Result,
 	if result, listed, err := goListed(action); listed {
 		return result, err
 	}
+	// And cargo what a Cargo package is.
+	if result, said, err := cargoMetadata(action); said {
+		return result, err
+	}
 	if s.gate != nil {
 		select {
 		case s.reached <- struct{}{}:

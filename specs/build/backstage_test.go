@@ -18,6 +18,7 @@ func TestTheBackstageCLIBuildsLintsAndTestsEachPackageAsItsRoleSays(t *testing.T
 	// it, and a backend packing the backend plugin, with better-sqlite3,
 	// whose native module the install builds from source.
 	workspace := spec.yarnWorkspace("yarn: {}, backstage: {}", "backstage", "")
+	writeFailingPackageScripts(spec, workspace, "package.json", "preinstall")
 	kinds := map[string]string{}
 	for _, project := range workspace.projects() {
 		kinds[project.GetRef().GetRoot()+" "+project.GetKind()] = project.GetName()
@@ -67,4 +68,19 @@ func TestTheBackstageCLIBuildsLintsAndTestsEachPackageAsItsRoleSays(t *testing.T
 	spec.Expect(changed.outcome()).To(Equal("SUCCESS"), changed.diagnostics())
 	spec.Expect(changed.action(library)).NotTo(Equal(built.action(library)))
 	spec.Expect(changed.action(backend)).NotTo(Equal(built.action(backend)))
+
+	// A package with no test left: the CLI has Jest pass a run of none
+	// (--passWithNoTests), and Jest's own report says none ran, so its
+	// test is idle and not passed, and a run of it alone ends
+	// NO_TESTS_FOUND. The control is its tests passing, above.
+	common := "//plugins/hello:backstage.test"
+	workspace.remove("plugins/hello/src/index.test.ts")
+	workspace.remove("plugins/hello/src/contract.test.ts")
+	// Give this empty-suite invocation its own action on the shared grid.
+	source := "plugins/hello/src/index.ts"
+	workspace.write(source, workspace.file(source)+"\n// "+nonce(spec)+"\n")
+	none := workspace.build(of(common), testsOnly())
+	spec.Expect(none.cameFrom(common)).To(Equal("executed"), none.diagnostics())
+	spec.Expect(none.outcomeOf(common)).To(Equal("idle"), "%s\n%s", none.diagnostics(), none.printed(common))
+	spec.Expect(none.outcome()).To(Equal("NO_TESTS_FOUND"), none.diagnostics())
 }

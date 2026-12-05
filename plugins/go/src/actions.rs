@@ -1340,7 +1340,7 @@ mod tests {
     #[test]
     fn a_test_timeout_that_is_no_duration_is_refused_by_name() {
         let plugin = TestPlugin::new(crate::served());
-        let written = crate::evaluated::Written::new(
+        let written = crate::programs::written(
             "timeout",
             &[
                 ("app/go.mod", "module example.com/hello\n\ngo 1.27\n"),

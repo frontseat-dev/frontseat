@@ -1,6 +1,8 @@
 use frontseat_plugin::prelude::*;
+use frontseat_plugin::repository::Evaluation;
 use frontseat_plugin::toml::Value;
-use frontseat_plugin_test::{Files, TestContext, TestHost, TestPlugin};
+use frontseat_plugin::wire::PlanResponse;
+use frontseat_plugin_test::{Answer, Files, TestContext, TestHost, TestPlugin, Written};
 
 /// The fixture workspace, which the conformance harness reads too
 /// (testdata/valid): two packages, hello depending on greet by path,
@@ -36,6 +38,69 @@ fn analyze(host: &TestHost, context: &TestContext, root: &str) -> Result<Analysi
         .map(|mut got| got.analyses.remove(0))
 }
 
+/// A repository written to disk, each evaluation run by the cargo the
+/// test is given (`spec.frontseat.test.tools`), with a home of its own.
+fn written(name: &str, files: &Files) -> Written {
+    Written::of(&format!("cargo-{name}"), files).starting(|kept, program| {
+        let mut command = std::process::Command::new(program);
+        command
+            .env("CARGO_HOME", kept.join("home"))
+            .env_remove("CARGO_TARGET_DIR");
+        command
+    })
+}
+
+/// A package planned as the host plans it: analyzed, its evaluations
+/// run by cargo, and planned from what they printed; or the evaluation
+/// that failed, with what cargo said.
+fn asked(
+    name: &str,
+    files: &Files,
+    context: &TestContext,
+    root: &str,
+) -> Result<(Project, Answer<PlanResponse>), String> {
+    written(name, files).asked(&plugin(), context, root, &[])
+}
+
+/// A package's analysis, and what its Plan answered.
+fn planned(
+    name: &str,
+    files: &Files,
+    context: &TestContext,
+    root: &str,
+) -> (Project, PlanResponse) {
+    let (project, answer) = asked(name, files, context, root).unwrap();
+    (project, answer.answered())
+}
+
+/// The names of actions.
+fn names(actions: &[Action]) -> Vec<&str> {
+    actions.iter().map(|a| a.name.as_str()).collect()
+}
+
+/// Whether an action's command is given an argument.
+fn argues(action: &Action, argument: &str) -> bool {
+    action
+        .command
+        .as_ref()
+        .is_some_and(|command| command.arguments.iter().any(|a| a == argument))
+}
+
+/// What a Plan says a package requires, by name and the line it is on.
+fn required(plan: &PlanResponse) -> Vec<(&str, i32)> {
+    plan.replaced()
+        .expect("the Plan replaces what Analyze said")
+        .requires
+        .iter()
+        .map(|r| {
+            (
+                r.coordinate.as_ref().unwrap().name.as_str(),
+                r.origin.as_ref().unwrap().line,
+            )
+        })
+        .collect()
+}
+
 /// What the plugin finds of hello in a repository of these files, with
 /// rust pinned.
 fn analyze_hello(files: Files) -> Result<Analysis, Error> {
@@ -54,6 +119,9 @@ fn a_package_is_a_project_requiring_what_it_depends_on_by_path() {
     let got = analyze(&host, &repo, "hello").unwrap();
     assert_eq!(got.projects.len(), 1);
     let project = &got.projects[0];
+    // What it requires is cargo's to say, once it is asked.
+    assert!(project.requires.is_empty());
+    let (_, plan) = planned("requiring", &valid(), &repo, "hello");
     assert_eq!(
         (
             project.name.as_str(),
@@ -66,31 +134,49 @@ fn a_package_is_a_project_requiring_what_it_depends_on_by_path() {
         project.provides[0].coordinate.as_ref().unwrap().name,
         "hello"
     );
-    assert_eq!(project.requires.len(), 1);
+    assert_eq!(required(&plan), [("greet", 7)]);
+    let interface = plan.replaced().unwrap();
     assert_eq!(
-        project.requires[0].coordinate.as_ref().unwrap(),
-        &Coordinate {
-            ecosystem: "cargo".into(),
-            name: "greet".into()
-        }
+        interface.requires[0].origin.as_ref().unwrap().path,
+        "hello/Cargo.toml"
     );
-    assert_eq!(project.requires[0].origin.as_ref().unwrap().line, 7);
     // At the version its lock holds it at.
-    assert_eq!(project.requires[0].version, "0.1.0");
+    assert_eq!(interface.requires[0].version, "0.1.0");
+    assert_eq!(
+        interface.provides[0].coordinate.as_ref().unwrap().name,
+        "hello"
+    );
     // Built in place: nothing is written for it.
     assert!(project.workspace_files.is_empty() && !project.always_arranged);
-    let names: Vec<&str> = project.actions.iter().map(|a| a.name.as_str()).collect();
     assert_eq!(
-        names,
+        names(&project.actions),
+        ["fetch/cfg-if@1.0.0", "fetch/itoa@1.0.18", "evaluate"]
+    );
+    // cargo is asked of the package's workspace, its members alone, given
+    // the whole repository and kept by what it was seen to read of it.
+    let evaluate = &project.actions[2];
+    assert!(evaluate.as_evaluation().is_some());
+    assert_eq!(
+        evaluate.inputs,
         [
-            "fetch/cfg-if@1.0.0",
-            "fetch/itoa@1.0.18",
-            "compile",
-            "test",
-            "lint",
-            "format"
+            Input::whole_repository(),
+            Input::source(".cargo/config.toml"),
+            Input::source(".cargo/config")
         ]
     );
+    assert_eq!(evaluate.tools, ["rust"]);
+    assert_eq!(
+        evaluate.command.as_ref().unwrap().arguments,
+        [
+            "cargo",
+            "metadata",
+            "--no-deps",
+            "--offline",
+            "--format-version",
+            "1"
+        ]
+    );
+    assert_eq!(names(&plan.actions), ["compile", "test", "lint", "format"]);
     // Each crate of the lock the package depends on is a shared fetch of
     // its own: it downloads the crate's archive by the lock's checksum,
     // unpacks it into cargo's home, and writes the checksum file cargo's
@@ -139,7 +225,7 @@ fn a_package_is_a_project_requiring_what_it_depends_on_by_path() {
     );
     // Each action that runs cargo is given the whole repository, and is
     // kept by what it was seen to read of it.
-    for action in &project.actions[2..] {
+    for action in &plan.actions {
         assert!(
             action.inputs.contains(&Input::dependencies("{root}"))
                 && action.inputs.contains(&Input::whole_repository()),
@@ -161,7 +247,7 @@ fn a_package_is_a_project_requiring_what_it_depends_on_by_path() {
             action.name
         );
     }
-    let format = project.actions.iter().find(|a| a.name == "format").unwrap();
+    let format = plan.actions.iter().find(|a| a.name == "format").unwrap();
     assert!(
         format.as_check().is_some()
             && format.as_check().unwrap().fix.is_some()
@@ -173,18 +259,9 @@ fn a_package_is_a_project_requiring_what_it_depends_on_by_path() {
                     Input::whole_repository()
                 ]
     );
-    let compile = project
-        .actions
-        .iter()
-        .find(|a| a.name == "compile")
-        .unwrap();
+    let compile = plan.actions.iter().find(|a| a.name == "compile").unwrap();
     assert!(
-        compile
-            .command
-            .as_ref()
-            .unwrap()
-            .arguments
-            .contains(&"--offline".to_string())
+        argues(compile, "--offline")
             && compile.inputs
                 == [
                     Input::set("package"),
@@ -204,8 +281,8 @@ fn a_package_is_a_project_requiring_what_it_depends_on_by_path() {
         ]
     );
     // greet inherits itoa from the workspace, a version: nothing of the repository.
-    let greet = analyze(&host, &repo, "greet").unwrap();
-    assert!(greet.projects[0].requires.is_empty());
+    let (_, greet) = planned("requiring-greet", &valid(), &repo, "greet");
+    assert!(required(&greet).is_empty());
     // The root is a workspace alone: no project.
     assert!(analyze(&host, &repo, "").unwrap().projects.is_empty());
 }
@@ -215,15 +292,13 @@ fn a_package_is_a_project_requiring_what_it_depends_on_by_path() {
 /// through the proxy's registry, which every action of it then names.
 #[test]
 fn a_lock_with_a_crate_cargo_alone_can_fetch_is_fetched_whole() {
-    let host = TestHost::new(valid().with("Cargo.lock", from_git()));
+    let files = valid().with("Cargo.lock", from_git());
+    let host = TestHost::new(files.clone());
     let repo = context(&[("rust", "1.99.1")]);
     let got = analyze(&host, &repo, "hello").unwrap();
-    let names: Vec<&str> = got.projects[0]
-        .actions
-        .iter()
-        .map(|a| a.name.as_str())
-        .collect();
-    assert_eq!(names, ["fetch", "compile", "test", "lint", "format"]);
+    assert_eq!(names(&got.projects[0].actions), ["fetch", "evaluate"]);
+    let (_, plan) = planned("whole", &files, &repo, "hello");
+    assert_eq!(names(&plan.actions), ["compile", "test", "lint", "format"]);
     let fetch = &got.projects[0].actions[0];
     assert!(fetch.is_fetch());
     assert_eq!(fetch.tools, ["rust"]);
@@ -237,7 +312,7 @@ fn a_lock_with_a_crate_cargo_alone_can_fetch_is_fetched_whole() {
             "source.crates-io.replace-with=\"frontseat\""
         ]
     );
-    let compile = &got.projects[0].actions[1];
+    let compile = &plan.actions[0];
     assert_eq!(
         compile.inputs,
         [
@@ -246,12 +321,7 @@ fn a_lock_with_a_crate_cargo_alone_can_fetch_is_fetched_whole() {
             Input::dependencies("{root}")
         ]
     );
-    assert!(compile
-        .command
-        .as_ref()
-        .unwrap()
-        .arguments
-        .contains(&"--config".to_string()));
+    assert!(argues(compile, "--config"));
     // greet depends on itoa alone, from crates.io: its crates are fetched
     // one by one all the same.
     let greet = analyze(&host, &repo, "greet").unwrap();
@@ -260,20 +330,10 @@ fn a_lock_with_a_crate_cargo_alone_can_fetch_is_fetched_whole() {
 
 #[test]
 fn production_compiles_in_release() {
-    let host = TestHost::new(valid());
     let production = plugin().context(Profile::Production).tool("rust", "1.99.1");
-    let got = analyze(&host, &production, "hello").unwrap();
-    let compile = got.projects[0]
-        .actions
-        .iter()
-        .find(|a| a.name == "compile")
-        .unwrap();
-    assert!(compile
-        .command
-        .as_ref()
-        .unwrap()
-        .arguments
-        .contains(&"--release".to_string()));
+    let (_, plan) = planned("production", &valid(), &production, "hello");
+    let compile = plan.actions.iter().find(|a| a.name == "compile").unwrap();
+    assert!(argues(compile, "--release"));
 }
 
 /// The fixture's lock with cfg-if from a git repository: a crate cargo
@@ -296,23 +356,12 @@ fn a_package_of_a_workspace_locked_from_crates_io_is_built_in_place() {
     let host = TestHost::new(valid());
     let repo = context(&[("rust", "1.99.1")]);
     let greet = analyze(&host, &repo, "greet").unwrap();
-    let names: Vec<&str> = greet.projects[0]
-        .actions
-        .iter()
-        .map(|a| a.name.as_str())
-        .collect();
     assert_eq!(
-        names,
-        [
-            "fetch/cfg-if@1.0.0",
-            "fetch/itoa@1.0.18",
-            "compile",
-            "test",
-            "lint",
-            "format"
-        ]
+        names(&greet.projects[0].actions),
+        ["fetch/cfg-if@1.0.0", "fetch/itoa@1.0.18", "evaluate"]
     );
-    let compile = &greet.projects[0].actions[2];
+    let (_, plan) = planned("in-place", &valid(), &repo, "greet");
+    let compile = &plan.actions[0];
     assert!(compile.inputs.contains(&Input::whole_repository()));
     assert_eq!(
         compile.inputs,
@@ -341,6 +390,12 @@ fn a_package_of_a_workspace_locked_from_crates_io_is_built_in_place() {
         .files
         .is_empty());
     let narrowed = TestHost::new(valid().with("Cargo.lock", from_git()));
+    let (_, narrowed_plan) = planned(
+        "in-place-narrowed",
+        &valid().with("Cargo.lock", from_git()),
+        &repo,
+        "greet",
+    );
     assert_eq!(
         plugin()
             .arrange(&narrowed, &repo, "greet", &[], &[])
@@ -351,7 +406,7 @@ fn a_package_of_a_workspace_locked_from_crates_io_is_built_in_place() {
     );
     let greet = analyze(&narrowed, &repo, "greet").unwrap();
     assert!(greet.projects[0].always_arranged);
-    assert!(greet.projects[0]
+    assert!(narrowed_plan
         .actions
         .iter()
         .all(|a| !a.inputs.contains(&Input::whole_repository())));
@@ -476,27 +531,70 @@ fn a_malformed_manifest_is_refused_with_its_line() {
 }
 
 #[test]
-fn a_package_without_a_lock_or_outside_its_workspace_is_refused() {
+fn a_package_without_a_lock_is_refused() {
     let files = valid().without("Cargo.lock");
     assert_eq!(analyze_hello(files).unwrap_err().reason, "missing-lock");
-    let files = valid().with("Cargo.toml", "[workspace]\nmembers = [\"greet\"]\n");
-    assert_eq!(analyze_hello(files).unwrap_err().reason, "not-a-member");
+}
+
+/// The fixture's workspace manifest, with `members` and whatever else of
+/// `[workspace]` is given in place of its own members.
+fn workspace(table: &str) -> String {
+    format!(
+        "[workspace]\nresolver = \"2\"\n{table}\n[workspace.package]\nedition = \"2021\"\nversion = \"0.1.0\"\n[workspace.dependencies]\nitoa = \"1\"\n"
+    )
+}
+
+/// Whether a package is a member of the workspace above it is cargo's to
+/// say: one the workspace neither has nor excludes is refused by cargo
+/// when it is asked, in its own words, which say how to exclude it.
+#[test]
+fn a_package_beneath_a_workspace_that_is_no_member_is_refused_by_cargo() {
+    let files = valid().with("Cargo.toml", workspace("members = [\"greet\"]"));
+    let failed = asked(
+        "no-member",
+        &files,
+        &context(&[("rust", "1.99.1")]),
+        "hello",
+    )
+    .expect_err("cargo refuses a package that is no member");
+    assert!(failed.contains("workspace.exclude"), "{failed}");
+}
+
+/// A package another member depends on by path, beneath the workspace's
+/// root, is a member as cargo has it, though `members` does not name it
+/// (`Workspace::find_path_deps`): it is planned in the workspace, from
+/// its lock. The control: one no member depends on is refused by cargo.
+#[test]
+fn a_package_a_member_depends_on_by_path_is_a_member_as_cargo_has_it() {
+    let files = valid().with("Cargo.toml", workspace("members = [\"hello\"]"));
+    let repo = context(&[("rust", "1.99.1")]);
+    let (project, plan) = planned("path-member", &files, &repo, "greet");
+    assert_eq!(project.name, "greet");
+    assert_eq!(names(&plan.actions), ["compile", "test", "lint", "format"]);
+    // Built in its workspace, from its lock, as a member is.
+    assert!(plan
+        .actions
+        .iter()
+        .all(|a| a.inputs.contains(&Input::whole_repository())));
+    let alone = files.with(
+        "hello/Cargo.toml",
+        "[package]\nname = \"hello\"\nedition.workspace = true\nversion.workspace = true\n\n[dependencies]\ncfg-if = \"1\"\n",
+    );
+    let failed = asked("path-member-control", &alone, &repo, "greet")
+        .expect_err("cargo refuses a package that is no member");
+    assert!(failed.contains("workspace.exclude"), "{failed}");
 }
 
 /// A package the workspace excludes is no member of it, and is the root
-/// of its own, as cargo has it: it is built alone, from a lock of its
-/// own. Following the refusal of a package that is no member, by
-/// excluding it, is accepted.
+/// of its own where no workspace above it has it, as cargo has it: it is
+/// built alone, from a lock of its own.
 #[test]
 fn a_package_the_workspace_excludes_is_built_as_a_package_of_its_own() {
-    let refused = analyze_hello(valid().with("Cargo.toml", "[workspace]\nmembers = [\"greet\"]\n"))
-        .unwrap_err();
-    assert!(refused.help.contains("exclude"), "{refused:?}");
     for exclude in ["hello", "hello/"] {
         let files = valid()
             .with(
                 "Cargo.toml",
-                format!("[workspace]\nmembers = [\"greet\"]\nexclude = [\"{exclude}\"]\n"),
+                workspace(&format!("members = [\"greet\"]\nexclude = [\"{exclude}\"]")),
             )
             .with(
                 "hello/Cargo.toml",
@@ -506,24 +604,345 @@ fn a_package_the_workspace_excludes_is_built_as_a_package_of_its_own() {
                 "hello/Cargo.lock",
                 "version = 4\n\n[[package]]\nname = \"hello\"\nversion = \"0.1.0\"\n",
             );
-        let got = analyze_hello(files).unwrap();
-        let project = &got.projects[0];
+        let (project, plan) = planned(
+            &format!("excluded-{}", exclude.len()),
+            &files,
+            &context(&[("rust", "1.99.1")]),
+            "hello",
+        );
         assert_eq!(project.name, "hello", "{exclude}");
         // Its own root: no workspace manifest is written for it.
         assert!(!project.always_arranged, "{exclude}");
         assert!(project.workspace_files.is_empty(), "{exclude}");
+        assert!(required(&plan).is_empty(), "{exclude}");
     }
+}
+
+/// A package the nearest workspace above it excludes is looked for
+/// further up, as cargo looks (`WorkspaceConfig::get_ws_root`): where a
+/// workspace there has it, it is that one's member, and is fetched from
+/// that one's lock. The control: excluded by the one above it too, it is
+/// a package of its own, from its own lock.
+#[test]
+fn a_package_its_nearest_workspace_excludes_is_a_member_of_one_above_as_cargo_has_it() {
+    let files = valid()
+        .with(
+            "Cargo.toml",
+            workspace("members = [\"greet\", \"hello\", \"inner/solo\"]"),
+        )
+        .with("inner/Cargo.toml", "[workspace]\nexclude = [\"solo\"]\n")
+        .with(
+            "inner/solo/Cargo.toml",
+            "[package]\nname = \"solo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .with("inner/solo/src/lib.rs", "")
+        .with(
+            "inner/solo/Cargo.lock",
+            "version = 4\n\n[[package]]\nname = \"solo\"\nversion = \"0.1.0\"\n",
+        );
+    let repo = context(&[("rust", "1.99.1")]);
+    let lock = LOCK.replace(
+        "[[package]]\nname = \"itoa\"",
+        "[[package]]\nname = \"solo\"\nversion = \"0.1.0\"\n\n[[package]]\nname = \"itoa\"",
+    );
+    let (project, plan) = planned(
+        "above",
+        &files.clone().with("Cargo.lock", lock),
+        &repo,
+        "inner/solo",
+    );
+    // A member of the root's workspace: fetched from its lock, which
+    // holds crates of crates.io alone, and built there in place.
+    assert_eq!(
+        names(&project.actions),
+        ["fetch/cfg-if@1.0.0", "fetch/itoa@1.0.18", "evaluate"]
+    );
+    assert!(plan.actions[0].inputs.contains(&Input::whole_repository()));
+    let alone = files.with(
+        "Cargo.toml",
+        workspace("members = [\"greet\", \"hello\"]\nexclude = [\"inner\"]"),
+    );
+    let (project, _) = planned("above-control", &alone, &repo, "inner/solo");
+    assert_eq!(names(&project.actions), ["evaluate"]);
+}
+
+/// An entry of `exclude` is joined to its root as written, as cargo
+/// joins it (`WorkspaceRootConfig::is_excluded`): a `.` part is no part,
+/// and a `..` part is not resolved, so an entry that climbs holds
+/// nothing. The package such an entry names is no member of the root
+/// above, and cargo, asked, refuses it as no member of its own.
+#[test]
+fn an_exclusion_is_joined_to_its_root_as_cargo_joins_it() {
+    let files = |exclude: &str| {
+        valid()
+            .with(
+                "Cargo.toml",
+                workspace("members = [\"greet\", \"hello\", \"inner/solo\"]"),
+            )
+            .with(
+                "inner/Cargo.toml",
+                format!("[workspace]\nexclude = [\"{exclude}\"]\n"),
+            )
+            .with(
+                "inner/solo/Cargo.toml",
+                "[package]\nname = \"solo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+            )
+            .with("inner/solo/src/lib.rs", "")
+            .with("inner/Cargo.lock", "version = 4\n")
+    };
+    let repo = context(&[("rust", "1.99.1")]);
+    let climbing = files("../inner/solo");
+    let analysis = analyze(&TestHost::new(climbing.clone()), &repo, "inner/solo").unwrap();
+    // Not excluded: inner's, whose lock fetches nothing.
+    assert_eq!(names(&analysis.projects[0].actions), ["evaluate"]);
+    let failed = asked("climbing", &climbing, &repo, "inner/solo")
+        .expect_err("cargo refuses a package that is no member");
+    assert!(failed.contains("workspace.exclude"), "{failed}");
+    // The control: written plainly, it is excluded, and a member of the
+    // root's workspace, fetched from its lock.
+    let plain = analyze(&TestHost::new(files("./solo/")), &repo, "inner/solo").unwrap();
+    assert_eq!(
+        names(&plain.projects[0].actions),
+        ["fetch/cfg-if@1.0.0", "fetch/itoa@1.0.18", "evaluate"]
+    );
+}
+
+/// A package a member depends on by path that the workspace excludes is
+/// one cargo does not read when it says what the workspace's members are
+/// (`--no-deps`), so it is asked of that package too, by a further
+/// evaluation, before the member is planned to require it. The control:
+/// a member depended on by path is read by the first.
+#[test]
+fn a_package_depended_on_by_path_that_the_workspace_excludes_is_read_by_cargo() {
+    let files = valid()
+        .with(
+            "Cargo.toml",
+            workspace("members = [\"hello\"]\nexclude = [\"greet\"]"),
+        )
+        .with(
+            "greet/Cargo.toml",
+            "[package]\nname = \"greet\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        );
+    let repo = context(&[("rust", "1.99.1")]);
+    let (_, plan) = planned("excluded-dependency", &files, &repo, "hello");
+    assert_eq!(required(&plan), [("greet", 7)]);
+    let further = plan
+        .actions
+        .iter()
+        .find(|a| a.name == "evaluate/path/greet")
+        .expect("a further evaluation of what cargo did not read");
+    assert_eq!(
+        further.command.as_ref().unwrap().arguments,
+        [
+            "cargo",
+            "metadata",
+            "--no-deps",
+            "--offline",
+            "--format-version",
+            "1",
+            "--manifest-path",
+            "../greet/Cargo.toml"
+        ]
+    );
+    let (_, member) = planned("excluded-dependency-control", &valid(), &repo, "hello");
+    assert!(member.actions.iter().all(|a| a.as_evaluation().is_none()));
+}
+
+/// A package that is also the root of a workspace with members, as
+/// cargo says them, is refused by name. The control: a package at its
+/// workspace's root with no other member is built.
+#[test]
+fn a_package_at_the_root_of_a_workspace_with_members_is_refused_by_name() {
+    let top = "[package]\nname = \"top\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n";
+    let files = Files::new()
+        .with(
+            "Cargo.toml",
+            format!("{top}\n[dependencies]\nbelow = {{ path = \"below\" }}\n"),
+        )
+        .with("src/lib.rs", "")
+        .with(
+            "below/Cargo.toml",
+            "[package]\nname = \"below\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .with("below/src/lib.rs", "")
+        .with(
+            "Cargo.lock",
+            "version = 4\n\n[[package]]\nname = \"below\"\nversion = \"0.1.0\"\n\n[[package]]\nname = \"top\"\nversion = \"0.1.0\"\ndependencies = [\n \"below\",\n]\n",
+        );
+    let repo = context(&[("rust", "1.99.1")]);
+    // below is a member only as a path dependency beneath the root.
+    let (_, answer) = asked("root-package", &files, &repo, "").unwrap();
+    assert_eq!(
+        answer
+            .refused("package-at-a-workspace-root-not-served")
+            .path,
+        "Cargo.toml"
+    );
+    let alone = Files::new()
+        .with("Cargo.toml", top)
+        .with("src/lib.rs", "")
+        .with(
+            "Cargo.lock",
+            "version = 4\n\n[[package]]\nname = \"top\"\nversion = \"0.1.0\"\n",
+        );
+    let (_, plan) = planned("root-package-control", &alone, &repo, "");
+    assert_eq!(names(&plan.actions), ["compile", "test", "lint", "format"]);
+}
+
+/// What an evaluation of hello left, written as given, for a Plan asked
+/// of it in the fixture: the host, the context, and where the fixture is
+/// as cargo names it.
+fn told(name: &str) -> (Written, TestHost, TestContext, String) {
+    let written = written(name, &valid());
+    let context = written.context(context(&[("rust", "1.99.1")]));
+    let host = written.host();
+    let at = written.root.to_str().unwrap().to_string();
+    (written, host, context, at)
+}
+
+/// hello's evaluation, leaving what is given.
+fn left(content: String) -> [Evaluation; 1] {
+    [Evaluation {
+        root: "hello".into(),
+        action: "evaluate".into(),
+        sha256: "0".repeat(64),
+        size: content.len() as u64,
+        content: content.into_bytes(),
+    }]
+}
+
+/// What cargo prints of hello alone, at `at`, its workspace's root at
+/// `workspace`, depending on what is given.
+fn hello_said(at: &str, workspace: &str, dependencies: &str) -> String {
+    format!(
+        "{{\"packages\":[{{\"id\":\"hello\",\"manifest_path\":\"{at}/hello/Cargo.toml\",\"dependencies\":[{dependencies}],\"targets\":[]}}],\"workspace_members\":[\"hello\"],\"workspace_root\":\"{workspace}\"}}"
+    )
+}
+
+/// The lock a package's crates are fetched from is that of the workspace
+/// cargo says it is in, or it is not built: a Plan told by cargo of
+/// another root than the one it was fetched from is refused by name. The
+/// control: cargo said the root it was fetched from.
+#[test]
+fn a_package_whose_workspace_cargo_puts_elsewhere_is_refused_by_name() {
+    let (_written, host, context, at) = told("elsewhere");
+    let refused = plugin()
+        .plan(
+            &host,
+            &context,
+            "hello",
+            &left(hello_said(&at, &format!("{at}/hello"), "")),
+        )
+        .refused("workspace-unlike-cargo");
+    assert_eq!(refused.path, "hello/Cargo.toml");
+    let _ = plugin()
+        .plan(&host, &context, "hello", &left(hello_said(&at, &at, "")))
+        .answered();
+}
+
+/// What an evaluation left that is not as cargo writes it is refused by
+/// name, at the package's manifest. The control: what cargo writes.
+#[test]
+fn an_evaluation_that_is_not_as_cargo_writes_it_is_refused_by_name() {
+    let (_written, host, context, at) = told("unread");
+    for content in [
+        "not json".to_string(),
+        hello_said("/elsewhere", &at, ""),
+        hello_said(&at, "/elsewhere", ""),
+    ] {
+        let refused = plugin()
+            .plan(&host, &context, "hello", &left(content.clone()))
+            .refused("unread-evaluation");
+        assert_eq!(refused.path, "hello/Cargo.toml", "{content}");
+    }
+    let _ = plugin()
+        .plan(&host, &context, "hello", &left(hello_said(&at, &at, "")))
+        .answered();
+}
+
+/// A package that depends by path on one outside the repository is
+/// refused by name, the path at fault: no action is given what is there.
+/// The control: the same dependency within the repository is asked of
+/// cargo.
+#[test]
+fn a_dependency_by_path_outside_the_repository_is_refused_by_name() {
+    let (_written, host, context, at) = told("outside");
+    let dependency =
+        |path: &str| format!("{{\"name\":\"greet\",\"rename\":null,\"path\":\"{path}\"}}");
+    let refused = plugin()
+        .plan(
+            &host,
+            &context,
+            "hello",
+            &left(hello_said(&at, &at, &dependency("/elsewhere/greet"))),
+        )
+        .refused("dependency-outside-repository");
+    assert_eq!(refused.path, "hello/Cargo.toml");
+    assert!(
+        refused.help.contains("within its repository"),
+        "{refused:?}"
+    );
+    let plan = plugin()
+        .plan(
+            &host,
+            &context,
+            "hello",
+            &left(hello_said(&at, &at, &dependency(&format!("{at}/greet")))),
+        )
+        .answered();
+    // cargo is asked of it, as of any package depended on by path that is
+    // no member.
+    assert_eq!(names(&plan.actions), ["evaluate/path/greet"]);
+}
+
+/// Packages that each stand alone, one depending on the other by path,
+/// are in no workspace, so cargo, asked of the first, never reads the
+/// other's manifest: the other is asked of cargo by a further
+/// evaluation before the first is planned to require it. The control: in
+/// a workspace that has both, the first's evaluation reads it.
+#[test]
+fn a_package_depended_on_by_path_from_no_workspace_is_read_by_cargo() {
+    let files = Files::new()
+        .with(
+            "hello/Cargo.toml",
+            "[package]\nname = \"hello\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\ngreet = { path = \"../greet\" }\n",
+        )
+        .with("hello/src/main.rs", "fn main() {}\n")
+        .with(
+            "hello/Cargo.lock",
+            "version = 4\n\n[[package]]\nname = \"greet\"\nversion = \"0.1.0\"\n\n[[package]]\nname = \"hello\"\nversion = \"0.1.0\"\ndependencies = [\n \"greet\",\n]\n",
+        )
+        .with(
+            "greet/Cargo.toml",
+            "[package]\nname = \"greet\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .with("greet/src/lib.rs", "")
+        .with(
+            "greet/Cargo.lock",
+            "version = 4\n\n[[package]]\nname = \"greet\"\nversion = \"0.1.0\"\n",
+        );
+    let repo = context(&[("rust", "1.99.1")]);
+    let (_, plan) = planned("no-workspace", &files, &repo, "hello");
+    assert_eq!(required(&plan), [("greet", 7)]);
+    assert!(
+        plan.actions.iter().any(|a| a.name == "evaluate/path/greet"),
+        "{:?}",
+        names(&plan.actions)
+    );
+    let (_, member) = planned("no-workspace-control", &valid(), &repo, "hello");
+    assert!(member.actions.iter().all(|a| a.as_evaluation().is_none()));
 }
 
 /// The valid workspace with a member `module`, a package named
 /// `my-module` whose manifest ends with what is given.
-fn with_module(rest: &str) -> TestHost {
-    TestHost::new(
-        valid()
-            .with("Cargo.toml", "[workspace]\nmembers = [\"greet\", \"hello\", \"module\"]\n[workspace.dependencies]\nitoa = \"1\"\n")
-            .with("module/Cargo.toml", format!("[package]\nname = \"my-module\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n{rest}"))
-            .with("module/src/lib.rs", "pub fn f() {}\n"),
-    )
+fn with_module(rest: &str) -> Files {
+    valid()
+        .with("Cargo.toml", "[workspace]\nresolver = \"2\"\nmembers = [\"greet\", \"hello\", \"module\"]\n[workspace.package]\nedition = \"2021\"\nversion = \"0.1.0\"\n[workspace.dependencies]\nitoa = \"1\"\n")
+        .with("module/Cargo.toml", format!("[package]\nname = \"my-module\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n{rest}"))
+        .with("module/src/lib.rs", "pub fn f() {}\n")
+        .with("module/examples/first.rs", "")
+        .with("module/examples/second.rs", "")
+        .with("module/examples/tool.rs", "fn main() {}\n")
 }
 
 /// A context that pins rust and the standard library for wasm, with
@@ -536,8 +955,8 @@ fn wasm_context(wasm: bool) -> TestContext {
 #[test]
 fn a_cdylib_is_built_for_wasm_where_the_option_says_so() {
     let host = with_module("[lib]\ncrate-type = [\"cdylib\"]\n");
-    let got = analyze(&host, &wasm_context(true), "module").unwrap();
-    let wasm = got.projects[0]
+    let (_, got) = planned("cdylib", &host, &wasm_context(true), "module");
+    let wasm = got
         .actions
         .iter()
         .find(|a| a.name == "package/wasm32-wasip1")
@@ -549,18 +968,16 @@ fn a_cdylib_is_built_for_wasm_where_the_option_says_so() {
     );
     // The control: the option unset, nothing is built for wasm, whatever
     // the repository pins.
-    let got = analyze(&host, &wasm_context(false), "module").unwrap();
+    let (_, got) = planned("cdylib-unset", &host, &wasm_context(false), "module");
     assert!(
-        got.projects[0]
-            .actions
+        got.actions
             .iter()
             .all(|a| a.name != "package/wasm32-wasip1"),
         "built for wasm with the option unset"
     );
     // A library that is no cdylib is built for no wasm.
-    assert!(analyze(&host, &wasm_context(true), "hello")
-        .unwrap()
-        .projects[0]
+    assert!(planned("cdylib-hello", &host, &wasm_context(true), "hello")
+        .1
         .actions
         .iter()
         .all(|a| a.name != "package/wasm32-wasip1"));
@@ -568,7 +985,8 @@ fn a_cdylib_is_built_for_wasm_where_the_option_says_so() {
     // not built for nothing.
     let unpinned =
         context(&[("rust", "1.99.1")]).option("wasm", frontseat_plugin::Value::Bool(true));
-    let refused = analyze(&host, &unpinned, "module").unwrap_err();
+    let (_, answer) = asked("cdylib-unpinned", &host, &unpinned, "module").unwrap();
+    let refused = answer.refused("unpinned-tool");
     assert_eq!(
         (refused.reason.as_str(), refused.path.as_str()),
         ("unpinned-tool", "module/Cargo.toml")
@@ -577,28 +995,26 @@ fn a_cdylib_is_built_for_wasm_where_the_option_says_so() {
 
 #[test]
 fn a_packages_cdylib_examples_are_built_for_wasm_together() {
-    let host = with_module("[[example]]\nname = \"first\"\ncrate-type = [\"cdylib\"]\n\n[[example]]\nname = \"tool\"\n\n[[example]]\nname = \"second\"\ncrate-type = [\"cdylib\"]\n");
-    let got = analyze(&host, &wasm_context(true), "module").unwrap();
-    let examples = got.projects[0]
+    let host = with_module(
+        "[[example]]\nname = \"first\"\ncrate-type = [\"cdylib\"]\n\n[[example]]\nname = \"tool\"\n\n[[example]]\nname = \"second\"\ncrate-type = [\"cdylib\"]\n",
+    );
+    let (_, got) = planned("examples", &host, &wasm_context(true), "module");
+    let examples = got
         .actions
         .iter()
         .find(|a| a.name == "compile/wasm32-wasip1-examples")
         .expect("an action that builds the examples for wasm");
     // The package's own compile is a piece of compile beside it, so that
     // the label of the kind is both and each is pointed at alone.
-    let names: Vec<&str> = got.projects[0]
-        .actions
-        .iter()
-        .map(|a| a.name.as_str())
+    let compiles: Vec<&str> = names(&got.actions)
+        .into_iter()
         .filter(|name| name.starts_with("compile"))
         .collect();
-    assert_eq!(names, ["compile/native", "compile/wasm32-wasip1-examples"]);
-    assert!(examples
-        .command
-        .as_ref()
-        .unwrap()
-        .arguments
-        .contains(&"--examples".to_string()));
+    assert_eq!(
+        compiles,
+        ["compile/native", "compile/wasm32-wasip1-examples"]
+    );
+    assert!(argues(examples, "--examples"));
     // An example that is a program is built, and is no module.
     let left: Vec<&str> = examples.outputs.iter().map(|o| o.path.as_str()).collect();
     assert_eq!(
@@ -610,15 +1026,12 @@ fn a_packages_cdylib_examples_are_built_for_wasm_together() {
     );
     // The control: with the option unset, none, and the package's own
     // compile is the kind whole.
-    let unset = analyze(&host, &wasm_context(false), "module").unwrap();
-    assert!(unset.projects[0]
+    let (_, unset) = planned("examples-unset", &host, &wasm_context(false), "module");
+    assert!(unset
         .actions
         .iter()
         .all(|a| a.name != "compile/wasm32-wasip1-examples" && a.name != "compile/native"));
-    assert!(unset.projects[0]
-        .actions
-        .iter()
-        .any(|a| a.name == "compile"));
+    assert!(unset.actions.iter().any(|a| a.name == "compile"));
 }
 
 /// A dependency a package has only on some targets is one all the same:
@@ -631,19 +1044,14 @@ fn a_dependency_by_path_for_some_targets_is_required() {
             "hello/Cargo.toml",
             format!("[package]\nname = \"hello\"\nedition.workspace = true\nversion.workspace = true\n\n[dependencies]\ncfg-if = \"1\"\n\n[target.'cfg(unix)'.{table}]\ngreet = {{ path = \"../greet\" }}\n"),
         );
-        let got = analyze_hello(files).unwrap();
-        let requires: Vec<(&str, i32)> = got.projects[0]
-            .requires
-            .iter()
-            .map(|r| {
-                (
-                    r.coordinate.as_ref().unwrap().name.as_str(),
-                    r.origin.as_ref().unwrap().line,
-                )
-            })
-            .collect();
+        let (_, plan) = planned(
+            &format!("for-some-{table}"),
+            &files,
+            &context(&[("rust", "1.99.1")]),
+            "hello",
+        );
         assert_eq!(
-            requires,
+            required(&plan),
             [("greet", 10)],
             "under [target.'cfg(unix)'.{table}]"
         );
@@ -700,4 +1108,167 @@ fn cargos_configuration_of_the_package_and_above_it_is_read_by_its_actions() {
     // workspace's root among it.
     let member = analyze_hello(valid().with(".cargo/config.toml", "[build]\n")).unwrap();
     assert_eq!(member.projects[0].workspace_files, [".cargo/config.toml"]);
+}
+
+#[test]
+fn a_legacy_dependency_table_is_located_as_cargo_reads_it() {
+    for section in ["", "target.'cfg(unix)'."] {
+        for table in [
+            "dev-dependencies",
+            "dev_dependencies",
+            "build-dependencies",
+            "build_dependencies",
+        ] {
+            let table = format!("{section}{table}");
+            let files = valid().with(
+                "hello/Cargo.toml",
+                format!("[package]\nname = \"hello\"\nedition.workspace = true\nversion.workspace = true\n\n[{table}]\ngreet = {{ path = \"../greet\" }}\n"),
+            );
+            let (_, plan) = planned(
+                &format!("legacy-{table}"),
+                &files,
+                &context(&[("rust", "1.99.1")]),
+                "hello",
+            );
+            assert_eq!(required(&plan), [("greet", 7)], "{table}");
+        }
+    }
+    // Cargo uses the hyphenated table where a pre-2024 manifest spells both.
+    let both = valid().with(
+        "hello/Cargo.toml",
+        "[package]\nname = \"hello\"\nedition.workspace = true\nversion.workspace = true\n\n[dev_dependencies]\ngreet = { path = \"../greet\" }\n\n[dev-dependencies]\ngreet = { path = \"../greet\" }\n",
+    );
+    let (_, plan) = planned(
+        "legacy-both",
+        &both,
+        &context(&[("rust", "1.99.1")]),
+        "hello",
+    );
+    assert_eq!(required(&plan), [("greet", 10)]);
+}
+
+#[test]
+fn distinct_paths_of_one_crate_name_are_refused_by_name() {
+    let files = |second: &str| {
+        Files::new()
+            .with(
+                "app/Cargo.toml",
+                format!("[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nfirst = {{ package = \"sibling\", path = \"../first\" }}\nsecond = {{ package = \"{second}\", path = \"../second\" }}\n"),
+            )
+            .with("app/src/lib.rs", "")
+            .with(
+                "app/Cargo.lock",
+                format!("version = 4\n\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\"sibling 1.0.0\", \"{second} 2.0.0\"]\n\n[[package]]\nname = \"sibling\"\nversion = \"1.0.0\"\n\n[[package]]\nname = \"{second}\"\nversion = \"2.0.0\"\n"),
+            )
+            .with("first/Cargo.toml", "[package]\nname = \"sibling\"\nversion = \"1.0.0\"\nedition = \"2021\"\n")
+            .with("first/src/lib.rs", "")
+            .with("second/Cargo.toml", format!("[package]\nname = \"{second}\"\nversion = \"2.0.0\"\nedition = \"2021\"\n"))
+            .with("second/src/lib.rs", "")
+    };
+    let repo = context(&[("rust", "1.99.1")]);
+    let (_, answer) = asked("same-crate-name", &files("sibling"), &repo, "app").unwrap();
+    let refusal = answer.refused("ambiguous-path-dependency-not-served");
+    assert!(refusal.message.contains("first") && refusal.message.contains("second"));
+    let (_, control) = planned("distinct-crate-names", &files("different"), &repo, "app");
+    assert_eq!(required(&control), [("sibling", 7), ("different", 8)]);
+}
+
+#[test]
+fn cargo_metadata_reads_the_packages_own_configuration() {
+    let repo = context(&[("rust", "1.99.1")]);
+    for (kind, config) in [
+        ("legacy", "hello/.cargo/config"),
+        ("toml", "hello/.cargo/config.toml"),
+    ] {
+        let rejected = valid().with(config, "[build]\ntarget-dir = 42\n");
+        let failure = asked(&format!("invalid-{kind}"), &rejected, &repo, "hello")
+            .expect_err("native cargo rejects a non-string target directory");
+        assert!(failure.contains("build.target-dir"), "{failure}");
+        let corrected = valid().with(config, "[build]\ntarget-dir = \"build\"\n");
+        let (_, plan) = planned(&format!("valid-{kind}"), &corrected, &repo, "hello");
+        assert_eq!(required(&plan), [("greet", 7)]);
+    }
+}
+
+#[test]
+fn a_feature_gated_wasm_example_is_only_kept_if_cargo_builds_it() {
+    let files = Files::new()
+        .with(
+            "example/Cargo.toml",
+            r#"
+[package]
+name = "example"
+version = "0.1.0"
+edition = "2021"
+
+[features]
+selected = []
+
+[[example]]
+name = "first"
+crate-type = ["cdylib"]
+required-features = ["selected"]
+
+[[example]]
+name = "second"
+crate-type = ["cdylib"]
+"#,
+        )
+        .with("example/src/lib.rs", "")
+        .with("example/examples/first.rs", "")
+        .with("example/examples/second.rs", "")
+        .with(
+            "example/Cargo.lock",
+            "version = 4\n\n[[package]]\nname = \"example\"\nversion = \"0.1.0\"\n",
+        );
+    let staged = written("feature-gated-wasm", &files);
+    let (project, plan) = staged.answered_with(&plugin(), &wasm_context(true), "example", &[]);
+    // The control: Cargo's normal example selection builds only the
+    // unconditional example. Explicitly requesting the feature builds both.
+    let command = |features: &[&str]| {
+        Action::new(
+            "native-example-control",
+            Command::new(
+                [
+                    "cargo",
+                    "build",
+                    "--examples",
+                    "--offline",
+                    "--locked",
+                    "--message-format=json",
+                ]
+                .into_iter()
+                .chain(features.iter().copied()),
+            ),
+        )
+        .inputs([Input::whole_repository()])
+    };
+    let built = |features: &[&str]| {
+        let action = command(features);
+        staged.stage(&staged.selected(&project, &action));
+        let run = staged.run(&project, &action, &[]);
+        assert!(
+            run.status.success(),
+            "{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        String::from_utf8(run.stdout).unwrap()
+    };
+    let defaults = built(&[]);
+    assert!(defaults.contains("\"name\":\"second\""), "{defaults}");
+    assert!(!defaults.contains("\"name\":\"first\""), "{defaults}");
+    let enabled = built(&["--features", "selected"]);
+    assert!(enabled.contains("\"name\":\"first\""), "{enabled}");
+    let wasm = plan
+        .actions
+        .iter()
+        .find(|action| action.name == "compile/wasm32-wasip1-examples")
+        .unwrap();
+    assert_eq!(
+        wasm.outputs
+            .iter()
+            .map(|output| (output.path.rsplit('/').next().unwrap(), output.optional))
+            .collect::<Vec<_>>(),
+        [("first.wasm", true), ("second.wasm", false)]
+    );
 }

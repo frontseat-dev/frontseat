@@ -74,7 +74,11 @@ native module that is an optional dependency and fails to build is
 left out, as Yarn leaves it. The install reads the manifests, the lock, `.yarnrc.yml` and
 `.yarn/patches/`, runs with no network, refuses a lock that no longer
 matches the manifests (`--immutable`) and a cache that would change
-(`--immutable-cache`), and builds what Yarn builds.
+(`--immutable-cache`), and builds what Yarn builds. A workspace may
+declare its own install lifecycle scripts. The offline install stages a copy of each
+affected manifest at its usual path with those lifecycle entries removed.
+Both phases give Yarn writable copies of the staged manifests at their
+original paths, since Yarn can normalize them during immutable installs.
 
 Both outputs are optional: Yarn writes no cache and no `node_modules` where
 there is nothing to install, and a workspace has a `node_modules` of its own
@@ -91,8 +95,7 @@ repository loads (`yarn-plugins-not-served`); a registry other than npm's
 (`registry-not-served`); a setting of `.yarnrc.yml` that changes where or
 how Yarn fetches or who it says it is: a proxy, a certificate, a credential,
 `networkSettings`, `unsafeHttpWhitelist` or another registry
-(`fetch-settings-not-served`); a `preinstall`, `install` or `postinstall`
-script of a workspace (`install-hooks-not-served`); a workspace with
+(`fetch-settings-not-served`); a workspace with
 workspaces of its own (`nested-workspaces-not-served`); and a lock entry
 resolved otherwise than from the npm registry by a version, the workspace,
 a link to a directory within the install's root (as Backstage's template

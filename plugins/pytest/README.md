@@ -14,27 +14,29 @@ plugins:
 ```
 
 A suite is a uv workspace, a `uv.lock` beside a `pyproject.toml`, whose
-install installs pytest: a project of the workspace depends on it, or
-it or a root that is no project names it in a dependency group uv
-installs by default (`dev`, as `uv
-add --dev pytest` writes it, or those the root's `default-groups`
-names), or in an extra one of those asks for. pytest locked only for an
-extra nothing asks for, or for another group, is not installed, and is
-no suite. A marker on what locks pytest is not read: a suite declared
-where pytest is locked only for another platform fails loudly, uv
-finding no pytest to run, and never passes wrongly. The
+install installs pytest on the worker, as uv says: its `uv.lock` locks
+pytest, and the inferred `//py:pytest.evaluate` asks uv what the uv
+plugin's install would install,
+
+```
+uv sync --locked --all-packages --python python --no-python-downloads --offline --no-editable --dry-run --no-cache --output-format json
+```
+
+given the whole repository, offline, keeping nothing. Where uv's answer
+installs pytest, the suite's test is planned; pytest locked only for an
+extra nothing asks for, for a group uv does not install by default or
+for another platform is not installed, and the suite has no test. The
 inferred `//py:pytest.test` action runs, at the workspace's root,
 
 ```
-uv run --frozen --no-sync --offline --no-python-downloads --python python pytest
+.venv/bin/pytest --junitxml=.frontseat-pytest.xml
 ```
 
 given the whole repository and the workspace's install,
 `python-install:<name>`, which the uv plugin provides, at its own root.
-uv runs pytest in that environment as it was installed: it syncs nothing,
-reaches no network, and runs the Python the install was made with, the
-first `python` on the path, which is the pinned one, as the uv plugin's
-install does, whatever `.python-version` says. The test is observed: it is kept by what pytest
+The test sets `VIRTUAL_ENV` to the installed environment and prepends its
+`bin` directory to `PATH`. Tests and their child processes use that
+environment. The test is observed: it is kept by what pytest
 is seen to read, and a change to a file it never touches does not run it again. What
 pytest walks as it collects is what it touches, so a workspace whose
 tests are beneath a few directories says so (`testpaths`), and a change
@@ -61,7 +63,15 @@ exit 4. Reports are not normalized.
 
 The install must be the workspace's own, at its own root: one of another
 workspace, or none, is refused (`missing-installation`); an unpinned uv
-or Python as `unpinned-tool`. A test given services is not observed,
+or Python as `unpinned-tool`. uv says what a sync installs, made dry,
+from 0.9.19: a uv before it, a pre-release of it among them, is refused
+as `unsupported-uv`, and a pin of uv by no exact version (`0.9`,
+`latest`) that `mise.lock` resolves to none either as `inexact-uv`,
+before uv is asked. What uv answers is read in the schema it calls
+`preview`, as uv 0.9.19 to 0.13.10 write it: an answer in another is
+refused as `unsupported-uv`, and one that is no such report, or says
+no changes, as `unread-evaluation`. A package uv says it installs or
+reinstalls is installed; one it uninstalls is not. A test given services is not observed,
 since nothing is recorded where it runs beside them: it is kept by the
 whole repository.
 

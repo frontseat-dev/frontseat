@@ -1,7 +1,7 @@
 use frontseat_plugin::prelude::*;
 use frontseat_plugin::repository::{beneath, join, literal, plain, NOT_FIXTURES};
 
-use crate::chart::{coordinate_of, Chart, Local};
+use crate::chart::{coordinate_of, Chart, Fetched, Local};
 
 /// The checks of a chart, by the names their findings are asked by.
 pub(crate) const LINT: &str = frontseat_plugin::kinds::LINT;
@@ -11,16 +11,97 @@ pub(crate) const TEMPLATE: &str = "template";
 /// directory, and what a chart that depends on it is handed.
 pub(crate) const CHART: &str = "chart";
 
-pub(crate) fn chart_files() -> InputSet {
+/// The fetch of what a chart depends on from outside, by the kind's name,
+/// and what it leaves: the chart's `charts/`, as Helm leaves it.
+pub(crate) const FETCH: &str = frontseat_plugin::kinds::FETCH;
+pub(crate) const FETCHED: &str = "charts/";
+
+/// Where Helm reads the chart repositories it knows: its own file, in
+/// the home of the action, where Helm looks for it when it is told no
+/// other.
+const REPOSITORIES: &str = "~/.config/helm/repositories.yaml";
+
+/// A chart's own files. Where Helm fetches what it depends on, its
+/// `charts/` is what the fetch left, and nothing the checkout holds
+/// there: `helm dependency build` replaces each archive in it, and a
+/// chart held there as a directory is refused beside a fetch.
+pub(crate) fn chart_files(chart: &Chart) -> InputSet {
+    let mut inputs = vec![Input::source("**"), Input::source(NOT_FIXTURES)];
+    if chart.fetched.is_some() {
+        inputs.push(Input::source(format!("!{FETCHED}**")));
+    }
     InputSet {
         name: CHART.into(),
-        inputs: vec![Input::source("**"), Input::source(NOT_FIXTURES)],
+        inputs,
         ..Default::default()
     }
 }
 
+/// The fetch of what a chart depends on from outside: `helm dependency
+/// build`, given the chart's manifest and lock and nothing else, so that
+/// only a change to them fetches again. Helm holds the lock to the
+/// dependencies the chart says, fetches each at the version the lock
+/// says, and leaves them in `charts/`. With no lock, `helm dependency
+/// update`, which resolves each, of one version, and writes the lock. It is told the chart repositories
+/// it fetches from by a file of Helm's own, which a shared fetch writes
+/// and which reaches nothing.
+fn fetch(chart: &Chart, fetched: &Fetched) -> Vec<Action> {
+    let repositories = &fetched.repositories;
+    let mut actions = Vec::new();
+    let mut inputs: Vec<Input> = [
+        "Chart.yaml",
+        "Chart.lock",
+        "requirements.yaml",
+        "requirements.lock",
+    ]
+    .map(Input::source)
+    .to_vec();
+    if !repositories.is_empty() {
+        let name = if chart.directory.is_empty() {
+            format!("{FETCH}/helm/repositories")
+        } else {
+            format!("{FETCH}/helm/repositories/{}", chart.directory)
+        };
+        // Each address written as JSON writes a string, which YAML reads
+        // as it is; each repository named by its place, which nothing
+        // reads but Helm, to find it again.
+        let mut told = String::from("repositories:\n");
+        for (at, address) in repositories.iter().enumerate() {
+            told.push_str(&format!(
+                "- name: \"{at}\"\n  url: {}\n",
+                serde_json::to_string(address).unwrap_or_default()
+            ));
+        }
+        actions.push(Action::shared_fetch(&name, [REPOSITORIES]).file(File {
+            path: REPOSITORIES.into(),
+            content: told.into_bytes(),
+            executable: false,
+        }));
+        inputs.push(Input::output(name));
+    }
+    let fetch = if fetched.locked {
+        Action::new(FETCH, Command::new(["helm", "dependency", "build", "."]))
+    } else {
+        // With no lock, Helm resolves each dependency, every one of one
+        // version, and writes the lock beside what it fetched, as its
+        // loader names it.
+        Action::new(FETCH, Command::new(["helm", "dependency", "update", "."]))
+            .output(Output::optional("Chart.lock"))
+            .output(Output::optional("requirements.lock"))
+    };
+    let mut fetch = fetch.tool("helm").inputs(inputs).fetch();
+    fetch.outputs.insert(0, Output::required(FETCHED));
+    actions.push(fetch);
+    actions
+}
+
 pub(crate) fn of(chart: &Chart) -> Vec<Action> {
+    let mut actions = Vec::new();
     let mut inputs = vec![Input::set(CHART)];
+    if let Some(fetched) = &chart.fetched {
+        actions.extend(fetch(chart, fetched));
+        inputs.push(Input::output(FETCH));
+    }
     // A chart depended on by file:// is handed into charts/, where Helm
     // looks for it: what the checkout holds there of it, a copy or the
     // archive `helm dependency build` leaves, is not read beside it.
@@ -48,7 +129,8 @@ pub(crate) fn of(chart: &Chart) -> Vec<Action> {
         .tool("helm")
         .inputs(inputs)
         .check();
-    vec![lint, template]
+    actions.extend([lint, template]);
+    actions
 }
 
 const LINTED: Finding = Finding {
@@ -171,6 +253,7 @@ mod report_tests {
                 origin: Origin::default(),
                 version: String::new(),
             }],
+            fetched: None,
         }
     }
 

@@ -21,17 +21,15 @@ pub(super) fn of() -> Vec<Action> {
     .fetch();
     // npm owns layout, optional/platform dependencies and dependency install
     // hooks. They run without a network and leave only node_modules.
-    let install = Action::new(
-        INSTALL,
-        Command::new(["npm", "ci", "--offline", "--no-audit", "--no-fund"]),
-    )
-    .tool("node")
-    .inputs([
-        Input::source("package.json"),
-        Input::source("package-lock.json"),
-        Input::output(FETCH),
-    ])
-    .output(Output::optional(INSTALLED));
+    let command = Command::new(["npm", "ci", "--offline", "--no-audit", "--no-fund"]);
+    let install = Action::new(INSTALL, command)
+        .tool("node")
+        .inputs([
+            Input::source("package.json"),
+            Input::source("package-lock.json"),
+            Input::output(FETCH),
+        ])
+        .output(Output::optional(INSTALLED));
     // npm may omit every dependency for this platform, or have none to
     // install. It owns that decision; absent optional outputs stay absent.
     vec![fetch, install]

@@ -1,7 +1,6 @@
 use crate::manifest::Manifest;
 use frontseat_plugin::prelude::*;
 use frontseat_plugin::repository::{beneath, join, literal};
-use frontseat_plugin::tool_version::Release;
 
 pub(crate) struct UvPlugin;
 
@@ -46,26 +45,13 @@ impl Plugin for UvPlugin {
         // a uv before that, which would build it as it fetches, is refused,
         // as is a pin that says no one release, which may be either.
         if by_path {
-            let help = "Pin uv at an exact version, 0.8.14 or later, in mise.toml, or lock it with `mise lock`.";
-            match repo.exact_version("uv").and_then(Release::exact) {
-                None => {
-                    return Err(Error::invalid(
-                        "inexact-uv",
-                        &path,
-                        "the workspace depends by path on a project that is no member of it, and the repository pins uv by no exact version, in mise.toml or in mise.lock, which may be one before 0.8.14 that cannot leave that project out of the fetch",
-                        help,
-                    ))
-                }
-                Some(release) if !leaves_out_local(release) => {
-                    return Err(Error::invalid(
-                        "unsupported-uv",
-                        &path,
-                        "the workspace depends by path on a project that is no member of it, which a uv before 0.8.14 cannot leave out of the fetch",
-                        help,
-                    ))
-                }
-                Some(_) => {}
-            }
+            // astral-sh/uv#15328.
+            frontseat_plugin::python::uv_from(
+                repo,
+                &path,
+                (0, 8, 14),
+                "uv's `--no-install-local`, which leaves out of the fetch a project it depends on by path that is no member of it",
+            )?;
         }
         // One look finds the settings beside the manifest and the
         // `setup.py`s and `setup.cfg`s of the projects uv builds.
@@ -126,13 +112,6 @@ impl Plugin for UvPlugin {
             ..Default::default()
         })
     }
-}
-
-/// Whether a uv of a release has `--no-install-local`, which leaves out
-/// of a sync every package it takes from a path: 0.8.14 and later
-/// (astral-sh/uv#15328). A pre-release comes before its release.
-fn leaves_out_local(release: Release) -> bool {
-    release.at_least(0, 8, 14)
 }
 
 #[cfg(test)]
@@ -407,10 +386,10 @@ mod tests {
         // uv is started by the pinned Python, which copies the handed cache
         // into the action's own temporary directory and runs uv over it.
         let arguments = &install.command.as_ref().unwrap().arguments;
-        assert_eq!(arguments[..2], ["python", "-c"]);
-        assert!(arguments[2].contains("--cache-dir"), "{arguments:?}");
+        assert_eq!(arguments[..4], ["python", "-I", "-S", "-c"]);
+        assert!(arguments[4].contains("--cache-dir"), "{arguments:?}");
         assert_eq!(
-            arguments[3..],
+            arguments[5..],
             [
                 "uv",
                 "sync",
@@ -420,7 +399,9 @@ mod tests {
                 "python",
                 "--no-python-downloads",
                 "--offline",
-                "--no-editable"
+                "--no-editable",
+                "--link-mode",
+                "hardlink"
             ]
         );
         // The fetch reads the manifests, the lock and the settings, and
@@ -768,7 +749,9 @@ wheels = [
                 LIB.replace("version = \"0.1.0\"\n", more),
             )
         };
-        let named = lib("version = \"0.1.0\"\nreadme = \"../../README.md\"\nlicense = { file = \"../../LICENSE\" }\nlicense-files = [\"../../NOTICE*\"]\n");
+        let named = lib(
+            "version = \"0.1.0\"\nreadme = \"../../README.md\"\nlicense = { file = \"../../LICENSE\" }\nlicense-files = [\"../../NOTICE*\"]\n",
+        );
         let project = &analyzed(named, &["py"]).projects()[0];
         let (fetch, install) = fetch_and_install(project);
         for file in ["README.md", "LICENSE", "NOTICE*"] {
@@ -778,7 +761,9 @@ wheels = [
         // Hatch's table of license files is read as its paths and globs,
         // a name is a name and not a pattern, and a license of SPDX's is
         // no file.
-        let tabled = lib("version = \"0.1.0\"\nreadme = \"../../READ[ME].md\"\nlicense = \"MIT\"\nlicense-files = { paths = [\"../../COPYING\"], globs = [\"../../AUTHORS*\"] }\n");
+        let tabled = lib(
+            "version = \"0.1.0\"\nreadme = \"../../READ[ME].md\"\nlicense = \"MIT\"\nlicense-files = { paths = [\"../../COPYING\"], globs = [\"../../AUTHORS*\"] }\n",
+        );
         let projects = analyzed(tabled, &["py"]).projects();
         let installed = sources(fetch_and_install(&projects[0]).1);
         for file in ["READ\\[ME\\].md", "COPYING", "AUTHORS*"] {
@@ -804,7 +789,9 @@ wheels = [
         )
         .refused("files-beyond-workspace-not-served");
         let backend = |requires: &str| {
-            lib(&format!("dynamic = [\"version\"]\n\n[build-system]\nrequires = [{requires}]\nbuild-backend = \"hatchling.build\"\n"))
+            lib(&format!(
+                "dynamic = [\"version\"]\n\n[build-system]\nrequires = [{requires}]\nbuild-backend = \"hatchling.build\"\n"
+            ))
         };
         for scm in [
             "\"hatchling\", \"hatch-vcs\"",
@@ -816,7 +803,9 @@ wheels = [
         // source says so; the control: a version pdm-backend reads from a
         // file.
         let pdm = |source: &str| {
-            lib(&format!("dynamic = [\"version\"]\n\n[build-system]\nrequires = [\"pdm-backend\"]\nbuild-backend = \"pdm.backend\"\n\n[tool.pdm.version]\nsource = \"{source}\"\n"))
+            lib(&format!(
+                "dynamic = [\"version\"]\n\n[build-system]\nrequires = [\"pdm-backend\"]\nbuild-backend = \"pdm.backend\"\n\n[tool.pdm.version]\nsource = \"{source}\"\n"
+            ))
         };
         analyzed(pdm("scm"), &["py"]).refused("version-control-not-served");
         analyzed(pdm("file"), &["py"]).answered();

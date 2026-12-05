@@ -19,8 +19,8 @@ dependencies, and that holds an `angular.json`, is a project of kind
 
 | Action | What it does |
 |---|---|
-| `//web:angular.compile/<project>` | `npm exec --offline -- ng build <project>`, with `--configuration=development` in a development build and `--configuration=production` in a production one, where the target declares that configuration |
-| `//web:angular.test/<project>` | `npm exec --offline -- ng test <project> --watch=false`, with `CI=true`: its unit tests on Vitest, once and in CI |
+| `//web:angular.compile/<project>` | `node_modules/.bin/ng build <project>`, with `--configuration=development` in a development build and `--configuration=production` in a production one, where the target declares that configuration |
+| `//web:angular.test/<project>` | `node_modules/.bin/ng test <project> --watch=false --reporters=default --reporters=junit --output-file=.frontseat-vitest.xml`, with `CI=true`: its unit tests on Vitest, once and in CI |
 
 A project of a scope is named without its `@` in an action's name
 (`@acme/ui` is `compile/acme/ui`), and by its own name to the CLI.
@@ -54,15 +54,24 @@ options, else `dist/<project>`, is its output: required for an
 application, where the CLI writes the browser's files beneath it, and
 optional for any other builder (a library's `ng-packagr`, a third
 party's), which says where it writes in files of its own. The test
-leaves nothing; it passes or fails by the CLI's exit code. Vitest runs in
+leaves nothing. It fails by the CLI's exit code, and whether it ran
+tests is what Vitest's own JUnit report says, which holds no coverage,
+written beside the
+workspace's `angular.json` (the reporters and the output file it names
+replace those the target's options name): a run whose report says it did not finish fails though it ended
+0. A project of no test file fails, as `ng test` fails it, before Vitest
+runs. Vitest runs in
 CI: elsewhere it writes a snapshot that is not there and passes.
 
 ## What is refused
 
 Refused `UNIMPLEMENTED` by name, and alone: tests in Karma, by its
-builder or by `"runner": "karma"`, since Karma needs a browser no worker
+builder or by `"runner": "karma"` in the effective target configuration, since Karma needs a browser no worker
 has (`karma-not-served`), and a `test` target of another builder, a third
-party's (`builder-not-served`). The project's test is then an action that
+party's (`builder-not-served`), and the tests of a package whose range
+for `@angular/build` holds a major before 21 (`^20.3.0`), whose builder
+writes no report to a file (`--output-file`, added in 21.0.0)
+(`unit-test-builder-not-served`). The project's test is then an action that
 says why (`Action.refusal`): a run asked for it fails it, saying so, and
 builds the rest, the application among it. Refused by name, and with them
 the analysis: a project whose name holds what no action's
@@ -70,29 +79,10 @@ name may, or begins with `-`, which `ng` would read as an option, and two
 whose names would be one action's (`@acme/ui` and `acme/ui`), naming both
 (`project-name-not-served`); an `outputPath` out of the package, at
 its own directory or in its `node_modules`, where nothing the build leaves
-would be kept (`output-outside-not-served`); and a build script that runs
-`ng` and gives it `--output-path` or `--outputPath`, since each application
-is built as `angular.json` says and not as the build script runs it
-(`build-arguments-not-served`). An `angular.json` that is no JSON the
+would be kept (`output-outside-not-served`). No script of the package is
+read: each application is built as `angular.json` says. An `angular.json` that is no JSON the
 CLI reads is refused as `invalid-json`. The actions require the package's
 own installation at its own root (`missing-installation`).
-
-The build script is read through each script it has npm, pnpm or Yarn
-run of its package. A command that has the manager run scripts of other
-packages (`pnpm -r build`, `--filter`, `--workspaces`, `--prefix` or
-`--cwd` naming another directory, `yarn workspace`, `yarn workspaces
-foreach`), however the option is written, is not modelled: Frontseat
-itself builds every member of a workspace, so such a script is the tool's
-own way of doing what Frontseat does. It is read as running no tool of
-this package: a monorepo's root that builds its members is no project of
-its own, and each member is built by its own build. pnpm's `-w`
-(`--workspace-root`) is not followed either: it runs the script of the
-workspace's root, which from a member is another package's, and from
-the root itself is pointless. One that runs
-a script with arguments, which the manager hands the script
-(`npm run lib extra`, `pnpm run lib --outDir x`), or after an option that
-may take the script's name for its value (`npm run --loglevel warn lib`),
-as `build-arguments-not-served`.
 
 A production build whose `index.html` links fonts the CLI inlines
 (`optimization.fonts`, Google's fonts that `ng add @angular/material`

@@ -1,25 +1,31 @@
-//! A module planned as the host plans it, for a test: written to disk,
-//! analyzed, each evaluation run by the go command the test is given
+//! A project planned as the host plans it, for a test: written to disk,
+//! analyzed, each evaluation run by the tool the test is given
 //! (`spec.frontseat.test.tools`) over what its inputs select, as a
 //! worker is given them, and planned from what they printed, round after
 //! round, until Plan asks for nothing more.
 
-use frontseat_plugin::prelude::*;
+use crate::{Answer, Files, TestContext, TestHost, TestPlugin};
 use frontseat_plugin::repository::Evaluation;
-use frontseat_plugin_test::{Files, TestContext, TestHost, TestPlugin};
-use std::path::PathBuf;
+use frontseat_plugin::{wire, Action, Plugin, Project};
+use std::path::{Path, PathBuf};
 
-/// A module written to disk for a test, with where the go command keeps
+/// How a program an action names is started: given where the tool keeps
+/// what it keeps and the program's name.
+type Starting = fn(&Path, &str) -> std::process::Command;
+
+/// A repository written to disk for a test, with where its tool keeps
 /// what it keeps and where an action is staged, all removed with it.
-pub(super) struct Written {
+pub struct Written {
     /// What holds the rest.
     place: PathBuf,
     /// The repository.
-    pub(super) repository: PathBuf,
+    pub repository: PathBuf,
     /// Where every action is staged: the one root an action runs at.
-    pub(super) root: PathBuf,
-    /// What the go command keeps: its cache and its GOPATH.
-    pub(super) kept: PathBuf,
+    pub root: PathBuf,
+    /// What the tool keeps: its caches, beneath what the test removes.
+    pub kept: PathBuf,
+    /// How a program an action names is started.
+    starting: Starting,
 }
 
 impl Drop for Written {
@@ -29,20 +35,42 @@ impl Drop for Written {
 }
 
 impl Written {
-    /// Writes each file, by its path in the repository.
-    pub(super) fn new(name: &str, files: &[(&str, &str)]) -> Self {
-        let place = std::env::temp_dir().join(format!("go-plugin-{name}-{}", std::process::id()));
+    /// Writes each file, by its path in the repository, in a place
+    /// named for the test and this process.
+    ///
+    /// # Panics
+    ///
+    /// Where the files cannot be written.
+    #[must_use]
+    pub fn new(name: &str, files: &[(&str, &str)]) -> Self {
+        Self::of(
+            name,
+            &files.iter().fold(Files::new(), |held, (path, content)| {
+                held.with(path, *content)
+            }),
+        )
+    }
+
+    /// Writes a repository held in memory, as `new` writes its files.
+    ///
+    /// # Panics
+    ///
+    /// Where the files cannot be written.
+    #[must_use]
+    pub fn of(name: &str, files: &Files) -> Self {
+        let place =
+            std::env::temp_dir().join(format!("frontseat-plugin-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&place);
         let repository = place.join("repository");
-        for (path, content) in files {
+        for (path, content) in &files.0 {
             let at = repository.join(path);
             std::fs::create_dir_all(at.parent().unwrap()).unwrap();
             std::fs::write(at, content).unwrap();
         }
         let root = place.join("root");
         std::fs::create_dir_all(&root).unwrap();
-        // The root as the go command names it: wherever the temporary
-        // directory is, through any link.
+        // The root as a tool run there names it: wherever the temporary
+        // directory is, with every link followed.
         let root = std::fs::canonicalize(root).unwrap();
         let kept = place.join("kept");
         Self {
@@ -50,22 +78,46 @@ impl Written {
             repository,
             root,
             kept,
+            starting: |_, program| std::process::Command::new(program),
         }
     }
 
+    /// The same, each program an action names started as `starting`
+    /// starts it: with what the tool keeps, as the test keeps it.
+    #[must_use]
+    pub fn starting(mut self, starting: Starting) -> Self {
+        self.starting = starting;
+        self
+    }
+
     /// The repository as the host reads it.
-    pub(super) fn host(&self) -> TestHost {
+    ///
+    /// # Panics
+    ///
+    /// Where the repository cannot be read.
+    #[must_use]
+    pub fn host(&self) -> TestHost {
         TestHost::new(Files::from_dir(&self.repository).unwrap())
     }
 
     /// A context that tells the plugin the root actions run at.
-    pub(super) fn context(&self, context: TestContext) -> TestContext {
+    ///
+    /// # Panics
+    ///
+    /// Where the root is not UTF-8.
+    #[must_use]
+    pub fn context(&self, context: TestContext) -> TestContext {
         context.root(self.root.to_str().unwrap())
     }
 
     /// The files an action's inputs select of the repository, as the
     /// host selects them (`Files::selected`).
-    pub(super) fn selected(&self, project: &Project, action: &Action) -> Vec<String> {
+    ///
+    /// # Panics
+    ///
+    /// Where the repository cannot be read.
+    #[must_use]
+    pub fn selected(&self, project: &Project, action: &Action) -> Vec<String> {
         Files::from_dir(&self.repository)
             .unwrap()
             .selected(project, action)
@@ -73,7 +125,11 @@ impl Written {
 
     /// Stages what an action's inputs select at the root, and nothing
     /// else, as a worker is given them.
-    pub(super) fn stage(&self, files: &[String]) {
+    ///
+    /// # Panics
+    ///
+    /// Where a file cannot be staged.
+    pub fn stage(&self, files: &[String]) {
         let _ = std::fs::remove_dir_all(&self.root);
         std::fs::create_dir_all(&self.root).unwrap();
         for file in files {
@@ -83,9 +139,14 @@ impl Written {
         }
     }
 
-    /// Runs an action's command where it runs, at the root, as the go
-    /// command the test is given.
-    pub(super) fn run(
+    /// Runs an action's command where it runs, at the root, its program
+    /// started as `starting` says.
+    ///
+    /// # Panics
+    ///
+    /// Where the action has no command, or it cannot be started.
+    #[must_use]
+    pub fn run(
         &self,
         project: &Project,
         action: &Action,
@@ -93,11 +154,7 @@ impl Written {
     ) -> std::process::Output {
         let command = action.command.as_ref().unwrap();
         let (program, arguments) = command.arguments.split_first().unwrap();
-        let mut run = if program == "go" {
-            crate::programs::go_command(&self.kept)
-        } else {
-            std::process::Command::new(program)
-        };
+        let mut run = (self.starting)(&self.kept, program);
         let at = self.root.join(&project.root).join(&command.directory);
         std::fs::create_dir_all(&at).unwrap();
         run.args(arguments)
@@ -108,10 +165,11 @@ impl Written {
             .unwrap()
     }
 
-    /// Analyzes a module and plans it from what its evaluations print,
+    /// Analyzes a project and plans it from what its evaluations print,
     /// each run over what it selects: the project, and what Plan answered
     /// last.
-    pub(super) fn planned<P: Plugin>(
+    #[must_use]
+    pub fn planned<P: Plugin>(
         &self,
         plugin: &TestPlugin<P>,
         context: &TestContext,
@@ -122,7 +180,8 @@ impl Written {
 
     /// planned, with each evaluation run in an environment that holds
     /// these besides what its command says.
-    pub(super) fn planned_with<P: Plugin>(
+    #[must_use]
+    pub fn planned_with<P: Plugin>(
         &self,
         plugin: &TestPlugin<P>,
         context: &TestContext,
@@ -133,15 +192,42 @@ impl Written {
         (project, answered.actions)
     }
 
-    /// The analysis of a module, and the Plan it ends with, as planned_with
-    /// makes them.
-    pub(super) fn answered_with<P: Plugin>(
+    /// The analysis of a project, and the Plan it ends with, as
+    /// planned_with makes them.
+    ///
+    /// # Panics
+    ///
+    /// Where an evaluation fails, the plugin refuses, or Plan asks for
+    /// more rounds than the host gives.
+    #[must_use]
+    pub fn answered_with<P: Plugin>(
         &self,
         plugin: &TestPlugin<P>,
         context: &TestContext,
         root: &str,
         with: &[(&str, &str)],
-    ) -> (Project, frontseat_plugin::wire::PlanResponse) {
+    ) -> (Project, wire::PlanResponse) {
+        match self.asked(plugin, context, root, with) {
+            Ok((project, answer)) => (project, answer.answered()),
+            Err(failed) => panic!("{failed}"),
+        }
+    }
+
+    /// The analysis of a project, and the last Plan it is asked, answered
+    /// or refused, as planned_with asks it; or the evaluation that failed,
+    /// with what its tool printed to standard error.
+    ///
+    /// # Panics
+    ///
+    /// Where the plugin refuses Analyze, or Plan asks for more rounds
+    /// than the host gives.
+    pub fn asked<P: Plugin>(
+        &self,
+        plugin: &TestPlugin<P>,
+        context: &TestContext,
+        root: &str,
+        with: &[(&str, &str)],
+    ) -> Result<(Project, Answer<wire::PlanResponse>), String> {
         let host = self.host();
         let context = self.context(context.clone());
         let project =
@@ -161,12 +247,13 @@ impl Written {
                 }
                 self.stage(&self.selected(&project, action));
                 let printed = self.run(&project, action, with);
-                assert!(
-                    printed.status.success(),
-                    "{} failed: {}",
-                    action.name,
-                    String::from_utf8_lossy(&printed.stderr)
-                );
+                if !printed.status.success() {
+                    return Err(format!(
+                        "{} failed: {}",
+                        action.name,
+                        String::from_utf8_lossy(&printed.stderr)
+                    ));
+                }
                 evaluations.push(Evaluation {
                     root: root.into(),
                     action: action.name.clone(),
@@ -176,7 +263,10 @@ impl Written {
                 });
             }
             evaluations.sort_by(|a, b| a.action.cmp(&b.action));
-            let answered = plugin.plan(&host, &context, root, &evaluations).answered();
+            let answer = plugin.plan(&host, &context, root, &evaluations);
+            let Ok(answered) = &answer.result else {
+                return Ok((project, answer));
+            };
             let further = answered.actions.iter().any(|action| {
                 action.as_evaluation().is_some()
                     && !evaluations
@@ -184,9 +274,9 @@ impl Written {
                         .any(|evaluation| evaluation.action == action.name)
             });
             if !further {
-                return (project, answered);
+                return Ok((project, answer));
             }
-            asked = answered.actions;
+            asked = answered.actions.clone();
         }
         panic!("Plan asked for evaluations past the rounds there are");
     }

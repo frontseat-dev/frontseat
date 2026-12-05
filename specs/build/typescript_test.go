@@ -72,14 +72,13 @@ func TestBuildInformationFromABuildElsewhereIsRefusedAndDecidesNothingOnceIgnore
 	t.Parallel()
 	spec := newScenario(t)
 	workspace := spec.npmWorkspace("npm: {}, typescript: {}, backstage: {}", "typescript")
-	// The package checks and emits nothing, so tsc --build keeps its build
-	// information beside tsconfig.json, where a developer's own build of
-	// it left this. The worker dates every file alike, and tsc --build
-	// takes a project whose build information is no older than its
-	// sources for built, and writes it again over the repository's file,
-	// which an action may not write.
-	base := workspace.file("tsconfig.base.json")
-	workspace.write("tsconfig.base.json", strings.Replace(base, "\"outDir\": \"${configDir}/dist\",\n    \"rootDir\": \"${configDir}/src\",", "\"noEmit\": true,", 1))
+	// The emitting project and a developer's local build use the same
+	// information file. A worker must not overwrite the checkout's copy.
+	workspace.write("web/tsconfig.json", `{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {"incremental": true, "tsBuildInfoFile": "./tsconfig.tsbuildinfo"},
+  "include": ["src"]
+}`)
 	workspace.write("web/tsconfig.tsbuildinfo", `{"version":"7.0.2","root":["./src/index.ts","./src/value.ts"],"packageJsons":["./package.json"]}`)
 	workspace.write("web/src/value.ts", "export const value: number = \"41\";\n")
 	refused := workspace.build(of(typescriptCompile))
@@ -95,31 +94,69 @@ func TestBuildInformationFromABuildElsewhereIsRefusedAndDecidesNothingOnceIgnore
 	spec.Expect(wrong.printed(typescriptCompile)).To(ContainSubstring("TS2322"))
 }
 
-// TypeScript / A build that runs tsc twice, the second compiling against what the first wrote, is compiled as npm runs it, once, and keeps what each wrote.
-func TestABuildThatRunsTscTwiceIsCompiledOnceAndKeepsWhatEachWrote(t *testing.T) {
+// TypeScript / A project that references another of its package's is built by tsc --build, and keeps what each wrote, whatever the package's scripts say.
+func TestAProjectThatReferencesAnotherIsBuiltByTscBuildAndKeepsWhatEachWrote(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
 	workspace := spec.npmWorkspace("npm: {}, typescript: {}, backstage: {}", "typescript")
 	// A project of the package's own, which declares what the package's
 	// sources import from where it writes.
-	workspace.write("web/shared/tsconfig.json", "{\"extends\": \"../../tsconfig.base.json\", \"compilerOptions\": {\"declaration\": true}, \"include\": [\"src\"]}\n")
+	workspace.write("web/shared/tsconfig.json", "{\"extends\": \"../../tsconfig.base.json\", \"compilerOptions\": {\"composite\": true}, \"include\": [\"src\"]}\n")
 	workspace.write("web/shared/src/value.ts", "export const value: number = 41;\n// "+nonce(spec)+"\n")
 	workspace.write("web/src/value.ts", "export { value } from \"../shared/dist/value.js\";\n")
 	workspace.write("web/src/index.ts", "import { value } from \"./value.js\";\n\nexport const answer: number = value + 1;\n")
+	// A build script that says otherwise is not read.
 	manifest := workspace.file("web/package.json")
-	workspace.write("web/catalog-info.yaml", "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata: {name: web}\nspec:\n  type: service\n  lifecycle: production\n  owner: team\n  frontseat:\n    actions:\n      compiled:\n        command: [node, -e, \"for (const f of ['dist/index.js', 'shared/dist/value.js']) require('node:fs').accessSync(f)\"]\n        tools: [node]\n        inputs: [\":typescript.compile\"]\n")
+	workspace.write("web/package.json", strings.Replace(manifest, `"build": "tsc --build"`, `"build": "tsc -p tsconfig.json --outDir elsewhere"`, 1))
+	workspace.write("web/catalog-info.yaml", "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata: {name: web}\nspec:\n  type: service\n  lifecycle: production\n  owner: team\n  frontseat:\n    actions:\n      compiled:\n        command: [node, -e, \"for (const f of ['dist/index.js', 'shared/dist/value.js', 'shared/dist/value.d.ts']) require('node:fs').accessSync(f)\"]\n        tools: [node]\n        inputs: [\":typescript.compile\"]\n")
 	const compiled = "//web:custom.compiled"
 
-	// The control: the package's own compile alone, which imports what
+	// The control: the package's own project alone, which imports what
 	// the shared project would have written, fails as tsc fails it.
-	workspace.write("web/package.json", strings.Replace(manifest, `"build": "tsc --build"`, `"build": "tsc -p tsconfig.json"`, 1))
+	config := workspace.file("web/tsconfig.json")
 	alone := workspace.build(of(typescriptCompile))
 	spec.Expect(alone.outcome()).To(Equal("BUILD_FAILURE"), alone.diagnostics())
 	spec.Expect(alone.printed(typescriptCompile)).To(ContainSubstring("TS2307"))
 
-	workspace.write("web/package.json", strings.Replace(manifest, `"build": "tsc --build"`, `"build": "tsc -p shared && tsc -p tsconfig.json"`, 1))
+	workspace.write("web/tsconfig.json", strings.Replace(config, `"include"`, `"references": [{"path": "./shared"}], "include"`, 1))
 	built := workspace.build(of(compiled))
 	spec.Expect(built.says()).To(BeEmpty(), built.diagnostics())
 	spec.Expect(built.outcome()).To(Equal("SUCCESS"), "%s\n%s\n%s", built.diagnostics(), built.printed(typescriptCompile), built.printed(compiled))
-	spec.Expect(built.actions()).NotTo(ContainElement(ContainSubstring("typescript.compile/")), built.actions())
+}
+
+// TypeScript / A configuration that writes out of its package is refused by name, and the same beneath it is built.
+func TestAConfigurationThatWritesOutOfItsPackageIsRefusedByName(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	workspace := spec.npmWorkspace("npm: {}, typescript: {}, backstage: {}", "typescript")
+	base := workspace.file("tsconfig.base.json")
+	workspace.write("tsconfig.base.json", strings.Replace(base, `"outDir": "${configDir}/dist",`, `"outDir": "${configDir}/../out",`, 1))
+	refused := workspace.build(of(typescriptCompile))
+	spec.Expect(refused.says()).To(ContainSubstring("TypeScript writes where nothing it leaves can be kept"), refused.diagnostics())
+	// The control: the same written beneath the package is built.
+	workspace.write("tsconfig.base.json", base)
+	control := workspace.build(of(typescriptCompile))
+	spec.Expect(control.says()).To(BeEmpty(), control.diagnostics())
+	spec.Expect(control.outcome()).To(Equal("SUCCESS"), control.diagnostics())
+}
+
+// TypeScript / A package whose scripts, and the hooks npm runs around them (prebuild, postbuild, pretest, posttest), would fail is accepted and built by tsc itself: no script, nor hook, ever runs; the control is the same package with no scripts, built alike.
+func TestAPackagesScriptsAndTheirHooksAreAcceptedAndNeverRun(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	for _, c := range []struct {
+		name  string
+		hooks []string
+	}{
+		{"scripts and hooks that would fail", []string{"prebuild", "build", "postbuild", "pretest", "posttest"}},
+		{"no scripts", nil},
+	} {
+		workspace := spec.npmWorkspace("npm: {}, typescript: {}, backstage: {}", "typescript")
+		writeFailingPackageScripts(spec, workspace, "web/package.json", c.hooks...)
+		workspace.write("web/src/index.ts", workspace.file("web/src/index.ts")+"\n// "+nonce(spec)+"\n")
+		built := workspace.build(of(typescriptCompile))
+		spec.Expect(built.says()).To(BeEmpty(), c.name)
+		spec.Expect(built.outcome()).To(Equal("SUCCESS"), "%s: %s\n%s", c.name, built.diagnostics(), built.printed(typescriptCompile))
+		spec.Expect(built.cameFrom(typescriptCompile)).To(Equal("executed"), c.name)
+	}
 }

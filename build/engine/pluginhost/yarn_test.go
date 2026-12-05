@@ -37,6 +37,30 @@ func yarnSource() files {
 	}
 }
 
+const yarnWritableManifests = `const fs = require("node:fs");
+const path = require("node:path");
+const { spawnSync } = require("node:child_process");
+
+const [count, ...parameters] = process.argv.slice(1);
+const manifests = parameters.slice(0, Number(count));
+const [command, ...args] = parameters.slice(Number(count));
+const scratch = fs.mkdtempSync(".frontseat-yarn-");
+try {
+    manifests.forEach((manifest, index) => {
+        const writable = path.join(scratch, String(index));
+        fs.writeFileSync(writable, fs.readFileSync(manifest));
+        fs.renameSync(writable, manifest);
+    });
+} finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+}
+
+const run = spawnSync(command, args, { stdio: "inherit" });
+if (run.error) throw run.error;
+if (run.signal) process.kill(process.pid, run.signal);
+process.exit(run.status);
+`
+
 func yarnFixture() conformance.Fixture {
 	context := yarnContext()
 	yarn := func(arguments ...string) *pluginv1.Command {
@@ -45,14 +69,15 @@ func yarnFixture() conformance.Fixture {
 			"YARN_ENABLE_TELEMETRY":  "false",
 			"YARN_CHECKSUM_BEHAVIOR": "throw", "YARN_ENABLE_STRICT_SSL": "true",
 		}
+		prefix := []string{"node", "-e", yarnWritableManifests, "3", "package.json", "packages/backend/package.json", "packages/web/package.json"}
 		if arguments[len(arguments)-1] != "--immutable-cache" {
-			return &pluginv1.Command{Arguments: append([]string{"yarn"}, arguments...), Environment: environment}
+			return &pluginv1.Command{Arguments: append(append(prefix, "yarn"), arguments...), Environment: environment}
 		}
 		// Offline, Yarn is started by the pinned Node, which tells
 		// node-gyp where its own headers are.
 		environment["YARN_ENABLE_NETWORK"] = "false"
 		environment["npm_config_build_from_source"] = "true"
-		return &pluginv1.Command{Arguments: append([]string{"node", "-e", yarnLaunch, "yarn"}, arguments...), Environment: environment}
+		return &pluginv1.Command{Arguments: append(append(prefix, "node", "-e", yarnLaunch, "yarn"), arguments...), Environment: environment}
 	}
 	read := []*pluginv1.Input{
 		pluginhost.SourceInput("package.json"), pluginhost.SourceInput("yarn.lock"), pluginhost.SourceInput(".yarn/patches/**"),
@@ -101,7 +126,6 @@ func TestYarnRefusesWhatItDoesNotServeAndNpmRefusesItsWorkspaces(t *testing.T) {
 		"plug'n'play":   {"app/.yarnrc.yml", "nodeLinker: pnp\n", "LINKER_NOT_SERVED"},
 		"yarn 1":        {"app/yarn.lock", strings.Replace(yarnLock, "__metadata:\n  version: 8\n  cacheKey: 10c0\n", "# yarn lockfile v1\n", 1), "YARN_CLASSIC_NOT_SERVED"},
 		"git":           {"app/yarn.lock", strings.Replace(yarnLock, `resolution: "is-number@npm:7.0.0"`, `resolution: "is-number@https://github.com/jonschlinkert/is-number.git#commit=98e8ff1"`, 1), "RESOLUTION_NOT_SERVED"},
-		"install hook":  {"app/packages/web/package.json", `{"name":"web","scripts":{"postinstall":"node build.js"}}`, "INSTALL_HOOKS_NOT_SERVED"},
 		"other manager": {"app/package.json", strings.Replace(yarnRoot, `"private":true`, `"packageManager":"pnpm@11.0.0"`, 1), "INVALID_PACKAGE_MANAGER"},
 	} {
 		t.Run(name, func(t *testing.T) {

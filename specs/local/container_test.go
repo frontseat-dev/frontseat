@@ -36,11 +36,7 @@ func TestTheStackBootsAsOneContainer(t *testing.T) {
 		status, _ := asked(ctx, own, plain, token, workspaces+"ListWorkspaces", "{}")
 		return status
 	}
-	token := ownerOf(ctx, own, answered)
-	if got := answered(token); got != "200" {
-		logs, _ := exec.Command("docker", "logs", own).CombinedOutput()
-		t.Fatalf("the control plane answered its owner %q, want 200\n%s", got, logs)
-	}
+	ownerOf(t, ctx, own, answered)
 	time.Sleep(steady * time.Second)
 	// The control: the same call without the owner's token is refused.
 	if got := answered(""); got != "401" {
@@ -163,19 +159,27 @@ func curled(out []byte) (status string, answer []byte) {
 
 // ownerOf waits until the control plane of a stack's container answers
 // its owner, and returns the owner's token as the stack laid it out;
-// answered says what a call with a token is answered with. A control
-// plane that does not come to answer is the caller's to report: the
-// token returned is then the last read, or none.
-func ownerOf(ctx context.Context, own string, answered func(token string) string) string {
-	var token string
+// answered sends the request from a separate container. A stack that never
+// becomes ready fails the spec with its startup log.
+func ownerOf(t *testing.T, ctx context.Context, own string, answered func(token string) string) string {
+	t.Helper()
+	var status string
 	for deadline := time.Now().Add(3 * time.Minute); time.Now().Before(deadline); time.Sleep(2 * time.Second) {
+		// Probe from a separate container before entering this one. During
+		// cgroup delegation the root must be empty as init enables controllers.
+		if status = answered(""); status != "401" {
+			continue
+		}
 		if out, err := exec.CommandContext(ctx, "docker", "exec", own, "cat", "/var/lib/frontseat/controlplane/owner/token").Output(); err == nil {
-			if token = strings.TrimSpace(string(out)); answered(token) == "200" {
-				break
+			token := strings.TrimSpace(string(out))
+			if status = answered(token); status == "200" {
+				return token
 			}
 		}
 	}
-	return token
+	logs, _ := exec.Command("docker", "logs", "--tail", "80", own).CombinedOutput()
+	t.Fatalf("control plane did not become ready (last HTTP status %q)\n%s", status, logs)
+	return ""
 }
 
 // A stack whose container is made anew, as bringing it up always makes
@@ -212,15 +216,16 @@ func TestAStackMadeAnewOpensAWorkspaceAsItDidBefore(t *testing.T) {
 	// token is the owner's, once the stack as it is now answers them.
 	token := func() string {
 		t.Helper()
+		owner := ownerOf(t, ctx, own, func(token string) string {
+			status, _ := asked(ctx, own, plain, token, workspaces+"ListWorkspaces", "{}")
+			return status
+		})
 		// The box a workspace's sandbox runs is handed to the container's
 		// Podman, as bringing the stack up hands it.
 		if err := box.GiveTo(ctx, own, image); err != nil {
 			t.Fatal(err)
 		}
-		return ownerOf(ctx, own, func(token string) string {
-			status, _ := asked(ctx, own, plain, token, workspaces+"ListWorkspaces", "{}")
-			return status
-		})
+		return owner
 	}
 	// opened asks the stack as it is now for a workspace of a name that
 	// clones from the forge, and returns where it came to: its state,

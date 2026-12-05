@@ -53,9 +53,9 @@ directories, are two charts.
 
 - **None**: the chart is served.
 - **In the chart's own `charts/`** (a dependency with no repository, a
-  `file://` directory beneath `charts/`, or one fetched from outside
-  whose chart the checkout holds there already, as `charts/<name>/` or
-  `charts/<name>-<version>.tgz`): they are the chart's files, and served.
+  `file://` directory beneath `charts/`, or, where the chart holds no
+  lock, one fetched from outside whose chart the checkout holds there
+  already): they are the chart's files, and served.
   A `file://` directory within the chart and not beneath its `charts/` is
   refused (`invalid-manifest`): Helm looks for a dependency in `charts/`
   alone.
@@ -68,22 +68,51 @@ directories, are two charts.
   its templates, which Helm names by the dependency's alias where it has
   one, is at its own directory. The directory must hold a chart of the
   name the dependency says, and that chart may depend on nothing outside
-  its own directory (`transitive-dependencies-not-served`): what it
-  depends on would be handed beside it, where Helm does not look.
-- **Fetched from outside** (`oci://`, an `https` or `http` repository, a
-  repository's alias) and not held in `charts/`: refused by name,
-  `remote-dependencies-not-served`, since a chart is not fetched yet.
+  its own directory, nor on a chart fetched from outside unless it holds a
+  lock to fetch it from (`transitive-dependencies-not-served`): what it
+  depends on would be handed beside it, where Helm does not look, and
+  Helm renders a dependency without its own dependency that is missing,
+  saying nothing. What its own fetch left is handed with it.
+- **Fetched from outside** (`oci://`, an `https` or `http` repository),
+  where the chart holds its lock (`Chart.lock`, or `requirements.lock`):
+  served. The action `fetch` runs `helm dependency build .` on a worker
+  that reaches the network, given the chart's `Chart.yaml`, its lock and
+  any `requirements.yaml`, and nothing else, so that only a change to them
+  fetches again. Helm holds the lock to the dependencies the chart says,
+  and refuses one that is not; fetches each at the version the lock says;
+  and leaves them in `charts/`. A chart repository over HTTP is told to
+  Helm by its own file of repositories, which a shared fetch writes into
+  the action's home and which reaches nothing; an OCI registry needs no
+  telling. Lint and template read `charts/` as the fetch left it, and
+  nothing the checkout holds there; a chart that depends on this one is
+  handed it with what its fetch left. A worker reaches only the hosts the
+  grid lets it (the local stack's are
+  `stack/image/rootfs/etc/frontseat/egress-hosts`): a fetch from another
+  fails, and Helm's error names it. Beside a fetch, refused by name: a
+  repository named by an alias of a machine's own Helm (`@stable`,
+  `alias:stable`; `repository-aliases-not-served`), a dependency on a
+  chart of this repository by `file://` (`fetched-beside-local-not-served`)
+  and a chart the checkout holds in `charts/` as a directory
+  (`fetched-beside-held-not-served`).
+- **Fetched from outside, with no lock**: where `charts/` holds no chart
+  Helm loads (a directory or a `.tgz` archive whose name begins with
+  neither `_` nor `.`), refused by name, `remote-dependencies-not-served`.
+  Where it holds one, Helm knows it by the name inside it, and its lint
+  and template fail where none is the dependency.
 
-Not held: the lock's digest of the dependencies is not held to
-`Chart.yaml`, as Helm holds it only when it builds them (`helm dependency
-build`); a `name` that `requirements.yaml` gives the chart is not read; a
-chart held in `charts/` is known by its file's name, not by the name
-inside it; two repositories of a workspace with a chart in the same
+Not held: the lock's digest of the dependencies is held to `Chart.yaml`
+only where a fetch runs, as Helm holds it only when it builds them (`helm
+dependency build`); a lock names a version and no digest of a chart, so
+a version a repository or a registry serves again with other bytes is
+fetched as it is served; a `name` that `requirements.yaml` gives the chart is not read; a
+copy of a `file://` dependency the checkout holds in `charts/` is left out
+of what Helm reads by its file's name, not by the name inside it; two repositories of a workspace with a chart in the same
 directory provide one coordinate twice: each repository's charts are given
 their own, and a chart of a third repository that requires it is refused.
 
 Not served yet: packaging (`helm package`) and publishing (`helm push`),
-fetching a remote dependency, and checking a render against Kubernetes'
+fetching with no lock, a chart repository or registry that asks who
+fetches, and checking a render against Kubernetes'
 schemas.
 
 ## Options

@@ -686,10 +686,7 @@ pub trait Plugin {
         _report: &ToolReport,
         _exit_code: i32,
     ) -> Result<crate::TestResult, Error> {
-        Err(
-            Error::not_served("report", "this plugin reads no test report")
-                .help("Only a plugin whose tests say where their runner reports reads the report."),
-        )
+        Err(no_test_report())
     }
 
     /// Reads a tool's report into the files of a reported export
@@ -728,4 +725,11 @@ pub(crate) fn no_release_strategy(kind: &str) -> Error {
         format!("this plugin serves no {kind} strategy"),
     )
     .help("Name a strategy of a plugin that says it serves it.")
+}
+
+/// The refusal of a plugin that reads no test report
+/// ([`Plugin::test_result`]): not served.
+pub(crate) fn no_test_report() -> Error {
+    Error::not_served("report", "this plugin reads no test report")
+        .help("Only a plugin whose tests say where their runner reports reads the report.")
 }

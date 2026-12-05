@@ -45,6 +45,7 @@ spec:
         - /stack/image/rootfs/etc/frontseat/bb/worker.jsonnet
         - /plugins/*/Cargo.toml
         - /plugins/*/testdata/**
+        - /plugins/typescript/src/plugin/evaluate.mjs
         - /sdk/plugin-test/testdata/**
         - //plugins/apko:cargo.package/wasm32-wasip1
         - //plugins/backstage:cargo.package/wasm32-wasip1

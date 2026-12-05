@@ -1,12 +1,12 @@
 package pluginhost_test
 
 import (
+	"testing"
+
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost/conformance"
-	"github.com/frontseat-dev/frontseat/build/engine/pluginhost/pluginhosttest"
 	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
-	"testing"
 )
 
 // The Cargo fixture is a workspace of two packages: hello depends on
@@ -28,13 +28,12 @@ func cargoFixture(t *testing.T) conformance.Fixture {
 			Root: "hello", Name: "hello", Kind: "cargo-package", Manifest: "hello/Cargo.toml",
 			Actions:   expectedCargoActions(),
 			InputSets: []*pluginv1.InputSet{{Name: "package", AcceptsGenerated: true, Inputs: []*pluginv1.Input{pluginhost.SourceInput("**"), pluginhost.SourceInput(".cargo/config.toml"), pluginhost.SourceInput(".cargo/config"), pluginhost.SourceInput("!target/**")}}},
-			Provides:  []*pluginv1.Provision{{Coordinate: &pluginv1.Coordinate{Ecosystem: "cargo", Name: "hello"}, Sources: "package"}},
-			Requires:  []*pluginv1.Requirement{{Coordinate: &pluginv1.Coordinate{Ecosystem: "cargo", Name: "greet"}, Origin: &pluginv1.Origin{Path: "hello/Cargo.toml", Line: 7}, Version: "0.1.0"}},
+			// What it requires is what cargo says when it is asked, in its Plan.
+			Provides: []*pluginv1.Provision{{Coordinate: &pluginv1.Coordinate{Ecosystem: "cargo", Name: "hello"}, Sources: "package"}},
 		}},
 		Reads: []conformance.Observation{
 			{Import: "read", Argument: "hello/Cargo.toml", Found: true},
 			{Import: "read", Argument: "Cargo.toml", Found: true},
-			{Import: "glob", Argument: "greet/Cargo.toml\x00hello/Cargo.toml", Directory: "", Found: true},
 			{Import: "read", Argument: "Cargo.lock", Found: true},
 			{Import: "read", Argument: ".cargo/config.toml", Found: false},
 			{Import: "glob", Argument: "**/Cargo.toml\x00!target/**\x00!**/testdata/**", Directory: "hello", Found: true},
@@ -57,11 +56,11 @@ func cargoFixture(t *testing.T) conformance.Fixture {
 	}
 }
 
-// Every action of a package: a shared fetch of each crate of crates.io
-// the lock holds, which downloads the crate's archive by the lock's
-// checksum into cargo's home, then cargo over the package in its own
-// directory, in the workspace as it is, from its lock, offline, reading
-// the crates from there, each given the whole repository and observed.
+// What a package's Analyze declares: a shared fetch of each crate of
+// crates.io the lock holds, which downloads the crate's archive by the
+// lock's checksum into cargo's home, and the evaluation that asks cargo
+// what the package is, given the whole repository and observed. What
+// builds it, its Plan declares from what cargo said.
 func expectedCargoActions() []*pluginv1.Action {
 	fetch := func(name, version, checksum string) *pluginv1.Action {
 		return &pluginv1.Action{
@@ -75,24 +74,16 @@ func expectedCargoActions() []*pluginv1.Action {
 	}
 	cfgIf := fetch("cfg-if", "1.0.0", "baf1de4339761588bc0619e3cbc0120ee582ebb74b53b4efbf79117bd2da40fd")
 	itoa := fetch("itoa", "1.0.18", "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682")
-	whole := &pluginv1.Input{Kind: &pluginv1.Input_Repository{Repository: &pluginv1.WholeRepository{}}}
-	action := func(name string, args ...string) *pluginv1.Action {
-		return &pluginv1.Action{
-			Name:    name,
-			Command: &pluginv1.Command{Arguments: append([]string{"cargo"}, args...), Environment: map[string]string{"CARGO_TARGET_DIR": ".frontseat-cargo", "CARGO_INCREMENTAL": "0"}},
-			Inputs:  []*pluginv1.Input{pluginhost.SetInput("package"), pluginhosttest.OutputInput(cfgIf.Name), pluginhosttest.OutputInput(itoa.Name), pluginhosttest.AllDependencies("{root}"), whole}, Tools: []string{"rust"}, Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}},
-		}
+	evaluate := &pluginv1.Action{
+		Name:    "evaluate",
+		Command: &pluginv1.Command{Arguments: []string{"cargo", "metadata", "--no-deps", "--offline", "--format-version", "1"}},
+		Inputs: []*pluginv1.Input{
+			{Kind: &pluginv1.Input_Repository{Repository: &pluginv1.WholeRepository{}}},
+			pluginhost.SourceInput(".cargo/config.toml"),
+			pluginhost.SourceInput(".cargo/config"),
+		},
+		Tools: []string{"rust"},
+		Kind:  &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Result: &pluginv1.ResultSource{Source: &pluginv1.ResultSource_Stdout{Stdout: &pluginv1.StandardOutput{}}}}},
 	}
-	compile := action("compile", "build", "--locked", "--offline")
-	test := action("test", "test", "--locked", "--offline")
-	test.Kind = &pluginv1.Action_Test{Test: &pluginv1.Test{}}
-	lint := action("lint", "clippy", "--locked", "--offline", "--all-targets", "--message-format", "short", "--", "-D", "warnings")
-	lint.Kind = &pluginv1.Action_Check{Check: &pluginv1.Check{}}
-	format := action("format", "fmt", "--", "--check")
-	format.Inputs = []*pluginv1.Input{pluginhost.SetInput("package"), pluginhosttest.AllDependencies("{root}"), whole}
-	format.Kind = &pluginv1.Action_Check{Check: &pluginv1.Check{
-		Fix:      &pluginv1.Command{Arguments: []string{"cargo", "fmt"}},
-		Rewrites: []string{"**/*.rs"},
-	}}
-	return []*pluginv1.Action{cfgIf, itoa, compile, test, lint, format}
+	return []*pluginv1.Action{cfgIf, itoa, evaluate}
 }

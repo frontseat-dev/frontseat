@@ -1,7 +1,6 @@
 package pluginhost_test
 
 import (
-	"errors"
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost/conformance"
@@ -39,7 +38,7 @@ func jestFixture() conformance.Fixture {
 		Analyze: &pluginv1.AnalyzeRequest{Context: jestContext(), Roots: []string{"app"}},
 		Projects: []*pluginv1.Project{{Root: "app", Name: "web", Kind: "jest-suite", Manifest: "app/package.json", AlwaysArranged: true,
 			Requires: []*pluginv1.Requirement{{Coordinate: coordinate, Origin: &pluginv1.Origin{Path: "app/package.json", Line: 1}}},
-			Actions:  []*pluginv1.Action{{Name: "test", Command: &pluginv1.Command{Arguments: []string{"npm", "run", "test", "--", "--ci"}}, Inputs: append([]*pluginv1.Input{pluginhost.SourceInput("**"), pluginhost.SourceInput("!node_modules/**")}, pluginhost.DependencyInput(coordinate, "{root}")), Tools: []string{"node"}, Kind: &pluginv1.Action_Test{Test: &pluginv1.Test{}}}},
+			Actions:  []*pluginv1.Action{{Name: "test", Command: &pluginv1.Command{Arguments: jest()}, Inputs: append([]*pluginv1.Input{pluginhost.SourceInput("**"), pluginhost.SourceInput("!node_modules/**")}, pluginhost.DependencyInput(coordinate, "{root}")), Tools: []string{"node"}, Kind: &pluginv1.Action_Test{Test: &pluginv1.Test{Report: &pluginv1.TestReport{Source: &pluginv1.ResultSource{Source: &pluginv1.ResultSource_File{File: ".frontseat-jest.json"}}}}}}},
 		}},
 		Reads:   []conformance.Observation{{Import: "read", Argument: "app/package.json", Found: true}},
 		Arrange: &pluginv1.ArrangeRequest{Context: jestContext(), Root: "app", Actions: []string{"test"}, Handed: []*pluginv1.Handoff{{Coordinate: coordinate, Into: "."}}}, Files: []*pluginv1.File{},
@@ -47,45 +46,30 @@ func jestFixture() conformance.Fixture {
 	}
 }
 
-func TestJestKeepsInvocationSemanticsAndRequiresItsOwnInstallation(t *testing.T) {
-	module, err := testmodule.Plugin("jest")
-	if err != nil {
-		t.Fatal(err)
+// jest is what tests web: Jest itself, writing its JSON report.
+func jest() []string {
+	return fromInstallation("jest", "--ci", "--json", "--outputFile=.frontseat-jest.json", "--passWithNoTests")
+}
+
+// TestJestIsRunItselfWhateverThePackagesScriptsSayAndRequiresItsOwnInstallation
+// holds that a package that depends on Jest is tested by Jest itself,
+// whatever its scripts say, hooks around them among it: no script is run
+// or read. The control is a package whose test script is jest and that
+// does not depend on Jest, which is no suite. Its installation is handed
+// at its own root alone.
+func TestJestIsRunItselfWhateverThePackagesScriptsSayAndRequiresItsOwnInstallation(t *testing.T) {
+	plugin := conformance.Plugin(t, "jest")
+	manifest := func(scripts string) string {
+		return strings.Replace(npmPackage, `"test":"jest"`, scripts, 1)
 	}
-	plugin := conformance.Load(t, module)
-	// A test script other than jest is valid and not run yet: its test
-	// alone is refused, by name, and the analysis answered. The control
-	// is the script jest, whose test is run.
-	for script, reason := range map[string]string{
-		`"test":"jest"`:                   "",
-		`"test":"jest --passWithNoTests"`: "TEST_SCRIPT_NOT_SERVED",
-		`"test":"vitest"`:                 "TEST_SCRIPT_NOT_SERVED",
-	} {
-		var answer pluginv1.AnalyzeResponse
-		s := files{"app/package.json": strings.Replace(npmPackage, `"test":"jest"`, script, 1)}
-		if _, err := plugin.Call(t.Context(), s, "Analyze", &pluginv1.AnalyzeRequest{Roots: []string{"app"}, Context: jestContext()}, &answer); err != nil {
-			t.Fatalf("%s refused the analysis: %v", script, err)
-		}
-		test := answer.GetAnalyses()[0].GetProjects()[0].GetActions()[0]
-		said := refusedFor(test)
-		if test.GetTest() == nil || said != reason || (reason == "") != (test.GetCommand() != nil) {
-			t.Fatalf("%s: the test is refused by %q, want %q: %v", script, said, reason, test)
-		}
-	}
-	// A hook beside it is valid and not run yet, refused as not served.
-	for name, refused := range map[string]struct{ from, to, reason string }{
-		"pretest":  {`"test":"jest"`, `"test":"jest","pretest":"node setup.js"`, "TEST_HOOKS_NOT_SERVED"},
-		"posttest": {`"test":"jest"`, `"test":"jest","posttest":"node finish.js"`, "TEST_HOOKS_NOT_SERVED"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			s := files{"app/package.json": strings.Replace(npmPackage, refused.from, refused.to, 1)}
-			_, err := plugin.Call(t.Context(), s, "Analyze", &pluginv1.AnalyzeRequest{Roots: []string{"app"}, Context: jestContext()}, new(pluginv1.AnalyzeResponse))
-			var failure *pluginhost.Error
-			if !errors.As(err, &failure) || failure.Reason != refused.reason {
-				t.Fatalf("unsupported invocation accepted: %v", err)
-			}
-		})
-	}
+	assertScriptIndependentSuite(t, plugin, jestContext(), jest(), manifest,
+		`{"name":"web","scripts":{"test":"jest"}}`,
+		`"test":"jest"`,
+		`"test":"jest --passWithNoTests"`,
+		`"test":"vitest"`,
+		`"lint":"eslint ."`,
+		`"pretest":"node setup.js","test":"jest","posttest":"node finish.js"`,
+	)
 	for _, into := range []string{".", "../other", "", "node_modules"} {
 		f := jestFixture()
 		f.Arrange.Handed[0].Into = into

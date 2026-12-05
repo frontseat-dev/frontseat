@@ -74,6 +74,106 @@ func TestASnapshotThatIsNotThereFailsAVitestTest(t *testing.T) {
 	spec.Expect(held.outcome()).To(Equal("SUCCESS"), "%s\n%s", held.diagnostics(), held.printed(viteTest))
 }
 
+// Vite / Whether Vitest ran tests is what its own JUnit report says: a run
+// of no test file, which Vitest passes as it is told, is idle, and a run
+// of it alone ends NO_TESTS_FOUND, kept as a passing run is. The control
+// is the package with its test file, which passes.
+func TestAVitestRunOfNoTestFileIsIdle(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	workspace := vitestPassing(spec)
+	workspace.remove("web/src/greet.test.ts")
+	none := workspace.build(of(viteTest), testsOnly())
+	spec.Expect(none.cameFrom(viteTest)).To(Equal("executed"), none.diagnostics())
+	spec.Expect(none.outcomeOf(viteTest)).To(Equal("idle"), "%s\n%s", none.diagnostics(), none.printed(viteTest))
+	spec.Expect(none.outcome()).To(Equal("NO_TESTS_FOUND"), none.diagnostics())
+	again := workspace.build(of(viteTest), testsOnly())
+	spec.Expect(again.cameFrom(viteTest)).NotTo(Equal("executed"), again.diagnostics())
+	spec.Expect(again.outcomeOf(viteTest)).To(Equal("idle"), again.diagnostics())
+}
+
+// Vite / A package whose configuration moves Vitest's root is tested, and
+// its report is read from the package where the test runs. The control
+// is the plain package, tested.
+func TestAVitestTestWhoseConfigurationMovesItsRootIsReadByItsReport(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	workspace := vitestPassing(spec)
+	workspace.write("web/vite.config.ts", strings.Replace(workspace.file("web/vite.config.ts"), "  build: {", "  test: { root: \"src\" },\n  build: {", 1))
+	moved := workspace.build(of(viteTest), testsOnly())
+	spec.Expect(moved.cameFrom(viteTest)).To(Equal("executed"), moved.diagnostics())
+	spec.Expect(moved.outcomeOf(viteTest)).To(Equal("passed"), "%s\n%s", moved.diagnostics(), moved.printed(viteTest))
+	spec.Expect(moved.printed(viteTest)).To(ContainSubstring("1 passed"))
+
+	workspace.write("web/catalog-info.yaml", greeterComponent(true)+"---\n"+greeterResource(greeterService))
+	workspace.write("web/src/service.test.ts", `import { expect, test } from "vitest";
+
+test("the action reaches its service from its own root", () => {
+  expect(process.env.GREETER_ADDR).toBeTruthy();
+});
+`)
+	served := workspace.build(of(viteTest), testsOnly())
+	spec.Expect(served.cameFrom(viteTest)).To(Equal("executed"), served.diagnostics())
+	spec.Expect(served.outcomeOf(viteTest)).To(Equal("passed"), "%s\n%s", served.diagnostics(), served.printed(viteTest))
+	spec.Expect(served.printed(viteTest)).To(ContainSubstring("2 passed"))
+}
+
+// Vite / A Vitest suite is tested by Vitest itself, and no script of its
+// package runs: its test script, which would fail, and the hooks npm runs
+// around it (pretest, posttest), which would leave a file the suite looks
+// for, are neither run nor read. The control: the package as it is,
+// whose test script runs Vitest, tested.
+func TestAVitestSuiteIsTestedByVitestItselfAndNoScriptOfItsPackageRuns(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	workspace := vitestPassing(spec)
+	hook := func(name string) string {
+		return `"node -e \"require('fs').writeFileSync('hooked-` + name + `', '')\""`
+	}
+	workspace.write("web/package.json", strings.Replace(workspace.file("web/package.json"), `"test": "vitest"`, `"pretest": `+hook("pre")+`, "test": "node -e \"process.exit(3)\"", "posttest": `+hook("post"), 1))
+	workspace.write("web/src/hooks.test.ts", "import { existsSync } from \"node:fs\";\nimport { expect, test } from \"vitest\";\n\ntest(\"no hook of the package ran\", () => {\n  expect(existsSync(\"hooked-pre\")).toBe(false);\n  expect(existsSync(\"hooked-post\")).toBe(false);\n});\n")
+	tested := workspace.build(of(viteTest), testsOnly())
+	spec.Expect(tested.cameFrom(viteTest)).To(Equal("executed"), tested.diagnostics())
+	spec.Expect(tested.outcomeOf(viteTest)).To(Equal("passed"), "%s\n%s", tested.diagnostics(), tested.printed(viteTest))
+	spec.Expect(tested.printed(viteTest)).To(ContainSubstring("2 passed"))
+}
+
+// Vite / The reporters and the report file a configuration names are
+// replaced by the test's own, so a configuration that writes a report of
+// its own elsewhere is tested and read, including a configuration that
+// puts the file in the JUnit reporter's options. The plain package is
+// the control.
+func TestAVitestConfigurationsReportersAreReplacedByTheTestsOwn(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	workspace := vitestPassing(spec)
+	config := workspace.file("web/vite.config.ts")
+	configured := func(test string) {
+		workspace.write("web/vite.config.ts", strings.Replace(config, "  build: {", "  test: "+test+",\n  build: {", 1))
+	}
+	configured(`{ reporters: ["json"], outputFile: "elsewhere.json" }`)
+	replaced := workspace.build(of(viteTest), testsOnly())
+	spec.Expect(replaced.cameFrom(viteTest)).To(Equal("executed"), replaced.diagnostics())
+	spec.Expect(replaced.outcomeOf(viteTest)).To(Equal("passed"), "%s\n%s", replaced.diagnostics(), replaced.printed(viteTest))
+	spec.Expect(replaced.printed(viteTest)).To(ContainSubstring("1 passed"))
+	configured(`{ reporters: [["junit", { outputFile: "elsewhere.xml" }]] }`)
+	replaced = workspace.build(of(viteTest), testsOnly())
+	spec.Expect(replaced.cameFrom(viteTest)).To(Equal("executed"), replaced.diagnostics())
+	spec.Expect(replaced.outcomeOf(viteTest)).To(Equal("passed"), "%s\n%s", replaced.diagnostics(), replaced.printed(viteTest))
+	spec.Expect(replaced.printed(viteTest)).To(ContainSubstring("1 passed"))
+}
+
+// vitestPassing is the Vite fixture, of a change of its own, whose test
+// is run and passes: the control of what is changed in it after.
+func vitestPassing(spec *scenario) *Workspace {
+	spec.Helper()
+	workspace := spec.npmWorkspace("npm: {}, vite: {}, backstage: {}, container: {}", "vite", "container")
+	workspace.write("web/src/greet.ts", workspace.file("web/src/greet.ts")+"\n// "+nonce(spec)+"\n")
+	tested := workspace.build(of(viteTest), testsOnly())
+	spec.Expect(tested.outcomeOf(viteTest)).To(Equal("passed"), "%s\n%s", tested.diagnostics(), tested.printed(viteTest))
+	return workspace
+}
+
 // Vite / What vite build writes where a computed configuration says is what an action that reads the compile is given, and so is dist/ where the configuration says nothing.
 func TestWhatViteBuildWritesWhereItsConfigurationSaysIsReadByWhatReadsTheCompile(t *testing.T) {
 	t.Parallel()
@@ -97,7 +197,7 @@ func TestWhatViteBuildWritesWhereItsConfigurationSaysIsReadByWhatReadsTheCompile
 	}
 }
 
-// Vite / A package whose configuration only tests is tested by Vitest and given no vite build, which would fail it, unless a script of it runs vite build, whose build fails as vite build fails it; and one with a page to build is built.
+// Vite / A package whose configuration only tests is tested by Vitest and given no vite build, which would fail it, whatever its build script says; and one with a page to build is built.
 func TestAPackageWhoseViteConfigurationOnlyTestsIsGivenNoBuild(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
@@ -113,9 +213,9 @@ func TestAPackageWhoseViteConfigurationOnlyTestsIsGivenNoBuild(t *testing.T) {
 		{"a configuration that only tests", false, false, false},
 		// The control: an index.html, which vite build builds.
 		{"a page to build", true, true, false},
-		// A build script that runs vite build over the same settings:
-		// the build is declared, and fails as vite build fails.
-		{"a build script that runs vite build", false, true, true},
+		// A build script that runs vite build over the same settings is
+		// not read: Vite says it builds nothing.
+		{"a build script that runs vite build", false, false, true},
 	} {
 		workspace := spec.npmWorkspace("npm: {}, vite: {}, backstage: {}", "vite")
 		workspace.write("web/vite.config.ts", "import { defineConfig } from \"vite\";\n\nexport default defineConfig({ define: { __GREETING__: JSON.stringify(\"hello\") }, test: { environment: \"node\" } });\n// "+nonce(spec)+"\n")
@@ -125,16 +225,60 @@ func TestAPackageWhoseViteConfigurationOnlyTestsIsGivenNoBuild(t *testing.T) {
 		if c.script {
 			manifest := workspace.file("web/package.json")
 			workspace.write("web/package.json", strings.Replace(manifest, `"test": "vitest"`, `"test": "vitest", "build": "vite build"`, 1))
-			failed := workspace.build()
-			spec.Expect(failed.outcome()).To(Equal("BUILD_FAILURE"), "%s: %s", c.name, failed.diagnostics())
-			spec.Expect(failed.failed()).To(ContainElement(viteCompile), "%s: %s", c.name, failed.diagnostics())
-			continue
 		}
 		built := workspace.build()
 		spec.Expect(built.outcome()).To(Equal("SUCCESS"), "%s: %s\n%s", c.name, built.diagnostics(), built.printed(viteTest))
 		spec.Expect(built.outcomeOf(viteTest)).To(Equal("passed"), c.name)
 		spec.Expect(slices.Contains(built.actions(), viteCompile)).To(Equal(c.built), "%s: %v", c.name, built.actions())
 	}
+}
+
+// Vite / A build with write disabled still checks its input and runs build
+// hooks. It passes with no output, keeps any file a hook writes in outDir,
+// and surfaces the native error when that same input is broken.
+func TestAViteBuildWithWriteDisabledStillRunsAndKeepsWhatItsHooksWrite(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	workspace := spec.npmWorkspace("npm: {}, vite: {}, backstage: {}", "vite")
+	config := workspace.file("web/vite.config.ts")
+	config = strings.Replace(config, "  build: {", "  build: {\n    write: false, // "+nonce(spec), 1)
+	workspace.write("web/vite.config.ts", config)
+	built := workspace.build(of(viteCompile))
+	spec.Expect(built.outcomeOf(viteCompile)).To(Equal("passed"), "%s\n%s", built.diagnostics(), built.printed(viteCompile))
+
+	source := workspace.file("web/src/greet.ts")
+	workspace.write("web/src/greet.ts", source+"\nexport const missing = ;\n")
+	broken := workspace.build(of(viteCompile))
+	spec.Expect(broken.outcomeOf(viteCompile)).To(Equal("failed"), "%s\n%s", broken.diagnostics(), broken.printed(viteCompile))
+	spec.Expect(broken.printed(viteCompile)).To(ContainSubstring("greet.ts"))
+	workspace.write("web/src/greet.ts", source)
+
+	workspace.write("web/vite.config.ts", strings.Replace(config, "  build: {", `  plugins: [{
+    name: "keep-hook-product",
+    async generateBundle() {
+      const fs = await import("node:fs/promises");
+      await fs.mkdir("dist", { recursive: true });
+      await fs.writeFile("dist/hook.txt", "ready");
+    },
+  }],
+  build: {`, 1))
+	workspace.write("web/catalog-info.yaml", `apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata: {name: web}
+spec:
+  type: service
+  lifecycle: production
+  owner: team
+  frontseat:
+    actions:
+      read:
+        command: [node, -e, "const fs = require('node:fs'); if (fs.existsSync('dist/greet.js') || fs.readFileSync('dist/hook.txt', 'utf8') !== 'ready') process.exit(1)"]
+        tools: [node]
+        inputs: [":vite.compile"]
+`)
+	const read = "//web:custom.read"
+	retained := workspace.build(of(read))
+	spec.Expect(retained.outcomeOf(read)).To(Equal("passed"), "%s\n%s\n%s", retained.diagnostics(), retained.printed(viteCompile), retained.printed(read))
 }
 
 // Vite / A configuration whose builder chooses what it builds, by a buildApp of its own, keeps what it writes where it writes it, as Vite itself says the builder is its own; and one whose builder builds every environment keeps what each writes.
@@ -158,53 +302,48 @@ func TestAViteBuilderThatChoosesWhatItBuildsKeepsWhatItWrote(t *testing.T) {
 	}
 }
 
-// Vite / A build script that runs tsc and Vite runs once for both plugins, keeping what each wrote, a place beneath another read by itself, and two commands of their own stay two actions.
-func TestABuildThatRunsTscAndViteRunsOnceForBoth(t *testing.T) {
+// Vite / An unclaimed tsconfig with no output directory is a type check.
+// Vite builds the package and Vitest runs its suite independently.
+func TestAVitePackageCanBuildAndTestBesideATypeScriptCheck(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	workspace := spec.npmWorkspace("npm: {}, vite: {}, typescript: {}, backstage: {}", "vite", "typescript")
+	workspace.write("web/tsconfig.json", `{"compilerOptions": {"strict": true, "target": "es2022", "module": "esnext", "moduleResolution": "bundler", "types": []}, "include": ["src"], "exclude": ["src/**/*.test.ts"]}`+"\n")
+	const check = "//web:typescript.check"
+	source := workspace.file("web/src/greet.ts") + "\n// " + nonce(spec) + "\n"
+	workspace.write("web/src/greet.ts", source)
+	passed := workspace.build(of(viteCompile, viteTest, check))
+	for _, action := range []string{viteCompile, viteTest, check} {
+		spec.Expect(passed.outcomeOf(action)).To(Equal("passed"), "%s\n%s", passed.diagnostics(), passed.printed(action))
+	}
+	spec.Expect(slices.Contains(passed.actions(), typescriptCompile)).To(BeFalse())
+
+	workspace.write("web/src/greet.ts", source+"\nexport const wrong: number = \"only the type checker rejects this\";\n")
+	failed := workspace.build(of(check))
+	spec.Expect(failed.outcomeOf(check)).To(Equal("failed"), "%s\n%s", failed.diagnostics(), failed.printed(check))
+	spec.Expect(failed.printed(check)).To(ContainSubstring("TS2322"))
+	built := workspace.build(of(viteCompile, viteTest))
+	for _, action := range []string{viteCompile, viteTest} {
+		spec.Expect(built.outcomeOf(action)).To(Equal("passed"), "%s\n%s", built.diagnostics(), built.printed(action))
+	}
+}
+
+// Vite / A package that TypeScript and Vite each build from their own configuration is built by each, as two actions, whatever its build script runs, and what reads both is given both.
+func TestAPackageTypeScriptAndViteEachBuildIsBuiltByEach(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
 	workspace := spec.npmWorkspace("npm: {}, vite: {}, typescript: {}, backstage: {}", "vite", "typescript")
 	// tsc writes the package's declarations, and Vite its bundle.
 	workspace.write("web/tsconfig.json", `{"compilerOptions": {"declaration": true, "emitDeclarationOnly": true, "outDir": "types", "rootDir": "src", "strict": true, "target": "es2022", "module": "esnext", "moduleResolution": "bundler", "types": []}, "include": ["src"], "exclude": ["src/**/*.test.ts"]}`+"\n")
 	workspace.write("web/src/greet.ts", workspace.file("web/src/greet.ts")+"\n// "+nonce(spec)+"\n")
+	// A build script that runs both is not read.
+	manifest := workspace.file("web/package.json")
+	workspace.write("web/package.json", strings.Replace(manifest, `"test": "vitest"`, `"test": "vitest", "build": "tsc -b && vite build --outDir elsewhere"`, 1))
 	workspace.write("web/catalog-info.yaml", "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata: {name: web}\nspec:\n  type: service\n  lifecycle: production\n  owner: team\n  frontseat:\n    actions:\n      compiled:\n        command: [node, -e, \"for (const f of ['dist/greet.js', 'types/greet.d.ts']) require('node:fs').accessSync(f)\"]\n        tools: [node]\n        inputs: [\":typescript.compile\", \":vite.compile\"]\n")
 	const compiled = "//web:custom.compiled"
-	manifest := workspace.file("web/package.json")
-	compiles := func(built *Build) []string {
-		var compiles []string
-		for _, action := range built.actions() {
-			if strings.HasSuffix(action, ".compile") {
-				compiles = append(compiles, action)
-			}
-		}
-		return compiles
-	}
-
-	// The control: a build that runs tsc alone is compiled by it for
-	// TypeScript, and Vite's compile runs vite build: two commands, two
-	// actions.
-	workspace.write("web/package.json", strings.Replace(manifest, `"test": "vitest"`, `"test": "vitest", "build": "tsc -b"`, 1))
-	apart := workspace.build(of(typescriptCompile, viteCompile))
-	spec.Expect(apart.outcome()).To(Equal("SUCCESS"), "%s\n%s\n%s", apart.diagnostics(), apart.printed(typescriptCompile), apart.printed(viteCompile))
-	spec.Expect(compiles(apart)).To(ConsistOf(typescriptCompile, viteCompile))
-
-	workspace.write("web/package.json", strings.Replace(manifest, `"test": "vitest"`, `"test": "vitest", "build": "tsc -b && vite build"`, 1))
 	built := workspace.build(of(compiled))
 	spec.Expect(built.says()).To(BeEmpty(), built.diagnostics())
-	spec.Expect(built.outcome()).To(Equal("SUCCESS"), "%s\n%s\n%s", built.diagnostics(), built.printed(typescriptCompile), built.printed(compiled))
-	spec.Expect(compiles(built)).To(Equal([]string{typescriptCompile}), "the build script runs once, for both plugins")
+	spec.Expect(built.outcome()).To(Equal("SUCCESS"), "%s\n%s\n%s\n%s", built.diagnostics(), built.printed(typescriptCompile), built.printed(viteCompile), built.printed(compiled))
 	spec.Expect(built.cameFrom(typescriptCompile)).To(Equal("executed"))
-	asked := workspace.build(of(viteCompile))
-	spec.Expect(compiles(asked)).To(Equal([]string{typescriptCompile}), "Vite's label is the one compile's")
-
-	// tsc writes the declarations beneath where Vite writes its bundle,
-	// and a catalog's action reads them alone, by their place: still a
-	// place of the one compile's.
-	workspace.write("web/tsconfig.json", strings.Replace(workspace.file("web/tsconfig.json"), `"outDir": "types"`, `"outDir": "dist/types"`, 1))
-	workspace.write("web/package.json", strings.Replace(manifest, `"test": "vitest"`, `"test": "vitest", "build": "vite build && tsc -b"`, 1))
-	workspace.write("web/catalog-info.yaml", "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata: {name: web}\nspec:\n  type: service\n  lifecycle: production\n  owner: team\n  frontseat:\n    actions:\n      typed:\n        command: [node, -e, \"require('node:fs').accessSync('dist/types/greet.d.ts')\"]\n        tools: [node]\n        inputs: [\":dist/types\"]\n")
-	const typed = "//web:custom.typed"
-	nested := workspace.build(of(typed))
-	spec.Expect(nested.says()).To(BeEmpty(), nested.diagnostics())
-	spec.Expect(nested.outcome()).To(Equal("SUCCESS"), "%s\n%s\n%s", nested.diagnostics(), nested.printed(typescriptCompile), nested.printed(typed))
-	spec.Expect(compiles(nested)).To(Equal([]string{typescriptCompile}), "the build script runs once, for both plugins")
+	spec.Expect(built.cameFrom(viteCompile)).To(Equal("executed"))
 }

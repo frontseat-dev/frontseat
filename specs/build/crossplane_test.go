@@ -80,6 +80,23 @@ func TestAConfigurationWhoseMetadataNamesNoPackageIsRefusedByName(t *testing.T) 
 	workspace.build(of(crossplanePackage)).succeeded()
 }
 
+// Crossplane Configurations / A Configuration is named as crossplane xpkg build takes it, and one its package file cannot be named for is refused by name.
+func TestAConfigurationIsNamedAsXpkgTakesIt(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	workspace := spec.crossplaneWorkspace()
+	named := workspace.file("app/crossplane.yaml")
+	// A name xpkg builds that is no name Kubernetes takes for an object.
+	workspace.write("app/crossplane.yaml", strings.Replace(named, "name: network\n", "name: Net_Work\n", 1))
+	spec.Expect(workspace.build(of(crossplanePackage)).succeeded().outcome()).To(Equal("SUCCESS"))
+
+	// The control: a name its package file cannot be named for.
+	workspace.write("app/crossplane.yaml", strings.Replace(named, "name: network\n", "name: net/work\n", 1))
+	_, finding := workspace.projectRefused("INVALID_MANIFEST", "crossplane.plugins.frontseat.dev")
+	spec.Expect(finding.GetSourceLocation().GetPath()).To(Equal("app/crossplane.yaml"))
+}
+
 // Crossplane Configurations / What validate finds in an example is said at the example, and an example its definition holds passes.
 func TestWhatValidateFindsInAnExampleIsSaidAtTheExample(t *testing.T) {
 	t.Parallel()

@@ -2,7 +2,7 @@
 //! dependencies from Chart.yaml or, where it is there, requirements.yaml,
 //! and its lock from Chart.lock or, where it is there, requirements.lock.
 use frontseat_plugin::prelude::*;
-use frontseat_plugin::repository::{beneath, join, literal, resolve};
+use frontseat_plugin::repository::{beneath, join, resolve};
 use serde::Deserialize;
 use serde_saphyr::Spanned;
 
@@ -56,6 +56,8 @@ where
 struct Dependency {
     #[serde(default)]
     name: Option<String>,
+    #[serde(default)]
+    version: Option<String>,
     #[serde(default)]
     repository: Option<String>,
     #[serde(default)]
@@ -113,6 +115,22 @@ pub(crate) struct Chart {
     pub directory: String,
     pub manifest: String,
     pub local: Vec<Local>,
+    /// What Helm fetches for it from its lock, where it depends on a
+    /// chart fetched from outside and holds a lock.
+    pub fetched: Option<Fetched>,
+}
+
+/// What a chart's fetch is told: the chart repositories, over HTTP, its
+/// lock fetches from, each once, in the order the chart names them.
+/// Helm fetches from one only where its own file of repositories names
+/// it; an OCI registry it is told nothing of.
+pub(crate) struct Fetched {
+    pub repositories: Vec<String>,
+    /// Whether the chart holds a lock, which Helm fetches from (`helm
+    /// dependency build`); where it holds none, Helm resolves each
+    /// dependency, every one of a version that is one version, and writes
+    /// the lock (`helm dependency update`).
+    pub locked: bool,
 }
 
 /// Where a dependency's chart is, as its repository says.
@@ -142,20 +160,159 @@ fn invalid(path: &str, line: i32, message: impl Into<String>, help: &str) -> Err
     Error::invalid("invalid-manifest", path, message, help).at_line(path, line)
 }
 
-/// Whether a chart's `charts/` holds a dependency already, as a
-/// directory or as the archive Helm names `<name>-<version>.tgz`: Helm
-/// reads it there and fetches nothing. Helm matches it by the name inside
-/// it; a file named otherwise is not looked into.
-fn vendored(repo: &Repository, root: &str, name: &str) -> Result<bool, Error> {
-    let name = literal(name);
-    let found = repo.glob(
-        root,
-        &[
-            &format!("charts/{name}/Chart.yaml"),
-            &format!("charts/{name}-[0-9]*.tgz"),
-        ],
-    )?;
-    Ok(!found.is_empty())
+/// Whether a chart's `charts/` holds any chart Helm loads: a directory
+/// or a `.tgz` archive whose name begins with neither "_" nor ".". Helm
+/// knows each by the name inside it, which is Helm's to read: where one
+/// is there, whether it is a dependency is said by Helm's lint and
+/// template, which fail where it is not. Where none is, no dependency is.
+fn holds_charts(repo: &Repository, root: &str) -> Result<bool, Error> {
+    holds(repo, root, &["charts/*/Chart.yaml", "charts/*.tgz"])
+}
+
+/// Whether a chart's `charts/` holds what one of the patterns selects,
+/// of a name Helm loads: one that begins with neither "_" nor ".".
+fn holds(repo: &Repository, root: &str, patterns: &[&str]) -> Result<bool, Error> {
+    let found = repo.glob(root, patterns)?;
+    Ok(found.iter().any(|path| {
+        beneath(root, path)
+            .and_then(|within| within.strip_prefix("charts/"))
+            .is_some_and(|name| !name.starts_with(['_', '.']))
+    }))
+}
+
+/// Whether a chart holds a lock, which `helm dependency build` fetches
+/// from: Chart.lock, or requirements.lock.
+fn has_lock(repo: &Repository, root: &str) -> Result<bool, Error> {
+    for file in ["requirements.lock", "Chart.lock"] {
+        if repo.read(&join(root, file))?.is_some() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// A dependency on a chart fetched from outside, where the chart names
+/// it.
+struct Remote {
+    name: String,
+    repository: String,
+    version: String,
+    line: i32,
+}
+
+/// Whether a version constraint of a dependency is one version, as Helm
+/// reads it (Masterminds' semver v3.5.0, which Helm 4.3.1 builds with,
+/// `NewConstraint`): one constraint, of no operator or `=`
+/// (`constraintTildeOrEqual`), around which `\s` may stand, of a version
+/// with all three numbers, none `x`, `X` or `*`, so that it is no tilde
+/// range, written with a `v` or without, that `NewVersion` reads
+/// (`semVerRegex`: SemVer 2.0.0's grammar, which the semver crate
+/// parses, of at most 256 bytes). Any other floats, or Helm cannot read
+/// it: an empty one is any version.
+fn one_version(constraint: &str) -> bool {
+    // Go's `\s`: space, tab, line feed, form feed and carriage return.
+    let spaces: &[char] = &[' ', '\t', '\n', '\x0c', '\r'];
+    if constraint.len() > 512 {
+        return false;
+    }
+    let trimmed = constraint.trim_matches(spaces);
+    let version = trimmed
+        .strip_prefix('=')
+        .map_or(trimmed, |rest| rest.trim_start_matches(spaces));
+    let version = version.strip_prefix('v').unwrap_or(version);
+    version.len() < 256 && semver::Version::parse(version).is_ok()
+}
+
+/// What Helm fetches for a chart that depends on charts fetched from
+/// outside, by `helm dependency build`: from its lock alone, which Helm
+/// holds to the dependencies the chart says. With no lock, a chart the
+/// checkout holds in `charts/` is left to Helm (`holds_charts`), and
+/// otherwise Helm resolves and fetches each, by `helm dependency update`,
+/// where each is of one version (`one_version`). Beside what it fetches, a fetch
+/// does not serve a chart repository named by an alias of a machine's own
+/// Helm, a dependency on a chart of this repository, which Helm archives
+/// from where it is, and a chart the checkout holds in `charts/` as a
+/// directory, which Helm reads beside what it fetched.
+fn fetched(
+    repo: &Repository,
+    root: &str,
+    file: &str,
+    remote: &[Remote],
+    local: &[Local],
+) -> Result<Option<Fetched>, Error> {
+    let Some(first) = remote.first() else {
+        return Ok(None);
+    };
+    let refused = |what: &str, line: i32, message: String, help: &str| {
+        Err(Error::not_served(what, message)
+            .at_line(file, line)
+            .help(help))
+    };
+    let locked = has_lock(repo, root)?;
+    // With no lock, a chart the checkout holds in charts/ is Helm's to
+    // find there, and nothing is fetched.
+    if !locked && holds_charts(repo, root)? {
+        return Ok(None);
+    }
+    if let Some(aliased) = remote
+        .iter()
+        .find(|each| each.repository.starts_with('@') || each.repository.starts_with("alias:"))
+    {
+        return refused(
+            "repository-aliases",
+            aliased.line,
+            format!(
+                "the dependency {} names its chart repository by an alias of a machine's own Helm, which no fetch knows",
+                aliased.name
+            ),
+            "Name the chart repository by its address.",
+        );
+    }
+    if let Some(local) = local.first() {
+        return refused(
+            "fetched-beside-local",
+            local.origin.line,
+            format!(
+                "the dependency {} is a chart of this repository beside charts fetched from outside, and a fetch of them is not given it yet",
+                local.name
+            ),
+            "Depend on charts of this repository from a chart that fetches nothing, or fetch this one too.",
+        );
+    }
+    if holds(repo, root, &["charts/*/Chart.yaml"])? {
+        return refused(
+            "fetched-beside-held",
+            first.line,
+            "the chart holds a chart in charts/ as a directory beside charts fetched from outside, which Helm would read beside them".into(),
+            "Fetch every chart the chart depends on, or hold each in charts/ by hand.",
+        );
+    }
+    let mut repositories: Vec<String> = Vec::new();
+    for each in remote {
+        let over_http =
+            each.repository.starts_with("https://") || each.repository.starts_with("http://");
+        if over_http && !repositories.contains(&each.repository) {
+            repositories.push(each.repository.clone());
+        }
+    }
+    if !locked {
+        if let Some(floating) = remote.iter().find(|each| !one_version(&each.version)) {
+            return Err(Error::invalid(
+                "floating-version",
+                file,
+                format!(
+                    "the dependency {} names a version that is not one version, and the chart holds no lock that holds it to one",
+                    floating.name
+                ),
+                "Name one version (1.2.3), or write the chart's lock with `helm dependency update` and commit it.",
+            )
+            .at_line(file, floating.line));
+        }
+    }
+    Ok(Some(Fetched {
+        repositories,
+        locked,
+    }))
 }
 
 /// The dependencies a chart's directory says, each with its line, and the
@@ -205,6 +362,7 @@ pub(crate) fn read(repo: &Repository, root: &str) -> Result<Option<Chart>, Error
     let (file, listed) = dependencies(repo, root, metadata, &manifest)?;
     let locked = lock(repo, root)?;
     let mut local = Vec::new();
+    let mut remote = Vec::new();
     for dependency in listed {
         let line = i32::try_from(dependency.referenced.line()).unwrap_or(0);
         let dependency = dependency.value;
@@ -219,18 +377,14 @@ pub(crate) fn read(repo: &Repository, root: &str) -> Result<Option<Chart>, Error
         let repository = dependency.repository.unwrap_or_default();
         let path = match place(Some(&repository)) {
             Place::Vendored => continue,
-            Place::Remote if vendored(repo, root, &named)? => continue,
             Place::Remote => {
-                return Err(Error::not_served(
-                    "remote-dependencies",
-                    format!(
-                        "the dependency {named} is fetched from {repository}, and a chart is not fetched yet"
-                    ),
-                )
-                .at_line(&file, line)
-                .help(
-                    "Depend on a chart of this repository by file://, or place the chart in charts/ by hand.",
-                ))
+                remote.push(Remote {
+                    name: named,
+                    repository,
+                    version: dependency.version.clone().unwrap_or_default(),
+                    line,
+                });
+                continue;
             }
             Place::File(path) => path,
         };
@@ -271,11 +425,13 @@ pub(crate) fn read(repo: &Repository, root: &str) -> Result<Option<Chart>, Error
             },
         });
     }
+    let fetched = fetched(repo, root, &file, &remote, &local)?;
     Ok(Some(Chart {
         name,
         directory: root.into(),
         manifest,
         local,
+        fetched,
     }))
 }
 
@@ -283,7 +439,9 @@ pub(crate) fn read(repo: &Repository, root: &str) -> Result<Option<Chart>, Error
 /// of the directory named, of the name the dependency says, depending on
 /// nothing outside itself. What it depends on would be handed beside it,
 /// where Helm does not look: in the depending chart's `charts/`, and not
-/// in its own.
+/// in its own; and what it fetches from outside is fetched by its own
+/// fetch, from its lock, or by nothing, and Helm renders it without
+/// saying it is missing.
 fn depended(
     repo: &Repository,
     directory: &str,
@@ -317,11 +475,12 @@ fn depended(
         let dependency = &dependency.value;
         beyond |= match place(dependency.repository.as_deref()) {
             Place::Vendored => false,
-            Place::Remote => !vendored(
-                repo,
-                directory,
-                dependency.name.as_deref().unwrap_or_default(),
-            )?,
+            // Helm renders a dependency without its own dependency that is
+            // missing, and says nothing (`processDependencyEnabled`), so one
+            // fetched from outside is served only where the dependency's
+            // own fetch fetches it, and is handed with it: from its lock,
+            // or, with none, where its charts/ holds no chart.
+            Place::Remote => !has_lock(repo, directory)? && holds_charts(repo, directory)?,
             Place::File(path) => resolve(directory, path)
                 .is_none_or(|at| at != directory && beneath(directory, &at).is_none()),
         };
@@ -329,7 +488,7 @@ fn depended(
     if beyond {
         return Err(Error::not_served(
             "transitive-dependencies",
-            format!("the dependency {name} depends on a chart outside it, and what a dependency depends on is not handed yet"),
+            format!("the dependency {name} depends on a chart outside it, or fetched from outside beside a chart its charts/ holds with no lock, and what a dependency depends on is not handed, nor fetched there"),
         )
         .at_line(file, line)
         .help("Depend on a chart that depends on nothing outside its own directory."));

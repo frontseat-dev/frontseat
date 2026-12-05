@@ -6,42 +6,36 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-// A package whose build script is an esbuild command is bundled by that
-// script on the grid, with the esbuild of its own installation. The
-// compile is observed, given the whole repository: what esbuild reads, a
-// source above the package that tsconfig.json's paths lead it to among
-// it, keeps it, and nothing else does.
+// A package of esbuild has no configuration of esbuild's that says what
+// it bundles and where: its compile is refused by name, whatever its build
+// script runs, and the build is an action written on its Component,
+// which runs on the grid with the esbuild of the package's installation.
 
 const esbuildCompile = "//web:esbuild.compile"
 
-// esbuild / A package is bundled as its build script runs esbuild, and kept by what esbuild read, a source above the package among it.
-func TestAPackageIsBundledAsItsBuildScriptRunsEsbuildAndKeptByWhatEsbuildRead(t *testing.T) {
+// esbuildBundle is the Component's own action that bundles the package,
+// as the fixture's build script would: given the package's installation,
+// its sources and the shared source above it that tsconfig.json's paths
+// lead esbuild to.
+const esbuildBundle = "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata: {name: web}\nspec:\n  type: service\n  lifecycle: production\n  owner: team\n  frontseat:\n    actions:\n      bundle:\n        command: [node_modules/.bin/esbuild, src/index.ts, --bundle, --platform=node, --outfile=dist/index.js]\n        tools: [node]\n        inputs: [\":npm.install\", \"src/**\", tsconfig.json, package.json, \"/shared/**\"]\n        outputs: [dist/index.js]\n"
+
+// esbuild / A package's build is refused by name, and the same build written as the Component's action bundles it on the grid.
+func TestAPackagesEsbuildBuildIsRefusedByNameAndWrittenAsAnActionItIsBundled(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
 	workspace := spec.npmWorkspace("npm: {}, esbuild: {}, backstage: {}", "esbuild")
-	// What this run reads is its own, so that its first build runs.
+	refused := workspace.build(of(esbuildCompile))
+	spec.Expect(refused.outcome()).To(Equal("BUILD_FAILURE"), refused.diagnostics())
+	spec.Expect(refused.diagnostics()).To(ContainSubstring("esbuild has no configuration"))
+
+	// The control: the build written as the Component's action, and the
+	// plugin listed no longer, bundles the package.
+	workspace.write("frontseat.yaml", "plugins: {npm: {}, backstage: {}}\n")
+	workspace.write("web/catalog-info.yaml", esbuildBundle)
 	workspace.write("shared/greet.ts", workspace.file("shared/greet.ts")+"\n// "+nonce(spec)+"\n")
-
-	first := workspace.build(of(esbuildCompile))
-	spec.Expect(first.says()).To(BeEmpty())
-	spec.Expect(first.outcome()).To(Equal("SUCCESS"), "%s\n%s", first.diagnostics(), first.printed(esbuildCompile))
-	spec.Expect(first.cameFrom(esbuildCompile)).To(Equal("executed"))
-	spec.Expect(workspace.build(of(esbuildCompile)).cameFrom(esbuildCompile)).NotTo(Equal("executed"))
-
-	// A file esbuild does not read changed, nothing runs again.
-	workspace.write("docs/notes.md", "# Notes\n\nChanged, and read by nothing of the build: "+nonce(spec)+"\n")
-	unrelated := workspace.build(of(esbuildCompile)).succeeded()
-	spec.Expect(unrelated.ranOnAWorker()).To(BeZero(), unrelated.ranSince(first))
-
-	// The control: the source above the package, which esbuild reached
-	// through tsconfig.json's paths, changed, the bundle is made again;
-	// changed so that it does not parse, the compile fails as esbuild
-	// fails it.
-	workspace.write("shared/greet.ts", "export function greet(name: string): string {\n  return `hi ${name}`;\n}\n"+"// "+nonce(spec)+"\n")
-	changed := workspace.build(of(esbuildCompile)).succeeded()
-	spec.Expect(changed.cameFrom(esbuildCompile)).To(Equal("executed"), changed.diagnostics())
-	workspace.write("shared/greet.ts", "export function greet(name: string): string {\n")
-	broken := workspace.build(of(esbuildCompile))
-	spec.Expect(broken.outcome()).To(Equal("BUILD_FAILURE"), broken.diagnostics())
-	spec.Expect(broken.printed(esbuildCompile)).To(ContainSubstring("shared/greet.ts"))
+	const bundle = "//web:custom.bundle"
+	built := workspace.build(of(bundle))
+	spec.Expect(built.says()).To(BeEmpty(), built.diagnostics())
+	spec.Expect(built.outcome()).To(Equal("SUCCESS"), "%s\n%s", built.diagnostics(), built.printed(bundle))
+	spec.Expect(built.cameFrom(bundle)).To(Equal("executed"))
 }

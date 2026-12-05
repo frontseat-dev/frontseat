@@ -5,14 +5,23 @@ a project of its own, or a single package at a repository's root.
 
 ## What it reads
 
-A `Cargo.toml` with a `[package]` table is a project. The nearest
-manifest above it with a `[workspace]` table is its workspace root; a
-package the workspace neither has as a member nor excludes is refused,
-as cargo refuses to build it, and one it excludes is a package of its
-own, at its own root, as cargo has it. A root manifest with no package is no project. The
-project provides `cargo/<name>` and requires `cargo/<name>` for each
-dependency found by path, including one inherited through
-`[workspace.dependencies]`, with the line that says so. A package's
+A `Cargo.toml` with a `[package]` table is a project, which provides
+`cargo/<name>`. A root manifest with no package is no project. Its
+workspace's root is found as cargo finds it (`package.workspace`, else
+the nearest manifest above with a `[workspace]` table that does not
+exclude it), only to know the lock its crates are fetched from. What
+else the package is, cargo says: an evaluation, `evaluate`, runs `cargo
+metadata --no-deps` in the package's directory, given the whole
+repository and its Cargo configuration. The package is planned from what Cargo printed. Cargo
+says whether the package is a member (one that is not is refused in
+cargo's words), where its workspace's root is (one other than the lock's
+is refused, `workspace-unlike-cargo`), what it depends on by path, which
+it then requires as `cargo/<name>`, with the line of its manifest that
+says so, and what its library and examples are built as. A package
+depended on by path that is no member of the workspace, which cargo
+does not always read then, is asked of cargo too, by
+`evaluate/path/<name>`; one outside the repository is refused
+(`dependency-outside-repository`). A package's
 files are its directory, except `target/` and any package nested in it,
 and its own `.cargo/config.toml` and `.cargo/config`.
 
@@ -91,7 +100,7 @@ packages present, and the closure of the lock it depends on is fetched.
 | `lint` | `cargo clippy --all-targets -- -D warnings` | check; findings `cargo/clippy` with file and line |
 | `format` | `cargo fmt -- --check` | check; findings `cargo/format`; fix `cargo fmt` over `**/*.rs` |
 | `package/wasm32-wasip1` | `cargo build --release --target wasm32-wasip1` | where the option `wasm` is set and the library is a `cdylib`; output `.frontseat-cargo/wasm32-wasip1/release/<lib>.wasm`, which is what the crate ships: a package, and so an artifact of a release |
-| `compile/wasm32-wasip1-examples` | `cargo build --release --target wasm32-wasip1 --examples` | where the option `wasm` is set and an `[[example]]` is a `cdylib`; output `.frontseat-cargo/wasm32-wasip1/release/examples/<example>.wasm` for each such example |
+| `compile/wasm32-wasip1-examples` | `cargo build --release --target wasm32-wasip1 --examples` | where the option `wasm` is set and an `[[example]]` is a `cdylib`; keeps `.frontseat-cargo/wasm32-wasip1/release/examples/<example>.wasm` for each such example that Cargo builds. A feature-gated example may be skipped. |
 
 ## Options
 
@@ -142,10 +151,19 @@ target is generated (`spec.frontseat.generated`) is not there, cargo
 cannot load the workspace, and every other package of it fails. Such a
 workspace does not build yet.
 
-A package that is also its workspace's root with members is refused as
-not served (`package-at-a-workspace-root-not-served`): its manifest would have to be both the package's and the workspace's
-narrowed one. A path dependency outside the repository, `[patch]` of a
-path, and features chosen per build are not read. A git dependency, or
+A package that is also its workspace's root with members, as cargo
+says them, is refused as not served
+(`package-at-a-workspace-root-not-served`): its manifest would have to
+be both the package's and the workspace's narrowed one. That holds of
+one whose `[workspace]` names no member and which depends on a package
+beneath it by path, which cargo makes a member: it was not built
+before either, its member refused as no member (`not-a-member`), and
+is now refused at the root, by name. A path dependency outside the
+repository is refused (`dependency-outside-repository`). Frontseat
+identifies a Cargo package by crate name in its repository. Two path
+dependencies with the same name and different paths are refused
+(`ambiguous-path-dependency-not-served`). `[patch]` of a path and features
+chosen per build are outside the plugin's scope. A git dependency, or
 one from a registry other than crates.io, has the whole lock fetched by
 cargo; a registry other than crates.io is not fetched crate by crate,
 since its download address is not in the lock. This repository's own crates are built by it

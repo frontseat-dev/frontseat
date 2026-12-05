@@ -1,0 +1,255 @@
+//! What cargo says a package is: `cargo metadata`, run as an evaluation
+//! of the package and read here. Which workspace it is a member of, what
+//! it depends on by path, and what its library and examples are built
+//! as are cargo's to say; nothing here says them again.
+
+use frontseat_plugin::prelude::*;
+use frontseat_plugin::repository::{beneath, join, up_from, Evaluation};
+use serde::Deserialize;
+
+use crate::actions::RUST;
+use crate::plugin::CONFIGURATION;
+
+/// The name of the evaluation of a package.
+pub(super) const EVALUATION: &str = frontseat_plugin::kinds::EVALUATE;
+
+/// The evaluation of a package: `cargo metadata` of its workspace, of
+/// the workspace's members alone (`--no-deps`), so that it resolves
+/// nothing and reads no crate: it is given the whole repository, since
+/// cargo reads above the package, and is kept by what cargo was seen to
+/// read of it. It runs in the package's directory, so that cargo finds
+/// its workspace as it does for every action.
+pub(super) fn evaluate() -> Action {
+    asking(EVALUATION.into(), &[])
+}
+
+/// An evaluation by `cargo metadata` of the members of a workspace,
+/// with these arguments more.
+fn asking(name: String, more: &[&str]) -> Action {
+    let arguments = [
+        &[
+            "cargo",
+            "metadata",
+            "--no-deps",
+            "--offline",
+            "--format-version",
+            "1",
+        ],
+        more,
+    ]
+    .concat();
+    Action::new(name, Command::new(arguments))
+        .tool(RUST)
+        .evaluate(ResultSource::stdout())
+        .inputs(
+            [Input::whole_repository()]
+                .into_iter()
+                .chain(CONFIGURATION.iter().copied().map(Input::source)),
+        )
+}
+
+/// The further evaluation of a package depended on by path that is no
+/// member of the package's workspace: `cargo metadata` of that package's
+/// manifest, so that what the package requires was read by cargo, as the
+/// host holds a Plan's requirements to be. With `--no-deps`, cargo reads
+/// the manifest of what a package depends on by path only where the
+/// package is in a workspace, and then not of one the workspace excludes
+/// (`Workspace::find_members` and `find_path_deps`, cargo's
+/// `src/workspace/workspace.rs` at 25a58ceed); what it prints does not
+/// say which, so every one that is no member is asked of cargo.
+fn asked_of(root: &str, name: &str, at: &str) -> Result<Action, Error> {
+    let manifest = format!("{}{}", up_from(root)?, join(at, "Cargo.toml"));
+    Ok(asking(
+        format!("{EVALUATION}/path/{name}"),
+        &["--manifest-path", &manifest],
+    ))
+}
+
+/// What `cargo metadata` prints, of what is read here.
+#[derive(Deserialize)]
+struct Printed {
+    packages: Vec<Package>,
+    workspace_members: Vec<String>,
+    workspace_root: String,
+}
+
+#[derive(Deserialize)]
+struct Package {
+    id: String,
+    manifest_path: String,
+    dependencies: Vec<Dependency>,
+    targets: Vec<Target>,
+}
+
+/// A dependency as the manifest declares it.
+#[derive(Deserialize)]
+struct Dependency {
+    /// The package's own name.
+    name: String,
+    /// The key the manifest writes it under, where that is not its name.
+    rename: Option<String>,
+    /// Where it is, where it is found by path.
+    path: Option<String>,
+}
+
+/// A target of a package: what cargo builds of it.
+#[derive(Deserialize)]
+pub(super) struct Target {
+    pub(super) name: String,
+    pub(super) kind: Vec<String>,
+    pub(super) crate_types: Vec<String>,
+    #[serde(rename = "required-features")]
+    pub(super) required_features: Option<Vec<String>>,
+}
+
+/// A dependency of the package found by path, as cargo says it.
+pub(super) struct ByPath {
+    /// Its directory, in the repository.
+    at: String,
+    /// The package's name.
+    pub(super) name: String,
+    /// The key the manifest writes it under.
+    pub(super) key: String,
+}
+
+/// What cargo says of a package.
+pub(super) struct Said {
+    /// The directory of its workspace's root, in the repository.
+    pub(super) workspace: String,
+    /// Whether the workspace has members besides the package.
+    pub(super) others: bool,
+    /// What it depends on by path, each once, in the order cargo says.
+    pub(super) by_path: Vec<ByPath>,
+    /// Its targets.
+    pub(super) targets: Vec<Target>,
+    /// The further evaluations of what it depends on by path that is no
+    /// member of its workspace (`asked_of`).
+    pub(super) further: Vec<Action>,
+    /// Whether every further evaluation has run.
+    pub(super) complete: bool,
+}
+
+/// An evaluation whose answer is not as cargo writes one.
+fn unread(manifest: &str, why: &str) -> Error {
+    Error::invalid(
+        "unread-evaluation",
+        manifest,
+        format!("what cargo metadata left could not be read: {why}"),
+        "Run `cargo metadata --no-deps` in the package, and fix what it says.",
+    )
+}
+
+/// A path cargo printed, as a path of the repository: beneath the one
+/// root every action runs at.
+fn within(repo: &Repository, manifest: &str, path: &str) -> Result<String, Error> {
+    let at_root = repo.root().trim_end_matches('/');
+    if path == at_root {
+        return Ok(String::new());
+    }
+    beneath(at_root, path).map(str::to_string).ok_or_else(|| {
+        unread(
+            manifest,
+            &format!("it names {path}, outside the repository"),
+        )
+    })
+}
+
+/// Reads what the package's evaluation left; none where it has not run.
+pub(super) fn read(
+    repo: &Repository,
+    root: &str,
+    evaluations: &[Evaluation],
+) -> Result<Option<Said>, Error> {
+    let manifest = join(root, "Cargo.toml");
+    let Some(evaluation) = evaluations
+        .iter()
+        .find(|evaluation| evaluation.root == root && evaluation.action == EVALUATION)
+    else {
+        return Ok(None);
+    };
+    let printed: Printed = serde_json::from_slice(&evaluation.content)
+        .map_err(|error| unread(&manifest, &error.to_string()))?;
+    let workspace = within(repo, &manifest, &printed.workspace_root)?;
+    // The directory of every member, and the package's own.
+    let mut members = Vec::new();
+    let mut own = None;
+    for package in printed.packages {
+        let at = within(repo, &manifest, &package.manifest_path)?;
+        let Some(directory) = at.strip_suffix("Cargo.toml") else {
+            return Err(unread(
+                &manifest,
+                "it names a manifest that is no Cargo.toml",
+            ));
+        };
+        members.push(directory.trim_end_matches('/').to_string());
+        if at == manifest {
+            own = Some(package);
+        }
+    }
+    let Some(own) = own else {
+        return Err(unread(&manifest, "it names no package of this manifest"));
+    };
+    let others = printed
+        .workspace_members
+        .iter()
+        .any(|member| *member != own.id);
+    let mut by_path: Vec<ByPath> = Vec::new();
+    for dependency in own.dependencies {
+        let Some(path) = dependency.path else {
+            continue;
+        };
+        let at = within(repo, &manifest, &path).map_err(|_| {
+            Error::invalid(
+                "dependency-outside-repository",
+                &manifest,
+                format!(
+                    "the package depends on {} by a path outside the repository, {path}, which no action is given",
+                    dependency.name
+                ),
+                "Keep what a package depends on by path within its repository.",
+            )
+        })?;
+        if let Some(previous) = by_path.iter().find(|each| each.name == dependency.name) {
+            if previous.at != at {
+                return Err(Error::not_served(
+                    "ambiguous-path-dependency",
+                    format!(
+                        "two path dependencies named {} point to {} and {}; Frontseat identifies Cargo packages in one repository by crate name",
+                        dependency.name, previous.at, at
+                    ),
+                )
+                .at(&manifest)
+                .help("Use a single path for that crate, or distinct package names for the two paths."));
+            }
+            continue;
+        }
+        by_path.push(ByPath {
+            at,
+            key: dependency.rename.unwrap_or_else(|| dependency.name.clone()),
+            name: dependency.name,
+        });
+    }
+    let mut further = Vec::new();
+    let mut complete = true;
+    for dependency in &by_path {
+        if members.contains(&dependency.at) {
+            continue;
+        }
+        let action = asked_of(root, &dependency.name, &dependency.at)?;
+        if !evaluations
+            .iter()
+            .any(|evaluation| evaluation.root == root && evaluation.action == action.name)
+        {
+            complete = false;
+        }
+        further.push(action);
+    }
+    Ok(Some(Said {
+        workspace,
+        others,
+        by_path,
+        targets: own.targets,
+        further,
+        complete,
+    }))
+}

@@ -6,7 +6,8 @@ use crate::{Action, Analysis, Coordinate, Handoff, Origin, Project, Requirement}
 
 /// What a framework's plugin finds at `root`: one project of its `kind`,
 /// named `name`, whose manifest is `manifest`, requiring `installation`,
-/// which no lock gives a version, and whose one action is `test`, always
+/// which no lock gives a version, and whose one action Analyze declares
+/// is `test` (or the evaluation its test is planned from), always
 /// arranged so that the plugin holds what it is handed to the install.
 /// The host requires a requirement to say the line it is said on; no
 /// line of the manifest says it, and it is said of the file, from 1.

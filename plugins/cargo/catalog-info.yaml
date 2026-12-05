@@ -14,3 +14,8 @@ spec:
   # than one plugin with a service would be refused.
   providesApis: [api:plugin-api]
   dependsOn: [component:plugin-sdk, component:plugin-test]
+  frontseat:
+    # Its tests plan a package from what cargo itself says of it
+    # (`cargo metadata`, a_package_is_a_project_requiring_what_it_depends_on_by_path).
+    test:
+      tools: [rust]

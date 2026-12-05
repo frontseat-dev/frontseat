@@ -6,11 +6,14 @@ import (
 
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost/conformance"
+	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
 	"github.com/frontseat-dev/frontseat/testsupport/testbudget"
+	"github.com/frontseat-dev/frontseat/testsupport/testmodule"
 )
 
-// typescriptPackage is a package that compiles its TypeScript with tsc.
-const typescriptPackage = `{"name":"web","scripts":{"build":"tsc --build"},"devDependencies":{"typescript":"7.0.2"}}`
+// typescriptPackage is a package of TypeScript, whose build script no
+// plugin reads.
+const typescriptPackage = `{"name":"web","scripts":{"build":"tsc -p other.json"},"devDependencies":{"typescript":"7.0.2"}}`
 
 // typescriptSource is a package whose tsconfig.json extends a base above
 // it, which names where tsc writes.
@@ -22,30 +25,48 @@ func typescriptSource() files {
 	}
 }
 
-func typescriptFixture() conformance.Fixture {
-	return installedFixture("typescript", "typescript-project", typescriptSource(),
+// typescriptProjects is the plugin's option, as the host gives it where
+// nothing sets it: tsconfig.json.
+func typescriptProjects() *typev1.OptionValue {
+	return &typev1.OptionValue{Value: &typev1.OptionValue_StringListValue{StringListValue: &typev1.OptionValue_StringList{Values: []string{"tsconfig.json"}}}}
+}
+
+func typescriptFixture(t *testing.T) conformance.Fixture {
+	t.Helper()
+	show, err := testmodule.Read("plugins/typescript/src/plugin/evaluate.mjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture := installedFixture("typescript", "typescript-project", typescriptSource(),
 		files{"app/package.json": `{"name":"library"}`, "app/tsconfig.json": `{}`},
-		files{"app/package.json": typescriptPackage, "app/tsconfig.json": `{"compilerOptions": {outDir: "dist"}}`},
+		files{"app/package.json": `{"name":" ","devDependencies":{"typescript":"7.0.2"}}`, "app/tsconfig.json": `{}`},
 		[]conformance.Observation{
 			{Import: "read", Argument: "app/package.json", Found: true},
 			{Import: "read", Argument: "app/tsconfig.json", Found: true},
-			{Import: "read", Argument: "tsconfig.base.json", Found: true},
 		},
-		asBuild(observedAction("compile", "npm", "run", "build", "--"), &pluginv1.Output{Path: "dist/", Optional: true}))
+		asEvaluation(observedAction("evaluate", "node", "--input-type=module", "-e", string(show), ".frontseat-typescript.json", "tsconfig.json"), ".frontseat-typescript.json"))
+	fixture.Description.Options = []*pluginv1.OptionDeclaration{{Name: "projects", Default: typescriptProjects(), EntitySettable: true}}
+	options := map[string]*typev1.OptionValue{"projects": typescriptProjects()}
+	fixture.Analyze.Context.Options = options
+	fixture.Arrange.Context.Options = options
+	fixture.InvalidArrange.Context.Options = options
+	return fixture
 }
 
 func BenchmarkTypescriptAnalyze(b *testing.B) {
 	plugin := conformance.Plugin(b, "typescript")
-	request := &pluginv1.AnalyzeRequest{Roots: []string{"app"}, Context: installedContext()}
+	context := installedContext()
+	context.Options = map[string]*typev1.OptionValue{"projects": typescriptProjects()}
+	request := &pluginv1.AnalyzeRequest{Roots: []string{"app"}, Context: context}
 	benchmarkAnalysis(b, plugin, "typescript", typescriptSource(), request)
 }
 
 // `go test -run '^$' -bench '^BenchmarkTypescriptAnalyze$' -benchmem
-// -count=3 ./pluginhost` (in build/engine) measured 107–113 us and 550
-// allocations on 2026-12-01: package.json read for what it depends on
-// and then whole, a tsconfig.json and the base it extends read, the
-// build information looked for, and one observed action held by the
-// host.
+// -count=3 ./pluginhost` (in build/engine, FRONTSEAT_TEST_ARTIFACTS from
+// prepare-modules) measured 162–205 us, on a shared machine, and 486
+// allocations on 2026-12-04: package.json read for what it depends on and
+// then whole, tsconfig.json looked for, and one observed evaluation held
+// by the host.
 func TestBudgetOfTypescriptAnalysis(t *testing.T) {
 	testbudget.Hold(t, testbudget.Budget{Time: 1500 * time.Microsecond, Allocs: 580}, BenchmarkTypescriptAnalyze)
 }

@@ -11,16 +11,21 @@ plugins:
   jest: {}
 ```
 
-Declare Jest as a direct dependency in a standalone package, with
-`"scripts": {"test": "jest"}`. Keep options in native Jest configuration.
-The inferred `//web:jest.test` action runs `npm run test -- --ci` with the
-package source and installed dependencies. Native script variables and
-installed commands on `PATH` remain available.
+Declare Jest as a direct dependency in a standalone package. Keep options
+in native Jest configuration. The inferred `//web:jest.test` action runs
+Jest itself, from the package's own installation (`jest --ci --json
+--outputFile=.frontseat-jest.json --passWithNoTests`), with the package
+source and installed dependencies. The package's scripts are neither run
+nor read: not its test script, nor the `pretest` and `posttest` hooks
+around it; what a script or a hook would set up, the build gives the test
+(the services of its Component, its environment).
 
 Jest owns discovery, configuration, setup/teardown, workers and retries.
-JavaScript executes only on the worker. Native output and exit status
-determine the result; reports are not normalized. Empty selections retain
-Jest's native behavior. Source and configuration changes invalidate the piece.
+JavaScript executes only on the worker. Jest's exit status says whether
+the tests that ran passed; whether tests ran is what Jest's own JSON
+report says: a run whose report says it did not finish fails though it
+ended 0, and an empty selection, which Jest passes as it is told, is
+idle, not passed. Source and configuration changes invalidate the piece.
 
 The installation must belong to this package's own repository and root.
 A missing package-manager plugin or a provider from elsewhere is refused.
@@ -28,14 +33,12 @@ Services come from the owning Component's Resource dependencies and consumed
 APIs through the same runtime mechanism as other tests.
 
 The plugin takes no option: a suite is one piece, never cut into shards. A
-package that depends on Jest directly is a suite. A test script other
-than `jest`, or none, refuses the package's test alone, `UNIMPLEMENTED`
-by name (`test-script-not-served`): the rest of a build runs. It refuses
+package that depends on Jest directly is a suite, whatever its scripts
+say. It refuses
 a `package.json` whose name is white space alone (`invalid-json`); a
 package that says no name, or an empty one, is named by its directory,
 as the npm plugin names it. Valid and not run yet, and refused
-`UNIMPLEMENTED` by name: pretest/posttest hooks (`test-hooks-not-served`),
-npm workspaces (`workspaces-not-served`) and a `packageManager` that names
+`UNIMPLEMENTED` by name: npm workspaces (`workspaces-not-served`) and a `packageManager` that names
 another manager than npm (`package-manager-not-served`); one that names
 npm is npm's. pnpm, Yarn, JUnit and Playwright adapters and smaller Jest
 pieces remain unimplemented.

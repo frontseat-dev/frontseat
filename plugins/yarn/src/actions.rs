@@ -35,6 +35,21 @@ fn yarn(arguments: &[&str]) -> Command {
     )
 }
 
+/// Yarn can normalize each manifest even during an immutable install
+/// with its build step skipped. Replace the read-only CAS entries with
+/// writable files in this action's directory, without changing the
+/// package paths that Yarn and its dependencies see.
+fn writable_manifests(mut command: Command, manifests: &[String]) -> Command {
+    command.arguments = ["node", "-e", include_str!("writable-manifests.cjs")]
+        .into_iter()
+        .map(String::from)
+        .chain([manifests.len().to_string()])
+        .chain(manifests.iter().cloned())
+        .chain(command.arguments)
+        .collect();
+    command
+}
+
 /// What the install leaves: the root's `node_modules` and each
 /// workspace's, where Yarn keeps what it could not hoist, each optional.
 pub(super) fn installed(install: &Install) -> Vec<String> {
@@ -59,12 +74,23 @@ pub(super) fn of(install: &Install) -> Vec<Action> {
         .chain(install.manifests.iter().cloned())
         .map(Input::source)
         .collect();
+    let manifests: Vec<String> = std::iter::once("package.json".into())
+        .chain(
+            install
+                .workspaces
+                .iter()
+                .map(|workspace| join(workspace, "package.json")),
+        )
+        .collect();
     // Yarn fetches every package the lock names into its cache, checking
     // each against the lock's checksum, and builds nothing: no
     // dependency's code runs with a network. Only the cache is kept.
     let fetch = Action::new(
         FETCH,
-        yarn(&["install", "--immutable", "--mode=skip-build"]),
+        writable_manifests(
+            yarn(&["install", "--immutable", "--mode=skip-build"]),
+            &manifests,
+        ),
     )
     .tool("node")
     .tool("yarn")
@@ -81,7 +107,7 @@ pub(super) fn of(install: &Install) -> Vec<Action> {
         yarn(&["install", "--immutable", "--immutable-cache"]).env("YARN_ENABLE_NETWORK", "false"),
     );
     let install = frontseat_plugin::javascript::install_action(
-        offline,
+        writable_manifests(offline, &manifests),
         &["node", "yarn"],
         read,
         installed(install),

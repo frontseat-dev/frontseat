@@ -52,9 +52,10 @@ version = "0.1.0"
 source = { editable = "packages/lib" }
 `
 
-// uvLaunch is how the install starts uv: the pinned Python copies the
-// cache the fetch kept, each file writable, and runs uv over the copy.
-const uvLaunch = `import os, shutil, sys, tempfile
+// uvLaunch copies the fetch cache and syncs in a relocatable virtual
+// environment. The interpreter link is relative to the staged Python.
+const uvLaunch = `import os, shutil, subprocess, sys, tempfile
+from pathlib import Path
 def copied(source, target):
     shutil.copy2(source, target)
     os.chmod(target, os.stat(target).st_mode | 0o200)
@@ -62,7 +63,17 @@ cache = os.path.expanduser("~/.cache/uv")
 copy = os.path.join(tempfile.mkdtemp(), "uv")
 if os.path.isdir(cache):
     shutil.copytree(cache, copy, symlinks=True, copy_function=copied)
-os.execvp(sys.argv[1], sys.argv[1:] + ["--cache-dir", copy])
+subprocess.run(["uv", "venv", "--relocatable", "--python", "python", "--no-python-downloads", "--offline", "--cache-dir", copy, ".venv"], check=True)
+subprocess.run(sys.argv[1:] + ["--cache-dir", copy], check=True)
+# uv makes the scripts relocatable. The staged interpreter moves with
+# the action root too, so keep its path relative to the environment.
+python = Path(".venv/bin/python")
+target = python.resolve(strict=True)
+python.unlink()
+python.symlink_to(os.path.relpath(target, python.parent))
+# With no fixed base home CPython follows the interpreter symlink.
+config = Path(".venv/pyvenv.cfg")
+config.write_text("".join(line for line in config.read_text().splitlines(keepends=True) if not line.startswith("home = ")))
 `
 
 // uvCompile is how the resolve starts uv pip compile: the pinned Python
@@ -134,7 +145,7 @@ func uvFixture() conformance.Fixture {
 	// Offline, uv is started by the pinned Python, which copies the
 	// handed cache into the action's own temporary directory, and builds
 	// the workspace's projects into wheels.
-	install := &pluginv1.Command{Arguments: append(append([]string{"python", "-c", uvLaunch}, sync...), "--offline", "--no-editable")}
+	install := &pluginv1.Command{Arguments: append(append([]string{"python", "-I", "-S", "-c", uvLaunch}, sync...), "--offline", "--no-editable", "--link-mode", "hardlink")}
 	settings := []*pluginv1.Input{pluginhost.SourceInput("pyproject.toml"), pluginhost.SourceInput("uv.lock"), pluginhost.SourceInput(".python-version")}
 	fetched := append(append([]*pluginv1.Input{}, settings...), pluginhost.SourceInput("packages/lib/pyproject.toml"), pluginhosttest.OutputInput("fetch/build"))
 	installed := append(append([]*pluginv1.Input{}, settings...), pluginhost.SourceInput("packages/lib/**"), pluginhosttest.OutputInput("fetch/packages"))
