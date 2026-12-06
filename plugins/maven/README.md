@@ -46,7 +46,7 @@ A project is of the reactor whose POMs reach it: the nearest POM above
 that lists it, or an aggregator beside it (`<module>../core</module>`)
 that a POM above lists.
 
-Every project declares `fetch/mojo-io@0.3.0`, a shared fetch of mojo-io's
+Every project declares `fetch/mojo-io@0.4.0`, a shared fetch of mojo-io's
 release archive by its URL and sha256, through the grid's asset service.
 
 Planned, a project declares:
@@ -55,8 +55,9 @@ Planned, a project declares:
   -pl <groupId:artifactId> -am -Dmojoio.only=<groupId:artifactId>` and
   the mojos, as the description says each is run. Maven puts the
   projects it needs in the reactor, and mojo-io runs this project's
-  mojos alone, the others' state replayed from what their compiles
-  left, which it is handed. It leaves the project's build directory.
+  mojos alone. Each upstream supplies the output of the stage Maven
+  requires. A reactor parent that generates files supplies them to
+  its children. The action keeps the project's build directory.
 - `compile/package`, where a task of another project of the reactor
   needs what its package task leaves, as a bundle of a Tycho reactor
   needs the bundles it requires, and a module needs another's test-jar:
@@ -79,12 +80,14 @@ Planned, a project declares:
   what packages and verifies is run. It is no test, and none is said to
   have passed.
 
-It provides its coordinate (`maven:groupId:artifactId`), with what its
-compile, or its package, left; the reactor's root provides what its fetch
-left too (`maven-reactor:<its POM>`). It requires the reactor's fetch, at
-the line that lists it, every project Maven puts before it, at the line
-of its POM that names it, and each artifact its dependencies resolve to,
-from outside, at its version.
+The Maven coordinate (`maven:groupId:artifactId`) supplies compiled
+output when available. A reactor task that needs a packaged or verified
+artifact selects that stage through `maven-task:groupId:artifactId:package`
+or `maven-task:groupId:artifactId:verify`. A compile-only consumer can
+therefore reuse its build when another consumer needs verification.
+The reactor root supplies its fetched repository through
+`maven-reactor:<its POM>`. Frontseat records external dependencies at the
+versions Maven resolved and records where the reactor requirements came from.
 
 ## Tycho
 
@@ -208,8 +211,6 @@ nothing.
 - What a mojo resolves when it runs, beyond the test providers and the
   annotation processors: it fails offline, naming it.
 - Publishing Maven coordinates with `install` or `deploy`, and assembling a Tycho product.
-- A test that writes to `java.io.tmpdir` in the JVM Surefire forks,
-  `/tmp`, which an action may not write.
 - A Tycho reactor of pomless bundles (above, `module-without-a-pom`).
 - Each reactor's fetch downloads what its build reads: two reactors that
   read one artifact fetch it twice.
