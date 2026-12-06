@@ -4,6 +4,7 @@
 package testgrid
 
 import (
+	"fmt"
 	"net"
 	"os"
 	"strconv"
@@ -89,6 +90,21 @@ func Confined(t testing.TB) []string {
 	return []string{confiner, spec, "."}
 }
 
+// Beside is the address of the asset service beside the grid at grid:
+// the same host, at the grid's port and the distance the local stack's
+// ports are apart (ports.Assets above ports.Grid).
+func Beside(grid string) (string, error) {
+	host, port, err := net.SplitHostPort(grid)
+	if err != nil {
+		return "", fmt.Errorf("the grid's address %q is no host and port: %w", grid, err)
+	}
+	number, err := strconv.ParseUint(port, 10, 16)
+	if err != nil || number+uint64(ports.Assets-ports.Grid) > 65535 {
+		return "", fmt.Errorf("the grid's address %q has no port an asset service can be beside", grid)
+	}
+	return net.JoinHostPort(host, strconv.FormatUint(number+uint64(ports.Assets-ports.Grid), 10)), nil
+}
+
 // InSandbox returns what a supervisor in a sandbox on this machine is
 // told of the grid: its address as a container reaches it, its asset service
 // and its workers' platform. It skips the test where no grid answers.
@@ -106,12 +122,21 @@ func InSandbox(t testing.TB) local.Grid {
 }
 
 // Assets returns the asset service's address, where the local stack
-// serves the Remote Asset API, and skips the test where none answers
-// there, or fails it where the gate runs against the stack.
+// serves the Remote Asset API: beside the grid Address answers, on the
+// same host, as far above the grid's port as the stack's own are apart
+// (Beside). It skips the test where none answers there, or fails it
+// where the gate runs against the stack.
 func Assets(t testing.TB) string {
 	t.Helper()
 	testrequired.Stack(t)
-	address := net.JoinHostPort("localhost", strconv.Itoa(ports.Assets))
+	grid := net.JoinHostPort("localhost", strconv.Itoa(ports.Grid))
+	if given := os.Getenv(Variable); given != "" {
+		grid = given
+	}
+	address, err := Beside(grid)
+	if err != nil {
+		t.Fatal(err)
+	}
 	conn, err := net.DialTimeout("tcp", address, time.Second)
 	if err != nil {
 		testrequired.Missing(t, "no asset service answers at %s; start the stack with: mise start", address)

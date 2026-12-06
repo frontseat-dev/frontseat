@@ -1,0 +1,267 @@
+package build_test
+
+import (
+	"strings"
+	"testing"
+
+	. "github.com/onsi/gomega"
+
+	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
+)
+
+// A directory that holds a pom.xml is a Maven project, planned from what
+// Maven says of its reactor on the grid: Maven, run online over the
+// reactor's POMs alone, fetches all the reactor's build reads, then
+// describes the reactor offline (mojo-io's graph), and each module is
+// compiled and tested as mojo-io runs a task, observed and given the
+// whole repository, so that whatever Maven reads is what keeps it. They
+// run one after another: a reactor's fetch is the same action in each, and
+// the grid answers the later ones from what the first left.
+
+const (
+	mavenFetch      = "//:maven.fetch/maven"
+	mavenLibCompile = "//lib:maven.compile"
+	mavenLibTest    = "//lib:maven.test"
+	mavenAppTest    = "//app:maven.test"
+)
+
+// Maven projects / What a reactor's build reads is fetched from Maven Central by Maven itself, using the fetch sandbox’s trusted authorities.
+func TestWhatAMavenReactorsBuildReadsIsFetchedFromMavenCentralByMavenItself(t *testing.T) {
+	spec := newScenario(t)
+	workspace := spec.mavenWorkspace("maven")
+	built := workspace.build(of(mavenLibCompile)).succeeded()
+	// A JDK trusts its own authorities alone: the fetch is answered by
+	// Maven Central through the fetch sandbox's inspected TLS route.
+	spec.Expect(built.outcomeOf(mavenFetch)).To(Equal("passed"), built.diagnostics())
+	spec.Expect(built.outcomeOf(mavenLibCompile)).To(Equal("passed"), built.diagnostics())
+}
+
+// Maven projects / A module is tested on the grid against the module it depends on, and fails where that module makes its test fail.
+func TestAMavenModuleIsTestedOnTheGridAgainstTheModuleItDependsOn(t *testing.T) {
+	spec := newScenario(t)
+	workspace := spec.mavenWorkspace("maven")
+
+	tested := workspace.build(testsOnly()).succeeded()
+	spec.Expect(tested.outcomeOf(mavenAppTest)).To(Equal("passed"), tested.diagnostics())
+	spec.Expect(tested.outcomeOf(mavenLibTest)).To(Equal("passed"), tested.diagnostics())
+	spec.Expect(tested.printed(mavenAppTest)).To(ContainSubstring("Tests run: 1, Failures: 0"))
+	// The module requires the one it depends on, as Maven resolved it.
+	spec.Expect(workspace.requires("/app")).To(ContainElement(Requirement{
+		what:       "maven:com.example.frontseat:lib",
+		saidAt:     "app/pom.xml:13",
+		providedBy: "lib",
+	}))
+
+	// The control: the library changed to greet otherwise, the module
+	// that depends on it fails its test, as Maven would fail it.
+	workspace.write("lib/src/main/java/com/example/lib/Greeting.java", strings.Replace(workspace.file("lib/src/main/java/com/example/lib/Greeting.java"), "\"Hello, \"", "\"Goodbye, \"", 1))
+	failed := workspace.build(testsOnly())
+	spec.Expect(failed.outcomeOf(mavenAppTest)).To(Equal("failed"), failed.diagnostics())
+}
+
+// Maven projects / What Maven reads, and nothing else, keeps an action: an unrelated file changed runs nothing again, and the library changed runs its dependent's tests again.
+func TestWhatMavenReadsKeepsAMavenActionAndNothingElseDoes(t *testing.T) {
+	spec := newScenario(t)
+	workspace := spec.mavenWorkspace("maven")
+	first := workspace.build(testsOnly()).succeeded()
+	spec.Expect(first.outcomeOf(mavenAppTest)).To(Equal("passed"), first.diagnostics())
+
+	// A file no tool reads, changed, runs nothing again.
+	workspace.write("docs/notes.md", "# Notes\n\nRead by no part of the reactor: "+nonce(spec)+".\n")
+	spec.Expect(workspace.build(testsOnly()).succeeded().ranOnAWorker()).To(BeZero())
+
+	// The control: the library changed, by a word no build saw, it is
+	// compiled again and the test of the module that depends on it runs
+	// again, and passes.
+	workspace.write("lib/src/main/java/com/example/lib/Greeting.java", strings.Replace(workspace.file("lib/src/main/java/com/example/lib/Greeting.java"), "    private Greeting() {}", "    private Greeting() {}\n\n    public static String word() {\n        return \""+nonce(spec)+"\";\n    }", 1))
+	changed := workspace.build(testsOnly()).succeeded()
+	spec.Expect(changed.cameFrom(mavenLibCompile)).To(Equal("executed"), changed.diagnostics())
+	spec.Expect(changed.cameFrom(mavenAppTest)).To(Equal("executed"), changed.diagnostics())
+	spec.Expect(changed.outcomeOf(mavenAppTest)).To(Equal("passed"), changed.diagnostics())
+}
+
+// Maven projects / A version that floats is refused by name when the reactor is fetched.
+func TestAVersionThatFloatsIsRefusedByNameWhenTheReactorIsFetched(t *testing.T) {
+	spec := newScenario(t)
+	workspace := spec.mavenWorkspace("maven")
+	// A range resolves to whatever Maven Central holds when it is asked:
+	// no fetch can hold it. The control is every other Maven spec, whose
+	// versions are exact.
+	workspace.write("app/pom.xml", strings.Replace(workspace.file("app/pom.xml"), "  <dependencies>\n", "  <dependencies>\n    <dependency>\n      <groupId>org.apiguardian</groupId>\n      <artifactId>apiguardian-api</artifactId>\n      <version>[1.1,1.2)</version>\n    </dependency>\n", 1))
+	// The fetch fails as the reactor is planned, so nothing is built, and
+	// the build says what it refused.
+	refused := workspace.build(testsOnly())
+	spec.Expect(refused.outcome()).NotTo(Equal("SUCCESS"), refused.diagnostics())
+	spec.Expect(refused.says()).To(ContainSubstring(mavenFetch))
+	spec.Expect(refused.says()).To(ContainSubstring("[mojo-io] REFUSED floating-version: org.apiguardian:apiguardian-api:[1.1,1.2)"))
+}
+
+// Maven projects / Tests Maven is configured to skip are not run, and the module's other tests are.
+func TestTestsMavenIsConfiguredToSkipAreNotRun(t *testing.T) {
+	spec := newScenario(t)
+	workspace := spec.mavenWorkspace("maven")
+	workspace.write("lib/pom.xml", strings.Replace(workspace.file("lib/pom.xml"), "  <artifactId>lib</artifactId>\n", "  <artifactId>lib</artifactId>\n  <properties>\n    <skipTests>true</skipTests>\n  </properties>\n", 1))
+	tested := workspace.build(testsOnly()).succeeded()
+	spec.Expect(tested.actions()).NotTo(ContainElement(mavenLibTest), tested.diagnostics())
+	// The control: the module that does not skip its tests runs them.
+	spec.Expect(tested.outcomeOf(mavenAppTest)).To(Equal("passed"), tested.diagnostics())
+}
+
+// mavenPlugins writes a build of the plugins given into a POM, after its
+// dependencies, as a project that configures its plugins writes it.
+func mavenPlugins(pom string, plugins ...string) string {
+	return strings.Replace(pom, "</dependencies>\n", "</dependencies>\n  <build>\n    <plugins>\n"+strings.Join(plugins, "")+"    </plugins>\n  </build>\n", 1)
+}
+
+// Maven projects / A reactor whose tests a Surefire of any version runs is tested, the providers it picks fetched as it picks them.
+func TestAReactorTestedByASurefireOfAnyVersionIsTested(t *testing.T) {
+	spec := newScenario(t)
+	workspace := spec.mavenWorkspace("maven")
+	// Surefire 3.6.0 runs JUnit 3 by no provider of its own, as earlier
+	// versions did: what it runs the tests with is what it says.
+	workspace.write("pom.xml", strings.Replace(workspace.file("pom.xml"), "  <dependencyManagement>\n", "  <build>\n    <pluginManagement>\n      <plugins>\n        <plugin>\n          <groupId>org.apache.maven.plugins</groupId>\n          <artifactId>maven-surefire-plugin</artifactId>\n          <version>3.6.0</version>\n        </plugin>\n      </plugins>\n    </pluginManagement>\n  </build>\n  <dependencyManagement>\n", 1))
+	tested := workspace.build(testsOnly()).succeeded()
+	spec.Expect(tested.outcomeOf(mavenAppTest)).To(Equal("passed"), tested.diagnostics())
+	spec.Expect(tested.printed(mavenAppTest)).To(ContainSubstring("Tests run: 1, Failures: 0"))
+}
+
+// Maven projects / What Maven verifies after a module's tests is run with them, and fails them where it fails.
+func TestWhatMavenVerifiesAfterAModulesTestsIsRunWithThem(t *testing.T) {
+	spec := newScenario(t)
+	workspace := spec.mavenWorkspace("maven")
+	// A check bound to verify: no file named forbidden.txt beside the
+	// module's POM.
+	workspace.write("lib/pom.xml", mavenPlugins(workspace.file("lib/pom.xml"), "      <plugin>\n        <groupId>org.apache.maven.plugins</groupId>\n        <artifactId>maven-enforcer-plugin</artifactId>\n        <version>3.5.0</version>\n        <executions>\n          <execution>\n            <id>no-forbidden-file</id>\n            <phase>verify</phase>\n            <goals>\n              <goal>enforce</goal>\n            </goals>\n            <configuration>\n              <rules>\n                <requireFilesDontExist>\n                  <files>\n                    <file>${project.basedir}/forbidden.txt</file>\n                  </files>\n                </requireFilesDontExist>\n              </rules>\n            </configuration>\n          </execution>\n        </executions>\n      </plugin>\n"))
+	tested := workspace.build(testsOnly()).succeeded()
+	spec.Expect(tested.outcomeOf(mavenLibTest)).To(Equal("passed"), tested.diagnostics())
+
+	// The control: the file the check forbids is there, and the module's
+	// tests fail as `mvn verify` fails.
+	workspace.write("lib/forbidden.txt", "forbidden")
+	failed := workspace.build(testsOnly())
+	spec.Expect(failed.outcomeOf(mavenLibTest)).To(Equal("failed"), failed.diagnostics())
+	spec.Expect(failed.printed(mavenLibTest)).To(ContainSubstring("forbidden.txt"))
+}
+
+// Maven projects / A module that depends on another's test-jar is tested against what that module's package made.
+func TestAModuleThatDependsOnAnothersTestJarIsTestedAgainstIt(t *testing.T) {
+	spec := newScenario(t)
+	workspace := spec.mavenWorkspace("maven")
+	workspace.write("lib/pom.xml", mavenPlugins(workspace.file("lib/pom.xml"), "      <plugin>\n        <groupId>org.apache.maven.plugins</groupId>\n        <artifactId>maven-jar-plugin</artifactId>\n        <version>3.4.1</version>\n        <executions>\n          <execution>\n            <goals>\n              <goal>test-jar</goal>\n            </goals>\n          </execution>\n        </executions>\n      </plugin>\n"))
+	workspace.write("lib/src/test/java/com/example/lib/Greetings.java", "package com.example.lib;\n\npublic final class Greetings {\n    private Greetings() {}\n\n    public static String expected(String name) {\n        return \"Hello, \" + name + \"!\";\n    }\n}")
+	workspace.write("app/pom.xml", strings.Replace(workspace.file("app/pom.xml"), "    <dependency>\n      <groupId>org.junit.jupiter</groupId>", "    <dependency>\n      <groupId>com.example.frontseat</groupId>\n      <artifactId>lib</artifactId>\n      <version>${project.version}</version>\n      <type>test-jar</type>\n      <scope>test</scope>\n    </dependency>\n    <dependency>\n      <groupId>org.junit.jupiter</groupId>", 1))
+	workspace.write("app/src/test/java/com/example/app/AppTest.java", strings.Replace(workspace.file("app/src/test/java/com/example/app/AppTest.java"), "assertEquals(\"Hello, app!\", App.greeting());", "assertEquals(com.example.lib.Greetings.expected(\"app\"), App.greeting());", 1))
+	tested := workspace.build(testsOnly()).succeeded()
+	spec.Expect(tested.outcomeOf(mavenAppTest)).To(Equal("passed"), tested.diagnostics())
+	spec.Expect(tested.printed(mavenAppTest)).To(ContainSubstring("Tests run: 1, Failures: 0"))
+
+	// The control: the test-jar's helper changed to expect otherwise, the
+	// module that depends on it fails its test.
+	workspace.write("lib/src/test/java/com/example/lib/Greetings.java", strings.Replace(workspace.file("lib/src/test/java/com/example/lib/Greetings.java"), "\"Hello, \"", "\"Goodbye, \"", 1))
+	failed := workspace.build(testsOnly())
+	spec.Expect(failed.outcomeOf(mavenAppTest)).To(Equal("failed"), failed.diagnostics())
+}
+
+// Maven projects / A parent POM that is no module of the reactor is fetched with the reactor that inherits it.
+func TestAParentThatIsNoModuleIsFetchedWithTheReactorThatInheritsIt(t *testing.T) {
+	spec := newScenario(t)
+	workspace := spec.mavenWorkspace("maven")
+	// lib inherits a parent of its own, beside it, which no <module> names.
+	workspace.write("build-parent/pom.xml", "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n  <parent>\n    <groupId>com.example.frontseat</groupId>\n    <artifactId>parent</artifactId>\n    <version>1.0.0</version>\n  </parent>\n  <artifactId>build-parent</artifactId>\n  <packaging>pom</packaging>\n</project>")
+	workspace.write("lib/pom.xml", strings.Replace(workspace.file("lib/pom.xml"), "    <artifactId>parent</artifactId>\n    <version>1.0.0</version>\n", "    <artifactId>build-parent</artifactId>\n    <version>1.0.0</version>\n    <relativePath>../build-parent</relativePath>\n", 1))
+	tested := workspace.build(testsOnly()).succeeded()
+	spec.Expect(tested.outcomeOf(mavenLibTest)).To(Equal("passed"), tested.diagnostics())
+	spec.Expect(tested.outcomeOf(mavenAppTest)).To(Equal("passed"), tested.diagnostics())
+}
+
+// Maven projects / A module an aggregator beside it lists is of that aggregator's reactor alone.
+func TestAModuleAnAggregatorBesideItListsIsOfThatReactorAlone(t *testing.T) {
+	spec := newScenario(t)
+	workspace := spec.mavenWorkspace("maven")
+	// The root lists an aggregator, which lists the modules beside it.
+	workspace.write("pom.xml", strings.Replace(workspace.file("pom.xml"), "    <module>lib</module>\n    <module>app</module>\n", "    <module>aggregate</module>\n", 1))
+	workspace.write("aggregate/pom.xml", "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n  <groupId>com.example.frontseat</groupId>\n  <artifactId>aggregate</artifactId>\n  <version>1.0.0</version>\n  <packaging>pom</packaging>\n  <modules>\n    <module>../lib</module>\n    <module>../app</module>\n  </modules>\n</project>")
+	tested := workspace.build(testsOnly()).succeeded()
+	spec.Expect(tested.outcomeOf(mavenAppTest)).To(Equal("passed"), tested.diagnostics())
+	// The module is fetched and described by the reactor's root alone.
+	spec.Expect(tested.actions()).To(ContainElement(mavenFetch))
+	spec.Expect(tested.actions()).NotTo(ContainElement("//lib:maven.fetch/maven"), tested.diagnostics())
+}
+
+// Maven projects / Tests Maven is configured to skip are compiled all the same, and a test that does not compile fails the build.
+func TestTestsMavenIsConfiguredToSkipAreCompiled(t *testing.T) {
+	spec := newScenario(t)
+	workspace := spec.mavenWorkspace("maven")
+	workspace.write("lib/pom.xml", strings.Replace(workspace.file("lib/pom.xml"), "  <artifactId>lib</artifactId>\n", "  <artifactId>lib</artifactId>\n  <properties>\n    <skipTests>true</skipTests>\n  </properties>\n", 1))
+	workspace.write("lib/src/test/java/com/example/lib/GreetingTest.java", strings.Replace(workspace.file("lib/src/test/java/com/example/lib/GreetingTest.java"), "Greeting.of(\"lib\")", "Greeting.unknown(\"lib\")", 1))
+	built := workspace.build()
+	spec.Expect(built.outcome()).NotTo(Equal("SUCCESS"), built.diagnostics())
+	spec.Expect(built.actions()).NotTo(ContainElement(mavenLibTest))
+
+	// The control: with maven.test.skip, Maven compiles no test either, and
+	// the build passes.
+	workspace.write("lib/pom.xml", strings.Replace(workspace.file("lib/pom.xml"), "<skipTests>true</skipTests>", "<maven.test.skip>true</maven.test.skip>", 1))
+	spec.Expect(workspace.build().succeeded().outcomeOf(mavenAppTest)).To(Equal("passed"))
+}
+
+// Maven reactors / A reactor with no test to run is tested with nothing found, and one test file gives it a test.
+func TestAReactorWithNoTestToRunEndsNoTestsFound(t *testing.T) {
+	spec := newScenario(t)
+	workspace := spec.mavenWorkspace("maven")
+	appTest := workspace.file("app/src/test/java/com/example/app/AppTest.java")
+	workspace.remove("lib/src/test/java/com/example/lib/GreetingTest.java")
+	workspace.remove("app/src/test/java/com/example/app/AppTest.java")
+	none := workspace.build(testsOnly())
+	for _, module := range []string{mavenAppTest, mavenLibTest} {
+		spec.Expect(none.outcomeOf(module)).To(Equal("idle"), none.diagnostics())
+	}
+	spec.Expect(none.outcome()).To(Equal("NO_TESTS_FOUND"), none.diagnostics())
+	spec.Expect(none.run.GetExitCode()).To(Equal(buildv1.ExitCode_EXIT_CODE_NO_TESTS_FOUND))
+
+	// The control: one test file, and the module that holds it is tested.
+	workspace.write("app/src/test/java/com/example/app/AppTest.java", appTest)
+	tested := workspace.build(testsOnly()).succeeded()
+	spec.Expect(tested.outcomeOf(mavenAppTest)).To(Equal("passed"), tested.diagnostics())
+	spec.Expect(tested.outcomeOf(mavenLibTest)).To(Equal("idle"), tested.diagnostics())
+}
+
+// Maven projects / A module's integration tests, run by Failsafe, fail its test where one fails, and pass it where they pass.
+func TestAModulesIntegrationTestsFailItsTestWhereOneFails(t *testing.T) {
+	spec := newScenario(t)
+	workspace := spec.mavenWorkspace("maven")
+	workspace.write("lib/pom.xml", mavenPlugins(workspace.file("lib/pom.xml"), "      <plugin>\n        <groupId>org.apache.maven.plugins</groupId>\n        <artifactId>maven-failsafe-plugin</artifactId>\n        <version>3.5.2</version>\n        <executions>\n          <execution>\n            <goals>\n              <goal>integration-test</goal>\n              <goal>verify</goal>\n            </goals>\n          </execution>\n        </executions>\n      </plugin>\n"))
+	const it = "lib/src/test/java/com/example/lib/GreetingIT.java"
+	workspace.write(it, "package com.example.lib;\n\nimport static org.junit.jupiter.api.Assertions.assertEquals;\n\nimport org.junit.jupiter.api.Test;\n\nclass GreetingIT {\n    @Test\n    void greetsWhoeverItIsGiven() {\n        assertEquals(\"Goodbye, it!\", Greeting.of(\"it\"));\n    }\n}")
+	failed := workspace.build(testsOnly())
+	spec.Expect(failed.outcomeOf(mavenLibTest)).To(Equal("failed"), failed.diagnostics())
+	spec.Expect(failed.printed(mavenLibTest)).To(ContainSubstring("GreetingIT"))
+
+	// The control: the integration test expects what the module does, and
+	// the module's test passes, its integration test run.
+	workspace.write(it, strings.Replace(workspace.file(it), "\"Goodbye, it!\"", "\"Hello, it!\"", 1))
+	tested := workspace.build(testsOnly()).succeeded()
+	spec.Expect(tested.outcomeOf(mavenLibTest)).To(Equal("passed"), tested.diagnostics())
+	spec.Expect(tested.printed(mavenLibTest)).To(ContainSubstring("Running com.example.lib.GreetingIT"))
+}
+
+// Maven projects / A module that depends on one whose main jar the Shade plugin replaces compiles and is tested against the shaded jar.
+func TestAModuleIsBuiltAgainstTheJarTheShadePluginMadeOfAnother(t *testing.T) {
+	spec := newScenario(t)
+	workspace := spec.mavenWorkspace("maven")
+	// lib shades apiguardian into its main jar, relocated: what app reads
+	// of it is in the shaded jar alone.
+	lib := strings.Replace(workspace.file("lib/pom.xml"), "  <dependencies>\n", "  <dependencies>\n    <dependency>\n      <groupId>org.apiguardian</groupId>\n      <artifactId>apiguardian-api</artifactId>\n      <version>1.1.2</version>\n    </dependency>\n", 1)
+	workspace.write("lib/pom.xml", mavenPlugins(lib, "      <plugin>\n        <groupId>org.apache.maven.plugins</groupId>\n        <artifactId>maven-shade-plugin</artifactId>\n        <version>3.6.0</version>\n        <executions>\n          <execution>\n            <phase>package</phase>\n            <goals>\n              <goal>shade</goal>\n            </goals>\n            <configuration>\n              <relocations>\n                <relocation>\n                  <pattern>org.apiguardian</pattern>\n                  <shadedPattern>shaded.org.apiguardian</shadedPattern>\n                </relocation>\n              </relocations>\n            </configuration>\n          </execution>\n        </executions>\n      </plugin>\n"))
+	workspace.write("app/pom.xml", strings.Replace(workspace.file("app/pom.xml"), "      <version>${project.version}</version>\n", "      <version>${project.version}</version>\n      <exclusions>\n        <exclusion>\n          <groupId>*</groupId>\n          <artifactId>*</artifactId>\n        </exclusion>\n      </exclusions>\n", 1))
+	workspace.write("app/src/main/java/com/example/app/App.java", strings.Replace(workspace.file("app/src/main/java/com/example/app/App.java"), "    public static String greeting() {", "    public static Class<?> shaded() {\n        return shaded.org.apiguardian.api.API.class;\n    }\n\n    public static String greeting() {", 1))
+	tested := workspace.build(testsOnly()).succeeded()
+	spec.Expect(tested.outcomeOf(mavenAppTest)).To(Equal("passed"), tested.diagnostics())
+	spec.Expect(tested.actions()).To(ContainElement("//lib:maven.compile/package"))
+
+	// When shade replaces the JAR at verify, app must compile against
+	// that later output to see the relocated class.
+	workspace.write("lib/pom.xml", strings.Replace(workspace.file("lib/pom.xml"), "<phase>package</phase>", "<phase>verify</phase>", 1))
+	late := workspace.build(testsOnly()).succeeded()
+	spec.Expect(late.outcomeOf(mavenAppTest)).To(Equal("passed"), late.diagnostics())
+	spec.Expect(late.needsOf("//app:maven.compile")).To(ContainElement(mavenLibTest))
+}

@@ -1,0 +1,554 @@
+//! What Maven said of a reactor, read where each of its projects is
+//! planned: mojo-io's graph (`mojo-io-task-graph`, version 1), which the
+//! reactor's evaluation left for every project it covers. Each names its
+//! projects by their paths beneath the reactor's root, and its files by
+//! `{projectRoot}` and `{workspaceRoot}`.
+use std::collections::BTreeMap;
+
+use frontseat_plugin::prelude::*;
+use frontseat_plugin::repository::{beneath, join};
+use serde::Deserialize;
+
+use crate::actions::{self, Task};
+use crate::reactor::{self, POM};
+
+/// The coordinate of a Maven project, of the workspace or from outside:
+/// `groupId:artifactId`.
+pub(crate) fn coordinate(id: &str) -> Coordinate {
+    Coordinate {
+        ecosystem: "maven".into(),
+        name: id.into(),
+    }
+}
+
+/// The coordinate of what a reactor's fetch left, which every project of
+/// the reactor reads: the reactor's root POM.
+pub(crate) fn reactor_coordinate(pom: &str) -> Coordinate {
+    Coordinate {
+        ecosystem: "maven-reactor".into(),
+        name: pom.into(),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct Graph {
+    format: String,
+    version: u32,
+    #[serde(default)]
+    granularity: Option<String>,
+    projects: Vec<GraphProject>,
+}
+
+/// How the graph groups a project's executions into tasks: by stage,
+/// which the evaluation asks for (`-Dmojoio.graph.granularity`), and
+/// which the plan reads.
+pub(crate) const GRANULARITY: &str = "stage";
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GraphProject {
+    id: String,
+    path: String,
+    #[serde(default)]
+    packaging: String,
+    #[serde(default)]
+    build_directory: Option<String>,
+    #[serde(default)]
+    reactor_references: Vec<String>,
+    #[serde(default)]
+    depends_on: Vec<String>,
+    #[serde(default)]
+    executions: Vec<Execution>,
+    #[serde(default)]
+    tasks: Vec<GraphTask>,
+    #[serde(default)]
+    resolved: Vec<Resolved>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Execution {
+    id: String,
+    plugin: String,
+    goal: String,
+    invocation: String,
+    #[serde(default)]
+    skip: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GraphTask {
+    name: String,
+    #[serde(default)]
+    executions: Vec<String>,
+    #[serde(default)]
+    depends_on: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Resolved {
+    coordinate: String,
+    #[serde(rename = "for")]
+    what: String,
+    #[serde(default)]
+    via: Option<String>,
+}
+
+/// The p2 unit a project of a Tycho reactor is: a bundle by its symbolic
+/// name, a feature by its id, each the project's artifactId, as Tycho
+/// holds them to be.
+fn p2_unit(project: &GraphProject) -> Option<Coordinate> {
+    let namespace = match project.packaging.as_str() {
+        "eclipse-plugin" | "eclipse-test-plugin" => "osgi.bundle",
+        "eclipse-feature" => "org.eclipse.update.feature",
+        _ => return None,
+    };
+    let (_, artifact) = project.id.rsplit_once(':')?;
+    Some(Coordinate {
+        ecosystem: "p2".into(),
+        name: format!("{namespace}/{artifact}"),
+    })
+}
+
+/// Where a bundle's manifest names a unit it requires, by its name.
+fn tycho_origin(repo: &Repository, root: &str, unit: &Coordinate) -> Result<Option<Origin>, Error> {
+    let (_, name) = unit.name.split_once('/').unwrap_or(("", &unit.name));
+    for manifest in [
+        "META-INF/MANIFEST.MF",
+        "src/main/resources/META-INF/MANIFEST.MF",
+    ] {
+        let path = join(root, manifest);
+        let Some(text) = repo.text(&path)? else {
+            continue;
+        };
+        let names = |line: &str| {
+            line.split(|c: char| c == ',' || c == ';' || c == ':' || c.is_whitespace())
+                .any(|word| word == name)
+        };
+        if let Some(at) = text.lines().position(names) {
+            return Ok(Some(Origin {
+                path,
+                line: i32::try_from(at + 1).unwrap_or(1),
+            }));
+        }
+    }
+    Ok(None)
+}
+
+fn unread(manifest: &str, why: &str) -> Error {
+    Error::new(
+        Code::FailedPrecondition,
+        "unreadable-evaluation",
+        format!(
+            "what {} left is not mojo-io's graph: {why}",
+            actions::EVALUATE
+        ),
+    )
+    .at(manifest)
+    .help("Run the evaluation's command in the reactor's root to see what Maven says.")
+}
+
+/// The tasks a project's compile runs: those before its tests, as the
+/// graph orders them (`stage`).
+const BEFORE_TESTS: [&str; 2] = ["validate", "compile"];
+/// The task its tests run.
+const TESTS: &str = "test";
+
+/// The tasks after them, which `mvn verify` runs: what a project
+/// packages, and what verifies it (integration tests, checks).
+const AFTER_TESTS: [&str; 2] = ["package", "verify"];
+
+/// The plugins that run tests, by the goal that does: Surefire's unit
+/// tests, failsafe's integration tests and Tycho's tests of a bundle.
+fn runs_tests(execution: &Execution) -> bool {
+    matches!(
+        (execution.plugin.as_str(), execution.goal.as_str()),
+        ("org.apache.maven.plugins:maven-surefire-plugin", "test")
+            | (
+                "org.apache.maven.plugins:maven-failsafe-plugin",
+                "integration-test"
+            )
+            | (
+                "org.eclipse.tycho:tycho-surefire-plugin",
+                "test" | "plugin-test" | "bnd-test"
+            )
+    )
+}
+
+/// A name as Maven writes a group, an artifact, a version, a goal or an
+/// execution's id in an invocation: nothing a command line reads as an
+/// option or as two arguments.
+fn word(text: &str) -> bool {
+    !text.is_empty()
+        && !text.starts_with('-')
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '+'))
+}
+
+/// A project as Maven names it, `groupId:artifactId`.
+fn project_id(id: &str) -> bool {
+    id.split_once(':')
+        .is_some_and(|(group, artifact)| word(group) && word(artifact))
+}
+
+/// A mojo as mojo-io says it is run: `groupId:artifactId:version:goal`,
+/// with `@executionId`.
+fn invocation(text: &str) -> bool {
+    let (mojo, execution) = text.split_once('@').unwrap_or((text, "x"));
+    let parts: Vec<&str> = mojo.split(':').collect();
+    parts.len() == 4 && parts.iter().all(|part| word(part)) && word(execution)
+}
+
+/// Plans a project of a reactor from the graph its reactor's evaluation
+/// left: its compile and its tests, what it provides (its coordinate,
+/// with what its compile left; and, for the reactor's root, what its
+/// fetch left) and what it needs: the projects of the reactor Maven puts
+/// before it, the reactor's fetch, and every artifact its dependencies
+/// resolve to, from outside.
+pub(crate) fn plan(
+    repo: &Repository,
+    root: &str,
+    evaluations: &[frontseat_plugin::Evaluation],
+) -> Result<frontseat_plugin::Plan, Error> {
+    let manifest = join(root, POM);
+    let Some(evaluation) = evaluations.iter().find(|e| e.action == actions::EVALUATE) else {
+        return Ok(frontseat_plugin::Plan::keep(Vec::new()));
+    };
+    let reactor = evaluation.root.as_str();
+    let graph: Graph = serde_json::from_slice(&evaluation.content)
+        .map_err(|error| unread(&manifest, &error.to_string()))?;
+    if graph.format != "mojo-io-task-graph" || graph.version != 1 {
+        return Err(unread(
+            &manifest,
+            "its format is not mojo-io-task-graph, version 1",
+        ));
+    }
+    if graph.granularity.as_deref() != Some(GRANULARITY) {
+        return Err(unread(
+            &manifest,
+            &format!("its tasks are not grouped by {GRANULARITY}"),
+        ));
+    }
+    // What reaches Maven's command line is what mojo-io writes: projects
+    // by their ids, mojos by their invocations, nothing an option.
+    for project in &graph.projects {
+        let ids = std::iter::once(&project.id)
+            .chain(&project.depends_on)
+            .chain(&project.reactor_references);
+        if ids.into_iter().any(|id| !project_id(id)) {
+            return Err(unread(
+                &manifest,
+                "it names a project by what is no groupId:artifactId",
+            ));
+        }
+        if project
+            .executions
+            .iter()
+            .any(|e| !invocation(&e.invocation))
+        {
+            return Err(unread(
+                &manifest,
+                "it names a mojo by what is no groupId:artifactId:version:goal@id",
+            ));
+        }
+    }
+    let own_path = if root == reactor {
+        String::new()
+    } else {
+        beneath(reactor, root).unwrap_or(root).to_string()
+    };
+    if root == reactor {
+        // Every project of the reactor is one the plugin found, and one the
+        // evaluation covers: a module named through a property is not.
+        let modules = reactor::modules(repo, reactor)?;
+        for project in &graph.projects {
+            let at = if project.path.is_empty() {
+                reactor.to_string()
+            } else {
+                join(reactor, &project.path)
+            };
+            if at != reactor && !modules.iter().any(|m| m.directory == at) {
+                return Err(Error::not_served(
+                    "module-named-through-a-property",
+                    "Maven's reactor holds a project that no <module> of the reactor's POMs names as it is written",
+                )
+                .at(manifest.as_str())
+                .help("Name each module by its directory, plainly, in <modules>."));
+            }
+        }
+    }
+    let Some(own) = graph.projects.iter().find(|p| p.path == own_path) else {
+        // A module of a profile Maven did not activate: it is not built.
+        return Ok(frontseat_plugin::Plan::keep(Vec::new()));
+    };
+    let build = own
+        .build_directory
+        .as_deref()
+        .and_then(|d| d.strip_prefix("{projectRoot}/"))
+        .filter(|d| frontseat_plugin::repository::plain(d))
+        .ok_or_else(|| {
+            Error::not_served(
+                "output-outside-the-project",
+                format!(
+                    "Maven builds {} into {}, which is not beneath its directory",
+                    own.id,
+                    own.build_directory.as_deref().unwrap_or("nowhere it says")
+                ),
+            )
+            .at(manifest.as_str())
+            .help("Keep a project's <build><directory> beneath it, as target is.")
+        })?;
+
+    let executions: BTreeMap<&str, &Execution> =
+        own.executions.iter().map(|e| (e.id.as_str(), e)).collect();
+    // A task's mojos, each as the project's executions say it is run; with
+    // `run_tests` false, those that run tests left out.
+    let mut tasks = BTreeMap::new();
+    for task in &own.tasks {
+        let mut members = Vec::new();
+        for id in &task.executions {
+            let Some(execution) = executions.get(id.as_str()) else {
+                return Err(unread(
+                    &manifest,
+                    &format!(
+                        "the task {} runs {id:?}, which is none of its executions",
+                        task.name
+                    ),
+                ));
+            };
+            members.push(*execution);
+        }
+        tasks.insert(task.name.as_str(), members);
+    }
+    let invocations = |names: &[&str], run_tests: bool| -> Vec<String> {
+        names
+            .iter()
+            .filter_map(|name| tasks.get(name))
+            .flatten()
+            .filter(|e| run_tests || !runs_tests(e))
+            .map(|e| e.invocation.clone())
+            .collect()
+    };
+    // What a task of a project of the reactor needs of this one: its
+    // compile, or what its package task leaves too, as a bundle of a Tycho
+    // reactor needs another's.
+    let projects: BTreeMap<&str, &GraphProject> =
+        graph.projects.iter().map(|p| (p.id.as_str(), p)).collect();
+    let needed_after = |stage: &str| {
+        let dependency = format!("{}:{stage}", own.id);
+        graph.projects.iter().any(|other| {
+            other.id != own.id
+                && other
+                    .tasks
+                    .iter()
+                    .any(|t| t.depends_on.contains(&dependency))
+        })
+    };
+    let needed_verified = needed_after("verify");
+    let needed_packaged = needed_after("package") && !needed_verified;
+
+    let task = |invocations: Vec<String>| Task {
+        top: repo.root(),
+        reactor,
+        id: &own.id,
+        references: own.reactor_references.clone(),
+        invocations,
+        own_fetch: root == reactor,
+    };
+    let mut actions = Vec::new();
+    let compiled = invocations(&BEFORE_TESTS, true);
+    let mut artifacts = Vec::new();
+    let has_compile = !compiled.is_empty();
+    if has_compile {
+        actions.push(actions::compile(&task(compiled), build));
+        // What others need packaged: its package task, after what its test
+        // task makes but its tests (a test-jar packages its test classes).
+        let handed = if needed_packaged && tasks.contains_key("package") {
+            let packaged = invocations(&[TESTS, "package"], false);
+            actions.push(actions::package(&task(packaged), build));
+            actions::PACKAGED
+        } else {
+            frontseat_plugin::kinds::COMPILE
+        };
+        artifacts.push(OutputRef {
+            action: handed.into(),
+            output: format!("{}/", build.trim_end_matches('/')),
+        });
+    }
+    // Its tests and all `mvn verify` runs after them, in one Maven: what a
+    // check of verify reads of a test's run is there. A project is tested
+    // where a runner runs that no switch skips as Maven is configured, and
+    // the run says whether it ran a test: whatever gives a runner its test
+    // classes is Maven's to know as it runs. Where no runner runs, no test
+    // is said to have passed, and what the rest does (compiling the tests,
+    // packaging, checking) is run all the same.
+    let tail = [TESTS, AFTER_TESTS[0], AFTER_TESTS[1]];
+    let runs = tail
+        .iter()
+        .filter_map(|name| tasks.get(name))
+        .flatten()
+        .any(|e| runs_tests(e) && e.skip != Some(true));
+    // Tycho resolves the OSGi test class path from the bundle model its
+    // compiler builds in this Maven session. Recreate it in lifecycle order.
+    let osgi = runs
+        && own.executions.iter().any(|e| {
+            e.plugin == "org.eclipse.tycho:tycho-surefire-plugin"
+                && runs_tests(e)
+                && e.skip != Some(true)
+        });
+    let verified = if osgi {
+        vec!["verify".into()]
+    } else {
+        invocations(&tail, true)
+    };
+    if !verified.is_empty() {
+        let mut action = if runs {
+            actions::test(&task(verified), root)
+        } else {
+            actions::verify(&task(verified), build)
+        };
+        if tasks.contains_key("package") || needed_verified {
+            let target = format!("{}/", build.trim_end_matches('/'));
+            action.outputs.retain(|o| o.path != target);
+            let output = if own.packaging == "pom" {
+                Output::optional(&target)
+            } else {
+                Output::required(&target)
+            };
+            action = action.output(output);
+            if needed_verified || (!has_compile && needed_packaged) {
+                artifacts.clear();
+                artifacts.push(OutputRef {
+                    action: action.name.clone(),
+                    output: target,
+                });
+            }
+        }
+        if !has_compile || osgi {
+            action
+                .inputs
+                .retain(|i| *i != Input::output(frontseat_plugin::kinds::COMPILE));
+        }
+        actions.push(action);
+    }
+
+    let mut requires = Vec::new();
+    let own_text = repo.text(&manifest)?.unwrap_or_default();
+    let line = |needle: &str| -> i32 {
+        own_text
+            .lines()
+            .position(|line| line.contains(needle))
+            .and_then(|at| i32::try_from(at + 1).ok())
+            .unwrap_or(1)
+    };
+    let artifact_of = |id: &str| id.rsplit_once(':').map_or(id, |(_, a)| a).to_string();
+    if root != reactor {
+        let (_, listed) = reactor::reactor_of(repo, root)?;
+        let origin = listed.map_or_else(
+            || Origin {
+                path: manifest.clone(),
+                line: 1,
+            },
+            |module| Origin {
+                path: module.listed_by,
+                line: module.line,
+            },
+        );
+        requires.push(Requirement {
+            coordinate: Some(reactor_coordinate(&join(reactor, POM))),
+            origin: Some(origin),
+            ..Default::default()
+        });
+    }
+    // Every project of the reactor Maven puts before it, however far: the
+    // host follows no other project's requirements for it.
+    let mut upstreams: Vec<&str> = Vec::new();
+    let mut next: Vec<&str> = own.depends_on.iter().map(String::as_str).collect();
+    while let Some(id) = next.pop() {
+        if id == own.id || upstreams.contains(&id) {
+            continue;
+        }
+        upstreams.push(id);
+        if let Some(project) = projects.get(id) {
+            next.extend(project.depends_on.iter().map(String::as_str));
+        }
+    }
+    upstreams.sort_unstable();
+    for upstream in upstreams {
+        // A bundle or a feature of a Tycho reactor is needed as p2 needs it:
+        // by the unit Tycho resolved, at the line of the manifest that
+        // requires it, where the manifest says so.
+        let unit = projects.get(upstream).and_then(|p| p2_unit(p));
+        let origin = match &unit {
+            Some(unit) => tycho_origin(repo, root, unit)?,
+            None => None,
+        };
+        let origin = origin.unwrap_or_else(|| Origin {
+            path: manifest.clone(),
+            line: line(&format!(
+                "<artifactId>{}</artifactId>",
+                artifact_of(upstream)
+            )),
+        });
+        requires.push(Requirement {
+            coordinate: Some(unit.unwrap_or_else(|| coordinate(upstream))),
+            origin: Some(origin),
+            ..Default::default()
+        });
+    }
+    let mut seen: Vec<String> = Vec::new();
+    for resolved in own.resolved.iter().filter(|r| r.what == "dependency") {
+        let mut parts = resolved.coordinate.split(':');
+        let (Some(group), Some(artifact)) = (parts.next(), parts.next()) else {
+            return Err(unread(
+                &manifest,
+                "it names a resolved artifact by what is no coordinate",
+            ));
+        };
+        let version = resolved.coordinate.rsplit(':').next().unwrap_or_default();
+        let id = format!("{group}:{artifact}");
+        if seen.contains(&id) {
+            continue;
+        }
+        seen.push(id.clone());
+        let through = resolved.via.as_deref().unwrap_or(&id);
+        requires.push(Requirement {
+            coordinate: Some(coordinate(&id)),
+            origin: Some(Origin {
+                path: manifest.clone(),
+                line: line(&format!(
+                    "<artifactId>{}</artifactId>",
+                    artifact_of(through)
+                )),
+            }),
+            version: version.into(),
+            // An artifact Maven resolved from a repository comes from
+            // there, whatever of the workspace has its coordinate.
+            outside: true,
+        });
+    }
+    let mut provides = vec![Provision {
+        coordinate: Some(coordinate(&own.id)),
+        artifacts: artifacts.clone(),
+        ..Default::default()
+    }];
+    if let Some(unit) = p2_unit(own) {
+        provides.push(Provision {
+            coordinate: Some(unit),
+            artifacts,
+            ..Default::default()
+        });
+    }
+    if root == reactor {
+        provides.push(Provision {
+            coordinate: Some(reactor_coordinate(&manifest)),
+            artifacts: vec![OutputRef {
+                action: actions::FETCH.into(),
+                output: actions::repository(),
+            }],
+            ..Default::default()
+        });
+    }
+    Ok(frontseat_plugin::Plan::replace(actions, requires, provides))
+}

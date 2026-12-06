@@ -1,0 +1,380 @@
+//! The actions of a Maven project and the commands they run, each with
+//! the JDK and the Maven the repository pins. Maven is run with mojo-io
+//! (github.com/frontseat-dev/frontseat-maven), a core extension loaded
+//! from a release of its own (`-Dmaven.ext.class.path`): it says what
+//! Maven makes of a reactor without running a mojo, resolves what the
+//! build reads, and runs one project's tasks against what its upstream
+//! projects' tasks left (`mojoio.only`). Every action but the fetch runs
+//! at the grid's one root, observed and given the whole repository, and
+//! offline (`-o`): the repository the fetch left is Maven's local
+//! repository, which an offline build reads and does not write, and
+//! where Tycho finds the p2 repositories it cached (`.cache/tycho`).
+use frontseat_plugin::prelude::*;
+use frontseat_plugin::{kinds, repository::join};
+
+/// The JDK every action runs Maven on, as the repository pins it in mise.
+pub(crate) const JAVA: &str = "java";
+/// Maven, as the repository pins it in mise.
+pub(crate) const MAVEN: &str = "maven";
+
+/// mojo-io's release the plugin runs Maven with: its archive of jars, by
+/// its URL and its sha256, kept by the grid's asset service for every
+/// repository.
+pub(crate) const MOJO_IO_VERSION: &str = "0.3.0";
+pub(crate) const MOJO_IO_URL: &str =
+    "https://github.com/frontseat-dev/frontseat-maven/releases/download/v0.3.0/mojo-io-0.3.0.tar.gz";
+pub(crate) const MOJO_IO_SHA256: &str =
+    "eae31cd4c24895368f73ee111b21e5f2c9ed9fddb8a9c718b2d117467aa29a85";
+const FETCH_PROGRAM: &str = "Fetch.java";
+
+/// Where the archive is unpacked, in an action's home.
+const MOJO_IO_HOME: &str = "mojo-io";
+/// The jars of the archive, which Maven loads as its core extension.
+const MOJO_IO_JARS: [&str; 2] = ["mojo-io-maven-extension.jar", "mojo-io-spec.jar"];
+/// Where an action's home is beneath its root (`~/`).
+const HOME: &str = ".frontseat/home";
+
+/// The shared fetch of mojo-io's archive.
+pub(crate) fn fetch_mojo_io_name() -> String {
+    format!("fetch/mojo-io@{MOJO_IO_VERSION}")
+}
+
+/// The fetch of what a reactor's build reads, by Maven, online.
+pub(crate) const FETCH: &str = "fetch/maven";
+/// The evaluation of a reactor.
+pub(crate) const EVALUATE: &str = "evaluate";
+
+/// Where the plugin keeps what its actions leave beneath a project.
+const KEPT: &str = ".frontseat-maven";
+
+/// The local repository the fetch leaves: every artifact the reactor's
+/// build reads, as Maven lays them out.
+pub(crate) fn repository() -> String {
+    format!("{KEPT}/repository/")
+}
+
+/// The file the evaluation leaves for each project it covers, in the
+/// project's own directory.
+pub(crate) const GRAPH: &str = ".frontseat-maven.graph.json";
+
+/// The shared fetch of mojo-io's archive, by its sha256, through the
+/// grid's asset service, unpacked into the action's home.
+pub(crate) fn fetch_mojo_io() -> Action {
+    Action::shared_fetch(fetch_mojo_io_name(), [format!("~/{MOJO_IO_HOME}/")])
+        .file(File {
+            path: format!("~/{MOJO_IO_HOME}/{FETCH_PROGRAM}"),
+            content: include_bytes!("Fetch.java").to_vec(),
+            ..Default::default()
+        })
+        .download(Download {
+            url: MOJO_IO_URL.into(),
+            sha256: MOJO_IO_SHA256.into(),
+            into: format!("~/{MOJO_IO_HOME}/"),
+            ..Default::default()
+        })
+}
+
+/// Maven, as every action runs it: in batch, printing no transfer, all it
+/// says written to standard error (Maven's own logger, told its file),
+/// which is what is shown where an action fails.
+fn mvn(arguments: impl IntoIterator<Item = String>) -> Command {
+    Command::new(
+        [
+            "mvn".to_string(),
+            "-B".into(),
+            "-ntp".into(),
+            "-Dorg.slf4j.simpleLogger.logFile=System.err".into(),
+        ]
+        .into_iter()
+        .chain(arguments),
+    )
+}
+
+/// Where the JVM keeps its temporary files: the action's home, beneath
+/// its root, since a JDK takes them to /tmp, which an action may not
+/// write, whatever its environment says (TMPDIR). Tycho's p2 starts an
+/// OSGi framework whose storage is made there.
+fn temporaries(home: &str) -> String {
+    format!("-Djava.io.tmpdir={home}")
+}
+
+/// Supply the directory when the JVM starts, including JVMs a test forks.
+fn offline_maven(arguments: Vec<String>, top: &str) -> Command {
+    mvn(arguments).env(
+        "JAVA_TOOL_OPTIONS",
+        format!("-Djava.io.tmpdir=\"{}\"", join(top, HOME)),
+    )
+}
+
+/// mojo-io's jars, as Maven is told where its extensions are, beneath
+/// `home`.
+fn extensions(home: &str) -> String {
+    let jars: Vec<String> = MOJO_IO_JARS
+        .iter()
+        .map(|jar| format!("{home}/{MOJO_IO_HOME}/{jar}"))
+        .collect();
+    format!("-Dmaven.ext.class.path={}", jars.join(":"))
+}
+
+/// What every Maven a reactor is built by is told of Tycho's, and nothing
+/// else reads: p2 downloads from the repository the build names, never a
+/// mirror p2 picks, so the fetch is what its POMs say; and a bundle's
+/// qualifier is one word, never the time it was built, so what a build
+/// makes is the same each time (`forceContextQualifier`).
+const TYCHO: [&str; 2] = [
+    "-Declipse.p2.mirrors=false",
+    "-DforceContextQualifier=qualifier",
+];
+
+/// A project's POM and the files beside it that Tycho reads while it
+/// loads the project, before any mojo runs: a bundle's build.properties
+/// and Eclipse's classpath, a feature, a category, a target definition
+/// and a product.
+pub(crate) const LOADED: [&str; 1] =
+    ["{pom.xml,build.properties,.classpath,feature.xml,category.xml,*.target,*.product}"];
+
+/// A bundle's manifest, at the top or in the Maven layout, which Tycho
+/// reads as it loads a bundle (`reactor::bundle`), and Maven never reads.
+const MANIFESTS: [&str; 2] = [
+    "META-INF/MANIFEST.MF",
+    "src/main/resources/META-INF/MANIFEST.MF",
+];
+
+/// The goals the reactor is described for: the default lifecycle up to
+/// its tests and packages.
+const LIFECYCLE: &str = "verify";
+
+/// The fetch of what a reactor's build reads: Maven run online over the
+/// reactor's POMs alone, which resolves every artifact the build reads
+/// into the local repository it leaves, and refuses by name a version no
+/// fetch can hold (mojo-io's `mojoio.resolve`). It runs in the reactor
+/// root's directory, where its worker puts it, so each place is said
+/// relative to it. It is given each project's POM and what Tycho reads
+/// beside it, a bundle's manifest where a project is one, and the POMs
+/// beneath the root its projects' parents are read from that are none of
+/// its projects'. Each project is its directory beneath the root, and
+/// whether it is a bundle.
+pub(crate) fn fetch(root: &str, projects: &[(String, String)], parents: &[String]) -> Action {
+    let up = "../".repeat(if root.is_empty() {
+        0
+    } else {
+        root.split('/').count()
+    });
+    let command = mvn([
+        "-f".into(),
+        "pom.xml".into(),
+        format!("-Dmaven.repo.local={}", repository().trim_end_matches('/')),
+        extensions(&format!("{up}{HOME}")),
+        temporaries(&format!("{up}{HOME}")),
+        "-Dmojoio.resolve=true".into(),
+        format!("-Dmojoio.graph.output={KEPT}/fetched.json"),
+    ]
+    .into_iter()
+    .chain(TYCHO.iter().map(|flag| (*flag).to_string()))
+    .chain([LIFECYCLE.to_string()]));
+    let mut command = command;
+    command.arguments.splice(
+        0..0,
+        [
+            JAVA.into(),
+            format!("{up}{HOME}/{MOJO_IO_HOME}/{FETCH_PROGRAM}"),
+            format!("{up}{HOME}"),
+        ],
+    );
+    // Each project's POM, and what Tycho reads beside it while it loads.
+    let read = projects.iter().flat_map(|(directory, packaging)| {
+        let bundle = matches!(packaging.as_str(), "eclipse-plugin" | "eclipse-test-plugin")
+            || packaging.contains("${");
+        let manifests: &[&str] = if bundle { &MANIFESTS } else { &[] };
+        LOADED
+            .iter()
+            .chain(manifests)
+            .map(move |file| Input::source(join(directory, file)))
+    });
+    Action::new(FETCH, command)
+        .tool(JAVA)
+        .tool(MAVEN)
+        .inputs(read)
+        // The parents of its projects that are none of them.
+        .inputs(parents.iter().map(|pom| Input::source(pom.as_str())))
+        .inputs([
+            Input::source(".mvn/**"),
+            Input::output(fetch_mojo_io_name()),
+        ])
+        .output(Output::required(repository()))
+        .fetch()
+}
+
+/// A reactor's root as an action held to the grid's root names it.
+pub(crate) struct At<'a> {
+    pub(crate) top: &'a str,
+    pub(crate) reactor: &'a str,
+}
+
+impl At<'_> {
+    /// Where something beneath the reactor's root is, beneath the root.
+    fn root(&self, kept: &str) -> String {
+        join(self.top, &join(self.reactor, kept.trim_end_matches('/')))
+    }
+
+    /// Maven offline over the reactor, its local repository what the
+    /// fetch left.
+    fn offline(&self) -> Vec<String> {
+        let mut arguments = vec![
+            "-o".into(),
+            "-f".into(),
+            self.root("pom.xml"),
+            format!("-Dmaven.repo.local={}", self.root(&repository())),
+            extensions(&join(self.top, HOME)),
+            temporaries(&join(self.top, HOME)),
+        ];
+        arguments.extend(TYCHO.iter().map(|flag| (*flag).to_string()));
+        arguments
+    }
+}
+
+/// The evaluation of a reactor: mojo-io's description of it, every
+/// project with its executions, its tasks and all it resolves, written
+/// to the root's file and to each module's (`covers`), offline, from
+/// what the fetch left.
+pub(crate) fn evaluate(top: &str, root: &str, modules: &[String]) -> Action {
+    let at = At { top, reactor: root };
+    let mut files = vec![at.root(GRAPH)];
+    files.extend(modules.iter().map(|module| join(top, &join(module, GRAPH))));
+    let mut arguments = at.offline();
+    arguments.extend([
+        "-Dmojoio.resolve=true".into(),
+        format!("-Dmojoio.graph.output={}", files.join(",")),
+        format!("-Dmojoio.graph.granularity={}", crate::plan::GRANULARITY),
+        LIFECYCLE.into(),
+    ]);
+    let mut action = Action::new(EVALUATE, offline_maven(arguments, top))
+        .tool(JAVA)
+        .tool(MAVEN)
+        .evaluate(ResultSource::file(GRAPH))
+        .inputs([
+            Input::whole_repository(),
+            Input::output(FETCH),
+            Input::output(fetch_mojo_io_name()),
+        ]);
+    for module in modules {
+        let relative = frontseat_plugin::repository::beneath(root, module).unwrap_or(module);
+        let output = join(relative, GRAPH);
+        action = action.covers(module, output);
+    }
+    action
+}
+
+/// A task of a project, as mojo-io runs one: Maven over the project and
+/// the projects it needs (`-pl … -am`), running this project's mojos
+/// alone (`mojoio.only`), the others' state replayed from what their
+/// tasks left, which it is handed.
+pub(crate) struct Task<'a> {
+    pub(crate) top: &'a str,
+    pub(crate) reactor: &'a str,
+    /// The project as Maven names it: `groupId:artifactId`.
+    pub(crate) id: &'a str,
+    /// The projects of the reactor its tasks need that Maven's `-am` does
+    /// not know of: what Tycho adds while it loads, and what a plugin's
+    /// configuration names (mojo-io's `reactorReferences`).
+    pub(crate) references: Vec<String>,
+    /// Its mojos, as mojo-io's graph says each is run.
+    pub(crate) invocations: Vec<String>,
+    /// Whether the reactor's root is this project, which reads what the
+    /// fetch left as its own output.
+    pub(crate) own_fetch: bool,
+}
+
+impl Task<'_> {
+    fn action(&self, name: &str) -> Action {
+        self.told(name, &[])
+    }
+
+    /// Its action, with Maven told `properties` besides.
+    fn told(&self, name: &str, properties: &[&str]) -> Action {
+        let at = At {
+            top: self.top,
+            reactor: self.reactor,
+        };
+        let mut arguments = at.offline();
+        let selected: Vec<&str> = std::iter::once(self.id)
+            .chain(self.references.iter().map(String::as_str))
+            .collect();
+        arguments.extend([
+            "-pl".into(),
+            selected.join(","),
+            "-am".into(),
+            format!("-Dmojoio.only={}", self.id),
+        ]);
+        arguments.extend(properties.iter().map(|p| (*p).to_string()));
+        arguments.extend(self.invocations.iter().cloned());
+        let mut action = Action::new(name, offline_maven(arguments, self.top))
+            .tool(JAVA)
+            .tool(MAVEN)
+            .inputs([
+                Input::whole_repository(),
+                Input::output(fetch_mojo_io_name()),
+                // The projects it needs, each where it is: what their tasks
+                // left, and the reactor's root, what its fetch left.
+                Input::dependencies("{root}"),
+            ]);
+        if self.own_fetch {
+            action = action.inputs([Input::output(FETCH)]);
+        }
+        action
+    }
+}
+
+/// A project's compile: its tasks before its tests, which leave its
+/// build directory.
+pub(crate) fn compile(task: &Task, build: &str) -> Action {
+    task.action(kinds::COMPILE).output(Output::required(format!(
+        "{}/",
+        build.trim_end_matches('/')
+    )))
+}
+
+/// What a project's package task leaves, run over what its compile left,
+/// for the projects of the reactor that need it: a bundle's jar and the
+/// p2 metadata Tycho resolves a bundle of the reactor by. It is a piece of
+/// the compile: what others compile against.
+pub(crate) const PACKAGED: &str = "compile/package";
+
+/// A project's package task, run over what its compile left, which leaves
+/// its build directory with what it packaged.
+pub(crate) fn package(task: &Task, build: &str) -> Action {
+    task.action(PACKAGED)
+        .inputs([Input::output(kinds::COMPILE)])
+        .output(Output::required(format!(
+            "{}/",
+            build.trim_end_matches('/')
+        )))
+}
+
+pub(crate) const TEST_REPORT: &str = ".frontseat-maven-tests.json";
+
+/// Maven runs the whole verification lifecycle. The extension summarizes
+/// the XML each test mojo wrote in its configured report directory.
+pub(crate) fn test(task: &Task, root: &str) -> Action {
+    let report = join(task.top, &join(root, TEST_REPORT));
+    task.told(kinds::TEST, &[&format!("-Dmojoio.testReport={report}")])
+        .inputs([Input::output(kinds::COMPILE)])
+        .test_report(ResultSource::file(TEST_REPORT))
+}
+
+/// What `mvn verify` runs after a project's compile where it runs no
+/// test (each is skipped as Maven is configured, or there is none): its
+/// tests compiled, its package and its checks. It is no test, and says
+/// none passed. It leaves its build directory, where it makes one.
+pub(crate) const VERIFIED: &str = "compile/verify";
+
+/// A project's test task and the tasks after it, where none runs a test,
+/// run over what its compile left.
+pub(crate) fn verify(task: &Task, build: &str) -> Action {
+    task.action(VERIFIED)
+        .inputs([Input::output(kinds::COMPILE)])
+        .output(Output::optional(format!(
+            "{}/",
+            build.trim_end_matches('/')
+        )))
+}

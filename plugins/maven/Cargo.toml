@@ -1,0 +1,21 @@
+[package]
+name = "frontseat-plugin-maven"
+version = "0.0.0"
+edition.workspace = true
+license.workspace = true
+description = "The Maven plugin: builds and tests Maven projects as Maven says they are made."
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+frontseat-plugin = { path = "../../sdk/plugin" }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", default-features = false, features = ["std"] }
+# A POM is XML: read by a strict XML reader, never by hand, for the modules
+# it lists and the parent it names.
+roxmltree = "0.21"
+
+[dev-dependencies]
+frontseat-plugin-test = { path = "../../sdk/plugin-test" }

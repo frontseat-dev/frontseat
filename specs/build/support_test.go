@@ -15,6 +15,7 @@ import (
 	"connectrpc.com/connect/v2/connectproto"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -46,6 +47,7 @@ import (
 	"github.com/frontseat-dev/frontseat/testsupport/testfiles"
 	"github.com/frontseat-dev/frontseat/testsupport/testforge"
 	"github.com/frontseat-dev/frontseat/testsupport/testmodule"
+	"github.com/frontseat-dev/frontseat/testsupport/testorigin"
 	"github.com/frontseat-dev/frontseat/testsupport/testpins"
 	"github.com/frontseat-dev/frontseat/testsupport/testrequired"
 	"github.com/frontseat-dev/frontseat/testsupport/testtelemetry"
@@ -1297,11 +1299,8 @@ func (b *Build) left(label, suffix string) []byte {
 	digest := b.result(label).GetActionDigest()
 	result, err := repb.NewActionCacheClient(conn).GetActionResult(b.scenario.Context(), &repb.GetActionResultRequest{ActionDigest: &repb.Digest{Hash: digest.GetHash(), SizeBytes: digest.GetSizeBytes()}})
 	b.scenario.Expect(err).NotTo(HaveOccurred())
-	for _, file := range result.GetOutputFiles() {
-		if !strings.HasSuffix(file.GetPath(), suffix) {
-			continue
-		}
-		stream, err := bytestream.NewByteStreamClient(conn).Read(b.scenario.Context(), &bytestream.ReadRequest{ResourceName: fmt.Sprintf("blobs/%s/%d", file.GetDigest().GetHash(), file.GetDigest().GetSizeBytes())})
+	read := func(id *repb.Digest) []byte {
+		stream, err := bytestream.NewByteStreamClient(conn).Read(b.scenario.Context(), &bytestream.ReadRequest{ResourceName: fmt.Sprintf("blobs/%s/%d", id.GetHash(), id.GetSizeBytes())})
 		b.scenario.Expect(err).NotTo(HaveOccurred())
 		var out []byte
 		for {
@@ -1311,6 +1310,38 @@ func (b *Build) left(label, suffix string) []byte {
 			}
 			b.scenario.Expect(err).NotTo(HaveOccurred())
 			out = append(out, chunk.GetData()...)
+		}
+	}
+	for _, file := range result.GetOutputFiles() {
+		if strings.HasSuffix(file.GetPath(), suffix) {
+			return read(file.GetDigest())
+		}
+	}
+	for _, output := range result.GetOutputDirectories() {
+		tree := &repb.Tree{}
+		b.scenario.Expect(proto.Unmarshal(read(output.GetTreeDigest()), tree)).To(Succeed())
+		children := make(map[string]*repb.Directory)
+		for _, child := range tree.GetChildren() {
+			wire, err := proto.MarshalOptions{Deterministic: true}.Marshal(child)
+			b.scenario.Expect(err).NotTo(HaveOccurred())
+			children[fmt.Sprintf("%x", sha256.Sum256(wire))] = child
+		}
+		var find func(string, *repb.Directory) *repb.Digest
+		find = func(prefix string, dir *repb.Directory) *repb.Digest {
+			for _, f := range dir.GetFiles() {
+				if strings.HasSuffix(path.Join(prefix, f.GetName()), suffix) {
+					return f.GetDigest()
+				}
+			}
+			for _, d := range dir.GetDirectories() {
+				if file := find(path.Join(prefix, d.GetName()), children[d.GetDigest().GetHash()]); file != nil {
+					return file
+				}
+			}
+			return nil
+		}
+		if file := find(output.GetPath(), tree.GetRoot()); file != nil {
+			return read(file)
 		}
 	}
 	b.scenario.Fatalf("%s left no file that ends %s", label, suffix)
@@ -2862,4 +2893,27 @@ func (spec *scenario) pnpmWorkspace(fixture, plugins string, beside ...string) *
 	w.write("frontseat.yaml", "plugins: {"+plugins+"}\n")
 	spec.copied(path.Join("testdata", fixture), root)
 	return w
+}
+
+// mavenWorkspace is a checkout that pins a JDK and Maven (testpins.Maven)
+// and lists the Maven plugin, holding a fixture of testdata byte for
+// byte: maven, a reactor of a parent and two modules, lib and app, which
+// depends on lib, each tested with JUnit; or tycho, a Tycho reactor of two
+// bundles, greeting and app, which requires greeting, its tests in
+// Tycho's Maven layout. mojo-io's archive, which the
+// plugin fetches by its sha256 from its release, is fetched from an
+// origin of this spec's own (testorigin.Releases), byte for byte as its
+// release serves it.
+func (spec *scenario) mavenWorkspace(fixture string) *Workspace {
+	spec.Helper()
+	directory := spec.TB.TempDir()
+	testpins.Maven(spec.TB, directory)
+	module, err := testmodule.Plugin("maven")
+	spec.Expect(err).NotTo(HaveOccurred())
+	spec.Expect(os.WriteFile(filepath.Join(directory, "frontseat.yaml"), []byte("plugins:\n  maven: {}\n"), 0o644)).To(Succeed())
+	spec.copied(filepath.Join("testdata", fixture), directory)
+	if spec.rewrites == nil {
+		spec.rewrites = testorigin.Releases(spec.TB).Rewrites()
+	}
+	return &Workspace{scenario: spec, directory: directory, at: buildtest.MountedWith(spec.TB, directory, buildtest.Options{Plugins: [][]byte{module}, Rewrites: spec.rewrites})}
 }
