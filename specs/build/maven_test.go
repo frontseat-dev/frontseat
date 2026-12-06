@@ -265,3 +265,22 @@ func TestAModuleIsBuiltAgainstTheJarTheShadePluginMadeOfAnother(t *testing.T) {
 	spec.Expect(late.outcomeOf(mavenAppTest)).To(Equal("passed"), late.diagnostics())
 	spec.Expect(late.needsOf("//app:maven.compile")).To(ContainElement(mavenLibTest))
 }
+
+// Maven projects / A module reads an output produced by its parent's validate phase.
+func TestAMavenModuleCompilesSourceGeneratedByItsReactorParent(t *testing.T) {
+	spec := newScenario(t)
+	workspace := spec.mavenWorkspace("maven")
+	const produce = `<build><plugins><plugin>
+  <groupId>org.apache.maven.plugins</groupId><artifactId>maven-resources-plugin</artifactId><version>3.3.1</version>
+  <inherited>false</inherited><executions><execution><id>parent-sources</id><phase>validate</phase>
+  <goals><goal>copy-resources</goal></goals><configuration>
+  <outputDirectory>${project.build.directory}/generated</outputDirectory>
+  <resources><resource><directory>templates</directory></resource></resources>
+  </configuration></execution></executions></plugin></plugins></build>`
+	workspace.write("pom.xml", strings.Replace(workspace.file("pom.xml"), "</project>", produce+"</project>", 1))
+	workspace.write("templates/com/example/lib/Greeting.java", workspace.file("lib/src/main/java/com/example/lib/Greeting.java"))
+	const consume = `<build><sourceDirectory>${project.basedir}/../target/generated</sourceDirectory></build>`
+	workspace.write("lib/pom.xml", strings.Replace(workspace.file("lib/pom.xml"), "</project>", consume+"</project>", 1))
+	built := workspace.build(of("//app:maven.compile")).succeeded()
+	spec.Expect(built.needsOf(mavenLibCompile)).To(ContainElement("//:maven.compile"))
+}
