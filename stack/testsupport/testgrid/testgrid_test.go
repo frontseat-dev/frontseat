@@ -14,14 +14,14 @@ func TestTheAssetServiceIsBesideTheGrid(t *testing.T) {
 		"10.0.0.7:8980":   "10.0.0.7:8983",
 		"[::1]:8980":      "[::1]:8983",
 	} {
-		got, err := Beside(grid)
+		got, err := beside(grid)
 		if err != nil || got != want {
-			t.Errorf("Beside(%q) = %q, %v; want %q", grid, got, err, want)
+			t.Errorf("beside(%q) = %q, %v; want %q", grid, got, err, want)
 		}
 	}
 	for _, grid := range []string{"localhost", "localhost:http", "localhost:65535"} {
-		if got, err := Beside(grid); err == nil {
-			t.Errorf("Beside(%q) = %q; want it refused", grid, got)
+		if got, err := beside(grid); err == nil {
+			t.Errorf("beside(%q) = %q; want it refused", grid, got)
 		}
 	}
 }

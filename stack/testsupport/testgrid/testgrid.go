@@ -90,10 +90,10 @@ func Confined(t testing.TB) []string {
 	return []string{confiner, spec, "."}
 }
 
-// Beside is the address of the asset service beside the grid at grid:
+// beside is the address of the asset service beside the grid at grid:
 // the same host, at the grid's port and the distance the local stack's
 // ports are apart (ports.Assets above ports.Grid).
-func Beside(grid string) (string, error) {
+func beside(grid string) (string, error) {
 	host, port, err := net.SplitHostPort(grid)
 	if err != nil {
 		return "", fmt.Errorf("the grid's address %q is no host and port: %w", grid, err)
@@ -124,7 +124,7 @@ func InSandbox(t testing.TB) local.Grid {
 // Assets returns the asset service's address, where the local stack
 // serves the Remote Asset API: beside the grid Address answers, on the
 // same host, as far above the grid's port as the stack's own are apart
-// (Beside). It skips the test where none answers there, or fails it
+// (beside). It skips the test where none answers there, or fails it
 // where the gate runs against the stack.
 func Assets(t testing.TB) string {
 	t.Helper()
@@ -133,7 +133,7 @@ func Assets(t testing.TB) string {
 	if given := os.Getenv(Variable); given != "" {
 		grid = given
 	}
-	address, err := Beside(grid)
+	address, err := beside(grid)
 	if err != nil {
 		t.Fatal(err)
 	}
