@@ -1,0 +1,894 @@
+{
+ "format": "mojo-io-task-graph",
+ "version": 1,
+ "workspaceRoot": "/slot/build/action/root",
+ "maven": "3.9.11",
+ "goals": [
+  "verify"
+ ],
+ "projects": [
+  {
+   "id": "com.example.frontseat:parent",
+   "version": "1.0.0",
+   "path": "",
+   "packaging": "pom",
+   "buildDirectory": "{projectRoot}/target",
+   "configurationReferences": [],
+   "dependsOn": [],
+   "dependencies": [],
+   "poms": [
+    "{projectRoot}/pom.xml"
+   ],
+   "loadFiles": [],
+   "externalDependencies": [],
+   "executions": [],
+   "resolved": [],
+   "tasks": [],
+   "reactorReferences": []
+  },
+  {
+   "id": "com.example.frontseat:lib",
+   "version": "1.0.0",
+   "path": "lib",
+   "packaging": "jar",
+   "buildDirectory": "{projectRoot}/target",
+   "configurationReferences": [],
+   "dependsOn": [
+    "com.example.frontseat:parent"
+   ],
+   "dependencies": [],
+   "poms": [
+    "{projectRoot}/pom.xml",
+    "{workspaceRoot}/pom.xml"
+   ],
+   "loadFiles": [],
+   "externalDependencies": [
+    "org.apiguardian:apiguardian-api:jar:1.1.2:test",
+    "org.junit.jupiter:junit-jupiter-api:jar:5.11.4:test",
+    "org.junit.jupiter:junit-jupiter-engine:jar:5.11.4:test",
+    "org.junit.jupiter:junit-jupiter-params:jar:5.11.4:test",
+    "org.junit.jupiter:junit-jupiter:jar:5.11.4:test",
+    "org.junit.platform:junit-platform-commons:jar:1.11.4:test",
+    "org.junit.platform:junit-platform-engine:jar:1.11.4:test",
+    "org.opentest4j:opentest4j:jar:1.3.0:test"
+   ],
+   "executions": [
+    {
+     "id": "org.apache.maven.plugins:maven-resources-plugin:3.3.1:resources@default-resources",
+     "plugin": "org.apache.maven.plugins:maven-resources-plugin",
+     "version": "3.3.1",
+     "goal": "resources",
+     "executionId": "default-resources",
+     "phase": "process-resources",
+     "requiresDependencyResolution": null,
+     "pluginReactorDependencies": [],
+     "aggregator": false,
+     "invocation": "org.apache.maven.plugins:maven-resources-plugin:3.3.1:resources@default-resources",
+     "declaredBy": "built-in",
+     "stamping": "carry",
+     "ignoredWrites": [],
+     "cacheable": true,
+     "fingerprint": "ccacc7b16f48f52be0d9eef197f8b937c630eea9e781ea5f69b92c473aaafbb8",
+     "reason": null,
+     "inputs": [],
+     "outputs": [],
+     "stateFile": "{projectRoot}/target/mojo-io/state/maven-resources-plugin-resources-default-resources.state",
+     "skip": false,
+     "canonicalPhase": "process-resources",
+     "lifecyclePhase": "resources",
+     "runTogether": null
+    },
+    {
+     "id": "org.apache.maven.plugins:maven-compiler-plugin:3.13.0:compile@default-compile",
+     "plugin": "org.apache.maven.plugins:maven-compiler-plugin",
+     "version": "3.13.0",
+     "goal": "compile",
+     "executionId": "default-compile",
+     "phase": "compile",
+     "requiresDependencyResolution": "compile",
+     "pluginReactorDependencies": [],
+     "aggregator": false,
+     "invocation": "org.apache.maven.plugins:maven-compiler-plugin:3.13.0:compile@default-compile",
+     "declaredBy": "built-in",
+     "stamping": "carry",
+     "ignoredWrites": [],
+     "cacheable": true,
+     "fingerprint": "d70b6d809283a6af2f53d0c24a416cc7da27c96c8fd2ac6a302eb590df58a39c",
+     "reason": null,
+     "inputs": [],
+     "outputs": [
+      {
+       "name": "outputDirectory",
+       "path": "{projectRoot}/target/classes",
+       "includes": [
+        "**/*.class"
+       ],
+       "excludes": []
+      },
+      {
+       "name": "generatedSourcesDirectory",
+       "path": "{projectRoot}/target/generated-sources/annotations",
+       "includes": [
+        "**"
+       ],
+       "excludes": []
+      }
+     ],
+     "stateFile": "{projectRoot}/target/mojo-io/state/maven-compiler-plugin-compile-default-compile.state",
+     "skip": false,
+     "canonicalPhase": "compile",
+     "lifecyclePhase": "compile",
+     "runTogether": null
+    },
+    {
+     "id": "org.apache.maven.plugins:maven-resources-plugin:3.3.1:testResources@default-testResources",
+     "plugin": "org.apache.maven.plugins:maven-resources-plugin",
+     "version": "3.3.1",
+     "goal": "testResources",
+     "executionId": "default-testResources",
+     "phase": "process-test-resources",
+     "requiresDependencyResolution": null,
+     "pluginReactorDependencies": [],
+     "aggregator": false,
+     "invocation": "org.apache.maven.plugins:maven-resources-plugin:3.3.1:testResources@default-testResources",
+     "declaredBy": "built-in",
+     "stamping": "carry",
+     "ignoredWrites": [],
+     "cacheable": true,
+     "fingerprint": "15ac3e333499015906cd25869f6b178fe59d0dd90f1904c4328908e77783ed10",
+     "reason": null,
+     "inputs": [],
+     "outputs": [],
+     "stateFile": "{projectRoot}/target/mojo-io/state/maven-resources-plugin-testResources-default-testResources.state",
+     "skip": false,
+     "canonicalPhase": "process-test-resources",
+     "lifecyclePhase": "test-resources",
+     "runTogether": null
+    },
+    {
+     "id": "org.apache.maven.plugins:maven-compiler-plugin:3.13.0:testCompile@default-testCompile",
+     "plugin": "org.apache.maven.plugins:maven-compiler-plugin",
+     "version": "3.13.0",
+     "goal": "testCompile",
+     "executionId": "default-testCompile",
+     "phase": "test-compile",
+     "requiresDependencyResolution": "test",
+     "pluginReactorDependencies": [],
+     "aggregator": false,
+     "invocation": "org.apache.maven.plugins:maven-compiler-plugin:3.13.0:testCompile@default-testCompile",
+     "declaredBy": "built-in",
+     "stamping": "carry",
+     "ignoredWrites": [],
+     "cacheable": true,
+     "fingerprint": "e70f80ee6531947144be3628f2801c6af431989f917ed2eb5008cd12f782b5a7",
+     "reason": null,
+     "inputs": [
+      {
+       "name": "compileSourceRoots",
+       "kind": "files",
+       "paths": [
+        "{projectRoot}/src/test/java"
+       ],
+       "includes": [],
+       "excludes": []
+      }
+     ],
+     "outputs": [
+      {
+       "name": "outputDirectory",
+       "path": "{projectRoot}/target/test-classes",
+       "includes": [
+        "**/*.class"
+       ],
+       "excludes": []
+      },
+      {
+       "name": "generatedTestSourcesDirectory",
+       "path": "{projectRoot}/target/generated-test-sources/test-annotations",
+       "includes": [
+        "**"
+       ],
+       "excludes": []
+      }
+     ],
+     "stateFile": "{projectRoot}/target/mojo-io/state/maven-compiler-plugin-testCompile-default-testCompile.state",
+     "skip": false,
+     "canonicalPhase": "test-compile",
+     "lifecyclePhase": "test-compile",
+     "runTogether": null
+    },
+    {
+     "id": "org.apache.maven.plugins:maven-surefire-plugin:3.2.5:test@default-test",
+     "plugin": "org.apache.maven.plugins:maven-surefire-plugin",
+     "version": "3.2.5",
+     "goal": "test",
+     "executionId": "default-test",
+     "phase": "test",
+     "requiresDependencyResolution": "test",
+     "pluginReactorDependencies": [],
+     "aggregator": false,
+     "invocation": "org.apache.maven.plugins:maven-surefire-plugin:3.2.5:test@default-test",
+     "declaredBy": "built-in",
+     "stamping": "exact",
+     "ignoredWrites": [],
+     "cacheable": true,
+     "fingerprint": "359e1b316da9a0d006489e6d27483708a2a79e3cd202c0c105aa3d0c1dab32cc",
+     "reason": null,
+     "inputs": [
+      {
+       "name": "testClassesDirectory",
+       "kind": "files",
+       "paths": [
+        "{projectRoot}/target/test-classes"
+       ],
+       "includes": [],
+       "excludes": []
+      },
+      {
+       "name": "suiteXmlFiles",
+       "kind": "files",
+       "paths": [],
+       "includes": [],
+       "excludes": []
+      }
+     ],
+     "outputs": [
+      {
+       "name": "reportsDirectory",
+       "path": "{projectRoot}/target/surefire-reports",
+       "includes": [
+        "**"
+       ],
+       "excludes": []
+      },
+      {
+       "name": "observed",
+       "path": "{projectRoot}/target",
+       "includes": [
+        "**"
+       ],
+       "excludes": [],
+       "observed": true
+      }
+     ],
+     "stateFile": "{projectRoot}/target/mojo-io/state/maven-surefire-plugin-test-default-test.state",
+     "skip": false,
+     "canonicalPhase": "test",
+     "lifecyclePhase": "test",
+     "runTogether": null
+    },
+    {
+     "id": "org.apache.maven.plugins:maven-jar-plugin:3.4.1:jar@default-jar",
+     "plugin": "org.apache.maven.plugins:maven-jar-plugin",
+     "version": "3.4.1",
+     "goal": "jar",
+     "executionId": "default-jar",
+     "phase": "package",
+     "requiresDependencyResolution": "runtime",
+     "pluginReactorDependencies": [],
+     "aggregator": false,
+     "invocation": "org.apache.maven.plugins:maven-jar-plugin:3.4.1:jar@default-jar",
+     "declaredBy": "built-in",
+     "stamping": "carry",
+     "ignoredWrites": [],
+     "cacheable": true,
+     "fingerprint": "37427f27f166634595d9dda6d9c1b6eb4c103fc0052584ce6aebb7b470fd4c41",
+     "reason": null,
+     "inputs": [],
+     "outputs": [
+      {
+       "name": "outputDirectory",
+       "path": "{projectRoot}/target/lib-1.0.0.jar",
+       "includes": [],
+       "excludes": []
+      }
+     ],
+     "stateFile": "{projectRoot}/target/mojo-io/state/maven-jar-plugin-jar-default-jar.state",
+     "skip": false,
+     "canonicalPhase": "package",
+     "lifecyclePhase": "package",
+     "runTogether": null
+    }
+   ],
+   "resolved": [
+    {
+     "coordinate": "org.apache.maven.plugins:maven-compiler-plugin:jar:3.13.0",
+     "for": "plugin",
+     "scope": null,
+     "via": "org.apache.maven.plugins:maven-compiler-plugin",
+     "repository": {
+      "id": "central",
+      "url": "https://repo.maven.apache.org/maven2"
+     },
+     "sha256": "6f819947a2a773792dc91d17f906e22113bfb2fefb6b64dec836175715d7402a",
+     "path": "org/apache/maven/plugins/maven-compiler-plugin/3.13.0/maven-compiler-plugin-3.13.0.jar"
+    },
+    {
+     "coordinate": "org.apiguardian:apiguardian-api:jar:1.1.2",
+     "for": "dependency",
+     "scope": "test",
+     "via": "org.junit.jupiter:junit-jupiter",
+     "repository": {
+      "id": "central",
+      "url": "https://repo.maven.apache.org/maven2"
+     },
+     "sha256": "b509448ac506d607319f182537f0b35d71007582ec741832a1f111e5b5b70b38",
+     "path": "org/apiguardian/apiguardian-api/1.1.2/apiguardian-api-1.1.2.jar"
+    },
+    {
+     "coordinate": "org.junit.jupiter:junit-jupiter-api:jar:5.11.4",
+     "for": "dependency",
+     "scope": "test",
+     "via": "org.junit.jupiter:junit-jupiter",
+     "repository": {
+      "id": "central",
+      "url": "https://repo.maven.apache.org/maven2"
+     },
+     "sha256": "ab83ef9e51ac4597d59d26b4b58812129550e2f579a404c8af7d09f5ce5b4293",
+     "path": "org/junit/jupiter/junit-jupiter-api/5.11.4/junit-jupiter-api-5.11.4.jar"
+    },
+    {
+     "coordinate": "org.junit.jupiter:junit-jupiter-engine:jar:5.11.4",
+     "for": "dependency",
+     "scope": "test",
+     "via": "org.junit.jupiter:junit-jupiter",
+     "repository": {
+      "id": "central",
+      "url": "https://repo.maven.apache.org/maven2"
+     },
+     "sha256": "cdf8ac59f3fad774ca738ad03890950eeb91833ef0e8908753177edd26f1581c",
+     "path": "org/junit/jupiter/junit-jupiter-engine/5.11.4/junit-jupiter-engine-5.11.4.jar"
+    },
+    {
+     "coordinate": "org.junit.jupiter:junit-jupiter-params:jar:5.11.4",
+     "for": "dependency",
+     "scope": "test",
+     "via": "org.junit.jupiter:junit-jupiter",
+     "repository": {
+      "id": "central",
+      "url": "https://repo.maven.apache.org/maven2"
+     },
+     "sha256": "02a6e015de7ce94ac7f256e7fa05b8091dea861fe79a555a7993313d0f6c7d96",
+     "path": "org/junit/jupiter/junit-jupiter-params/5.11.4/junit-jupiter-params-5.11.4.jar"
+    },
+    {
+     "coordinate": "org.junit.jupiter:junit-jupiter:jar:5.11.4",
+     "for": "dependency",
+     "scope": "test",
+     "via": "org.junit.jupiter:junit-jupiter",
+     "repository": {
+      "id": "central",
+      "url": "https://repo.maven.apache.org/maven2"
+     },
+     "sha256": "aa880e4afba87d447357e4c1fc098c5cb1d200cb9403496c00d3b35a5bd0e8db",
+     "path": "org/junit/jupiter/junit-jupiter/5.11.4/junit-jupiter-5.11.4.jar"
+    },
+    {
+     "coordinate": "org.junit.platform:junit-platform-commons:jar:1.11.4",
+     "for": "dependency",
+     "scope": "test",
+     "via": "org.junit.jupiter:junit-jupiter",
+     "repository": {
+      "id": "central",
+      "url": "https://repo.maven.apache.org/maven2"
+     },
+     "sha256": "9edd969b0d0670c54105bc91ae79bd1c6f503e12115faba82073b84c86bbc334",
+     "path": "org/junit/platform/junit-platform-commons/1.11.4/junit-platform-commons-1.11.4.jar"
+    },
+    {
+     "coordinate": "org.junit.platform:junit-platform-engine:jar:1.11.4",
+     "for": "dependency",
+     "scope": "test",
+     "via": "org.junit.jupiter:junit-jupiter",
+     "repository": {
+      "id": "central",
+      "url": "https://repo.maven.apache.org/maven2"
+     },
+     "sha256": "b1dd998f64f9acadc15966d9cd3d08074662677b3e390f0a38fcbf0bb4c72330",
+     "path": "org/junit/platform/junit-platform-engine/1.11.4/junit-platform-engine-1.11.4.jar"
+    },
+    {
+     "coordinate": "org.opentest4j:opentest4j:jar:1.3.0",
+     "for": "dependency",
+     "scope": "test",
+     "via": "org.junit.jupiter:junit-jupiter",
+     "repository": {
+      "id": "central",
+      "url": "https://repo.maven.apache.org/maven2"
+     },
+     "sha256": "48e2df636cab6563ced64dcdff8abb2355627cb236ef0bf37598682ddf742f1b",
+     "path": "org/opentest4j/opentest4j/1.3.0/opentest4j-1.3.0.jar"
+    }
+   ],
+   "tasks": [
+    {
+     "id": "com.example.frontseat:lib:compile",
+     "name": "compile",
+     "lifecyclePhase": "resources",
+     "lifecyclePhases": [
+      "resources",
+      "compile"
+     ],
+     "executions": [
+      "org.apache.maven.plugins:maven-resources-plugin:3.3.1:resources@default-resources",
+      "org.apache.maven.plugins:maven-compiler-plugin:3.13.0:compile@default-compile"
+     ],
+     "dependsOn": []
+    },
+    {
+     "id": "com.example.frontseat:lib:test",
+     "name": "test",
+     "lifecyclePhase": "test-resources",
+     "lifecyclePhases": [
+      "test-resources",
+      "test-compile",
+      "test"
+     ],
+     "executions": [
+      "org.apache.maven.plugins:maven-resources-plugin:3.3.1:testResources@default-testResources",
+      "org.apache.maven.plugins:maven-compiler-plugin:3.13.0:testCompile@default-testCompile",
+      "org.apache.maven.plugins:maven-surefire-plugin:3.2.5:test@default-test"
+     ],
+     "dependsOn": [
+      "com.example.frontseat:lib:compile"
+     ]
+    },
+    {
+     "id": "com.example.frontseat:lib:package",
+     "name": "package",
+     "lifecyclePhase": "package",
+     "lifecyclePhases": [
+      "package"
+     ],
+     "executions": [
+      "org.apache.maven.plugins:maven-jar-plugin:3.4.1:jar@default-jar"
+     ],
+     "dependsOn": [
+      "com.example.frontseat:lib:test"
+     ]
+    }
+   ],
+   "reactorReferences": []
+  },
+  {
+   "id": "com.example.frontseat:app",
+   "version": "1.0.0",
+   "path": "app",
+   "packaging": "jar",
+   "buildDirectory": "{projectRoot}/target",
+   "configurationReferences": [],
+   "dependsOn": [
+    "com.example.frontseat:parent",
+    "com.example.frontseat:lib"
+   ],
+   "dependencies": [
+    {
+     "id": "com.example.frontseat:lib",
+     "scope": "compile",
+     "type": "jar",
+     "classifier": null
+    }
+   ],
+   "poms": [
+    "{projectRoot}/pom.xml",
+    "{workspaceRoot}/pom.xml"
+   ],
+   "loadFiles": [],
+   "externalDependencies": [
+    "org.apiguardian:apiguardian-api:jar:1.1.2:test",
+    "org.junit.jupiter:junit-jupiter-api:jar:5.11.4:test",
+    "org.junit.jupiter:junit-jupiter-engine:jar:5.11.4:test",
+    "org.junit.jupiter:junit-jupiter-params:jar:5.11.4:test",
+    "org.junit.jupiter:junit-jupiter:jar:5.11.4:test",
+    "org.junit.platform:junit-platform-commons:jar:1.11.4:test",
+    "org.junit.platform:junit-platform-engine:jar:1.11.4:test",
+    "org.opentest4j:opentest4j:jar:1.3.0:test"
+   ],
+   "executions": [
+    {
+     "id": "org.apache.maven.plugins:maven-resources-plugin:3.3.1:resources@default-resources",
+     "plugin": "org.apache.maven.plugins:maven-resources-plugin",
+     "version": "3.3.1",
+     "goal": "resources",
+     "executionId": "default-resources",
+     "phase": "process-resources",
+     "requiresDependencyResolution": null,
+     "pluginReactorDependencies": [],
+     "aggregator": false,
+     "invocation": "org.apache.maven.plugins:maven-resources-plugin:3.3.1:resources@default-resources",
+     "declaredBy": "built-in",
+     "stamping": "carry",
+     "ignoredWrites": [],
+     "cacheable": true,
+     "fingerprint": "ccacc7b16f48f52be0d9eef197f8b937c630eea9e781ea5f69b92c473aaafbb8",
+     "reason": null,
+     "inputs": [],
+     "outputs": [],
+     "stateFile": "{projectRoot}/target/mojo-io/state/maven-resources-plugin-resources-default-resources.state",
+     "skip": false,
+     "canonicalPhase": "process-resources",
+     "lifecyclePhase": "resources",
+     "runTogether": null
+    },
+    {
+     "id": "org.apache.maven.plugins:maven-compiler-plugin:3.13.0:compile@default-compile",
+     "plugin": "org.apache.maven.plugins:maven-compiler-plugin",
+     "version": "3.13.0",
+     "goal": "compile",
+     "executionId": "default-compile",
+     "phase": "compile",
+     "requiresDependencyResolution": "compile",
+     "pluginReactorDependencies": [],
+     "aggregator": false,
+     "invocation": "org.apache.maven.plugins:maven-compiler-plugin:3.13.0:compile@default-compile",
+     "declaredBy": "built-in",
+     "stamping": "carry",
+     "ignoredWrites": [],
+     "cacheable": true,
+     "fingerprint": "d70b6d809283a6af2f53d0c24a416cc7da27c96c8fd2ac6a302eb590df58a39c",
+     "reason": null,
+     "inputs": [],
+     "outputs": [
+      {
+       "name": "outputDirectory",
+       "path": "{projectRoot}/target/classes",
+       "includes": [
+        "**/*.class"
+       ],
+       "excludes": []
+      },
+      {
+       "name": "generatedSourcesDirectory",
+       "path": "{projectRoot}/target/generated-sources/annotations",
+       "includes": [
+        "**"
+       ],
+       "excludes": []
+      }
+     ],
+     "stateFile": "{projectRoot}/target/mojo-io/state/maven-compiler-plugin-compile-default-compile.state",
+     "skip": false,
+     "canonicalPhase": "compile",
+     "lifecyclePhase": "compile",
+     "runTogether": null
+    },
+    {
+     "id": "org.apache.maven.plugins:maven-resources-plugin:3.3.1:testResources@default-testResources",
+     "plugin": "org.apache.maven.plugins:maven-resources-plugin",
+     "version": "3.3.1",
+     "goal": "testResources",
+     "executionId": "default-testResources",
+     "phase": "process-test-resources",
+     "requiresDependencyResolution": null,
+     "pluginReactorDependencies": [],
+     "aggregator": false,
+     "invocation": "org.apache.maven.plugins:maven-resources-plugin:3.3.1:testResources@default-testResources",
+     "declaredBy": "built-in",
+     "stamping": "carry",
+     "ignoredWrites": [],
+     "cacheable": true,
+     "fingerprint": "15ac3e333499015906cd25869f6b178fe59d0dd90f1904c4328908e77783ed10",
+     "reason": null,
+     "inputs": [],
+     "outputs": [],
+     "stateFile": "{projectRoot}/target/mojo-io/state/maven-resources-plugin-testResources-default-testResources.state",
+     "skip": false,
+     "canonicalPhase": "process-test-resources",
+     "lifecyclePhase": "test-resources",
+     "runTogether": null
+    },
+    {
+     "id": "org.apache.maven.plugins:maven-compiler-plugin:3.13.0:testCompile@default-testCompile",
+     "plugin": "org.apache.maven.plugins:maven-compiler-plugin",
+     "version": "3.13.0",
+     "goal": "testCompile",
+     "executionId": "default-testCompile",
+     "phase": "test-compile",
+     "requiresDependencyResolution": "test",
+     "pluginReactorDependencies": [],
+     "aggregator": false,
+     "invocation": "org.apache.maven.plugins:maven-compiler-plugin:3.13.0:testCompile@default-testCompile",
+     "declaredBy": "built-in",
+     "stamping": "carry",
+     "ignoredWrites": [],
+     "cacheable": true,
+     "fingerprint": "e70f80ee6531947144be3628f2801c6af431989f917ed2eb5008cd12f782b5a7",
+     "reason": null,
+     "inputs": [
+      {
+       "name": "compileSourceRoots",
+       "kind": "files",
+       "paths": [
+        "{projectRoot}/src/test/java"
+       ],
+       "includes": [],
+       "excludes": []
+      }
+     ],
+     "outputs": [
+      {
+       "name": "outputDirectory",
+       "path": "{projectRoot}/target/test-classes",
+       "includes": [
+        "**/*.class"
+       ],
+       "excludes": []
+      },
+      {
+       "name": "generatedTestSourcesDirectory",
+       "path": "{projectRoot}/target/generated-test-sources/test-annotations",
+       "includes": [
+        "**"
+       ],
+       "excludes": []
+      }
+     ],
+     "stateFile": "{projectRoot}/target/mojo-io/state/maven-compiler-plugin-testCompile-default-testCompile.state",
+     "skip": false,
+     "canonicalPhase": "test-compile",
+     "lifecyclePhase": "test-compile",
+     "runTogether": null
+    },
+    {
+     "id": "org.apache.maven.plugins:maven-surefire-plugin:3.2.5:test@default-test",
+     "plugin": "org.apache.maven.plugins:maven-surefire-plugin",
+     "version": "3.2.5",
+     "goal": "test",
+     "executionId": "default-test",
+     "phase": "test",
+     "requiresDependencyResolution": "test",
+     "pluginReactorDependencies": [],
+     "aggregator": false,
+     "invocation": "org.apache.maven.plugins:maven-surefire-plugin:3.2.5:test@default-test",
+     "declaredBy": "built-in",
+     "stamping": "exact",
+     "ignoredWrites": [],
+     "cacheable": true,
+     "fingerprint": "359e1b316da9a0d006489e6d27483708a2a79e3cd202c0c105aa3d0c1dab32cc",
+     "reason": null,
+     "inputs": [
+      {
+       "name": "testClassesDirectory",
+       "kind": "files",
+       "paths": [
+        "{projectRoot}/target/test-classes"
+       ],
+       "includes": [],
+       "excludes": []
+      },
+      {
+       "name": "suiteXmlFiles",
+       "kind": "files",
+       "paths": [],
+       "includes": [],
+       "excludes": []
+      }
+     ],
+     "outputs": [
+      {
+       "name": "reportsDirectory",
+       "path": "{projectRoot}/target/surefire-reports",
+       "includes": [
+        "**"
+       ],
+       "excludes": []
+      },
+      {
+       "name": "observed",
+       "path": "{projectRoot}/target",
+       "includes": [
+        "**"
+       ],
+       "excludes": [],
+       "observed": true
+      }
+     ],
+     "stateFile": "{projectRoot}/target/mojo-io/state/maven-surefire-plugin-test-default-test.state",
+     "skip": false,
+     "canonicalPhase": "test",
+     "lifecyclePhase": "test",
+     "runTogether": null
+    },
+    {
+     "id": "org.apache.maven.plugins:maven-jar-plugin:3.4.1:jar@default-jar",
+     "plugin": "org.apache.maven.plugins:maven-jar-plugin",
+     "version": "3.4.1",
+     "goal": "jar",
+     "executionId": "default-jar",
+     "phase": "package",
+     "requiresDependencyResolution": "runtime",
+     "pluginReactorDependencies": [],
+     "aggregator": false,
+     "invocation": "org.apache.maven.plugins:maven-jar-plugin:3.4.1:jar@default-jar",
+     "declaredBy": "built-in",
+     "stamping": "carry",
+     "ignoredWrites": [],
+     "cacheable": true,
+     "fingerprint": "cd44fcedd9ec476ed965e5ef2ac1c59f7a6c5c7f3b7fae9db709e7bfad352ef2",
+     "reason": null,
+     "inputs": [],
+     "outputs": [
+      {
+       "name": "outputDirectory",
+       "path": "{projectRoot}/target/app-1.0.0.jar",
+       "includes": [],
+       "excludes": []
+      }
+     ],
+     "stateFile": "{projectRoot}/target/mojo-io/state/maven-jar-plugin-jar-default-jar.state",
+     "skip": false,
+     "canonicalPhase": "package",
+     "lifecyclePhase": "package",
+     "runTogether": null
+    }
+   ],
+   "resolved": [
+    {
+     "coordinate": "org.apache.maven.plugins:maven-compiler-plugin:jar:3.13.0",
+     "for": "plugin",
+     "scope": null,
+     "via": "org.apache.maven.plugins:maven-compiler-plugin",
+     "repository": {
+      "id": "central",
+      "url": "https://repo.maven.apache.org/maven2"
+     },
+     "sha256": "6f819947a2a773792dc91d17f906e22113bfb2fefb6b64dec836175715d7402a",
+     "path": "org/apache/maven/plugins/maven-compiler-plugin/3.13.0/maven-compiler-plugin-3.13.0.jar"
+    },
+    {
+     "coordinate": "org.apiguardian:apiguardian-api:jar:1.1.2",
+     "for": "dependency",
+     "scope": "test",
+     "via": "org.junit.jupiter:junit-jupiter",
+     "repository": {
+      "id": "central",
+      "url": "https://repo.maven.apache.org/maven2"
+     },
+     "sha256": "b509448ac506d607319f182537f0b35d71007582ec741832a1f111e5b5b70b38",
+     "path": "org/apiguardian/apiguardian-api/1.1.2/apiguardian-api-1.1.2.jar"
+    },
+    {
+     "coordinate": "org.junit.jupiter:junit-jupiter-api:jar:5.11.4",
+     "for": "dependency",
+     "scope": "test",
+     "via": "org.junit.jupiter:junit-jupiter",
+     "repository": {
+      "id": "central",
+      "url": "https://repo.maven.apache.org/maven2"
+     },
+     "sha256": "ab83ef9e51ac4597d59d26b4b58812129550e2f579a404c8af7d09f5ce5b4293",
+     "path": "org/junit/jupiter/junit-jupiter-api/5.11.4/junit-jupiter-api-5.11.4.jar"
+    },
+    {
+     "coordinate": "org.junit.jupiter:junit-jupiter-engine:jar:5.11.4",
+     "for": "dependency",
+     "scope": "test",
+     "via": "org.junit.jupiter:junit-jupiter",
+     "repository": {
+      "id": "central",
+      "url": "https://repo.maven.apache.org/maven2"
+     },
+     "sha256": "cdf8ac59f3fad774ca738ad03890950eeb91833ef0e8908753177edd26f1581c",
+     "path": "org/junit/jupiter/junit-jupiter-engine/5.11.4/junit-jupiter-engine-5.11.4.jar"
+    },
+    {
+     "coordinate": "org.junit.jupiter:junit-jupiter-params:jar:5.11.4",
+     "for": "dependency",
+     "scope": "test",
+     "via": "org.junit.jupiter:junit-jupiter",
+     "repository": {
+      "id": "central",
+      "url": "https://repo.maven.apache.org/maven2"
+     },
+     "sha256": "02a6e015de7ce94ac7f256e7fa05b8091dea861fe79a555a7993313d0f6c7d96",
+     "path": "org/junit/jupiter/junit-jupiter-params/5.11.4/junit-jupiter-params-5.11.4.jar"
+    },
+    {
+     "coordinate": "org.junit.jupiter:junit-jupiter:jar:5.11.4",
+     "for": "dependency",
+     "scope": "test",
+     "via": "org.junit.jupiter:junit-jupiter",
+     "repository": {
+      "id": "central",
+      "url": "https://repo.maven.apache.org/maven2"
+     },
+     "sha256": "aa880e4afba87d447357e4c1fc098c5cb1d200cb9403496c00d3b35a5bd0e8db",
+     "path": "org/junit/jupiter/junit-jupiter/5.11.4/junit-jupiter-5.11.4.jar"
+    },
+    {
+     "coordinate": "org.junit.platform:junit-platform-commons:jar:1.11.4",
+     "for": "dependency",
+     "scope": "test",
+     "via": "org.junit.jupiter:junit-jupiter",
+     "repository": {
+      "id": "central",
+      "url": "https://repo.maven.apache.org/maven2"
+     },
+     "sha256": "9edd969b0d0670c54105bc91ae79bd1c6f503e12115faba82073b84c86bbc334",
+     "path": "org/junit/platform/junit-platform-commons/1.11.4/junit-platform-commons-1.11.4.jar"
+    },
+    {
+     "coordinate": "org.junit.platform:junit-platform-engine:jar:1.11.4",
+     "for": "dependency",
+     "scope": "test",
+     "via": "org.junit.jupiter:junit-jupiter",
+     "repository": {
+      "id": "central",
+      "url": "https://repo.maven.apache.org/maven2"
+     },
+     "sha256": "b1dd998f64f9acadc15966d9cd3d08074662677b3e390f0a38fcbf0bb4c72330",
+     "path": "org/junit/platform/junit-platform-engine/1.11.4/junit-platform-engine-1.11.4.jar"
+    },
+    {
+     "coordinate": "org.opentest4j:opentest4j:jar:1.3.0",
+     "for": "dependency",
+     "scope": "test",
+     "via": "org.junit.jupiter:junit-jupiter",
+     "repository": {
+      "id": "central",
+      "url": "https://repo.maven.apache.org/maven2"
+     },
+     "sha256": "48e2df636cab6563ced64dcdff8abb2355627cb236ef0bf37598682ddf742f1b",
+     "path": "org/opentest4j/opentest4j/1.3.0/opentest4j-1.3.0.jar"
+    }
+   ],
+   "tasks": [
+    {
+     "id": "com.example.frontseat:app:compile",
+     "name": "compile",
+     "lifecyclePhase": "resources",
+     "lifecyclePhases": [
+      "resources",
+      "compile"
+     ],
+     "executions": [
+      "org.apache.maven.plugins:maven-resources-plugin:3.3.1:resources@default-resources",
+      "org.apache.maven.plugins:maven-compiler-plugin:3.13.0:compile@default-compile"
+     ],
+     "dependsOn": [
+      "com.example.frontseat:lib:compile"
+     ]
+    },
+    {
+     "id": "com.example.frontseat:app:test",
+     "name": "test",
+     "lifecyclePhase": "test-resources",
+     "lifecyclePhases": [
+      "test-resources",
+      "test-compile",
+      "test"
+     ],
+     "executions": [
+      "org.apache.maven.plugins:maven-resources-plugin:3.3.1:testResources@default-testResources",
+      "org.apache.maven.plugins:maven-compiler-plugin:3.13.0:testCompile@default-testCompile",
+      "org.apache.maven.plugins:maven-surefire-plugin:3.2.5:test@default-test"
+     ],
+     "dependsOn": [
+      "com.example.frontseat:app:compile",
+      "com.example.frontseat:lib:compile"
+     ]
+    },
+    {
+     "id": "com.example.frontseat:app:package",
+     "name": "package",
+     "lifecyclePhase": "package",
+     "lifecyclePhases": [
+      "package"
+     ],
+     "executions": [
+      "org.apache.maven.plugins:maven-jar-plugin:3.4.1:jar@default-jar"
+     ],
+     "dependsOn": [
+      "com.example.frontseat:app:test",
+      "com.example.frontseat:lib:compile",
+      "com.example.frontseat:lib:package"
+     ]
+    }
+   ],
+   "reactorReferences": [
+    "com.example.frontseat:lib"
+   ]
+  }
+ ],
+ "granularity": "stage"
+}
