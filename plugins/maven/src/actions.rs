@@ -20,11 +20,11 @@ pub(crate) const MAVEN: &str = "maven";
 /// mojo-io's release the plugin runs Maven with: its archive of jars, by
 /// its URL and its sha256, kept by the grid's asset service for every
 /// repository.
-pub(crate) const MOJO_IO_VERSION: &str = "0.3.0";
+pub(crate) const MOJO_IO_VERSION: &str = "0.4.0";
 pub(crate) const MOJO_IO_URL: &str =
-    "https://github.com/frontseat-dev/frontseat-maven/releases/download/v0.3.0/mojo-io-0.3.0.tar.gz";
+    "https://github.com/frontseat-dev/frontseat-maven/releases/download/v0.4.0/mojo-io-0.4.0.tar.gz";
 pub(crate) const MOJO_IO_SHA256: &str =
-    "eae31cd4c24895368f73ee111b21e5f2c9ed9fddb8a9c718b2d117467aa29a85";
+    "0951f5901703225390664ae49e295fdf1f0e83a973ef743b6f058233df36d0e3";
 const FETCH_PROGRAM: &str = "Fetch.java";
 
 /// Where the archive is unpacked, in an action's home.
