@@ -3,7 +3,7 @@
 //! reactor's evaluation left for every project it covers. Each names its
 //! projects by their paths beneath the reactor's root, and its files by
 //! `{projectRoot}` and `{workspaceRoot}`.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use frontseat_plugin::prelude::*;
 use frontseat_plugin::repository::{beneath, join};
@@ -49,6 +49,8 @@ pub(crate) const GRANULARITY: &str = "stage";
 struct GraphProject {
     id: String,
     path: String,
+    #[serde(default)]
+    poms: Vec<String>,
     #[serde(default)]
     packaging: String,
     #[serde(default)]
@@ -157,6 +159,60 @@ const TESTS: &str = "test";
 /// The tasks after them, which `mvn verify` runs: what a project
 /// packages, and what verifies it (integration tests, checks).
 const AFTER_TESTS: [&str; 2] = ["package", "verify"];
+
+/// A reactor task edge names the producer and the stage Maven needs.
+#[derive(Clone, Copy, Ord, PartialOrd, Eq, PartialEq)]
+enum Stage {
+    Compile,
+    Package,
+    Verify,
+}
+
+impl Stage {
+    fn of(name: &str) -> Option<Self> {
+        match name {
+            "validate" | "compile" => Some(Self::Compile),
+            "package" => Some(Self::Package),
+            "test" | "verify" => Some(Self::Verify),
+            _ => None,
+        }
+    }
+
+    fn coordinate(self, id: &str) -> Coordinate {
+        let stage = match self {
+            Self::Compile => return coordinate(id),
+            Self::Package => "package",
+            Self::Verify => "verify",
+        };
+        Coordinate {
+            ecosystem: "maven-task".into(),
+            name: format!("{id}:{stage}"),
+        }
+    }
+}
+
+/// The latest state each upstream must have for the tasks in one invocation.
+fn stage_inputs<'a>(
+    project: &'a GraphProject,
+    stages: &[&str],
+    mut inputs: BTreeMap<&'a str, Stage>,
+) -> BTreeMap<&'a str, Stage> {
+    for task in project
+        .tasks
+        .iter()
+        .filter(|t| stages.contains(&t.name.as_str()))
+    {
+        for edge in &task.depends_on {
+            if let Some((id, stage)) = edge.rsplit_once(':') {
+                if let Some(stage) = Stage::of(stage).filter(|_| id != project.id) {
+                    let entry = inputs.entry(id).or_insert(stage);
+                    *entry = (*entry).max(stage);
+                }
+            }
+        }
+    }
+    inputs
+}
 
 /// The plugins that run tests, by the goal that does: Surefire's unit
 /// tests, failsafe's integration tests and Tycho's tests of a bundle.
@@ -335,6 +391,55 @@ pub(crate) fn plan(
     // reactor needs another's.
     let projects: BTreeMap<&str, &GraphProject> =
         graph.projects.iter().map(|p| (p.id.as_str(), p)).collect();
+    // Every project of the reactor Maven puts before it, however far: the
+    // host follows no other project's requirements for it.
+    let mut upstreams: Vec<&str> = Vec::new();
+    let mut next: Vec<&str> = own.depends_on.iter().map(String::as_str).collect();
+    while let Some(id) = next.pop() {
+        if id == own.id || upstreams.contains(&id) {
+            continue;
+        }
+        upstreams.push(id);
+        if let Some(project) = projects.get(id) {
+            next.extend(project.depends_on.iter().map(String::as_str));
+        }
+    }
+    upstreams.sort_unstable();
+    // Maven replays the native state of reactor parents even when no task
+    // edge names them. The evaluation lists the actual POM inheritance chain.
+    let parent_poms: BTreeMap<_, _> = graph
+        .projects
+        .iter()
+        .filter_map(|project| {
+            let stage = Stage::of(&project.tasks.last()?.name)?;
+            Some((join(&project.path, POM), (project.id.as_str(), stage)))
+        })
+        .collect();
+    let mut parents = BTreeMap::new();
+    let mut as_parent = None;
+    for child in &graph.projects {
+        for pom in child.poms.iter().skip(1) {
+            let path = if let Some(path) = pom.strip_prefix("{workspaceRoot}/") {
+                path.to_owned()
+            } else if let Some(path) = pom.strip_prefix("{projectRoot}/") {
+                join(&child.path, path)
+            } else {
+                continue;
+            };
+            if let Some(&(id, stage)) = parent_poms.get(&path) {
+                if id == own.id {
+                    as_parent = Some(stage);
+                } else if (child.id == own.id || upstreams.contains(&child.id.as_str()))
+                    && !own
+                        .reactor_references
+                        .iter()
+                        .any(|reference| reference == id)
+                {
+                    parents.insert(id, stage);
+                }
+            }
+        }
+    }
     let needed_after = |stage: &str| {
         let dependency = format!("{}:{stage}", own.id);
         graph.projects.iter().any(|other| {
@@ -345,10 +450,19 @@ pub(crate) fn plan(
                     .any(|t| t.depends_on.contains(&dependency))
         })
     };
-    let needed_verified = needed_after("verify");
-    let needed_packaged = needed_after("package") && !needed_verified;
+    let needed_verified =
+        as_parent == Some(Stage::Verify) || needed_after("verify") || needed_after("test");
+    let needed_packaged = as_parent == Some(Stage::Package) || needed_after("package");
 
-    let task = |invocations: Vec<String>| Task {
+    let mut selected = BTreeSet::new();
+    let mut task = |invocations: Vec<String>, stages: &[&str]| Task {
+        dependencies: stage_inputs(own, stages, parents.clone())
+            .into_iter()
+            .map(|(id, stage)| {
+                selected.insert((id, stage));
+                stage.coordinate(id)
+            })
+            .collect(),
         top: repo.root(),
         reactor,
         id: &own.id,
@@ -358,23 +472,19 @@ pub(crate) fn plan(
     };
     let mut actions = Vec::new();
     let compiled = invocations(&BEFORE_TESTS, true);
-    let mut artifacts = Vec::new();
+    let mut outputs = BTreeMap::new();
     let has_compile = !compiled.is_empty();
     if has_compile {
-        actions.push(actions::compile(&task(compiled), build));
-        // What others need packaged: its package task, after what its test
-        // task makes but its tests (a test-jar packages its test classes).
-        let handed = if needed_packaged && tasks.contains_key("package") {
-            let packaged = invocations(&[TESTS, "package"], false);
-            actions.push(actions::package(&task(packaged), build));
-            actions::PACKAGED
-        } else {
-            frontseat_plugin::kinds::COMPILE
-        };
-        artifacts.push(OutputRef {
-            action: handed.into(),
-            output: format!("{}/", build.trim_end_matches('/')),
-        });
+        actions.push(actions::compile(&task(compiled, &BEFORE_TESTS), build));
+        outputs.insert(Stage::Compile, frontseat_plugin::kinds::COMPILE);
+        if needed_packaged && tasks.contains_key("package") {
+            let stages = [TESTS, "package"];
+            actions.push(actions::package(
+                &task(invocations(&stages, false), &stages),
+                build,
+            ));
+            outputs.insert(Stage::Package, actions::PACKAGED);
+        }
     }
     // Its tests and all `mvn verify` runs after them, in one Maven: what a
     // check of verify reads of a test's run is there. A project is tested
@@ -403,10 +513,16 @@ pub(crate) fn plan(
         invocations(&tail, true)
     };
     if !verified.is_empty() {
-        let mut action = if runs {
-            actions::test(&task(verified), root)
+        let stages: &[&str] = if osgi {
+            &["validate", "compile", "test", "package", "verify"]
         } else {
-            actions::verify(&task(verified), build)
+            &tail
+        };
+        let verification = task(verified, stages);
+        let mut action = if runs {
+            actions::test(&verification, root)
+        } else {
+            actions::verify(&verification, build)
         };
         if tasks.contains_key("package") || needed_verified {
             let target = format!("{}/", build.trim_end_matches('/'));
@@ -417,12 +533,16 @@ pub(crate) fn plan(
                 Output::required(&target)
             };
             action = action.output(output);
-            if needed_verified || (!has_compile && needed_packaged) {
-                artifacts.clear();
-                artifacts.push(OutputRef {
-                    action: action.name.clone(),
-                    output: target,
-                });
+            let producer = if runs {
+                frontseat_plugin::kinds::TEST
+            } else {
+                actions::VERIFIED
+            };
+            if needed_verified {
+                outputs.insert(Stage::Verify, producer);
+            }
+            if !has_compile && needed_packaged {
+                outputs.insert(Stage::Package, producer);
             }
         }
         if !has_compile || osgi {
@@ -461,20 +581,7 @@ pub(crate) fn plan(
             ..Default::default()
         });
     }
-    // Every project of the reactor Maven puts before it, however far: the
-    // host follows no other project's requirements for it.
-    let mut upstreams: Vec<&str> = Vec::new();
-    let mut next: Vec<&str> = own.depends_on.iter().map(String::as_str).collect();
-    while let Some(id) = next.pop() {
-        if id == own.id || upstreams.contains(&id) {
-            continue;
-        }
-        upstreams.push(id);
-        if let Some(project) = projects.get(id) {
-            next.extend(project.depends_on.iter().map(String::as_str));
-        }
-    }
-    upstreams.sort_unstable();
+    let mut origins = BTreeMap::new();
     for upstream in upstreams {
         // A bundle or a feature of a Tycho reactor is needed as p2 needs it:
         // by the unit Tycho resolved, at the line of the manifest that
@@ -491,8 +598,27 @@ pub(crate) fn plan(
                 artifact_of(upstream)
             )),
         });
+        origins.insert(upstream, origin.clone());
         requires.push(Requirement {
             coordinate: Some(unit.unwrap_or_else(|| coordinate(upstream))),
+            origin: Some(origin),
+            ..Default::default()
+        });
+    }
+    for (id, stage) in selected {
+        let handoff = stage.coordinate(id);
+        if requires
+            .iter()
+            .any(|r| r.coordinate.as_ref() == Some(&handoff))
+        {
+            continue;
+        }
+        let origin = origins.get(id).cloned().unwrap_or_else(|| Origin {
+            path: manifest.clone(),
+            line: line(&format!("<artifactId>{}</artifactId>", artifact_of(id))),
+        });
+        requires.push(Requirement {
+            coordinate: Some(handoff),
             origin: Some(origin),
             ..Default::default()
         });
@@ -528,17 +654,26 @@ pub(crate) fn plan(
             outside: true,
         });
     }
-    let mut provides = vec![Provision {
-        coordinate: Some(coordinate(&own.id)),
-        artifacts: artifacts.clone(),
+    let provision = |coordinate: Coordinate, action: Option<&&str>| Provision {
+        coordinate: Some(coordinate),
+        artifacts: action
+            .into_iter()
+            .map(|name| OutputRef {
+                action: (*name).into(),
+                output: format!("{build}/"),
+            })
+            .collect(),
         ..Default::default()
-    }];
+    };
+    let first = outputs.values().next();
+    let mut provides = vec![provision(coordinate(&own.id), first)];
     if let Some(unit) = p2_unit(own) {
-        provides.push(Provision {
-            coordinate: Some(unit),
-            artifacts,
-            ..Default::default()
-        });
+        provides.push(provision(unit, outputs.get(&Stage::Package).or(first)));
+    }
+    for stage in [Stage::Package, Stage::Verify] {
+        if let Some(action) = outputs.get(&stage) {
+            provides.push(provision(stage.coordinate(&own.id), Some(action)));
+        }
     }
     if root == reactor {
         provides.push(Provision {

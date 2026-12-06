@@ -278,6 +278,7 @@ pub(crate) struct Task<'a> {
     /// not know of: what Tycho adds while it loads, and what a plugin's
     /// configuration names (mojo-io's `reactorReferences`).
     pub(crate) references: Vec<String>,
+    pub(crate) dependencies: Vec<Coordinate>,
     /// Its mojos, as mojo-io's graph says each is run.
     pub(crate) invocations: Vec<String>,
     /// Whether the reactor's root is this project, which reads what the
@@ -314,12 +315,20 @@ impl Task<'_> {
             .inputs([
                 Input::whole_repository(),
                 Input::output(fetch_mojo_io_name()),
-                // The projects it needs, each where it is: what their tasks
-                // left, and the reactor's root, what its fetch left.
-                Input::dependencies("{root}"),
-            ]);
+            ])
+            .inputs(
+                self.dependencies
+                    .iter()
+                    .cloned()
+                    .map(|c| Input::dependency(c, "{root}")),
+            );
         if self.own_fetch {
             action = action.inputs([Input::output(FETCH)]);
+        } else {
+            action = action.inputs([Input::dependency(
+                crate::plan::reactor_coordinate(&join(self.reactor, "pom.xml")),
+                "{root}",
+            )]);
         }
         action
     }

@@ -587,7 +587,14 @@ fn a_module_is_compiled_and_tested_as_mojo_io_runs_a_task() {
         [
             Input::whole_repository(),
             Input::output("fetch/mojo-io@0.3.0"),
-            Input::dependencies("{root}")
+            Input::dependency(
+                crate::plan::coordinate("com.example.frontseat:lib"),
+                "{root}"
+            ),
+            Input::dependency(
+                crate::plan::reactor_coordinate("services/pom.xml"),
+                "{root}"
+            )
         ]
     );
     assert_eq!(compile.outputs, [Output::required("target/")]);
@@ -1226,10 +1233,71 @@ fn a_consumer_of_a_verify_stage_receives_what_verification_left() {
             serde_json::json!(["com.example.frontseat:lib:verify"]);
     });
     let producer = planned("services/lib", native).answered();
-    let output = &producer.replaced().unwrap().provides[0].artifacts[0];
+    let verified = producer
+        .replaced()
+        .unwrap()
+        .provides
+        .iter()
+        .find(|p| p.coordinate.as_ref().unwrap().name.ends_with(":lib:verify"))
+        .unwrap();
+    let output = &verified.artifacts[0];
     assert_eq!(output.action, "test");
     assert_eq!(output.output, "target/");
     assert!(named(&producer.actions, &output.action)
         .outputs
         .contains(&Output::required("target/")));
+}
+
+#[test]
+fn a_compile_consumer_does_not_schedule_verification_another_consumer_needs() {
+    let native = graph(|graph| {
+        let mut other = project(graph, "app").clone();
+        other["id"] = "com.example.frontseat:other".into();
+        other["path"] = "other".into();
+        other["tasks"][0]["dependsOn"] = serde_json::json!(["com.example.frontseat:lib:verify"]);
+        graph["projects"].as_array_mut().unwrap().push(other);
+        let lib = project(graph, "lib");
+        let mut verify = lib["tasks"][2].clone();
+        verify["name"] = "verify".into();
+        lib["tasks"].as_array_mut().unwrap().push(verify);
+    });
+    let lib = planned("services/lib", native.clone()).answered();
+    let app = planned("services/app", native.clone()).answered();
+    let other = planned("services/other", native).answered();
+    for (plan, expected) in [(&app, "compile"), (&other, "test")] {
+        let compile = named(&plan.actions, "compile");
+        let selected: Vec<_> = lib
+            .replaced()
+            .unwrap()
+            .provides
+            .iter()
+            .filter(|p| {
+                compile
+                    .inputs
+                    .contains(&Input::dependency(p.coordinate.clone().unwrap(), "{root}"))
+            })
+            .flat_map(|p| p.artifacts.iter().map(|a| a.action.as_str()))
+            .collect();
+        assert_eq!(selected, [expected]);
+    }
+}
+
+#[test]
+fn an_action_replays_what_its_reactor_parent_produced_without_a_task_edge() {
+    let native = graph(|g| {
+        let lib = project(g, "lib").clone();
+        let parent = project(g, "");
+        parent["executions"] = lib["executions"].clone();
+        parent["tasks"] = serde_json::json!([lib["tasks"][0]]);
+    });
+    let app = planned("services/app", native).answered();
+    let state = Input::dependency(
+        crate::plan::coordinate("com.example.frontseat:parent"),
+        "{root}",
+    );
+    assert!(named(&app.actions, "compile").inputs.contains(&state));
+    let model_only = planned("services/app", graph(|_| {})).answered();
+    assert!(!named(&model_only.actions, "compile")
+        .inputs
+        .contains(&state));
 }

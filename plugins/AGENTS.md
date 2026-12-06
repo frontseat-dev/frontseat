@@ -94,3 +94,8 @@ Tycho OSGi test runs that lifecycle in one Maven session so the test runner
 sees the compiler's live bundle model. The grid spec
 `TestATychoUpdateSiteAndItsOsgiTestsAreBuiltOnTheGrid` opens the cached
 bundle and feature JARs through the p2 artifact index and runs a warm build.
+
+A Maven action receives each upstream at the stage its own tasks require.
+The reactor parents that produce state are identified by Maven's POM chain.
+Held by `a_compile_consumer_does_not_schedule_verification_another_consumer_needs`
+and `TestAMavenModuleCompilesSourceGeneratedByItsReactorParent`.
