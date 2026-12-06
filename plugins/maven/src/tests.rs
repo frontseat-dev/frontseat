@@ -1285,17 +1285,27 @@ fn a_compile_consumer_does_not_schedule_verification_another_consumer_needs() {
 #[test]
 fn an_action_replays_what_its_reactor_parent_produced_without_a_task_edge() {
     let native = graph(|g| {
+        project(g, "app")["reactorReferences"] =
+            serde_json::json!(["com.example.frontseat:lib", "com.example.frontseat:parent"]);
         let lib = project(g, "lib").clone();
         let parent = project(g, "");
         parent["executions"] = lib["executions"].clone();
         parent["tasks"] = serde_json::json!([lib["tasks"][0]]);
     });
+    let mut dependency: serde_json::Value = serde_json::from_slice(&native).unwrap();
+    project(&mut dependency, "lib")["dependencies"] =
+        serde_json::json!([{"id":"com.example.frontseat:parent"}]);
+    let as_dependency =
+        planned("services/app", serde_json::to_vec(&dependency).unwrap()).answered();
     let app = planned("services/app", native).answered();
     let state = Input::dependency(
         crate::plan::coordinate("com.example.frontseat:parent"),
         "{root}",
     );
     assert!(named(&app.actions, "compile").inputs.contains(&state));
+    assert!(!named(&as_dependency.actions, "compile")
+        .inputs
+        .contains(&state));
     let model_only = planned("services/app", graph(|_| {})).answered();
     assert!(!named(&model_only.actions, "compile")
         .inputs

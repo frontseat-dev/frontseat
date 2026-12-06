@@ -60,11 +60,35 @@ struct GraphProject {
     #[serde(default)]
     depends_on: Vec<String>,
     #[serde(default)]
+    dependencies: Vec<ReactorDependency>,
+    #[serde(default)]
     executions: Vec<Execution>,
     #[serde(default)]
     tasks: Vec<GraphTask>,
     #[serde(default)]
     resolved: Vec<Resolved>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ReactorDependency {
+    id: String,
+}
+
+fn reachable<'a>(
+    own: &'a GraphProject,
+    projects: &BTreeMap<&str, &'a GraphProject>,
+    edges: impl Fn(&'a GraphProject) -> Vec<&'a str>,
+) -> BTreeSet<&'a str> {
+    let mut reached = BTreeSet::new();
+    let mut next = edges(own);
+    while let Some(id) = next.pop() {
+        if id != own.id && reached.insert(id) {
+            if let Some(project) = projects.get(id) {
+                next.extend(edges(project));
+            }
+        }
+    }
+    reached
 }
 
 #[derive(Debug, Deserialize)]
@@ -393,18 +417,12 @@ pub(crate) fn plan(
         graph.projects.iter().map(|p| (p.id.as_str(), p)).collect();
     // Every project of the reactor Maven puts before it, however far: the
     // host follows no other project's requirements for it.
-    let mut upstreams: Vec<&str> = Vec::new();
-    let mut next: Vec<&str> = own.depends_on.iter().map(String::as_str).collect();
-    while let Some(id) = next.pop() {
-        if id == own.id || upstreams.contains(&id) {
-            continue;
-        }
-        upstreams.push(id);
-        if let Some(project) = projects.get(id) {
-            next.extend(project.depends_on.iter().map(String::as_str));
-        }
-    }
-    upstreams.sort_unstable();
+    let upstreams = reachable(own, &projects, |p| {
+        p.depends_on.iter().map(String::as_str).collect()
+    });
+    let dependencies = reachable(own, &projects, |p| {
+        p.dependencies.iter().map(|d| d.id.as_str()).collect()
+    });
     // Maven replays the native state of reactor parents even when no task
     // edge names them. The evaluation lists the actual POM inheritance chain.
     let parent_poms: BTreeMap<_, _> = graph
@@ -430,10 +448,7 @@ pub(crate) fn plan(
                 if id == own.id {
                     as_parent = Some(stage);
                 } else if (child.id == own.id || upstreams.contains(&child.id.as_str()))
-                    && !own
-                        .reactor_references
-                        .iter()
-                        .any(|reference| reference == id)
+                    && !dependencies.contains(id)
                 {
                     parents.insert(id, stage);
                 }
