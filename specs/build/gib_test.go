@@ -208,8 +208,10 @@ func TestAnImageShipsTheGoBinaryOfItsPlatform(t *testing.T) {
 	testpins.Go(spec.TB, workspace.directory)
 	testpins.Gib(spec.TB, workspace.directory)
 	workspace.write("frontseat.yaml", "plugins:\n  go: {}\n  gib: {}\n  backstage: {}\n")
-	workspace.write("app/go.mod", "module example.com/hello\n\ngo 1.27\n")
-	workspace.write("app/main.go", "package main\nfunc main() { println(\"hello\") }\n")
+	workspace.write("app/go.mod", "module example.com/hello\n\ngo 1.27\n\nrequire example.com/greeting v0.0.0\n")
+	workspace.write("greeting/go.mod", "module example.com/greeting\n\ngo 1.27\n")
+	workspace.write("greeting/greeting.go", "package greeting\nconst Message = \"hello\"\n")
+	workspace.write("app/main.go", "package main\nimport \"example.com/greeting\"\nfunc main() { println(greeting.Message) }\n")
 	workspace.write("app/jib.yaml", `apiVersion: jib/v1alpha1
 kind: BuildFile
 from:

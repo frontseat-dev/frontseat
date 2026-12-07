@@ -227,6 +227,27 @@ func CheckPlan(plugin string, analyzed *pluginv1.Project, answer *pluginv1.PlanR
 		if provides, err = handing(provides, choice.Keep.GetFiles()); err != nil {
 			return nil, wrong("%v", err)
 		}
+		if added := choice.Keep.GetProvides(); len(added) != 0 {
+			coordinates := make(map[[2]string]bool, len(provides)+len(added))
+			key := func(p *pluginv1.Provision) [2]string {
+				c := p.GetCoordinate()
+				return [2]string{c.GetEcosystem(), c.GetName()}
+			}
+			for _, provision := range provides {
+				coordinates[key(provision)] = true
+			}
+			for _, provision := range added {
+				c := key(provision)
+				if coordinates[c] {
+					return nil, wrong("a kept plan adds %s:%s, which this project already provides", c[0], c[1])
+				}
+				if provision.GetSources() != "" || len(provision.GetFiles()) != 0 || len(provision.GetArtifacts())+len(provision.GetExports()) == 0 {
+					return nil, wrong("a provision added by a kept plan must hand only built artifacts or exports")
+				}
+				coordinates[c] = true
+			}
+			provides = append(slices.Clip(provides), added...)
+		}
 	case *pluginv1.PlannedInterface_Replace:
 		provides, requires = choice.Replace.GetProvides(), choice.Replace.GetRequires()
 	default:

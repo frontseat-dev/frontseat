@@ -13,7 +13,7 @@ import (
 func backstageFixture(t *testing.T) conformance.Fixture {
 	context := &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT}
 	return arrangingNothing(context, conformance.Fixture{
-		Name: "backstage", ABI: 34, Description: &pluginv1.DescribeResponse{Name: "backstage", CatalogInterests: []string{"**/catalog-info.yaml", "!**/node_modules/**", "!**/testdata/**"}, Interests: []string{"**/package.json", "!**/node_modules/**", "!**/testdata/**"}},
+		Name: "backstage", ABI: 35, Description: &pluginv1.DescribeResponse{Name: "backstage", CatalogInterests: []string{"**/catalog-info.yaml", "!**/node_modules/**", "!**/testdata/**"}, Interests: []string{"**/package.json", "!**/node_modules/**", "!**/testdata/**"}},
 		Source: fixtureSource(t, "backstage", "valid"), Absent: files{}, Malformed: fixtureSource(t, "backstage", "malformed"), CatalogErrorCode: "INVALID_CATALOG", ErrorCode: "INVALID_ROLE", Reads: []conformance.Observation{{Import: "read", Argument: "app/package.json", Found: true}},
 		Analyze: &pluginv1.AnalyzeRequest{Context: context, Roots: []string{"app"}},
 		Entities: []*pluginv1.Entity{

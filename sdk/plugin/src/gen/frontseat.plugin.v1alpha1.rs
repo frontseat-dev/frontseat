@@ -1671,6 +1671,11 @@ pub struct KeepInterface {
     /// not provide is refused by name.
     #[prost(message, repeated, tag = "1")]
     pub files: ::prost::alloc::vec::Vec<HandedFiles>,
+    /// Additional coordinates for built outputs discovered during planning.
+    /// Each must name an artifact or export and must not include checkout files
+    /// or sources. Previously declared coordinates and requirements are kept.
+    #[prost(message, repeated, tag = "2")]
+    pub provides: ::prost::alloc::vec::Vec<Provision>,
 }
 /// HandedFiles are more of a project's files handed over with one of
 /// what it provides.

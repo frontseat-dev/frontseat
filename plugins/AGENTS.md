@@ -110,3 +110,9 @@ A development image once requested a declared target binary which only the
 production Go plan provided. Go evaluates and packages declared platforms
 in both profiles. Held by `served_plugin_packages_each_program_for_each_platform_it_ships_for`
 and `TestAnImageShipsTheGoBinaryOfItsPlatform`.
+
+Go discovers platform binaries during planning. Their file coordinates are
+added to the kept interface. Replacing the module's analyzed requirements
+made a build of sibling modules fail the host's manifest-read check. Held
+by `TestAnImageShipsTheGoBinaryOfItsPlatform` and
+`TestAKeptPlanAddsBuiltOutputsAndPreservesAnalyzedRequirements`.
