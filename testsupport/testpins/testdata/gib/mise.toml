@@ -2,8 +2,8 @@
 # with (plugins/gib). It is gib's own release archive, held to the checksum
 # of its checksums.txt, under the name the plugin's actions run it by.
 # This repository holds no image of its own, and pins none.
-[tools]
-gib = "0.5.0"
+[tools.gib]
+version = "0.5.0"
 
 [tool_alias]
 gib = "github:jbadeau/gib"

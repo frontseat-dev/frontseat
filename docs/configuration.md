@@ -77,10 +77,13 @@ list of text. A list replaces the whole list it overrides.
 | `go` | `test-shards` | whole number, 1 or more | `1` | Into how many actions a package's tests are cut at most. |
 | `go` | `tags` | list of text | `[]` | The build tags a module is linted, compiled and tested with. |
 | `go` | `version` | list of `<package>.<variable>=<what>` | `[]` | The string variables a program says its version by. `<what>` is `version`, `tag`, `commit` or `unit`, of the release the program is linked for. |
+| `gib` | `repository` | text | `""` | Image destination such as `ghcr.io/example/app`. The release version supplies the tag. |
+| `helm` | `repository` | text | `""` | Chart destination such as `oci://ghcr.io/example/charts`. Helm appends the chart name and packaged version. |
+| `helm` | `release-app-version` | switch | `false` | Set the packaged chart's appVersion to the release version. The default preserves the value from Chart.yaml. |
 | `cargo` | `wasm` | switch | `false` | Builds each `cdylib` library and example to a `wasm32-wasip1` module too. |
 
 The plugins `apko`, `backstage`, `buf`, `container`, `crossplane`,
-`github`, `helm`, `jest`, `npm`, `postgres`, `release` and `yarn` take no
+`github`, `jest`, `npm`, `postgres`, `release` and `yarn` take no
 option. Each plugin's README
 says what it builds.
 
@@ -153,7 +156,8 @@ spec:
 
 A list of `<os>/<arch>`, in small letters and digits, each once.
 Default: none. An empty list is a value: the member ships for no
-platform, overriding a list from its group.
+platform, overriding a list from its group. A normal development build and a
+production build both package Go programs for the declared platforms.
 
 ```yaml
 # ctl/catalog-info.yaml

@@ -37,18 +37,6 @@ fn reads_later_digests(crane: &str) -> bool {
     matches!((pinned, first), (Some(pinned), Some(first)) if pinned >= first)
 }
 
-/// The pulled base, from the image's directory, as crane writes it and
-/// gib reads it: each of them is told a path, and neither reads `~`.
-fn pulled(root: &str) -> Result<String, Error> {
-    Ok(format!("{}/{PULLED}", home_from(root)?))
-}
-
-/// What a file another action leaves is required by: its path from the
-/// repository's root. An image provides its tarball so, and requires so
-/// each path it reads that is beside its directory and not of the
-/// checkout.
-const LEFT: &str = "file";
-
 /// The tarball an image is written to: named for its directory from the
 /// repository's root, each "/" a "-", so that two images of a release
 /// are two artifacts (`svc-a/image` writes `svc-a-image.tar`), or
@@ -58,15 +46,6 @@ pub(crate) fn tarball(root: &str) -> String {
         return format!("{NAME}.tar");
     }
     format!("{}.tar", root.replace('/', "-"))
-}
-
-/// What another project's action leaves at a path of the repository,
-/// as an image requires it and provides its own tarball.
-pub(crate) fn left(path: &str) -> Coordinate {
-    Coordinate {
-        ecosystem: LEFT.into(),
-        name: path.into(),
-    }
 }
 
 /// An image: its actions, what it requires of other projects and what
@@ -84,21 +63,28 @@ pub(crate) struct Image {
 /// beneath a directory a layer copies, whatever a layer's includes and
 /// excludes keep of it, so the build is never kept for less than gib
 /// read; the checkout lists no hidden directory, ignored path or empty
-/// directory, and gib on the grid copies none. A path beside the directory that
-/// the checkout does not hold (`given`) is required by its path, and
-/// handed to the image where it is, built first, where a project of the
-/// repository provides it: another image's tarball. Nothing else provides
-/// one yet, and one nothing provides is not there when gib runs. A base of a registry is pulled by its digest, for the platform gib
-/// builds for, by a fetch, the one action that reaches the network, and
-/// the build reads the tarball it pulled in its place.
+/// directory. A generated file is required by its repository-relative path.
+/// A fetch pulls the registry base by digest for the selected platform.
+/// The offline package action reads that base and the staged layer inputs.
 pub(crate) fn image(
     repo: &Repository,
     root: &str,
     build_file: &BuildFile,
     given: &[&Read],
+    target_platform: Option<&str>,
 ) -> Result<Image, Error> {
     let manifest = join(root, FILE);
-    let tarball = tarball(root);
+    let suffix = target_platform.map(|platform| platform.replace('/', "-"));
+    let mut tarball = tarball(root);
+    let mut package = kinds::PACKAGE.to_string();
+    let mut fetch = FETCH.to_string();
+    let mut base_archive = PULLED.to_string();
+    if let Some(suffix) = suffix {
+        tarball = format!("{}-{suffix}.tar", tarball.trim_end_matches(".tar"));
+        package = format!("{package}/{suffix}");
+        fetch = format!("{fetch}/{suffix}");
+        base_archive = format!("gib-base-{suffix}.tar");
+    }
     if let Some(read) = build_file
         .reads()
         .find(|read| read.path == join(root, &tarball))
@@ -123,6 +109,17 @@ pub(crate) fn image(
         "--name".into(),
         NAME.into(),
     ];
+    if let Some(platform) = target_platform {
+        let (os, arch) = platform.split_once('/').expect("validated platform");
+        arguments.extend([
+            "--platform".into(),
+            platform.into(),
+            "--parameter".into(),
+            format!("os={os}"),
+            "--parameter".into(),
+            format!("arch={arch}"),
+        ]);
+    }
     let mut inputs = vec![FILE.to_string()];
     let mut dependencies: Vec<Input> = Vec::new();
     let mut requires: Vec<Requirement> = Vec::new();
@@ -144,11 +141,11 @@ pub(crate) fn image(
             )
             .at_line(&manifest, *line));
         }
-        let pulled = pulled(root)?;
+        let pulled = format!("{}/{base_archive}", home_from(root)?);
         arguments.extend(["--from".into(), format!("tar://{pulled}")]);
         actions.push(
             Action::new(
-                FETCH,
+                &fetch,
                 Command::new([
                     PULL,
                     "pull",
@@ -160,14 +157,14 @@ pub(crate) fn image(
                 ]),
             )
             .tool(PULL)
-            .output(Output::required(format!("~/{PULLED}")))
+            .output(Output::required(format!("~/{base_archive}")))
             .fetch(),
         );
-        dependencies.push(Input::output(FETCH));
+        dependencies.push(Input::output(&fetch));
     }
     for read in build_file.reads() {
         if given.contains(&read) {
-            let coordinate = left(&read.path);
+            let coordinate = Coordinate::file(read.path.clone());
             if requires
                 .iter()
                 .any(|required| required.coordinate.as_ref() == Some(&coordinate))
@@ -205,7 +202,7 @@ pub(crate) fn image(
     let mut seen = std::collections::BTreeSet::new();
     inputs.retain(|pattern| seen.insert(pattern.clone()));
     actions.push(
-        Action::new(kinds::PACKAGE, Command::new(arguments))
+        Action::new(&package, Command::new(arguments))
             .tool(TOOL)
             .inputs(inputs.into_iter().map(Input::source).chain(dependencies))
             .output(Output::required(tarball.clone()))
@@ -215,10 +212,10 @@ pub(crate) fn image(
         actions,
         requires,
         provides: vec![Provision {
-            coordinate: Some(left(&join(root, &tarball))),
+            coordinate: Some(Coordinate::file(join(root, &tarball))),
             sources: String::new(),
             artifacts: vec![OutputRef {
-                action: kinds::PACKAGE.into(),
+                action: package,
                 output: tarball,
             }],
             ..Default::default()

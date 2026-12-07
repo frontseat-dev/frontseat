@@ -445,8 +445,8 @@ fn served_plugin_links_the_version_where_the_option_names_its_variables() {
 /// What a module ships is each of its programs, made for each platform
 /// its entity ships for: a package for a program and a platform, built
 /// for that system and named for both, given the version where the
-/// module's variables are named, and declared for production alone.
-/// The control is a development build, and a module of no platform.
+/// module's variables are named, in both profiles.
+/// A module with no declared platforms ships no program.
 #[test]
 fn served_plugin_packages_each_program_for_each_platform_it_ships_for() {
     let plugin = plugin();
@@ -470,6 +470,31 @@ fn served_plugin_packages_each_program_for_each_platform_it_ships_for() {
                 Value::StringList(vec!["main.version=version".to_string()]),
             )
     };
+    let (_, plan) = written.answered_with(&plugin, &shipped(Profile::Production), "app", &[]);
+    let Some(frontseat_plugin::wire::planned_interface::Choice::Replace(interface)) =
+        plan.planned_interface.and_then(|i| i.choice)
+    else {
+        panic!("the Go package must provide the binary it built");
+    };
+    for arch in ["linux-amd64", "darwin-arm64"] {
+        let file = format!("_package/hello-{arch}");
+        let provision = interface
+            .provides
+            .iter()
+            .find(|p| {
+                p.coordinate
+                    .as_ref()
+                    .is_some_and(|c| c.ecosystem == "file" && c.name == format!("app/{file}"))
+            })
+            .expect("file coordinate of the shipped binary");
+        assert_eq!(
+            provision.artifacts,
+            [OutputRef {
+                action: format!("package/hello-{arch}"),
+                output: file
+            }]
+        );
+    }
     let made = packages(&shipped(Profile::Production));
     assert_eq!(
         made.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(),
@@ -505,8 +530,8 @@ fn served_plugin_packages_each_program_for_each_platform_it_ships_for() {
         made[1].command.as_ref().unwrap().environment["GOOS"],
         "darwin"
     );
-    // Controls: nothing is packaged for development, nor for a module
-    // whose entity ships for no platform.
-    assert!(packages(&shipped(Profile::Development)).is_empty());
-    assert!(packages(&plugin.context(Profile::Production)).is_empty());
+    assert_eq!(packages(&shipped(Profile::Development)), made);
+    for profile in [Profile::Development, Profile::Production] {
+        assert!(packages(&plugin.context(profile)).is_empty());
+    }
 }

@@ -180,7 +180,7 @@ fn what_a_build_file_names_is_read_as_the_path_it_is() {
     let found = projects(
         with_build_file(
             "from:\n  image: tar://base/base.tar\nlayers:\n  entries:\n    - name: a\n      files:\n        - src: ./static//\n          dest: /static\n        - src: static\n          dest: /again\n        - src: '[odd]*.txt'\n          dest: /odd\n",
-        ),
+        ).with("app/base/base.tar", "base").with("app/[odd]*.txt", "contents"),
         &["app"],
     );
     assert_eq!(
@@ -215,7 +215,8 @@ fn a_build_file_is_read_with_its_parameters_filled() {
         with_build_file(&format!(
             "{}        - src: $${{odd}}\n          dest: /odd\n",
             layer("${dir:-static}")
-        )),
+        ))
+        .with("app/${odd}", "contents"),
         &["app"],
     );
     assert_eq!(
@@ -813,4 +814,105 @@ fn a_digest_crane_reads_only_from_a_version_on_is_refused_with_an_older_crane() 
             "{version}"
         );
     }
+}
+
+fn publish_arguments(actions: &[Action]) -> &[String] {
+    let publish = actions.iter().find(|a| a.as_publish().is_some()).unwrap();
+    &publish.command.as_ref().unwrap().arguments
+}
+
+#[test]
+fn an_image_publishes_its_own_packaged_tarball() {
+    let (plugin, context) = plugin();
+    let context = context.option("repository", "ghcr.io/example/app");
+    let answer = plugin
+        .analyze(&TestHost::new(fixture()), &context, &["app"])
+        .answered();
+    let actions = &answer.analyses[0].projects[0].actions;
+    assert_eq!(
+        publish_arguments(actions),
+        [
+            "gib",
+            "push",
+            "./app.tar",
+            "ghcr.io/example/app:{frontseat.version}"
+        ]
+    );
+}
+
+#[test]
+fn a_release_builds_each_platform_input_and_publishes_one_index() {
+    let (plugin, context) = plugin();
+    let context = context
+        .option("repository", "ghcr.io/example/app")
+        .platform("linux/amd64")
+        .platform("linux/arm64");
+    let build_file = format!("from:\n  image: {BUSYBOX}\n{}", layer("bin/${arch}/app"));
+    let files = with_build_file(&build_file)
+        .with("app/bin/amd64/app", "amd")
+        .with("app/bin/arm64/app", "arm");
+    let answer = plugin
+        .analyze(&TestHost::new(files), &context, &["app"])
+        .answered();
+    let actions = &answer.analyses[0].projects[0].actions;
+    for arch in ["amd64", "arm64"] {
+        let fetch = actions
+            .iter()
+            .find(|a| a.name == format!("fetch/base/linux-{arch}"))
+            .unwrap();
+        assert!(fetch
+            .command
+            .as_ref()
+            .unwrap()
+            .arguments
+            .contains(&format!("linux/{arch}")));
+        let package = actions
+            .iter()
+            .find(|a| a.name == format!("package/linux-{arch}"))
+            .unwrap();
+        assert!(package
+            .inputs
+            .contains(&Input::source(format!("bin/{arch}/app/**"))));
+        assert_eq!(package.outputs[0].path, format!("app-linux-{arch}.tar"));
+    }
+    assert_eq!(
+        publish_arguments(actions),
+        [
+            "gib",
+            "push",
+            "./app-linux-amd64.tar",
+            "./app-linux-arm64.tar",
+            "ghcr.io/example/app:{frontseat.version}"
+        ]
+    );
+}
+
+#[test]
+fn a_registry_publish_requires_a_gib_version_that_can_push() {
+    let (plugin, _) = plugin();
+    let run = |pin: &str, destination: &str| {
+        let context = plugin
+            .context(Profile::Development)
+            .tool("gib", pin)
+            .tool("crane", "0.22.1")
+            .option("repository", destination);
+        plugin.analyze(&TestHost::new(fixture()), &context, &["app"])
+    };
+    run("0.1.2", "ghcr.io/example/app").refused("unsupported-publish-version");
+    run("0.1.2", "").answered();
+    run("0.1.3", "ghcr.io/example/app").answered();
+}
+
+#[test]
+fn an_image_requires_a_missing_layer_by_its_file_coordinate_within_the_project() {
+    let written = with_build_file(&layer("_package/greeter"));
+    let built = projects(written.clone(), &["app"]);
+    let coordinate = file("app/_package/greeter");
+    assert!(built[0].actions[0]
+        .inputs
+        .contains(&Input::dependency(coordinate.clone(), "{root}")));
+    let held = projects(written.with("app/_package/greeter", "held"), &["app"]);
+    assert!(!held[0].actions[0]
+        .inputs
+        .contains(&Input::dependency(coordinate, "{root}")));
 }

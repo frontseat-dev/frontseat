@@ -419,8 +419,7 @@ pub(super) fn actions(
     .fix(Command::new(["gofmt", "-w", "."]), ["**/*.go"]);
     // What the module ships: each of its programs, made for each
     // platform its entity ships for, as the go command makes one for
-    // another system, and named for both. It is what a release builds,
-    // and no development build pays for it.
+    // another system, and named for both. Both profiles build these packages.
     let mut packages = Vec::new();
     for Shipped { os, arch, programs } in shipped {
         for (target, directory) in programs {
