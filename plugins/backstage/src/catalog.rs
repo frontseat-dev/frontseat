@@ -155,8 +155,7 @@ impl Document {
                 location(self.spec.is_some(), &spec)?;
             }
             for field in match reference.kind.as_str() {
-                "component" => &["type", "lifecycle", "owner"][..],
-                "api" => &["type", "lifecycle", "owner", "definition"][..],
+                "component" | "api" => &["type", "lifecycle", "owner"][..],
                 "resource" => &["type", "owner"][..],
                 "system" | "domain" => &["owner"][..],
                 "group" => &["type"][..],
@@ -165,6 +164,7 @@ impl Document {
                 spec.required(field)?;
             }
             match reference.kind.as_str() {
+                "api" => spec.definition()?,
                 "group" => {
                     spec.required_list("children")?;
                 }
@@ -223,6 +223,29 @@ impl Specification<'_> {
             .ok_or_else(|| invalid(self.path, format!("spec.{field} is required")))
     }
 
+    fn definition(&self) -> Result<(), Error> {
+        let definition = self
+            .fields
+            .get("definition")
+            .ok_or_else(|| invalid(self.path, "spec.definition is required"))?;
+        let valid = match definition {
+            Value::String(text) => !text.is_empty(),
+            Value::Object(reference) if reference.len() == 1 => reference
+                .get("$text")
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.trim().is_empty()),
+            _ => false,
+        };
+        if valid {
+            Ok(())
+        } else {
+            Err(invalid(
+                self.path,
+                "spec.definition must be nonempty text or a single $text reference to a document",
+            ))
+        }
+    }
+
     pub fn list(&self, field: &str) -> Result<Vec<&str>, Error> {
         let Some(value) = self.fields.get(field) else {
             return Ok(Vec::new());
@@ -254,6 +277,7 @@ impl Specification<'_> {
 #[cfg(test)]
 mod tests {
     use super::Document;
+    use frontseat_plugin_test::{Files, Read, TestHost, TestPlugin};
     use serde_json::{json, Value};
 
     fn read(document: Value) -> Result<frontseat_plugin::Entity, frontseat_plugin::Error> {
@@ -369,5 +393,42 @@ mod tests {
             "{said}"
         );
         assert!(!said.contains("ledger"), "{said}");
+    }
+
+    #[test]
+    fn an_api_definition_can_be_text_or_a_backstage_text_reference() {
+        let plugin = TestPlugin::new(crate::served());
+        for (definition, valid) in [
+            ("inline", true),
+            ("{$text: ./service.proto}", true),
+            ("{$text: https://example.org/service.proto}", true),
+            ("{$text: ''}", false),
+            ("{$text: 7}", false),
+            ("{$text: ./service.proto, extra: value}", false),
+            ("{$json: ./service.json}", false),
+            ("null", false),
+        ] {
+            let descriptor = format!(
+                "apiVersion: backstage.io/v1alpha1\nkind: API\nmetadata: {{name: service}}\nspec:\n  type: grpc\n  owner: team\n  lifecycle: production\n  definition: {definition}\n"
+            );
+            let host = TestHost::new(Files::default().with("catalog-info.yaml", descriptor));
+            let reply = plugin.catalog(&host, "");
+            assert_eq!(
+                host.reads(),
+                vec![Read::File {
+                    path: "catalog-info.yaml".into(),
+                    found: true
+                }]
+            );
+            if valid {
+                assert_eq!(reply.answered().entities.len(), 1, "{definition}");
+            } else {
+                let error = reply.refused("invalid-catalog");
+                assert_eq!(error.path, "catalog-info.yaml");
+                assert!(error
+                    .message
+                    .contains("nonempty text or a single $text reference"));
+            }
+        }
     }
 }
