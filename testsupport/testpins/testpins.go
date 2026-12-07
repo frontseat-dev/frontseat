@@ -138,9 +138,10 @@ func Pnpm(t testing.TB, dir string) {
 	add(t, dir, "pnpm", "[tools.pnpm")
 }
 
-// Maven adds the pinned JDK and Maven, Eclipse Temurin's and Maven
-// Central's own archives held to their checksums, for the Maven plugin's
-// specs: this repository holds no Maven project, and pins neither.
+// Maven adds the pinned JDK and Maven, Eclipse Temurin's and Apache's
+// own archives held to their checksums, Maven pinned by its name as a
+// project pins it, for the Maven plugin's specs: this repository holds
+// no Maven project, and pins neither.
 func Maven(t testing.TB, dir string) {
 	add(t, dir, "maven", `[tools."http:java"`)
 }

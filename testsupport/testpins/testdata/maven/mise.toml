@@ -1,15 +1,13 @@
 # Pins for tests alone: the JDK and the Maven the Maven plugin's fixtures build with
 # (plugins/maven), each its maker's own archive held to its checksum: Eclipse
-# Temurin from Adoptium's releases, Maven from Maven Central. This repository
-# holds no Maven project, and pins neither.
+# Temurin from Adoptium's releases, and Maven by its name, as a project pins it,
+# which mise's registry takes from Apache's archive. This repository holds no
+# Maven project, and pins neither.
 [tools."http:java"]
 version = "21.0.9+10"
 url = 'https://github.com/adoptium/temurin21-binaries/releases/download/jdk-{{ version | replace(from="+", to="%2B") }}/OpenJDK21U-jdk_{{ arch(arm64="aarch64", x64="x64") }}_{{ os(macos="mac", linux="linux") }}_hotspot_{{ version | replace(from="+", to="_") }}.tar.gz'
 bin_path = "bin"
 strip_components = 1
 
-[tools."http:maven"]
+[tools.maven]
 version = "3.9.11"
-url = "https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/{{ version }}/apache-maven-{{ version }}-bin.tar.gz"
-bin_path = "bin"
-strip_components = 1
