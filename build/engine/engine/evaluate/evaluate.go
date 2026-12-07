@@ -878,14 +878,43 @@ func tools(ctx context.Context, repository string, files config.Reader) (pinned,
 // coordinate twice or what it provides itself are a *model.Mistake. It
 // returns what provides what.
 func hand(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers asking, a *assembly, out *Evaluation) (*graph.Graph, error) {
-	return handFrom(ctx, src, plugins, answers, a, out, 0)
+	return handFrom(ctx, src, plugins, answers, a, out, nil)
 }
 
-// handEvaluations is hand of the evaluations alone: what a round of
-// planning runs, before its actions are known (Evaluate).
+// handEvaluations arranges a planning round's evaluations and the generators
+// that supply them before the round runs.
 func handEvaluations(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers asking, a *assembly, out *Evaluation) error {
-	if _, err := handFrom(ctx, src, plugins, answers, a, out, len(out.Actions)); err != nil {
+	view := generatedView{Source: src, generated: out.Generated}
+	var err error
+	out.Graph, err = handFrom(ctx, view, plugins, answers, a, out, func(i int) bool { return i >= len(out.Actions) })
+	if err != nil {
 		return err
+	}
+	if err := plan.BindEvaluations(out.Evaluations, out.Generated); err != nil {
+		return err
+	}
+	var needs []model.Label
+	for _, evaluation := range out.Evaluations {
+		for _, bound := range evaluation.Artifacts {
+			needs = append(needs, bound.Source.Producer)
+		}
+	}
+	if len(needs) > 0 {
+		byLabel, _ := declared(out)
+		producers := map[model.Label]bool{}
+		for len(needs) > 0 {
+			label := needs[len(needs)-1]
+			needs = needs[:len(needs)-1]
+			if !producers[label] {
+				producers[label] = true
+				needs = append(needs, byLabel[label].Needs...)
+			}
+		}
+		if _, err := handFrom(ctx, view, plugins, answers, a, out, func(i int) bool {
+			return i < len(out.Actions) && producers[out.Actions[i].Label]
+		}); err != nil {
+			return err
+		}
 	}
 	if err := bindProvided(out); err != nil {
 		return err
@@ -893,14 +922,14 @@ func handEvaluations(ctx context.Context, src Source, plugins []*pluginhost.Plug
 	if err := handedBeforePlanning(out); err != nil {
 		return err
 	}
-	return generatedBeforePlanning(out)
+	return checkBoundGenerators(out)
 }
 
-// handFrom is hand of the actions and evaluations numbered from first,
-// the actions first and the evaluations after them. An evaluation is
+// handFrom arranges the actions and evaluations that include selects. A nil
+// selection includes every action during final assembly. An evaluation is
 // handed what its project's Analyze requires, of the projects as
 // analysis found them (assembly.analyzed), whatever its Plan says since.
-func handFrom(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers asking, a *assembly, out *Evaluation, first int) (*graph.Graph, error) {
+func handFrom(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers asking, a *assembly, out *Evaluation, include func(int) bool) (*graph.Graph, error) {
 	profile, pinned := a.profile, a.pinned
 	resolved, err := graph.Resolve(out.Projects)
 	if err != nil {
@@ -946,7 +975,10 @@ func handFrom(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 		}
 		return &out.Evaluations[i-len(out.Actions)]
 	}
-	for i := first; i < len(out.Actions)+len(out.Evaluations); i++ {
+	for i := 0; i < len(out.Actions)+len(out.Evaluations); i++ {
+		if include != nil && !include(i) {
+			continue
+		}
 		action := *at(i)
 		inGraph, of := resolved, projects
 		if i >= len(out.Actions) {

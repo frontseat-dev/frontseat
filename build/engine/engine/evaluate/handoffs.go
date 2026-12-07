@@ -2,11 +2,11 @@ package evaluate
 
 import (
 	"fmt"
-	"github.com/frontseat-dev/frontseat/build/engine/engine/plan"
 	"path"
 	"slices"
 
 	"github.com/frontseat-dev/frontseat/build/engine/engine/graph"
+	"github.com/frontseat-dev/frontseat/build/engine/engine/plan"
 	"github.com/frontseat-dev/frontseat/build/engine/model"
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
@@ -164,7 +164,7 @@ func handedBeforePlanning(out *Evaluation) error {
 				if coveredBy(out.Evaluations, handed.Repository, handed.Root, artifact.From.Plugin) {
 					return refused(evaluation, fmt.Sprintf("what %s provides, which an evaluation covers", path.Join(handed.Repository, handed.Root)))
 				}
-				if why := unbuilt(byLabel, generators, artifact.From, false); why != "" {
+				if why := unbuilt(out, byLabel, generators, artifact.From, false); why != "" {
 					return refused(evaluation, fmt.Sprintf("what %s", why))
 				}
 			}
@@ -191,8 +191,8 @@ func declared(out *Evaluation) (map[model.Label]plan.Action, map[model.Label]boo
 // workspace is planned, or nothing where it can: it and every action it
 // needs are ones Analyze declared, generate no source, the action
 // itself aside where it is a producer asked of (producing), and are
-// handed nothing.
-func unbuilt(byLabel map[model.Label]plan.Action, generators map[model.Label]bool, from model.Label, producing bool) string {
+// handed nothing except the root producer’s verified source inputs.
+func unbuilt(out *Evaluation, byLabel map[model.Label]plan.Action, generators map[model.Label]bool, from model.Label, producing bool) string {
 	seen := map[model.Label]bool{}
 	for next := []model.Label{from}; len(next) > 0; {
 		label := next[len(next)-1]
@@ -207,20 +207,73 @@ func unbuilt(byLabel map[model.Label]plan.Action, generators map[model.Label]boo
 			return fmt.Sprintf("%s leaves, which no action Analyze declared leaves", label)
 		case generators[label] && !(producing && label == from):
 			return fmt.Sprintf("%s leaves, which generates source", label)
-		case len(producer.Handed) > 0:
+		case len(producer.Handed) > 0 && !(producing && label == from && checkedInHandoffs(out, producer)):
 			return fmt.Sprintf("%s leaves, which is handed what another project provides", label)
+		case producing && len(producer.Handed) == 0 && len(pluginhost.Dependencies(producer.Declared.GetInputs())) > 0 && !checkedInHandoffs(out, producer):
+			return fmt.Sprintf("%s leaves, whose dependency inputs are unresolved before planning", label)
 		}
 		next = append(next, producer.Needs...)
 	}
 	return ""
 }
 
+// checkedInHandoffs reports whether all the generator's selected requirements
+// resolve during analysis to source providers whose declarations cannot change.
+func checkedInHandoffs(out *Evaluation, action plan.Action) bool {
+	inputs := pluginhost.Dependencies(action.Declared.GetInputs())
+	if len(inputs) == 0 || out.Graph == nil {
+		return false
+	}
+	ref := model.NewProjectRef(action.Repository, action.ProjectRoot, action.Label.Plugin)
+	i := slices.IndexFunc(out.Projects, func(p graph.Project) bool { return p.Ref() == ref })
+	if i < 0 {
+		return false
+	}
+	project := out.Projects[i]
+	// A closed project's requirements already include its transitive needs.
+	// Follow an open provider once, even when two coordinates select it.
+	seen := map[model.ProjectRef]bool{project.Ref(): true}
+	var stable func(graph.Project, graph.Requirement) bool
+	stable = func(of graph.Project, req graph.Requirement) bool {
+		if req.Outside {
+			return true
+		}
+		provider, found := out.Graph.ProvidedBy(of.Repository, req.Coordinate)
+		if !found || provider.Repository != action.Repository ||
+			coveredBy(out.Evaluations, provider.Repository, provider.Root, provider.Plugin) {
+			return false
+		}
+		for _, provide := range provider.Provides {
+			if provide.Coordinate == req.Coordinate && (len(provide.Generated) != 0 || len(provide.Artifacts) != 0) {
+				return false
+			}
+		}
+		if !of.Closed && !seen[provider.Ref()] {
+			seen[provider.Ref()] = true
+			for _, next := range provider.Requires {
+				if !stable(provider, next) {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	for _, input := range inputs {
+		for _, req := range project.Requires {
+			if (input.GetAll() != nil || req.Coordinate == wire.ReadCoordinate(input.GetCoordinate())) && !stable(project, req) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // generatedBeforePlanning gives each evaluation what a producer
 // generates where an input set it reads accepts it (plan.BindEvaluations),
 // and holds each such producer to what can be built before anything is
 // planned (Evaluate): an action Analyze declared, of a project no
-// evaluation covers, that reads no generated file and is handed nothing,
-// nor is anything it needs. One that is not is refused by name, naming
+// evaluation covers, that reads no generated file and may be handed checked-in
+// sources. Its prerequisites must need no handoffs. A refusal names
 // the evaluation and the producer.
 func generatedBeforePlanning(out *Evaluation) error {
 	if len(out.Evaluations) == 0 || len(out.Generated) == 0 {
@@ -229,6 +282,10 @@ func generatedBeforePlanning(out *Evaluation) error {
 	if err := plan.BindEvaluations(out.Evaluations, out.Generated); err != nil {
 		return err
 	}
+	return checkBoundGenerators(out)
+}
+
+func checkBoundGenerators(out *Evaluation) error {
 	byLabel, generators := declared(out)
 	for _, evaluation := range out.Evaluations {
 		for _, bound := range evaluation.Artifacts {
@@ -239,7 +296,7 @@ func generatedBeforePlanning(out *Evaluation) error {
 			if coveredBy(out.Evaluations, claim.Repository, claim.ProjectRoot, claim.Producer.Plugin) {
 				return refused(fmt.Sprintf("an evaluation covers %s, whose Plan is still to be made", path.Join(claim.Repository, claim.ProjectRoot)))
 			}
-			if why := unbuilt(byLabel, generators, claim.Producer, true); why != "" {
+			if why := unbuilt(out, byLabel, generators, claim.Producer, true); why != "" {
 				return refused(why)
 			}
 		}

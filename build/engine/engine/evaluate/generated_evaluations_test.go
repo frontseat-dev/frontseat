@@ -6,10 +6,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/frontseat-dev/frontseat/build/engine/engine/graph"
 	"github.com/frontseat-dev/frontseat/build/engine/engine/plan"
 	"github.com/frontseat-dev/frontseat/build/engine/engine/source"
 	"github.com/frontseat-dev/frontseat/build/engine/model"
 	"github.com/frontseat-dev/frontseat/build/engine/pattern"
+	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
+	"github.com/frontseat-dev/frontseat/build/engine/pluginhost/pluginhosttest"
 	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
 	"github.com/frontseat-dev/frontseat/testsupport/testforge"
 )
@@ -121,5 +124,78 @@ func TestAProducerThatCannotBeBuiltBeforePlanningIsRefusedToAnEvaluation(t *test
 	}
 	if !slices.Contains(out.Evaluations[0].Needs, producer.Label) || len(out.Evaluations[0].Artifacts) != 1 {
 		t.Errorf("the control: the evaluation needs %v and is given %+v; want the producer and what it generates", out.Evaluations[0].Needs, out.Evaluations[0].Artifacts)
+	}
+}
+
+func TestAGeneratorCanReadCheckedInSourcesBeforePlanning(t *testing.T) {
+	eval, claim, generator := generatingInto()
+	key := model.Coordinate{Name: "schema"}
+	project := graph.Project{Root: generator.ProjectRoot, Plugin: generator.Label.Plugin, Requires: []graph.Requirement{{Coordinate: key}}}
+	generator.Declared = &pluginv1.Action{Inputs: []*pluginv1.Input{pluginhosttest.AllDependencies("deps/{name}")}}
+	for _, change := range []string{"checked in", "another repository", "artifact", "generated", "planned", "unresolved transitive requirement", "no requirements", "outside requirement", "evaluation reads through dependency", "prerequisite needs schema", "prerequisite waits for plan"} {
+		t.Run(change, func(t *testing.T) {
+			provider := graph.Project{Root: "schema", Plugin: "openapi", Provides: []graph.Provide{{Coordinate: key, Sources: []string{"schema.yaml"}}}}
+			out := &Evaluation{Actions: []plan.Action{generator}, Evaluations: []plan.Action{eval}, Generated: []plan.GeneratedSource{claim}}
+			consumer := project
+			switch change {
+			case "no requirements":
+				consumer.Requires = nil
+			case "outside requirement":
+				consumer.Requires = []graph.Requirement{{Coordinate: key, Outside: true}}
+			case "another repository":
+				provider.Repository = "other"
+			case "artifact":
+				provider.Provides[0].Artifacts = []graph.Produced{{Action: "build", Output: "schema.yaml"}}
+			case "generated":
+				provider.Provides[0].Generated = []pattern.Selection{{{"schema.yaml"}}}
+			case "planned":
+				out.Evaluations = append(out.Evaluations, plan.Action{Label: model.Label{Plugin: provider.Plugin}, ProjectRoot: provider.Root})
+			case "unresolved transitive requirement":
+				provider.Requires = []graph.Requirement{{Coordinate: model.Coordinate{Name: "unknown"}}}
+			}
+			out.Projects = []graph.Project{consumer, provider}
+			switch change {
+			case "evaluation reads through dependency":
+				source := model.Coordinate{Name: "generated-library"}
+				out.Evaluations[0].Sources = nil
+				out.Evaluations[0].ProjectRoot = "consumer"
+				out.Evaluations[0].Declared = &pluginv1.Action{Inputs: []*pluginv1.Input{pluginhosttest.AllDependencies("deps/{name}")}}
+				out.Projects = append(out.Projects,
+					graph.Project{Root: "consumer", Plugin: "go", Requires: []graph.Requirement{{Coordinate: source}}},
+					graph.Project{Root: "lib", Plugin: "library", Provides: []graph.Provide{{Coordinate: source, Sources: []string{"**"}, Generated: eval.Sources[0].Generated}}})
+			case "prerequisite needs schema", "prerequisite waits for plan":
+				prepare := generator
+				prepare.Label.Name = "prepare"
+				if change == "prerequisite waits for plan" {
+					prepare.ProjectRoot = "prepare"
+					prepare.Label.Path = "prepare"
+					out.Projects = append(out.Projects, graph.Project{Root: "prepare", Plugin: prepare.Label.Plugin, Requires: []graph.Requirement{{Coordinate: model.Coordinate{Name: "pending"}}}})
+				}
+				out.Actions[0].Needs = []model.Label{prepare.Label}
+				out.Actions = append(out.Actions, prepare)
+			}
+			err := handEvaluations(t.Context(), nil, nil, nil, &assembly{}, out)
+			switch change {
+			case "checked in", "evaluation reads through dependency":
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !slices.Contains(out.Evaluations[0].Needs, generator.Label) {
+					t.Fatal("evaluation does not need generator")
+				}
+				h := out.Actions[0].Handed
+				if len(h) != 1 || h[0].Root != "schema" || !slices.Contains(h[0].Patterns, "schema.yaml") {
+					t.Fatalf("generator handed %+v", h)
+				}
+			case "no requirements", "outside requirement":
+				if err != nil || len(out.Actions[0].Handed) != 0 {
+					t.Fatalf("empty handoff: %+v, %v", out.Actions[0].Handed, err)
+				}
+			default:
+				if err == nil || !strings.Contains(err.Error(), generator.Label.String()) {
+					t.Fatalf("want generator refusal, got %v", err)
+				}
+			}
+		})
 	}
 }
