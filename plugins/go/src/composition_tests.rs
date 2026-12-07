@@ -535,3 +535,62 @@ fn served_plugin_packages_each_program_for_each_platform_it_ships_for() {
         assert!(packages(&plugin.context(profile)).is_empty());
     }
 }
+
+#[test]
+fn local_replacements_require_the_named_module_at_the_exact_discovered_path() {
+    let plugin = plugin();
+    let context = plugin.context(Profile::Development);
+    for (path, module, accepted) in [
+        ("../lib", "example.org/lib", true),
+        ("../lib", "example.org/other", false),
+        ("../missing", "example.org/lib", false),
+        ("../testdata/lib", "example.org/lib", false),
+        ("../../lib", "example.org/lib", false),
+    ] {
+        let manifest = format!("module example.org/app\nrequire example.org/lib v0.0.0\nreplace (\n example.org/lib => {path}\n)\n");
+        let mut files = Files::new()
+            .with("app/go.mod", manifest)
+            .with("app/go.sum", "example.org/lib v0.0.0 h1:old\n")
+            .with("lib/go.mod", format!("module {module}\n"));
+        if !accepted {
+            files = files
+                .with("testdata/lib/go.mod", "module example.org/lib\n")
+                .with("decoy/go.mod", "module example.org/lib\n");
+        }
+        let result = plugin.analyze(&TestHost::new(files), &context, &["app"]);
+        if accepted {
+            let answer = result.answered();
+            let project = &answer.analyses[0].projects[0];
+            assert_eq!(
+                project.requires[0].coordinate.as_ref().unwrap().name,
+                "example.org/lib"
+            );
+            assert!(!project
+                .actions
+                .iter()
+                .any(|action| action.name.starts_with("fetch/")));
+        } else {
+            let error = result.refused("invalid-local-replacement");
+            assert_eq!((error.path.as_str(), error.line), ("app/go.mod", 4));
+        }
+    }
+}
+
+#[test]
+fn a_replacement_alone_adds_no_requirement() {
+    let plugin = plugin();
+    let files = Files::new()
+        .with(
+            "app/go.mod",
+            "module example.org/app\nreplace example.org/lib => ../lib\n",
+        )
+        .with("lib/go.mod", "module example.org/lib\n");
+    let answer = plugin
+        .analyze(
+            &TestHost::new(files),
+            &plugin.context(Profile::Development),
+            &["app"],
+        )
+        .answered();
+    assert!(answer.analyses[0].projects[0].requires.is_empty());
+}

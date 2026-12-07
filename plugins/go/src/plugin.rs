@@ -113,8 +113,8 @@ impl Plugin for GoPlugin {
         let Some(raw) = repo.text(&manifest)? else {
             return Ok(Plan::keep(Vec::new()));
         };
-        let module = Module::parse(&manifest, &raw)?;
-        let locked = locked(repo, root)?;
+        let module = Module::read(repo, root, &manifest, &raw)?;
+        let locked = locked(repo, root, &module)?;
         let options = Options::read(repo, root)?;
         let nested = repo.nested(root, "go.mod", &[])?;
         let listed = crate::listed::read(repo, root, evaluations, options.tags)?;
@@ -181,8 +181,8 @@ impl Plugin for GoPlugin {
         let Some(raw) = repo.text(&manifest)? else {
             return Ok(Analysis::default());
         };
-        let module = Module::parse(&manifest, &raw)?;
-        let locked = locked(repo, root)?;
+        let module = Module::read(repo, root, &manifest, &raw)?;
+        let locked = locked(repo, root, &module)?;
         // What is set for the module is refused where it is read, before
         // anything is asked of the go command.
         let options = Options::read(repo, root)?;

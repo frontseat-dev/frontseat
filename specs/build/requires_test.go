@@ -1,8 +1,11 @@
 package build_test
 
 import (
-	. "github.com/onsi/gomega"
 	"testing"
+
+	. "github.com/onsi/gomega"
+
+	"github.com/frontseat-dev/frontseat/testsupport/testforge"
 )
 
 // Nobody writes what a project needs of another. Its ecosystem's own
@@ -171,4 +174,44 @@ func TestWhatItsOwnRepositoryDoesNotProvideAndTwoOthersDoIsRefusedNamingBoth(t *
 	workspace.write("lab/outsider/go.mod", "module example.com/outsider\n\ngo 1.27\n\nrequire example.com/greet v0.0.0\n")
 
 	spec.Expect(workspace.build().says()).To(ContainSubstring("go:example.com/greet, which lab/outsider (go) requires, is provided by platform/gateway/greet (go) and services/greet (go) and by no project of its own repository"))
+}
+
+// A local replace names a module of the consumer's repository by its
+// directory. The consumer is compiled and tested with that module's source,
+// and with that of a module it requires through another, as its tidy go.mod
+// lists it, though neither version could be downloaded.
+func TestGoBuildsWithVerifiedLocalReplacements(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	w := spec.goWorkspace()
+	w.write("leaf/go.mod", "module local/leaf\n\ngo 1.27")
+	w.write("leaf/leaf.go", "package leaf\nconst Message = \"hello\"")
+	w.write("middle/go.mod", "module example.org/middle\n\ngo 1.27\nrequire local/leaf v0.0.0\nreplace local/leaf => ../leaf")
+	w.write("middle/middle.go", "package middle\nimport \"local/leaf\"\nconst Message = leaf.Message")
+	w.write("app/go.mod", "module example.org/app\n\ngo 1.27\nrequire example.org/middle v0.0.0\nrequire local/leaf v0.0.0 // indirect\nreplace (\nexample.org/middle => ../middle\nlocal/leaf => ../leaf\n)")
+	w.write("app/go.sum", "example.org/middle v0.0.0 h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
+	w.write("app/main.go", "package main\nimport \"example.org/middle\"\nfunc main() { println(middle.Message) }")
+	w.write("app/expected.txt", "hello")
+	w.write("app/main_test.go", "package main\nimport ( _ \"embed\"; \"strings\"; \"testing\"; \"example.org/middle\" )\n//go:embed expected.txt\nvar expected string\nfunc TestReplacement(t *testing.T) { if middle.Message != strings.TrimSpace(expected) { t.Fatal(middle.Message) } }")
+	w.build(of("//app:go.compile", "//app:go.test/.")).succeeded()
+}
+
+// A module fetched from outside may require what its consumer replaces by
+// a directory of its repository: cobra requires mousetrap, which the
+// consumer replaces, though its go.sum still locks it. Nothing is fetched of
+// mousetrap, and the consumer is built and tested with what it fetched.
+func TestAFetchedModuleIsBuiltWithWhatItsConsumerReplacesByADirectory(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	w := spec.goWorkspace()
+	w.write("mousetrap/go.mod", "module github.com/inconshreveable/mousetrap\n\ngo 1.27\n")
+	w.write("mousetrap/mousetrap.go", "package mousetrap\n\nfunc StartedByExplorer() bool { return false }\n")
+	w.write("cli/go.mod", "module example.org/cli\n\ngo 1.27\n\nrequire github.com/spf13/cobra v1.8.1\n\nrequire (\n\tgithub.com/inconshreveable/mousetrap v1.1.0 // indirect\n\tgithub.com/spf13/pflag v1.0.5 // indirect\n)\n\nreplace github.com/inconshreveable/mousetrap => ../mousetrap\n")
+	w.write("cli/go.sum", testforge.ToolLock)
+	w.write("cli/main.go", "package main\n\nimport \"github.com/spf13/cobra\"\n\nfunc main() { _ = (&cobra.Command{Use: \"cli\"}).Execute() }\n")
+	w.write("cli/main_test.go", "package main\n\nimport (\n\t\"testing\"\n\n\t\"github.com/spf13/cobra\"\n)\n\nfunc TestUse(t *testing.T) {\n\tif (&cobra.Command{Use: \"cli\"}).Name() != \"cli\" {\n\t\tt.Fatal(\"no name\")\n\t}\n}\n")
+	built := w.build(of("//cli:go.compile", "//cli:go.test/."))
+	built.succeeded()
+	spec.Expect(spec.fetches(built)).NotTo(ContainElement(ContainSubstring("mousetrap")))
+	spec.Expect(spec.fetches(built)).To(ContainElement(ContainSubstring("github.com/spf13/cobra@v1.8.1")))
 }

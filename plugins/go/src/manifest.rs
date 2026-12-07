@@ -1,5 +1,5 @@
 use frontseat_plugin::prelude::*;
-use frontseat_plugin::repository::join;
+use frontseat_plugin::repository::{join, resolve, NOT_FIXTURES};
 
 /// What a go.mod says that this plugin acts on: the module's path and
 /// what it requires. The rest it either knows to leave to the go
@@ -13,6 +13,9 @@ pub(super) struct Module {
     /// at the version that is selected, `// indirect` ones too, and its
     /// go.sum locks it there.
     pub(super) requires: Vec<Required>,
+    /// What it replaces by a directory: the module, the directory as the
+    /// line writes it, and the line.
+    pub(super) replacements: Vec<(String, String, i32)>,
 }
 
 /// A module a go.mod requires.
@@ -42,16 +45,13 @@ impl Module {
     /// Reads a go.mod: directives one to a line, or several of one kind
     /// between brackets, with comments after two slashes.
     ///
-    /// A replacement is refused. It says a required module comes from
-    /// somewhere other than where it is required from, and what a module
-    /// is handed of the workspace and what is fetched for it are worked
-    /// out here without it: read past, it would build with something
-    /// other than its author wrote. So is a directive this does not
-    /// know, which may say as much.
+    /// Unversioned filesystem replacements are verified against discovery
+    /// before the module is admitted. Other replacements remain unsupported.
     pub(super) fn parse(file: &str, raw: &str) -> Result<Module, Error> {
         let mut module = Module {
             path: String::new(),
             requires: Vec::new(),
+            replacements: Vec::new(),
         };
         let mut block: Option<String> = None;
         for (index, line) in raw.lines().enumerate() {
@@ -78,10 +78,29 @@ impl Module {
                     version: unquoted(version),
                     line: number,
                 }),
+                ("replace", [name, "=>", target])
+                    if local_module_path(name)
+                        && (*target == "."
+                            || *target == ".."
+                            || target.starts_with("./")
+                            || target.starts_with("../"))
+                        && !target.contains(['\\', '"', '`']) =>
+                {
+                    if module.replaces(name) {
+                        return Err(replacement_error(
+                            file,
+                            number,
+                            format!("multiple replacements for {name}"),
+                        ));
+                    }
+                    module
+                        .replacements
+                        .push(((*name).into(), (*target).into(), number));
+                }
                 ("replace", _) => {
-                    return Err(Error::not_served("directive", "the go.mod replaces a module it requires, and a replacement is not read: the module would be built with what the workspace hands it or what its lock fetches, and not with what this line names")
+                    return Err(Error::not_served("directive", "only an unversioned replacement by a relative directory in this repository is supported")
                         .at_line(file, number)
-                        .help("Remove the replace directive. A module the workspace holds is handed to whatever requires it without one."));
+                        .help("Name the module and its relative directory."));
                 }
                 (known, _) if LEFT_TO_GO.contains(&known) => {}
                 _ => {
@@ -101,6 +120,60 @@ impl Module {
         }
         Ok(module)
     }
+
+    pub(super) fn read(
+        repo: &Repository,
+        root: &str,
+        file: &str,
+        raw: &str,
+    ) -> Result<Self, Error> {
+        let module = Self::parse(file, raw)?;
+        if module.replacements.is_empty() {
+            return Ok(module);
+        }
+        // A readable file can also be ignored, or be a fixture. Only a manifest
+        // in Go's discovery set establishes a provider in this repository.
+        let manifests = repo.glob("", &["**/go.mod", NOT_FIXTURES])?;
+        for (name, relative, line) in &module.replacements {
+            let refuse = |why: &str| {
+                replacement_error(
+                    file,
+                    *line,
+                    format!("replacement of {name} by {relative}: {why}"),
+                )
+            };
+            let directory = resolve(root, relative)
+                .ok_or_else(|| refuse("the directory is outside the repository"))?;
+            let target = join(&directory, "go.mod");
+            if file == target || !manifests.contains(&target) {
+                return Err(refuse(
+                    "the directory must hold another discovered Go module",
+                ));
+            }
+            let source = repo
+                .text(&target)?
+                .ok_or_else(|| refuse("the target go.mod is missing"))?;
+            if Self::parse(&target, &source)?.path != *name {
+                return Err(refuse("the target go.mod declares a different module"));
+            }
+        }
+        Ok(module)
+    }
+
+    /// Whether it replaces a module by a directory.
+    pub(super) fn replaces(&self, path: &str) -> bool {
+        self.replacements.iter().any(|(name, _, _)| name == path)
+    }
+}
+
+fn replacement_error(file: &str, line: i32, why: String) -> Error {
+    Error::invalid(
+        "invalid-local-replacement",
+        file,
+        why,
+        "Point the replacement at the named module’s go.mod inside this repository.",
+    )
+    .at_line(file, line)
 }
 
 /// A path as a go.mod writes one: bare, or as a Go string where it holds
@@ -139,10 +212,14 @@ pub(super) struct Entry {
 
 /// Reads the go.sum of the module at a root, or says it locks nothing
 /// where there is none.
-pub(super) fn locked(repo: &Repository, root: &str) -> Result<Locked, Error> {
+pub(super) fn locked(repo: &Repository, root: &str, module: &Module) -> Result<Locked, Error> {
     let file = join(root, "go.sum");
     match repo.text(&file)? {
-        Some(raw) => Locked::parse(&file, &raw),
+        Some(raw) => {
+            let mut locked = Locked::parse(&file, &raw)?;
+            locked.entries.retain(|entry| !module.replaces(&entry.path));
+            Ok(locked)
+        }
         None => Ok(Locked::default()),
     }
 }
@@ -240,24 +317,24 @@ fn module_path(path: &str) -> bool {
     if !first.contains('.') || first.starts_with('-') {
         return false;
     }
-    for (i, element) in path.split('/').enumerate() {
-        let bytes = element.as_bytes();
-        if bytes.is_empty()
-            || bytes.iter().all(|&b| b == b'.')
-            || bytes[0] == b'.'
-            || bytes[bytes.len() - 1] == b'.'
+    first
+        .bytes()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'.')
+        && local_module_path(path)
+        && path_major(path).is_some()
+}
+
+// A local module may have a first element such as "utils".
+fn local_module_path(path: &str) -> bool {
+    for element in path.split('/') {
+        if element.is_empty()
+            || element.starts_with('.')
+            || element.ends_with('.')
+            || !element
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-._~".contains(&b))
         {
             return false;
-        }
-        for &b in bytes {
-            let ok = if i == 0 {
-                b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'.'
-            } else {
-                b.is_ascii_alphanumeric() || b == b'-' || b == b'.' || b == b'_' || b == b'~'
-            };
-            if !ok {
-                return false;
-            }
         }
         let short = element.split('.').next().unwrap_or("");
         if RESERVED.iter().any(|name| name.eq_ignore_ascii_case(short)) {
@@ -270,7 +347,7 @@ fn module_path(path: &str) -> bool {
             }
         }
     }
-    path_major(path).is_some()
+    true
 }
 
 /// The names Windows reserves, which no element of a module path is.
@@ -511,7 +588,7 @@ mod tests {
     #[test]
     fn a_replacement_is_refused_where_it_is_written() {
         for (raw, line) in [
-            ("module example.com/hello\n\nrequire example.com/greet v0.0.0\n\nreplace example.com/greet => ../greet\n", 5),
+            ("module example.com/hello\n\nrequire example.com/greet v0.0.0\n\nreplace example.com/greet v0.0.0 => ../greet\n", 5),
             ("module example.com/hello\n\nreplace (\n\texample.com/greet v0.0.0 => example.com/fork v1.0.0\n)\n", 4),
         ] {
             let refused = Module::parse("hello/go.mod", raw).unwrap_err();
