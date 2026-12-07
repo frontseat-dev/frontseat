@@ -644,8 +644,10 @@ func TestASandboxADeleteStoppedAsItsMakingFailedIsNotFailed(t *testing.T) {
 		let()
 		<-other
 		<-deleting
+		// Its making has stopped: it is made, or, where the Delete has
+		// ended it already, it is no sandbox any more.
 		waited, stop := context.WithTimeout(context.Background(), 5*time.Second)
-		if err := s.Made(waited, made.GetId()); err != nil {
+		if err := s.Made(waited, made.GetId()); err != nil && connect.CodeOf(err) != connect.CodeNotFound {
 			t.Fatal(err)
 		}
 		stop()
