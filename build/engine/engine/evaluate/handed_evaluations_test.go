@@ -102,7 +102,8 @@ func TestACatalogActionReadsWhatAPlanDeclaresOnceItsProjectIsPlanned(t *testing.
 			if err != nil {
 				t.Fatalf("refused before its project was planned: %v", err)
 			}
-			_, err = plansBuild(t, fake, &out, map[model.Label]Evaluated{label("app", "evaluate"): evaluatedOf("planned")})
+			grid := &leaving{left: map[model.Label]Evaluated{label("app", "evaluate"): evaluatedOf("planned")}}
+			err = planned(t.Context(), src, plugins, fake, &out, grid.run)
 			if !answeredAs(t, name, err, c.says) || c.says != "" {
 				return
 			}
@@ -133,11 +134,11 @@ func TestAQueryListsAProjectWhoseEvaluationFailedThoughACatalogActionReadsItsPla
 		}
 		grid := &leaving{left: map[model.Label]Evaluated{label("app", "evaluate"): {Failed: errors.New("MSB4025: the project file could not be loaded")}}}
 		if !listing {
-			err = planned(t.Context(), nil, nil, fake, &out, grid.run)
+			err = planned(t.Context(), src, plugins, fake, &out, grid.run)
 			answeredAs(t, name, err, "MSB4025")
 			continue
 		}
-		if err := listedAll(t.Context(), nil, nil, fake, &out, grid.run); err != nil {
+		if err := listedAll(t.Context(), src, plugins, fake, &out, grid.run); err != nil {
 			t.Errorf("%s: the query failed: %v, want the project listed with why", name, err)
 			continue
 		}

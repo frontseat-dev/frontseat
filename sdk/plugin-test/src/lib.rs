@@ -776,14 +776,26 @@ impl<P: Plugin> TestPlugin<P> {
         // The files the plugin's interests select directly in the roots
         // asked about, as the host tells them: none asked of the host.
         let interests = self.describe().interests;
+        let matched = self.matched(host, &interests, roots);
+        self.ask(
+            host,
+            "Analyze",
+            wire::AnalyzeRequest {
+                context: Some(context.0.clone()),
+                roots: roots.iter().map(|root| root.to_string()).collect(),
+                matched,
+            },
+        )
+    }
+
+    fn matched(&self, host: &TestHost, interests: &[String], roots: &[&str]) -> Vec<String> {
         let patterns: Vec<&str> = interests.iter().map(String::as_str).collect();
         let asked: Vec<&str> = if roots.is_empty() {
             vec![""]
         } else {
             roots.to_vec()
         };
-        let matched = host
-            .files
+        host.files
             .0
             .keys()
             .filter(|file| {
@@ -791,13 +803,17 @@ impl<P: Plugin> TestPlugin<P> {
                 asked.contains(&directory) && glob::listed("", file, &patterns)
             })
             .cloned()
-            .collect();
+            .collect()
+    }
+
+    /// Reads catalog descriptors without supplying any project configuration.
+    pub fn catalog(&self, host: &TestHost, root: &str) -> Answer<wire::CatalogResponse> {
+        let matched = self.matched(host, &self.describe().catalog_interests, &[root]);
         self.ask(
             host,
-            "Analyze",
-            wire::AnalyzeRequest {
-                context: Some(context.0.clone()),
-                roots: roots.iter().map(|root| root.to_string()).collect(),
+            "Catalog",
+            wire::CatalogRequest {
+                root: root.to_owned(),
                 matched,
             },
         )

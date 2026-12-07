@@ -732,12 +732,9 @@ mod tests {
     #[test]
     fn a_catalog_file_that_did_not_match_is_not_read() {
         let plugin = TestPlugin::new(crate::served());
-        let context = plugin.context(Profile::Development);
         let host = TestHost::new(repository());
-        let analysis = plugin
-            .analyze(&host, &context, &["plugins/hello"])
-            .answered();
-        assert!(analysis.analyses.iter().all(|a| a.entities.is_empty()));
+        let catalog = plugin.catalog(&host, "plugins/hello").answered();
+        assert!(catalog.entities.is_empty());
         assert!(
             !read_of(&host, "plugins/hello/catalog-info.yaml"),
             "{:?}",
@@ -748,9 +745,26 @@ mod tests {
             "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata: {name: catalog}\nspec: {type: service, lifecycle: production, owner: team}\n",
         );
         let host = TestHost::new(files);
-        let analysis = plugin.analyze(&host, &context, &["catalog"]).answered();
-        assert_eq!(analysis.analyses[0].entities.len(), 1);
+        assert_eq!(
+            plugin.catalog(&host, "catalog").answered().entities.len(),
+            1
+        );
         assert!(read_of(&host, "catalog/catalog-info.yaml"));
+    }
+
+    #[test]
+    fn project_analysis_reads_no_entity_manifest_after_catalog_discovery() {
+        let plugin = TestPlugin::new(crate::served());
+        let context = plugin.context(Profile::Development);
+        let manifest = "plugins/hello/catalog-info.yaml";
+        let host = TestHost::new(repository().with(manifest,
+            "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata: {name: hello}\nspec: {type: service, lifecycle: production, owner: team}\n",
+        ));
+        let projects = plugin
+            .analyze(&host, &context, &["plugins/hello"])
+            .projects();
+        assert_eq!(projects.len(), 1);
+        assert!(!read_of(&host, manifest), "{:?}", host.reads());
     }
 
     fn read_of(host: &TestHost, path: &str) -> bool {
@@ -1084,10 +1098,13 @@ mod tests {
             let files = Files::new()
                 .with("lib/package.json", manifest)
                 .with("lib/catalog-info.yaml", catalog);
-            let answered = plugin
-                .analyze(&TestHost::new(files), &context, &["lib"])
-                .answered();
-            assert_eq!(answered.analyses[0].entities.len(), 1, "{manifest}");
+            let host = TestHost::new(files);
+            let answered = plugin.analyze(&host, &context, &["lib"]).answered();
+            assert_eq!(
+                plugin.catalog(&host, "lib").answered().entities.len(),
+                1,
+                "{manifest}"
+            );
             assert!(answered.analyses[0].projects.is_empty(), "{manifest}");
         }
         for role in ["cli-module", "frontend-dynamic-container", "frontend"] {

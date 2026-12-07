@@ -11,11 +11,8 @@ impl Plugin for BackstagePlugin {
     fn describe(&self) -> Description {
         Description {
             name: "backstage".into(),
-            interests: vec![
-                "**/catalog-info.yaml".into(),
-                "**/package.json".into(),
-                "!**/node_modules/**".into(),
-            ],
+            interests: vec!["**/package.json".into(), "!**/node_modules/**".into()],
+            catalog_interests: vec!["**/catalog-info.yaml".into(), "!**/node_modules/**".into()],
             ..Default::default()
         }
     }
@@ -141,7 +138,13 @@ impl Plugin for BackstagePlugin {
     }
 
     fn analyze(&self, repo: &Repository, root: &str) -> Result<Analysis, Error> {
-        let projects = crate::packages::projects(repo, root)?;
+        Ok(Analysis {
+            projects: crate::packages::projects(repo, root)?,
+            ..Default::default()
+        })
+    }
+
+    fn catalog(&self, repo: &Repository, root: &str) -> Result<Vec<Entity>, Error> {
         let manifest = join(root, "catalog-info.yaml");
         // A root a package's manifest made has no catalog file beside it
         // where none matched, and none is read: a file not there would be
@@ -157,11 +160,7 @@ impl Plugin for BackstagePlugin {
         for document in documents {
             entities.push(document.entity(&manifest, root)?);
         }
-        Ok(Analysis {
-            entities,
-            projects,
-            ..Default::default()
-        })
+        Ok(entities)
     }
 }
 

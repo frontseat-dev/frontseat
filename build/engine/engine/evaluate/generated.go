@@ -66,6 +66,7 @@ func (v generatedView) Within(ctx context.Context, repository, directory string,
 type observedGeneration struct {
 	repository, plugin string
 	reads              []pluginhost.Read
+	matched            []string
 }
 
 // checkGenerationDiscovery refuses claims over committed metadata and producer
@@ -84,6 +85,11 @@ func checkGenerationDiscovery(ctx context.Context, src Source, out Evaluation) e
 			catalogs[claim.Repository] = files
 		}
 		protected = append(protected, files...)
+		for _, d := range out.descriptors {
+			if d.Repository == claim.Repository {
+				protected = append(protected, d.Manifest)
+			}
+		}
 		for _, project := range out.Projects {
 			if project.Repository == claim.Repository {
 				protected = append(protected, project.Manifest)
@@ -97,6 +103,11 @@ func checkGenerationDiscovery(ctx context.Context, src Source, out Evaluation) e
 		for _, observed := range out.producerReads {
 			if observed.repository != claim.Repository {
 				continue
+			}
+			for _, file := range observed.matched {
+				if claim.Covers(observed.repository, file) {
+					return &model.Mistake{Message: fmt.Sprintf("plugin %s discovers catalog metadata from generated source %s", observed.plugin, file)}
+				}
 			}
 			for _, read := range observed.reads {
 				files := []string{read.Argument}

@@ -31,14 +31,14 @@ func shipping(root, tools, nested string) files {
 // What is in a directory ships for the platforms the entity nearest
 // above it says, and for none where none says any: an entity that says
 // its own is not given another's beside them.
-func TestWhatADirectoryShipsForIsWhatTheNearestEntityAboveItSays(t *testing.T) {
+func TestAProjectShipsForItsOwningComponentsPlatforms(t *testing.T) {
 	read, err := config.Read(context.Background(), "services", shipping("[linux/amd64]", "[linux/amd64, darwin/arm64]", "[linux/arm64]"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for directory, want := range map[string][]string{
 		"":               {"linux/amd64"},
-		"services/greet": {"linux/amd64"},
+		"services/greet": nil,
 		"tools":          {"linux/amd64", "darwin/arm64"},
 		"tools/cmd/x":    {"linux/amd64", "darwin/arm64"},
 		"tools/inner":    {"linux/arm64"},
@@ -50,7 +50,7 @@ func TestWhatADirectoryShipsForIsWhatTheNearestEntityAboveItSays(t *testing.T) {
 	}
 	// An entity that says none ships for none, whatever one above says.
 	opted, err := config.Read(context.Background(), "services", shipping("[linux/amd64]", "[]", ""))
-	if err != nil || len(opted.Platforms("tools")) != 0 || len(opted.Platforms("tools/inner")) != 0 || len(opted.Platforms("services/greet")) != 1 {
+	if err != nil || len(opted.Platforms("tools")) != 0 || len(opted.Platforms("tools/inner")) != 0 || len(opted.Platforms("services/greet")) != 0 {
 		t.Errorf("tools said none and ships for %v, what is beneath it for %v, and its neighbour for %v: %v", opted.Platforms("tools"), opted.Platforms("tools/inner"), opted.Platforms("services/greet"), err)
 	}
 	// Control: where no entity says any, nothing ships for any.
@@ -80,8 +80,8 @@ func TestWhatIsNoPlatformIsRefusedWhereItIsSaid(t *testing.T) {
 // What ships for a platform is what is built beneath a directory: a
 // Component says it, once for its directory. A System is no directory,
 // and a second saying for one directory is refused, naming the first.
-func TestPlatformsAreSaidByAComponentOnceForItsDirectory(t *testing.T) {
-	system := "apiVersion: backstage.io/v1alpha1\nkind: System\nmetadata:\n  name: kiosk\nspec:\n  owner: team\n  frontseat:\n    platforms: [linux/amd64]\n"
+func TestPlatformsRequireAShippingEntityAndAnUnambiguousProjectOwner(t *testing.T) {
+	resource := "apiVersion: backstage.io/v1alpha1\nkind: Resource\nmetadata:\n  name: kiosk\nspec:\n  owner: team\n  frontseat:\n    platforms: [linux/amd64]\n"
 	component := func(name string) string {
 		return "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata:\n  name: " + name + "\nspec:\n  type: service\n  lifecycle: production\n  owner: team\n  frontseat:\n    platforms: [linux/amd64]\n"
 	}
@@ -89,10 +89,13 @@ func TestPlatformsAreSaidByAComponentOnceForItsDirectory(t *testing.T) {
 		catalog string
 		says    string
 	}{
-		"a System":              {system, "spec.frontseat.platforms is said by a Component, for what is built beneath its directory"},
-		"twice for a directory": {component("one") + "---\n" + component("two"), "spec.frontseat.platforms is said twice for one directory, here and in services/catalog-info.yaml"},
+		"a Resource":            {resource, "spec.frontseat.platforms belongs to a Component, System or Domain"},
+		"twice for a directory": {component("one") + "---\n" + component("two"), "both govern "},
 	} {
-		_, err := config.Read(context.Background(), "services", files{config.File: "plugins:\n  tool:\n", "catalog-info.yaml": c.catalog})
+		r, err := config.Read(context.Background(), "services", files{config.File: "plugins:\n  tool:\n", "catalog-info.yaml": c.catalog})
+		if err == nil {
+			_, err = config.Workspace([]*config.Repository{r}, nil, nil)
+		}
 		if err == nil || !strings.Contains(err.Error(), c.says) {
 			t.Errorf("%s: %v, want %q", name, err, c.says)
 		}

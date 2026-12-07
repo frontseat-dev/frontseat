@@ -367,6 +367,9 @@ pub struct DescribeResponse {
     /// host refuses a name two plugins of a repository claim.
     #[prost(string, repeated, tag = "6")]
     pub services: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    /// Catalog_interests select the files that supply entity descriptors.
+    #[prost(string, repeated, tag = "7")]
+    pub catalog_interests: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// ServiceRequest asks how a service of a name the plugin claims is
 /// started.
@@ -393,6 +396,24 @@ pub struct ServiceResponse {
     /// written, kept.
     #[prost(message, optional, tag = "1")]
     pub service: ::core::option::Option<super::super::r#type::v1alpha1::Service>,
+}
+/// CatalogRequest asks for the descriptors in one directory of the repository.
+/// Discovery is independent of project options, platforms and profile.
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CatalogRequest {
+    /// Root is the repository-relative directory, empty for the repository root.
+    #[prost(string, tag = "1")]
+    pub root: ::prost::alloc::string::String,
+    /// Matched are the files directly in root selected by catalog_interests.
+    #[prost(string, repeated, tag = "2")]
+    pub matched: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+}
+/// CatalogResponse describes the entities governed by the requested manifests.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct CatalogResponse {
+    /// Entities are the canonical descriptors read beneath the requested root.
+    #[prost(message, repeated, tag = "1")]
+    pub entities: ::prost::alloc::vec::Vec<Entity>,
 }
 /// AnalyzeRequest asks for the projects under some directories.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -428,9 +449,6 @@ pub struct Analysis {
     /// Projects are the projects found.
     #[prost(message, repeated, tag = "2")]
     pub projects: ::prost::alloc::vec::Vec<Project>,
-    /// Entities are catalog descriptors, independent of build projects.
-    #[prost(message, repeated, tag = "3")]
-    pub entities: ::prost::alloc::vec::Vec<Entity>,
 }
 /// Entity is a catalog descriptor read by a plugin.
 #[derive(Clone, PartialEq, ::prost::Message)]

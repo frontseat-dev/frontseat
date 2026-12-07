@@ -57,7 +57,7 @@ func ownedFixture(t *testing.T) Evaluation {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return Evaluation{Actions: []plan.Action{action}, Projects: projects, Generated: []plan.GeneratedSource{generated}, producerReads: []observedGeneration{{repository: "", plugin: "generator", reads: []pluginhost.Read{{Import: "read", Argument: "manifest", Found: true}}}}, Entities: []record.Located{{Ref: ref, Root: "pkg"}}, Catalog: catalogGraph, descriptors: descriptors, Graph: provider, Releases: []config.Release{{Entity: ref, Settings: map[string]string{"initial": "0.1.0"}}}, Listed: map[string][]string{"": {"go"}}, DependsOn: map[entity.Ref][]entity.Ref{ref: {other}}, shared: map[model.Label]sharedAt{label: {index: 0, root: "pkg"}}}
+	return Evaluation{Actions: []plan.Action{action}, Projects: projects, Generated: []plan.GeneratedSource{generated}, producerReads: []observedGeneration{{repository: "", plugin: "generator", matched: []string{"catalog.yaml"}, reads: []pluginhost.Read{{Import: "read", Argument: "manifest", Found: true}}}}, Entities: []record.Located{{Ref: ref, Root: "pkg"}}, Catalog: catalogGraph, descriptors: descriptors, Graph: provider, Releases: []config.Release{{Entity: ref, Settings: map[string]string{"initial": "0.1.0"}}}, Listed: map[string][]string{"": {"go"}}, DependsOn: map[entity.Ref][]entity.Ref{ref: {other}}, shared: map[model.Label]sharedAt{label: {index: 0, root: "pkg"}}}
 }
 
 func ownedFingerprint(t *testing.T, e Evaluation) []byte {
@@ -71,8 +71,10 @@ func ownedFingerprint(t *testing.T, e Evaluation) []byte {
 		t.Fatal("provider fixture missing")
 	}
 	var reads [][]pluginhost.Read
+	var matched [][]string
 	for _, r := range e.producerReads {
 		reads = append(reads, r.reads)
+		matched = append(matched, r.matched)
 	}
 	shared := map[string]string{}
 	for label, v := range e.shared {
@@ -83,8 +85,9 @@ func ownedFingerprint(t *testing.T, e Evaluation) []byte {
 		Provider    graph.Project
 		Descriptors []catalog.Descriptor
 		Reads       [][]pluginhost.Read
+		Matched     [][]string
 		Shared      map[string]string
-	}{semantic, provider, e.descriptors, reads, shared})
+	}{semantic, provider, e.descriptors, reads, matched, shared})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,6 +147,7 @@ func TestRetainedOwnedNestedPayloadsDoNotAlias(t *testing.T) {
 			p.Options[0].Value.GetStringListValue().Values[0] = "changed"
 		},
 		"generated authority":         func(e *Evaluation) { e.Generated[0].Patterns[0] = "changed" },
+		"matched catalog files":       func(e *Evaluation) { e.producerReads[0].matched[0] = "changed" },
 		"private producer reads":      func(e *Evaluation) { e.producerReads[0].reads[0].Argument = "changed" },
 		"catalog entity accessor":     func(e *Evaluation) { e.Catalog.Entities()[0].Roots[0] = "changed" },
 		"private descriptor roots":    func(e *Evaluation) { e.descriptors[0].Roots[0] = "changed" },
@@ -210,7 +214,7 @@ func TestRetainedOwnedMutableFieldInventory(t *testing.T) {
 		{config.Option{}, []string{"Value"}},
 		{record.Located{}, nil},
 		{pluginhost.Read{}, nil},
-		{observedGeneration{}, []string{"reads"}},
+		{observedGeneration{}, []string{"reads", "matched"}},
 		{sharedAt{}, nil},
 		{model.Reference{}, nil},
 		{model.Label{}, nil},

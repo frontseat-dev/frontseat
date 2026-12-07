@@ -32,7 +32,7 @@ func checkDescription(d *pluginv1.DescribeResponse) error {
 	}
 	// What it reads is said in the contract's pattern language, of files
 	// beneath the repository's root, as an action's source inputs are.
-	for _, interest := range d.GetInterests() {
+	for _, interest := range slices.Concat(d.GetInterests(), d.GetCatalogInterests()) {
 		if !pattern.Valid(interest) {
 			return fmt.Errorf("plugin %s has an interest that is not a pattern of files beneath the repository", d.GetName())
 		}
@@ -122,10 +122,16 @@ func CheckAnalysis(plugin string, roots []string, a *pluginv1.AnalyzeResponse) e
 				}
 			}
 		}
-		for _, entity := range analysis.GetEntities() {
-			if err := checkEntity(analysis.GetRoot(), entity); err != nil {
-				return fmt.Errorf("plugin %s: %w", plugin, err)
-			}
+
+	}
+	return nil
+}
+
+// CheckCatalog validates the source holdings and relationships before they configure projects.
+func CheckCatalog(plugin, root string, response *pluginv1.CatalogResponse) error {
+	for _, entity := range response.GetEntities() {
+		if err := checkEntity(root, entity); err != nil {
+			return fmt.Errorf("plugin %s: %w", plugin, err)
 		}
 	}
 	return nil

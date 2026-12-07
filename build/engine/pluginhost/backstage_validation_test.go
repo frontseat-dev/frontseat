@@ -56,17 +56,14 @@ func TestBackstageBuiltinValidation(t *testing.T) {
 		{"unknown_extension", strings.Replace(valid, "  name: app", "  name: app\n  custom-extension: {arbitrary: [1, 2]}", 1), false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			out := new(pluginv1.AnalyzeResponse)
+			out := new(pluginv1.CatalogResponse)
 			source := files{"app/catalog-info.yaml": c.source}
-			request := &pluginv1.AnalyzeRequest{Roots: []string{"app"}, Context: &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT}}
-			if err := pluginhost.Matched(t.Context(), source, p.Description.GetInterests(), request); err != nil {
-				t.Fatal(err)
-			}
-			_, err := p.Call(t.Context(), source, "Analyze", request, out)
+			request := &pluginv1.CatalogRequest{Root: "app", Matched: []string{"app/catalog-info.yaml"}}
+			_, err := p.Call(t.Context(), source, "Catalog", request, out)
 			if c.refuse && err == nil {
 				t.Fatalf("invalid known catalog field accepted: %v", out)
 			}
-			if !c.refuse && (err != nil || len(out.GetAnalyses()[0].GetEntities()) != 1) {
+			if !c.refuse && (err != nil || len(out.GetEntities()) != 1) {
 				t.Fatalf("valid control rejected: %v %v", err, out)
 			}
 		})
@@ -75,7 +72,7 @@ func TestBackstageBuiltinValidation(t *testing.T) {
 
 func TestPluginCatalogIdentityIsProviderNeutral(t *testing.T) {
 	entity := &pluginv1.Entity{Ref: &typev1.EntityRef{Kind: "service-blueprint", Namespace: "tenant.scope", Name: strings.Repeat("a", 100)}, Manifest: "catalog.yaml"}
-	if err := pluginhost.CheckAnalysis("catalog", []string{""}, &pluginv1.AnalyzeResponse{Analyses: []*pluginv1.Analysis{{Entities: []*pluginv1.Entity{entity}}}}); err != nil {
+	if err := pluginhost.CheckCatalog("catalog", "", &pluginv1.CatalogResponse{Entities: []*pluginv1.Entity{entity}}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -83,7 +80,7 @@ func TestPluginCatalogIdentityIsProviderNeutral(t *testing.T) {
 func TestCatalogRootAliasCannotBypassOwnershipUniqueness(t *testing.T) {
 	for _, root := range []string{"", "."} {
 		entity := &pluginv1.Entity{Ref: &typev1.EntityRef{Kind: "component", Namespace: "default", Name: "app"}, Manifest: "catalog-info.yaml", Roots: []string{root}}
-		err := pluginhost.CheckAnalysis("fake", []string{""}, &pluginv1.AnalyzeResponse{Analyses: []*pluginv1.Analysis{{Entities: []*pluginv1.Entity{entity}}}})
+		err := pluginhost.CheckCatalog("fake", "", &pluginv1.CatalogResponse{Entities: []*pluginv1.Entity{entity}})
 		if root == "" && err != nil {
 			t.Fatal(err)
 		}
@@ -100,7 +97,7 @@ func TestAnEntityIsRefusedByTheRuleItBroke(t *testing.T) {
 		return &pluginv1.Entity{Ref: &typev1.EntityRef{Kind: "component", Namespace: "default", Name: "app"}, Manifest: "app/catalog-info.yaml", Roots: roots, Relations: relations}
 	}
 	check := func(described *pluginv1.Entity) error {
-		return pluginhost.CheckAnalysis("catalog", []string{"app"}, &pluginv1.AnalyzeResponse{Analyses: []*pluginv1.Analysis{{Root: "app", Entities: []*pluginv1.Entity{described}}}})
+		return pluginhost.CheckCatalog("catalog", "app", &pluginv1.CatalogResponse{Entities: []*pluginv1.Entity{described}})
 	}
 	owned := &pluginv1.EntityRelation{Type: "ownedBy", Target: &typev1.EntityRef{Kind: "group", Namespace: "default", Name: "team"}, InverseType: "ownerOf"}
 	if err := check(entity([]string{"app", "app/web"}, owned)); err != nil {

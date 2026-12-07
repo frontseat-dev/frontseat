@@ -32,8 +32,22 @@ var spelled = map[string]string{
 // Unicode's rules. A refusal says the line and nothing of what was
 // written.
 func entityOf(document, frontseat *yaml.Node) (entity.Ref, error) {
-	metadata := yamlnode.Child(document, "metadata")
-	kind, name, namespace := yamlnode.Child(document, "kind"), yamlnode.Child(metadata, "name"), yamlnode.Child(metadata, "namespace")
+	metadata, err := yamlnode.ResolvedChild(document, "metadata")
+	if err != nil {
+		return entity.Ref{}, err
+	}
+	kind := yamlnode.Child(document, "kind")
+	var name, namespace *yaml.Node
+	if metadata != nil {
+		name, err = yamlnode.ResolvedChild(metadata, "name")
+		if err != nil {
+			return entity.Ref{}, err
+		}
+		namespace, err = yamlnode.ResolvedChild(metadata, "namespace")
+		if err != nil {
+			return entity.Ref{}, err
+		}
+	}
 	written := func(node *yaml.Node) (string, bool) {
 		if node == nil {
 			return "", false

@@ -171,30 +171,80 @@ func evaluate(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 	// The labels of the actions catalog files declare: a label is one
 	// action's.
 	declared := map[model.Label]bool{}
-	for _, repository := range src.Repositories() {
-		view := repositoryView{source: src, repository: repository}
-		configured, pins, err := answers.said(ctx, view)
+	names := src.Repositories()
+	configurations := make([]*config.Repository, 0, len(names))
+	for _, repository := range names {
+		read, pins, err := answers.said(ctx, repositoryView{source: src, repository: repository})
 		if err != nil {
+			return out, catalogError(err)
+		}
+		configurations = append(configurations, read)
+		pinnedBy[repository] = pins
+	}
+	installed := map[string][]*pluginv1.OptionDeclaration{}
+	for _, plugin := range plugins {
+		installed[plugin.Description.GetName()] = plugin.Description.GetOptions()
+	}
+	for _, configured := range configurations {
+		if err := configured.CheckScopes(installed); err != nil {
 			return out, err
 		}
-		pinnedBy[repository] = pins
+	}
+	providers := map[string]bool{}
+	selectedBy := make([][]*pluginhost.Plugin, len(names))
+	for i, repository := range names {
+		for _, name := range configurations[i].Plugins() {
+			plugin := pluginhost.Named(plugins, name)
+			if plugin == nil {
+				return out, &model.Mistake{Repository: repository, File: config.File, Message: fmt.Sprintf("there is no plugin %s", name)}
+			}
+			if err := configurations[i].Check(name, plugin.Description.GetOptions()); err != nil {
+				return out, err
+			}
+			selectedBy[i] = append(selectedBy[i], plugin)
+			if len(plugin.Description.GetCatalogInterests()) != 0 {
+				providers[repository] = true
+				if err := discover(ctx, repositoryView{source: src, repository: repository}, plugin, answers, &out); err != nil {
+					return out, err
+				}
+			}
+		}
+	}
+	known := make([]catalog.Entity, 0, len(entities))
+	for _, entity := range entities {
+		known = append(known, catalog.Entity{Ref: entity.Ref, Repository: entity.Repository, Roots: []string{entity.Root}})
+	}
+	catalogGraph, err := catalog.Assemble(known, out.descriptors)
+	if err != nil {
+		return out, catalogError(err)
+	}
+	configurations, err = config.Workspace(configurations, catalogGraph.Nodes(nil), providers)
+	if err != nil {
+		return out, catalogError(err)
+	}
+	byRepository := make(map[string][]int)
+	for i, d := range out.descriptors {
+		byRepository[d.Repository] = append(byRepository[d.Repository], i)
+	}
+	for i, repository := range names {
+		view := repositoryView{source: src, repository: repository}
+		configured := configurations[i]
+		for _, idx := range byRepository[repository] {
+			d := &out.descriptors[idx]
+			plugin := pluginhost.Named(plugins, d.Plugin)
+			options, err := configured.Options(d.Plugin, plugin.Description.GetOptions(), d.Root)
+			if err != nil {
+				return out, err
+			}
+			d.Context = projectContext(options, configured.Platforms(d.Root), profile, pinnedBy[repository], out.Root)
+		}
 		if runtime := configured.TestRuntimes(); len(runtime) > 0 {
 			tests[repository] = runtime
 		}
 		if said := configured.Generated(); len(said) > 0 {
 			consents[repository] = said
 		}
-		var selected []*pluginhost.Plugin
-		for _, name := range configured.Plugins() {
-			plugin := pluginhost.Named(plugins, name)
-			if plugin == nil {
-				return out, &model.Mistake{Repository: repository, File: config.File, Message: fmt.Sprintf("there is no plugin %s", name)}
-			}
-			if err := configured.Check(name, plugin.Description.GetOptions()); err != nil {
-				return out, err
-			}
-			selected = append(selected, plugin)
-		}
+		selected := selectedBy[i]
 		for _, plugin := range selected {
 			if !plugin.Description.GetGeneratesSources() {
 				continue
@@ -273,23 +323,6 @@ func evaluate(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 		if err := covered(out); err != nil {
 			return out, err
 		}
-	}
-	var err error
-	known := make([]catalog.Entity, 0, len(entities))
-	for _, entity := range entities {
-		known = append(known, catalog.Entity{Ref: entity.Ref, Repository: entity.Repository, Roots: []string{entity.Root}})
-	}
-	catalogGraph, err := catalog.Assemble(known, out.descriptors)
-	if err != nil {
-		var conflict *catalog.Conflict
-		if errors.As(err, &conflict) {
-			rule, reason, help := "catalog/conflicting-ownership", "CONFLICTING_OWNERSHIP", "Place components in distinct source directories and keep each identity in one repository."
-			if conflict.Duplicate {
-				rule, reason, help = "catalog/duplicate-entity", "DUPLICATE_ENTITY", "Give each catalog entity one descriptor; use distinct namespaces for different entities with the same name."
-			}
-			err = &model.Mistake{Repository: conflict.Repository, File: conflict.Manifest, Rule: rule, Reason: reason, Message: conflict.Message, Help: help}
-		}
-		return out, err
 	}
 	out.Entities = nil
 	for _, entity := range catalogGraph.Entities() {
@@ -694,13 +727,13 @@ func kept(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers
 		}
 		// The plugin's own reading of what it proposed must say what the
 		// source says: the graph and the rewrite agree, or neither is used.
-		again := new(pluginv1.AnalyzeResponse)
+		again := new(pluginv1.CatalogResponse)
 		overlay := repositoryView{source: overlaid{Source: src, repository: held.descriptor.Repository, path: held.descriptor.Manifest, content: fixed}, repository: held.descriptor.Repository}
-		files, err := overlay.Glob(ctx, "", plugin.Description.GetInterests())
+		files, err := overlay.Glob(ctx, "", plugin.Description.GetCatalogInterests())
 		if err != nil {
 			return nil, err
 		}
-		if _, err := answers.ask(ctx, plugin, overlay, "Analyze", &pluginv1.AnalyzeRequest{Context: held.descriptor.Context, Roots: []string{held.descriptor.Root}, Matched: pluginhost.ByDirectory(files)[held.descriptor.Root]}, again); err != nil {
+		if _, err := answers.ask(ctx, plugin, overlay, "Catalog", &pluginv1.CatalogRequest{Root: held.descriptor.Root, Matched: pluginhost.ByDirectory(files)[held.descriptor.Root]}, again); err != nil {
 			return nil, mistaken(held.descriptor.Repository, err)
 		}
 		for _, resolved := range held.resolved {
@@ -748,26 +781,24 @@ func states(relations []catalog.DeclaredRelation, kind string) bool {
 // agrees checks a plugin's reading of a rewritten file against what the
 // source says of one entity: its components depended on, and depended
 // on by where the file states it.
-func agrees(answer *pluginv1.AnalyzeResponse, want *pluginv1.EntityDependencies) error {
-	for _, analysis := range answer.GetAnalyses() {
-		for _, entry := range analysis.GetEntities() {
-			if !proto.Equal(entry.GetRef(), want.GetRef()) {
-				continue
-			}
-			var declared []catalog.DeclaredRelation
-			for _, relation := range entry.GetRelations() {
-				declared = append(declared, catalog.DeclaredRelation{Type: relation.GetType(), Target: entity.FromProto(relation.GetTarget())})
-			}
-			if got, should := related(declared, "dependsOn"), sorted(want.GetDependsOn()); !slices.Equal(got, should) {
-				return fmt.Errorf("%s would depend on %v, not %v", entity.FromProto(want.GetRef()), got, should)
-			}
-			if want.DependencyOf != nil {
-				if got, should := related(declared, "dependencyOf"), sorted(want.GetDependencyOf()); !slices.Equal(got, should) {
-					return fmt.Errorf("%s would be a dependency of %v, not %v", entity.FromProto(want.GetRef()), got, should)
-				}
-			}
-			return nil
+func agrees(answer *pluginv1.CatalogResponse, want *pluginv1.EntityDependencies) error {
+	for _, entry := range answer.GetEntities() {
+		if !proto.Equal(entry.GetRef(), want.GetRef()) {
+			continue
 		}
+		var declared []catalog.DeclaredRelation
+		for _, relation := range entry.GetRelations() {
+			declared = append(declared, catalog.DeclaredRelation{Type: relation.GetType(), Target: entity.FromProto(relation.GetTarget())})
+		}
+		if got, should := related(declared, "dependsOn"), sorted(want.GetDependsOn()); !slices.Equal(got, should) {
+			return fmt.Errorf("%s would depend on %v, not %v", entity.FromProto(want.GetRef()), got, should)
+		}
+		if want.DependencyOf != nil {
+			if got, should := related(declared, "dependencyOf"), sorted(want.GetDependencyOf()); !slices.Equal(got, should) {
+				return fmt.Errorf("%s would be a dependency of %v, not %v", entity.FromProto(want.GetRef()), got, should)
+			}
+		}
+		return nil
 	}
 	return fmt.Errorf("%s is no longer described", entity.FromProto(want.GetRef()))
 }
@@ -1138,6 +1169,46 @@ func mistaken(repository string, err error) error {
 	return &model.Mistake{Message: bound.Error(), Cause: bound}
 }
 
+func projectContext(options []config.Option, platforms []string, profile typev1.Profile, pins pinned, root string) *pluginv1.Context {
+	held := map[string]*typev1.OptionValue{}
+	for _, option := range options {
+		held[option.Name] = option.Value
+	}
+	return &pluginv1.Context{Profile: profile, Options: held, Platforms: platforms, Tools: pins.tools, Locked: pins.locked, Root: root}
+}
+
+// discover records the catalog provider's answer for each matched root before any project is analyzed.
+func discover(ctx context.Context, view repositoryView, plugin *pluginhost.Plugin, answers asking, out *Evaluation) error {
+	files, err := view.Glob(ctx, "", plugin.Description.GetCatalogInterests())
+	if err != nil {
+		return err
+	}
+	matched := pluginhost.ByDirectory(files)
+	for _, root := range directories(files) {
+		req := &pluginv1.CatalogRequest{Root: root, Matched: matched[root]}
+		response := new(pluginv1.CatalogResponse)
+		reused, reads, err := answers.askObserved(ctx, plugin, view, "Catalog", req, response)
+		if err != nil {
+			return mistaken(view.repository, err)
+		}
+		out.count(reused)
+		name := plugin.Description.GetName()
+		observed := observedGeneration{repository: view.repository, plugin: name, reads: reads, matched: req.Matched}
+		out.producerReads = append(out.producerReads, observed)
+		if err := pluginhost.CheckCatalog(name, root, response); err != nil {
+			return err
+		}
+		for _, entry := range response.GetEntities() {
+			d := catalog.Descriptor{Entity: catalog.Entity{Ref: entity.FromProto(entry.GetRef()), Repository: view.repository, Manifest: entry.GetManifest(), Roots: entry.GetRoots()}, Plugin: name, Root: root}
+			for _, rel := range entry.GetRelations() {
+				d.Relations = append(d.Relations, catalog.DeclaredRelation{Type: rel.GetType(), InverseType: rel.GetInverseType(), Target: entity.FromProto(rel.GetTarget())})
+			}
+			out.descriptors = append(out.descriptors, d)
+		}
+	}
+	return nil
+}
+
 // analyze asks one plugin about one repository: about each directory
 // that holds a file the plugin looks for, on its own.
 func analyze(ctx context.Context, view repositoryView, plugin *pluginhost.Plugin, answers asking, configured *config.Repository, profile typev1.Profile, pins pinned, out *Evaluation) error {
@@ -1166,11 +1237,7 @@ func analyze(ctx context.Context, view repositoryView, plugin *pluginhost.Plugin
 		if err != nil {
 			return err
 		}
-		held := map[string]*typev1.OptionValue{}
-		for _, option := range options {
-			held[option.Name] = option.Value
-		}
-		requests[i] = &pluginv1.AnalyzeRequest{Context: &pluginv1.Context{Profile: profile, Options: held, Tools: pins.tools, Locked: pins.locked, Platforms: configured.Platforms(directory(root)), Root: out.Root}, Roots: []string{root}, Matched: matched[root]}
+		requests[i] = &pluginv1.AnalyzeRequest{Context: projectContext(options, configured.Platforms(directory(root)), profile, pins, out.Root), Roots: []string{root}, Matched: matched[root]}
 	}
 	answered := make([]*pluginv1.AnalyzeResponse, len(roots))
 	given := make([]bool, len(roots))
@@ -1200,13 +1267,6 @@ func analyze(ctx context.Context, view repositoryView, plugin *pluginhost.Plugin
 			out.producerReads = append(out.producerReads, observedGeneration{repository: view.repository, plugin: name, reads: observed[i]})
 		}
 		for _, analysis := range answer.GetAnalyses() {
-			for _, entry := range analysis.GetEntities() {
-				descriptor := catalog.Descriptor{Entity: catalog.Entity{Ref: entity.FromProto(entry.GetRef()), Repository: view.repository, Manifest: entry.GetManifest(), Roots: entry.GetRoots()}, Plugin: name, Root: analysis.GetRoot(), Context: requests[i].GetContext()}
-				for _, relation := range entry.GetRelations() {
-					descriptor.Relations = append(descriptor.Relations, catalog.DeclaredRelation{Type: relation.GetType(), InverseType: relation.GetInverseType(), Target: entity.FromProto(relation.GetTarget())})
-				}
-				out.descriptors = append(out.descriptors, descriptor)
-			}
 			for _, project := range analysis.GetProjects() {
 				options, err := configured.Options(name, declared, directory(project.GetRoot()))
 				if err != nil {
@@ -1483,4 +1543,17 @@ func each(n int, do func(i int) error) error {
 		}
 	}
 	return nil
+}
+
+// catalogError preserves the wire diagnostic for conflicts detected before or after plugin analysis.
+func catalogError(err error) error {
+	var conflict *catalog.Conflict
+	if !errors.As(err, &conflict) {
+		return err
+	}
+	rule, reason, help := "catalog/conflicting-ownership", "CONFLICTING_OWNERSHIP", "Place components in distinct source directories and keep each identity in one repository."
+	if conflict.Duplicate {
+		rule, reason, help = "catalog/duplicate-entity", "DUPLICATE_ENTITY", "Give each catalog entity one descriptor; use distinct namespaces for different entities with the same name."
+	}
+	return &model.Mistake{Repository: conflict.Repository, File: conflict.Manifest, Rule: rule, Reason: reason, Message: conflict.Message, Help: help}
 }

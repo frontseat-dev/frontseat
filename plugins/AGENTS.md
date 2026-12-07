@@ -10,6 +10,7 @@ mistake.
 
 | The mistake | The check |
 |---|---|
+| Discovering catalog membership during project analysis made project settings depend on the operation that already consumed them. | Catalog reads membership before Analyze. The Backstage test `project_analysis_reads_no_entity_manifest_after_catalog_discovery` holds project analysis to its own inputs. |
 | Starting a package's bin with Node failed when pnpm installed a shell launcher. | Run the installed executable so its interpreter is honored (`TestAPackageOfNoNameIsBundledWithTheInstallationItsDirectoryNames`, with npm and pnpm). |
 | An integer option passed through a floating-point value, and list entries were joined into text, so distinct values became one. | Defaults, context, SDK access and graph output use one typed union; test int64 limits, values above 2^53, empty values and lists holding commas through real Wasm and the API. |
 | A plugin's error kept its location and help only as text, and clients and saved runs lost the structured reason. | Test the same status, reason, source and remediation through the Wasm host, the graph API and a saved run across a daemon restart (`TestAPluginDiagnosticOutlivesItsDaemon`, `TestAPluginFailureRetainsStructuredDetailsThroughTheGraphAPI`), and refuse malformed details beside valid controls. |

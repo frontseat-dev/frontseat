@@ -110,8 +110,8 @@ alias or a merge key.
 
 | Key | Said by | Type | What it says |
 |---|---|---|---|
-| `plugins` | Component | map | Plugin options for the Component's directory. |
-| `platforms` | Component | list | The platforms what is built beneath the directory ships for. |
+| `plugins` | Component, System, Domain | map | Plugin options for member projects. |
+| `platforms` | Component, System, Domain | list | Target platforms for member projects. |
 | `test` | Component | map | What the Component's tests are given beyond their own package. |
 | `generated` | Component | list | Which Component generates a directory of this one. |
 | `actions` | any entity | map | Actions written by hand, for the catalog file's directory. |
@@ -120,18 +120,17 @@ alias or a merge key.
 
 ### What a value reaches
 
-A key is inherited in one of three ways, and in no other.
+A project's directory identifies its owning Component. The catalog provider supplies the governed roots and membership before project analysis. Backstage derives membership from the Component's `spec.system` and the System's `spec.domain`. A repository using only a language plugin can still set options or platforms directly on its own Component.
 
 | Rule | Keys | How it holds |
 |---|---|---|
-| By directory | `plugins`, `platforms` | The value holds for the catalog file's directory and every directory beneath it. The nearest file above a directory wins, whole: a nearer `platforms` replaces the list, and a nearer option replaces that option. For an option, the order is the Component's catalog file, then `frontseat.yaml`, then the plugin's default. It is said once for a directory. |
+| By membership | `plugins`, `platforms` | The Component overrides its System, which overrides its Domain. Each plugin option resolves independently and falls back to the project's repository settings and plugin defaults. An explicit platforms list replaces the entire inherited list. |
 | By group | `release`, except `grouping` | A Component takes each setting it does not say from its System, then from the System's Domain, then the default. `grouping` is each entity's own. |
 | Not inherited | `test`, `generated`, `actions`, `service`, `release.grouping` | The value is the entity's alone. |
 
 ### `plugins`
 
-The options of `frontseat.yaml`'s `plugins`, set for one Component's
-directory. The plugin is one the repository lists.
+A Component, System or Domain can set options that a plugin declares as entity-settable. A project uses the plugins its repository enables.
 
 ```yaml
 # gateway/catalog-info.yaml
@@ -153,8 +152,8 @@ spec:
 ### `platforms`
 
 A list of `<os>/<arch>`, in small letters and digits, each once.
-Default: none. An empty list is a value: what is beneath ships for no
-platform, whatever a directory above says.
+Default: none. An empty list is a value: the member ships for no
+platform, overriding a list from its group.
 
 ```yaml
 # ctl/catalog-info.yaml

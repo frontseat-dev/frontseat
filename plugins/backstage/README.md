@@ -1,8 +1,7 @@
 # Backstage plugin
 
 The Rust plugin discovers every document in `catalog-info.yaml` through the
-SDK's tracked, bounded YAML reader. `Analyze` returns catalog entities separately
-from build projects. A component governs its descriptor's directory; organizational
+SDK's tracked, bounded YAML reader. `Catalog` returns identities, source roots and relationships before `Analyze` discovers build projects. A component governs its descriptor's directory; organizational
 and API entities acquire no source roots merely by sharing that file.
 
 `catalog.rs` interprets the descriptor and built-in specification fields,
