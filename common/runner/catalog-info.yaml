@@ -55,6 +55,8 @@ spec:
         - //plugins/jest:cargo.package/wasm32-wasip1
         - //plugins/maven:cargo.package/wasm32-wasip1
         - //plugins/npm:cargo.package/wasm32-wasip1
+        - //plugins/openapi:cargo.package/wasm32-wasip1
+        - //plugins/openapi-generator:cargo.package/wasm32-wasip1
         - //plugins/pnpm:cargo.package/wasm32-wasip1
         - //plugins/pytest:cargo.package/wasm32-wasip1
         - //plugins/uv:cargo.package/wasm32-wasip1
