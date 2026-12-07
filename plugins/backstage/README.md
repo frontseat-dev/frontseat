@@ -15,7 +15,9 @@ optional) and is otherwise kept as written, with no source and no relation: its
 targets are Backstage's to read. Frontseat finds catalog files by their name and
 follows no Location. This is catalog discovery, not a Backstage processor runtime:
 Location targets, `$text`/`$json` substitutions and scaffolding are not executed
-here. This repository's APIs name their definitions as paths, from the catalog
+here. An API definition may be inline text or a mapping with a single `$text`
+key naming its document. Discovery validates the reference shape. Backstage
+loads the document when it processes the catalog. This repository's APIs name their definitions as paths, from the catalog
 file's directory, and not as `$text` substitutions, since frontseat reads none:
 Backstage shows such a definition as the text of the path, not the document it
 names. The architecture test holds each path to what is in the repository.

@@ -10,6 +10,7 @@ mistake.
 
 | The mistake | The check |
 |---|---|
+| Catalog discovery refused API definitions that Backstage loads through `$text`. | `an_api_definition_can_be_text_or_a_backstage_text_reference` discovers the API with either spelling and rejects malformed references. |
 | Discovering catalog membership during project analysis made project settings depend on the operation that already consumed them. | Catalog reads membership before Analyze. The Backstage test `project_analysis_reads_no_entity_manifest_after_catalog_discovery` holds project analysis to its own inputs. |
 | Starting a package's bin with Node failed when pnpm installed a shell launcher. | Run the installed executable so its interpreter is honored (`TestAPackageOfNoNameIsBundledWithTheInstallationItsDirectoryNames`, with npm and pnpm). |
 | An integer option passed through a floating-point value, and list entries were joined into text, so distinct values became one. | Defaults, context, SDK access and graph output use one typed union; test int64 limits, values above 2^53, empty values and lists holding commas through real Wasm and the API. |
