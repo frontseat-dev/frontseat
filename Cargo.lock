@@ -370,6 +370,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "frontseat-plugin-openapi"
+version = "0.0.0"
+dependencies = [
+ "frontseat-plugin",
+ "frontseat-plugin-test",
+ "serde",
+ "serde-saphyr",
+]
+
+[[package]]
+name = "frontseat-plugin-openapi-generator"
+version = "0.0.0"
+dependencies = [
+ "frontseat-plugin",
+ "frontseat-plugin-test",
+ "serde",
+ "serde-saphyr",
+]
+
+[[package]]
 name = "frontseat-plugin-pnpm"
 version = "0.0.0"
 dependencies = [

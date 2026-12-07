@@ -21,30 +21,32 @@ import (
 func pluginFixtures(t *testing.T) map[string]conformance.Fixture {
 	goReport, goFindings := expectedGoReport()
 	return map[string]conformance.Fixture{
-		"apko":       apkoFixture(t),
-		"backstage":  backstageFixture(t),
-		"buf":        bufFixture(t),
-		"helm":       helmFixture(t),
-		"cargo":      cargoFixture(t),
-		"container":  containerFixture(t),
-		"crossplane": crossplaneFixture(t),
-		"dotnet":     dotnetFixture(t),
-		"gib":        gibFixture(t),
-		"uv":         uvFixture(),
-		"pnpm":       pnpmFixture(),
-		"pytest":     pytestFixture(),
-		"maven":      mavenFixture(t),
-		"postgres":   postgresFixture(t),
-		"npm":        npmFixture(),
-		"jest":       jestFixture(),
-		"typescript": typescriptFixture(t),
-		"esbuild":    esbuildFixture(),
-		"tsdown":     tsdownFixture(),
-		"vite":       viteFixture(),
-		"angular":    angularFixture(),
-		"yarn":       yarnFixture(),
-		"release":    releaseFixture(),
-		"github":     githubFixture(),
+		"apko":              apkoFixture(t),
+		"backstage":         backstageFixture(t),
+		"openapi":           openapiFixture(t),
+		"openapi-generator": generatorFixture(t),
+		"buf":               bufFixture(t),
+		"helm":              helmFixture(t),
+		"cargo":             cargoFixture(t),
+		"container":         containerFixture(t),
+		"crossplane":        crossplaneFixture(t),
+		"dotnet":            dotnetFixture(t),
+		"gib":               gibFixture(t),
+		"uv":                uvFixture(),
+		"pnpm":              pnpmFixture(),
+		"pytest":            pytestFixture(),
+		"maven":             mavenFixture(t),
+		"postgres":          postgresFixture(t),
+		"npm":               npmFixture(),
+		"jest":              jestFixture(),
+		"typescript":        typescriptFixture(t),
+		"esbuild":           esbuildFixture(),
+		"tsdown":            tsdownFixture(),
+		"vite":              viteFixture(),
+		"angular":           angularFixture(),
+		"yarn":              yarnFixture(),
+		"release":           releaseFixture(),
+		"github":            githubFixture(),
 		"go": {
 			ABI: 35, Description: &pluginv1.DescribeResponse{Name: "go", Interests: []string{"**/go.mod", "**/go.sum", "**/*.go", "!**/testdata/**"}, Options: []*pluginv1.OptionDeclaration{{Name: "test-timeout", Default: &typev1.OptionValue{Value: &typev1.OptionValue_StringValue{StringValue: "10m"}}, EntitySettable: true}, {Name: "test-shards", Default: &typev1.OptionValue{Value: &typev1.OptionValue_IntValue{IntValue: 1}}, EntitySettable: true}, {Name: "tags", Default: &typev1.OptionValue{Value: &typev1.OptionValue_StringListValue{StringListValue: &typev1.OptionValue_StringList{}}}, EntitySettable: true}, {Name: "version", Default: &typev1.OptionValue{Value: &typev1.OptionValue_StringListValue{StringListValue: &typev1.OptionValue_StringList{}}}, EntitySettable: true}}},
 			Name: "go", Source: fixtureSource(t, "go", "valid"),
@@ -250,7 +252,7 @@ func fixtureSource(t testing.TB, plugin, name string) files {
 }
 func TestConformanceInventoryRejectsMissingPluginsAndMethods(t *testing.T) {
 	fixtures := pluginFixtures(t)
-	if err := conformance.ValidateFixtures([]string{"go", "backstage", "buf", "cargo", "release", "apko", "container", "crossplane", "postgres", "npm", "yarn", "jest", "github", "helm", "dotnet", "gib", "pnpm", "uv", "pytest", "typescript", "esbuild", "tsdown", "vite", "angular", "maven"}, fixtures); err != nil {
+	if err := conformance.ValidateFixtures([]string{"go", "backstage", "buf", "cargo", "release", "apko", "container", "crossplane", "postgres", "npm", "yarn", "jest", "github", "helm", "dotnet", "gib", "pnpm", "uv", "pytest", "typescript", "esbuild", "tsdown", "vite", "angular", "maven", "openapi", "openapi-generator"}, fixtures); err != nil {
 		t.Fatal(err)
 	}
 	for _, names := range [][]string{{"go", "unregistered"}, {"unregistered"}, nil} {

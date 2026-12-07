@@ -168,6 +168,31 @@ url = "https://dl.google.com/go/go1.27.3.darwin-arm64.tar.gz"
 checksum = "sha256:b6f8e931e4ab497fcde6da8ae4499a58f9d258e55c8a80824a516eae5950a750"
 url = "https://dl.google.com/go/go1.27.3.darwin-amd64.tar.gz"
 
+[[tools."http:redocly"]]
+version = "2.77.0"
+backend = "http:redocly"
+specifiers = ["2.77.0"]
+
+[tools."http:redocly".options]
+rename_exe = "redocly"
+strip_components = "1"
+
+[tools."http:redocly"."platforms.linux-arm64"]
+checksum = "sha256:407a02e97db09453466dad4862078ffd9645bfca41f312612b599a5269602bad"
+url = "https://registry.npmjs.org/@redocly/cli/-/cli-2.77.0.tgz"
+
+[tools."http:redocly"."platforms.linux-x64"]
+checksum = "sha256:407a02e97db09453466dad4862078ffd9645bfca41f312612b599a5269602bad"
+url = "https://registry.npmjs.org/@redocly/cli/-/cli-2.77.0.tgz"
+
+[tools."http:redocly"."platforms.macos-arm64"]
+checksum = "sha256:407a02e97db09453466dad4862078ffd9645bfca41f312612b599a5269602bad"
+url = "https://registry.npmjs.org/@redocly/cli/-/cli-2.77.0.tgz"
+
+[tools."http:redocly"."platforms.macos-x64"]
+checksum = "sha256:407a02e97db09453466dad4862078ffd9645bfca41f312612b599a5269602bad"
+url = "https://registry.npmjs.org/@redocly/cli/-/cli-2.77.0.tgz"
+
 [[tools."http:rust"]]
 version = "1.99.1"
 backend = "http:rust"

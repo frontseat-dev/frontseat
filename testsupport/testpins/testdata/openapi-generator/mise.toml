@@ -1,0 +1,12 @@
+[tools.java]
+version = "temurin-21.0.12+8.0.LTS"
+
+# The release is the jar alone, which has no program of its own: mise
+# makes it one when it installs it, which runs the jar with the java an
+# action names beside it, and names no other action's environment.
+[tools.openapi-generator]
+version = "7.26.0"
+postinstall = 'cd "$MISE_TOOL_INSTALL_PATH" && mv openapi-generator openapi-generator.jar && printf "#!/bin/sh\nexec java -cp \"\$(dirname \"\$0\")/openapi-generator.jar\" org.openapitools.codegen.OpenAPIGenerator \"\$@\"\n" > openapi-generator && chmod +x openapi-generator'
+
+[tool_alias]
+openapi-generator = "aqua:OpenAPITools/openapi-generator"
