@@ -2,10 +2,8 @@
 
 An OpenAPI spec is a project: the spec, and every file its references
 reach, which a plugin that reads the spec requires and is handed. The
-plugin runs nothing and declares no action; a plugin that lints,
-bundles or generates from a spec requires it by its coordinate, as
-the Redocly plugin (`plugins/redocly`) and the openapi-generator plugin
-(`plugins/openapi-generator`) do.
+plugin runs nothing and declares no action; the openapi-generator plugin (`plugins/openapi-generator`)
+requires the spec by its coordinate.
 
 A directory holds one spec. It is the file an API entity of the
 directory's `catalog-info.yaml` names, where the entity's `spec.type` is
