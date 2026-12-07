@@ -52,7 +52,8 @@ type Pool struct {
 	// how many of the last of them reach Hosts.
 	Count, Egress int
 	// Hosts are what an egress slot reaches, each a name and a port
-	// (EgressHosts).
+	// (EgressHosts), and each asked HTTP alone, any request, as a
+	// registry or a forge is.
 	Hosts []driver.Endpoint
 	// Mounted says what is mounted at a slot's build directory, by an id
 	// the kernel never gives another mount, or that nothing is.
@@ -99,7 +100,7 @@ func (p Pool) Record(slot int) driver.Sandbox {
 	if slot > p.Count-p.Egress {
 		record.Egress = driver.Egress{Listed: true}
 		for _, host := range p.Hosts {
-			record.Egress.Rules = append(record.Egress.Rules, driver.Rule{Host: host})
+			record.Egress.Rules = append(record.Egress.Rules, driver.Rule{Host: host, HTTP: true})
 		}
 	}
 	return record

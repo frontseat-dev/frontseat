@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -224,18 +225,71 @@ func shell(t *testing.T, d *openshell.Driver, id string) func(command string) (i
 // sandbox reaches at host.docker.internal, and returns that address.
 func answering(t *testing.T) string {
 	t.Helper()
+	at, _ := listening(t)
+	return at
+}
+
+// listening serves every request on a port of this machine that a
+// sandbox reaches at host.docker.internal, and returns that address and
+// what was asked of it: each request's target, as it was sent.
+func listening(t *testing.T) (string, func() []string) {
+	t.Helper()
 	listener, err := testlisten.Own("tcp")
 	if err != nil {
 		t.Fatal(err)
 	}
+	var mu sync.Mutex
+	var asked []string
 	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		asked = append(asked, r.RequestURI)
+		mu.Unlock()
 		_, _ = io.WriteString(w, "reached\n")
 	})}
 	done := make(chan struct{})
 	go func() { defer close(done); _ = server.Serve(listener) }()
 	t.Cleanup(func() { _ = server.Close(); <-done })
 	_, port, _ := net.SplitHostPort(listener.Addr().String())
-	return net.JoinHostPort("host.docker.internal", port)
+	return net.JoinHostPort("host.docker.internal", port), func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(asked)
+	}
+}
+
+// A host a rule says is asked HTTP is asked a path that holds an encoded
+// slash, as npm's registry names a scoped package (@scope%2fname), which
+// the gateway reads and refuses where a rule does not say so: the
+// control is the same request of a host whose rule says nothing of
+// HTTP, refused, and a path that holds none, asked of both.
+func TestAHostARuleSaysIsAskedHTTPIsAskedAPathThatHoldsAnEncodedSlash(t *testing.T) {
+	beside(t)
+	d := driven(t)
+	registry, askedRegistry := listening(t)
+	other, askedOther := listening(t)
+	record := box(t, "frontseat-openshell-http")
+	record.Egress.Rules = append(record.Egress.Rules,
+		driver.Rule{Host: drivertest.Endpoint(t, "http://"+registry), HTTP: true},
+		driver.Rule{Host: drivertest.Endpoint(t, "http://"+other)})
+	running(t, d, record)
+	reached := func(host, path string, asked func() []string) bool {
+		t.Helper()
+		if _, _, _, err := d.Exec(context.Background(), record.ID, "", []string{"git", "ls-remote", "http://" + host + path}, 4096); err != nil {
+			t.Fatal(err)
+		}
+		return slices.ContainsFunc(asked(), func(target string) bool { return strings.HasPrefix(target, path+"/") })
+	}
+	for host, asked := range map[string]func() []string{registry: askedRegistry, other: askedOther} {
+		if !reached(host, "/plain", asked) {
+			t.Errorf("a path that holds no encoded slash did not reach %s: it was asked %q", host, asked())
+		}
+	}
+	if !reached(registry, "/@scope%2Fname", askedRegistry) {
+		t.Errorf("a path that holds an encoded slash did not reach the host asked HTTP: it was asked %q", askedRegistry())
+	}
+	if reached(other, "/@scope%2Fname", askedOther) {
+		t.Errorf("a path that holds an encoded slash reached a host whose rule says nothing of HTTP: the gateway no longer refuses it, and the rule's HTTP is not what lets it through")
+	}
 }
 
 // A sandbox reaches the hosts it names and no other: two servers of

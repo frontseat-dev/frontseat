@@ -28,6 +28,7 @@ func TestASandboxAskingForMoreThanTheDriverEnforcesIsRefused(t *testing.T) {
 		{"blocked egress", Sandbox{Egress: Egress{Block: true}}, "blocked egress"},
 		{"a pause", Sandbox{Paused: true}, "pause"},
 		{"a host volume", Sandbox{Volumes: []Volume{{Name: "work", Kind: Host}}}, "a volume of a kind it does not give"},
+		{"a host asked HTTP alone", Sandbox{Egress: Egress{Listed: true, Rules: []Rule{{Host: Endpoint{Name: "registry.example", Port: 443}, HTTP: true}}}}, "a host held to what a rule says of it"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -44,6 +45,22 @@ func TestASandboxWithinWhatTheDriverEnforcesIsAdmitted(t *testing.T) {
 	ask := Sandbox{Egress: Egress{Block: true}, Volumes: []Volume{{Name: "work", Kind: Host}}}
 	if err := Admit(d, ask); err != nil {
 		t.Errorf("Admit = %v, want it admitted", err)
+	}
+	ruled := fake{caps: Capabilities{EgressAllowList: true, EgressRules: true}}
+	http := Sandbox{Egress: Egress{Listed: true, Rules: []Rule{{Host: Endpoint{Name: "registry.example", Port: 443}, HTTP: true}}}}
+	if err := Admit(ruled, http); err != nil {
+		t.Errorf("Admit = %v, want a host asked HTTP admitted where rules are held", err)
+	}
+}
+
+// A rule names its requests or says HTTP, any request, and not both,
+// whatever the driver holds; the control is the rule that says HTTP
+// alone, admitted above.
+func TestARuleThatNamesItsRequestsAndSaysHTTPIsRefused(t *testing.T) {
+	ruled := fake{caps: Capabilities{EgressAllowList: true, EgressRules: true}}
+	both := Sandbox{Egress: Egress{Listed: true, Rules: []Rule{{Host: Endpoint{Name: "registry.example", Port: 443}, HTTP: true, Requests: []Request{{Method: "GET", Path: "/a"}}}}}}
+	if err := Admit(ruled, both); !errors.Is(err, ErrInvalid) {
+		t.Errorf("Admit = %v, want it refused as not well formed", err)
 	}
 }
 

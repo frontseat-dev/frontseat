@@ -136,7 +136,7 @@ func TestASlotMountedAnewHasItsSandboxMadeAgain(t *testing.T) {
 }
 
 // An offline slot reaches nothing; an egress slot reaches the hosts it is
-// given and nothing else; each holds /bb to read and its own slot's
+// given, asked HTTP, and nothing else; each holds /bb to read and its own slot's
 // directory, and no other's.
 func TestASlotsSandboxReachesWhatItsKindMayAndHoldsItsOwnDirectory(t *testing.T) {
 	p := pool(&held{}, mounted("/var/lib/frontseat/worker", nil))
@@ -144,8 +144,8 @@ func TestASlotsSandboxReachesWhatItsKindMayAndHoldsItsOwnDirectory(t *testing.T)
 	if !offline.Egress.Block || offline.Egress.Listed {
 		t.Errorf("an offline slot's egress is %+v, want blocked", offline.Egress)
 	}
-	if egress.Egress.Block || !egress.Egress.Listed || len(egress.Egress.Rules) != 1 || egress.Egress.Rules[0].Host.String() != "github.com:443" {
-		t.Errorf("an egress slot's egress is %+v, want github.com:443 alone", egress.Egress)
+	if egress.Egress.Block || !egress.Egress.Listed || len(egress.Egress.Rules) != 1 || egress.Egress.Rules[0].Host.String() != "github.com:443" || !egress.Egress.Rules[0].HTTP {
+		t.Errorf("an egress slot's egress is %+v, want github.com:443 alone, asked HTTP", egress.Egress)
 	}
 	for _, record := range []driver.Sandbox{offline, egress} {
 		var bound []string
