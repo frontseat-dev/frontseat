@@ -2,6 +2,7 @@ package pins_test
 
 import (
 	"maps"
+	"slices"
 	"strings"
 	"testing"
 
@@ -145,5 +146,56 @@ version = "0.9.0"
 	want := map[string]string{"yarn": "4.19.0", "rust": "1.99.1"}
 	if !maps.Equal(got, want) {
 		t.Errorf("the lock resolves %v, want %v", got, want)
+	}
+}
+
+// A tool from npm is locked by the lock mise keeps of its packages
+// beside mise.lock, on every platform, and is given it. One whose lock
+// is named with no digest, or outside the lock's directory, is refused;
+// the control is the tool beside it, locked so.
+func TestAToolFromNpmIsLockedByTheLockMiseKeepsOfItsPackages(t *testing.T) {
+	const npm = `
+[[tools.yarn]]
+version = "4.19.0"
+aube = { path = ".mise/locks/yarn/4.19.0", digest = "sha256:f269" }
+backend = "npm:@yarnpkg/cli-dist"
+
+[[tools.pnpm]]
+version = "10.0.0"
+aube = { path = ".mise/locks/pnpm/10.0.0" }
+backend = "npm:pnpm"
+
+[[tools.bun]]
+version = "1.0.0"
+aube = { path = "../elsewhere", digest = "sha256:00" }
+backend = "npm:bun"
+
+[[tools.tsx]]
+version = "4.0.0"
+backend = "npm:tsx"
+`
+	for _, platform := range []string{"linux-arm64", "linux-x64"} {
+		if err := pins.Locked([]byte(npm), "yarn", platform); err != nil {
+			t.Errorf("yarn on %s: %v", platform, err)
+		}
+	}
+	for tool, refused := range map[string]string{
+		"pnpm": "names the lock of pnpm's packages otherwise",
+		"bun":  "names the lock of bun's packages otherwise",
+		"tsx":  "holds no checksum of tsx for linux-x64",
+	} {
+		if err := pins.Locked([]byte(npm), tool, "linux-x64"); err == nil || !strings.Contains(err.Error(), refused) {
+			t.Errorf("%s: err = %v, want one that says %q", tool, err, refused)
+		}
+	}
+	got, err := pins.Sidecars([]byte(npm), []string{"yarn", "tsx"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{".mise/locks/yarn/4.19.0/aube-lock.yaml", ".mise/locks/yarn/4.19.0/package.json"}; !slices.Equal(got, want) {
+		t.Errorf("yarn and tsx are given %v, want %v", got, want)
+	}
+	if _, err := pins.Sidecars([]byte(npm), []string{"bun"}); err == nil {
+		t.Error("bun's lock outside the lock's directory is given")
 	}
 }

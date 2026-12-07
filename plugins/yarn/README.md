@@ -2,22 +2,21 @@
 
 The `yarn` plugin installs a Yarn workspace from its lock, offline, as the
 node-modules linker lays it out. Yarn 4.18.1 and later are served; Node and Yarn
-come from the repository's `mise.toml` and checked `mise.lock`. A tool on
-the grid is held to the checksum its lock records, which mise's npm backend
-records none of, so Yarn is pinned as its own npm package's archive, its
-launcher made runnable, since an npm archive keeps no file's mode:
+come from the repository's `mise.toml` and checked `mise.lock`. Yarn is
+pinned as its own npm package by mise's npm backend, as a project pins it;
+mise 2026.12 locks it by the lock it keeps of its packages beside
+`mise.lock` (`.mise/locks/yarn/<version>`, each package held to its
+integrity), which is checked in with it, and checks the package's
+provenance as it installs it:
 
 ```toml
 # mise.toml
+[tool_alias]
+yarn = "npm:@yarnpkg/cli-dist"
+
 [tools]
 node = "22.23.1"
-
-[tools."http:yarn"]
-version = "4.19.0"
-url = "https://registry.npmjs.org/@yarnpkg/cli-dist/-/cli-dist-{{ version }}.tgz"
-strip_components = 1
-bin_path = "bin"
-postinstall = 'chmod +x "$MISE_TOOL_INSTALL_PATH/bin/yarn"'
+yarn = "4.19.0"
 ```
 
 An install is a directory whose `package.json` has a `yarn.lock` beside it.

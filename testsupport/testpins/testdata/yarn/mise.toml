@@ -1,6 +1,10 @@
-[tools."http:yarn"]
+# A pin for tests alone: Yarn, its own npm package (@yarnpkg/cli-dist) by
+# mise's npm backend, as a project pins it, beside Node, which runs it.
+# mise.lock holds the digest of the lock mise keeps of its packages
+# (.mise/locks), each held to its integrity, and mise checks the
+# package's provenance as it installs it.
+[tool_alias]
+yarn = "npm:@yarnpkg/cli-dist"
+
+[tools.yarn]
 version = "4.19.0"
-url = "https://registry.npmjs.org/@yarnpkg/cli-dist/-/cli-dist-{{ version }}.tgz"
-strip_components = 1
-bin_path = "bin"
-postinstall = 'chmod +x "$MISE_TOOL_INSTALL_PATH/bin/yarn"'

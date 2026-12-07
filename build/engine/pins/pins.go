@@ -1,7 +1,8 @@
 // Package pins reads the tools a repository pins. The pins are mise's:
 // mise.toml names each tool and its version, and mise.lock names, for
 // each platform, where the tool is fetched from and the checksum of what
-// is fetched. Frontseat adds no file of its own, and fetches nothing
+// is fetched, or, for a tool from npm, the lock mise keeps beside it of
+// the tool's packages (Sidecars). Frontseat adds no file of its own, and fetches nothing
 // itself: on its worker, mise installs an action's tools and says what
 // they put in its environment, given both files as they are for the
 // tools it names (For).
@@ -10,6 +11,7 @@ package pins
 import (
 	"bytes"
 	"fmt"
+	"path"
 	"regexp"
 	"slices"
 	"sort"
@@ -89,6 +91,14 @@ func Locked(lock []byte, tool, platform string) error {
 		return err
 	}
 	for _, entry := range file.Tools[named] {
+		// A tool from npm is locked by the lock mise keeps of the package
+		// and its dependencies, each by its integrity, the same on every
+		// platform: mise installs what it holds and nothing else.
+		if dir, there, err := aubeOf(entry, tool); err != nil {
+			return err
+		} else if there && dir != "" {
+			return nil
+		}
 		locked, _ := entry["platforms."+platform].(map[string]any)
 		if checksum, _ := locked["checksum"].(string); checksum == "" {
 			continue
@@ -103,6 +113,69 @@ func Locked(lock []byte, tool, platform string) error {
 		return nil
 	}
 	return fmt.Errorf("mise.lock holds no checksum of %s for %s; lock it with: mise lock --platform %s", tool, platform, platform)
+}
+
+// aubeFiles are the files of the lock mise keeps of a tool from npm,
+// beside mise.lock (mise's AubeLock): the packages and their integrity,
+// which mise.lock holds the digest of, and the manifest they were
+// resolved from.
+var aubeFiles = []string{"aube-lock.yaml", "package.json"}
+
+// aubeOf returns the directory an entry of a lock names for the lock
+// mise keeps of a tool from npm (aube = { path, digest }), from the
+// lock's directory, and whether it names one. A directory that is not
+// beneath the lock's, or one named with no digest, is an error: mise
+// would read it there, and hold it to nothing.
+func aubeOf(entry map[string]any, tool string) (string, bool, error) {
+	value, there := entry["aube"]
+	if !there {
+		return "", false, nil
+	}
+	table, _ := value.(map[string]any)
+	dir, _ := table["path"].(string)
+	digest, _ := table["digest"].(string)
+	clean := path.Clean(dir)
+	if dir == "" || digest == "" || path.IsAbs(dir) || clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || strings.Contains(dir, "\\") {
+		return "", true, fmt.Errorf("mise.lock names the lock of %s's packages otherwise than by a directory beneath it and a digest; lock it again with mise lock", tool)
+	}
+	return clean, true, nil
+}
+
+// Sidecars returns the files beside a lock that mise reads to install
+// some tools, from the lock's directory: the lock it keeps of each tool
+// from npm (aubeFiles, in the directory the tool's entry names). An
+// install and an action of the tools are given them where the lock is,
+// as the repository holds them.
+func Sidecars(lock []byte, tools []string) ([]string, error) {
+	var file struct {
+		Tools map[string][]map[string]any `toml:"tools"`
+	}
+	if err := toml.Unmarshal(lock, &file); err != nil {
+		return nil, fmt.Errorf("mise.lock: %w", err)
+	}
+	named := of(tools)
+	var out []string
+	for written, entries := range file.Tools {
+		if !named(written) {
+			continue
+		}
+		for _, entry := range entries {
+			dir, there, err := aubeOf(entry, plain(written))
+			if err != nil {
+				return nil, err
+			}
+			if !there {
+				continue
+			}
+			for _, name := range aubeFiles {
+				if at := path.Join(dir, name); !slices.Contains(out, at) {
+					out = append(out, at)
+				}
+			}
+		}
+	}
+	sort.Strings(out)
+	return out, nil
 }
 
 // Versions returns the version a mise.toml pins each tool at, by the
