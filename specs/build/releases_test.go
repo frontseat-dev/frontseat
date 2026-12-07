@@ -469,13 +469,13 @@ func TestWhatAnEntityIsPartOfThatTheWorkspaceDoesNotHoldIsRefusedByName(t *testi
 	t.Parallel()
 	spec := newScenario(t)
 
-	source := spec.releasable().domainHolds("market", "lobby", "greet").releases("domain:market", "grouping: synced").describedElsewhere("market")
+	source := spec.releasable().domainHolds("market", "lobby", "hello").releases("domain:market", "grouping: synced").describedElsewhere("market")
 	held := source.releaseWorkspace().onBranch("services", "release/1.0")
 	partial := source.releaseWorkspaceOf("services").onBranch("services", "release/1.0")
 
-	_, refusal := partial.planning(spec.releaseOf("greet"))
+	_, refusal := partial.planning(spec.releaseOf("hello"))
 
-	spec.Expect(held.plan(spec.releaseOf("greet")).units()).To(Equal([]string{"market"}))
+	spec.Expect(held.plan(spec.releaseOf("hello")).units()).To(Equal([]string{"market"}))
 	spec.Expect(refusal).To(BeRefusedSaying("system:default/lobby is part of domain:default/market, which this workspace does not hold: open the workspace with its catalog"))
 	spec.Expect(spec.refusedAs(refusal)).To(Equal("failed_precondition"))
 	spec.Expect(partial.plan(spec.releaseOf("banner")).units()).To(Equal([]string{"kiosk"}))
