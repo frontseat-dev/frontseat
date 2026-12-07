@@ -10,6 +10,7 @@ mistake.
 
 | The mistake | The check |
 |---|---|
+| A local Buf ES template was refused before its TypeScript output could be generated. | The generator runs on Node and claims the suffixes for its native targets (`an_es_template_declares_node_and_only_its_typescript_outputs`, `es_patterns_follow_the_native_target_parameter`). |
 | Buf refused a local Go gRPC generator declared alongside the Go message generator. | `a_grpc_go_template_declares_its_pinned_generator_and_service_stubs` checks the service stubs, their annotation files and the pinned tool. |
 | Catalog discovery refused API definitions that Backstage loads through `$text`. | `an_api_definition_can_be_text_or_a_backstage_text_reference` discovers the API with either spelling and rejects malformed references. |
 | Discovering catalog membership during project analysis made project settings depend on the operation that already consumed them. | Catalog reads membership before Analyze. The Backstage test `project_analysis_reads_no_entity_manifest_after_catalog_discovery` holds project analysis to its own inputs. |

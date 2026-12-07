@@ -41,8 +41,49 @@ struct GenerationInput {
 struct Generator {
     local: Option<String>,
     out: String,
+    opt: Option<Options>,
     #[serde(flatten)]
     options: BTreeMap<String, IgnoredAny>,
+}
+
+/// Buf accepts plugin options as a single string or a list of strings.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Options {
+    One(String),
+    Many(Vec<String>),
+}
+
+fn es_patterns(options: Option<&Options>, path: &str) -> Result<Vec<&'static str>, Error> {
+    let options = match options {
+        Some(Options::One(value)) => std::slice::from_ref(value),
+        Some(Options::Many(values)) => values.as_slice(),
+        None => &[],
+    };
+    let mut targets = "js+dts";
+    for option in options.iter().flat_map(|value| value.split(',')) {
+        if let Some(value) = option.strip_prefix("target=") {
+            targets = value;
+        }
+    }
+    let mut patterns = Vec::new();
+    for target in targets.split('+') {
+        let pattern = match target {
+            "js" => "**/*_pb.js",
+            "dts" => "**/*_pb.d.ts",
+            "ts" => "**/*_pb.ts",
+            _ => {
+                return Err(invalid(
+                    path,
+                    format!("unknown protoc-gen-es target {target}"),
+                ))
+            }
+        };
+        if !patterns.contains(&pattern) {
+            patterns.push(pattern);
+        }
+    }
+    Ok(patterns)
 }
 
 /// Where one output of a template goes in the source.
@@ -83,7 +124,7 @@ pub(super) struct Manifest {
 fn not_served(what: &str, path: &str, message: &str) -> Error {
     Error::not_served(what, message)
         .at(path)
-        .help("Use repository-local modules and pinned local Go generators.")
+        .help("Use repository-local modules and pinned local generators.")
 }
 
 fn invalid(path: &str, message: impl Into<String>) -> Error {
@@ -91,7 +132,7 @@ fn invalid(path: &str, message: impl Into<String>) -> Error {
         "invalid-manifest",
         path,
         message,
-        "Use a Buf v2 workspace and pinned local Go generators.",
+        "Use a Buf v2 workspace and pinned local generators.",
     )
 }
 
@@ -278,30 +319,18 @@ fn template(
             }
             None => Place::Destination(at.clone()),
         };
-        let (tool, pattern) = match generator.local.as_deref() {
-            Some("protoc-gen-go") => ("protoc-gen-go", "**/*.pb.go"),
-            Some("protoc-gen-go-grpc") => ("protoc-gen-go-grpc", "**/*_grpc.pb.go"),
-            Some("protoc-gen-connect-go") => ("protoc-gen-connect-go", "**/*.connect.go"),
-            _ => {
-                return Err(invalid(
-                    path,
-                    "generation requires a local protoc-gen-go, protoc-gen-go-grpc or protoc-gen-connect-go",
-                ))
+        let (tools, patterns): (&[&str], _) = match generator.local.as_deref() {
+            Some("protoc-gen-go") => (&["protoc-gen-go"], vec!["**/*.pb.go", "**/*.pb.go.meta"]),
+            Some("protoc-gen-go-grpc") => (&["protoc-gen-go-grpc"], vec!["**/*_grpc.pb.go", "**/*_grpc.pb.go.meta"]),
+            Some("protoc-gen-connect-go") => (&["protoc-gen-connect-go"], vec!["**/*.connect.go"]),
+            Some("protoc-gen-es") => (&["node", "protoc-gen-es"], es_patterns(generator.opt.as_ref(), path)?),
+            _ => return Err(invalid(path, "generation requires a supported local generator: protoc-gen-go, protoc-gen-go-grpc, protoc-gen-connect-go or protoc-gen-es")),
+        };
+        for &tool in tools {
+            if !result.tools.iter().any(|name| name == tool) {
+                result.tools.push(tool.into());
             }
-        };
-        if !result.tools.iter().any(|name| name == tool) {
-            result.tools.push(tool.into());
         }
-        // protogen emits an adjacent .go.meta file for annotate_code=true.
-        // It belongs to this producer too; consumer input sets still decide
-        // whether they need that metadata or only the generated Go source.
-        let patterns = if tool == "protoc-gen-go" {
-            vec![pattern, "**/*.pb.go.meta"]
-        } else if tool == "protoc-gen-go-grpc" {
-            vec![pattern, "**/*_grpc.pb.go.meta"]
-        } else {
-            vec![pattern]
-        };
         placed.push((at, place, patterns));
     }
     // An output outside the workspace is written by buf beneath a
@@ -441,6 +470,46 @@ mod served_tests {
             assert_eq!(analyze(files).refused(reason).code, Code::Unimplemented);
         }
         analyze(workspace("version: v1\n")).refused("invalid-manifest");
+    }
+
+    #[test]
+    fn es_patterns_follow_the_native_target_parameter() {
+        use super::{es_patterns, Options};
+        assert_eq!(
+            es_patterns(None, "buf.gen.yaml").unwrap(),
+            ["**/*_pb.js", "**/*_pb.d.ts"]
+        );
+        let options = Options::One("target=js+dts,target=ts+js+ts".into());
+        assert_eq!(
+            es_patterns(Some(&options), "buf.gen.yaml").unwrap(),
+            ["**/*_pb.ts", "**/*_pb.js"]
+        );
+        let unsupported = Options::Many(vec!["target=wasm".into()]);
+        assert!(es_patterns(Some(&unsupported), "buf.gen.yaml").is_err());
+    }
+
+    #[test]
+    fn an_es_template_declares_node_and_only_its_typescript_outputs() {
+        let plugin = TestPlugin::new(crate::served());
+        let files = Files::new().with("proto/buf.yaml", "version: v2\n").with(
+            "proto/buf.gen.yaml",
+            "version: v2\nplugins:\n  - local: protoc-gen-es\n    out: gen\n    opt: [target=ts]\n",
+        );
+        let analysis = plugin
+            .analyze(
+                &TestHost::new(files),
+                &plugin.context(Profile::Development),
+                &["proto"],
+            )
+            .answered();
+        let project = &analysis.analyses[0].projects[0];
+        let generate = project
+            .actions
+            .iter()
+            .find(|a| a.name == "generate")
+            .unwrap();
+        assert_eq!(generate.tools, ["buf", "node", "protoc-gen-es"]);
+        assert_eq!(project.generated_sources[0].patterns, ["**/*_pb.ts"]);
     }
 
     #[test]
