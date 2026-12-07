@@ -35,4 +35,5 @@ gcr.io:443
 pypi.org:443
 files.pythonhosted.org:443
 repo.maven.apache.org:443
+archive.apache.org:443
 download.eclipse.org:443
