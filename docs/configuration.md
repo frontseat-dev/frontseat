@@ -120,7 +120,7 @@ alias or a merge key.
 
 ### What a value reaches
 
-A project's directory identifies its owning Component. The catalog provider supplies the governed roots and membership before project analysis. Backstage derives membership from the Component's `spec.system` and the System's `spec.domain`. A repository using only a language plugin can still set options or platforms directly on its own Component.
+A project's directory identifies its owning Component. The catalog provider supplies the governed roots and membership before project analysis. Backstage derives membership from the Component's `spec.system` and the System's `spec.domain`. A build that reaches a member with a missing System or Domain fails and identifies the manifest that declares the missing parent. A catalog query retains that relationship as unresolved. A Component that omits its System can build with its own settings and defaults. A repository using only a language plugin can still set options or platforms directly on its own Component.
 
 | Rule | Keys | How it holds |
 |---|---|---|

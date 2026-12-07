@@ -187,7 +187,7 @@ func TestRetainedOwnedMutableFieldInventory(t *testing.T) {
 		value  any
 		fields []string
 	}{
-		{Evaluation{}, []string{"Actions", "Evaluations", "Unplanned", "reaching", "reaches", "servicesUnplanned", "Projects", "Generated", "producerReads", "Entities", "Catalog", "descriptors", "Graph", "Releases", "Listed", "DependsOn", "shared", "planning"}},
+		{Evaluation{}, []string{"Actions", "Evaluations", "Unplanned", "reaching", "reaches", "servicesUnplanned", "Projects", "Generated", "producerReads", "Entities", "missingParents", "Catalog", "descriptors", "Graph", "Releases", "Listed", "DependsOn", "shared", "planning"}},
 		{plan.Action{}, []string{"Also", "Declared", "Context", "Sources", "References", "Reads", "IdleWithout", "Needs", "ArtifactOnly", "Artifacts", "GeneratedSources", "WorkspaceFiles", "Handed", "Arranged", "Environment", "InStep", "Beside"}},
 		{pattern.Group{}, []string{"Patterns", "Generated"}},
 		{graph.Project{}, []string{"Options", "Platforms", "Provides", "Requires"}},

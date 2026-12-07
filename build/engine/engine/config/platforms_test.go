@@ -94,7 +94,7 @@ func TestPlatformsRequireAShippingEntityAndAnUnambiguousProjectOwner(t *testing.
 	} {
 		r, err := config.Read(context.Background(), "services", files{config.File: "plugins:\n  tool:\n", "catalog-info.yaml": c.catalog})
 		if err == nil {
-			_, err = config.Workspace([]*config.Repository{r}, nil, nil)
+			_, _, err = config.Workspace([]*config.Repository{r}, nil, nil)
 		}
 		if err == nil || !strings.Contains(err.Error(), c.says) {
 			t.Errorf("%s: %v, want %q", name, err, c.says)

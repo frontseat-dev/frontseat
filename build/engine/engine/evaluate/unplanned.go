@@ -117,10 +117,18 @@ func failureAt(projects []graph.Project, ref plan.Reference) string {
 // project, though a Plan never made would have declared it. What a project that could not be
 // planned would be built of only its Plan could say.
 func (e Evaluation) ReachesUnplanned(targets []string) error {
-	if len(e.Unplanned) == 0 {
+	if len(targets) == 0 && len(e.missingParents) != 0 {
+		return missingParent(e.missingParents[0])
+	}
+	if len(e.Unplanned) == 0 && len(e.missingParents) == 0 {
 		return nil
 	}
 	for _, target := range targets {
+		if len(e.missingParents) != 0 && e.Catalog != nil {
+			if err := e.checkMemberTarget(target); err != nil {
+				return err
+			}
+		}
 		if label, err := model.ParseLabel(target); err == nil {
 			for _, project := range e.Projects {
 				if why := e.reaching[project.Ref()]; why != "" && project.Path() == label.Path && project.Plugin == label.Plugin {
@@ -129,7 +137,17 @@ func (e Evaluation) ReachesUnplanned(targets []string) error {
 			}
 		}
 	}
-	return e.NeedsUnplanned(plan.Reached(slices.Concat(e.Actions, e.Evaluations), e.Entities, targets))
+	reached := plan.Reached(slices.Concat(e.Actions, e.Evaluations), e.Entities, targets)
+	if len(e.missingParents) != 0 {
+		for _, action := range reached {
+			if !action.IsShared() {
+				if err := e.checkOwner(action.Label.Path); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return e.needsPlanned(reached)
 }
 
 // NeedsUnplanned refuses actions, by the first it finds, where one
@@ -138,6 +156,19 @@ func (e Evaluation) ReachesUnplanned(targets []string) error {
 // indirectly, or reads what the Plan of one would have declared. What
 // reaches none is built, run or released as it would be.
 func (e Evaluation) NeedsUnplanned(actions []plan.Action) error {
+	if len(e.missingParents) != 0 {
+		for _, action := range actions {
+			if !action.IsShared() {
+				if err := e.checkActionMembership(action); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return e.needsPlanned(actions)
+}
+
+func (e Evaluation) needsPlanned(actions []plan.Action) error {
 	if len(e.Unplanned) == 0 {
 		return nil
 	}

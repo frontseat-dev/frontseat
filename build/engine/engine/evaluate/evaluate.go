@@ -65,6 +65,8 @@ type Evaluation struct {
 	// Entities are the entities the workspace holds, each with where it
 	// lives.
 	Entities []record.Located
+	// missingParents are retained for queries and diagnosed on build selection.
+	missingParents []config.MissingParent
 	// Catalog is the graph of catalog facts, separate from source ownership.
 	Catalog     *catalog.Graph
 	descriptors []catalog.Descriptor
@@ -218,7 +220,7 @@ func evaluate(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 	if err != nil {
 		return out, catalogError(err)
 	}
-	configurations, err = config.Workspace(configurations, catalogGraph.Nodes(nil), providers)
+	configurations, out.missingParents, err = config.Workspace(configurations, catalogGraph.Nodes(nil), providers)
 	if err != nil {
 		return out, catalogError(err)
 	}

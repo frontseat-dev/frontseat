@@ -216,7 +216,7 @@ func TestAPluginsOptionsAreSetOnceForADirectoryByAComponent(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
-		joined, err := config.Workspace([]*config.Repository{r}, nil, nil)
+		joined, _, err := config.Workspace([]*config.Repository{r}, nil, nil)
 		if err != nil {
 			return nil, err
 		}

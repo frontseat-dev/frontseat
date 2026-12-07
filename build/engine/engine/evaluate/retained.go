@@ -175,6 +175,11 @@ func (p *retainedEngine) projected(ctx context.Context, src Source, profile type
 	// Its evaluations, and the Plan asked of what they left, are of
 	// evaluating it, and what they read is counted so; what is then
 	// selected of what was planned is planning.
+	if selects && len(result.evaluation.missingParents) > 0 {
+		if err := result.evaluation.ReachesUnplanned(targets); err != nil {
+			return out, err
+		}
+	}
 	if len(result.evaluation.Evaluations) > 0 {
 		if !same {
 			p.reached = [2]*keptPlanning{}
@@ -202,22 +207,29 @@ func (p *retainedEngine) projected(ctx context.Context, src Source, profile type
 		_, planning = telemetry.Start(parent, "plan")
 		out.work.PlanRetained = p.planValid && slices.Equal(targets, p.targets) && slices.Equal(only, p.only)
 	}
+	asked := p.asked
 	if planned && !out.work.PlanRetained {
-		// A plan that cannot be made, as for a target that names nothing,
-		// leaves the plan there was: it is still the evaluation's.
-		actions, asked, err := plan.Of(result.evaluation.Actions, result.evaluation.Entities, targets, only)
+		// Keep the last valid selection until its replacement has passed
+		// both target resolution and dependency validation.
+		result.actions, asked, err = plan.Of(result.evaluation.Actions, result.evaluation.Entities, targets, only)
 		if err != nil {
 			return out, err
 		}
-		p.plans++
-		result.actions = actions
-		p.result, p.asked = result, asked
-		p.planValid, p.targets, p.only = true, slices.Clone(targets), slices.Clone(only)
+	}
+	if selects && len(result.evaluation.missingParents) > 0 {
+		if err := result.evaluation.NeedsUnplanned(result.actions); err != nil {
+			return out, err
+		}
 	}
 	if err = ctx.Err(); err != nil {
 		return out, err
 	}
-	own(result, p.asked, &out)
+	if planned && !out.work.PlanRetained {
+		p.plans++
+		p.result, p.asked = result, asked
+		p.planValid, p.targets, p.only = true, slices.Clone(targets), slices.Clone(only)
+	}
+	own(result, asked, &out)
 	if err = ctx.Err(); err != nil {
 		return projectionResult{work: out.work}, err
 	}
