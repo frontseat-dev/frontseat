@@ -83,6 +83,9 @@ func TestAVitestRunOfNoTestFileIsIdle(t *testing.T) {
 	spec := newScenario(t)
 	workspace := vitestPassing(spec)
 	workspace.remove("web/src/greet.test.ts")
+	// With no test file, the runner still reads its configuration.
+	const config = "web/vite.config.ts"
+	workspace.write(config, workspace.file(config)+"\n// "+nonce(spec)+"\n")
 	none := workspace.build(of(viteTest), testsOnly())
 	spec.Expect(none.cameFrom(viteTest)).To(Equal("executed"), none.diagnostics())
 	spec.Expect(none.outcomeOf(viteTest)).To(Equal("idle"), "%s\n%s", none.diagnostics(), none.printed(viteTest))
