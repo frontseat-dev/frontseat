@@ -100,3 +100,13 @@ A Maven action receives each upstream at the stage its own tasks require.
 The reactor parents that produce state are identified by Maven's POM chain.
 Held by `a_compile_consumer_does_not_schedule_verification_another_consumer_needs`
 and `TestAMavenModuleCompilesSourceGeneratedByItsReactorParent`.
+
+A checked-in copy of a Go package output once let an image ship stale bytes.
+Go refuses a checkout file at a path its package action builds.
+Held by `TestAnImageShipsTheGoBinaryOfItsPlatform`, which also checks the
+producer edge, file contents and ELF architecture of each clean image.
+
+A development image once requested a declared target binary which only the
+production Go plan provided. Go evaluates and packages declared platforms
+in both profiles. Held by `served_plugin_packages_each_program_for_each_platform_it_ships_for`
+and `TestAnImageShipsTheGoBinaryOfItsPlatform`.

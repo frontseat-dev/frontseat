@@ -200,6 +200,74 @@ func TestALayerThatCopiesWhatIsNotThereFailsTheImage(t *testing.T) {
 	workspace.build(of(gibPackage)).succeeded()
 }
 
+// Images built by gib / Each image ships the binary Go built for its platform.
+func TestAnImageShipsTheGoBinaryOfItsPlatform(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	workspace := spec.gibWorkspace()
+	testpins.Go(spec.TB, workspace.directory)
+	testpins.Gib(spec.TB, workspace.directory)
+	workspace.write("frontseat.yaml", "plugins:\n  go: {}\n  gib: {}\n  backstage: {}\n")
+	workspace.write("app/go.mod", "module example.com/hello\n\ngo 1.27\n")
+	workspace.write("app/main.go", "package main\nfunc main() { println(\"hello\") }\n")
+	workspace.write("app/jib.yaml", `apiVersion: jib/v1alpha1
+kind: BuildFile
+from:
+  image: scratch
+layers:
+  entries:
+    - name: program
+      files:
+        - src: _package/hello-${os}-${arch}
+          dest: /hello
+`)
+	catalog := `apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: app
+spec:
+  type: service
+  lifecycle: production
+  owner: team
+  frontseat:
+    platforms: [linux/amd64, linux/arm64]
+    actions:
+`
+	for _, arch := range []string{"amd64", "arm64"} {
+		catalog += fmt.Sprintf(`      inspect-%[1]s:
+        inputs: [":gib.package/linux-%[1]s", ":go.package/hello-linux-%[1]s"]
+        command:
+          - sh
+          - -ec
+          - |
+            image=app-linux-%[1]s.tar
+            layer=$(tar -tf "$image" | grep -E '\.tar\.gz$')
+            tar -xOf "$image" "$layer" > layer.tar.gz
+            tar -xzOf layer.tar.gz hello > hello
+            cmp hello _package/hello-linux-%[1]s
+            od -An -tu1 -j18 -N2 hello
+`, arch)
+	}
+	workspace.write("app/catalog-info.yaml", catalog)
+	for _, platform := range []struct{ arch, machine string }{{"amd64", "62"}, {"arm64", "183"}} {
+		inspect := "//app:custom.inspect-" + platform.arch
+		image := "//app:gib.package/linux-" + platform.arch
+		for _, request := range [][]asking{{of(inspect)}, {of(inspect), production()}} {
+			built := workspace.build(request...).succeeded()
+			spec.Expect(built.needsOf(image)).To(ContainElement("//app:go.package/hello-linux-" + platform.arch))
+			spec.Expect(strings.Fields(built.printed(inspect))).To(Equal([]string{platform.machine, "0"}))
+		}
+	}
+	const shadow = "app/_package/hello-linux-amd64"
+	for _, at := range []string{shadow, shadow + "/stale"} {
+		workspace.write(at, "stale checkout contents")
+		collision := workspace.build(of("//app:gib.package/linux-amd64"), production()).ended()
+		spec.Expect(collision.outcome()).To(Equal("BUILD_FAILURE"))
+		spec.Expect(collision.diagnostics() + collision.says()).To(ContainSubstring("the checkout holds " + shadow))
+		workspace.remove(at)
+	}
+}
+
 // gibWorkspace is the gib plugin's fixture workspace, pinned to gib alone:
 // app is an image from scratch of one layer, static/. It is also a
 // component with an action of its own, which reads the tarball and prints

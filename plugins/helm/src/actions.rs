@@ -95,7 +95,7 @@ fn fetch(chart: &Chart, fetched: &Fetched) -> Vec<Action> {
     actions
 }
 
-pub(crate) fn of(chart: &Chart) -> Vec<Action> {
+pub(crate) fn of(chart: &Chart, destination: &str, stamp_app: bool) -> Result<Vec<Action>, Error> {
     let mut actions = Vec::new();
     let mut inputs = vec![Input::set(CHART)];
     if let Some(fetched) = &chart.fetched {
@@ -127,10 +127,64 @@ pub(crate) fn of(chart: &Chart) -> Vec<Action> {
     // cluster, and fails where it cannot: a check that writes nothing.
     let template = Action::new(TEMPLATE, Command::new(["helm", "template", "."]))
         .tool("helm")
-        .inputs(inputs)
+        .inputs(inputs.clone())
         .check();
     actions.extend([lint, template]);
-    actions
+    if !destination.is_empty() {
+        let name = &chart.name;
+        if name.starts_with(['-', '.'])
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        {
+            return Err(Error::invalid(
+                "invalid-package-name",
+                &chart.manifest,
+                "the chart name is not a plain package file name",
+                "Use a chart name that can be published as an artifact.",
+            ));
+        }
+        // Helm names its archive with the version. Keep the package output
+        // stable across releases and let Helm write outside the input tree.
+        let script = r#"set -eu
+name=$1 version=$2 archive=$3
+shift 3
+out=$(mktemp -d)
+helm package . --destination "$out" --version "$version" "$@"
+mv "$out/$name-$version.tgz" "$archive"
+"#;
+        let archive = format!("{name}.tgz");
+        inputs.push(Input::source(format!("!{}", literal(&archive))));
+        let mut argv = vec![
+            "sh",
+            "-c",
+            script,
+            "package",
+            name,
+            frontseat_plugin::placeholders::VERSION,
+            &archive,
+        ];
+        if stamp_app {
+            argv.extend(["--app-version", frontseat_plugin::placeholders::VERSION]);
+        }
+        actions.push(
+            Action::new(frontseat_plugin::kinds::PACKAGE, Command::new(argv))
+                .tool("helm")
+                .inputs(inputs)
+                .output(Output::required(&archive))
+                .package()
+                .versioned(),
+        );
+        actions.push(
+            Action::new(
+                frontseat_plugin::kinds::PUBLISH,
+                Command::new(["helm", "push", &format!("./{archive}"), destination]),
+            )
+            .tool("helm")
+            .publishes(["HELM_REGISTRY_CONFIG", "DOCKER_CONFIG"]),
+        );
+    }
+    Ok(actions)
 }
 
 const LINTED: Finding = Finding {

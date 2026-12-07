@@ -6,7 +6,7 @@ use crate::{
     programs::{offered, programs},
 };
 use frontseat_plugin::prelude::*;
-use frontseat_plugin::repository::{join, Evaluation};
+use frontseat_plugin::repository::{join, literal, Evaluation};
 use frontseat_plugin::Plan;
 
 pub(super) struct GoPlugin;
@@ -138,6 +138,33 @@ impl Plugin for GoPlugin {
             },
         )?);
         actions.extend(programs(&planned.programs));
+        if actions.iter().any(Action::is_package) {
+            let (mut provides, requires) = interface(module, &manifest);
+            provides[0].files = planned.embeds;
+            for package in actions.iter().filter(|a| a.is_package()) {
+                for output in &package.outputs {
+                    let path = join(root, &output.path);
+                    let held = format!("{}/**", literal(&output.path));
+                    if !repo.glob(root, &[&held])?.is_empty() {
+                        return Err(Error::invalid(
+                            "package-output-in-checkout",
+                            &path,
+                            format!("the checkout holds {path}, which {} builds", package.name),
+                            "Remove the checkout copy so consumers receive the built program.",
+                        ));
+                    }
+                    provides.push(Provision {
+                        coordinate: Some(Coordinate::file(path)),
+                        artifacts: vec![OutputRef {
+                            action: package.name.clone(),
+                            output: output.path.clone(),
+                        }],
+                        ..Default::default()
+                    });
+                }
+            }
+            return Ok(Plan::replace(actions, requires, provides));
+        }
         // What Analyze said of the module stands, and a module that
         // requires it is handed what its packages embed by name as well,
         // as the go command resolved it: beneath a directory whose name
@@ -165,16 +192,12 @@ impl Plugin for GoPlugin {
         let options = Options::read(repo, root)?;
         let nested = repo.nested(root, "go.mod", &[])?;
         let mut actions: Vec<Action> = locked.entries.iter().map(crate::actions::fetch).collect();
-        // The module is evaluated for each worker's platform, and, where
-        // it is built for a release, for each its entity ships for.
+        // Evaluate each worker platform and each declared target platform once.
         let mut platforms: Vec<(&str, &str)> = WORKERS.to_vec();
-        let shipped = repo.platforms();
-        if repo.profile()? == Profile::Production {
-            for platform in shipped {
-                if let Some(each) = platform.split_once('/') {
-                    if !platforms.contains(&each) {
-                        platforms.push(each);
-                    }
+        for platform in repo.platforms() {
+            if let Some(each) = platform.split_once('/') {
+                if !platforms.contains(&each) {
+                    platforms.push(each);
                 }
             }
         }
@@ -303,21 +326,19 @@ impl Planned {
             .collect();
         let programs = offered(on_workers.iter().map(|(n, d)| (n.as_str(), d.as_str())));
         let mut shipped = Vec::new();
-        if repo.profile()? == Profile::Production {
-            for platform in repo.platforms() {
-                let Some((os, arch)) = platform.split_once('/') else {
-                    continue;
-                };
-                let Some(listing) = listed.of(os, arch) else {
-                    continue;
-                };
-                let on = programs_of(listing);
-                shipped.push(Shipped {
-                    os: os.to_string(),
-                    arch: arch.to_string(),
-                    programs: offered(on.iter().map(|(n, d)| (n.as_str(), d.as_str()))),
-                });
-            }
+        for platform in repo.platforms() {
+            let Some((os, arch)) = platform.split_once('/') else {
+                continue;
+            };
+            let Some(listing) = listed.of(os, arch) else {
+                continue;
+            };
+            let on = programs_of(listing);
+            shipped.push(Shipped {
+                os: os.to_string(),
+                arch: arch.to_string(),
+                programs: offered(on.iter().map(|(n, d)| (n.as_str(), d.as_str()))),
+            });
         }
         let mut embeds: Vec<String> = listed
             .listings

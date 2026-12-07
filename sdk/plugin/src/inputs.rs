@@ -1,6 +1,16 @@
 //! Explicit constructors for the protobuf input variants.
 use crate::{wire, Coordinate, DependencyInput, ExportRef, Input, WholeRepository};
 
+impl Coordinate {
+    /// A produced file named by its path from the repository root.
+    pub fn file(path: impl Into<String>) -> Self {
+        Self {
+            ecosystem: "file".into(),
+            name: path.into(),
+        }
+    }
+}
+
 impl Input {
     /// Select source files by pattern, without interpreting reference prefixes.
     pub fn source(pattern: impl Into<String>) -> Self {

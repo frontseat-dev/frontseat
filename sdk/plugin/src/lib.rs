@@ -35,6 +35,7 @@ pub use google::rpc::{Code, Status};
 
 pub mod checksum;
 pub mod diagnostics;
+pub mod image_reference;
 pub mod javascript;
 /// The TOML library the SDK reads TOML with ([`Repository::toml`]),
 /// for a plugin that names its types: `toml::Spanned`, `toml::Value`.

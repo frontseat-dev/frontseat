@@ -13,37 +13,99 @@ impl Plugin for GibPlugin {
             // An image is found by its build file, where gib looks for it
             // in the directory it builds.
             interests: vec![format!("**/{}", build_file::FILE)],
+            options: vec![
+                PluginOption::new("repository", Value::String(String::new())).entity_settable(),
+            ],
             ..Default::default()
         }
     }
 
     fn analyze(&self, repo: &Repository, root: &str) -> Result<Analysis, Error> {
-        let Some(read) = build_file::read(repo, root)? else {
+        let manifest = join(root, build_file::FILE);
+        let Some(text) = repo.text(&manifest)? else {
             return Ok(Analysis::default());
         };
-        let manifest = join(root, build_file::FILE);
-        // Its tool is pinned, or the image is refused here, before
-        // anything is built.
         repo.pinned(actions::TOOL, &manifest)?;
-        let given = given(repo, &read, &manifest)?;
-        hidden(repo, &read, &manifest)?;
-        directory_base(repo, &read, &manifest)?;
-        let image = actions::image(repo, root, &read, &given)?;
+        let version = repo
+            .exact_version(actions::TOOL)
+            .and_then(frontseat_plugin::tool_version::Release::exact);
+        let destination = repo.option_str("repository")?;
+        if !destination.is_empty() && !frontseat_plugin::image_reference::repository(destination) {
+            return Err(Error::invalid(
+                "invalid-repository",
+                &manifest,
+                "image publication requires a registry and repository path without a tag",
+                "Set repository to registry/path.",
+            ));
+        }
+        if !destination.is_empty() && !version.is_some_and(|v| v.at_least(0, 1, 3)) {
+            return Err(Error::invalid(
+                "unsupported-publish-version",
+                &manifest,
+                "pushing an image requires gib 0.1.3 or later",
+                "Pin a gib version with the push command.",
+            ));
+        }
+        let mut platforms: Vec<Option<&str>> =
+            repo.platforms().iter().map(|p| Some(p.as_str())).collect();
+        if platforms.is_empty() {
+            platforms.push(None);
+        } else if !version.is_some_and(|v| v.at_least(0, 4, 0)) {
+            return Err(Error::invalid(
+                "unsupported-platform-version",
+                &manifest,
+                "building per-platform archives requires gib 0.4.0 or later",
+                "Pin a gib version with platform overrides and multi-image push.",
+            ));
+        }
+        let mut project = Project {
+            root: root.into(),
+            kind: "jib-image".into(),
+            name: if root.is_empty() {
+                "image".into()
+            } else {
+                root.into()
+            },
+            manifest: manifest.clone(),
+            ..Default::default()
+        };
+        let mut push = vec!["gib".to_string(), "push".to_string()];
+        for platform in platforms {
+            let read = build_file::read(&text, root, platform)?;
+            let given = given(repo, &read, &manifest)?;
+            hidden(repo, &read, &manifest)?;
+            directory_base(repo, &read, &manifest)?;
+            let image = actions::image(repo, root, &read, &given, platform)?;
+            for provision in &image.provides {
+                for artifact in &provision.artifacts {
+                    push.push(format!("./{}", artifact.output));
+                }
+            }
+            project.actions.extend(image.actions);
+            project.provides.extend(image.provides);
+            for requirement in image.requires {
+                if !project
+                    .requires
+                    .iter()
+                    .any(|other| other.coordinate == requirement.coordinate)
+                {
+                    project.requires.push(requirement);
+                }
+            }
+        }
+        if !destination.is_empty() {
+            push.push(format!(
+                "{destination}:{}",
+                frontseat_plugin::placeholders::VERSION
+            ));
+            project.actions.push(
+                Action::new(kinds::PUBLISH, Command::new(push))
+                    .tool(actions::TOOL)
+                    .publishes(["DOCKER_CONFIG"]),
+            );
+        }
         Ok(Analysis {
-            projects: vec![Project {
-                root: root.into(),
-                kind: "jib-image".into(),
-                name: if root.is_empty() {
-                    "image".into()
-                } else {
-                    root.into()
-                },
-                manifest,
-                actions: image.actions,
-                requires: image.requires,
-                provides: image.provides,
-                ..Default::default()
-            }],
+            projects: vec![project],
             ..Default::default()
         })
     }
@@ -57,7 +119,10 @@ impl Plugin for GibPlugin {
         actions: &[String],
         _handed: &[Handoff],
     ) -> Result<Vec<File>, Error> {
-        match actions.iter().find(|action| *action != kinds::PACKAGE) {
+        match actions
+            .iter()
+            .find(|action| *action != kinds::PACKAGE && !action.starts_with("package/"))
+        {
             None => Ok(Vec::new()),
             Some(other) => Err(Error::new(
                 Code::InvalidArgument,
@@ -161,15 +226,23 @@ fn given<'a>(
     read: &'a build_file::BuildFile,
     manifest: &str,
 ) -> Result<Vec<&'a build_file::Read>, Error> {
-    let beside: Vec<&build_file::Read> = read.reads().filter(|read| !read.within).collect();
-    if beside.is_empty() {
-        return Ok(beside);
+    let candidates: Vec<_> = read
+        .reads()
+        .filter(|read| !read.relative.is_empty() || !read.within)
+        .collect();
+    if candidates.is_empty() {
+        return Ok(candidates);
     }
-    let held = listed(repo, &beside)?;
-    if let Some(read) = beside
-        .iter()
-        .find(|read| held_at(&held, &read.path).is_some())
-    {
+    let held = listed(repo, &candidates)?;
+    let mut produced = Vec::new();
+    for read in candidates {
+        if held_at(&held, &read.path).is_none() {
+            produced.push(read);
+            continue;
+        }
+        if read.within {
+            continue;
+        }
         return Err(Error::not_served(
             "path-outside-project",
             format!(
@@ -179,5 +252,5 @@ fn given<'a>(
         )
         .at_line(manifest, read.line));
     }
-    Ok(beside)
+    Ok(produced)
 }

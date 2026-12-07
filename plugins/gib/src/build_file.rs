@@ -9,7 +9,8 @@ use frontseat_plugin::yaml::Spanned;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
-use crate::{reference, template};
+use crate::template;
+use frontseat_plugin::image_reference as reference;
 
 /// The build file gib reads where it is told none: `<context>/jib.yaml`.
 pub(crate) const FILE: &str = "jib.yaml";
@@ -109,16 +110,29 @@ impl BuildFile {
 /// leaves the repository or is where frontseat places what an action is
 /// given. It is read as gib reads it: its parameters filled first, with
 /// none given, as a build gives gib none.
-pub(crate) fn read(repo: &Repository, root: &str) -> Result<Option<BuildFile>, Error> {
+pub(crate) fn read(text: &str, root: &str, target: Option<&str>) -> Result<BuildFile, Error> {
     let path = join(root, FILE);
-    let Some(text) = repo.text(&path)? else {
-        return Ok(None);
-    };
+    let mut parameters = BTreeMap::new();
+    if let Some(target) = target {
+        let (os, arch) = target
+            .split_once('/')
+            .filter(|(os, arch)| word(os) && word(arch))
+            .ok_or_else(|| {
+                Error::invalid(
+                    "invalid-platform",
+                    &path,
+                    "the target platform is not an operating system and architecture",
+                    "Use os/arch.",
+                )
+            })?;
+        parameters.insert("os".into(), os.into());
+        parameters.insert("arch".into(), arch.into());
+    }
     // gib fills every ${name} of the file's text, comments too, before it
     // reads the YAML; a name with no default it cannot fill, as gib
     // cannot, and fails the build. What gib says of it repeats the
     // file's text, and is not said.
-    let mut filled = template::fill(&text, &BTreeMap::new()).map_err(|unfilled| {
+    let mut filled = template::fill(text, &parameters).map_err(|unfilled| {
         let refused = Error::invalid(
             "unfilled-parameter",
             &path,
@@ -155,7 +169,9 @@ pub(crate) fn read(repo: &Repository, root: &str) -> Result<Option<BuildFile>, E
     let platforms = from.as_ref().and_then(|from| from.platforms.as_ref());
     // gib writes no tarball of an image for several platforms, and fails
     // such a build whatever it starts from.
-    if let Some(several) = platforms.filter(|platforms| platforms.value.len() > 1) {
+    if let Some(several) =
+        platforms.filter(|platforms| target.is_none() && platforms.value.len() > 1)
+    {
         return Err(Error::not_served(
             "platforms",
             "the build file names several from.platforms, and gib writes no tarball of an image for several",
@@ -163,9 +179,11 @@ pub(crate) fn read(repo: &Repository, root: &str) -> Result<Option<BuildFile>, E
         .at_line(&path, filled.line(several.referenced.line()))
         .help("Name one platform in from.platforms, or none for linux/amd64, in each build file."));
     }
-    let platforms = platforms.map(|platforms| &platforms.value);
+    let platforms = platforms
+        .filter(|_| target.is_none())
+        .map(|platforms| &platforms.value);
     let platform = match platforms.and_then(|platforms| platforms.first()) {
-        None => PLATFORM.into(),
+        None => target.unwrap_or(PLATFORM).into(),
         Some(first) => {
             let part = |field: &str, written: &Option<Spanned<String>>| match written {
                 Some(written) if word(&written.value) => Ok(written.value.clone()),
@@ -215,7 +233,7 @@ pub(crate) fn read(repo: &Repository, root: &str) -> Result<Option<BuildFile>, E
             sources.push(at(SRC, &src)?);
         }
     }
-    Ok(Some(BuildFile { base, sources }))
+    Ok(BuildFile { base, sources })
 }
 
 /// What an image starts from; a base that is not the same bytes every

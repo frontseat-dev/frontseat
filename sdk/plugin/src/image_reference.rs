@@ -11,7 +11,7 @@
 /// Whether a name, with its tag and without its digest, is written as an
 /// image's is: `[<domain>[:<port>]/]<path>[:<tag>]`, at most 255
 /// characters before its tag.
-pub(crate) fn named(written: &str) -> bool {
+pub fn named(written: &str) -> bool {
     let slash = written.rfind('/').map_or(0, |at| at + 1);
     let (name, tag) = match written[slash..].find(':') {
         Some(colon) => (
@@ -97,4 +97,16 @@ fn tagged(tag: &str) -> bool {
         && tag
             .bytes()
             .all(|byte| word(&byte) || byte == b'.' || byte == b'-')
+}
+
+/// A fully qualified OCI repository without a tag or digest. A publication
+/// destination always names the registry explicitly.
+pub fn repository(value: &str) -> bool {
+    let Some((host, path)) = value.split_once('/') else {
+        return false;
+    };
+    domain(host)
+        && (host == "localhost" || host.contains(['.', ':']))
+        && !path.contains(':')
+        && named(value)
 }

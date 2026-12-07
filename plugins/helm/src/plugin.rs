@@ -28,6 +28,10 @@ impl Plugin for HelmPlugin {
         Description {
             name: "helm".into(),
             interests: vec!["**/Chart.yaml".into()],
+            options: vec![
+                PluginOption::new("repository", Value::String(String::new())).entity_settable(),
+                PluginOption::new("release-app-version", Value::Bool(false)).entity_settable(),
+            ],
             ..Default::default()
         }
     }
@@ -40,6 +44,20 @@ impl Plugin for HelmPlugin {
             return Ok(Analysis::default());
         };
         repo.pinned("helm", &chart.manifest)?;
+        let destination = repo.option_str("repository")?;
+        if !destination.is_empty()
+            && !destination
+                .strip_prefix("oci://")
+                .is_some_and(frontseat_plugin::image_reference::repository)
+        {
+            return Err(Error::invalid(
+                "invalid-repository",
+                &chart.manifest,
+                "Helm publication requires an OCI repository",
+                "Set repository to oci://registry/path.",
+            ));
+        }
+        let stamp_app = repo.option_bool("release-app-version")?;
         let requires = chart
             .local
             .iter()
@@ -72,7 +90,7 @@ impl Plugin for HelmPlugin {
                     ..Default::default()
                 }],
                 requires,
-                actions: actions::of(&chart),
+                actions: actions::of(&chart, destination, stamp_app)?,
                 input_sets: vec![actions::chart_files(&chart)],
                 ..Default::default()
             }],
@@ -89,16 +107,15 @@ impl Plugin for HelmPlugin {
         actions: &[String],
         _handed: &[Handoff],
     ) -> Result<Vec<File>, Error> {
-        if let Some(other) = actions
-            .iter()
-            .find(|action| ![LINT, TEMPLATE].contains(&action.as_str()))
-        {
+        if let Some(other) = actions.iter().find(|action| {
+            ![LINT, TEMPLATE, frontseat_plugin::kinds::PACKAGE].contains(&action.as_str())
+        }) {
             return Err(Error::new(
                 Code::InvalidArgument,
                 "unsupported-arrangement",
                 format!("{other} is no action of a chart that is handed what it depends on"),
             )
-            .help("Arrange only a chart's lint and template."));
+            .help("Arrange the chart's lint, template or package action."));
         }
         Ok(Vec::new())
     }
@@ -130,6 +147,28 @@ mod analysis_tests {
 
     fn pinned<P: Plugin>(plugin: &TestPlugin<P>) -> TestContext {
         plugin.context(Profile::Development).tool("helm", "4.3.1")
+    }
+
+    #[test]
+    fn a_chart_publishes_its_own_package_to_its_registry() {
+        let plugin = TestPlugin::new(crate::served());
+        let context = pinned(&plugin).option("repository", "oci://ghcr.io/example/charts");
+        let host = TestHost::new(Files::new().with("web/Chart.yaml", WEB));
+        let answer = plugin.analyze(&host, &context, &["web"]).answered();
+        let actions = &answer.analyses[0].projects[0].actions;
+        let package = actions.iter().find(|a| a.is_package()).unwrap();
+        assert!(package.versioned);
+        assert_eq!(package.outputs[0].path, "web.tgz");
+        assert!(package.inputs.contains(&Input::source("!web.tgz")));
+        let publish = actions.iter().find(|a| a.as_publish().is_some()).unwrap();
+        assert_eq!(
+            publish.as_publish().unwrap().environment,
+            ["HELM_REGISTRY_CONFIG", "DOCKER_CONFIG"]
+        );
+        assert_eq!(
+            publish.command.as_ref().unwrap().arguments,
+            ["helm", "push", "./web.tgz", "oci://ghcr.io/example/charts"]
+        );
     }
 
     /// A directory that holds a Chart.yaml is a chart, named as its

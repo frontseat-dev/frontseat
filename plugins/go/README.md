@@ -65,7 +65,7 @@ encoding do not belong in a plugin.
 | Method | Go behavior | Error/control |
 |---|---|---|
 | Describe | Names the plugin, interests, `test-timeout`, `test-shards`, `tags` and `version` options | Shared SDK refuses incompatible ABI; method reads no source |
-| Analyze | Finds a module, provides/requires coordinates with origins and named inputs; declares its fetches and its evaluations, `go list -e -find` for each worker's platform (`linux/amd64`, `linux/arm64`) and, for production, each platform it ships for, each given all of the module but what is nested in it, beneath every directory whose name begins with a dot too (`source_all`), and what is generated into it, its producer run first. It reads no Go file | Absent manifest yields no project; a malformed go.mod or go.sum is refused `invalid-manifest`, and a `replace` or a directive it does not read `directive-not-served` (`UNIMPLEMENTED`), each with its path, line and help |
+| Analyze | Finds a module, provides/requires coordinates with origins and named inputs; declares its fetches and its evaluations, `go list -e -find` for each worker's platform (`linux/amd64`, `linux/arm64`) and each declared target platform, each given all of the module but what is nested in it, beneath every directory whose name begins with a dot too (`source_all`), and what is generated into it, its producer run first. It reads no Go file | Absent manifest yields no project; a malformed go.mod or go.sum is refused `invalid-manifest`, and a `replace` or a directive it does not read `directive-not-served` (`UNIMPLEMENTED`), each with its path, line and help |
 | Plan | Declares lint, format, compile, the test programs and tests, the packages and the programs to run from what the evaluations printed: what a package embeds is given by name; where a package's tests embed files, a further evaluation (`evaluate/tests/<os>-<arch>`, `go list -e -test`) says which. It keeps what Analyze said the module provides, what it compiles less its tests, and requires, and hands beside it, by name, what its packages embed (`KeepInterface.files`), so a module that requires it is handed those and nothing else of it. | What is printed otherwise than an evaluation writes is refused (`unread-evaluation`); a pattern that matches nothing fails as the go command fails it |
 | Arrange | Writes a workspace using the pinned Go version and replacements for handed modules | Missing tool pin (`unpinned-tool`) or invalid handover is refused; valid calls work afterwards |
 | Report | Reads `go vet`'s `path:line[:col]: message` lines and `gofmt -l`'s files into findings | A line that names no file beneath the module is no finding |
@@ -80,8 +80,10 @@ compile and test run offline. Lint and format are checks: `go vet` and
 `gofmt -l` write nothing and fail on what they find, which `report` turns
 into `go/vet` and `go/format` findings with their files and lines; format's
 fix, `gofmt -w`, runs only where the checkout is, under `frontseat build
---fix`. A module's inputs stop at a nested module's `go.mod`. Development compilation disables optimization and inlining;
-production uses Go's optimized compilation. Both trim worker paths.
+--fix`. A module's inputs stop at a nested module's `go.mod`. The development `compile` action disables optimization and inlining. The
+production `compile` action uses Go’s default optimizations. Both trim worker
+paths. Target-platform package actions use the same Go build flags in both
+profiles.
 
 A module's tests are an action for each package that has test files the go
 command builds on a worker, `test/<directory>`, and `test/.` for the package
@@ -114,8 +116,7 @@ served: shards of a package whose tests are one function, as a Ginkgo
 suite's are.
 
 What a module ships is its programs, made for each platform its entity
-ships for (`spec.frontseat.platforms` in its catalog file): for the
-production profile, an action `package/<program>-<os>-<arch>` for each
+ships for (`spec.frontseat.platforms` in its catalog file): in development and production, an action `package/<program>-<os>-<arch>` for each
 program and platform, the go command building that program for that
 system (`GOOS`, `GOARCH`), which leaves `_package/<program>-<os>-<arch>`:
 an artifact of a release. Without cgo, a program is made for any system
@@ -181,7 +182,7 @@ plugins:
 | Key | Read by | What it does |
 |---|---|---|
 | `spec.frontseat.plugins.go` | the host | A Component's own setting of any option above, for its directory and what is beneath it, in place of the repository's. A list set there is the whole list. |
-| `spec.frontseat.platforms` | the plugin | The systems a Component ships for, each `<os>/<arch>`: in the production profile each program of its modules is packaged for each (`package/<program>-<os>-<arch>`). Where it says none, nothing is packaged. |
+| `spec.frontseat.platforms` | the plugin | The systems a Component ships for, each `<os>/<arch>`: in development and production each program of its modules is packaged for each (`package/<program>-<os>-<arch>`). Where it says none, nothing is packaged. |
 | `spec.frontseat.test` | the host | What the Component's tests are given beyond what the plugin gives them: `inputs` (files, each relative to the catalog file, or from the repository's root written `/…`), `tools` (pinned tools) and `environment` (variables). |
 
 ```yaml

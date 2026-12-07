@@ -46,8 +46,7 @@ layer, a property it refuses.
 
 The build file is read as gib reads it: its parameters filled first, as gib
 fills them (a port of gib's own `gib/buildfile/template.go`, held to gib's
-golden of what Jib makes of each case), with none given, since a build gives
-gib none. `${name:-default}` is its default, `$${name}` the text `${name}`,
+golden of what Jib makes of each case), with `os` and `arch` supplied when the catalog selects a platform. `${name:-default}` is its default, `$${name}` the text `${name}`,
 and `${name}`, which gib cannot fill, is refused by name
 (`unfilled-parameter`), without what gib says of it, which repeats the
 file's text.
@@ -119,18 +118,11 @@ or as a block.
 
 ## Options
 
-None. The plugin is listed with nothing set, and an option written for
-it is refused by name.
+| Option | Kind | Default | Set by | What it does |
+|---|---|---|---|---|
+| `repository` | string | `` | the repository or an entity | Registry and repository path for the published image, such as `ghcr.io/example/app`. The release version supplies the tag. |
 
-```yaml
-# frontseat.yaml
-plugins:
-  gib: {}
-```
-
-## Catalog keys
-
-None: nothing a catalog file says reaches the plugin.
+With catalog target platforms, the plugin runs gib for each platform and supplies `os` and `arch` as build-file parameters. Each package reads its platform's base tarball and layers. The publisher gives gib the packaged tarballs in platform order to create the tagged image index. A single archive publishes the image it contains. Registry credentials can be supplied through `DOCKER_CONFIG` in the daemon's publish environment.
 
 ## Refused by name
 
@@ -146,7 +138,7 @@ None: nothing a catalog file says reaches the plugin.
   older than 0.22.1, which reads sha256 alone (`old-crane`): the refusal
   says the version needed.
 - A parameter of no default (`${name}`, `unfilled-parameter`), which gib
-  fills from its command line alone, and which no build gives it.
+  fills from its command line alone, and which the target platform does not define.
 - A path that is absolute, that climbs after it descends (`a/../b`), or that
   leaves the repository (`path-outside-repository-not-served`).
 - A path beside the directory that the checkout holds
@@ -167,7 +159,7 @@ None: nothing a catalog file says reaches the plugin.
   lists is read.
 - A build file that is not YAML of the form gib reads (`invalid-yaml`),
   said in the plugin's words and not the YAML reader's.
-- Several `from.platforms` (`platforms-not-served`): gib writes no tarball of
+- Without a catalog platform override, several `from.platforms` (`platforms-not-served`): gib writes no tarball of
   an image for several platforms.
 
 Each refusal says the field and the line of the build file it is about,
@@ -175,13 +167,9 @@ never what is written there.
 
 ## What is not built
 
-- A program another plugin builds, copied into a layer: no other plugin
-  provides what it leaves by its path yet.
-- An image for each platform a catalog names.
 - Two repositories of one workspace whose images are at one path: each
   provides its tarball by its path from its repository's root, and a
   coordinate two projects provide refuses the workspace.
-- Pushing an image to a registry.
 - What the checkout lists nothing of, beneath what a layer copies: a hidden
   directory (`static/.well-known`), an ignored file or directory, and an
   empty directory. gib on the grid copies none of them, where gib in the

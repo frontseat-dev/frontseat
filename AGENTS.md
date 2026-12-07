@@ -1053,7 +1053,8 @@ the change that fixes it.
   platform, `<program>-<os>-<arch>`, and a crate that is a wasm module
   ships that module. What an entity ships for is said once, by the
   Component, its System or its Domain (`spec.frontseat.platforms`, each `<os>/<arch>`; a list of none ships for none), and
-  told to every plugin that builds beneath it. What a release builds is what a
+  told to every plugin that builds beneath it. Go builds the declared target
+  platforms in development and production. What a release builds is what a
   production build builds, so a package that costs what a development
   build should not pay is declared for production alone; the packages
   a plugin names `package` or `package/…` are tried together by
