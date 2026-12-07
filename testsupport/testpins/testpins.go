@@ -5,6 +5,7 @@ package testpins
 
 import (
 	"embed"
+	"errors"
 	"io/fs"
 	"os"
 	"path"
@@ -96,10 +97,11 @@ func Node(t testing.TB, dir string) {
 	add(t, dir, "node", "[tools.node")
 }
 
-// Yarn adds the pinned Yarn: its own npm package, held to its checksum
-// and made runnable, beside Node, which runs it.
+// Yarn adds the pinned Yarn: its own npm package, by mise's npm backend
+// as a project pins it, with the lock mise keeps of its packages beside
+// mise.lock, for beside Node, which runs it.
 func Yarn(t testing.TB, dir string) {
-	add(t, dir, "yarn", `[tools."http:yarn"`)
+	add(t, dir, "yarn", "[tools.yarn")
 }
 
 // Crossplane adds the Crossplane project's command line, which builds a
@@ -147,9 +149,11 @@ func Maven(t testing.TB, dir string) {
 }
 
 // otherPins are the pins of the other ecosystems' tools, held by this
-// package: they are built into it, and are not looked for.
+// package: they are built into it, and are not looked for. The lock mise
+// keeps beside a mise.lock is in a directory named for mise (.mise), so
+// every file is built in, those of such a directory among them.
 //
-//go:embed testdata
+//go:embed all:testdata
 var otherPins embed.FS
 
 func add(t testing.TB, dir, tool, marker string) {
@@ -176,6 +180,23 @@ func add(t testing.TB, dir, tool, marker string) {
 			}
 		}
 		testfiles.Write(t, filepath.Join(dir, file), string(existing)+"\n"+string(pinned))
+	}
+	// The lock mise keeps beside mise.lock of a tool's packages, where the
+	// tool has one.
+	beside := path.Join("testdata", tool, ".mise")
+	err := fs.WalkDir(otherPins, beside, func(at string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		content, err := fs.ReadFile(otherPins, at)
+		if err != nil {
+			return err
+		}
+		testfiles.Write(t, filepath.Join(dir, filepath.FromSlash(strings.TrimPrefix(at, path.Join("testdata", tool)+"/"))), string(content))
+		return nil
+	})
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal(err)
 	}
 }
 

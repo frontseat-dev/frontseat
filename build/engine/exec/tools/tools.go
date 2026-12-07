@@ -33,6 +33,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -298,7 +299,7 @@ type Provisioner struct {
 	asked map[string]asked
 	// given are the pins each repository gives an action of some tools,
 	// made once for the run: the run's files do not change under it.
-	given map[string][2][]byte
+	given map[string]pinned
 }
 
 // Recorded is the platform of every action that reaches no network,
@@ -458,16 +459,20 @@ func (p *Provisioner) Use(ctx context.Context, action exec.Action, repository st
 			// The pins of its tools, where the repository's are: what its
 			// environment was asked of mise by, and nothing of another
 			// tool's or of a task, which the action never runs with.
-			config, lock, err := p.pinsOf(action.Root, action.Files, repository, tools)
+			pinsGiven, err := p.pinsOf(action.Root, action.Files, repository, tools)
 			if err != nil {
 				return exec.Action{}, err
 			}
-			written := make(map[string]exec.Written, len(action.Written)+len(pins.Files))
-			for at, each := range action.Written {
+			written := make(map[string]exec.Written, len(action.Written)+len(pinsGiven.inRepository))
+			for at, each := range pinsGiven.inRepository {
 				written[at] = each
 			}
-			written[pinned[0]] = exec.Written{Content: config}
-			written[pinned[1]] = exec.Written{Content: lock}
+			for at, each := range action.Written {
+				if _, over := written[at]; over {
+					return exec.Action{}, fmt.Errorf("%s writes %s, which is where the repository's tool pins are given", action.Label, at)
+				}
+				written[at] = each
+			}
 			action.Written = written
 		}
 	}
@@ -561,10 +566,11 @@ func (p *Provisioner) ask(ctx context.Context, root string, files exec.Files, re
 			installs[at] = each
 		}
 	}
-	config, lock, err := p.pinsOf(root, files, repository, tools)
+	pinsGiven, err := p.pinsOf(root, files, repository, tools)
 	if len(tools) == 0 && errors.Is(err, fs.ErrNotExist) {
-		config, lock, err = nil, nil, nil
+		pinsGiven, err = pinned{}, nil
 	}
+	config := pinsGiven.config
 	if err != nil {
 		return commands{}, err
 	}
@@ -581,7 +587,7 @@ func (p *Provisioner) ask(ctx context.Context, root string, files exec.Files, re
 		ask := exec.Action{
 			Label:            strings.TrimSpace("mise env " + strings.Join(tools, " ")),
 			Root:             root,
-			Written:          map[string]exec.Written{path.Join(repository, pins.Files[0]): {Content: config}, path.Join(repository, pins.Files[1]): {Content: lock}},
+			Written:          maps.Clone(pinsGiven.inRepository),
 			Held:             map[string]exec.Held{},
 			WorkingDirectory: repository,
 			Arguments:        confine.Arguments(spec, filepath.ToSlash(up), []string{"mise", "env", "--json"}),
@@ -836,14 +842,22 @@ func (p *Provisioner) Installed(ctx context.Context, root string, files exec.Fil
 // is pinned as, which is the tool's own name or that name with what
 // provides it, and mise is asked for it by that.
 func (p *Provisioner) pinned(ctx context.Context, root string, files exec.Files, repository, tool string) (tree exec.Digest, installed string, err error) {
-	config, lock, err := p.pinsOf(root, files, repository, []string{tool})
+	given, err := p.pinsOf(root, files, repository, []string{tool})
 	if err != nil {
 		return exec.Digest{}, "", err
 	}
+	lock := given.lock
 	sum := sha256.New()
-	fmt.Fprintf(sum, "%d %d\n", len(config), len(lock))
-	sum.Write(config)
-	sum.Write(lock)
+	written := given.written(".")
+	at := make([]string, 0, len(written))
+	for each := range written {
+		at = append(at, each)
+	}
+	sort.Strings(at)
+	for _, each := range at {
+		fmt.Fprintf(sum, "%s\x00%d\n", each, len(written[each].Content))
+		sum.Write(written[each].Content)
+	}
 	named, err := pins.Named(lock, tool)
 	if err != nil {
 		return exec.Digest{}, "", fmt.Errorf("the tool %s: %w", tool, err)
@@ -857,7 +871,7 @@ func (p *Provisioner) pinned(ctx context.Context, root string, files exec.Files,
 	key := named + " " + hex.EncodeToString(sum.Sum(nil))
 
 	tree, err = p.installs.do(ctx, key, func(fetching context.Context) (exec.Digest, error) {
-		return p.install(fetching, root, repository, tool, named, installed, config, lock)
+		return p.install(fetching, root, repository, tool, named, installed, given)
 	})
 	return tree, installed, err
 }
@@ -865,7 +879,7 @@ func (p *Provisioner) pinned(ctx context.Context, root string, files exec.Files,
 // install fetches a tool's installation on the grid and returns it as a
 // tree the grid holds. It holds no lock: it lasts as long as the fetch
 // does, and the other tools of the run are installed meanwhile.
-func (p *Provisioner) install(ctx context.Context, root, repository, tool, named, installed string, config, lock []byte) (tree exec.Digest, err error) {
+func (p *Provisioner) install(ctx context.Context, root, repository, tool, named, installed string, given pinned) (tree exec.Digest, err error) {
 	// The action's root is the tool's pins and nothing else, at no path of
 	// the repository's: repositories that pin the tool alike share it.
 	ctx, span := telemetry.Start(ctx, "tool", attribute.String("tool", named))
@@ -874,7 +888,7 @@ func (p *Provisioner) install(ctx context.Context, root, repository, tool, named
 	fetch := exec.Action{
 		Label:     "mise install " + named,
 		Root:      filepath.Join(root, filepath.FromSlash(repository)),
-		Written:   map[string]exec.Written{pins.Files[0]: {Content: config}, pins.Files[1]: {Content: lock}},
+		Written:   given.written("."),
 		Arguments: confine.Arguments(installing, ".", []string{"mise", "install", named}),
 		Outputs:   []string{output},
 		// It fetches the tool, so it is sent where the network is reached.
@@ -894,47 +908,97 @@ func (p *Provisioner) install(ctx context.Context, root, repository, tool, named
 	return left.Digest, nil
 }
 
+// pinned is what a repository pins some tools by, cut to them
+// (pins.For): its mise.toml and its mise.lock, and the files beside the
+// lock mise reads to install them (pins.Sidecars), by their paths from
+// the repository's root.
+type pinned struct {
+	config, lock []byte
+	sidecars     map[string][]byte
+	// inRepository is what is written where the repository is
+	// (written), made once with the rest.
+	inRepository map[string]exec.Written
+}
+
+// written is what is written for an action, or an install, of the tools,
+// where the repository is in its root (dir): its pins, and the files
+// beside them.
+func (given pinned) written(dir string) map[string]exec.Written {
+	out := make(map[string]exec.Written, len(pins.Files)+len(given.sidecars))
+	out[path.Join(dir, pins.Files[0])] = exec.Written{Content: given.config}
+	out[path.Join(dir, pins.Files[1])] = exec.Written{Content: given.lock}
+	for at, content := range given.sidecars {
+		out[path.Join(dir, at)] = exec.Written{Content: content}
+	}
+	return out
+}
+
 // pinsOf returns the pins an action of a repository that runs with some
 // tools is given (pins.For), made once for the run. The repository's pins
 // are the run's files, read as the run reads any other: what a tool is
 // found by is what the run began with.
-func (p *Provisioner) pinsOf(root string, files exec.Files, repository string, tools []string) (config, lock []byte, err error) {
+func (p *Provisioner) pinsOf(root string, files exec.Files, repository string, tools []string) (pinned, error) {
 	key := root + "\x00" + repository + "\x00" + strings.Join(tools, "\x00")
 	p.mu.Lock()
 	known, there := p.given[key]
 	p.mu.Unlock()
 	if there {
-		return known[0], known[1], nil
+		return known, nil
 	}
-	if config, lock, err = pinsFor(root, files, repository, tools); err != nil {
-		return nil, nil, err
+	given, err := pinsFor(root, files, repository, tools)
+	if err != nil {
+		return pinned{}, err
 	}
+	given.inRepository = given.written(repository)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.given == nil {
-		p.given = map[string][2][]byte{}
+		p.given = map[string]pinned{}
 	}
-	p.given[key] = [2][]byte{config, lock}
-	return config, lock, nil
+	p.given[key] = given
+	return given, nil
 }
 
-// pinsFor reads a repository's pins and cuts them to some tools.
-func pinsFor(root string, files exec.Files, repository string, tools []string) (config, lock []byte, err error) {
+// pinsFor reads a repository's pins and cuts them to some tools, with the
+// files beside its lock that mise reads to install them.
+func pinsFor(root string, files exec.Files, repository string, tools []string) (pinned, error) {
+	read := func(file string) ([]byte, error) {
+		at := filepath.Join(root, filepath.FromSlash(repository), filepath.FromSlash(file))
+		if files != nil {
+			return files.Content(at)
+		}
+		return os.ReadFile(at)
+	}
 	var content [2][]byte
 	for i, file := range pins.Files {
-		at := filepath.Join(root, filepath.FromSlash(repository), file)
-		if files != nil {
-			content[i], err = files.Content(at)
-		} else {
-			content[i], err = os.ReadFile(at)
-		}
+		var err error
+		content[i], err = read(file)
 		if err != nil && i == 1 && len(tools) == 0 && errors.Is(err, fs.ErrNotExist) {
 			// A mise.toml of no tool locks nothing: its [env] needs no lock.
 			continue
 		}
 		if err != nil {
-			return nil, nil, fmt.Errorf("the tools %s: their repository pins them in %s: %w", strings.Join(tools, ", "), strings.Join(pins.Files, " and "), err)
+			return pinned{}, fmt.Errorf("the tools %s: their repository pins them in %s: %w", strings.Join(tools, ", "), strings.Join(pins.Files, " and "), err)
 		}
 	}
-	return pins.For(content[0], content[1], tools)
+	config, lock, err := pins.For(content[0], content[1], tools)
+	if err != nil {
+		return pinned{}, err
+	}
+	given := pinned{config: config, lock: lock}
+	beside, err := pins.Sidecars(lock, tools)
+	if err != nil {
+		return pinned{}, err
+	}
+	for _, file := range beside {
+		held, err := read(file)
+		if err != nil {
+			return pinned{}, fmt.Errorf("the tools %s: mise.lock holds the lock of their packages in %s: %w", strings.Join(tools, ", "), file, err)
+		}
+		if given.sidecars == nil {
+			given.sidecars = map[string][]byte{}
+		}
+		given.sidecars[file] = held
+	}
+	return given, nil
 }
