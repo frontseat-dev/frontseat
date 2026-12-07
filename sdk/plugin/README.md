@@ -131,7 +131,7 @@ The module is `target/wasm32-wasip1/release/<crate>.wasm`.
 
 ## Upgrade a plugin
 
-The host in this checkout loads Wasm plugins built for ABI 34. A plugin
+The host in this checkout loads Wasm plugins built for ABI 35. A plugin
 built for Frontseat 0.2.0 uses ABI 25. Rebuild custom modules with the
 SDK from the same release as the host and replace their Wasm files before
 starting the new daemon. Install the bundled plugins from that same release.

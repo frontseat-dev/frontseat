@@ -21,7 +21,7 @@ func gibContext() *pluginv1.Context {
 func gibFixture(t *testing.T) conformance.Fixture {
 	context := gibContext()
 	return arrangingNothing(context, conformance.Fixture{
-		Name: "gib", ABI: 34, Description: &pluginv1.DescribeResponse{Name: "gib", Interests: []string{"**/jib.yaml", "!**/testdata/**"}, Options: []*pluginv1.OptionDeclaration{{Name: "repository", Default: &typev1.OptionValue{Value: &typev1.OptionValue_StringValue{}}, EntitySettable: true}}},
+		Name: "gib", ABI: 35, Description: &pluginv1.DescribeResponse{Name: "gib", Interests: []string{"**/jib.yaml", "!**/testdata/**"}, Options: []*pluginv1.OptionDeclaration{{Name: "repository", Default: &typev1.OptionValue{Value: &typev1.OptionValue_StringValue{}}, EntitySettable: true}}},
 		Source: fixtureSource(t, "gib", "valid"), Absent: files{}, Malformed: fixtureSource(t, "gib", "malformed"), ErrorCode: "INVALID_YAML",
 		Analyze: &pluginv1.AnalyzeRequest{Context: context, Roots: []string{"app"}},
 		Projects: []*pluginv1.Project{{Root: "app", Name: "app", Kind: "jib-image", Manifest: "app/jib.yaml",

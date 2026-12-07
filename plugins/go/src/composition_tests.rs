@@ -471,7 +471,7 @@ fn served_plugin_packages_each_program_for_each_platform_it_ships_for() {
             )
     };
     let (_, plan) = written.answered_with(&plugin, &shipped(Profile::Production), "app", &[]);
-    let Some(frontseat_plugin::wire::planned_interface::Choice::Replace(interface)) =
+    let Some(frontseat_plugin::wire::planned_interface::Choice::Keep(interface)) =
         plan.planned_interface.and_then(|i| i.choice)
     else {
         panic!("the Go package must provide the binary it built");

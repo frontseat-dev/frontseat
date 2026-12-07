@@ -21,7 +21,7 @@ or host imports of its own.
 
 | Function | Signature | What it does |
 |---|---|---|
-| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 34. |
+| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 35. |
 | `frontseat_alloc` | `(size: i32) -> i32` | Returns the address of `size` bytes the host may write to. |
 | `frontseat_free` | `(ptr: i32, size: i32)` | Gives back what `frontseat_alloc` returned. |
 | `frontseat_call` | `(ptr: i32, size: i32) -> i64` | Takes a serialized `Call`, returns a serialized `Reply`. |
@@ -335,6 +335,10 @@ name. Analyze's provisions name none, and a Keep that hands files with a
 coordinate the project does not provide is refused by name. One that
 is no file of the project, nor generated into it, or that is of a project
 nested in it, is refused by name.
+
+A plan that keeps its analyzed interface may also add coordinates for built
+artifacts and exports in `KeepInterface.provides`. Each new coordinate names
+an output of this project. Existing requirements keep their analyzed origins.
 
 ## What an action reads
 

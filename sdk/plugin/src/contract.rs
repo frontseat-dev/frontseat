@@ -319,6 +319,8 @@ pub enum Interface {
         /// a Go module's embedded files are: a file named plainly,
         /// relative to the project, as its tool named it.
         files: Vec<crate::HandedFiles>,
+        /// Additional coordinates for built outputs discovered by the tool.
+        provides: Vec<crate::Provision>,
     },
     /// Replace it whole with what the tool resolved: what analysis said
     /// of it is not taken.
@@ -357,9 +359,18 @@ impl Plan {
     /// More actions; what analysis said of the project stands, and
     /// hands these files over beside what it provides.
     pub fn keep_handing(actions: Vec<crate::Action>, files: Vec<crate::HandedFiles>) -> Self {
+        Self::keep_providing(actions, files, Vec::new())
+    }
+
+    /// Keep analyzed requirements and provisions, adding embedded files and built outputs.
+    pub fn keep_providing(
+        actions: Vec<crate::Action>,
+        files: Vec<crate::HandedFiles>,
+        provides: Vec<crate::Provision>,
+    ) -> Self {
         Self {
             actions,
-            interface: Interface::Keep { files },
+            interface: Interface::Keep { files, provides },
         }
     }
 
@@ -383,7 +394,7 @@ impl From<Plan> for crate::wire::PlanResponse {
             planned_interface::Choice, KeepInterface, PlannedInterface, ProjectInterface,
         };
         let choice = match plan.interface {
-            Interface::Keep { files } => Choice::Keep(KeepInterface { files }),
+            Interface::Keep { files, provides } => Choice::Keep(KeepInterface { files, provides }),
             Interface::Replace { requires, provides } => {
                 Choice::Replace(ProjectInterface { requires, provides })
             }

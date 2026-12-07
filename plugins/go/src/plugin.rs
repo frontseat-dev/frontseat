@@ -138,32 +138,28 @@ impl Plugin for GoPlugin {
             },
         )?);
         actions.extend(programs(&planned.programs));
-        if actions.iter().any(Action::is_package) {
-            let (mut provides, requires) = interface(module, &manifest);
-            provides[0].files = planned.embeds;
-            for package in actions.iter().filter(|a| a.is_package()) {
-                for output in &package.outputs {
-                    let path = join(root, &output.path);
-                    let held = format!("{}/**", literal(&output.path));
-                    if !repo.glob(root, &[&held])?.is_empty() {
-                        return Err(Error::invalid(
-                            "package-output-in-checkout",
-                            &path,
-                            format!("the checkout holds {path}, which {} builds", package.name),
-                            "Remove the checkout copy so consumers receive the built program.",
-                        ));
-                    }
-                    provides.push(Provision {
-                        coordinate: Some(Coordinate::file(path)),
-                        artifacts: vec![OutputRef {
-                            action: package.name.clone(),
-                            output: output.path.clone(),
-                        }],
-                        ..Default::default()
-                    });
+        let mut provides = Vec::new();
+        for package in actions.iter().filter(|a| a.is_package()) {
+            for output in &package.outputs {
+                let path = join(root, &output.path);
+                let held = format!("{}/**", literal(&output.path));
+                if !repo.glob(root, &[&held])?.is_empty() {
+                    return Err(Error::invalid(
+                        "package-output-in-checkout",
+                        &path,
+                        format!("the checkout holds {path}, which {} builds", package.name),
+                        "Remove the checkout copy so consumers receive the built program.",
+                    ));
                 }
+                provides.push(Provision {
+                    coordinate: Some(Coordinate::file(path)),
+                    artifacts: vec![OutputRef {
+                        action: package.name.clone(),
+                        output: output.path.clone(),
+                    }],
+                    ..Default::default()
+                });
             }
-            return Ok(Plan::replace(actions, requires, provides));
         }
         // What Analyze said of the module stands, and a module that
         // requires it is handed what its packages embed by name as well,
@@ -177,7 +173,7 @@ impl Plugin for GoPlugin {
                 files: planned.embeds,
             }]
         };
-        Ok(Plan::keep_handing(actions, handed))
+        Ok(Plan::keep_providing(actions, handed, provides))
     }
 
     fn analyze(&self, repo: &Repository, root: &str) -> Result<Analysis, Error> {

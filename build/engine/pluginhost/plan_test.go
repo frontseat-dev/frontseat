@@ -153,3 +153,53 @@ func TestAnEvaluationAPlanDeclaresReadsNothingAboveItsProject(t *testing.T) {
 		t.Errorf("the control: a compile a Plan declares reading above its project was refused: %v", err)
 	}
 }
+
+func TestAKeptPlanAddsBuiltOutputsAndPreservesAnalyzedRequirements(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		files    []string
+		sources  string
+		output   string
+		allowed  bool
+		repeat   bool
+		existing bool
+	}{
+		{name: "built output", output: "program", allowed: true},
+		{name: "checkout file", files: []string{"main.go"}, output: "program"},
+		{name: "source set", sources: "source", output: "program"},
+		{name: "empty provision"},
+		{name: "already analyzed", output: "program", existing: true},
+		{name: "provided twice", output: "program", repeat: true},
+		{name: "unknown output", output: "unbuilt"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			project := analyzedRequiring()
+			add := &pluginv1.Provision{Coordinate: &pluginv1.Coordinate{Ecosystem: "file", Name: "app/program"}, Files: test.files, Sources: test.sources}
+			if test.output != "" {
+				add.Artifacts = []*pluginv1.OutputRef{{Action: "compile", Output: test.output}}
+			}
+			if test.existing {
+				add.Coordinate = project.Provides[0].Coordinate
+			}
+			additions := []*pluginv1.Provision{add}
+			if test.repeat {
+				additions = append(additions, add)
+			}
+			answer := planOf(&pluginv1.PlannedInterface{Choice: &pluginv1.PlannedInterface_Keep{Keep: &pluginv1.KeepInterface{Provides: additions}}})
+			answer.Actions[0].Outputs = []*pluginv1.Output{{Path: "program"}}
+			merged, err := pluginhost.CheckPlan("evaluating", project, answer)
+			if !test.allowed {
+				if err == nil {
+					t.Fatal("accepted an invalid provision")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(merged.Requires, project.Requires) || !slices.Equal(merged.Provides, []*pluginv1.Provision{project.Provides[0], add}) {
+				t.Fatalf("unexpected merged interface: %v", merged)
+			}
+		})
+	}
+}

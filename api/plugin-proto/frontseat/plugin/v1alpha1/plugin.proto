@@ -1413,6 +1413,10 @@ message KeepInterface {
   // Provision.files are said and held: a coordinate the project does
   // not provide is refused by name.
   repeated HandedFiles files = 1;
+  // Additional coordinates for built outputs discovered during planning.
+  // Each must name an artifact or export and must not include checkout files
+  // or sources. Previously declared coordinates and requirements are kept.
+  repeated Provision provides = 2;
 }
 
 // HandedFiles are more of a project's files handed over with one of
