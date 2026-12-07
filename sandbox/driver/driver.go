@@ -207,6 +207,12 @@ type Rule struct {
 	Programs []string
 	// Requests are the requests let through; none for any.
 	Requests []Request
+	// HTTP is whether the host is asked HTTP alone, any request, as a
+	// registry is: read as a request the rule names is, held to the host
+	// it is sent to, and let through with an encoded slash in its path,
+	// as npm's registry names a scoped package (@scope%2fname). A rule
+	// names its requests or says HTTP, not both.
+	HTTP bool
 	// CredentialID names the credential kept for the host attached to
 	// what the rule lets through; empty for none.
 	CredentialID string
@@ -303,8 +309,8 @@ type Capabilities struct {
 	EgressBlock bool
 	// EgressAllowList is whether it can allow only some hosts.
 	EgressAllowList bool
-	// EgressRules is whether it can hold a host to the programs and the
-	// requests a rule names.
+	// EgressRules is whether it can hold a host to what a rule says of
+	// it: the programs and the requests it names, or HTTP.
 	EgressRules bool
 	// Volumes are the kinds of volume it can mount.
 	Volumes []VolumeKind

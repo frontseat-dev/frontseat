@@ -36,11 +36,14 @@ func Admit(d Driver, s Sandbox) error {
 	// What a rule holds is refused by its own name, before the list it is
 	// in: a credential is kept or not whatever else a sandbox reaches.
 	for _, rule := range s.Egress.Rules {
+		if rule.HTTP && len(rule.Requests) > 0 {
+			return fmt.Errorf("%w: the rule for %s names its requests and lets any be asked", ErrInvalid, rule.Host)
+		}
 		if rule.CredentialID != "" && !c.Credentials {
 			return refuse("a credential kept outside its sandboxes")
 		}
-		if (len(rule.Programs) > 0 || len(rule.Requests) > 0) && !c.EgressRules {
-			return refuse("a host held to the programs and the requests a rule names")
+		if (len(rule.Programs) > 0 || len(rule.Requests) > 0 || rule.HTTP) && !c.EgressRules {
+			return refuse("a host held to what a rule says of it")
 		}
 	}
 	if s.Egress.Listed && !c.EgressAllowList {

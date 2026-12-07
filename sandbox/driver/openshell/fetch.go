@@ -218,8 +218,15 @@ func (d *Driver) ruled(ctx context.Context, record driver.Sandbox) (fetched, err
 			}
 		}
 		endpoint := client.PolicyNetworkEndpoint{Host: reached.Name, Port: uint32(reached.Port), Protocol: "tcp"}
-		if len(rule.Requests) > 0 {
+		if len(rule.Requests) > 0 || rule.HTTP {
 			endpoint.Protocol, endpoint.Enforcement = "rest", client.NetworkEnforcementModeEnforce
+		}
+		if rule.HTTP {
+			// Any request, read as one named is and held to the host, an
+			// encoded slash in its path let through, as npm's registry
+			// names a scoped package (@scope%2fname), which the gateway
+			// refuses where it is not told to.
+			endpoint.Access, endpoint.AllowEncodedSlash = client.NetworkAccessPresetFull, true
 		}
 		for _, asked := range rule.Requests {
 			if !slices.Contains([]string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"}, asked.Method) || !plain.Asked(asked.Path) {

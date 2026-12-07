@@ -60,13 +60,15 @@ func by(policy *client.SandboxPolicy, host string, port uint32) string {
 
 // What a sandbox reaches is what its rules say, each host by the
 // programs its rule names, or any program where it names none, and only
-// for the requests it names where it names some. A sandbox that blocks
+// for the requests it names where it names some, and by any HTTP request,
+// an encoded slash let through, where it says HTTP. A sandbox that blocks
 // reaches nothing, whatever it names.
 func TestEachHostIsReachedAsItsRuleSays(t *testing.T) {
 	d := &Driver{config: Config{Workspace: "default"}}
 	record := driver.Sandbox{Egress: driver.Egress{Listed: true, Rules: []driver.Rule{
 		{Host: drivertest.Endpoint(t, "grid.example:8980"), Programs: []string{"/opt/a/daemon"}},
 		{Host: drivertest.Endpoint(t, "listed.example")},
+		{Host: drivertest.Endpoint(t, "registry.example"), HTTP: true},
 		{Host: drivertest.Endpoint(t, "http://forge.example"), Programs: []string{"/usr/bin/a-fetcher"}, Requests: []driver.Request{
 			{Method: "GET", Path: "/acme/code/refs", Query: map[string]string{"service": "a-fetch"}},
 			{Method: "POST", Path: "/acme/code/a-fetch"},
@@ -81,9 +83,10 @@ func TestEachHostIsReachedAsItsRuleSays(t *testing.T) {
 		t.Fatal(err)
 	}
 	for at, want := range map[string]string{
-		"grid.example:8980":  "/opt/a/daemon",
-		"listed.example:443": "/**",
-		"forge.example:80":   "/usr/bin/a-fetcher",
+		"grid.example:8980":    "/opt/a/daemon",
+		"listed.example:443":   "/**",
+		"registry.example:443": "/**",
+		"forge.example:80":     "/usr/bin/a-fetcher",
 	} {
 		host, port, _ := strings.Cut(at, ":")
 		number, _ := strconv.Atoi(port)
@@ -91,15 +94,19 @@ func TestEachHostIsReachedAsItsRuleSays(t *testing.T) {
 			t.Errorf("%s is reached by %q, want %q", at, got, want)
 		}
 	}
-	if len(policy.NetworkPolicies) != 3 {
-		t.Errorf("the policy holds %d rules, want one for each of three hosts: %+v", len(policy.NetworkPolicies), policy.NetworkPolicies)
+	if len(policy.NetworkPolicies) != 4 {
+		t.Errorf("the policy holds %d rules, want one for each of four hosts: %+v", len(policy.NetworkPolicies), policy.NetworkPolicies)
 	}
 	for _, rule := range policy.NetworkPolicies {
 		endpoint := rule.Endpoints[0]
 		switch endpoint.Host {
 		case "forge.example":
-			if endpoint.Protocol != "rest" || endpoint.Enforcement != client.NetworkEnforcementModeEnforce || len(endpoint.Rules) != 2 || endpoint.Rules[0].Allow.Query["service"].Any[0] != "a-fetch" {
+			if endpoint.Protocol != "rest" || endpoint.Enforcement != client.NetworkEnforcementModeEnforce || endpoint.AllowEncodedSlash || len(endpoint.Rules) != 2 || endpoint.Rules[0].Allow.Query["service"].Any[0] != "a-fetch" {
 				t.Errorf("the forge is reached by %+v, want the two requests named, enforced", endpoint)
+			}
+		case "registry.example":
+			if endpoint.Protocol != "rest" || endpoint.Enforcement != client.NetworkEnforcementModeEnforce || endpoint.Access != client.NetworkAccessPresetFull || !endpoint.AllowEncodedSlash || len(endpoint.Rules) != 0 {
+				t.Errorf("the registry is reached by %+v, want any HTTP request, read and let through as it was sent", endpoint)
 			}
 		default:
 			if endpoint.Protocol != "tcp" || len(endpoint.Rules) != 0 {
@@ -131,6 +138,7 @@ func TestWhatARuleSaysIsHeld(t *testing.T) {
 		"a program by its name":           {{Host: drivertest.Endpoint(t, "forge.example"), Programs: []string{"git"}}},
 		"a program by a path that climbs": {{Host: drivertest.Endpoint(t, "forge.example"), Programs: []string{"/usr/bin/../bin/git"}}},
 		"another method":                  {{Host: drivertest.Endpoint(t, "forge.example"), Requests: []driver.Request{{Method: "CONNECT", Path: "/a"}}}},
+		"HTTP and a credential":           {{Host: drivertest.Endpoint(t, "forge.example"), HTTP: true, CredentialID: "a-credential"}},
 		"a path that climbs":              {{Host: drivertest.Endpoint(t, "forge.example"), Requests: []driver.Request{{Method: "GET", Path: "/acme/../other"}}}},
 		"a path that climbs unseen":       {{Host: drivertest.Endpoint(t, "forge.example"), Requests: []driver.Request{{Method: "GET", Path: "/acme/%2e%2e/other"}}}},
 		"a pattern of many parts":         {{Host: drivertest.Endpoint(t, "forge.example"), Requests: []driver.Request{{Method: "GET", Path: "/acme/**"}}}},

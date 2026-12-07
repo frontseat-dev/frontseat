@@ -132,7 +132,7 @@ func Conforms(t *testing.T, d driver.Driver, template driver.Sandbox) {
 			}
 		}
 		if !caps.EgressRules {
-			asks["a host held to the programs and the requests a rule names"] = func(s *driver.Sandbox) {
+			asks["a host held to what a rule says of it"] = func(s *driver.Sandbox) {
 				s.Egress = driver.Egress{Listed: true, Rules: []driver.Rule{{Host: driver.Endpoint{Name: "example.com", Port: 443}, Programs: []string{"/usr/bin/git"}}}}
 			}
 		}
