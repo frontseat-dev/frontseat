@@ -121,7 +121,7 @@ func TestWhatTheConfigurationReferenceRefusesIsRefused(t *testing.T) {
 		return files{config.File: "plugins: {go: {}, backstage: {}}\n", "app/catalog-info.yaml": "apiVersion: backstage.io/v1alpha1\nkind: " + kind + "\nmetadata: {name: app}\nspec:\n  frontseat:\n" + frontseat}
 	}
 	for _, c := range []struct{ refused, allowed files }{
-		{entity("System", "    plugins: {go: {test-shards: 2}}\n"), entity("Component", "    plugins: {go: {test-shards: 2}}\n")},
+		{entity("Resource", "    plugins: {go: {test-shards: 2}}\n"), entity("Component", "    plugins: {go: {test-shards: 2}}\n")},
 		{entity("API", "    release: {initial: 1.0.0}\n"), entity("Component", "    release: {initial: 1.0.0}\n")},
 		{entity("Resource", "    service: {as: container, user: 70}\n"), entity("Resource", "    service: {as: container, user: \"70\"}\n")},
 	} {

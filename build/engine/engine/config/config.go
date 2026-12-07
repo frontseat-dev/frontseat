@@ -1,13 +1,4 @@
-// Package config reads what a repository says of how it is built, and
-// what holds of it for one directory.
-//
-// A repository says it in frontseat.yaml at its root: which plugins build
-// it, and what it sets of the options those plugins take. A Component may
-// set an option too, under spec.frontseat.plugins in its catalog file,
-// for the file's directory and what is beneath, once for a directory. The
-// nearest setting wins: a Component's over the repository's, the
-// repository's over the plugin's own value.
-//
+// Package config reads repository settings and the catalog entities that configure a build.
 // An entity may also have actions of its own, under
 // spec.frontseat.actions: the one place a person writes a command. What
 // an action reads of other actions is among its inputs, as ":what" or
@@ -58,8 +49,11 @@ type Repository struct {
 	listed []string
 	// repository is what frontseat.yaml sets, by plugin and option.
 	repository map[string]map[string]*yaml.Node
-	// entities are what catalog files set, each for its directory.
-	entities []scope
+	// scopes contains the declarations of plugin settings and target platforms.
+	scopes         []*scope
+	owners         map[string]*scope
+	ownershipError error
+	groups         map[entity.Ref]*scope
 	// actions are the actions entities have of their own, in the order
 	// their files and the files' documents give them.
 	actions []Action
@@ -73,17 +67,6 @@ type Repository struct {
 	// generated are what Components say other Components generate of
 	// their directories.
 	generated []Generated
-	// platforms are the platforms entities say they ship for, each for
-	// its directory, the deepest directory last.
-	platforms []shipped
-}
-
-// shipped is the platforms one catalog file says its entity ships for,
-// which hold for its directory and beneath.
-type shipped struct {
-	file      place
-	directory string
-	platforms []string
 }
 
 // platform is what a platform is written as: an operating system and
@@ -114,17 +97,14 @@ func readPlatforms(file place, node *yaml.Node) ([]string, error) {
 	return out, nil
 }
 
-// Platforms returns the platforms what is in a directory of the
-// repository ships for: what the entity nearest above it says, and
-// none where none says any.
+// Platforms returns the first explicit list in the owning Component's membership chain.
 func (r *Repository) Platforms(directory string) []string {
-	var out []string
-	for _, said := range r.platforms {
-		if said.directory == "" || said.directory == directory || strings.HasPrefix(directory, said.directory+"/") {
-			out = said.platforms
+	for _, setting := range r.members(directory) {
+		if setting != nil && setting.platforms != nil {
+			return setting.platforms
 		}
 	}
-	return out
+	return nil
 }
 
 // Releases returns what the repository's entities say of how they are
@@ -204,14 +184,12 @@ var onlyOf = map[string][]string{
 	"versioned":           {KindBuild, KindPackage},
 }
 
-// scope is what one catalog file sets, for its directory and beneath.
+// scope holds the settings and membership of one catalog entity.
 type scope struct {
-	file place
-	// origin is file as the workspace names it, which an option set
-	// there says it is set in.
-	origin    string
-	directory string
-	plugins   map[string]map[string]*yaml.Node
+	file        place
+	ref, parent entity.Ref
+	plugins     map[string]map[string]*yaml.Node
+	platforms   []string
 }
 
 // place is a file of a repository: where what is read of it is written,
@@ -241,7 +219,10 @@ func (p place) in(err error) error {
 // Read reads a repository's configuration. A repository with no
 // frontseat.yaml does not say how it is built, which is a model.Mistake.
 func Read(ctx context.Context, name string, files Reader) (*Repository, error) {
-	r := &Repository{name: name, repository: map[string]map[string]*yaml.Node{}}
+	r := &Repository{
+		name: name, owners: map[string]*scope{}, groups: map[entity.Ref]*scope{},
+		repository: map[string]map[string]*yaml.Node{},
+	}
 	raw, found, err := files.Read(ctx, File)
 	if err != nil {
 		return nil, err
@@ -327,13 +308,34 @@ func Read(ctx context.Context, name string, files Reader) (*Repository, error) {
 					}
 				}
 			}
+			// A Component with no settings still owns its projects and can inherit.
+			at := frontseat
+			if at == nil {
+				at = document
+			}
+			ref, err := entityOf(document, at)
+			if err != nil {
+				if frontseat == nil {
+					continue
+				}
+				return nil, written.in(err)
+			}
+			var settings *scope
+			switch ref.Kind {
+			case entity.KindComponent, KindSystem, KindDomain:
+				settings = &scope{ref: ref, file: written}
+				if ref.Kind == entity.KindComponent {
+					if other := r.owners[directory]; other != nil && r.ownershipError == nil && (other.plugins != nil || other.platforms != nil || yamlnode.Child(frontseat, "plugins") != nil || yamlnode.Child(frontseat, "platforms") != nil) {
+						r.ownershipError = &catalog.Conflict{Repository: name, Manifest: file, Message: fmt.Sprintf("entities %s and %s both govern %s", other.ref, ref, path.Join(name, directory))}
+					}
+					r.owners[directory] = settings
+				}
+				if yamlnode.Child(frontseat, "plugins") != nil || yamlnode.Child(frontseat, "platforms") != nil {
+					r.scopes = append(r.scopes, settings)
+				}
+			}
 			if frontseat == nil {
 				continue
-			}
-			// The entity is read once, one way, for every key it says.
-			ref, err := entityOf(document, frontseat)
-			if err != nil {
-				return nil, written.in(err)
 			}
 			if node := yamlnode.Child(frontseat, "test"); node != nil {
 				read, err := readTestRuntime(written, directory, ref, node)
@@ -362,22 +364,13 @@ func Read(ctx context.Context, name string, files Reader) (*Repository, error) {
 				}
 			}
 			if node := yamlnode.Child(frontseat, "platforms"); node != nil {
-				// What ships for a platform is what is built beneath a
-				// directory, and a Component alone has one: a System or
-				// a Domain is no directory, and says none.
-				if ref.Kind != entity.KindComponent {
-					return nil, written.at(node.Line, "spec.frontseat.platforms is said by a Component, for what is built beneath its directory")
+				if settings == nil {
+					return nil, written.at(node.Line, "spec.frontseat.platforms belongs to a Component, System or Domain")
 				}
-				read, err := readPlatforms(written, node)
+				settings.platforms, err = readPlatforms(written, node)
 				if err != nil {
 					return nil, err
 				}
-				for _, before := range r.platforms {
-					if before.directory == directory {
-						return nil, written.at(node.Line, "spec.frontseat.platforms is said twice for one directory, here and in %s", before.file)
-					}
-				}
-				r.platforms = append(r.platforms, shipped{file: written, directory: directory, platforms: read})
 			}
 			if node := yamlnode.Child(frontseat, "service"); node != nil {
 				service, err := readService(written, directory, ref, node)
@@ -404,27 +397,15 @@ func Read(ctx context.Context, name string, files Reader) (*Repository, error) {
 			if set == nil {
 				continue
 			}
-			// An option holds for what is built beneath a directory, as a
-			// platform does, and a Component alone has one: what holds for
-			// the whole repository is said in its own file.
-			if ref.Kind != entity.KindComponent {
-				return nil, &model.Mistake{Repository: r.name, File: file, Line: set.Line, Message: "spec.frontseat.plugins is said by a Component, for what is built beneath its directory", Help: "what holds for the repository is said in " + File}
+			if settings == nil {
+				return nil, written.at(set.Line, "spec.frontseat.plugins belongs to a Component, System or Domain")
 			}
-			for _, before := range r.entities {
-				if before.directory == directory {
-					return nil, written.at(set.Line, "spec.frontseat.plugins is said twice for one directory, here and in %s", before.file)
-				}
-			}
-			_, options, err := plugins(written, set)
+			_, settings.plugins, err = plugins(written, set)
 			if err != nil {
 				return nil, err
 			}
-			r.entities = append(r.entities, scope{file: written, origin: written.String(), directory: directory, plugins: options})
 		}
 	}
-	// The nearest setting wins, so the deepest directory is applied last.
-	sort.SliceStable(r.entities, func(i, j int) bool { return len(r.entities[i].directory) < len(r.entities[j].directory) })
-	sort.SliceStable(r.platforms, func(i, j int) bool { return len(r.platforms[i].directory) < len(r.platforms[j].directory) })
 	return r, nil
 }
 
@@ -531,9 +512,8 @@ type Option struct {
 	Name string
 	// Value is its value there.
 	Value *typev1.OptionValue
-	// Origin is the file that sets it, relative to the workspace; empty
-	// where nothing does and the value is the plugin's own.
-	Origin string
+	// Repository and File identify the declaration; File is empty for a plugin default.
+	Repository, File string
 }
 
 // Check holds everything set of a plugin, anywhere in the repository, to
@@ -542,15 +522,27 @@ func (r *Repository) Check(plugin string, declared []*pluginv1.OptionDeclaration
 	if _, err := r.settle(plugin, declared, nil); err != nil {
 		return err
 	}
-	for _, entity := range r.entities {
-		if _, err := r.settle(plugin, declared, &entity); err != nil {
+	for _, entity := range r.scopes {
+		if _, err := r.settle(plugin, declared, entity); err != nil {
 			return err
 		}
 	}
-	for _, entity := range r.entities {
-		for _, name := range slices.Sorted(maps.Keys(entity.plugins)) {
-			if !slices.Contains(r.listed, name) {
-				return entity.file.in(fmt.Errorf("it sets options of the %s plugin, which the repository does not list in %s", name, File))
+	return nil
+}
+
+// CheckScopes validates entity declarations even when this repository has no projects using the plugin.
+func (r *Repository) CheckScopes(installed map[string][]*pluginv1.OptionDeclaration) error {
+	for _, setting := range r.scopes {
+		for _, name := range slices.Sorted(maps.Keys(setting.plugins)) {
+			if setting.ref.Kind == entity.KindComponent && !slices.Contains(r.listed, name) {
+				return setting.file.in(fmt.Errorf("it sets options of the %s plugin, which the repository does not list in %s", name, File))
+			}
+			declarations, ok := installed[name]
+			if !ok {
+				return setting.file.in(fmt.Errorf("there is no plugin %s", name))
+			}
+			if _, err := r.settle(name, declarations, setting); err != nil {
+				return err
 			}
 		}
 	}
@@ -571,11 +563,12 @@ func (r *Repository) Options(plugin string, declared []*pluginv1.OptionDeclarati
 	for name, option := range set {
 		held[name] = option
 	}
-	for _, entity := range r.entities {
-		if entity.directory != "" && entity.directory != directory && !strings.HasPrefix(directory, entity.directory+"/") {
+	members := r.members(directory)
+	for _, entity := range slices.Backward(members[:]) {
+		if entity == nil {
 			continue
 		}
-		set, err := r.settle(plugin, declared, &entity)
+		set, err := r.settle(plugin, declared, entity)
 		if err != nil {
 			return nil, err
 		}
@@ -595,9 +588,8 @@ func (r *Repository) Options(plugin string, declared []*pluginv1.OptionDeclarati
 // an entity's, against what the plugin declared.
 func (r *Repository) settle(plugin string, declared []*pluginv1.OptionDeclaration, entity *scope) (map[string]Option, error) {
 	file, set := r.origin(File), r.repository[plugin]
-	origin := ""
 	if entity != nil {
-		file, origin, set = entity.file, entity.origin, entity.plugins[plugin]
+		file, set = entity.file, entity.plugins[plugin]
 	}
 	out := map[string]Option{}
 	// The first by name is the one refused, whenever it is read.
@@ -619,10 +611,7 @@ func (r *Repository) settle(plugin string, declared []*pluginv1.OptionDeclaratio
 		if err != nil {
 			return nil, file.at(node.Line, "%s", err)
 		}
-		if origin == "" {
-			origin = file.String()
-		}
-		out[name] = Option{Name: name, Value: value, Origin: origin}
+		out[name] = Option{Name: name, Value: value, Repository: file.repository, File: file.file}
 	}
 	return out, nil
 }

@@ -1052,8 +1052,7 @@ the change that fixes it.
   know: the Go plugin makes each of a module's programs for each
   platform, `<program>-<os>-<arch>`, and a crate that is a wasm module
   ships that module. What an entity ships for is said once, by the
-  Component (`spec.frontseat.platforms`, each `<os>/<arch>`, for what
-  is built beneath its directory; a list of none ships for none), and
+  Component, its System or its Domain (`spec.frontseat.platforms`, each `<os>/<arch>`; a list of none ships for none), and
   told to every plugin that builds beneath it. What a release builds is what a
   production build builds, so a package that costs what a development
   build should not pay is declared for production alone; the packages
@@ -1064,7 +1063,7 @@ the change that fixes it.
   `TestAReleaseBuildsAProgramForEachPlatformItsEntityShipsFor`,
   `TestTwoArtifactsOfOneNameFailTheReleaseBeforeItTags`,
   `TestAPackageThatLeavesWhatCannotBeShippedFailsTheRelease`,
-  `TestWhatADirectoryShipsForIsWhatTheNearestEntityAboveItSays` and the
+  `TestPlatformsAndPluginOptionsFollowMembershipWhereverTheComponentIs` and the
   Go plugin's
   `served_plugin_packages_each_program_for_each_platform_it_ships_for`.
   Not held: each package compiles its module anew, and

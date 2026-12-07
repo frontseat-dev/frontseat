@@ -30,6 +30,7 @@ type Fixture struct {
 	Analyze                   *pluginv1.AnalyzeRequest
 	Arrange                   *pluginv1.ArrangeRequest
 	ErrorCode                 string
+	CatalogErrorCode          string
 	InvalidArrange            *pluginv1.ArrangeRequest
 	ArrangeErrorCode          string
 	ArrangeErrorPath          string
@@ -160,10 +161,9 @@ func Run(t *testing.T, f Fixture) {
 		t.Fatal(err)
 	}
 	var declarations []*pluginv1.Project
-	var entities []*pluginv1.Entity
+
 	for _, analysis := range baseline.GetAnalyses() {
 		declarations = append(declarations, analysis.GetProjects()...)
-		entities = append(entities, analysis.GetEntities()...)
 	}
 	if len(declarations) != len(f.Projects) {
 		t.Fatalf("discovered %d projects, want %d", len(declarations), len(f.Projects))
@@ -173,8 +173,40 @@ func Run(t *testing.T, f Fixture) {
 			t.Fatalf("project differs from fixture: got %v; want %v", declarations[i], want)
 		}
 	}
-	if !proto.Equal(&pluginv1.Analysis{Entities: entities}, &pluginv1.Analysis{Entities: f.Entities}) {
-		t.Fatalf("catalog entities differ: got %v; want %v", entities, f.Entities)
+	if len(f.Entities) > 0 {
+		for _, scenario := range []struct {
+			source   pluginhost.Source
+			entities []*pluginv1.Entity
+			reason   string
+		}{
+			{f.Source, f.Entities, ""}, {f.Absent, nil, ""}, {f.Malformed, nil, f.CatalogErrorCode},
+		} {
+			src := scenario.source
+			req := &pluginv1.CatalogRequest{Root: f.Analyze.Roots[0]}
+			files, err := src.Glob(t.Context(), "", plugin.Description.GetCatalogInterests())
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Matched = pluginhost.ByDirectory(files)[req.Root]
+			response := new(pluginv1.CatalogResponse)
+			_, err = plugin.Call(t.Context(), src, "Catalog", req, response)
+			if err == nil {
+				err = pluginhost.CheckCatalog(f.Name, req.Root, response)
+			}
+			if scenario.reason != "" {
+				var detail *pluginhost.Error
+				if !errors.As(err, &detail) || detail.Reason != scenario.reason || detail.Detail.GetSourceLocation().GetPath() == "" {
+					t.Fatalf("malformed catalog: %v", err)
+				}
+			} else {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !proto.Equal(response, &pluginv1.CatalogResponse{Entities: scenario.entities}) {
+					t.Fatalf("catalog: got %v; want %v", response, scenario.entities)
+				}
+			}
+		}
 	}
 	t.Run("Analyze", func(t *testing.T) {
 		empty, err := analyze(t.Context(), f.Absent)
@@ -182,7 +214,7 @@ func Run(t *testing.T, f Fixture) {
 			t.Fatal(err)
 		}
 		for _, a := range empty.GetAnalyses() {
-			if len(a.GetProjects()) != 0 || len(a.GetEntities()) != 0 {
+			if len(a.GetProjects()) != 0 {
 				t.Fatal("an absent manifest created a project or catalog entity")
 			}
 		}
@@ -563,7 +595,7 @@ func runStrategy(t *testing.T, plugin *pluginhost.Plugin, f Fixture) {
 				t.Fatal(err)
 			}
 			for _, a := range answer.GetAnalyses() {
-				if len(a.GetProjects())+len(a.GetEntities()) != 0 {
+				if len(a.GetProjects()) != 0 {
 					t.Fatalf("a strategy plugin found something: %v", a)
 				}
 			}
@@ -757,6 +789,9 @@ func ValidateFixtures(plugins []string, fixtures map[string]Fixture) error {
 		seen[name] = true
 		if f.Description == nil {
 			return fmt.Errorf("%s: missing Describe expectations", name)
+		}
+		if (len(f.Description.GetCatalogInterests()) > 0) != (len(f.Entities) > 0 && f.CatalogErrorCode != "") {
+			return fmt.Errorf("%s: missing Catalog success/error coverage", name)
 		}
 		if f.strategy() {
 			if err := validateStrategy(name, f); err != nil {

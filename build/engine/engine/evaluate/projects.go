@@ -2,7 +2,6 @@ package evaluate
 
 import (
 	"sort"
-	"strings"
 
 	"github.com/frontseat-dev/frontseat/build/engine/engine/graph"
 	"github.com/frontseat-dev/frontseat/build/engine/wire"
@@ -69,8 +68,8 @@ func (e Evaluation) ProjectList() *buildv1.ListProjectsResponse {
 				options[i].Name, options[i].Value = option.Name, proto.CloneOf(option.Value)
 				// What sets it is said from the workspace, its repository's
 				// name before the file: the location names the two apart.
-				if option.Origin != "" {
-					options[i].Origin = &typev1.SourceLocation{Repository: ref.Repository, Path: strings.TrimPrefix(option.Origin, ref.Repository+"/")}
+				if option.File != "" {
+					options[i].Origin = &typev1.SourceLocation{Repository: option.Repository, Path: option.File}
 				}
 				listed.Options[i] = &options[i]
 			}

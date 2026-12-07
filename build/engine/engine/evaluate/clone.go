@@ -32,6 +32,7 @@ func (e Evaluation) clone(actions func([]plan.Action) []plan.Action) Evaluation 
 	out.Generated = plan.CloneGenerated(e.Generated)
 	out.producerReads = slices.Clone(e.producerReads)
 	for i := range out.producerReads {
+		out.producerReads[i].matched = slices.Clone(out.producerReads[i].matched)
 		out.producerReads[i].reads = slices.Clone(out.producerReads[i].reads)
 	}
 	out.Entities = slices.Clone(e.Entities)

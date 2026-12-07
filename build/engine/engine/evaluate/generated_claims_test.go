@@ -51,3 +51,15 @@ func TestGeneratedAuthorityCannotCoverEntityConfiguration(t *testing.T) {
 		})
 	}
 }
+
+func TestGeneratedFilesCannotDetermineCatalogMembership(t *testing.T) {
+	src := &counted{files: map[string]string{"catalog/groups.json": "{}", "catalog/members.json": "{}"}}
+	reads := observedGeneration{plugin: "catalog", matched: []string{"catalog/groups.json"}, reads: []pluginhost.Read{{Import: "read", Argument: "catalog/members.json", Found: true}}}
+	for _, file := range []string{"groups.json", "members.json", "unrelated.json"} {
+		out := Evaluation{Generated: []plan.GeneratedSource{{Directory: "catalog", Patterns: []string{file}}}, producerReads: []observedGeneration{reads}}
+		err := checkGenerationDiscovery(t.Context(), src, out)
+		if (err == nil) != (file == "unrelated.json") {
+			t.Errorf("%s: %v", file, err)
+		}
+	}
+}

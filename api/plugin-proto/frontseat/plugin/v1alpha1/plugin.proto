@@ -22,7 +22,7 @@
 // for: it finds projects and declares their actions (Analyze), declares
 // what only its tool can say of a project once the tool has said it
 // (Plan), tells its tool what they were handed (Arrange) and says what a
-// check of its found (Report); it finds catalog entities (Analyze) and
+// check of its found (Report); it finds catalog entities (Catalog) and
 // says what their files should say (Reconcile); it says how a service is
 // started for a test (Service); it is a release strategy (Branch,
 // Version). Every plugin serves Describe, Analyze and Arrange. A method
@@ -54,6 +54,10 @@ service PluginService {
   // is loaded, takes nothing of the repository, and must not read through
   // the host.
   rpc Describe(DescribeRequest) returns (DescribeResponse);
+
+  // Catalog reads entity identities, governed roots and relationships before
+  // project settings are resolved. Describe names the files it reads.
+  rpc Catalog(CatalogRequest) returns (CatalogResponse);
 
   // Analyze finds the projects under the roots it is given and declares
   // their actions. It answers for each root separately.
@@ -277,6 +281,8 @@ message DescribeResponse {
   // service names what it is, lower-case [a-z0-9-]: "postgres". The
   // host refuses a name two plugins of a repository claim.
   repeated string services = 6;
+  // Catalog_interests select the files that supply entity descriptors.
+  repeated string catalog_interests = 7;
 }
 
 // ServiceRequest asks how a service of a name the plugin claims is
@@ -300,6 +306,21 @@ message ServiceResponse {
   // readiness and endpoints that name ports it serves, and what was
   // written, kept.
   frontseat.type.v1alpha1.Service service = 1;
+}
+
+// CatalogRequest asks for the descriptors in one directory of the repository.
+// Discovery is independent of project options, platforms and profile.
+message CatalogRequest {
+  // Root is the repository-relative directory, empty for the repository root.
+  string root = 1;
+  // Matched are the files directly in root selected by catalog_interests.
+  repeated string matched = 2;
+}
+
+// CatalogResponse describes the entities governed by the requested manifests.
+message CatalogResponse {
+  // Entities are the canonical descriptors read beneath the requested root.
+  repeated Entity entities = 1;
 }
 
 // AnalyzeRequest asks for the projects under some directories.
@@ -329,8 +350,8 @@ message Analysis {
   string root = 1;
   // Projects are the projects found.
   repeated Project projects = 2;
-  // Entities are catalog descriptors, independent of build projects.
-  repeated Entity entities = 3;
+  reserved 3;
+  reserved "entities";
 }
 
 // Entity is a catalog descriptor read by a plugin.

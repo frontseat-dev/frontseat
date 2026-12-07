@@ -287,6 +287,8 @@ pub struct Description {
     /// out every fixture ([`crate::repository::NOT_FIXTURES`]) to any it
     /// has, last.
     pub interests: Vec<String>,
+    /// Files that declare catalog entities, independent of project settings.
+    pub catalog_interests: Vec<String>,
     /// The options it takes. A repository or an entity can set these and
     /// no others; the host refuses anything else by name.
     pub options: Vec<PluginOption>,
@@ -566,6 +568,14 @@ impl<'a> ToolReport<'a> {
 pub trait Plugin {
     /// Says what the plugin is. It reads nothing.
     fn describe(&self) -> Description;
+
+    /// Returns the catalog descriptors beneath a matching directory.
+    fn catalog(&self, _repo: &Repository, _root: &str) -> Result<Vec<crate::Entity>, Error> {
+        Err(Error::not_served(
+            "catalog",
+            "this plugin declares no catalog entities",
+        ))
+    }
 
     /// Returns what there is to build under a root: the projects found
     /// there, each with its actions. A plugin that reads no source of a

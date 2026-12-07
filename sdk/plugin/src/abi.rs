@@ -60,6 +60,7 @@ fn dispatched(
     let request = call.request.as_slice();
     match call.method.as_str() {
         "Describe" => Some(describe(described, request)),
+        "Catalog" => Some(catalog(plugin, host, request)),
         "Analyze" => Some(analyze(plugin, &described, host, request)),
         "Arrange" => Some(arrange(plugin, &described, host, request)),
         "Report" => Some(report(plugin, &described, host, request)),
@@ -85,13 +86,16 @@ fn describe(d: Description, request: &[u8]) -> Result<Vec<u8>, Error> {
             entity_settable: o.entity_settable,
         })
         .collect();
-    let mut interests = d.interests;
-    if !interests.is_empty() && !interests.iter().any(|i| i == NOT_FIXTURES) {
-        interests.push(NOT_FIXTURES.into());
+    fn interests(mut patterns: Vec<String>) -> Vec<String> {
+        if !patterns.is_empty() && !patterns.iter().any(|p| p == NOT_FIXTURES) {
+            patterns.push(NOT_FIXTURES.into());
+        }
+        patterns
     }
     Ok(wire::DescribeResponse {
         name: d.name,
-        interests,
+        interests: interests(d.interests),
+        catalog_interests: interests(d.catalog_interests),
         options,
         generates_sources: d.generates_sources,
         release: (!d.branchings.is_empty() || !d.versionings.is_empty()).then_some(
@@ -103,6 +107,13 @@ fn describe(d: Description, request: &[u8]) -> Result<Vec<u8>, Error> {
         services: d.services,
     }
     .encode_to_vec())
+}
+
+fn catalog(plugin: &dyn Plugin, host: &dyn Host, request: &[u8]) -> Result<Vec<u8>, Error> {
+    let req = wire::CatalogRequest::decode(request).map_err(invalid_request)?;
+    let repo = Repository::new(host, None).matching(req.matched);
+    let entities = plugin.catalog(&repo, &req.root)?;
+    Ok(wire::CatalogResponse { entities }.encode_to_vec())
 }
 
 fn analyze(

@@ -13,8 +13,8 @@ import (
 func backstageFixture(t *testing.T) conformance.Fixture {
 	context := &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT}
 	return arrangingNothing(context, conformance.Fixture{
-		Name: "backstage", ABI: 33, Description: &pluginv1.DescribeResponse{Name: "backstage", Interests: []string{"**/catalog-info.yaml", "**/package.json", "!**/node_modules/**", "!**/testdata/**"}},
-		Source: fixtureSource(t, "backstage", "valid"), Absent: files{}, Malformed: fixtureSource(t, "backstage", "malformed"), ErrorCode: "INVALID_CATALOG",
+		Name: "backstage", ABI: 34, Description: &pluginv1.DescribeResponse{Name: "backstage", CatalogInterests: []string{"**/catalog-info.yaml", "!**/node_modules/**", "!**/testdata/**"}, Interests: []string{"**/package.json", "!**/node_modules/**", "!**/testdata/**"}},
+		Source: fixtureSource(t, "backstage", "valid"), Absent: files{}, Malformed: fixtureSource(t, "backstage", "malformed"), CatalogErrorCode: "INVALID_CATALOG", ErrorCode: "INVALID_ROLE", Reads: []conformance.Observation{{Import: "read", Argument: "app/package.json", Found: true}},
 		Analyze: &pluginv1.AnalyzeRequest{Context: context, Roots: []string{"app"}},
 		Entities: []*pluginv1.Entity{
 			{Ref: &typev1.EntityRef{Kind: "component", Namespace: "edge", Name: "gateway"}, Manifest: "app/catalog-info.yaml", Roots: []string{"app"}, Relations: []*pluginv1.EntityRelation{
@@ -26,7 +26,7 @@ func backstageFixture(t *testing.T) conformance.Fixture {
 			// relation: what it lists is Backstage's to read.
 			{Ref: &typev1.EntityRef{Kind: "location", Namespace: "edge", Name: "app"}, Manifest: "app/catalog-info.yaml"},
 		},
-		Reads: []conformance.Observation{{Import: "read", Argument: "app/catalog-info.yaml", Found: true}},
+
 		// A package's lint prints each finding as ESLint's unix format
 		// does, its file named whole; one beyond the package is none of it.
 		Report:   &pluginv1.ReportRequest{Context: context, Root: "app", Action: "lint", Of: checkRun(1, []byte("/w/root/app/src/index.ts:3:7: 'unused' is assigned a value but never used. [Error/@typescript-eslint/no-unused-vars]\n/w/root/lib/src/a.ts:1:1: elsewhere [Error/x]\n\n2 problems\n"), nil)},
@@ -47,13 +47,16 @@ func backstageFixture(t *testing.T) conformance.Fixture {
 func BenchmarkCatalogAnalyze(b *testing.B) {
 	plugin := conformance.Plugin(b, "backstage")
 	source := fixtureSource(b, "backstage", "valid")
-	request := &pluginv1.AnalyzeRequest{Context: &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT}, Roots: []string{"app"}}
-	// What matched is told as a host tells it, listed once, outside what
-	// is measured.
-	if err := pluginhost.Matched(b.Context(), source, plugin.Description.GetInterests(), request); err != nil {
-		b.Fatal(err)
+	request := &pluginv1.CatalogRequest{Root: "app", Matched: []string{"app/catalog-info.yaml"}}
+	for b.Loop() {
+		response := new(pluginv1.CatalogResponse)
+		if _, err := plugin.Call(b.Context(), source, "Catalog", request, response); err != nil {
+			b.Fatal(err)
+		}
+		if err := pluginhost.CheckCatalog("backstage", request.Root, response); err != nil {
+			b.Fatal(err)
+		}
 	}
-	benchmarkAnalysis(b, plugin, "backstage", source, request)
 }
 
 // Measured with `mise exec -- go test -run '^$' -bench '^BenchmarkCatalog(Analyze|Graph)$'

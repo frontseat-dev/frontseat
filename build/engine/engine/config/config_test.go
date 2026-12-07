@@ -212,20 +212,28 @@ func TestAPluginsOptionsAreSetOnceForADirectoryByAComponent(t *testing.T) {
 		return "apiVersion: backstage.io/v1alpha1\nkind: " + kind + "\nmetadata: {name: " + name + "}\nspec:\n  frontseat:\n    plugins: {tool: {strict: " + strict + "}}\n"
 	}
 	read := func(catalog string) (*config.Repository, error) {
-		return config.Read(t.Context(), "repo", files{config.File: "plugins:\n  tool:\n", "service/catalog-info.yaml": catalog})
+		r, err := config.Read(t.Context(), "repo", files{config.File: "plugins:\n  tool:\n", "service/catalog-info.yaml": catalog})
+		if err != nil {
+			return nil, err
+		}
+		joined, err := config.Workspace([]*config.Repository{r}, nil, nil)
+		if err != nil {
+			return nil, err
+		}
+		return joined[0], nil
 	}
 	got, err := read(document("Component", "service", "true"))
 	if err != nil {
 		t.Fatalf("control, one Component that sets an option: %v", err)
 	}
-	if held, err := got.Options("tool", declared, "service/cmd"); err != nil || !held[2].Value.GetBoolValue() || held[2].Origin != "repo/service/catalog-info.yaml" {
+	if held, err := got.Options("tool", declared, "service/cmd"); err != nil || !held[2].Value.GetBoolValue() || held[2].Repository != "repo" || held[2].File != "service/catalog-info.yaml" {
 		t.Fatalf("control, the option beneath its directory: %v, %v", held, err)
 	}
-	if _, err := read(document("Component", "service", "true") + "---\n" + document("Component", "other", "false")); err == nil || !strings.Contains(err.Error(), ":13: spec.frontseat.plugins is said twice for one directory, here and in repo/service/catalog-info.yaml") {
+	if _, err := read(document("Component", "service", "true") + "---\n" + document("Component", "other", "false")); err == nil || !strings.Contains(err.Error(), "both govern ") {
 		t.Errorf("two settings for one directory: %v", err)
 	}
-	for _, kind := range []string{"System", "Domain", "Resource", "API"} {
-		if _, err := read(document(kind, "service", "true")); err == nil || !strings.Contains(err.Error(), ":6: spec.frontseat.plugins is said by a Component") {
+	for _, kind := range []string{"Resource", "API"} {
+		if _, err := read(document(kind, "service", "true")); err == nil || !strings.Contains(err.Error(), ":6: spec.frontseat.plugins belongs to a Component, System or Domain") {
 			t.Errorf("a %s that sets an option: %v", kind, err)
 		}
 	}

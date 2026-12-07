@@ -43,6 +43,7 @@ const methodNotServed = "METHOD_NOT_SERVED"
 // plugin serves Describe, Analyze and Arrange.
 var notServed = map[string]string{
 	"Plan":      "PLAN_NOT_SERVED",
+	"Catalog":   "CATALOG_NOT_SERVED",
 	"Report":    "REPORT_NOT_SERVED",
 	"Reconcile": "RECONCILE_NOT_SERVED",
 	"Service":   "SERVICE_NOT_SERVED",

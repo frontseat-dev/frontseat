@@ -205,3 +205,25 @@ func TestARepositoryThatDoesNotSayHowItIsBuiltIsNotBuilt(t *testing.T) {
 
 	spec.Expect(build.says()).To(ContainSubstring("platform has no frontseat.yaml"))
 }
+
+// Configuration / Changing a System in another repository updates its Component's plugin settings.
+func TestAChangedSystemConfiguresItsComponentAcrossRepositories(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	workspace := spec.workspaceOf("gateway", "greet")
+	const group = "services/organization/catalog-info.yaml"
+	workspace.write("platform/gateway/catalog-info.yaml", `apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata: {name: gateway}
+spec:
+  type: service
+  lifecycle: production
+  owner: team
+  system: delivery
+  dependsOn: [component:greet]`)
+	for _, timeout := range []string{"45s", "50s"} {
+		workspace.write(group, "apiVersion: backstage.io/v1alpha1\nkind: System\nmetadata: {name: delivery}\nspec:\n  owner: team\n  frontseat:\n    plugins:\n      go: {test-timeout: "+timeout+"}\n")
+		spec.Expect(workspace.option("platform/gateway", "test-timeout")).To(Equal(Setting{value: timeout, from: group}))
+		spec.Expect(workspace.option("services/greet", "test-timeout")).To(Equal(pluginTimeout))
+	}
+}
