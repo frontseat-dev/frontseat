@@ -191,3 +191,11 @@ func Gib(t testing.TB, dir string) {
 func Crane(t testing.TB, dir string) {
 	add(t, dir, "crane", "[tools.crane")
 }
+
+// OpenAPIGenerator adds openapi-generator's own jar and the Java that
+// runs it, with the variable that puts the jar on Java's class path for
+// an action that names the tool, for the openapi-generator plugin's
+// proofs. The Go it formats with is Go's pin.
+func OpenAPIGenerator(t testing.TB, dir string) {
+	add(t, dir, "openapi-generator", "[tools.openapi-generator")
+}

@@ -1,0 +1,5 @@
+generatorName: go
+inputSpec: ../orders/openapi.yaml
+outputDir: gen
+additionalProperties:
+  packageName: orders

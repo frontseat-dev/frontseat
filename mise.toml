@@ -63,6 +63,17 @@ version = "1.99.1"
 url = 'https://static.rust-lang.org/dist/rust-std-{{ version }}-wasm32-wasip1.tar.xz'
 checksum_url = 'https://static.rust-lang.org/dist/rust-std-{{ version }}-wasm32-wasip1.tar.xz.sha256'
 
+# Redocly CLI, which the OpenAPI plugin's reading of a spec's references
+# is held to (plugins/openapi, differs_from_redocly_nowhere): the npm
+# registry's own archive of the package, which holds all it needs, held
+# to its checksum. mise's npm backend locks no checksum for a platform.
+[tools."http:redocly"]
+version = "2.77.0"
+url = "https://registry.npmjs.org/@redocly/cli/-/cli-{{ version }}.tgz"
+strip_components = 1
+bin_path = "bin"
+rename_exe = "redocly"
+
 [env]
 # What `mise run build` makes of this checkout is on the PATH here, so
 # that frontseat, frontseat-box, frontseat-server and frontseat-stack are the ones just built.

@@ -1,0 +1,21 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: openapi-plugin
+  namespace: frontseat
+  description: "The OpenAPI plugin: a spec and the files its references reach, as a project other plugins require"
+spec:
+  type: plugin
+  lifecycle: experimental
+  owner: jbadeau
+  system: plugins
+  # Written by hand: were a plugin given a service for tests, what
+  # consumes api:plugin-api would be given it for its tests, and more
+  # than one plugin with a service would be refused.
+  providesApis: [api:plugin-api]
+  dependsOn: [component:plugin-sdk, component:plugin-test]
+  frontseat:
+    # Its tests hold the plugin's reading of a spec's references to
+    # Redocly's own (differs_from_redocly_nowhere), which runs on Node.
+    test:
+      tools: [node, redocly]
