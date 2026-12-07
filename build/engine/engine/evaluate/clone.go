@@ -24,6 +24,7 @@ func (e Evaluation) clone(actions func([]plan.Action) []plan.Action) Evaluation 
 	out := e
 	out.Actions = actions(e.Actions)
 	out.Evaluations = actions(e.Evaluations)
+	out.missingParents = slices.Clone(e.missingParents)
 	out.Unplanned = maps.Clone(e.Unplanned)
 	out.reaching, out.reaches, out.servicesUnplanned = maps.Clone(e.reaching), maps.Clone(e.reaches), maps.Clone(e.servicesUnplanned)
 	// What planning keeps is never changed once evaluate has returned,

@@ -36,7 +36,7 @@ func TestPlatformsAndPluginOptionsFollowMembershipWhereverTheComponentIs(t *test
 		if err != nil {
 			t.Fatal(err)
 		}
-		joined, err := config.Workspace([]*config.Repository{r}, []catalog.Node{
+		joined, _, err := config.Workspace([]*config.Repository{r}, []catalog.Node{
 			member("enterprise", at, "component", "api", "system", "fleet"),
 			member("enterprise", "", "system", "fleet", "domain", "product"),
 			member("enterprise", "", "domain", "product", "", ""),
@@ -87,7 +87,7 @@ func TestGroupSettingsCrossRepositoriesAndAnEmptyListOverridesTheGroup(t *testin
 	demo.Relations[0].Target.Namespace = "org"
 	team := member("org", "", "system", "team", "", "")
 	team.Ref.Namespace = "org"
-	joined, err := config.Workspace([]*config.Repository{project, org}, []catalog.Node{demo, team}, map[string]bool{"org": true, "code": true})
+	joined, _, err := config.Workspace([]*config.Repository{project, org}, []catalog.Node{demo, team}, map[string]bool{"org": true, "code": true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestOnlyProviderRootsGovernProjectsWhenAProviderIsEnabled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	joined, err := config.Workspace([]*config.Repository{r}, []catalog.Node{
+	joined, _, err := config.Workspace([]*config.Repository{r}, []catalog.Node{
 		member("app", "src", "component", "web", "", ""),
 		member("app", "src/vendor", "resource", "vendor", "", ""),
 	}, map[string]bool{"app": true})
@@ -142,7 +142,7 @@ func TestDeclarativeMetadataWithoutSettingsNeedsNoProvider(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := config.Workspace([]*config.Repository{r}, nil, nil); err != nil {
+	if _, _, err := config.Workspace([]*config.Repository{r}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 }
