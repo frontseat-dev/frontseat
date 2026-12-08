@@ -39,16 +39,21 @@ func TestGeneratedRootAuthorityCannotOverlapChild(t *testing.T) {
 
 // A claim beneath a module's root binds to that module and to what is
 // handed it, its files placed where the claim is in it; a module nearer
-// the repository's root that also holds it, and a neighbour whose name
+// the repository's root that leaves the module out of what it selects,
+// as the Go plugin leaves out a nested module, and a neighbour whose name
 // begins as the module's, are not bound; a claim that only holds a root,
 // never beneath one, binds nothing.
-func TestAGeneratedClaimBindsBeneathTheDeepestRootThatHoldsIt(t *testing.T) {
+func TestAGeneratedClaimBindsToEachRootThatTakesIt(t *testing.T) {
 	producer := model.Label{Path: "api", Plugin: "buf", Name: "generate/lib"}
-	selected := []pattern.Selection{{{"**/*.go"}}}
-	module := func(root string) Action {
-		return Action{Label: model.Label{Path: root, Plugin: "go", Name: "compile"}, ProjectRoot: root, Sources: []pattern.Group{{Directory: root, Patterns: []string{"**/*.go"}, Generated: selected}}}
+	module := func(root string, nested ...string) Action {
+		patterns := []string{"**/*.go"}
+		for _, each := range nested {
+			patterns = append(patterns, "!"+each+"/**")
+		}
+		return Action{Label: model.Label{Path: root, Plugin: "go", Name: "compile"}, ProjectRoot: root, Sources: []pattern.Group{{Directory: root, Patterns: patterns, Generated: []pattern.Selection{{patterns}}}}}
 	}
-	actions := []Action{{Label: producer}, module("."), module("lib"), module("libx"),
+	selected := []pattern.Selection{{{"**/*.go"}}}
+	actions := []Action{{Label: producer}, module(".", "lib", "libx", "app"), module("lib"), module("libx"),
 		{Label: model.Label{Path: "app", Plugin: "go", Name: "compile"}, ProjectRoot: "app", Handed: []Handed{{Root: "lib", Into: ".frontseat/go/lib", Patterns: []string{"**/*.go"}, Generated: selected}}}}
 	claim := GeneratedSource{Producer: producer, ProjectRoot: "api", Directory: "lib/gen", Output: ".gen-lib/lib/gen/", Patterns: []string{"**/*.pb.go"}}
 	if err := BindGenerated(actions, []GeneratedSource{claim}, nil); err != nil {
@@ -76,12 +81,43 @@ func TestAGeneratedClaimBindsBeneathTheDeepestRootThatHoldsIt(t *testing.T) {
 	if err := BindGenerated(inner, []GeneratedSource{claim}, nil); err == nil {
 		t.Fatal("a claim bound to a root beneath it")
 	}
-	// Where a root is the claim's directory, it alone is bound, as before.
-	exact := []Action{{Label: producer}, module("lib"), module("lib/gen")}
+	// Where a root is the claim's directory, it is bound, and a module
+	// that leaves it out is not.
+	exact := []Action{{Label: producer}, module("lib", "gen"), module("lib/gen")}
 	if err := BindGenerated(exact, []GeneratedSource{claim}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(exact[1].Artifacts) != 0 || len(exact[2].Artifacts) != 1 || exact[2].Artifacts[0].Within != "" {
 		t.Fatalf("lib %+v, lib/gen %+v", exact[1].Artifacts, exact[2].Artifacts)
+	}
+}
+
+// A claim in a package of a JavaScript workspace binds to the package and
+// to the workspace's root whose TypeScript configuration includes the
+// package's source: each selects it, and each is given it where the
+// claim is in it. The control is a root whose selection leaves the
+// package out, which is not bound.
+func TestAGeneratedClaimInAPackageBindsToThePackageAndToTheRootThatIncludesIt(t *testing.T) {
+	producer := model.Label{Path: "apis", Plugin: "buf", Name: "generate/portal"}
+	project := func(root string, patterns ...string) Action {
+		return Action{Label: model.Label{Path: root, Plugin: "typescript", Name: "check"}, ProjectRoot: root, Sources: []pattern.Group{{Directory: root, Patterns: patterns, Generated: []pattern.Selection{{patterns}}}}}
+	}
+	claim := GeneratedSource{Producer: producer, ProjectRoot: "apis", Directory: "portal/packages/api/src/gen", Output: ".gen/", Patterns: []string{"**/*_pb.ts"}}
+	actions := []Action{{Label: producer}, project("portal", "**"), project("portal/packages/api", "**")}
+	if err := BindGenerated(actions, []GeneratedSource{claim}, nil); err != nil {
+		t.Fatal(err)
+	}
+	for at, within := range map[int]string{1: "packages/api/src/gen", 2: "src/gen"} {
+		if got := actions[at].Artifacts; len(got) != 1 || got[0].Within != within || got[0].Into != "." || !slices.Contains(actions[at].Needs, producer) {
+			t.Errorf("%s is bound %+v, needs %v; want it given the claim at %s", actions[at].Label, got, actions[at].Needs, within)
+		}
+	}
+
+	control := []Action{{Label: producer}, project("portal", "**", "!packages/**"), project("portal/packages/api", "**")}
+	if err := BindGenerated(control, []GeneratedSource{claim}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(control[1].Artifacts) != 0 || len(control[2].Artifacts) != 1 {
+		t.Errorf("the control: the root that leaves the package out is bound %+v, the package %+v", control[1].Artifacts, control[2].Artifacts)
 	}
 }
