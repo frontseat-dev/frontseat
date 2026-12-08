@@ -16,8 +16,9 @@ local services = std.parseInt(std.extVar('GRID_SERVICES'));
 assert egress >= 0 && egress <= concurrency : 'GRID_EGRESS is how many of the slots reach the network, and is no more than GRID_CONCURRENCY';
 
 // What one action may write: enough for the fetch of a toolchain, which
-// unpacks an archive of a few gigabytes.
-local written = 4 * 1024 * 1024 * 1024;
+// unpacks an archive of a few gigabytes, and for Yarn's fetch of a large
+// project, which links a node_modules beside the packages it keeps.
+local written = 6 * 1024 * 1024 * 1024;
 
 // A runner of the worker's build directory: what every runner advertises
 // and is told.
