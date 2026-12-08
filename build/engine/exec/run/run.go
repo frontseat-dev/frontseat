@@ -695,6 +695,9 @@ func (runner Runner) run(ctx context.Context, events Events, snapshot *source.Sn
 		Stderr:       events.Print(done.Stderr),
 		Diagnostics:  diagnostics,
 	}
+	if kept := done.Kept; answered && kept != nil {
+		result.Kept = &buildv1.KeptResult{Instance: kept.Instance, ActionDigest: &buildv1.Digest{Hash: kept.Action.Hash, SizeBytes: kept.Action.Size}}
+	}
 	for _, each := range proposals {
 		result.Rewrites = append(result.Rewrites, each.recorded)
 	}

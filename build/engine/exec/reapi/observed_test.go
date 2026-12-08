@@ -196,6 +196,29 @@ func TestAnObservedActionIsFoundByWhatItWasSeenToRead(t *testing.T) {
 	}
 }
 
+// An observed action found among what was seen of actions of its weak
+// key is answered with that action's result, and says it is kept under
+// that action's instance and digest, not its own: what it left is read
+// there. The control is the action run where a file it read changed,
+// which is kept under its own.
+func TestAnObservedActionFoundByItsWeakKeySaysWhereItsResultIsKept(t *testing.T) {
+	_, daemon, action := keptOfItsWeakKey(t, candidate{record: readAs("read")})
+	action.Observed = true
+	got := executed(t, daemon, action)
+	kept := digest.NewFromBlob([]byte("an action of the weak key, 0"))
+	want := exec.Kept{Instance: "frontseat/b", Action: exec.Digest{Hash: kept.Hash, Size: kept.Size}}
+	if !got.Cached || got.Kept == nil || *got.Kept != want || got.Action == want.Action {
+		t.Errorf("found by its weak key, of digest %v: cached %v, kept %v; want it kept as %v", got.Action, got.Cached, got.Kept, want)
+	}
+
+	_, control, ran := keptOfItsWeakKey(t, candidate{record: readAs("was")})
+	ran.Observed = true
+	again := executed(t, control, ran)
+	if again.Cached || again.Kept == nil || *again.Kept != (exec.Kept{Instance: "frontseat/b", Action: again.Action}) {
+		t.Errorf("the control, run: cached %v, kept %v; want it kept under its own digest %v", again.Cached, again.Kept, again.Action)
+	}
+}
+
 // An observed action that leaves at an output a file staged for it,
 // which it did not read, is found among what was seen of actions of its
 // weak key only where what the result left there is what is staged now:
