@@ -44,7 +44,7 @@ func typescriptFixture(t *testing.T) conformance.Fixture {
 			{Import: "read", Argument: "app/package.json", Found: true},
 			{Import: "read", Argument: "app/tsconfig.json", Found: true},
 		},
-		asEvaluation(observedAction("evaluate", "node", "--input-type=module", "-e", string(show), ".frontseat-typescript.json", "tsconfig.json"), ".frontseat-typescript.json"))
+		readingGenerated(asEvaluation(observedAction("evaluate", "node", "--input-type=module", "-e", string(show), ".frontseat-typescript.json", "tsconfig.json"), ".frontseat-typescript.json")))
 	fixture.Description.Options = []*pluginv1.OptionDeclaration{{Name: "projects", Default: typescriptProjects(), EntitySettable: true}}
 	options := map[string]*typev1.OptionValue{"projects": typescriptProjects()}
 	fixture.Analyze.Context.Options = options

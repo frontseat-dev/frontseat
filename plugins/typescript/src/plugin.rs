@@ -519,11 +519,15 @@ fn actions(repo: &Repository, root: &str, package: &Package) -> Result<Vec<Actio
             format!("the project {project} that tsc --build is to build is not in the package"),
             "Name in the typescript plugin's projects option only configurations the package holds.",
         )),
+        // What tsc --showConfig lists is what the configuration includes,
+        // what is generated into the package among it: a configuration
+        // whose source is all generated is compiled too.
         (true, None) => Ok(vec![javascript::evaluation(
             EVALUATED,
             (SHOW, projects),
             package,
-        )]),
+        )
+        .inputs([Input::set(javascript::SOURCE)])]),
     }
 }
 
