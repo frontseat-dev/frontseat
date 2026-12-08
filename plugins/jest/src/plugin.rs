@@ -68,19 +68,25 @@ impl Plugin for JestPlugin {
         )
         .tool("node")
         .inputs([
-            Input::source("**"),
-            Input::source("!node_modules/**"),
+            Input::set(frontseat_plugin::javascript::SOURCE),
             Input::dependency(installation.clone(), "{root}"),
         ])
         .test_report(ResultSource::file(REPORT));
-        Ok(frontseat_plugin::suite::over(
+        // The package's own files, with what is generated into it.
+        let mut suite = frontseat_plugin::suite::over(
             root,
             name,
             "jest-suite",
             manifest,
             installation,
             test,
-        ))
+        );
+        for project in &mut suite.projects {
+            project
+                .input_sets
+                .push(frontseat_plugin::javascript::source());
+        }
+        Ok(suite)
     }
 
     /// What Jest's JSON report says of the run: how many tests ran to an
