@@ -108,8 +108,14 @@ func beneath(at string) []string { return []string{"", "/" + at} }
 // fetch with. mise is held to the lock: what it fetches has the checksum
 // the lock holds, and a lock it cannot read, or one that does not pin
 // the tool, is a failure. Without that a mise older than the lock's
-// format reads no lock and installs what it is served.
-var installing = mustEncode(confine.Spec{
+// format reads no lock and installs what it is served; and the lock mise
+// keeps of a tool from npm beside mise.lock (pins.Sidecars) is held to
+// the digest mise.lock names only where mise is locked: otherwise mise
+// takes one that was edited for what it says.
+var installing = mustEncode(installingSpec)
+
+// installingSpec is installing as the confiner is told it.
+var installingSpec = confine.Spec{
 	Home:      ".home",
 	Temporary: ".tmp",
 	Network:   true,
@@ -117,7 +123,7 @@ var installing = mustEncode(confine.Spec{
 		{Name: "MISE_DATA_DIR", Parts: beneath(".mise")},
 		{Name: "MISE_LOCKED", Parts: []string{"1"}},
 	}, worker...),
-})
+}
 
 // base is what every action's command runs with, after its own
 // environment and before what mise and what it is given as written say:
@@ -398,7 +404,8 @@ type asked struct {
 // environment of its repository's mise.toml, as one that names tools is.
 //
 // A tool the repository's lock holds no checksum of, for the workers'
-// platform, is refused: nothing would say what the action ran with.
+// platform, nor, for a tool from npm, the lock mise keeps of its packages
+// beside it, is refused: nothing would say what the action ran with.
 //
 // The action's own Environment is set first, and what mise gives after
 // it, so a name both set is mise's; mise is asked with it, as a
@@ -449,11 +456,31 @@ func (p *Provisioner) Use(ctx context.Context, action exec.Action, repository st
 		}
 		if read {
 			// An action that reads the repository's pins itself is
-			// given them whole: it is given what it reads.
+			// given them whole: it is given what it reads, and the files
+			// beside the lock mise reads with it, which are beneath a
+			// directory of dots no input takes.
 			for _, at := range pinned {
 				if !slices.Contains(action.Inputs, at) {
 					action.Inputs = append(action.Inputs, at)
 				}
+			}
+			beside, err := besideWhole(action.Root, action.Files, repository)
+			if err != nil {
+				return exec.Action{}, err
+			}
+			if len(beside) > 0 {
+				written := maps.Clone(action.Written)
+				if written == nil {
+					written = make(map[string]exec.Written, len(beside))
+				}
+				for at, content := range beside {
+					at = path.Join(repository, at)
+					if _, over := written[at]; over {
+						return exec.Action{}, fmt.Errorf("%s writes %s, which is where the repository's tool pins are given", action.Label, at)
+					}
+					written[at] = exec.Written{Content: content}
+				}
+				action.Written = written
 			}
 		} else {
 			// The pins of its tools, where the repository's are: what its
@@ -847,17 +874,6 @@ func (p *Provisioner) pinned(ctx context.Context, root string, files exec.Files,
 		return exec.Digest{}, "", err
 	}
 	lock := given.lock
-	sum := sha256.New()
-	written := given.written(".")
-	at := make([]string, 0, len(written))
-	for each := range written {
-		at = append(at, each)
-	}
-	sort.Strings(at)
-	for _, each := range at {
-		fmt.Fprintf(sum, "%s\x00%d\n", each, len(written[each].Content))
-		sum.Write(written[each].Content)
-	}
 	named, err := pins.Named(lock, tool)
 	if err != nil {
 		return exec.Digest{}, "", fmt.Errorf("the tool %s: %w", tool, err)
@@ -868,7 +884,7 @@ func (p *Provisioner) pinned(ctx context.Context, root string, files exec.Files,
 	// mise names a tool's directory after what it is pinned as, with what
 	// would not be a file name made one.
 	installed = strings.NewReplacer(":", "-", "/", "-").Replace(named)
-	key := named + " " + hex.EncodeToString(sum.Sum(nil))
+	key := given.key(named)
 
 	tree, err = p.installs.do(ctx, key, func(fetching context.Context) (exec.Digest, error) {
 		return p.install(fetching, root, repository, tool, named, installed, given)
@@ -933,6 +949,25 @@ func (given pinned) written(dir string) map[string]exec.Written {
 	return out
 }
 
+// key is what an install of a tool, pinned as named, is done once for:
+// the name and every file written for it, its pins and the files beside
+// its lock, by path and content, so that any of them changed installs it
+// anew.
+func (given pinned) key(named string) string {
+	sum := sha256.New()
+	written := given.written(".")
+	at := make([]string, 0, len(written))
+	for each := range written {
+		at = append(at, each)
+	}
+	sort.Strings(at)
+	for _, each := range at {
+		fmt.Fprintf(sum, "%s\x00%d\n", each, len(written[each].Content))
+		sum.Write(written[each].Content)
+	}
+	return named + " " + hex.EncodeToString(sum.Sum(nil))
+}
+
 // pinsOf returns the pins an action of a repository that runs with some
 // tools is given (pins.For), made once for the run. The repository's pins
 // are the run's files, read as the run reads any other: what a tool is
@@ -962,13 +997,7 @@ func (p *Provisioner) pinsOf(root string, files exec.Files, repository string, t
 // pinsFor reads a repository's pins and cuts them to some tools, with the
 // files beside its lock that mise reads to install them.
 func pinsFor(root string, files exec.Files, repository string, tools []string) (pinned, error) {
-	read := func(file string) ([]byte, error) {
-		at := filepath.Join(root, filepath.FromSlash(repository), filepath.FromSlash(file))
-		if files != nil {
-			return files.Content(at)
-		}
-		return os.ReadFile(at)
-	}
+	read := reader(root, files, repository)
 	var content [2][]byte
 	for i, file := range pins.Files {
 		var err error
@@ -985,20 +1014,62 @@ func pinsFor(root string, files exec.Files, repository string, tools []string) (
 	if err != nil {
 		return pinned{}, err
 	}
-	given := pinned{config: config, lock: lock}
 	beside, err := pins.Sidecars(lock, tools)
 	if err != nil {
 		return pinned{}, err
 	}
+	sidecars, err := readBeside(read, beside)
+	if err != nil {
+		return pinned{}, fmt.Errorf("the tools %s: %w", strings.Join(tools, ", "), err)
+	}
+	return pinned{config: config, lock: lock, sidecars: sidecars}, nil
+}
+
+// reader reads a file of a repository, by its path from the repository's
+// root, as the run reads it.
+func reader(root string, files exec.Files, repository string) func(file string) ([]byte, error) {
+	return func(file string) ([]byte, error) {
+		at := filepath.Join(root, filepath.FromSlash(repository), filepath.FromSlash(file))
+		if files != nil {
+			return files.Content(at)
+		}
+		return os.ReadFile(at)
+	}
+}
+
+// readBeside reads the files beside a lock that mise reads (pins.Sidecars),
+// by their paths from the repository's root; none where there are none.
+func readBeside(read func(string) ([]byte, error), beside []string) (map[string][]byte, error) {
+	var out map[string][]byte
 	for _, file := range beside {
 		held, err := read(file)
 		if err != nil {
-			return pinned{}, fmt.Errorf("the tools %s: mise.lock holds the lock of their packages in %s: %w", strings.Join(tools, ", "), file, err)
+			return nil, fmt.Errorf("mise.lock holds the lock of their packages in %s: %w", file, err)
 		}
-		if given.sidecars == nil {
-			given.sidecars = map[string][]byte{}
+		if out == nil {
+			out = map[string][]byte{}
 		}
-		given.sidecars[file] = held
+		out[file] = held
 	}
-	return given, nil
+	return out, nil
+}
+
+// besideWhole is every file beside a repository's lock that mise reads
+// to install any tool it holds (pins.EverySidecar), by its path from the
+// repository's root: what an action given the lock whole reads beside it.
+func besideWhole(root string, files exec.Files, repository string) (map[string][]byte, error) {
+	read := reader(root, files, repository)
+	lock, err := read(pins.Files[1])
+	if err != nil {
+		return nil, fmt.Errorf("the repository's tool pins: %w", err)
+	}
+	beside, err := pins.EverySidecar(lock)
+	if err != nil {
+		return nil, err
+	}
+	sidecars, err := readBeside(read, beside)
+	if err != nil {
+		return nil, fmt.Errorf("the repository's tool pins: %w", err)
+	}
+	return sidecars, nil
 }

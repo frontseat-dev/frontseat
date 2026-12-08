@@ -72,12 +72,14 @@ outside the configuration's directory is written at `.gen/<where it is>`
 The generator is its project's own jar, pinned by mise's aqua backend
 (versions 7.21.0 and later, where the release names the jar a raw
 download) and held to its checksum in `mise.lock`, and run by a pinned
-Java. mise keeps the jar as `openapi-generator.jar` beside a program
-that runs it by where it was installed, and an action is given the
-install elsewhere: the pin's `postinstall` writes the program again to
-run the jar beside it, with the Java the action names, so that nothing
-is said in the environment of an action that does not name the
-generator. Go is the one the Go plugin
+Java. mise (2026.11 and later) keeps the jar as `openapi-generator.jar`
+beside a program that runs it by where it was installed, and an action
+is given the install elsewhere: the pin's `postinstall` writes the
+program again to run the jar beside it, with the Java the action names,
+so that nothing is said in the environment of an action that does not
+name the generator. Where there is no such jar, as an older mise names
+the download as the program, the `postinstall` fails the install rather
+than write over it. Go is the one the Go plugin
 builds with, for gofmt.
 
 ```toml
@@ -88,7 +90,7 @@ java = "temurin-21.0.12+8.0.LTS"
 
 [tools.openapi-generator]
 version = "7.26.0"
-postinstall = 'cd "$MISE_TOOL_INSTALL_PATH" && printf "#!/bin/sh\nexec java -cp \"\$(dirname \"\$0\")/openapi-generator.jar\" org.openapitools.codegen.OpenAPIGenerator \"\$@\"\n" > openapi-generator && chmod +x openapi-generator'
+postinstall = 'cd "$MISE_TOOL_INSTALL_PATH" && test -f openapi-generator.jar && printf "#!/bin/sh\nexec java -cp \"\$(dirname \"\$0\")/openapi-generator.jar\" org.openapitools.codegen.OpenAPIGenerator \"\$@\"\n" > openapi-generator && chmod +x openapi-generator'
 
 [tool_alias]
 openapi-generator = "aqua:OpenAPITools/openapi-generator"

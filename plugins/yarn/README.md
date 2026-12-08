@@ -112,7 +112,8 @@ and nothing checks its bytes; a `packageManager` naming another than the
 pinned Yarn as `invalid-package-manager`; a pinned Yarn before 4.18.1,
 whose fetch can crash retrying a request that has already settled (Yarn's
 #7249), as `unsupported-yarn`; a Yarn pinned by no exact version, in
-`mise.toml` or in `mise.lock`, whose archive cannot be named, as
+`mise.toml` or in `mise.lock`, of which whether it retries safely cannot be
+known, as
 `inexact-yarn` (a pin of fewer numbers is held to the release the lock
 resolves it to); and an unpinned Yarn as `unpinned-tool`. A refusal of the lock names its line and never repeats
 what is written there.
