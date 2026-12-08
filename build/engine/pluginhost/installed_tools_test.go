@@ -89,7 +89,7 @@ func installedFixture(name, kind string, source, absent, malformed files, reads 
 	var sets []*pluginv1.InputSet
 	for _, action := range actions {
 		names = append(names, action.GetName())
-		if sets == nil && slices.ContainsFunc(action.GetInputs(), func(input *pluginv1.Input) bool { return input.GetInputSet() == javascriptSource.GetName() }) {
+		if sets == nil && (action.GetEvaluate() != nil || slices.ContainsFunc(action.GetInputs(), func(input *pluginv1.Input) bool { return input.GetInputSet() == javascriptSource.GetName() })) {
 			sets = []*pluginv1.InputSet{javascriptSource}
 		}
 	}

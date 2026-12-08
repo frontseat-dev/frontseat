@@ -454,13 +454,16 @@ pub fn runs_installed(
             kind: kind.into(),
             manifest,
             always_arranged: true,
-            // Declared where an action reads it, and nowhere else.
+            // Declared where an action reads it, or where an evaluation's
+            // Plan adds the actions that read it, and nowhere else: a
+            // package refused (esbuild's) reads nothing.
             input_sets: actions
                 .iter()
                 .any(|action| {
-                    action.inputs.iter().any(|input| {
-                        matches!(&input.kind, Some(crate::wire::input::Kind::InputSet(name)) if name == SOURCE)
-                    })
+                    matches!(action.kind, Some(crate::ActionKind::Evaluate(_)))
+                        || action.inputs.iter().any(|input| {
+                            matches!(&input.kind, Some(crate::wire::input::Kind::InputSet(name)) if name == SOURCE)
+                        })
                 })
                 .then(source)
                 .into_iter()
