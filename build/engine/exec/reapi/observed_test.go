@@ -32,6 +32,9 @@ func compiling(t *testing.T, files map[string]string) exec.Action {
 	root := t.TempDir()
 	var inputs []string
 	for name, content := range files {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -194,26 +197,122 @@ func TestAnObservedActionIsFoundByWhatItWasSeenToRead(t *testing.T) {
 }
 
 // An observed action that leaves at an output a file staged for it,
-// which it did not read, is not found among what was seen of actions of
-// its weak key: the worker brings that file back unread, so a record of
-// what was read holds nothing of it, and the action is run. The control
-// is the same action leaving an output nothing was staged at, which is
-// found.
-func TestAnObservedActionThatLeavesAFileStagedForItIsRunAndNotFoundByItsWeakKey(t *testing.T) {
-	for output, found := range map[string]bool{"other.txt": false, "out.txt": true} {
-		t.Run(output, func(t *testing.T) {
+// which it did not read, is found among what was seen of actions of its
+// weak key only where what the result left there is what is staged now:
+// the worker brings that file back unread, so a record of what was read
+// holds nothing of it. A result that left another file there, or none,
+// is not taken, and the action is run; one that left the file as it is
+// staged is, as a file and within a directory. The control is the same
+// action leaving an output nothing was staged at, which is found.
+func TestAnObservedActionThatLeavesAFileStagedForItIsFoundOnlyWhereItLeftWhatIsStagedNow(t *testing.T) {
+	file := func(at, content string) *repb.OutputFile {
+		return &repb.OutputFile{Path: at, Digest: &repb.Digest{Hash: hashOf(content), SizeBytes: int64(len(content))}}
+	}
+	for name, c := range map[string]struct {
+		output string
+		left   func(*testing.T, *reapitest.Keeping) *repb.ActionResult
+		found  bool
+	}{
+		"nothing left at it": {"other.txt", func(*testing.T, *reapitest.Keeping) *repb.ActionResult { return &repb.ActionResult{} }, false},
+		"another file left at it": {"other.txt", func(_ *testing.T, grid *reapitest.Keeping) *repb.ActionResult {
+			return &repb.ActionResult{OutputFiles: []*repb.OutputFile{file("other.txt", "was")}}
+		}, false},
+		"the file staged now left at it": {"other.txt", func(*testing.T, *reapitest.Keeping) *repb.ActionResult {
+			return &repb.ActionResult{OutputFiles: []*repb.OutputFile{file("other.txt", "changed")}}
+		}, true},
+		"another file left within a directory": {".", func(t *testing.T, grid *reapitest.Keeping) *repb.ActionResult {
+			return leftAsTree(t, grid, "read", "was")
+		}, false},
+		"the file staged now left within a directory": {".", func(t *testing.T, grid *reapitest.Keeping) *repb.ActionResult {
+			return leftAsTree(t, grid, "read", "changed")
+		}, true},
+		"the file it read left otherwise within a directory": {".", func(t *testing.T, grid *reapitest.Keeping) *repb.ActionResult {
+			return leftAsTree(t, grid, "was", "changed")
+		}, true},
+		"the control: nothing staged at it": {"out.txt", func(*testing.T, *reapitest.Keeping) *repb.ActionResult { return &repb.ActionResult{} }, true},
+	} {
+		t.Run(name, func(t *testing.T) {
 			grid := &reapitest.Keeping{}
 			daemon := served(t, grid)("frontseat/b")
+			grid.Holds([]byte("was"))
 			recording(t, grid)
 			action := compiling(t, map[string]string{"read.txt": "read", "other.txt": "changed"})
-			action.Outputs = []string{output}
-			(&seeing{grid: grid}).kept(t, "frontseat/b", action, candidate{record: readAs("read")})
+			action.Outputs = []string{c.output}
+			(&seeing{grid: grid}).kept(t, "frontseat/b", action, candidate{record: readAs("read"), result: c.left(t, grid)})
 			got := executed(t, daemon, action)
-			if _, ran, _ := grid.Asked(); (got.Cached && len(ran) == 0) != found {
-				t.Errorf("found among what was seen: %v (ran %v), want %v", got.Cached && len(ran) == 0, ran, found)
+			if _, ran, _ := grid.Asked(); (got.Cached && len(ran) == 0) != c.found {
+				t.Errorf("found among what was seen: %v (ran %v), want %v", got.Cached && len(ran) == 0, ran, c.found)
 			}
 		})
 	}
+}
+
+// An observed action that runs in its project's directory and leaves
+// there, at an output, a directory staged for it of directories of
+// files, as Maven's package leaves the target/ it is handed, is found
+// among what was seen of actions of its weak key where the result left
+// every file staged beneath it as it is staged, and run where it left
+// one deep within it otherwise.
+func TestAnObservedActionThatLeavesADirectoryStagedForItIsFoundOnlyWhereItLeftItAsItIsStaged(t *testing.T) {
+	for name, deep := range map[string]string{"left as it is staged": "a", "left otherwise deep within it": "b"} {
+		t.Run(name, func(t *testing.T) {
+			grid := &reapitest.Keeping{}
+			daemon := served(t, grid)("frontseat/b")
+			recording(t, grid)
+			action := compiling(t, map[string]string{"read.txt": "read", "web/target/classes/p/A.class": "a", "web/target/status": "s"})
+			action.WorkingDirectory, action.Outputs = "web", []string{"target/"}
+			ran := readAs("read")
+			ran.Lookups = append(ran.Lookups, &inputrootaccess.Lookup{Path: "web", Result: &inputrootaccess.Lookup_Directory{Directory: &emptypb.Empty{}}})
+			node := func(name, content string) *repb.FileNode {
+				return &repb.FileNode{Name: name, Digest: grid.Holds([]byte(content))}
+			}
+			named := func(dir *repb.Directory) *repb.Digest {
+				at, err := digest.NewFromMessage(dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return at.ToProto()
+			}
+			p := &repb.Directory{Files: []*repb.FileNode{node("A.class", deep)}}
+			classes := &repb.Directory{Directories: []*repb.DirectoryNode{{Name: "p", Digest: named(p)}}}
+			target := &repb.Directory{Files: []*repb.FileNode{node("app.jar", "jar"), node("status", "s")}, Directories: []*repb.DirectoryNode{{Name: "classes", Digest: named(classes)}}}
+			encoded, err := proto.Marshal(&repb.Tree{Root: target, Children: []*repb.Directory{classes, p}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			left := &repb.ActionResult{OutputDirectories: []*repb.OutputDirectory{{Path: "target", TreeDigest: grid.Holds(encoded)}}}
+			(&seeing{grid: grid}).kept(t, "frontseat/b", action, candidate{record: ran, result: left})
+			got := executed(t, daemon, action)
+			_, asked, _ := grid.Asked()
+			if found, want := got.Cached && len(asked) == 0, deep == "a"; found != want {
+				t.Errorf("found among what was seen: %v (ran %v), want %v", found, asked, want)
+			}
+		})
+	}
+}
+
+// leftAsTree is a result that left the root as a directory: read.txt
+// and other.txt holding what they are given, and a directory of its own,
+// in a tree the grid holds.
+func leftAsTree(t *testing.T, grid *reapitest.Keeping, read, content string) *repb.ActionResult {
+	t.Helper()
+	node := func(name, content string) *repb.FileNode {
+		return &repb.FileNode{Name: name, Digest: &repb.Digest{Hash: hashOf(content), SizeBytes: int64(len(content))}}
+	}
+	nested := &repb.Directory{Files: []*repb.FileNode{node("kept.txt", "read")}}
+	below, err := digest.NewFromMessage(nested)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := &repb.Directory{
+		Files:       []*repb.FileNode{node("other.txt", content), node("read.txt", read)},
+		Directories: []*repb.DirectoryNode{{Name: "nested", Digest: below.ToProto()}},
+	}
+	encoded, err := proto.Marshal(&repb.Tree{Root: root, Children: []*repb.Directory{nested}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &repb.ActionResult{OutputDirectories: []*repb.OutputDirectory{{Path: ".", TreeDigest: grid.Holds(encoded)}}}
 }
 
 // Among what was seen of actions of its weak key, a build takes the

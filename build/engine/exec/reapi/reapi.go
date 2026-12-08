@@ -443,7 +443,7 @@ func (g *Grid) kept(ctx context.Context, action digest.Digest) (*repb.ActionResu
 			g.missed(ctx, i+1, err)
 			continue
 		}
-		whole, err := g.held(ctx, done)
+		whole, err := g.held(ctx, done, g.tree)
 		if err != nil {
 			return nil, "", fmt.Errorf("asking the grid for what grid.reads' entry %d kept of it: %w", i+1, err)
 		}
@@ -501,8 +501,8 @@ func once(ctx context.Context, c *client.Client, instance string, action *repb.D
 // no bytes is held by every grid; a result that names a file or a tree
 // by no digest, or by one that is none, is none to use, and so is one
 // whose tree the grid lets go of before it is read. Only the grid
-// failing to answer otherwise is an error.
-func (g *Grid) held(ctx context.Context, done *repb.ActionResult) (bool, error) {
+// failing to answer otherwise is an error. Each tree is read by read.
+func (g *Grid) held(ctx context.Context, done *repb.ActionResult, read func(context.Context, digest.Digest) (*repb.Tree, bool, error)) (bool, error) {
 	var named []*repb.Digest
 	// What was printed is named by no digest where nothing was printed.
 	if printed := done.GetStdoutDigest(); len(done.GetStdoutRaw()) == 0 && printed != nil {
@@ -528,13 +528,8 @@ func (g *Grid) held(ctx context.Context, done *repb.ActionResult) (bool, error) 
 	}
 	named = named[:0]
 	for _, at := range trees {
-		tree := &repb.Tree{}
-		if _, err := g.client.ReadProto(ctx, at, tree); err != nil {
-			// Held when it was asked of, and let go of since: the grid
-			// holds it no longer, and the action is run.
-			if status.Code(err) == codes.NotFound {
-				return false, nil
-			}
+		tree, found, err := read(ctx, at)
+		if err != nil || !found {
 			return false, err
 		}
 		for _, directory := range append([]*repb.Directory{tree.GetRoot()}, tree.GetChildren()...) {
@@ -544,6 +539,20 @@ func (g *Grid) held(ctx context.Context, done *repb.ActionResult) (bool, error) 
 		}
 	}
 	return g.holds(ctx, named)
+}
+
+// tree is a tree of a result, read from the grid's storage; false where
+// it was held when asked of and let go of since: the grid holds it no
+// longer, and the action is run.
+func (g *Grid) tree(ctx context.Context, at digest.Digest) (*repb.Tree, bool, error) {
+	tree := &repb.Tree{}
+	if _, err := g.client.ReadProto(ctx, at, tree); err != nil {
+		if status.Code(err) == codes.NotFound {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	return tree, true, nil
 }
 
 // holds is whether the grid holds every file of these digests under the
