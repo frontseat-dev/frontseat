@@ -210,7 +210,9 @@ type Rule struct {
 	// HTTP is whether the host is asked HTTP alone, any request, as a
 	// registry is: read as a request the rule names is, held to the host
 	// it is sent to, and let through with an encoded slash in its path,
-	// as npm's registry names a scoped package (@scope%2fname). A rule
+	// as npm's registry names a scoped package (@scope%2fname). Nothing
+	// but HTTP/1.1 reaches it: a request to upgrade the connection (a
+	// WebSocket) is refused, and so is a tunnel of other bytes. A rule
 	// names its requests or says HTTP, not both.
 	HTTP bool
 	// CredentialID names the credential kept for the host attached to

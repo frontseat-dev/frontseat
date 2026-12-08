@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"strings"
 	"testing"
 )
 
@@ -59,8 +60,8 @@ func TestASandboxWithinWhatTheDriverEnforcesIsAdmitted(t *testing.T) {
 func TestARuleThatNamesItsRequestsAndSaysHTTPIsRefused(t *testing.T) {
 	ruled := fake{caps: Capabilities{EgressAllowList: true, EgressRules: true}}
 	both := Sandbox{Egress: Egress{Listed: true, Rules: []Rule{{Host: Endpoint{Name: "registry.example", Port: 443}, HTTP: true, Requests: []Request{{Method: "GET", Path: "/a"}}}}}}
-	if err := Admit(ruled, both); !errors.Is(err, ErrInvalid) {
-		t.Errorf("Admit = %v, want it refused as not well formed", err)
+	if err := Admit(ruled, both); !errors.Is(err, ErrInvalid) || strings.Contains(err.Error(), "registry.example") {
+		t.Errorf("Admit = %v, want it refused as not well formed, without repeating the host", err)
 	}
 }
 
