@@ -470,9 +470,10 @@ pub fn runs_installed(
 /// TypeScript configuration that includes `packages/*/src`), so what is
 /// generated into a package is given to each package above it too. Of the
 /// checkout, it is given nothing the whole repository leaves out: what
-/// actions leave. An evaluation reads no generated source: it resolves a
-/// tool's configuration, which compiles nothing, and a generator it read
-/// would have to run before the workspace is planned.
+/// actions leave. An [`evaluation`] reads it only where its plugin adds
+/// it, for a tool that lists the files it would read (TypeScript's
+/// `--showConfig`, tsdown's entries), what is generated among them; each
+/// generator it reads then runs before the workspace is planned.
 pub const SOURCE: &str = "javascript-source";
 
 /// The input set [`SOURCE`] names, which a project of a package declares

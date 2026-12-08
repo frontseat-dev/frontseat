@@ -29,7 +29,7 @@ func tsdownFixture() conformance.Fixture {
 		[]conformance.Observation{
 			{Import: "read", Argument: "app/package.json", Found: true},
 		},
-		asEvaluation(observedAction("evaluate", "node", "--input-type=module", "-e", tsdownResolve, ".frontseat-tsdown.json"), ".frontseat-tsdown.json"))
+		readingGenerated(asEvaluation(observedAction("evaluate", "node", "--input-type=module", "-e", tsdownResolve, ".frontseat-tsdown.json"), ".frontseat-tsdown.json")))
 }
 
 func BenchmarkTsdownAnalyze(b *testing.B) {

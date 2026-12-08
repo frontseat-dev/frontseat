@@ -74,11 +74,14 @@ await (await import(\"node:fs/promises\")).writeFile(process.argv[1], JSON.strin
 /// the whole repository and the installation, and kept by what it was
 /// seen to read.
 fn actions(_repo: &Repository, _root: &str, package: &Package) -> Result<Vec<Action>, Error> {
+    // tsdown resolves its entries, which may be generated into the
+    // package: one that finds none writes nothing.
     Ok(vec![javascript::evaluation(
         EVALUATED,
         (RESOLVE, &[]),
         package,
-    )])
+    )
+    .inputs([Input::set(javascript::SOURCE)])])
 }
 
 #[cfg(test)]

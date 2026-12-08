@@ -55,10 +55,20 @@ func asBuild(action *pluginv1.Action, outputs ...*pluginv1.Output) *pluginv1.Act
 
 // asEvaluation is an action that evaluates its project, leaving file:
 // given the whole repository and its installation, and no generated
-// source (javascriptSource), which resolving a configuration never reads.
+// source (javascriptSource), as a tool that resolves its configuration
+// alone is (vite).
 func asEvaluation(action *pluginv1.Action, file string) *pluginv1.Action {
-	action.Inputs = slices.DeleteFunc(action.Inputs, func(input *pluginv1.Input) bool { return input.GetInputSet() != "" })
+	action.Inputs = []*pluginv1.Input{{Kind: &pluginv1.Input_Repository{Repository: &pluginv1.WholeRepository{}}}, pluginhost.DependencyInput(installed, "{root}")}
 	action.Kind = &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Result: &pluginv1.ResultSource{Source: &pluginv1.ResultSource_File{File: file}}}}
+	return action
+}
+
+// readingGenerated is an evaluation that reads what is generated into its
+// package too (javascriptSource), after the whole repository and its
+// installation, as a tool that lists the files it reads is (TypeScript,
+// tsdown).
+func readingGenerated(action *pluginv1.Action) *pluginv1.Action {
+	action.Inputs = append(action.Inputs, &pluginv1.Input{Kind: &pluginv1.Input_InputSet{InputSet: "javascript-source"}})
 	return action
 }
 

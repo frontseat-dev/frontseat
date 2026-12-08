@@ -324,3 +324,19 @@ func TestTypeScriptGeneratedIntoAPackageOfAYarnWorkspaceIsGivenToTheWorkspacesRo
 	spec.Expect(renamed.printed(typescriptCompile)).To(SatisfyAll(ContainSubstring("TS2305"), ContainSubstring("./gen/hello/v1/hello_pb"), ContainSubstring("'Hello'")))
 	spec.Expect(workspace.has("web/packages/api/src/gen")).To(BeFalse())
 }
+
+// Generated source dependencies / A Yarn workspace whose only TypeScript is what Buf generates into a package of it is compiled: TypeScript's evaluation lists what is generated.
+func TestAWorkspaceWhoseOnlyTypeScriptIsGeneratedIsCompiled(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	workspace := spec.generatedTypeScript()
+	workspace.remove("web/packages/api/src/index.ts")
+	// What this run generates is its own, so that its evaluation runs.
+	workspace.write("api/hello/v1/hello.proto", workspace.file("api/hello/v1/hello.proto")+"\n// "+nonce(spec)+"\n")
+	built := workspace.build(of(typescriptCompile))
+	spec.Expect(built.outcome()).To(Equal("SUCCESS"), built.diagnostics())
+	spec.Expect(built.actions()).To(ContainElements("//api:buf.generate/web", typescriptCompile))
+	spec.Expect(string(built.left(typescriptCompile, "hello_pb.js"))).To(ContainSubstring("HelloSchema"))
+}
+
