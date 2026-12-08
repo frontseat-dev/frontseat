@@ -463,12 +463,16 @@ pub fn runs_installed(
 }
 
 /// The input set every action of a package that runs what its
-/// installation holds reads beside the whole repository: the package's
-/// own files, but its installation, and what a generator writes into it,
-/// which the whole repository never holds. A package's tool reads source
-/// beneath it, its workspace's packages among it (a TypeScript
-/// configuration that includes `packages/*/src`), so what is generated
-/// into a package is given to each package above it too.
+/// installation holds reads beside the whole repository ([`observed`]):
+/// the package's own files, but its installation, and what a generator
+/// writes into it, which the whole repository never holds. A package's
+/// tool reads source beneath it, its workspace's packages among it (a
+/// TypeScript configuration that includes `packages/*/src`), so what is
+/// generated into a package is given to each package above it too. Of the
+/// checkout, it is given nothing the whole repository leaves out: what
+/// actions leave. An evaluation reads no generated source: it resolves a
+/// tool's configuration, which compiles nothing, and a generator it read
+/// would have to run before the workspace is planned.
 pub const SOURCE: &str = "javascript-source";
 
 /// The input set [`SOURCE`] names, which a project of a package declares
@@ -527,11 +531,7 @@ pub fn evaluation(
     crate::Action::new(crate::kinds::EVALUATE, crate::Command::new(command))
         .tool("node")
         .evaluate(crate::ResultSource::file(file))
-        .inputs([
-            crate::Input::whole_repository(),
-            crate::Input::set(SOURCE),
-            package.installed(),
-        ])
+        .inputs([crate::Input::whole_repository(), package.installed()])
 }
 
 /// Where a package's tool writes, as a path relative to the package at

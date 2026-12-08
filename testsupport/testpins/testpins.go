@@ -99,16 +99,16 @@ func Node(t testing.TB, dir string) {
 
 // Yarn adds the pinned Yarn: its own npm package, by mise's npm backend
 // as a project pins it, with the lock mise keeps of its packages beside
-// mise.lock, for beside Node, which runs it.
+// mise.lock. Node, which runs it, is Own's.
 func Yarn(t testing.TB, dir string) {
 	add(t, dir, "yarn", "[tools.yarn")
 }
 
 // ProtocGenEs adds protoc-gen-es, Buf's generator of TypeScript: its own
 // npm package, by mise's npm backend under the name a Buf template runs
-// it by, with the lock mise keeps of its packages beside mise.lock, for
-// beside Node, which runs it, and Buf (Own pins both). This repository
-// generates no TypeScript, and pins no protoc-gen-es of its own.
+// it by, with the lock mise keeps of its packages beside mise.lock. Node,
+// which runs it, and Buf are Own's. This repository generates no
+// TypeScript, and pins no protoc-gen-es of its own.
 func ProtocGenEs(t testing.TB, dir string) {
 	add(t, dir, "protoc-gen-es", "[tools.protoc-gen-es")
 }

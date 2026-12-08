@@ -242,6 +242,43 @@ func TestTheWholeRepositoryLeavesOutWhatEveryPlanLeaves(t *testing.T) {
 	}
 }
 
+// An action given the whole repository is given nothing of the checkout
+// where an action leaves by any other pattern of it either: a package's
+// own files, which it reads to accept what is generated into it, hold no
+// copy of what an action of the repository leaves there. The control is
+// a file no action leaves, given by that pattern; and an action given no
+// whole repository, which reads the checkout's copy as its tool would.
+func TestAnActionGivenTheWholeRepositoryIsGivenNothingAnActionLeavesByAnyOtherPattern(t *testing.T) {
+	read := func(inputs ...*pluginv1.Input) []plan.Action {
+		out, fake, _ := evaluated(t, func(asked *pluginv1.PlanRequest) *pluginv1.PlanResponse {
+			if asked.GetRoot() == "app" {
+				return compiles(asked)
+			}
+			test := &pluginv1.Action{Name: "test", Command: &pluginv1.Command{Arguments: []string{"dotnet", "test"}}, Inputs: inputs,
+				Kind: &pluginv1.Action_Test{Test: &pluginv1.Test{Report: &pluginv1.TestReport{Source: &pluginv1.ResultSource{Source: &pluginv1.ResultSource_File{File: "report.xml"}}}}}}
+			return &pluginv1.PlanResponse{Actions: []*pluginv1.Action{exportsOf("compile", exportedPath("site", "site/dist/"), &pluginv1.Output{Path: "gen/"}), test}}
+		}, dotnet("app", "App", true), dotnet("lib", "Lib", true))
+		grid := &leaving{left: map[model.Label]Evaluated{label("app", "evaluate"): evaluatedOf("{}"), label("lib", "evaluate"): evaluatedOf("{}")}}
+		if err := planned(t.Context(), nil, nil, fake, &out, grid.run); err != nil {
+			t.Fatalf("not planned: %v", err)
+		}
+		return out.Actions
+	}
+	source := &pluginv1.Input{Kind: &pluginv1.Input_Source{Source: "**"}}
+	test := actionOf(t, read(whole(), source), label("lib", "test"))
+	for _, left := range []string{"lib/gen/a.go", "lib/site/dist/index.html"} {
+		if given(test, left) {
+			t.Errorf("the test, given the whole repository and its project's files, is given %s, which an action leaves", left)
+		}
+	}
+	if !given(test, "lib/Lib.cs") {
+		t.Error("the control: a file no action leaves is not given by the project's files")
+	}
+	if alone := actionOf(t, read(source), label("lib", "test")); !given(alone, "lib/gen/a.go") {
+		t.Error("the control: an action given no whole repository is not given the checkout's copy of what an action leaves")
+	}
+}
+
 // What reads an export reads it of the action that exports it, where the
 // export sits, and looks nothing up by a name: a project that exports
 // build/ beside an action named build hands the export to what reads it.

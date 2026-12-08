@@ -92,7 +92,8 @@ func leftBy(places []string, action plan.Action) []string {
 // leftOut gives each action of a repository that is no evaluation what
 // it is given once every action of the repository is known, Plans' too:
 // given the whole repository, everything but every place any action of
-// it leaves (wholeRepository.group, more than Analyze's alone); and of
+// it leaves (wholeRepository.group, more than Analyze's alone), and by
+// any other pattern of it none of those places either; and of
 // what its patterns select, nothing at a place it exports, nor at the
 // place of an export it is handed, nor at a file its tool says its
 // plugin reads (guarded), so that no copy the checkout holds there poses
@@ -133,6 +134,13 @@ func leftOut(repository string, out *Evaluation, whole *wholeRepository) {
 			continue
 		}
 		places := guarded(*action, exporting)
+		// An action given the whole repository is given nothing of the
+		// checkout where an action leaves by any other pattern of it
+		// either (a package's own files, read to accept what is generated
+		// into it), so that no copy there poses as what a run left.
+		if whole != nil && pluginhost.WholeRepositoryOf(action.Declared) != nil {
+			places = slices.Concat(places, whole.left, more)
+		}
 		if len(places) == 0 && len(more) == 0 {
 			continue
 		}
