@@ -669,12 +669,16 @@ type ActionResult struct {
 	// Rewrites are the changes to source a check proposed, and whether the
 	// build wrote them.
 	Rewrites []*Rewrite `protobuf:"bytes,15,rep,name=rewrites,proto3" json:"rewrites,omitempty"`
-	// Kept is where the grid's cache keeps the result the action was
-	// answered with, by which what it left is read there. An action found
-	// by what an earlier action of its command read is answered with that
-	// action's result, kept under that action's digest and not its own
-	// (`action_digest`). Unset where the grid keeps none: an action that
-	// failed, and one that did not run.
+	// Kept is where the grid's cache kept the result the action was
+	// answered with, when it was answered, by which what it left is read
+	// there for as long as the cache keeps it. It differs from
+	// `action_digest` where the result was read of another instance the
+	// build reads, and where an action found by what an earlier action of
+	// its command read is answered with that action's result, kept under
+	// that action's digest. Unset where the grid kept none: where the
+	// command, run for this build, exited other than 0, and where the grid
+	// did not answer. It is set wherever the command exited 0, whatever
+	// the action's outcome (an output missing, a test that failed).
 	Kept          *KeptResult `protobuf:"bytes,16,opt,name=kept,proto3" json:"kept,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

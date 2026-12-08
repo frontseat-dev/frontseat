@@ -134,6 +134,11 @@ func TestAFreshActionIsRunWhateverTheGridKept(t *testing.T) {
 	if asked := looked[len(lookedBefore):]; len(asked) != 0 {
 		t.Errorf("for a fresh action the grid's cache was asked of %v, want of nothing", asked)
 	}
+	// What it ran is kept under the daemon's own instance, not the one
+	// that kept it before.
+	if want := (exec.Kept{Instance: "frontseat/p", Action: got.Action}); got.Kept == nil || *got.Kept != want {
+		t.Errorf("a fresh action is kept as %v, want %v", got.Kept, want)
+	}
 }
 
 // Fresh is no part of what an action is: run fresh, and then not, it is

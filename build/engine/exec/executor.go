@@ -262,10 +262,11 @@ type Result struct {
 	// everything that decides its answer. Two actions with one digest are
 	// the same action.
 	Action Digest
-	// Kept is where the grid's cache keeps the result the action was
-	// answered with; nil where it keeps none, as for an action that
-	// failed. An observed action found by what an earlier action of its
-	// command read is kept under that action's digest, not Action.
+	// Kept is where the grid's cache kept the result the action was
+	// answered with; nil where it kept none, as for a command that ran
+	// and exited other than 0. A result read of another instance is kept
+	// there, and an observed action found by what an earlier action of
+	// its command read is kept under that action's digest, not Action.
 	Kept *Kept
 	// Observation is what the worker saw an observed action touch of
 	// what was staged for it, as the record it kept with the answer says;
