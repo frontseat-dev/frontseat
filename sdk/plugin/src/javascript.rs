@@ -454,7 +454,17 @@ pub fn runs_installed(
             kind: kind.into(),
             manifest,
             always_arranged: true,
-            input_sets: vec![source()],
+            // Declared where an action reads it, and nowhere else.
+            input_sets: actions
+                .iter()
+                .any(|action| {
+                    action.inputs.iter().any(|input| {
+                        matches!(&input.kind, Some(crate::wire::input::Kind::InputSet(name)) if name == SOURCE)
+                    })
+                })
+                .then(source)
+                .into_iter()
+                .collect(),
             actions,
             ..Default::default()
         }],
@@ -477,7 +487,7 @@ pub fn runs_installed(
 pub const SOURCE: &str = "javascript-source";
 
 /// The input set [`SOURCE`] names, which a project of a package declares
-/// ([`runs_installed`] does).
+/// where an action of it reads it ([`runs_installed`] does).
 #[must_use]
 pub fn source() -> crate::InputSet {
     crate::InputSet {
@@ -499,13 +509,11 @@ pub fn observed(
     command: crate::Command,
     package: &Package,
 ) -> crate::Action {
-    crate::Action::new(name, command)
-        .tool("node")
-        .inputs([
-            crate::Input::whole_repository(),
-            crate::Input::set(SOURCE),
-            package.installed(),
-        ])
+    crate::Action::new(name, command).tool("node").inputs([
+        crate::Input::whole_repository(),
+        crate::Input::set(SOURCE),
+        package.installed(),
+    ])
 }
 
 /// The evaluation of a package by a JavaScript tool its installation

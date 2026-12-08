@@ -86,8 +86,12 @@ func asTest(action *pluginv1.Action, report string) *pluginv1.Action {
 func installedFixture(name, kind string, source, absent, malformed files, reads []conformance.Observation, actions ...*pluginv1.Action) conformance.Fixture {
 	context := installedContext()
 	var names []string
+	var sets []*pluginv1.InputSet
 	for _, action := range actions {
 		names = append(names, action.GetName())
+		if sets == nil && slices.ContainsFunc(action.GetInputs(), func(input *pluginv1.Input) bool { return input.GetInputSet() == javascriptSource.GetName() }) {
+			sets = []*pluginv1.InputSet{javascriptSource}
+		}
 	}
 	return conformance.Fixture{
 		Name: name, ABI: 35, Description: &pluginv1.DescribeResponse{Name: name, Interests: []string{"**/package.json", "!**/node_modules/**", "!**/testdata/**"}},
@@ -96,7 +100,7 @@ func installedFixture(name, kind string, source, absent, malformed files, reads 
 		Projects: []*pluginv1.Project{{Root: "app", Name: "web", Kind: kind, Manifest: "app/package.json", AlwaysArranged: true,
 			Requires:  []*pluginv1.Requirement{{Coordinate: installed, Origin: &pluginv1.Origin{Path: "app/package.json", Line: 1}}},
 			Actions:   actions,
-			InputSets: []*pluginv1.InputSet{javascriptSource},
+			InputSets: sets,
 		}},
 		Reads:   reads,
 		Arrange: &pluginv1.ArrangeRequest{Context: context, Root: "app", Actions: names, Handed: []*pluginv1.Handoff{{Coordinate: installed, Into: "."}}}, Files: []*pluginv1.File{},
