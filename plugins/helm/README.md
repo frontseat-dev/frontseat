@@ -34,8 +34,10 @@ that file alone, by `lint/<name>` and `template/<name>`, named for what
 comes before `-values.yaml`. A chart that has one is not checked bare,
 as chart-testing does not; one that has none is checked bare, by `lint`
 and `template`. A file whose name before `-values.yaml` is empty, `.`
-or `..`, or holds anything but letters, digits and `. _ ~ + -`, could
-name no action and is refused (`invalid-ci-values-name`).
+or `..`, or holds anything but letters, digits and `. _ ~ + @ -`,
+could name no action and is refused (`invalid-ci-values-name`), where
+chart-testing would take it. Each check reads the one values file of
+`ci/` it is given, so a change to one checks again with that file alone.
 
 `helm lint` is a check: each error and warning it prints (`--strict`
 fails on a warning) is a finding (`helm/lint`). Helm names a template by
