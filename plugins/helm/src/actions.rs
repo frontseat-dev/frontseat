@@ -118,18 +118,40 @@ pub(crate) fn of(chart: &Chart, destination: &str, stamp_app: bool) -> Result<Ve
         ));
     }
     // helm lint passes or fails on what it finds, warnings too (--strict),
-    // and what it found is read from what it printed (linted).
-    let lint = Action::new(LINT, Command::new(["helm", "lint", "--strict", "."]))
-        .tool("helm")
-        .inputs(inputs.clone())
-        .check();
-    // helm template renders the chart as an install would, with no
-    // cluster, and fails where it cannot: a check that writes nothing.
-    let template = Action::new(TEMPLATE, Command::new(["helm", "template", "."]))
-        .tool("helm")
-        .inputs(inputs.clone())
-        .check();
-    actions.extend([lint, template]);
+    // and what it found is read from what it printed (linted). helm
+    // template renders the chart as an install would, with no cluster,
+    // and fails where it cannot: a check that writes nothing. Each runs
+    // once with each values file of the chart's ci/, as chart-testing
+    // lints and installs it (`ct lint`, `ct install`), and bare where
+    // there is none, as chart-testing does.
+    let checks = |name: &str, values: &[&str]| {
+        [
+            (LINT, &["lint", "--strict"][..]),
+            (TEMPLATE, &["template"][..]),
+        ]
+        .map(|(kind, words)| {
+            let mut argv = vec!["helm"];
+            argv.extend(words);
+            argv.extend(values);
+            argv.push(".");
+            let named = if name.is_empty() {
+                kind.to_string()
+            } else {
+                format!("{kind}/{name}")
+            };
+            Action::new(named, Command::new(argv))
+                .tool("helm")
+                .inputs(inputs.clone())
+                .check()
+        })
+    };
+    if chart.ci.is_empty() {
+        actions.extend(checks("", &[]));
+    }
+    for name in &chart.ci {
+        let file = format!("ci/{name}-values.yaml");
+        actions.extend(checks(name, &["--values", &file]));
+    }
     if !destination.is_empty() {
         let name = &chart.name;
         if name.starts_with(['-', '.'])
@@ -308,6 +330,7 @@ mod report_tests {
                 version: String::new(),
             }],
             fetched: None,
+            ci: Vec::new(),
         }
     }
 

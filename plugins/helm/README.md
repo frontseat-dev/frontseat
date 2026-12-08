@@ -24,6 +24,18 @@ helm = "4.3.1"
 |---|---|---|---|
 | `lint` | check | `helm lint --strict .` | the chart's files, and what it depends on |
 | `template` | check | `helm template .` | the same |
+| `lint/<name>` | check | `helm lint --strict --values ci/<name>-values.yaml .` | the same |
+| `template/<name>` | check | `helm template --values ci/<name>-values.yaml .` | the same |
+
+A chart is checked with the values files of its `ci/`, as chart-testing
+(`ct lint`, `ct install`) finds them: each file `ci/*-values.yaml`, and
+nothing beneath `ci/`'s own directories, is linted and rendered with
+that file alone, by `lint/<name>` and `template/<name>`, named for what
+comes before `-values.yaml`. A chart that has one is not checked bare,
+as chart-testing does not; one that has none is checked bare, by `lint`
+and `template`. A file whose name before `-values.yaml` is empty, `.`
+or `..`, or holds anything but letters, digits and `. _ ~ + -`, could
+name no action and is refused (`invalid-ci-values-name`).
 
 `helm lint` is a check: each error and warning it prints (`--strict`
 fails on a warning) is a finding (`helm/lint`). Helm names a template by
