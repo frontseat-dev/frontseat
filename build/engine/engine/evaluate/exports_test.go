@@ -191,23 +191,12 @@ func TestWhatIsLeftOutOfAGroupIsLeftOutHoweverItsDirectoryIsSpelled(t *testing.T
 // that it is not run again for what a Plan added. The control is a file
 // no action leaves, given.
 func TestTheWholeRepositoryLeavesOutWhatEveryPlanLeaves(t *testing.T) {
-	report := &pluginv1.ResultSource{Source: &pluginv1.ResultSource_File{File: "report.xml"}}
 	asRun := map[model.Label][]string{}
-	out, fake, _ := evaluated(t, func(asked *pluginv1.PlanRequest) *pluginv1.PlanResponse {
-		if asked.GetRoot() == "app" {
-			return compiles(asked)
-		}
-		test := &pluginv1.Action{
-			Name: "test", Command: &pluginv1.Command{Arguments: []string{"dotnet", "test"}},
-			Inputs: []*pluginv1.Input{whole()},
-			Kind:   &pluginv1.Action_Test{Test: &pluginv1.Test{Report: &pluginv1.TestReport{Source: report}}},
-		}
-		return &pluginv1.PlanResponse{Actions: []*pluginv1.Action{
-			exportsOf("compile", exportedPath("site", "site/dist/"), &pluginv1.Output{Path: "gen/"}),
-			exportsOf("package", exportedWithin("bundle", "pkg"), &pluginv1.Output{Path: "pkg/"}),
-			test,
-		}}
-	}, dotnet("app", "App", true), dotnet("lib", "Lib", true))
+	out, fake, _ := evaluated(t, libPlans(
+		exportsOf("compile", exportedPath("site", "site/dist/"), &pluginv1.Output{Path: "gen/"}),
+		exportsOf("package", exportedWithin("bundle", "pkg"), &pluginv1.Output{Path: "pkg/"}),
+		reportedTest(whole()),
+	), dotnet("app", "App", true), dotnet("lib", "Lib", true))
 	grid := &leaving{left: map[model.Label]Evaluated{label("app", "evaluate"): evaluatedOf("{}"), label("lib", "evaluate"): evaluatedOf("{}")}}
 	err := planned(t.Context(), nil, nil, fake, &out, func(ctx context.Context, actions []plan.Action) map[model.Label]Evaluated {
 		for _, each := range actions {
@@ -242,6 +231,23 @@ func TestTheWholeRepositoryLeavesOutWhatEveryPlanLeaves(t *testing.T) {
 	}
 }
 
+// libPlans plans app as it compiles and lib as the actions given.
+func libPlans(actions ...*pluginv1.Action) func(*pluginv1.PlanRequest) *pluginv1.PlanResponse {
+	return func(asked *pluginv1.PlanRequest) *pluginv1.PlanResponse {
+		if asked.GetRoot() == "app" {
+			return compiles(asked)
+		}
+		return &pluginv1.PlanResponse{Actions: actions}
+	}
+}
+
+// reportedTest is lib's test, given inputs, its runner reporting in
+// report.xml.
+func reportedTest(inputs ...*pluginv1.Input) *pluginv1.Action {
+	return &pluginv1.Action{Name: "test", Command: &pluginv1.Command{Arguments: []string{"dotnet", "test"}}, Inputs: inputs,
+		Kind: &pluginv1.Action_Test{Test: &pluginv1.Test{Report: &pluginv1.TestReport{Source: &pluginv1.ResultSource{Source: &pluginv1.ResultSource_File{File: "report.xml"}}}}}}
+}
+
 // An action given the whole repository is given nothing of the checkout
 // where an action leaves by any other pattern of it either: a package's
 // own files, which it reads to accept what is generated into it, hold no
@@ -250,14 +256,10 @@ func TestTheWholeRepositoryLeavesOutWhatEveryPlanLeaves(t *testing.T) {
 // whole repository, which reads the checkout's copy as its tool would.
 func TestAnActionGivenTheWholeRepositoryIsGivenNothingAnActionLeavesByAnyOtherPattern(t *testing.T) {
 	read := func(inputs ...*pluginv1.Input) []plan.Action {
-		out, fake, _ := evaluated(t, func(asked *pluginv1.PlanRequest) *pluginv1.PlanResponse {
-			if asked.GetRoot() == "app" {
-				return compiles(asked)
-			}
-			test := &pluginv1.Action{Name: "test", Command: &pluginv1.Command{Arguments: []string{"dotnet", "test"}}, Inputs: inputs,
-				Kind: &pluginv1.Action_Test{Test: &pluginv1.Test{Report: &pluginv1.TestReport{Source: &pluginv1.ResultSource{Source: &pluginv1.ResultSource_File{File: "report.xml"}}}}}}
-			return &pluginv1.PlanResponse{Actions: []*pluginv1.Action{exportsOf("compile", exportedPath("site", "site/dist/"), &pluginv1.Output{Path: "gen/"}), test}}
-		}, dotnet("app", "App", true), dotnet("lib", "Lib", true))
+		out, fake, _ := evaluated(t, libPlans(
+			exportsOf("compile", exportedPath("site", "site/dist/"), &pluginv1.Output{Path: "gen/"}),
+			reportedTest(inputs...),
+		), dotnet("app", "App", true), dotnet("lib", "Lib", true))
 		grid := &leaving{left: map[model.Label]Evaluated{label("app", "evaluate"): evaluatedOf("{}"), label("lib", "evaluate"): evaluatedOf("{}")}}
 		if err := planned(t.Context(), nil, nil, fake, &out, grid.run); err != nil {
 			t.Fatalf("not planned: %v", err)
