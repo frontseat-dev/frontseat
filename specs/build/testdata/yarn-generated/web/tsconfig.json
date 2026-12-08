@@ -1,0 +1,13 @@
+{
+  // The workspace's packages are compiled together, from the root, as
+  // a Yarn workspace's types are checked: a package's sources import
+  // what Buf generates into it.
+  "compilerOptions": {
+    "outDir": "dist",
+    "rootDir": ".",
+    "strict": true,
+    "target": "es2022",
+    "module": "preserve"
+  },
+  "include": ["packages/*/src"]
+}

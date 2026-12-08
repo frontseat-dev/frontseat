@@ -1841,6 +1841,23 @@ func (spec *scenario) generatedElsewhere() *Workspace {
 	return &Workspace{scenario: spec, at: buildtest.Mounted(t, dir, module), directory: dir}
 }
 
+// generatedTypeScript is testdata/yarn-generated, byte for byte, pinned
+// as this repository is and with protoc-gen-es beside: a Buf workspace
+// in the Component api whose template buf.gen.web.yaml generates
+// TypeScript into web/packages/api/src/gen, a package of the Yarn
+// workspace web, the Component that says api generates it, whose
+// tsconfig.json at its root includes packages/*/src. No generated file
+// is in its checkout.
+func (spec *scenario) generatedTypeScript() *Workspace {
+	spec.Helper()
+	directory := spec.TB.TempDir()
+	testpins.Own(spec.TB, directory)
+	testpins.ProtocGenEs(spec.TB, directory)
+	spec.copied(filepath.Join("testdata", "yarn-generated"), directory)
+	at := buildtest.MountedWith(spec.TB, directory, buildtest.Options{Plugins: spec.plugins("buf", "typescript")})
+	return &Workspace{scenario: spec, directory: directory, at: at}
+}
+
 // breakGeneratorChecksum changes only the official generator's locked hashes.
 // Parsing the section avoids corrupting Buf or Go and proves this new backend
 // is held to its lock by the worker's own mise installation.

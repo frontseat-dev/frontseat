@@ -1,0 +1,1 @@
+plugins: {buf: {}, yarn: {}, typescript: {}, backstage: {}}
