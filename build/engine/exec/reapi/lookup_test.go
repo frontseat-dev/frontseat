@@ -34,6 +34,21 @@ func served(t *testing.T, grid *reapitest.Keeping) func(instance string, reads .
 	}
 }
 
+// A result says the instance it is kept under: one a daemon read is kept
+// under the instance that kept it, by the action's own digest. The
+// control is one the daemon ran, kept under its own instance.
+func TestAResultReadOfAnotherInstanceSaysItIsKeptThere(t *testing.T) {
+	dial := served(t, &reapitest.Keeping{})
+	ran := executed(t, dial("frontseat/b"), anAction(t))
+	if want := (exec.Kept{Instance: "frontseat/b", Action: ran.Action}); ran.Kept == nil || *ran.Kept != want {
+		t.Errorf("the control, run under frontseat/b: kept %v, want %v", ran.Kept, want)
+	}
+	read := executed(t, dial("frontseat/p", "frontseat/b"), anAction(t))
+	if want := (exec.Kept{Instance: "frontseat/b", Action: ran.Action}); !read.Cached || read.Kept == nil || *read.Kept != want {
+		t.Errorf("read of frontseat/b by a daemon of frontseat/p: cached %v, kept %v; want %v", read.Cached, read.Kept, want)
+	}
+}
+
 // anAction is one action, the same each time it is made.
 func anAction(t *testing.T) exec.Action {
 	return exec.Action{Label: "//test:compile", Root: t.TempDir(), Inputs: []string{"."}, Arguments: []string{"tool"}}

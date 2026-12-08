@@ -225,6 +225,13 @@ func (d Digest) Valid() bool {
 	return true
 }
 
+// Kept is where the grid's cache keeps a result: the instance and the
+// digest of the action it is kept under.
+type Kept struct {
+	Instance string
+	Action   Digest
+}
+
 // Result is what an action did.
 type Result struct {
 	// ExitCode is the command's exit code.
@@ -255,6 +262,11 @@ type Result struct {
 	// everything that decides its answer. Two actions with one digest are
 	// the same action.
 	Action Digest
+	// Kept is where the grid's cache keeps the result the action was
+	// answered with; nil where it keeps none, as for an action that
+	// failed. An observed action found by what an earlier action of its
+	// command read is kept under that action's digest, not Action.
+	Kept *Kept
 	// Observation is what the worker saw an observed action touch of
 	// what was staged for it, as the record it kept with the answer says;
 	// nil for an action that is not observed, and where the answer holds

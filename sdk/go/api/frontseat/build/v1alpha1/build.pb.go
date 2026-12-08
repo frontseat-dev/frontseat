@@ -287,7 +287,7 @@ func (x Rewrite_Kind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use Rewrite_Kind.Descriptor instead.
 func (Rewrite_Kind) EnumDescriptor() ([]byte, []int) {
-	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{4, 0}
+	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{5, 0}
 }
 
 // Build is one build of targets: what `frontseat build` starts.
@@ -668,7 +668,14 @@ type ActionResult struct {
 	Diagnostics []*v1alpha1.Diagnostic `protobuf:"bytes,14,rep,name=diagnostics,proto3" json:"diagnostics,omitempty"`
 	// Rewrites are the changes to source a check proposed, and whether the
 	// build wrote them.
-	Rewrites      []*Rewrite `protobuf:"bytes,15,rep,name=rewrites,proto3" json:"rewrites,omitempty"`
+	Rewrites []*Rewrite `protobuf:"bytes,15,rep,name=rewrites,proto3" json:"rewrites,omitempty"`
+	// Kept is where the grid's cache keeps the result the action was
+	// answered with, by which what it left is read there. An action found
+	// by what an earlier action of its command read is answered with that
+	// action's result, kept under that action's digest and not its own
+	// (`action_digest`). Unset where the grid keeps none: an action that
+	// failed, and one that did not run.
+	Kept          *KeptResult `protobuf:"bytes,16,opt,name=kept,proto3" json:"kept,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -808,6 +815,68 @@ func (x *ActionResult) GetRewrites() []*Rewrite {
 	return nil
 }
 
+func (x *ActionResult) GetKept() *KeptResult {
+	if x != nil {
+		return x.Kept
+	}
+	return nil
+}
+
+// KeptResult is where the grid's cache keeps an action's result.
+type KeptResult struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Instance is the grid's instance it is kept under.
+	Instance string `protobuf:"bytes,1,opt,name=instance,proto3" json:"instance,omitempty"`
+	// `action_digest` is the digest of the action it is kept under.
+	ActionDigest  *Digest `protobuf:"bytes,2,opt,name=action_digest,json=actionDigest,proto3" json:"action_digest,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *KeptResult) Reset() {
+	*x = KeptResult{}
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *KeptResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*KeptResult) ProtoMessage() {}
+
+func (x *KeptResult) ProtoReflect() protoreflect.Message {
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use KeptResult.ProtoReflect.Descriptor instead.
+func (*KeptResult) Descriptor() ([]byte, []int) {
+	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *KeptResult) GetInstance() string {
+	if x != nil {
+		return x.Instance
+	}
+	return ""
+}
+
+func (x *KeptResult) GetActionDigest() *Digest {
+	if x != nil {
+		return x.ActionDigest
+	}
+	return nil
+}
+
 // Rewrite is a change to one source file a fix made, as a build records
 // it: the content by digest, and whether the build wrote it to the
 // daemon's checkout, which it does only over the content the build read.
@@ -831,7 +900,7 @@ type Rewrite struct {
 
 func (x *Rewrite) Reset() {
 	*x = Rewrite{}
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[4]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -843,7 +912,7 @@ func (x *Rewrite) String() string {
 func (*Rewrite) ProtoMessage() {}
 
 func (x *Rewrite) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[4]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -856,7 +925,7 @@ func (x *Rewrite) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Rewrite.ProtoReflect.Descriptor instead.
 func (*Rewrite) Descriptor() ([]byte, []int) {
-	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{4}
+	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *Rewrite) GetLocation() *v1alpha1.SourceLocation {
@@ -940,7 +1009,7 @@ type CreateBuildRequest struct {
 
 func (x *CreateBuildRequest) Reset() {
 	*x = CreateBuildRequest{}
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[5]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -952,7 +1021,7 @@ func (x *CreateBuildRequest) String() string {
 func (*CreateBuildRequest) ProtoMessage() {}
 
 func (x *CreateBuildRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[5]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -965,7 +1034,7 @@ func (x *CreateBuildRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateBuildRequest.ProtoReflect.Descriptor instead.
 func (*CreateBuildRequest) Descriptor() ([]byte, []int) {
-	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{5}
+	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *CreateBuildRequest) GetTargets() []string {
@@ -1021,7 +1090,7 @@ type CreateBuildResponse struct {
 
 func (x *CreateBuildResponse) Reset() {
 	*x = CreateBuildResponse{}
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[6]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1033,7 +1102,7 @@ func (x *CreateBuildResponse) String() string {
 func (*CreateBuildResponse) ProtoMessage() {}
 
 func (x *CreateBuildResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[6]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1046,7 +1115,7 @@ func (x *CreateBuildResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateBuildResponse.ProtoReflect.Descriptor instead.
 func (*CreateBuildResponse) Descriptor() ([]byte, []int) {
-	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{6}
+	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *CreateBuildResponse) GetBuild() *Build {
@@ -1067,7 +1136,7 @@ type DescribeBuildRequest struct {
 
 func (x *DescribeBuildRequest) Reset() {
 	*x = DescribeBuildRequest{}
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[7]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1079,7 +1148,7 @@ func (x *DescribeBuildRequest) String() string {
 func (*DescribeBuildRequest) ProtoMessage() {}
 
 func (x *DescribeBuildRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[7]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1092,7 +1161,7 @@ func (x *DescribeBuildRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DescribeBuildRequest.ProtoReflect.Descriptor instead.
 func (*DescribeBuildRequest) Descriptor() ([]byte, []int) {
-	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{7}
+	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *DescribeBuildRequest) GetBuildId() string {
@@ -1113,7 +1182,7 @@ type DescribeBuildResponse struct {
 
 func (x *DescribeBuildResponse) Reset() {
 	*x = DescribeBuildResponse{}
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[8]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1125,7 +1194,7 @@ func (x *DescribeBuildResponse) String() string {
 func (*DescribeBuildResponse) ProtoMessage() {}
 
 func (x *DescribeBuildResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[8]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1138,7 +1207,7 @@ func (x *DescribeBuildResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DescribeBuildResponse.ProtoReflect.Descriptor instead.
 func (*DescribeBuildResponse) Descriptor() ([]byte, []int) {
-	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{8}
+	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *DescribeBuildResponse) GetBuild() *Build {
@@ -1163,7 +1232,7 @@ type ListBuildsRequest struct {
 
 func (x *ListBuildsRequest) Reset() {
 	*x = ListBuildsRequest{}
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[9]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1175,7 +1244,7 @@ func (x *ListBuildsRequest) String() string {
 func (*ListBuildsRequest) ProtoMessage() {}
 
 func (x *ListBuildsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[9]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1188,7 +1257,7 @@ func (x *ListBuildsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListBuildsRequest.ProtoReflect.Descriptor instead.
 func (*ListBuildsRequest) Descriptor() ([]byte, []int) {
-	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{9}
+	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *ListBuildsRequest) GetPageSize() int32 {
@@ -1218,7 +1287,7 @@ type ListBuildsResponse struct {
 
 func (x *ListBuildsResponse) Reset() {
 	*x = ListBuildsResponse{}
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[10]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1230,7 +1299,7 @@ func (x *ListBuildsResponse) String() string {
 func (*ListBuildsResponse) ProtoMessage() {}
 
 func (x *ListBuildsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[10]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1243,7 +1312,7 @@ func (x *ListBuildsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListBuildsResponse.ProtoReflect.Descriptor instead.
 func (*ListBuildsResponse) Descriptor() ([]byte, []int) {
-	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{10}
+	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *ListBuildsResponse) GetBuilds() []*Build {
@@ -1271,7 +1340,7 @@ type CancelBuildRequest struct {
 
 func (x *CancelBuildRequest) Reset() {
 	*x = CancelBuildRequest{}
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[11]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1283,7 +1352,7 @@ func (x *CancelBuildRequest) String() string {
 func (*CancelBuildRequest) ProtoMessage() {}
 
 func (x *CancelBuildRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[11]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1296,7 +1365,7 @@ func (x *CancelBuildRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelBuildRequest.ProtoReflect.Descriptor instead.
 func (*CancelBuildRequest) Descriptor() ([]byte, []int) {
-	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{11}
+	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *CancelBuildRequest) GetBuildId() string {
@@ -1317,7 +1386,7 @@ type CancelBuildResponse struct {
 
 func (x *CancelBuildResponse) Reset() {
 	*x = CancelBuildResponse{}
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[12]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1329,7 +1398,7 @@ func (x *CancelBuildResponse) String() string {
 func (*CancelBuildResponse) ProtoMessage() {}
 
 func (x *CancelBuildResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[12]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1342,7 +1411,7 @@ func (x *CancelBuildResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelBuildResponse.ProtoReflect.Descriptor instead.
 func (*CancelBuildResponse) Descriptor() ([]byte, []int) {
-	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{12}
+	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *CancelBuildResponse) GetBuild() *Build {
@@ -1363,7 +1432,7 @@ type WaitBuildRequest struct {
 
 func (x *WaitBuildRequest) Reset() {
 	*x = WaitBuildRequest{}
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[13]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1375,7 +1444,7 @@ func (x *WaitBuildRequest) String() string {
 func (*WaitBuildRequest) ProtoMessage() {}
 
 func (x *WaitBuildRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[13]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1388,7 +1457,7 @@ func (x *WaitBuildRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WaitBuildRequest.ProtoReflect.Descriptor instead.
 func (*WaitBuildRequest) Descriptor() ([]byte, []int) {
-	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{13}
+	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *WaitBuildRequest) GetBuildId() string {
@@ -1409,7 +1478,7 @@ type WaitBuildResponse struct {
 
 func (x *WaitBuildResponse) Reset() {
 	*x = WaitBuildResponse{}
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[14]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1421,7 +1490,7 @@ func (x *WaitBuildResponse) String() string {
 func (*WaitBuildResponse) ProtoMessage() {}
 
 func (x *WaitBuildResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[14]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1434,7 +1503,7 @@ func (x *WaitBuildResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WaitBuildResponse.ProtoReflect.Descriptor instead.
 func (*WaitBuildResponse) Descriptor() ([]byte, []int) {
-	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{14}
+	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *WaitBuildResponse) GetBuild() *Build {
@@ -1457,7 +1526,7 @@ type StreamBuildEventsRequest struct {
 
 func (x *StreamBuildEventsRequest) Reset() {
 	*x = StreamBuildEventsRequest{}
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[15]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1469,7 +1538,7 @@ func (x *StreamBuildEventsRequest) String() string {
 func (*StreamBuildEventsRequest) ProtoMessage() {}
 
 func (x *StreamBuildEventsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[15]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1482,7 +1551,7 @@ func (x *StreamBuildEventsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StreamBuildEventsRequest.ProtoReflect.Descriptor instead.
 func (*StreamBuildEventsRequest) Descriptor() ([]byte, []int) {
-	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{15}
+	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *StreamBuildEventsRequest) GetBuildId() string {
@@ -1510,7 +1579,7 @@ type StreamBuildEventsResponse struct {
 
 func (x *StreamBuildEventsResponse) Reset() {
 	*x = StreamBuildEventsResponse{}
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[16]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1522,7 +1591,7 @@ func (x *StreamBuildEventsResponse) String() string {
 func (*StreamBuildEventsResponse) ProtoMessage() {}
 
 func (x *StreamBuildEventsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[16]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1535,7 +1604,7 @@ func (x *StreamBuildEventsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StreamBuildEventsResponse.ProtoReflect.Descriptor instead.
 func (*StreamBuildEventsResponse) Descriptor() ([]byte, []int) {
-	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{16}
+	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *StreamBuildEventsResponse) GetEvents() []*BuildEvent {
@@ -1562,7 +1631,7 @@ type ListBuildActionsRequest struct {
 
 func (x *ListBuildActionsRequest) Reset() {
 	*x = ListBuildActionsRequest{}
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[17]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1574,7 +1643,7 @@ func (x *ListBuildActionsRequest) String() string {
 func (*ListBuildActionsRequest) ProtoMessage() {}
 
 func (x *ListBuildActionsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[17]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1587,7 +1656,7 @@ func (x *ListBuildActionsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListBuildActionsRequest.ProtoReflect.Descriptor instead.
 func (*ListBuildActionsRequest) Descriptor() ([]byte, []int) {
-	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{17}
+	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *ListBuildActionsRequest) GetBuildId() string {
@@ -1624,7 +1693,7 @@ type ListBuildActionsResponse struct {
 
 func (x *ListBuildActionsResponse) Reset() {
 	*x = ListBuildActionsResponse{}
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[18]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1636,7 +1705,7 @@ func (x *ListBuildActionsResponse) String() string {
 func (*ListBuildActionsResponse) ProtoMessage() {}
 
 func (x *ListBuildActionsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[18]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1649,7 +1718,7 @@ func (x *ListBuildActionsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListBuildActionsResponse.ProtoReflect.Descriptor instead.
 func (*ListBuildActionsResponse) Descriptor() ([]byte, []int) {
-	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{18}
+	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *ListBuildActionsResponse) GetActions() []*ActionResult {
@@ -1679,7 +1748,7 @@ type StreamBuildLogsRequest struct {
 
 func (x *StreamBuildLogsRequest) Reset() {
 	*x = StreamBuildLogsRequest{}
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[19]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1691,7 +1760,7 @@ func (x *StreamBuildLogsRequest) String() string {
 func (*StreamBuildLogsRequest) ProtoMessage() {}
 
 func (x *StreamBuildLogsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[19]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1704,7 +1773,7 @@ func (x *StreamBuildLogsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StreamBuildLogsRequest.ProtoReflect.Descriptor instead.
 func (*StreamBuildLogsRequest) Descriptor() ([]byte, []int) {
-	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{19}
+	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *StreamBuildLogsRequest) GetBuildId() string {
@@ -1732,7 +1801,7 @@ type StreamBuildLogsResponse struct {
 
 func (x *StreamBuildLogsResponse) Reset() {
 	*x = StreamBuildLogsResponse{}
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[20]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1744,7 +1813,7 @@ func (x *StreamBuildLogsResponse) String() string {
 func (*StreamBuildLogsResponse) ProtoMessage() {}
 
 func (x *StreamBuildLogsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[20]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1757,7 +1826,7 @@ func (x *StreamBuildLogsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StreamBuildLogsResponse.ProtoReflect.Descriptor instead.
 func (*StreamBuildLogsResponse) Descriptor() ([]byte, []int) {
-	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{20}
+	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *StreamBuildLogsResponse) GetLines() []*v1alpha1.LogLine {
@@ -1788,7 +1857,7 @@ type SourceChanged struct {
 
 func (x *SourceChanged) Reset() {
 	*x = SourceChanged{}
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[21]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1800,7 +1869,7 @@ func (x *SourceChanged) String() string {
 func (*SourceChanged) ProtoMessage() {}
 
 func (x *SourceChanged) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[21]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1813,7 +1882,7 @@ func (x *SourceChanged) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SourceChanged.ProtoReflect.Descriptor instead.
 func (*SourceChanged) Descriptor() ([]byte, []int) {
-	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{21}
+	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *SourceChanged) GetBuildId() string {
@@ -1841,7 +1910,7 @@ type WaitSourceChangedRequest struct {
 
 func (x *WaitSourceChangedRequest) Reset() {
 	*x = WaitSourceChangedRequest{}
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[22]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1853,7 +1922,7 @@ func (x *WaitSourceChangedRequest) String() string {
 func (*WaitSourceChangedRequest) ProtoMessage() {}
 
 func (x *WaitSourceChangedRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[22]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1866,7 +1935,7 @@ func (x *WaitSourceChangedRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WaitSourceChangedRequest.ProtoReflect.Descriptor instead.
 func (*WaitSourceChangedRequest) Descriptor() ([]byte, []int) {
-	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{22}
+	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *WaitSourceChangedRequest) GetBuildId() string {
@@ -1887,7 +1956,7 @@ type WaitSourceChangedResponse struct {
 
 func (x *WaitSourceChangedResponse) Reset() {
 	*x = WaitSourceChangedResponse{}
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[23]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1899,7 +1968,7 @@ func (x *WaitSourceChangedResponse) String() string {
 func (*WaitSourceChangedResponse) ProtoMessage() {}
 
 func (x *WaitSourceChangedResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[23]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1912,7 +1981,7 @@ func (x *WaitSourceChangedResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WaitSourceChangedResponse.ProtoReflect.Descriptor instead.
 func (*WaitSourceChangedResponse) Descriptor() ([]byte, []int) {
-	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{23}
+	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *WaitSourceChangedResponse) GetSourceChanged() *SourceChanged {
@@ -1948,7 +2017,7 @@ type BuildEvent struct {
 
 func (x *BuildEvent) Reset() {
 	*x = BuildEvent{}
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[24]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1960,7 +2029,7 @@ func (x *BuildEvent) String() string {
 func (*BuildEvent) ProtoMessage() {}
 
 func (x *BuildEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[24]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1973,7 +2042,7 @@ func (x *BuildEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BuildEvent.ProtoReflect.Descriptor instead.
 func (*BuildEvent) Descriptor() ([]byte, []int) {
-	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{24}
+	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *BuildEvent) GetSequence() int64 {
@@ -2124,7 +2193,7 @@ type BuildEvent_StageChanged struct {
 
 func (x *BuildEvent_StageChanged) Reset() {
 	*x = BuildEvent_StageChanged{}
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[25]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2136,7 +2205,7 @@ func (x *BuildEvent_StageChanged) String() string {
 func (*BuildEvent_StageChanged) ProtoMessage() {}
 
 func (x *BuildEvent_StageChanged) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[25]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2149,7 +2218,7 @@ func (x *BuildEvent_StageChanged) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BuildEvent_StageChanged.ProtoReflect.Descriptor instead.
 func (*BuildEvent_StageChanged) Descriptor() ([]byte, []int) {
-	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{24, 0}
+	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{25, 0}
 }
 
 func (x *BuildEvent_StageChanged) GetStage() Build_Stage {
@@ -2173,7 +2242,7 @@ type BuildEvent_Planned struct {
 
 func (x *BuildEvent_Planned) Reset() {
 	*x = BuildEvent_Planned{}
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[26]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2185,7 +2254,7 @@ func (x *BuildEvent_Planned) String() string {
 func (*BuildEvent_Planned) ProtoMessage() {}
 
 func (x *BuildEvent_Planned) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[26]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2198,7 +2267,7 @@ func (x *BuildEvent_Planned) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BuildEvent_Planned.ProtoReflect.Descriptor instead.
 func (*BuildEvent_Planned) Descriptor() ([]byte, []int) {
-	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{24, 1}
+	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{25, 1}
 }
 
 func (x *BuildEvent_Planned) GetActions() []*BuildEvent_PlannedAction {
@@ -2232,7 +2301,7 @@ type BuildEvent_PlannedAction struct {
 
 func (x *BuildEvent_PlannedAction) Reset() {
 	*x = BuildEvent_PlannedAction{}
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[27]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2244,7 +2313,7 @@ func (x *BuildEvent_PlannedAction) String() string {
 func (*BuildEvent_PlannedAction) ProtoMessage() {}
 
 func (x *BuildEvent_PlannedAction) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[27]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2257,7 +2326,7 @@ func (x *BuildEvent_PlannedAction) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BuildEvent_PlannedAction.ProtoReflect.Descriptor instead.
 func (*BuildEvent_PlannedAction) Descriptor() ([]byte, []int) {
-	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{24, 2}
+	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{25, 2}
 }
 
 func (x *BuildEvent_PlannedAction) GetLabel() string {
@@ -2300,7 +2369,7 @@ type BuildEvent_ActionStarted struct {
 
 func (x *BuildEvent_ActionStarted) Reset() {
 	*x = BuildEvent_ActionStarted{}
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[28]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2312,7 +2381,7 @@ func (x *BuildEvent_ActionStarted) String() string {
 func (*BuildEvent_ActionStarted) ProtoMessage() {}
 
 func (x *BuildEvent_ActionStarted) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[28]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2325,7 +2394,7 @@ func (x *BuildEvent_ActionStarted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BuildEvent_ActionStarted.ProtoReflect.Descriptor instead.
 func (*BuildEvent_ActionStarted) Descriptor() ([]byte, []int) {
-	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{24, 3}
+	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{25, 3}
 }
 
 func (x *BuildEvent_ActionStarted) GetLabel() string {
@@ -2346,7 +2415,7 @@ type BuildEvent_ActionFinished struct {
 
 func (x *BuildEvent_ActionFinished) Reset() {
 	*x = BuildEvent_ActionFinished{}
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[29]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2358,7 +2427,7 @@ func (x *BuildEvent_ActionFinished) String() string {
 func (*BuildEvent_ActionFinished) ProtoMessage() {}
 
 func (x *BuildEvent_ActionFinished) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[29]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2371,7 +2440,7 @@ func (x *BuildEvent_ActionFinished) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BuildEvent_ActionFinished.ProtoReflect.Descriptor instead.
 func (*BuildEvent_ActionFinished) Descriptor() ([]byte, []int) {
-	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{24, 4}
+	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{25, 4}
 }
 
 func (x *BuildEvent_ActionFinished) GetResult() *ActionResult {
@@ -2394,7 +2463,7 @@ type BuildEvent_Patched struct {
 
 func (x *BuildEvent_Patched) Reset() {
 	*x = BuildEvent_Patched{}
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[30]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2406,7 +2475,7 @@ func (x *BuildEvent_Patched) String() string {
 func (*BuildEvent_Patched) ProtoMessage() {}
 
 func (x *BuildEvent_Patched) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[30]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2419,7 +2488,7 @@ func (x *BuildEvent_Patched) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BuildEvent_Patched.ProtoReflect.Descriptor instead.
 func (*BuildEvent_Patched) Descriptor() ([]byte, []int) {
-	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{24, 5}
+	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{25, 5}
 }
 
 func (x *BuildEvent_Patched) GetRepository() string {
@@ -2455,7 +2524,7 @@ type BuildEvent_StartedOver struct {
 
 func (x *BuildEvent_StartedOver) Reset() {
 	*x = BuildEvent_StartedOver{}
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[31]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2467,7 +2536,7 @@ func (x *BuildEvent_StartedOver) String() string {
 func (*BuildEvent_StartedOver) ProtoMessage() {}
 
 func (x *BuildEvent_StartedOver) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[31]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2480,7 +2549,7 @@ func (x *BuildEvent_StartedOver) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BuildEvent_StartedOver.ProtoReflect.Descriptor instead.
 func (*BuildEvent_StartedOver) Descriptor() ([]byte, []int) {
-	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{24, 6}
+	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{25, 6}
 }
 
 func (x *BuildEvent_StartedOver) GetLabel() string {
@@ -2508,7 +2577,7 @@ type BuildEvent_Finished struct {
 
 func (x *BuildEvent_Finished) Reset() {
 	*x = BuildEvent_Finished{}
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[32]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2520,7 +2589,7 @@ func (x *BuildEvent_Finished) String() string {
 func (*BuildEvent_Finished) ProtoMessage() {}
 
 func (x *BuildEvent_Finished) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[32]
+	mi := &file_frontseat_build_v1alpha1_build_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2533,7 +2602,7 @@ func (x *BuildEvent_Finished) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BuildEvent_Finished.ProtoReflect.Descriptor instead.
 func (*BuildEvent_Finished) Descriptor() ([]byte, []int) {
-	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{24, 7}
+	return file_frontseat_build_v1alpha1_build_proto_rawDescGZIP(), []int{25, 7}
 }
 
 func (x *BuildEvent_Finished) GetBuild() *Build {
@@ -2587,7 +2656,7 @@ const file_frontseat_build_v1alpha1_build_proto_rawDesc = "" +
 	"\x10actions_executed\x18\x01 \x01(\x05B\x04\xe2A\x01\x03R\x0factionsExecuted\x12@\n" +
 	"\vworker_time\x18\x02 \x01(\v2\x19.google.protobuf.DurationB\x04\xe2A\x01\x03R\n" +
 	"workerTime\x12<\n" +
-	"\twall_time\x18\x03 \x01(\v2\x19.google.protobuf.DurationB\x04\xe2A\x01\x03R\bwallTime\"\xf7\x06\n" +
+	"\twall_time\x18\x03 \x01(\v2\x19.google.protobuf.DurationB\x04\xe2A\x01\x03R\bwallTime\"\xb7\a\n" +
 	"\fActionResult\x12\x1a\n" +
 	"\x05label\x18\x01 \x01(\tB\x04\xe2A\x01\x03R\x05label\x12@\n" +
 	"\x06entity\x18\x02 \x01(\v2\".frontseat.type.v1alpha1.EntityRefB\x04\xe2A\x01\x03R\x06entity\x12\x18\n" +
@@ -2608,7 +2677,12 @@ const file_frontseat_build_v1alpha1_build_proto_rawDesc = "" +
 	"\x06stdout\x18\f \x01(\v2 .frontseat.build.v1alpha1.DigestB\x04\xe2A\x01\x03R\x06stdout\x12>\n" +
 	"\x06stderr\x18\r \x01(\v2 .frontseat.build.v1alpha1.DigestB\x04\xe2A\x01\x03R\x06stderr\x12K\n" +
 	"\vdiagnostics\x18\x0e \x03(\v2#.frontseat.type.v1alpha1.DiagnosticB\x04\xe2A\x01\x03R\vdiagnostics\x12C\n" +
-	"\brewrites\x18\x0f \x03(\v2!.frontseat.build.v1alpha1.RewriteB\x04\xe2A\x01\x03R\brewrites\"\x8f\x03\n" +
+	"\brewrites\x18\x0f \x03(\v2!.frontseat.build.v1alpha1.RewriteB\x04\xe2A\x01\x03R\brewrites\x12>\n" +
+	"\x04kept\x18\x10 \x01(\v2$.frontseat.build.v1alpha1.KeptResultB\x04\xe2A\x01\x03R\x04kept\"{\n" +
+	"\n" +
+	"KeptResult\x12 \n" +
+	"\binstance\x18\x01 \x01(\tB\x04\xe2A\x01\x03R\binstance\x12K\n" +
+	"\raction_digest\x18\x02 \x01(\v2 .frontseat.build.v1alpha1.DigestB\x04\xe2A\x01\x03R\factionDigest\"\x8f\x03\n" +
 	"\aRewrite\x12I\n" +
 	"\blocation\x18\x01 \x01(\v2'.frontseat.type.v1alpha1.SourceLocationB\x04\xe2A\x01\x03R\blocation\x12@\n" +
 	"\x04kind\x18\x02 \x01(\x0e2&.frontseat.build.v1alpha1.Rewrite.KindB\x04\xe2A\x01\x03R\x04kind\x12@\n" +
@@ -2748,7 +2822,7 @@ func file_frontseat_build_v1alpha1_build_proto_rawDescGZIP() []byte {
 }
 
 var file_frontseat_build_v1alpha1_build_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_frontseat_build_v1alpha1_build_proto_msgTypes = make([]protoimpl.MessageInfo, 33)
+var file_frontseat_build_v1alpha1_build_proto_msgTypes = make([]protoimpl.MessageInfo, 34)
 var file_frontseat_build_v1alpha1_build_proto_goTypes = []any{
 	(ExitCode)(0),                     // 0: frontseat.build.v1alpha1.ExitCode
 	(Build_State)(0),                  // 1: frontseat.build.v1alpha1.Build.State
@@ -2758,118 +2832,121 @@ var file_frontseat_build_v1alpha1_build_proto_goTypes = []any{
 	(*Counts)(nil),                    // 5: frontseat.build.v1alpha1.Counts
 	(*Cost)(nil),                      // 6: frontseat.build.v1alpha1.Cost
 	(*ActionResult)(nil),              // 7: frontseat.build.v1alpha1.ActionResult
-	(*Rewrite)(nil),                   // 8: frontseat.build.v1alpha1.Rewrite
-	(*CreateBuildRequest)(nil),        // 9: frontseat.build.v1alpha1.CreateBuildRequest
-	(*CreateBuildResponse)(nil),       // 10: frontseat.build.v1alpha1.CreateBuildResponse
-	(*DescribeBuildRequest)(nil),      // 11: frontseat.build.v1alpha1.DescribeBuildRequest
-	(*DescribeBuildResponse)(nil),     // 12: frontseat.build.v1alpha1.DescribeBuildResponse
-	(*ListBuildsRequest)(nil),         // 13: frontseat.build.v1alpha1.ListBuildsRequest
-	(*ListBuildsResponse)(nil),        // 14: frontseat.build.v1alpha1.ListBuildsResponse
-	(*CancelBuildRequest)(nil),        // 15: frontseat.build.v1alpha1.CancelBuildRequest
-	(*CancelBuildResponse)(nil),       // 16: frontseat.build.v1alpha1.CancelBuildResponse
-	(*WaitBuildRequest)(nil),          // 17: frontseat.build.v1alpha1.WaitBuildRequest
-	(*WaitBuildResponse)(nil),         // 18: frontseat.build.v1alpha1.WaitBuildResponse
-	(*StreamBuildEventsRequest)(nil),  // 19: frontseat.build.v1alpha1.StreamBuildEventsRequest
-	(*StreamBuildEventsResponse)(nil), // 20: frontseat.build.v1alpha1.StreamBuildEventsResponse
-	(*ListBuildActionsRequest)(nil),   // 21: frontseat.build.v1alpha1.ListBuildActionsRequest
-	(*ListBuildActionsResponse)(nil),  // 22: frontseat.build.v1alpha1.ListBuildActionsResponse
-	(*StreamBuildLogsRequest)(nil),    // 23: frontseat.build.v1alpha1.StreamBuildLogsRequest
-	(*StreamBuildLogsResponse)(nil),   // 24: frontseat.build.v1alpha1.StreamBuildLogsResponse
-	(*SourceChanged)(nil),             // 25: frontseat.build.v1alpha1.SourceChanged
-	(*WaitSourceChangedRequest)(nil),  // 26: frontseat.build.v1alpha1.WaitSourceChangedRequest
-	(*WaitSourceChangedResponse)(nil), // 27: frontseat.build.v1alpha1.WaitSourceChangedResponse
-	(*BuildEvent)(nil),                // 28: frontseat.build.v1alpha1.BuildEvent
-	(*BuildEvent_StageChanged)(nil),   // 29: frontseat.build.v1alpha1.BuildEvent.StageChanged
-	(*BuildEvent_Planned)(nil),        // 30: frontseat.build.v1alpha1.BuildEvent.Planned
-	(*BuildEvent_PlannedAction)(nil),  // 31: frontseat.build.v1alpha1.BuildEvent.PlannedAction
-	(*BuildEvent_ActionStarted)(nil),  // 32: frontseat.build.v1alpha1.BuildEvent.ActionStarted
-	(*BuildEvent_ActionFinished)(nil), // 33: frontseat.build.v1alpha1.BuildEvent.ActionFinished
-	(*BuildEvent_Patched)(nil),        // 34: frontseat.build.v1alpha1.BuildEvent.Patched
-	(*BuildEvent_StartedOver)(nil),    // 35: frontseat.build.v1alpha1.BuildEvent.StartedOver
-	(*BuildEvent_Finished)(nil),       // 36: frontseat.build.v1alpha1.BuildEvent.Finished
-	(*v1alpha1.Diagnostic)(nil),       // 37: frontseat.type.v1alpha1.Diagnostic
-	(*timestamppb.Timestamp)(nil),     // 38: google.protobuf.Timestamp
-	(v1alpha1.Profile)(0),             // 39: frontseat.type.v1alpha1.Profile
-	(*durationpb.Duration)(nil),       // 40: google.protobuf.Duration
-	(*v1alpha1.EntityRef)(nil),        // 41: frontseat.type.v1alpha1.EntityRef
-	(Outcome)(0),                      // 42: frontseat.build.v1alpha1.Outcome
-	(Provenance)(0),                   // 43: frontseat.build.v1alpha1.Provenance
-	(*Digest)(nil),                    // 44: frontseat.build.v1alpha1.Digest
-	(*v1alpha1.SourceLocation)(nil),   // 45: frontseat.type.v1alpha1.SourceLocation
-	(*v1alpha1.LogLine)(nil),          // 46: frontseat.type.v1alpha1.LogLine
+	(*KeptResult)(nil),                // 8: frontseat.build.v1alpha1.KeptResult
+	(*Rewrite)(nil),                   // 9: frontseat.build.v1alpha1.Rewrite
+	(*CreateBuildRequest)(nil),        // 10: frontseat.build.v1alpha1.CreateBuildRequest
+	(*CreateBuildResponse)(nil),       // 11: frontseat.build.v1alpha1.CreateBuildResponse
+	(*DescribeBuildRequest)(nil),      // 12: frontseat.build.v1alpha1.DescribeBuildRequest
+	(*DescribeBuildResponse)(nil),     // 13: frontseat.build.v1alpha1.DescribeBuildResponse
+	(*ListBuildsRequest)(nil),         // 14: frontseat.build.v1alpha1.ListBuildsRequest
+	(*ListBuildsResponse)(nil),        // 15: frontseat.build.v1alpha1.ListBuildsResponse
+	(*CancelBuildRequest)(nil),        // 16: frontseat.build.v1alpha1.CancelBuildRequest
+	(*CancelBuildResponse)(nil),       // 17: frontseat.build.v1alpha1.CancelBuildResponse
+	(*WaitBuildRequest)(nil),          // 18: frontseat.build.v1alpha1.WaitBuildRequest
+	(*WaitBuildResponse)(nil),         // 19: frontseat.build.v1alpha1.WaitBuildResponse
+	(*StreamBuildEventsRequest)(nil),  // 20: frontseat.build.v1alpha1.StreamBuildEventsRequest
+	(*StreamBuildEventsResponse)(nil), // 21: frontseat.build.v1alpha1.StreamBuildEventsResponse
+	(*ListBuildActionsRequest)(nil),   // 22: frontseat.build.v1alpha1.ListBuildActionsRequest
+	(*ListBuildActionsResponse)(nil),  // 23: frontseat.build.v1alpha1.ListBuildActionsResponse
+	(*StreamBuildLogsRequest)(nil),    // 24: frontseat.build.v1alpha1.StreamBuildLogsRequest
+	(*StreamBuildLogsResponse)(nil),   // 25: frontseat.build.v1alpha1.StreamBuildLogsResponse
+	(*SourceChanged)(nil),             // 26: frontseat.build.v1alpha1.SourceChanged
+	(*WaitSourceChangedRequest)(nil),  // 27: frontseat.build.v1alpha1.WaitSourceChangedRequest
+	(*WaitSourceChangedResponse)(nil), // 28: frontseat.build.v1alpha1.WaitSourceChangedResponse
+	(*BuildEvent)(nil),                // 29: frontseat.build.v1alpha1.BuildEvent
+	(*BuildEvent_StageChanged)(nil),   // 30: frontseat.build.v1alpha1.BuildEvent.StageChanged
+	(*BuildEvent_Planned)(nil),        // 31: frontseat.build.v1alpha1.BuildEvent.Planned
+	(*BuildEvent_PlannedAction)(nil),  // 32: frontseat.build.v1alpha1.BuildEvent.PlannedAction
+	(*BuildEvent_ActionStarted)(nil),  // 33: frontseat.build.v1alpha1.BuildEvent.ActionStarted
+	(*BuildEvent_ActionFinished)(nil), // 34: frontseat.build.v1alpha1.BuildEvent.ActionFinished
+	(*BuildEvent_Patched)(nil),        // 35: frontseat.build.v1alpha1.BuildEvent.Patched
+	(*BuildEvent_StartedOver)(nil),    // 36: frontseat.build.v1alpha1.BuildEvent.StartedOver
+	(*BuildEvent_Finished)(nil),       // 37: frontseat.build.v1alpha1.BuildEvent.Finished
+	(*v1alpha1.Diagnostic)(nil),       // 38: frontseat.type.v1alpha1.Diagnostic
+	(*timestamppb.Timestamp)(nil),     // 39: google.protobuf.Timestamp
+	(v1alpha1.Profile)(0),             // 40: frontseat.type.v1alpha1.Profile
+	(*durationpb.Duration)(nil),       // 41: google.protobuf.Duration
+	(*v1alpha1.EntityRef)(nil),        // 42: frontseat.type.v1alpha1.EntityRef
+	(Outcome)(0),                      // 43: frontseat.build.v1alpha1.Outcome
+	(Provenance)(0),                   // 44: frontseat.build.v1alpha1.Provenance
+	(*Digest)(nil),                    // 45: frontseat.build.v1alpha1.Digest
+	(*v1alpha1.SourceLocation)(nil),   // 46: frontseat.type.v1alpha1.SourceLocation
+	(*v1alpha1.LogLine)(nil),          // 47: frontseat.type.v1alpha1.LogLine
 }
 var file_frontseat_build_v1alpha1_build_proto_depIdxs = []int32{
 	1,  // 0: frontseat.build.v1alpha1.Build.state:type_name -> frontseat.build.v1alpha1.Build.State
 	2,  // 1: frontseat.build.v1alpha1.Build.stage:type_name -> frontseat.build.v1alpha1.Build.Stage
 	0,  // 2: frontseat.build.v1alpha1.Build.exit_code:type_name -> frontseat.build.v1alpha1.ExitCode
-	37, // 3: frontseat.build.v1alpha1.Build.diagnostics:type_name -> frontseat.type.v1alpha1.Diagnostic
-	38, // 4: frontseat.build.v1alpha1.Build.create_time:type_name -> google.protobuf.Timestamp
-	38, // 5: frontseat.build.v1alpha1.Build.end_time:type_name -> google.protobuf.Timestamp
+	38, // 3: frontseat.build.v1alpha1.Build.diagnostics:type_name -> frontseat.type.v1alpha1.Diagnostic
+	39, // 4: frontseat.build.v1alpha1.Build.create_time:type_name -> google.protobuf.Timestamp
+	39, // 5: frontseat.build.v1alpha1.Build.end_time:type_name -> google.protobuf.Timestamp
 	5,  // 6: frontseat.build.v1alpha1.Build.counts:type_name -> frontseat.build.v1alpha1.Counts
 	6,  // 7: frontseat.build.v1alpha1.Build.cost:type_name -> frontseat.build.v1alpha1.Cost
-	39, // 8: frontseat.build.v1alpha1.Build.profile:type_name -> frontseat.type.v1alpha1.Profile
-	40, // 9: frontseat.build.v1alpha1.Cost.worker_time:type_name -> google.protobuf.Duration
-	40, // 10: frontseat.build.v1alpha1.Cost.wall_time:type_name -> google.protobuf.Duration
-	41, // 11: frontseat.build.v1alpha1.ActionResult.entity:type_name -> frontseat.type.v1alpha1.EntityRef
-	42, // 12: frontseat.build.v1alpha1.ActionResult.outcome:type_name -> frontseat.build.v1alpha1.Outcome
-	43, // 13: frontseat.build.v1alpha1.ActionResult.provenance:type_name -> frontseat.build.v1alpha1.Provenance
-	44, // 14: frontseat.build.v1alpha1.ActionResult.action_digest:type_name -> frontseat.build.v1alpha1.Digest
-	38, // 15: frontseat.build.v1alpha1.ActionResult.start_time:type_name -> google.protobuf.Timestamp
-	40, // 16: frontseat.build.v1alpha1.ActionResult.duration:type_name -> google.protobuf.Duration
-	40, // 17: frontseat.build.v1alpha1.ActionResult.worker_time:type_name -> google.protobuf.Duration
-	44, // 18: frontseat.build.v1alpha1.ActionResult.stdout:type_name -> frontseat.build.v1alpha1.Digest
-	44, // 19: frontseat.build.v1alpha1.ActionResult.stderr:type_name -> frontseat.build.v1alpha1.Digest
-	37, // 20: frontseat.build.v1alpha1.ActionResult.diagnostics:type_name -> frontseat.type.v1alpha1.Diagnostic
-	8,  // 21: frontseat.build.v1alpha1.ActionResult.rewrites:type_name -> frontseat.build.v1alpha1.Rewrite
-	45, // 22: frontseat.build.v1alpha1.Rewrite.location:type_name -> frontseat.type.v1alpha1.SourceLocation
-	3,  // 23: frontseat.build.v1alpha1.Rewrite.kind:type_name -> frontseat.build.v1alpha1.Rewrite.Kind
-	44, // 24: frontseat.build.v1alpha1.Rewrite.content:type_name -> frontseat.build.v1alpha1.Digest
-	39, // 25: frontseat.build.v1alpha1.CreateBuildRequest.profile:type_name -> frontseat.type.v1alpha1.Profile
-	4,  // 26: frontseat.build.v1alpha1.CreateBuildResponse.build:type_name -> frontseat.build.v1alpha1.Build
-	4,  // 27: frontseat.build.v1alpha1.DescribeBuildResponse.build:type_name -> frontseat.build.v1alpha1.Build
-	4,  // 28: frontseat.build.v1alpha1.ListBuildsResponse.builds:type_name -> frontseat.build.v1alpha1.Build
-	4,  // 29: frontseat.build.v1alpha1.CancelBuildResponse.build:type_name -> frontseat.build.v1alpha1.Build
-	4,  // 30: frontseat.build.v1alpha1.WaitBuildResponse.build:type_name -> frontseat.build.v1alpha1.Build
-	28, // 31: frontseat.build.v1alpha1.StreamBuildEventsResponse.events:type_name -> frontseat.build.v1alpha1.BuildEvent
-	7,  // 32: frontseat.build.v1alpha1.ListBuildActionsResponse.actions:type_name -> frontseat.build.v1alpha1.ActionResult
-	46, // 33: frontseat.build.v1alpha1.StreamBuildLogsResponse.lines:type_name -> frontseat.type.v1alpha1.LogLine
-	25, // 34: frontseat.build.v1alpha1.WaitSourceChangedResponse.source_changed:type_name -> frontseat.build.v1alpha1.SourceChanged
-	38, // 35: frontseat.build.v1alpha1.BuildEvent.time:type_name -> google.protobuf.Timestamp
-	29, // 36: frontseat.build.v1alpha1.BuildEvent.stage_changed:type_name -> frontseat.build.v1alpha1.BuildEvent.StageChanged
-	30, // 37: frontseat.build.v1alpha1.BuildEvent.planned:type_name -> frontseat.build.v1alpha1.BuildEvent.Planned
-	32, // 38: frontseat.build.v1alpha1.BuildEvent.action_started:type_name -> frontseat.build.v1alpha1.BuildEvent.ActionStarted
-	33, // 39: frontseat.build.v1alpha1.BuildEvent.action_finished:type_name -> frontseat.build.v1alpha1.BuildEvent.ActionFinished
-	34, // 40: frontseat.build.v1alpha1.BuildEvent.patched:type_name -> frontseat.build.v1alpha1.BuildEvent.Patched
-	36, // 41: frontseat.build.v1alpha1.BuildEvent.finished:type_name -> frontseat.build.v1alpha1.BuildEvent.Finished
-	35, // 42: frontseat.build.v1alpha1.BuildEvent.started_over:type_name -> frontseat.build.v1alpha1.BuildEvent.StartedOver
-	2,  // 43: frontseat.build.v1alpha1.BuildEvent.StageChanged.stage:type_name -> frontseat.build.v1alpha1.Build.Stage
-	31, // 44: frontseat.build.v1alpha1.BuildEvent.Planned.actions:type_name -> frontseat.build.v1alpha1.BuildEvent.PlannedAction
-	41, // 45: frontseat.build.v1alpha1.BuildEvent.PlannedAction.entity:type_name -> frontseat.type.v1alpha1.EntityRef
-	7,  // 46: frontseat.build.v1alpha1.BuildEvent.ActionFinished.result:type_name -> frontseat.build.v1alpha1.ActionResult
-	4,  // 47: frontseat.build.v1alpha1.BuildEvent.Finished.build:type_name -> frontseat.build.v1alpha1.Build
-	9,  // 48: frontseat.build.v1alpha1.BuildService.CreateBuild:input_type -> frontseat.build.v1alpha1.CreateBuildRequest
-	11, // 49: frontseat.build.v1alpha1.BuildService.DescribeBuild:input_type -> frontseat.build.v1alpha1.DescribeBuildRequest
-	13, // 50: frontseat.build.v1alpha1.BuildService.ListBuilds:input_type -> frontseat.build.v1alpha1.ListBuildsRequest
-	15, // 51: frontseat.build.v1alpha1.BuildService.CancelBuild:input_type -> frontseat.build.v1alpha1.CancelBuildRequest
-	17, // 52: frontseat.build.v1alpha1.BuildService.WaitBuild:input_type -> frontseat.build.v1alpha1.WaitBuildRequest
-	19, // 53: frontseat.build.v1alpha1.BuildService.StreamBuildEvents:input_type -> frontseat.build.v1alpha1.StreamBuildEventsRequest
-	21, // 54: frontseat.build.v1alpha1.BuildService.ListBuildActions:input_type -> frontseat.build.v1alpha1.ListBuildActionsRequest
-	23, // 55: frontseat.build.v1alpha1.BuildService.StreamBuildLogs:input_type -> frontseat.build.v1alpha1.StreamBuildLogsRequest
-	26, // 56: frontseat.build.v1alpha1.BuildService.WaitSourceChanged:input_type -> frontseat.build.v1alpha1.WaitSourceChangedRequest
-	10, // 57: frontseat.build.v1alpha1.BuildService.CreateBuild:output_type -> frontseat.build.v1alpha1.CreateBuildResponse
-	12, // 58: frontseat.build.v1alpha1.BuildService.DescribeBuild:output_type -> frontseat.build.v1alpha1.DescribeBuildResponse
-	14, // 59: frontseat.build.v1alpha1.BuildService.ListBuilds:output_type -> frontseat.build.v1alpha1.ListBuildsResponse
-	16, // 60: frontseat.build.v1alpha1.BuildService.CancelBuild:output_type -> frontseat.build.v1alpha1.CancelBuildResponse
-	18, // 61: frontseat.build.v1alpha1.BuildService.WaitBuild:output_type -> frontseat.build.v1alpha1.WaitBuildResponse
-	20, // 62: frontseat.build.v1alpha1.BuildService.StreamBuildEvents:output_type -> frontseat.build.v1alpha1.StreamBuildEventsResponse
-	22, // 63: frontseat.build.v1alpha1.BuildService.ListBuildActions:output_type -> frontseat.build.v1alpha1.ListBuildActionsResponse
-	24, // 64: frontseat.build.v1alpha1.BuildService.StreamBuildLogs:output_type -> frontseat.build.v1alpha1.StreamBuildLogsResponse
-	27, // 65: frontseat.build.v1alpha1.BuildService.WaitSourceChanged:output_type -> frontseat.build.v1alpha1.WaitSourceChangedResponse
-	57, // [57:66] is the sub-list for method output_type
-	48, // [48:57] is the sub-list for method input_type
-	48, // [48:48] is the sub-list for extension type_name
-	48, // [48:48] is the sub-list for extension extendee
-	0,  // [0:48] is the sub-list for field type_name
+	40, // 8: frontseat.build.v1alpha1.Build.profile:type_name -> frontseat.type.v1alpha1.Profile
+	41, // 9: frontseat.build.v1alpha1.Cost.worker_time:type_name -> google.protobuf.Duration
+	41, // 10: frontseat.build.v1alpha1.Cost.wall_time:type_name -> google.protobuf.Duration
+	42, // 11: frontseat.build.v1alpha1.ActionResult.entity:type_name -> frontseat.type.v1alpha1.EntityRef
+	43, // 12: frontseat.build.v1alpha1.ActionResult.outcome:type_name -> frontseat.build.v1alpha1.Outcome
+	44, // 13: frontseat.build.v1alpha1.ActionResult.provenance:type_name -> frontseat.build.v1alpha1.Provenance
+	45, // 14: frontseat.build.v1alpha1.ActionResult.action_digest:type_name -> frontseat.build.v1alpha1.Digest
+	39, // 15: frontseat.build.v1alpha1.ActionResult.start_time:type_name -> google.protobuf.Timestamp
+	41, // 16: frontseat.build.v1alpha1.ActionResult.duration:type_name -> google.protobuf.Duration
+	41, // 17: frontseat.build.v1alpha1.ActionResult.worker_time:type_name -> google.protobuf.Duration
+	45, // 18: frontseat.build.v1alpha1.ActionResult.stdout:type_name -> frontseat.build.v1alpha1.Digest
+	45, // 19: frontseat.build.v1alpha1.ActionResult.stderr:type_name -> frontseat.build.v1alpha1.Digest
+	38, // 20: frontseat.build.v1alpha1.ActionResult.diagnostics:type_name -> frontseat.type.v1alpha1.Diagnostic
+	9,  // 21: frontseat.build.v1alpha1.ActionResult.rewrites:type_name -> frontseat.build.v1alpha1.Rewrite
+	8,  // 22: frontseat.build.v1alpha1.ActionResult.kept:type_name -> frontseat.build.v1alpha1.KeptResult
+	45, // 23: frontseat.build.v1alpha1.KeptResult.action_digest:type_name -> frontseat.build.v1alpha1.Digest
+	46, // 24: frontseat.build.v1alpha1.Rewrite.location:type_name -> frontseat.type.v1alpha1.SourceLocation
+	3,  // 25: frontseat.build.v1alpha1.Rewrite.kind:type_name -> frontseat.build.v1alpha1.Rewrite.Kind
+	45, // 26: frontseat.build.v1alpha1.Rewrite.content:type_name -> frontseat.build.v1alpha1.Digest
+	40, // 27: frontseat.build.v1alpha1.CreateBuildRequest.profile:type_name -> frontseat.type.v1alpha1.Profile
+	4,  // 28: frontseat.build.v1alpha1.CreateBuildResponse.build:type_name -> frontseat.build.v1alpha1.Build
+	4,  // 29: frontseat.build.v1alpha1.DescribeBuildResponse.build:type_name -> frontseat.build.v1alpha1.Build
+	4,  // 30: frontseat.build.v1alpha1.ListBuildsResponse.builds:type_name -> frontseat.build.v1alpha1.Build
+	4,  // 31: frontseat.build.v1alpha1.CancelBuildResponse.build:type_name -> frontseat.build.v1alpha1.Build
+	4,  // 32: frontseat.build.v1alpha1.WaitBuildResponse.build:type_name -> frontseat.build.v1alpha1.Build
+	29, // 33: frontseat.build.v1alpha1.StreamBuildEventsResponse.events:type_name -> frontseat.build.v1alpha1.BuildEvent
+	7,  // 34: frontseat.build.v1alpha1.ListBuildActionsResponse.actions:type_name -> frontseat.build.v1alpha1.ActionResult
+	47, // 35: frontseat.build.v1alpha1.StreamBuildLogsResponse.lines:type_name -> frontseat.type.v1alpha1.LogLine
+	26, // 36: frontseat.build.v1alpha1.WaitSourceChangedResponse.source_changed:type_name -> frontseat.build.v1alpha1.SourceChanged
+	39, // 37: frontseat.build.v1alpha1.BuildEvent.time:type_name -> google.protobuf.Timestamp
+	30, // 38: frontseat.build.v1alpha1.BuildEvent.stage_changed:type_name -> frontseat.build.v1alpha1.BuildEvent.StageChanged
+	31, // 39: frontseat.build.v1alpha1.BuildEvent.planned:type_name -> frontseat.build.v1alpha1.BuildEvent.Planned
+	33, // 40: frontseat.build.v1alpha1.BuildEvent.action_started:type_name -> frontseat.build.v1alpha1.BuildEvent.ActionStarted
+	34, // 41: frontseat.build.v1alpha1.BuildEvent.action_finished:type_name -> frontseat.build.v1alpha1.BuildEvent.ActionFinished
+	35, // 42: frontseat.build.v1alpha1.BuildEvent.patched:type_name -> frontseat.build.v1alpha1.BuildEvent.Patched
+	37, // 43: frontseat.build.v1alpha1.BuildEvent.finished:type_name -> frontseat.build.v1alpha1.BuildEvent.Finished
+	36, // 44: frontseat.build.v1alpha1.BuildEvent.started_over:type_name -> frontseat.build.v1alpha1.BuildEvent.StartedOver
+	2,  // 45: frontseat.build.v1alpha1.BuildEvent.StageChanged.stage:type_name -> frontseat.build.v1alpha1.Build.Stage
+	32, // 46: frontseat.build.v1alpha1.BuildEvent.Planned.actions:type_name -> frontseat.build.v1alpha1.BuildEvent.PlannedAction
+	42, // 47: frontseat.build.v1alpha1.BuildEvent.PlannedAction.entity:type_name -> frontseat.type.v1alpha1.EntityRef
+	7,  // 48: frontseat.build.v1alpha1.BuildEvent.ActionFinished.result:type_name -> frontseat.build.v1alpha1.ActionResult
+	4,  // 49: frontseat.build.v1alpha1.BuildEvent.Finished.build:type_name -> frontseat.build.v1alpha1.Build
+	10, // 50: frontseat.build.v1alpha1.BuildService.CreateBuild:input_type -> frontseat.build.v1alpha1.CreateBuildRequest
+	12, // 51: frontseat.build.v1alpha1.BuildService.DescribeBuild:input_type -> frontseat.build.v1alpha1.DescribeBuildRequest
+	14, // 52: frontseat.build.v1alpha1.BuildService.ListBuilds:input_type -> frontseat.build.v1alpha1.ListBuildsRequest
+	16, // 53: frontseat.build.v1alpha1.BuildService.CancelBuild:input_type -> frontseat.build.v1alpha1.CancelBuildRequest
+	18, // 54: frontseat.build.v1alpha1.BuildService.WaitBuild:input_type -> frontseat.build.v1alpha1.WaitBuildRequest
+	20, // 55: frontseat.build.v1alpha1.BuildService.StreamBuildEvents:input_type -> frontseat.build.v1alpha1.StreamBuildEventsRequest
+	22, // 56: frontseat.build.v1alpha1.BuildService.ListBuildActions:input_type -> frontseat.build.v1alpha1.ListBuildActionsRequest
+	24, // 57: frontseat.build.v1alpha1.BuildService.StreamBuildLogs:input_type -> frontseat.build.v1alpha1.StreamBuildLogsRequest
+	27, // 58: frontseat.build.v1alpha1.BuildService.WaitSourceChanged:input_type -> frontseat.build.v1alpha1.WaitSourceChangedRequest
+	11, // 59: frontseat.build.v1alpha1.BuildService.CreateBuild:output_type -> frontseat.build.v1alpha1.CreateBuildResponse
+	13, // 60: frontseat.build.v1alpha1.BuildService.DescribeBuild:output_type -> frontseat.build.v1alpha1.DescribeBuildResponse
+	15, // 61: frontseat.build.v1alpha1.BuildService.ListBuilds:output_type -> frontseat.build.v1alpha1.ListBuildsResponse
+	17, // 62: frontseat.build.v1alpha1.BuildService.CancelBuild:output_type -> frontseat.build.v1alpha1.CancelBuildResponse
+	19, // 63: frontseat.build.v1alpha1.BuildService.WaitBuild:output_type -> frontseat.build.v1alpha1.WaitBuildResponse
+	21, // 64: frontseat.build.v1alpha1.BuildService.StreamBuildEvents:output_type -> frontseat.build.v1alpha1.StreamBuildEventsResponse
+	23, // 65: frontseat.build.v1alpha1.BuildService.ListBuildActions:output_type -> frontseat.build.v1alpha1.ListBuildActionsResponse
+	25, // 66: frontseat.build.v1alpha1.BuildService.StreamBuildLogs:output_type -> frontseat.build.v1alpha1.StreamBuildLogsResponse
+	28, // 67: frontseat.build.v1alpha1.BuildService.WaitSourceChanged:output_type -> frontseat.build.v1alpha1.WaitSourceChangedResponse
+	59, // [59:68] is the sub-list for method output_type
+	50, // [50:59] is the sub-list for method input_type
+	50, // [50:50] is the sub-list for extension type_name
+	50, // [50:50] is the sub-list for extension extendee
+	0,  // [0:50] is the sub-list for field type_name
 }
 
 func init() { file_frontseat_build_v1alpha1_build_proto_init() }
@@ -2878,7 +2955,7 @@ func file_frontseat_build_v1alpha1_build_proto_init() {
 		return
 	}
 	file_frontseat_build_v1alpha1_types_proto_init()
-	file_frontseat_build_v1alpha1_build_proto_msgTypes[24].OneofWrappers = []any{
+	file_frontseat_build_v1alpha1_build_proto_msgTypes[25].OneofWrappers = []any{
 		(*BuildEvent_StageChanged_)(nil),
 		(*BuildEvent_Planned_)(nil),
 		(*BuildEvent_ActionStarted_)(nil),
@@ -2893,7 +2970,7 @@ func file_frontseat_build_v1alpha1_build_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_frontseat_build_v1alpha1_build_proto_rawDesc), len(file_frontseat_build_v1alpha1_build_proto_rawDesc)),
 			NumEnums:      4,
-			NumMessages:   33,
+			NumMessages:   34,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

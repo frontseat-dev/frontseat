@@ -353,12 +353,22 @@ func (g *Grid) Execute(ctx context.Context, action exec.Action) (result exec.Res
 			// What it ran is kept under its own instance, by its exact key.
 			g.found(action, known{instance: g.client.InstanceName, key: actionEntry.Digest}, done)
 		}
+		// The grid keeps what it ran where it succeeded alone
+		// (Buildbarn's cachingBuildExecutor), under the daemon's own
+		// instance, by its exact key.
+		found = known{instance: g.client.InstanceName, key: actionEntry.Digest}
+		if !cached && done.GetExitCode() != 0 {
+			found = known{}
+		}
 	}
 	span.SetAttributes(attribute.Bool("cached", cached))
 	result = exec.Result{
 		ExitCode: int(done.GetExitCode()),
 		Cached:   cached,
 		Action:   exec.Digest{Hash: actionEntry.Digest.Hash, Size: actionEntry.Digest.Size},
+	}
+	if found.key.Hash != "" {
+		result.Kept = &exec.Kept{Instance: found.instance, Action: exec.Digest{Hash: found.key.Hash, Size: found.key.Size}}
 	}
 	// The worker says when it ran the action and for how long. What a
 	// cache answered with was run for another, at another time.

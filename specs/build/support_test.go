@@ -1290,14 +1290,18 @@ func (b *Build) printed(label string) string {
 }
 
 // left is the file one of the build's actions left whose path ends as
-// said, as the grid holds it.
+// said, as the grid holds it: read of its result where the build says
+// the grid keeps it, which is not the action's own digest where it was
+// found by what an earlier action of its command read.
 func (b *Build) left(label, suffix string) []byte {
 	b.scenario.Helper()
 	conn, err := grpc.NewClient(testgrid.Address(b.scenario.TB), grpc.WithTransportCredentials(insecure.NewCredentials()))
 	b.scenario.Expect(err).NotTo(HaveOccurred())
 	defer conn.Close()
-	digest := b.result(label).GetActionDigest()
-	result, err := repb.NewActionCacheClient(conn).GetActionResult(b.scenario.Context(), &repb.GetActionResultRequest{ActionDigest: &repb.Digest{Hash: digest.GetHash(), SizeBytes: digest.GetSizeBytes()}})
+	kept := b.result(label).GetKept()
+	b.scenario.Expect(kept).NotTo(BeNil(), "the grid keeps no result of %s", label)
+	digest := kept.GetActionDigest()
+	result, err := repb.NewActionCacheClient(conn).GetActionResult(b.scenario.Context(), &repb.GetActionResultRequest{InstanceName: kept.GetInstance(), ActionDigest: &repb.Digest{Hash: digest.GetHash(), SizeBytes: digest.GetSizeBytes()}})
 	b.scenario.Expect(err).NotTo(HaveOccurred())
 	read := func(id *repb.Digest) []byte {
 		stream, err := bytestream.NewByteStreamClient(conn).Read(b.scenario.Context(), &bytestream.ReadRequest{ResourceName: fmt.Sprintf("blobs/%s/%d", id.GetHash(), id.GetSizeBytes())})

@@ -334,6 +334,21 @@ message ActionResult {
   // Rewrites are the changes to source a check proposed, and whether the
   // build wrote them.
   repeated Rewrite rewrites = 15 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Kept is where the grid's cache keeps the result the action was
+  // answered with, by which what it left is read there. An action found
+  // by what an earlier action of its command read is answered with that
+  // action's result, kept under that action's digest and not its own
+  // (`action_digest`). Unset where the grid keeps none: an action that
+  // failed, and one that did not run.
+  KeptResult kept = 16 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// KeptResult is where the grid's cache keeps an action's result.
+message KeptResult {
+  // Instance is the grid's instance it is kept under.
+  string instance = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // `action_digest` is the digest of the action it is kept under.
+  Digest action_digest = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
 // Rewrite is a change to one source file a fix made, as a build records

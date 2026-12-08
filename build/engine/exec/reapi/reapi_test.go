@@ -124,6 +124,9 @@ func TestTheSameActionIsAnsweredFromWhatTheGridKept(t *testing.T) {
 	if string(second.Stdout) != "a\n" {
 		t.Errorf("the kept answer printed %q", second.Stdout)
 	}
+	if first.Kept == nil || second.Kept == nil || *first.Kept != *second.Kept || first.Kept.Action != first.Action {
+		t.Errorf("kept: first %v, second %v; want both kept under the action's own digest %v", first.Kept, second.Kept, first.Action)
+	}
 	t.Logf("executed in %s, answered from the cache in %s", first.Duration.Round(time.Millisecond), second.Duration.Round(time.Millisecond))
 }
 
@@ -136,6 +139,11 @@ func TestAnActionThatFailsIsAResult(t *testing.T) {
 	}
 	if result.ExitCode != 3 || string(result.Stderr) != "broken\n" {
 		t.Errorf("exit %d, stderr %q", result.ExitCode, result.Stderr)
+	}
+	// The grid keeps no result of an action that failed; the control,
+	// one that succeeded, is kept (TestTheSameActionIsAnsweredFromWhatTheGridKept).
+	if result.Kept != nil {
+		t.Errorf("an action that failed says it is kept as %v; the grid keeps none", result.Kept)
 	}
 }
 
