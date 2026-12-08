@@ -37,7 +37,7 @@ func Admit(d Driver, s Sandbox) error {
 	// in: a credential is kept or not whatever else a sandbox reaches.
 	for _, rule := range s.Egress.Rules {
 		if rule.HTTP && len(rule.Requests) > 0 {
-			return fmt.Errorf("%w: the rule for %s names its requests and lets any be asked", ErrInvalid, rule.Host)
+			return fmt.Errorf("%w: a rule names its requests and lets any be asked", ErrInvalid)
 		}
 		if rule.CredentialID != "" && !c.Credentials {
 			return refuse("a credential kept outside its sandboxes")

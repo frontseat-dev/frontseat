@@ -53,7 +53,8 @@ type Pool struct {
 	Count, Egress int
 	// Hosts are what an egress slot reaches, each a name and a port
 	// (EgressHosts), and each asked HTTP alone, any request, as a
-	// registry or a forge is.
+	// registry or a forge is: a host reached otherwise (git over ssh) is
+	// refused by the gateway, and is no host to list here.
 	Hosts []driver.Endpoint
 	// Mounted says what is mounted at a slot's build directory, by an id
 	// the kernel never gives another mount, or that nothing is.

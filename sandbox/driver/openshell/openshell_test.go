@@ -261,7 +261,11 @@ func listening(t *testing.T) (string, func() []string) {
 // slash, as npm's registry names a scoped package (@scope%2fname), which
 // the gateway reads and refuses where a rule does not say so: the
 // control is the same request of a host whose rule says nothing of
-// HTTP, refused, and a path that holds none, asked of both.
+// HTTP, refused, and a path that holds none, asked of both. It is asked
+// in the clear, through the gateway as a proxy: a request over TLS, in a
+// tunnel, which is how npm's registry is asked, reaches only a host whose
+// certificate the sandbox's supervisor trusted as it started, which a
+// test's server is not.
 func TestAHostARuleSaysIsAskedHTTPIsAskedAPathThatHoldsAnEncodedSlash(t *testing.T) {
 	beside(t)
 	d := driven(t)
