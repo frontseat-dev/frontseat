@@ -1,0 +1,7 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata: {name: api}
+spec:
+  type: library
+  lifecycle: production
+  owner: team

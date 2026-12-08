@@ -298,3 +298,29 @@ func TestAComponentCannotSayAGeneratorWritesIntoAnotherComponentsDirectory(t *te
 	workspace.write("lib/catalog-info.yaml", testforge.ConsentingComponent("lib", "    generated:\n      - directory: inner/gen\n        by: component:api\n"))
 	refusedGeneration(spec, workspace, "lib/catalog-info.yaml", "lib/inner/gen", "component:default/inner")
 }
+
+// Generated source dependencies / TypeScript Buf generates into a package of a Yarn workspace is given to the workspace's root, whose configuration includes the package's sources: the root's compile imports the generated message, and the checkout holds no copy of it. The control: the message renamed in the schema, the same compile fails as tsc fails an import of what was not generated.
+func TestTypeScriptGeneratedIntoAPackageOfAYarnWorkspaceIsGivenToTheWorkspacesRoot(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	workspace := spec.generatedTypeScript()
+	// What this run compiles is its own, so that its compiles run.
+	workspace.write("web/packages/api/src/index.ts", workspace.file("web/packages/api/src/index.ts")+"\n// "+nonce(spec))
+	const generate = "//api:buf.generate/web"
+	built := workspace.build(of(typescriptCompile))
+	spec.Expect(built.says()).To(BeEmpty(), built.diagnostics())
+	spec.Expect(built.outcome()).To(Equal("SUCCESS"), "%s\n%s\n%s", built.diagnostics(), built.printed(generate), built.printed(typescriptCompile))
+	spec.Expect(built.actions()).To(ContainElement(generate))
+	spec.Expect(workspace.has("web/packages/api/src/gen")).To(BeFalse())
+
+	// The control: the schema names the message otherwise, and the
+	// compile, given what Buf generates of it now, fails on the import of
+	// the message that is no longer generated.
+	workspace.write("api/hello/v1/hello.proto", strings.Replace(workspace.file("api/hello/v1/hello.proto"), "message Hello", "message Goodbye", 1))
+	renamed := workspace.build(of(typescriptCompile))
+	spec.Expect(renamed.outcome()).To(Equal("BUILD_FAILURE"), renamed.diagnostics())
+	spec.Expect(renamed.outcomeOf(generate)).To(Equal("passed"))
+	spec.Expect(renamed.printed(typescriptCompile)).To(SatisfyAll(ContainSubstring("TS2305"), ContainSubstring("./gen/hello/v1/hello_pb"), ContainSubstring("'Hello'")))
+	spec.Expect(workspace.has("web/packages/api/src/gen")).To(BeFalse())
+}

@@ -1,0 +1,11 @@
+# A pin for tests alone: protoc-gen-es, Buf's generator of TypeScript, its
+# own npm package (@bufbuild/protoc-gen-es) by mise's npm backend, under
+# the name Buf's template runs it by, beside Node, which runs it.
+# mise.lock holds the digest of the lock mise keeps of its packages
+# (.mise/locks), each held to its integrity. Its alias is a table of its
+# own, so that it is added beside a [tool_alias] the pins hold already.
+[tool_alias.protoc-gen-es]
+backend = "npm:@bufbuild/protoc-gen-es"
+
+[tools.protoc-gen-es]
+version = "2.17.0"

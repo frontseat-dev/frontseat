@@ -1,0 +1,11 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata: {name: web}
+spec:
+  type: website
+  lifecycle: production
+  owner: team
+  frontseat:
+    generated:
+      - directory: packages/api/src/gen
+        by: component:api
