@@ -375,7 +375,10 @@ fn repository_project(repository: &Repo) -> Project {
             ]
             .map(Input::source)
             .to_vec(),
-            ..Default::default()
+            // What a generator writes into a package is read as the
+            // package's own source, by the repository's types and by each
+            // package, as the checkout's would be.
+            accepts_generated: true,
         },
         InputSet {
             name: "configuration".into(),
@@ -419,7 +422,7 @@ fn repository_project(repository: &Repo) -> Project {
             ]
             .map(Input::source)
             .to_vec(),
-            ..Default::default()
+            accepts_generated: true,
         });
         provides.push(Provision {
             coordinate: Some(sources(name)),
@@ -586,7 +589,7 @@ fn package_project(
             inputs: ["**", "!node_modules/**", "!dist/**"]
                 .map(Input::source)
                 .to_vec(),
-            ..Default::default()
+            accepts_generated: true,
         }],
         requires,
         provides: vec![Provision {

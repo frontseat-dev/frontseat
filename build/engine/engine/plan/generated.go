@@ -67,9 +67,13 @@ func (a ArtifactInput) Accepts(file string) bool {
 }
 
 // BindGenerated adds inferred producer edges and selective content bindings.
-// A claim binds to the source root that holds it, at it or beneath it (a
-// directory inside a module), never by intersecting arbitrary globs; where
-// several roots hold it, the deepest alone. Overlapping authoritative
+// A claim binds to each source root that holds it, at it or beneath it (a
+// directory inside a module), whose selection accepting generated source
+// may select something of it: a root that holds a nested project leaves
+// it out of what it selects ("!lib/**", as the Go plugin leaves out a
+// nested module), and is not bound, while a TypeScript configuration
+// that includes its workspace's packages is bound with each package.
+// Overlapping authoritative
 // directories are refused before any action runs. A claim no action
 // holds is refused, unless awaiting says the project that holds it is
 // still to be planned: its Plan declares what reads it, and it is bound
@@ -98,39 +102,32 @@ func BindGenerated(actions []Action, generated []GeneratedSource, awaiting func(
 	return Check(actions)
 }
 
-// bindClaim binds a claim into each action that reads the deepest root
-// that holds it (BindGenerated), and says whether any does.
+// bindClaim binds a claim into each action that reads a root that takes
+// it (BindGenerated), and says whether any does.
 func bindClaim(actions []Action, claim GeneratedSource) (bool, error) {
-	// What holds the claim, and how deep: the claim is bound at the
-	// deepest root that holds it, the module it is in, in every
-	// action that reads that root, as Go reads a file in the nearest
-	// module alone. A root equal to the claim's directory is deepest.
-	depth := func(repository, root string, selected []pattern.Selection) (int, string) {
+	// Where a root takes the claim: it holds the claim's directory, and
+	// what it selects, and each selection of it that accepts generated
+	// source, may select something beneath it.
+	takes := func(repository, root string, patterns []string, selected []pattern.Selection) (string, bool) {
 		if repository != claim.Repository || len(selected) == 0 {
-			return -1, ""
+			return "", false
 		}
-		root = path.Clean(root)
-		within, beneath := holds(root, claim.Directory)
-		switch {
-		case !beneath:
-			return -1, ""
-		case root == ".":
-			return 0, within
+		within, beneath := holds(path.Clean(root), claim.Directory)
+		if !beneath {
+			return "", false
 		}
-		return 1 + strings.Count(root, "/"), within
-	}
-	best := -1
-	for i := range actions {
-		for _, group := range actions[i].Sources {
-			if d, _ := depth(actions[i].Repository, group.Directory, group.Generated); d > best {
-				best = d
+		if within == "" {
+			return within, true
+		}
+		if pattern.Excludes(patterns, within) {
+			return "", false
+		}
+		for _, selection := range selected {
+			if !slices.ContainsFunc(selection, func(scope []string) bool { return pattern.Excludes(scope, within) }) {
+				return within, true
 			}
 		}
-		for _, handed := range actions[i].Handed {
-			if d, _ := depth(handed.Repository, handed.Root, handed.Generated); d > best {
-				best = d
-			}
-		}
+		return "", false
 	}
 	bound := false
 	for i := range actions {
@@ -144,8 +141,8 @@ func bindClaim(actions []Action, claim GeneratedSource) (bool, error) {
 			}
 		}
 		for _, group := range action.Sources {
-			d, within := depth(action.Repository, group.Directory, group.Generated)
-			if d < 0 || d != best {
+			within, taken := takes(action.Repository, group.Directory, group.Patterns, group.Generated)
+			if !taken {
 				continue
 			}
 			into, err := filepath.Rel(filepath.FromSlash("/"+action.ProjectRoot), filepath.FromSlash("/"+group.Directory))
@@ -155,7 +152,7 @@ func bindClaim(actions []Action, claim GeneratedSource) (bool, error) {
 			bind(filepath.ToSlash(into), within, group.Patterns, group.Generated)
 		}
 		for _, handed := range action.Handed {
-			if d, within := depth(handed.Repository, handed.Root, handed.Generated); d >= 0 && d == best {
+			if within, taken := takes(handed.Repository, handed.Root, handed.Patterns, handed.Generated); taken {
 				bind(handed.Into, within, handed.Patterns, handed.Generated)
 			}
 		}

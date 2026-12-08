@@ -454,10 +454,33 @@ pub fn runs_installed(
             kind: kind.into(),
             manifest,
             always_arranged: true,
+            input_sets: vec![source()],
             actions,
             ..Default::default()
         }],
         ..Default::default()
+    }
+}
+
+/// The input set every action of a package that runs what its
+/// installation holds reads beside the whole repository: the package's
+/// own files, but its installation, and what a generator writes into it,
+/// which the whole repository never holds. A package's tool reads source
+/// beneath it, its workspace's packages among it (a TypeScript
+/// configuration that includes `packages/*/src`), so what is generated
+/// into a package is given to each package above it too.
+pub const SOURCE: &str = "javascript-source";
+
+/// The input set [`SOURCE`] names, which a project of a package declares
+/// ([`runs_installed`] does).
+#[must_use]
+pub fn source() -> crate::InputSet {
+    crate::InputSet {
+        name: SOURCE.into(),
+        inputs: ["**", "!**/node_modules/**"]
+            .map(crate::Input::source)
+            .to_vec(),
+        accepts_generated: true,
     }
 }
 
@@ -473,7 +496,11 @@ pub fn observed(
 ) -> crate::Action {
     crate::Action::new(name, command)
         .tool("node")
-        .inputs([crate::Input::whole_repository(), package.installed()])
+        .inputs([
+            crate::Input::whole_repository(),
+            crate::Input::set(SOURCE),
+            package.installed(),
+        ])
 }
 
 /// The evaluation of a package by a JavaScript tool its installation
@@ -500,7 +527,11 @@ pub fn evaluation(
     crate::Action::new(crate::kinds::EVALUATE, crate::Command::new(command))
         .tool("node")
         .evaluate(crate::ResultSource::file(file))
-        .inputs([crate::Input::whole_repository(), package.installed()])
+        .inputs([
+            crate::Input::whole_repository(),
+            crate::Input::set(SOURCE),
+            package.installed(),
+        ])
 }
 
 /// Where a package's tool writes, as a path relative to the package at
