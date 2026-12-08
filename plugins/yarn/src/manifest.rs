@@ -101,7 +101,7 @@ pub(super) fn read(repo: &Repository, root: &str) -> Result<Option<Install>, Err
         return Err(Error::invalid(
             "inexact-yarn",
             &path,
-            "the repository pins Yarn by no exact version, in mise.toml or in mise.lock, which the archive of Yarn it fetches is named by",
+            "the repository pins Yarn by no exact version, in mise.toml or in mise.lock, by which whether it retries a fetch safely is known",
             "Pin Yarn at an exact version, 4.18.1 or later, in mise.toml, or lock it with `mise lock`.",
         ));
     };

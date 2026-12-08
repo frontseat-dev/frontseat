@@ -72,8 +72,9 @@ func Named(lock []byte, tool string) (string, error) {
 	return "", fmt.Errorf("mise.lock pins %s twice, as %s", tool, strings.Join(as, " and as "))
 }
 
-// Locked reports whether a lock pins a tool for a platform by checksum,
-// and says what is missing where it does not. A tool that is made of
+// Locked reports whether a lock pins a tool for a platform, by checksum
+// or, for a tool from npm, by the lock mise keeps of its packages beside
+// it (Sidecars), and says what is missing where it does not. A tool that is made of
 // packages, as one from conda is, is locked where each of them is. A
 // platform is mise's name for one: "linux-arm64", "linux-x64".
 func Locked(lock []byte, tool, platform string) error {
@@ -112,7 +113,7 @@ func Locked(lock []byte, tool, platform string) error {
 		}
 		return nil
 	}
-	return fmt.Errorf("mise.lock holds no checksum of %s for %s; lock it with: mise lock --platform %s", tool, platform, platform)
+	return fmt.Errorf("mise.lock holds no checksum of %s for %s, nor, for a tool from npm, the lock of its packages beside it; lock it with: mise lock --platform %s, of mise 2026.12 or later for a tool from npm", tool, platform, platform)
 }
 
 // aubeFiles are the files of the lock mise keeps of a tool from npm,
@@ -147,13 +148,25 @@ func aubeOf(entry map[string]any, tool string) (string, bool, error) {
 // install and an action of the tools are given them where the lock is,
 // as the repository holds them.
 func Sidecars(lock []byte, tools []string) ([]string, error) {
+	return sidecars(lock, of(tools))
+}
+
+// EverySidecar is each file beside a lock that mise reads to install any
+// tool the lock holds, as Sidecars says of some: what an action given the
+// lock whole is given beside it.
+func EverySidecar(lock []byte) ([]string, error) {
+	return sidecars(lock, func(string) bool { return true })
+}
+
+// sidecars is each file beside a lock mise reads to install the tools it
+// holds that named says.
+func sidecars(lock []byte, named func(written string) bool) ([]string, error) {
 	var file struct {
 		Tools map[string][]map[string]any `toml:"tools"`
 	}
 	if err := toml.Unmarshal(lock, &file); err != nil {
 		return nil, fmt.Errorf("mise.lock: %w", err)
 	}
-	named := of(tools)
 	var out []string
 	for written, entries := range file.Tools {
 		if !named(written) {
