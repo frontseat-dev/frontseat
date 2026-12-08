@@ -129,6 +129,33 @@ func TestAChartHeldInChartsUnderAnotherNameIsFoundByTheNameInsideIt(t *testing.T
 	spec.Expect(missing.printed(label)).To(ContainSubstring("missing in charts/ directory"))
 }
 
+// Helm charts / A chart is linted and rendered with each values file of its ci/, as chart-testing does, and bare where it has none.
+func TestAChartIsCheckedWithEachValuesFileOfItsCI(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	workspace := spec.helmWorkspace()
+	workspace.write("web/templates/a.yaml", "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: {{ .Release.Name }}\ndata:\n  owner: {{ required \"owner.name is required\" .Values.owner.name | quote }}\n")
+
+	// The control: bare, a value the chart requires is missing, and its
+	// lint and template fail. (helm lint warns of a missing required
+	// value and passes, even --strict; a value beneath one missing fails
+	// it.)
+	bare := workspace.build(of("web/"))
+	spec.Expect(bare.actions()).To(ConsistOf("//web:helm.lint", "//web:helm.template"))
+	spec.Expect(bare.failed()).To(ConsistOf("//web:helm.lint", "//web:helm.template"), bare.diagnostics())
+
+	// With a values file of ci/ that gives it, each is run with that file
+	// alone, and passes; a file of ci/ that chart-testing does not take is
+	// none.
+	workspace.write("web/ci/named-values.yaml", "owner:\n  name: frontseat\n")
+	workspace.write("web/ci/values.yaml", "owner: {}\n")
+	named := workspace.build(of("web/"))
+	spec.Expect(named.outcome()).To(Equal("SUCCESS"), named.diagnostics())
+	spec.Expect(named.actions()).To(ConsistOf("//web:helm.lint/named", "//web:helm.template/named"))
+	spec.Expect(named.printed("//web:helm.template/named")).To(ContainSubstring(`owner: "frontseat"`))
+}
+
 // podinfo is a chart that depends on podinfo twice, from an OCI registry
 // and from a chart repository over HTTPS, at two versions, and the lock
 // `helm dependency update` wrote of it (helm 4.3.1).

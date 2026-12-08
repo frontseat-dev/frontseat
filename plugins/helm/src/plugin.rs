@@ -23,6 +23,12 @@ fn subchart(repo: &Repository, root: &str) -> Result<bool, Error> {
     Ok(false)
 }
 
+/// The kind an action is named, before the piece of it it is: `lint` of
+/// `lint/k3d`, the lint with a chart's `ci/k3d-values.yaml`.
+fn kind_of(action: &str) -> &str {
+    action.split_once('/').map_or(action, |(kind, _)| kind)
+}
+
 impl Plugin for HelmPlugin {
     fn describe(&self) -> Description {
         Description {
@@ -108,7 +114,7 @@ impl Plugin for HelmPlugin {
         _handed: &[Handoff],
     ) -> Result<Vec<File>, Error> {
         if let Some(other) = actions.iter().find(|action| {
-            ![LINT, TEMPLATE, frontseat_plugin::kinds::PACKAGE].contains(&action.as_str())
+            ![LINT, TEMPLATE, frontseat_plugin::kinds::PACKAGE].contains(&kind_of(action))
         }) {
             return Err(Error::new(
                 Code::InvalidArgument,
@@ -130,7 +136,7 @@ impl Plugin for HelmPlugin {
         // Where a handed chart is, for a finding of its templates; a chart
         // that cannot be read now has its findings said of itself.
         let chart = chart::read(repo, root).ok().flatten();
-        Ok(match action {
+        Ok(match kind_of(action) {
             LINT => actions::linted(root, chart.as_ref(), printed),
             TEMPLATE => actions::rendered(root, chart.as_ref(), printed),
             _ => Vec::new(),
@@ -817,6 +823,158 @@ mod analysis_tests {
             })
             .collect();
         assert_eq!(provided, ["a", "b", "."]);
+    }
+
+    /// A chart is linted and rendered with each values file of its ci/
+    /// whose name ends -values.yaml, as chart-testing finds them
+    /// (`ci/*-values.yaml`), by one action of each kind for each, named
+    /// for the file: and then not bare, as chart-testing does not. What
+    /// is no such file, or beneath ci/'s own directories, is none. The
+    /// control: a chart with none is linted and rendered bare.
+    #[test]
+    fn a_chart_is_checked_with_each_of_its_ci_values_files() {
+        let plugin = TestPlugin::new(crate::served());
+        let context = pinned(&plugin);
+        let files = Files::new()
+            .with("web/Chart.yaml", WEB)
+            .with("web/ci/k3d-values.yaml", "a: 1\n")
+            .with("web/ci/cilium-values.yaml", "a: 2\n")
+            .with("web/ci/values.yaml", "not one\n")
+            .with("web/ci/k3d-values.yml", "not one\n")
+            .with("web/ci/deeper/x-values.yaml", "not one\n")
+            .with("web/values-values.yaml", "not one\n");
+        let projects = plugin
+            .analyze(&TestHost::new(files), &context, &["web"])
+            .projects();
+        let actions: Vec<(&str, Vec<&str>, bool)> = projects[0]
+            .actions
+            .iter()
+            .map(|action| {
+                (
+                    action.name.as_str(),
+                    action
+                        .command
+                        .as_ref()
+                        .unwrap()
+                        .arguments
+                        .iter()
+                        .map(String::as_str)
+                        .collect(),
+                    action.as_check().is_some(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            actions,
+            [
+                (
+                    "lint/cilium",
+                    vec![
+                        "helm",
+                        "lint",
+                        "--strict",
+                        "--values",
+                        "ci/cilium-values.yaml",
+                        "."
+                    ],
+                    true
+                ),
+                (
+                    "template/cilium",
+                    vec!["helm", "template", "--values", "ci/cilium-values.yaml", "."],
+                    true
+                ),
+                (
+                    "lint/k3d",
+                    vec![
+                        "helm",
+                        "lint",
+                        "--strict",
+                        "--values",
+                        "ci/k3d-values.yaml",
+                        "."
+                    ],
+                    true
+                ),
+                (
+                    "template/k3d",
+                    vec!["helm", "template", "--values", "ci/k3d-values.yaml", "."],
+                    true
+                ),
+            ]
+        );
+        // The control: without ci/, the chart's own lint and template.
+        let bare = plugin
+            .analyze(
+                &TestHost::new(Files::new().with("web/Chart.yaml", WEB)),
+                &context,
+                &["web"],
+            )
+            .projects();
+        let names: Vec<&str> = bare[0].actions.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, ["lint", "template"]);
+    }
+
+    /// A values file that chart-testing would use, whose name before
+    /// -values.yaml can be no piece of an action's name, is refused by
+    /// name, saying how to name it, beside a name that can.
+    #[test]
+    fn a_ci_values_file_whose_name_is_no_piece_is_refused_by_name() {
+        let plugin = TestPlugin::new(crate::served());
+        let context = pinned(&plugin);
+        for name in ["", "a b", "a@b", ".", ".."] {
+            let files = Files::new()
+                .with("web/Chart.yaml", WEB)
+                .with(&format!("web/ci/{name}-values.yaml"), "a: 1\n");
+            plugin
+                .analyze(&TestHost::new(files), &context, &["web"])
+                .refused("invalid-ci-values-name");
+        }
+        let files = Files::new()
+            .with("web/Chart.yaml", WEB)
+            .with("web/ci/A.b_c~d+e-values.yaml", "a: 1\n");
+        let projects = plugin
+            .analyze(&TestHost::new(files), &context, &["web"])
+            .projects();
+        assert_eq!(projects[0].actions[0].name, "lint/A.b_c~d+e");
+    }
+
+    /// What a ci values file's lint and template found is reported as the
+    /// chart's lint and template report it, and each is arranged as they
+    /// are.
+    #[test]
+    fn a_ci_values_files_checks_are_reported_and_arranged_as_the_charts_are() {
+        let plugin = TestPlugin::new(crate::served());
+        let context = pinned(&plugin);
+        let host = TestHost::new(
+            Files::new()
+                .with("web/Chart.yaml", WEB)
+                .with("web/ci/k3d-values.yaml", "a: 1\n"),
+        );
+        let failed = Printed::new(
+            1,
+            Vec::new(),
+            "Error: parse error at (web/templates/a.yaml:2): unclosed action\n",
+        );
+        let found = plugin
+            .report(&host, &context, "web", "template/k3d", &failed)
+            .answered();
+        assert_eq!(found.diagnostics[0].rule_id, "helm/template");
+        let linted = Printed::new(
+            1,
+            "[ERROR] templates/: parse error at (web/templates/a.yaml:2): x\n",
+            Vec::new(),
+        );
+        let found = plugin
+            .report(&host, &context, "web", "lint/k3d", &linted)
+            .answered();
+        assert_eq!(found.diagnostics[0].rule_id, "helm/lint");
+        plugin
+            .arrange(&host, &context, "web", &["lint/k3d", "template/k3d"], &[])
+            .answered();
+        plugin
+            .arrange(&host, &context, "web", &["fetch/k3d"], &[])
+            .refused("unsupported-arrangement");
     }
 
     /// What Helm reads as nothing is nothing: a repository or a name that

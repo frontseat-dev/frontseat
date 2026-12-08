@@ -118,6 +118,50 @@ pub(crate) struct Chart {
     /// What Helm fetches for it from its lock, where it depends on a
     /// chart fetched from outside and holds a lock.
     pub fetched: Option<Fetched>,
+    /// The name of each values file of its `ci/` it is checked with,
+    /// `ci/<name>-values.yaml`, in the order of their paths.
+    pub ci: Vec<String>,
+}
+
+/// What chart-testing names a chart's values files for CI by
+/// (`filepath.Glob(<chart>/ci/*-values.yaml)`, helm/chart-testing
+/// `pkg/chart/chart.go`), and what is left of a file's name once its end
+/// is taken off.
+pub(crate) const CI_VALUES: &str = "ci/*-values.yaml";
+const CI_SUFFIX: &str = "-values.yaml";
+
+/// The values files of a chart's `ci/`, as chart-testing finds them, each
+/// by the name before `-values.yaml`, which names its lint and template
+/// (`lint/<name>`): one that could name no piece of an action is refused,
+/// by its file.
+fn ci(repo: &Repository, root: &str) -> Result<Vec<String>, Error> {
+    let mut files = repo.glob(root, &[CI_VALUES])?;
+    files.sort();
+    files
+        .into_iter()
+        .map(|file| {
+            let name = file
+                .rsplit('/')
+                .next()
+                .and_then(|base| base.strip_suffix(CI_SUFFIX))
+                .unwrap_or_default();
+            if name.is_empty()
+                || name == "."
+                || name == ".."
+                || !name
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._~+-".contains(&b))
+            {
+                return Err(Error::invalid(
+                    "invalid-ci-values-name",
+                    &file,
+                    "the values file's name before -values.yaml can name no action",
+                    "Name it ci/<name>-values.yaml, the name of letters, digits and . _ ~ + -, neither . nor ..",
+                ));
+            }
+            Ok(name.to_string())
+        })
+        .collect()
 }
 
 /// What a chart's fetch is told: the chart repositories, over HTTP, its
@@ -432,6 +476,7 @@ pub(crate) fn read(repo: &Repository, root: &str) -> Result<Option<Chart>, Error
         manifest,
         local,
         fetched,
+        ci: ci(repo, root)?,
     }))
 }
 
