@@ -339,4 +339,3 @@ func TestAWorkspaceWhoseOnlyTypeScriptIsGeneratedIsCompiled(t *testing.T) {
 	spec.Expect(built.actions()).To(ContainElements("//api:buf.generate/web", typescriptCompile))
 	spec.Expect(string(built.left(typescriptCompile, "hello_pb.js"))).To(ContainSubstring("HelloSchema"))
 }
-
