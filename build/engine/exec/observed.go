@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"path"
 	"slices"
 	"sort"
 	"strconv"
@@ -196,12 +197,84 @@ func names(values map[string]string) []string {
 // Lookups are where a build looks for an action before it runs it: by
 // its exact key, and, for an observed action, among what was seen of
 // actions of its weak key. An action a release builds fresh is looked for
-// in neither way.
+// in neither way. One that leaves something staged for it, at an output,
+// within one or holding one, is looked for by its exact key alone: the
+// worker brings back what is at an output whether or not the action read
+// it, so what it was seen to read does not hold what it left there.
 func Lookups(action Action) (exact, observed bool) {
 	if action.Fresh {
 		return false, false
 	}
-	return true, action.Observed
+	return true, action.Observed && !action.leavesStaged()
+}
+
+// leavesStaged says whether something staged for the action is at one of
+// its outputs, within one, or holds one: a file it reads, one written for
+// it, one copied, what it holds, a root prepared beneath its own, a
+// directory it is given empty. It allocates no more than the path of each
+// output beneath its working directory.
+func (a Action) leavesStaged() bool {
+	for _, output := range a.Outputs {
+		at := path.Join(a.WorkingDirectory, output)
+		for _, staged := range a.Inputs {
+			if meets(staged, at) {
+				return true
+			}
+		}
+		for _, staged := range a.Directories {
+			if meets(staged, at) {
+				return true
+			}
+		}
+		for staged := range a.Written {
+			if meets(staged, at) {
+				return true
+			}
+		}
+		for staged := range a.Held {
+			if meets(staged, at) {
+				return true
+			}
+		}
+		for staged := range a.Prepared {
+			if meets(staged, at) {
+				return true
+			}
+		}
+		for directory, copied := range a.Copies {
+			for _, file := range copied.Files {
+				if meetsIn(directory, file, at) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// meets says whether two clean paths of the root are one, or one is
+// within the other; "." is the root, which holds every other.
+func meets(one, other string) bool {
+	return one == other || one == "." || other == "." || within(one, other) || within(other, one)
+}
+
+// meetsIn is meets of a file of a directory, as path.Join would put them,
+// without joining them.
+func meetsIn(directory, file, other string) bool {
+	switch {
+	case directory == "" || directory == ".":
+		return meets(file, other)
+	case other == directory || within(directory, other):
+		return true
+	case within(other, directory):
+		return meets(file, other[len(directory)+1:])
+	}
+	return other == "."
+}
+
+// within says whether the clean path inner is beneath outer.
+func within(inner, outer string) bool {
+	return len(inner) > len(outer) && inner[len(outer)] == '/' && strings.HasPrefix(inner, outer)
 }
 
 // ErrNoWorkers is how a grid refuses an action of a platform none of its
