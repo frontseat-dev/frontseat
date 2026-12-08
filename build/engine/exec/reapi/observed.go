@@ -218,7 +218,10 @@ func (g *Grid) observed(ctx context.Context, action exec.Action, root digest.Dig
 	tried := 0
 	seen := map[at]bool{}
 	whole := func(done *repb.ActionResult) (*repb.ActionResult, error) {
-		if whole, err := g.held(ctx, done); err == nil && whole {
+		if agrees, err := g.agrees(ctx, action, done, root, staged); err != nil || !agrees {
+			return nil, ctx.Err()
+		}
+		if whole, err := g.held(ctx, done, staged.tree); err == nil && whole {
 			trace.SpanFromContext(ctx).AddEvent("grid.observed", trace.WithAttributes(attribute.Int("tried", tried)))
 			return done, nil
 		}
@@ -329,18 +332,198 @@ func (g *Grid) holdsRecord(ctx context.Context, reference *inputrootaccess.Recor
 	if said := reference.GetWeakKeyDigest(); said.GetHash() != weak.Hash || said.GetSizeBytes() != weak.Size {
 		return false, nil
 	}
-	kept, found, err := g.recorded(ctx, reference)
-	if err != nil || !found || kept.refused != nil {
-		return false, err
-	}
-	top, err := staged.directory(root)
-	if err != nil {
+	kept, top, err := g.recordOver(ctx, reference, root, staged)
+	if err != nil || top == nil {
 		return false, err
 	}
 	if saw, err := saw(kept.observation, top, program, directory); err != nil || !saw {
 		return false, err
 	}
 	return kept.seen.Holds(top)
+}
+
+// recordOver is the record a reference names, believed, and the root
+// staged now it is held to; a nil root where there is no such record.
+func (g *Grid) recordOver(ctx context.Context, reference *inputrootaccess.RecordReference, root digest.Digest, staged *stagedRoot) (record, exec.Staged, error) {
+	kept, found, err := g.recorded(ctx, reference)
+	if err != nil || !found || kept.refused != nil {
+		return record{}, nil, err
+	}
+	top, err := staged.directory(root)
+	return kept, top, err
+}
+
+// agrees is whether a result found by an action's weak key left at its
+// outputs what is staged there now, for an action that leaves something
+// staged for it (exec.Action.LeavesStaged): the worker brings back what
+// is at an output whether or not the action read it, so a file there the
+// record does not name, as read or as a link followed, is what was
+// staged for the action the result is of, unread. Each such file staged
+// now is in the result as it is staged, or the result is not this
+// action's. What the record names is held by the record (Holds), which
+// holds no name it found absent where one is staged. What is staged
+// beneath the outputs is gathered once for every candidate, and each
+// tree a result left is read once for this and for held.
+func (g *Grid) agrees(ctx context.Context, action exec.Action, done *repb.ActionResult, root digest.Digest, staged *stagedRoot) (bool, error) {
+	if !action.LeavesStaged() {
+		return true, nil
+	}
+	reference := &inputrootaccess.RecordReference{}
+	if !auxiliary(done, referenceType, reference) {
+		return false, nil
+	}
+	kept, top, err := g.recordOver(ctx, reference, root, staged)
+	if err != nil || top == nil {
+		return false, err
+	}
+	there, err := staged.beneath(action, top)
+	if err != nil {
+		return false, err
+	}
+	left, err := staged.left(action.WorkingDirectory, done)
+	if err != nil || left == nil {
+		return false, err
+	}
+	return agreesWith(kept.observation, there, left), nil
+}
+
+// agreesWith is whether a result left (left) each file and link staged
+// beneath an action's outputs (there) that what it was seen to touch
+// does not name, as it is staged.
+func agreesWith(seen exec.Observation, there, left map[string]exec.Thing) bool {
+	for at, thing := range there {
+		if _, read := seen.Files[at]; read {
+			continue
+		}
+		if _, followed := seen.Links[at]; followed {
+			continue
+		}
+		if got, is := left[at]; !is || got != thing {
+			return false
+		}
+	}
+	return true
+}
+
+// beneath is each file and link staged at an action's outputs, or
+// beneath one, by its path from the root, gathered once for the lookup.
+func (s *stagedRoot) beneath(action exec.Action, top exec.Staged) (map[string]exec.Thing, error) {
+	if s.there != nil {
+		return s.there, nil
+	}
+	there := map[string]exec.Thing{}
+	for _, output := range action.Outputs {
+		if err := stagedBeneath(top, path.Join(action.WorkingDirectory, output), there); err != nil {
+			return nil, err
+		}
+	}
+	s.there = there
+	return there, nil
+}
+
+// stagedBeneath gathers each file and link a root staged holds at a path,
+// or beneath it where it is a directory, by its path from the root.
+func stagedBeneath(top exec.Staged, at string, into map[string]exec.Thing) error {
+	if at == "." {
+		return stagedWithin(top, "", into)
+	}
+	thing, below, there, err := stagedAt(top, at)
+	switch {
+	case err != nil || !there:
+		return err
+	case thing.Kind == exec.Directory:
+		return stagedWithin(below, at, into)
+	}
+	into[at] = thing
+	return nil
+}
+
+// stagedWithin gathers each file and link beneath a staged directory at a
+// path ("" the root), by its path from the root.
+func stagedWithin(dir exec.Staged, at string, into map[string]exec.Thing) error {
+	members, err := dir.Members()
+	if err != nil {
+		return err
+	}
+	for _, member := range members {
+		thing, below, _, err := dir.Lookup(member.Name)
+		if err != nil {
+			return err
+		}
+		if beneath := path.Join(at, member.Name); thing.Kind == exec.Directory {
+			if err := stagedWithin(below, beneath, into); err != nil {
+				return err
+			}
+		} else {
+			into[beneath] = thing
+		}
+	}
+	return nil
+}
+
+// left is each file and link a result left, by its path from the root,
+// as a root staged names one; nil where a directory it left cannot be
+// read whole, which is taken for nothing kept.
+func (s *stagedRoot) left(directory string, done *repb.ActionResult) (map[string]exec.Thing, error) {
+	left := map[string]exec.Thing{}
+	for _, file := range done.GetOutputFiles() {
+		left[path.Join(directory, file.GetPath())] = exec.Thing{Kind: exec.File, Entry: exec.Entry{
+			Digest: exec.Digest{Hash: file.GetDigest().GetHash(), Size: file.GetDigest().GetSizeBytes()}, Executable: file.GetIsExecutable()}}
+	}
+	for _, links := range [][]*repb.OutputSymlink{done.GetOutputSymlinks(), done.GetOutputFileSymlinks(), done.GetOutputDirectorySymlinks()} {
+		for _, link := range links {
+			left[path.Join(directory, link.GetPath())] = exec.Thing{Kind: exec.Link, Target: target(link.GetTarget())}
+		}
+	}
+	for _, output := range done.GetOutputDirectories() {
+		at, sound := digestOf(output.GetTreeDigest())
+		if !sound {
+			return nil, nil
+		}
+		tree, found, err := s.tree(s.ctx, at)
+		if err != nil || !found {
+			return nil, err
+		}
+		if !leftOf(tree, path.Join(directory, output.GetPath()), left) {
+			return nil, nil
+		}
+	}
+	return left, nil
+}
+
+// leftOf gathers each file and link of a tree a result left, at a path
+// from the root; false where it names a directory the tree does not hold.
+func leftOf(tree *repb.Tree, at string, into map[string]exec.Thing) bool {
+	children := make(map[digest.Digest]*repb.Directory, len(tree.GetChildren()))
+	for _, child := range tree.GetChildren() {
+		named, err := digest.NewFromMessage(child)
+		if err != nil {
+			return false
+		}
+		children[named] = child
+	}
+	return leftWithin(tree.GetRoot(), at, children, into)
+}
+
+// leftWithin gathers each file and link of a directory a result left, at
+// a path from the root; false where it names a directory its tree does
+// not hold.
+func leftWithin(dir *repb.Directory, at string, children map[digest.Digest]*repb.Directory, into map[string]exec.Thing) bool {
+	for _, file := range dir.GetFiles() {
+		into[path.Join(at, file.GetName())] = exec.Thing{Kind: exec.File, Entry: exec.Entry{
+			Digest: exec.Digest{Hash: file.GetDigest().GetHash(), Size: file.GetDigest().GetSizeBytes()}, Executable: file.GetIsExecutable()}}
+	}
+	for _, link := range dir.GetSymlinks() {
+		into[path.Join(at, link.GetName())] = exec.Thing{Kind: exec.Link, Target: target(link.GetTarget())}
+	}
+	for _, node := range dir.GetDirectories() {
+		named, sound := digestOf(node.GetDigest())
+		child, held := children[named]
+		if !sound || !held || !leftWithin(child, path.Join(at, node.GetName()), children, into) {
+			return false
+		}
+	}
+	return true
 }
 
 // ranBy is where an observed action's command runs, and the program it
@@ -383,7 +566,7 @@ func ranBy(action exec.Action) (program, directory string) {
 // now the worker made, or found elsewhere, and is not looked for.
 func saw(seen exec.Observation, top exec.Staged, program, directory string) (bool, error) {
 	if directory != "" {
-		thing, there, err := stagedAt(top, directory)
+		thing, _, there, err := stagedAt(top, directory)
 		if err != nil {
 			return false, err
 		}
@@ -392,7 +575,7 @@ func saw(seen exec.Observation, top exec.Staged, program, directory string) (boo
 		}
 	}
 	if program != "" {
-		_, there, err := stagedAt(top, program)
+		_, _, there, err := stagedAt(top, program)
 		if err != nil {
 			return false, err
 		}
@@ -405,25 +588,26 @@ func saw(seen exec.Observation, top exec.Staged, program, directory string) (boo
 	return true, nil
 }
 
-// stagedAt is what a root staged holds at a path beneath it, each
-// directory on the way looked up; false where it holds nothing there.
-func stagedAt(top exec.Staged, at string) (exec.Thing, bool, error) {
+// stagedAt is what a root staged holds at a path beneath it, and the
+// directory where that is one, each directory on the way looked up;
+// false where it holds nothing there.
+func stagedAt(top exec.Staged, at string) (exec.Thing, exec.Staged, bool, error) {
 	dir := top
 	names := strings.Split(at, "/")
 	for i, name := range names {
 		thing, below, found, err := dir.Lookup(name)
 		if err != nil || !found {
-			return exec.Thing{}, false, err
+			return exec.Thing{}, nil, false, err
 		}
 		if i == len(names)-1 {
-			return thing, true, nil
+			return thing, below, true, nil
 		}
 		if below == nil {
-			return exec.Thing{}, false, nil
+			return exec.Thing{}, nil, false, nil
 		}
 		dir = below
 	}
-	return exec.Thing{}, false, nil
+	return exec.Thing{}, nil, false, nil
 }
 
 // observation is what the record an answer of an observed action holds
@@ -518,6 +702,26 @@ type stagedRoot struct {
 	grid *Grid
 	ctx  context.Context
 	made map[digest.Digest]*uploadinfo.Entry
+	// there is what is staged beneath the action's outputs, gathered
+	// once (beneath); trees, each tree a result found left, read once.
+	there map[string]exec.Thing
+	trees map[digest.Digest]*repb.Tree
+}
+
+// tree is a tree a result left, read once for the lookup; false where
+// the grid no longer holds it.
+func (s *stagedRoot) tree(ctx context.Context, at digest.Digest) (*repb.Tree, bool, error) {
+	if tree, read := s.trees[at]; read {
+		return tree, true, nil
+	}
+	tree, found, err := s.grid.tree(ctx, at)
+	if found {
+		if s.trees == nil {
+			s.trees = map[digest.Digest]*repb.Tree{}
+		}
+		s.trees[at] = tree
+	}
+	return tree, found, err
 }
 
 // directory is the directory of a digest, as exec.Staged.

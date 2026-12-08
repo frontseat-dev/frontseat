@@ -197,23 +197,24 @@ func names(values map[string]string) []string {
 // Lookups are where a build looks for an action before it runs it: by
 // its exact key, and, for an observed action, among what was seen of
 // actions of its weak key. An action a release builds fresh is looked for
-// in neither way. One that leaves something staged for it, at an output,
-// within one or holding one, is looked for by its exact key alone: the
-// worker brings back what is at an output whether or not the action read
-// it, so what it was seen to read does not hold what it left there.
+// in neither way.
 func Lookups(action Action) (exact, observed bool) {
 	if action.Fresh {
 		return false, false
 	}
-	return true, action.Observed && !action.leavesStaged()
+	return true, action.Observed
 }
 
-// leavesStaged says whether something staged for the action is at one of
+// LeavesStaged says whether something staged for the action is at one of
 // its outputs, within one, or holds one: a file it reads, one written for
 // it, one copied, what it holds, a root prepared beneath its own, a
-// directory it is given empty. It allocates no more than the path of each
-// output beneath its working directory.
-func (a Action) leavesStaged() bool {
+// directory it is given empty. The worker brings back what is at an
+// output whether or not the action read it, so what an observed action
+// was seen to read does not hold what it left there: a result found by
+// its weak key is taken for such an action only where what it left there
+// agrees with what is staged now. It allocates no more than the path of
+// each output beneath its working directory.
+func (a Action) LeavesStaged() bool {
 	for _, output := range a.Outputs {
 		at := path.Join(a.WorkingDirectory, output)
 		for _, staged := range a.Inputs {
