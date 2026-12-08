@@ -193,6 +193,29 @@ func TestAnObservedActionIsFoundByWhatItWasSeenToRead(t *testing.T) {
 	}
 }
 
+// An observed action that leaves at an output a file staged for it,
+// which it did not read, is not found among what was seen of actions of
+// its weak key: the worker brings that file back unread, so a record of
+// what was read holds nothing of it, and the action is run. The control
+// is the same action leaving an output nothing was staged at, which is
+// found.
+func TestAnObservedActionThatLeavesAFileStagedForItIsRunAndNotFoundByItsWeakKey(t *testing.T) {
+	for output, found := range map[string]bool{"other.txt": false, "out.txt": true} {
+		t.Run(output, func(t *testing.T) {
+			grid := &reapitest.Keeping{}
+			daemon := served(t, grid)("frontseat/b")
+			recording(t, grid)
+			action := compiling(t, map[string]string{"read.txt": "read", "other.txt": "changed"})
+			action.Outputs = []string{output}
+			(&seeing{grid: grid}).kept(t, "frontseat/b", action, candidate{record: readAs("read")})
+			got := executed(t, daemon, action)
+			if _, ran, _ := grid.Asked(); (got.Cached && len(ran) == 0) != found {
+				t.Errorf("found among what was seen: %v (ran %v), want %v", got.Cached && len(ran) == 0, ran, found)
+			}
+		})
+	}
+}
+
 // Among what was seen of actions of its weak key, a build takes the
 // first that holds of what would be staged now among the first dozen of
 // each instance it reads, its own first: a dozen that do not hold in its

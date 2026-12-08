@@ -6,6 +6,9 @@ import (
 	"maps"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/frontseat-dev/frontseat/testsupport/testbudget"
 )
 
 // file is a file that holds a word.
@@ -189,6 +192,46 @@ func TestAFreshObservedActionIsLookedForInNeitherWay(t *testing.T) {
 	}
 }
 
+// An observed action one of whose outputs is something staged for it,
+// at the output or within it, is looked for by its exact key alone: the
+// worker brings back what is at an output whether or not the action
+// read it, so what it was seen to read does not hold what it left there,
+// and a result of the same command over another file would be taken for
+// it. The control is an output where nothing is staged.
+func TestAnObservedActionThatLeavesWhatWasStagedForItIsLookedForByItsKeyAlone(t *testing.T) {
+	leaving := func(change func(*Action)) Action {
+		action := Action{Observed: true, WorkingDirectory: "web", Outputs: []string{"out/index.yaml"}}
+		change(&action)
+		return action
+	}
+	for name, c := range map[string]struct {
+		action   Action
+		observed bool
+	}{
+		"a file written for it":          {leaving(func(a *Action) { a.Written = map[string]Written{"web/out/index.yaml": {}} }), false},
+		"a file it reads":                {leaving(func(a *Action) { a.Inputs = []string{"web/out/index.yaml"} }), false},
+		"a file within an output":        {leaving(func(a *Action) { a.Outputs, a.Written = []string{"out"}, map[string]Written{"web/out/index.yaml": {}} }), false},
+		"an output within what it holds": {leaving(func(a *Action) { a.Held = map[string]Held{"web/out": {Directory: true}} }), false},
+		"a file copied there":            {leaving(func(a *Action) { a.Copies = map[string]Copy{"web/out": {Files: []string{"index.yaml"}}} }), false},
+		"a root prepared there":          {leaving(func(a *Action) { a.Prepared = map[string]Action{"web/out": {}} }), false},
+		"a directory given empty there":  {leaving(func(a *Action) { a.Outputs, a.Directories = []string{"out"}, []string{"web/out"} }), false},
+		"a file copied into the root":    {leaving(func(a *Action) { a.Copies = map[string]Copy{"": {Files: []string{"web/out/index.yaml"}}} }), false},
+		"files copied within an output": {leaving(func(a *Action) {
+			a.Outputs, a.Copies = []string{"out"}, map[string]Copy{"web/out/data": {Files: []string{"a.yaml"}}}
+		}), false},
+		"an output that is the root":    {leaving(func(a *Action) { a.WorkingDirectory, a.Outputs, a.Inputs = "", []string{"."}, []string{"README.md"} }), false},
+		"an output above its directory": {leaving(func(a *Action) { a.Outputs, a.Inputs = []string{"../shared/index.yaml"}, []string{"shared/index.yaml"} }), false},
+		"the control: nothing staged at an output": {leaving(func(a *Action) {
+			a.Written, a.Inputs = map[string]Written{"web/other.yaml": {}}, []string{"web/out.yaml", "web/outside/index.yaml"}
+			a.Copies, a.Directories = map[string]Copy{"web/out": {Files: []string{"other.yaml"}}, "web": {Files: []string{"out.yaml"}}}, []string{"web/outside"}
+		}), true},
+	} {
+		if exact, observed := Lookups(c.action); !exact || observed != c.observed {
+			t.Errorf("%s: looked for by its key %v and by what was seen %v, want true and %v", name, exact, observed, c.observed)
+		}
+	}
+}
+
 // A grid none of whose workers serves an observed action's platform
 // refuses the first Execute of it, as of any platform none serves: the
 // build then refuses the action by name, and never runs it unobserved.
@@ -208,4 +251,33 @@ func TestAnObservedActionIsRefusedWhereNoWorkerSeesWhatItTouches(t *testing.T) {
 	if err := Observable(plain, refused); err != refused {
 		t.Errorf("the control: the refusal of an action that is not observed became %v", err)
 	}
+}
+
+// BenchmarkLookingUpAnActionThatLeavesNothingStaged is what deciding how
+// an observed action is looked up costs, where it is decided whole: two
+// outputs against two thousand files it reads, twenty trees it holds and
+// a copy.
+func BenchmarkLookingUpAnActionThatLeavesNothingStaged(b *testing.B) {
+	action := Action{Observed: true, WorkingDirectory: "services/web", Outputs: []string{"bazel-out/web.tar", "bazel-out/report"}}
+	for i := range 2000 {
+		action.Inputs = append(action.Inputs, fmt.Sprintf("services/web/src/package%d/file%d.go", i/20, i))
+	}
+	action.Held = map[string]Held{}
+	for i := range 20 {
+		action.Held[fmt.Sprintf(".frontseat/mise/installs/tool%d", i)] = Held{Directory: true}
+	}
+	action.Copies = map[string]Copy{"services/web/assets": {Files: []string{"logo.svg", "styles.css"}}}
+	for b.Loop() {
+		if _, observed := Lookups(action); !observed {
+			b.Fatal("an action that leaves nothing staged was not looked for by what was seen")
+		}
+	}
+}
+
+// Measured 2026-12-08 on an Apple M4 Max, three runs of `go test -run XX
+// -bench LookingUp -benchmem -count=3 ./exec/` in build/engine: 8.1 to
+// 8.4 µs and 2 allocations, the path of each output. The time allowed is
+// ten times that, the allocations what they are.
+func TestBudgetOfLookingUpAnActionThatLeavesNothingStaged(t *testing.T) {
+	testbudget.Hold(t, testbudget.Budget{Time: 84 * time.Microsecond, Allocs: 2}, BenchmarkLookingUpAnActionThatLeavesNothingStaged)
 }
