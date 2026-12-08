@@ -154,6 +154,18 @@ func TestAChartIsCheckedWithEachValuesFileOfItsCI(t *testing.T) {
 	spec.Expect(named.outcome()).To(Equal("SUCCESS"), named.diagnostics())
 	spec.Expect(named.actions()).To(ConsistOf("//web:helm.lint/named", "//web:helm.template/named"))
 	spec.Expect(named.printed("//web:helm.template/named")).To(ContainSubstring(`owner: "frontseat"`))
+
+	// Each reads the values file it is given and no other: a change to
+	// another's checks again with that one alone.
+	workspace.write("web/ci/other-values.yaml", "owner:\n  name: other\n")
+	both := workspace.build(of("web/"))
+	spec.Expect(both.outcome()).To(Equal("SUCCESS"), both.diagnostics())
+	owner := nonce(spec)
+	workspace.write("web/ci/other-values.yaml", "owner:\n  name: "+owner+"\n")
+	changed := workspace.build(of("web/"))
+	spec.Expect(changed.outcome()).To(Equal("SUCCESS"), changed.diagnostics())
+	spec.Expect(changed.ranOnAWorker()).To(Equal(2), changed.ranSince(both))
+	spec.Expect(changed.printed("//web:helm.template/other")).To(ContainSubstring(owner))
 }
 
 // podinfo is a chart that depends on podinfo twice, from an OCI registry

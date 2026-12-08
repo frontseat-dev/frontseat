@@ -1,7 +1,7 @@
 use frontseat_plugin::prelude::*;
 use frontseat_plugin::repository::{beneath, join, literal, plain, NOT_FIXTURES};
 
-use crate::chart::{coordinate_of, Chart, Fetched, Local};
+use crate::chart::{coordinate_of, Chart, Fetched, Local, CI_VALUES};
 
 /// The checks of a chart, by the names their findings are asked by.
 pub(crate) const LINT: &str = frontseat_plugin::kinds::LINT;
@@ -139,9 +139,16 @@ pub(crate) fn of(chart: &Chart, destination: &str, stamp_app: bool) -> Result<Ve
             } else {
                 format!("{kind}/{name}")
             };
+            // Each check reads the values file it is given of ci/ and no
+            // other, so that a change to one checks again with it alone.
+            let mut read = inputs.clone();
+            if let Some(file) = values.get(1) {
+                read.push(Input::source(format!("!{CI_VALUES}")));
+                read.push(Input::source(*file));
+            }
             Action::new(named, Command::new(argv))
                 .tool("helm")
-                .inputs(inputs.clone())
+                .inputs(read)
                 .check()
         })
     };
