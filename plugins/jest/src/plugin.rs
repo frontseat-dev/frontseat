@@ -73,14 +73,8 @@ impl Plugin for JestPlugin {
         ])
         .test_report(ResultSource::file(REPORT));
         // The package's own files, with what is generated into it.
-        let mut suite = frontseat_plugin::suite::over(
-            root,
-            name,
-            "jest-suite",
-            manifest,
-            installation,
-            test,
-        );
+        let mut suite =
+            frontseat_plugin::suite::over(root, name, "jest-suite", manifest, installation, test);
         for project in &mut suite.projects {
             project
                 .input_sets
