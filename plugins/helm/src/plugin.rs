@@ -114,7 +114,8 @@ impl Plugin for HelmPlugin {
         _handed: &[Handoff],
     ) -> Result<Vec<File>, Error> {
         if let Some(other) = actions.iter().find(|action| {
-            ![LINT, TEMPLATE, frontseat_plugin::kinds::PACKAGE].contains(&kind_of(action))
+            *action != frontseat_plugin::kinds::PACKAGE
+                && ![LINT, TEMPLATE].contains(&kind_of(action))
         }) {
             return Err(Error::new(
                 Code::InvalidArgument,
@@ -903,6 +904,14 @@ mod analysis_tests {
                 ),
             ]
         );
+        // Each reads the one values file of ci/ it is given, and no other.
+        assert_eq!(
+            projects[0].actions[0].inputs[1..],
+            [
+                Input::source("!ci/*-values.yaml"),
+                Input::source("ci/cilium-values.yaml")
+            ]
+        );
         // The control: without ci/, the chart's own lint and template.
         let bare = plugin
             .analyze(
@@ -922,7 +931,7 @@ mod analysis_tests {
     fn a_ci_values_file_whose_name_is_no_piece_is_refused_by_name() {
         let plugin = TestPlugin::new(crate::served());
         let context = pinned(&plugin);
-        for name in ["", "a b", "a@b", ".", ".."] {
+        for name in ["", "a b", "é", ".", ".."] {
             let files = Files::new()
                 .with("web/Chart.yaml", WEB)
                 .with(&format!("web/ci/{name}-values.yaml"), "a: 1\n");
@@ -932,11 +941,11 @@ mod analysis_tests {
         }
         let files = Files::new()
             .with("web/Chart.yaml", WEB)
-            .with("web/ci/A.b_c~d+e-values.yaml", "a: 1\n");
+            .with("web/ci/A.b_c~d+e@f-values.yaml", "a: 1\n");
         let projects = plugin
             .analyze(&TestHost::new(files), &context, &["web"])
             .projects();
-        assert_eq!(projects[0].actions[0].name, "lint/A.b_c~d+e");
+        assert_eq!(projects[0].actions[0].name, "lint/A.b_c~d+e@f");
     }
 
     /// What a ci values file's lint and template found is reported as the
@@ -974,6 +983,9 @@ mod analysis_tests {
             .answered();
         plugin
             .arrange(&host, &context, "web", &["fetch/k3d"], &[])
+            .refused("unsupported-arrangement");
+        plugin
+            .arrange(&host, &context, "web", &["package/k3d"], &[])
             .refused("unsupported-arrangement");
     }
 
