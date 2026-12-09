@@ -12,7 +12,9 @@ import (
 // loud is a grid whose every action prints a lot.
 type loud struct{ prints int }
 
-func (l loud) Key(_ context.Context, action exec.Action) (string, error) { return action.Label, nil }
+func (l loud) Prepare(_ context.Context, action exec.Action) (exec.Prepared, error) {
+	return byKey(l, action, action.Label), nil
+}
 
 func (l loud) Execute(context.Context, exec.Action) (exec.Result, error) {
 	return exec.Result{Stdout: make([]byte, l.prints)}, nil
@@ -62,7 +64,9 @@ func TestWhatAnActionPrintedIsNotHeldByTheDaemon(t *testing.T) {
 // moody is a grid that sometimes says it has let something go.
 type moody struct{}
 
-func (moody) Key(_ context.Context, action exec.Action) (string, error) { return action.Label, nil }
+func (m moody) Prepare(_ context.Context, action exec.Action) (exec.Prepared, error) {
+	return byKey(m, action, action.Label), nil
+}
 
 func (moody) Execute(_ context.Context, action exec.Action) (exec.Result, error) {
 	if len(action.Arguments) > 0 {

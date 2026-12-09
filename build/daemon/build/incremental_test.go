@@ -251,6 +251,10 @@ type losing struct {
 	lost *atomic.Bool
 }
 
+func (l losing) Prepare(ctx context.Context, action exec.Action) (exec.Prepared, error) {
+	return keyed(ctx, l, l.Key, action)
+}
+
 func (l losing) Execute(ctx context.Context, action exec.Action) (exec.Result, error) {
 	if !installs(action) && !listing(action) && l.lost.CompareAndSwap(true, false) {
 		l.ran.note(action.Label)

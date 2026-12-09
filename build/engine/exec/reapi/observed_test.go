@@ -780,7 +780,7 @@ func TestAnObservedActionsAnswerSaysWhatItTouched(t *testing.T) {
 			grid, daemon, action := keptOfItsWeakKey(t, c.candidate)
 			// Kept under its exact key too, as the worker that ran it
 			// keeps it: the answer is what a run of it would say.
-			key, err := daemon.Key(t.Context(), action)
+			key, err := keyOf(daemon, action)
 			if err != nil {
 				t.Fatal(err)
 			}

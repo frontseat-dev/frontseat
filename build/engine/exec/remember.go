@@ -12,21 +12,34 @@ import (
 	"time"
 )
 
-// Keyed is an executor that can say what an action is without running
-// it: two actions it gives one key are, to it, the same action, and
-// have the same answer.
-type Keyed interface {
+// Preparing is an executor that makes an action ready before it is
+// asked for: it says what the action is without running it, and has it
+// answered as it was made ready. Two actions it gives one key are, to
+// it, the same action, and have the same answer.
+type Preparing interface {
 	Executor
-	// Key returns what the executor knows an action by.
-	Key(ctx context.Context, action Action) (string, error)
+	// Prepare makes an action ready, asking nothing of whoever runs it.
+	Prepare(ctx context.Context, action Action) (Prepared, error)
+}
+
+// Prepared is an action made ready for its executor, once: what the
+// executor knows it by, and the way to have it answered as what was
+// made ready, with nothing of it made again. This is Bazel's
+// RemoteAction and Buck2's PreparedAction, which are built once and
+// handed to the cache's lookup, the sending of inputs and the run.
+type Prepared struct {
+	// Key is what the executor knows the action by.
+	Key string
+	// Execute has the action answered, as Executor.Execute does.
+	Execute func(ctx context.Context) (Result, error)
 }
 
 // Remembering is an executor that keeps what another answered, for a
 // daemon's whole life, and answers the same action with it: the grid is
 // asked only about an action it was not asked about before. This is
 // what Bazel's server and Buck2's daemon do for an action whose inputs
-// have not changed. An executor that cannot say what an action is is
-// asked every time.
+// have not changed. An executor that cannot say what an action is
+// (Preparing) is asked every time.
 //
 // What is kept is what a grid keeps: the answer for an action that
 // passed. One that failed is asked again, as the grid runs it again.
@@ -245,14 +258,15 @@ func (r *Remembering) Merge(ctx context.Context, all []Held) (Held, error) {
 
 // Execute implements Executor.
 func (r *Remembering) Execute(ctx context.Context, action Action) (Result, error) {
-	keyed, can := r.Executor.(Keyed)
+	preparing, can := r.Executor.(Preparing)
 	if !can {
 		return r.Executor.Execute(ctx, action)
 	}
-	key, err := keyed.Key(ctx, action)
+	prepared, err := preparing.Prepare(ctx, action)
 	if err != nil {
 		return Result{}, err
 	}
+	key := prepared.Key
 	// A fresh action is answered by the executor, whatever was kept; its
 	// answer is kept as any other's is.
 	r.mu.Lock()
@@ -264,7 +278,9 @@ func (r *Remembering) Execute(ctx context.Context, action Action) (Result, error
 		again.Cached, again.Started, again.Worked, again.Duration = true, time.Time{}, 0, 0
 		return again, nil
 	}
-	result, err := r.Executor.Execute(ctx, action)
+	// What was made ready to say the key is what is asked for: the
+	// action is described once.
+	result, err := prepared.Execute(ctx)
 	if errors.Is(err, ErrNotKept) {
 		r.Forget()
 	}

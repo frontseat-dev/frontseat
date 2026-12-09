@@ -49,8 +49,8 @@ func (c confining) Execute(ctx context.Context, action exec.Action) (exec.Result
 	return c.Grid.Execute(ctx, confined(action))
 }
 
-func (c confining) Key(ctx context.Context, action exec.Action) (string, error) {
-	return c.Grid.Key(ctx, confined(action))
+func (c confining) Prepare(ctx context.Context, action exec.Action) (exec.Prepared, error) {
+	return c.Grid.Prepare(ctx, confined(action))
 }
 
 // root is a directory of inputs no earlier test run had, so that what the

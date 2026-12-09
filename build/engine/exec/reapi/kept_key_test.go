@@ -47,12 +47,12 @@ func TestAStagedActionIsKnownByTheSameKeyEveryTime(t *testing.T) {
 		Outputs:          []string{"out", "bin/"},
 		Platform:         exec.Recorded(testgrid.Platform()),
 	}
-	first, err := grid.Key(context.Background(), action)
+	first, err := keyOf(grid, action)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for range 200 {
-		again, err := grid.Key(context.Background(), action)
+		again, err := keyOf(grid, action)
 		if err != nil || again != first {
 			t.Fatalf("known by %q and then by %q, err %v", first, again, err)
 		}
@@ -93,7 +93,7 @@ func TestAStagedActionIsKnownByTheSameKeyEveryTime(t *testing.T) {
 	} {
 		changed := action
 		other(&changed)
-		differs, err := grid.Key(context.Background(), changed)
+		differs, err := keyOf(grid, changed)
 		if err != nil || differs == first {
 			t.Errorf("%s: known by %q, err %v; want another than %q", name, differs, err, first)
 		}
@@ -104,12 +104,12 @@ func TestAStagedActionIsKnownByTheSameKeyEveryTime(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(dir, "repo")); err != nil {
 		t.Fatal(err)
 	}
-	if gone, err := grid.Key(context.Background(), action); err != nil || gone != first {
+	if gone, err := keyOf(grid, action); err != nil || gone != first {
 		t.Errorf("with its files gone from the disk: known by %q, err %v; want %q, nothing being read", gone, err, first)
 	}
 }
 
-// reapi.Grid.Key says "Nothing is asked of the grid". With the
+// reapi.Grid.Prepare says "Nothing is asked of the grid". With the
 // connection to the grid closed, an action is known by what it was
 // known by; the control is that it cannot be run.
 func TestAnActionIsKnownWithoutTheGrid(t *testing.T) {
@@ -123,14 +123,14 @@ func TestAnActionIsKnownWithoutTheGrid(t *testing.T) {
 		Arguments: []string{"/bin/sh", "-c", "cat greeting.txt"},
 		Platform:  exec.Recorded(testgrid.Platform()),
 	}
-	before, err := grid.Key(context.Background(), action)
+	before, err := keyOf(grid, action)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := grid.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if after, err := grid.Key(context.Background(), action); err != nil || after != before {
+	if after, err := keyOf(grid, action); err != nil || after != before {
 		t.Errorf("with the grid away: known by %q, err %v; want %q", after, err, before)
 	}
 	if _, err := grid.Execute(context.Background(), action); err == nil {

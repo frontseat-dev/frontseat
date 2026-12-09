@@ -10,7 +10,9 @@ import (
 // counts what it is asked.
 type once struct{ ran int }
 
-func (o *once) Key(context.Context, Action) (string, error) { return "the action", nil }
+func (o *once) Prepare(_ context.Context, action Action) (Prepared, error) {
+	return Prepared{Key: "the action", Execute: func(ctx context.Context) (Result, error) { return o.Execute(ctx, action) }}, nil
+}
 
 func (o *once) Execute(context.Context, Action) (Result, error) {
 	o.ran++

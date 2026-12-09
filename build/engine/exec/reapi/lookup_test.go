@@ -158,11 +158,11 @@ func TestFreshIsNoPartOfAnActionsDigestOrKey(t *testing.T) {
 	if !again.Cached {
 		t.Error("the action not fresh, after it was run fresh, was run again: want it answered from what the fresh run left")
 	}
-	freshKey, err := daemon.Key(t.Context(), fresh)
+	freshKey, err := keyOf(daemon, fresh)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if key, err := daemon.Key(t.Context(), anAction(t)); err != nil || key != freshKey {
+	if key, err := keyOf(daemon, anAction(t)); err != nil || key != freshKey {
 		t.Errorf("the action's key is %s fresh and %s (%v) not: want one key", freshKey, key, err)
 	}
 	other := anAction(t)

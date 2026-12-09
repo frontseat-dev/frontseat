@@ -10,7 +10,9 @@ import (
 // each is an executor that knows an action by its label.
 type each struct{}
 
-func (each) Key(_ context.Context, action Action) (string, error) { return action.Label, nil }
+func (e each) Prepare(ctx context.Context, action Action) (Prepared, error) {
+	return Prepared{Key: action.Label, Execute: func(ctx context.Context) (Result, error) { return e.Execute(ctx, action) }}, nil
+}
 func (each) Execute(context.Context, Action) (Result, error) {
 	return Result{Stdout: make([]byte, 1<<10)}, nil
 }
