@@ -226,7 +226,8 @@ writes a list to its output and takes packages as arguments
 hands the go command the packages in as many runs as their names need,
 `printf` and `sed`, which write the package vetted, `date`, which tells
 the go command of `compile-workspace` when it trimmed its cache, and
-what makes two runs' caches the same (below) for the compile.
+what makes two runs' caches the same (below), `touch` among it, for the
+compile.
 
 Limits and costs, each measured 2026-12-09 with the go command this
 repository pins (1.27.3), for linux/amd64:
@@ -302,9 +303,14 @@ Two runs leave one cache. The go command writes into its cache when it
 compiled each package, and when the cache was last trimmed (745 of 1,303
 files of the cache of `net/http` differ between two runs; what was
 compiled is the same, byte for byte), so the shell of `compile-dependencies` then writes one time into every
-entry and takes the other away, with `find`, `sed`, `grep` and `rm`, and
-fails where one is not there; where an entry is not as the go command is
-known to write one, it leaves no cache:
+entry it wrote or used, and takes the other away, with `touch`, `find`,
+`sed`, `grep` and `rm`, and fails where one is not there. An entry of
+the cache `compile-workspace` is given is so already, and dated
+2000-01-01, as every file an action is given is: the shell rewrites
+only those dated after 2000-01-02, which the go command wrote or used
+there, and one rewritten again is the same. It then reads every entry,
+by one `grep -L`, and where one is not as the go command is known to
+write one, it leaves no cache:
 an action given the cache is then found kept wherever another run's was
 given. The go command reads that time for a test's result alone
 (Go 1.27.3, `src/cmd/go/internal/test/test.go:1979`), of which a build keeps none. The

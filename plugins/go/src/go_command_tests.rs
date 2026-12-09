@@ -1492,19 +1492,42 @@ fn what_a_module_is_built_with_of_its_workspace_is_compiled_once_and_found() {
         }
     }
     // The module's source is no part of it: staged whole, and another,
-    // it leaves the same.
+    // it leaves the same; and so does the cache it is given dated as a
+    // worker dates every file an action is given, of which it makes
+    // alike only what it wrote or used.
     let layers = (
         named(actions, "compile-dependencies"),
         named(actions, "compile-workspace"),
     );
     let alone = compiled_over(&through, layers, &standin, HANDED_SOURCE, (&apart, &with));
-    through.stage(&edited, HANDED_SOURCE);
-    std::fs::remove_dir_all(cache_of(written)).unwrap();
-    compiled_apart(written, project, layers.0, &standin, &apart);
-    through.stage(&edited, HANDED_SOURCE);
-    let printed = written.run(project, layers.1, &with);
-    assert!(printed.status.success());
-    assert!(left(&cache_of(written)) == alone);
+    for given_dated in [false, true] {
+        std::fs::remove_dir_all(cache_of(written)).unwrap();
+        compiled_apart(written, project, layers.0, &standin, &apart);
+        if given_dated {
+            dated_as_given(&cache_of(written));
+        }
+        through.stage(&edited, HANDED_SOURCE);
+        let printed = written.run(project, layers.1, &with);
+        assert!(printed.status.success());
+        assert!(
+            left(&cache_of(written)) == alone,
+            "dated as given: {given_dated}"
+        );
+    }
+}
+
+/// Dates each file beneath a directory 2000-01-01, as a worker dates
+/// every file an action is given.
+fn dated_as_given(directory: &Path) {
+    let given = std::time::UNIX_EPOCH + std::time::Duration::from_secs(946_684_800);
+    for file in left(directory).keys() {
+        std::fs::File::options()
+            .write(true)
+            .open(directory.join(file))
+            .unwrap()
+            .set_modified(given)
+            .unwrap();
+    }
 }
 
 /// A cache of the workspace compiled before a module of it changed
