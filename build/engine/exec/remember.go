@@ -66,10 +66,16 @@ type Remembering struct {
 	// now is the time; time.Now unless a test says otherwise.
 	now func() time.Time
 
-	mu      sync.Mutex
-	answers map[string]remembered
-	merged  map[string]mergedAt
-	listed  map[Digest]listedAt
+	mu sync.Mutex
+	// forgotten is how many times everything was let go (Forget). What
+	// the grid answered is kept only where nothing was let go between
+	// the asking and the answer: an answer that was on its way when
+	// something was found gone was asked for before that was known, and
+	// kept, would be given to the run that starts over.
+	forgotten uint64
+	answers   map[string]remembered
+	merged    map[string]mergedAt
+	listed    map[Digest]listedAt
 }
 
 type listedAt struct {
@@ -137,6 +143,7 @@ func (r *Remembering) Begin() {
 func (r *Remembering) Forget() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.forgotten++
 	r.answers, r.merged = nil, nil
 	r.listed = nil
 }
@@ -154,6 +161,7 @@ func (r *Remembering) List(ctx context.Context, directory Held) (map[string]Held
 	}
 	r.mu.Lock()
 	known, kept := r.listed[directory.Digest]
+	asked := r.forgotten
 	r.mu.Unlock()
 	if kept && r.clock().Sub(known.at) < lasts {
 		return known.files, nil
@@ -167,6 +175,9 @@ func (r *Remembering) List(ctx context.Context, directory Held) (map[string]Held
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.forgotten != asked {
+		return files, nil
+	}
 	if r.listed == nil {
 		r.listed = map[Digest]listedAt{}
 	}
@@ -236,6 +247,7 @@ func (r *Remembering) Merge(ctx context.Context, all []Held) (Held, error) {
 	key := strings.Join(names, " ")
 	r.mu.Lock()
 	known, kept := r.merged[key]
+	asked := r.forgotten
 	r.mu.Unlock()
 	if kept && r.clock().Sub(known.at) < lasts {
 		return known.held, nil
@@ -249,6 +261,9 @@ func (r *Remembering) Merge(ctx context.Context, all []Held) (Held, error) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.forgotten != asked {
+		return held, nil
+	}
 	if r.merged == nil {
 		r.merged = map[string]mergedAt{}
 	}
@@ -268,6 +283,7 @@ func (r *Remembering) Execute(ctx context.Context, action Action) (Result, error
 	// ready again as the action it was before is not asked for again.
 	var key string
 	var result Result
+	var asked uint64
 	for {
 		prepared, err := preparing.Prepare(ctx, action)
 		if err != nil {
@@ -279,6 +295,7 @@ func (r *Remembering) Execute(ctx context.Context, action Action) (Result, error
 		// its answer is kept as any other's is.
 		r.mu.Lock()
 		known, kept := r.answers[key]
+		asked = r.forgotten
 		r.mu.Unlock()
 		if kept && !action.Fresh && r.clock().Sub(known.at) < lasts {
 			// Kept from an earlier execution, and of no worker's for this one.
@@ -305,6 +322,11 @@ func (r *Remembering) Execute(ctx context.Context, action Action) (Result, error
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	// Something was found gone while this was asked: the answer is its
+	// asker's, and is not kept (forgotten).
+	if r.forgotten != asked {
+		return result, nil
+	}
 	if r.answers == nil {
 		r.answers = map[string]remembered{}
 	}
