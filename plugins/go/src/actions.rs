@@ -266,6 +266,12 @@ const COMPILED_AT: &str = "                   0";
 /// one that ends otherwise fails the action.
 const PASSED_BY: &str = "'\"$@\" || [ $? -eq 1 ]'";
 
+/// A grep run by find over many entries of the cache, naming each that
+/// holds no line of the form it is given: grep -L ends with 0 or with 1
+/// as it named one or none, which is otherwise from one grep to another,
+/// and either is taken; one that ended otherwise fails the action.
+const LISTED_UNLIKE: &str = "'grep -L -x \"$0\" \"$@\" || [ $? -eq 1 ]'";
+
 /// What vet learns of each package compiled apart (its facts: which
 /// function is a printf wrapper, say), which it reads of every package
 /// a package it analyses imports, and the go command keeps in its build
@@ -344,7 +350,7 @@ const IN_WORKSPACE: &str = concat!(
 /// says (`FROM_OUTSIDE`, `IN_WORKSPACE`), and then makes the go
 /// command's build cache the same as any other run's (`COMPILED_AT`): a
 /// shell's, since an action is one command, of what every worker's
-/// image holds (xargs, find, sed, grep, rm, date), each of which fails
+/// image holds (xargs, find, sed, grep, rm, touch, date), each of which fails
 /// it by name where it is not there. No line is a pipe, of which a shell
 /// says only how the last command ended. Each line, by its number:
 ///
@@ -355,11 +361,14 @@ const IN_WORKSPACE: &str = concat!(
 ///    after an action's own, may say where the go command keeps one
 ///    (`GOCACHE`, `XDG_CACHE_HOME`), and what was left there would be
 ///    no output of this action, which would fail for want of it;
-/// 4. the build tags, which the script is given before the command;
+/// 4. a file dated after anything an action is given (2000-01-01) and
+///    before anything it writes, which says which entries were made or
+///    used here (9. to 11.);
+/// 5. the build tags, which the script is given before the command;
 ///
 /// then where the go command runs, and what it compiles (`from`);
 ///
-/// 5. where packages are listed, those the go command can load there
+/// 6. where packages are listed, those the go command can load there
 ///    (`go list -e`, `.Incomplete`), kept in the action's home: a
 ///    package of a fetched module that imports one of the workspace,
 ///    and whatever imports it, cannot be in the module that stands in,
@@ -368,7 +377,7 @@ const IN_WORKSPACE: &str = concat!(
 ///    compiled by the module's own actions. xargs hands the go command
 ///    the packages by name, in as many runs as their names need, so
 ///    that no number of them is more than a command may be given;
-/// 6. those are built: the go command given none builds the directory
+/// 7. those are built: the go command given none builds the directory
 ///    it is in. A build that fails is passed by, as a listing is
 ///    (`PASSED_BY`), and the cache holds what was compiled: the
 ///    module's own actions say what does not compile, as they do
@@ -386,9 +395,13 @@ const IN_WORKSPACE: &str = concat!(
 /// then, where it is told to, what vet learns of those packages
 /// (`VETTED`);
 ///
-/// 7. what was kept in the action's home is no more;
-/// 8. to 10. the cache is made the same as any other run's;
-/// 11. and 12. an entry that is not as the go command is known to
+/// 8. what was kept in the action's home is no more;
+/// 9. to 11. the cache is made the same as any other run's: each entry
+///    the go command wrote or used here, which is dated after anything
+///    an action is given (2000-01-01), the given ones being so already
+///    (that it rewrites one again changes nothing of it, and dating is
+///    no part of what is left);
+/// 12. and 13. an entry that is not as the go command is known to
 ///     write one, as another go command's may be, is said, and the
 ///     cache is left empty: none is left that would differ from
 ///     another run's unseen, and the module's own actions compile
@@ -401,24 +414,26 @@ fn alike_whichever_run(from: &str, vetted: bool) -> String {
             "set -e\n",
             "cache=$HOME/.cache/go-build\n",
             "mkdir -p \"$cache\"; export GOCACHE=\"$cache\"\n",
+            "touch -t 200001020000 \"$HOME/given\"\n",
             "tags=$1; shift\n",
             "{from}",
             "if [ -s \"$listed\" ]; then xargs sh -c {passed_by} \"$0\" go list -e \"$tags\" -f '{{{{if not .Incomplete}}}}{{{{.ImportPath}}}}{{{{end}}}}' < \"$listed\" > \"$HOME/loadable\"; fi\n",
             "if [ -s \"$listed\" ]; then xargs sh -c {passed_by} \"$0\" \"$@\" < \"$HOME/loadable\"; fi\n",
             "{vetted}",
             "rm -f \"$HOME/loadable\"\n",
-            "find \"$cache\" -type f -name '*-a' -exec sed -i.was 's/.\\{{20\\}}$/{at}/' {{}} +\n",
+            "find \"$cache\" -type f -name '*-a' -newer \"$HOME/given\" -exec sed -i.was 's/.\\{{20\\}}$/{at}/' {{}} +\n",
             "find \"$cache\" -type f -name '*-a.was' -exec rm -f {{}} +\n",
-            "rm -f \"$cache/trim.txt\"\n",
-            // Each entry by a grep of its own, whose answer find reads
-            // as a test: grep -L of many ends as it lists, which is
-            // otherwise from one grep to another.
-            "unread=$(find \"$cache\" -type f -name '*-a' ! -exec grep -q -x 'v1 [0-9a-f]\\{{64\\}} [0-9a-f]\\{{64\\}} [ 0-9]\\{{20\\}} {at}' {{}} \\; -print)\n",
+            "rm -f \"$cache/trim.txt\" \"$HOME/given\"\n",
+            // grep -L of many says which hold no such line, and ends
+            // with 0 or 1 as it lists, which is otherwise from one grep
+            // to another: each is taken, and any other ending fails.
+            "unread=$(find \"$cache\" -type f -name '*-a' -exec sh -c {listed_alike} 'v1 [0-9a-f]\\{{64\\}} [0-9a-f]\\{{64\\}} [ 0-9]\\{{20\\}} {at}' {{}} +)\n",
             "if [ -n \"$unread\" ]; then echo \"$0: an entry of the go command's build cache is not as it is known to write one, so none is left: $unread\" >&2; rm -rf \"$cache\"; mkdir \"$cache\"; fi\n",
         ),
         from = from,
         at = COMPILED_AT,
         passed_by = PASSED_BY,
+        listed_alike = LISTED_UNLIKE,
         vetted = if vetted { VETTED } else { "" },
     )
 }
