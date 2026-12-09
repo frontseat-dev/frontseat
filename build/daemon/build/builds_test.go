@@ -42,6 +42,21 @@ var strategy, forge []byte
 // directory whose name begins with a dot (.cargo/config.toml).
 var cargo []byte
 
+// The tests of this package run beside each other (t.Parallel) where
+// they share nothing: each makes a daemon, a state directory and a
+// repository of its own. Three kinds run alone, one after another,
+// before those:
+//
+//   - a test that holds what it tries to a time on the clock, a wait, a
+//     dial, a close or a grid asked that must answer within ten seconds
+//     or less: beside a hundred others it is the machine that is timed.
+//     The half minute and more that every test waits a build out by
+//     (wait) ends one that hangs, and is no bound;
+//   - a test that starts a daemon again in the state directory another
+//     held, which a program started at that moment may still hold the
+//     lock of (history.Open waits for it, and how long is not proven
+//     beside every test of the package);
+//   - a budget, and a test that sets the process's environment.
 func TestMain(m *testing.M) {
 	module = testmodule.PluginOrExit("go")
 	catalog = testmodule.PluginOrExit("backstage")

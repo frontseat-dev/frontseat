@@ -428,7 +428,6 @@ func (r failedRecord) Written() error { return syscall.ENOSPC }
 // whoever waits on is answered at once, as one ended by its last event
 // is (the control); neither waits until the caller gives up.
 func TestWaitingOnARunARecordSaysEndedReturns(t *testing.T) {
-	t.Parallel()
 	id := "build_0123456789ab"
 	ended := whole(id, 0, id)
 	said := proto.Clone(ended[0]).(*buildv1.Build)

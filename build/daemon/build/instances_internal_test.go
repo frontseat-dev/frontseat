@@ -56,7 +56,6 @@ func TestADaemonReadsTheInstancesItsSettingsName(t *testing.T) {
 // authorizer it cannot reach or a token run out: the daemon dials, at
 // once, and is neither refused nor held up retrying.
 func TestADaemonToldToReadAnInstanceItsGridDoesNotServeIsRefusedAtOnce(t *testing.T) {
-	t.Parallel()
 	for code, refused := range map[codes.Code]bool{codes.InvalidArgument: true, codes.PermissionDenied: false} {
 		grid := &reapitest.Keeping{}
 		address := grid.Serve(t)
