@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -212,9 +214,9 @@ func TestARunAsksTheGridOnlyAboutTheActionsThatChanged(t *testing.T) {
 
 	built()
 	// Each module is listed by the go command for each platform it is
-	// built for (go.evaluate/linux-*), and then its three actions run.
-	if first := asked.since(); len(first) != 10 {
-		t.Fatalf("the first run asked the grid about %v; want the two evaluations and three actions of each of the two modules", first)
+	// built for (go.evaluate/linux-*), and then its six actions run.
+	if first := asked.since(); len(first) != 16 {
+		t.Fatalf("the first run asked the grid about %v; want the two evaluations and six actions of each of the two modules", first)
 	}
 
 	second := built()
@@ -232,8 +234,10 @@ func TestARunAsksTheGridOnlyAboutTheActionsThatChanged(t *testing.T) {
 
 	write(t, workspace, "hello/main.go", "package main\n\nfunc main() { println() }\n")
 	built()
-	// The module is listed again, as what it lists may have changed.
-	want := []string{"//hello:go.compile", "//hello:go.evaluate/linux-amd64", "//hello:go.evaluate/linux-arm64", "//hello:go.format", "//hello:go.lint"}
+	// The module is listed again, as what it lists may have changed,
+	// and so is what it is built with; what compiles that reads what
+	// was listed, which is as it was, and is not asked about.
+	want := []string{"//hello:go.compile", "//hello:go.evaluate/linux-amd64", "//hello:go.evaluate/linux-arm64", "//hello:go.format", "//hello:go.lint", "//hello:go.list-dependencies"}
 	if third := asked.since(); !reflect.DeepEqual(third, want) {
 		t.Errorf("with a file of one module changed a run asked the grid about %v; want %v", third, want)
 	}
@@ -282,19 +286,21 @@ func TestARunThatStartsOverAsksTheGridAboutEverything(t *testing.T) {
 			others[label] = true
 		}
 	}
-	if len(others) != 3 {
-		t.Errorf("the grid was asked about %d actions of the module that had not changed; want all three, nothing kept being gone by", len(others))
+	if len(others) != 6 {
+		t.Errorf("the grid was asked about %d actions of the module that had not changed; want all six, nothing kept being gone by", len(others))
 	}
 }
 
 // crowded is a grid that says how many actions it was asked about at
-// once. Each waits for the others a run could ask about beside it, for
-// a moment, before it answers.
+// once, and which they were when it was first asked about as many as a
+// run could ask about together. Each waits for the others, for a
+// moment, before it answers.
 type crowded struct {
 	scripted
 	mu       sync.Mutex
-	with     int
+	asked    map[string]bool
 	most     int
+	first    []string
 	together chan struct{}
 	want     int
 }
@@ -304,9 +310,10 @@ func (c *crowded) Execute(ctx context.Context, action exec.Action) (exec.Result,
 		return c.scripted.Execute(ctx, action)
 	}
 	c.mu.Lock()
-	c.with++
-	c.most = max(c.most, c.with)
-	if c.with == c.want {
+	c.asked[action.Label] = true
+	c.most = max(c.most, len(c.asked))
+	if len(c.asked) == c.want && c.first == nil {
+		c.first = slices.Sorted(maps.Keys(c.asked))
 		close(c.together)
 	}
 	c.mu.Unlock()
@@ -315,7 +322,7 @@ func (c *crowded) Execute(ctx context.Context, action exec.Action) (exec.Result,
 	case <-time.After(2 * time.Second):
 	}
 	c.mu.Lock()
-	c.with--
+	delete(c.asked, action.Label)
 	c.mu.Unlock()
 	return c.scripted.Execute(ctx, action)
 }
@@ -326,20 +333,33 @@ func (c *crowded) Execute(ctx context.Context, action exec.Action) (exec.Result,
 // build longer.
 func TestARunAsksTheGridAboutEveryActionThatIsReady(t *testing.T) {
 	workspace := oneModule(t)
-	for _, name := range []string{"a", "b", "c", "d"} {
+	modules := []string{"a", "b", "c", "d", "hello"}
+	for _, name := range modules[:4] {
 		write(t, workspace, name+"/go.mod", "module example.com/"+name+"\n\ngo 1.27\n")
 		write(t, workspace, name+"/main.go", "package main\n\nfunc main() {}\n")
 	}
-	// Five modules of three actions, none needing another.
-	grid := &crowded{together: make(chan struct{}), want: 15}
+	// Five modules, none needing another. Of each, two actions wait for
+	// nothing: its format, and what lists what it is built with. What
+	// compiles that waits for the list, twice, and its lint and its
+	// compile for what was compiled: two more of each module are ready
+	// each time, and never more than two.
+	var ready []string
+	for _, name := range modules {
+		ready = append(ready, "//"+name+":go.format", "//"+name+":go.list-dependencies")
+	}
+	slices.Sort(ready)
+	grid := &crowded{asked: map[string]bool{}, together: make(chan struct{}), want: len(ready)}
 	c := serve(t, grid, workspace, true)
 
 	if run := wait(t, c.builds, create(t, c.builds).GetId()); run.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS {
 		t.Fatalf("the run ended %s: %s", run.GetExitCode(), run.GetFailure())
 	}
 
-	if grid.most != 15 {
-		t.Errorf("the grid was asked about %d actions at once at most; want all fifteen, none waiting for another", grid.most)
+	if !slices.Equal(grid.first, ready) {
+		t.Errorf("the grid was first asked together about %v; want every action that waits for nothing, %v", grid.first, ready)
+	}
+	if grid.most != len(ready) {
+		t.Errorf("the grid was asked about %d actions at once at most; want %d, every one that was ready and none that waited for another", grid.most, len(ready))
 	}
 }
 

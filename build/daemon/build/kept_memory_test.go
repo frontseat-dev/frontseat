@@ -169,8 +169,8 @@ func TestARunCancelledWhileEvaluatingLeavesTheNextOneWhole(t *testing.T) {
 	}
 
 	run := wait(t, c.builds, create(t, c.builds).GetId())
-	if run.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS || run.GetCounts().GetPassed() != 903 {
-		t.Errorf("the run after ended %s with %v: %s; want SUCCESS and 903 actions passed", run.GetExitCode(), run.GetCounts(), run.GetFailure())
+	if run.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS || run.GetCounts().GetPassed() != 1806 {
+		t.Errorf("the run after ended %s with %v: %s; want SUCCESS and 1806 actions passed, six of each of 301 modules", run.GetExitCode(), run.GetCounts(), run.GetFailure())
 	}
 	if got := projectsOf(t, graph); len(got) != 301 {
 		t.Errorf("the graph holds %d projects; want 301", len(got))
@@ -206,22 +206,22 @@ func TestABrokenManifestIsRefusedThoughItWasAnsweredForBefore(t *testing.T) {
 func TestAnOptionThatChangesChangesTheActions(t *testing.T) {
 	workspace := twoModules(t)
 	built := askedOfEachBuild(t, workspace)
-	// Each module's two evaluations, and its three actions.
-	if first := built(); len(first) != 10 {
+	// Each module's two evaluations, and its six actions.
+	if first := built(); len(first) != 16 {
 		t.Fatalf("the first run asked the grid about %v", first)
 	}
-	// An entity sets a tag for one module: the two of its actions that
+	// An entity sets a tag for one module: the five of its actions that
 	// build with tags change, and so do its evaluations, which list the
 	// module with them; format takes none, and is not asked again.
 	write(t, workspace, "hello/catalog-info.yaml", "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata:\n  name: hello\nspec:\n  type: service\n  lifecycle: production\n  owner: team\n  frontseat:\n    plugins:\n      go:\n        tags: [integration]\n")
-	if second := built(); fmt.Sprint(second) != "[//hello:go.compile //hello:go.evaluate/linux-amd64 //hello:go.evaluate/linux-arm64 //hello:go.lint]" {
-		t.Errorf("with a tag set for hello, the grid was asked about %v; want hello's evaluations and the two of its actions that build with tags", second)
+	if second := built(); fmt.Sprint(second) != "[//hello:go.compile //hello:go.compile-dependencies //hello:go.compile-dependencies-unoptimized //hello:go.evaluate/linux-amd64 //hello:go.evaluate/linux-arm64 //hello:go.lint //hello:go.list-dependencies]" {
+		t.Errorf("with a tag set for hello, the grid was asked about %v; want hello's evaluations and the five of its actions that build with tags", second)
 	}
 	// The repository sets another tag: the module no entity sets one
 	// for changes, and hello keeps what its entity set.
 	write(t, workspace, "frontseat.yaml", "plugins:\n  go:\n    tags: [slow]\n")
-	if third := built(); fmt.Sprint(third) != "[//other:go.compile //other:go.evaluate/linux-amd64 //other:go.evaluate/linux-arm64 //other:go.lint]" {
-		t.Errorf("with a tag set for the repository, the grid was asked about %v; want other's evaluations and the two of its actions that build with tags", third)
+	if third := built(); fmt.Sprint(third) != "[//other:go.compile //other:go.compile-dependencies //other:go.compile-dependencies-unoptimized //other:go.evaluate/linux-amd64 //other:go.evaluate/linux-arm64 //other:go.lint //other:go.list-dependencies]" {
+		t.Errorf("with a tag set for the repository, the grid was asked about %v; want other's evaluations and the five of its actions that build with tags", third)
 	}
 	// Both taken away: every action is what it was in the first run, and
 	// the grid answered for those. hello's evaluations are given the
@@ -320,14 +320,16 @@ func TestWhatARememberedActionLeftIsMadeAgainWhenALaterActionNeedsIt(t *testing.
 		return succeeded(t, c, create(t, c.builds)), grid.ran.since()
 	}
 	first, asked := built()
-	if first.GetCounts().GetPassed() != 4 {
-		t.Fatalf("the first run passed %v, having asked %v; want fetch, lint, format and compile", first.GetCounts(), asked)
+	if first.GetCounts().GetPassed() != 7 {
+		t.Fatalf("the first run passed %v, having asked %v; want fetch and the module's six actions", first.GetCounts(), asked)
 	}
 
-	// The control: nothing let go, a file changed: no start over.
+	// The control: nothing let go, a file changed: no start over. This
+	// grid names what an action left after the action, so what lists
+	// again leaves another name, and what compiles it is asked about.
 	write(t, workspace, "hello/main.go", "package main\n\nfunc main() { println(1) }\n")
 	second, asked := built()
-	if over, _ := startedOver(t, c, second.GetId()); len(over) != 0 || fmt.Sprint(asked) != "[//hello:go.compile //hello:go.evaluate/linux-amd64 //hello:go.evaluate/linux-arm64 //hello:go.format //hello:go.lint]" {
+	if over, _ := startedOver(t, c, second.GetId()); len(over) != 0 || fmt.Sprint(asked) != "[//hello:go.compile //hello:go.compile-dependencies //hello:go.compile-dependencies-unoptimized //hello:go.evaluate/linux-amd64 //hello:go.evaluate/linux-arm64 //hello:go.format //hello:go.lint //hello:go.list-dependencies]" {
 		t.Fatalf("the control: started over %d times and asked %v", len(over), asked)
 	}
 
@@ -335,8 +337,8 @@ func TestWhatARememberedActionLeftIsMadeAgainWhenALaterActionNeedsIt(t *testing.
 	write(t, workspace, "hello/main.go", "package main\n\nfunc main() { println(2) }\n")
 	third, asked := built()
 	over, _ := startedOver(t, c, third.GetId())
-	if len(over) != 1 || third.GetCounts().GetPassed() != 4 || third.GetCounts().GetErrored() != 0 {
-		t.Errorf("with what fetch left let go: started over %d times, %v, asked %v; want one start over and four passed", len(over), third.GetCounts(), asked)
+	if len(over) != 1 || third.GetCounts().GetPassed() != 7 || third.GetCounts().GetErrored() != 0 {
+		t.Errorf("with what fetch left let go: started over %d times, %v, asked %v; want one start over and seven passed", len(over), third.GetCounts(), asked)
 	}
 	fetched := false
 	for _, label := range asked {
@@ -431,8 +433,10 @@ func TestOnTheRealGridARunAsksOnlyAboutWhatChanged(t *testing.T) {
 			of = append(of, label)
 		}
 	}
-	// hello's two evaluations read the file too, as its three actions do.
-	if fmt.Sprint(of) != "[//hello:go.compile //hello:go.evaluate/linux-amd64 //hello:go.evaluate/linux-arm64 //hello:go.format //hello:go.lint]" {
-		t.Errorf("with a file of hello changed the grid was asked about %v; want hello's two evaluations and three actions", of)
+	// hello's two evaluations read the file too, as four of its actions
+	// do. What lists what it is built with lists the same, so what
+	// compiles that is the action it was, and is not asked about.
+	if fmt.Sprint(of) != "[//hello:go.compile //hello:go.evaluate/linux-amd64 //hello:go.evaluate/linux-arm64 //hello:go.format //hello:go.lint //hello:go.list-dependencies]" {
+		t.Errorf("with a file of hello changed the grid was asked about %v; want hello's two evaluations and the four of its actions that read it", of)
 	}
 }

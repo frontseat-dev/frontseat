@@ -134,15 +134,15 @@ func TestARunStartsOverWhenTheGridLetGoOfWhatAnActionWasHanded(t *testing.T) {
 
 	run := wait(t, c.builds, create(t, c.builds).GetId())
 
-	if run.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS || run.GetCounts().GetPassed() != 3 || run.GetCounts().GetErrored() != 0 || run.GetCounts().GetTotal() != 3 {
-		t.Errorf("the run ended %s with %v; want SUCCESS, its three actions passed and none in error", run.GetExitCode(), run.GetCounts())
+	if run.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS || run.GetCounts().GetPassed() != 6 || run.GetCounts().GetErrored() != 0 || run.GetCounts().GetTotal() != 6 {
+		t.Errorf("the run ended %s with %v; want SUCCESS, its six actions passed and none in error", run.GetExitCode(), run.GetCounts())
 	}
 	over, planned := startedOver(t, c, run.GetId())
 	if len(over) != 1 || over[0].GetLabel() != "//hello:go.lint" || !strings.Contains(over[0].GetReason(), "keeps nothing under that digest") {
 		t.Fatalf("the run says it started over %v; want once, for the lint, with what the grid said", over)
 	}
-	if len(planned) != 3 {
-		t.Errorf("after starting over the run planned %v; want its three actions again", planned)
+	if len(planned) != 6 {
+		t.Errorf("after starting over the run planned %v; want its six actions again", planned)
 	}
 	for label, action := range actions(t, c, run) {
 		if action.GetOutcome() != buildv1.Outcome_OUTCOME_PASSED {

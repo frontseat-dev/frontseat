@@ -39,18 +39,18 @@ func TestAnActionsTimesAreTheWorkersAndACachedOneHasNone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(listed.GetActions()) != 3 {
-		t.Fatalf("the run has %d actions, want the module's three", len(listed.GetActions()))
+	if len(listed.GetActions()) != 6 {
+		t.Fatalf("the run has %d actions, want the module's six", len(listed.GetActions()))
 	}
 	for _, action := range listed.GetActions() {
 		if !action.GetStartTime().AsTime().Equal(started) {
 			t.Errorf("%s started at %v, want when its worker says, %v", action.GetLabel(), action.GetStartTime().AsTime(), started)
 		}
 	}
-	// Three actions, two seconds each on a worker. That each took a
+	// Six actions, two seconds each on a worker. That each took a
 	// minute to be answered, sent and waited for, is no worker's time.
-	if got := run.GetCost().GetWorkerTime().AsDuration(); got != 6*time.Second {
-		t.Errorf("the workers' time is %v, want the six seconds they worked", got)
+	if got := run.GetCost().GetWorkerTime().AsDuration(); got != 12*time.Second {
+		t.Errorf("the workers' time is %v, want the twelve seconds they worked", got)
 	}
 
 	kept := serve(t, answering{as: func(r *exec.Result) { r.Cached = true }}, oneModule(t), true)
@@ -156,8 +156,8 @@ func TestAnActionThatCouldNotBeRunWasRunByNoWorker(t *testing.T) {
 	run := wait(t, c.builds, create(t, c.builds).GetId())
 
 	by := actions(t, c, run)
-	if len(by) != 3 {
-		t.Fatalf("the run has %d actions, want the module's three", len(by))
+	if len(by) != 6 {
+		t.Fatalf("the run has %d actions, want the module's six", len(by))
 	}
 	for label, action := range by {
 		if action.GetOutcome() == buildv1.Outcome_OUTCOME_ERRORED && action.GetProvenance() != buildv1.Provenance_PROVENANCE_UNSPECIFIED {

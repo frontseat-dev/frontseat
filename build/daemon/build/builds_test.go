@@ -98,6 +98,18 @@ func oneModule(t *testing.T) string {
 	return workspace
 }
 
+// moduleActions are the actions of a Go module that has a package, in a
+// development build, in the order a build plans them: what lists what
+// it is built with, what compiles that, as its lint has it and as its
+// compile does, and its lint, format and compile.
+func moduleActions(module string) []string {
+	var labels []string
+	for _, name := range []string{"list-dependencies", "compile-dependencies", "compile-dependencies-unoptimized", "lint", "format", "compile"} {
+		labels = append(labels, module+":go."+name)
+	}
+	return labels
+}
+
 // clients are one daemon and the clients of it.
 type clients struct {
 	daemon *Daemon
@@ -388,7 +400,7 @@ func TestEventsAreNumberedFromOneWithNoGapsAndEndWithTheBuild(t *testing.T) {
 			planned = append(planned, a.GetLabel())
 		}
 	}
-	want := []string{"//hello:go.lint", "//hello:go.format", "//hello:go.compile"}
+	want := moduleActions("//hello")
 	if strings.Join(planned, " ") != strings.Join(want, " ") {
 		t.Errorf("planned %v, want %v", planned, want)
 	}
@@ -396,8 +408,8 @@ func TestEventsAreNumberedFromOneWithNoGapsAndEndWithTheBuild(t *testing.T) {
 	if last == nil {
 		t.Fatalf("the last event is %v, want the build's end", got[len(got)-1])
 	}
-	if last.GetCounts().GetPassed() != 3 || last.GetLastSequence() != int64(len(got)) {
-		t.Errorf("the build ended with %d passed at sequence %d, want 3 at %d", last.GetCounts().GetPassed(), last.GetLastSequence(), len(got))
+	if last.GetCounts().GetPassed() != 6 || last.GetLastSequence() != int64(len(got)) {
+		t.Errorf("the build ended with %d passed at sequence %d, want 6 at %d", last.GetCounts().GetPassed(), last.GetLastSequence(), len(got))
 	}
 }
 
@@ -496,8 +508,8 @@ func TestAFailedActionFailsTheBuildAndTheOthersStillRun(t *testing.T) {
 	built := create(t, client)
 
 	ended := wait(t, client, built.GetId())
-	if ended.GetState() != buildv1.Build_STATE_FAILED || ended.GetExitCode() != buildv1.ExitCode_EXIT_CODE_BUILD_FAILURE || ended.GetCounts().GetPassed() != 2 || ended.GetCounts().GetFailed() != 1 {
-		t.Errorf("the build ended %s, %s with %d passed and %d failed, want failed, BUILD_FAILURE with 2 and 1", ended.GetState(), ended.GetExitCode(), ended.GetCounts().GetPassed(), ended.GetCounts().GetFailed())
+	if ended.GetState() != buildv1.Build_STATE_FAILED || ended.GetExitCode() != buildv1.ExitCode_EXIT_CODE_BUILD_FAILURE || ended.GetCounts().GetPassed() != 5 || ended.GetCounts().GetFailed() != 1 {
+		t.Errorf("the build ended %s, %s with %d passed and %d failed, want failed, BUILD_FAILURE with 5 and 1", ended.GetState(), ended.GetExitCode(), ended.GetCounts().GetPassed(), ended.GetCounts().GetFailed())
 	}
 
 	listed, err := client.ListBuildActions(context.Background(), &buildv1.ListBuildActionsRequest{BuildId: built.GetId()})
@@ -536,13 +548,13 @@ func TestABuildExecutesItsActionsOnTheGridAndTheNextIsAnsweredFromWhatItKept(t *
 		actions, _ := client.ListBuildActions(context.Background(), &buildv1.ListBuildActionsRequest{BuildId: first.GetId()})
 		t.Fatalf("the build ended %s (%s): %v", first.GetExitCode(), first.GetFailure(), actions.GetActions())
 	}
-	if first.GetCost().GetActionsExecuted() != 3 {
-		t.Errorf("%d actions were executed, want 3", first.GetCost().GetActionsExecuted())
+	if first.GetCost().GetActionsExecuted() != 6 {
+		t.Errorf("%d actions were executed, want 6", first.GetCost().GetActionsExecuted())
 	}
 
 	second := wait(t, client, create(t, client).GetId())
-	if second.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS || second.GetCounts().GetPassed() != 3 || second.GetCost().GetActionsExecuted() != 0 {
-		t.Errorf("the second build ended %s with %d passed and %d executed; want all 3 answered from the grid's cache", second.GetExitCode(), second.GetCounts().GetPassed(), second.GetCost().GetActionsExecuted())
+	if second.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS || second.GetCounts().GetPassed() != 6 || second.GetCost().GetActionsExecuted() != 0 {
+		t.Errorf("the second build ended %s with %d passed and %d executed; want all 6 answered from the grid's cache", second.GetExitCode(), second.GetCounts().GetPassed(), second.GetCost().GetActionsExecuted())
 	}
 	t.Logf("first build %s, second %s", first.GetCost().GetWallTime().AsDuration().Round(time.Millisecond), second.GetCost().GetWallTime().AsDuration().Round(time.Millisecond))
 }
