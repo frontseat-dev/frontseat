@@ -34,6 +34,17 @@ type machine struct {
 	// ran is each command run and not yet counted, in short, and
 	// compiled what the go command was last told.
 	ran, compiled []string
+	// built is the last build the runtime was asked for.
+	built build
+}
+
+// build is a build the runtime was asked for: what it was told, the
+// bytes of the file it built by and of the file beside it that says
+// what is left out, and the id of the image each build argument named.
+type build struct {
+	told         []string
+	file, ignore string
+	on           map[string]string
 }
 
 func theMachine() *machine {
@@ -107,12 +118,20 @@ func (m *machine) output(command *exec.Cmd) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
+		ignore, _ := os.ReadFile(following("--file") + ".dockerignore")
+		m.built = build{told: slices.Clone(arguments), file: string(file), ignore: string(ignore), on: map[string]string{}}
 		told := slices.Clone(arguments)
 		for _, own := range []string{"--iidfile", "--tag", "--file"} {
 			told[slices.Index(told, own)+1] = ""
 		}
+		// An argument that names an image is that image, by any name.
+		for at, each := range told {
+			if argument, name, _ := strings.Cut(each, "="); m.names[name] != "" {
+				m.built.on[argument], told[at] = m.names[name], argument+"="+m.names[name]
+			}
+		}
 		told[len(told)-1] = filepath.Base(last)
-		digest := sha256.Sum256(fmt.Appendf(file, "%q %q", told, command.Env[len(command.Env)-1]))
+		digest := sha256.Sum256(fmt.Appendf(file, "%q %q %q", ignore, told, command.Env[len(command.Env)-1]))
 		id := "sha256:" + hex.EncodeToString(digest[:])
 		m.names[following("--tag")] = id
 		return nil, os.WriteFile(following("--iidfile"), []byte(id+"\n"), 0o644)
@@ -159,17 +178,25 @@ func (m *machine) recorded() []string {
 }
 
 // made is what a probe image is made of.
-type made struct{ content, file, argument, platform, base string }
+type made struct{ content, file, ignore, argument, platform, base string }
 
 // asked asks the machine for the probe image made of what is said, as a
 // build asks for an image, and returns its tag.
 func (m *machine) asked(t *testing.T, of made, also string) string {
 	t.Helper()
 	dir := t.TempDir()
-	testfiles.Tree(t, dir, map[string]string{"context/program": of.content, "Dockerfile": of.file})
+	testfiles.Tree(t, dir, map[string]string{"context/program": of.content, "checkout/Dockerfile": of.file})
+	if of.ignore != "" {
+		testfiles.Tree(t, dir, map[string]string{"checkout/Dockerfile.dockerignore": of.ignore})
+	}
+	from := map[string]string{}
+	if of.base != "" {
+		// The runtime holds the image it is built on, under a tag.
+		from["BASE"], m.names["base:latest"] = of.base, of.base
+	}
 	tag, err := image{
-		repository: "probe", what: "the probe", dockerfile: filepath.Join(dir, "Dockerfile"), laid: filepath.Join(dir, "context"), dir: dir,
-		arguments: []string{of.argument}, platform: of.platform, bases: []string{of.base},
+		repository: "probe", what: "the probe", dockerfile: filepath.Join(dir, "checkout", "Dockerfile"), laid: filepath.Join(dir, "context"), dir: dir,
+		arguments: []string{of.argument}, platform: of.platform, from: from,
 		also: also, within: time.Minute, say: func(string, ...any) {}, tools: m.tools(),
 	}.build(context.Background())
 	if err != nil {
@@ -179,12 +206,12 @@ func (m *machine) asked(t *testing.T, of made, also string) string {
 }
 
 // An image is built once of what it is made of: asked for again with
-// the same context, file, arguments, platform and bases, the runtime
-// that holds what a build recorded is asked for no build, and the image
-// has its tags again. The controls: other content in the context,
-// another file to build it by, another argument, another platform,
-// another image under a base's tag, and an image whose record is gone
-// are each built.
+// the same context, file, arguments, platform and image to build on,
+// the runtime that holds what a build recorded is asked for no build,
+// and the image has its tags again. The controls: other content in the
+// context, another file to build it by, a file beside that one which
+// says what is left out, another argument, another platform, another
+// image to build on, and an image whose record is gone are each built.
 func TestAnImageABuildRecordedMadeOfTheSameIsNotBuiltAgain(t *testing.T) {
 	on := theMachine()
 	asked := func(of made) string {
@@ -195,7 +222,7 @@ func TestAnImageABuildRecordedMadeOfTheSameIsNotBuiltAgain(t *testing.T) {
 		}
 		return tag
 	}
-	one := made{"one", "FROM scratch\n", "A=1", "linux/arm64", "sha256:base"}
+	one := made{content: "one", file: "FROM scratch\n", argument: "A=1", platform: "linux/arm64", base: "sha256:base"}
 	first := asked(one)
 	if built := on.did("docker build"); built != 1 {
 		t.Fatalf("the control: an image the runtime does not hold was built %d times", built)
@@ -208,13 +235,16 @@ func TestAnImageABuildRecordedMadeOfTheSameIsNotBuiltAgain(t *testing.T) {
 	if built := on.did("docker build"); built != 0 {
 		t.Errorf("an image a build recorded, made of the same, was built %d times more", built)
 	}
-	for what, other := range map[string]made{
-		"other content":                  {"two", one.file, one.argument, one.platform, one.base},
-		"another file":                   {one.content, "FROM scratch\nUSER 1\n", one.argument, one.platform, one.base},
-		"another argument":               {one.content, one.file, "A=2", one.platform, one.base},
-		"another platform":               {one.content, one.file, one.argument, "linux/amd64", one.base},
-		"another image under its base's": {one.content, one.file, one.argument, one.platform, "sha256:moved"},
+	for what, change := range map[string]func(*made){
+		"other content":                      func(other *made) { other.content = "two" },
+		"another file":                       func(other *made) { other.file = "FROM scratch\nUSER 1\n" },
+		"a file beside that leaves out":      func(other *made) { other.ignore = "program\n" },
+		"another argument":                   func(other *made) { other.argument = "A=2" },
+		"another platform":                   func(other *made) { other.platform = "linux/amd64" },
+		"another image where it is built on": func(other *made) { other.base = "sha256:moved" },
 	} {
+		other := one
+		change(&other)
 		asked(other)
 		if built := on.did("docker build"); built != 1 {
 			t.Errorf("the control: an image of %s was built %d times", what, built)
@@ -261,6 +291,38 @@ func TestAnImageBuiltOnWhatWasMadeIsNotTakenForIt(t *testing.T) {
 	}
 	if on.names[again] != built || on.names[again] == derived {
 		t.Errorf("asked for again, the image is %s, which names %s; the build made %s and the other is %s", again, on.names[again], built, derived)
+	}
+}
+
+// The runtime builds what is recorded: by the very bytes of the file
+// that were read, and of the file beside it that says what is left out,
+// from this build's own directory and not the checkout's, where either
+// may change meanwhile; for the platform said; and on the image whose
+// id is recorded, by a name of this build's own that goes with it,
+// whatever a tag names by then. The control: the checkout's own file is
+// there, and is not what the runtime is told.
+func TestTheRuntimeBuildsByAndOnWhatIsRecorded(t *testing.T) {
+	on := theMachine()
+	const base = "sha256:00000000000000000000000000000000000000000000000000000000000000ba"
+	on.asked(t, made{content: "one", file: "FROM scratch\n", ignore: "left-out\n", platform: "linux/arm64", base: base}, "")
+	built := on.built
+	at := built.told[slices.Index(built.told, "--file")+1]
+	if filepath.Base(filepath.Dir(at)) == "checkout" || built.file != "FROM scratch\n" || built.ignore != "left-out\n" {
+		t.Errorf("the runtime built by %s, holding %q and leaving out %q", at, built.file, built.ignore)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(at), "checkout", "Dockerfile")); err != nil {
+		t.Errorf("the control: the checkout's file is not where this test put it: %v", err)
+	}
+	if told := slices.Index(built.told, "--platform"); told < 0 || built.told[told+1] != "linux/arm64" {
+		t.Errorf("the runtime was told %q, and no platform", built.told)
+	}
+	if built.on["BASE"] != base {
+		t.Errorf("the runtime built on %q, and the image recorded is %s", built.on, base)
+	}
+	for name := range on.names {
+		if strings.HasPrefix(name, "probe:on-") || strings.HasPrefix(name, "probe:building-") {
+			t.Errorf("the build left its own name %s", name)
+		}
 	}
 }
 
