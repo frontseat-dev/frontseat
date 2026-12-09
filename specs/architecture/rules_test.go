@@ -358,12 +358,16 @@ func forATest(file string) bool {
 	return strings.HasSuffix(file, "_test.go") || testSupport(filepath.ToSlash(filepath.Dir(file)))
 }
 
-func owner(file string) *policy {
+// owner is the one policy among rules that owns a file, the most
+// specific, and none where two are equally so. It is given the rules
+// and reads no variable of the package, so a test that tries rules of
+// its own writes none and runs beside the tests that read policies.
+func owner(rules []policy, file string) *policy {
 	dir := filepath.ToSlash(filepath.Dir(file))
 	var found *policy
 	ambiguous := false
-	for i := range policies {
-		p := &policies[i]
+	for i := range rules {
+		p := &rules[i]
 		base, subtree := strings.CutSuffix(p.owner, "/**")
 		matches := dir == p.owner || subtree && beneath(dir, base)
 		if matches && (found == nil || len(base) > len(strings.TrimSuffix(found.owner, "/**"))) {
@@ -378,6 +382,7 @@ func owner(file string) *policy {
 	}
 	return found
 }
+
 func permits(file, imported string) bool {
 	path, local := strings.CutPrefix(imported, module+"/")
 	if !local {
@@ -388,7 +393,7 @@ func permits(file, imported string) bool {
 			return false
 		}
 	}
-	p := owner(file)
+	p := owner(policies, file)
 	if p == nil {
 		return false
 	}
@@ -526,7 +531,7 @@ func TestEverySourceFileHasAnOwnerAndObeysItsImports(t *testing.T) {
 		}
 	}
 	for file, imports := range importsUnder(t, root, root) {
-		if owner(file) == nil {
+		if owner(policies, file) == nil {
 			t.Errorf("%s has no ownership rule", file)
 		}
 		for _, imp := range imports {
@@ -1745,14 +1750,12 @@ func TestLocalModuleRequirementsAreAcyclic(t *testing.T) {
 
 func TestEquallySpecificOwnersAreRejected(t *testing.T) {
 	t.Parallel()
-	original := policies
-	defer func() { policies = original }()
-	if owner("sdk/go/entity/proto.go") == nil {
+	if owner(policies, "sdk/go/entity/proto.go") == nil {
 		t.Fatal("the unique owner must be allowed")
 	}
 	for _, duplicate := range []string{"sdk/go/entity", "sdk/go/entity/**"} {
-		policies = append(append([]policy(nil), original...), policy{duplicate, []string{"server/**"}})
-		if owner("sdk/go/entity/proto.go") != nil {
+		rules := append(slices.Clone(policies), policy{duplicate, []string{"server/**"}})
+		if owner(rules, "sdk/go/entity/proto.go") != nil {
 			t.Errorf("ambiguous ownership %s accepted", duplicate)
 		}
 	}
