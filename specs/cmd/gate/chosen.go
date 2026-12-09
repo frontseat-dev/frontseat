@@ -234,7 +234,7 @@ func (p *passes) read(line string) {
 // passedWhole is whether a spec passed every time it was asked to run,
 // in a run that ended as its specs said (endedAsSaid).
 func (p *passes) passedWhole(name string, times, code int) bool {
-	return p.endedAsSaid(code) && p.passed[name] == times && !p.otherwise[name]
+	return times > 0 && p.endedAsSaid(code) && p.passed[name] == times && !p.otherwise[name]
 }
 
 // endedAsSaid is whether the program ended as its specs said it would:
@@ -251,17 +251,26 @@ func (p *passes) endedAsSaid(code int) bool {
 }
 
 // repetitions is how many times the program runs each spec it is told
-// to: -count times for each value of -cpu.
+// to: -count times for each value of -cpu. What is no positive number of
+// either runs it no times.
 func repetitions(flags []string) int {
 	count, cpus := 1, 1
 	for _, each := range flags {
 		if value, ok := strings.CutPrefix(each, "-test.count="); ok {
-			if n, err := strconv.Atoi(value); err == nil {
-				count = n
+			n, err := strconv.Atoi(value)
+			if err != nil || n < 1 {
+				return 0
 			}
+			count = n
 		}
 		if value, ok := strings.CutPrefix(each, "-test.cpu="); ok {
-			cpus = len(strings.Split(value, ","))
+			cpus = 0
+			for _, each := range strings.Split(value, ",") {
+				if n, err := strconv.Atoi(strings.TrimSpace(each)); err != nil || n < 1 {
+					return 0
+				}
+				cpus++
+			}
 		}
 	}
 	return count * cpus
@@ -307,6 +316,9 @@ func (by means) chosen(root string, packages, given, told []string) int {
 	build, flags, err := split(given)
 	if err != nil {
 		return failed(err)
+	}
+	if repetitions(flags) == 0 {
+		return failed(errors.New("gate chosen is told to run each spec no times: a spec run no times is never recorded, so give -count and -cpu positive values"))
 	}
 	keep, why := by.keeping()
 	if why != "" {

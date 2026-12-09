@@ -438,3 +438,25 @@ func TestNothingIsRecordedWhereWhatTheSpecsReadChangedWhileTheyRan(t *testing.T)
 		t.Errorf("the control recorded %d passes, want 3", len(entries))
 	}
 }
+
+// A gate told to run each spec no times is refused, and runs and records
+// nothing; a spec that passed no times is never recorded, whatever it
+// was told. The control: -count=1 runs and records each.
+func TestASpecRunNoTimesIsNeverRecorded(t *testing.T) {
+	s := newSpecs(t)
+	for _, none := range [][]string{{"-count=0", "-race"}, {"-count", "0"}, {"-count=1", "-cpu="}} {
+		s.flags = none
+		if ran := s.round(); len(ran) != 0 || !strings.Contains(s.lastSaid, "no times") {
+			t.Errorf("%q ran %q:\n%s", none, ran, s.lastSaid)
+		}
+	}
+	if entries, _ := os.ReadDir(s.records); len(entries) != 0 {
+		t.Errorf("%d passes were recorded of specs run no times", len(entries))
+	}
+	result := &passes{passed: map[string]int{}, otherwise: map[string]bool{}, summary: "PASS"}
+	if result.passedWhole("TestOne", 0, 0) {
+		t.Error("a spec that passed no times, asked to run no times, was taken to have passed")
+	}
+	s.flags = []string{"-count=1", "-race"}
+	s.wants(s.round(), "TestOne", "TestTwo", "TestWhole")
+}
