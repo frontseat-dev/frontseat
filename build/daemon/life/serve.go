@@ -10,6 +10,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
+	"sync"
 	"time"
 
 	"go.opentelemetry.io/otel/trace"
@@ -178,6 +181,10 @@ type Loaded struct {
 // left out. The authorities are read once, as the settings are parsed:
 // the grid is checked against, known by and identified by those very
 // bytes, and their file is not read again.
+//
+// It keeps no plugin's module (Loaded.Modules is nil): a command asks
+// only what a daemon is, and a daemon reads its modules as it starts
+// (madeAndRead).
 func Read(path string) (Loaded, error) {
 	program, err := os.Executable()
 	if err != nil {
@@ -255,48 +262,88 @@ func readOf(path, program string, made *source.Looks, meanwhile func()) (Loaded,
 		fmt.Fprintf(digest, "%d:%s:%s\n", len(name), name, hash)
 	}
 	said("settings", told)
-	loaded := Loaded{Settings: read}
 	for _, plugin := range read.Plugins {
 		if err := part(plugin, "a plugin"); err != nil {
 			return Loaded{}, err
 		}
-		module, hash, err := whole(made, plugin)
-		if err != nil {
-			return Loaded{}, fmt.Errorf("a plugin the build's settings load: %w", err)
+	}
+	if err := part(program, "this program's own file"); err != nil {
+		return Loaded{}, err
+	}
+	// Each plugin, and this program's own file, is read whole, at once
+	// with the others: what each is is the hash of what was read, said
+	// in the order the settings name them. This program's own file is
+	// read only to say what it is: its digest is the hash of what was
+	// read, all of it, so that a file written as it was read is said by
+	// the bytes read (source.Looks.Read). Only a daemon keeps the
+	// plugins' modules (made); a command reads each to its end and keeps
+	// nothing of it.
+	files := append(slices.Clone(read.Plugins), program)
+	hashes, modules, errs := make([]string, len(files)), make([][]byte, len(files)), make([]error, len(files))
+	at, readers := make(chan int), min(len(files), runtime.GOMAXPROCS(0))
+	var reading sync.WaitGroup
+	for range readers {
+		reading.Go(func() {
+			for i := range at {
+				keep := made != nil && i < len(read.Plugins)
+				hashes[i], errs[i] = made.Read(files[i], func(r io.Reader) (err error) {
+					if keep {
+						modules[i], err = io.ReadAll(r)
+						return err
+					}
+					return drain(r)
+				})
+			}
+		})
+	}
+	for i := range files {
+		at <- i
+	}
+	close(at)
+	reading.Wait()
+	loaded := Loaded{Settings: read}
+	for i, plugin := range read.Plugins {
+		if errs[i] != nil {
+			return Loaded{}, fmt.Errorf("a plugin the build's settings load: %w", errs[i])
 		}
-		said("plugin "+filepath.Base(plugin), hash)
-		loaded.Modules = append(loaded.Modules, module)
+		said("plugin "+filepath.Base(plugin), hashes[i])
+		if made != nil {
+			loaded.Modules = append(loaded.Modules, modules[i])
+		}
 	}
 	if read.Grid.Authorities != "" {
 		said("authorities", authorities)
 	}
-	// This program's own file is read only to say what it is: its
-	// digest is the hash of what was read, all of it, so that a file
-	// written as it was read is said by the bytes read (source.Looks.Read).
-	if err := part(program, "this program's own file"); err != nil {
-		return Loaded{}, err
+	itself := len(files) - 1
+	if errs[itself] != nil {
+		return Loaded{}, fmt.Errorf("this program's own file: %w", errs[itself])
 	}
-	itself, err := made.Read(program, func(r io.Reader) error {
-		_, err := io.Copy(io.Discard, r)
-		return err
-	})
-	if err != nil {
-		return Loaded{}, fmt.Errorf("this program's own file: %w", err)
-	}
-	loaded.Made = Made{Program: itself, Settings: hex.EncodeToString(digest.Sum(nil))}
+	loaded.Made = Made{Program: hashes[itself], Settings: hex.EncodeToString(digest.Sum(nil))}
 	return loaded, nil
 }
 
-// whole is what a file holds, read whole through made (readOf), and
-// the SHA-256 of it, in hex.
-func whole(made *source.Looks, file string) ([]byte, string, error) {
-	var content []byte
-	hash, err := made.Read(file, func(r io.Reader) (err error) {
-		content, err = io.ReadAll(r)
-		return err
-	})
-	return content, hash, err
+// drain reads a file to its end and keeps nothing of it, a large part at
+// a time, into a part every drain shares (parts): io.Discard reads one of
+// a few kilobytes.
+func drain(r io.Reader) error {
+	part := parts.Get().(*[]byte)
+	defer parts.Put(part)
+	for {
+		_, err := r.Read(*part)
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
 }
+
+// parts is what drain reads into.
+var parts = sync.Pool{New: func() any {
+	part := make([]byte, 256<<10)
+	return &part
+}}
 
 // madeAndRead reads what a daemon of a file of settings is made of
 // (Read) as it looks at it, at a time, the clock's now, for whoever
