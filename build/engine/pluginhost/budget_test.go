@@ -169,14 +169,19 @@ func BenchmarkAnalyze(b *testing.B) {
 // decoded and validated the module on every load, whatever it had
 // compiled, about 16.7 allocations for each of the module's functions.
 // A process now holds each module as it was compiled, and a load after
-// the first is two instances and two calls, 686 allocations: what a
+// the first is two instances and two calls, 692 allocations: what a
 // module's functions cost is paid by the first load, which
-// TestBudgetOfCompilingAPlugin holds. What still grows with a module is
-// what an instance of it costs, here and in every call: wazero makes two
-// allocations for each function in the module's table as it instantiates
-// (applyElements), about 186 an instance of the Go plugin's. The
-// allowance for loading is lowered to 760 allocations (about a tenth
-// more); the time allowance is unchanged.
+// TestBudgetOfCompilingAPlugin holds. The allowance for loading is
+// lowered to 760 allocations (about a tenth more), on the owner's word
+// (2026-12-09); the time allowance is unchanged.
+//
+// What still grows with a module is what an instance of it costs, here
+// and in every call: wazero makes two allocations for each element of
+// the module's table as it instantiates (applyElements), and a load
+// makes two instances. The Go plugin's module has 89 table elements,
+// so about 356 of a load's allocations are theirs, and the allowance
+// leaves room for about 17 more. When the module grows past that, the
+// cost to remove is that one, an instance's table, and never the number.
 
 func TestBudgetOfLoadingAPlugin(t *testing.T) {
 	testbudget.Hold(t, testbudget.Budget{Time: 10 * time.Millisecond, Allocs: 760}, BenchmarkLoad)
