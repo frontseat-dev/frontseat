@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/frontseat-dev/frontseat/specs/internal/stacktests"
 	"github.com/frontseat-dev/frontseat/stack/testsupport/testbox"
 	"github.com/frontseat-dev/frontseat/stack/testsupport/testgrid"
 	"github.com/frontseat-dev/frontseat/testsupport/testfiles"
@@ -101,6 +102,44 @@ func TestADirectoryRunAloneIsEveryPackageBeneathItAndNoOther(t *testing.T) {
 	}
 	if got, err := selection(root, []string{"m"}, nil, []string{"m/absent"}); err == nil {
 		t.Errorf("-only m/absent was taken, selecting %q", got)
+	}
+}
+
+// What the gate lists, to choose what go test is given, it lists as go
+// test builds it: with no GOFLAGS, which the gate passes go test none
+// of. Whoever runs the gate with tags of their own is listed neither a
+// package only those tags hold, which go test would then find empty,
+// nor a test program that asks for the stack only under them. The
+// control is the packages beside, listed all the same.
+func TestTheGateListsPackagesAsItTestsThemWhateverGOFLAGSSays(t *testing.T) {
+	root := t.TempDir()
+	const asks = "package asks\n\nimport _ \"" + stacktests.Required + "\"\n"
+	testfiles.Tree(t, root, map[string]string{
+		"go.work":                  "go 1.27\n\nuse ./m\n",
+		"m/go.mod":                 "module " + strings.TrimSuffix(stacktests.Required, "/testrequired") + "\n\ngo 1.27\n",
+		"m/testrequired/r.go":      "package testrequired\n",
+		"m/asks/a.go":              "package asks\n",
+		"m/asks/a_test.go":         asks,
+		"m/tagged/t.go":            "package tagged\n",
+		"m/tagged/t_test.go":       "package tagged\n",
+		"m/tagged/asks_test.go":    "//go:build special\n\n" + strings.Replace(asks, "package asks", "package tagged", 1),
+		"m/tagged/only/special.go": "//go:build special\n\npackage only\n",
+	})
+	t.Setenv("GOWORK", root+"/go.work")
+	t.Setenv("GOFLAGS", "-tags=special")
+	selected, err := selection(root, []string{"m"}, nil, []string{"m/asks", "m/tagged"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.Join(selected, " "), "./m/asks ./m/tagged"; got != want {
+		t.Errorf("beneath m/asks and m/tagged the gate selects %q, want %q: a package only GOFLAGS's tags hold is none go test is given", got, want)
+	}
+	needing, err := stackTests(root, selected)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.Join(needing, " "), "./m/asks"; got != want {
+		t.Errorf("the packages whose tests can ask for the stack are %q, want %q: a test only GOFLAGS's tags build is none go test runs", got, want)
 	}
 }
 

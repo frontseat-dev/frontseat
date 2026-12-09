@@ -109,7 +109,7 @@ func gate(arguments []string) int {
 			return failed(err)
 		}
 		if command.NeedsStack {
-			if selected, err = stacktests.Of(root, selected); err != nil {
+			if selected, err = stackTests(root, selected); err != nil {
 				return failed(err)
 			}
 		}
@@ -268,11 +268,27 @@ func selection(root string, dirs, except, only []string) ([]string, error) {
 	return out, nil
 }
 
+// stackTests is, of the packages selected, each whose tests can ask
+// for the stack (stacktests.Of).
+func stackTests(root string, selected []string) ([]string, error) {
+	return stacktests.Of(root, listing(root), selected)
+}
+
+// listing is the environment the gate asks the go command, run in a
+// directory, what there is to test: the one it builds and tests in
+// (environment), so that what is listed is what go test is then given,
+// whatever GOFLAGS says to whoever runs the gate. The directory is
+// said as it was named (PWD), as a command given no environment of its
+// own is told it: the go command then reads go.work's directories by
+// the same name, where the name leads through a link.
+func listing(dir string) []string { return environment(os.Environ(), unsaid, "PWD="+dir) }
+
 // listed returns the directories, from the root, of a module's packages
 // as go lists them, nested modules left out as go leaves them.
 func listed(root, dir string) ([]string, error) {
 	list := exec.Command("go", "list", "-f", "{{.Dir}}", "./...")
 	list.Dir = filepath.Join(root, dir)
+	list.Env = listing(list.Dir)
 	list.Stderr = complained
 	printed, err := list.Output()
 	if err != nil {
