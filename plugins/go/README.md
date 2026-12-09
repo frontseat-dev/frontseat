@@ -66,7 +66,7 @@ encoding do not belong in a plugin.
 |---|---|---|
 | Describe | Names the plugin, interests, `test-timeout`, `test-shards`, `tags` and `version` options | Shared SDK refuses incompatible ABI; method reads no source |
 | Analyze | Finds a module, provides/requires coordinates with origins and named inputs; declares its fetches and its evaluations, `go list -e -find` for each worker's platform (`linux/amd64`, `linux/arm64`) and each declared target platform, each given all of the module but what is nested in it, beneath every directory whose name begins with a dot too (`source_all`), and what is generated into it, its producer run first. It reads no Go file | Absent manifest yields no project; a malformed go.mod or go.sum is refused `invalid-manifest`, and a local replacement that names a missing, excluded or differently named provider is refused at its declaring line; version-qualified replacements, remote replacements and unsupported directives are refused `directive-not-served` (`UNIMPLEMENTED`), each with its path, line and help |
-| Plan | Declares lint, format, compile, the test programs and tests, the packages and the programs to run from what the evaluations printed: what a package embeds is given by name; where a package's tests embed files, a further evaluation (`evaluate/tests/<os>-<arch>`, `go list -e -test`) says which. It keeps what Analyze said the module provides, what it compiles less its tests, and requires, and hands beside it, by name, what its packages embed (`KeepInterface.files`), so a module that requires it is handed those and nothing else of it. | What is printed otherwise than an evaluation writes is refused (`unread-evaluation`); a pattern that matches nothing fails as the go command fails it |
+| Plan | Declares what lists and what compiles the packages the module is built with (below), lint, format, compile, the test programs and tests, the packages and the programs to run from what the evaluations printed: what a package embeds is given by name; where a package's tests embed files, a further evaluation (`evaluate/tests/<os>-<arch>`, `go list -e -test`) says which. It keeps what Analyze said the module provides, what it compiles less its tests, and requires, and hands beside it, by name, what its packages embed (`KeepInterface.files`), so a module that requires it is handed those and nothing else of it. | What is printed otherwise than an evaluation writes is refused (`unread-evaluation`); a pattern that matches nothing fails as the go command fails it |
 | Arrange | Writes a workspace using the pinned Go version and replacements for handed modules | Missing tool pin (`unpinned-tool`) or invalid handover is refused; valid calls work afterwards |
 | Report | Reads `go vet`'s `path:line[:col]: message` lines and `gofmt -l`'s files into findings | A line that names no file beneath the module is no finding |
 
@@ -76,7 +76,7 @@ action of its own (`fetch/<module>@<version>`, or `fetch/<module>@<version>/go.m
 where only its `go.mod` is locked), told that module's lines of the lock and
 nothing of the project; Go fetches it through the proxy and verifies it
 against those lines. A malformed `go.sum` line is refused where it is. Lint, format,
-compile and test run offline. Lint and format are checks: `go vet` and
+compile and test run offline. Lint and format are checks: `go vet -trimpath` and
 `gofmt -l` write nothing and fail on what they find, which `report` turns
 into `go/vet` and `go/format` findings with their files and lines; format's
 fix, `gofmt -w`, runs only where the checkout is, under `frontseat build
@@ -84,6 +84,197 @@ fix, `gofmt -w`, runs only where the checkout is, under `frontseat build
 production `compile` action uses Go’s default optimizations. Both trim worker
 paths. Target-platform package actions use the same Go build flags in both
 profiles.
+
+What a module is built with is compiled once, apart from the module, by
+two actions of a module that has a package.
+
+`list-dependencies` asks the go command, where the module is built: with
+the module's source, its tests too, what each fetch left and the modules
+of the workspace it is handed, under the `go.work` the plugin arranges
+(`go list -e -deps -test`, with the module's tags). It leaves
+`~/built-with/`, in the action's home, where no file of a repository is
+(beneath the module it would be where a file of the module's may be,
+which an action is handed and cannot write over), a module that stands
+in for this one: `packages`, the
+import path of each package of the standard library and of a fetched
+module that the module's packages and their tests are built with, those
+reached through a handed module among them, a line each; a `go.mod` that
+requires each module one of them is of, at the version the go command
+resolved it to there, which a handed module's `go.mod` may raise above
+the module's own; and the module's `go.sum`, whole, so any change to
+`go.sum` compiles what the module is built with again: which of its
+lines the go command asks for is the go command's to know (the `go.mod`
+of every module it reads to resolve the others, which for a module
+written before Go 1.17 is all that module requires), and one line short
+leaves packages out of the cache unseen. It holds no source, no path
+and no time, and is sorted, so a change to the source that changes no
+package the module is built with leaves the same bytes. Left out are a
+package built again for a test, one the go command could not load or
+that imports one, one the standard library keeps of another module
+(`vendor/…`), and every package of the module, of a module of the
+workspace and of a module its `go.mod` replaces with a directory.
+
+`compile-dependencies` reads `~/built-with/` and what each fetch left, and
+nothing of the module or of the workspace. It runs `go build -trimpath`
+in the module that stands in, over the packages by name (an internal
+package is named as any other) that the go command can load there
+(`go list -e`), and leaves the go command's build cache
+(`~/.cache/go-build/`). Lint, compile and `compile-tests` are given it,
+and compile the module, and what it is handed, and find the rest
+compiled. A package (`package/…`) is not: it is built for a platform it
+names, and the cache is of the platform of the worker that made it,
+which no plugin is told. A development build has a second,
+`compile-dependencies-unoptimized`, made of the same list with the
+development compile's flags, which that compile is given: the go command
+keeps a compiled package by the flags it was compiled with. A cache made
+otherwise than an action would make it costs time and nothing else: the
+go command keeps a package by everything it was compiled from, and
+compiles what it does not find.
+
+Nothing the go command says of a module, or of a package, fails
+either, and neither says what a module's own action would say. A go
+command that cannot list, or cannot build what was listed (it ends with
+1), is passed by: the list or the cache is then partial or empty, and
+lint, compile and `compile-tests` say what is wrong, as they do without
+a cache. A cache whose entries are not as the go command is known to
+write one, as another release's may be, is left empty, and said. A fetch
+that fails fails as an action, and what lists is not run, as the
+module's compile is not.
+
+Each fails where its go command ended otherwise: ended from outside (a
+worker out of memory), ending with another status, or not there; and
+where a tool its shell runs is not there (below). Nothing is kept of an
+action that failed, so the next build runs it again; passed by, a list
+or a cache of part of the packages would be kept and found for as long
+as the module is built with the same, and nothing would say so. In the
+build where one fails, the module's lint, compile and `compile-tests`
+wait for it and are not run. What ends the go command there ends theirs
+as well, which run the same go command over the same packages and the
+module's own; a build that would pass but for these two actions is one
+in which a worker ended this go command and would not have ended
+theirs, and it passes when it is made again. Not held: a go command that
+ends with 1 for want of something of the worker's (a disk that is full)
+is passed by as any other is, and what it left in part is kept. No line
+of either shell is a pipe, of which a shell says only how its last
+command ended: xargs runs the go command through a shell of one line
+that says which way it ended, whichever xargs it is.
+
+Each is a shell's, since an action is one command and the go command
+writes a list to its output and takes packages as arguments
+(`plugins/go/src/actions.rs` says each line's reason): `mkdir`, `sort`,
+`sed`, `printf`, `rm` and `cp` for the list; `mkdir`, `xargs`, which
+hands the go command the packages in as many runs as their names need,
+and what makes two runs' caches the same (below) for the compile.
+
+Limits and costs, each measured 2026-12-09 with the go command this
+repository pins (1.27.3), for linux/amd64:
+
+- **The cache of `cli` is 334 MB in 3,695 files, and takes 26 to 30 s to
+  compile**; a development build makes two for each module, a production
+  build one. A module built for the first time waits for its list, then
+  its cache, then its compile, one after another: about 8 s more on the
+  clock than compiling it alone, for less work in all, since its lint
+  and its tests' compile find the same packages compiled.
+- **One more action for each module, run again whenever a Go file of the
+  module or of a module it is handed changes**: the go command reads each
+  to say what it imports. For this repository's command line (`cli`,
+  697 packages) the list took 2 s on the machine that measured it, and
+  leaves 601 packages of 63 modules. A change that changes no import
+  costs that list, before the module's compile, and compiles nothing the
+  module is built with: what compiles that is the action it was, since
+  what it reads is the same bytes.
+- **Every package the module's builds are of that is not the
+  repository's is in the cache**, for `cli`: 236 of the standard library
+  and 381 fetched, of which 601 are listed (the rest are the standard
+  library's copies of other modules, built for what imports them), and
+  its compile, its lint and its tests' compile, each over a copy of the
+  cache, compile 72, 74 and 78 packages of the workspace and none of the
+  617 (`frontseat-probes/go-standin-2026-12-09`).
+- **Not held: a go.mod that chooses versions by more than what it
+  requires.** The module that stands in requires the modules its
+  packages are of, each at the version resolved, and holds no `exclude`
+  of the module's go.mod: where an exclusion, or a go.mod that is not
+  tidy, had the go command resolve a module otherwise than its
+  requirements alone do, the go command refuses to build in the module
+  that stands in, or builds another version, and each action compiles
+  what it does not find. A fetched package that imports a package of
+  the repository, which the module that stands in does not hold, and
+  whatever imports it, are left out of the cache alone, and compiled by
+  each action. Each costs time and nothing else.
+- **Not held: flags the environment gives the go command** (`GOFLAGS`
+  with `-gcflags` for the packages named): a package named to the go
+  command is given them where one it reaches is not, and is compiled
+  again by what builds the module.
+- **A module's `vendor` directory is not built from**, by any action:
+  each runs in the workspace the plugin arranges, where the go command
+  takes a module's packages from what was fetched and passes its vendor
+  directory by.
+- **`go vet` still analyses every package the module is built with**,
+  which is most of what it costs. It is given the cache, and says
+  `-trimpath` as each build does, since the go command finds nothing a
+  build made with it otherwise (a module that imports `net/http` alone:
+  186 packages compiled for vet without the flag, none with it, and vet
+  printing the same).
+- **A module's tests built with the race detector**, where that is
+  served, are built with cgo and other flags, find nothing in this cache,
+  and need one made so, of the packages the go command names with cgo.
+
+Two runs leave one cache. The go command writes into its cache when it
+compiled each package, and when the cache was last trimmed (745 of 1,303
+files of the cache of `net/http` differ between two runs; what was
+compiled is the same, byte for byte), so the shell of `compile-dependencies` then writes one time into every
+entry and takes the other away, with `find`, `sed`, `grep` and `rm`, and
+fails where one is not there; where an entry is not as the go command is
+known to write one, it leaves no cache:
+an action given the cache is then found kept wherever another run's was
+given. The go command reads that time for a test's result alone
+(Go 1.27.3, `src/cmd/go/internal/test/test.go:1979`), of which a build keeps none. The
+workers' image holds those and what the list needs as BusyBox's (frontseat-images,
+`images/buildbarn-runner/apko.yaml`); nothing in this repository reads
+that list, so an image without one is found by the action failing, which
+says the tool the shell did not find. Not held: a release of the go
+command that writes into its cache something else that differs between
+two runs is found by the spec that runs the action under two instances
+(`TestWhatAGoModuleIsBuiltWithIsOneCacheWhicheverInstanceCompiledIt`),
+and by nothing in the action.
+
+The cache is the same wherever it was compiled. The go command also
+keeps in its build cache what it read of each directory of packages (its
+module index), by the directory's path and, for its own library, by each
+file's time, written in the time zone (`src/cmd/go/internal/modindex/read.go`,
+`moduleHash` and `dirHash`): 336 of the 3,695 files of the cache of
+`cli`, which would be others wherever the go command or the fetched
+modules were at another path or dated otherwise. So
+`compile-dependencies` alone is told `GODEBUG=goindex=0`, the go
+command's own setting, with which it keeps none, reads each directory
+itself and compiles the same; the actions given the cache are told
+nothing, and index for themselves
+(`what_is_compiled_apart_is_the_same_wherever_the_go_command_and_the_modules_are`).
+On the local stack's workers every action that reaches no network runs
+at one path (`/slot/build/action/root`), with the go command and the
+fetched modules at one place beneath it, each file dated 2000-01-01, so
+the index would have been the same there; it is not relied on.
+
+An action given the cache trims its own copy, after it has used it. A
+file an action is given is dated 2000-01-01, and the go command removes
+from a cache that does not say it was trimmed within a day what it finds
+older than five days. It does so as it ends, once everything it builds
+is built (`src/cmd/go/internal/work/exec.go:80-88`,
+`src/cmd/go/internal/cache/cache.go:375-436`), and each entry it read it
+dated anew as it read it (`cache.go:363-372`): a compile, a vet and a
+tests' compile, each over a fresh copy of a cache dated so, compiled the
+module's own packages and none of the 199 it is built with
+(`frontseat-probes/gocache-consumers-2026-12-09`). What it removes is
+what it did not use (181 of 745 entries, for a program that imports
+`net/http`), from its own copy, which it does not leave: the cache is
+given only to actions that leave none, and is never handed on from one
+that was given it. That costs each action a look at every file of the
+cache and the removal of what it did not use (for `cli`, 3,695 files).
+No file of the cache stops it: the go command passes the trim by only
+where `trim.txt` says a time within a day before now and an hour after
+(`cache.go:391`), which nothing written once says for long, and an
+action's command is the go command's alone, which writes none before it
+builds.
 
 A module's tests are an action for each package that has test files the go
 command builds on a worker, `test/<directory>`, and `test/.` for the package

@@ -262,6 +262,24 @@ fn plans_what_the_go_command_builds_and_gives_each_action_what_it_reads() {
             "evaluate/windows-amd64"
         ]
     );
+    // What the module is built with is listed and compiled on either
+    // worker, and two runs of the compile leave the same cache, file
+    // for file, whenever each ran: the go command's own differ, in
+    // when it says each package was compiled.
+    for (os, arch) in WORKERS {
+        let with = [("GOOS", os), ("GOARCH", arch)];
+        written.stage(&written.selected(&project, named(&actions, "list-dependencies")));
+        let standin = built_with(&written, &project, &actions, &with);
+        assert!(standin["packages"].lines().any(|path| path == "embed"));
+        let layer = named(&actions, "compile-dependencies");
+        assert_eq!(written.selected(&project, layer), [""; 0]);
+        let runs: Vec<_> = (0..2)
+            .map(|_| compiled_apart(&written, &project, layer, &standin, &with))
+            .collect();
+        assert!(runs[0].len() > 100, "{}", runs[0].len());
+        assert!(!runs[0].contains_key("trim.txt"));
+        assert!(runs[0] == runs[1], "two runs on {os}/{arch} differ");
+    }
     // The tests that embed were evaluated again, to resolve what they
     // embed, on each worker.
     for (os, arch) in WORKERS {
@@ -377,7 +395,7 @@ fn plans_what_the_go_command_builds_and_gives_each_action_what_it_reads() {
     );
     for directory in ["", "armonly", "amdonly", "winonly", "tool/v2"] {
         for (os, arch) in [("linux", "arm64"), ("windows", "amd64")] {
-            let built = crate::programs::go_command(&written.kept)
+            let built = crate::programs::go_command(&written.kept, "go")
                 .args([
                     "build",
                     "-o",
@@ -652,5 +670,1184 @@ fn a_module_hands_what_its_packages_embed_by_name_to_what_requires_it() {
     assert_eq!(
         kept.files[0].files,
         [".well-known/x.json", "static/.h/s.txt"]
+    );
+}
+
+/// A module whose packages `-deps -test` could say otherwise of than
+/// `-find`: an import of nothing there is, a module replaced with a
+/// directory, a tool, a test of another package beside its own, an
+/// import of tests alone, and a directory the go command passes by that
+/// a package imports.
+const ODD: &[(&str, &str)] = &[
+    (
+        "app/go.mod",
+        "module example.com/odd\n\ngo 1.24\n\ntool example.com/odd/gen\n\nrequire example.com/local v0.0.0\n\nreplace example.com/local => ./local\n",
+    ),
+    ("app/odd.go", "package odd\n\nimport _ \"example.com/local\"\n"),
+    (
+        "app/odd_test.go",
+        "package odd_test\n\nimport (\n\t\"net/url\"\n\t\"testing\"\n)\n\nfunc TestOdd(t *testing.T) { _ = url.Parse }\n",
+    ),
+    ("app/broken/b.go", "package broken\n\nimport _ \"example.com/absent/x\"\n"),
+    ("app/gen/main.go", "package main\n\nimport _ \"example.com/odd/_passed\"\n\nfunc main() {}\n"),
+    ("app/_passed/p.go", "package passed\n"),
+    ("app/windows/w_windows.go", "package windows\n"),
+    ("app/cgo/c.go", "package cgo\n\nimport \"C\"\n"),
+    ("app/local/go.mod", "module example.com/local\n\ngo 1.24\n"),
+    ("app/local/l.go", "package local\n\nimport _ \"strings\"\n"),
+];
+
+/// A module that keeps what it requires in its vendor directory.
+const VENDORED: &[(&str, &str)] = &[
+    (
+        "app/go.mod",
+        "module example.com/vendored\n\ngo 1.24\n\nrequire example.com/dep v1.0.0\n",
+    ),
+    (
+        "app/v.go",
+        "package vendored\n\nimport _ \"example.com/dep\"\n",
+    ),
+    (
+        "app/vendor/modules.txt",
+        "# example.com/dep v1.0.0\n## explicit\nexample.com/dep\n",
+    ),
+    (
+        "app/vendor/example.com/dep/d.go",
+        "package dep\n\nimport _ \"sort\"\n",
+    ),
+];
+
+/// Where the module that stands in for a module is left, and read: in
+/// the action's home, as the test keeps it.
+fn standin_of(written: &Written) -> std::path::PathBuf {
+    written.kept.join("home/built-with")
+}
+
+/// Runs what lists what a module is built with over what is staged, and
+/// says what it left: each file of the module that stands in for it.
+fn built_with(
+    written: &Written,
+    project: &Project,
+    actions: &[Action],
+    with: &[(&str, &str)],
+) -> BTreeMap<String, String> {
+    let list = named(actions, "list-dependencies");
+    let _ = std::fs::remove_dir_all(standin_of(written));
+    let printed = written.run(project, list, with);
+    assert!(
+        printed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&printed.stderr)
+    );
+    left(&standin_of(written))
+        .into_iter()
+        .map(|(file, content)| (file, String::from_utf8(content).unwrap()))
+        .collect()
+}
+
+/// Runs what compiles what a module is built with, given the module
+/// that stands in for it and nothing else, over an empty build cache,
+/// and says what the cache then holds.
+fn compiled_apart(
+    written: &Written,
+    project: &Project,
+    layer: &Action,
+    standin: &BTreeMap<String, String>,
+    with: &[(&str, &str)],
+) -> BTreeMap<String, Vec<u8>> {
+    written.stage(&[]);
+    let at = standin_of(written);
+    let _ = std::fs::remove_dir_all(&at);
+    std::fs::create_dir_all(&at).unwrap();
+    // A workspace above it, as a repository's own is above an action's
+    // home, of which the module that stands in is no part: what
+    // compiles apart is told to take none.
+    std::fs::write(written.kept.join("home/go.work"), "go 1.24\n").unwrap();
+    for (file, content) in standin {
+        std::fs::write(at.join(file), content).unwrap();
+    }
+    let cache = written.kept.join("cache");
+    let _ = std::fs::remove_dir_all(&cache);
+    let printed = written.run(project, layer, with);
+    assert!(
+        printed.status.success(),
+        "{}: {}",
+        layer.name,
+        String::from_utf8_lossy(&printed.stderr)
+    );
+    left(&cache)
+}
+
+/// The packages the go command compiles when it is asked this of the
+/// module staged, with the build cache there is: each `-p` it hands
+/// its compiler.
+fn compiles(
+    written: &Written,
+    project: &Project,
+    asked: &[&str],
+    with: &[(&str, &str)],
+) -> std::collections::BTreeSet<String> {
+    let out = written.kept.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let printed = crate::programs::go_command(&written.kept, "go")
+        .args(asked)
+        .args(["-trimpath", "-x", "./..."])
+        .env("CGO_ENABLED", "0")
+        .env("GOSUMDB", "off")
+        .envs(with.iter().copied())
+        .current_dir(written.root.join(&project.root))
+        .output()
+        .unwrap();
+    let printed_errors = String::from_utf8_lossy(&printed.stderr).to_string();
+    assert!(printed.status.success(), "{asked:?}: {printed_errors}");
+    handed_its_compiler(&printed_errors)
+}
+
+/// Each package a go command told to print what it runs (`-x`) handed
+/// its compiler, by its `-p`.
+fn handed_its_compiler(printed: &str) -> std::collections::BTreeSet<String> {
+    printed
+        .lines()
+        .filter(|line| line.contains("/compile -o "))
+        .filter_map(|line| line.split(" -p ").nth(1))
+        .filter_map(|rest| rest.split(' ').next())
+        .map(str::to_string)
+        .collect()
+}
+
+/// The packages an action of the module compiles, run as it is planned
+/// over the module staged, with the build cache there is: its own go
+/// command, told besides to print what it runs.
+fn action_compiles(
+    written: &Written,
+    project: &Project,
+    action: &Action,
+    with: &[(&str, &str)],
+) -> std::collections::BTreeSet<String> {
+    let mut action = action.clone();
+    let arguments = &mut action.command.as_mut().unwrap().arguments;
+    assert_eq!(arguments[0], "go", "{arguments:?}");
+    arguments.insert(2, "-x".into());
+    let printed = written.run(project, &action, with);
+    let printed_errors = String::from_utf8_lossy(&printed.stderr).to_string();
+    assert!(
+        printed.status.success(),
+        "{}: {printed_errors}",
+        action.name
+    );
+    handed_its_compiler(&printed_errors)
+}
+
+/// A module as a fetch leaves it in the go command's module cache: its
+/// go.mod, a hash for its archive, and its files unpacked.
+fn fetched(written: &Written, module: &str, version: &str, files: &[(&str, &str)]) {
+    let cache = written.kept.join("path/pkg/mod");
+    let download = cache.join(format!("cache/download/{module}/@v"));
+    std::fs::create_dir_all(&download).unwrap();
+    let manifest = format!("module {module}\n\ngo 1.21\n");
+    std::fs::write(download.join(format!("{version}.mod")), &manifest).unwrap();
+    std::fs::write(
+        download.join(format!("{version}.ziphash")),
+        format!("h1:{}=\n", "A".repeat(43)),
+    )
+    .unwrap();
+    let unpacked = cache.join(format!("{module}@{version}"));
+    for (file, content) in files.iter().chain(&[("go.mod", manifest.as_str())]) {
+        let at = unpacked.join(file);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, content).unwrap();
+    }
+}
+
+/// A module that requires a module of the workspace, b, and through it
+/// alone a fetched module, t, one of whose packages is internal; both
+/// import another, u, which b requires at a later version than the
+/// module does. Its tests import what nothing else of it does.
+const THROUGH: &[(&str, &str)] = &[
+    (
+        "app/go.mod",
+        "module example.com/a\n\ngo 1.24\n\nrequire (\n\texample.com/b v0.0.0\n\texample.com/u v1.0.0\n)\n",
+    ),
+    (
+        "app/main.go",
+        "package main\n\nimport (\n\t\"example.com/b\"\n\t\"example.com/u\"\n)\n\nfunc main() { println(b.V, u.V) }\n",
+    ),
+    (
+        "app/main_test.go",
+        "package main\n\nimport (\n\t\"encoding/json\"\n\t\"testing\"\n)\n\nfunc TestA(t *testing.T) { _ = json.Valid }\n",
+    ),
+    (
+        "app/x_test.go",
+        "package main_test\n\nimport (\n\t\"net/url\"\n\t\"testing\"\n)\n\nfunc TestX(t *testing.T) { _ = url.Parse }\n",
+    ),
+];
+
+/// The module of the workspace THROUGH requires, as it is handed it.
+const HANDED: &str = ".frontseat/go/example.com/b";
+const HANDED_MANIFEST: &str = "module example.com/b\n\ngo 1.24\n\nrequire (\n\texample.com/t v1.0.0\n\texample.com/u v1.1.0\n)\n";
+const HANDED_SOURCE: &str =
+    "package b\n\nimport (\n\t\"example.com/t\"\n\t\"example.com/u\"\n)\n\nconst V = t.V + u.V\n";
+
+/// Hands a module the module of the workspace it requires, b, where it
+/// is handed it, under the go.work the plugin arranges of both.
+fn hand(module: &Path, manifest: &str, source: &str) {
+    std::fs::create_dir_all(module.join(HANDED)).unwrap();
+    std::fs::write(module.join(HANDED).join("go.mod"), manifest).unwrap();
+    std::fs::write(module.join(HANDED).join("b.go"), source).unwrap();
+    std::fs::write(
+        module.join("go.work"),
+        format!("go 1.24\n\nuse .\n\nreplace (\n\texample.com/b => ./{HANDED}\n)\n"),
+    )
+    .unwrap();
+}
+
+/// A module planned as a production build has it, and where the
+/// go.work of its workspace is.
+fn planned_alone(written: &Written) -> (Project, Vec<Action>, std::path::PathBuf) {
+    let plugin = TestPlugin::new(crate::served());
+    let context = plugin.context(Profile::Production);
+    let (project, actions) = written.planned(&plugin, &context, "app");
+    (project, actions, written.root.join("app/go.work"))
+}
+
+/// Stages a module whole, alone in its workspace: handed no module,
+/// under a go.work as the plugin arranges one of it.
+fn alone(written: &Written, project: &Project) {
+    written.stage(&whole(written, project));
+    std::fs::write(written.root.join("app/go.work"), "go 1.24\n\nuse .\n").unwrap();
+}
+
+/// What an action of a module is told on a worker, under the go.work
+/// the plugin arranges for it.
+fn on_a_worker(work: &Path) -> [(&'static str, &str); 3] {
+    [
+        ("GOOS", "linux"),
+        ("GOARCH", "amd64"),
+        ("GOWORK", work.to_str().unwrap()),
+    ]
+}
+
+/// Writes the go.sum of the module staged at `app`, as the go command
+/// writes the sums of what it reads of the module cache where a
+/// workspace has none.
+fn lock(written: &Written, project: &Project, with: &[(&str, &str)]) {
+    compiles(written, project, &["vet"], with);
+    std::fs::copy(
+        written.root.join("app/go.work.sum"),
+        written.repository.join("app/go.sum"),
+    )
+    .unwrap();
+}
+
+/// What a module is built with is what the go command builds it with
+/// where it is built: among the modules of the workspace it is handed,
+/// under the go.work the plugin arranges. A package reached through a
+/// handed module alone is listed, an internal one and those of the
+/// tests too, and each fetched module at the version the workspace
+/// resolves it to, which a handed module may raise. Compiled from what
+/// was listed and nothing of the workspace, it leaves a cache in which
+/// each of the module's builds finds every package of the standard
+/// library and of a fetched module: none is compiled again. The
+/// control is the same cache made of the version the module's own
+/// go.mod names, in which the build finds no such package of u.
+///
+/// What is listed is the same bytes for as long as the packages are:
+/// a change to the source of the module or of a handed module that
+/// changes none leaves it as it was, and an import of another package
+/// does not.
+#[test]
+fn what_a_module_is_built_with_through_its_workspace_is_compiled_once_and_found() {
+    let written = crate::programs::written("through", THROUGH);
+    fetched(
+        &written,
+        "example.com/t",
+        "v1.0.0",
+        &[
+            (
+                "t.go",
+                "package t\n\nimport _ \"example.com/t/internal/deep\"\n\nconst V = \"t\"\n",
+            ),
+            ("internal/deep/d.go", "package deep\n"),
+            ("extra/e.go", "package extra\n"),
+        ],
+    );
+    for version in ["v1.0.0", "v1.1.0"] {
+        let source = format!("package u\n\nconst V = \"{version}\"\n");
+        fetched(&written, "example.com/u", version, &[("u.go", &source)]);
+    }
+    let plugin = TestPlugin::new(crate::served());
+    let context = plugin.context(Profile::Development);
+    let (project, actions) = written.planned(&plugin, &context, "app");
+    let module = written.root.join("app");
+    let work = module.join("go.work");
+    let with = on_a_worker(&work);
+    // The module as its actions are given it: its files, the module it
+    // is handed where it is handed it, and the workspace of both.
+    let stage = |source: &str, handed: &str| {
+        written.stage(&whole(&written, &project));
+        std::fs::write(module.join("main.go"), source).unwrap();
+        hand(&module, HANDED_MANIFEST, handed);
+    };
+    let source = THROUGH[1].1;
+    // The workspace of both is the one the plugin arranges, for the go
+    // command the test is given.
+    let version = crate::programs::go_command(&written.kept, "go")
+        .args(["env", "GOVERSION"])
+        .output()
+        .unwrap();
+    let version = String::from_utf8(version.stdout).unwrap();
+    let pinned = context
+        .clone()
+        .tool("go", version.trim().trim_start_matches("go"));
+    let handed = Handoff {
+        coordinate: Some(Coordinate {
+            ecosystem: "go".into(),
+            name: "example.com/b".into(),
+        }),
+        into: HANDED.into(),
+    };
+    let arranged = plugin
+        .arrange(&written.host(), &pinned, "app", &[], &[handed])
+        .answered()
+        .files;
+    assert_eq!(arranged[0].path, "app/go.work");
+    let stage = |source: &str, handed: &str| {
+        stage(source, handed);
+        std::fs::write(&work, &arranged[0].content).unwrap();
+    };
+    stage(source, HANDED_SOURCE);
+    lock(&written, &project, &with);
+
+    stage(source, HANDED_SOURCE);
+    let standin = built_with(&written, &project, &actions, &with);
+    let packages: Vec<&str> = standin["packages"].lines().collect();
+    for path in [
+        "example.com/t",
+        "example.com/t/internal/deep",
+        "example.com/u",
+        "encoding/json",
+        "net/url",
+        "runtime",
+        "testing",
+    ] {
+        assert!(packages.contains(&path), "{path} of {packages:?}");
+    }
+    assert!(
+        !packages.iter().any(|path| path.starts_with("example.com/a")
+            || path.starts_with("example.com/b")
+            || path.starts_with("vendor/")
+            || path.contains(' ')),
+        "{packages:?}"
+    );
+    assert!(packages.is_sorted(), "{packages:?}");
+    let required: Vec<&str> = standin["go.mod"]
+        .lines()
+        .filter(|line| line.starts_with("require") || line.starts_with("replace"))
+        .collect();
+    assert_eq!(
+        required,
+        [
+            "require example.com/t v1.0.0",
+            "require example.com/u v1.1.0"
+        ]
+    );
+    assert_eq!(
+        standin.keys().collect::<Vec<_>>(),
+        ["go.mod", "go.sum", "packages"]
+    );
+
+    // A change to a function's body, in the module and in the module it
+    // is handed, lists the same; an import of another package does not.
+    stage(
+        &source.replace("println(b.V, u.V)", "println(u.V, b.V)"),
+        &HANDED_SOURCE.replace("t.V + u.V", "u.V + t.V"),
+    );
+    assert!(built_with(&written, &project, &actions, &with) == standin);
+    stage(
+        source,
+        &HANDED_SOURCE.replace("import (", "import (\n\t_ \"example.com/t/extra\""),
+    );
+    let more = built_with(&written, &project, &actions, &with);
+    assert!(more["packages"]
+        .lines()
+        .any(|path| path == "example.com/t/extra"));
+
+    // Each build of the module, over the cache compiled from what was
+    // listed, compiles the module and the one it is handed, and no
+    // package that was listed.
+    let layer = named(&actions, "compile-dependencies");
+    let apart = [("GOOS", "linux"), ("GOARCH", "amd64")];
+    let builds = |standin: &BTreeMap<String, String>| {
+        compiled_apart(&written, &project, layer, standin, &apart);
+        stage(source, HANDED_SOURCE);
+        let out = written.kept.join("out");
+        let mut compiled = std::collections::BTreeSet::new();
+        for asked in [
+            &["build"][..],
+            &["vet"][..],
+            &["test", "-c", "-o", out.to_str().unwrap()][..],
+        ] {
+            compiled.extend(compiles(&written, &project, asked, &with));
+        }
+        compiled
+    };
+    let compiled = builds(&standin);
+    assert!(compiled.contains("example.com/b"), "{compiled:?}");
+    let again: Vec<&String> = compiled
+        .iter()
+        .filter(|path| packages.contains(&path.as_str()))
+        .collect();
+    assert!(again.is_empty(), "compiled again: {again:?}");
+
+    // And so does each action of the module that is given one, run as
+    // it is planned: its lint and its tests' compile over what
+    // compile-dependencies left, and its compile, which leaves the
+    // compiler's optimisations off, over what
+    // compile-dependencies-unoptimized did. A cache that held nothing,
+    // or one made with other flags than the action's own, would be
+    // seen here. The control is the compile over the cache its lint is
+    // given, of which it takes nothing.
+    let unoptimized = named(&actions, "compile-dependencies-unoptimized");
+    for (layer, consumers, found) in [
+        (layer, &["lint", "compile-tests"][..], true),
+        (unoptimized, &["compile"][..], true),
+        (layer, &["compile"][..], false),
+    ] {
+        for consumer in consumers {
+            compiled_apart(&written, &project, layer, &standin, &apart);
+            stage(source, HANDED_SOURCE);
+            let compiled = action_compiles(&written, &project, named(&actions, consumer), &with);
+            assert!(
+                compiled.contains("example.com/b"),
+                "{consumer}: {compiled:?}"
+            );
+            let again = compiled
+                .iter()
+                .filter(|path| packages.contains(&path.as_str()))
+                .count();
+            assert_eq!(
+                again == 0,
+                found,
+                "{consumer} over what {} left compiled {compiled:?}",
+                layer.name
+            );
+        }
+    }
+
+    // The control: the version the module's own go.mod names. The go
+    // command does not take the workspace's u from it.
+    let mut lower = standin.clone();
+    lower.insert(
+        "go.mod".into(),
+        standin["go.mod"].replace("example.com/u v1.1.0", "example.com/u v1.0.0"),
+    );
+    let unlocked = lower.clone();
+    lower.insert(
+        "go.sum".into(),
+        format!(
+            "{}example.com/u v1.0.0 h1:{}=\n",
+            standin["go.sum"],
+            "A".repeat(43)
+        ),
+    );
+    let compiled = builds(&lower);
+    assert!(compiled.contains("example.com/u"), "{compiled:?}");
+    assert!(!compiled.contains("example.com/t"), "{compiled:?}");
+
+    // What the go command cannot load, here a module its go.sum does
+    // not lock, fails nothing and is left out: the cache holds every
+    // other package listed, and each build of the module compiles that
+    // one and no other.
+    let compiled = builds(&unlocked);
+    assert!(compiled.contains("example.com/u"), "{compiled:?}");
+    let again: Vec<&String> = compiled
+        .iter()
+        .filter(|path| packages.contains(&path.as_str()) && *path != "example.com/u")
+        .collect();
+    assert!(again.is_empty(), "compiled again: {again:?}");
+}
+
+/// A library that imports nothing, with a file behind a tag that does.
+const LONE: &[(&str, &str)] = &[
+    ("app/go.mod", "module example.com/lone\n\ngo 1.24\n"),
+    ("app/lone.go", "package lone\n"),
+    (
+        "app/tagged.go",
+        "//go:build integration\n\npackage lone\n\nimport _ \"encoding/hex\"\n",
+    ),
+];
+
+/// What is odd of a module fails nothing of what lists and compiles
+/// what it is built with, and is said by the module's own actions as
+/// it is without them: an import of nothing there is, a package that
+/// needs cgo or another system, a tool, a vendor directory. What a
+/// module reaches through one its go.mod replaces with a directory is
+/// listed, and nothing of that directory. A module built with nothing
+/// lists nothing and compiles nothing; with the tag one of its files
+/// is behind, it is built with what that file imports.
+#[test]
+fn what_is_odd_of_a_module_fails_nothing_of_what_is_listed_and_compiled_apart() {
+    for (name, files, tags, with, without) in [
+        ("hard", HARD, "", vec!["embed", "testing"], vec![]),
+        (
+            "odd",
+            ODD,
+            "",
+            vec!["net/url", "strings", "testing"],
+            vec!["example.com/local", "example.com/absent/x", "C"],
+        ),
+        ("vendored", VENDORED, "", vec![], vec![]),
+        ("lone", LONE, "", vec![], vec!["encoding/hex"]),
+        ("tagged", LONE, "integration", vec!["encoding/hex"], vec![]),
+    ] {
+        let written = crate::programs::written(&format!("apart-{name}"), files);
+        let plugin = TestPlugin::new(crate::served());
+        let mut context = plugin.context(Profile::Production);
+        if !tags.is_empty() {
+            context = context.option(crate::plugin::TAGS, vec![tags.to_string()]);
+        }
+        let (project, actions) = written.planned(&plugin, &context, "app");
+        let work = written.root.join("app/go.work");
+        let with_work = [
+            ("GOOS", "linux"),
+            ("GOARCH", "arm64"),
+            ("GOWORK", work.to_str().unwrap()),
+        ];
+        written.stage(&whole(&written, &project));
+        std::fs::write(&work, "go 1.24\n\nuse .\n").unwrap();
+        let standin = built_with(&written, &project, &actions, &with_work);
+        let packages: Vec<&str> = standin["packages"].lines().collect();
+        for path in &with {
+            assert!(packages.contains(path), "{name}: {path} of {packages:?}");
+        }
+        for path in &without {
+            assert!(!packages.contains(path), "{name}: {path}");
+        }
+        assert!(
+            !packages.iter().any(|path| path.starts_with("example.com/")),
+            "{name}: {packages:?}"
+        );
+        if name == "lone" {
+            assert_eq!(packages, [""; 0]);
+        }
+        let layer = named(&actions, "compile-dependencies");
+        let cache = compiled_apart(
+            &written,
+            &project,
+            layer,
+            &standin,
+            &[("GOOS", "linux"), ("GOARCH", "arm64")],
+        );
+        assert_eq!(cache.len() > 100, !packages.is_empty(), "{name}");
+    }
+}
+
+/// A module built with a package of its own library's and one of a
+/// fetched module.
+const FETCHES: &[(&str, &str)] = &[
+    (
+        "app/go.mod",
+        "module example.com/a\n\ngo 1.24\n\nrequire example.com/t v1.0.0\n",
+    ),
+    (
+        "app/a.go",
+        "package a\n\nimport (\n\t_ \"example.com/t\"\n\t_ \"net/url\"\n)\n",
+    ),
+];
+
+/// The go command's own library and tools at another place, the
+/// library's files written there now, and one of them said to have
+/// been written at yet another time: the go command told it is there
+/// (`GOROOT`) reads its library from it.
+fn elsewhere(written: &Written) -> std::path::PathBuf {
+    fn copy(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap().flatten() {
+            let (path, name) = (entry.path(), entry.file_name());
+            // Neither the go command's own source nor a test's files
+            // are read to build a package.
+            if path.is_dir() && name != "testdata" && name != "cmd" {
+                copy(&path, &to.join(name));
+            } else if path.is_file() {
+                std::fs::copy(&path, to.join(name)).unwrap();
+            }
+        }
+    }
+    let real = crate::programs::go_command(&written.kept, "go")
+        .args(["env", "GOROOT"])
+        .output()
+        .unwrap();
+    let real = std::path::PathBuf::from(String::from_utf8(real.stdout).unwrap().trim());
+    let there = written.kept.join("goroot");
+    let _ = std::fs::remove_dir_all(&there);
+    copy(&real.join("src"), &there.join("src"));
+    for whole in ["pkg", "lib", "VERSION", "go.env"] {
+        std::os::unix::fs::symlink(real.join(whole), there.join(whole)).unwrap();
+    }
+    let touched = std::fs::File::options()
+        .write(true)
+        .open(there.join("src/net/url/url.go"))
+        .unwrap();
+    let then = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    touched.set_modified(then).unwrap();
+    there
+}
+
+/// What is compiled apart is the same bytes wherever the go command's
+/// library and the modules it fetched are, whenever their files were
+/// written and whatever the time zone: an action given it is the same
+/// action whichever worker compiled it. The go command would keep,
+/// among what it compiled, what it read of each directory by the
+/// directory's path and its files' times; what compiles apart tells it
+/// to keep none. The control is the same told nothing, whose cache is
+/// another in each place.
+#[test]
+fn what_is_compiled_apart_is_the_same_wherever_the_go_command_and_the_modules_are() {
+    let plugin = TestPlugin::new(crate::served());
+    let context = plugin.context(Profile::Production);
+    let compiled = |place: &str, moved: bool, told: bool| {
+        let written = crate::programs::written(place, FETCHES);
+        fetched(
+            &written,
+            "example.com/t",
+            "v1.0.0",
+            &[("t.go", "package t\n\nimport _ \"strings\"\n")],
+        );
+        let (project, actions) = written.planned(&plugin, &context, "app");
+        let work = written.root.join("app/go.work");
+        let stage = || alone(&written, &project);
+        let goroot = moved.then(|| elsewhere(&written));
+        let mut with = on_a_worker(&work).to_vec();
+        if let Some(goroot) = &goroot {
+            with.push(("GOROOT", goroot.to_str().unwrap()));
+            with.push(("TZ", "Asia/Tokyo"));
+        }
+        stage();
+        lock(&written, &project, &with);
+        stage();
+        let standin = built_with(&written, &project, &actions, &with);
+        let mut layer = named(&actions, "compile-dependencies").clone();
+        if !told {
+            let told = &mut layer.command.as_mut().unwrap().environment;
+            assert_eq!(told.remove("GODEBUG").as_deref(), Some("goindex=0"));
+        }
+        let apart: Vec<(&str, &str)> = with
+            .iter()
+            .copied()
+            .filter(|(name, _)| *name != "GOWORK")
+            .collect();
+        let cache = compiled_apart(&written, &project, &layer, &standin, &apart);
+        assert!(cache.len() > 100, "{place}: {}", cache.len());
+        (standin, cache)
+    };
+    let here = compiled("alike-here", false, true);
+    let there = compiled("alike-there", true, true);
+    assert!(here.0 == there.0, "{:?} and {:?}", here.0, there.0);
+    let differing: Vec<&String> = here
+        .1
+        .keys()
+        .chain(there.1.keys())
+        .filter(|file| here.1.get(*file) != there.1.get(*file))
+        .collect();
+    assert!(differing.is_empty(), "{differing:?}");
+
+    let here = compiled("alike-here-untold", false, false);
+    let there = compiled("alike-there-untold", true, false);
+    assert!(here.1 != there.1);
+}
+
+/// A module built with packages of a fetched module, t, that the go
+/// command says something of: one it cannot load, one that imports the
+/// module itself and so is built again for the module's tests, and
+/// with a package of its own library's that is built with a copy the
+/// library keeps of another module.
+const SAID_OF: &[(&str, &str)] = &[
+    (
+        "app/go.mod",
+        "module example.com/a\n\ngo 1.24\n\nrequire example.com/t v1.0.0\n",
+    ),
+    ("app/a.go", "package a\n\nimport _ \"net\"\n"),
+    (
+        "app/other/o.go",
+        "package other\n\nimport _ \"example.com/t/broken\"\n",
+    ),
+    ("app/a_test.go", "package a\n"),
+    (
+        "app/x_test.go",
+        "package a_test\n\nimport _ \"example.com/t/back\"\n",
+    ),
+];
+
+/// What is listed names no package the go command could not load, none
+/// by the name of a package built again for a test, and none the go
+/// command's library keeps of another module, each of which the go
+/// command lists beside the others: the list is of what can be
+/// compiled apart, by the names the go command takes, in the order of
+/// their bytes, which the list is told to sort by.
+#[test]
+fn what_is_listed_is_what_can_be_compiled_apart_by_name() {
+    let written = crate::programs::written("said-of", SAID_OF);
+    fetched(
+        &written,
+        "example.com/t",
+        "v1.0.0",
+        &[
+            ("t.go", "package t\n"),
+            (
+                "broken/b.go",
+                "package broken\n\nimport _ \"example.com/t/nowhere\"\n",
+            ),
+            (
+                "back/back.go",
+                "package back\n\nimport _ \"example.com/a\"\n",
+            ),
+        ],
+    );
+    let (project, actions, work) = planned_alone(&written);
+    let with = on_a_worker(&work);
+    let stage = || alone(&written, &project);
+    // t requires the module, as a module that imports it does.
+    let requires = "module example.com/t\n\ngo 1.21\n\nrequire example.com/a v0.0.0\n";
+    for manifest in [
+        "cache/download/example.com/t/@v/v1.0.0.mod",
+        "example.com/t@v1.0.0/go.mod",
+    ] {
+        std::fs::write(written.kept.join("path/pkg/mod").join(manifest), requires).unwrap();
+    }
+    // The sums of what was fetched, written by a go command that can
+    // build the module: without the import of what cannot be loaded.
+    stage();
+    std::fs::remove_file(written.root.join("app/other/o.go")).unwrap();
+    lock(&written, &project, &with);
+    stage();
+    // What the go command lists of them, asked plainly: each is there.
+    let plainly = crate::programs::go_command(&written.kept, "go")
+        .args(["list", "-e", "-deps", "-test", "./..."])
+        .envs(with)
+        .current_dir(written.root.join("app"))
+        .output()
+        .unwrap();
+    let plainly = String::from_utf8(plainly.stdout).unwrap();
+    for listed in [
+        "example.com/t/broken",
+        "example.com/t/back [example.com/a.test]",
+        "vendor/golang.org/x/net/dns/dnsmessage",
+    ] {
+        assert!(
+            plainly.lines().any(|line| line == listed),
+            "{listed}: {plainly}"
+        );
+    }
+    let list = named(&actions, "list-dependencies");
+    let told = &list.command.as_ref().unwrap().environment;
+    assert_eq!(told.get("LC_ALL").map(String::as_str), Some("C"));
+    let standin = built_with(&written, &project, &actions, &with);
+    let packages: Vec<&str> = standin["packages"].lines().collect();
+    assert!(packages.contains(&"net"), "{packages:?}");
+    let unnamed: Vec<&&str> = packages
+        .iter()
+        .filter(|path| {
+            path.starts_with("example.com/") || path.contains(' ') || path.starts_with("vendor/")
+        })
+        .collect();
+    assert!(unnamed.is_empty(), "{unnamed:?}");
+    assert!(
+        packages
+            .windows(2)
+            .all(|pair| pair[0].as_bytes() < pair[1].as_bytes()),
+        "{packages:?}"
+    );
+}
+
+/// A module built, with a tag, with a package of a fetched module that
+/// is a package only with the tag.
+const TAGGED: &[(&str, &str)] = &[
+    (
+        "app/go.mod",
+        "module example.com/a\n\ngo 1.24\n\nrequire example.com/t v1.0.0\n",
+    ),
+    (
+        "app/a.go",
+        "//go:build integration\n\npackage a\n\nimport _ \"example.com/t\"\n",
+    ),
+];
+
+/// What compiles apart loads the packages listed with the module's
+/// tags, as it builds them: a package that is one only with a tag is
+/// compiled, and the module's lint, which has the tag, finds it
+/// compiled.
+#[test]
+fn what_is_compiled_apart_is_loaded_with_the_modules_tags() {
+    let written = crate::programs::written("tagged-apart", TAGGED);
+    fetched(
+        &written,
+        "example.com/t",
+        "v1.0.0",
+        &[("t.go", "//go:build integration\n\npackage t\n")],
+    );
+    let plugin = TestPlugin::new(crate::served());
+    let context = plugin
+        .context(Profile::Production)
+        .option(crate::plugin::TAGS, vec!["integration".to_string()]);
+    let (project, actions) = written.planned(&plugin, &context, "app");
+    let lint = named(&actions, "lint");
+    let stage = || alone(&written, &project);
+    let work = written.root.join("app/go.work");
+    let with = on_a_worker(&work);
+    stage();
+    assert!(written.run(&project, lint, &with).status.success());
+    std::fs::copy(
+        written.root.join("app/go.work.sum"),
+        written.repository.join("app/go.sum"),
+    )
+    .unwrap();
+    stage();
+    let standin = built_with(&written, &project, &actions, &with);
+    assert_eq!(standin["packages"], "example.com/t\n");
+    let layer = named(&actions, "compile-dependencies");
+    let apart = [("GOOS", "linux"), ("GOARCH", "amd64")];
+    compiled_apart(&written, &project, layer, &standin, &apart);
+    stage();
+    // A lint compiles what the module is built with, and reads the
+    // module's own packages.
+    let compiled = action_compiles(&written, &project, lint, &with);
+    assert!(compiled.is_empty(), "{compiled:?}");
+}
+
+/// An action that is to fetch nothing says so itself: asked for a
+/// module no fetch left, it is told the go command looks nowhere for
+/// one, whatever whoever runs it was told.
+#[test]
+fn an_action_asked_for_a_module_that_was_not_fetched_looks_nowhere_for_it() {
+    let written = crate::programs::written("not-fetched", FETCHES);
+    let plugin = TestPlugin::new(crate::served());
+    let context = plugin.context(Profile::Production);
+    let (project, actions) = written.planned(&plugin, &context, "app");
+    written.stage(&whole(&written, &project));
+    let sums = format!(
+        "example.com/t v1.0.0 h1:{hash}=\nexample.com/t v1.0.0/go.mod h1:{hash}=\n",
+        hash = "A".repeat(43)
+    );
+    std::fs::write(written.root.join("app/go.sum"), sums).unwrap();
+    for name in ["compile", "lint", "list-dependencies"] {
+        let mut action = named(&actions, name).clone();
+        if name == "list-dependencies" {
+            // Without -e, the go command says what it could not list.
+            let arguments = &mut action.command.as_mut().unwrap().arguments;
+            arguments.retain(|argument| argument != "-e");
+        }
+        let ran = written.run(
+            &project,
+            &action,
+            &[("GOWORK", "off"), ("GOFLAGS", "-mod=mod")],
+        );
+        let printed = String::from_utf8_lossy(&ran.stderr).to_string();
+        assert!(printed.contains("GOPROXY=off"), "{name}: {printed}");
+    }
+}
+
+/// A go command that ends as the test says, where it is asked what the
+/// test names (`list` or `build`, in `ENDS`: the word, a dash, and a
+/// status or `killed`), and is the test's own go command otherwise: a
+/// directory to find it in before any other.
+fn ending(written: &Written) -> String {
+    let real = crate::programs::go_command(&written.kept, "go")
+        .args(["env", "GOROOT"])
+        .output()
+        .unwrap();
+    let real = format!("{}/bin/go", String::from_utf8(real.stdout).unwrap().trim());
+    let bin = written.kept.join("ending");
+    std::fs::create_dir_all(&bin).unwrap();
+    let script = format!(
+        concat!(
+            "#!/bin/sh\n",
+            "case \"$1-$ENDS\" in\n",
+            "list-list-killed | build-build-killed) kill -KILL $$ ;;\n",
+            "list-list-* | build-build-*) echo \"go: ends $ENDS\" >&2; exit \"${{ENDS##*-}}\" ;;\n",
+            "esac\n",
+            "exec {real} \"$@\"\n",
+        ),
+        real = real
+    );
+    std::fs::write(bin.join("go"), script).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(bin.join("go"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    format!(
+        "{}:{}",
+        bin.to_str().unwrap(),
+        std::env::var("PATH").unwrap()
+    )
+}
+
+/// What lists and what compiles apart pass by a go command that could
+/// not list or build (it ends with 1), leaving what there is, and are
+/// failed by one that ended otherwise: with another status, ended from
+/// outside, or not there. Nothing is kept of an action that failed, so
+/// what was listed or compiled in part by a go command that was ended
+/// is not found by every build after it. Each is the go command where
+/// the script itself runs it, before a build and as a build, and where
+/// xargs does, whichever xargs it is.
+#[test]
+fn a_go_command_that_could_not_list_or_build_is_passed_by_and_one_ended_otherwise_is_not() {
+    let written = crate::programs::written("passed-by", LONE);
+    let plugin = TestPlugin::new(crate::served());
+    let context = plugin.context(Profile::Production);
+    let (project, actions) = written.planned(&plugin, &context, "app");
+    let path = ending(&written);
+    let run = |name: &str, with: &[(&str, &str)], command: Option<&[&str]>| {
+        let mut action = named(&actions, name).clone();
+        if let Some(command) = command {
+            let arguments = &mut action.command.as_mut().unwrap().arguments;
+            // The command it is given, after the script and its name,
+            // and the tags what compiles is given first.
+            arguments.truncate(if name == "list-dependencies" { 4 } else { 5 });
+            arguments.extend(command.iter().map(|word| word.to_string()));
+        }
+        written.stage(&whole(&written, &project));
+        let at = standin_of(&written);
+        let _ = std::fs::remove_dir_all(&at);
+        if name != "list-dependencies" {
+            std::fs::create_dir_all(&at).unwrap();
+            std::fs::write(at.join("packages"), "errors\n").unwrap();
+            std::fs::write(at.join("go.mod"), "module frontseat.invalid/built-with\n").unwrap();
+        }
+        let ran = written.run(&project, &action, with);
+        (
+            ran.status.success(),
+            String::from_utf8_lossy(&ran.stderr).to_string(),
+        )
+    };
+    // The command each is given, in the go command's place.
+    for (name, command, passes) in [
+        ("list-dependencies", &["sh", "-c", "exit 1"][..], true),
+        ("list-dependencies", &["sh", "-c", "exit 2"][..], false),
+        ("list-dependencies", &["sh", "-c", "exit 3"][..], false),
+        (
+            "list-dependencies",
+            &["sh", "-c", "kill -KILL $$"][..],
+            false,
+        ),
+        (
+            "list-dependencies",
+            &["a-command-that-is-not-there"][..],
+            false,
+        ),
+        ("compile-dependencies", &["sh", "-c", "exit 1"][..], true),
+        ("compile-dependencies", &["sh", "-c", "exit 2"][..], false),
+        ("compile-dependencies", &["sh", "-c", "exit 255"][..], false),
+        (
+            "compile-dependencies",
+            &["sh", "-c", "kill -KILL $$"][..],
+            false,
+        ),
+        (
+            "compile-dependencies",
+            &["a-command-that-is-not-there"][..],
+            false,
+        ),
+    ] {
+        let (passed, printed) = run(name, &[], Some(command));
+        assert_eq!(passed, passes, "{name} given {command:?}: {printed}");
+    }
+    // And the go command itself, ending so where each asks it.
+    for (name, ends, passes) in [
+        ("list-dependencies", "none", true),
+        ("list-dependencies", "list-1", true),
+        ("list-dependencies", "list-2", false),
+        ("list-dependencies", "list-killed", false),
+        ("compile-dependencies", "none", true),
+        ("compile-dependencies", "list-1", true),
+        ("compile-dependencies", "list-2", false),
+        ("compile-dependencies", "list-killed", false),
+        ("compile-dependencies", "build-1", true),
+        ("compile-dependencies", "build-2", false),
+        ("compile-dependencies", "build-killed", false),
+    ] {
+        let (passed, printed) = run(name, &[("PATH", &path), ("ENDS", ends)], None);
+        assert_eq!(passed, passes, "{name} whose go {ends}: {printed}");
+    }
+    // Where no package was listed the go command is asked to list and
+    // build nothing: one that would fail the action is not run. (An
+    // xargs that runs nothing where it is handed nothing, as BSD's,
+    // shows nothing here.)
+    let empty = standin_of(&written).join("packages");
+    for ends in ["list-2", "build-2"] {
+        let layer = named(&actions, "compile-dependencies");
+        written.stage(&[]);
+        std::fs::write(&empty, "").unwrap();
+        let ran = written.run(&project, layer, &[("PATH", &path), ("ENDS", ends)]);
+        assert!(ran.status.success(), "nothing listed, a go that {ends}");
+    }
+    // What is passed by leaves what the action is to leave: a module
+    // that stands in, of no package, and a cache.
+    run(
+        "list-dependencies",
+        &[("PATH", &path), ("ENDS", "list-1")],
+        None,
+    );
+    let standin = left(&standin_of(&written));
+    assert_eq!(standin["packages"], b"");
+    assert!(standin.contains_key("go.mod"));
+    run(
+        "compile-dependencies",
+        &[("PATH", &path), ("ENDS", "build-1")],
+        None,
+    );
+    assert!(written.kept.join("cache").is_dir());
+}
+
+/// An entry of the build cache that is not as the go command is known
+/// to write one, as another go command's may be, fails nothing: it is
+/// said, and no cache is left, so that the module's own actions compile
+/// everything, as they do without one. The control is the cache of the
+/// go command the test is given, which is left.
+#[test]
+fn a_cache_whose_entries_are_not_known_is_left_empty_and_fails_nothing() {
+    let written = crate::programs::written("unknown-entries", LONE);
+    let plugin = TestPlugin::new(crate::served());
+    let context = plugin.context(Profile::Production);
+    let (project, actions) = written.planned(&plugin, &context, "app");
+    let layer = named(&actions, "compile-dependencies");
+    let standin = BTreeMap::from([
+        ("packages".to_string(), "errors\n".to_string()),
+        (
+            "go.mod".to_string(),
+            "module frontseat.invalid/built-with\n\ngo 1.24\n".to_string(),
+        ),
+    ]);
+    let cache = compiled_apart(&written, &project, layer, &standin, &[]);
+    assert!(cache.len() > 10, "{}", cache.len());
+
+    written.stage(&[]);
+    let entries = written.kept.join("cache/00");
+    std::fs::create_dir_all(&entries).unwrap();
+    std::fs::write(
+        entries.join(format!("{}-a", "0".repeat(64))),
+        "v2 of another go command\n",
+    )
+    .unwrap();
+    let ran = written.run(&project, layer, &[]);
+    let printed = String::from_utf8_lossy(&ran.stderr).to_string();
+    assert!(ran.status.success(), "{printed}");
+    assert!(printed.contains("so none is left"), "{printed}");
+    assert!(written.kept.join("cache").is_dir());
+    assert_eq!(left(&written.kept.join("cache")).len(), 0);
+}
+
+/// A module one of whose packages embeds a file at the path the module
+/// that stands in for a module was once left at, beneath the module.
+const EMBEDS_THE_NAME: &[(&str, &str)] = &[
+    ("app/go.mod", "module example.com/named\n\ngo 1.24\n"),
+    (
+        "app/named.go",
+        "package named\n\nimport _ \"embed\"\n\n//go:embed _built-with/packages\nvar Packages string\n",
+    ),
+    ("app/_built-with/packages", "the module's own\n"),
+];
+
+/// Nothing a module holds is where what lists what it is built with
+/// writes: a module that holds, and embeds, a file of any name is
+/// listed and built as it is without, its files as they were handed.
+/// An action is handed its files to read, and one written over fails.
+#[test]
+fn what_is_listed_is_left_where_no_file_of_the_module_is() {
+    let written = crate::programs::written("embeds-the-name", EMBEDS_THE_NAME);
+    let (project, actions, work) = planned_alone(&written);
+    let with = on_a_worker(&work);
+    let list = named(&actions, "list-dependencies");
+    let given = written.selected(&project, list);
+    assert!(
+        given.iter().any(|file| file == "app/_built-with/packages"),
+        "{given:?}"
+    );
+    written.stage(&given);
+    std::fs::write(&work, "go 1.24\n\nuse .\n").unwrap();
+    let own = written.root.join("app/_built-with/packages");
+    let mut handed = std::fs::metadata(&own).unwrap().permissions();
+    handed.set_readonly(true);
+    std::fs::set_permissions(&own, handed).unwrap();
+    let standin = built_with(&written, &project, &actions, &with);
+    assert!(standin["packages"].lines().any(|path| path == "embed"));
+    assert_eq!(std::fs::read(&own).unwrap(), b"the module's own\n");
+    assert_eq!(
+        left(&written.root.join("app/_built-with"))
+            .keys()
+            .collect::<Vec<_>>(),
+        ["packages"]
+    );
+    let compiled = action_compiles(&written, &project, named(&actions, "compile"), &with);
+    assert!(compiled.contains("example.com/named"), "{compiled:?}");
+}
+
+/// A module that requires a module of the workspace, b, and a fetched
+/// module, t, one of whose packages imports b: a package the module
+/// that stands in for this one cannot load, since it holds nothing of
+/// the workspace.
+const BACK: &[(&str, &str)] = &[
+    (
+        "app/go.mod",
+        "module example.com/a\n\ngo 1.24\n\nrequire (\n\texample.com/b v0.0.0\n\texample.com/t v1.0.0\n)\n",
+    ),
+    (
+        "app/a.go",
+        "package a\n\nimport (\n\t_ \"example.com/t\"\n\t_ \"example.com/t/back\"\n\t_ \"example.com/t/over\"\n)\n",
+    ),
+];
+
+/// A package of a fetched module that imports a package of the
+/// workspace, and one that imports it, are left out of what is
+/// compiled apart, where nothing of the workspace is: every other
+/// package listed is compiled, and the module's build compiles those
+/// two, the workspace's and its own, and nothing else.
+#[test]
+fn a_fetched_package_that_imports_one_of_the_workspace_is_left_to_the_modules_own_build() {
+    let written = crate::programs::written("back", BACK);
+    fetched(
+        &written,
+        "example.com/t",
+        "v1.0.0",
+        &[
+            ("t.go", "package t\n\nimport _ \"strings\"\n"),
+            (
+                "back/back.go",
+                "package back\n\nimport _ \"example.com/b\"\n",
+            ),
+            (
+                "over/over.go",
+                "package over\n\nimport _ \"example.com/t/back\"\n",
+            ),
+        ],
+    );
+    let module = written.root.join("app");
+    let work = module.join("go.work");
+    let with = on_a_worker(&work);
+    let plugin = TestPlugin::new(crate::served());
+    let context = plugin.context(Profile::Production);
+    let (project, actions) = written.planned(&plugin, &context, "app");
+    let stage = || {
+        written.stage(&whole(&written, &project));
+        hand(&module, "module example.com/b\n\ngo 1.24\n", "package b\n");
+    };
+    stage();
+    lock(&written, &project, &with);
+    stage();
+    let standin = built_with(&written, &project, &actions, &with);
+    let packages: Vec<&str> = standin["packages"].lines().collect();
+    for path in ["example.com/t", "example.com/t/back", "strings"] {
+        assert!(packages.contains(&path), "{path} of {packages:?}");
+    }
+    let layer = named(&actions, "compile-dependencies");
+    let apart = [("GOOS", "linux"), ("GOARCH", "amd64")];
+    compiled_apart(&written, &project, layer, &standin, &apart);
+    stage();
+    let compiled = compiles(&written, &project, &["build"], &with);
+    assert_eq!(
+        compiled.iter().map(String::as_str).collect::<Vec<_>>(),
+        [
+            "example.com/a",
+            "example.com/b",
+            "example.com/t/back",
+            "example.com/t/over"
+        ]
     );
 }

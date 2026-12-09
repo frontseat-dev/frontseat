@@ -336,7 +336,7 @@ func main() {
         )
         .unwrap();
         std::fs::write(module.join("main.go"), ASKED).unwrap();
-        let mut go = crate::programs::go_command(&module.join("_kept"))
+        let mut go = crate::programs::go_command(&module.join("_kept"), "go")
             .args(["run", "."])
             .current_dir(&module)
             .stdin(std::process::Stdio::piped())

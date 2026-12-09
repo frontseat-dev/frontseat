@@ -110,6 +110,10 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
         let evaluate = &project.actions[1];
         assert_eq!(evaluate.inputs, [Input::set("listed")]);
         assert_eq!(
+            evaluate.command.as_ref().unwrap().arguments[..4],
+            ["go", "list", "-e", "-find"]
+        );
+        assert_eq!(
             evaluate.command.as_ref().unwrap().environment["GOARCH"],
             "amd64"
         );
@@ -127,6 +131,137 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
         )));
         let fetch = &project.actions[0];
         let (_, planned) = written.planned(&plugin, &plugin.context(profile), "app");
+        // What the module is built with is listed by an action that
+        // reads what its lint reads, and compiled by an action of its
+        // own that reads what was listed and what each fetch left, and
+        // no source of the module: once as every action but a
+        // development compile compiles, and once as that does.
+        let list = planned
+            .iter()
+            .find(|action| action.name == "list-dependencies")
+            .unwrap();
+        let lint = planned.iter().find(|a| a.name == "lint").unwrap();
+        assert_eq!(
+            list.inputs,
+            lint.inputs
+                .iter()
+                .filter(|input| **input != Input::output("compile-dependencies"))
+                .cloned()
+                .collect::<Vec<_>>()
+        );
+        let listing = &list.command.as_ref().unwrap().arguments;
+        assert_eq!(listing[..2], ["sh", "-c"]);
+        assert_eq!(
+            listing[3..9],
+            ["list-dependencies", "go", "list", "-e", "-deps", "-test"]
+        );
+        assert_eq!(listing.last().map(String::as_str), Some("./..."));
+        assert_eq!(
+            list.outputs
+                .iter()
+                .map(|o| (o.path.as_str(), o.optional))
+                .collect::<Vec<_>>(),
+            [("~/built-with/", false)]
+        );
+        let layers: Vec<&Action> = planned
+            .iter()
+            .filter(|action| action.name.starts_with("compile-dependencies"))
+            .collect();
+        assert_eq!(
+            layers.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(),
+            if profile == Profile::Development {
+                vec!["compile-dependencies", "compile-dependencies-unoptimized"]
+            } else {
+                vec!["compile-dependencies"]
+            }
+        );
+        for layer in &layers {
+            assert_eq!(
+                layer.inputs,
+                [
+                    Input::output("list-dependencies"),
+                    Input::output("fetch/example.com/dep@v1.0.0")
+                ],
+                "{}",
+                layer.name
+            );
+            let left: Vec<_> = layer
+                .outputs
+                .iter()
+                .map(|o| (o.path.as_str(), o.optional))
+                .collect();
+            assert_eq!(left, [("~/.cache/go-build/", false)]);
+            let arguments = &layer.command.as_ref().unwrap().arguments;
+            let flags = if layer.name == "compile-dependencies" {
+                3
+            } else {
+                4
+            };
+            // A shell runs the go command, and then makes the cache
+            // the same as any other run's: named for the action, and
+            // given the build tags, here none, and the go command's
+            // arguments as they are, the tags among them.
+            assert_eq!(arguments[..2], ["sh", "-c"]);
+            assert_eq!(arguments[3..5], [layer.name.as_str(), "-tags="]);
+            let arguments = &arguments[5..];
+            assert_eq!(arguments[..4], ["go", "build", "-trimpath", "-tags="]);
+            assert_eq!(
+                arguments.contains(&"-gcflags=all=-N -l".to_string()),
+                flags == 4
+            );
+            // The packages are what was listed, and none is named
+            // here.
+            assert_eq!(arguments.len(), flags + 1, "{arguments:?}");
+        }
+        let planned: Vec<Action> = planned
+            .into_iter()
+            .filter(|action| {
+                !action.name.ends_with("-dependencies") && !action.name.ends_with("-unoptimized")
+            })
+            .collect();
+        // Each action that compiles is given what the module is built
+        // with as its own flags compile it; gofmt and a test are not.
+        for (name, layer) in [
+            ("lint", Some("compile-dependencies")),
+            ("format", None),
+            (
+                "compile",
+                Some(if profile == Profile::Development {
+                    "compile-dependencies-unoptimized"
+                } else {
+                    "compile-dependencies"
+                }),
+            ),
+            ("compile-tests", Some("compile-dependencies")),
+            ("test/.", None),
+        ] {
+            let action = planned.iter().find(|a| a.name == name).unwrap();
+            let given: Vec<&Input> = action
+                .inputs
+                .iter()
+                .filter(|input| {
+                    ["compile-dependencies", "compile-dependencies-unoptimized"]
+                        .iter()
+                        .any(|layer| **input == Input::output(*layer))
+                })
+                .collect();
+            assert_eq!(
+                given,
+                layer.map(Input::output).iter().collect::<Vec<_>>(),
+                "{name}"
+            );
+        }
+        // A package is built for the platform it names, and is given no
+        // cache of whichever worker made one.
+        for package in planned.iter().filter(|a| a.name.starts_with("package")) {
+            assert!(
+                !package
+                    .inputs
+                    .contains(&Input::output("compile-dependencies")),
+                "{}",
+                package.name
+            );
+        }
         let mut actions = vec![fetch.clone()];
         actions.extend(planned);
         let project = &Project {
@@ -522,6 +657,19 @@ fn served_plugin_packages_each_program_for_each_platform_it_ships_for() {
         made.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(),
         ["package/hello-linux-amd64", "package/hello-darwin-arm64"]
     );
+    // None is given what the module is built with, compiled: that is
+    // of the worker's platform, and a package is built for its own.
+    for package in &made {
+        assert!(
+            !package.inputs.iter().any(|input| {
+                *input == Input::output("compile-dependencies")
+                    || *input == Input::output("compile-dependencies-unoptimized")
+            }),
+            "{}: {:?}",
+            package.name,
+            package.inputs
+        );
+    }
     let linux = &made[0];
     let command = linux.command.as_ref().unwrap();
     assert_eq!(
