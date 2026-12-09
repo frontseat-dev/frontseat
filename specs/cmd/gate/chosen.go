@@ -15,12 +15,12 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 
 	"github.com/frontseat-dev/frontseat/specs/internal/reach"
 	"github.com/frontseat-dev/frontseat/stack/local"
-	"github.com/frontseat-dev/frontseat/stack/testsupport/testgrid"
 	"github.com/frontseat-dev/frontseat/testsupport/testmodule"
 )
 
@@ -28,16 +28,18 @@ import (
 // test of a package is keyed by the content of everything it runs with
 // beside the grid's cache: the test program, built once here, by its
 // digest; every wasm module the tests are given (FRONTSEAT_TEST_ARTIFACTS);
-// the stack, by the image its container runs and the confiner installed
-// for its workers (FRONTSEAT_TEST_CONFINER); what go test is told; what
-// of the repository every spec reads beside its program (everyRead); and,
-// for a spec that reaches the function that copies the repository whole
-// (reach.WholeTree), every file a clone of it holds. A spec whose key has
-// a recorded pass is not run; the rest are, the test program run as go
-// test runs it, and each that passes is recorded under its key. A spec
-// that failed is never recorded, nor anything where the stack changed
-// while the specs ran, nor where the records cannot be read as the
-// gate's own, when every spec runs.
+// the stack, by the image its container runs; what go test is told;
+// every value of the environment the specs are given, which is only what
+// allowed names of the gate's (the confiner, FRONTSEAT_TEST_CONFINER,
+// among it); what of the repository every spec reads beside its program
+// (everyRead); and, for a spec that reaches the function that copies the
+// repository whole (reach.WholeTree), every file a clone of it holds. A
+// spec whose key has a recorded pass is not run; the rest are, the test
+// program run as go test runs it, and each that passes is recorded under
+// its key. A spec that failed, or passed some of the times it ran and not
+// all, is never recorded; nor is anything where its program failed though
+// no spec did, or where the stack changed while the specs ran; and where
+// the records cannot be read as the gate's own, every spec runs.
 
 // everyRead is what of the repository a spec of specs/build reads beside
 // its program, whichever spec it is, as a path from the root: what
@@ -140,10 +142,14 @@ type event struct {
 }
 
 // passes reads the events test2json writes, line by line, prints what
-// each says was printed, and keeps each top-level test that passed.
+// each says was printed, and counts, of each top-level test, the times
+// it passed and whether it ever ended otherwise (failed, or skipped),
+// and whether any failed.
 type passes struct {
-	line   []byte
-	passed map[string]bool
+	line      []byte
+	passed    map[string]int
+	otherwise map[string]bool
+	failed    bool
 }
 
 func (p *passes) Write(written []byte) (int, error) {
@@ -165,9 +171,79 @@ func (p *passes) read(line []byte) {
 		return
 	}
 	fmt.Fprint(said, each.Output)
-	if each.Action == "pass" && each.Test != "" && !strings.Contains(each.Test, "/") {
-		p.passed[each.Test] = true
+	if each.Test == "" || strings.Contains(each.Test, "/") {
+		return
 	}
+	switch each.Action {
+	case "pass":
+		p.passed[each.Test]++
+	case "fail":
+		p.failed = true
+		p.otherwise[each.Test] = true
+	case "skip":
+		p.otherwise[each.Test] = true
+	}
+}
+
+// passedWhole is whether a spec passed every time it was asked to run,
+// in a run that ended as its specs said: where the program failed though
+// no spec said it failed (what ran after them, or a race outside them),
+// none did.
+func (p *passes) passedWhole(name string, times, code int) bool {
+	if code != 0 && !p.failed {
+		return false
+	}
+	return p.passed[name] == times && !p.otherwise[name]
+}
+
+// repetitions is how many times the program runs each spec it is told
+// to: -count times for each value of -cpu.
+func repetitions(flags []string) int {
+	count, cpus := 1, 1
+	for _, each := range flags {
+		if value, ok := strings.CutPrefix(each, "-test.count="); ok {
+			if n, err := strconv.Atoi(value); err == nil {
+				count = n
+			}
+		}
+		if value, ok := strings.CutPrefix(each, "-test.cpu="); ok {
+			cpus = len(strings.Split(value, ","))
+		}
+	}
+	return count * cpus
+}
+
+// allowed is what of the gate's environment the specs are given, by name
+// or by the beginning of one: what finds and runs their tools (PATH,
+// mise's, Go's, Rust's), whose they are and where they keep things
+// (HOME, TMPDIR, XDG_*), how text is read, the container runtime, a
+// proxy and the system's authorities, git told nothing of this machine's
+// (GIT_CONFIG_*, the gate's own), and what the gate tells the tests
+// (FRONTSEAT_TEST_*). Nothing else reaches them, so what changes a spec
+// is in its key: every value given is.
+var allowed = []string{
+	"PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "LC_",
+	"XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR",
+	"MISE_", "GOROOT", "GOPATH", "GOBIN", "GOCACHE", "GOMODCACHE", "GOPROXY", "GONOPROXY", "GOSUMDB", "GONOSUMDB", "GOPRIVATE", "GOTOOLCHAIN", "GOENV",
+	"CARGO_HOME", "RUSTUP_HOME", "CARGO_TARGET_",
+	"DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG",
+	"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR",
+	"GIT_CONFIG_", "FRONTSEAT_TEST_",
+}
+
+// allow is the environment given with what allowed does not name taken
+// out.
+func allow(environment []string) []string {
+	var out []string
+	for _, each := range environment {
+		name, _, _ := strings.Cut(each, "=")
+		if slices.ContainsFunc(allowed, func(allowed string) bool {
+			return name == allowed || (strings.HasSuffix(allowed, "_") && strings.HasPrefix(name, allowed))
+		}) {
+			out = append(out, each)
+		}
+	}
+	return out
 }
 
 // chosen runs, of the specs of each package given ("./dir"), those whose
@@ -185,15 +261,20 @@ func (by means) chosen(root string, packages, given, told []string) int {
 	if err != nil {
 		return failed(err)
 	}
+	told = allow(told)
 	common := sha256.New()
 	fmt.Fprintf(common, "stack %s\nflags %q\n", before, given)
-	for _, each := range told {
-		if name, value, _ := strings.Cut(each, "="); name == testgrid.ConfinerVariable {
-			fmt.Fprintf(common, "confiner %s\n", value)
-		} else if name == testmodule.Artifacts {
+	// Every value the specs are given, but where the repository and the
+	// modules are, which are keyed by what they hold.
+	for _, each := range slices.Sorted(slices.Values(told)) {
+		switch name, value, _ := strings.Cut(each, "="); name {
+		case testmodule.SourceVariable:
+		case testmodule.Artifacts:
 			if err := digestModules(common, value); err != nil {
 				return failed(err)
 			}
+		default:
+			fmt.Fprintf(common, "environment %q\n", each)
 		}
 	}
 	for _, pkg := range packages {
@@ -285,7 +366,7 @@ func (by means) chooseIn(root, pkg string, build, flags, told []string, common [
 	}
 	ran, keep := passedBefore(specs, keys, keep)
 	code := 0
-	result := &passes{passed: map[string]bool{}}
+	result := &passes{passed: map[string]int{}, otherwise: map[string]bool{}}
 	if len(ran) > 0 {
 		quoted := make([]string, len(ran))
 		for i, name := range ran {
@@ -302,7 +383,7 @@ func (by means) chooseIn(root, pkg string, build, flags, told []string, common [
 			fmt.Fprintln(complained, "gate: the stack changed while the specs ran, so no pass is recorded")
 		} else {
 			for _, name := range ran {
-				if !result.passed[name] {
+				if !result.passedWhole(name, repetitions(flags), code) {
 					continue
 				}
 				if err := record(keep, keys[name], name); err != nil {
