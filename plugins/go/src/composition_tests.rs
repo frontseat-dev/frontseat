@@ -657,18 +657,38 @@ fn served_plugin_packages_each_program_for_each_platform_it_ships_for() {
         made.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(),
         ["package/hello-linux-amd64", "package/hello-darwin-arm64"]
     );
-    // None is given what the module is built with, compiled: that is
-    // of the worker's platform, and a package is built for its own.
-    for package in &made {
-        assert!(
-            !package.inputs.iter().any(|input| {
-                *input == Input::output("compile-dependencies")
-                    || *input == Input::output("compile-dependencies-unoptimized")
-            }),
-            "{}: {:?}",
-            package.name,
-            package.inputs
+    // Each is given what the module is built with, compiled for its
+    // platform, and not what was compiled for the worker's: one layer
+    // for each platform, built as the package is, from what the
+    // worker listed.
+    let planned = written
+        .planned(&plugin, &shipped(Profile::Production), "app")
+        .1;
+    let worker = planned
+        .iter()
+        .find(|action| action.name == "compile-dependencies")
+        .unwrap();
+    for (package, platform) in made.iter().zip([("linux", "amd64"), ("darwin", "arm64")]) {
+        let name = format!("compile-dependencies-{}-{}", platform.0, platform.1);
+        let given: Vec<&Input> = package
+            .inputs
+            .iter()
+            .filter(|input| planned.iter().any(|a| **input == Input::output(&a.name)))
+            .collect();
+        assert_eq!(given, [&Input::output(&name)], "{}", package.name);
+        let layer = planned.iter().find(|action| action.name == name).unwrap();
+        let (command, plain) = (
+            layer.command.as_ref().unwrap(),
+            worker.command.as_ref().unwrap(),
         );
+        assert_eq!(command.arguments[4..], plain.arguments[4..]);
+        let mut environment = plain.environment.clone();
+        environment.insert("GOOS".into(), platform.0.into());
+        environment.insert("GOARCH".into(), platform.1.into());
+        assert_eq!(command.environment, environment);
+        assert_eq!(layer.inputs, worker.inputs);
+        assert_eq!(layer.outputs, worker.outputs);
+        assert!(!layer.versioned && !layer.is_package());
     }
     let linux = &made[0];
     let command = linux.command.as_ref().unwrap();
@@ -701,8 +721,16 @@ fn served_plugin_packages_each_program_for_each_platform_it_ships_for() {
         "darwin"
     );
     assert_eq!(packages(&shipped(Profile::Development)), made);
+    // A module that ships for no platform has no package, and nothing
+    // compiled for one.
     for profile in [Profile::Development, Profile::Production] {
         assert!(packages(&plugin.context(profile)).is_empty());
+        let planned = written.planned(&plugin, &plugin.context(profile), "app").1;
+        let layers = planned
+            .iter()
+            .filter(|action| action.name.starts_with("compile-dependencies"))
+            .count();
+        assert_eq!(layers, if profile == Profile::Production { 1 } else { 2 });
     }
 }
 

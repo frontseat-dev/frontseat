@@ -121,9 +121,18 @@ package is named as any other) that the go command can load there
 (`go list -e`), and leaves the go command's build cache
 (`~/.cache/go-build/`). Lint, compile and `compile-tests` are given it,
 and compile the module, and what it is handed, and find the rest
-compiled. A package (`package/…`) is not: it is built for a platform it
-names, and the cache is of the platform of the worker that made it,
-which no plugin is told. A development build has a second,
+compiled. A package (`package/…`) is built for a platform it names, and
+that cache is of the platform of the worker that made it, which no
+plugin is told: a module has one more for each platform it has a program
+to package for, `compile-dependencies-<os>-<arch>`, compiled for that
+platform (`GOOS`, `GOARCH`) with a package's flags, from the same list,
+and each package of that platform is given it. The go command, building
+for another system a package the worker listed, compiles what that
+package imports for that system, listed or not, and one that is no
+package there, or imports one, is passed by; what the module's own files
+import for that system alone is not in the cache, and the package
+compiles it. The version a package is told is the linker's, and no part
+of what a package is compiled by. A development build has a second,
 `compile-dependencies-unoptimized`, made of the same list with the
 development compile's flags, which that compile is given: the go command
 keeps a compiled package by the flags it was compiled with. A cache made
@@ -314,7 +323,8 @@ an artifact of a release. Without cgo, a program is made for any system
 from any worker. A program is packaged for each platform the go command
 says it is one on (the module's evaluation for that platform), and for
 no other. Not served: `.exe` is not added for Windows; each package
-compiles the module anew.
+compiles the module anew, and what it is built with once for each
+platform.
 
 A module's programs say the version they were released at where the
 `version` option names the variables that hold it, each

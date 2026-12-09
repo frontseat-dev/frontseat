@@ -383,6 +383,16 @@ fn compile_dependencies(name: &str, flags: &[&str], tags: &[String], fetched: &[
         .output(Output::required(BUILD_CACHE))
 }
 
+/// An action whose go command builds for a system it is told, as the go
+/// command makes a program for another system.
+fn made_for(mut action: Action, os: &str, arch: &str) -> Action {
+    if let Some(command) = action.command.as_mut() {
+        command.environment.insert("GOOS".into(), os.into());
+        command.environment.insert("GOARCH".into(), arch.into());
+    }
+    action
+}
+
 /// A go command that reaches nothing, and is told so, so that a module
 /// that was not fetched is said to be missing.
 fn offline(arguments: Vec<String>) -> Command {
@@ -636,7 +646,8 @@ pub(super) fn actions(
     // is built with nothing.
     let mut layers = Vec::new();
     let (mut plain, mut debugged) = (None, None);
-    if !packages.is_empty() || !tested.is_empty() {
+    let listed = !packages.is_empty() || !tested.is_empty();
+    if listed {
         let mut listing: Vec<String> = ["sh", "-c", LISTING, LIST_DEPENDENCIES]
             .map(str::to_string)
             .to_vec();
@@ -661,6 +672,23 @@ pub(super) fn actions(
         } else {
             layer(COMPILE_DEPENDENCIES_UNOPTIMIZED, &[UNOPTIMIZED])
         };
+        // And once for each platform the module is packaged for, as a
+        // package's flags have it, which are the go command's own: the
+        // go command keeps a compiled package by the system it is for
+        // too. Each is compiled from the one list, the worker's: the
+        // go command, building for another system a package listed
+        // there, compiles what that package imports for that system,
+        // listed or not; and a package of the list that is none for
+        // that system, or imports one, it cannot load there, and is
+        // passed by. What the module itself imports for that system
+        // alone is not found compiled, and its package compiles it.
+        for Shipped { os, arch, programs } in shipped {
+            if !programs.is_empty() {
+                let name = format!("{COMPILE_DEPENDENCIES}-{os}-{arch}");
+                let compiled = compile_dependencies(&name, &[], tags, &fetched);
+                layers.push(made_for(compiled, os, arch));
+            }
+        }
     }
     let testing = Testing {
         root,
@@ -742,12 +770,16 @@ pub(super) fn actions(
                 BUILT,
                 &[embeds],
             )
+            // What the module is built with, compiled for this
+            // platform, where anything was listed: a module whose
+            // packages are all for another system than a worker's has
+            // nothing listed. The version a package is told is the
+            // linker's to set, and no part of what a package is
+            // compiled by.
+            .inputs(listed.then(|| Input::output(format!("{COMPILE_DEPENDENCIES}-{os}-{arch}"))))
             .output(Output::required(file))
             .package();
-            if let Some(command) = package.command.as_mut() {
-                command.environment.insert("GOOS".into(), os.clone());
-                command.environment.insert("GOARCH".into(), arch.clone());
-            }
+            package = made_for(package, os, arch);
             if version.is_some() {
                 package = package.versioned();
             }
@@ -1169,6 +1201,17 @@ mod tests {
         nested: &[&str],
         tested: &[Tested],
     ) -> Result<Vec<Action>, Error> {
+        shipped_among(repo, packages, nested, tested, &[])
+    }
+
+    /// The same, shipped as said.
+    fn shipped_among(
+        repo: &Repository,
+        packages: &[&str],
+        nested: &[&str],
+        tested: &[Tested],
+        shipped: &[super::Shipped],
+    ) -> Result<Vec<Action>, Error> {
         let owned =
             |names: &[&str]| -> Vec<String> { names.iter().map(|name| name.to_string()).collect() };
         actions(
@@ -1180,7 +1223,7 @@ mod tests {
                 packages: &owned(packages),
                 nested: &owned(nested),
                 tested,
-                shipped: &[],
+                shipped,
                 embeds: &[],
                 test_embeds: &[],
             },
@@ -1262,6 +1305,39 @@ mod tests {
             );
         }
         assert!(reads_a_cache(&control));
+
+        // What is compiled apart for a platform is compiled for one the
+        // module has a program on, and a package is given it. A module
+        // whose one program is for another system than a worker's has
+        // nothing listed: its package is given none, and there is none.
+        let ships = |os: &str, programs: &[&str]| super::Shipped {
+            os: os.into(),
+            arch: "arm64".into(),
+            programs: programs
+                .iter()
+                .map(|name| (name.to_string(), String::new()))
+                .collect(),
+        };
+        let shipped = [ships("darwin", &["m"]), ships("plan9", &[])];
+        let layer = Input::output("compile-dependencies-darwin-arm64");
+        for (packages, layered) in [(&[""][..], true), (&[][..], false)] {
+            let actions = shipped_among(&repo, packages, &[], &[], &shipped).unwrap();
+            let for_a_platform: Vec<&str> = actions
+                .iter()
+                .map(|action| action.name.as_str())
+                .filter(|name| name.starts_with("compile-dependencies-") && name.ends_with("64"))
+                .collect();
+            let package = actions
+                .iter()
+                .find(|action| action.name == "package/m-darwin-arm64")
+                .unwrap();
+            assert_eq!(package.inputs.contains(&layer), layered);
+            if layered {
+                assert_eq!(for_a_platform, ["compile-dependencies-darwin-arm64"]);
+            } else {
+                assert!(for_a_platform.is_empty(), "{for_a_platform:?}");
+            }
+        }
     }
 
     /// A directory that holds tests, with the tests read from it.
