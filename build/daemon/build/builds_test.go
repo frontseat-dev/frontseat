@@ -548,8 +548,24 @@ func TestABuildExecutesItsActionsOnTheGridAndTheNextIsAnsweredFromWhatItKept(t *
 		actions, _ := client.ListBuildActions(context.Background(), &buildv1.ListBuildActionsRequest{BuildId: first.GetId()})
 		t.Fatalf("the build ended %s (%s): %v", first.GetExitCode(), first.GetFailure(), actions.GetActions())
 	}
-	if first.GetCost().GetActionsExecuted() != 6 {
-		t.Errorf("%d actions were executed, want 6", first.GetCost().GetActionsExecuted())
+	// Each action that reads the module's source, which no run before
+	// held, is executed; what compiles what the module is built with
+	// reads none of it, and may be answered from what an earlier run of
+	// any module built with the same kept: that is what it is for.
+	listed, err := client.ListBuildActions(context.Background(), &buildv1.ListBuildActionsRequest{BuildId: first.GetId()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var executed []string
+	for _, action := range listed.GetActions() {
+		if action.GetProvenance() == buildv1.Provenance_PROVENANCE_EXECUTED {
+			executed = append(executed, action.GetLabel())
+		} else if !strings.Contains(action.GetLabel(), ":go.compile-dependencies") {
+			t.Errorf("%s was answered from what the grid kept, though no run before read its source", action.GetLabel())
+		}
+	}
+	if len(listed.GetActions()) != 6 || int(first.GetCost().GetActionsExecuted()) != len(executed) || len(executed) < 4 {
+		t.Errorf("of %d actions, %d were executed (%v), as the cost says %d; want 6, of which every one that reads the source", len(listed.GetActions()), len(executed), executed, first.GetCost().GetActionsExecuted())
 	}
 
 	second := wait(t, client, create(t, client).GetId())
