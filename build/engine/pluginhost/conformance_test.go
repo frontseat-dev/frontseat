@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -123,12 +124,49 @@ func expectedGoEvaluations() []*pluginv1.Action {
 // the go command says of it on each worker (pluginhosttest.GoListed),
 // spelled out independently of the Rust implementation.
 func TestTheGoPluginPlansTheConformanceModuleFromWhatTheGoCommandSays(t *testing.T) {
+	planned := plannedGoModule(t, goContext(), expectedGoPlan())
+	// It keeps what analysis said, and hands beside it the files its
+	// packages embed: none, here.
+	if kept := planned.GetPlannedInterface().GetKeep(); kept == nil || !proto.Equal(kept, &pluginv1.KeepInterface{}) {
+		t.Errorf("the plan says %v of the module's interface, want it kept, handing no file", planned.GetPlannedInterface())
+	}
+}
+
+// Where the module ships for a platform, the Go plugin plans besides
+// what the module is built with compiled for that platform, as what
+// the worker's platform is and told the platform, and a package of its
+// program for it, which is given that and the module as its compile is.
+// The control is the plan above, of a module that ships for none.
+func TestTheGoPluginPlansAPackageOverWhatItIsBuiltWithForItsPlatform(t *testing.T) {
+	want := expectedGoPlan()
+	shipped := func(like *pluginv1.Action, name string) *pluginv1.Action {
+		action := proto.Clone(like).(*pluginv1.Action)
+		action.Name = name
+		action.Command.Environment["GOOS"], action.Command.Environment["GOARCH"] = "linux", "arm64"
+		return action
+	}
+	layer := shipped(want[1], "compile-dependencies-linux-arm64")
+	layer.Command.Arguments[3] = layer.Name
+	packaged := shipped(want[5], "package/hello-linux-arm64")
+	packaged.Command.Arguments = []string{"go", "build", "-trimpath", "-o", "_package/hello-linux-arm64", "."}
+	packaged.Inputs[len(packaged.Inputs)-1] = pluginhosttest.OutputInput(layer.Name)
+	packaged.Outputs = []*pluginv1.Output{{Path: "_package/hello-linux-arm64"}}
+	packaged.Kind = &pluginv1.Action_Package{Package: &pluginv1.Package{}}
+	want = slices.Concat(want[:3], []*pluginv1.Action{layer}, want[3:6], []*pluginv1.Action{packaged}, want[6:])
+	asked := goContext()
+	asked.Platforms = []string{"linux/arm64"}
+	plannedGoModule(t, asked, want)
+}
+
+// plannedGoModule is what the Go plugin plans of the conformance
+// fixture's module, asked so, held to the actions wanted.
+func plannedGoModule(t *testing.T, asked *pluginv1.Context, want []*pluginv1.Action) *pluginv1.PlanResponse {
+	t.Helper()
 	source := fixtureSource(t, "go", "valid")
-	planned, err := planGo(t, load(t), source, goContext(), "app")
+	planned, err := planGo(t, load(t), source, asked, "app")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := expectedGoPlan()
 	if len(planned.GetActions()) != len(want) {
 		t.Fatalf("planned %d actions, want %d", len(planned.GetActions()), len(want))
 	}
@@ -137,11 +175,7 @@ func TestTheGoPluginPlansTheConformanceModuleFromWhatTheGoCommandSays(t *testing
 			t.Errorf("action %d is %v, want %v", i, action, want[i])
 		}
 	}
-	// It keeps what analysis said, and hands beside it the files its
-	// packages embed: none, here.
-	if kept := planned.GetPlannedInterface().GetKeep(); kept == nil || !proto.Equal(kept, &pluginv1.KeepInterface{}) {
-		t.Errorf("the plan says %v of the module's interface, want it kept, handing no file", planned.GetPlannedInterface())
-	}
+	return planned
 }
 
 // The actions planned of the conformance fixture's module.
