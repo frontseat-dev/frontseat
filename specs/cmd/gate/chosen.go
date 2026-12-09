@@ -28,7 +28,8 @@ import (
 // test of a package is keyed by the content of everything it runs with
 // beside the grid's cache: the test program, built once here, by its
 // digest; every wasm module the tests are given (FRONTSEAT_TEST_ARTIFACTS);
-// the stack, by the image its container runs; what go test is told;
+// the stack, by its container and image (stackFormat); what go test is
+// told; each program run by its name (ranByName), by what it holds;
 // every value of the environment the specs are given, which is only what
 // allowed names of the gate's (the confiner, FRONTSEAT_TEST_CONFINER,
 // among it); what of the repository every spec reads beside its program
@@ -62,9 +63,14 @@ func recorded() (string, error) {
 	return filepath.Join(cache, "frontseat", "specs"), nil
 }
 
-// stackImage is the image the local stack's container runs, by its ID.
+// stackFormat is what the container runtime is asked of the stack: its
+// container, when it was made and last started, and its image, so that a
+// stack made anew or started again, of the same image or not, is another.
+const stackFormat = "{{.Id}} {{.Created}} {{.State.StartedAt}} {{.Image}}"
+
+// stackImage is what the local stack is (stackFormat).
 func stackImage(ctx context.Context) (string, error) {
-	inspect := exec.CommandContext(ctx, "docker", "inspect", "--format", "{{.Image}}", local.Container)
+	inspect := exec.CommandContext(ctx, "docker", "inspect", "--format", stackFormat, local.Container)
 	printed, err := inspect.Output()
 	if err != nil {
 		return "", fmt.Errorf("asking the container runtime what image %s runs: %w", local.Container, err)
@@ -144,12 +150,17 @@ type event struct {
 // passes reads the events test2json writes, line by line, prints what
 // each says was printed, and counts, of each top-level test, the times
 // it passed and whether it ever ended otherwise (failed, or skipped),
-// and whether any failed.
+// and whether any failed; and how the program ended: its summary
+// (PASS or FAIL), whether it said anything after it, and the package's
+// last word (pass or fail).
 type passes struct {
 	line      []byte
 	passed    map[string]int
 	otherwise map[string]bool
 	failed    bool
+	summary   string
+	after     bool
+	ended     string
 }
 
 func (p *passes) Write(written []byte) (int, error) {
@@ -171,7 +182,19 @@ func (p *passes) read(line []byte) {
 		return
 	}
 	fmt.Fprint(said, each.Output)
-	if each.Test == "" || strings.Contains(each.Test, "/") {
+	if each.Test == "" {
+		switch {
+		case each.Action == "pass" || each.Action == "fail":
+			p.ended = each.Action
+		case each.Action != "output":
+		case p.summary != "":
+			p.after = true
+		case each.Output == "PASS\n" || each.Output == "FAIL\n":
+			p.summary = strings.TrimSpace(each.Output)
+		}
+		return
+	}
+	if strings.Contains(each.Test, "/") {
 		return
 	}
 	switch each.Action {
@@ -186,14 +209,21 @@ func (p *passes) read(line []byte) {
 }
 
 // passedWhole is whether a spec passed every time it was asked to run,
-// in a run that ended as its specs said: where the program failed though
-// no spec said it failed (what ran after them, or a race outside them),
-// none did.
+// in a run that ended as its specs said (endedAsSaid).
 func (p *passes) passedWhole(name string, times, code int) bool {
-	if code != 0 && !p.failed {
+	return p.endedAsSaid(code) && p.passed[name] == times && !p.otherwise[name]
+}
+
+// endedAsSaid is whether the program ended as its specs said it would:
+// its summary was the last it said, and agrees with how it exited, PASS
+// and 0, or FAIL and 1 where a spec failed. A panic or a timeout leaves
+// no summary; what ran after the specs and failed (a suite's cleanup)
+// says so after it; a race outside any spec ends it otherwise than 1.
+func (p *passes) endedAsSaid(code int) bool {
+	if p.summary == "" || p.after || strings.ToLower(p.summary) != p.ended {
 		return false
 	}
-	return p.passed[name] == times && !p.otherwise[name]
+	return (p.ended == "pass" && code == 0) || (p.ended == "fail" && code == 1 && p.failed)
 }
 
 // repetitions is how many times the program runs each spec it is told
@@ -216,8 +246,9 @@ func repetitions(flags []string) int {
 // allowed is what of the gate's environment the specs are given, by name
 // or by the beginning of one: what finds and runs their tools (PATH,
 // mise's, Go's, Rust's), whose they are and where they keep things
-// (HOME, TMPDIR, XDG_*), how text is read, the container runtime, a
-// proxy and the system's authorities, git told nothing of this machine's
+// (HOME, TMPDIR, XDG_*), how text is read, the container runtime and its
+// TLS (whose certificates are keyed by what they hold), a proxy and the
+// system's authorities, git told nothing of this machine's
 // (GIT_CONFIG_*, the gate's own), and what the gate tells the tests
 // (FRONTSEAT_TEST_*). Nothing else reaches them, so what changes a spec
 // is in its key: every value given is.
@@ -226,7 +257,7 @@ var allowed = []string{
 	"XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR",
 	"MISE_", "GOROOT", "GOPATH", "GOBIN", "GOCACHE", "GOMODCACHE", "GOPROXY", "GONOPROXY", "GOSUMDB", "GONOSUMDB", "GOPRIVATE", "GOTOOLCHAIN", "GOENV",
 	"CARGO_HOME", "RUSTUP_HOME", "CARGO_TARGET_",
-	"DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG",
+	"DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "DOCKER_TLS_VERIFY", "DOCKER_TLS", "DOCKER_CERT_PATH",
 	"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR",
 	"GIT_CONFIG_", "FRONTSEAT_TEST_",
 }
@@ -273,9 +304,17 @@ func (by means) chosen(root string, packages, given, told []string) int {
 			if err := digestModules(common, value); err != nil {
 				return failed(err)
 			}
+		case "DOCKER_CERT_PATH":
+			fmt.Fprintf(common, "environment %q\n", each)
+			if err := digestFollowed(common, "certificates", value, func(string) bool { return false }, map[string]bool{}); err != nil {
+				return failed(err)
+			}
 		default:
 			fmt.Fprintf(common, "environment %q\n", each)
 		}
+	}
+	if err := digestTools(common, told); err != nil {
+		return failed(err)
 	}
 	for _, pkg := range packages {
 		if code := by.chooseIn(root, pkg, build, flags, told, common.Sum(nil), before, keep); code != 0 {
@@ -467,8 +506,9 @@ func digestModules(digest io.Writer, dir string) error {
 
 // digestRead adds what of the repository every spec reads to a digest:
 // each path of everyRead, a file or every file beneath a directory, and
-// every file beneath the package's directory but its own Go source. A
-// link is added as where it leads, and what is not there as that.
+// every file beneath the package's directory but its own Go source, each
+// as it is read, through any link, wherever it leads (digestFollowed),
+// and what is not there as that.
 func digestRead(digest io.Writer, root, dir string) error {
 	var tops []string
 	for _, each := range everyRead {
@@ -484,20 +524,90 @@ func digestRead(digest io.Writer, root, dir string) error {
 	tops = append(tops, dir)
 	slices.Sort(tops)
 	for _, top := range slices.Compact(tops) {
-		err := filepath.WalkDir(top, func(at string, entry fs.DirEntry, err error) error {
-			if err != nil || entry.IsDir() {
-				return err
-			}
-			if filepath.Dir(at) == dir && strings.HasSuffix(at, ".go") {
-				return nil // in the program
-			}
-			rel, err := filepath.Rel(root, at)
-			if err != nil {
-				return err
-			}
-			return digestEntry(digest, filepath.ToSlash(rel), at, entry.Type())
-		})
+		rel, err := filepath.Rel(root, top)
 		if err != nil {
+			return err
+		}
+		skip := func(at string) bool { return filepath.Dir(at) == dir && strings.HasSuffix(at, ".go") } // in the program
+		if err := digestFollowed(digest, filepath.ToSlash(rel), top, skip, map[string]bool{}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// digestFollowed adds a file, or every file beneath a directory, to a
+// digest as a reader reads it, through any link: its mode and content by
+// its name from where it was named. What a link leads to that is not
+// there is added as that, and a directory reached again within itself
+// is added once. Where skip says so of a path, it is left out.
+func digestFollowed(digest io.Writer, name, at string, skip func(string) bool, within map[string]bool) error {
+	if skip(at) {
+		return nil
+	}
+	info, err := os.Stat(at)
+	if errors.Is(err, fs.ErrNotExist) {
+		_, err = fmt.Fprintf(digest, "absent %s\n", name)
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return digestFile(digest, fmt.Sprintf("file %s %o", name, info.Mode().Perm()), at)
+	}
+	real, err := filepath.EvalSymlinks(at)
+	if err != nil {
+		return err
+	}
+	if within[real] {
+		_, err = fmt.Fprintf(digest, "again %s\n", name)
+		return err
+	}
+	within[real] = true
+	defer delete(within, real)
+	entries, err := os.ReadDir(at)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if err := digestFollowed(digest, name+"/"+entry.Name(), filepath.Join(at, entry.Name()), skip, within); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ranByName are the programs the specs, their daemon and the test
+// support run by their name, found where PATH says: git, go, the
+// container runtime's command line, mise, and the shells of what fills a
+// workspace.
+var ranByName = []string{"git", "go", "docker", "mise", "bash", "perl"}
+
+// digestTools adds each program of ranByName to a digest by what it
+// holds, where the PATH of the environment given finds it, and as absent
+// where it finds none.
+func digestTools(digest io.Writer, environment []string) error {
+	var path string
+	for _, each := range environment {
+		if value, ok := strings.CutPrefix(each, "PATH="); ok {
+			path = value
+		}
+	}
+	for _, tool := range ranByName {
+		found := ""
+		for _, dir := range filepath.SplitList(path) {
+			at := filepath.Join(dir, tool)
+			if info, err := os.Stat(at); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
+				found = at
+				break
+			}
+		}
+		if found == "" {
+			fmt.Fprintf(digest, "absent tool %s\n", tool)
+			continue
+		}
+		if err := digestFile(digest, "tool "+tool, found); err != nil {
 			return err
 		}
 	}
