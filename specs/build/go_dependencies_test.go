@@ -1,0 +1,59 @@
+package build_test
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	. "github.com/onsi/gomega"
+)
+
+// What a Go module is built with, the standard library's packages and
+// those of the modules it fetches, is listed by an action of its own
+// (go.list-dependencies), which reads the module's source and leaves
+// the packages by name, and compiled by another
+// (go.compile-dependencies), which reads what was listed and nothing of
+// the module's source and leaves the go command's build cache; the
+// actions that compile the module are given that cache. So a change to
+// the module's source lists again, the same, and compiles the module
+// again and nothing it is built with.
+
+// listedOf is what lists what a module is built with; builtWithOf what
+// compiles it, as its lint and its tests' compile have it;
+// unoptimizedWithOf, as a development build's compile has it, which
+// leaves the compiler's optimisations off. A module has them where it
+// has a package.
+func listedOf(module string) string { return module + ":go.list-dependencies" }
+
+func builtWithOf(module string) string { return module + ":go.compile-dependencies" }
+
+func unoptimizedWithOf(module string) string { return builtWithOf(module) + "-unoptimized" }
+
+// A Go module's dependencies, compiled apart / A change to the module's source compiles the module again, and not what it is built with.
+func TestWhatAGoModuleIsBuiltWithIsNotCompiledAgainWhenItsSourceChanges(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	workspace := spec.testedPackages()
+	first := workspace.build().succeeded()
+	// What compiles them is one action whatever the module's source is,
+	// for as long as the packages listed are the same: a grid that
+	// built the fixture's packages before kept it.
+	was := first.result(builtWithOf("//lab/fixtures")).GetActionDigest().GetHash()
+	spec.Expect(was).NotTo(BeEmpty())
+
+	second := workspace.write("lab/fixtures/ledger/ledger.go", strings.TrimSuffix(ledger(time.Now().Format(time.RFC3339Nano)), "\n")).build().succeeded()
+
+	spec.Expect(second.cameFrom("//lab/fixtures:go.compile")).To(Equal("executed"))
+	spec.Expect(second.cameFrom("//lab/fixtures:go.compile-tests")).To(Equal("executed"))
+	spec.Expect(second.cameFrom(listedOf("//lab/fixtures"))).To(Equal("executed"))
+	spec.Expect(second.cameFrom(builtWithOf("//lab/fixtures"))).NotTo(Equal("executed"))
+	spec.Expect(second.result(builtWithOf("//lab/fixtures")).GetActionDigest().GetHash()).To(Equal(was))
+
+	// The control: a package of the standard library the module did
+	// not import before is one more it is built with, and what compiles
+	// them is another action.
+	third := workspace.write("lab/fixtures/orders/orders.go", "package orders\n\nimport \"net/http\"\n\nfunc Count() int { return len(http.MethodGet) - 3 }").build().succeeded()
+
+	spec.Expect(third.result(builtWithOf("//lab/fixtures")).GetActionDigest().GetHash()).NotTo(Equal(was))
+}

@@ -69,6 +69,8 @@ func TestItRunsInItsPackagesDirectory(t *testing.T) {
 
 	spec.Expect(build.outcome()).To(Equal("SUCCESS"))
 	// Its lint, format and compile, the program of its one tested
-	// package, and that package's test.
-	spec.Expect(build.passed()).To(Equal(5))
+	// package, that package's test, what lists what it is built with
+	// and what compiles that, as its compile has it and as its lint and
+	// its tests do.
+	spec.Expect(build.passed()).To(Equal(8))
 }
