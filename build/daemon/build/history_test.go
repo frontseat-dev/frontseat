@@ -16,6 +16,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/frontseat-dev/frontseat/build/engine/exec"
+	"github.com/frontseat-dev/frontseat/build/engine/history"
 	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
 	"github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1/buildv1alpha1connect"
 	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
@@ -334,8 +335,8 @@ func TestWhatIsNotARunIsLeftWhereItIs(t *testing.T) {
 	}
 }
 
-// runsIn is how many runs a directory holds: its directories, whatever
-// else a daemon keeps there.
+// runsIn is how many runs a directory holds: its directories named as a
+// run is, whatever else a daemon keeps there (what was printed).
 func runsIn(t *testing.T, dir string) int {
 	t.Helper()
 	on, err := os.ReadDir(dir)
@@ -344,7 +345,7 @@ func runsIn(t *testing.T, dir string) int {
 	}
 	runs := 0
 	for _, entry := range on {
-		if entry.IsDir() {
+		if entry.IsDir() && strings.HasPrefix(entry.Name(), history.IDPrefix) {
 			runs++
 		}
 	}

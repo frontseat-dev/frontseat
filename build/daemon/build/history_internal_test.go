@@ -96,15 +96,25 @@ func TestWhatWasCutShortIsTakenOffTheRecord(t *testing.T) {
 }
 
 // What a daemon was writing of an action's output when it died is
-// cleared away by the daemon that reads the run.
+// cleared away by the daemon that reads the run, and so is what it
+// wrote that no run names; what a run names is kept.
 func TestWhatWasBeingWrittenWhenADaemonDiedIsClearedAway(t *testing.T) {
 	dir := t.TempDir()
 	id := "build_0123456789ab"
-	crafted(t, dir, id, whole(id, 0, id)...)
-	left := filepath.Join(dir, id, printedDir, writing+"123")
-	kept := filepath.Join(dir, id, printedDir, "0123")
-	for _, file := range []string{left, kept} {
-		if err := os.WriteFile(file, []byte("half"), 0o600); err != nil {
+	messages := whole(id, 0, id)
+	made, last := messages[0], messages[1].(*buildv1.BuildEvent)
+	last.Sequence = 2
+	last.GetFinished().GetBuild().LastSequence = 2
+	result := &buildv1.ActionResult{Label: "//a:b", Stdout: digestOf("whole")}
+	crafted(t, dir, id, made, &buildv1.BuildEvent{Sequence: 1, Event: &buildv1.BuildEvent_ActionFinished_{ActionFinished: &buildv1.BuildEvent_ActionFinished{Result: result}}}, last)
+	if err := os.MkdirAll(filepath.Join(dir, printedDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	left := filepath.Join(dir, printedDir, writing+"123")
+	unnamed := filepath.Join(dir, printedDir, digestOf("named by none").GetHash())
+	kept := filepath.Join(dir, printedDir, digestOf("whole").GetHash())
+	for file, content := range map[string]string{left: "half", unnamed: "named by none", kept: "whole"} {
+		if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -115,8 +125,11 @@ func TestWhatWasBeingWrittenWhenADaemonDiedIsClearedAway(t *testing.T) {
 	if _, err := os.Stat(left); err == nil {
 		t.Error("what was being written is still there")
 	}
+	if _, err := os.Stat(unnamed); err == nil {
+		t.Error("what no run names is still there")
+	}
 	if _, err := os.Stat(kept); err != nil {
-		t.Errorf("what was written whole is gone: %v", err)
+		t.Errorf("what was written whole, and a run names, is gone: %v", err)
 	}
 }
 

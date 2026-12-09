@@ -205,7 +205,7 @@ func TestAnActionThatPrintsALotIsReadBackWhole(t *testing.T) {
 				}
 			}
 			check(c)
-			on, _ := os.ReadDir(filepath.Join(config.Builds, id, "printed"))
+			on, _ := os.ReadDir(filepath.Join(config.Builds, "printed"))
 			if len(on) != 1 {
 				t.Errorf("four actions printed the same and it is kept %d times", len(on))
 			}

@@ -27,7 +27,7 @@ import (
 // by a daemon from before a change to how a build is written, are not
 // read, and are the operator's to delete. It moves when a kept build
 // would otherwise be read as something it was not.
-const Builds = "builds-3"
+const Builds = "builds-4"
 
 // Files is the file in a daemon's state where what it knew of the
 // directory's files is saved when it ends, for the daemon after it: read
