@@ -580,7 +580,7 @@ func (rs *releases) publish(ctx context.Context, m *made, planned *release.Plann
 		return nil, false
 	}
 	builds := rs.graph.builds
-	runner := publish.Runner{Grid: builds.answered, Tools: &tools.Provisioner{Executor: builds.executor, Platform: builds.platform, Root: exec.HeldRoot}, Kept: builds.tools, Given: builds.given}
+	runner := publish.Runner{Grid: builds.answered, Tools: &tools.Shared{Executor: builds.executor, Platform: builds.platform, Root: exec.HeldRoot}, Kept: builds.tools, Given: builds.given}
 	// Publishing is over once nothing of it still asks the grid.
 	defer runner.Tools.Join()
 	units := map[string]*buildv1.ReleaseUnit{}

@@ -597,6 +597,11 @@ func (runner Runner) run(ctx context.Context, events Events, snapshot *source.Sn
 				result.Rewrites = append(result.Rewrites, each.recorded)
 			}
 			events.Finished(result)
+			// A fix handed a tool the grid let go of is told to the run,
+			// which starts over (gone), as an action handed one is.
+			if errors.Is(err, exec.ErrNotKept) {
+				return result.GetOutcome(), nil, err
+			}
 			return result.GetOutcome(), nil, nil
 		}
 	}
