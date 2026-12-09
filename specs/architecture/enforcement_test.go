@@ -475,6 +475,10 @@ func TestFeaturePoliciesHaveAllowedAndForbiddenControls(t *testing.T) {
 		{"build/engine/pluginhost/host_test.go", "build/engine/pluginhost/pluginhosttest", true},
 		{"build/engine/pluginhost/host.go", "build/engine/pluginhost/pluginhosttest", false},
 		{"build/engine/engine/config/config.go", "build/engine/pluginhost/pluginhosttest", false},
+		// A test program is told where it keeps compiled plugins by the
+		// host's test support, which knows nothing of evaluation.
+		{"build/engine/pluginhost/pluginhosttest/kept.go", "build/engine/pluginhost", true},
+		{"build/engine/pluginhost/pluginhosttest/kept.go", "build/engine/engine/evaluate", false},
 		// What reads the catalog files finds them by the name the catalog
 		// says once, and knows nothing of how a graph is evaluated.
 		{"build/engine/engine/config/config.go", "build/engine/engine/catalog", true},

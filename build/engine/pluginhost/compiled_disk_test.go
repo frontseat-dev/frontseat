@@ -29,15 +29,23 @@ const (
 // process printed; it fails the test where that process failed.
 func inAProcessOfItsOwn(t *testing.T, directory, role string) string {
 	t.Helper()
+	out, err := aProcessOfItsOwn(t, directory, role)
+	if err != nil {
+		t.Fatalf("%s: %v\n%s", role, err, out)
+	}
+	return out
+}
+
+// aProcessOfItsOwn runs the test named again in a process of its own,
+// told the directory and the role, and returns what it printed and how
+// it ended.
+func aProcessOfItsOwn(t *testing.T, directory, role string) (string, error) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	command := exec.CommandContext(ctx, os.Args[0], "-test.run=^"+t.Name()+"$", "-test.v")
 	command.Env = append(os.Environ(), compiledDirectory+"="+directory, compiledRole+"="+role)
 	out, err := command.CombinedOutput()
-	if err != nil {
-		t.Fatalf("%s: %v\n%s", role, err, out)
-	}
-	return string(out)
+	return string(out), err
 }
 
 // keptModule is a module of a digest of its own: one of the real plugins
@@ -48,7 +56,42 @@ func keptModule(t *testing.T) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return append(append([]byte{}, base...), 0, 6, 4, 'k', 'e', 'p', 't', 1)
+	// A process told it is given the plugin built again is given another
+	// module, of another digest.
+	built := byte(1)
+	if os.Getenv(compiledRole) == builtAgain {
+		built = 2
+	}
+	return append(append([]byte{}, base...), 0, 6, 4, 'k', 'e', 'p', 't', built)
+}
+
+// builtAgain is the role of a process given the plugin as it is once it
+// is built again: other bytes.
+const builtAgain = "built again"
+
+// A plugin built again is compiled, whatever was kept of the plugin it
+// was before: what is kept is found by the module's content, so a test
+// program that keeps beside the others (pluginhosttest.KeepCompiled)
+// runs nothing of a plugin that is no longer the one it loads. The
+// control: the same module, given again, is loaded from what was kept.
+func TestAPluginBuiltAgainIsCompiledWhateverWasKeptOfItBefore(t *testing.T) {
+	if os.Getenv(compiledRole) != "" {
+		child(t)
+		return
+	}
+	directory, before := keptByAFirstProcess(t)
+	inAProcessOfItsOwn(t, directory, "the same again")
+	if same := keptFiles(t, directory); len(before) != 1 || len(same) != 1 {
+		t.Fatalf("the control: %d files kept of one module, and %d once it was loaded again, want one and one", len(before), len(same))
+	}
+	inAProcessOfItsOwn(t, directory, builtAgain)
+	after := keptFiles(t, directory)
+	if len(after) != 2 {
+		t.Fatalf("%d files are kept once the plugin built again was loaded, want two: it was not compiled, so what was kept of the plugin before was run", len(after))
+	}
+	for _, name := range writtenAgain(before, after) {
+		t.Errorf("%s, kept of the plugin before, was written again or removed", name)
+	}
 }
 
 // child is what a process of a test's own does: keep compiled plugins in
@@ -71,19 +114,80 @@ func TestAPluginKeptCompiledOnDiskIsLoadedByAnotherProcessWithoutCompiling(t *te
 		child(t)
 		return
 	}
-	directory := filepath.Join(t.TempDir(), "compiled")
-	inAProcessOfItsOwn(t, directory, "first")
-	before := keptFiles(t, directory)
+	directory, before := keptByAFirstProcess(t)
 	if len(before) == 0 {
 		t.Fatal("the first process kept nothing on disk")
 	}
 	inAProcessOfItsOwn(t, directory, "again")
 	after := keptFiles(t, directory)
-	for name, was := range before {
-		if now, there := after[name]; !there || !os.SameFile(was, now) {
-			t.Errorf("%s was written again: the next process compiled the module again", name)
+	for _, name := range writtenAgain(before, after) {
+		t.Errorf("%s was written again: the next process compiled the module again", name)
+	}
+}
+
+// Processes that keep in one directory and compile the same plugin at
+// the same moment, none having kept it yet, each load it, and what they
+// leave is one whole copy the next process loads without compiling: each
+// writes a file of its own and moves it into place, so none reads half
+// of another's, and one that ends as another writes takes nothing with
+// it. That is how the test programs of a gate share what they compile
+// (pluginhosttest.KeepCompiled). The control: something was kept.
+func TestProcessesThatCompileOnePluginAtOnceEachLoadItAndKeepItWhole(t *testing.T) {
+	if os.Getenv(compiledRole) != "" {
+		child(t)
+		return
+	}
+	directory := filepath.Join(t.TempDir(), "compiled")
+	const atOnce = 6
+	type ended struct {
+		printed string
+		err     error
+	}
+	each := make(chan ended, atOnce)
+	for range atOnce {
+		go func() {
+			printed, err := aProcessOfItsOwn(t, directory, "at once")
+			each <- ended{printed, err}
+		}()
+	}
+	for range atOnce {
+		if one := <-each; one.err != nil {
+			t.Errorf("a process that compiled beside the others: %v\n%s", one.err, one.printed)
 		}
 	}
+	before := keptFiles(t, directory)
+	if len(before) == 0 {
+		t.Fatal("the processes kept nothing on disk")
+	}
+	if len(before) != 1 {
+		t.Errorf("%d files are kept of one module compiled by %d processes at once, want one, and nothing left of a file being written", len(before), atOnce)
+	}
+	inAProcessOfItsOwn(t, directory, "after")
+	after := keptFiles(t, directory)
+	for _, name := range writtenAgain(before, after) {
+		t.Errorf("%s was written again: the process after compiled the module again, so what the others left was not whole", name)
+	}
+}
+
+// keptByAFirstProcess is a directory of the test's own a process has
+// loaded the module in, keeping it, and what it kept there.
+func keptByAFirstProcess(t *testing.T) (directory string, kept map[string]os.FileInfo) {
+	t.Helper()
+	directory = filepath.Join(t.TempDir(), "compiled")
+	inAProcessOfItsOwn(t, directory, "first")
+	return directory, keptFiles(t, directory)
+}
+
+// writtenAgain are the files kept before that are not the same files
+// after: written again, or gone.
+func writtenAgain(before, after map[string]os.FileInfo) []string {
+	var names []string
+	for name, was := range before {
+		if now, there := after[name]; !there || !os.SameFile(was, now) {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 // keptFiles is every file compiled code is kept in beneath the directory,
@@ -218,10 +322,8 @@ func TestCompiledCodeThisUserDidNotKeepIsRemovedBeforeItIsRead(t *testing.T) {
 	before := keptFiles(t, directory)
 	inAProcessOfItsOwn(t, directory, "reads what it kept")
 	after := keptFiles(t, directory)
-	for name, was := range before {
-		if now, there := after[name]; !there || !os.SameFile(was, now) {
-			t.Fatalf("the control: %s, which it kept itself, was not kept", name)
-		}
+	for _, name := range writtenAgain(before, after) {
+		t.Fatalf("the control: %s, which it kept itself, was not kept", name)
 	}
 	version := filepath.Dir(func() string {
 		for name := range before {

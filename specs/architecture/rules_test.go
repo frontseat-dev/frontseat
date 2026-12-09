@@ -210,7 +210,9 @@ var policies = []policy{
 	{"build/engine/exec/download", []string{"core/telemetry", "build/engine/exec", "build/engine/exec/access"}},
 	{"build/engine/exec/tools", []string{"core/telemetry", "build/engine/exec", "build/engine/pins", "common/runner/testservice", "common/confine"}},
 	{"build/engine/exec/tools/toolstest", []string{"build/engine/exec"}},
-	{"build/engine/pluginhost/pluginhosttest", []string{"sdk/go/api/**", "build/engine/pluginapi/**", "build/engine/pattern"}},
+	// It tells the host where a test program keeps what it compiles
+	// (KeepCompiled), and knows nothing else of the build.
+	{"build/engine/pluginhost/pluginhosttest", []string{"sdk/go/api/**", "build/engine/pluginapi/**", "build/engine/pattern", "build/engine/pluginhost"}},
 	{"build/engine/engine/catalog/catalogtest", []string{}},
 	{"build/engine/engine/source/sourcetest", []string{"build/engine/engine/source"}},
 	// A daemon's life asked, for a test, as the command line asks it: with

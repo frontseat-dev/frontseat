@@ -26,6 +26,11 @@ var module []byte
 
 func TestMain(m *testing.M) {
 	module = testmodule.PluginOrExit("go")
+	// A process a test starts to keep compiled plugins in a directory
+	// of the test's own is told that one alone.
+	if os.Getenv(compiledRole) == "" {
+		pluginhosttest.KeepCompiled()
+	}
 	os.Exit(m.Run())
 }
 
