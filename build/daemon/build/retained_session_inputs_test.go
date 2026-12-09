@@ -38,6 +38,7 @@ func sameGraphError(t *testing.T, got, want error) {
 }
 
 func TestRetainedSessionAPIInvalidatesAndPreservesDiagnostics(t *testing.T) {
+	t.Parallel()
 	root := oneModule(t)
 	write(t, root, "consumer/go.mod", "module example.com/consumer\n\ngo 1.27\n\nrequire example.com/hello v0.0.0\n")
 	write(t, root, "consumer/main.go", "package consumer\n")
@@ -97,6 +98,7 @@ func TestRetainedSessionAPIInvalidatesAndPreservesDiagnostics(t *testing.T) {
 }
 
 func TestRetainedSessionAPIConcurrentRequestsAndDaemonIsolation(t *testing.T) {
+	t.Parallel()
 	root := oneModule(t)
 	c, g := serveWithGraph(t, configuration{Workspace: root, Mounted: true, Executor: scripted{}})
 	peer, h := serveWithGraph(t, configuration{Workspace: root, Mounted: true, Executor: scripted{}})

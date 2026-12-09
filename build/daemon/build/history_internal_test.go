@@ -13,6 +13,7 @@ import (
 // A run that has not ended is never let go, however many have ended
 // since it began: whoever follows it is still being told of it.
 func TestARunThatHasNotEndedIsNeverLetGo(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	endedRuns(t, dir, 1, endedKept+1)
 	rs := readBuilds(t, dir)
@@ -99,6 +100,7 @@ func TestWhatWasCutShortIsTakenOffTheRecord(t *testing.T) {
 // cleared away by the daemon that reads the run, and so is what it
 // wrote that no run names; what a run names is kept.
 func TestWhatWasBeingWrittenWhenADaemonDiedIsClearedAway(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	id := "build_0123456789ab"
 	messages := whole(id, 0, id)
@@ -135,6 +137,7 @@ func TestWhatWasBeingWrittenWhenADaemonDiedIsClearedAway(t *testing.T) {
 
 // A daemon keeps its runs somewhere, or does not start.
 func TestADaemonGivenNowhereToKeepItsRunsDoesNotStart(t *testing.T) {
+	t.Parallel()
 	if _, err := newBuilds(nil, nil, nil, nil, nil, nil, "", nil); err == nil {
 		t.Error("a daemon given no directory for its runs started")
 	}

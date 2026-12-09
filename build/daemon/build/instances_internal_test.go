@@ -20,6 +20,7 @@ import (
 // is the daemon told to read nothing, for which the grid runs the action
 // under its own instance.
 func TestADaemonReadsTheInstancesItsSettingsName(t *testing.T) {
+	t.Parallel()
 	grid := &reapitest.Keeping{}
 	address := grid.Serve(t)
 	action := func() exec.Action {
@@ -55,6 +56,7 @@ func TestADaemonReadsTheInstancesItsSettingsName(t *testing.T) {
 // authorizer it cannot reach or a token run out: the daemon dials, at
 // once, and is neither refused nor held up retrying.
 func TestADaemonToldToReadAnInstanceItsGridDoesNotServeIsRefusedAtOnce(t *testing.T) {
+	t.Parallel()
 	for code, refused := range map[codes.Code]bool{codes.InvalidArgument: true, codes.PermissionDenied: false} {
 		grid := &reapitest.Keeping{}
 		address := grid.Serve(t)
@@ -77,6 +79,7 @@ func TestADaemonToldToReadAnInstanceItsGridDoesNotServeIsRefusedAtOnce(t *testin
 // (Config.Log), by its entry of grid.reads. The control is an instance
 // read that kept nothing, which is said nowhere.
 func TestADaemonSaysInItsLogAnInstanceReadTheGridRefuses(t *testing.T) {
+	t.Parallel()
 	for code, want := range map[codes.Code]bool{codes.PermissionDenied: true, codes.NotFound: false} {
 		var said strings.Builder
 		grid := &reapitest.Keeping{}

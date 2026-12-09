@@ -11,6 +11,7 @@ import (
 // build has no action, and passes. The control is the same workspace
 // named by its directory.
 func TestAWorkspaceGivenThroughALinkIsBuilt(t *testing.T) {
+	t.Parallel()
 	for name, linked := range map[string]bool{"the control, its directory": false, "a link to its directory": true} {
 		t.Run(name, func(t *testing.T) {
 			workspace := oneModule(t)

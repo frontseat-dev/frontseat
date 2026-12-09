@@ -55,6 +55,7 @@ func projectsOf(t testing.TB, graph buildv1alpha1connect.GraphServiceClient) []s
 // Runs of two profiles and questions of the graph, all at once, on one
 // daemon: what is kept is shared by all of them.
 func TestRunsAndGraphQueriesAtOnce(t *testing.T) {
+	t.Parallel()
 	workspace := oneModule(t)
 	for i := range 20 {
 		write(t, workspace, fmt.Sprintf("m%d/go.mod", i), fmt.Sprintf("module example.com/m%d\n\ngo 1.27\n", i))
@@ -97,6 +98,7 @@ func TestRunsAndGraphQueriesAtOnce(t *testing.T) {
 // asked about, and the plugin finds no go.mod there; when one comes,
 // the plugin is asked again and the module is found.
 func TestAModuleThatComesWhereThePluginLookedIsFound(t *testing.T) {
+	t.Parallel()
 	workspace := oneModule(t)
 	write(t, workspace, "tools/gen/main.go", "package main\n\nfunc main() {}\n")
 	c, graph := serveWithGraph(t, configuration{Workspace: workspace, Mounted: true, Executor: asking{edited: &sync.Once{}}})
@@ -124,6 +126,7 @@ func TestAModuleThatComesWhereThePluginLookedIsFound(t *testing.T) {
 // many builds there are with nothing changed, no plugin is asked and
 // what the repository says is not read again.
 func TestAnAnswerAskedForInEveryBuildIsKept(t *testing.T) {
+	t.Parallel()
 	workspace := oneModule(t)
 	settled(t, workspace)
 	recorder, signals := recording(t)
@@ -142,6 +145,7 @@ func TestAnAnswerAskedForInEveryBuildIsKept(t *testing.T) {
 // A run cancelled while its plugins are being asked leaves the daemon as
 // it was: the next run builds everything.
 func TestARunCancelledWhileEvaluatingLeavesTheNextOneWhole(t *testing.T) {
+	t.Parallel()
 	workspace := oneModule(t)
 	for i := range 300 {
 		write(t, workspace, fmt.Sprintf("m%d/go.mod", i), fmt.Sprintf("module example.com/m%d\n\ngo 1.27\n", i))
@@ -180,6 +184,7 @@ func TestARunCancelledWhileEvaluatingLeavesTheNextOneWhole(t *testing.T) {
 // What a plugin refused is not kept, and what it answered before the
 // file was broken is not given for the broken file.
 func TestABrokenManifestIsRefusedThoughItWasAnsweredForBefore(t *testing.T) {
+	t.Parallel()
 	workspace := oneModule(t)
 	asked := &ran{}
 	c := serve(t, asking{edited: &sync.Once{}, ran: asked}, workspace, true)
@@ -204,6 +209,7 @@ func TestABrokenManifestIsRefusedThoughItWasAnsweredForBefore(t *testing.T) {
 // An option that changes changes what the plugin is asked, and so the
 // actions; set back, the actions are what they were.
 func TestAnOptionThatChangesChangesTheActions(t *testing.T) {
+	t.Parallel()
 	workspace := twoModules(t)
 	built := askedOfEachBuild(t, workspace)
 	// Each module's two evaluations, and its six actions.
@@ -314,6 +320,7 @@ func (k *keeping) lose() {
 // first; the second is handed what is gone. The run starts over, the
 // grid makes it again, and the run passes.
 func TestWhatARememberedActionLeftIsMadeAgainWhenALaterActionNeedsIt(t *testing.T) {
+	t.Parallel()
 	workspace := oneModule(t)
 	write(t, workspace, "hello/go.mod", "module example.com/hello\n\ngo 1.27\n\nrequire example.com/dep v1.0.0\n")
 	write(t, workspace, "hello/go.sum", "example.com/dep v1.0.0 h1:abc=\nexample.com/dep v1.0.0/go.mod h1:def=\n")
@@ -364,6 +371,7 @@ func TestWhatARememberedActionLeftIsMadeAgainWhenALaterActionNeedsIt(t *testing.
 // asked about: a portal or an editor that lists the projects between
 // two builds does not have the second build ask every plugin again.
 func TestAskingTheGraphDoesNotLetGoOfWhatABuildOfAnotherProfileLearned(t *testing.T) {
+	t.Parallel()
 	workspace := oneModule(t)
 	recorder, signals := recording(t)
 	c, graph := serveWithGraph(t, configuration{Workspace: workspace, Mounted: true, Executor: asking{edited: &sync.Once{}}, Telemetry: signals})
@@ -389,6 +397,7 @@ func TestAskingTheGraphDoesNotLetGoOfWhatABuildOfAnotherProfileLearned(t *testin
 // grid only where its tools are, and a file changed has the grid asked
 // about the actions that read it.
 func TestOnTheRealGridARunAsksOnlyAboutWhatChanged(t *testing.T) {
+	t.Parallel()
 	grid := reapitest.Dial(t)
 	workspace := oneModule(t)
 	unique := fmt.Sprint(time.Now().UnixNano())

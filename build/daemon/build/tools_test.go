@@ -72,6 +72,7 @@ func (f *forgetful) took() (trees []string, installs int) {
 // answer from one run to the next would hand an action a tree the grid
 // has let go.
 func TestEveryRunAsksTheGridWhereItsToolsAre(t *testing.T) {
+	t.Parallel()
 	grid := &forgetful{}
 	c := serve(t, grid, oneModule(t), true)
 
@@ -130,6 +131,7 @@ func startedOver(t *testing.T, c clients, run string) (over []*buildv1.BuildEven
 // and has not failed. The run starts over, once: it asks the grid again
 // where everything is, and the grid makes again what it let go.
 func TestARunStartsOverWhenTheGridLetGoOfWhatAnActionWasHanded(t *testing.T) {
+	t.Parallel()
 	c := serve(t, &dropping{times: 1}, oneModule(t), true)
 
 	run := wait(t, c.builds, create(t, c.builds).GetId())
@@ -154,6 +156,7 @@ func TestARunStartsOverWhenTheGridLetGoOfWhatAnActionWasHanded(t *testing.T) {
 // A grid that lets the same go again is not waited on: the run ends, and
 // says why.
 func TestARunStartsOverNoMoreThanOnce(t *testing.T) {
+	t.Parallel()
 	c := serve(t, &dropping{times: 5}, oneModule(t), true)
 
 	run := wait(t, c.builds, create(t, c.builds).GetId())
@@ -215,6 +218,7 @@ func (f *forgetting) Execute(ctx context.Context, action exec.Action) (exec.Resu
 // start over themselves. The control is the same grid letting go of
 // nothing, where the tool is installed once for the whole build.
 func TestWhatABuildsEvaluationsFoundTheGridLetGoOfItsActionsAreNotHanded(t *testing.T) {
+	t.Parallel()
 	for name, lets := range map[string]bool{"let go": true, "the control: kept": false} {
 		t.Run(name, func(t *testing.T) {
 			grid := &forgetting{}

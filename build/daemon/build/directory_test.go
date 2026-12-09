@@ -19,6 +19,7 @@ import (
 // before it was there and is told nothing. Its control is the directory
 // before: with no repository recorded, a build is refused.
 func TestABuildIsOfWhatItsDirectoryHoldsWhoeverFilledIt(t *testing.T) {
+	t.Parallel()
 	workspace := t.TempDir()
 	c := serve(t, scripted{}, workspace, false)
 	if _, err := c.builds.CreateBuild(context.Background(), &buildv1.CreateBuildRequest{}); connect.CodeOf(err) != connect.CodeFailedPrecondition {
@@ -63,6 +64,7 @@ func TestABuildIsOfWhatItsDirectoryHoldsWhoeverFilledIt(t *testing.T) {
 // is no longer ready to build: the request is looked up first. The
 // control is another request id, refused as the directory is.
 func TestARequestAskedAgainIsAnsweredThoughTheDirectoryIsNoLongerReady(t *testing.T) {
+	t.Parallel()
 	workspace := t.TempDir()
 	c := serve(t, scripted{}, workspace, false)
 	write(t, workspace, "code/hello/go.mod", "module example.com/hello\n\ngo 1.27\n")

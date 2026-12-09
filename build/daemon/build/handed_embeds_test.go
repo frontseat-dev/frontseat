@@ -16,6 +16,7 @@ import (
 // begins with a dot, is asked about again of the module that requires
 // it, which is given it.
 func TestAChangeToWhatADependencyNeitherCompilesNorEmbedsRunsNothingThatRequiresIt(t *testing.T) {
+	t.Parallel()
 	workspace := t.TempDir()
 	testpins.Go(t, workspace)
 	for name, content := range map[string]string{

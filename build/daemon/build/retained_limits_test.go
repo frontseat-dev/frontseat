@@ -14,6 +14,7 @@ import (
 // that went over would have dropped what it derived and evaluated again,
 // so limits lowered beneath what such a workspace needs fail this.
 func TestAThousandModulesAreKeptWithinWhatADaemonKeeps(t *testing.T) {
+	t.Parallel()
 	const modules = 1000
 	workspace := t.TempDir()
 	testpins.Go(t, workspace)

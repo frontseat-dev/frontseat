@@ -11,6 +11,7 @@ import (
 // Exercises the project list through the Connect adapter. This
 // also verifies that retained graph facts do not introduce build planning.
 func TestProjectProjectionServesExistingGraphContract(t *testing.T) {
+	t.Parallel()
 	root := oneModule(t)
 	write(t, root, "hello/catalog-info.yaml", catalogtest.Component("hello", "plugins:\n  go:\n    tags: [owned]\n"+catalogtest.Cycle))
 	c, graph := serveWithGraph(t, configuration{Workspace: root, Mounted: true, Executor: scripted{}})

@@ -18,6 +18,7 @@ import (
 )
 
 func TestRetainedSessionDaemonJoinsGraphBeforeReleasingDependencies(t *testing.T) {
+	t.Parallel()
 	c, g := serveWithGraph(t, configuration{Workspace: oneModule(t), Mounted: true, Executor: scripted{}})
 	c.daemon.graph.session.Close()
 	entered, cancelled, cleanup, released := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
@@ -92,6 +93,7 @@ func TestRetainedSessionDaemonJoinsGraphBeforeReleasingDependencies(t *testing.T
 }
 
 func TestRetainedSessionSourceStageErrorsKeepCanonicalCodeAndDetails(t *testing.T) {
+	t.Parallel()
 	c, g := serveWithGraph(t, configuration{Workspace: oneModule(t), Mounted: true, Executor: scripted{}})
 	c.daemon.graph.session.Close()
 	detailed, err := status.New(codes.PermissionDenied, "denied at source").WithDetails(&errdetails.ErrorInfo{Reason: "SOURCE_CONTROL", Domain: "review"})

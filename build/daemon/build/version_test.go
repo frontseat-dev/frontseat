@@ -73,6 +73,7 @@ func versionedInto(t *testing.T, remote string) {
 // each time, since what is kept of an evaluation is of no release; and
 // the unit beside it, which the release does not move.
 func TestWhatAReleaseBuildsIsGivenItsVersion(t *testing.T) {
+	t.Parallel()
 	grid := noting{mu: &sync.Mutex{}, sent: map[string][]string{}}
 	c, clone := releasingClients(t, grid, "release/1.0", versionedSource(t))
 	s := &releaseService{graph: c.daemon.releases.graph, releases: c.daemon.releases}
@@ -123,6 +124,7 @@ func TestWhatAReleaseBuildsIsGivenItsVersion(t *testing.T) {
 // nothing left to publish. The control is the release of a release
 // branch, which TestWhatAReleaseBuildsIsGivenItsVersion tags.
 func TestAPrereleaseIsBuiltAtItsVersionAndNotTagged(t *testing.T) {
+	t.Parallel()
 	grid := noting{mu: &sync.Mutex{}, sent: map[string][]string{}}
 	c, clone := releasingClients(t, grid, "main", versionedSource(t))
 	s := &releaseService{graph: c.daemon.releases.graph, releases: c.daemon.releases}

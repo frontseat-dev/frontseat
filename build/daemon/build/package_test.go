@@ -50,6 +50,7 @@ func packagedSource(t *testing.T, twice bool) func(remote string) {
 // no package left is none of it, nor what a unit the release does not
 // move would ship.
 func TestAReleaseListsWhatItsPackagesLeft(t *testing.T) {
+	t.Parallel()
 	c, _ := releasingClients(t, leaving{}, "release/1.0", packagedSource(t, false))
 	_, release := releasedAlone(t, c, "greet")
 	var listed []string
@@ -68,6 +69,7 @@ func TestAReleaseListsWhatItsPackagesLeft(t *testing.T) {
 // be shipped: the release fails saying which, and tags nothing. The
 // control is each of them released alone, where the name is its own.
 func TestTwoArtifactsOfOneNameFailTheReleaseBeforeItTags(t *testing.T) {
+	t.Parallel()
 	c, clone := releasingClients(t, leaving{}, "release/1.0", func(remote string) {
 		write(t, remote, "catalog-info.yaml", "apiVersion: backstage.io/v1alpha1\nkind: System\nmetadata:\n  name: both\nspec:\n  owner: team\n  frontseat:\n    release:\n      grouping: independent\n")
 		for _, name := range []string{"greet", "log"} {
@@ -100,6 +102,7 @@ func TestTwoArtifactsOfOneNameFailTheReleaseBeforeItTags(t *testing.T) {
 // platform its entity names, and lists each as a file of its own. The
 // control is the module beside it, whose entity names none.
 func TestAReleaseBuildsAProgramForEachPlatformItsEntityShipsFor(t *testing.T) {
+	t.Parallel()
 	c, _ := releasingClients(t, leaving{}, "release/1.0", func(remote string) {
 		for _, name := range []string{"greet", "log"} {
 			write(t, remote, name+"/cmd/hi/main.go", "package main\n\nfunc main() {}\n")
@@ -131,6 +134,7 @@ func TestAReleaseBuildsAProgramForEachPlatformItsEntityShipsFor(t *testing.T) {
 // a file, each fail the release, which says which and tags nothing.
 // The control is the package beside them, released alone.
 func TestAPackageThatLeavesWhatCannotBeShippedFailsTheRelease(t *testing.T) {
+	t.Parallel()
 	pack := func(name, outputs string) string {
 		return "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata:\n  name: " + name + "\nspec:\n  type: library\n  lifecycle: production\n  owner: team\n  frontseat:\n    actions:\n      pack:\n        command: [tool, pack]\n        outputs: " + outputs + "\n        kind: package\n"
 	}

@@ -16,6 +16,7 @@ import (
 // lost is the run the first call made, and starts none; another id, or
 // none, starts another.
 func TestARunAskedAgainWithItsRequestIDIsTheRunTheFirstMade(t *testing.T) {
+	t.Parallel()
 	c := serve(t, printing(), oneModule(t), true)
 	ask := func(id string) string {
 		t.Helper()
@@ -46,6 +47,7 @@ func TestARunAskedAgainWithItsRequestIDIsTheRunTheFirstMade(t *testing.T) {
 // run is on one page; a token no list gave, and a run no one made, are
 // refused by name.
 func TestRunsAreListedAPageAtATime(t *testing.T) {
+	t.Parallel()
 	c := serve(t, printing(), oneModule(t), true)
 	var made []string
 	for range 3 {

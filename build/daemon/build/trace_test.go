@@ -37,6 +37,7 @@ func countSpans(spans []sdktrace.ReadOnlySpan) string {
 // Where a run's time went is read from its trace: one trace for a run,
 // a span for each thing it did, each beneath what it was done for.
 func TestARunIsOneTraceOfWhatItDid(t *testing.T) {
+	t.Parallel()
 	c, recorder := traced(t, oneModule(t), true)
 
 	run := wait(t, c.builds, create(t, c.builds).GetId())
@@ -115,6 +116,7 @@ func TestARunIsOneTraceOfWhatItDid(t *testing.T) {
 // that what it answered for one holds whatever becomes of another, and
 // about a module that was handed another once more.
 func TestAPluginIsAskedAboutEachModuleOfARepository(t *testing.T) {
+	t.Parallel()
 	forge := testforge.Make(t)
 	c, recorder := traced(t, t.TempDir(), false)
 	brought(t, c, nil, taken(forge, "services"))

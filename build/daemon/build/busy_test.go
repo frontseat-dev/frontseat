@@ -14,6 +14,7 @@ import (
 // The controls are the daemon before the build was asked for and after
 // it was cancelled and ended, which has nothing in hand.
 func TestADaemonHasABuildInHandUntilItEnds(t *testing.T) {
+	t.Parallel()
 	workspace := t.TempDir()
 	write(t, workspace, "frontseat.yaml", "plugins: {}\n")
 	write(t, workspace, "catalog-info.yaml", `apiVersion: backstage.io/v1alpha1

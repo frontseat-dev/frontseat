@@ -21,6 +21,7 @@ import (
 )
 
 func TestFailureAdaptersPreserveCodesAndDetails(t *testing.T) {
+	t.Parallel()
 	want := &errdetails.ErrorInfo{Reason: "INVALID_MANIFEST", Domain: "go.plugins.frontseat.dev"}
 	s, err := status.New(codes.FailedPrecondition, "invalid manifest").WithDetails(want)
 	if err != nil {
@@ -57,6 +58,7 @@ func TestFailureAdaptersPreserveCodesAndDetails(t *testing.T) {
 }
 
 func TestCanonicalCancellationRetainsItsDetails(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		code  codes.Code
 		cause error
@@ -85,6 +87,7 @@ func TestCanonicalCancellationRetainsItsDetails(t *testing.T) {
 // the reason it is refused by beside the diagnostic, which it keeps; one
 // that carries a reason keeps its own.
 func TestAReasonGivenKeepsTheDetailsAFailureCarries(t *testing.T) {
+	t.Parallel()
 	finding := &typev1.Diagnostic{RuleId: "go/invalid-manifest", Message: "no module"}
 	s, err := status.New(codes.FailedPrecondition, "invalid manifest").WithDetails(finding)
 	if err != nil {
@@ -109,6 +112,7 @@ func TestAReasonGivenKeepsTheDetailsAFailureCarries(t *testing.T) {
 // give is refused as the contract says, INVALID_ARGUMENT with
 // RELEASE_INVALID; what went wrong otherwise is refused by no reason.
 func TestAStrategysWrongAnswerIsRefusedByItsReason(t *testing.T) {
+	t.Parallel()
 	refused := releaseFailure(fmt.Errorf("planning greet: %w", &release.WrongAnswer{Message: "the versioning strategy answered wrongly"}))
 	if reason, domain := frontseat.Reason(refused); connect.CodeOf(refused) != connect.CodeInvalidArgument || reason != "RELEASE_INVALID" || domain != refusal.Build {
 		t.Errorf("a strategy's wrong answer was answered %v (%s of %s); want INVALID_ARGUMENT with RELEASE_INVALID", refused, reason, domain)
@@ -124,6 +128,7 @@ func TestAStrategysWrongAnswerIsRefusedByItsReason(t *testing.T) {
 // its words as the failure, and its parts as the run's diagnostic; and
 // as a call refuses it, beside the reason it is refused by.
 func TestAMistakeIsSaidByARunAndACallWithItsParts(t *testing.T) {
+	t.Parallel()
 	mistake := &model.Mistake{Repository: "lab", File: "frontseat.yaml", Line: 3, Message: "it takes no key jobs", Help: "a repository lists its plugins under plugins"}
 	wrapped := fmt.Errorf("evaluating: %w", mistake)
 	failure := failureOf(wrapped, codes.FailedPrecondition)

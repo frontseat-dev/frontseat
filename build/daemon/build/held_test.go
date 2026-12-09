@@ -217,6 +217,7 @@ func TestAnActionThatPrintsALotIsReadBackWhole(t *testing.T) {
 
 // A directory of runs that cannot be written. (Exploration.)
 func TestADirectoryThatCannotBeWritten(t *testing.T) {
+	t.Parallel()
 	kept := t.TempDir()
 	c := serveAs(t, configuration{Workspace: oneModule(t), Mounted: true, Executor: scripted{}, Builds: kept})
 	if err := os.Chmod(kept, 0o500); err != nil {

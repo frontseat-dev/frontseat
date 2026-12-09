@@ -36,6 +36,7 @@ func givenACheckoutWith(t *testing.T, executor exec.Executor, branch string, wri
 // the tag to where the checkout was brought from, which it reads of the
 // checkout. A second release finds the unit released.
 func TestADaemonGivenACheckoutReleasesFromIt(t *testing.T) {
+	t.Parallel()
 	c, checkout, remote := givenACheckout(t, "release/1.0")
 	head := commits.Git(t, checkout, "rev-parse", "HEAD")
 	s := &releaseService{graph: c.daemon.releases.graph, releases: c.daemon.releases}
@@ -62,6 +63,7 @@ func TestADaemonGivenACheckoutReleasesFromIt(t *testing.T) {
 // nowhere else, and the release repeats nothing planted. Git asked
 // plainly follows each, which is the control.
 func TestWhatAGivenCheckoutSaysOfItselfIsNotFollowed(t *testing.T) {
+	t.Parallel()
 	for name, plant := range map[string][]string{
 		"another address to push to": {"remote.origin.pushurl", "ELSEWHERE"},
 		"a hook":                     {"core.hooksPath", "HOOKS"},
@@ -114,6 +116,7 @@ func TestWhatAGivenCheckoutSaysOfItselfIsNotFollowed(t *testing.T) {
 // checkout of all of it, which TestADaemonGivenACheckoutReleasesFromIt
 // releases from.
 func TestACheckoutOfPartOfItsHistoryIsNotReleasedFrom(t *testing.T) {
+	t.Parallel()
 	c, checkout, remote := givenACheckout(t, "release/1.0", "--depth", "1")
 	s := &releaseService{graph: c.daemon.releases.graph, releases: c.daemon.releases}
 	_, err := s.PlanRelease(context.Background(), releaseOf("greet"))
@@ -134,6 +137,7 @@ func TestACheckoutOfPartOfItsHistoryIsNotReleasedFrom(t *testing.T) {
 // The control is the checkout as it was cloned, which
 // TestADaemonGivenACheckoutReleasesFromIt releases from.
 func TestACheckoutThatCouldNotBePushedFromIsNotPlannedFrom(t *testing.T) {
+	t.Parallel()
 	const secret = "c2VjcmV0LW9mLXRoZS10ZXN0"
 	for name, c := range map[string]struct {
 		plant func(t *testing.T, checkout string) string

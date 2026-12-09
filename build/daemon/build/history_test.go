@@ -317,6 +317,7 @@ func TestOnlyTheNewestRunsAreKept(t *testing.T) {
 // is in it that is not a run is not the daemon's to touch; a run that
 // was never made, its daemon having died making it, is let go.
 func TestWhatIsNotARunIsLeftWhereItIs(t *testing.T) {
+	t.Parallel()
 	config := configuration{Workspace: oneModule(t), Mounted: true, Executor: scripted{}, Builds: t.TempDir()}
 	write(t, config.Builds, "notes/keep.txt", "someone's\n")
 	write(t, config.Builds, "run_0123456789ab/record", "")
@@ -355,6 +356,7 @@ func runsIn(t *testing.T, dir string) int {
 // Whoever made a run asks how it ended a moment after it has: a run
 // that has only just ended is kept, however many have ended since.
 func TestARunThatHasJustEndedIsKeptHoweverManyHaveEndedSince(t *testing.T) {
+	t.Parallel()
 	config := configuration{Workspace: oneModule(t), Mounted: true, Executor: scripted{}, Builds: t.TempDir()}
 	c := serveAs(t, config)
 	first := wait(t, c.builds, create(t, c.builds).GetId()).GetId()
