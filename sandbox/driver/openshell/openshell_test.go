@@ -109,25 +109,18 @@ func box(t *testing.T, name string) driver.Sandbox {
 	})
 }
 
-// testsAtOnce is how many tests that make sandboxes at the gateway run
+// places bounds the tests that make sandboxes at the gateway to six
 // beside each other: each makes its own, named by its own id, and one
-// gateway and one Podman make them all.
-const testsAtOnce = 6
+// gateway and one Podman make them all. A test that lists or removes
+// what is not its own at the gateway, a run's leftovers, does not ask
+// for one.
+var places = testrun.AtOnce(6)
 
-// places holds a place for each test running beside others.
-var places = make(chan struct{}, testsAtOnce)
-
-// beside runs the test beside others (t.Parallel), once one of
-// testsAtOnce places is free, and keeps the place until the test and its
-// cleanup have ended. It bounds the tests running at once, not the
-// sandboxes the gateway holds: one still ending after its delete is the
-// gateway's for a while. A test that lists or removes what is not its
-// own at the gateway, a run's leftovers, does not call it.
+// beside runs the test beside others once a place is free
+// (testrun.Places).
 func beside(t *testing.T) {
 	t.Helper()
-	t.Parallel()
-	places <- struct{}{}
-	t.Cleanup(func() { <-places })
+	places.Beside(t)
 }
 
 func TestTheOpenShellDriverConforms(t *testing.T) {
