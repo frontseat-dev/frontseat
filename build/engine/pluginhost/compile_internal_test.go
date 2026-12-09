@@ -2,6 +2,10 @@ package pluginhost
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"testing"
 	"time"
 
@@ -52,4 +56,48 @@ func BenchmarkCompile(b *testing.B) {
 // (2026-11-28); the time allowance is unchanged.
 func TestBudgetOfCompilingAPlugin(t *testing.T) {
 	testbudget.Hold(t, testbudget.Budget{Time: 280 * time.Millisecond, Allocs: 79500}, BenchmarkCompile)
+}
+
+// A load of one module waits for no load of another: each module has a
+// turn of its own. While one is being compiled, which the test stands in
+// for by taking its turn, another loads. The control: a load of the
+// module whose turn is taken waits, for as long as its caller does.
+func TestALoadOfOneModuleWaitsForNoLoadOfAnother(t *testing.T) {
+	ctx := context.Background()
+	host, err := New(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer host.Close(ctx)
+	base, err := testmodule.Plugin("npm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := func() []byte {
+		return append(append(append([]byte{}, base...), 0, 21, 4, 't', 'u', 'r', 'n'), rand.Text()[:16]...)
+	}
+	compiling, another := other(), other()
+	sum := sha256.Sum256(compiling)
+	digest := hex.EncodeToString(sum[:])
+	under := &held{turn: make(chan struct{}, 1), loads: 1}
+	under.turn <- struct{}{}
+	host.on.mu.Lock()
+	host.on.held[digest] = under
+	host.on.mu.Unlock()
+
+	if _, err := host.Load(ctx, another); err != nil {
+		t.Fatalf("a load of another module, while one is compiled: %v", err)
+	}
+	waiting, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancel()
+	if _, err := host.Load(waiting, compiling); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("the control: a load of the module being compiled did not wait for it: %v", err)
+	}
+	// The compile the test stood in for ends having compiled nothing,
+	// and the module is then loaded as any is.
+	<-under.turn
+	host.on.letGo(digest, under)
+	if _, err := host.Load(ctx, compiling); err != nil {
+		t.Fatalf("a load of the module once nothing compiles it: %v", err)
+	}
 }

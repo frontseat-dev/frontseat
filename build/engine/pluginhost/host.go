@@ -31,29 +31,34 @@ const (
 // memoryLimitPages bounds a module's memory, in 64 KiB pages: 256 MiB.
 const memoryLimitPages = 4096
 
-// Host loads plugins.
+// Host loads plugins, on the runtime the process loads every plugin on
+// (compilations): what is the host's own is the plugins it loaded and
+// what they are running, which closing it ends, and nothing of another
+// host's.
 type Host struct {
-	rt wazero.Runtime
-	// cache is what rt shares of what is compiled.
-	cache wazero.CompilationCache
-	// memory is a runtime that compiles in memory alone, made the first
-	// time the compiled code on disk could not be used: a module is then
-	// loaded on it.
-	mu     sync.Mutex
-	memory wazero.Runtime
+	// on is the runtime the host loads on, with what it compiled.
+	on *holding
+
+	mu sync.Mutex
+	// running is every instance a plugin of the host has made that has
+	// not ended, and closed whether the host is.
+	running map[api.Module]struct{}
+	closed  bool
 }
 
+// errClosed is a host asked for something after it was closed.
+var errClosed = errors.New("the host is closed")
+
 // New returns a host. Close it when done.
-func New(ctx context.Context) (*Host, error) {
-	cache := shared()
-	rt, err := hostRuntime(ctx, cache)
+func New(context.Context) (*Host, error) {
+	on, err := holder(shared())
 	if err != nil {
 		return nil, err
 	}
-	return &Host{rt: rt, cache: cache}, nil
+	return &Host{on: on, running: map[api.Module]struct{}{}}, nil
 }
 
-// hostRuntime is a runtime a host loads plugins on, sharing what cache
+// hostRuntime is a runtime plugins are loaded on, sharing what cache
 // says is compiled, with what a plugin imports.
 func hostRuntime(ctx context.Context, cache wazero.CompilationCache) (wazero.Runtime, error) {
 	rt := newRuntime(ctx, cache)
@@ -68,15 +73,25 @@ func hostRuntime(ctx context.Context, cache wazero.CompilationCache) (wazero.Run
 	return rt, nil
 }
 
-// Close releases the host and every plugin it loaded.
+// Close ends every call of a plugin the host loaded, and the host loads
+// and answers nothing after. What its plugins were compiled to stays
+// the process's, for the next host that loads them.
 func (h *Host) Close(ctx context.Context) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	err := h.rt.Close(ctx)
-	if h.memory != nil {
-		err = errors.Join(err, h.memory.Close(ctx))
+	h.closed = true
+	var err error
+	for instance := range h.running {
+		err = errors.Join(err, instance.Close(ctx))
 	}
 	return err
+}
+
+// isClosed is whether the host was closed.
+func (h *Host) isClosed() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.closed
 }
 
 // Plugin is a loaded module.
@@ -89,6 +104,10 @@ type Plugin struct {
 	// frontseat_abi says: the one place it is said.
 	ABI uint32
 
+	// host is the host that loaded the module, rt the runtime it was
+	// compiled on and compiled what that runtime made of it, which is
+	// the process's and outlives the plugin.
+	host     *Host
 	rt       wazero.Runtime
 	compiled wazero.CompiledModule
 	// config is what every instance of the module is made with, but
@@ -192,53 +211,57 @@ func firstOf(errs []error, stopped []bool) error {
 	return first
 }
 
-// Load compiles a module, holds it to the ABI and asks it what it is. A
-// module that does not export the ABI, or speaks one the host does not
-// load, is refused.
+// Load compiles a module, where the process has not, holds it to the
+// ABI and asks it what it is. A module that does not export the ABI, or
+// speaks one the host does not load, is refused.
 func (h *Host) Load(ctx context.Context, module []byte) (*Plugin, error) {
 	sum := sha256.Sum256(module)
 	digest := hex.EncodeToString(sum[:])
-	rt, compiled, err := h.compile(ctx, module)
+	if h.isClosed() {
+		return nil, fmt.Errorf("pluginhost: loading %s: %w", digest[:12], errClosed)
+	}
+	on, compiled, err := h.compile(ctx, digest, module)
 	if err != nil {
 		return nil, fmt.Errorf("pluginhost: compiling %s: %w", digest[:12], err)
 	}
-	if err := conforms(compiled); err != nil {
-		_ = compiled.Close(ctx)
-		return nil, fmt.Errorf("pluginhost: %s is not a plugin: %w", digest[:12], err)
+	p := &Plugin{Digest: digest, host: h, rt: on.rt, compiled: compiled.compiled, config: compiled.config}
+	if err := p.asked(ctx, compiled.conforms); err != nil {
+		on.letGo(digest, compiled)
+		return nil, err
 	}
-	p := &Plugin{Digest: digest, rt: rt, compiled: compiled, config: instanceConfig(compiled)}
+	on.keep(compiled)
+	return p, nil
+}
+
+// asked holds a module that compiled to the ABI, whose exports it has or
+// has not (conforms), and has it say what it is.
+func (p *Plugin) asked(ctx context.Context, conforms error) error {
+	digest := p.Digest
+	if conforms != nil {
+		return fmt.Errorf("pluginhost: %s is not a plugin: %w", digest[:12], conforms)
+	}
 	instance, err := p.instantiate(ctx, io.Discard)
 	if err != nil {
-		_ = compiled.Close(ctx)
-		return nil, fmt.Errorf("pluginhost: instantiating %s: %w", digest[:12], err)
+		return fmt.Errorf("pluginhost: instantiating %s: %w", digest[:12], err)
 	}
 	got, err := instance.ExportedFunction("frontseat_abi").Call(ctx)
-	_ = instance.Close(ctx)
+	p.ended(ctx, instance)
 	if err != nil {
-		_ = compiled.Close(ctx)
-		return nil, fmt.Errorf("pluginhost: %s: %w", digest[:12], err)
+		return fmt.Errorf("pluginhost: %s: %w", digest[:12], err)
 	}
 	if v := uint32(got[0]); v < MinABI || v > MaxABI {
-		_ = compiled.Close(ctx)
-		return nil, fmt.Errorf("pluginhost: %s speaks plugin ABI %d, and this host loads %d to %d: build it against an SDK of an ABI this host loads", digest[:12], v, MinABI, MaxABI)
+		return fmt.Errorf("pluginhost: %s speaks plugin ABI %d, and this host loads %d to %d: build it against an SDK of an ABI this host loads", digest[:12], v, MinABI, MaxABI)
 	}
 	p.ABI = uint32(got[0])
 	description := &pluginv1.DescribeResponse{}
 	if _, err := p.Call(ctx, nil, "Describe", &pluginv1.DescribeRequest{}, description); err != nil {
-		_ = compiled.Close(ctx)
-		return nil, err
+		return err
 	}
 	if err := checkDescription(description); err != nil {
-		_ = compiled.Close(ctx)
-		return nil, fmt.Errorf("pluginhost: %s: %w", digest[:12], err)
+		return fmt.Errorf("pluginhost: %s: %w", digest[:12], err)
 	}
 	p.Description = description
-	if rt == h.rt {
-		hold(module, digest, h.cache)
-	} else {
-		hold(module, digest, compilations.memory)
-	}
-	return p, nil
+	return nil
 }
 
 // instanceConfig is what an instance of a module is made with: no name,
@@ -259,9 +282,36 @@ func instanceConfig(compiled wazero.CompiledModule) wazero.ModuleConfig {
 
 // instantiate returns an instance of the module: its own memory, with
 // nothing in it of any call before. What the instance prints to
-// standard error is written to stderr.
+// standard error is written to stderr. Whoever is given one ends it
+// (ended). An instance is the host's from when it has started, so one
+// that is starting as the host is closed is ended once it has, or when
+// its caller gives it up.
 func (p *Plugin) instantiate(ctx context.Context, stderr io.Writer) (api.Module, error) {
-	return p.rt.InstantiateModule(ctx, p.compiled, p.config.WithStderr(stderr))
+	h := p.host
+	if h.isClosed() {
+		return nil, errClosed
+	}
+	instance, err := p.rt.InstantiateModule(ctx, p.compiled, p.config.WithStderr(stderr))
+	if err != nil {
+		return nil, err
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed {
+		_ = instance.Close(context.WithoutCancel(ctx))
+		return nil, errClosed
+	}
+	h.running[instance] = struct{}{}
+	return instance, nil
+}
+
+// ended closes an instance, which is the host's no longer.
+func (p *Plugin) ended(ctx context.Context, instance api.Module) {
+	h := p.host
+	h.mu.Lock()
+	delete(h.running, instance)
+	h.mu.Unlock()
+	_ = instance.Close(context.WithoutCancel(ctx))
 }
 
 // printedAtMost is how much is kept of what a module printed to standard
@@ -311,8 +361,10 @@ func (p *Plugin) named() string {
 	return p.Digest[:12]
 }
 
-// Close releases the module.
-func (p *Plugin) Close(ctx context.Context) error { return p.compiled.Close(ctx) }
+// Close lets go of the plugin. It holds nothing of its own: each call
+// ends its own instance, and what the module was compiled to is the
+// process's, kept for whoever loads it next.
+func (p *Plugin) Close(context.Context) error { return nil }
 
 // ErrUnsupported is what a plugin's answer is where the plugin does not
 // serve the method: UNIMPLEMENTED, for the method's own reason (Report's
@@ -360,6 +412,8 @@ func (p *Plugin) Call(ctx context.Context, src Source, method string, request, r
 	// answers.
 	stopped := func(err error) error {
 		switch {
+		case p.host.isClosed():
+			return unanswered("%w", errClosed)
 		case ctx.Err() != nil:
 			return unanswered("its caller gave the call up: %w", context.Cause(ctx))
 		case state.err != nil:
@@ -371,7 +425,7 @@ func (p *Plugin) Call(ctx context.Context, src Source, method string, request, r
 	if err != nil {
 		return nil, stopped(err)
 	}
-	defer instance.Close(context.WithoutCancel(ctx))
+	defer p.ended(ctx, instance)
 	alloc, free, call := instance.ExportedFunction("frontseat_alloc"), instance.ExportedFunction("frontseat_free"), instance.ExportedFunction("frontseat_call")
 	// What the module reads through the host is written into memory it
 	// gives by the same function. It runs as it gives memory for the call
