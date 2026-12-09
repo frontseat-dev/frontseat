@@ -315,6 +315,10 @@ func TestMain(m *testing.M) {
 func newScenario(t *testing.T) *scenario {
 	t.Helper()
 	tb := testrequired.TB(t)
+	// Every scenario is of a control plane over the local stack's
+	// gateway: a gate with no stack skips it here, before a fixture it
+	// would not use is made.
+	testrequired.Stack(tb)
 	// Each spec runs beside the others from t.Parallel on, after this; the
 	// fixtures every spec shares are made by the first, under fixtureMu.
 	fixtureMu.Lock()
