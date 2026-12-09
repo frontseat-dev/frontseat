@@ -160,7 +160,7 @@ func TestARunWhoseRecordCouldNotBeKeptDoesNotEndWell(t *testing.T) {
 // crafted writes a record as a file on the disk holds it.
 func crafted(t *testing.T, dir, id string, messages ...proto.Message) {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Join(dir, id, printedDir), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, id), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	file, err := os.Create(filepath.Join(dir, id, recordFile))
@@ -234,7 +234,7 @@ func TestLettingARunGoRemovesOnlyThatRun(t *testing.T) {
 			on, _ := os.ReadDir(dir)
 			directories := 0
 			for _, entry := range on {
-				if entry.IsDir() {
+				if entry.IsDir() && entry.Name() != printedDir {
 					directories++
 				}
 			}

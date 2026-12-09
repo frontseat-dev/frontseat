@@ -39,7 +39,10 @@ func printedBy(t *testing.T, stdout, stderr string, kept ...string) (*buildServi
 		&buildv1.BuildEvent{Sequence: 2, Event: &buildv1.BuildEvent_ActionFinished_{ActionFinished: &buildv1.BuildEvent_ActionFinished{Result: result}}},
 		last)
 	for _, content := range kept {
-		if err := os.WriteFile(filepath.Join(dir, id, printedDir, digestOf(content).GetHash()), []byte(content), 0o600); err != nil {
+		if err := os.MkdirAll(filepath.Join(dir, printedDir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, printedDir, digestOf(content).GetHash()), []byte(content), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
