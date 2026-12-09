@@ -22,6 +22,7 @@ import (
 )
 
 func TestARepositoryGivenNoNameIsNamedAsGitNamesItsDirectory(t *testing.T) {
+	t.Parallel()
 	for remote, want := range map[string]string{
 		"https://example.com/acme/services.git":  "services",
 		"https://example.com/acme/services":      "services",
@@ -44,6 +45,7 @@ func TestARepositoryGivenNoNameIsNamedAsGitNamesItsDirectory(t *testing.T) {
 // A revision is a commit's full hash and nothing git would read as
 // anything else: a branch, a path, an option.
 func TestARevisionIsACommitsFullHash(t *testing.T) {
+	t.Parallel()
 	for name, sound := range map[string]bool{
 		strings.Repeat("a", 40):               true,
 		strings.Repeat("0", 64):               true,
@@ -106,6 +108,7 @@ func remote(t *testing.T) (url, first, second string) {
 }
 
 func TestACloneStandsAtTheTipOfWhatWasAsked(t *testing.T) {
+	t.Parallel()
 	url, _, second := remote(t)
 
 	at, err := git.System{}.Clone(context.Background(), filepath.Join(t.TempDir(), "tip"), vcs.Source{Remote: url, Ref: "main"})
@@ -116,6 +119,7 @@ func TestACloneStandsAtTheTipOfWhatWasAsked(t *testing.T) {
 }
 
 func TestAPartialCloneHoldsItsRootsAndIsWidened(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	url, _, _ := remote(t)
 	dir := filepath.Join(t.TempDir(), "partial")
@@ -138,6 +142,7 @@ func TestAPartialCloneHoldsItsRootsAndIsWidened(t *testing.T) {
 // A remote written as a path is found from the directory the clone is
 // made in, as a person who ran git there would find it.
 func TestARemoteThatIsAPathIsFoundFromWhereTheCloneIsMade(t *testing.T) {
+	t.Parallel()
 	url, _, second := remote(t)
 	workspace := filepath.Join(filepath.Dir(strings.TrimPrefix(url, "file://")), "workspace")
 	if err := os.Mkdir(workspace, 0o755); err != nil {
@@ -182,6 +187,7 @@ func history(t *testing.T) (dir string, commits map[string]string) {
 }
 
 func TestWhereARepositoryStands(t *testing.T) {
+	t.Parallel()
 	dir, commits := history(t)
 	ctx := context.Background()
 	got, err := (git.System{}).Standing(ctx, dir)
@@ -229,6 +235,7 @@ func TestWhereARepositoryStands(t *testing.T) {
 }
 
 func TestTheTagsOfARepositoryAndWhichAreInItsHistory(t *testing.T) {
+	t.Parallel()
 	dir, commits := history(t)
 	got, err := (git.System{}).Tags(context.Background(), dir)
 	if err != nil {
@@ -256,6 +263,7 @@ func TestTheTagsOfARepositoryAndWhichAreInItsHistory(t *testing.T) {
 }
 
 func TestTheChangesOfDirectoriesSinceARevision(t *testing.T) {
+	t.Parallel()
 	dir, commits := history(t)
 	ctx := context.Background()
 	revisions := func(changes []vcs.Change) []string {
@@ -300,6 +308,7 @@ func TestTheChangesOfDirectoriesSinceARevision(t *testing.T) {
 // A directory is a name: one that reads as a pattern names itself, and
 // never its neighbours.
 func TestADirectoryAskedOfIsANameAndNoPattern(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	run(t, dir, "init", "--quiet", "--initial-branch", "main")
 	for _, file := range []string{"a*/x.go", "ab/x.go", "pkg[1]/x.go", "pkg1/x.go", ":(top)/x.go", "top/x.go"} {
@@ -322,6 +331,7 @@ func TestADirectoryAskedOfIsANameAndNoPattern(t *testing.T) {
 // What is asked with is checked before git reads it: a revision is a
 // full hash, and a directory is in the repository.
 func TestWhatHistoryIsAskedWithIsCheckedFirst(t *testing.T) {
+	t.Parallel()
 	dir, commits := history(t)
 	ctx := context.Background()
 	if _, err := (git.System{}).Changes(ctx, dir, commits["first"], []string{"greet"}); err != nil {
@@ -362,6 +372,7 @@ func TestWhatHistoryIsAskedWithIsCheckedFirst(t *testing.T) {
 
 // A tag's name is held to git's own rule, by git.
 func TestATagNameIsOneGitTakes(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for name, sound := range map[string]bool{
 		"greet/v1.26.0":       true,
@@ -398,6 +409,7 @@ func TestATagNameIsOneGitTakes(t *testing.T) {
 }
 
 func TestWhatIsNotCommittedIsSaid(t *testing.T) {
+	t.Parallel()
 	dir, _ := history(t)
 	ctx := context.Background()
 	if got, err := (git.System{}).Uncommitted(ctx, dir); err != nil || len(got) != 0 {
@@ -441,6 +453,7 @@ func TestWhatIsNotCommittedIsSaid(t *testing.T) {
 // What git is told not to look at cannot be said to be as its commit has
 // it: git status says nothing of it, and a build reads it.
 func TestWhatGitIsToldNotToLookAtIsNotSaidToBeCommitted(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	for name, hide := range map[string]func(t *testing.T, dir string){
 		"a file assumed unchanged": func(t *testing.T, dir string) {
@@ -481,6 +494,7 @@ func TestWhatGitIsToldNotToLookAtIsNotSaidToBeCommitted(t *testing.T) {
 }
 
 func TestATagNamesARevisionOnceAndNothingElseIsChanged(t *testing.T) {
+	t.Parallel()
 	dir, commits := history(t)
 	ctx := context.Background()
 	system := git.System{}
@@ -542,6 +556,7 @@ func TestATagNamesARevisionOnceAndNothingElseIsChanged(t *testing.T) {
 // as the password, what a variable holds, told beside what git was told
 // already.
 func TestWhatAFetchFromASandboxNeedsIsSaid(t *testing.T) {
+	t.Parallel()
 	asked := git.System{}.Requests("/someone/code.git")
 	if len(asked) != 2 ||
 		asked[0].Method != "GET" || asked[0].Path != "/someone/code.git/info/refs" || asked[0].Query["service"] != "git-upload-pack" ||
@@ -644,6 +659,7 @@ func said(t *testing.T, ran string) []string {
 // which logging the history would run, is not. The control is git
 // itself, told nothing, which runs each of them.
 func TestAskingARepositoryRunsNothingItNames(t *testing.T) {
+	t.Parallel()
 	dir, commits := history(t)
 	ctx := context.Background()
 	ran := filepath.Join(t.TempDir(), "ran")
@@ -713,6 +729,7 @@ func TestAskingARepositoryRunsNothingItNames(t *testing.T) {
 // system cannot say is as its commit has it, clean or not; one that is
 // not there, as a clone leaves it, is nothing.
 func TestARepositoryWithinTheRepositoryRunsNothingAndIsNotSaidToBeCommitted(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	ran := filepath.Join(t.TempDir(), "ran")
 	inner := t.TempDir()
@@ -1063,6 +1080,7 @@ func planted(t *testing.T, remote string, settings ...[2]string) string {
 // address, is refused by the setting's name and asks nothing. The
 // control is git asked plainly, which asks the other.
 func TestWideningFetchesOnlyFromTheRemoteItWasClonedFrom(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	at, _, _ := served(t, false)
 	from := at + "/open/code.git"
@@ -1133,6 +1151,7 @@ func TestWideningFetchesOnlyFromTheRemoteItWasClonedFrom(t *testing.T) {
 // address, is refused by the setting's name. The control is git asked
 // plainly, which sends and keeps each.
 func TestWideningSendsNoHeaderOrCookieTheRepositoryNames(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	at, asked, _ := served(t, false)
 	from := at + "/open/code.git"
@@ -1322,6 +1341,7 @@ func TestWhatASandboxToldOfHTTPHoldsOverWhatAWideningSets(t *testing.T) {
 // asked there. The control is git asked plainly, which reaches the forge
 // by a name that has no address.
 func TestWideningReachesTheRemoteAtTheAddressItsNameHas(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	at, asked, _ := served(t, false)
 	port := at[strings.LastIndex(at, ":")+1:]
@@ -1357,6 +1377,7 @@ func TestWideningReachesTheRemoteAtTheAddressItsNameHas(t *testing.T) {
 // address the repository says origin pushes to. The control is git
 // asked plainly, which pushes there.
 func TestAPushGoesOnlyToTheRemoteGiven(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	at, _, _ := served(t, false)
 	from := at + "/open/code.git"
@@ -1380,6 +1401,7 @@ func TestAPushGoesOnlyToTheRemoteGiven(t *testing.T) {
 // one it has at another is refused, with nothing there changed. No
 // branch, and no other tag of the repository, goes with it.
 func TestATagIsPushedAloneAndNeverOverAnother(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	remote, commits := history(t)
 	clone := filepath.Join(t.TempDir(), "clone")
@@ -1459,6 +1481,7 @@ func TestATagIsPushedAloneAndNeverOverAnother(t *testing.T) {
 // written. One with a password is refused and not repeated; so are one
 // written twice and none.
 func TestWhereARepositorySaysItWasBroughtFrom(t *testing.T) {
+	t.Parallel()
 	dir, _ := history(t)
 	set := func(urls ...string) {
 		t.Helper()
@@ -1505,6 +1528,7 @@ func TestWhereARepositorySaysItWasBroughtFrom(t *testing.T) {
 // directory within one is not one, and what git would read there is
 // the repository's above it. The control is the repository's directory.
 func TestADirectoryWithinARepositoryIsNotOne(t *testing.T) {
+	t.Parallel()
 	dir, _ := history(t)
 	within := filepath.Join(dir, "within")
 	if err := os.MkdirAll(within, 0o755); err != nil {
@@ -1525,6 +1549,7 @@ func TestADirectoryWithinARepositoryIsNotOne(t *testing.T) {
 // sandbox clones is refused. Neither refusal repeats the remote, since
 // it may hold a token.
 func TestWhereASandboxClonesARemoteFrom(t *testing.T) {
+	t.Parallel()
 	const refusedValue = "v4lue-of-adas"
 	for remote, want := range map[string]string{
 		"https://forge.example/acme/code.git":       "https://forge.example/acme/code.git",
@@ -1609,6 +1634,7 @@ func TestATagNameIsHeldToGitsRuleWhereverTheDaemonRuns(t *testing.T) {
 // commit on no branch: whoever reads it would push a commit the remote
 // has. The control is in TestATagIsPushedAloneAndNeverOverAnother.
 func TestAGitThatCannotSayWhichBranchHasACommitIsNotACommitOnNoBranch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	remote, clone := broughtHistory(t)
 	system := git.System{}
