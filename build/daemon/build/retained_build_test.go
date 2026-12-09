@@ -40,6 +40,7 @@ func lastRetainedSpan(t *testing.T, recorder *tracetest.SpanRecorder, name strin
 	return false
 }
 func TestRetainedBuildSharesGraphEvaluationAndPlan(t *testing.T) {
+	t.Parallel()
 	recorder, signals := recording(t)
 	c, g := serveWithGraph(t, configuration{Workspace: oneModule(t), Mounted: true, Executor: scripted{}, Telemetry: signals})
 	if _, err := g.ListProjects(t.Context(), &buildv1.ListProjectsRequest{}); err != nil {
@@ -71,6 +72,7 @@ func TestRetainedBuildSharesGraphEvaluationAndPlan(t *testing.T) {
 }
 
 func TestRetainedBuildShutdownClosesBuildAdmissionBeforeJoiningGraph(t *testing.T) {
+	t.Parallel()
 	c, g := serveWithGraph(t, configuration{Workspace: oneModule(t), Mounted: true, Executor: scripted{}})
 	c.daemon.graph.session.Close()
 	entered, cancelled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})

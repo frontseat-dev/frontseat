@@ -161,6 +161,7 @@ func TestAPublishThatFailsFailsTheReleaseAndItsTagsStay(t *testing.T) {
 // publishes each unit of its repository that moves, one at a time, each
 // with its own artifacts and under its own tag.
 func TestAPublishNoEntityOwnsPublishesEachUnitOfItsRepository(t *testing.T) {
+	t.Parallel()
 	into := t.TempDir()
 	c, _, _ := givenACheckoutWith(t, bringing{}, "release/1.0", publishingSource(t, into, false, true), 3)
 	s := &releaseService{graph: c.daemon.releases.graph, releases: c.daemon.releases}
@@ -187,6 +188,7 @@ func TestAPublishNoEntityOwnsPublishesEachUnitOfItsRepository(t *testing.T) {
 // tagged, where something publishes. The control is the same package
 // where nothing does: it ships.
 func TestAnArtifactAPublishCannotBeGivenFailsTheReleaseBeforeItTags(t *testing.T) {
+	t.Parallel()
 	source := func(publishes string) func(remote string) {
 		return func(remote string) {
 			write(t, remote, "greet/catalog-info.yaml", "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata:\n  name: greet\nspec:\n  type: library\n  lifecycle: production\n  owner: team\n  frontseat:\n    actions:\n      pack:\n        command: [tool, pack]\n        outputs: [out/checksums.txt]\n        kind: package\n"+publishes)
@@ -212,6 +214,7 @@ func TestAnArtifactAPublishCannotBeGivenFailsTheReleaseBeforeItTags(t *testing.T
 // that lists the plugin and pins no gh is refused before anything is
 // built or tagged; the control is the repository without the plugin.
 func TestTheGitHubPluginsPublishIsRunByARelease(t *testing.T) {
+	t.Parallel()
 	listing := func(plugins string, pinned bool) func(remote string) {
 		return func(remote string) {
 			if pinned {
@@ -253,6 +256,7 @@ func TestTheGitHubPluginsPublishIsRunByARelease(t *testing.T) {
 // release from a checkout given the daemon, which publishes: the
 // controls.
 func TestAReleaseFromAWorkspaceThatWouldPublishIsRefusedBeforeItBuilds(t *testing.T) {
+	t.Parallel()
 	into := t.TempDir()
 	c, clone := releasingClients(t, bringing{}, "release/1.0", publishingSource(t, into, false, false))
 	s := &releaseService{graph: c.daemon.releases.graph, releases: c.daemon.releases}

@@ -40,6 +40,7 @@ func forged(t *testing.T) (testforge.Forge, clients) {
 }
 
 func TestARepositoryHeldWholeIsBuiltModuleByModule(t *testing.T) {
+	t.Parallel()
 	forge, c := forged(t)
 	brought(t, c, nil, taken(forge, "services"))
 
@@ -49,6 +50,7 @@ func TestARepositoryHeldWholeIsBuiltModuleByModule(t *testing.T) {
 }
 
 func TestSeveralRepositoriesHeldWholeAreEachBuilt(t *testing.T) {
+	t.Parallel()
 	forge, c := forged(t)
 	brought(t, c, []record.Located{component("gateway", "platform"), component("greet", "services")}, taken(forge, "platform"), taken(forge, "services"))
 
@@ -58,6 +60,7 @@ func TestSeveralRepositoriesHeldWholeAreEachBuilt(t *testing.T) {
 }
 
 func TestOnlyTheDirectoriesTakenOfEachRepositoryAreBuilt(t *testing.T) {
+	t.Parallel()
 	forge, c := forged(t)
 	broughtGateway(t, c, forge)
 
@@ -68,6 +71,7 @@ func TestOnlyTheDirectoriesTakenOfEachRepositoryAreBuilt(t *testing.T) {
 }
 
 func TestADirectoryOfEntitiesInSeveralRepositoriesBuildsOnTheGrid(t *testing.T) {
+	t.Parallel()
 	grid := reapitest.Dial(t)
 	forge := testforge.Make(t)
 	c := serve(t, grid, t.TempDir(), false)
@@ -86,6 +90,7 @@ func TestADirectoryOfEntitiesInSeveralRepositoriesBuildsOnTheGrid(t *testing.T) 
 // is of the next one, a repository more and the first as it was. The
 // control is the build before, of the first repository alone.
 func TestADirectoryThatHoldsMoreIsBuiltAsItIsThen(t *testing.T) {
+	t.Parallel()
 	forge := testforge.Make(t)
 	c := serve(t, scripted{}, t.TempDir(), false)
 	platform, services := taken(forge, "platform"), taken(forge, "services")
@@ -119,6 +124,7 @@ func TestADirectoryThatHoldsMoreIsBuiltAsItIsThen(t *testing.T) {
 // checkout it was given, which records nothing, it says none: the
 // control.
 func TestAnEntityIsSaidWithTheCommitItsRepositoryStandsAt(t *testing.T) {
+	t.Parallel()
 	forge := testforge.Make(t)
 	c := serve(t, scripted{}, t.TempDir(), false)
 	root := broughtGateway(t, c, forge)

@@ -191,6 +191,7 @@ func builtOf(t *testing.T, c clients, targets ...string) *buildv1.Build {
 // recorded, its platform saying observe=v1 (and the confiner told the
 // root, which staging's specs hold). The control is a compile that names no root, run there alike.
 func TestTheDaemonTellsEveryPluginTheRootItsGridRunsAt(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		said  string
 		names bool
@@ -221,6 +222,7 @@ func TestTheDaemonTellsEveryPluginTheRootItsGridRunsAt(t *testing.T) {
 // what it does not track are, and nothing of .git is. The control is the
 // same files in a directory that is no checkout, given the same.
 func TestAnEvaluationIsGivenTheRepositoryAsEveryActionSeesIt(t *testing.T) {
+	t.Parallel()
 	files := map[string]string{
 		"app/evaluating.txt":  "build first.txt\n",
 		"app/first.txt":       "first\n",
@@ -262,6 +264,7 @@ func TestAnEvaluationIsGivenTheRepositoryAsEveryActionSeesIt(t *testing.T) {
 // record of what the evaluation read fails the build as the grid's, and
 // blames no plugin.
 func TestAPlansRequirementOfASiblingIsHeldToWhatItsEvaluationRead(t *testing.T) {
+	t.Parallel()
 	files := map[string]string{
 		"app/evaluating.txt": "build first.txt\nrequires lib\n",
 		"app/first.txt":      "first\n",
@@ -297,6 +300,7 @@ func TestAPlansRequirementOfASiblingIsHeldToWhatItsEvaluationRead(t *testing.T) 
 // fails, naming the project and how much was left, and nothing is cut.
 // The control is a file of exactly as much, brought and planned from.
 func TestAnEvaluationsFileLargerThanAPlanIsGivenIsNotBrought(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		claims int64
 		fails  string
@@ -327,6 +331,7 @@ func TestAnEvaluationsFileLargerThanAPlanIsGivenIsNotBrought(t *testing.T) {
 // project and how much it printed, and nothing is cut. The control is
 // exactly as much, brought with the answer and planned from.
 func TestAnEvaluationThatPrintsMoreThanAPlanIsGivenFailsBeforeItIsBrought(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		claims int64
 		fails  string
@@ -358,6 +363,7 @@ func TestAnEvaluationThatPrintsMoreThanAPlanIsGivenFailsBeforeItIsBrought(t *tes
 // Plan declares is among the actions a release sees, and what was planned
 // is kept for the next, as a build's is.
 func TestAReleasePlansFromWhatAPlanDeclares(t *testing.T) {
+	t.Parallel()
 	grid := &evaluatingGrid{}
 	daemon := evaluatingCheckout(t, map[string]string{"app/evaluating.txt": "build first.txt\n", "app/first.txt": "first\n"}, true, grid)
 	evaluated, err := daemon.daemon.graph.evaluated(t.Context())
@@ -400,6 +406,7 @@ func TestAReleasePlansFromWhatAPlanDeclares(t *testing.T) {
 // lists that project with why, and the app as usual. The control is the
 // same workspace whose evaluations all pass, where both builds pass.
 func TestAnEvaluationThatFailsFailsOnlyABuildThatReachesIt(t *testing.T) {
+	t.Parallel()
 	files := map[string]string{
 		"app/evaluating.txt":    "build first.txt\n",
 		"app/first.txt":         "first\n",

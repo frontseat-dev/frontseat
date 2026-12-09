@@ -11,6 +11,7 @@ import (
 // Over the API as a client reads it: a stream of logs is every line an
 // action printed, standard output then standard error, in parts.
 func TestAClientReadsEveryLineAnActionPrinted(t *testing.T) {
+	t.Parallel()
 	printed := strings.Repeat("0123456789\n", 20_000)
 	c := serve(t, answering{as: func(r *exec.Result) { r.Stdout, r.Stderr = []byte(printed), []byte("wrong\n") }}, oneModule(t), true)
 	run := wait(t, c.builds, create(t, c.builds).GetId())
@@ -38,6 +39,7 @@ func lintPrinted(t *testing.T, stdout string) ([]*typev1.LogLine, error) {
 // What an action printed that is no text is read all the same, each
 // byte that is none given as U+FFFD, and the lines after it too.
 func TestOutputThatIsNotTextIsReadWithWhatFollowsIt(t *testing.T) {
+	t.Parallel()
 	lines, err := lintPrinted(t, "caf\xe9\nafter\n")
 
 	if err != nil || len(lines) != 2 || lines[0].GetText() != "caf�" || lines[1].GetText() != "after" {
@@ -48,6 +50,7 @@ func TestOutputThatIsNotTextIsReadWithWhatFollowsIt(t *testing.T) {
 // One line longer than a message of the API holds is read whole, with
 // the lines around it: it is sent in parts that say they continue.
 func TestALineLongerThanAMessageIsReadWithTheLinesAroundIt(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("x", 5<<20)
 	lines, err := lintPrinted(t, "first\nsecond\n"+long+"\nlast\n")
 

@@ -14,6 +14,7 @@ import (
 // of that one too, and the build, which holds every requirement to a
 // manifest an evaluation read, is built.
 func TestAPackageDependedOnByPathFromNoWorkspaceIsBuiltAsCargoReadsIt(t *testing.T) {
+	t.Parallel()
 	workspace := t.TempDir()
 	testfiles.Tree(t, workspace, map[string]string{
 		"hello/Cargo.toml":  "[package]\nname = \"hello\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\ngreet = { path = \"../greet\" }\n",

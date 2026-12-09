@@ -31,6 +31,7 @@ func (a answering) Execute(ctx context.Context, action exec.Action) (exec.Result
 // said: when it started there, and how long it worked. An action that
 // was answered from a cache started nowhere and cost no worker anything.
 func TestAnActionsTimesAreTheWorkersAndACachedOneHasNone(t *testing.T) {
+	t.Parallel()
 	started := time.Date(2026, 11, 5, 12, 0, 0, 0, time.UTC)
 
 	ran := serve(t, answering{as: func(r *exec.Result) { r.Started, r.Worked, r.Duration = started, 2*time.Second, time.Minute }}, oneModule(t), true)
@@ -72,6 +73,7 @@ func TestAnActionsTimesAreTheWorkersAndACachedOneHasNone(t *testing.T) {
 // What an action printed is returned whole: a line of any length, and
 // every line after it.
 func TestALineOfAnyLengthIsReturnedWithAllThatFollowsIt(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("x", 3<<19)
 	c := serve(t, answering{as: func(r *exec.Result) { r.Stdout = []byte("first\n" + long + "\nlast\nno newline at the end") }}, oneModule(t), true)
 	run := wait(t, c.builds, create(t, c.builds).GetId())
@@ -122,6 +124,7 @@ func actions(t *testing.T, c clients, run *buildv1.Build) map[string]*buildv1.Ac
 // daemon did it: no worker ran it, and what a run cost its workers is
 // counted from what a worker ran.
 func TestWhatTheDaemonDoesItselfIsNoWorkersWork(t *testing.T) {
+	t.Parallel()
 	forge := testforge.Make(t)
 	forge.Write(t, "platform", "gateway/catalog-info.yaml", "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata:\n  name: gateway\nspec:\n  type: service\n  lifecycle: production\n  owner: team\n  dependsOn: [component:greet]\n")
 	c := serve(t, answering{as: func(r *exec.Result) { r.Worked = time.Second }}, t.TempDir(), false)
@@ -151,6 +154,7 @@ func TestWhatTheDaemonDoesItselfIsNoWorkersWork(t *testing.T) {
 // An action that could not be run has no result, and came from nowhere:
 // no worker ran it.
 func TestAnActionThatCouldNotBeRunWasRunByNoWorker(t *testing.T) {
+	t.Parallel()
 	c := serve(t, refusing{}, oneModule(t), true)
 
 	run := wait(t, c.builds, create(t, c.builds).GetId())

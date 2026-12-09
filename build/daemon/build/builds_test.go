@@ -21,6 +21,7 @@ import (
 	"github.com/frontseat-dev/frontseat/build/engine/exec/reapi/reapitest"
 	"github.com/frontseat-dev/frontseat/build/engine/exec/tools/toolstest"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
+	"github.com/frontseat-dev/frontseat/build/engine/pluginhost/pluginhosttest"
 	"github.com/frontseat-dev/frontseat/sdk/go"
 	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
 	"github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1/buildv1alpha1connect"
@@ -47,6 +48,7 @@ func TestMain(m *testing.M) {
 	strategy = testmodule.PluginOrExit("release")
 	forge = testmodule.PluginOrExit("github")
 	cargo = testmodule.PluginOrExit("cargo")
+	pluginhosttest.KeepCompiled()
 	os.Exit(m.Run())
 }
 
@@ -327,6 +329,7 @@ func (w watched) Execute(ctx context.Context, action exec.Action) (exec.Result, 
 // running their actions or evaluating the workspace, and runs nothing
 // after it has ended.
 func TestADaemonThatEndsLeavesNoBuildGoing(t *testing.T) {
+	t.Parallel()
 	for name, hangs := range map[string]scripted{"running": {hang: true}, "evaluating": {evaluating: true}} {
 		t.Run(name, func(t *testing.T) { endedWhile(t, hangs) })
 	}
@@ -363,6 +366,7 @@ func endedWhile(t *testing.T, hangs scripted) {
 }
 
 func TestABuildIsMadeAtOnceAndGoesOnWithoutItsCaller(t *testing.T) {
+	t.Parallel()
 	gate := make(chan struct{})
 	client := daemon(t, scripted{gate: gate})
 
@@ -384,6 +388,7 @@ func TestABuildIsMadeAtOnceAndGoesOnWithoutItsCaller(t *testing.T) {
 }
 
 func TestEventsAreNumberedFromOneWithNoGapsAndEndWithTheBuild(t *testing.T) {
+	t.Parallel()
 	client := daemon(t, scripted{})
 	built := create(t, client)
 
@@ -414,6 +419,7 @@ func TestEventsAreNumberedFromOneWithNoGapsAndEndWithTheBuild(t *testing.T) {
 }
 
 func TestAStreamThatBrokeCarriesOnFromTheSequenceAfterTheLastItSaw(t *testing.T) {
+	t.Parallel()
 	client := daemon(t, scripted{})
 	built := create(t, client)
 	all := events(t, client, built.GetId(), 0)
@@ -430,6 +436,7 @@ func TestAStreamThatBrokeCarriesOnFromTheSequenceAfterTheLastItSaw(t *testing.T)
 // event: the one after it is refused by name, as the contract says. The
 // control is its last event, which is streamed.
 func TestAnEndedBuildIsStreamedFromNoSequenceBeyondItsLast(t *testing.T) {
+	t.Parallel()
 	client := daemon(t, scripted{})
 	built := create(t, client)
 	all := events(t, client, built.GetId(), 0)
@@ -454,6 +461,7 @@ func TestAnEndedBuildIsStreamedFromNoSequenceBeyondItsLast(t *testing.T) {
 }
 
 func TestACancelledBuildEndsInterruptedAndStartsNothingMore(t *testing.T) {
+	t.Parallel()
 	// An entity with two actions of its own, the second reading what the
 	// first leaves: while the first runs, the second has not started.
 	workspace := t.TempDir()
@@ -504,6 +512,7 @@ spec:
 }
 
 func TestAFailedActionFailsTheBuildAndTheOthersStillRun(t *testing.T) {
+	t.Parallel()
 	client := daemon(t, scripted{fails: []string{"go.lint"}})
 	built := create(t, client)
 
@@ -536,6 +545,7 @@ func TestAFailedActionFailsTheBuildAndTheOthersStillRun(t *testing.T) {
 }
 
 func TestABuildExecutesItsActionsOnTheGridAndTheNextIsAnsweredFromWhatItKept(t *testing.T) {
+	t.Parallel()
 	grid := reapitest.Dial(t)
 	workspace := t.TempDir()
 	write(t, workspace, "hello/go.mod", "module example.com/hello\n\ngo 1.27\n")
@@ -576,6 +586,7 @@ func TestABuildExecutesItsActionsOnTheGridAndTheNextIsAnsweredFromWhatItKept(t *
 }
 
 func TestABuildThatDoesNotExistIsNotFound(t *testing.T) {
+	t.Parallel()
 	client := daemon(t, scripted{})
 
 	_, err := client.DescribeBuild(context.Background(), &buildv1.DescribeBuildRequest{BuildId: "build_nothing"})

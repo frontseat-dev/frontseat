@@ -211,6 +211,7 @@ func (a asking) Execute(ctx context.Context, action exec.Action) (exec.Result, e
 // what they held then; one whose file has changed since is not sent as
 // something else, and says which file it was.
 func TestARunIsOfTheFilesAsTheyWereWhenItBegan(t *testing.T) {
+	t.Parallel()
 	for name, edit := range map[string]bool{"the control, nothing changes": false, "a file changes": true} {
 		t.Run(name, func(t *testing.T) {
 			forge := testforge.Make(t)

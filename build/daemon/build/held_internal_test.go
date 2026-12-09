@@ -97,6 +97,7 @@ func reloaded(t *testing.T, kept *history.Store) *build {
 // truncates the record there and ends the run as one its daemon died
 // under. The run had finished well.
 func TestARunOfManyActionsOutlivesItsDaemon(t *testing.T) {
+	t.Parallel()
 	for name, actions := range map[string]int{"control: 100 actions": 100, "20000 actions": 20000} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -133,6 +134,7 @@ func TestARunOfManyActionsOutlivesItsDaemon(t *testing.T) {
 // The control is the same run with enough events to fill the buffer, so
 // that the write fails while the run is under way.
 func TestARunWhoseRecordCouldNotBeKeptDoesNotEndWell(t *testing.T) {
+	t.Parallel()
 	for name, actions := range map[string]int{"control: events that fill the buffer": 2000, "events that stay in the buffer": 10} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -193,6 +195,7 @@ func whole(id string, minute int, endedAs string) []proto.Message {
 // files included. AGENTS.md: "Something from outside trusted ... any id
 // deleted".
 func TestLettingARunGoRemovesOnlyThatRun(t *testing.T) {
+	t.Parallel()
 	for name, endedAs := range map[string]string{
 		"control: the run's own id":       "",
 		"an id that leaves the directory": "../beside",
@@ -252,6 +255,7 @@ func TestLettingARunGoRemovesOnlyThatRun(t *testing.T) {
 // (a file damaged, or written by hand) stops the daemon from starting
 // at all: it panics reading it.
 func TestARecordThatSaysLittleDoesNotStopTheDaemon(t *testing.T) {
+	t.Parallel()
 	for name, made := range map[string]*buildv1.Build{
 		"control: a run with counts and cost": {Id: "build_0123456789ab", State: buildv1.Build_STATE_RUNNING, Counts: &buildv1.Counts{}, Cost: &buildv1.Cost{}},
 		"a run with neither":                  {Id: "build_0123456789ab", State: buildv1.Build_STATE_RUNNING},
@@ -328,6 +332,7 @@ func TestARecordCutAnywhereIsARunOrNone(t *testing.T) {
 // (Found sound: the digest is held to being one. No test in the
 // repository proved it; removing the check fails none of them.)
 func TestWhatARecordNamesAsPrintedIsADigestOrNothing(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dir := filepath.Join(root, "runs")
 	id := "build_0123456789ab"
@@ -423,6 +428,7 @@ func (r failedRecord) Written() error { return syscall.ENOSPC }
 // whoever waits on is answered at once, as one ended by its last event
 // is (the control); neither waits until the caller gives up.
 func TestWaitingOnARunARecordSaysEndedReturns(t *testing.T) {
+	t.Parallel()
 	id := "build_0123456789ab"
 	ended := whole(id, 0, id)
 	said := proto.Clone(ended[0]).(*buildv1.Build)
@@ -449,6 +455,7 @@ func TestWaitingOnARunARecordSaysEndedReturns(t *testing.T) {
 // its end are, and so is the end of a run read back that its daemon died
 // under; a run with no clock is stamped by the system's (the control).
 func TestARunsEventsAreStampedByTheDaemonsClock(t *testing.T) {
+	t.Parallel()
 	at := time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)
 	dir := t.TempDir()
 	r := begun(t, opened(t, dir), "build_0123456789ab")

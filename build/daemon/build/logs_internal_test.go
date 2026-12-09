@@ -78,6 +78,7 @@ func many(n int, line said) []said {
 // saying it continues: what is held of a line is a part, however long
 // it is.
 func TestWhatAnActionPrintedIsSentInPartsOfLines(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("x", 3*part)
 	// wide is a line of characters of two bytes, which a cut at a part's
 	// end would fall within were it not cut between them.
@@ -174,6 +175,7 @@ func TestWhatAnActionPrintedIsSentInPartsOfLines(t *testing.T) {
 
 // Nothing more is read or sent once a part could not be sent.
 func TestAStreamOfLogsThatBreaksSendsNothingMore(t *testing.T) {
+	t.Parallel()
 	printed := strings.Repeat("0123456789\n", 50_000)
 	service, id := printedBy(t, printed, "last\n", printed, "last\n")
 	broke := errors.New("the stream broke")
@@ -197,6 +199,7 @@ func TestAStreamOfLogsThatBreaksSendsNothingMore(t *testing.T) {
 // Whoever asked and has gone is sent nothing more, and nothing more is
 // read for them.
 func TestLogsAreNotReadForACallerThatHasGone(t *testing.T) {
+	t.Parallel()
 	printed := strings.Repeat("0123456789\n", 50_000)
 	service, id := printedBy(t, printed, "", printed)
 	ctx, gone := context.WithCancel(t.Context())
@@ -216,6 +219,7 @@ func TestLogsAreNotReadForACallerThatHasGone(t *testing.T) {
 // An action whose output is not all there is refused as no longer kept,
 // and no part of what is there is sent: whichever of the two is missing.
 func TestNoPartIsSentOfOutputThatIsNotAllThere(t *testing.T) {
+	t.Parallel()
 	for name, kept := range map[string][]string{"standard output is missing": {"wrong\n"}, "standard error is missing": {"fine\n"}, "both are missing": nil} {
 		t.Run(name, func(t *testing.T) {
 			service, id := printedBy(t, "fine\n", "wrong\n", kept...)
@@ -235,6 +239,7 @@ func TestNoPartIsSentOfOutputThatIsNotAllThere(t *testing.T) {
 
 // An action nobody planned is not found, nor a run nobody made.
 func TestLogsAreRefusedForWhatIsNotThere(t *testing.T) {
+	t.Parallel()
 	service, id := printedBy(t, "fine\n", "", "fine\n")
 	for name, asked := range map[string]struct {
 		request *buildv1.StreamBuildLogsRequest

@@ -39,6 +39,7 @@ func (p publishHeld) Execute(ctx context.Context, action exec.Action) (exec.Resu
 // closed, closes only once that call has returned. The control is the
 // same call before it is let, which had not ended.
 func TestADaemonEndsOnlyOnceWhatItsPublishAskedOfTheGridHasStopped(t *testing.T) {
+	t.Parallel()
 	grid := publishHeld{publishing: &atomic.Bool{}, asked: toolstest.NewUnwinding()}
 	c, _, _ := givenACheckoutWith(t, grid, "release/1.0", publishingSource(t, t.TempDir(), false, false), 3)
 	s := &releaseService{graph: c.daemon.releases.graph, releases: c.daemon.releases}

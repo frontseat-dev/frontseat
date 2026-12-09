@@ -21,6 +21,7 @@ func sessionStats(t *testing.T, c clients) evaluate.SessionStats {
 }
 
 func TestRetainedSessionAPIReusesBothGraphQueries(t *testing.T) {
+	t.Parallel()
 	root := oneModule(t)
 	write(t, root, "hello/catalog-info.yaml", catalogtest.Component("hello", ""))
 	c, g := serveWithGraph(t, configuration{Workspace: root, Mounted: true, Executor: scripted{}})
@@ -56,6 +57,7 @@ func TestRetainedSessionAPIReusesBothGraphQueries(t *testing.T) {
 }
 
 func TestRetainedSessionAPICloseRefusesBothQueries(t *testing.T) {
+	t.Parallel()
 	c, g := serveWithGraph(t, configuration{Workspace: oneModule(t), Mounted: true, Executor: scripted{}})
 	if _, err := g.ListProjects(t.Context(), &buildv1.ListProjectsRequest{}); err != nil {
 		t.Fatal(err)

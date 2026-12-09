@@ -17,6 +17,7 @@ func aRun() *run {
 // What a program printed is kept by its newest lines, each by its place
 // among all it printed: a line let go is answered from the first kept.
 func TestTheNewestLinesAreKeptEachByItsPlace(t *testing.T) {
+	t.Parallel()
 	r := aRun()
 	_, _, _, changed := r.since(0)
 	for i := range linesKept + 5 {
@@ -46,6 +47,7 @@ func TestTheNewestLinesAreKeptEachByItsPlace(t *testing.T) {
 
 // Long lines are kept to a budget of bytes, not a count alone.
 func TestWhatIsKeptOfLongLinesIsBounded(t *testing.T) {
+	t.Parallel()
 	r := aRun()
 	long := []byte(strings.Repeat("x", 64<<10))
 	for range 400 {
@@ -65,6 +67,7 @@ func TestWhatIsKeptOfLongLinesIsBounded(t *testing.T) {
 
 // A run says which action stopped its build.
 func TestARunSaysWhichActionStoppedItsBuild(t *testing.T) {
+	t.Parallel()
 	passed := &buildv1.ActionResult{Label: "//m:go.fetch", Outcome: buildv1.Outcome_OUTCOME_PASSED}
 	for want, results := range map[string][]*buildv1.ActionResult{
 		"":                          {passed},
@@ -80,6 +83,7 @@ func TestARunSaysWhichActionStoppedItsBuild(t *testing.T) {
 // Runs that ended are let go beyond the newest; one that has not
 // ended never is.
 func TestRunsThatEndedAreLetGoBeyondTheNewest(t *testing.T) {
+	t.Parallel()
 	rs := &runs{}
 	going := aRun()
 	going.state.Id = "going"
@@ -98,6 +102,7 @@ func TestRunsThatEndedAreLetGoBeyondTheNewest(t *testing.T) {
 // A daemon has only so many runs that have not ended: one more is
 // refused before anything is built, and one that ended makes room.
 func TestADaemonHasOnlySoManyRunsAtOnce(t *testing.T) {
+	t.Parallel()
 	rs := &runs{}
 	for range runsAtOnce {
 		rs.made = append(rs.made, aRun())
@@ -118,6 +123,7 @@ func TestADaemonHasOnlySoManyRunsAtOnce(t *testing.T) {
 // A run is made with the run that builds its program, and says which
 // at once: whoever made it follows the build without asking again.
 func TestARunIsMadeWithItsBuild(t *testing.T) {
+	t.Parallel()
 	c := serve(t, printing(), oneModule(t), true)
 	rs := c.daemon.runs
 	made, err := rs.create(t.Context(), typev1.Profile_PROFILE_DEVELOPMENT, &buildv1.CreateRunRequest{Target: "//hello:go.run/none"})
@@ -139,6 +145,7 @@ func TestARunIsMadeWithItsBuild(t *testing.T) {
 // run as it is then; the run is told to end, and WaitRun returns once it
 // has. Cancelling it again changes nothing.
 func TestCancellingARunReturnsAtOnceAndWaitFollows(t *testing.T) {
+	t.Parallel()
 	going := aRun()
 	going.state.Id, going.state.State = "run_0123456789ab", buildv1.Run_STATE_RUNNING
 	s := &runService{runs: &runs{made: []*run{going}}}
@@ -176,6 +183,7 @@ func TestCancellingARunReturnsAtOnceAndWaitFollows(t *testing.T) {
 // is remembered is changed under, as a daemon's idle timer asks while a
 // run or a release is made: the race detector sees it otherwise.
 func TestWhetherADaemonIsBusyIsReadAsWhatItRemembersIsChanged(t *testing.T) {
+	t.Parallel()
 	rs, releasing := &runs{}, &releases{}
 	done := make(chan struct{})
 	go func() {
@@ -207,6 +215,7 @@ func TestWhetherADaemonIsBusyIsReadAsWhatItRemembersIsChanged(t *testing.T) {
 // A part of a line a program printed that continues is kept saying so,
 // and its last part saying it ends the line.
 func TestAPartOfALineThatContinuesIsKeptSayingSo(t *testing.T) {
+	t.Parallel()
 	r := aRun()
 	r.printed(false, []byte("first "), true, nil)
 	r.printed(false, []byte("and last"), false, nil)

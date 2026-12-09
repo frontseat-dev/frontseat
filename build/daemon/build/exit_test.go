@@ -13,6 +13,7 @@ import (
 
 // An action that never reached a grid ran no test, whatever kind it is.
 func TestATestThatWasNeverRunIsABuildThatFailed(t *testing.T) {
+	t.Parallel()
 	label := "//a:go.test"
 	for name, c := range map[string]struct {
 		provenance buildv1.Provenance
@@ -32,6 +33,7 @@ func TestATestThatWasNeverRunIsABuildThatFailed(t *testing.T) {
 // Bazel's of no tests does; the controls: one test of them that passed
 // or failed, and a build that is no run of tests.
 func TestARunOfTestsWhoseEveryTestWasIdleFoundNoTests(t *testing.T) {
+	t.Parallel()
 	idle, other := "//a:pytest.test", "//b:pytest.test"
 	ended := func(outcome buildv1.Outcome) *buildv1.ActionResult {
 		return &buildv1.ActionResult{Label: other, Outcome: outcome, Provenance: buildv1.Provenance_PROVENANCE_EXECUTED}
@@ -69,6 +71,7 @@ func (kept) Printed(*buildv1.Digest) (io.ReadCloser, error) { return nil, nil }
 // build that failed. The control: a test a worker ran and that failed is
 // a test that failed.
 func TestATestItsPluginRefusesIsABuildThatFailed(t *testing.T) {
+	t.Parallel()
 	test := func(refused bool) plan.Action {
 		declared := &pluginv1.Action{Name: "test", Kind: &pluginv1.Action_Test{Test: &pluginv1.Test{}}}
 		if refused {

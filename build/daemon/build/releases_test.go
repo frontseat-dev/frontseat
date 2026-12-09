@@ -120,6 +120,7 @@ func tagsOf(t *testing.T, clone string) string {
 }
 
 func TestAReleaseBuildsThenTagsWhatMoves(t *testing.T) {
+	t.Parallel()
 	s, _, clone := releasingDaemon(t, scripted{})
 	begun := releaseBegun(t, s, "greet")
 	release := releaseEnded(t, s, begun.GetId())
@@ -141,6 +142,7 @@ func TestAReleaseBuildsThenTagsWhatMoves(t *testing.T) {
 // say what the unit is built of. The control beside it, a unit that
 // reaches no such project, is planned, built and tagged.
 func TestAReleaseThatReachesAProjectThatCouldNotBePlannedIsRefusedByName(t *testing.T) {
+	t.Parallel()
 	s, _, clone := releasingDaemon(t, scripted{unlisted: []string{"greet"}})
 	_, err := s.PlanRelease(context.Background(), releaseOf("greet"))
 	if reason, _ := frontseat.Reason(err); connect.CodeOf(err) != connect.CodeFailedPrecondition || reason != "SOURCE_MISTAKEN" || err == nil || !strings.Contains(err.Error(), "greet") || !strings.Contains(err.Error(), "errors parsing go.mod") {
@@ -155,6 +157,7 @@ func TestAReleaseThatReachesAProjectThatCouldNotBePlannedIsRefusedByName(t *test
 // is planned, by name, saying why. The control beside it is log, which
 // ships for none, and is released.
 func TestAReleaseIsRefusedAProjectThatCouldNotBePlannedForAPlatformItShipsFor(t *testing.T) {
+	t.Parallel()
 	c, clone := releasingClients(t, scripted{unlisted: []string{"greet:go.evaluate/darwin-arm64"}}, "release/1.0", func(remote string) {
 		write(t, remote, "greet/catalog-info.yaml", "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata:\n  name: greet\nspec:\n  type: library\n  lifecycle: production\n  owner: team\n  frontseat:\n    platforms: [darwin/arm64]\n")
 	})
@@ -178,6 +181,7 @@ func logReleased(t *testing.T, s *releaseService, clone string) {
 // A unit whose build fails is not tagged, and the control beside it,
 // whose build passes, is.
 func TestABuildThatFailsTagsNothing(t *testing.T) {
+	t.Parallel()
 	s, _, clone := releasingDaemon(t, scripted{fails: []string{"greet"}})
 	failed := releaseEnded(t, s, releaseBegun(t, s, "greet").GetId())
 	if failed.GetState() != buildv1.Release_STATE_FAILED || !strings.Contains(failed.GetFailure(), "the production build "+failed.GetBuildId()) || tagsOf(t, clone) != "" {
@@ -189,6 +193,7 @@ func TestABuildThatFailsTagsNothing(t *testing.T) {
 // A daemon makes one release at a time: the same plan asked again is the
 // release being made, and another plan is refused until it has ended.
 func TestADaemonMakesOneReleaseAtATime(t *testing.T) {
+	t.Parallel()
 	gate := make(chan struct{})
 	s, _, clone := releasingDaemon(t, scripted{gate: gate})
 	first := releaseBegun(t, s, "greet")
@@ -228,6 +233,7 @@ func TestADaemonMakesOneReleaseAtATime(t *testing.T) {
 // A daemon that ends leaves no release going, and one it ended while it
 // built is tagged nothing.
 func TestADaemonThatEndsLeavesNoReleaseGoing(t *testing.T) {
+	t.Parallel()
 	s, daemon, clone := releasingDaemon(t, scripted{hang: true})
 	going := releaseBegun(t, s, "greet")
 	closed := make(chan struct{})
@@ -272,6 +278,7 @@ func (e entering) Execute(ctx context.Context, action exec.Action) (exec.Result,
 // control is a release nothing moved under, which tags
 // (TestAReleaseBuildsThenTagsWhatMoves).
 func TestASourceThatMovedWhileItWasBuiltIsNotTagged(t *testing.T) {
+	t.Parallel()
 	for name, moved := range map[string]func(t *testing.T, clone string){
 		"by a commit of no file": func(t *testing.T, clone string) {
 			commits.Git(t, clone, "commit", "--quiet", "--allow-empty", "-m", "chore: later")
@@ -307,6 +314,7 @@ func TestASourceThatMovedWhileItWasBuiltIsNotTagged(t *testing.T) {
 // A plan of several units has the same etag once it is carried out, and
 // carried out again it builds nothing and says each was there already.
 func TestAPlanOfSeveralUnitsIsCompletedByReleasingItAgain(t *testing.T) {
+	t.Parallel()
 	s, _, clone := releasingDaemon(t, scripted{})
 	first := releaseEnded(t, s, releaseBegun(t, s, "greet", "log").GetId())
 	if first.GetState() != buildv1.Release_STATE_SUCCEEDED || tagsOf(t, clone) != "greet/v1.0.0 log/v1.0.0" {
@@ -325,6 +333,7 @@ func TestAPlanOfSeveralUnitsIsCompletedByReleasingItAgain(t *testing.T) {
 // is not committed, and a file git is told to ignore, unless frontseat
 // is told to ignore it too.
 func TestWhatABuildReadsThatIsNotCommittedIsRefused(t *testing.T) {
+	t.Parallel()
 	s, _, clone := releasingDaemon(t, scripted{})
 	planned, err := s.PlanRelease(context.Background(), releaseOf("greet"))
 	if err != nil {
@@ -372,6 +381,7 @@ func TestWhatABuildReadsThatIsNotCommittedIsRefused(t *testing.T) {
 // build opens with nothing there; and what an entity the release does
 // not build opens: each lets it be made.
 func TestWhatABuildOpensBeneathADotDirectoryThatIsNotCommittedIsRefused(t *testing.T) {
+	t.Parallel()
 	c, clone := releasingClients(t, scripted{}, "release/1.0", configuring)
 	s := &releaseService{graph: c.daemon.releases.graph, releases: c.daemon.releases}
 	create := func() error {
@@ -429,6 +439,7 @@ func configuring(remote string) {
 // refuses the tagging. The control is the same release with nothing
 // written, which tags.
 func TestWhatABuildOpensThatIsWrittenWhileItIsBuiltIsNotTagged(t *testing.T) {
+	t.Parallel()
 	for name, written := range map[string]bool{"written": true, "nothing written": false} {
 		t.Run(name, func(t *testing.T) {
 			gate, entered := make(chan struct{}), make(chan struct{})
@@ -468,6 +479,7 @@ func remoteOf(t *testing.T, clone string) string {
 // the release unpushed, saying which and why, with its tag in the
 // workspace; and the release made again, once it can be, sends it.
 func TestAReleasePushesItsTagsAndSaysWhichItCouldNot(t *testing.T) {
+	t.Parallel()
 	s, _, clone := releasingDaemon(t, scripted{})
 	remote := remoteOf(t, clone)
 	head := commits.Git(t, clone, "rev-parse", "HEAD")
@@ -510,6 +522,7 @@ func TestAReleasePushesItsTagsAndSaysWhichItCouldNot(t *testing.T) {
 // first. The control is a release nothing cancels, which tags
 // (TestAReleaseBuildsThenTagsWhatMoves).
 func TestAReleaseIsCancelledBeforeItTagsAndTheReleasesAreListed(t *testing.T) {
+	t.Parallel()
 	s, _, clone := releasingDaemon(t, scripted{hang: true})
 	ctx := context.Background()
 	going := releaseBegun(t, s, "greet")

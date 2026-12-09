@@ -137,6 +137,7 @@ func settled(t *testing.T, workspace string) {
 // run after the first asks a plugin only where what the plugin read has
 // changed, and reads a file only where the file looks different.
 func TestARunAsksAndReadsOnlyWhatChanged(t *testing.T) {
+	t.Parallel()
 	workspace := oneModule(t)
 	write(t, workspace, "hello/notes.txt", "notes\n")
 	settled(t, workspace)
@@ -183,6 +184,7 @@ func TestARunAsksAndReadsOnlyWhatChanged(t *testing.T) {
 // changed, it is asked about that one and no other. It is asked to find
 // each module (Analyze) and to plan it (Plan).
 func TestOnlyTheModuleThatChangedIsAskedAbout(t *testing.T) {
+	t.Parallel()
 	workspace := twoModules(t)
 	built, recorder := costing(t, workspace)
 
@@ -204,6 +206,7 @@ func TestOnlyTheModuleThatChangedIsAskedAbout(t *testing.T) {
 // they were: with nothing changed about none, and with a file changed
 // about the actions that read it.
 func TestARunAsksTheGridOnlyAboutTheActionsThatChanged(t *testing.T) {
+	t.Parallel()
 	workspace := twoModules(t)
 	asked := &ran{}
 	c := serve(t, asking{edited: &sync.Once{}, ran: asked}, workspace, true)
@@ -267,6 +270,7 @@ func (l losing) Execute(ctx context.Context, action exec.Action) (exec.Result, e
 // have let go since. A run that finds it has starts over, and then goes
 // by nothing that was kept: every action is asked of the grid again.
 func TestARunThatStartsOverAsksTheGridAboutEverything(t *testing.T) {
+	t.Parallel()
 	workspace := twoModules(t)
 	asked, lost := &ran{}, &atomic.Bool{}
 	c := serve(t, losing{asking: asking{edited: &sync.Once{}, ran: asked}, lost: lost}, workspace, true)
@@ -336,6 +340,7 @@ func (c *crowded) Execute(ctx context.Context, action exec.Action) (exec.Result,
 // holding actions back from a grid that could take them only makes a
 // build longer.
 func TestARunAsksTheGridAboutEveryActionThatIsReady(t *testing.T) {
+	t.Parallel()
 	workspace := oneModule(t)
 	modules := []string{"a", "b", "c", "d", "hello"}
 	for _, name := range modules[:4] {

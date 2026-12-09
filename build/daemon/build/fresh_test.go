@@ -77,6 +77,7 @@ func (k keptGrid) sent(label string) []bool {
 // another component, which the release does not move, that would be
 // fresh were it moved.
 func TestAReleaseRunsItsVersionedAndPackagingActionsWhateverWasKept(t *testing.T) {
+	t.Parallel()
 	grid := keptGrid{mu: &sync.Mutex{}, kept: map[string]bool{}, ran: map[string][]bool{}}
 	c, _ := releasingClients(t, grid, "release/1.0", func(remote string) {
 		// greet's bundle reads what log packages and the version it
