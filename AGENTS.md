@@ -97,6 +97,39 @@ the change that fixes it.
   `TestACheckAndItsFixAskMiseForTheirEnvironmentOnce`,
   `TestAFixOfARepositoryInAWorkspaceIsGivenWhatItsCheckIs` and
   `TestAPublishOfARepositoryInAWorkspaceIsGivenWhatItsActionsAre`.
+- **A spec is chosen by what it is given.** `mise run test` runs a build
+  spec (`specs/build`) only where its key has no recorded pass (`gate
+  chosen`, `specs/cmd/gate/chosen.go`). The key is of content: the test
+  program, which the gate builds once and runs as built; every wasm
+  module the tests are given; the stack, by the image its container runs
+  and the confiner installed for its workers; what go test is told; what
+  every spec reads of the repository beside its program (`mise.toml`,
+  `mise.lock`, the Go SDK's `go.mod` and `go.sum`, the plugins' fixtures
+  and the package's own files but its Go source); and, for a spec that
+  reaches `ownCheckout`, every file a clone of the repository holds, as
+  it copies them. A pass alone is recorded, never a failure; nothing is
+  where the stack changed while the specs ran, and where the records are
+  not the user's alone every spec runs and none is recorded. No spec is
+  skipped: one not chosen is not run, and the gate says how many it ran
+  of how many, and how many passed before with the same key. `mise run
+  test:all` runs every one. Of specs/build only `ownCheckout` and
+  `fixtureWorkspace` read the repository's root, and of the test support
+  its program links only `testpins.Go`, `testpins.Own` and testforge's
+  `generatedModule`. Held by:
+  `TestASpecThatPassedIsNotRunAgainWithTheSameKeyAndIsWhereItsKeyChanged`,
+  `TestASpecThatFailedIsNeverRecorded`,
+  `TestNothingIsRecordedWhereTheStackChangedWhileTheSpecsRan`,
+  `TestRecordsOthersMayReadAreNeitherReadNorWritten`,
+  `TestWhatGoTestIsToldIsSplitBetweenTheBuildAndTheProgram`,
+  `TestWhatATestReachesIsReadThroughWhatItCalls`,
+  `TestOnlyWhatTheGateKeysReadsTheRepositoryBesideASpec` and its control
+  `TestAReaderOfTheRootTheGateDoesNotKeyIsFound`. Not held: what a spec
+  fetches from outside (a registry, a forge) and what the grid's cache
+  holds are in no key; a file read by a path that is not the root's
+  (relative to the package, or upward from it) is seen only beneath the
+  package's directory; the test program holds the path of the checkout
+  it was built in, so two checkouts share no pass; a spec's subtests are
+  chosen with it, never apart; and no record is ever removed.
 - **The box is built one way** (`stack/box`): by `mise run build`, by the
   stack and by the gate, and tagged by what it holds. The stack and the
   tests each run the box built from their checkout, by that tag, never
@@ -478,7 +511,11 @@ the change that fixes it.
   rest of its life. Not held: that a file another user owns is removed
   (no test is another user), that two daemons starting at once keep
   what each other keeps, and that a directory refused is said in the
-  daemon's log. A
+  daemon's log. The gate keeps the passes of the build specs it records
+  (`gate chosen`) beneath the user's cache, `frontseat/specs` in
+  `os.UserCacheDir()` (`$XDG_CACHE_HOME`, else `~/.cache`, on Linux;
+  `~/Library/Caches` on macOS), the user's alone, one file for each key
+  of a pass, shared by every checkout. A
   workspace's sandbox has no such root: what is kept there is beneath
   `/var/lib/frontseat`, each at one path whatever any program is told
   (`core/ports`): the sandbox's one lock (`Lock`), which its supervisor
@@ -1498,8 +1535,10 @@ the change that fixes it.
 
 ## Done means
 
-- `mise run check` passes, and `mise run test` with the local stack up; say
-  so where one could not be run, and why.
+- `mise run check` passes, and `mise run test` with the local stack up,
+  which runs every build spec whose key has no recorded pass and says
+  how many it did not run; `mise run test:all` runs every one of them.
+  Say so where one could not be run, and why.
 - The use case has a spec, seen failing before the code, with its control.
 - What a change costs is measured; code on a path every build takes has a
   budget of time and allocations, held by `mise run check`: its
@@ -1521,7 +1560,8 @@ mise run ready            # whether the local stack can be started from this che
 mise start                # build, then bring the local stack up from this checkout, on its own box (never `mise up`)
 mise stop                 # bring the local stack down, whichever checkout started it
 mise run check            # what must always pass; needs no stack
-mise run test             # every package whose tests can ask for the local stack, against it; check runs the rest
+mise run test             # every package whose tests can ask for the local stack, against it, but the build specs that passed with the same key; check runs the rest
+mise run test:all         # the same, every build spec among them
 mise run go:test -- ARGS  # go test with ARGS, over the wasm modules of this checkout, against the local stack
 mise run protos           # lint the contracts and regenerate their Go and Rust
 mise run bench            # measure what is budgeted

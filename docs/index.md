@@ -68,6 +68,7 @@ frontseat test               # run its tests on the grid
 | `mise run build` | Builds Frontseat into `dist/`, and the box image |
 | `mise start`, `mise stop` | Starts the local stack from this checkout, and stops it |
 | `mise run check` | Everything that must pass and needs no containers |
-| `mise run test` | Every package whose tests can ask for the local stack, against it; `mise run check` runs the rest |
+| `mise run test` | Every package whose tests can ask for the local stack, against it, but the build specs that passed before with the same key; `mise run check` runs the rest |
+| `mise run test:all` | The same, every build spec among them |
 | `mise run go:test -- ARGS` | Chosen Go tests, with the plugins they load built first |
 | `mise run docs` | Builds this site into `site/` |

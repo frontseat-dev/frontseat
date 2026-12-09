@@ -13,6 +13,8 @@
 //	gate test -needs-stack ...         go test, of those, only the packages whose tests can ask for the stack
 //	gate budget                         the budgets (TestBudget…), without the race detector
 //	gate bench                          the benchmarks of the packages that hold a budget
+//	gate chosen -only DIR... [-- go test flags]
+//	                                    as test against the stack, but only the specs whose key has no recorded pass (chosen.go)
 //	gate go-test [go test arguments]    go test as it is given
 //
 // What runs tests is told the wasm modules prepared for it from this
@@ -86,19 +88,24 @@ func main() {
 // gate does what a gate is told, making ready and running by the
 // programs themselves.
 func gate(arguments []string) int {
-	return means{modules: prepared, box: boxed, run: run}.gate(arguments)
+	return means{modules: prepared, box: boxed, run: run, runIn: runIn, stackIs: stackImage, records: recorded}.gate(arguments)
 }
 
 // means is how a gate makes ready what the tests are given and runs
 // what it runs: modules prepares the wasm modules (prepared), box the
 // box, its confiner and the stack's image (boxed), and run runs a
-// program (run). A test of how a gate reads its command and what it
-// tells the tests gives it others, and one test makes ready as a gate
+// program (run); runIn runs one in a directory, printing where it is
+// told, stackIs says what the stack is (stackImage), and records where
+// passes are recorded (recorded), for gate chosen. A test of how a gate
+// reads its command and what it tells the tests gives it others, and one test makes ready as a gate
 // does (TestAGateAgainstTheStackMakesReadyOnceWhatItsTestsAreGiven).
 type means struct {
 	modules func(root, given string) (string, error)
 	box     func(root, artifacts string) ([]string, error)
 	run     func(root string, environment []string, program string, arguments ...string) int
+	runIn   func(dir string, environment []string, out io.Writer, program string, arguments ...string) int
+	stackIs func(context.Context) (string, error)
+	records func() (string, error)
 }
 
 func (by means) gate(arguments []string) int {
@@ -150,6 +157,19 @@ func (by means) gate(arguments []string) int {
 			return by.run(root, environment(os.Environ(), required, append([]string{artifacts, source(root)}, boxes...)...), "go", arguments...)
 		}
 		return by.run(root, environment(os.Environ(), none, artifacts, source(root)), "go", arguments...)
+	case "chosen":
+		selected, err := selection(root, dirs, nil, command.Only)
+		if err != nil {
+			return failed(err)
+		}
+		if err := stackAnswers(context.Background(), box.Answers, theStack()); err != nil {
+			return failed(err)
+		}
+		told, err := by.readied(root, command.Modules)
+		if err != nil {
+			return failed(err)
+		}
+		return by.chosen(root, selected, command.Go, told)
 	case "budget", "bench":
 		held, err := budgeted(root, dirs)
 		if err != nil {
@@ -178,17 +198,27 @@ func (by means) gate(arguments []string) int {
 		timed := testbudget.Variable + "=" + testbudget.Timed
 		return by.run(root, environment(os.Environ(), unsaid, artifacts, timed, source(root)), "go", append(arguments, held...)...)
 	case "go-test":
-		artifacts, err := by.modules(root, command.Modules)
+		told, err := by.readied(root, command.Modules)
 		if err != nil {
 			return failed(err)
 		}
-		boxes, err := by.box(root, artifacts)
-		if err != nil {
-			return failed(err)
-		}
-		return by.run(root, environment(os.Environ(), required, append([]string{artifacts, source(root)}, boxes...)...), "go", append([]string{"test"}, command.Go...)...)
+		return by.run(root, told, "go", append([]string{"test"}, command.Go...)...)
 	}
 	return failed(fmt.Errorf("gate does not %s", command.Verb))
+}
+
+// readied makes ready what tests against the stack are given, the wasm
+// modules and the box, and returns the environment that tells them.
+func (by means) readied(root, modules string) ([]string, error) {
+	artifacts, err := by.modules(root, modules)
+	if err != nil {
+		return nil, err
+	}
+	boxes, err := by.box(root, artifacts)
+	if err != nil {
+		return nil, err
+	}
+	return environment(os.Environ(), required, append([]string{artifacts, source(root)}, boxes...)...), nil
 }
 
 // service is a service of the local stack a gate asks before it runs
@@ -578,18 +608,5 @@ var said, complained io.Writer = os.Stdout, os.Stderr
 // run runs a program in the root with the environment given, and
 // returns its exit status.
 func run(root string, environment []string, program string, arguments ...string) int {
-	command := exec.Command(program, arguments...)
-	command.Dir = root
-	command.Env = environment
-	command.Stdin, command.Stdout, command.Stderr = os.Stdin, said, complained
-	err := command.Run()
-	var exit *exec.ExitError
-	switch {
-	case err == nil:
-		return 0
-	case errors.As(err, &exit) && exit.ExitCode() > 0:
-		return exit.ExitCode()
-	default:
-		return failed(fmt.Errorf("%s %s: %w", program, strings.Join(arguments, " "), err))
-	}
+	return runIn(root, environment, said, program, arguments...)
 }

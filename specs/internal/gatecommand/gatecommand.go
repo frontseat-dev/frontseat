@@ -14,7 +14,7 @@ import (
 )
 
 // Usage is how the gate is asked.
-const Usage = "usage: gate fmt | vet | generated | test [-no-stack | -needs-stack] [-modules DIR] [-except DIR... | -only DIR...] [-- go test flags] | budget | bench | go-test [-modules DIR] [go test arguments]"
+const Usage = "usage: gate fmt | vet | generated | test [-no-stack | -needs-stack] [-modules DIR] [-except DIR... | -only DIR...] [-- go test flags] | chosen [-modules DIR] -only DIR... [-- go test flags] | budget | bench | go-test [-modules DIR] [go test arguments]"
 
 // Command is what a command line asks of the gate.
 type Command struct {
@@ -35,8 +35,8 @@ type Command struct {
 	// another; Only those whose packages alone it runs. Each is clean, with
 	// slashes.
 	Except, Only []string
-	// Go is what the gate passes to go test after its verb: for test, what
-	// follows its own options; for go-test, everything.
+	// Go is what the gate passes to go test after its verb: for test and
+	// chosen, what follows its own options; for go-test, everything.
 	Go []string
 }
 
@@ -85,10 +85,7 @@ func Parse(arguments []string) (Command, error) {
 			command.Except = append(command.Except, filepath.ToSlash(filepath.Clean(dir)))
 			return nil
 		})
-		options.Func("only", "a directory beneath a module whose packages alone are run", func(dir string) error {
-			command.Only = append(command.Only, filepath.ToSlash(filepath.Clean(dir)))
-			return nil
-		})
+		only(options, &command)
 		if err := options.Parse(rest); err != nil {
 			return Command{}, fmt.Errorf("gate test: %w: %s", err, Usage)
 		}
@@ -99,10 +96,31 @@ func Parse(arguments []string) (Command, error) {
 			return Command{}, errors.New("gate test: -needs-stack runs what asks for the stack, and -no-stack says there is none: give one")
 		}
 		command.Go = options.Args()
+	case "chosen":
+		options := flag.NewFlagSet("gate chosen", flag.ContinueOnError)
+		options.SetOutput(io.Discard)
+		modules(options, &command)
+		only(options, &command)
+		if err := options.Parse(rest); err != nil {
+			return Command{}, fmt.Errorf("gate chosen: %w: %s", err, Usage)
+		}
+		if len(command.Only) == 0 {
+			return Command{}, fmt.Errorf("gate chosen: -only names no directory: %s", Usage)
+		}
+		command.Go = options.Args()
 	default:
 		return Command{}, fmt.Errorf("gate does not %s: %s", command.Verb, Usage)
 	}
 	return command, nil
+}
+
+// only reads each -only into the command: a directory beneath a module
+// whose packages alone are run, clean, with slashes.
+func only(options *flag.FlagSet, command *Command) {
+	options.Func("only", "a directory beneath a module whose packages alone are run", func(dir string) error {
+		command.Only = append(command.Only, filepath.ToSlash(filepath.Clean(dir)))
+		return nil
+	})
 }
 
 // modules reads -modules into the command, refusing one that names no
