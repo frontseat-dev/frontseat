@@ -30,11 +30,14 @@ const asked = `{{.ImportPath}}{{"\t"}}{{.Dir}}{{"\t"}}{{join .Deps " "}}`
 
 // Of returns, of the packages the patterns name from the root as go test
 // takes them, each whose tests can ask for the stack, as go test takes
-// it ("./dir"), in order. That none can is a mistake that says so:
-// go test given no package tests the directory it is run in.
-func Of(root string, patterns []string) ([]string, error) {
+// it ("./dir"), in order. The go command is asked in the environment
+// given, which is the one the tests are then built in: what it lists
+// under other flags (GOFLAGS) is not what go test runs. That none can
+// is a mistake that says so: go test given no package tests the
+// directory it is run in.
+func Of(root string, environment, patterns []string) ([]string, error) {
 	list := exec.Command("go", append([]string{"list", "-test", "-f", asked}, patterns...)...)
-	list.Dir = root
+	list.Dir, list.Env = root, environment
 	printed, err := list.Output()
 	if err != nil {
 		var exit *exec.ExitError

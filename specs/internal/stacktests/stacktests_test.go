@@ -1,6 +1,7 @@
 package stacktests_test
 
 import (
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -41,7 +42,7 @@ func TestThePackagesOfThisRepositoryThatCanAskForTheStackAreFound(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := stacktests.Of(root, []string{"./grid/...", "./build/daemon/...", "./sdk/go/..."})
+	got, err := stacktests.Of(root, os.Environ(), []string{"./grid/...", "./build/daemon/...", "./sdk/go/..."})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +56,7 @@ func TestThePackagesOfThisRepositoryThatCanAskForTheStackAreFound(t *testing.T) 
 			t.Errorf("%s is among them, and its tests ask for no stack", each)
 		}
 	}
-	if got, err := stacktests.Of(root, []string{"./sdk/go/..."}); err == nil {
+	if got, err := stacktests.Of(root, os.Environ(), []string{"./sdk/go/..."}); err == nil {
 		t.Errorf("the Go SDK's packages, whose tests ask for no stack, were found to: %q", got)
 	}
 }
