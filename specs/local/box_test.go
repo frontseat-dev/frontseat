@@ -23,6 +23,7 @@ import (
 // control is the first plugin built again, which makes the very image
 // it made the first time.
 func TestABoxHoldsThePluginsItWasBuiltWithWhateverABuildBeforeItHeld(t *testing.T) {
+	places.Beside(t)
 	testrequired.Stack(t)
 	testbox.Runtime(t)
 	ctx := context.Background()

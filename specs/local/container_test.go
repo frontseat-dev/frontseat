@@ -18,6 +18,7 @@ import (
 	"github.com/frontseat-dev/frontseat/testsupport/testfiles"
 	"github.com/frontseat-dev/frontseat/testsupport/testforge"
 	"github.com/frontseat-dev/frontseat/testsupport/testrequired"
+	"github.com/frontseat-dev/frontseat/testsupport/testrun"
 )
 
 // The local stack boots as one container of this checkout's image,
@@ -25,6 +26,7 @@ import (
 // service up and staying up, Podman in the cgroup frontseat-stack init
 // gives frontseat, and the control plane answering its owner alone.
 func TestTheStackBootsAsOneContainer(t *testing.T) {
+	places.Beside(t)
 	testrequired.Stack(t)
 	own := testbox.Stack(t)
 	// What asks the control plane is the workers' own image, which holds
@@ -198,6 +200,7 @@ func ownerOf(t *testing.T, ctx context.Context, own string, answered func(token 
 // in its home: the workspace asked of it then is not ready, and the
 // stack says why, the key.
 func TestAStackMadeAnewOpensAWorkspaceAsItDidBefore(t *testing.T) {
+	places.Beside(t)
 	testrequired.Stack(t)
 	own := testbox.Stack(t)
 	plain := testbox.Plain(t)
@@ -339,3 +342,9 @@ func nameservers(resolv string) []string {
 // steady is how long, in seconds, a service has stayed up to be held
 // running, rather than restarted over and over by s6.
 const steady = 10
+
+// places bounds the specs to two beside each other: each starts a stack
+// of its own, one container and one volume named for the spec alone
+// (testbox.Stack), or builds a box of its own, and a stack is a grid, a
+// gateway and a Podman, beside the one this machine runs.
+var places = testrun.AtOnce(2)
