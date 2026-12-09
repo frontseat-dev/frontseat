@@ -1557,6 +1557,7 @@ mise run docs:serve       # serve the TechDocs site on http://localhost:8000
 | `core/refusal` | A refusal by name: its code, `ErrorInfo` reason and the domain of each service |
 | `core/poll` | Asking again at an interval until what is asked is done (`Until`), or so many times (`Tries`): the server's, the stack's and their test support's one loop of it |
 | `core/keyed` | A lock for each key, kept while anyone holds it or waits for it and let go of after (`Locks`): the control plane's making of a workspace by its name, and the build daemon's bringing of a tool's tree |
+| `core/lockfile` | A directory taken for one process by the lock of a file in it (`Try`), waited a moment for where it is held for an instant by what is no owner of it (`Take`): a build daemon's state directory and the directory of its builds |
 | `core/page` | A List cut into pages, by `page_size` and `page_token`, and every page of another's List gathered (`All`) |
 | `common/vcs`, `.../vcs/chosen` | What a workspace asks of a version control system, and the one that is used |
 | `common/record`, `common/record/manifest` | A workspace's repositories and entities as they are recorded, and the manifest in its directory (`.frontseat/workspace.yaml`) that what fills it writes and a build reads |

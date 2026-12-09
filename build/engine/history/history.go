@@ -15,11 +15,11 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"google.golang.org/protobuf/encoding/protodelim"
 
+	"github.com/frontseat-dev/frontseat/core/lockfile"
 	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
 )
 
@@ -115,12 +115,14 @@ func Open(dir string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("the builds' records: %w", err)
 	}
-	file, err := os.OpenFile(filepath.Join(dir, lockFile), os.O_CREATE|os.O_RDWR, 0o600)
+	// A directory another let go of a moment ago is waited for
+	// (lockfile.Take): a program started as it did holds the lock until
+	// it executes.
+	file, held, err := lockfile.Take(filepath.Join(dir, lockFile))
 	if err != nil {
 		return nil, fmt.Errorf("the builds' records: %w", err)
 	}
-	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		file.Close()
+	if held {
 		return nil, fmt.Errorf("the directory %s is where another daemon keeps its builds: a directory is one daemon's at a time", dir)
 	}
 	printed, err := openPrinted(dir)
