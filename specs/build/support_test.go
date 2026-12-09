@@ -162,13 +162,31 @@ type Source struct {
 	// elsewhere are the domains a spec has described in platform's
 	// catalog, not in services'.
 	elsewhere map[string]bool
+	// copiedTo is where a copy of another source's forge is found by
+	// whoever clones from it, its directory as a file URL; empty for a
+	// forge of its own.
+	copiedTo string
+}
+
+// Repository returns the URL of one of the source's repositories: its
+// forge's, or its copy's.
+func (s *Source) Repository(name string) string {
+	if s.copiedTo != "" {
+		return s.copiedTo + "/" + name
+	}
+	return s.Forge.Repository(name)
 }
 
 // changedSource returns source of a spec's own, to change before a
 // workspace is made from it.
 func (spec *scenario) changedSource() *Source {
 	spec.Helper()
-	return &Source{scenario: spec, Forge: testforge.Make(spec.TB), plugins: map[string]map[string][]string{}, releaseSays: map[string][]string{}, required: map[string][]string{}, joined: map[string]string{}, domainOf: map[string]string{}, subdomainOf: map[string]string{}, elsewhere: map[string]bool{}}
+	return spec.changedSourceAt(testforge.Make(spec.TB))
+}
+
+// changedSourceAt is changedSource, of a forge made already.
+func (spec *scenario) changedSourceAt(forge testforge.Forge) *Source {
+	return &Source{scenario: spec, Forge: forge, plugins: map[string]map[string][]string{}, releaseSays: map[string][]string{}, required: map[string][]string{}, joined: map[string]string{}, domainOf: map[string]string{}, subdomainOf: map[string]string{}, elsewhere: map[string]bool{}}
 }
 
 // says has a file of one of the source's repositories hold the content,
@@ -2007,9 +2025,56 @@ func (spec *scenario) helmWorkspace() *Workspace {
 // the domain retail; storefront is in none. greet is in no system, and
 // nor is log, in platform. Nothing says how anything is released until a
 // spec has it say so.
+//
+// It is made once, beside the company's, and each spec is given a copy
+// of it: its repositories and their history byte for byte, as if the spec
+// had made it, without running git for each file it holds.
 func (spec *scenario) releasable() *Source {
 	spec.Helper()
-	s := spec.changedSource()
+	releasableMu.Lock()
+	defer releasableMu.Unlock()
+	if releasableMade.Dir == "" {
+		// Each attempt in a directory of its own, published only once it
+		// is whole: a spec that fails making it leaves the next a fresh
+		// start. What is kept is data alone, and no spec's handle.
+		dir, err := os.MkdirTemp(suiteDirectory, "releasable-")
+		spec.Expect(err).NotTo(HaveOccurred())
+		made := spec.changedSourceAt(testforge.MakeAt(spec.TB, dir, "file://"+dir))
+		made.makeReleasable()
+		releasableMade, releasablePlugins, releasableSays = made.Forge, made.plugins, made.releaseSays
+	}
+	dir := spec.TB.TempDir()
+	spec.Expect(os.CopyFS(dir, os.DirFS(releasableMade.Dir))).To(Succeed())
+	copied := spec.changedSourceAt(releasableMade)
+	copied.Dir, copied.copiedTo = dir, "file://"+dir
+	copied.Remote = copied.Repository("services")
+	for repository, plugins := range releasablePlugins {
+		copied.plugins[repository] = map[string][]string{}
+		for plugin, lines := range plugins {
+			copied.plugins[repository][plugin] = slices.Clone(lines)
+		}
+	}
+	for entity, lines := range releasableSays {
+		copied.releaseSays[entity] = slices.Clone(lines)
+	}
+	return copied
+}
+
+// releasableMade is the forge releasable makes, which every spec that
+// releases is given a copy of, and what its source said of it to make it:
+// the plugins each repository lists, and how each entity is released.
+// Making it changes nothing else a Source keeps. Its directory is empty
+// until one has been made whole.
+var (
+	releasableMu      sync.Mutex
+	releasableMade    testforge.Forge
+	releasablePlugins map[string]map[string][]string
+	releasableSays    map[string][]string
+)
+
+// makeReleasable has a source of a spec's own say what releasable says.
+func (s *Source) makeReleasable() {
+	s.scenario.Helper()
 	for _, repository := range []string{"services", "platform"} {
 		s.lists(repository, "backstage").lists(repository, "release")
 	}
@@ -2021,7 +2086,6 @@ func (spec *scenario) releasable() *Source {
 		s.releases(component)
 	}
 	s.groupsSay()
-	return s
 }
 
 // syncedRetail is the source made to release, where the domain retail
