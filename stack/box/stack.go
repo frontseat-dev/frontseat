@@ -92,16 +92,16 @@ func (s Stack) Run(ctx context.Context) (string, error) {
 		return "", err
 	}
 	// The box is named by a tag, which says nothing of what it is on
-	// now: the image is made of the box that tag names, by its id, and
-	// is no image of this build where the tag names another by its end.
+	// by the time the runtime builds: the image is made of the box that
+	// tag names now, by its id, and is built on that very image (BASE).
 	box, err := s.boxed(ctx)
 	if err != nil {
 		return "", err
 	}
-	tag, err := image{
+	return image{
 		on:         s.Box,
 		platform:   "linux/" + goarch,
-		bases:      []string{box},
+		from:       map[string]string{"BASE": box},
 		tools:      s.tools,
 		repository: StackRepository,
 		what:       "the stack's image",
@@ -116,13 +116,6 @@ func (s Stack) Run(ctx context.Context) (string, error) {
 		within: 20 * time.Minute,
 		say:    say,
 	}.build(ctx)
-	if err != nil {
-		return "", err
-	}
-	if after, err := s.boxed(ctx); err != nil || after != box {
-		return "", fmt.Errorf("the box %s was given another image while the stack's image was built on it: build it again", s.Box)
-	}
-	return tag, nil
 }
 
 // boxed is the id of the image the box's name is on now.

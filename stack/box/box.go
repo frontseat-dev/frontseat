@@ -18,6 +18,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -149,11 +150,15 @@ type image struct {
 	laid, dir string
 	// arguments are its build arguments, each NAME=value.
 	arguments []string
-	// platform is the system and architecture it is built for, and
-	// bases the id of each image it is built on that its arguments name
-	// by a tag, which may be moved, and not by a digest.
+	// platform is the system and architecture it is built for, which
+	// the runtime is told.
 	platform string
-	bases    []string
+	// from is each image it is built on that the file it is built by
+	// takes by a build argument: the argument's name, and the image's
+	// id. The runtime is told, as that argument, a name of this build's
+	// own given to the image of that id, so that it is built on the
+	// image its record is of, whatever a tag names by then.
+	from map[string]string
 	// also is a tag it is given beside its tag of its content; empty, none.
 	also string
 	// within is how long the runtime is given to build it: a runtime that
@@ -166,12 +171,15 @@ type image struct {
 // Made is what the tag begins with by which a build records what it
 // made: <repository>:of-<the first forty hex digits of what the image
 // was made of>-<the sixty-four of the id of the image made>, given the
-// image after its build has ended and its tag of its content is on it.
-// What an image was made of is a digest of its context, of the file it
-// is built by, of how the runtime was told to build it, its build
-// arguments and the platform among it, and of the id of each image it
-// is built on that is named by a tag; an image named by a digest is in
-// the file or the arguments. The record is a name, and no part of the
+// image last, after its build has ended and its tag of its content is
+// on it. What an image was made of is a digest of its context, of the
+// very bytes of the file it is built by and of the file beside that
+// which says what of the context the runtime leaves out, there or not
+// (<file>.dockerignore; one in the context is in the context), of how
+// the runtime was told to build it, its build arguments and its
+// platform among it, and of the id of each image it is built on that
+// is given by a build argument; an image named by a digest is in the
+// file or the arguments. The record is a name, and no part of the
 // image: an image built on this one, or made from a container of it,
 // does not carry it, as it would a label.
 //
@@ -179,7 +187,14 @@ type image struct {
 // runs the runtime's command can write such a name on any image, with
 // that image's own id in it, and it is then taken for what a build
 // made; a name moved to another image is not, since the id in it is
-// no longer the image's.
+// no longer the image's. What an image is made of says what it was
+// built by and of what of this machine, and not everything a build
+// resolved: the stack's image installs Wolfi's packages, each named at
+// its version, and what those depend on is resolved when it is built,
+// so that an image recorded is taken where a build made now, of the
+// same, would hold other packages. Nor does it say which builder built
+// it: the runtime's version, its builder and the builder's own
+// settings are no part of it.
 const Made = "of-"
 
 // record is the name by which a build records that the image of an id
@@ -228,24 +243,52 @@ func (i image) build(ctx context.Context) (string, error) {
 		return "", err
 	}
 	i.laid = named
+	// The file it is built by is read once, and the runtime builds by
+	// those very bytes, beside the context in this build's own
+	// directory: what is recorded is of the file that was built by,
+	// whatever the checkout's becomes meanwhile. So with the file beside
+	// it that says what of the context is left out, which the runtime
+	// looks for by the file's name.
+	file := filepath.Join(i.dir, "Dockerfile")
+	dockerfile, err := os.ReadFile(i.dockerfile)
+	if err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(file, dockerfile, 0o644); err != nil {
+		return "", err
+	}
+	ignore, err := os.ReadFile(i.dockerfile + ".dockerignore")
+	ignores := err == nil
+	if ignores {
+		err = os.WriteFile(file+".dockerignore", ignore, 0o644)
+	} else if errors.Is(err, os.ErrNotExist) {
+		err = nil
+	}
+	if err != nil {
+		return "", err
+	}
 	// How the runtime is told to build it, whichever build it is.
 	told := []string{"build",
 		"--pull=false",
 		// No account of the build is attached: it would say when, and
 		// make each build an image of its own.
 		"--provenance=false",
+		// The platform is said, so that what is recorded and what is
+		// built are of one, whatever the runtime or its environment
+		// would choose.
+		"--platform", i.platform,
 	}
 	for _, argument := range i.arguments {
 		told = append(told, "--build-arg", argument)
 	}
 	moment := "SOURCE_DATE_EPOCH=" + strconv.FormatInt(built.Unix(), 10)
-	// The platform a build is for where its file names none is the
-	// runtime's, or the one the environment names.
-	platform := "DOCKER_DEFAULT_PLATFORM=" + os.Getenv("DOCKER_DEFAULT_PLATFORM")
-	of, err := i.madeOf(slices.Concat(told, []string{moment, platform, i.platform}, i.bases))
-	if err != nil {
-		return "", err
+	on := slices.Sorted(maps.Keys(i.from))
+	digest := sha256.New()
+	fmt.Fprintf(digest, "%s\n%d\n%s\n%t %d\n%s\n%q %q\n", filepath.Base(i.laid), len(dockerfile), dockerfile, ignores, len(ignore), ignore, told, moment)
+	for _, argument := range on {
+		fmt.Fprintf(digest, "%q %q\n", argument, i.from[argument])
 	}
+	of := hex.EncodeToString(digest.Sum(nil))
 	if tag, there := i.there(deadline, of); there {
 		i.say("%s is there already, made of the same: %s", i.what, tag)
 		return tag, nil
@@ -257,9 +300,22 @@ func (i image) build(ctx context.Context) (string, error) {
 	// is built under a name no other build gives, which holds it until
 	// then, and which is taken off after.
 	made := filepath.Join(i.dir, "image")
-	building := fmt.Sprintf("%s:building-%d-%d", i.repository, os.Getpid(), time.Now().UnixNano())
+	own := fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano())
+	building := i.repository + ":building-" + own
+	// Each image it is built on is given a name of this build's own, by
+	// its id, which the runtime is told and which goes with the build.
+	for at, argument := range on {
+		name := fmt.Sprintf("%s:on-%s-%d", i.repository, own, at)
+		if err := i.tagged(deadline, i.from[argument], name); err != nil {
+			return "", err
+		}
+		defer func() {
+			_, _ = i.tools.run(exec.CommandContext(context.WithoutCancel(ctx), "docker", "image", "rm", name))
+		}()
+		told = append(told, "--build-arg", argument+"="+name)
+	}
 	arguments := append(told,
-		"--file", i.dockerfile,
+		"--file", file,
 		"--iidfile", made,
 		"--tag", building,
 	)
@@ -308,19 +364,6 @@ func (i image) tagged(ctx context.Context, held string, names ...string) error {
 		}
 	}
 	return nil
-}
-
-// madeOf is what the image is made of, as Made says it: a digest of its
-// context's name, which is one of what the context holds, of the file
-// it is built by and of what else it is told.
-func (i image) madeOf(told []string) (string, error) {
-	dockerfile, err := os.ReadFile(i.dockerfile)
-	if err != nil {
-		return "", err
-	}
-	digest := sha256.New()
-	fmt.Fprintf(digest, "%s\n%d\n%s\n%q\n", filepath.Base(i.laid), len(dockerfile), dockerfile, told)
-	return hex.EncodeToString(digest.Sum(nil)), nil
 }
 
 // there is the tag of an image a build recorded that it made of the

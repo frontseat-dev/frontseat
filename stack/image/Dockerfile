@@ -11,6 +11,9 @@
 
 ARG TARGETARCH
 ARG BOX
+# The image the box is, where what builds this names it otherwise than
+# by the box's tag: by a name of its own for the very image (stack/box).
+ARG BASE=${BOX}
 ARG WOLFI=cgr.dev/chainguard/wolfi-base@sha256:e9b8c3739e5fb5fc778843a2ce74f8620588c9ddc9c44918cead527abcb0b628
 
 FROM quay.io/ai-openshell/gateway:0.1.10@sha256:9ee945079d1f9b784d59232ba38e133b9b2797b821dc5cadb4abfccb51902f1d AS gateway
@@ -92,7 +95,7 @@ RUN tar -xzf /portal/packages/backend/dist/skeleton.tar.gz \
       find "$module/build" -depth -type d -empty -delete; \
     done
 
-FROM ${BOX} AS box
+FROM ${BASE} AS box
 
 FROM ${WOLFI}
 # Every package at the version it resolved to when it was last chosen, so
