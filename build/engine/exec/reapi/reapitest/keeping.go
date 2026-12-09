@@ -2,6 +2,7 @@ package reapitest
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -13,9 +14,11 @@ import (
 	repb "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
 	bspb "google.golang.org/genproto/googleapis/bytestream"
 	oppb "google.golang.org/genproto/googleapis/longrunning"
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -44,6 +47,12 @@ type Keeping struct {
 	// past its time (DEADLINE_EXCEEDED), saying how the run went all the
 	// same, as Buildbarn does.
 	Failing bool
+	// Checking, where set before it serves, has it refuse an action whose
+	// input root names what its storage does not hold, in the call
+	// itself, before any operation: FailedPrecondition, with a
+	// violation of the type MISSING for each, as the Remote Execution
+	// API has a grid say so.
+	Checking bool
 	// Attached, where set before it serves, is put among the auxiliary
 	// metadata of every result of an action it runs, as an observing
 	// worker attaches the reference of its record.
@@ -99,6 +108,19 @@ func (k *Keeping) Execute(request *repb.ExecuteRequest, stream repb.Execution_Ex
 	k.mu.Lock()
 	k.executed = append(k.executed, request)
 	k.mu.Unlock()
+	if k.Checking {
+		if lacking := k.lacking(request.GetActionDigest()); len(lacking) > 0 {
+			failure := &errdetails.PreconditionFailure{}
+			for _, each := range lacking {
+				failure.Violations = append(failure.Violations, &errdetails.PreconditionFailure_Violation{Type: "MISSING", Subject: fmt.Sprintf("blobs/%s/%d", each.GetHash(), each.GetSizeBytes())})
+			}
+			said, err := status.New(codes.FailedPrecondition, "the action's inputs are not all held").WithDetails(failure)
+			if err != nil {
+				return err
+			}
+			return said.Err()
+		}
+	}
 	if k.Unworked {
 		return status.Errorf(codes.FailedPrecondition, "No workers exist for instance name prefix %q platform {}", request.GetInstanceName())
 	}
@@ -112,6 +134,46 @@ func (k *Keeping) Execute(request *repb.ExecuteRequest, stream repb.Execution_Ex
 		return err
 	}
 	return stream.Send(&oppb.Operation{Name: "ran", Done: true, Result: &oppb.Operation_Response{Response: response}})
+}
+
+// lacking is what an action's input root names that the storage does
+// not hold: the action, its command, the root and each directory and
+// file beneath it, as far as it can be read.
+func (k *Keeping) lacking(action *repb.Digest) []*repb.Digest {
+	var lacking []*repb.Digest
+	held := func(file *repb.Digest) ([]byte, bool) {
+		if code, unread := k.read(file.GetHash()); unread && code == codes.NotFound {
+			lacking = append(lacking, file)
+			return nil, false
+		}
+		blob, there := k.storage.Get(digest.Digest{Hash: file.GetHash(), Size: file.GetSizeBytes()})
+		if !there && file.GetSizeBytes() != 0 {
+			lacking = append(lacking, file)
+		}
+		return blob, there
+	}
+	blob, there := held(action)
+	read := &repb.Action{}
+	if !there || proto.Unmarshal(blob, read) != nil {
+		return lacking
+	}
+	held(read.GetCommandDigest())
+	var walk func(*repb.Digest)
+	walk = func(at *repb.Digest) {
+		blob, there := held(at)
+		directory := &repb.Directory{}
+		if !there || proto.Unmarshal(blob, directory) != nil {
+			return
+		}
+		for _, file := range directory.GetFiles() {
+			held(file.GetDigest())
+		}
+		for _, beneath := range directory.GetDirectories() {
+			walk(beneath.GetDigest())
+		}
+	}
+	walk(read.GetInputRootDigest())
+	return lacking
 }
 
 // Refuse has the grid's cache answer every question of an instance with

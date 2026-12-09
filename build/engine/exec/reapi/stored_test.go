@@ -91,3 +91,29 @@ func TestATreeTheGridLetGoOfIsSentAgain(t *testing.T) {
 		t.Errorf("the tool brought holds %q, %v; want %q", got, err, "a tool")
 	}
 }
+
+// An action handed a tree the daemon saw the grid hold, a directory of
+// which the grid let go of since, is refused by a grid that says so in
+// the call itself, before any operation: that is the grid letting
+// something go (exec.ErrNotKept), and the tree, answered again, is
+// stored again, and the action runs. The control is an action handed
+// the tree while the grid holds it all, which runs.
+func TestAnActionTheGridRefusesInTheCallForWhatItLetGoOfFindsItGone(t *testing.T) {
+	grid := &reapitest.Keeping{Checking: true}
+	daemon := served(t, grid)("frontseat/p")
+	install, _, beneath := keptATool(t, grid, daemon)
+	tool := executed(t, daemon, install).Outputs["tool"]
+	using := func(what string) exec.Action {
+		return exec.Action{Label: "//test:" + what, Root: t.TempDir(), Inputs: []string{"."}, Held: map[string]exec.Held{"tool": tool}, Arguments: []string{what}}
+	}
+	executed(t, daemon, using("control"))
+
+	grid.LetGo(beneath)
+	if _, err := daemon.Execute(t.Context(), using("use")); !errors.Is(err, exec.ErrNotKept) {
+		t.Fatalf("an action handed a directory the grid let go of, refused in the call: %v; want it not kept", err)
+	}
+	if again := executed(t, daemon, install); again.Outputs["tool"] != tool {
+		t.Fatalf("answered again, the tool is %v, want %v", again.Outputs["tool"], tool)
+	}
+	executed(t, daemon, using("use"))
+}

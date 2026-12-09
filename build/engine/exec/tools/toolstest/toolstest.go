@@ -9,7 +9,11 @@ package toolstest
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"os"
 	"path"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -173,5 +177,100 @@ func (u *Unwinding) KeepsBack(t testing.TB, what string, returned <-chan struct{
 	}
 	if !u.ended.Load() {
 		t.Errorf("%s returned, and what it had the grid do had not stopped", what)
+	}
+}
+
+// Here is the platform of the workers as the daemon's own, so that what
+// they install runs where the daemon is (tools.RunsHere).
+func Here() map[string]string {
+	isa := map[string]string{"arm64": "aarch64", "amd64": "x86-64"}[runtime.GOARCH]
+	if isa == "" {
+		isa = runtime.GOARCH
+	}
+	return map[string]string{"OSFamily": runtime.GOOS, "ISA": isa}
+}
+
+// Pins are a repository's mise.toml and mise.lock, by their paths
+// beneath dir, pinning a tool of that name for a platform, as mise names
+// one (tools.DaemonPlatform), by a checksum no grid that runs nothing
+// reads.
+func Pins(dir, tool, platform string) map[string]string {
+	return map[string]string{
+		path.Join(dir, "mise.toml"): "[tools]\n" + tool + " = \"1.0.0\"\n",
+		path.Join(dir, "mise.lock"): "[[tools." + tool + "]]\nversion = \"1.0.0\"\nbackend = \"aqua:example/" + tool + "\"\n\"platforms." + platform + "\" = { checksum = \"sha256:" + strings.Repeat("0", 64) + "\" }\n",
+	}
+}
+
+// Letting is a grid that runs nothing and installs tools, and brings a
+// tool's tree where the daemon is as a program of its tool's name that
+// writes "ran" to the file it is given. Told it let its tools go
+// (LetGo), it brings none, saying so (exec.ErrNotKept), and holds them
+// again only once it has said so and installs them again, as the grid's
+// executor stores a tree again only once it found the grid let it go.
+type Letting struct {
+	Configured
+	// Tool is the tool's name, the program its tree holds.
+	Tool string
+
+	gone, found bool
+	installs    int
+}
+
+// LetGo has the grid let go of every tool it installed.
+func (l *Letting) LetGo() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.gone = true
+}
+
+// Installs is how many times a tool was installed.
+func (l *Letting) Installs() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.installs
+}
+
+// Execute implements exec.Executor.
+func (l *Letting) Execute(ctx context.Context, action exec.Action) (exec.Result, error) {
+	if Installs(action) {
+		l.mu.Lock()
+		l.installs++
+		if l.found {
+			l.gone, l.found = false, false
+		}
+		l.mu.Unlock()
+	}
+	return l.Configured.Execute(ctx, action)
+}
+
+// Materialize implements exec.Materializing.
+func (l *Letting) Materialize(_ context.Context, held exec.Held, into string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.gone {
+		l.found = true
+		return fmt.Errorf("%s: %w", held.Digest.Hash, exec.ErrNotKept)
+	}
+	if err := os.MkdirAll(filepath.Join(into, "bin"), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(into, "bin", l.Tool), []byte("#!/bin/sh\necho ran > \"$1\"\n"), 0o755)
+}
+
+// installer is what asks a grid for a tool (tools.Provisioner).
+type installer interface {
+	Installed(ctx context.Context, root string, files exec.Files, repository, tool string) (exec.Digest, string, error)
+}
+
+// Asked has a provisioner ask for the tool of a repository at the top of
+// root, as an earlier build did, and, where let, the grid let it go
+// since.
+func (l *Letting) Asked(t testing.TB, p installer, root string, files exec.Files, let bool) {
+	t.Helper()
+	if _, _, err := p.Installed(t.Context(), root, files, ".", l.Tool); err != nil {
+		t.Fatal(err)
+	}
+	if let {
+		l.LetGo()
 	}
 }

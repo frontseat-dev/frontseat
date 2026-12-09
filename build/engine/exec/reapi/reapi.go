@@ -649,6 +649,12 @@ func (g *Grid) run(ctx context.Context, label string, action digest.Digest, fres
 		SkipCacheLookup: fresh,
 	})
 	if err != nil {
+		// A grid may say in the call itself, before any operation, that it
+		// no longer holds something the action was handed, as it may in
+		// the operation's answer: the run starts over (exec.ErrNotKept).
+		if said, is := status.FromError(err); is && gone(said) {
+			return nil, false, fmt.Errorf("reapi: %s: %s: %w", label, said.Message(), exec.ErrNotKept)
+		}
 		// A scheduler with no worker for the action's platform refuses
 		// the call itself, before any operation, as a precondition that
 		// failed and names nothing missing: Buildbarn's in-memory build

@@ -11,6 +11,7 @@ package publish
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -38,8 +39,9 @@ const Checksums = "checksums.txt"
 type Runner struct {
 	// Grid brings a tool's tree, and an artifact, here.
 	Grid execport.Materializing
-	// Tools is the provisioner its tools are asked of.
-	Tools *tools.Provisioner
+	// Tools is where its tools are asked of: one provisioner for the
+	// release, renewed where a publish finds the grid let a tool go.
+	Tools *tools.Shared
 	// Kept is the directory its work is kept in while it runs, and tool
 	// trees for as long as the daemon does.
 	Kept string
@@ -169,11 +171,22 @@ func (r Runner) Run(ctx context.Context, snapshot *source.Snapshot, action plan.
 	}
 	filled := pluginhost.FillPublish(action.Declared, of.Version, pluginhost.Published{Artifacts: files, Notes: notes, Remote: of.Remote, Prerelease: of.Prerelease})
 	command := filled.GetCommand()
-	env, program, err := here.Runner{Grid: r.Grid, Tools: r.Tools, Kept: r.Kept}.Ready(ctx, snapshot, here.Asked{
+	asked := here.Asked{
 		What: what, Label: action.Label.String(), Repository: snapshot.Paths[action.Repository], Tools: action.Declared.GetTools(),
 		Variables: command.GetEnvironment(), Command: command, Given: action.Environment,
 		Root: root, Scratch: work,
-	})
+	}
+	held := r.Tools.Current()
+	env, program, err := here.Runner{Grid: r.Grid, Tools: held, Kept: r.Kept}.Ready(ctx, snapshot, asked)
+	// A tool the grid let go of since it was asked where it is is asked
+	// again, once, as a run starts over (run.Runner.Run): the grid makes
+	// again what it let go. Its tags are pushed already, and a publish
+	// that fails for it is not finished by making the release again.
+	// It is made ready again in scratch of its own.
+	if errors.Is(err, execport.ErrNotKept) {
+		asked.Scratch = filepath.Join(work, "again")
+		env, program, err = here.Runner{Grid: r.Grid, Tools: r.Tools.Renew(held), Kept: r.Kept}.Ready(ctx, snapshot, asked)
+	}
 	if err != nil {
 		return err
 	}

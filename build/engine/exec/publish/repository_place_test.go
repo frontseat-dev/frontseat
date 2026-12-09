@@ -42,7 +42,7 @@ func TestAPublishOfARepositoryInAWorkspaceIsGivenWhatItsActionsAre(t *testing.T)
 			t.Fatal(err)
 		}
 		grid := &toolstest.Configured{Said: map[string]string{"CONF": "./conf"}}
-		if err := (publish.Runner{Tools: &tools.Provisioner{Executor: grid}, Kept: kept}).Run(t.Context(), snapshot, action, publish.Release{}); err != nil {
+		if err := (publish.Runner{Tools: &tools.Shared{Executor: grid}, Kept: kept}).Run(t.Context(), snapshot, action, publish.Release{}); err != nil {
 			t.Fatalf("in %s: %v", folder, err)
 		}
 		if len(grid.Asked()) != 1 {
