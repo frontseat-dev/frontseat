@@ -127,6 +127,12 @@ func TestFeaturePoliciesHaveAllowedAndForbiddenControls(t *testing.T) {
 		{"build/engine/exec/here/here.go", "core/keyed", true},
 		{"workspace/server/controlplane/controlplane.go", "core/keyed", true},
 		{"sandbox/service.go", "core/keyed", false},
+		// A directory is taken by its lock one way, the build daemon's
+		// state and its builds', and no other part takes one so.
+		{"build/daemon/life/life.go", "core/lockfile", true},
+		{"build/engine/history/history.go", "core/lockfile", true},
+		{"build/engine/pluginhost/host.go", "core/lockfile", false},
+		{"core/lockfile/lockfile.go", "build/engine/history", false},
 		// A daemon that is ending refuses a call by name, as the build
 		// service does, and pages nothing itself.
 		{"build/daemon/life/life.go", "core/refusal", true},

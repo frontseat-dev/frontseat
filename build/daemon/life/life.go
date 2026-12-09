@@ -21,13 +21,13 @@ import (
 	"path/filepath"
 	"regexp"
 	"sync"
-	"syscall"
 	"time"
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
 
 	"github.com/frontseat-dev/frontseat/core/httpserver"
+	"github.com/frontseat-dev/frontseat/core/lockfile"
 	"github.com/frontseat-dev/frontseat/core/refusal"
 )
 
@@ -172,11 +172,6 @@ type Taken struct {
 	lock  *os.File
 }
 
-// probed is how long a daemon waits for a directory's lock where it is
-// held: whoever asks whether a directory is held (Held, Living) holds
-// its lock for an instant, which is no daemon.
-const probed = 100 * time.Millisecond
-
 // Take takes a state directory for a daemon, making it, and refuses
 // where another daemon holds it. It is taken before anything else of the
 // daemon is made, and released after everything else of it has ended:
@@ -186,18 +181,16 @@ func Take(state string) (*Taken, error) {
 	if err := os.MkdirAll(state, 0o700); err != nil {
 		return nil, fmt.Errorf("the build daemon's state: %w", err)
 	}
-	for begun := time.Now(); ; time.Sleep(2 * time.Millisecond) {
-		lock, held, err := taken(state)
-		if err != nil {
-			return nil, err
-		}
-		if !held {
-			return &Taken{state: state, lock: lock}, nil
-		}
-		if time.Since(begun) > probed {
-			return nil, fmt.Errorf("another build daemon serves the directory %s is the state of: a directory has one at a time", state)
-		}
+	// Whoever asks whether a directory is held (Held, Living) holds its
+	// lock for an instant, which is no daemon, and is waited for.
+	lock, held, err := lockfile.Take(filepath.Join(state, lockFile))
+	if err != nil {
+		return nil, fmt.Errorf("the build daemon's state: %w", err)
 	}
+	if held {
+		return nil, fmt.Errorf("another build daemon serves the directory %s is the state of: a directory has one at a time", state)
+	}
+	return &Taken{state: state, lock: lock}, nil
 }
 
 // Release lets go of the directory.
@@ -267,15 +260,11 @@ func (t *Taken) Keep(ctx context.Context, l Life) error {
 // taken takes a state directory's lock for a daemon, and says whether
 // another holds it; held, no lock is returned.
 func taken(state string) (lock *os.File, held bool, err error) {
-	lock, err = os.OpenFile(filepath.Join(state, lockFile), os.O_CREATE|os.O_RDWR, 0o600)
+	lock, held, err = lockfile.Try(filepath.Join(state, lockFile))
 	if err != nil {
 		return nil, false, fmt.Errorf("the build daemon's state: %w", err)
 	}
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		_ = lock.Close()
-		return nil, true, nil
-	}
-	return lock, false, nil
+	return lock, held, nil
 }
 
 // Held says whether a daemon holds a state directory: one that is

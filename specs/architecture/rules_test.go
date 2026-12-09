@@ -137,6 +137,10 @@ var policies = []policy{
 	// it: one, for the control plane's making of a workspace by its name
 	// and the build daemon's bringing of a tool's tree.
 	{"core/keyed", []string{}},
+	// A directory taken for one process by the lock of a file in it,
+	// waited a moment for where a program being started holds it still:
+	// one, for a build daemon's state and the directory of its builds.
+	{"core/lockfile", []string{}},
 	// Whether what leads out of a sandbox is written plainly: one reader
 	// of a host, an origin, a path and a program, for the control plane
 	// and the gateway's driver.
@@ -167,7 +171,7 @@ var policies = []policy{
 	// The workspace's manifest, which what fills a directory writes and
 	// a build reads.
 	{"common/record/manifest", []string{"common/record/manifest", "common/record/records", "common/record", "sdk/go/entity", "testsupport/testfiles"}},
-	{"build/engine/history", []string{"sdk/go/api/**"}},
+	{"build/engine/history", []string{"sdk/go/api/**", "core/lockfile"}},
 	// The plugin contract's Go, generated for the daemon alone.
 	{"build/engine/pluginapi/**", []string{"sdk/go/api/**"}},
 	// What a worker's runner is told to start for a test, generated
@@ -289,7 +293,7 @@ var policies = []policy{
 	// It looks at what the daemon is made of before it reads it, by the
 	// engine's own look, for whoever waits for what a build read to
 	// change.
-	{"build/daemon/life", []string{"build/daemon/build", "build/daemon/settings", "build/engine/engine/source", "common/record/manifest", "common/vcs/chosen", "core/httpserver", "core/refusal", "core/telemetry"}},
+	{"build/daemon/life", []string{"build/daemon/build", "build/daemon/settings", "build/engine/engine/source", "common/record/manifest", "common/vcs/chosen", "core/httpserver", "core/lockfile", "core/refusal", "core/telemetry"}},
 
 	// The local stack's control plane: the control plane, told what the
 	// stack is by the stack's own package.
@@ -1213,7 +1217,7 @@ var clientShares = map[string]string{
 var clientBuilds = []string{
 	"build/daemon/life", "build/daemon/settings", "build/daemon/build", "build/daemon/directory", "build/engine",
 	"common/record", "common/runner", "common/vcs",
-	"core/httpserver", "core/image", "core/keyed", "core/page", "core/plain", "core/poll", "core/refusal",
+	"core/httpserver", "core/image", "core/keyed", "core/lockfile", "core/page", "core/plain", "core/poll", "core/refusal",
 }
 
 // notAClients says why a package the command line links is none it may
