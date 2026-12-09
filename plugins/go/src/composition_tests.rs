@@ -161,7 +161,7 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
                 .iter()
                 .map(|o| (o.path.as_str(), o.optional))
                 .collect::<Vec<_>>(),
-            [("~/built-with/", false)]
+            [("~/built-with/", false), ("~/built-with-workspace", false)]
         );
         let layers: Vec<&Action> = planned
             .iter()
@@ -179,7 +179,7 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
             assert_eq!(
                 layer.inputs,
                 [
-                    Input::output("list-dependencies"),
+                    Input::output("~/built-with/"),
                     Input::output("fetch/example.com/dep@v1.0.0")
                 ],
                 "{}",

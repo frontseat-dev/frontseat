@@ -135,6 +135,7 @@ impl Plugin for GoPlugin {
                 shipped: &planned.shipped,
                 embeds: &planned.embeds,
                 test_embeds: &listed.test_embeds,
+                handed: module.handed(&locked),
             },
         )?);
         actions.extend(programs(&planned.programs));

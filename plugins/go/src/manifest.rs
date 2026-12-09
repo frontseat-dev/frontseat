@@ -164,6 +164,20 @@ impl Module {
     pub(super) fn replaces(&self, path: &str) -> bool {
         self.replacements.iter().any(|(name, _, _)| name == path)
     }
+
+    /// Whether it requires a module that is the workspace's: one its
+    /// go.mod replaces with a directory, or one its go.sum does not lock,
+    /// which the go command could not fetch, and which the workspace
+    /// hands it where it holds it.
+    pub(super) fn handed(&self, locked: &Locked) -> bool {
+        self.requires.iter().any(|required| {
+            self.replaces(&required.path)
+                || !locked
+                    .entries
+                    .iter()
+                    .any(|entry| entry.path == required.path)
+        })
+    }
 }
 
 fn replacement_error(file: &str, line: i32, why: String) -> Error {

@@ -824,33 +824,38 @@ fn handed_its_compiler(printed: &str) -> std::collections::BTreeSet<String> {
 
 /// Each directory, beside the module staged, in which a go command told
 /// to print what it runs (`-x`) ran vet: a package of the standard
-/// library's or of a fetched module's that it analysed. The go command
-/// says where it runs a command where that is not where it ran the one
-/// before (`cd`); a vet it says nowhere for is said as `?`.
+/// library's or of a fetched module's that it analysed. A vet it says
+/// nowhere for is said as `?`.
 fn vetted_beside(printed: &str, module: &Path) -> std::collections::BTreeSet<String> {
     // The module where it is, wherever a link above it leads.
     let real = std::fs::canonicalize(module).unwrap();
     let within = |directory: &str| {
         Path::new(directory).starts_with(module) || Path::new(directory).starts_with(&real)
     };
+    vetted_in(printed)
+        .into_iter()
+        .filter_map(|at| match at {
+            Some(directory) if within(directory) => None,
+            Some(directory) => Some(directory.to_string()),
+            None => Some("?".to_string()),
+        })
+        .collect()
+}
+
+/// The directory in which a go command told to print what it runs
+/// (`-x`) ran each vet, where it says one. The go command says where it
+/// runs a command where that is not where it ran the one before (`cd`).
+fn vetted_in(printed: &str) -> Vec<Option<&str>> {
     let mut at = None;
-    let mut beside = std::collections::BTreeSet::new();
+    let mut vetted = Vec::new();
     for line in printed.lines() {
         if let Some(directory) = line.strip_prefix("cd ") {
             at = Some(directory);
         } else if line.contains("/vet ") && line.ends_with("/vet.cfg") {
-            match at {
-                Some(directory) if within(directory) => {}
-                Some(directory) => {
-                    beside.insert(directory.to_string());
-                }
-                None => {
-                    beside.insert("?".to_string());
-                }
-            }
+            vetted.push(at);
         }
     }
-    beside
+    vetted
 }
 
 /// An action of the module, run as it is planned over the module
@@ -1028,78 +1033,125 @@ fn lock(written: &Written, project: &Project, with: &[(&str, &str)]) {
 /// a change to the source of the module or of a handed module that
 /// changes none leaves it as it was, and an import of another package
 /// does not.
+/// THROUGH as its actions are given it, planned as a development build
+/// that ships for two platforms besides a worker's: its files, the
+/// module it is handed where it is handed it, and the workspace of both
+/// as the plugin arranges it, for the go command the test is given.
+struct Through {
+    written: Written,
+    project: Project,
+    actions: Vec<Action>,
+    module: std::path::PathBuf,
+    work: std::path::PathBuf,
+    arranged: Vec<u8>,
+}
+
+impl Through {
+    /// THROUGH, with what it fetches fetched and its go.sum written as
+    /// the go command writes it.
+    fn new(name: &str) -> Self {
+        let written = crate::programs::written(name, THROUGH);
+        fetched(
+            &written,
+            "example.com/t",
+            "v1.0.0",
+            &[
+                (
+                    "t.go",
+                    "package t\n\nimport _ \"example.com/t/internal/deep\"\n\nconst V = \"t\"\n",
+                ),
+                ("internal/deep/d.go", "package deep\n"),
+                ("extra/e.go", "package extra\n"),
+            ],
+        );
+        for version in ["v1.0.0", "v1.1.0"] {
+            let source = format!("package u\n\nconst V = \"{version}\"\n");
+            fetched(&written, "example.com/u", version, &[("u.go", &source)]);
+        }
+        let plugin = TestPlugin::new(crate::served());
+        let context = plugin
+            .context(Profile::Development)
+            .platform("linux/arm64")
+            .platform("darwin/arm64")
+            .option(
+                "version",
+                Value::StringList(vec!["main.version=version".to_string()]),
+            );
+        let (project, actions) = written.planned(&plugin, &context, "app");
+        let module = written.root.join("app");
+        let work = module.join("go.work");
+        let version = crate::programs::go_command(&written.kept, "go")
+            .args(["env", "GOVERSION"])
+            .output()
+            .unwrap();
+        let version = String::from_utf8(version.stdout).unwrap();
+        let pinned = context
+            .clone()
+            .tool("go", version.trim().trim_start_matches("go"));
+        let handed = Handoff {
+            coordinate: Some(Coordinate {
+                ecosystem: "go".into(),
+                name: "example.com/b".into(),
+            }),
+            into: HANDED.into(),
+        };
+        let arranged = plugin
+            .arrange(&written.host(), &pinned, "app", &[], &[handed])
+            .answered()
+            .files;
+        assert_eq!(arranged[0].path, "app/go.work");
+        let through = Self {
+            written,
+            project,
+            actions,
+            module,
+            work,
+            arranged: arranged[0].content.clone(),
+        };
+        through.stage(THROUGH[1].1, HANDED_SOURCE);
+        lock(&through.written, &through.project, &through.with());
+        through
+    }
+
+    /// Stages the module whole, its main.go as given, and the module it
+    /// is handed, of the source given.
+    fn stage(&self, source: &str, handed: &str) {
+        self.written.stage(&whole(&self.written, &self.project));
+        std::fs::write(self.module.join("main.go"), source).unwrap();
+        self.handed(handed);
+    }
+
+    /// The module it is handed, of the source given, and the workspace
+    /// of both, beside what is staged.
+    fn handed(&self, handed: &str) {
+        hand(&self.module, HANDED_MANIFEST, handed);
+        std::fs::write(&self.work, &self.arranged).unwrap();
+    }
+
+    /// What its actions are told on a worker (`on_a_worker`).
+    fn with(&self) -> [(&'static str, &str); 3] {
+        on_a_worker(&self.work)
+    }
+}
+
 #[test]
 fn what_a_module_is_built_with_through_its_workspace_is_compiled_once_and_found() {
-    let written = crate::programs::written("through", THROUGH);
-    fetched(
-        &written,
-        "example.com/t",
-        "v1.0.0",
-        &[
-            (
-                "t.go",
-                "package t\n\nimport _ \"example.com/t/internal/deep\"\n\nconst V = \"t\"\n",
-            ),
-            ("internal/deep/d.go", "package deep\n"),
-            ("extra/e.go", "package extra\n"),
-        ],
-    );
-    for version in ["v1.0.0", "v1.1.0"] {
-        let source = format!("package u\n\nconst V = \"{version}\"\n");
-        fetched(&written, "example.com/u", version, &[("u.go", &source)]);
-    }
-    let plugin = TestPlugin::new(crate::served());
-    let context = plugin
-        .context(Profile::Development)
-        .platform("linux/arm64")
-        .platform("darwin/arm64")
-        .option(
-            "version",
-            Value::StringList(vec!["main.version=version".to_string()]),
-        );
-    let (project, actions) = written.planned(&plugin, &context, "app");
-    let module = written.root.join("app");
-    let work = module.join("go.work");
-    let with = on_a_worker(&work);
-    // The module as its actions are given it: its files, the module it
-    // is handed where it is handed it, and the workspace of both.
-    let stage = |source: &str, handed: &str| {
-        written.stage(&whole(&written, &project));
-        std::fs::write(module.join("main.go"), source).unwrap();
-        hand(&module, HANDED_MANIFEST, handed);
-    };
+    let through = Through::new("through");
+    let Through {
+        written,
+        project,
+        actions,
+        module,
+        work,
+        ..
+    } = &through;
+    let (written, project, actions, module) = (written, project, &actions[..], module);
+    let with = through.with();
+    let stage = |source: &str, handed: &str| through.stage(source, handed);
     let source = THROUGH[1].1;
-    // The workspace of both is the one the plugin arranges, for the go
-    // command the test is given.
-    let version = crate::programs::go_command(&written.kept, "go")
-        .args(["env", "GOVERSION"])
-        .output()
-        .unwrap();
-    let version = String::from_utf8(version.stdout).unwrap();
-    let pinned = context
-        .clone()
-        .tool("go", version.trim().trim_start_matches("go"));
-    let handed = Handoff {
-        coordinate: Some(Coordinate {
-            ecosystem: "go".into(),
-            name: "example.com/b".into(),
-        }),
-        into: HANDED.into(),
-    };
-    let arranged = plugin
-        .arrange(&written.host(), &pinned, "app", &[], &[handed])
-        .answered()
-        .files;
-    assert_eq!(arranged[0].path, "app/go.work");
-    let stage = |source: &str, handed: &str| {
-        stage(source, handed);
-        std::fs::write(&work, &arranged[0].content).unwrap();
-    };
-    stage(source, HANDED_SOURCE);
-    lock(&written, &project, &with);
 
     stage(source, HANDED_SOURCE);
-    let standin = built_with(&written, &project, &actions, &with);
+    let standin = built_with(written, project, actions, &with);
     let packages: Vec<&str> = standin["packages"].lines().collect();
     for path in [
         "example.com/t",
@@ -1142,12 +1194,12 @@ fn what_a_module_is_built_with_through_its_workspace_is_compiled_once_and_found(
         &source.replace("println(b.V, u.V)", "println(u.V, b.V)"),
         &HANDED_SOURCE.replace("t.V + u.V", "u.V + t.V"),
     );
-    assert!(built_with(&written, &project, &actions, &with) == standin);
+    assert!(built_with(written, project, actions, &with) == standin);
     stage(
         source,
         &HANDED_SOURCE.replace("import (", "import (\n\t_ \"example.com/t/extra\""),
     );
-    let more = built_with(&written, &project, &actions, &with);
+    let more = built_with(written, project, actions, &with);
     assert!(more["packages"]
         .lines()
         .any(|path| path == "example.com/t/extra"));
@@ -1155,10 +1207,10 @@ fn what_a_module_is_built_with_through_its_workspace_is_compiled_once_and_found(
     // Each build of the module, over the cache compiled from what was
     // listed, compiles the module and the one it is handed, and no
     // package that was listed.
-    let layer = named(&actions, "compile-dependencies");
+    let layer = named(actions, "compile-dependencies");
     let apart = [("GOOS", "linux"), ("GOARCH", "amd64")];
     let builds = |standin: &BTreeMap<String, String>| {
-        compiled_apart(&written, &project, layer, standin, &apart);
+        compiled_apart(written, project, layer, standin, &apart);
         stage(source, HANDED_SOURCE);
         let out = written.kept.join("out");
         let mut compiled = std::collections::BTreeSet::new();
@@ -1167,7 +1219,7 @@ fn what_a_module_is_built_with_through_its_workspace_is_compiled_once_and_found(
             &["vet"][..],
             &["test", "-c", "-o", out.to_str().unwrap()][..],
         ] {
-            compiled.extend(compiles(&written, &project, asked, &with));
+            compiled.extend(compiles(written, project, asked, &with));
         }
         compiled
     };
@@ -1192,17 +1244,17 @@ fn what_a_module_is_built_with_through_its_workspace_is_compiled_once_and_found(
     // package listed, and vet none of them: what each vets is the
     // module's and the one it is handed. Over a cache that holds what
     // vet learnt of none, the control, each vets them all.
-    let unoptimized = named(&actions, "compile-dependencies-unoptimized");
+    let unoptimized = named(actions, "compile-dependencies-unoptimized");
     for (layer, consumers, found) in [
         (layer, &["lint", "compile-tests"][..], true),
         (unoptimized, &["compile"][..], true),
         (layer, &["compile"][..], false),
     ] {
         for consumer in consumers {
-            compiled_apart(&written, &project, layer, &standin, &apart);
+            compiled_apart(written, project, layer, &standin, &apart);
             stage(source, HANDED_SOURCE);
             let (compiled, vetted) =
-                action_compiles_and_vets(&written, &project, named(&actions, consumer), &with);
+                action_compiles_and_vets(written, project, named(actions, consumer), &with);
             assert!(
                 vetted.is_empty(),
                 "{consumer} over what {} left vetted {vetted:?}",
@@ -1225,10 +1277,10 @@ fn what_a_module_is_built_with_through_its_workspace_is_compiled_once_and_found(
         }
     }
     for consumer in ["lint", "compile-tests"] {
-        compiled_apart(&written, &project, unoptimized, &standin, &apart);
+        compiled_apart(written, project, unoptimized, &standin, &apart);
         stage(source, HANDED_SOURCE);
         let (_, vetted) =
-            action_compiles_and_vets(&written, &project, named(&actions, consumer), &with);
+            action_compiles_and_vets(written, project, named(actions, consumer), &with);
         assert!(
             vetted.len() > 10,
             "{consumer} over what {} left vetted {vetted:?}",
@@ -1243,7 +1295,7 @@ fn what_a_module_is_built_with_through_its_workspace_is_compiled_once_and_found(
         ("compile-dependencies-linux-arm64", false),
         ("compile-dependencies-darwin-arm64", false),
     ] {
-        let script = &named(&actions, name).command.as_ref().unwrap().arguments[2];
+        let script = &named(actions, name).command.as_ref().unwrap().arguments[2];
         assert_eq!(script.contains("go vet"), vets, "{name}");
         assert_eq!(script.contains("go test"), vets, "{name}");
     }
@@ -1259,18 +1311,18 @@ fn what_a_module_is_built_with_through_its_workspace_is_compiled_once_and_found(
     // platform compiled, of which it takes nothing.
     let told = [("GOWORK", work.to_str().unwrap())];
     for platform in ["linux-arm64", "darwin-arm64"] {
-        let package = named(&actions, &format!("package/a-{platform}"));
-        let own = named(&actions, &format!("compile-dependencies-{platform}"));
+        let package = named(actions, &format!("package/a-{platform}"));
+        let own = named(actions, &format!("compile-dependencies-{platform}"));
         let made = || std::fs::read(module.join(format!("_package/a-{platform}"))).unwrap();
         let _ = std::fs::remove_dir_all(written.kept.join("cache"));
         stage(source, HANDED_SOURCE);
-        let compiled = action_compiles(&written, &project, package, &told);
+        let compiled = action_compiles(written, project, package, &told);
         assert!(compiled.contains("runtime"), "{platform}: {compiled:?}");
         let alone = made();
         for (layer, of, found) in [(own, &[][..], true), (layer, &apart[..], false)] {
-            compiled_apart(&written, &project, layer, &standin, of);
+            compiled_apart(written, project, layer, &standin, of);
             stage(source, HANDED_SOURCE);
-            let compiled = action_compiles(&written, &project, package, &told);
+            let compiled = action_compiles(written, project, package, &told);
             assert!(
                 compiled.contains("example.com/b"),
                 "{platform}: {compiled:?}"
@@ -1326,6 +1378,176 @@ fn what_a_module_is_built_with_through_its_workspace_is_compiled_once_and_found(
         .filter(|path| packages.contains(&path.as_str()) && *path != "example.com/u")
         .collect();
     assert!(again.is_empty(), "compiled again: {again:?}");
+}
+
+/// What a go command is told, besides what its action says.
+type Told<'a> = &'a [(&'a str, &'a str)];
+
+/// What `list-dependencies` left of the packages of the workspace a
+/// module is built with, in the action's home.
+fn built_in_workspace(written: &Written) -> String {
+    std::fs::read_to_string(written.kept.join("home/built-with-workspace")).unwrap()
+}
+
+/// Runs what compiles the packages of the workspace THROUGH is built
+/// with (`layer`) over what `over` compiled from outside, given the
+/// module's go.mod and go.sum, the module it is handed, of the source
+/// given, and nothing else of the module, and says what the cache then
+/// holds.
+fn compiled_over(
+    through: &Through,
+    (over, layer): (&Action, &Action),
+    standin: &BTreeMap<String, String>,
+    handed: &str,
+    (apart, with): (Told, Told),
+) -> BTreeMap<String, Vec<u8>> {
+    let (written, project) = (&through.written, &through.project);
+    compiled_apart(written, project, over, standin, apart);
+    written.stage(&["app/go.mod".to_string(), "app/go.sum".to_string()]);
+    through.handed(handed);
+    let printed = written.run(project, layer, with);
+    assert!(
+        printed.status.success(),
+        "{}: {}",
+        layer.name,
+        String::from_utf8_lossy(&printed.stderr)
+    );
+    left(&cache_of(written))
+}
+
+/// What a module is built with of the other modules of its workspace is
+/// compiled once, over what it is built with from outside, where the
+/// module is built and of nothing of the module but its go.mod and
+/// go.sum: the same cache whatever the module's source is. Over it,
+/// after an edit to the module, each action of the module compiles the
+/// module, and no package of the module it is handed nor of what was
+/// listed, and lint and the tests' compile vet none of the module it is
+/// handed. The control is each over the cache compiled from outside
+/// alone, which compiles and vets the module it is handed again.
+#[test]
+fn what_a_module_is_built_with_of_its_workspace_is_compiled_once_and_found() {
+    let through = Through::new("workspace");
+    let (written, project, actions) = (&through.written, &through.project, &through.actions[..]);
+    let with = through.with();
+    let apart = [("GOOS", "linux"), ("GOARCH", "amd64")];
+    let source = THROUGH[1].1;
+    let edited = source.replace("println(b.V, u.V)", "println(u.V, b.V)");
+    through.stage(source, HANDED_SOURCE);
+    let standin = built_with(written, project, actions, &with);
+    let listed: Vec<&str> = standin["packages"].lines().collect();
+    assert_eq!(built_in_workspace(written), "example.com/b\n");
+    // An edit that changes no import lists the same.
+    through.stage(&edited, &HANDED_SOURCE.replace("t.V + u.V", "u.V + t.V"));
+    assert!(built_with(written, project, actions, &with) == standin);
+    assert_eq!(built_in_workspace(written), "example.com/b\n");
+    for (over, layer, consumers) in [
+        (
+            "compile-dependencies",
+            "compile-workspace",
+            &["lint", "compile-tests"][..],
+        ),
+        (
+            "compile-dependencies-unoptimized",
+            "compile-workspace-unoptimized",
+            &["compile"][..],
+        ),
+    ] {
+        let (over, layer) = (named(actions, over), named(actions, layer));
+        let layers = (over, layer);
+        let cache = compiled_over(&through, layers, &standin, HANDED_SOURCE, (&apart, &with));
+        let from_outside = compiled_apart(written, project, over, &standin, &apart);
+        assert!(cache.len() > from_outside.len(), "{}", layer.name);
+        for consumer in consumers {
+            for found in [true, false] {
+                if found {
+                    compiled_over(&through, layers, &standin, HANDED_SOURCE, (&apart, &with));
+                } else {
+                    compiled_apart(written, project, over, &standin, &apart);
+                }
+                through.stage(&edited, HANDED_SOURCE);
+                let action = named(actions, consumer);
+                let (passed, printed) = action_printed(written, project, action, &with);
+                assert!(passed, "{consumer}: {printed}");
+                let compiled = handed_its_compiler(&printed);
+                assert_eq!(
+                    compiled.contains("example.com/b"),
+                    !found,
+                    "{consumer} over what {} left compiled {compiled:?}",
+                    if found { &layer.name } else { &over.name }
+                );
+                assert!(
+                    !compiled.iter().any(|path| listed.contains(&path.as_str())),
+                    "{consumer}: {compiled:?}"
+                );
+                let handed = vetted_in(&printed)
+                    .into_iter()
+                    .flatten()
+                    .any(|at| at.contains(HANDED));
+                assert_eq!(handed, !found && *consumer != "compile", "{consumer}");
+                assert!(
+                    vetted_beside(&printed, &through.module).is_empty(),
+                    "{consumer}: {printed}"
+                );
+            }
+        }
+    }
+    // The module's source is no part of it: staged whole, and another,
+    // it leaves the same.
+    let layers = (
+        named(actions, "compile-dependencies"),
+        named(actions, "compile-workspace"),
+    );
+    let alone = compiled_over(&through, layers, &standin, HANDED_SOURCE, (&apart, &with));
+    through.stage(&edited, HANDED_SOURCE);
+    std::fs::remove_dir_all(cache_of(written)).unwrap();
+    compiled_apart(written, project, layers.0, &standin, &apart);
+    through.stage(&edited, HANDED_SOURCE);
+    let printed = written.run(project, layers.1, &with);
+    assert!(printed.status.success());
+    assert!(left(&cache_of(written)) == alone);
+}
+
+/// A cache of the workspace compiled before a module of it changed
+/// makes no other program: the go command keeps a package by all it was
+/// compiled from, so a package of the module compiles the module that
+/// changed itself, and leaves the very program it leaves with no cache
+/// at all. The control is the program of the module as it was, which is
+/// another; and over the cache compiled of the module as it is, the
+/// package compiles none of it.
+#[test]
+fn a_cache_of_the_workspace_compiled_before_it_changed_makes_the_same_program() {
+    let through = Through::new("stale");
+    let (written, project, actions) = (&through.written, &through.project, &through.actions[..]);
+    let source = THROUGH[1].1;
+    let changed = HANDED_SOURCE.replace("t.V + u.V", "u.V + t.V");
+    through.stage(source, HANDED_SOURCE);
+    let standin = built_with(written, project, actions, &through.with());
+    let package = named(actions, "package/a-linux-arm64");
+    let layers = (
+        named(actions, "compile-dependencies-linux-arm64"),
+        named(actions, "compile-workspace-linux-arm64"),
+    );
+    let work = through.work.to_str().unwrap();
+    let told = [("GOWORK", work)];
+    let made = || std::fs::read(through.module.join("_package/a-linux-arm64")).unwrap();
+    let program = |handed: &str, cache: Option<&str>| {
+        let _ = std::fs::remove_dir_all(cache_of(written));
+        if let Some(compiled) = cache {
+            compiled_over(&through, layers, &standin, compiled, (&[], &told));
+        }
+        through.stage(source, handed);
+        (action_compiles(written, project, package, &told), made())
+    };
+    let (_, alone) = program(&changed, None);
+    let (_, before) = program(HANDED_SOURCE, None);
+    assert!(before != alone);
+    let (compiled, stale) = program(&changed, Some(HANDED_SOURCE));
+    assert!(compiled.contains("example.com/b"), "{compiled:?}");
+    assert!(stale == alone);
+    let (compiled, fresh) = program(&changed, Some(&changed));
+    assert!(!compiled.contains("example.com/b"), "{compiled:?}");
+    assert!(compiled.contains("main"), "{compiled:?}");
+    assert!(fresh == alone);
 }
 
 /// A library that imports nothing, with a file behind a tag that does.

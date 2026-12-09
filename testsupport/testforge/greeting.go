@@ -51,15 +51,16 @@ func Greets(word string) string {
 // prints that name first (//code/greet:go.lint). Changed are those a
 // change to what greet says reaches: greet's own, and those of hello,
 // which reads greet, that read it, what lists what each is built with
-// among them. Unchanged are the rest: those of aside and of web,
-// hello's format, which is given hello's own Go files alone, and what compiles
-// what each Go module is built with, for its lint and its tests and for
-// its compile, which reads what was listed, the same as it was, and
-// none of a module's source.
+// among them, and what compiles what hello is built with of the
+// workspace, which is greet. Unchanged are the rest: those of aside and
+// of web, hello's format, which is given hello's own Go files alone, and
+// what compiles what each Go module is built with from outside, for its
+// lint and its tests and for its compile, which reads what was listed,
+// the same as it was, and none of a module's source.
 var GreetingActions = struct{ Changed, Unchanged []string }{
 	Changed: []string{
 		"//greet:go.compile", "//greet:go.compile-tests", "//greet:go.format", "//greet:go.lint", "//greet:go.list-dependencies", "//greet:go.test/.",
-		"//hello:go.compile", "//hello:go.lint", "//hello:go.list-dependencies",
+		"//hello:go.compile", "//hello:go.compile-workspace", "//hello:go.compile-workspace-unoptimized", "//hello:go.lint", "//hello:go.list-dependencies",
 	},
 	Unchanged: []string{
 		"//aside:go.compile", "//aside:go.compile-dependencies", "//aside:go.compile-dependencies-unoptimized", "//aside:go.compile-tests", "//aside:go.format", "//aside:go.lint", "//aside:go.list-dependencies", "//aside:go.test/.",
