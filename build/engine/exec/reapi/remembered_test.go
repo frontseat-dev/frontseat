@@ -78,15 +78,16 @@ func TestWhatIsRememberedOfAnActionIsKeptUnderWhatTheGridWasSent(t *testing.T) {
 					}
 				}}
 			}
-			// An action whose file was written under it may not be sent at
-			// all: a file that is no longer what it was described as is
-			// not sent as that.
+			// An action whose file the run wrote under it is made ready
+			// again and sent as what its file holds now.
 			ran, err := kept.Execute(t.Context(), first)
-			if err != nil && !written {
+			if err != nil {
 				t.Fatal(err)
 			}
-			if err == nil && !written && known(ran.Action) != key {
-				t.Fatalf("the grid was sent %s; want %s", known(ran.Action), key)
+			now := action
+			now.Files = run
+			if want := reapitest.Key(t, now); known(ran.Action) != want || written == (want == key) {
+				t.Fatalf("the grid was sent %s; want %s, the action as its file holds now, which was %s before", known(ran.Action), want, key)
 			}
 
 			// The build after it: the file holds again what it held.

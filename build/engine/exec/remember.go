@@ -262,30 +262,46 @@ func (r *Remembering) Execute(ctx context.Context, action Action) (Result, error
 	if !can {
 		return r.Executor.Execute(ctx, action)
 	}
-	prepared, err := preparing.Prepare(ctx, action)
-	if err != nil {
-		return Result{}, err
+	// An action a file of which the run wrote once it was made ready is
+	// made ready again, and looked for, asked for and kept as that
+	// (ErrRewritten): once for each such write at most, since one made
+	// ready again as the action it was before is not asked for again.
+	var key string
+	var result Result
+	for {
+		prepared, err := preparing.Prepare(ctx, action)
+		if err != nil {
+			return Result{}, err
+		}
+		before := key
+		key = prepared.Key
+		// A fresh action is answered by the executor, whatever was kept;
+		// its answer is kept as any other's is.
+		r.mu.Lock()
+		known, kept := r.answers[key]
+		r.mu.Unlock()
+		if kept && !action.Fresh && r.clock().Sub(known.at) < lasts {
+			// Kept from an earlier execution, and of no worker's for this one.
+			again := known.result
+			again.Cached, again.Started, again.Worked, again.Duration = true, time.Time{}, 0, 0
+			return again, nil
+		}
+		// What was made ready to say the key is what is asked for: the
+		// action is described once.
+		result, err = prepared.Execute(ctx)
+		if errors.Is(err, ErrRewritten) && key != before {
+			continue
+		}
+		if errors.Is(err, ErrNotKept) {
+			r.Forget()
+		}
+		if err != nil {
+			return result, err
+		}
+		break
 	}
-	key := prepared.Key
-	// A fresh action is answered by the executor, whatever was kept; its
-	// answer is kept as any other's is.
-	r.mu.Lock()
-	known, kept := r.answers[key]
-	r.mu.Unlock()
-	if kept && !action.Fresh && r.clock().Sub(known.at) < lasts {
-		// Kept from an earlier execution, and of no worker's for this one.
-		again := known.result
-		again.Cached, again.Started, again.Worked, again.Duration = true, time.Time{}, 0, 0
-		return again, nil
-	}
-	// What was made ready to say the key is what is asked for: the
-	// action is described once.
-	result, err := prepared.Execute(ctx)
-	if errors.Is(err, ErrNotKept) {
-		r.Forget()
-	}
-	if err != nil || result.ExitCode != 0 || len(result.Stdout)+len(result.Stderr) > printed {
-		return result, err
+	if result.ExitCode != 0 || len(result.Stdout)+len(result.Stderr) > printed {
+		return result, nil
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
