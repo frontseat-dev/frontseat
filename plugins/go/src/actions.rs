@@ -256,7 +256,12 @@ const PASSED_BY: &str = "'\"$@\" || [ $? -eq 1 ]'";
 /// its number:
 ///
 /// 1. any step that fails ends the action, failed;
-/// 2. and 3. the cache is there, where nothing is built too;
+/// 2. and 3. the cache is there, where nothing is built too, and is
+///    where this action says it leaves it (`BUILD_CACHE`), which the go
+///    command of this shell is told: a repository's environment, set
+///    after an action's own, may say where the go command keeps one
+///    (`GOCACHE`, `XDG_CACHE_HOME`), and what was left there would be
+///    no output of this action, which would fail for want of it;
 /// 4. the build tags, which the script is given before the command;
 /// 5. the go command runs in the module that stands in;
 /// 6. where packages are listed, those the go command can load there
@@ -294,8 +299,8 @@ fn alike_whichever_run() -> String {
     format!(
         concat!(
             "set -e\n",
-            "cache=$(go env GOCACHE)\n",
-            "mkdir -p \"$cache\"\n",
+            "cache=$HOME/.cache/go-build\n",
+            "mkdir -p \"$cache\"; export GOCACHE=\"$cache\"\n",
             "tags=$1; shift\n",
             "cd \"$HOME/built-with\"\n",
             "if [ -s packages ]; then xargs sh -c {passed_by} \"$0\" go list -e \"$tags\" -f '{{{{if not .Incomplete}}}}{{{{.ImportPath}}}}{{{{end}}}}' < packages > \"$HOME/loadable\"; fi\n",
