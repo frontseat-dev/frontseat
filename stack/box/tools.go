@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os/exec"
 	"strings"
+	"sync"
 )
 
 // tools is how a build runs the programs it is made with, the go
@@ -20,18 +22,32 @@ type tools struct {
 }
 
 // run runs a command and returns what it printed. Where it fails, what
-// it printed and what it complained of are in its error.
+// it printed and what it complained of are in its error, in the order
+// it wrote them.
 func (t tools) run(command *exec.Cmd) ([]byte, error) {
 	if t.output != nil {
 		return t.output(command)
 	}
-	var complained bytes.Buffer
-	command.Stderr = &complained
-	printed, err := command.Output()
-	if err != nil {
-		return nil, fmt.Errorf("%w\n%s", err, strings.TrimSpace(complained.String()+string(printed)))
+	// One writer for both, so that each is written whole and in turn.
+	var printed bytes.Buffer
+	all := &inTurn{}
+	command.Stdout, command.Stderr = io.MultiWriter(&printed, all), all
+	if err := command.Run(); err != nil {
+		return nil, fmt.Errorf("%w\n%s", err, strings.TrimSpace(all.written.String()))
 	}
-	return printed, nil
+	return printed.Bytes(), nil
+}
+
+// inTurn keeps what two writers at once write, each write whole.
+type inTurn struct {
+	one     sync.Mutex
+	written bytes.Buffer
+}
+
+func (w *inTurn) Write(p []byte) (int, error) {
+	w.one.Lock()
+	defer w.one.Unlock()
+	return w.written.Write(p)
 }
 
 // pipe runs two commands at once, the second reading what the first

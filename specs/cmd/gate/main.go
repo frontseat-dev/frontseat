@@ -444,10 +444,12 @@ func modulesMissing(root, dir string) []string {
 // frontseat-confine, for the stack's workers, and returns the environment
 // that tells a test both. Each is asked for every time, and made only
 // where it is not there: the go command says whether a program's source
-// is as it was, the runtime whether it holds an image made of the same
-// (box.MadeOf), the stack's Podman whether it holds the box, and the
-// stack whether it holds a confiner of this form. So each gate of a
-// task runs against this checkout's own, and only the first makes them.
+// is as it was, the runtime whether it holds an image a build recorded
+// that it made of the same (box.Made), the stack's Podman whether it
+// holds the box, and the stack, by the confiner's own install, whether
+// it holds one of this form. So each gate of a task runs against this
+// checkout's own, and only the first builds an image or hands one over;
+// the programs are linked and the confiner carried in each time.
 // Where no container runtime answers it does
 // neither, and a test that needs either fails as one that needs the
 // runtime does, told that the gate runs against the stack: only go-test,
@@ -476,8 +478,12 @@ func boxed(root, artifacts string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("installing the confiner, frontseat-confine: %w", err)
 	}
-	if err := box.Give(installing, tag); err != nil {
+	handed, err := box.Give(installing, tag)
+	if err != nil {
 		return nil, fmt.Errorf("handing the box to the stack: %w", err)
+	}
+	if !handed {
+		fmt.Fprintln(complained, "the stack holds the box already:", tag)
 	}
 	told := []string{testbox.Variable + "=" + tag, testgrid.ConfinerVariable + "=" + confiner}
 	// The stack as one container, on the box just built. Building it

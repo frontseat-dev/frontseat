@@ -588,63 +588,59 @@ func TestAGateTellsItsTestsTheBoxItMadeReady(t *testing.T) {
 	const made = "frontseat-box-image:made"
 	t.Setenv(testbox.Variable, "frontseat-box-image:exported")
 	t.Setenv(probe, "1")
-	t.Setenv(wantBox, made)
+	t.Setenv(wantReady, ready(made, "", ""))
 	if code, printed := quietly(t, func() int {
-		return unboxed(testbox.Variable + "=" + made).gate(withModules(t, "go-test", "-count=1", "-run", "^TestTheBoxAsTheGateGaveIt$", "./specs/cmd/gate/"))
+		return unboxed(testbox.Variable + "=" + made).gate(withModules(t, "go-test", "-count=1", "-run", "^TestWhatWasMadeReadyAsTheGateGaveIt$", "./specs/cmd/gate/"))
 	}); code != 0 {
 		t.Fatalf("the gate's test was not told the box the gate made ready (exit %d):\n%s", code, printed)
 	}
 	if code, printed := quietly(t, func() int {
-		return unboxed().gate(withModules(t, "go-test", "-count=1", "-run", "^TestTheBoxAsTheGateGaveIt$", "./specs/cmd/gate/"))
+		return unboxed().gate(withModules(t, "go-test", "-count=1", "-run", "^TestWhatWasMadeReadyAsTheGateGaveIt$", "./specs/cmd/gate/"))
 	}); code == 0 {
 		t.Fatalf("the control, a gate that made no box ready, told its test of one:\n%s", printed)
 	}
 }
 
-// wantBox is the box TestTheBoxAsTheGateGaveIt is to be told, in the
-// run the test above makes.
-const wantBox = "FRONTSEAT_GATE_PROBE_BOX"
+// wantReady is what TestWhatWasMadeReadyAsTheGateGaveIt is to be told
+// was made ready, in the runs the tests beside it make (ready).
+const wantReady = "FRONTSEAT_GATE_PROBE_READY"
 
-func TestTheBoxAsTheGateGaveIt(t *testing.T) {
+// ready is a box, its confiner and the stack's image on it, as one word.
+func ready(box, confiner, image string) string { return box + " " + confiner + " " + image }
+
+func TestWhatWasMadeReadyAsTheGateGaveIt(t *testing.T) {
 	if os.Getenv(probe) == "" {
 		return
 	}
-	if got, want := os.Getenv(testbox.Variable), os.Getenv(wantBox); got != want {
-		t.Fatalf("told the box is %q, want %q", got, want)
+	if got, want := ready(os.Getenv(testbox.Variable), os.Getenv(testgrid.ConfinerVariable), os.Getenv(testbox.StackVariable)), os.Getenv(wantReady); got != want {
+		t.Fatalf("told that %q was made ready, want %q", got, want)
 	}
 }
 
 // A gate against the stack makes ready what its tests are given once.
 // The gate that runs this test built the box of this checkout, handed
 // it to the stack, installed its confiner and built the stack's image a
-// moment ago; made ready again here, as a gate does it, with nothing
-// changed, they are the same box, confiner and stack's image, and the
-// runtime is asked to build none. It is the one test that makes them
-// ready: a changed source builds what it reaches, and nothing else,
-// in the box's own tests (stack/box).
+// moment ago. A gate run here as a person runs one, making ready by the
+// programs themselves, with nothing changed, tells its test the same
+// box, confiner and stack's image, has the runtime build none and hands
+// the stack no box. It is the one test that makes them ready by the
+// runtime: what a changed source builds is held where the box is built
+// (stack/box, and TestABoxHoldsThePluginsItWasBuiltWithWhateverABuildBeforeItHeld).
 func TestAGateAgainstTheStackMakesReadyOnceWhatItsTestsAreGiven(t *testing.T) {
 	runsTheGate(t)
-	want := []string{testbox.Variable + "=" + testbox.Image(t), testgrid.ConfinerVariable + "=" + testgrid.Confiner(t), testbox.StackVariable + "=" + testbox.StackImage(t)}
-	root, err := testmodule.Root()
-	if err != nil {
-		t.Fatal(err)
-	}
-	modules, err := testmodule.Layout()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var told []string
+	t.Setenv(wantReady, ready(testbox.Image(t), testgrid.Confiner(t), testbox.StackImage(t)))
+	t.Setenv(probe, "1")
 	code, printed := quietly(t, func() int {
-		if told, err = boxed(root, testmodule.Artifacts+"="+modules); err != nil {
-			return failed(err)
-		}
-		return 0
+		return gate(withModules(t, "go-test", "-count=1", "-run", "^TestWhatWasMadeReadyAsTheGateGaveIt$", "./specs/cmd/gate/"))
 	})
-	if code != 0 || !slices.Equal(told, want) {
-		t.Fatalf("made ready again, a gate tells its tests %q; the gate that runs this test told it %q:\n%s", told, want, printed)
+	if code != 0 {
+		t.Fatalf("made ready again, a gate did not tell its test what the gate that runs this test told it (exit %d):\n%s", code, printed)
 	}
-	if strings.Contains(printed, "docker build") || !strings.Contains(printed, "is there already") {
+	if strings.Contains(printed, "docker build") || strings.Count(printed, "is there already") != 2 {
 		t.Errorf("with nothing changed, the gate had an image built:\n%s", printed)
+	}
+	if !strings.Contains(printed, "the stack holds the box already") {
+		t.Errorf("with nothing changed, the gate handed the stack its box again:\n%s", printed)
 	}
 }
 

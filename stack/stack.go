@@ -7,7 +7,7 @@
 // Up builds the box from the checkout every time, and the stack's image
 // on it, each named by what it holds (box.Build, box.Stack), never by a
 // tag another checkout may move, and each taken as the runtime holds it
-// where it holds one made of the same; starts the container of that image,
+// where it holds one a build recorded that it made of the same; starts the container of that image,
 // keeping its volume; hands the box to the container's Podman, which
 // runs it for each workspace; and lays out the owner's token where the
 // command line finds it.
@@ -260,7 +260,8 @@ func (s Stack) answers(ctx context.Context) (string, error) {
 }
 
 // box is the box the stack runs: asked of this checkout, every time,
-// built unless the runtime holds one made of the same (box.MadeOf),
+// built unless the runtime holds one a build recorded that it made of
+// the same (box.Made),
 // and named by what it holds, so that no tag another checkout moves
 // puts another tree's box under this stack.
 func (s Stack) box(ctx context.Context) (string, error) {
@@ -288,7 +289,8 @@ func (s Stack) give(ctx context.Context, built string) error {
 	if s.load != nil {
 		return s.load(ctx, built)
 	}
-	return box.Give(ctx, built)
+	_, err := box.Give(ctx, built)
+	return err
 }
 
 // layOut lays out the owner's token where the command line finds it:
