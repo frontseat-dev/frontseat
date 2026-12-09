@@ -41,6 +41,7 @@ func (p piped) Close() error                   { return p.WriteCloser.Close() }
 // the stack laid out. The control is the same command on a machine with
 // no token, whose tunnel the stack refuses.
 func TestAShellIsReachedThroughTheCommandLineWithTheOwnersToken(t *testing.T) {
+	places.Beside(t)
 	testrequired.Stack(t)
 	testgrid.InSandbox(t)
 	image := testbox.Image(t)

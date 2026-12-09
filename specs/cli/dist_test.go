@@ -46,14 +46,10 @@ func ran(t *testing.T, dir string, timeout time.Duration, name string, args ...s
 func TestTheLocalBuildMakesAWorkspaceAndBuildsIt(t *testing.T) {
 	testrequired.Stack(t)
 	testbox.Runtime(t)
-	root, err := testmodule.Root()
-	if err != nil {
-		t.Fatal(err)
-	}
 	// What the gateway knows the server by, asked for before anything is
 	// built, so that the lack of a gateway is said at once.
 	testgateway.Required(t)
-	ran(t, root, 20*time.Minute, "mise", "run", "build")
+	root := checkoutBuilt(t)
 	// Every plugin, as the modules prepared for this test name them: the
 	// Cargo workspace's, which both are built from.
 	plugins, err := testmodule.Plugins()

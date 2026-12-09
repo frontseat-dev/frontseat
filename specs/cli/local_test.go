@@ -145,6 +145,7 @@ func helloModule(t *testing.T) string {
 }
 
 func TestAWorkspaceClonesARepositoryAndBuildsIt(t *testing.T) {
+	places.Beside(t)
 	image := testbox.Image(t)
 	checkout := helloModule(t)
 
@@ -165,6 +166,7 @@ func TestAWorkspaceClonesARepositoryAndBuildsIt(t *testing.T) {
 }
 
 func TestAnEditorOpensTheWorkspaceOverSSHThroughTheSandboxAPI(t *testing.T) {
+	places.Beside(t)
 	image := testbox.Image(t)
 	checkout := filepath.Join(t.TempDir(), "code")
 	if err := os.Mkdir(checkout, 0o755); err != nil {
@@ -287,6 +289,7 @@ func localServer(t *testing.T, program string, flags ...string) (string, string)
 // refuses the same UNIMPLEMENTED, ENTITIES_NOT_SERVED, and makes no
 // sandbox.
 func TestAWorkspaceOpenedByEntityClonesWhatItsBackstageSays(t *testing.T) {
+	places.Beside(t)
 	testgrid.InSandbox(t)
 	image := testbox.Image(t)
 	// The supervisor in the sandbox clones from the forge over HTTP, as from
