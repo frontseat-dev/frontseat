@@ -226,7 +226,7 @@ func TestAStackMadeAnewOpensAWorkspaceAsItDidBefore(t *testing.T) {
 		})
 		// The box a workspace's sandbox runs is handed to the container's
 		// Podman, as bringing the stack up hands it.
-		if err := box.GiveTo(ctx, own, image); err != nil {
+		if _, err := box.GiveTo(ctx, own, image); err != nil {
 			t.Fatal(err)
 		}
 		return owner

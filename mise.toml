@@ -117,7 +117,7 @@ run = [
 # stack): one container holding the grid, its runner sandboxes, the
 # OpenShell gateway and the control plane on localhost:7700. `start` builds dist/ first, and the
 # stack builds its box from this checkout every time it is brought up
-# (an image the runtime holds, made of the same, is that box),
+# (an image a build recorded that it made of the same is that box),
 # naming it by what it holds, so that it runs this checkout's box whatever
 # another checkout tagged since; what ran an earlier box is made anew.
 # They are named start and stop, and not up and down, because `mise up`

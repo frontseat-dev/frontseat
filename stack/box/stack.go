@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -90,8 +91,17 @@ func (s Stack) Run(ctx context.Context) (string, error) {
 	if err := layPortal(filepath.Join(s.Root, "portal"), filepath.Join(laid, "portal")); err != nil {
 		return "", err
 	}
-	return image{
+	// The box is named by a tag, which says nothing of what it is on
+	// now: the image is made of the box that tag names, by its id, and
+	// is no image of this build where the tag names another by its end.
+	box, err := s.boxed(ctx)
+	if err != nil {
+		return "", err
+	}
+	tag, err := image{
 		on:         s.Box,
+		platform:   "linux/" + goarch,
+		bases:      []string{box},
 		tools:      s.tools,
 		repository: StackRepository,
 		what:       "the stack's image",
@@ -106,6 +116,22 @@ func (s Stack) Run(ctx context.Context) (string, error) {
 		within: 20 * time.Minute,
 		say:    say,
 	}.build(ctx)
+	if err != nil {
+		return "", err
+	}
+	if after, err := s.boxed(ctx); err != nil || after != box {
+		return "", fmt.Errorf("the box %s was given another image while the stack's image was built on it: build it again", s.Box)
+	}
+	return tag, nil
+}
+
+// boxed is the id of the image the box's name is on now.
+func (s Stack) boxed(ctx context.Context) (string, error) {
+	said, err := s.tools.run(exec.CommandContext(ctx, "docker", "image", "inspect", "--format", "{{.Id}}", s.Box))
+	if err != nil {
+		return "", fmt.Errorf("the box %s the stack's image is built on is no image the container runtime holds: %w", s.Box, err)
+	}
+	return strings.TrimSpace(string(said)), nil
 }
 
 // arguments are the stack's build arguments: the box, and the

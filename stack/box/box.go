@@ -123,6 +123,7 @@ func (b Build) Run(ctx context.Context) (string, error) {
 	// image is on this machine already, and all else is in the context.
 	return image{
 		on:         sandbox,
+		platform:   "linux/" + goarch,
 		tools:      b.tools,
 		repository: Repository,
 		what:       "the box image",
@@ -148,6 +149,11 @@ type image struct {
 	laid, dir string
 	// arguments are its build arguments, each NAME=value.
 	arguments []string
+	// platform is the system and architecture it is built for, and
+	// bases the id of each image it is built on that its arguments name
+	// by a tag, which may be moved, and not by a digest.
+	platform string
+	bases    []string
 	// also is a tag it is given beside its tag of its content; empty, none.
 	also string
 	// within is how long the runtime is given to build it: a runtime that
@@ -157,24 +163,49 @@ type image struct {
 	tools  tools
 }
 
-// MadeOf is the label an image of this repository says what it was made
-// of by: a digest of its context, the file it is built by and how the
-// runtime was told to build it, its build arguments among it, which,
-// each base being named by its digest, are all that an image is made of.
-const MadeOf = "frontseat.dev/made-of"
+// Made is what the tag begins with by which a build records what it
+// made: <repository>:of-<the first forty hex digits of what the image
+// was made of>-<the sixty-four of the id of the image made>, given the
+// image after its build has ended and its tag of its content is on it.
+// What an image was made of is a digest of its context, of the file it
+// is built by, of how the runtime was told to build it, its build
+// arguments and the platform among it, and of the id of each image it
+// is built on that is named by a tag; an image named by a digest is in
+// the file or the arguments. The record is a name, and no part of the
+// image: an image built on this one, or made from a container of it,
+// does not carry it, as it would a label.
+//
+// Not held: the names of this machine's images are its user's. Whoever
+// runs the runtime's command can write such a name on any image, with
+// that image's own id in it, and it is then taken for what a build
+// made; a name moved to another image is not, since the id in it is
+// no longer the image's.
+const Made = "of-"
+
+// record is the name by which a build records that the image of an id
+// is made of what it says.
+func (i image) record(of, id string) string {
+	return i.repository + ":" + Made + of[:40] + "-" + strings.TrimPrefix(id, "sha256:")
+}
 
 // build returns the image's tag of its content, once that and the other
-// tag, where one is given, are on it. An image the runtime holds that
-// says it was made of the same (MadeOf) is the image, and nothing is
-// built; otherwise it is built, saying what it is made of.
+// tag, where one is given, are on it. An image a build recorded that it
+// made of the same (Made), which the runtime still holds by that id, is
+// the image, and nothing is built; otherwise it is built, and recorded.
 func (i image) build(ctx context.Context) (string, error) {
 	deadline, cancel := context.WithTimeout(ctx, i.within)
 	defer cancel()
-	// The same context makes the same image, whenever it is built: its
-	// files are of one moment, and so is the image. A build that changes
-	// nothing then leaves the tag on the image it was on, and whoever
-	// holds that image by its id, as a runtime does between resolving a
-	// tag and starting a container, still finds it.
+	// The context's files are of one moment, so that the runtime's
+	// builder, which keeps each step it has run, takes the same context
+	// for the same steps and answers with the image it made before. A
+	// build that changes nothing then leaves the tag on the image it was
+	// on, and whoever holds that image by its id, as a runtime does
+	// between resolving a tag and starting a container, still finds it.
+	// Not held: the same context built where the builder kept nothing
+	// is another image, since a step that runs a command (RUN) writes
+	// files of the moment it ran (measured: two builds with --no-cache
+	// of one context and file have two ids). What holds one image to
+	// what it is made of is the record of the build that made it (Made).
 	if err := filepath.WalkDir(i.laid, func(path string, _ os.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -208,7 +239,10 @@ func (i image) build(ctx context.Context) (string, error) {
 		told = append(told, "--build-arg", argument)
 	}
 	moment := "SOURCE_DATE_EPOCH=" + strconv.FormatInt(built.Unix(), 10)
-	of, err := i.madeOf(slices.Concat(told, []string{moment}))
+	// The platform a build is for where its file names none is the
+	// runtime's, or the one the environment names.
+	platform := "DOCKER_DEFAULT_PLATFORM=" + os.Getenv("DOCKER_DEFAULT_PLATFORM")
+	of, err := i.madeOf(slices.Concat(told, []string{moment, platform, i.platform}, i.bases))
 	if err != nil {
 		return "", err
 	}
@@ -228,7 +262,6 @@ func (i image) build(ctx context.Context) (string, error) {
 		"--file", i.dockerfile,
 		"--iidfile", made,
 		"--tag", building,
-		"--label", MadeOf+"="+of,
 	)
 	// The context is what was laid out, and the id is written beside it,
 	// in nothing the image holds.
@@ -249,21 +282,24 @@ func (i image) build(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("building %s: the runtime wrote no id of it: %w", i.what, err)
 	}
-	tag, err := tagOf(i.repository, strings.TrimSpace(string(read)))
+	id := strings.TrimSpace(string(read))
+	tag, err := tagOf(i.repository, id)
 	if err != nil {
 		return "", err
 	}
-	if err := i.tagged(deadline, building, tag); err != nil {
+	// The record last: it says a build ended, with its tags on what it
+	// made.
+	if err := i.tagged(deadline, building, tag, i.also, i.record(of, id)); err != nil {
 		return "", err
 	}
 	i.say("tagged %s", tag)
 	return tag, nil
 }
 
-// tagged gives an image, by a name or an id it has, its tag of its
-// content and the other tag, where one is given.
-func (i image) tagged(ctx context.Context, held, tag string) error {
-	for _, name := range []string{tag, i.also} {
+// tagged gives an image, by a name or an id it has, each name given
+// that is not empty.
+func (i image) tagged(ctx context.Context, held string, names ...string) error {
+	for _, name := range names {
 		if name == "" {
 			continue
 		}
@@ -274,10 +310,9 @@ func (i image) tagged(ctx context.Context, held, tag string) error {
 	return nil
 }
 
-// madeOf is what the image is made of, as MadeOf says it: a digest of
-// its context's name, which is one of what the context holds, of the
-// file it is built by and of what the runtime is told of every build of
-// it.
+// madeOf is what the image is made of, as Made says it: a digest of its
+// context's name, which is one of what the context holds, of the file
+// it is built by and of what else it is told.
 func (i image) madeOf(told []string) (string, error) {
 	dockerfile, err := os.ReadFile(i.dockerfile)
 	if err != nil {
@@ -288,23 +323,27 @@ func (i image) madeOf(told []string) (string, error) {
 	return hex.EncodeToString(digest.Sum(nil)), nil
 }
 
-// there is the tag of an image the runtime holds that says it was made
-// of the same, once its tags are on it, and whether there is one. The
-// runtime is asked for the images that say so, by their ids, and the
-// first that takes its tags is the image: each is what this build would
-// make. Where the runtime cannot be asked, holds none or none takes its
-// tags, as one removed meanwhile, there is none, and the image is built.
+// there is the tag of an image a build recorded that it made of the
+// same, once its tags are on it, and whether there is one. The runtime
+// is asked for the names that record so, each with the id of the image
+// it is on now; a name on the image whose id it says is a record, and
+// one on any other image, as one moved to an image built on what was
+// made, is none. The first image recorded that takes its tags is the
+// image. Where the runtime cannot be asked, holds no record or none
+// takes its tags, as one removed meanwhile, there is none, and the
+// image is built.
 func (i image) there(ctx context.Context, of string) (string, bool) {
-	listed, err := i.tools.run(exec.CommandContext(ctx, "docker", "image", "ls", "--no-trunc", "--filter", "label="+MadeOf+"="+of, "--format", "{{.ID}}"))
+	listed, err := i.tools.run(exec.CommandContext(ctx, "docker", "image", "ls", "--no-trunc", "--filter", "reference="+i.record(of, "*"), "--format", "{{.Tag}} {{.ID}}"))
 	if err != nil {
 		return "", false
 	}
-	for _, id := range slices.Compact(slices.Sorted(slices.Values(strings.Fields(string(listed))))) {
+	for _, line := range slices.Sorted(strings.Lines(string(listed))) {
+		name, id, _ := strings.Cut(strings.TrimSpace(line), " ")
 		tag, err := tagOf(i.repository, id)
-		if err != nil {
+		if err != nil || i.repository+":"+name != i.record(of, id) {
 			continue
 		}
-		if i.tagged(ctx, id, tag) == nil {
+		if i.tagged(ctx, id, tag, i.also) == nil {
 			return tag, true
 		}
 	}
@@ -495,21 +534,23 @@ func InstallConfiner(ctx context.Context, root string) (string, error) {
 
 // Give hands an image to the stack's Podman (local.Container's), as
 // frontseat, whose Podman it is: the box, which each workspace's sandbox
-// runs.
-func Give(ctx context.Context, image string) error {
+// runs. It says whether it handed it over: an image that Podman holds
+// already is not handed over again.
+func Give(ctx context.Context, image string) (handed bool, err error) {
 	return GiveTo(ctx, local.Container, image)
 }
 
 // GiveTo hands an image to the Podman of a container of the stack's
 // image, as Give does to the stack's own: a test's stack beside it.
-func GiveTo(ctx context.Context, container, image string) error {
+func GiveTo(ctx context.Context, container, image string) (handed bool, err error) {
 	return give(ctx, tools{}, container, image)
 }
 
 // give hands an image to a container's Podman, unless that Podman holds
-// it already: an image is named by its digest, and one Podman holds
-// under the image's name and by that digest is the image.
-func give(ctx context.Context, tools tools, container, image string) error {
+// it already, and says whether it did: an image is named by its digest,
+// and one Podman holds under the image's name and by that digest is the
+// image.
+func give(ctx context.Context, tools tools, container, image string) (handed bool, err error) {
 	// The stack's Podman answers once the container has laid out what is
 	// frontseat's, which a container just started has yet to do.
 	answered, err := poll.Tries(ctx, 120, time.Second, func() bool {
@@ -517,25 +558,30 @@ func give(ctx context.Context, tools tools, container, image string) error {
 		return err == nil
 	})
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !answered {
-		return fmt.Errorf("the stack's Podman did not answer in two minutes: docker logs %s", container)
+		return false, fmt.Errorf("the stack's Podman did not answer in two minutes: docker logs %s", container)
 	}
 	if held(ctx, tools, container, image) {
-		return nil
+		return false, nil
 	}
 	if err := tools.pipe(exec.CommandContext(ctx, "docker", "save", image), local.Podman(ctx, container, "load", "-q")); err != nil {
-		return fmt.Errorf("handing %s to the stack's Podman: %w", image, err)
+		return false, fmt.Errorf("handing %s to the stack's Podman: %w", image, err)
 	}
-	return nil
+	return true, nil
 }
 
 // held reports whether a container's Podman holds an image the runtime
 // holds: under its name, and by the digest the runtime names it by, its
-// id, which Podman says as the image's id or as its digest, as the
-// runtime keeps images by the one or the other. Where either cannot be
-// asked, or says otherwise, it is not known to hold it.
+// id. Where the runtime keeps images as containerd does, that id is the
+// digest of the image's manifest, which Podman says as the image's
+// digest (measured here, on Docker 29 with containerd's store); where
+// it keeps them by the digest of their configuration, Podman says that
+// as the image's id, which was not tried: there, where neither is the
+// runtime's id, the image is handed over every time, as it was. Where
+// either cannot be asked, or says otherwise, it is not known to hold
+// it.
 func held(ctx context.Context, tools tools, container, image string) bool {
 	id, err := tools.run(exec.CommandContext(ctx, "docker", "image", "inspect", "--format", "{{.Id}}", image))
 	if err != nil {
