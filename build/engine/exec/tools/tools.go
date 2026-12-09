@@ -298,14 +298,18 @@ type Provisioner struct {
 	// once for the run.
 	environs shared[commands]
 
-	// mu guards asked and given, and is held across nothing that waits.
+	// mu guards asked, and is held across nothing that waits.
 	mu sync.Mutex
 	// asked is what the run was answered for each tool of each
 	// repository: its pins are read once, as the run's files are.
 	asked map[string]asked
+	// tools are what each tool of each repository is pinned as, and
+	// installed by, read of its pins once for the run, however many
+	// actions ask for it at once.
+	tools onceEach[toolPin]
 	// given are the pins each repository gives an action of some tools,
 	// made once for the run: the run's files do not change under it.
-	given map[string]pinned
+	given onceEach[pinned]
 }
 
 // Recorded is the platform of every action that reaches no network,
@@ -869,27 +873,38 @@ func (p *Provisioner) Installed(ctx context.Context, root string, files exec.Fil
 // is pinned as, which is the tool's own name or that name with what
 // provides it, and mise is asked for it by that.
 func (p *Provisioner) pinned(ctx context.Context, root string, files exec.Files, repository, tool string) (tree exec.Digest, installed string, err error) {
-	given, err := p.pinsOf(root, files, repository, []string{tool})
+	pin, err := p.tools.do(root+"\x00"+repository+"\x00"+tool, func() (toolPin, error) {
+		given, err := p.pinsOf(root, files, repository, []string{tool})
+		if err != nil {
+			return toolPin{}, err
+		}
+		named, err := pins.Named(given.lock, tool)
+		if err != nil {
+			return toolPin{}, fmt.Errorf("the tool %s: %w", tool, err)
+		}
+		if err := pins.Locked(given.lock, tool, PlatformName(p.Platform)); err != nil {
+			return toolPin{}, fmt.Errorf("the tool %s: %w", tool, err)
+		}
+		// mise names a tool's directory after what it is pinned as, with
+		// what would not be a file name made one.
+		installed := strings.NewReplacer(":", "-", "/", "-").Replace(named)
+		return toolPin{given: given, named: named, installed: installed, key: given.key(named)}, nil
+	})
 	if err != nil {
 		return exec.Digest{}, "", err
 	}
-	lock := given.lock
-	named, err := pins.Named(lock, tool)
-	if err != nil {
-		return exec.Digest{}, "", fmt.Errorf("the tool %s: %w", tool, err)
-	}
-	if err := pins.Locked(lock, tool, PlatformName(p.Platform)); err != nil {
-		return exec.Digest{}, "", fmt.Errorf("the tool %s: %w", tool, err)
-	}
-	// mise names a tool's directory after what it is pinned as, with what
-	// would not be a file name made one.
-	installed = strings.NewReplacer(":", "-", "/", "-").Replace(named)
-	key := given.key(named)
-
-	tree, err = p.installs.do(ctx, key, func(fetching context.Context) (exec.Digest, error) {
-		return p.install(fetching, root, repository, tool, named, installed, given)
+	tree, err = p.installs.do(ctx, pin.key, func(fetching context.Context) (exec.Digest, error) {
+		return p.install(fetching, root, repository, tool, pin.named, pin.installed, pin.given)
 	})
-	return tree, installed, err
+	return tree, pin.installed, err
+}
+
+// toolPin is what a tool of a repository is pinned as (named), the
+// directory mise keeps it in (installed), the pins it is installed with
+// (given), and what its install is done once for (key).
+type toolPin struct {
+	given                 pinned
+	named, installed, key string
 }
 
 // install fetches a tool's installation on the grid and returns it as a
@@ -973,25 +988,14 @@ func (given pinned) key(named string) string {
 // are the run's files, read as the run reads any other: what a tool is
 // found by is what the run began with.
 func (p *Provisioner) pinsOf(root string, files exec.Files, repository string, tools []string) (pinned, error) {
-	key := root + "\x00" + repository + "\x00" + strings.Join(tools, "\x00")
-	p.mu.Lock()
-	known, there := p.given[key]
-	p.mu.Unlock()
-	if there {
-		return known, nil
-	}
-	given, err := pinsFor(root, files, repository, tools)
-	if err != nil {
-		return pinned{}, err
-	}
-	given.inRepository = given.written(repository)
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.given == nil {
-		p.given = map[string]pinned{}
-	}
-	p.given[key] = given
-	return given, nil
+	return p.given.do(root+"\x00"+repository+"\x00"+strings.Join(tools, "\x00"), func() (pinned, error) {
+		given, err := pinsFor(root, files, repository, tools)
+		if err != nil {
+			return pinned{}, err
+		}
+		given.inRepository = given.written(repository)
+		return given, nil
+	})
 }
 
 // pinsFor reads a repository's pins and cuts them to some tools, with the
