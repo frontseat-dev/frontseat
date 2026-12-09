@@ -33,7 +33,7 @@ func benchmarkAnalysis(b *testing.B, plugin *pluginhost.Plugin, name string, sou
 }
 
 // BenchmarkLoad is a module made ready to be asked by a host, once the
-// process has compiled it: taken from what the process compiled,
+// process has compiled it: taken as the process compiled it,
 // instantiated, and asked what it is.
 func BenchmarkLoad(b *testing.B) {
 	ctx := context.Background()
@@ -161,9 +161,25 @@ func BenchmarkAnalyze(b *testing.B) {
 // TestBudgetOfCompilingAPlugin. The allowance for loading is lowered to
 // 9,200 allocations (about a tenth more) and 10 ms, about five times what
 // was measured.
+//
+// Measured 2026-12-09 with `go run ./specs/cmd/gate go-test -count=1 -run
+// TestBudgetOfLoadingAPlugin -v ./build/engine/pluginhost`: loading had
+// come to 9,176 allocations at main (2d5a6bf9), and to more than the
+// allowance with nine functions more in the Go plugin's module. Wazero
+// decoded and validated the module on every load, whatever it had
+// compiled, about 16.7 allocations for each of the module's functions.
+// A process now holds each module as it was compiled, and a load after
+// the first is two instances and two calls, 686 allocations: what a
+// module's functions cost is paid by the first load, which
+// TestBudgetOfCompilingAPlugin holds. What still grows with a module is
+// what an instance of it costs, here and in every call: wazero makes two
+// allocations for each function in the module's table as it instantiates
+// (applyElements), about 186 an instance of the Go plugin's. The
+// allowance for loading is lowered to 760 allocations (about a tenth
+// more); the time allowance is unchanged.
 
 func TestBudgetOfLoadingAPlugin(t *testing.T) {
-	testbudget.Hold(t, testbudget.Budget{Time: 10 * time.Millisecond, Allocs: 9200}, BenchmarkLoad)
+	testbudget.Hold(t, testbudget.Budget{Time: 10 * time.Millisecond, Allocs: 760}, BenchmarkLoad)
 }
 
 func TestBudgetOfAnalyzingAModule(t *testing.T) {

@@ -23,31 +23,36 @@ import (
 // compilation and execution remain independent.
 var runtimeCreation sync.Mutex
 
-// compilations is what this process has compiled, shared by every runtime
-// the package makes, each of one configuration: a module is compiled once
-// in a process, and a host made after another has loaded it loads it from
-// here. Wazero keeps a module's machine code only while some runtime holds
-// it, so a runtime of the package's own, never closed, holds each plugin
-// that has loaded, whatever host loaded it and whether or not that host is
-// closed. A daemon holds its plugins for its life all the same; a process
-// that loads many modules, a test's, keeps each one it loaded.
+// compilations is what this process has compiled, shared by every host
+// the package makes. A module is decoded, validated and compiled once in
+// a process, on a runtime of the package's own that is never closed, one
+// for each cache: every host loads its plugins on it, and a host made
+// after another has loaded a module is handed what was compiled then,
+// with nothing of the module read again. Wazero decodes and validates a
+// module each time it is asked to compile it, whatever its cache holds,
+// and what it compiled can be instantiated only on the runtime that
+// compiled it: so the runtime is the process's, and what a host has of
+// its own is which plugins it loaded and what they are running (Host).
+// A daemon holds its plugins for its life all the same; a process that
+// loads many modules, a test's, keeps each one that loaded, and lets go
+// of one that did not once no load of it is under way.
 //
 // Told a directory (Compiled), what is compiled is kept there too, and a
 // process loads from there what another compiled.
 var compilations = struct {
 	mu sync.Mutex
-	// cache is what every host's runtime shares; memory what a runtime
+	// cache is what every host compiles in; memory what a runtime
 	// that compiles in memory alone shares. They are one where nothing is
 	// kept on disk.
 	cache, memory wazero.CompilationCache
 	// onDisk is the directory this version of wazero keeps its compiled
 	// code in, where it keeps it on disk.
 	onDisk string
-	// made is whether a host's runtime has been made, after which the
-	// cache is what it is.
+	// made is whether a host has been made, after which the cache is
+	// what it is.
 	made bool
-	// holders hold what has loaded, a runtime for each cache it was
-	// compiled in, with the digests each holds.
+	// holders hold what is compiled, a runtime for each cache it was
+	// compiled in, with what each holds by digest.
 	holders map[wazero.CompilationCache]*holding
 	// failed is whether what was kept on disk could not be used: the
 	// process then compiles in memory alone, and has removed it, once.
@@ -55,11 +60,32 @@ var compilations = struct {
 	dropped sync.Once
 }{cache: memoryCache, memory: memoryCache, holders: map[wazero.CompilationCache]*holding{}}
 
-// holding is a runtime that holds what has loaded, never closed, and the
-// digests of what it holds.
+// holding is a runtime plugins are loaded on, never closed, and what it
+// has compiled, by the digest of each module.
 type holding struct {
 	rt   wazero.Runtime
-	held map[string]bool
+	mu   sync.Mutex
+	held map[string]*held
+}
+
+// held is a module as a runtime compiled it. Its bytes are what its
+// digest says, so two modules never share one, and a module written
+// again otherwise is another.
+type held struct {
+	// turn is taken by whoever compiles the module or looks at what was
+	// compiled: one load compiles it and the others of it wait, while a
+	// load of another module waits for none of them.
+	turn chan struct{}
+	// compiled is the module, once it has compiled; conforms whether it
+	// exports the ABI, and config what an instance of it is made with.
+	// Each is written once, by whoever has the turn.
+	compiled wazero.CompiledModule
+	conforms error
+	config   wazero.ModuleConfig
+	// loads is how many loads of the module are under way, and kept
+	// whether one of them loaded it: under the holding's lock.
+	loads int
+	kept  bool
 }
 
 var memoryCache = wazero.NewCompilationCache()
@@ -272,7 +298,7 @@ func removeUnheld(dir, name string) {
 // is named anew, and keeps its code apart.
 const configured = "terminating"
 
-// shared is the cache a host's runtime shares, which is then what it is.
+// shared is the cache every host compiles in, which is then what it is.
 func shared() wazero.CompilationCache {
 	compilations.mu.Lock()
 	defer compilations.mu.Unlock()
@@ -312,52 +338,109 @@ func newRuntime(ctx context.Context, cache wazero.CompilationCache) wazero.Runti
 	return wazero.NewRuntimeWithConfig(ctx, configuration().WithCompilationCache(cache))
 }
 
-// hold keeps a module that has loaded compiled in the cache it was
-// compiled in, for as long as the process lasts. Its host holds it as
-// this is called, so compiling it again is taking it from the cache. A
-// module that could not be held is compiled again by the next host to
-// load it, which costs time and nothing else.
-func hold(module []byte, digest string, cache wazero.CompilationCache) {
+// holder is the runtime plugins are loaded on that compiles in a cache,
+// made the first time it is asked for, with what a plugin imports.
+func holder(cache wazero.CompilationCache) (*holding, error) {
 	compilations.mu.Lock()
 	defer compilations.mu.Unlock()
-	holder := compilations.holders[cache]
-	if holder == nil {
-		holder = &holding{rt: newRuntime(context.Background(), cache), held: map[string]bool{}}
-		compilations.holders[cache] = holder
+	if holder := compilations.holders[cache]; holder != nil {
+		return holder, nil
 	}
-	if holder.held[digest] {
+	rt, err := hostRuntime(context.Background(), cache)
+	if err != nil {
+		return nil, err
+	}
+	holder := &holding{rt: rt, held: map[string]*held{}}
+	compilations.holders[cache] = holder
+	return holder, nil
+}
+
+// take is a module compiled on the runtime, compiled now where no load
+// before compiled it. Loads of one module at once compile it once: the
+// others wait for the one that does, each for as long as its own caller
+// does, and one that waited for a compile that failed compiles it
+// itself. Whoever is given a module keeps it (keep) or lets go of it
+// (letGo), once.
+func (k *holding) take(ctx context.Context, digest string, module []byte) (*held, error) {
+	k.mu.Lock()
+	m := k.held[digest]
+	if m == nil {
+		m = &held{turn: make(chan struct{}, 1)}
+		k.held[digest] = m
+	}
+	m.loads++
+	k.mu.Unlock()
+	// A turn that is free is taken whatever became of the caller, so
+	// that a module no one else is loading is refused for what it is,
+	// and never for its caller having gone: only a wait gives way.
+	select {
+	case m.turn <- struct{}{}:
+	default:
+		select {
+		case m.turn <- struct{}{}:
+		case <-ctx.Done():
+			k.letGo(digest, m)
+			return nil, ctx.Err()
+		}
+	}
+	defer func() { <-m.turn }()
+	if m.compiled == nil {
+		compiled, err := k.rt.CompileModule(ctx, module)
+		if err != nil {
+			k.letGo(digest, m)
+			return nil, err
+		}
+		m.compiled, m.conforms, m.config = compiled, conforms(compiled), instanceConfig(compiled)
+	}
+	return m, nil
+}
+
+// keep holds a module that has loaded for as long as the process lasts.
+func (k *holding) keep(m *held) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	m.loads--
+	m.kept = true
+}
+
+// letGo ends a load of a module that did not load. One that no load
+// has loaded, and none is loading, is let go of whole: what is closed is
+// what this runtime compiled, which nothing holds any longer, and the
+// next load of it compiles it again.
+func (k *holding) letGo(digest string, m *held) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	m.loads--
+	if m.loads > 0 || m.kept {
 		return
 	}
-	if _, err := holder.rt.CompileModule(context.Background(), module); err == nil {
-		holder.held[digest] = true
+	delete(k.held, digest)
+	if m.compiled != nil {
+		_ = m.compiled.Close(context.Background())
 	}
 }
 
-// compile compiles a module on the host's runtime. Where compiled code is
-// kept on disk and that fails, as wazero fails a compile whose code on
-// disk could not be read or written (an entry that is not whole, a disk
-// that is full), the module is compiled again on a runtime that compiles
-// in memory alone and loaded there, and what was kept on disk is removed:
-// what is kept on disk only ever saves time. A module that does not
-// compile in memory either is refused as it is.
-func (h *Host) compile(ctx context.Context, module []byte) (wazero.Runtime, wazero.CompiledModule, error) {
+// compile is a module compiled on the runtime the host loads on, with
+// that runtime. Where compiled code is kept on disk and that fails, as
+// wazero fails a compile whose code on disk could not be read or written
+// (an entry that is not whole, a disk that is full), the module is
+// compiled again on the runtime that compiles in memory alone and loaded
+// there, and what was kept on disk is removed: what is kept on disk only
+// ever saves time. A module that does not compile in memory either is
+// refused as it is.
+func (h *Host) compile(ctx context.Context, digest string, module []byte) (*holding, *held, error) {
 	ctx = compiling(ctx)
 	if !failedOnDisk() {
-		compiled, err := h.rt.CompileModule(ctx, module)
+		compiled, err := h.on.take(ctx, digest, module)
 		if err == nil || !keptOnDisk() {
-			return h.rt, compiled, err
+			return h.on, compiled, err
 		}
 	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.memory == nil {
-		memory, err := hostRuntime(ctx, compilations.memory)
-		if err != nil {
-			return nil, nil, err
-		}
-		h.memory = memory
+	memory, err := holder(compilations.memory)
+	if err != nil {
+		return nil, nil, err
 	}
-	again, err := h.memory.CompileModule(ctx, module)
+	again, err := memory.take(ctx, digest, module)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -372,7 +455,7 @@ func (h *Host) compile(ctx context.Context, module []byte) (wazero.Runtime, waze
 		// after; the next one compiles what it needs again, and keeps it.
 		_ = emptied(compilations.onDisk, func(os.FileInfo) bool { return true })
 	})
-	return h.memory, again, nil
+	return memory, again, nil
 }
 
 // failedOnDisk is whether what was kept on disk could not be used, after
