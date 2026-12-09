@@ -5,11 +5,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -36,11 +36,12 @@ import (
 // (everyRead); and, for a spec that reaches the function that copies the
 // repository whole (reach.WholeTree), every file a clone of it holds. A
 // spec whose key has a recorded pass is not run; the rest are, the test
-// program run as go test runs it, and each that passes is recorded under
-// its key. A spec that failed, or passed some of the times it ran and not
-// all, is never recorded; nor is anything where its program failed though
-// no spec did, or where the stack changed while the specs ran; and where
-// the records cannot be read as the gate's own, every spec runs.
+// program run itself, as go test runs it, and each that passes is
+// recorded under its key. A spec that failed, or passed some of the times
+// it ran and not all, is never recorded; nor is anything where its
+// program ended otherwise than its specs said (endedAsSaid), or where the
+// stack, or anything else of a key, changed while the specs ran; and
+// where the records cannot be read as the gate's own, every spec runs.
 
 // everyRead is what of the repository a spec of specs/build reads beside
 // its program, whichever spec it is, as a path from the root: what
@@ -79,13 +80,17 @@ func stackImage(ctx context.Context) (string, error) {
 }
 
 // runIn runs a program in a directory with the environment given, what
-// it prints going to out and what it complains of to the gate's, and
-// returns its exit status.
+// it prints going to out and what it complains of to the gate's (to out
+// too, where out is combined), and returns its exit status: 128 and the
+// signal where one ended it.
 func runIn(dir string, environment []string, out io.Writer, program string, arguments ...string) int {
 	command := exec.Command(program, arguments...)
 	command.Dir = dir
 	command.Env = environment
 	command.Stdin, command.Stdout, command.Stderr = os.Stdin, out, complained
+	if both, ok := out.(combined); ok {
+		command.Stderr = both
+	}
 	err := command.Run()
 	var exit *exec.ExitError
 	switch {
@@ -93,6 +98,13 @@ func runIn(dir string, environment []string, out io.Writer, program string, argu
 		return 0
 	case errors.As(err, &exit) && exit.ExitCode() > 0:
 		return exit.ExitCode()
+	case errors.As(err, &exit):
+		// Ended by a signal: said as a shell says it, so that it is
+		// never taken for an exit the program chose.
+		if status, ok := exit.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+			return 128 + int(status.Signal())
+		}
+		return failed(fmt.Errorf("%s %s: %w", program, strings.Join(arguments, " "), err))
 	default:
 		return failed(fmt.Errorf("%s %s: %w", program, strings.Join(arguments, " "), err))
 	}
@@ -141,18 +153,18 @@ func split(given []string) (build, told []string, err error) {
 	return build, told, nil
 }
 
-// event is what go tool test2json says of a test, of which a gate reads
-// what was printed and which tests passed.
-type event struct {
-	Action, Test, Output string
-}
+// frame begins each line a test program told -test.v=test2json says of
+// its own (=== RUN, --- PASS, the summary), apart from what a test
+// prints; ^O and ^N enclose what a test reported as an error.
+const frame, reported, unreported = "\x16", "\x0f", "\x0e"
 
-// passes reads the events test2json writes, line by line, prints what
-// each says was printed, and counts, of each top-level test, the times
-// it passed and whether it ever ended otherwise (failed, or skipped),
-// and whether any failed; and how the program ended: its summary
-// (PASS or FAIL), whether it said anything after it, and the package's
-// last word (pass or fail).
+// passes reads what a test program told -test.v=test2json says, as go
+// tool test2json reads it, line by line, prints it as go test -v would,
+// and counts, of each top-level test, the times it passed and whether it
+// ever ended otherwise (failed, or skipped), and whether any failed; and
+// how the program ended: its summary (PASS or FAIL) and whether it said
+// anything after it. What the program says on its standard error is
+// read with the rest (combined).
 type passes struct {
 	line      []byte
 	passed    map[string]int
@@ -160,8 +172,15 @@ type passes struct {
 	failed    bool
 	summary   string
 	after     bool
-	ended     string
 }
+
+// combined is a writer a program's standard output and error both go to.
+type combined interface {
+	io.Writer
+	combined()
+}
+
+func (p *passes) combined() {}
 
 func (p *passes) Write(written []byte) (int, error) {
 	p.line = append(p.line, written...)
@@ -170,41 +189,45 @@ func (p *passes) Write(written []byte) (int, error) {
 		if end < 0 {
 			return len(written), nil
 		}
-		p.read(p.line[:end])
+		p.read(string(p.line[:end]))
 		p.line = p.line[end+1:]
 	}
 }
 
-func (p *passes) read(line []byte) {
-	var each event
-	if err := json.Unmarshal(line, &each); err != nil {
-		fmt.Fprintf(said, "%s\n", line)
+func (p *passes) read(line string) {
+	framed, isFramed := strings.CutPrefix(line, frame)
+	if !strings.HasPrefix(framed, "=== NAME") || !isFramed {
+		fmt.Fprintln(said, strings.NewReplacer(reported, "", unreported, "").Replace(framed))
+	}
+	if p.summary != "" {
+		p.after = p.after || line != ""
 		return
 	}
-	fmt.Fprint(said, each.Output)
-	if each.Test == "" {
-		switch {
-		case each.Action == "pass" || each.Action == "fail":
-			p.ended = each.Action
-		case each.Action != "output":
-		case p.summary != "":
-			p.after = true
-		case each.Output == "PASS\n" || each.Output == "FAIL\n":
-			p.summary = strings.TrimSpace(each.Output)
+	if !isFramed {
+		return
+	}
+	if framed == "PASS" || framed == "FAIL" {
+		p.summary = framed
+		return
+	}
+	for result, ended := range map[string]string{"--- PASS: ": "pass", "--- FAIL: ": "fail", "--- SKIP: ": "skip"} {
+		named, ok := strings.CutPrefix(framed, result)
+		if !ok {
+			continue
 		}
-		return
-	}
-	if strings.Contains(each.Test, "/") {
-		return
-	}
-	switch each.Action {
-	case "pass":
-		p.passed[each.Test]++
-	case "fail":
-		p.failed = true
-		p.otherwise[each.Test] = true
-	case "skip":
-		p.otherwise[each.Test] = true
+		name, _, _ := strings.Cut(named, " ")
+		if strings.Contains(name, "/") {
+			return
+		}
+		switch ended {
+		case "pass":
+			p.passed[name]++
+		case "fail":
+			p.failed = true
+			p.otherwise[name] = true
+		default:
+			p.otherwise[name] = true
+		}
 	}
 }
 
@@ -218,12 +241,13 @@ func (p *passes) passedWhole(name string, times, code int) bool {
 // its summary was the last it said, and agrees with how it exited, PASS
 // and 0, or FAIL and 1 where a spec failed. A panic or a timeout leaves
 // no summary; what ran after the specs and failed (a suite's cleanup)
-// says so after it; a race outside any spec ends it otherwise than 1.
+// says so after it; a race outside any spec, or a signal, ends it
+// otherwise than 1 (runIn).
 func (p *passes) endedAsSaid(code int) bool {
-	if p.summary == "" || p.after || strings.ToLower(p.summary) != p.ended {
+	if p.summary == "" || p.after {
 		return false
 	}
-	return (p.ended == "pass" && code == 0) || (p.ended == "fail" && code == 1 && p.failed)
+	return (p.summary == "PASS" && code == 0) || (p.summary == "FAIL" && code == 1 && p.failed)
 }
 
 // repetitions is how many times the program runs each spec it is told
@@ -293,35 +317,42 @@ func (by means) chosen(root string, packages, given, told []string) int {
 		return failed(err)
 	}
 	told = allow(told)
-	common := sha256.New()
-	fmt.Fprintf(common, "stack %s\nflags %q\n", before, given)
+	for _, pkg := range packages {
+		if code := by.chooseIn(root, pkg, build, flags, given, told, before, keep); code != 0 {
+			return code
+		}
+	}
+	return 0
+}
+
+// common is the digest of what every spec of every package is given:
+// the stack, what go test is told, the environment, the wasm modules,
+// the container runtime's certificates and the tools run by name.
+func common(stack string, given, told []string) ([]byte, error) {
+	digest := sha256.New()
+	fmt.Fprintf(digest, "stack %s\nflags %q\n", stack, given)
 	// Every value the specs are given, but where the repository and the
 	// modules are, which are keyed by what they hold.
 	for _, each := range slices.Sorted(slices.Values(told)) {
 		switch name, value, _ := strings.Cut(each, "="); name {
 		case testmodule.SourceVariable:
 		case testmodule.Artifacts:
-			if err := digestModules(common, value); err != nil {
-				return failed(err)
+			if err := digestModules(digest, value); err != nil {
+				return nil, err
 			}
 		case "DOCKER_CERT_PATH":
-			fmt.Fprintf(common, "environment %q\n", each)
-			if err := digestFollowed(common, "certificates", value, func(string) bool { return false }, map[string]bool{}); err != nil {
-				return failed(err)
+			fmt.Fprintf(digest, "environment %q\n", each)
+			if err := digestFollowed(digest, "certificates", value, func(string) bool { return false }, map[string]bool{}); err != nil {
+				return nil, err
 			}
 		default:
-			fmt.Fprintf(common, "environment %q\n", each)
+			fmt.Fprintf(digest, "environment %q\n", each)
 		}
 	}
-	if err := digestTools(common, told); err != nil {
-		return failed(err)
+	if err := digestTools(digest, told); err != nil {
+		return nil, err
 	}
-	for _, pkg := range packages {
-		if code := by.chooseIn(root, pkg, build, flags, told, common.Sum(nil), before, keep); code != 0 {
-			return code
-		}
-	}
-	return 0
+	return digest.Sum(nil), nil
 }
 
 // keeping is the directory of records, where they can be read as the
@@ -347,8 +378,9 @@ func (by means) keeping() (string, string) {
 }
 
 // chooseIn builds the test program of one package, keys each of its
-// specs, runs those with no recorded pass and records those that passed.
-func (by means) chooseIn(root, pkg string, build, flags, told []string, common []byte, stack, keep string) int {
+// specs, runs those with no recorded pass and records those that passed,
+// where what they were keyed by is as it was when they started.
+func (by means) chooseIn(root, pkg string, build, flags, given, told []string, stack, keep string) int {
 	dir := filepath.Join(root, filepath.FromSlash(strings.TrimPrefix(pkg, "./")))
 	made, err := os.MkdirTemp("", "frontseat-gate-")
 	if err != nil {
@@ -368,40 +400,22 @@ func (by means) chooseIn(root, pkg string, build, flags, told []string, common [
 	if err != nil {
 		return failed(err)
 	}
-	key := sha256.New()
-	key.Write(common)
-	if err := digestFile(key, "program", program); err != nil {
-		return failed(err)
-	}
-	if err := digestRead(key, root, dir); err != nil {
-		return failed(err)
-	}
-	shared := key.Sum(nil)
-	// What every spec runs before or beside it reaching the whole tree
-	// has every spec read it.
-	everyWhole := declared.Reaches("TestMain", reach.WholeTree) || declared.Reaches("init", reach.WholeTree)
-	var tree []byte
 	var specs []string
-	keys := map[string]string{}
 	for _, name := range strings.Fields(listed.String()) {
-		if !strings.HasPrefix(name, "Test") && !strings.HasPrefix(name, "Example") {
-			continue
+		if strings.HasPrefix(name, "Test") || strings.HasPrefix(name, "Example") {
+			specs = append(specs, name)
 		}
-		specs = append(specs, name)
-		of := sha256.New()
-		of.Write(shared)
-		fmt.Fprintf(of, "spec %s\n", name)
-		// A spec the source does not declare as a test is not known not
-		// to read the tree.
-		if everyWhole || !slices.Contains(declared.Tests, name) || declared.Reaches(name, reach.WholeTree) {
-			if tree == nil {
-				if tree, err = wholeTree(root); err != nil {
-					return failed(err)
-				}
-			}
-			of.Write(tree)
+	}
+	keyed := func() (map[string]string, error) {
+		shared, err := common(stack, given, told)
+		if err != nil {
+			return nil, err
 		}
-		keys[name] = hex.EncodeToString(of.Sum(nil))
+		return keysOf(root, dir, program, shared, declared, specs)
+	}
+	keys, err := keyed()
+	if err != nil {
+		return failed(err)
 	}
 	ran, keep := passedBefore(specs, keys, keep)
 	code := 0
@@ -411,16 +425,22 @@ func (by means) chooseIn(root, pkg string, build, flags, told []string, common [
 		for i, name := range ran {
 			quoted[i] = regexp.QuoteMeta(name)
 		}
-		arguments := append([]string{"tool", "test2json", "-t", "-p", pkg, program, "-test.v=test2json", "-test.run=^(" + strings.Join(quoted, "|") + ")$"}, flags...)
-		code = by.runIn(dir, told, result, "go", arguments...)
+		// The program itself, so that how it ended is its own.
+		arguments := append([]string{"-test.v=test2json", "-test.run=^(" + strings.Join(quoted, "|") + ")$"}, flags...)
+		code = by.runIn(dir, told, result, program, arguments...)
 		if len(result.line) > 0 {
-			result.read(result.line)
+			result.read(string(result.line))
 		}
 	}
 	if keep != "" && len(ran) > 0 {
-		if after, err := by.stackIs(context.Background()); err != nil || after != stack {
+		after, err := by.stackIs(context.Background())
+		again, errAgain := keyed()
+		switch {
+		case err != nil || after != stack:
 			fmt.Fprintln(complained, "gate: the stack changed while the specs ran, so no pass is recorded")
-		} else {
+		case errAgain != nil || !maps.Equal(again, keys):
+			fmt.Fprintln(complained, "gate: what the specs read changed while they ran, so no pass is recorded")
+		default:
 			for _, name := range ran {
 				if !result.passedWhole(name, repetitions(flags), code) {
 					continue
@@ -433,6 +453,44 @@ func (by means) chooseIn(root, pkg string, build, flags, told []string, common [
 	}
 	fmt.Fprintf(said, "gate: %s ran %d of %d specs; %d passed before with the same key\n", pkg, len(ran), len(specs), len(specs)-len(ran))
 	return code
+}
+
+// keysOf keys each spec: what every spec of every package is given
+// (shared), the program, what every spec reads of the repository, and,
+// for a spec that reaches reach.WholeTree, the whole tree.
+func keysOf(root, dir, program string, shared []byte, declared reach.Package, specs []string) (map[string]string, error) {
+	key := sha256.New()
+	key.Write(shared)
+	if err := digestFile(key, "program", program); err != nil {
+		return nil, err
+	}
+	if err := digestRead(key, root, dir); err != nil {
+		return nil, err
+	}
+	packaged := key.Sum(nil)
+	// What every spec runs before or beside it reaching the whole tree
+	// has every spec read it.
+	everyWhole := declared.Reaches("TestMain", reach.WholeTree) || declared.Reaches("init", reach.WholeTree)
+	var tree []byte
+	keys := map[string]string{}
+	for _, name := range specs {
+		of := sha256.New()
+		of.Write(packaged)
+		fmt.Fprintf(of, "spec %s\n", name)
+		// A spec the source does not declare as a test is not known not
+		// to read the tree.
+		if everyWhole || !slices.Contains(declared.Tests, name) || declared.Reaches(name, reach.WholeTree) {
+			if tree == nil {
+				var err error
+				if tree, err = wholeTree(root); err != nil {
+					return nil, err
+				}
+			}
+			of.Write(tree)
+		}
+		keys[name] = hex.EncodeToString(of.Sum(nil))
+	}
+	return keys, nil
 }
 
 // passedBefore is, of the specs, each with no recorded pass under its
@@ -537,13 +595,19 @@ func digestRead(digest io.Writer, root, dir string) error {
 }
 
 // digestFollowed adds a file, or every file beneath a directory, to a
-// digest as a reader reads it, through any link: its mode and content by
-// its name from where it was named. What a link leads to that is not
+// digest as a reader reads it, through any link: whether it is a link,
+// then a directory or a file, and a file's mode and content, by its name
+// from where it was named. What a link leads to that is not
 // there is added as that, and a directory reached again within itself
 // is added once. Where skip says so of a path, it is left out.
 func digestFollowed(digest io.Writer, name, at string, skip func(string) bool, within map[string]bool) error {
 	if skip(at) {
 		return nil
+	}
+	// What it is where it is named: a link is no file or directory, to
+	// a reader that walks without following one.
+	if named, err := os.Lstat(at); err == nil && named.Mode()&fs.ModeSymlink != 0 {
+		fmt.Fprintf(digest, "link %s\n", name)
 	}
 	info, err := os.Stat(at)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -556,6 +620,7 @@ func digestFollowed(digest io.Writer, name, at string, skip func(string) bool, w
 	if !info.IsDir() {
 		return digestFile(digest, fmt.Sprintf("file %s %o", name, info.Mode().Perm()), at)
 	}
+	fmt.Fprintf(digest, "directory %s\n", name)
 	real, err := filepath.EvalSymlinks(at)
 	if err != nil {
 		return err

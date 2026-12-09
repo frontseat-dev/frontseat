@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -21,7 +20,8 @@ import (
 // "built" is what program holds, each spec passes each time it is run
 // but at the repetition failing names (from 1), the program exits as exit
 // says where it is not zero and ends as ending says (as a program does
-// where it is empty, "panic" or "cleanup"), the stack is what stack says each time it
+// where it is empty, "panic", "cleanup" or "signal"), doing what during
+// does before it ends, the stack is what stack says each time it
 // is asked, and the gate is given flags and the environment told; given
 // is the names of what the program was last given.
 type specs struct {
@@ -32,6 +32,7 @@ type specs struct {
 	failing  map[string]int
 	exit     int
 	ending   string
+	during   func()
 	flags    []string
 	told     []string
 	given    []string
@@ -92,65 +93,73 @@ func (s *specs) runIn(dir string, environment []string, out io.Writer, program s
 		}
 	case slices.Equal(arguments, []string{"-test.list", "."}):
 		fmt.Fprintln(out, "TestOne\nTestTwo\nTestWhole\nBenchmarkNone")
-	case program == "go" && arguments[0] == "tool":
-		s.given = nil
-		for _, each := range environment {
-			name, _, _ := strings.Cut(each, "=")
-			s.given = append(s.given, name)
-		}
-		code, count := 0, 1
-		var names []string
-		for _, each := range arguments {
-			if run, ok := strings.CutPrefix(each, "-test.run="); ok {
-				names = regexp.MustCompile(`Test\w+`).FindAllString(run, -1)
-			}
-			if repeated, ok := strings.CutPrefix(each, "-test.count="); ok {
-				fmt.Sscan(repeated, &count)
-			}
-		}
-		for _, name := range names {
-			s.ran = append(s.ran, name)
-		}
-		for repetition := 1; repetition <= count; repetition++ {
-			for _, name := range names {
-				action := "pass"
-				if s.failing[name] == repetition {
-					action, code = "fail", 1
-				}
-				for _, said := range []event{{Action: "run", Test: name, Output: "=== RUN   " + name + "\n"}, {Action: "run", Test: name + "/sub"}, {Action: "pass", Test: name + "/sub"}, {Action: action, Test: name, Output: "--- " + strings.ToUpper(action) + ": " + name + "\n"}} {
-					line, _ := json.Marshal(said)
-					fmt.Fprintf(out, "%s\n", line)
-				}
-			}
-		}
-		if s.ending == "panic" {
-			return 2
-		}
-		summary := "PASS\n"
-		if code != 0 {
-			summary = "FAIL\n"
-		}
-		after := []event{{Action: "output", Output: summary}}
-		if s.ending == "cleanup" {
-			after, code = append(after, event{Action: "output", Output: "cleanup failed\n"}), 1
-		}
-		if s.exit != 0 {
-			code = s.exit
-		}
-		final := "pass"
-		if code != 0 {
-			final = "fail"
-		}
-		for _, said := range append(after, event{Action: final}) {
-			line, _ := json.Marshal(said)
-			fmt.Fprintf(out, "%s\n", line)
-		}
-		return code
+	case slices.Contains(arguments, "-test.v=test2json") && filepath.Base(program) == "specs.test":
+		return s.specsRun(environment, out, arguments)
 	default:
 		s.t.Errorf("the gate ran %s %q", program, arguments)
 		return 1
 	}
 	return 0
+}
+
+// specsRun is the test program run as the gate runs it: it says what it
+// does as a test program told -test.v=test2json does, framing each line
+// of the testing package's own with ^V, and exits as one does.
+func (s *specs) specsRun(environment []string, out io.Writer, arguments []string) int {
+	s.given = nil
+	for _, each := range environment {
+		name, _, _ := strings.Cut(each, "=")
+		s.given = append(s.given, name)
+	}
+	code, count := 0, 1
+	var names []string
+	for _, each := range arguments {
+		if run, ok := strings.CutPrefix(each, "-test.run="); ok {
+			names = regexp.MustCompile(`Test\w+`).FindAllString(run, -1)
+		}
+		if repeated, ok := strings.CutPrefix(each, "-test.count="); ok {
+			fmt.Sscan(repeated, &count)
+		}
+	}
+	s.ran = append(s.ran, names...)
+	frame := func(line string) { fmt.Fprintf(out, "\x16%s\n", line) }
+	for repetition := 1; repetition <= count; repetition++ {
+		for _, name := range names {
+			result := "PASS"
+			if s.failing[name] == repetition {
+				result, code = "FAIL", 1
+			}
+			frame("=== RUN   " + name)
+			frame("=== RUN   " + name + "/sub")
+			fmt.Fprintln(out, "--- FAIL: "+name+" (0.00s)") // what a spec prints, no frame
+			frame("--- PASS: " + name + "/sub (0.00s)")
+			frame("--- " + result + ": " + name + " (0.00s)")
+			frame("=== NAME  ")
+		}
+	}
+	if s.during != nil {
+		s.during()
+	}
+	if s.ending == "panic" {
+		fmt.Fprintln(out, "panic: test timed out after 1s")
+		return 2
+	}
+	if code == 0 {
+		frame("PASS")
+	} else {
+		frame("FAIL")
+	}
+	switch s.ending {
+	case "cleanup":
+		fmt.Fprintln(out, "cleanup failed")
+		code = 1
+	case "signal":
+		code = 128 + 9
+	}
+	if s.exit != 0 {
+		code = s.exit
+	}
+	return code
 }
 
 // round runs the gate chosen once and returns which specs it ran.
@@ -302,9 +311,10 @@ func TestASpecIsGivenOnlyWhatItsKeyHoldsOfTheEnvironment(t *testing.T) {
 // Where one spec failed as a spec fails, the others' passes are
 // recorded (TestASpecThatFailedIsNeverRecorded); where the program then
 // ended otherwise than its specs said, by a panic or a timeout, which
-// leave no summary, or by what ran after them failing, nothing is.
+// leave no summary, by what ran after them failing, or by a signal after
+// its summary, nothing is.
 func TestNothingIsRecordedWhereTheProgramEndedOtherwiseThanItsSpecsSaid(t *testing.T) {
-	for _, ending := range []string{"panic", "cleanup"} {
+	for _, ending := range []string{"panic", "cleanup", "signal"} {
 		t.Run(ending, func(t *testing.T) {
 			s := newSpecs(t)
 			s.failing["TestTwo"], s.ending = 1, ending
@@ -379,4 +389,52 @@ func TestTheContainerRuntimesTLSIsGivenAndKeyed(t *testing.T) {
 	s.wants(s.round())
 	testfiles.Write(t, filepath.Join(certs, "ca.pem"), "two")
 	s.wants(s.round(), "TestOne", "TestTwo", "TestWhole")
+}
+
+// A program ended by a signal is said to have been, apart from any exit
+// status a program gives (128 and the signal, as a shell says it). The
+// control: a program that exits 1 is said to.
+func TestAProgramEndedByASignalIsSaidToHaveBeen(t *testing.T) {
+	code, printed := quietly(t, func() int { return runIn(t.TempDir(), nil, io.Discard, "/bin/sh", "-c", "kill -9 $$") })
+	if code != 128+9 {
+		t.Errorf("a program killed was said to exit %d:\n%s", code, printed)
+	}
+	if code, _ := quietly(t, func() int { return runIn(t.TempDir(), nil, io.Discard, "/bin/sh", "-c", "exit 1") }); code != 1 {
+		t.Errorf("a program that exits 1 was said to exit %d", code)
+	}
+}
+
+// A fixture that is a link to a directory is not the directory: the
+// spec that copies it walks it and does not follow the link.
+func TestAFixtureThatIsALinkToADirectoryIsNotTheDirectory(t *testing.T) {
+	s := newSpecs(t)
+	fixture := filepath.Join(s.root, "plugins/x/testdata/valid")
+	testfiles.Write(t, filepath.Join(fixture, "sub/file"), "same")
+	s.wants(s.round(), "TestOne", "TestTwo", "TestWhole")
+	outside := t.TempDir()
+	testfiles.Write(t, filepath.Join(outside, "file"), "same")
+	if err := os.RemoveAll(filepath.Join(fixture, "sub")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(fixture, "sub")); err != nil {
+		t.Fatal(err)
+	}
+	s.wants(s.round(), "TestOne", "TestTwo", "TestWhole")
+	s.wants(s.round())
+}
+
+// What the specs read that changed while they ran has none of them
+// recorded. The control: the same run with nothing changed records each.
+func TestNothingIsRecordedWhereWhatTheSpecsReadChangedWhileTheyRan(t *testing.T) {
+	s := newSpecs(t)
+	s.during = func() { testfiles.Write(t, filepath.Join(s.root, "mise.lock"), "pins, changed\n") }
+	s.round()
+	if entries, _ := os.ReadDir(s.records); len(entries) != 0 {
+		t.Errorf("%d passes were recorded of specs whose inputs changed as they ran", len(entries))
+	}
+	s.during = nil
+	s.wants(s.round(), "TestOne", "TestTwo", "TestWhole")
+	if entries, _ := os.ReadDir(s.records); len(entries) != 3 {
+		t.Errorf("the control recorded %d passes, want 3", len(entries))
+	}
 }
