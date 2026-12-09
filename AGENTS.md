@@ -100,7 +100,8 @@ the change that fixes it.
 - **A spec is chosen by what it is given.** `mise run test` runs a build
   spec (`specs/build`) only where its key has no recorded pass (`gate
   chosen`, `specs/cmd/gate/chosen.go`). The key is of content: the test
-  program, which the gate builds once and runs as built; every wasm
+  program, which the gate builds once and runs itself, as built, reading
+  what it says as `go tool test2json` does; every wasm
   module the tests are given; the stack, by its container, when that was
   made and last started, and its image, so that a stack made anew or
   started again runs every spec, and the confiner installed for its
@@ -115,15 +116,16 @@ the change that fixes it.
   every spec reads of the repository beside its program (`mise.toml`,
   `mise.lock`, the Go SDK's `go.mod` and `go.sum`, the plugins' fixtures
   and the package's own files but its Go source, each as it is read,
-  through any link, wherever it leads); and, for a spec that
+  through any link, wherever it leads, and whether it is a link, a
+  directory or a file); and, for a spec that
   reaches `ownCheckout`, every file a clone of the repository holds, as
   it copies them. A pass alone is recorded, never a failure, and only
   where the spec passed every time it was run (`-count`, `-cpu`) and the
   program ended as its specs said: its summary the last it said and
-  agreeing with its exit, so one spec that fails as a spec fails leaves
-  the others recorded, and a panic, a timeout or a cleanup that fails
-  after them leaves none; nothing is
-  where the stack changed while the specs ran, and where the records are
+  agreeing with its own exit, so one spec that fails as a spec fails
+  leaves the others recorded, and a panic, a timeout, a cleanup that
+  fails after them or a signal leaves none; nothing is where the stack,
+  or anything else the key holds, changed while the specs ran, and where the records are
   not the user's alone every spec runs and none is recorded. No spec is
   skipped: one not chosen is not run, and the gate says how many it ran
   of how many, and how many passed before with the same key. `mise run
@@ -143,6 +145,9 @@ the change that fixes it.
   `TestAToolTheSpecsRunIsKeyedByWhatItHolds`,
   `TestAFixtureThatIsALinkIsKeyedByWhatItLeadsTo`,
   `TestTheContainerRuntimesTLSIsGivenAndKeyed`,
+  `TestAProgramEndedByASignalIsSaidToHaveBeen`,
+  `TestAFixtureThatIsALinkToADirectoryIsNotTheDirectory`,
+  `TestNothingIsRecordedWhereWhatTheSpecsReadChangedWhileTheyRan`,
   `TestWhatGoTestIsToldIsSplitBetweenTheBuildAndTheProgram`,
   `TestWhatATestReachesIsReadThroughWhatItCalls`,
   `TestOnlyWhatTheGateKeysReadsTheRepositoryBesideASpec` and its control
