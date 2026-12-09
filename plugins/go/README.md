@@ -120,14 +120,16 @@ in the module that stands in, over the packages by name (an internal
 package is named as any other) that the go command can load there
 (`go list -e`), and leaves the go command's build cache
 (`~/.cache/go-build/`). Lint, compile and `compile-tests` are given it,
-and compile the module, and what it is handed, and find the rest
+or, where the module is handed modules of the workspace, the cache
+`compile-workspace` makes over it (below), and compile the module, and
+what it is handed where they are given this one, and find the rest
 compiled. It keeps there too what vet learns of each of those packages
 (its facts, which vet reads of every package a package it analyses
 imports), so that lint and `compile-tests` vet the module, and what it
 is handed, and none of the rest: a package of one file and its test,
-in a module that stands in as the listed one does, imports each
-package compiled that any package may (none of an `internal`
-directory), and is vetted by `go vet -trimpath` and by `go test -c
+of the module that stands in, in a directory the go command passes by
+in a pattern (`_vetted`), imports each package compiled that any
+package may (none of an `internal` directory), and is vetted by `go vet -trimpath` and by `go test -c
 -trimpath`, with the module's tags written as lint and `compile-tests`
 write them. The go command keeps facts by how a package was vetted: as
 an import, and with vet's flags, which `go test` chooses otherwise than
@@ -153,6 +155,41 @@ keeps a compiled package by the flags it was compiled with. A cache made
 otherwise than an action would make it costs time and nothing else: the
 go command keeps a package by everything it was compiled from, and
 compiles what it does not find.
+
+What a module is built with of the other modules of its workspace is
+compiled once too, where the module requires one: one its go.mod
+replaces with a directory, or one its go.sum does not lock, which the
+workspace hands it. `list-dependencies` leaves beside the module that
+stands in `~/built-with-workspace`: the import path of each package of a
+handed or replaced module that the module's packages and their tests
+are built with, a line each, sorted, so an edit that changes no import
+leaves the same bytes; a file of its own, so that an import of the
+workspace is no change to what `compile-dependencies` reads. Over each
+cache compiled from outside, `compile-workspace` (and
+`compile-workspace-unoptimized`, `compile-workspace-<os>-<arch>`)
+compiles those packages with the same flags, and leaves the cache, the
+one it was given with them in it, at the same place: its lint, its
+compile, its `compile-tests` and its packages are given that one in its
+place, and compile the module alone. It runs where the module is, under
+the `go.work` the plugin arranges, as those actions do (the go command
+keeps a package of a module of the workspace by the version the module
+requires it at, so compiled as a module of its own, it would be found
+by none of them), told `GODEBUG=goindex=0`, and the go command it runs
+is told it trimmed the cache just now, so that it keeps what it did not
+use. It reads what was listed of the workspace, the cache it is given,
+the module's `go.mod` and `go.sum`, what each fetch left and the
+modules it is handed, and no other file of the module: an edit to the
+module is no change to it; an edit to a module of the workspace compiles
+it again once for each cache, and every action of the module finds it.
+The one lint and `compile-tests` are given keeps what vet learns of
+those packages too, as `compile-dependencies` keeps it of the rest,
+from a package of the module the go command runs in, in a directory it
+passes by in a pattern (`_vetted`), which imports each package compiled
+that is no `internal` one. A cache compiled from a module of the
+workspace as it was before a change is no wrong cache: the go command
+compiles what it does not find, so the action given it compiles the
+module that changed, and makes the same program
+(`a_cache_of_the_workspace_compiled_before_it_changed_makes_the_same_program`).
 
 Nothing the go command says of a module, or of a package, fails
 either, and neither says what a module's own action would say. A go
@@ -187,8 +224,9 @@ writes a list to its output and takes packages as arguments
 (`plugins/go/src/actions.rs` says each line's reason): `mkdir`, `sort`,
 `sed`, `printf`, `rm` and `cp` for the list; `mkdir`, `xargs`, which
 hands the go command the packages in as many runs as their names need,
-`cp`, `printf` and `sed`, which write the package vetted, and what makes
-two runs' caches the same (below) for the compile.
+`printf` and `sed`, which write the package vetted, `date`, which tells
+the go command of `compile-workspace` when it trimmed its cache, and
+what makes two runs' caches the same (below) for the compile.
 
 Limits and costs, each measured 2026-12-09 with the go command this
 repository pins (1.27.3), for linux/amd64:
@@ -308,14 +346,15 @@ module's own packages and none of the 199 it is built with
 (`frontseat-probes/gocache-consumers-2026-12-09`). What it removes is
 what it did not use (181 of 745 entries, for a program that imports
 `net/http`), from its own copy, which it does not leave: the cache is
-given only to actions that leave none, and is never handed on from one
-that was given it. That costs each action a look at every file of the
+given to actions that leave none, and to `compile-workspace`, which
+hands it on and so has its go command told, in `trim.txt`, that it
+trimmed the cache just now, and removes that file after. That costs each action a look at every file of the
 cache and the removal of what it did not use (for `cli`, 3,695 files).
 No file of the cache stops it: the go command passes the trim by only
 where `trim.txt` says a time within a day before now and an hour after
-(`cache.go:391`), which nothing written once says for long, and an
-action's command is the go command's alone, which writes none before it
-builds.
+(`cache.go:391`), which nothing written once says for long, and the
+command of every other action given it is the go command's alone, which
+writes none before it builds.
 
 A module's tests are an action for each package that has test files the go
 command builds on a worker, `test/<directory>`, and `test/.` for the package

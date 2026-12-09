@@ -147,14 +147,17 @@ func TestTheGoPluginPlansAPackageOverWhatItIsBuiltWithForItsPlatform(t *testing.
 	}
 	layer := shipped(want[1], "compile-dependencies-linux-arm64")
 	// Compiled for a package, which vets nothing: it keeps nothing of
-	// what vet learns.
+	// what vet learns; and the workspace's packages over it.
 	layer.Command.Arguments[2], layer.Command.Arguments[3] = alikeWhicheverRun, layer.Name
-	packaged := shipped(want[5], "package/hello-linux-arm64")
+	workspace := shipped(want[2], "compile-workspace-linux-arm64")
+	workspace.Command.Arguments[2], workspace.Command.Arguments[3] = workspaceAlike, workspace.Name
+	workspace.Inputs[1] = pluginhosttest.OutputInput(layer.Name)
+	packaged := shipped(want[7], "package/hello-linux-arm64")
 	packaged.Command.Arguments = []string{"go", "build", "-trimpath", "-o", "_package/hello-linux-arm64", "."}
-	packaged.Inputs[len(packaged.Inputs)-1] = pluginhosttest.OutputInput(layer.Name)
+	packaged.Inputs[len(packaged.Inputs)-1] = pluginhosttest.OutputInput(workspace.Name)
 	packaged.Outputs = []*pluginv1.Output{{Path: "_package/hello-linux-arm64"}}
 	packaged.Kind = &pluginv1.Action_Package{Package: &pluginv1.Package{}}
-	want = slices.Concat(want[:3], []*pluginv1.Action{layer}, want[3:6], []*pluginv1.Action{packaged}, want[6:])
+	want = slices.Concat(want[:5], []*pluginv1.Action{layer, workspace}, want[5:8], []*pluginv1.Action{packaged}, want[8:])
 	asked := goContext()
 	asked.Platforms = []string{"linux/arm64"}
 	plannedGoModule(t, asked, want)
@@ -193,7 +196,7 @@ func expectedGoPlan() []*pluginv1.Action {
 	// and a go.mod that requires each module one is of.
 	list := action("list-dependencies", []string{"sh", "-c", listing, "list-dependencies", "go", "list", "-e", "-deps", "-test", builtWithAsked, "./..."})
 	list.Command.Environment["LC_ALL"] = "C"
-	list.Outputs = []*pluginv1.Output{{Path: "~/built-with/"}}
+	list.Outputs = []*pluginv1.Output{{Path: "~/built-with/"}, {Path: "~/built-with-workspace"}}
 	// It is compiled from what was listed and nothing of the module,
 	// into the go command's build cache, which a shell then makes the
 	// same as any other run's: as every action but a development
@@ -206,13 +209,31 @@ func expectedGoPlan() []*pluginv1.Action {
 		}
 		return &pluginv1.Action{
 			Name: name, Command: &pluginv1.Command{Arguments: append([]string{"sh", "-c", script, name, "-tags=", "go", "build", "-trimpath", "-tags="}, flags...), Environment: map[string]string{"CGO_ENABLED": "0", "GODEBUG": "goindex=0", "GOPROXY": "off", "GOSUMDB": "off", "GOWORK": "off", "MISE_GO_SET_GOBIN": "false"}},
-			Inputs: []*pluginv1.Input{pluginhosttest.OutputInput("list-dependencies")}, Outputs: []*pluginv1.Output{{Path: "~/.cache/go-build/"}}, Tools: []string{"go"}, Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}},
+			Inputs: []*pluginv1.Input{pluginhosttest.OutputInput("~/built-with/")}, Outputs: []*pluginv1.Output{{Path: "~/.cache/go-build/"}}, Tools: []string{"go"}, Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}},
 		}
 	}
 	plain, unoptimized := layer("compile-dependencies"), layer("compile-dependencies-unoptimized", "-gcflags=all=-N -l")
+	// The module requires a module its go.sum does not lock, which the
+	// workspace hands it: what it is built with of the workspace is
+	// compiled over each, where the module is, under the workspace
+	// arranged for it, of what was listed of it, the module's go.mod
+	// (it has no go.sum) and the modules it is handed, and nothing else
+	// of the module. The module's actions are given that.
+	workspace := func(over *pluginv1.Action, name string) *pluginv1.Action {
+		action := proto.Clone(over).(*pluginv1.Action)
+		action.Name, action.Command.Arguments[3] = name, name
+		action.Command.Arguments[2] = workspaceAlike
+		if name == "compile-workspace" {
+			action.Command.Arguments[2] = workspaceVettedAlike
+		}
+		delete(action.Command.Environment, "GOWORK")
+		action.Inputs = []*pluginv1.Input{pluginhosttest.OutputInput("~/built-with-workspace"), pluginhosttest.OutputInput(over.Name), pluginhost.SourceInput("go.mod"), pluginhosttest.AllDependencies(".frontseat/go/{name}")}
+		return action
+	}
+	plainWorkspace, unoptimizedWorkspace := workspace(plain, "compile-workspace"), workspace(unoptimized, "compile-workspace-unoptimized")
 	lint := action("lint", []string{"go", "vet", "-trimpath", "./..."})
 	lint.Kind = &pluginv1.Action_Check{Check: &pluginv1.Check{}}
-	lint.Inputs = append(lint.Inputs, pluginhosttest.OutputInput("compile-dependencies"))
+	lint.Inputs = append(lint.Inputs, pluginhosttest.OutputInput("compile-workspace"))
 	// gofmt reads the module's Go files, and is told nothing of the go
 	// command's, which it does not run.
 	format := &pluginv1.Action{
@@ -222,14 +243,14 @@ func expectedGoPlan() []*pluginv1.Action {
 	// A compile is given the module less its tests.
 	compile := action("compile", []string{"go", "install", "-trimpath", "-gcflags=all=-N -l", "./..."})
 	compile.Inputs[0] = pluginhost.SetInput("module")
-	compile.Inputs = append(compile.Inputs, pluginhosttest.OutputInput("compile-dependencies-unoptimized"))
+	compile.Inputs = append(compile.Inputs, pluginhosttest.OutputInput("compile-workspace-unoptimized"))
 	compile.Outputs = []*pluginv1.Output{{Path: "~/go/bin/", Optional: true}}
 	// The programs of the tests of the packages the go command says have
 	// tests on every worker, and a test for each of the two: its own
 	// program, run in its package's directory, with its fixtures and
 	// nothing a build is handed.
 	build := action("compile-tests", []string{"go", "test", "-c", "-trimpath", "-o", "_tests/0/", ".", "./internal/ledger/..."})
-	build.Inputs = append(build.Inputs, pluginhosttest.OutputInput("compile-dependencies"))
+	build.Inputs = append(build.Inputs, pluginhosttest.OutputInput("compile-workspace"))
 	build.Outputs = []*pluginv1.Output{{Path: "_tests/0/hello.test"}, {Path: "_tests/0/ledger.test"}}
 	own := action("test/.", []string{"./_tests/0/hello.test", "-test.paniconexit0", "-test.timeout=10m"})
 	own.Kind = &pluginv1.Action_Test{Test: &pluginv1.Test{}}
@@ -247,22 +268,28 @@ func expectedGoPlan() []*pluginv1.Action {
 		Inputs:  []*pluginv1.Input{pluginhosttest.OutputInput("compile")},
 		Kind:    &pluginv1.Action_Program{Program: &pluginv1.Program{}},
 	}
-	return []*pluginv1.Action{list, plain, unoptimized, lint, format, compile, build, own, ledger, run}
+	return []*pluginv1.Action{list, plain, plainWorkspace, unoptimized, unoptimizedWorkspace, lint, format, compile, build, own, ledger, run}
 }
 
 // What the Go plugin has a shell do, and asks the go command of each
 // package a module is built with, as its actions say them.
 const (
-	listing        = "set -e\nat=$HOME/built-with\nmkdir -p \"$at\"\n\"$@\" > \"$at/listed\" || [ $? -eq 1 ]\nsort -u -o \"$at/listed\" \"$at/listed\"\nsed -n 's/^P //p' \"$at/listed\" > \"$at/packages\"\nversion=$(go env GOVERSION)\nprintf 'module frontseat.invalid/built-with\\n\\ngo %s\\n\\n' \"${version#go}\" > \"$at/go.mod\"\nsed -n 's/^M /require /p' \"$at/listed\" >> \"$at/go.mod\"\nrm \"$at/listed\"\nif [ -f go.sum ]; then cp go.sum \"$at/go.sum\"; fi\n"
-	builtWithAsked = "-f={{if not .ForTest}}{{if not .Incomplete}}{{if .Standard}}{{if ne (printf \"%.7s\" .ImportPath) \"vendor/\"}}P {{.ImportPath}}{{end}}{{else}}{{with .Module}}{{if not .Main}}{{if not .Replace}}P {{$.ImportPath}}{{\"\\n\"}}M {{.Path}} {{.Version}}{{end}}{{end}}{{end}}{{end}}{{end}}{{end}}"
+	listing        = "set -e\nat=$HOME/built-with\nmkdir -p \"$at\"\n\"$@\" > \"$at/listed\" || [ $? -eq 1 ]\nsort -u -o \"$at/listed\" \"$at/listed\"\nsed -n 's/^P //p' \"$at/listed\" > \"$at/packages\"\nversion=$(go env GOVERSION)\nprintf 'module frontseat.invalid/built-with\\n\\ngo %s\\n\\n' \"${version#go}\" > \"$at/go.mod\"\nsed -n 's/^M /require /p' \"$at/listed\" >> \"$at/go.mod\"\nsed -n 's/^W //p' \"$at/listed\" > \"$HOME/built-with-workspace\"\nrm \"$at/listed\"\nif [ -f go.sum ]; then cp go.sum \"$at/go.sum\"; fi\n"
+	builtWithAsked = "-f={{if not .ForTest}}{{if not .Incomplete}}{{if .Standard}}{{if ne (printf \"%.7s\" .ImportPath) \"vendor/\"}}P {{.ImportPath}}{{end}}{{else}}{{with .Module}}{{if not .Main}}{{if not .Replace}}P {{$.ImportPath}}{{\"\\n\"}}M {{.Path}} {{.Version}}{{else}}W {{$.ImportPath}}{{end}}{{end}}{{end}}{{end}}{{end}}{{end}}"
 	// What compiles what the module is built with, in two parts: what
 	// is between them, in the one lint and the tests' compile are
 	// given, vets each package compiled, as each of those vets.
-	compiledApart     = "set -e\ncache=$HOME/.cache/go-build\nmkdir -p \"$cache\"; export GOCACHE=\"$cache\"\ntags=$1; shift\ncd \"$HOME/built-with\"\nif [ -s packages ]; then xargs sh -c '\"$@\" || [ $? -eq 1 ]' \"$0\" go list -e \"$tags\" -f '{{if not .Incomplete}}{{.ImportPath}}{{end}}' < packages > \"$HOME/loadable\"; fi\nif [ -s packages ]; then xargs sh -c '\"$@\" || [ $? -eq 1 ]' \"$0\" \"$@\" < \"$HOME/loadable\"; fi\n"
-	madeAlike         = "rm -f \"$HOME/loadable\"\nfind \"$cache\" -type f -name '*-a' -exec sed -i.was 's/.\\{20\\}$/                   0/' {} +\nfind \"$cache\" -type f -name '*-a.was' -exec rm -f {} +\nrm -f \"$cache/trim.txt\"\nunread=$(find \"$cache\" -type f -name '*-a' ! -exec grep -q -x 'v1 [0-9a-f]\\{64\\} [0-9a-f]\\{64\\} [ 0-9]\\{20\\}                    0' {} \\; -print)\nif [ -n \"$unread\" ]; then echo \"$0: an entry of the go command's build cache is not as it is known to write one, so none is left: $unread\" >&2; rm -rf \"$cache\"; mkdir \"$cache\"; fi\n"
-	vetted            = "if [ -s \"$HOME/loadable\" ]; then\nv=$HOME/vetted; rm -rf \"$v\"; mkdir \"$v\"\ncp go.mod \"$v/go.mod\"\nif [ -f go.sum ]; then cp go.sum \"$v/go.sum\"; fi\nprintf 'package vetted\\n' > \"$v/vetted_test.go\"; printf 'package vetted\\n' > \"$v/vetted.go\"\nsed -e '/^internal$/d' -e '/^internal\\//d' -e '/\\/internal$/d' -e '/\\/internal\\//d' -e 's/.*/import _ \"&\"/' \"$HOME/loadable\" >> \"$v/vetted.go\"\nbare=${tags#-tags=}; if [ -n \"$bare\" ]; then set -- -tags \"$bare\"; else set --; fi\ncd \"$v\"\ngo vet -trimpath \"$@\" . || [ $? -eq 1 ]\ngo test -c -trimpath \"$@\" -o \"$HOME/vetted-tests/\" . || [ $? -eq 1 ]\ncd \"$HOME\"; rm -rf \"$v\" \"$HOME/vetted-tests\"\nfi\n"
-	alikeWhicheverRun = compiledApart + madeAlike
-	vettedAlike       = compiledApart + vetted + madeAlike
+	compiling            = "set -e\ncache=$HOME/.cache/go-build\nmkdir -p \"$cache\"; export GOCACHE=\"$cache\"\ntags=$1; shift\n"
+	fromOutside          = "cd \"$HOME/built-with\"\nlisted=packages\n"
+	compiled             = "if [ -s \"$listed\" ]; then xargs sh -c '\"$@\" || [ $? -eq 1 ]' \"$0\" go list -e \"$tags\" -f '{{if not .Incomplete}}{{.ImportPath}}{{end}}' < \"$listed\" > \"$HOME/loadable\"; fi\nif [ -s \"$listed\" ]; then xargs sh -c '\"$@\" || [ $? -eq 1 ]' \"$0\" \"$@\" < \"$HOME/loadable\"; fi\n"
+	compiledApart        = compiling + fromOutside + compiled
+	madeAlike            = "rm -f \"$HOME/loadable\"\nfind \"$cache\" -type f -name '*-a' -exec sed -i.was 's/.\\{20\\}$/                   0/' {} +\nfind \"$cache\" -type f -name '*-a.was' -exec rm -f {} +\nrm -f \"$cache/trim.txt\"\nunread=$(find \"$cache\" -type f -name '*-a' ! -exec grep -q -x 'v1 [0-9a-f]\\{64\\} [0-9a-f]\\{64\\} [ 0-9]\\{20\\}                    0' {} \\; -print)\nif [ -n \"$unread\" ]; then echo \"$0: an entry of the go command's build cache is not as it is known to write one, so none is left: $unread\" >&2; rm -rf \"$cache\"; mkdir \"$cache\"; fi\n"
+	vetted               = "if [ -s \"$HOME/loadable\" ]; then\nrm -rf _vetted; mkdir _vetted\nprintf 'package vetted\\n' > _vetted/vetted_test.go; printf 'package vetted\\n' > _vetted/vetted.go\nsed -e '/^internal$/d' -e '/^internal\\//d' -e '/\\/internal$/d' -e '/\\/internal\\//d' -e 's/.*/import _ \"&\"/' \"$HOME/loadable\" >> _vetted/vetted.go\nbare=${tags#-tags=}; if [ -n \"$bare\" ]; then set -- -tags \"$bare\"; else set --; fi\ngo vet -trimpath \"$@\" ./_vetted || [ $? -eq 1 ]\ngo test -c -trimpath \"$@\" -o \"$HOME/vetted-tests/\" ./_vetted || [ $? -eq 1 ]\nrm -rf _vetted \"$HOME/vetted-tests\"\nfi\n"
+	inWorkspace          = "date +%s > \"$cache/trim.txt\"\nlisted=$HOME/built-with-workspace\n"
+	alikeWhicheverRun    = compiledApart + madeAlike
+	vettedAlike          = compiledApart + vetted + madeAlike
+	workspaceAlike       = compiling + inWorkspace + compiled + madeAlike
+	workspaceVettedAlike = compiling + inWorkspace + compiled + vetted + madeAlike
 )
 
 // arrangingNothing is the fixture of a plugin that arranges nothing:

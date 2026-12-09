@@ -115,6 +115,8 @@ pub(super) struct Found<'a> {
     pub(super) embeds: &'a [String],
     /// The files its packages' tests embed, within it.
     pub(super) test_embeds: &'a [String],
+    /// Whether it requires a module of the workspace, which it is handed.
+    pub(super) handed: bool,
 }
 
 /// A directory of a module whose package has tests, by the names of
@@ -152,11 +154,27 @@ fn named(files: &[String]) -> impl Iterator<Item = Input> + '_ {
 const LIST_DEPENDENCIES: &str = "list-dependencies";
 const BUILT_WITH: &str = "~/built-with/";
 
+/// What `list-dependencies` leaves beside the module that stands in: the
+/// import path of each package of another module of the workspace, or
+/// of one the module's go.mod replaces with a directory, that the module
+/// and its tests are built with, a line each, sorted. A file of its own,
+/// so that what compiles what the module is built with from outside,
+/// which reads the module that stands in, is not changed by an import
+/// of the workspace.
+const BUILT_IN_WORKSPACE: &str = "~/built-with-workspace";
+
 /// What compiles the packages a module is built with, and where it
 /// leaves them: the go command's own build cache, in the action's home,
 /// where the go command of every action given it looks first.
 const COMPILE_DEPENDENCIES: &str = "compile-dependencies";
 const COMPILE_DEPENDENCIES_UNOPTIMIZED: &str = "compile-dependencies-unoptimized";
+
+/// What compiles, over one of those caches, the packages of the
+/// workspace a module is built with (`BUILT_IN_WORKSPACE`), and leaves
+/// the cache with them in it at the same place: each of its own is named
+/// as the one it is made over, `compile-workspace` for
+/// `compile-dependencies` and so on.
+const COMPILE_WORKSPACE: &str = "compile-workspace";
 const BUILD_CACHE: &str = "~/.cache/go-build/";
 
 /// What `list-dependencies` asks of each package the module's packages
@@ -169,15 +187,15 @@ const BUILD_CACHE: &str = "~/.cache/go-build/";
 /// load or that imports one (`.Incomplete`), which the module's own
 /// actions say; of one the standard library keeps of another module
 /// (`vendor/…`), which the go command builds for what imports it and
-/// takes by no name; nor of a package of the module, of a module of the
-/// workspace or of one replaced with a directory, whose source is the
-/// repository's: a go.mod replaces a module with nothing else
-/// (`crate::manifest`).
+/// takes by no name; nor of a package of the module. A package of a
+/// module of the workspace or of one replaced with a directory, whose
+/// source is the repository's (a go.mod replaces a module with nothing
+/// else, `crate::manifest`), is a line `W` and its import path.
 const BUILT_WITH_ASKED: &str = concat!(
     "-f={{if not .ForTest}}{{if not .Incomplete}}",
     r#"{{if .Standard}}{{if ne (printf "%.7s" .ImportPath) "vendor/"}}P {{.ImportPath}}{{end}}"#,
     "{{else}}{{with .Module}}{{if not .Main}}",
-    r#"{{if not .Replace}}P {{$.ImportPath}}{{"\n"}}M {{.Path}} {{.Version}}{{end}}"#,
+    r#"{{if not .Replace}}P {{$.ImportPath}}{{"\n"}}M {{.Path}} {{.Version}}{{else}}W {{$.ImportPath}}{{end}}"#,
     "{{end}}{{end}}{{end}}{{end}}{{end}}",
 );
 
@@ -213,8 +231,9 @@ const BUILT_WITH_ASKED: &str = concat!(
 ///    than any module needs;
 /// 8. it names itself and that go;
 /// 9. and each module required, as a go.mod writes one;
-/// 10. the listing is no part of what is left;
-/// 11. the go command checks what it reads of a module against the
+/// 10. the packages of the workspace, beside it (`BUILT_IN_WORKSPACE`);
+/// 11. the listing is no part of what is left;
+/// 12. the go command checks what it reads of a module against the
 ///     go.sum beside the go.mod, where there is one.
 const LISTING: &str = concat!(
     "set -e\n",
@@ -226,6 +245,7 @@ const LISTING: &str = concat!(
     "version=$(go env GOVERSION)\n",
     "printf 'module frontseat.invalid/built-with\\n\\ngo %s\\n\\n' \"${version#go}\" > \"$at/go.mod\"\n",
     "sed -n 's/^M /require /p' \"$at/listed\" >> \"$at/go.mod\"\n",
+    "sed -n 's/^W //p' \"$at/listed\" > \"$HOME/built-with-workspace\"\n",
     "rm \"$at/listed\"\n",
     "if [ -f go.sum ]; then cp go.sum \"$at/go.sum\"; fi\n",
 );
@@ -251,7 +271,8 @@ const PASSED_BY: &str = "'\"$@\" || [ $? -eq 1 ]'";
 /// a package it analyses imports, and the go command keeps in its build
 /// cache beside what it compiled: the lines a cache that lint and
 /// `compile-tests` are given holds them by, so that neither has vet
-/// analyse the standard library or a fetched module again.
+/// analyse the standard library, a fetched module or a module of the
+/// workspace again.
 ///
 /// The go command keeps the facts of a package by how it was vetted:
 /// whether as a package named to it or as one imported by such a
@@ -260,14 +281,15 @@ const PASSED_BY: &str = "'\"$@\" || [ $? -eq 1 ]'";
 /// rather than all of them, and others for the standard library under
 /// `go test`, and which hold the build tags as they are written to `go
 /// vet` (`work/exec.go:1349-1411`, `vet/vetflag.go`). So these are what
-/// a module that stands in for this one, of one package, has the go
-/// command learn: that package imports each package that was compiled
-/// and that any package may import (none of an `internal` directory),
-/// and is vetted as the module's lint vets and as the module's tests'
-/// compile vets, with the build tags written as each writes them; each
-/// package it imports, and each those import, is vetted as an import.
-/// What it says of itself is nothing, and the program `go test` links
-/// of it is no part of what is left.
+/// a package of the module the go command runs in has the go command
+/// learn, one that is no package of the repository's, in a directory the
+/// go command passes by in a pattern (`_vetted`): that package imports
+/// each package that was compiled and that any package may import (none
+/// of an `internal` directory), and is vetted as the module's lint vets
+/// and as the module's tests' compile vets, with the build tags written
+/// as each writes them; each package it imports, and each those import,
+/// is vetted as an import. What it says of itself is nothing, and the
+/// program `go test` links of it is no part of what is left.
 ///
 /// A go command that ends with 1 (a package that could not be compiled,
 /// and what imports it, is not vetted) is passed by: lint and the
@@ -275,39 +297,56 @@ const PASSED_BY: &str = "'\"$@\" || [ $? -eq 1 ]'";
 /// One that ended otherwise fails the action. Each line, by its number:
 ///
 /// 1. where anything was compiled;
-/// 2. to 4. the module that stands in, in the action's home, which is
-///    its own and where nothing was before it, requiring what the one
-///    listed does, at the same versions;
-/// 5. and 6. its one package, of a file of its own and of its tests,
-///    which imports each package compiled that may be imported, by a
-///    line each;
-/// 7. the build tags, as the module's lint and its tests' compile
+/// 2. the package, where nothing was before it: the module's own source
+///    is no input of the action;
+/// 3. and 4. of a file of its own and of its tests, which imports each
+///    package compiled that may be imported, by a line each;
+/// 5. the build tags, as the module's lint and its tests' compile
 ///    write them: none where there is none;
-/// 8. to 10. the package vetted, by `go vet` and by `go test`;
-/// 11. what was kept in the action's home is no more.
+/// 6. and 7. the package vetted, by `go vet` and by `go test`;
+/// 8. what was kept is no more.
 const VETTED: &str = concat!(
     "if [ -s \"$HOME/loadable\" ]; then\n",
-    "v=$HOME/vetted; rm -rf \"$v\"; mkdir \"$v\"\n",
-    "cp go.mod \"$v/go.mod\"\n",
-    "if [ -f go.sum ]; then cp go.sum \"$v/go.sum\"; fi\n",
-    "printf 'package vetted\\n' > \"$v/vetted_test.go\"; printf 'package vetted\\n' > \"$v/vetted.go\"\n",
-    "sed -e '/^internal$/d' -e '/^internal\\//d' -e '/\\/internal$/d' -e '/\\/internal\\//d' -e 's/.*/import _ \"&\"/' \"$HOME/loadable\" >> \"$v/vetted.go\"\n",
+    "rm -rf _vetted; mkdir _vetted\n",
+    "printf 'package vetted\\n' > _vetted/vetted_test.go; printf 'package vetted\\n' > _vetted/vetted.go\n",
+    "sed -e '/^internal$/d' -e '/^internal\\//d' -e '/\\/internal$/d' -e '/\\/internal\\//d' -e 's/.*/import _ \"&\"/' \"$HOME/loadable\" >> _vetted/vetted.go\n",
     "bare=${tags#-tags=}; if [ -n \"$bare\" ]; then set -- -tags \"$bare\"; else set --; fi\n",
-    "cd \"$v\"\n",
-    "go vet -trimpath \"$@\" . || [ $? -eq 1 ]\n",
-    "go test -c -trimpath \"$@\" -o \"$HOME/vetted-tests/\" . || [ $? -eq 1 ]\n",
-    "cd \"$HOME\"; rm -rf \"$v\" \"$HOME/vetted-tests\"\n",
+    "go vet -trimpath \"$@\" ./_vetted || [ $? -eq 1 ]\n",
+    "go test -c -trimpath \"$@\" -o \"$HOME/vetted-tests/\" ./_vetted || [ $? -eq 1 ]\n",
+    "rm -rf _vetted \"$HOME/vetted-tests\"\n",
     "fi\n",
 );
 
-/// Runs the go build it is given over the packages `list-dependencies`
-/// left, in the module that stands in (`LISTING`), and then makes the
-/// go command's build cache the same as any other run's
-/// (`COMPILED_AT`): a shell's, since an action is one command, of what
-/// every worker's image holds (xargs, find, sed, grep, rm), each of
-/// which fails it by name where it is not there. No line is a pipe, of
-/// which a shell says only how the last command ended. Each line, by
-/// its number:
+/// Which packages a cache is compiled of, and where the go command runs
+/// to compile them: the lines that say so, of the script that compiles
+/// them (`alike_whichever_run`).
+///
+/// Those a module is built with from outside are listed in the module
+/// that stands in (`LISTING`), and compiled there, into a cache of
+/// nothing.
+const FROM_OUTSIDE: &str = concat!("cd \"$HOME/built-with\"\n", "listed=packages\n",);
+
+/// Those of the workspace are listed beside it (`BUILT_IN_WORKSPACE`),
+/// and compiled where the module is, under the workspace arranged for
+/// it, as each action of the module compiles them: the go command keeps
+/// a package of a module of the workspace by the version the module
+/// requires it at, which is that workspace's to say. They are compiled
+/// into a cache given, which the go command, as it ends, would trim of
+/// what it did not use, the cache being older than a day and dated older
+/// than five (`src/cmd/go/internal/cache/cache.go`, `Trim`): it is told
+/// that it trimmed it just now, which the cache is not left saying.
+const IN_WORKSPACE: &str = concat!(
+    "date +%s > \"$cache/trim.txt\"\n",
+    "listed=$HOME/built-with-workspace\n",
+);
+
+/// Runs the go build it is given over the packages listed, where `from`
+/// says (`FROM_OUTSIDE`, `IN_WORKSPACE`), and then makes the go
+/// command's build cache the same as any other run's (`COMPILED_AT`): a
+/// shell's, since an action is one command, of what every worker's
+/// image holds (xargs, find, sed, grep, rm, date), each of which fails
+/// it by name where it is not there. No line is a pipe, of which a shell
+/// says only how the last command ended. Each line, by its number:
 ///
 /// 1. any step that fails ends the action, failed;
 /// 2. and 3. the cache is there, where nothing is built too, and is
@@ -317,17 +356,19 @@ const VETTED: &str = concat!(
 ///    (`GOCACHE`, `XDG_CACHE_HOME`), and what was left there would be
 ///    no output of this action, which would fail for want of it;
 /// 4. the build tags, which the script is given before the command;
-/// 5. the go command runs in the module that stands in;
-/// 6. where packages are listed, those the go command can load there
+///
+/// then where the go command runs, and what it compiles (`from`);
+///
+/// 5. where packages are listed, those the go command can load there
 ///    (`go list -e`, `.Incomplete`), kept in the action's home: a
 ///    package of a fetched module that imports one of the workspace,
-///    and whatever imports it, cannot be, the module that stands in
-///    holding nothing of the workspace, and the go command builds
+///    and whatever imports it, cannot be in the module that stands in,
+///    which holds nothing of the workspace, and the go command builds
 ///    nothing of a run in which one package does not load. They are
 ///    compiled by the module's own actions. xargs hands the go command
 ///    the packages by name, in as many runs as their names need, so
 ///    that no number of them is more than a command may be given;
-/// 7. those are built: the go command given none builds the directory
+/// 6. those are built: the go command given none builds the directory
 ///    it is in. A build that fails is passed by, as a listing is
 ///    (`PASSED_BY`), and the cache holds what was compiled: the
 ///    module's own actions say what does not compile, as they do
@@ -345,24 +386,25 @@ const VETTED: &str = concat!(
 /// then, where it is told to, what vet learns of those packages
 /// (`VETTED`);
 ///
-/// 8. what was kept in the action's home is no more;
-/// 9. to 11. the cache is made the same as any other run's;
-/// 12. and 13. an entry that is not as the go command is known to
+/// 7. what was kept in the action's home is no more;
+/// 8. to 10. the cache is made the same as any other run's;
+/// 11. and 12. an entry that is not as the go command is known to
 ///     write one, as another go command's may be, is said, and the
 ///     cache is left empty: none is left that would differ from
 ///     another run's unseen, and the module's own actions compile
 ///     everything, as they do without one. The cache is this action's
-///     own to empty: it is in its home, where nothing was before it.
-fn alike_whichever_run(vetted: bool) -> String {
+///     own to empty: it is in its home, where nothing of another
+///     action's is but what it was given.
+fn alike_whichever_run(from: &str, vetted: bool) -> String {
     format!(
         concat!(
             "set -e\n",
             "cache=$HOME/.cache/go-build\n",
             "mkdir -p \"$cache\"; export GOCACHE=\"$cache\"\n",
             "tags=$1; shift\n",
-            "cd \"$HOME/built-with\"\n",
-            "if [ -s packages ]; then xargs sh -c {passed_by} \"$0\" go list -e \"$tags\" -f '{{{{if not .Incomplete}}}}{{{{.ImportPath}}}}{{{{end}}}}' < packages > \"$HOME/loadable\"; fi\n",
-            "if [ -s packages ]; then xargs sh -c {passed_by} \"$0\" \"$@\" < \"$HOME/loadable\"; fi\n",
+            "{from}",
+            "if [ -s \"$listed\" ]; then xargs sh -c {passed_by} \"$0\" go list -e \"$tags\" -f '{{{{if not .Incomplete}}}}{{{{.ImportPath}}}}{{{{end}}}}' < \"$listed\" > \"$HOME/loadable\"; fi\n",
+            "if [ -s \"$listed\" ]; then xargs sh -c {passed_by} \"$0\" \"$@\" < \"$HOME/loadable\"; fi\n",
             "{vetted}",
             "rm -f \"$HOME/loadable\"\n",
             "find \"$cache\" -type f -name '*-a' -exec sed -i.was 's/.\\{{20\\}}$/{at}/' {{}} +\n",
@@ -374,6 +416,7 @@ fn alike_whichever_run(vetted: bool) -> String {
             "unread=$(find \"$cache\" -type f -name '*-a' ! -exec grep -q -x 'v1 [0-9a-f]\\{{64\\}} [0-9a-f]\\{{64\\}} [ 0-9]\\{{20\\}} {at}' {{}} \\; -print)\n",
             "if [ -n \"$unread\" ]; then echo \"$0: an entry of the go command's build cache is not as it is known to write one, so none is left: $unread\" >&2; rm -rf \"$cache\"; mkdir \"$cache\"; fi\n",
         ),
+        from = from,
         at = COMPILED_AT,
         passed_by = PASSED_BY,
         vetted = if vetted { VETTED } else { "" },
@@ -407,12 +450,13 @@ fn alike_whichever_run(vetted: bool) -> String {
 /// no go.mod of the repository's is read for it). It then reads each
 /// directory itself, and compiles the same.
 ///
-/// It is given to actions that leave no cache themselves, and never
-/// handed on: the go command, as it ends, removes from a cache what it
-/// did not use and finds older than five days, once a day, and a file
-/// an action is given is dated as no file an action writes is. So an
-/// action given a cache more than a day old removes, from its own copy,
-/// what it did not use: after it has built, and nothing of what it
+/// It is given to actions that leave no cache themselves, and to what
+/// compiles the workspace's packages over it, which hands it on
+/// (`IN_WORKSPACE`): the go command, as it ends, removes from a cache
+/// what it did not use and finds older than five days, once a day, and
+/// a file an action is given is dated as no file an action writes is.
+/// So an action given a cache more than a day old removes, from its own
+/// copy, what it did not use: after it has built, and nothing of what it
 /// leaves.
 fn compile_dependencies(
     name: &str,
@@ -421,7 +465,60 @@ fn compile_dependencies(
     fetched: &[String],
     vetted: bool,
 ) -> Action {
-    let script = alike_whichever_run(vetted);
+    let mut action = compiling_apart(name, FROM_OUTSIDE, flags, tags, vetted)
+        .inputs([Input::output(BUILT_WITH)])
+        .inputs(fetched.iter().map(Input::output));
+    if let Some(command) = action.command.as_mut() {
+        command.environment.insert("GOWORK".into(), "off".into());
+    }
+    action
+}
+
+/// Compiles, over the cache `over` left, the packages of the other
+/// modules of the workspace that a module is built with
+/// (`BUILT_IN_WORKSPACE`), and leaves that cache with them in it, which
+/// the module's actions are given in its place: each then compiles the
+/// module alone. It runs where the module is, under the workspace
+/// arranged for it, as they do, given the module's go.mod and go.sum,
+/// what each fetch left and the modules of the workspace it is handed,
+/// and no other file of the module: a change to the module that changes
+/// none of those is no change to it, and a change to a module of the
+/// workspace compiles that module's packages, and what imports them,
+/// once for every action of the module.
+///
+/// What was compiled is kept by all it was compiled from, as every
+/// package is: a module of the workspace given otherwise than this one
+/// compiled it is compiled again by the action given the cache, and
+/// makes the same. It is told to keep no module index, as `over` was
+/// (`compile_dependencies`).
+fn compile_workspace(
+    name: &str,
+    over: &str,
+    flags: &[&str],
+    tags: &[String],
+    fetched: &[String],
+    vetted: bool,
+    locked: bool,
+) -> Action {
+    let manifests: &[String] = &["go.mod".into(), "go.sum".into()];
+    compiling_apart(name, IN_WORKSPACE, flags, tags, vetted)
+        .inputs([Input::output(BUILT_IN_WORKSPACE), Input::output(over)])
+        .inputs(named(&manifests[..if locked { 2 } else { 1 }]))
+        .inputs(fetched.iter().map(Input::output))
+        .inputs([Input::dependencies(format!("{REQUIRED}/{{name}}"))])
+}
+
+/// What compiles a cache apart: the go build of the flags given, of
+/// what `from` lists, told to keep no module index, and leaving the
+/// cache (`alike_whichever_run`).
+fn compiling_apart(
+    name: &str,
+    from: &str,
+    flags: &[&str],
+    tags: &[String],
+    vetted: bool,
+) -> Action {
+    let script = alike_whichever_run(from, vetted);
     // The tags, to what lists and to what builds: none is written as
     // the go command reads none.
     let tags = format!("-tags={}", tags.join(","));
@@ -440,13 +537,8 @@ fn compile_dependencies(
     .chain(flags)
     .map(|v| v.to_string())
     .collect();
-    let command = offline(arguments)
-        .env("GOWORK", "off")
-        .env("GODEBUG", "goindex=0");
-    Action::new(name, command)
+    Action::new(name, offline(arguments).env("GODEBUG", "goindex=0"))
         .tool("go")
-        .inputs([Input::output(LIST_DEPENDENCIES)])
-        .inputs(fetched.iter().map(Input::output))
         .output(Output::required(BUILD_CACHE))
 }
 
@@ -678,7 +770,11 @@ pub(super) fn actions(
         shipped,
         embeds,
         test_embeds,
+        handed,
     } = *found;
+    // Whether the module has a go.sum, which what compiles the
+    // workspace's packages reads where it has one.
+    let locked_whole = repo.read(&join(root, "go.sum"))?.is_some();
     let Options {
         tags,
         timeout,
@@ -713,6 +809,9 @@ pub(super) fn actions(
     // is built with nothing.
     let mut layers = Vec::new();
     let (mut plain, mut debugged) = (None, None);
+    // What each platform's packages are given, in the order of `shipped`
+    // of those with a program.
+    let mut for_platform: Vec<Input> = Vec::new();
     let listed = !packages.is_empty() || !tested.is_empty();
     if listed {
         let mut listing: Vec<String> = ["sh", "-c", LISTING, LIST_DEPENDENCIES]
@@ -723,25 +822,52 @@ pub(super) fn actions(
             tags,
         ));
         let mut list = action(LIST_DEPENDENCIES, listing, TESTED, &[embeds, test_embeds])
-            .output(Output::required(BUILT_WITH));
+            .output(Output::required(BUILT_WITH))
+            .output(Output::required(BUILT_IN_WORKSPACE));
         // One order of what is listed, whatever the worker's is.
         if let Some(command) = list.command.as_mut() {
             command.environment.insert("LC_ALL".into(), "C".into());
         }
         layers.push(list);
-        let mut layer = |name: &str, flags: &[&str], vetted: bool| {
-            layers.push(compile_dependencies(name, flags, tags, &fetched, vetted));
-            Some(Input::output(name))
-        };
+        // Each compiled from outside, and, where the module is handed
+        // modules of the workspace, those compiled over it: what the
+        // module's actions are given is the last.
+        let mut layer =
+            |name: &str, flags: &[&str], vetted: bool, made: &dyn Fn(Action) -> Action| {
+                layers.push(made(compile_dependencies(
+                    name, flags, tags, &fetched, vetted,
+                )));
+                if !handed {
+                    return Input::output(name);
+                }
+                let over = name.replacen(COMPILE_DEPENDENCIES, COMPILE_WORKSPACE, 1);
+                layers.push(made(compile_workspace(
+                    &over,
+                    name,
+                    flags,
+                    tags,
+                    &fetched,
+                    vetted,
+                    locked_whole,
+                )));
+                Input::output(over)
+            };
+        let anywhere = |action: Action| action;
         // Lint and the tests' compile, which vet, are given the one
         // compiled as the go command's own flags have it, and it alone
         // keeps what vet learns.
-        plain = layer(COMPILE_DEPENDENCIES, &[], true);
-        debugged = if repo.profile()? == Profile::Production {
-            plain.clone()
+        let given = layer(COMPILE_DEPENDENCIES, &[], true, &anywhere);
+        plain = Some(given.clone());
+        debugged = Some(if repo.profile()? == Profile::Production {
+            given
         } else {
-            layer(COMPILE_DEPENDENCIES_UNOPTIMIZED, &[UNOPTIMIZED], false)
-        };
+            layer(
+                COMPILE_DEPENDENCIES_UNOPTIMIZED,
+                &[UNOPTIMIZED],
+                false,
+                &anywhere,
+            )
+        });
         // And once for each platform the module is packaged for, as a
         // package's flags have it, which are the go command's own: the
         // go command keeps a compiled package by the system it is for
@@ -755,8 +881,8 @@ pub(super) fn actions(
         for Shipped { os, arch, programs } in shipped {
             if !programs.is_empty() {
                 let name = format!("{COMPILE_DEPENDENCIES}-{os}-{arch}");
-                let compiled = compile_dependencies(&name, &[], tags, &fetched, false);
-                layers.push(made_for(compiled, os, arch));
+                let given = layer(&name, &[], false, &|action| made_for(action, os, arch));
+                for_platform.push(given);
             }
         }
     }
@@ -815,7 +941,11 @@ pub(super) fn actions(
     // platform its entity ships for, as the go command makes one for
     // another system, and named for both. Both profiles build these packages.
     let mut packages = Vec::new();
-    for Shipped { os, arch, programs } in shipped {
+    for (shipping, Shipped { os, arch, programs }) in shipped
+        .iter()
+        .filter(|shipped| !shipped.programs.is_empty())
+        .enumerate()
+    {
         for (target, directory) in programs {
             // Named for the program and the platform, as the go command
             // names it for a worker; a program for Windows is named so
@@ -846,7 +976,7 @@ pub(super) fn actions(
             // nothing listed. The version a package is told is the
             // linker's to set, and no part of what a package is
             // compiled by.
-            .inputs(listed.then(|| Input::output(format!("{COMPILE_DEPENDENCIES}-{os}-{arch}"))))
+            .inputs(for_platform.get(shipping).cloned())
             .output(Output::required(file))
             .package();
             package = made_for(package, os, arch);
@@ -1296,6 +1426,7 @@ mod tests {
                 shipped,
                 embeds: &[],
                 test_embeds: &[],
+                handed: false,
             },
         )
     }
@@ -1365,10 +1496,13 @@ mod tests {
             .contains(&Input::dependencies(".frontseat/go/{name}")));
         assert_eq!(
             apart[0].outputs,
-            [frontseat_plugin::Output::required(super::BUILT_WITH)]
+            [
+                frontseat_plugin::Output::required(super::BUILT_WITH),
+                frontseat_plugin::Output::required(super::BUILT_IN_WORKSPACE)
+            ]
         );
         for layer in &apart[1..] {
-            assert_eq!(layer.inputs, [Input::output(super::LIST_DEPENDENCIES)]);
+            assert_eq!(layer.inputs, [Input::output(super::BUILT_WITH)]);
             assert_eq!(
                 layer.outputs,
                 [frontseat_plugin::Output::required(super::BUILD_CACHE)]

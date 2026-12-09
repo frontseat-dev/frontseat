@@ -62,8 +62,8 @@ func TestOnlyTheDirectoriesTakenOfEachRepositoryAreBuilt(t *testing.T) {
 	broughtGateway(t, c, forge)
 
 	labels := strings.Fields(planned(t, c))
-	if len(labels) != 12 {
-		t.Errorf("a build plans %v, want the six actions of gateway and of greet and no others", labels)
+	if len(labels) != 14 {
+		t.Errorf("a build plans %v, want the six actions of greet and the eight of gateway, which compiles what it is built with of greet besides, and no others", labels)
 	}
 }
 
@@ -106,8 +106,8 @@ func TestADirectoryThatHoldsMoreIsBuiltAsItIsThen(t *testing.T) {
 	if err := manifest.Write(root, more); err != nil {
 		t.Fatal(err)
 	}
-	if labels := strings.Fields(planned(t, c)); len(labels) != 12 {
-		t.Errorf("the same daemon, its directory holding gateway too, plans %v, want the six actions of each", labels)
+	if labels := strings.Fields(planned(t, c)); len(labels) != 14 {
+		t.Errorf("the same daemon, its directory holding gateway too, plans %v, want the six actions of greet and the eight of gateway, which compiles what it is built with of greet besides", labels)
 	}
 }
 

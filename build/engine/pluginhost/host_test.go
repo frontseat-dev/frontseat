@@ -108,10 +108,17 @@ func TestAnalyzeCrossesTheBoundaryAndTheHostSeesWhatWasRead(t *testing.T) {
 		t.Errorf("%d actions planned, want 9: what lists what it is built with and the two that compile that, three of a build, its tests' program and its one test, and its one program", len(planned.GetActions()))
 	}
 	// A compile may leave the module's programs, what builds its tests
-	// leaves their program, what lists and compiles what the module is
-	// built with leave that, and nothing else leaves anything.
+	// leaves their program, what lists what the module is built with
+	// leaves that, from outside and of the workspace, what compiles it
+	// leaves that, and nothing else leaves anything.
 	for _, action := range planned.GetActions() {
 		outputs := action.GetOutputs()
+		if action.GetName() == "list-dependencies" {
+			if len(outputs) != 2 || outputs[0].GetPath() != "~/built-with/" || outputs[1].GetPath() != "~/built-with-workspace" || outputs[0].GetOptional() || outputs[1].GetOptional() {
+				t.Errorf("%s leaves %v; want what the module is built with from outside and of the workspace", action.GetName(), outputs)
+			}
+			continue
+		}
 		if strings.HasSuffix(action.GetName(), "-dependencies") || strings.HasSuffix(action.GetName(), "-dependencies-unoptimized") {
 			if len(outputs) != 1 || outputs[0].GetOptional() {
 				t.Errorf("%s leaves %v; want the one thing it is for", action.GetName(), outputs)
