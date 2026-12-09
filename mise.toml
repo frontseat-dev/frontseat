@@ -166,13 +166,29 @@ run = "go run ./specs/cmd/gate go-test"
 # the local stack (mise start).
 [tasks.check]
 description = "Everything that must pass and needs no containers: lint, formatting, compiling, the architecture rules, and every test that needs no local stack"
+# Three branches that share nothing but the machine run beside each
+# other, and every one runs to its end whatever another does
+# (--continue-on-error): mise says each that failed, with its status,
+# and fails the task, and nothing after it runs. What code may cost is
+# held after them, with nothing beside it (testsupport/testbudget).
+# Bazel runs independent actions at once, bounded by --jobs
+# (BuildRequestOptions), and a test tagged "exclusive" with nothing
+# beside it (TargetUtils.isExclusiveTestRule, bazel 94776af184).
+run = [
+  "mise run --continue-on-error --jobs 3 check:static ::: check:go ::: check:rust",
+  "go run ./specs/cmd/gate budget",
+]
+
+[tasks."check:static"]
+description = "Of check: the contracts' lint, what is generated from them, Go's formatting and what is written twice"
+hide = true
 run = [
   "cd api && buf lint",
   # What is generated from the contracts and committed is what the
   # generators write now: the Go Buf writes (the Go SDK's, and the
-  # daemon's of the plugin contract), and the plugin SDK's Rust.
+  # daemon's of the plugin contract). The plugin SDK's Rust is held by
+  # check:rust, whose cargo commands share one directory of what is built.
   "go run ./specs/cmd/gate generated",
-  "cargo run --quiet --locked -p frontseat-plugin-generate -- --check",
   "go run ./specs/cmd/gate fmt",
   # Nothing is written twice: jscpd refuses any stretch of 50 tokens or
   # more that is in two places of the Go or the Rust, generated code
@@ -184,14 +200,27 @@ run = [
   # outside the repository.
   "! git grep -n --untracked -e 'jscpd[:]ignore' -- '*.go' '*.rs' || { echo 'jscpd is told to skip code above: remove the marks'; exit 1; }",
   "jscpd --format go,rust --min-tokens 50 --ignore '**/*.pb.go,**/*.connect.go,./sdk/plugin/src/gen/**,**/testdata/**,./target/**,./dist/**,**/node_modules/**,**/.git/**' --exit-code=1 --output \"$(mktemp -d)\" .",
+]
+
+[tasks."check:go"]
+description = "Of check: go vet, and every Go test that needs no local stack, with the race detector"
+hide = true
+run = [
   "go run ./specs/cmd/gate vet",
   # Every package of every module, told that this gate runs with no
   # stack: a test that needs one says so (testsupport/testrequired),
   # and is skipped here and run by `test`; no test here reaches a
   # container runtime (specs/cmd/gate).
   "go run ./specs/cmd/gate test -no-stack -- -count=1 -race",
-  # What code may cost, held without the race detector (testsupport/testbudget).
-  "go run ./specs/cmd/gate budget",
+]
+
+[tasks."check:rust"]
+description = "Of check: the plugin SDK's generated Rust, and the SDK and the plugins formatted, linted and tested"
+hide = true
+# One after another: each cargo command builds in the one directory of
+# what is built, which cargo locks.
+run = [
+  "cargo run --quiet --locked -p frontseat-plugin-generate -- --check",
   # The SDK and the plugins: formatted, free of what clippy warns of, for
   # the machine that builds them and for the module they become, and
   # their own tests. rustfmt and clippy are run as the pinned Rust's own
