@@ -122,6 +122,7 @@ func Compiled(dir string) error {
 		return errors.New("pluginhost: told where to keep compiled plugins after a host was made")
 	}
 	version := filepath.Join(dir, versionDirectory())
+	removeUnfinished(version)
 	// Held for as long as the process lasts, so that no daemon of
 	// another version removes the directory this one keeps in.
 	if _, err := lockShared(version + ".lock"); err != nil {
@@ -143,6 +144,31 @@ func Compiled(dir string) error {
 	compilations.onDisk = version
 	removeOtherVersions(dir)
 	return nil
+}
+
+// removeUnfinished removes what a process that was ended as it kept a
+// module left in the directory this version of wazero keeps its code
+// in. Wazero writes what it compiled to a file of a name of its own
+// beside where it will be, ending ".tmp", and moves it into place
+// (filecache.Add): a process ended between the two leaves that file,
+// which nothing reads and nothing else removes. Such a file is this
+// package's own to remove, being in the directory it told wazero to
+// keep this version's code in, once that is held to this user's alone
+// (cleared), and only while no process keeps there: each that does
+// holds the version's lock shared for as long as it lasts (Compiled),
+// so with the lock taken exclusively none is writing one. Where
+// another holds it nothing is removed, and the next process to start
+// alone does it.
+func removeUnfinished(version string) {
+	release, held, err := lockExclusive(version + ".lock")
+	if err != nil || held {
+		return
+	}
+	defer release()
+	if info, err := os.Lstat(version); err != nil || !info.IsDir() || cleared(version) != nil {
+		return
+	}
+	_ = emptied(version, func(entry os.FileInfo) bool { return strings.HasSuffix(entry.Name(), ".tmp") })
 }
 
 // madeClosed makes a directory compiled plugins are kept in where it is

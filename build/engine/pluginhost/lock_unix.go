@@ -34,7 +34,9 @@ func lockShared(path string) (release func(), err error) {
 }
 
 // lockExclusive takes path's advisory lock exclusive without waiting:
-// held reports that someone else holds it.
+// held reports that someone else holds it. A lock taken on a file a
+// pruner removed meanwhile is one on no file at the path, which
+// excludes no one who opens it after: it is let go, and said held.
 func lockExclusive(path string) (release func(), held bool, err error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDONLY, 0o600)
 	if err != nil {
@@ -46,6 +48,12 @@ func lockExclusive(path string) (release func(), held bool, err error) {
 			return nil, true, nil
 		}
 		return nil, false, err
+	}
+	taken, err1 := f.Stat()
+	now, err2 := os.Stat(path)
+	if err1 != nil || err2 != nil || !os.SameFile(taken, now) {
+		_ = f.Close()
+		return nil, true, nil
 	}
 	return func() { _ = f.Close() }, false, nil
 }
