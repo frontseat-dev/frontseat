@@ -257,8 +257,20 @@ spec:
 		for _, request := range [][]asking{{of(inspect)}, {of(inspect), production()}} {
 			built := workspace.build(request...).succeeded()
 			spec.Expect(built.needsOf(image)).To(ContainElement("//app:go.package/hello-linux-" + platform.arch))
+			// The binary is built over what its module is built
+			// with, compiled for the image's platform.
+			spec.Expect(built.needsOf("//app:go.package/hello-linux-" + platform.arch)).To(ContainElement(packagedWithOf("//app", "linux", platform.arch)))
 			spec.Expect(strings.Fields(built.printed(inspect))).To(Equal([]string{platform.machine, "0"}))
 		}
+	}
+	// A change to the program's source packages it again, and compiles
+	// nothing it is built with again.
+	workspace.write("app/main.go", fmt.Sprintf("package main\nimport \"example.com/greeting\"\nfunc main() { println(greeting.Message, %q) }\n", time.Now().Format(time.RFC3339Nano)))
+	for _, arch := range []string{"amd64", "arm64"} {
+		packaged := "//app:go.package/hello-linux-" + arch
+		changed := workspace.build(of(packaged)).succeeded()
+		spec.Expect(changed.cameFrom(packaged)).To(Equal("executed"))
+		spec.Expect(changed.cameFrom(packagedWithOf("//app", "linux", arch))).NotTo(Equal("executed"))
 	}
 	const shadow = "app/_package/hello-linux-amd64"
 	for _, at := range []string{shadow, shadow + "/stale"} {
