@@ -94,11 +94,38 @@ func underWay(host *Host, module []byte) (ended func()) {
 	}
 }
 
+// keepingOfItsOwn says whether the test runs in a process that keeps
+// what it compiles in a directory of the test's own, and where it does
+// not, runs it again in one, given what is added to its environment,
+// passing with it: where compiled code is kept is told a process once.
+func keepingOfItsOwn(t *testing.T, environment ...string) bool {
+	t.Helper()
+	const directory = "FRONTSEAT_TEST_COMPILED_OWN_DIRECTORY"
+	if os.Getenv(directory) == "" {
+		command := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+t.Name()+"$", "-test.v")
+		command.Env = append(append(os.Environ(), directory+"="+filepath.Join(t.TempDir(), "compiled")), environment...)
+		if out, err := command.CombinedOutput(); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		return false
+	}
+	if err := Compiled(os.Getenv(directory)); err != nil {
+		t.Fatal(err)
+	}
+	return true
+}
+
 // A load of one module waits for no load of another: each module has a
 // turn of its own. While one is being compiled, which the test stands in
 // for by taking its turn, another loads. The control: a load of the
 // module whose turn is taken waits, for as long as its caller does.
 func TestALoadOfOneModuleWaitsForNoLoadOfAnother(t *testing.T) {
+	// Its modules are of random bytes, which no run loads again: they
+	// are kept where this process alone keeps what it compiles, and not
+	// where every test program of a gate does.
+	if !keepingOfItsOwn(t) {
+		return
+	}
 	ctx := context.Background()
 	host, base := hostAndModule(t, "npm")
 	other := func() []byte {
@@ -128,20 +155,11 @@ func TestALoadOfOneModuleWaitsForNoLoadOfAnother(t *testing.T) {
 // of its own, since where compiled code is kept is told once. The
 // control: the same module loads from there once its turn is free.
 func TestAWaitThatItsCallerGaveUpGivesUpNothingKeptOnDisk(t *testing.T) {
-	const directory = "FRONTSEAT_TEST_COMPILED_WAIT_DIRECTORY"
-	if os.Getenv(directory) == "" {
-		command := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^"+t.Name()+"$", "-test.v")
-		// On one processor a module is compiled by one worker, which
-		// wazero does not end for a caller that has gone: the module
-		// would compile in memory, and the disk be given up.
-		command.Env = append(os.Environ(), directory+"="+filepath.Join(t.TempDir(), "compiled"), "GOMAXPROCS=1")
-		if out, err := command.CombinedOutput(); err != nil {
-			t.Fatalf("%v\n%s", err, out)
-		}
+	// On one processor a module is compiled by one worker, which wazero
+	// does not end for a caller that has gone: the module would compile
+	// in memory, and the disk be given up.
+	if !keepingOfItsOwn(t, "GOMAXPROCS=1") {
 		return
-	}
-	if err := Compiled(os.Getenv(directory)); err != nil {
-		t.Fatal(err)
 	}
 	ctx := context.Background()
 	host, base := hostAndModule(t, "npm")

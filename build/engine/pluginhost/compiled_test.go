@@ -79,6 +79,9 @@ func loadAllocations(t *testing.T, ctx context.Context, module []byte) uint64 {
 // functions, and what is left of a load is an instance and what the
 // module says it is. The control is the first load, which does all of it.
 func TestAModuleTheProcessCompiledIsNotDecodedAgain(t *testing.T) {
+	if !compilingInMemory(t) {
+		return
+	}
 	ctx := context.Background()
 	module := fresh(t, "npm")
 	first := loadAllocations(t, ctx, module)
@@ -100,6 +103,9 @@ func TestAModuleTheProcessCompiledIsNotDecodedAgain(t *testing.T) {
 // again otherwise is compiled anew. The control: the first of them,
 // loaded again, is not.
 func TestTwoModulesOfOtherContentAreEachCompiled(t *testing.T) {
+	if !compilingInMemory(t) {
+		return
+	}
 	ctx := context.Background()
 	one, other := fresh(t, "npm"), fresh(t, "npm")
 	first := loadAllocations(t, ctx, one)
@@ -118,6 +124,9 @@ func TestTwoModulesOfOtherContentAreEachCompiled(t *testing.T) {
 // the others wait for the one that compiles. The control is one load of
 // a module like it, alone.
 func TestLoadsOfOneModuleAtOnceCompileItOnce(t *testing.T) {
+	if !compilingInMemory(t) {
+		return
+	}
 	ctx := context.Background()
 	alone := loadAllocations(t, ctx, fresh(t, "npm"))
 	module := fresh(t, "npm")
@@ -157,6 +166,9 @@ func TestLoadsOfOneModuleAtOnceCompileItOnce(t *testing.T) {
 // what the two share is what the module compiled to, and nothing a host
 // ends.
 func TestAClosedHostAnswersNothingAndAnotherHostsPluginAnswers(t *testing.T) {
+	if !compilingInMemory(t) {
+		return
+	}
 	ctx := context.Background()
 	module := fresh(t, "npm")
 	closed, err := pluginhost.New(ctx)
