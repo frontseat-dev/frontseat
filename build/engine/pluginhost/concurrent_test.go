@@ -3,25 +3,20 @@ package pluginhost_test
 import (
 	"context"
 	"os"
-	"os/exec"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
 )
 
 // A fresh process is essential: another test may already have initialized
-// Wazero's package-global version cache before these calls overlap.
+// Wazero's package-global version cache before these calls overlap. It is
+// started with a role, so that TestMain sets nothing up in it either:
+// keeping compiled plugins on disk (pluginhosttest.KeepCompiled) makes a
+// compilation cache, which initializes that version cache too.
 func TestPluginHostsCanBeCreatedConcurrentlyFromCold(t *testing.T) {
-	if os.Getenv("FRONTSEAT_COLD_HOST_CHILD") != "yes" {
-		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-		defer cancel()
-		command := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestPluginHostsCanBeCreatedConcurrentlyFromCold$", "-test.paniconexit0")
-		command.Env = append(os.Environ(), "FRONTSEAT_COLD_HOST_CHILD=yes")
-		if out, err := command.CombinedOutput(); err != nil {
-			t.Fatalf("cold concurrent hosts: %v\n%s", err, out)
-		}
+	if os.Getenv(compiledRole) != cold {
+		inAProcessOfItsOwn(t, "", cold)
 		return
 	}
 	start := make(chan struct{})
@@ -46,3 +41,7 @@ func TestPluginHostsCanBeCreatedConcurrentlyFromCold(t *testing.T) {
 		}
 	}
 }
+
+// cold is the role of a process in which nothing of wazero has been made
+// before the test does.
+const cold = "cold"

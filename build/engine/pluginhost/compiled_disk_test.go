@@ -525,6 +525,55 @@ func TestWhatAProcessEndedAsItKeptAModuleLeftIsRemovedWhereNoOtherKeepsThere(t *
 	}
 }
 
+// A process that keeps in a directory holds its lock for as long as it
+// lasts, after the collector has run too, so that no process started
+// beside it removes a file it may still be writing its compiled code to.
+// The control: once it has ended, the next process removes the file.
+func TestAProcessThatKeepsInADirectoryHoldsItWhileItLasts(t *testing.T) {
+	switch os.Getenv(compiledRole) {
+	case "":
+	case holds:
+		directory := os.Getenv(compiledDirectory)
+		if err := pluginhost.Compiled(directory); err != nil {
+			t.Fatal(err)
+		}
+		// Whatever refers to nothing is finalized, as it would be once a
+		// daemon had run a while.
+		for range 3 {
+			runtime.GC()
+			time.Sleep(10 * time.Millisecond)
+		}
+		unfinished := filepath.Join(thisVersion(t, directory), "being-written.tmp")
+		if err := os.WriteFile(unfinished, []byte("half of a module"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		inAProcessOfItsOwn(t, directory, "beside one that keeps there")
+		if _, err := os.Stat(unfinished); err != nil {
+			t.Fatalf("a process started beside one that keeps there removed what that one may be writing: %v", err)
+		}
+		return
+	default:
+		if err := pluginhost.Compiled(os.Getenv(compiledDirectory)); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	directory, _ := keptByAFirstProcess(t)
+	inAProcessOfItsOwn(t, directory, holds)
+	unfinished := filepath.Join(thisVersion(t, directory), "being-written.tmp")
+	if _, err := os.Stat(unfinished); err != nil {
+		t.Fatalf("the process that held the directory left nothing: %v", err)
+	}
+	inAProcessOfItsOwn(t, directory, "with no other beside it")
+	if _, err := os.Stat(unfinished); err == nil {
+		t.Error("the control: what no process is writing any longer is still there")
+	}
+}
+
+// holds is the role of a process that keeps in a directory and, while it
+// lasts, starts another beside it.
+const holds = "holds"
+
 // heldShared holds a version's lock shared, as a process that keeps in
 // its directory does for as long as it lasts, until the file returned
 // is closed.
