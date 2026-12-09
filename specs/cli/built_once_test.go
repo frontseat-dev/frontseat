@@ -3,9 +3,11 @@ package e2e
 import (
 	"context"
 	"fmt"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,6 +19,7 @@ import (
 	"github.com/frontseat-dev/frontseat/testsupport/testfiles"
 	"github.com/frontseat-dev/frontseat/testsupport/testforge"
 	"github.com/frontseat-dev/frontseat/testsupport/testmodule"
+	"github.com/frontseat-dev/frontseat/testsupport/testrun"
 )
 
 // builtCommand builds this checkout into dist/, as a job does before it
@@ -24,13 +27,49 @@ import (
 // built there.
 func builtCommand(t *testing.T) (root, command string) {
 	t.Helper()
+	root = checkoutBuilt(t)
+	return root, filepath.Join(root, "dist", "bin", "frontseat")
+}
+
+// checkoutBuilt is the repository's root once `mise run build` has built this
+// checkout into dist/: it is run once for all the specs of this program,
+// which run beside each other and would each find it had nothing to do,
+// one after another. A build that failed fails each spec that asks.
+func checkoutBuilt(t *testing.T) string {
+	t.Helper()
 	root, err := testmodule.Root()
 	if err != nil {
 		t.Fatal(err)
 	}
-	ran(t, root, 20*time.Minute, "mise", "run", "build")
-	return root, filepath.Join(root, "dist", "bin", "frontseat")
+	if printed, err := miseBuild(root); err != nil {
+		t.Fatalf("mise run build: %v\n%s", err, printed)
+	}
+	return root
 }
+
+// miseBuild runs `mise run build` in a directory the first time it is
+// asked, and says how that ended every time.
+var miseBuild = func() func(root string) (string, error) {
+	var once sync.Once
+	var printed string
+	var err error
+	return func(root string) (string, error) {
+		once.Do(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
+			defer cancel()
+			build := exec.CommandContext(ctx, "mise", "run", "build")
+			build.Dir = root
+			out, failed := build.CombinedOutput()
+			printed, err = string(out), failed
+		})
+		return printed, err
+	}
+}()
+
+// places bounds the specs that make a workspace or start a build daemon
+// to four beside each other: the other packages of the gate make their
+// sandboxes at the same gateway meanwhile.
+var places = testrun.AtOnce(4)
 
 // endedIn asks the build daemon of a box for a build, of the tests alone
 // or of everything, follows it to its end, and returns what it says of
@@ -85,6 +124,7 @@ func endedIn(t *testing.T, box testbuild.Box, tests bool) testbuild.Results {
 // architecture than the workspace's, a grid that asks who is asking,
 // and a job told another instance (the spec beside this one).
 func TestACheckoutOfACommitAWorkspaceBuiltIsBuiltByTheCommandLineWithNothingExecuted(t *testing.T) {
+	places.Beside(t)
 	grid, assets := testgrid.Address(t), testgrid.Assets(t)
 	image := testbox.Image(t)
 	root, command := builtCommand(t)
@@ -159,6 +199,7 @@ func TestACheckoutOfACommitAWorkspaceBuiltIsBuiltByTheCommandLineWithNothingExec
 // runs each action again, under the very digest it ran it under before,
 // since that instance kept nothing of its own.
 func TestABuildThatReadsAnotherInstanceRunsNothingThatInstanceBuilt(t *testing.T) {
+	places.Beside(t)
 	// Skipped before anything is built, where no grid is up.
 	testgrid.Address(t)
 	root, command := builtCommand(t)

@@ -19,6 +19,7 @@ import (
 // machine told nothing of its grid, where the command says there is no
 // workspace and how this machine is told.
 func TestWithNoWorkspaceTheCommandLineBuildsItsDirectoryThroughADaemonItStarts(t *testing.T) {
+	places.Beside(t)
 	grid, assets := testgrid.Address(t), testgrid.Assets(t)
 	root, command := builtCommand(t)
 

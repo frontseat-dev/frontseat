@@ -48,6 +48,7 @@ const (
 // one that publishes it: a server a person started there would answer
 // the same and prove nothing of the stack.
 func TestTheStackMakesAWorkspaceWithNothingStartedByHand(t *testing.T) {
+	places.Beside(t)
 	testrequired.Stack(t)
 	// Without a grid there is no stack, and the test is skipped; with
 	// one, the control plane is part of it.
