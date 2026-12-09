@@ -1,6 +1,8 @@
 package run
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"path"
 	"path/filepath"
@@ -55,8 +57,13 @@ func (runner Runner) inStep(events Events, snapshot *source.Snapshot, action pla
 	default:
 		// What is written was worked out from what the run read of the
 		// file, and is written over that and nothing else.
-		_, _, executable, err := snapshot.File(filepath.Join(snapshot.Root, filepath.FromSlash(snapshot.Paths[action.Repository]), filepath.FromSlash(step.File)))
-		if err == nil {
+		// A file that already says it is what this run wrote before it
+		// started over (Run), the same action ended again over the
+		// snapshot it changed: it is not written again, as a fix or a
+		// drift worked out anew from the file finds nothing to write.
+		now, _, executable, err := snapshot.File(filepath.Join(snapshot.Root, filepath.FromSlash(snapshot.Paths[action.Repository]), filepath.FromSlash(step.File)))
+		written := err == nil && now != step.From && now == hashOf(step.Fixed)
+		if err == nil && !written {
 			err = snapshot.Apply(action.Repository, source.Change{Path: step.File, Kind: source.Replace, Content: step.Fixed, From: step.From, Executable: executable})
 		}
 		if err != nil {
@@ -64,11 +71,19 @@ func (runner Runner) inStep(events Events, snapshot *source.Snapshot, action pla
 			break
 		}
 		result.Message = fmt.Sprintf("wrote %s: %s", shown, strings.Join(wrote, "; "))
-		events.Patched(action.Repository, []string{step.File})
+		if !written {
+			events.Patched(action.Repository, []string{step.File})
+		}
 	}
 	result.Duration = durationpb.New(time.Since(started))
 	events.Finished(result)
 	return result.GetOutcome()
+}
+
+// hashOf is the hash a snapshot holds content by.
+func hashOf(content []byte) string {
+	sum := sha256.Sum256(content)
+	return hex.EncodeToString(sum[:])
 }
 
 // listed is components as a sentence names them.

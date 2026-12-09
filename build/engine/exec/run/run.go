@@ -133,6 +133,9 @@ type Runner struct {
 // may change could not be read.
 func (runner Runner) Run(ctx context.Context, snapshot *source.Snapshot, needed []plan.Action, events Events) error {
 	var stale *tools.Provisioner
+	// What a fix wrote stays written when the run starts over, over the
+	// snapshot it changed: the fix is not run again (fixed).
+	wrote := &fixed{}
 	for again := false; ; again = true {
 		events.Planned()
 		// Where its tools are is asked of the grid by this run, and held
@@ -171,7 +174,7 @@ func (runner Runner) Run(ctx context.Context, snapshot *source.Snapshot, needed 
 		}
 		attempt, stop := context.WithCancel(ctx)
 		fixer := fix.Runner{Grid: runner.Answers, Tools: held, Kept: runner.Kept}
-		schedule.All(attempt, needed, atOnce, running{runner: runner, events: events, source: snapshot, tools: held, gone: let, stop: stop, conflicts: conflicts, fixer: fixer})
+		schedule.All(attempt, needed, atOnce, running{runner: runner, events: events, source: snapshot, tools: held, gone: let, stop: stop, conflicts: conflicts, fixer: fixer, fixed: wrote})
 		stop()
 		// Every action has ended; what it had the grid install for it
 		// may not have, where the last to wait gave up. The attempt is
@@ -253,6 +256,8 @@ type running struct {
 	conflicts map[string]string
 	// fixer runs a check's fix where the checkout is.
 	fixer fix.Runner
+	// fixed are the fixes the run wrote, kept across its attempts.
+	fixed *fixed
 }
 
 var _ schedule.Runner = running{}
@@ -282,7 +287,7 @@ func (ing running) Run(ctx context.Context, action plan.Action, handed []schedul
 		})
 		return schedule.Ending{Outcome: schedule.Passed}
 	}
-	outcome, left, err := ing.runner.run(ctx, ing.events, ing.source, ing.tools, ing.fixer, action, handed)
+	outcome, left, err := ing.runner.run(ctx, ing.events, ing.source, ing.tools, ing.fixer, ing.fixed, action, handed)
 	if ing.gone.note(action.Label.String(), err) {
 		ing.stop()
 	}
@@ -556,7 +561,7 @@ func (runner Runner) together(ctx context.Context, handed []schedule.Handed) (to
 // and records what it did. It returns how it ended, what it left, by
 // where each thing sits in the workspace, and why it could not be run
 // where it could not.
-func (runner Runner) run(ctx context.Context, events Events, snapshot *source.Snapshot, held *tools.Provisioner, fixer fix.Runner, action plan.Action, handed []schedule.Handed) (buildv1.Outcome, map[string]exec.Held, error) {
+func (runner Runner) run(ctx context.Context, events Events, snapshot *source.Snapshot, held *tools.Provisioner, fixer fix.Runner, wrote *fixed, action plan.Action, handed []schedule.Handed) (buildv1.Outcome, map[string]exec.Held, error) {
 	label := action.Label.String()
 	events.Started(action)
 	span := trace.SpanFromContext(ctx)
@@ -576,14 +581,22 @@ func (runner Runner) run(ctx context.Context, events Events, snapshot *source.Sn
 	// A run that fixes runs the check's fix first, where the checkout
 	// is, and writes what it changed: the check then runs over that.
 	var proposals []proposal
-	if runner.Fix && action.IsCheck() && action.Declared.GetCheck().GetFix() != nil {
+	// One the run wrote before it started over is not run again: it was
+	// worked out from the files as they were, and its check runs over
+	// what it wrote.
+	if done, was := wrote.of(action); was {
+		proposals = done
+	} else if runner.Fix && action.IsCheck() && action.Declared.GetCheck().GetFix() != nil {
 		changes, err := fixer.Run(ctx, snapshot, action)
 		if err == nil {
 			proposals = record(events, action, changes)
-			var wrote []string
-			wrote, err = apply(snapshot, action, proposals)
-			if len(wrote) > 0 {
-				events.Patched(action.Repository, wrote)
+			var patched []string
+			patched, err = apply(snapshot, action, proposals)
+			if len(patched) > 0 {
+				events.Patched(action.Repository, patched)
+			}
+			if err == nil {
+				wrote.wrote(action, proposals)
 			}
 		}
 		if err != nil {
@@ -819,4 +832,29 @@ func heldAbove(origin map[string]model.Label, own map[string]bool, from model.La
 		}
 	}
 	return false
+}
+
+// fixed are the fixes a run wrote, by their check's label, with what
+// each wrote: kept across the run's attempts, since the snapshot is.
+type fixed struct {
+	mu   sync.Mutex
+	done map[string][]proposal
+}
+
+// wrote keeps that a check's fix wrote what it proposed.
+func (f *fixed) wrote(action plan.Action, proposals []proposal) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.done == nil {
+		f.done = map[string][]proposal{}
+	}
+	f.done[action.Label.String()] = proposals
+}
+
+// of is what a check's fix wrote, where the run wrote it.
+func (f *fixed) of(action plan.Action) ([]proposal, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	done, was := f.done[action.Label.String()]
+	return done, was
 }

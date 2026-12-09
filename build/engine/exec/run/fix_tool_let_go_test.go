@@ -11,9 +11,6 @@ import (
 	"github.com/frontseat-dev/frontseat/build/engine/exec"
 	"github.com/frontseat-dev/frontseat/build/engine/exec/tools"
 	"github.com/frontseat-dev/frontseat/build/engine/exec/tools/toolstest"
-	"github.com/frontseat-dev/frontseat/build/engine/model"
-	"github.com/frontseat-dev/frontseat/build/engine/pattern"
-	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
 )
 
@@ -27,16 +24,7 @@ func TestAFixWhoseToolTheGridLetGoOfStartsTheRunOver(t *testing.T) {
 		files := toolstest.Pins(".", "thing", tools.DaemonPlatform())
 		files["app/f.txt"] = "as it is\n"
 		snapshot := sourcetest.Workspace(t, map[string]string{"x": "."}, files)
-		check := plan.Action{
-			Label: model.Label{Path: "app", Plugin: "custom", Name: "lint"}, Repository: "x", ProjectRoot: "app",
-			Sources: []pattern.Group{{Directory: "app", Patterns: []string{"f.txt"}}},
-			Declared: &pluginv1.Action{
-				Name: "lint", Tools: []string{"thing"},
-				Kind:    &pluginv1.Action_Check{Check: &pluginv1.Check{Fix: &pluginv1.Command{Arguments: []string{"thing", said}}, Rewrites: []string{"f.txt"}}},
-				Inputs:  []*pluginv1.Input{{Kind: &pluginv1.Input_Source{Source: "f.txt"}}},
-				Command: &pluginv1.Command{Arguments: []string{"true"}},
-			},
-		}
+		check := fixing([]string{"thing", said}, "thing")
 		grid := &toolstest.Letting{Tool: "thing"}
 		shared := &tools.Shared{Executor: grid, Platform: toolstest.Here(), Root: exec.HeldRoot}
 		// An earlier run of the build asked for the tool; the grid let it
