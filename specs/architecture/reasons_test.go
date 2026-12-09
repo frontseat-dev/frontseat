@@ -597,6 +597,7 @@ func serverSources(t *testing.T, root string) map[string][]byte {
 }
 
 func TestEveryReasonAServerGivesIsNamedInItsContract(t *testing.T) {
+	t.Parallel()
 	root := repositoryRoot(t)
 	given, unread := reasonsGiven(serverSources(t, root))
 	if len(given) < 40 {
@@ -608,6 +609,7 @@ func TestEveryReasonAServerGivesIsNamedInItsContract(t *testing.T) {
 }
 
 func TestWhatIsNotServedIsRefusedAsNotServed(t *testing.T) {
+	t.Parallel()
 	given, _ := reasonsGiven(serverSources(t, repositoryRoot(t)))
 	unimplemented := 0
 	for _, g := range given {
@@ -629,6 +631,7 @@ func TestWhatIsNotServedIsRefusedAsNotServed(t *testing.T) {
 // otherwise; one given with UNIMPLEMENTED named otherwise is refused, by
 // either.
 func TestAReasonOfWhatIsNotServedNamedOtherwiseIsFound(t *testing.T) {
+	t.Parallel()
 	source := func(call, literal string) map[string][]byte {
 		return map[string][]byte{"build/daemon/build/build.go": []byte(`package build
 import connect "connectrpc.com/connect/v2"
@@ -663,6 +666,7 @@ func calls() {
 }
 
 func TestEveryReasonACallGivesIsNamedInThatCallsContract(t *testing.T) {
+	t.Parallel()
 	root := repositoryRoot(t)
 	sources := serverSources(t, root)
 	given, _ := reasonsGiven(sources)
@@ -683,6 +687,7 @@ func TestEveryReasonACallGivesIsNamedInThatCallsContract(t *testing.T) {
 // the call. A reason on the list of those a call never gives is allowed,
 // and one listed that the call does not reach is said.
 func TestAReasonItsCallsContractDoesNotNameIsFound(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		header, describe, wait string
 		never                  map[string]string
@@ -744,6 +749,7 @@ func (o *others) find() error { return refuse(5, "OTHER_NOT_FOUND", "no other") 
 // same reason, named in no contract or in another domain's, is refused;
 // and one written so that it cannot be read is said.
 func TestAReasonNoContractNamesIsFound(t *testing.T) {
+	t.Parallel()
 	source := `package build
 import (
 	"connectrpc.com/connect/v2"
@@ -864,6 +870,7 @@ func reasonsMissed(given []givenReason, named map[string]string) []string {
 }
 
 func TestEveryReasonAClientIsGivenIsOneTheGoSDKNames(t *testing.T) {
+	t.Parallel()
 	root := repositoryRoot(t)
 	given, _ := reasonsGiven(serverSources(t, root))
 	named := sdkReasons(t, filepath.Join(root, "sdk", "go"))
@@ -880,6 +887,7 @@ func TestEveryReasonAClientIsGivenIsOneTheGoSDKNames(t *testing.T) {
 // server gives, are each found, and a reason given only in the sandbox
 // service's domain is no client's.
 func TestAReasonTheGoSDKMissesOrMakesUpIsFound(t *testing.T) {
+	t.Parallel()
 	given := []givenReason{
 		{reason: "THING_NOT_FOUND", at: "build.go:1", contracts: []string{"frontseat.build.v1alpha1"}},
 		{reason: "KEY_INVALID", at: "credential.go:1", contracts: []string{"frontseat.credential.v1alpha1"}},

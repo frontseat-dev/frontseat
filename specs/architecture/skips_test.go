@@ -100,6 +100,7 @@ func skipsItself(statements []ast.Stmt, parameter string) bool {
 // something it needs is missing asks for it first. A Rust test marked
 // ignored is not read here.
 func TestNoTestIsSkippedOutright(t *testing.T) {
+	t.Parallel()
 	root := repositoryRoot(t)
 	goTestFiles(t, root, func(file string, source []byte) {
 		found, err := skippedOutright(file, source)

@@ -53,6 +53,7 @@ func numbered(t *testing.T, source, variable string) map[uint64]string {
 // engine's, is the engine's (linuxDates). The control is the engine's
 // list with one more on it, which is not the spec's.
 func TestTheFileSystemsASpecTrustsAreTheOnesABuildDaemonTrusts(t *testing.T) {
+	t.Parallel()
 	root := repositoryRoot(t)
 	read := func(path string) string {
 		t.Helper()

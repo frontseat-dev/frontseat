@@ -26,6 +26,7 @@ import (
 // It is read here, from the repository, and not by a test of the program,
 // which is given no source to read.
 func TestTheConfinerIsConfineAlone(t *testing.T) {
+	t.Parallel()
 	root := repositoryRoot(t)
 	program := filepath.Join(root, "cmd", "frontseat-confine")
 	if files := filesIn(t, program); !slices.Equal(files, []string{"catalog-info.yaml", "go.mod", "go.sum", "main.go"}) {
@@ -63,6 +64,7 @@ func standardAlone(at string) string {
 // The program's main is held to its one shape: each other shape is
 // refused, and the program as it is passes.
 func TestAConfinerThatDoesMoreIsRefused(t *testing.T) {
+	t.Parallel()
 	good := "package main\n\nimport \"github.com/frontseat-dev/frontseat/common/confine\"\n\nfunc main() { confine.Run() }\n"
 	for way, source := range map[string]string{
 		"as it is":                 good,

@@ -92,6 +92,7 @@ func unsaid(files map[string][]byte, listed map[string]string) []string {
 // A Component that builds another's program from source says so, and
 // test support does not build the box.
 func TestWhatBuildsAProgramFromSourceSaysSo(t *testing.T) {
+	t.Parallel()
 	root := repositoryRoot(t)
 	files := map[string][]byte{}
 	for _, source := range goSources(t, root, root) {
@@ -125,6 +126,7 @@ func builtByTestSupport(listed map[string]string) []string {
 // is, at the top, beside its module or among the specs; what builds the
 // box, and a test, are not.
 func TestTestSupportThatBuildsAProgramIsFound(t *testing.T) {
+	t.Parallel()
 	refused := []string{
 		"sandbox/testsupport/testcontainer/container.go",
 		"specs/buildtest/buildtest.go",
@@ -146,6 +148,7 @@ func TestTestSupportThatBuildsAProgramIsFound(t *testing.T) {
 // found, in each spelling; one that asks go for a list is not; a listed
 // file that builds nothing is found.
 func TestAProgramBuiltFromSourceUnsaidIsFound(t *testing.T) {
+	t.Parallel()
 	held := map[string][]byte{
 		"box/box.go":        []byte(`package box; import "os/exec"; var _ = exec.Command("go", "build", "./x")`),
 		"a/list.go":         []byte(`package a; import "os/exec"; var _ = exec.Command("go", "list", "./...")`),

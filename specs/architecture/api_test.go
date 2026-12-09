@@ -118,6 +118,7 @@ func built(t *testing.T, dir string) *protoregistry.Files {
 }
 
 func TestTheAPIKeepsItsConventions(t *testing.T) {
+	t.Parallel()
 	c := contract{files: built(t, filepath.Join(repositoryRoot(t), "api")), served: served, shared: []protoreflect.FullName{shared}, reaches: []protoreflect.FullName{plugin}}
 	services := 0
 	c.each(func(protoreflect.ServiceDescriptor) { services++ })
@@ -728,6 +729,7 @@ service ThingService {
 // control: the sound fixture breaks none of them, and each fixture beside
 // it breaks the one rule it is named for, and is refused by it.
 func TestEachRuleOfTheAPIRefusesWhatBreaksItAndAllowsTheRest(t *testing.T) {
+	t.Parallel()
 	broken := map[string]string{
 		// A call with no verb of the list.
 		"allowed verbs": thing + `service ThingService {
@@ -983,6 +985,7 @@ func sdkPackage(pkg protoreflect.FullName) string {
 }
 
 func TestEveryCallOfTheAPIHasAHandler(t *testing.T) {
+	t.Parallel()
 	root := repositoryRoot(t)
 	c := contract{files: built(t, filepath.Join(root, "api")), served: served}
 	for _, broken := range handled(c, serverSources(t, root)) {
@@ -995,6 +998,7 @@ func TestEveryCallOfTheAPIHasAHandler(t *testing.T) {
 // handler, or declares a method of that name taking another request, is
 // refused.
 func TestACallWithNoHandlerIsFound(t *testing.T) {
+	t.Parallel()
 	c := protoFixture(t, fixtureOf("served", thing+sound))
 	header := `package server
 import (

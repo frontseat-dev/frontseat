@@ -516,6 +516,7 @@ func besideItsModule(path string) bool {
 }
 
 func TestEverySourceFileHasAnOwnerAndObeysItsImports(t *testing.T) {
+	t.Parallel()
 	root := repositoryRoot(t)
 	for _, p := range policies {
 		if _, err := os.Stat(filepath.Join(root, strings.TrimSuffix(p.owner, "/**"))); err != nil {
@@ -604,6 +605,7 @@ const ignoreSyntax = "github.com/go-git/go-git/v5/plumbing/format/gitignore"
 // chooses it, and whatever else asks goes through the interface it
 // implements.
 func TestOnlyOnePackageNamesAVersionControlSystem(t *testing.T) {
+	t.Parallel()
 	root := repositoryRoot(t)
 	apart := func(file string) bool {
 		file = filepath.ToSlash(file)
@@ -704,6 +706,7 @@ func containerRuntimeUses(file string, source []byte) ([]string, error) {
 }
 
 func TestNoProgramMakesSandboxesWithTheContainerRuntime(t *testing.T) {
+	t.Parallel()
 	root := repositoryRoot(t)
 	for file := range importsUnder(t, root, root) {
 		source, err := os.ReadFile(filepath.Join(root, file))
@@ -722,6 +725,7 @@ func TestNoProgramMakesSandboxesWithTheContainerRuntime(t *testing.T) {
 
 // What the rule above refuses, each tried, beside what it allows.
 func TestEveryWayToTheContainerRuntimeIsSeen(t *testing.T) {
+	t.Parallel()
 	driver := module + "/" + containerDriver
 	for name, c := range map[string]struct {
 		file, source string
@@ -804,6 +808,7 @@ func readGoWork(t *testing.T, root string) (goWork, []string) {
 // go.work uses, and every module go.work uses has one, declaring the path
 // of its directory and replacing nothing: resolving a sibling is go.work's.
 func TestEveryGoModuleIsInTheWorkspaceAndValidation(t *testing.T) {
+	t.Parallel()
 	root := repositoryRoot(t)
 	want := workspaceModules(t, root)
 	var found []string
@@ -915,6 +920,7 @@ func cargoPackages(t *testing.T, root string) []cargoPackage {
 }
 
 func TestRustCratesUseTheSDKAndNeverAnotherPlugin(t *testing.T) {
+	t.Parallel()
 	root := repositoryRoot(t)
 	for _, p := range cargoPackages(t, root) {
 		rel, err := filepath.Rel(root, p.ManifestPath)
@@ -962,6 +968,7 @@ func localDependencyAllowed(root, name, own string, plugin bool, d cargoDependen
 // builds; another plugin is refused either way, and the SDK is allowed
 // to a plugin.
 func TestTheTestkitIsADependencyOfTestsAlone(t *testing.T) {
+	t.Parallel()
 	root := "/r"
 	own := filepath.Join(root, "plugins", "go")
 	for _, c := range []struct {
@@ -986,6 +993,7 @@ func TestTheTestkitIsADependencyOfTestsAlone(t *testing.T) {
 // module proxy: it requires no module of this repository, which no proxy
 // serves at v0.0.0, and links no package of it but its own.
 func TestTheGoSDKRequiresNothingOfThisRepository(t *testing.T) {
+	t.Parallel()
 	root := repositoryRoot(t)
 	var mod struct {
 		Require []struct{ Path string }
@@ -1052,6 +1060,7 @@ func ofThisRepository(required []string) []string {
 }
 
 func TestAModuleOfThisRepositoryRequiredIsFound(t *testing.T) {
+	t.Parallel()
 	if found := ofThisRepository([]string{"connectrpc.com/connect/v2", "google.golang.org/protobuf", "github.com/frontseat-dev/ssh"}); len(found) != 0 {
 		t.Errorf("modules of elsewhere were taken for this repository's: %v", found)
 	}
@@ -1066,6 +1075,7 @@ func TestAModuleOfThisRepositoryRequiredIsFound(t *testing.T) {
 // (mise.toml), so a file written by hand under such a name elsewhere
 // would be hidden from it.
 func TestGeneratedGoIsOnlyWhereATemplateWritesIt(t *testing.T) {
+	t.Parallel()
 	root := repositoryRoot(t)
 	outs, err := generated.All(root)
 	if err != nil {
@@ -1113,6 +1123,7 @@ func generatedElsewhere(files, outs []string) []string {
 }
 
 func TestGeneratedGoElsewhereIsFound(t *testing.T) {
+	t.Parallel()
 	outs := []string{"sdk/go/api", "build/engine/pluginapi"}
 	held := []string{"sdk/go/api/frontseat/build/v1alpha1/run.pb.go", "sdk/go/api/x/xconnect/x.connect.go", "build/engine/pluginapi/p/p.pb.go", "build/daemon/build/build.go"}
 	if stray := generatedElsewhere(held, outs); len(stray) != 0 {
@@ -1129,6 +1140,7 @@ func TestGeneratedGoElsewhereIsFound(t *testing.T) {
 // What is generated from the contracts, and every library over them, is
 // in the SDKs and the daemon.
 func TestTheContractsDirectoryHoldsNoCode(t *testing.T) {
+	t.Parallel()
 	root := repositoryRoot(t)
 	var files []string
 	err := filepath.WalkDir(filepath.Join(root, "api"), func(path string, d fs.DirEntry, err error) error {
@@ -1162,6 +1174,7 @@ func notContracts(files []string) []string {
 }
 
 func TestCodeAmongTheContractsIsFound(t *testing.T) {
+	t.Parallel()
 	held := []string{"api/buf.yaml", "api/buf.gen.sdk.yaml", "api/build-proto/catalog-info.yaml", "api/build-proto/frontseat/build/v1alpha1/run.proto", "api/plugin-proto/ABI.md"}
 	if found := notContracts(held); len(found) != 0 {
 		t.Errorf("contracts taken for code: %v", found)
@@ -1218,6 +1231,7 @@ func notAClients(linked string) string {
 // Ask Go what the client actually links. This also sees imported fixture or
 // generated packages that a source-directory walk might otherwise exclude.
 func TestClientProductionDependencyClosure(t *testing.T) {
+	t.Parallel()
 	root := repositoryRoot(t)
 	platforms := map[string][2]string{
 		"native":      {runtime.GOOS, runtime.GOARCH},
@@ -1266,6 +1280,7 @@ func TestClientProductionDependencyClosure(t *testing.T) {
 // package of a server, of the stack's programs or of the test support,
 // wherever it is, is refused.
 func TestWhatIsNoClientsIsFound(t *testing.T) {
+	t.Parallel()
 	for linked, refused := range map[string]bool{
 		"connectrpc.com/connect":                        false,
 		module + "/cli/internal/cmd":                    false,
@@ -1421,6 +1436,7 @@ func weaker(command string, read gatecommand.Command, needs stack) []string {
 // (TestOnlyATestProgramThatLinksTestrequiredIsToldOfTheStack): the two
 // together run every test, each as it is run where its stack is.
 func TestValidationTasksCoverEveryModule(t *testing.T) {
+	t.Parallel()
 	root := repositoryRoot(t)
 	for task, verbs := range map[string][]string{"check": {"vet", "test", "fmt", "budget"}, "test": {"test"}} {
 		cmd := exec.Command("mise", "tasks", "info", task, "--json")
@@ -1446,6 +1462,7 @@ func TestValidationTasksCoverEveryModule(t *testing.T) {
 }
 
 func TestMissingValidationModuleIsRefused(t *testing.T) {
+	t.Parallel()
 	refused := func(commands []string, verb string, needs stack, want string) {
 		t.Helper()
 		if got := strings.Join(uncovered(commands, verb, needs), "; "); got != want {
@@ -1513,6 +1530,7 @@ func TestMissingValidationModuleIsRefused(t *testing.T) {
 
 // A public constructor must not force callers to name its private runtime.
 func TestPublicFeatureSignaturesHideImplementationTypes(t *testing.T) {
+	t.Parallel()
 	root := repositoryRoot(t)
 	for _, entry := range []string{"sandbox", "sandbox/driver", "sandbox/driver/openshell"} {
 		paths, err := filepath.Glob(filepath.Join(root, entry, "*.go"))
@@ -1705,6 +1723,7 @@ func cyclic(edges map[string][]string) bool {
 	return false
 }
 func TestLocalModuleRequirementsAreAcyclic(t *testing.T) {
+	t.Parallel()
 	modules := workspaceModules(t, repositoryRoot(t))
 	edges, _ := moduleRequires(t, repositoryRoot(t), modules)
 	for dir, required := range edges {
@@ -1723,6 +1742,7 @@ func TestLocalModuleRequirementsAreAcyclic(t *testing.T) {
 }
 
 func TestEquallySpecificOwnersAreRejected(t *testing.T) {
+	t.Parallel()
 	original := policies
 	defer func() { policies = original }()
 	if owner("sdk/go/entity/proto.go") == nil {
@@ -1761,6 +1781,7 @@ func buildsOfWhatFills(imports map[string][]string) []string {
 // the directory it reads, and their tests, import nothing of what fills
 // a workspace, which a box's supervisor holds and no build does.
 func TestTheBuildReadsItsDirectoryAndNothingOfWhatFillsIt(t *testing.T) {
+	t.Parallel()
 	root := repositoryRoot(t)
 	for _, file := range buildsOfWhatFills(importsUnder(t, root, root)) {
 		t.Errorf("%s imports %s: a build reads its directory, and knows nothing of what fills it", file, whatFills)
@@ -1854,6 +1875,7 @@ func above(order []string, requires map[string][]string) []string {
 // beneath it in moduleOrder, and every module of the workspace is in it.
 // So a change to one rebuilds what is above it and nothing beside it.
 func TestAModuleRequiresOnlyWhatIsBeneathIt(t *testing.T) {
+	t.Parallel()
 	root := repositoryRoot(t)
 	modules := workspaceModules(t, root)
 	if listed := slices.Sorted(slices.Values(moduleOrder)); !slices.Equal(listed, modules) {
@@ -1935,6 +1957,7 @@ func crossings(requires, imports map[string][]string) []string {
 // another module is held to the order of the modules and to what the
 // importing module's go.mod requires itself.
 func TestAPackageImportsOnlyWhatItsModuleRequiresBeneathIt(t *testing.T) {
+	t.Parallel()
 	root := repositoryRoot(t)
 	_, requires := moduleRequires(t, root, workspaceModules(t, root))
 	for _, each := range crossings(requires, importsUnder(t, root, root)) {

@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -25,6 +26,27 @@ import (
 // which is given the repository's source and no .git, they are the files
 // it was given that the repository's .gitignore files do not name.
 func repositoryFiles(t *testing.T, root string) []string {
+	t.Helper()
+	listings.mu.Lock()
+	defer listings.mu.Unlock()
+	if files, listed := listings.of[root]; listed {
+		return slices.Clone(files)
+	}
+	files := listedFiles(t, root)
+	listings.of[root] = files
+	return slices.Clone(files)
+}
+
+// listings are the files of each root asked for, listed once: a dozen
+// rules read the repository's, beside each other, and nothing of it
+// changes while they run.
+var listings = struct {
+	mu sync.Mutex
+	of map[string][]string
+}{of: map[string][]string{}}
+
+// listedFiles lists the files beneath root (repositoryFiles).
+func listedFiles(t *testing.T, root string) []string {
 	t.Helper()
 	if !checkout(root) {
 		return untracked(t, root).files(t, root)
@@ -177,6 +199,7 @@ var namedElsewhere = map[string][]string{
 // comment, a catalog file, a task, a message a person reads. What a test
 // names is its fixture's.
 func TestEveryPathAFileNamesIsThere(t *testing.T) {
+	t.Parallel()
 	root := repositoryRoot(t)
 	files := repositoryFiles(t, root)
 	there := held(files)
@@ -234,6 +257,7 @@ func held(files []string) func(string) bool {
 // left, or git ignores, is not; nor is a name in another case, which a
 // disk that folds case would find; a directory of its files is.
 func TestAPathIsThereWhereGitHoldsIt(t *testing.T) {
+	t.Parallel()
 	there := held([]string{"build/daemon/build/build.go", "docs/index.md"})
 	for named, want := range map[string]bool{
 		"build/daemon/build/build.go": true,
@@ -252,6 +276,7 @@ func TestAPathIsThereWhereGitHoldsIt(t *testing.T) {
 }
 
 func TestAPathNamedButAbsentIsFound(t *testing.T) {
+	t.Parallel()
 	there := func(named string) bool { return named == "build/daemon/build" || named == "docs/index.md" }
 	// The top-level directories are read from the files, with those the
 	// repository had: a hidden one is none, nor a file at the top.
@@ -365,6 +390,7 @@ func listed(commands, paths, modules, plugins []string) []string {
 // run is of. Every task of this repository's mise.toml is read as mise
 // reads it: each command it runs, and what it reads and makes.
 func TestMiseWritesOutNoModuleOrPlugin(t *testing.T) {
+	t.Parallel()
 	root := repositoryRoot(t)
 	cmd := exec.Command("mise", "tasks", "ls", "--json")
 	cmd.Dir = root
@@ -449,6 +475,7 @@ func taskFiles(files []string, content string) []string {
 }
 
 func TestATaskKeptOutsideMiseOrAListWrittenAnywhereInItIsFound(t *testing.T) {
+	t.Parallel()
 	if got := taskFiles([]string{"mise.toml", "docs/tasks/x.md", "stack"}, "[tasks.a]\nrun = \"x\"\n# includes = [\"elsewhere\"]\n"); len(got) != 0 {
 		t.Errorf("refused %q", got)
 	}
@@ -481,6 +508,7 @@ func TestATaskKeptOutsideMiseOrAListWrittenAnywhereInItIsFound(t *testing.T) {
 }
 
 func TestAListOfModulesOrPluginsInMiseIsFound(t *testing.T) {
+	t.Parallel()
 	modules := []string{"cli", "core/telemetry", "specs"}
 	plugins := []string{"go", "cargo"}
 	allowed := [][2][]string{
@@ -584,6 +612,7 @@ func declares(source []byte) bool {
 // directory that holds only a README or a .gitkeep, is a promise of code
 // that is not there.
 func TestNothingIsReserved(t *testing.T) {
+	t.Parallel()
 	root := repositoryRoot(t)
 	read := func(file string) []byte {
 		content, err := os.ReadFile(filepath.Join(root, file))
@@ -598,6 +627,7 @@ func TestNothingIsReserved(t *testing.T) {
 }
 
 func TestAReservationIsFound(t *testing.T) {
+	t.Parallel()
 	contents := map[string]string{
 		"a/a.go":   "package a\n\nfunc A() {}\n",
 		"k/k.go":   "// Package k is k.\npackage k\n\nimport _ \"embed\"\n",
@@ -652,6 +682,7 @@ func occasioned(file string) bool {
 // A test file is named for its subject, never for the occasion it was
 // written on (a review, a proof of concept, a proof).
 func TestATestFileIsNamedForItsSubject(t *testing.T) {
+	t.Parallel()
 	files := repositoryFiles(t, repositoryRoot(t))
 	for _, file := range files {
 		if occasioned(file) {
@@ -661,6 +692,7 @@ func TestATestFileIsNamedForItsSubject(t *testing.T) {
 }
 
 func TestATestFileNamedForAnOccasionIsFound(t *testing.T) {
+	t.Parallel()
 	for file, want := range map[string]bool{
 		"a/inputs_review_test.go": true,
 		"a/review_parts_test.go":  true,
@@ -685,6 +717,7 @@ func TestATestFileNamedForAnOccasionIsFound(t *testing.T) {
 // stack's worker is built with are the Go mise pins, and the TechDocs
 // image is one image wherever a task runs it.
 func TestWhatIsSaidTwiceAgrees(t *testing.T) {
+	t.Parallel()
 	root := repositoryRoot(t)
 	cmd := exec.Command("mise", "ls", "--current", "--json")
 	cmd.Dir = root
@@ -765,6 +798,7 @@ func goOtherwise(dockerfile, golang string) []string {
 // The control: a Dockerfile that builds with another Go than mise pins
 // is found, and one that builds with the same is not.
 func TestAGoImageTheStackSaysOtherwiseThanMiseIsFound(t *testing.T) {
+	t.Parallel()
 	const same = "FROM golang:1.27.3@sha256:abc AS worker\n"
 	if got := goOtherwise(same, "1.27.3"); len(got) != 0 {
 		t.Errorf("a Dockerfile of the Go mise pins is found to build with %v", got)
@@ -802,6 +836,7 @@ func downloadedOtherwise(lock, dockerfile string) []string {
 // The control: a Dockerfile that downloads another Node than the lock
 // records is found, and one that downloads it as recorded is not.
 func TestADownloadTheImageSaysOtherwiseThanTheLockIsFound(t *testing.T) {
+	t.Parallel()
 	lock := "[tools.node.\"platforms.linux-arm64\"]\nchecksum = \"sha256:" + strings.Repeat("a", 64) + "\"\nurl = \"https://n/a.tgz\"\n\n" +
 		"[tools.node.\"platforms.linux-x64\"]\nchecksum = \"sha256:" + strings.Repeat("b", 64) + "\"\nurl = \"https://n/b.tgz\"\n\n" +
 		"[tools.\"http:yarn\".\"platforms.linux-arm64\"]\nchecksum = \"sha256:" + strings.Repeat("c", 64) + "\"\nurl = \"https://y/c.tgz\"\n\n" +
@@ -1009,6 +1044,7 @@ func unstacked(sources map[string][]byte) ([]string, error) {
 // skips it: a test that reached it otherwise would start containers in
 // that gate on a machine that runs them, and fail on one that does not.
 func TestATestThatReachesTheContainerRuntimeSaysItNeedsTheStack(t *testing.T) {
+	t.Parallel()
 	root := repositoryRoot(t)
 	sources := map[string][]byte{}
 	for _, file := range repositoryFiles(t, root) {
@@ -1031,6 +1067,7 @@ func TestATestThatReachesTheContainerRuntimeSaysItNeedsTheStack(t *testing.T) {
 }
 
 func TestATestThatReachesTheContainerRuntimeUnsaidIsFound(t *testing.T) {
+	t.Parallel()
 	const head = "package p\n\nimport (\n\t\"context\"\n\trun \"os/exec\"\n\t\"testing\"\n\n\ttestrequired \"" + module + "/testsupport/testrequired\"\n\tbox \"" + module + "/sandbox\"\n)\n\n"
 	sources := map[string][]byte{"a/a_test.go": []byte(head + `
 func TestSaid(t *testing.T) { testrequired.Stack(t); run.Command("docker", "ps").Run() }
@@ -1071,6 +1108,7 @@ var _ = testrequired.Stack
 // does; one that says what is missing through the test support, and one
 // that skips and says nothing of the stack, are not.
 func TestATestThatSkipsItselfAfterSayingItNeedsTheStackIsFound(t *testing.T) {
+	t.Parallel()
 	const head = "package p\n\nimport (\n\t\"os/exec\"\n\t\"testing\"\n\n\t\"" + module + "/stack/testsupport/testbox\"\n\t\"" + module + "/testsupport/testrequired\"\n)\n\n"
 	sources := map[string][]byte{"a/a_test.go": []byte(head + `
 func TestSkipsAfterIt(t *testing.T) { testrequired.Stack(t); if _, err := exec.LookPath("docker"); err != nil { t.Skip("no runtime") } }
@@ -1101,6 +1139,7 @@ func TestSkipsAndNeedsNoStack(t *testing.T) { if _, err := exec.LookPath("ssh");
 // whose tests load plugins, so each is held to the plugin crates there
 // are. The control: a list that leaves one out is found.
 func TestEveryCatalogThatGivesItsTestsThePluginsGivesThemAll(t *testing.T) {
+	t.Parallel()
 	root := repositoryRoot(t)
 	crates, err := filepath.Glob(filepath.Join(root, "plugins", "*", "Cargo.toml"))
 	if err != nil || len(crates) == 0 {
@@ -1169,6 +1208,7 @@ var stackWords = []string{"FRONTSEAT_TEST_STACK", "FRONTSEAT_TEST_BOX", "FRONTSE
 // reaches the container runtime without a word of the stack is another
 // rule's (TestATestThatReachesTheContainerRuntimeSaysItNeedsTheStack).
 func TestOnlyATestProgramThatLinksTestrequiredIsToldOfTheStack(t *testing.T) {
+	t.Parallel()
 	root := repositoryRoot(t)
 	sources := map[string][]byte{}
 	for _, file := range repositoryFiles(t, root) {
@@ -1192,6 +1232,7 @@ func TestOnlyATestProgramThatLinksTestrequiredIsToldOfTheStack(t *testing.T) {
 }
 
 func TestAStackVariableNamedWhereTestrequiredIsNotLinkedIsFound(t *testing.T) {
+	t.Parallel()
 	const required = "\"" + module + "/testsupport/testrequired\""
 	found, err := toldOfTheStackUnlinked(map[string][]byte{
 		"testsupport/testrequired/required.go": []byte("package testrequired\n\nconst Variable = \"FRONTSEAT_TEST_STACK\"\n"),

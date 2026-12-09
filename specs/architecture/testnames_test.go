@@ -91,6 +91,7 @@ func occasionedTests(name string, source []byte) ([]string, error) {
 // A test is named for its subject, never for the occasion it was written
 // on, as its file is: no word of a Go test's name is an occasion's.
 func TestATestIsNamedForItsSubject(t *testing.T) {
+	t.Parallel()
 	root := repositoryRoot(t)
 	goTestFiles(t, root, func(file string, source []byte) {
 		named, err := occasionedTests(file, source)
@@ -104,6 +105,7 @@ func TestATestIsNamedForItsSubject(t *testing.T) {
 }
 
 func TestATestNamedForAnOccasionIsFound(t *testing.T) {
+	t.Parallel()
 	const source = `package a
 
 import "testing"
@@ -181,6 +183,7 @@ func testsNamedAbsent(file, text string, declared func(string) bool, allowed map
 // test an AGENTS.md names is declared by a test file of the repository.
 // Not held: a Rust test's name, which reads as any other word.
 func TestEveryTestTheRulesNameIsThere(t *testing.T) {
+	t.Parallel()
 	root := repositoryRoot(t)
 	declared := map[string]bool{}
 	goTestFiles(t, root, func(_ string, source []byte) {
@@ -210,6 +213,7 @@ func TestEveryTestTheRulesNameIsThere(t *testing.T) {
 // suite's; one that is not is found, once; a name cut short names none;
 // and what is allowed one file is allowed it alone.
 func TestATestNamedButAbsentIsFound(t *testing.T) {
+	t.Parallel()
 	const source = "package a\n\nfunc TestHeld(t *testing.T) {}\n\nfunc (s *suite) TestOfASuite() {}\n\nfunc helper() { TestCalled() }\n"
 	declared := map[string]bool{}
 	for _, found := range aTestDeclared.FindAllStringSubmatch(source, -1) {

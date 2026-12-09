@@ -27,6 +27,7 @@ import (
 // uses what it tests. The self-build holds each dependsOn to what the
 // source says; this holds what it says to having no cycle.
 func TestThisRepositorysComponentsDependOnEachOtherWithoutACycle(t *testing.T) {
+	t.Parallel()
 	on := componentsOf(t, repositoryRoot(t))
 	if len(on) == 0 {
 		t.Fatal("found no component in this repository's catalog files")
@@ -40,6 +41,7 @@ func TestThisRepositorysComponentsDependOnEachOtherWithoutACycle(t *testing.T) {
 // found where there is one, through a component between, and none where
 // two depend on a third.
 func TestACycleOfComponentsIsFound(t *testing.T) {
+	t.Parallel()
 	if cycle := cycleIn(map[string][]string{"a": {"b"}, "b": {"c"}, "c": {"a"}}); len(cycle) != 4 {
 		t.Errorf("a cycle of three was not found: %v", cycle)
 	}
@@ -96,6 +98,7 @@ spec: {dependsOn: ["resource:a"]}
 // them, without regard to case; so a Component and a System may share a
 // name, and two entities of one kind and namespace may not.
 func TestEveryEntityOfThisRepositoryHasARefOfItsOwn(t *testing.T) {
+	t.Parallel()
 	documents := catalogDocuments(t, repositoryRoot(t))
 	twice, err := heldTwice(documents...)
 	if err != nil {
@@ -110,6 +113,7 @@ func TestEveryEntityOfThisRepositoryHasARefOfItsOwn(t *testing.T) {
 // twice is found, however its kind and name are cased; one name of two
 // kinds, or of two namespaces, is two refs, and passes.
 func TestAnEntityRefHeldTwiceIsFound(t *testing.T) {
+	t.Parallel()
 	for name, catalog := range map[string]string{
 		"two kinds":      "kind: Component\nmetadata: {name: portal}\n---\nkind: System\nmetadata: {name: portal}\n",
 		"two namespaces": "kind: Component\nmetadata: {name: x, namespace: a}\n---\nkind: Component\nmetadata: {name: x, namespace: b}\n",
@@ -156,6 +160,7 @@ func heldTwice(files ...[]byte) ([]string, error) {
 // by their name and follows no Location, so nothing else would notice a
 // file it leaves out.
 func TestThisRepositorysRootLocationListsEveryCatalogFile(t *testing.T) {
+	t.Parallel()
 	root := repositoryRoot(t)
 	content, err := os.ReadFile(filepath.Join(root, "catalog-info.yaml"))
 	if err != nil {
@@ -175,6 +180,7 @@ func TestThisRepositorysRootLocationListsEveryCatalogFile(t *testing.T) {
 // itself and a Location that says its type are each found, and a
 // complete listing passes.
 func TestAnUnlistedCatalogFileIsFound(t *testing.T) {
+	t.Parallel()
 	files := []string{"catalog-info.yaml", "a/catalog-info.yaml", "b/catalog-info.yaml"}
 	if wrong := unlisted(files, []string{"./a/catalog-info.yaml", "./b/catalog-info.yaml"}); len(wrong) != 0 {
 		t.Errorf("a complete listing was refused: %v", wrong)
@@ -209,6 +215,7 @@ func TestAnUnlistedCatalogFileIsFound(t *testing.T) {
 // one outside the workspace, so a misspelt one would pass unseen. Owners
 // are users and groups, which this repository describes none of.
 func TestEveryEntityThisRepositorysCatalogNamesIsInIt(t *testing.T) {
+	t.Parallel()
 	documents := catalogDocuments(t, repositoryRoot(t))
 	missing, err := namedButAbsent(documents...)
 	if err != nil {
@@ -221,6 +228,7 @@ func TestEveryEntityThisRepositorysCatalogNamesIsInIt(t *testing.T) {
 
 // TestAnEntityNamedButAbsentIsFound is the check's control.
 func TestAnEntityNamedButAbsentIsFound(t *testing.T) {
+	t.Parallel()
 	held := `
 kind: Component
 metadata: {name: a}
@@ -272,6 +280,7 @@ spec: {system: s}
 // $text, so Backstage shows the path as it is written, and a path that
 // names nothing would pass unseen.
 func TestEveryAPIsDefinitionIsThere(t *testing.T) {
+	t.Parallel()
 	root := repositoryRoot(t)
 	wrong, err := definitionsAbsent(os.DirFS(root), catalogFiles(t, root))
 	if err != nil {
@@ -287,6 +296,7 @@ func TestEveryAPIsDefinitionIsThere(t *testing.T) {
 // out of the repository, one written as a substitution and one left out
 // are each found.
 func TestAnAPIsAbsentDefinitionIsFound(t *testing.T) {
+	t.Parallel()
 	repository := fstest.MapFS{
 		"api/proto/a.proto": {Data: []byte("syntax = \"proto3\";\n")},
 		"api/openapi.yaml":  {Data: []byte("openapi: 3.1.0\n")},
@@ -442,6 +452,7 @@ func hidden(ignore string) (map[string]bool, error) {
 // hidden: a directory at the root and a fixture directory are taken, and
 // a pattern the walk would not follow is refused.
 func TestWhatTheIgnoreFileHidesIsLeftOutOfTheCatalogFiles(t *testing.T) {
+	t.Parallel()
 	atRoot, err := hidden("# a comment\n\nplugins/*/testdata/\n/target/\n/dist/\n/site/\n")
 	if err != nil || !maps.Equal(atRoot, map[string]bool{"target": true, "dist": true, "site": true}) {
 		t.Errorf("read %v %v, want target, dist and site", atRoot, err)
