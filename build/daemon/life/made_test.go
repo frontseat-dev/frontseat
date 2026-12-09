@@ -73,8 +73,15 @@ func TestWhatADaemonIsMadeOfIsSaidByContent(t *testing.T) {
 	if same, err := Read(file); err != nil || same.Made != first.Made {
 		t.Fatalf("the control: read again with nothing changed: %+v, %v; want %+v", same.Made, err, first.Made)
 	}
-	if len(first.Modules) != 2 || string(first.Modules[0]) != "cargo" || string(first.Modules[1]) != "go" || len(first.Made.Program) != 64 {
-		t.Fatalf("it loads %q as the program %q; want the two plugins' own bytes, by name, and the program's digest", first.Modules, first.Made.Program)
+	// What a daemon loads is what it reads as it starts: a command keeps
+	// no module (TestACommandSaysWhatADaemonIsAndKeepsNoModule).
+	loads := func() [][]byte {
+		t.Helper()
+		_, loaded := madeAt(t, time.Now(), file, nil)
+		return loaded.Modules
+	}
+	if modules := loads(); len(modules) != 2 || string(modules[0]) != "cargo" || string(modules[1]) != "go" || len(first.Made.Program) != 64 {
+		t.Fatalf("it loads %q as the program %q; want the two plugins' own bytes, by name, and the program's digest", modules, first.Made.Program)
 	}
 	made := first.Made
 	differs := func(what string) {
@@ -93,8 +100,8 @@ func TestWhatADaemonIsMadeOfIsSaidByContent(t *testing.T) {
 	}
 	again(t, filepath.Join(dir, "plugins", "go.wasm"), func(content []byte) { copy(content, "og") })
 	differs("a plugin written again in place")
-	if now, _ := Read(file); string(now.Modules[1]) != "og" {
-		t.Errorf("after a plugin was written again a daemon loads %q", now.Modules[1])
+	if modules := loads(); string(modules[1]) != "og" {
+		t.Errorf("after a plugin was written again a daemon loads %q", modules[1])
 	}
 	again(t, filepath.Join(dir, "ca.pem"), func(content []byte) {
 		// The same certificate, written with another line's end.
@@ -126,6 +133,32 @@ func TestWhatADaemonIsMadeOfIsSaidByContent(t *testing.T) {
 		if err := os.Chmod(unread, 0o600); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// A command says what a daemon is made of as the daemon says it, and
+// keeps nothing of what it read to say so: only a daemon keeps its
+// plugins' modules, each the bytes it read, in the order of its
+// settings.
+func TestACommandSaysWhatADaemonIsAndKeepsNoModule(t *testing.T) {
+	file := told(t)
+	_, daemon := madeAt(t, time.Now(), file, nil)
+	command, err := readOf(file, programOf(file), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if command.Made != daemon.Made {
+		t.Errorf("a command says a daemon is made of %+v; the daemon says %+v", command.Made, daemon.Made)
+	}
+	if command.Modules != nil {
+		t.Errorf("a command kept %d modules; want none", len(command.Modules))
+	}
+	var modules []string
+	for _, module := range daemon.Modules {
+		modules = append(modules, string(module))
+	}
+	if want := []string{"cargo", "go"}; !slices.Equal(modules, want) {
+		t.Errorf("a daemon kept the modules %q; want %q, in the order its settings load them", modules, want)
 	}
 }
 
