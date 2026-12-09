@@ -9,29 +9,43 @@ use frontseat_plugin::prelude::*;
 #[cfg(test)]
 pub(super) fn written(name: &str, files: &[(&str, &str)]) -> frontseat_plugin_test::Written {
     frontseat_plugin_test::Written::new(&format!("go-{name}"), files).starting(|kept, program| {
-        if program == "go" {
-            go_command(kept)
+        // A shell that runs the go command runs it as told the same.
+        if program == "go" || program == "sh" {
+            as_planned(kept, program)
         } else {
             std::process::Command::new(program)
         }
     })
 }
 
+/// A go command, or a shell that runs one, as an action or an
+/// evaluation is run: told where it keeps what it keeps, its home among
+/// it, since an action's is its own, and nothing else of the go
+/// command's that whoever runs the tests was told. What a command is to
+/// be told to fetch nothing and take no workspace, it says itself, and
+/// is held to here.
+#[cfg(test)]
+fn as_planned(kept: &std::path::Path, program: &str) -> std::process::Command {
+    let mut go = std::process::Command::new(program);
+    go.env("GOTOOLCHAIN", "local")
+        .env_remove("GOWORK")
+        .env_remove("GOPROXY")
+        .env_remove("GOBIN")
+        .env_remove("GOFLAGS")
+        .env("HOME", kept.join("home"))
+        .env("GOCACHE", kept.join("cache"))
+        .env("GOPATH", kept.join("path"));
+    go
+}
+
 /// The go command a differential test holds the plugin to, as the
 /// test is given it: it fetches nothing, takes no other toolchain and
-/// no workspace, and keeps what it keeps where it is told.
+/// no workspace, and keeps what it keeps where an action run for the
+/// test does.
 #[cfg(test)]
-pub(super) fn go_command(kept: &std::path::Path) -> std::process::Command {
-    let mut go = std::process::Command::new("go");
-    go.envs([
-        ("GOWORK", "off"),
-        ("GOPROXY", "off"),
-        ("GOTOOLCHAIN", "local"),
-    ])
-    .env_remove("GOBIN")
-    .env_remove("GOFLAGS")
-    .env("GOCACHE", kept.join("cache"))
-    .env("GOPATH", kept.join("path"));
+pub(super) fn go_command(kept: &std::path::Path, program: &str) -> std::process::Command {
+    let mut go = as_planned(kept, program);
+    go.envs([("GOWORK", "off"), ("GOPROXY", "off")]);
     go
 }
 
