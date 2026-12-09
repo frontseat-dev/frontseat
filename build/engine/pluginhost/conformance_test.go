@@ -51,7 +51,7 @@ func pluginFixtures(t *testing.T) map[string]conformance.Fixture {
 			ABI: 35, Description: &pluginv1.DescribeResponse{Name: "go", Interests: []string{"**/go.mod", "**/go.sum", "**/*.go", "!**/testdata/**"}, Options: []*pluginv1.OptionDeclaration{{Name: "test-timeout", Default: &typev1.OptionValue{Value: &typev1.OptionValue_StringValue{StringValue: "10m"}}, EntitySettable: true}, {Name: "test-shards", Default: &typev1.OptionValue{Value: &typev1.OptionValue_IntValue{IntValue: 1}}, EntitySettable: true}, {Name: "tags", Default: &typev1.OptionValue{Value: &typev1.OptionValue_StringListValue{StringListValue: &typev1.OptionValue_StringList{}}}, EntitySettable: true}, {Name: "version", Default: &typev1.OptionValue{Value: &typev1.OptionValue_StringListValue{StringListValue: &typev1.OptionValue_StringList{}}}, EntitySettable: true}}},
 			Name: "go", Source: fixtureSource(t, "go", "valid"),
 			Absent: files{}, Malformed: fixtureSource(t, "go", "malformed"), ErrorCode: "INVALID_MANIFEST",
-			Projects:       []*pluginv1.Project{{Root: "app", Name: "example.com/hello", Kind: "go-module", Manifest: "app/go.mod", Actions: expectedGoEvaluations(), InputSets: []*pluginv1.InputSet{{Name: "listed", AcceptsGenerated: true, Inputs: []*pluginv1.Input{{Kind: &pluginv1.Input_SourceAll{SourceAll: "**"}}}}, {Name: "sources", AcceptsGenerated: true, Inputs: []*pluginv1.Input{pluginhost.SourceInput("go.mod"), pluginhost.SourceInput("go.sum"), pluginhost.SourceInput("**/*.go"), pluginhost.SourceInput("**/*.s"), pluginhost.SourceInput("**/*.h"), pluginhost.SourceInput("**/*.syso"), pluginhost.SourceInput("!**/testdata/**")}}, {Name: "module", AcceptsGenerated: true, Inputs: []*pluginv1.Input{pluginhost.SourceInput("go.mod"), pluginhost.SourceInput("go.sum"), pluginhost.SourceInput("**/*.go"), pluginhost.SourceInput("**/*.s"), pluginhost.SourceInput("**/*.h"), pluginhost.SourceInput("**/*.syso"), pluginhost.SourceInput("!**/testdata/**"), pluginhost.SourceInput("!**/*_test.go")}}}, Provides: []*pluginv1.Provision{{Coordinate: &pluginv1.Coordinate{Ecosystem: "go", Name: "example.com/hello"}, Sources: "module"}}, Requires: []*pluginv1.Requirement{{Coordinate: &pluginv1.Coordinate{Ecosystem: "go", Name: "example.com/dep"}, Origin: &pluginv1.Origin{Path: "app/go.mod", Line: 5}, Version: "v0.0.0"}}}},
+			Projects:       []*pluginv1.Project{{Root: "app", Name: "example.com/hello", Kind: "go-module", Manifest: "app/go.mod", Actions: expectedGoEvaluations(), InputSets: []*pluginv1.InputSet{{Name: "listed", AcceptsGenerated: true, Inputs: []*pluginv1.Input{{Kind: &pluginv1.Input_SourceAll{SourceAll: "**"}}}}, {Name: "sources", AcceptsGenerated: true, Inputs: []*pluginv1.Input{pluginhost.SourceInput("go.mod"), pluginhost.SourceInput("go.sum"), pluginhost.SourceInput("**/*.go"), pluginhost.SourceInput("**/*.s"), pluginhost.SourceInput("**/*.h"), pluginhost.SourceInput("**/*.syso"), pluginhost.SourceInput("!**/testdata/**")}}, {Name: "module", AcceptsGenerated: true, Inputs: []*pluginv1.Input{pluginhost.SourceInput("go.mod"), pluginhost.SourceInput("go.sum"), pluginhost.SourceInput("**/*.go"), pluginhost.SourceInput("**/*.s"), pluginhost.SourceInput("**/*.h"), pluginhost.SourceInput("**/*.syso"), pluginhost.SourceInput("!**/testdata/**"), pluginhost.SourceInput("!**/*_test.go")}}, {Name: "formatted", AcceptsGenerated: true, Inputs: []*pluginv1.Input{pluginhost.SourceInput("**/*.go"), pluginhost.SourceInput("!**/testdata/**")}}}, Provides: []*pluginv1.Provision{{Coordinate: &pluginv1.Coordinate{Ecosystem: "go", Name: "example.com/hello"}, Sources: "module"}}, Requires: []*pluginv1.Requirement{{Coordinate: &pluginv1.Coordinate{Ecosystem: "go", Name: "example.com/dep"}, Origin: &pluginv1.Origin{Path: "app/go.mod", Line: 5}, Version: "v0.0.0"}}}},
 			Reads:          []conformance.Observation{{Import: "read", Argument: "app/go.mod", Found: true}, {Import: "read", Argument: "app/go.sum", Found: false}, {Import: "glob", Argument: "**/go.mod\x00!**/testdata/**", Directory: "app", Found: true}},
 			Files:          []*pluginv1.File{{Path: "app/go.work", Content: []byte("go 1.27.3\n\nuse .\n\nreplace (\n\texample.com/dep => ./.frontseat/go/example.com/dep\n)\n")}},
 			Analyze:        &pluginv1.AnalyzeRequest{Roots: []string{"app"}, Context: &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT, Options: map[string]*typev1.OptionValue{"test-timeout": &typev1.OptionValue{Value: &typev1.OptionValue_StringValue{StringValue: "10m"}}, "test-shards": &typev1.OptionValue{Value: &typev1.OptionValue_IntValue{IntValue: 1}}, "tags": &typev1.OptionValue{Value: &typev1.OptionValue_StringListValue{StringListValue: &typev1.OptionValue_StringList{}}}, "version": &typev1.OptionValue{Value: &typev1.OptionValue_StringListValue{StringListValue: &typev1.OptionValue_StringList{}}}}}},
@@ -151,17 +151,44 @@ func expectedGoPlan() []*pluginv1.Action {
 			Name: name, Command: &pluginv1.Command{Arguments: args, Environment: map[string]string{"CGO_ENABLED": "0", "GOPROXY": "off", "GOSUMDB": "off", "MISE_GO_SET_GOBIN": "false"}}, Inputs: append([]*pluginv1.Input{pluginhost.SetInput("sources")}, pluginhosttest.AllDependencies(".frontseat/go/{name}")), Tools: []string{"go"}, Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}},
 		}
 	}
-	lint := action("lint", []string{"go", "vet", "./..."})
+	// What the module is built with is listed where the module is
+	// built, by the go command, whose listing a shell sorts and writes
+	// as a module that stands in for this one: the packages by name,
+	// and a go.mod that requires each module one is of.
+	list := action("list-dependencies", []string{"sh", "-c", listing, "list-dependencies", "go", "list", "-e", "-deps", "-test", builtWithAsked, "./..."})
+	list.Command.Environment["LC_ALL"] = "C"
+	list.Outputs = []*pluginv1.Output{{Path: "~/built-with/"}}
+	// It is compiled from what was listed and nothing of the module,
+	// into the go command's build cache, which a shell then makes the
+	// same as any other run's: as every action but a development
+	// compile compiles, and as that does.
+	layer := func(name string, flags ...string) *pluginv1.Action {
+		return &pluginv1.Action{
+			Name: name, Command: &pluginv1.Command{Arguments: append([]string{"sh", "-c", alikeWhicheverRun, name, "-tags=", "go", "build", "-trimpath", "-tags="}, flags...), Environment: map[string]string{"CGO_ENABLED": "0", "GODEBUG": "goindex=0", "GOPROXY": "off", "GOSUMDB": "off", "GOWORK": "off", "MISE_GO_SET_GOBIN": "false"}},
+			Inputs: []*pluginv1.Input{pluginhosttest.OutputInput("list-dependencies")}, Outputs: []*pluginv1.Output{{Path: "~/.cache/go-build/"}}, Tools: []string{"go"}, Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}},
+		}
+	}
+	plain, unoptimized := layer("compile-dependencies"), layer("compile-dependencies-unoptimized", "-gcflags=all=-N -l")
+	lint := action("lint", []string{"go", "vet", "-trimpath", "./..."})
 	lint.Kind = &pluginv1.Action_Check{Check: &pluginv1.Check{}}
-	format := action("format", []string{"gofmt", "-l", "."})
-	format.Kind = &pluginv1.Action_Check{Check: &pluginv1.Check{Fix: &pluginv1.Command{Arguments: []string{"gofmt", "-w", "."}}, Rewrites: []string{"**/*.go"}}}
+	lint.Inputs = append(lint.Inputs, pluginhosttest.OutputInput("compile-dependencies"))
+	// gofmt reads the module's Go files, and is told nothing of the go
+	// command's, which it does not run.
+	format := &pluginv1.Action{
+		Name: "format", Command: &pluginv1.Command{Arguments: []string{"gofmt", "-l", "."}}, Inputs: []*pluginv1.Input{pluginhost.SetInput("formatted")}, Tools: []string{"go"},
+		Kind: &pluginv1.Action_Check{Check: &pluginv1.Check{Fix: &pluginv1.Command{Arguments: []string{"gofmt", "-w", "."}}, Rewrites: []string{"**/*.go"}}},
+	}
+	// A compile is given the module less its tests.
 	compile := action("compile", []string{"go", "install", "-trimpath", "-gcflags=all=-N -l", "./..."})
+	compile.Inputs[0] = pluginhost.SetInput("module")
+	compile.Inputs = append(compile.Inputs, pluginhosttest.OutputInput("compile-dependencies-unoptimized"))
 	compile.Outputs = []*pluginv1.Output{{Path: "~/go/bin/", Optional: true}}
 	// The programs of the tests of the packages the go command says have
 	// tests on every worker, and a test for each of the two: its own
 	// program, run in its package's directory, with its fixtures and
 	// nothing a build is handed.
 	build := action("compile-tests", []string{"go", "test", "-c", "-trimpath", "-o", "_tests/0/", ".", "./internal/ledger/..."})
+	build.Inputs = append(build.Inputs, pluginhosttest.OutputInput("compile-dependencies"))
 	build.Outputs = []*pluginv1.Output{{Path: "_tests/0/hello.test"}, {Path: "_tests/0/ledger.test"}}
 	own := action("test/.", []string{"./_tests/0/hello.test", "-test.paniconexit0", "-test.timeout=10m"})
 	own.Kind = &pluginv1.Action_Test{Test: &pluginv1.Test{}}
@@ -179,8 +206,16 @@ func expectedGoPlan() []*pluginv1.Action {
 		Inputs:  []*pluginv1.Input{pluginhosttest.OutputInput("compile")},
 		Kind:    &pluginv1.Action_Program{Program: &pluginv1.Program{}},
 	}
-	return []*pluginv1.Action{lint, format, compile, build, own, ledger, run}
+	return []*pluginv1.Action{list, plain, unoptimized, lint, format, compile, build, own, ledger, run}
 }
+
+// What the Go plugin has a shell do, and asks the go command of each
+// package a module is built with, as its actions say them.
+const (
+	listing           = "set -e\nat=$HOME/built-with\nmkdir -p \"$at\"\n\"$@\" > \"$at/listed\" || [ $? -eq 1 ]\nsort -u -o \"$at/listed\" \"$at/listed\"\nsed -n 's/^P //p' \"$at/listed\" > \"$at/packages\"\nversion=$(go env GOVERSION)\nprintf 'module frontseat.invalid/built-with\\n\\ngo %s\\n\\n' \"${version#go}\" > \"$at/go.mod\"\nsed -n 's/^M /require /p' \"$at/listed\" >> \"$at/go.mod\"\nrm \"$at/listed\"\nif [ -f go.sum ]; then cp go.sum \"$at/go.sum\"; fi\n"
+	builtWithAsked    = "-f={{if not .ForTest}}{{if not .Incomplete}}{{if .Standard}}{{if ne (printf \"%.7s\" .ImportPath) \"vendor/\"}}P {{.ImportPath}}{{end}}{{else}}{{with .Module}}{{if not .Main}}{{if not .Replace}}P {{$.ImportPath}}{{\"\\n\"}}M {{.Path}} {{.Version}}{{end}}{{end}}{{end}}{{end}}{{end}}{{end}}"
+	alikeWhicheverRun = "set -e\ncache=$(go env GOCACHE)\nmkdir -p \"$cache\"\ntags=$1; shift\ncd \"$HOME/built-with\"\nif [ -s packages ]; then xargs sh -c '\"$@\" || [ $? -eq 1 ]' \"$0\" go list -e \"$tags\" -f '{{if not .Incomplete}}{{.ImportPath}}{{end}}' < packages > \"$HOME/loadable\"; fi\nif [ -s packages ]; then xargs sh -c '\"$@\" || [ $? -eq 1 ]' \"$0\" \"$@\" < \"$HOME/loadable\"; fi\nrm -f \"$HOME/loadable\"\nfind \"$cache\" -type f -name '*-a' -exec sed -i.was 's/.\\{20\\}$/                   0/' {} +\nfind \"$cache\" -type f -name '*-a.was' -exec rm -f {} +\nrm -f \"$cache/trim.txt\"\nunread=$(find \"$cache\" -type f -name '*-a' ! -exec grep -q -x 'v1 [0-9a-f]\\{64\\} [0-9a-f]\\{64\\} [ 0-9]\\{20\\}                    0' {} \\; -print)\nif [ -n \"$unread\" ]; then echo \"$0: an entry of the go command's build cache is not as it is known to write one, so none is left: $unread\" >&2; rm -rf \"$cache\"; mkdir \"$cache\"; fi\n"
+)
 
 // arrangingNothing is the fixture of a plugin that arranges nothing:
 // asked to arrange the project at app, it gives no file, and asked for an

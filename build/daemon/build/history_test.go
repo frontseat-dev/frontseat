@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -115,8 +116,8 @@ func TestARunOutlivesTheDaemonThatRanIt(t *testing.T) {
 	first := serveAs(t, config)
 	run := wait(t, first.builds, create(t, first.builds).GetId())
 	want := tellOf(t, first, run.GetId())
-	if got := want.run.GetCost().GetWorkerTime().AsDuration(); got != 6*time.Second || len(want.printed) != 3 {
-		t.Fatalf("the run cost %v of workers' time and its lint printed %d lines; want six seconds and three lines to find again", got, len(want.printed))
+	if got := want.run.GetCost().GetWorkerTime().AsDuration(); got != 12*time.Second || len(want.printed) != 3 {
+		t.Fatalf("the run cost %v of workers' time and its lint printed %d lines; want twelve seconds, two for each of its six actions, and three lines to find again", got, len(want.printed))
 	}
 	first.daemon.Close()
 
@@ -169,12 +170,13 @@ func TestAPluginDiagnosticOutlivesItsDaemon(t *testing.T) {
 	}
 }
 
-// halting is a grid that runs a module's lint and never answers for
-// anything else.
+// halting is a grid that runs a module's lint, with what the lint waits
+// for (what lists what the module is built with, and what compiles
+// that), and never answers for anything else.
 type halting struct{ scripted }
 
 func (h halting) Execute(ctx context.Context, action exec.Action) (exec.Result, error) {
-	if installs(action) || listing(action) || strings.HasSuffix(action.Label, "go.lint") {
+	if installs(action) || listing(action) || slices.ContainsFunc([]string{"go.list-dependencies", "go.compile-dependencies", "go.lint"}, func(name string) bool { return strings.HasSuffix(action.Label, name) }) {
 		return h.scripted.Execute(ctx, action)
 	}
 	<-ctx.Done()
@@ -190,7 +192,7 @@ func underWay(t *testing.T) (id, left string, workspace string) {
 	kept := t.TempDir()
 	c := serveAs(t, configuration{Workspace: workspace, Mounted: true, Executor: halting{}, Builds: kept})
 	id = create(t, c.builds).GetId()
-	onePassed(t, c, id)
+	lintPassed(t, c, id)
 	// An event is in the record a moment after it happened: the daemon
 	// dies after that moment, and not in it.
 	time.Sleep(time.Second)
@@ -213,8 +215,8 @@ func TestARunItsDaemonDiedUnderIsEndedByTheNext(t *testing.T) {
 	if got.run.GetState() != buildv1.Build_STATE_FAILED || got.run.GetExitCode() != buildv1.ExitCode_EXIT_CODE_INTERNAL_ERROR || !strings.Contains(got.run.GetFailure(), "daemon") {
 		t.Errorf("the run is %s, %s (%s); want it failed, in error, and saying its daemon ended under it", got.run.GetState(), got.run.GetExitCode(), got.run.GetFailure())
 	}
-	if got.run.GetCounts().GetPassed() != 1 || got.run.GetEndTime() == nil {
-		t.Errorf("the run ended %v at %v; want its lint passed and an end", got.run.GetCounts(), got.run.GetEndTime())
+	if got.run.GetCounts().GetPassed() != 3 || got.run.GetEndTime() == nil {
+		t.Errorf("the run ended %v at %v; want its lint and the two it waits for passed, and an end", got.run.GetCounts(), got.run.GetEndTime())
 	}
 	last := got.events[len(got.events)-1]
 	if last.GetFinished() == nil || last.GetSequence() != int64(len(got.events)) || !proto.Equal(last.GetFinished().GetBuild(), got.run) {

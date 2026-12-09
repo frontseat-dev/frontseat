@@ -125,9 +125,9 @@ func TestWhoeverMadeARunLearnsHowItEnded(t *testing.T) {
 	}
 }
 
-// onePassed waits until a run says one of its actions passed, for at most
-// half a minute.
-func onePassed(t *testing.T, c clients, id string) {
+// lintPassed waits until a run says three of its actions passed, its
+// lint and the two it waits for (halting), for at most half a minute.
+func lintPassed(t *testing.T, c clients, id string) {
 	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
 	for {
@@ -135,7 +135,7 @@ func onePassed(t *testing.T, c clients, id string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if described.GetBuild().GetCounts().GetPassed() == 1 {
+		if described.GetBuild().GetCounts().GetPassed() == 3 {
 			return
 		}
 		if time.Now().After(deadline) {
@@ -161,7 +161,7 @@ func TestADaemonClosedAtOnceKeepsEveryEvent(t *testing.T) {
 	workspace, kept := oneModule(t), t.TempDir()
 	c := serveAs(t, configuration{Workspace: workspace, Mounted: true, Executor: halting{}, Builds: kept})
 	id := create(t, c.builds).GetId()
-	onePassed(t, c, id)
+	lintPassed(t, c, id)
 	c.daemon.Close()
 	want := tellOf(t, c, id)
 	if want.run.GetState() != buildv1.Build_STATE_CANCELLED {

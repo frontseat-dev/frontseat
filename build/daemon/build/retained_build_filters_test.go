@@ -1,7 +1,8 @@
 package build
 
 import (
-	"strings"
+	"maps"
+	"slices"
 	"testing"
 
 	"github.com/frontseat-dev/frontseat/build/engine/engine/catalog/catalogtest"
@@ -13,6 +14,14 @@ func TestRetainedBuildFiltersAndGlobalRefusalThroughAPI(t *testing.T) {
 	c, g := serveWithGraph(t, configuration{Workspace: root, Mounted: true, Executor: scripted{}})
 	if _, err := g.ListProjects(t.Context(), &buildv1.ListProjectsRequest{}); err != nil {
 		t.Fatal(err)
+	}
+	// The actions of a name, and what they wait for: a compile and a
+	// lint are each given what the module is built with, compiled as
+	// each has it, from what was listed.
+	onlyOf := map[string][]string{
+		"compile": {"//hello:go.compile", "//hello:go.compile-dependencies-unoptimized", "//hello:go.list-dependencies"},
+		"format":  {"//hello:go.format"},
+		"lint":    {"//hello:go.compile-dependencies", "//hello:go.lint", "//hello:go.list-dependencies"},
 	}
 	for _, only := range [][]string{{"compile"}, {"format"}, {"compile", "compile"}, nil, {"unknown"}, {"lint"}} {
 		made, err := c.builds.CreateBuild(t.Context(), &buildv1.CreateBuildRequest{Targets: []string{"hello/"}, Only: only})
@@ -30,17 +39,12 @@ func TestRetainedBuildFiltersAndGlobalRefusalThroughAPI(t *testing.T) {
 		if got.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS {
 			t.Fatalf("filter %v: %v", only, got.GetFailure())
 		}
-		want := 1
-		if len(only) == 0 {
-			want = 3
+		want := slices.Sorted(slices.Values(moduleActions("//hello")))
+		if len(only) > 0 {
+			want = onlyOf[only[0]]
 		}
-		if len(listed) != want {
-			t.Fatalf("filter %v ran %d actions, want %d", only, len(listed), want)
-		}
-		for label := range listed {
-			if len(only) > 0 && !strings.HasSuffix(label, ":go."+only[0]) {
-				t.Fatalf("filter %v reused action %s", only, label)
-			}
+		if ran := slices.Sorted(maps.Keys(listed)); !slices.Equal(ran, want) {
+			t.Fatalf("filter %v ran %v, want %v", only, ran, want)
 		}
 		if _, err := g.ListEntities(t.Context(), &buildv1.ListEntitiesRequest{}); err != nil {
 			t.Fatal(err)
@@ -68,7 +72,7 @@ spec:
   owner: team
 `)
 	repaired := retainedRun(t, c, &buildv1.CreateBuildRequest{Targets: []string{"hello/"}, Only: []string{"compile"}})
-	if len(actions(t, c, repaired)) != 1 {
-		t.Fatal("repaired run did not select compile")
+	if ran := slices.Sorted(maps.Keys(actions(t, c, repaired))); !slices.Equal(ran, onlyOf["compile"]) {
+		t.Fatalf("repaired run did not select compile: %v", ran)
 	}
 }

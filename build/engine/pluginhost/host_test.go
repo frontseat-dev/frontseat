@@ -104,13 +104,20 @@ func TestAnalyzeCrossesTheBoundaryAndTheHostSeesWhatWasRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(planned.GetActions()) != 6 {
-		t.Errorf("%d actions planned, want 6: three of a build, its tests' program and its one test, and its one program", len(planned.GetActions()))
+	if len(planned.GetActions()) != 9 {
+		t.Errorf("%d actions planned, want 9: what lists what it is built with and the two that compile that, three of a build, its tests' program and its one test, and its one program", len(planned.GetActions()))
 	}
 	// A compile may leave the module's programs, what builds its tests
-	// leaves their program, and nothing else leaves anything.
+	// leaves their program, what lists and compiles what the module is
+	// built with leave that, and nothing else leaves anything.
 	for _, action := range planned.GetActions() {
 		outputs := action.GetOutputs()
+		if strings.HasSuffix(action.GetName(), "-dependencies") || strings.HasSuffix(action.GetName(), "-dependencies-unoptimized") {
+			if len(outputs) != 1 || outputs[0].GetOptional() {
+				t.Errorf("%s leaves %v; want the one thing it is for", action.GetName(), outputs)
+			}
+			continue
+		}
 		if action.GetName() == "compile-tests" {
 			if len(outputs) != 1 || outputs[0].GetPath() != "_tests/0/hello.test" || outputs[0].GetOptional() {
 				t.Errorf("%s leaves %v; want the program of the module's one tested package, which the go command builds on every worker", action.GetName(), outputs)
@@ -214,6 +221,14 @@ func TestAModuleWithALockFetchesEachModuleTheLockHoldsOnItsOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, action := range planned.GetActions() {
+		// gofmt runs no go command and resolves nothing: it is given no
+		// module that was fetched.
+		if action.GetName() == "format" {
+			if len(action.GetInputs()) != 1 || action.GetInputs()[0].GetInputSet() != "formatted" {
+				t.Errorf("format reads %v, want the module's Go files alone", action.GetInputs())
+			}
+			continue
+		}
 		for _, w := range want {
 			if !slices.ContainsFunc(action.GetInputs(), func(input *pluginv1.Input) bool { return input.GetOutput() == w.name }) {
 				t.Errorf("%s reads %v, want all that %s left", action.GetName(), action.GetInputs(), w.name)

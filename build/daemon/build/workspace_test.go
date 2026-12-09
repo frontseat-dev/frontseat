@@ -62,8 +62,8 @@ func TestOnlyTheDirectoriesTakenOfEachRepositoryAreBuilt(t *testing.T) {
 	broughtGateway(t, c, forge)
 
 	labels := strings.Fields(planned(t, c))
-	if len(labels) != 6 {
-		t.Errorf("a build plans %v, want the three actions of gateway and of greet and no others", labels)
+	if len(labels) != 12 {
+		t.Errorf("a build plans %v, want the six actions of gateway and of greet and no others", labels)
 	}
 }
 
@@ -73,9 +73,9 @@ func TestADirectoryOfEntitiesInSeveralRepositoriesBuildsOnTheGrid(t *testing.T) 
 	c := serve(t, grid, t.TempDir(), false)
 	ended := ranGateway(t, c, forge)
 
-	if ended.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS || ended.GetCounts().GetPassed() != 6 {
+	if ended.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS || ended.GetCounts().GetPassed() != 12 {
 		actions, _ := c.builds.ListBuildActions(context.Background(), &buildv1.ListBuildActionsRequest{BuildId: ended.GetId()})
-		t.Fatalf("the run ended %s (%s) with %d passed, want SUCCESS and 6: %v", ended.GetExitCode(), ended.GetFailure(), ended.GetCounts().GetPassed(), actions.GetActions())
+		t.Fatalf("the run ended %s (%s) with %d passed, want SUCCESS and 12: %v", ended.GetExitCode(), ended.GetFailure(), ended.GetCounts().GetPassed(), actions.GetActions())
 	}
 }
 
@@ -93,8 +93,8 @@ func TestADirectoryThatHoldsMoreIsBuiltAsItIsThen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if labels := strings.Fields(planned(t, c)); len(labels) != 3 {
-		t.Fatalf("the control: a build of greet alone plans %v, want its three actions", labels)
+	if labels := strings.Fields(planned(t, c)); len(labels) != 6 {
+		t.Fatalf("the control: a build of greet alone plans %v, want its six actions", labels)
 	}
 
 	brought(t, c, nil, platform)
@@ -106,8 +106,8 @@ func TestADirectoryThatHoldsMoreIsBuiltAsItIsThen(t *testing.T) {
 	if err := manifest.Write(root, more); err != nil {
 		t.Fatal(err)
 	}
-	if labels := strings.Fields(planned(t, c)); len(labels) != 6 {
-		t.Errorf("the same daemon, its directory holding gateway too, plans %v, want the three actions of each", labels)
+	if labels := strings.Fields(planned(t, c)); len(labels) != 12 {
+		t.Errorf("the same daemon, its directory holding gateway too, plans %v, want the six actions of each", labels)
 	}
 }
 
