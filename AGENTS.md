@@ -101,19 +101,28 @@ the change that fixes it.
   spec (`specs/build`) only where its key has no recorded pass (`gate
   chosen`, `specs/cmd/gate/chosen.go`). The key is of content: the test
   program, which the gate builds once and runs as built; every wasm
-  module the tests are given; the stack, by the image its container runs
-  and the confiner installed for its workers; what go test is told; every
+  module the tests are given; the stack, by its container, when that was
+  made and last started, and its image, so that a stack made anew or
+  started again runs every spec, and the confiner installed for its
+  workers; what go test is told; every
   value of the environment the specs are given, which is only what the
   gate allows of its own (`allowed`: what finds and runs their tools,
-  whose they are, where they keep things, the container runtime, a
-  proxy, git's and the gate's own variables); what
+  whose they are, where they keep things, the container runtime and its
+  TLS, whose certificates are keyed by what they hold, a proxy, git's and
+  the gate's own variables); each program the specs run by its name
+  (`ranByName`: git, go, docker, mise, bash, perl), by what it holds
+  where that PATH finds it; what
   every spec reads of the repository beside its program (`mise.toml`,
   `mise.lock`, the Go SDK's `go.mod` and `go.sum`, the plugins' fixtures
-  and the package's own files but its Go source); and, for a spec that
+  and the package's own files but its Go source, each as it is read,
+  through any link, wherever it leads); and, for a spec that
   reaches `ownCheckout`, every file a clone of the repository holds, as
   it copies them. A pass alone is recorded, never a failure, and only
   where the spec passed every time it was run (`-count`, `-cpu`) and the
-  program ended as its specs said; nothing is
+  program ended as its specs said: its summary the last it said and
+  agreeing with its exit, so one spec that fails as a spec fails leaves
+  the others recorded, and a panic, a timeout or a cleanup that fails
+  after them leaves none; nothing is
   where the stack changed while the specs ran, and where the records are
   not the user's alone every spec runs and none is recorded. No spec is
   skipped: one not chosen is not run, and the gate says how many it ran
@@ -129,6 +138,11 @@ the change that fixes it.
   `TestASpecIsRecordedOnlyWhereEveryRepetitionPassed`,
   `TestNothingIsRecordedWhereTheProgramFailedThoughNoSpecDid`,
   `TestASpecIsGivenOnlyWhatItsKeyHoldsOfTheEnvironment`,
+  `TestNothingIsRecordedWhereTheProgramEndedOtherwiseThanItsSpecsSaid`,
+  `TestTheStackIsKnownByItsContainerAndWhenItWasMadeAndStarted`,
+  `TestAToolTheSpecsRunIsKeyedByWhatItHolds`,
+  `TestAFixtureThatIsALinkIsKeyedByWhatItLeadsTo`,
+  `TestTheContainerRuntimesTLSIsGivenAndKeyed`,
   `TestWhatGoTestIsToldIsSplitBetweenTheBuildAndTheProgram`,
   `TestWhatATestReachesIsReadThroughWhatItCalls`,
   `TestOnlyWhatTheGateKeysReadsTheRepositoryBesideASpec` and its control
@@ -138,7 +152,10 @@ the change that fixes it.
   (relative to the package, or upward from it) is seen only beneath the
   package's directory; the test program holds the path of the checkout
   it was built in, so two checkouts share no pass; a spec's subtests are
-  chosen with it, never apart; and no record is ever removed.
+  chosen with it, never apart; a program a tool runs in its turn (git's
+  helpers, what mise installs beyond PATH) and the stack's workers'
+  configuration are keyed only as far as the stack's container is; and
+  no record is ever removed.
 - **The box is built one way** (`stack/box`): by `mise run build`, by the
   stack and by the gate, and tagged by what it holds. The stack and the
   tests each run the box built from their checkout, by that tag, never

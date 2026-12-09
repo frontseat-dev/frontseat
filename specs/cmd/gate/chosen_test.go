@@ -20,7 +20,8 @@ import (
 // it whose go, test program and stack are the test's own: the program
 // "built" is what program holds, each spec passes each time it is run
 // but at the repetition failing names (from 1), the program exits as exit
-// says where it is not zero, the stack is what stack says each time it
+// says where it is not zero and ends as ending says (as a program does
+// where it is empty, "panic" or "cleanup"), the stack is what stack says each time it
 // is asked, and the gate is given flags and the environment told; given
 // is the names of what the program was last given.
 type specs struct {
@@ -30,6 +31,7 @@ type specs struct {
 	program  string
 	failing  map[string]int
 	exit     int
+	ending   string
 	flags    []string
 	told     []string
 	given    []string
@@ -121,8 +123,27 @@ func (s *specs) runIn(dir string, environment []string, out io.Writer, program s
 				}
 			}
 		}
+		if s.ending == "panic" {
+			return 2
+		}
+		summary := "PASS\n"
+		if code != 0 {
+			summary = "FAIL\n"
+		}
+		after := []event{{Action: "output", Output: summary}}
+		if s.ending == "cleanup" {
+			after, code = append(after, event{Action: "output", Output: "cleanup failed\n"}), 1
+		}
 		if s.exit != 0 {
-			return s.exit
+			code = s.exit
+		}
+		final := "pass"
+		if code != 0 {
+			final = "fail"
+		}
+		for _, said := range append(after, event{Action: final}) {
+			line, _ := json.Marshal(said)
+			fmt.Fprintf(out, "%s\n", line)
 		}
 		return code
 	default:
@@ -275,5 +296,87 @@ func TestASpecIsGivenOnlyWhatItsKeyHoldsOfTheEnvironment(t *testing.T) {
 	s.told = []string{"FRONTSEAT_TEST_STACK=required", "LANG=C"}
 	s.wants(s.round())
 	s.told = []string{"FRONTSEAT_TEST_STACK=required", "LANG=en_US.UTF-8"}
+	s.wants(s.round(), "TestOne", "TestTwo", "TestWhole")
+}
+
+// Where one spec failed as a spec fails, the others' passes are
+// recorded (TestASpecThatFailedIsNeverRecorded); where the program then
+// ended otherwise than its specs said, by a panic or a timeout, which
+// leave no summary, or by what ran after them failing, nothing is.
+func TestNothingIsRecordedWhereTheProgramEndedOtherwiseThanItsSpecsSaid(t *testing.T) {
+	for _, ending := range []string{"panic", "cleanup"} {
+		t.Run(ending, func(t *testing.T) {
+			s := newSpecs(t)
+			s.failing["TestTwo"], s.ending = 1, ending
+			s.wants(s.round(), "TestOne", "TestTwo", "TestWhole")
+			s.failing, s.ending = map[string]int{}, ""
+			s.wants(s.round(), "TestOne", "TestTwo", "TestWhole")
+			s.wants(s.round())
+		})
+	}
+}
+
+// The stack is known by its container, made anew or started again, and
+// not by its image alone, which a stack made anew may share.
+func TestTheStackIsKnownByItsContainerAndWhenItWasMadeAndStarted(t *testing.T) {
+	for _, field := range []string{"{{.Id}}", "{{.Created}}", "{{.State.StartedAt}}", "{{.Image}}"} {
+		if !strings.Contains(stackFormat, field) {
+			t.Errorf("the stack is known by %q, which leaves out %s", stackFormat, field)
+		}
+	}
+}
+
+// A tool the specs run by its name is keyed by what it holds where the
+// PATH they are given finds it: a git rewritten in place runs every spec
+// again. The control: another file beside it changes nothing.
+func TestAToolTheSpecsRunIsKeyedByWhatItHolds(t *testing.T) {
+	s := newSpecs(t)
+	tools := t.TempDir()
+	testfiles.Write(t, filepath.Join(tools, "git"), "one git")
+	testfiles.Write(t, filepath.Join(tools, "notes"), "one")
+	if err := os.Chmod(filepath.Join(tools, "git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s.told = append(s.told, "PATH="+tools)
+	s.wants(s.round(), "TestOne", "TestTwo", "TestWhole")
+	testfiles.Write(t, filepath.Join(tools, "notes"), "two")
+	s.wants(s.round())
+	testfiles.Write(t, filepath.Join(tools, "git"), "another git")
+	s.wants(s.round(), "TestOne", "TestTwo", "TestWhole")
+}
+
+// A fixture that is a link is keyed by what it leads to, as the spec that
+// copies it reads it, wherever that is.
+func TestAFixtureThatIsALinkIsKeyedByWhatItLeadsTo(t *testing.T) {
+	s := newSpecs(t)
+	outside := filepath.Join(t.TempDir(), "fixture")
+	testfiles.Write(t, outside, "one")
+	if err := os.MkdirAll(filepath.Join(s.root, "plugins/x/testdata/valid"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(s.root, "plugins/x/testdata/valid/linked")); err != nil {
+		t.Fatal(err)
+	}
+	s.wants(s.round(), "TestOne", "TestTwo", "TestWhole")
+	s.wants(s.round())
+	testfiles.Write(t, outside, "two")
+	s.wants(s.round(), "TestOne", "TestTwo", "TestWhole")
+}
+
+// The container runtime's TLS is given and keyed, its certificates by
+// what they hold.
+func TestTheContainerRuntimesTLSIsGivenAndKeyed(t *testing.T) {
+	s := newSpecs(t)
+	certs := t.TempDir()
+	testfiles.Write(t, filepath.Join(certs, "ca.pem"), "one")
+	s.told = append(s.told, "DOCKER_TLS_VERIFY=1", "DOCKER_TLS=1", "DOCKER_CERT_PATH="+certs)
+	s.wants(s.round(), "TestOne", "TestTwo", "TestWhole")
+	for _, name := range []string{"DOCKER_TLS_VERIFY", "DOCKER_TLS", "DOCKER_CERT_PATH"} {
+		if !slices.Contains(s.given, name) {
+			t.Errorf("the specs were not given %s", name)
+		}
+	}
+	s.wants(s.round())
+	testfiles.Write(t, filepath.Join(certs, "ca.pem"), "two")
 	s.wants(s.round(), "TestOne", "TestTwo", "TestWhole")
 }
