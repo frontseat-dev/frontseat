@@ -246,6 +246,60 @@ const COMPILED_AT: &str = "                   0";
 /// one that ends otherwise fails the action.
 const PASSED_BY: &str = "'\"$@\" || [ $? -eq 1 ]'";
 
+/// What vet learns of each package compiled apart (its facts: which
+/// function is a printf wrapper, say), which it reads of every package
+/// a package it analyses imports, and the go command keeps in its build
+/// cache beside what it compiled: the lines a cache that lint and
+/// `compile-tests` are given holds them by, so that neither has vet
+/// analyse the standard library or a fetched module again.
+///
+/// The go command keeps the facts of a package by how it was vetted:
+/// whether as a package named to it or as one imported by such a
+/// package (Go 1.27.3, `src/cmd/go/internal/work/action.go:874-877`),
+/// and by the flags vet is given, which are the analyses `go test` runs
+/// rather than all of them, and others for the standard library under
+/// `go test`, and which hold the build tags as they are written to `go
+/// vet` (`work/exec.go:1349-1411`, `vet/vetflag.go`). So these are what
+/// a module that stands in for this one, of one package, has the go
+/// command learn: that package imports each package that was compiled
+/// and that any package may import (none of an `internal` directory),
+/// and is vetted as the module's lint vets and as the module's tests'
+/// compile vets, with the build tags written as each writes them; each
+/// package it imports, and each those import, is vetted as an import.
+/// What it says of itself is nothing, and the program `go test` links
+/// of it is no part of what is left.
+///
+/// A go command that ends with 1 (a package that could not be compiled,
+/// and what imports it, is not vetted) is passed by: lint and the
+/// tests' compile vet what is not found, as they do without a cache.
+/// One that ended otherwise fails the action. Each line, by its number:
+///
+/// 1. where anything was compiled;
+/// 2. to 4. the module that stands in, in the action's home, which is
+///    its own and where nothing was before it, requiring what the one
+///    listed does, at the same versions;
+/// 5. and 6. its one package, of a file of its own and of its tests,
+///    which imports each package compiled that may be imported, by a
+///    line each;
+/// 7. the build tags, as the module's lint and its tests' compile
+///    write them: none where there is none;
+/// 8. to 10. the package vetted, by `go vet` and by `go test`;
+/// 11. what was kept in the action's home is no more.
+const VETTED: &str = concat!(
+    "if [ -s \"$HOME/loadable\" ]; then\n",
+    "v=$HOME/vetted; rm -rf \"$v\"; mkdir \"$v\"\n",
+    "cp go.mod \"$v/go.mod\"\n",
+    "if [ -f go.sum ]; then cp go.sum \"$v/go.sum\"; fi\n",
+    "printf 'package vetted\\n' > \"$v/vetted_test.go\"; printf 'package vetted\\n' > \"$v/vetted.go\"\n",
+    "sed -e '/^internal$/d' -e '/^internal\\//d' -e '/\\/internal$/d' -e '/\\/internal\\//d' -e 's/.*/import _ \"&\"/' \"$HOME/loadable\" >> \"$v/vetted.go\"\n",
+    "bare=${tags#-tags=}; if [ -n \"$bare\" ]; then set -- -tags \"$bare\"; else set --; fi\n",
+    "cd \"$v\"\n",
+    "go vet -trimpath \"$@\" . || [ $? -eq 1 ]\n",
+    "go test -c -trimpath \"$@\" -o \"$HOME/vetted-tests/\" . || [ $? -eq 1 ]\n",
+    "cd \"$HOME\"; rm -rf \"$v\" \"$HOME/vetted-tests\"\n",
+    "fi\n",
+);
+
 /// Runs the go build it is given over the packages `list-dependencies`
 /// left, in the module that stands in (`LISTING`), and then makes the
 /// go command's build cache the same as any other run's
@@ -287,6 +341,10 @@ const PASSED_BY: &str = "'\"$@\" || [ $? -eq 1 ]'";
 ///    module's own actions, which wait for this one, are then not run
 ///    in that build; what ends the go command here ends theirs as
 ///    well, which compile the same packages and their own;
+///
+/// then, where it is told to, what vet learns of those packages
+/// (`VETTED`);
+///
 /// 8. what was kept in the action's home is no more;
 /// 9. to 11. the cache is made the same as any other run's;
 /// 12. and 13. an entry that is not as the go command is known to
@@ -295,7 +353,7 @@ const PASSED_BY: &str = "'\"$@\" || [ $? -eq 1 ]'";
 ///     another run's unseen, and the module's own actions compile
 ///     everything, as they do without one. The cache is this action's
 ///     own to empty: it is in its home, where nothing was before it.
-fn alike_whichever_run() -> String {
+fn alike_whichever_run(vetted: bool) -> String {
     format!(
         concat!(
             "set -e\n",
@@ -305,6 +363,7 @@ fn alike_whichever_run() -> String {
             "cd \"$HOME/built-with\"\n",
             "if [ -s packages ]; then xargs sh -c {passed_by} \"$0\" go list -e \"$tags\" -f '{{{{if not .Incomplete}}}}{{{{.ImportPath}}}}{{{{end}}}}' < packages > \"$HOME/loadable\"; fi\n",
             "if [ -s packages ]; then xargs sh -c {passed_by} \"$0\" \"$@\" < \"$HOME/loadable\"; fi\n",
+            "{vetted}",
             "rm -f \"$HOME/loadable\"\n",
             "find \"$cache\" -type f -name '*-a' -exec sed -i.was 's/.\\{{20\\}}$/{at}/' {{}} +\n",
             "find \"$cache\" -type f -name '*-a.was' -exec rm -f {{}} +\n",
@@ -316,7 +375,8 @@ fn alike_whichever_run() -> String {
             "if [ -n \"$unread\" ]; then echo \"$0: an entry of the go command's build cache is not as it is known to write one, so none is left: $unread\" >&2; rm -rf \"$cache\"; mkdir \"$cache\"; fi\n",
         ),
         at = COMPILED_AT,
-        passed_by = PASSED_BY
+        passed_by = PASSED_BY,
+        vetted = if vetted { VETTED } else { "" },
     )
 }
 
@@ -334,7 +394,8 @@ fn alike_whichever_run() -> String {
 /// so one given a cache made otherwise, with other flags or for other
 /// sources, compiles what it does not find there and makes the same
 /// program. `flags` are those of the compile it is for, which the cache
-/// is kept by too.
+/// is kept by too. `vetted` where an action given it vets (`VETTED`):
+/// what vet learns of each package is kept beside it.
 ///
 /// The go command also keeps in its build cache what it read of each
 /// directory of packages, by where the directory is and, of its own
@@ -353,8 +414,14 @@ fn alike_whichever_run() -> String {
 /// action given a cache more than a day old removes, from its own copy,
 /// what it did not use: after it has built, and nothing of what it
 /// leaves.
-fn compile_dependencies(name: &str, flags: &[&str], tags: &[String], fetched: &[String]) -> Action {
-    let script = alike_whichever_run();
+fn compile_dependencies(
+    name: &str,
+    flags: &[&str],
+    tags: &[String],
+    fetched: &[String],
+    vetted: bool,
+) -> Action {
+    let script = alike_whichever_run(vetted);
     // The tags, to what lists and to what builds: none is written as
     // the go command reads none.
     let tags = format!("-tags={}", tags.join(","));
@@ -662,15 +729,18 @@ pub(super) fn actions(
             command.environment.insert("LC_ALL".into(), "C".into());
         }
         layers.push(list);
-        let mut layer = |name: &str, flags: &[&str]| {
-            layers.push(compile_dependencies(name, flags, tags, &fetched));
+        let mut layer = |name: &str, flags: &[&str], vetted: bool| {
+            layers.push(compile_dependencies(name, flags, tags, &fetched, vetted));
             Some(Input::output(name))
         };
-        plain = layer(COMPILE_DEPENDENCIES, &[]);
+        // Lint and the tests' compile, which vet, are given the one
+        // compiled as the go command's own flags have it, and it alone
+        // keeps what vet learns.
+        plain = layer(COMPILE_DEPENDENCIES, &[], true);
         debugged = if repo.profile()? == Profile::Production {
             plain.clone()
         } else {
-            layer(COMPILE_DEPENDENCIES_UNOPTIMIZED, &[UNOPTIMIZED])
+            layer(COMPILE_DEPENDENCIES_UNOPTIMIZED, &[UNOPTIMIZED], false)
         };
         // And once for each platform the module is packaged for, as a
         // package's flags have it, which are the go command's own: the
@@ -685,7 +755,7 @@ pub(super) fn actions(
         for Shipped { os, arch, programs } in shipped {
             if !programs.is_empty() {
                 let name = format!("{COMPILE_DEPENDENCIES}-{os}-{arch}");
-                let compiled = compile_dependencies(&name, &[], tags, &fetched);
+                let compiled = compile_dependencies(&name, &[], tags, &fetched, false);
                 layers.push(made_for(compiled, os, arch));
             }
         }
