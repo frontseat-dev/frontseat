@@ -21,6 +21,7 @@ import (
 // The control: the same stack with the portal's service brought down is
 // not ready, so what answered was the portal and nothing else.
 func TestTheStackServesThePortal(t *testing.T) {
+	places.Beside(t)
 	testrequired.Stack(t)
 	own := testbox.Stack(t)
 	plain := testbox.Plain(t)
