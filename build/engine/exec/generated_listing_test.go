@@ -41,7 +41,7 @@ func TestAGeneratedListingIsForgottenAndExpires(t *testing.T) {
 	if grid.asked != 2 {
 		t.Fatalf("forget failed: %d", grid.asked)
 	}
-	now = now.Add(lasts)
+	now = now.Add(Lasts)
 	ask()
 	if grid.asked != 3 {
 		t.Fatalf("expiration failed: %d", grid.asked)

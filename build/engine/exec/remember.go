@@ -100,8 +100,9 @@ type remembered struct {
 	at     time.Time
 }
 
-// lasts is how long an answer is gone by after the grid gave it.
-const lasts = 3 * time.Hour
+// Lasts is how long an answer is gone by after the grid gave it, and
+// how long a grid's executor goes by what it saw the grid hold.
+const Lasts = 3 * time.Hour
 
 // printed is the most an action may have printed for its answer to be
 // kept.
@@ -122,17 +123,17 @@ func (r *Remembering) Begin() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for key, each := range r.answers {
-		if now.Sub(each.at) >= lasts {
+		if now.Sub(each.at) >= Lasts {
 			delete(r.answers, key)
 		}
 	}
 	for key, each := range r.merged {
-		if now.Sub(each.at) >= lasts {
+		if now.Sub(each.at) >= Lasts {
 			delete(r.merged, key)
 		}
 	}
 	for key, each := range r.listed {
-		if now.Sub(each.at) >= lasts {
+		if now.Sub(each.at) >= Lasts {
 			delete(r.listed, key)
 		}
 	}
@@ -163,7 +164,7 @@ func (r *Remembering) List(ctx context.Context, directory Held) (map[string]Held
 	known, kept := r.listed[directory.Digest]
 	asked := r.forgotten
 	r.mu.Unlock()
-	if kept && r.clock().Sub(known.at) < lasts {
+	if kept && r.clock().Sub(known.at) < Lasts {
 		return known.files, nil
 	}
 	files, err := listing.List(ctx, directory)
@@ -249,7 +250,7 @@ func (r *Remembering) Merge(ctx context.Context, all []Held) (Held, error) {
 	known, kept := r.merged[key]
 	asked := r.forgotten
 	r.mu.Unlock()
-	if kept && r.clock().Sub(known.at) < lasts {
+	if kept && r.clock().Sub(known.at) < Lasts {
 		return known.held, nil
 	}
 	held, err := merging.Merge(ctx, all)
@@ -297,7 +298,7 @@ func (r *Remembering) Execute(ctx context.Context, action Action) (Result, error
 		known, kept := r.answers[key]
 		asked = r.forgotten
 		r.mu.Unlock()
-		if kept && !action.Fresh && r.clock().Sub(known.at) < lasts {
+		if kept && !action.Fresh && r.clock().Sub(known.at) < Lasts {
 			// Kept from an earlier execution, and of no worker's for this one.
 			again := known.result
 			again.Cached, again.Started, again.Worked, again.Duration = true, time.Time{}, 0, 0

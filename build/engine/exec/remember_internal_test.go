@@ -34,7 +34,7 @@ func TestAnAnswerIsGoneByForAWhileAndThenAskedForAgain(t *testing.T) {
 	}
 	ask()
 
-	now = now.Add(lasts - time.Second)
+	now = now.Add(Lasts - time.Second)
 	ask()
 	if grid.ran != 1 {
 		t.Fatalf("a second short of how long an answer lasts, the grid was asked %d times; want once", grid.ran)
@@ -46,7 +46,7 @@ func TestAnAnswerIsGoneByForAWhileAndThenAskedForAgain(t *testing.T) {
 		t.Errorf("a second past how long an answer lasts, the grid was asked %d times; want it asked again", grid.ran)
 	}
 	// What it answered then lasts as long again.
-	now = now.Add(lasts - time.Second)
+	now = now.Add(Lasts - time.Second)
 	ask()
 	if grid.ran != 2 {
 		t.Errorf("the grid was asked %d times; want the newer answer gone by", grid.ran)
