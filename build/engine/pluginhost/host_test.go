@@ -26,8 +26,10 @@ var module []byte
 
 func TestMain(m *testing.M) {
 	module = testmodule.PluginOrExit("go")
-	// A process a test starts to keep compiled plugins in a directory
-	// of the test's own is told that one alone.
+	// A process a test starts with a role is told nothing here: one that
+	// keeps compiled plugins in a directory of the test's own is told
+	// that one alone, and a cold one (TestPluginHostsCanBeCreatedConcurrentlyFromCold)
+	// must make nothing of wazero before the test does.
 	if os.Getenv(compiledRole) == "" {
 		pluginhosttest.KeepCompiled()
 	}

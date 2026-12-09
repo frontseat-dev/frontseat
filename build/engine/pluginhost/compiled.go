@@ -58,6 +58,14 @@ var compilations = struct {
 	// process then compiles in memory alone, and has removed it, once.
 	failed  bool
 	dropped sync.Once
+	// release lets go of the lock of the directory this version keeps its
+	// code in, held shared from when the process was told it (Compiled)
+	// for as long as the process lasts. It is kept here so that it is
+	// never let go of before: a lock whose file nothing refers to is let
+	// go of when the collector finalizes the file, after which another
+	// process takes the lock exclusively and removes the files this one
+	// is still writing (removeUnfinished).
+	release func()
 }{cache: memoryCache, memory: memoryCache, holders: map[wazero.CompilationCache]*holding{}}
 
 // holding is a runtime plugins are loaded on, never closed, and what it
@@ -123,23 +131,34 @@ func Compiled(dir string) error {
 	}
 	version := filepath.Join(dir, versionDirectory())
 	removeUnfinished(version)
-	// Held for as long as the process lasts, so that no daemon of
-	// another version removes the directory this one keeps in.
-	if _, err := lockShared(version + ".lock"); err != nil {
+	// Held for as long as the process lasts (compilations.release), so
+	// that no daemon of another version removes the directory this one
+	// keeps in, and no process removes what this one is writing there.
+	release, err := lockShared(version + ".lock")
+	if err != nil {
 		return fmt.Errorf("pluginhost: keeping compiled plugins in %s: %w", dir, err)
 	}
 	if err := cleared(version); err != nil {
+		release()
 		return err
 	}
 	runtimeCreation.Lock()
 	cache, err := wazero.NewCompilationCacheWithDir(dir)
 	runtimeCreation.Unlock()
 	if err != nil {
+		release()
 		return fmt.Errorf("pluginhost: keeping compiled plugins in %s: %w", dir, err)
 	}
 	if err := cleared(version); err != nil {
+		release()
 		return err
 	}
+	if compilations.release != nil {
+		// Told again before a host was made: the lock of the directory
+		// it was told before, which no host keeps in, is let go of.
+		compilations.release()
+	}
+	compilations.release = release
 	compilations.cache = cache
 	compilations.onDisk = version
 	removeOtherVersions(dir)
