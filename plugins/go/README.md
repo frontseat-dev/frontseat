@@ -127,9 +127,9 @@ compiled. It keeps there too what vet learns of each of those packages
 (its facts, which vet reads of every package a package it analyses
 imports), so that lint and `compile-tests` vet the module, and what it
 is handed, and none of the rest: a package of one file and its test,
-of the module that stands in, in a directory the go command passes by
-in a pattern (`_vetted`), imports each package compiled that any
-package may (none of an `internal` directory), and is vetted by `go vet -trimpath` and by `go test -c
+in a module that stands in as the listed one does, imports each
+package compiled that any package may (none of an `internal`
+directory), and is vetted by `go vet -trimpath` and by `go test -c
 -trimpath`, with the module's tags written as lint and `compile-tests`
 write them. The go command keeps facts by how a package was vetted: as
 an import, and with vet's flags, which `go test` chooses otherwise than
@@ -181,11 +181,10 @@ the module's `go.mod` and `go.sum`, what each fetch left and the
 modules it is handed, and no other file of the module: an edit to the
 module is no change to it; an edit to a module of the workspace compiles
 it again once for each cache, and every action of the module finds it.
-The one lint and `compile-tests` are given keeps what vet learns of
-those packages too, as `compile-dependencies` keeps it of the rest,
-from a package of the module the go command runs in, in a directory it
-passes by in a pattern (`_vetted`), which imports each package compiled
-that is no `internal` one. A cache compiled from a module of the
+It keeps nothing of what vet learns of those packages: lint and
+`compile-tests` vet them themselves, as they do without it, which for
+`cli` costs each about a second, where learning it in `compile-workspace`,
+before either may start, cost about six. A cache compiled from a module of the
 workspace as it was before a change is no wrong cache: the go command
 compiles what it does not find, so the action given it compiles the
 module that changed, and makes the same program
@@ -224,7 +223,7 @@ writes a list to its output and takes packages as arguments
 (`plugins/go/src/actions.rs` says each line's reason): `mkdir`, `sort`,
 `sed`, `printf`, `rm` and `cp` for the list; `mkdir`, `xargs`, which
 hands the go command the packages in as many runs as their names need,
-`printf` and `sed`, which write the package vetted, `date`, which tells
+`cp`, `printf` and `sed`, which write the package vetted, `date`, which tells
 the go command of `compile-workspace` when it trimmed its cache, and
 what makes two runs' caches the same (below), `touch` among it, for the
 compile.

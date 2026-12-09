@@ -1287,13 +1287,18 @@ fn what_a_module_is_built_with_through_its_workspace_is_compiled_once_and_found(
             unoptimized.name
         );
     }
-    // Only what lint and the tests' compile are given keeps what vet
-    // learns: neither the development compile's nor a package's.
+    // Only what lint and the tests' compile are given from outside keeps
+    // what vet learns: neither the development compile's nor a
+    // package's, and nothing that compiles the workspace's.
     for (name, vets) in [
         ("compile-dependencies", true),
         ("compile-dependencies-unoptimized", false),
         ("compile-dependencies-linux-arm64", false),
         ("compile-dependencies-darwin-arm64", false),
+        ("compile-workspace", false),
+        ("compile-workspace-unoptimized", false),
+        ("compile-workspace-linux-arm64", false),
+        ("compile-workspace-darwin-arm64", false),
     ] {
         let script = &named(actions, name).command.as_ref().unwrap().arguments[2];
         assert_eq!(script.contains("go vet"), vets, "{name}");
@@ -1421,9 +1426,10 @@ fn compiled_over(
 /// go.sum: the same cache whatever the module's source is. Over it,
 /// after an edit to the module, each action of the module compiles the
 /// module, and no package of the module it is handed nor of what was
-/// listed, and lint and the tests' compile vet none of the module it is
-/// handed. The control is each over the cache compiled from outside
-/// alone, which compiles and vets the module it is handed again.
+/// listed; lint and the tests' compile vet the module it is handed, and
+/// nothing else beside the module. The control is each over the cache
+/// compiled from outside alone, which compiles the module it is handed
+/// again.
 #[test]
 fn what_a_module_is_built_with_of_its_workspace_is_compiled_once_and_found() {
     let through = Through::new("workspace");
@@ -1483,7 +1489,9 @@ fn what_a_module_is_built_with_of_its_workspace_is_compiled_once_and_found() {
                     .into_iter()
                     .flatten()
                     .any(|at| at.contains(HANDED));
-                assert_eq!(handed, !found && *consumer != "compile", "{consumer}");
+                // What vet learns of the module it is handed it learns
+                // itself, over either cache.
+                assert_eq!(handed, *consumer != "compile", "{consumer}");
                 assert!(
                     vetted_beside(&printed, &through.module).is_empty(),
                     "{consumer}: {printed}"
