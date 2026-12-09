@@ -195,16 +195,42 @@ func BenchmarkAThousandModulesOneFileChanged(b *testing.B) {
 // allocations, the median 5,334,456, where main (c47ee327) made
 // 3,772,716 to 3,774,536. The allocations allowed are a tenth more than
 // the median, as the others here; the time allowed still holds it.
+//
+// The owner raised the allocations of the three on 2026-12-09 for the
+// actions that list and compile what a module is built with: each of
+// the thousand modules has three actions more (list-dependencies,
+// compile-dependencies and compile-dependencies-unoptimized), ten
+// thousand a build where there were seven thousand, and each is
+// planned, staged, asked of the grid and recorded as every action is.
+// Measured that day on an Apple M4 Max, loaded, five runs of `go run
+// ./specs/cmd/gate test -no-stack -only build/daemon/build -- -count=5
+// -run TestBudgetOfAThousandModules -v`, beside main (2d5a6bf9), one
+// run:
+//
+//	the first build      6,473,582 to 6,488,859, the median 6,486,295   main 5,561,705
+//	nothing changed      2,223,832 to 2,227,192, the median 2,225,305   main 1,681,598
+//	one file changed     2,227,733 to 2,230,913, the median 2,229,425   main 1,681,420
+//
+// which is 308 allocations for each action more in the first build and
+// 181 and 183 in the others, where main makes 794 and 240 for each of
+// its own: nothing of them costs more than another action does. The
+// allocations allowed are three hundredths more than each median,
+// where the budgets beside these allow a tenth more: the five runs
+// were within three thousandths of each other (15,277, 3,360 and 3,180
+// allocations from the least to the most), so three hundredths is ten
+// times what they spread by, and a tenth would let two more actions'
+// worth of allocations for each module in unseen. The
+// times allowed are as they were.
 func TestBudgetOfAThousandModulesFirst(t *testing.T) {
-	testbudget.Hold(t, testbudget.Budget{Time: 4300 * time.Millisecond, Allocs: 5_870_000}, BenchmarkAThousandModulesFirst)
+	testbudget.Hold(t, testbudget.Budget{Time: 4300 * time.Millisecond, Allocs: 6_680_000}, BenchmarkAThousandModulesFirst)
 }
 
 func TestBudgetOfAThousandModulesUnchanged(t *testing.T) {
-	testbudget.Hold(t, testbudget.Budget{Time: 1750 * time.Millisecond, Allocs: 1_920_000}, BenchmarkAThousandModulesUnchanged)
+	testbudget.Hold(t, testbudget.Budget{Time: 1750 * time.Millisecond, Allocs: 2_292_000}, BenchmarkAThousandModulesUnchanged)
 }
 
 func TestBudgetOfAThousandModulesOneFileChanged(t *testing.T) {
-	testbudget.Hold(t, testbudget.Budget{Time: 1050 * time.Millisecond, Allocs: 1_920_000}, BenchmarkAThousandModulesOneFileChanged)
+	testbudget.Hold(t, testbudget.Budget{Time: 1050 * time.Millisecond, Allocs: 2_296_000}, BenchmarkAThousandModulesOneFileChanged)
 }
 
 // BenchmarkAThousandEntitiesUnchanged is a build, with nothing changed,
