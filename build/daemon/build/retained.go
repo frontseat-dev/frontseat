@@ -25,8 +25,14 @@ const (
 	// size has been measured. They say when an evaluation is let go, and
 	// bound neither the answers a workspace rests on nor the daemon's
 	// memory: graphs, source and plugins are not counted.
+	//
+	// The bytes were 8 MiB until the Go plugin compiled what a module is
+	// built with of its workspace apart: with those two actions more for
+	// each module that requires another, the thousand modules keep some
+	// 9.1 MiB (9,104,600 bytes measured), and at 8 MiB were evaluated for
+	// every build. They are 12 MiB (owner, 2026-12-09).
 	retainedRecords   = 32768
-	retainedWireBytes = 8 << 20
+	retainedWireBytes = 12 << 20
 	// graphRequestsAdmitted graph requests own source at once, each from
 	// taking it through the projection it returns; the rest wait, holding
 	// none, and are not capped in number. Each one admitted costs one
