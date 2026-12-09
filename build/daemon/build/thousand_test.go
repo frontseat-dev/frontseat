@@ -225,31 +225,29 @@ func BenchmarkAThousandModulesOneFileChanged(b *testing.B) {
 // The owner raised the allocations of the three again on 2026-12-09 for
 // what compiles what a module is built with of its workspace: 900 of
 // the thousand modules require another, and each has two actions more
-// (compile-workspace and compile-workspace-unoptimized). Measured that
-// day on an Apple M4 Max, five runs of `go run ./specs/cmd/gate test
-// -no-stack -only build/daemon/build -- -count=5 -run
-// TestBudgetOfAThousandModules -v`, with retainedWireBytes at 16 MiB:
-// at 8 MiB the workspace's plans go over what a daemon keeps (9,104,600
-// bytes), it is evaluated for every build, and the two later builds
-// make some 5,540,000 allocations and take 1.4 s:
+// (compile-workspace and compile-workspace-unoptimized), which the
+// daemon keeps within 12 MiB (retainedWireBytes). Measured that day on
+// an Apple M4 Max, five runs of `go run ./specs/cmd/gate test -no-stack
+// -only build/daemon/build -- -count=5 -run TestBudgetOfAThousandModules
+// -v`:
 //
-//	the first build      7,370,791 to 7,444,672, the median 7,384,438
-//	nothing changed      2,750,654 to 2,763,924, the median 2,756,075
-//	one file changed     2,757,897 to 2,762,457, the median 2,761,747
+//	the first build      7,388,129 to 7,470,370, the median 7,390,937
+//	nothing changed      2,755,619 to 2,767,666, the median 2,757,345
+//	one file changed     2,757,572 to 2,766,676, the median 2,758,635
 //
 // The allocations allowed are three hundredths more than each median.
-// The times allowed are as they were: 1.99 to 2.19 s, 0.28 to 0.35 s
-// and 0.28 to 0.33 s were measured.
+// The times allowed are as they were: 1.86 to 1.92 s, 0.24 to 0.25 s
+// and 0.25 s were measured.
 func TestBudgetOfAThousandModulesFirst(t *testing.T) {
-	testbudget.Hold(t, testbudget.Budget{Time: 4300 * time.Millisecond, Allocs: 7_606_000}, BenchmarkAThousandModulesFirst)
+	testbudget.Hold(t, testbudget.Budget{Time: 4300 * time.Millisecond, Allocs: 7_613_000}, BenchmarkAThousandModulesFirst)
 }
 
 func TestBudgetOfAThousandModulesUnchanged(t *testing.T) {
-	testbudget.Hold(t, testbudget.Budget{Time: 1750 * time.Millisecond, Allocs: 2_839_000}, BenchmarkAThousandModulesUnchanged)
+	testbudget.Hold(t, testbudget.Budget{Time: 1750 * time.Millisecond, Allocs: 2_841_000}, BenchmarkAThousandModulesUnchanged)
 }
 
 func TestBudgetOfAThousandModulesOneFileChanged(t *testing.T) {
-	testbudget.Hold(t, testbudget.Budget{Time: 1050 * time.Millisecond, Allocs: 2_845_000}, BenchmarkAThousandModulesOneFileChanged)
+	testbudget.Hold(t, testbudget.Budget{Time: 1050 * time.Millisecond, Allocs: 2_842_000}, BenchmarkAThousandModulesOneFileChanged)
 }
 
 // BenchmarkAThousandEntitiesUnchanged is a build, with nothing changed,
