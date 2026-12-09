@@ -384,14 +384,22 @@ func (k *holding) take(ctx context.Context, digest string, module []byte) (*held
 		}
 	}
 	defer func() { <-m.turn }()
+	// Let go of however the turn ends without the module compiled: wazero
+	// panics where it cannot map the code it made.
+	taken := false
+	defer func() {
+		if !taken {
+			k.letGo(digest, m)
+		}
+	}()
 	if m.compiled == nil {
 		compiled, err := k.rt.CompileModule(ctx, module)
 		if err != nil {
-			k.letGo(digest, m)
 			return nil, err
 		}
 		m.compiled, m.conforms, m.config = compiled, conforms(compiled), instanceConfig(compiled)
 	}
+	taken = true
 	return m, nil
 }
 
@@ -427,12 +435,13 @@ func (k *holding) letGo(digest string, m *held) {
 // compiled again on the runtime that compiles in memory alone and loaded
 // there, and what was kept on disk is removed: what is kept on disk only
 // ever saves time. A module that does not compile in memory either is
-// refused as it is.
+// refused as it is. A load whose caller has gone is ended as it is, and
+// says nothing of the disk: it may have waited and compiled nothing.
 func (h *Host) compile(ctx context.Context, digest string, module []byte) (*holding, *held, error) {
 	ctx = compiling(ctx)
 	if !failedOnDisk() {
 		compiled, err := h.on.take(ctx, digest, module)
-		if err == nil || !keptOnDisk() {
+		if err == nil || !keptOnDisk() || ctx.Err() != nil {
 			return h.on, compiled, err
 		}
 	}

@@ -40,10 +40,15 @@ type Host struct {
 	on *holding
 
 	mu sync.Mutex
-	// running is every instance a plugin of the host has made that has
-	// not ended, and closed whether the host is.
-	running map[api.Module]struct{}
-	closed  bool
+	// starting is what ends each instance a plugin of the host is
+	// making, and running every instance one has made that has not
+	// ended; live is how many there are of both, closed whether the host
+	// is, and idle closed once it is and none is left.
+	starting map[*context.CancelFunc]struct{}
+	running  map[api.Module]struct{}
+	live     int
+	closed   bool
+	idle     chan struct{}
 }
 
 // errClosed is a host asked for something after it was closed.
@@ -55,7 +60,7 @@ func New(context.Context) (*Host, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Host{on: on, running: map[api.Module]struct{}{}}, nil
+	return &Host{on: on, starting: map[*context.CancelFunc]struct{}{}, running: map[api.Module]struct{}{}, idle: make(chan struct{})}, nil
 }
 
 // hostRuntime is a runtime plugins are loaded on, sharing what cache
@@ -73,18 +78,41 @@ func hostRuntime(ctx context.Context, cache wazero.CompilationCache) (wazero.Run
 	return rt, nil
 }
 
-// Close ends every call of a plugin the host loaded, and the host loads
-// and answers nothing after. What its plugins were compiled to stays
-// the process's, for the next host that loads them.
+// Close ends every call of a plugin the host loaded, one that is
+// starting its module too, and returns once each has ended, or ctx has:
+// the host loads and answers nothing after. What its plugins were
+// compiled to stays the process's, for the next host that loads them.
 func (h *Host) Close(ctx context.Context) error {
 	h.mu.Lock()
-	defer h.mu.Unlock()
+	first := !h.closed
 	h.closed = true
+	for stop := range h.starting {
+		(*stop)()
+	}
 	var err error
 	for instance := range h.running {
 		err = errors.Join(err, instance.Close(ctx))
 	}
-	return err
+	if first && h.live == 0 {
+		close(h.idle)
+	}
+	h.mu.Unlock()
+	select {
+	case <-h.idle:
+		return err
+	case <-ctx.Done():
+		return errors.Join(err, ctx.Err())
+	}
+}
+
+// left is an instance of the host's that has ended.
+func (h *Host) left() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.live--
+	if h.closed && h.live == 0 {
+		close(h.idle)
+	}
 }
 
 // isClosed is whether the host was closed.
@@ -224,12 +252,20 @@ func (h *Host) Load(ctx context.Context, module []byte) (*Plugin, error) {
 	if err != nil {
 		return nil, fmt.Errorf("pluginhost: compiling %s: %w", digest[:12], err)
 	}
+	// Let go of however the load ends without the module loaded, a
+	// panic of the module's runtime among it.
+	loaded := false
+	defer func() {
+		if !loaded {
+			on.letGo(digest, compiled)
+		}
+	}()
 	p := &Plugin{Digest: digest, host: h, rt: on.rt, compiled: compiled.compiled, config: compiled.config}
 	if err := p.asked(ctx, compiled.conforms); err != nil {
-		on.letGo(digest, compiled)
 		return nil, err
 	}
 	on.keep(compiled)
+	loaded = true
 	return p, nil
 }
 
@@ -283,25 +319,41 @@ func instanceConfig(compiled wazero.CompiledModule) wazero.ModuleConfig {
 // instantiate returns an instance of the module: its own memory, with
 // nothing in it of any call before. What the instance prints to
 // standard error is written to stderr. Whoever is given one ends it
-// (ended). An instance is the host's from when it has started, so one
-// that is starting as the host is closed is ended once it has, or when
-// its caller gives it up.
+// (ended). The module starts under a context the host's closing ends,
+// as its caller's going does, so that one that never finishes starting
+// is ended by either.
 func (p *Plugin) instantiate(ctx context.Context, stderr io.Writer) (api.Module, error) {
 	h := p.host
-	if h.isClosed() {
-		return nil, errClosed
-	}
-	instance, err := p.rt.InstantiateModule(ctx, p.compiled, p.config.WithStderr(stderr))
-	if err != nil {
-		return nil, err
-	}
+	starting, stop := context.WithCancel(ctx)
+	defer stop()
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	if h.closed {
-		_ = instance.Close(context.WithoutCancel(ctx))
+		h.mu.Unlock()
 		return nil, errClosed
 	}
-	h.running[instance] = struct{}{}
+	h.live++
+	h.starting[&stop] = struct{}{}
+	h.mu.Unlock()
+	instance, err := p.rt.InstantiateModule(starting, p.compiled, p.config.WithStderr(stderr))
+	h.mu.Lock()
+	delete(h.starting, &stop)
+	closed := h.closed
+	if err == nil && !closed {
+		h.running[instance] = struct{}{}
+	}
+	h.mu.Unlock()
+	switch {
+	case err != nil:
+		h.left()
+		if closed {
+			return nil, errClosed
+		}
+		return nil, err
+	case closed:
+		_ = instance.Close(context.WithoutCancel(ctx))
+		h.left()
+		return nil, errClosed
+	}
 	return instance, nil
 }
 
@@ -312,6 +364,7 @@ func (p *Plugin) ended(ctx context.Context, instance api.Module) {
 	delete(h.running, instance)
 	h.mu.Unlock()
 	_ = instance.Close(context.WithoutCancel(ctx))
+	h.left()
 }
 
 // printedAtMost is how much is kept of what a module printed to standard
