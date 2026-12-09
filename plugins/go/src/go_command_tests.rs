@@ -822,27 +822,88 @@ fn handed_its_compiler(printed: &str) -> std::collections::BTreeSet<String> {
         .collect()
 }
 
+/// Each directory, beside the module staged, in which a go command told
+/// to print what it runs (`-x`) ran vet: a package of the standard
+/// library's or of a fetched module's that it analysed. The go command
+/// says where it runs a command where that is not where it ran the one
+/// before (`cd`); a vet it says nowhere for is said as `?`.
+fn vetted_beside(printed: &str, module: &Path) -> std::collections::BTreeSet<String> {
+    // The module where it is, wherever a link above it leads.
+    let real = std::fs::canonicalize(module).unwrap();
+    let within = |directory: &str| {
+        Path::new(directory).starts_with(module) || Path::new(directory).starts_with(&real)
+    };
+    let mut at = None;
+    let mut beside = std::collections::BTreeSet::new();
+    for line in printed.lines() {
+        if let Some(directory) = line.strip_prefix("cd ") {
+            at = Some(directory);
+        } else if line.contains("/vet ") && line.ends_with("/vet.cfg") {
+            match at {
+                Some(directory) if within(directory) => {}
+                Some(directory) => {
+                    beside.insert(directory.to_string());
+                }
+                None => {
+                    beside.insert("?".to_string());
+                }
+            }
+        }
+    }
+    beside
+}
+
+/// An action of the module, run as it is planned over the module
+/// staged, with the build cache there is: its own go command, told
+/// besides to print what it runs. Whether it passed and what it
+/// printed.
+fn action_printed(
+    written: &Written,
+    project: &Project,
+    action: &Action,
+    with: &[(&str, &str)],
+) -> (bool, String) {
+    let mut action = action.clone();
+    let arguments = &mut action.command.as_mut().unwrap().arguments;
+    assert_eq!(arguments[0], "go", "{arguments:?}");
+    arguments.insert(2, "-x".into());
+    let printed = written.run(project, &action, with);
+    (
+        printed.status.success(),
+        String::from_utf8_lossy(&printed.stderr).to_string(),
+    )
+}
+
 /// The packages an action of the module compiles, run as it is planned
-/// over the module staged, with the build cache there is: its own go
-/// command, told besides to print what it runs.
+/// over the module staged, with the build cache there is
+/// (`action_printed`), and the directories beside the module where it
+/// ran vet (`vetted_beside`); it passes.
+fn action_compiles_and_vets(
+    written: &Written,
+    project: &Project,
+    action: &Action,
+    with: &[(&str, &str)],
+) -> (
+    std::collections::BTreeSet<String>,
+    std::collections::BTreeSet<String>,
+) {
+    let (passed, printed) = action_printed(written, project, action, with);
+    assert!(passed, "{}: {printed}", action.name);
+    let module = written.root.join(&project.root);
+    (
+        handed_its_compiler(&printed),
+        vetted_beside(&printed, &module),
+    )
+}
+
+/// The packages an action of the module compiles (`action_compiles_and_vets`).
 fn action_compiles(
     written: &Written,
     project: &Project,
     action: &Action,
     with: &[(&str, &str)],
 ) -> std::collections::BTreeSet<String> {
-    let mut action = action.clone();
-    let arguments = &mut action.command.as_mut().unwrap().arguments;
-    assert_eq!(arguments[0], "go", "{arguments:?}");
-    arguments.insert(2, "-x".into());
-    let printed = written.run(project, &action, with);
-    let printed_errors = String::from_utf8_lossy(&printed.stderr).to_string();
-    assert!(
-        printed.status.success(),
-        "{}: {printed_errors}",
-        action.name
-    );
-    handed_its_compiler(&printed_errors)
+    action_compiles_and_vets(written, project, action, with).0
 }
 
 /// A module as a fetch leaves it in the go command's module cache: its
@@ -1126,6 +1187,11 @@ fn what_a_module_is_built_with_through_its_workspace_is_compiled_once_and_found(
     // or one made with other flags than the action's own, would be
     // seen here. The control is the compile over the cache its lint is
     // given, of which it takes nothing.
+    //
+    // Lint and the tests' compile find, besides, what vet learnt of each
+    // package listed, and vet none of them: what each vets is the
+    // module's and the one it is handed. Over a cache that holds what
+    // vet learnt of none, the control, each vets them all.
     let unoptimized = named(&actions, "compile-dependencies-unoptimized");
     for (layer, consumers, found) in [
         (layer, &["lint", "compile-tests"][..], true),
@@ -1135,7 +1201,13 @@ fn what_a_module_is_built_with_through_its_workspace_is_compiled_once_and_found(
         for consumer in consumers {
             compiled_apart(&written, &project, layer, &standin, &apart);
             stage(source, HANDED_SOURCE);
-            let compiled = action_compiles(&written, &project, named(&actions, consumer), &with);
+            let (compiled, vetted) =
+                action_compiles_and_vets(&written, &project, named(&actions, consumer), &with);
+            assert!(
+                vetted.is_empty(),
+                "{consumer} over what {} left vetted {vetted:?}",
+                layer.name
+            );
             assert!(
                 compiled.contains("example.com/b"),
                 "{consumer}: {compiled:?}"
@@ -1151,6 +1223,29 @@ fn what_a_module_is_built_with_through_its_workspace_is_compiled_once_and_found(
                 layer.name
             );
         }
+    }
+    for consumer in ["lint", "compile-tests"] {
+        compiled_apart(&written, &project, unoptimized, &standin, &apart);
+        stage(source, HANDED_SOURCE);
+        let (_, vetted) =
+            action_compiles_and_vets(&written, &project, named(&actions, consumer), &with);
+        assert!(
+            vetted.len() > 10,
+            "{consumer} over what {} left vetted {vetted:?}",
+            unoptimized.name
+        );
+    }
+    // Only what lint and the tests' compile are given keeps what vet
+    // learns: neither the development compile's nor a package's.
+    for (name, vets) in [
+        ("compile-dependencies", true),
+        ("compile-dependencies-unoptimized", false),
+        ("compile-dependencies-linux-arm64", false),
+        ("compile-dependencies-darwin-arm64", false),
+    ] {
+        let script = &named(&actions, name).command.as_ref().unwrap().arguments[2];
+        assert_eq!(script.contains("go vet"), vets, "{name}");
+        assert_eq!(script.contains("go test"), vets, "{name}");
     }
 
     // A package is built for the platform it names, and is given what
@@ -1321,24 +1416,28 @@ const FETCHES: &[(&str, &str)] = &[
     ),
 ];
 
+/// A directory copied, but for each directory beneath it of a name
+/// `passed` names.
+fn copied(from: &Path, to: &Path, passed: &[&str]) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap().flatten() {
+        let (path, name) = (entry.path(), entry.file_name());
+        if path.is_dir() && !passed.iter().any(|passed| name == *passed) {
+            copied(&path, &to.join(name), passed);
+        } else if path.is_file() {
+            std::fs::copy(&path, to.join(name)).unwrap();
+        }
+    }
+}
+
 /// The go command's own library and tools at another place, the
 /// library's files written there now, and one of them said to have
 /// been written at yet another time: the go command told it is there
 /// (`GOROOT`) reads its library from it.
 fn elsewhere(written: &Written) -> std::path::PathBuf {
-    fn copy(from: &Path, to: &Path) {
-        std::fs::create_dir_all(to).unwrap();
-        for entry in std::fs::read_dir(from).unwrap().flatten() {
-            let (path, name) = (entry.path(), entry.file_name());
-            // Neither the go command's own source nor a test's files
-            // are read to build a package.
-            if path.is_dir() && name != "testdata" && name != "cmd" {
-                copy(&path, &to.join(name));
-            } else if path.is_file() {
-                std::fs::copy(&path, to.join(name)).unwrap();
-            }
-        }
-    }
+    // Neither the go command's own source nor a test's files are read
+    // to build a package.
+    let copy = |from: &Path, to: &Path| copied(from, to, &["testdata", "cmd"]);
     let real = crate::programs::go_command(&written.kept, "go")
         .args(["env", "GOROOT"])
         .output()
@@ -1361,7 +1460,8 @@ fn elsewhere(written: &Written) -> std::path::PathBuf {
 /// What is compiled apart is the same bytes wherever the go command's
 /// library and the modules it fetched are, whenever their files were
 /// written and whatever the time zone: an action given it is the same
-/// action whichever worker compiled it. The go command would keep,
+/// action whichever worker compiled it. So is what vet learnt of each
+/// package, which it holds beside. The go command would keep,
 /// among what it compiled, what it read of each directory by the
 /// directory's path and its files' times; what compiles apart tells it
 /// to keep none. The control is the same told nothing, whose cache is
@@ -1403,6 +1503,12 @@ fn what_is_compiled_apart_is_the_same_wherever_the_go_command_and_the_modules_ar
             .collect();
         let cache = compiled_apart(&written, &project, &layer, &standin, &apart);
         assert!(cache.len() > 100, "{place}: {}", cache.len());
+        // What vet learnt of each package is among it: the module's
+        // lint, over it, vets none of them.
+        stage();
+        let lint = named(&actions, "lint");
+        let (_, vetted) = action_compiles_and_vets(&written, &project, lint, &with);
+        assert!(vetted.is_empty(), "{place}: {vetted:?}");
         (standin, cache)
     };
     let here = compiled("alike-here", false, true);
@@ -1540,7 +1646,7 @@ const TAGGED: &[(&str, &str)] = &[
 /// What compiles apart loads the packages listed with the module's
 /// tags, as it builds them: a package that is one only with a tag is
 /// compiled, and the module's lint, which has the tag, finds it
-/// compiled.
+/// compiled, and what vet learnt of it.
 #[test]
 fn what_is_compiled_apart_is_loaded_with_the_modules_tags() {
     let written = crate::programs::written("tagged-apart", TAGGED);
@@ -1574,9 +1680,12 @@ fn what_is_compiled_apart_is_loaded_with_the_modules_tags() {
     compiled_apart(&written, &project, layer, &standin, &apart);
     stage();
     // A lint compiles what the module is built with, and reads the
-    // module's own packages.
-    let compiled = action_compiles(&written, &project, lint, &with);
+    // module's own packages; and vets none of the others, what vet
+    // learnt of them having been learnt with the tag written as lint
+    // writes it.
+    let (compiled, vetted) = action_compiles_and_vets(&written, &project, lint, &with);
     assert!(compiled.is_empty(), "{compiled:?}");
+    assert!(vetted.is_empty(), "{vetted:?}");
 }
 
 /// An action that is to fetch nothing says so itself: asked for a
@@ -1612,7 +1721,7 @@ fn an_action_asked_for_a_module_that_was_not_fetched_looks_nowhere_for_it() {
 }
 
 /// A go command that ends as the test says, where it is asked what the
-/// test names (`list` or `build`, in `ENDS`: the word, a dash, and a
+/// test names (`list`, `build`, `vet` or `test`, in `ENDS`: the word, a dash, and a
 /// status or `killed`), and is the test's own go command otherwise: a
 /// directory to find it in before any other.
 fn ending(written: &Written) -> String {
@@ -1627,8 +1736,8 @@ fn ending(written: &Written) -> String {
         concat!(
             "#!/bin/sh\n",
             "case \"$1-$ENDS\" in\n",
-            "list-list-killed | build-build-killed) kill -KILL $$ ;;\n",
-            "list-list-* | build-build-*) echo \"go: ends $ENDS\" >&2; exit \"${{ENDS##*-}}\" ;;\n",
+            "list-list-killed | build-build-killed | vet-vet-killed | test-test-killed) kill -KILL $$ ;;\n",
+            "list-list-* | build-build-* | vet-vet-* | test-test-*) echo \"go: ends $ENDS\" >&2; exit \"${{ENDS##*-}}\" ;;\n",
             "esac\n",
             "exec {real} \"$@\"\n",
         ),
@@ -1649,7 +1758,8 @@ fn ending(written: &Written) -> String {
 /// failed by one that ended otherwise: with another status, ended from
 /// outside, or not there. Nothing is kept of an action that failed, so
 /// what was listed or compiled in part by a go command that was ended
-/// is not found by every build after it. Each is the go command where
+/// is not found by every build after it. So is what vets what was
+/// compiled, as the module's lint and as its tests' compile vet. Each is the go command where
 /// the script itself runs it, before a build and as a build, and where
 /// xargs does, whichever xargs it is.
 #[test]
@@ -1727,16 +1837,22 @@ fn a_go_command_that_could_not_list_or_build_is_passed_by_and_one_ended_otherwis
         ("compile-dependencies", "build-1", true),
         ("compile-dependencies", "build-2", false),
         ("compile-dependencies", "build-killed", false),
+        ("compile-dependencies", "vet-1", true),
+        ("compile-dependencies", "vet-2", false),
+        ("compile-dependencies", "vet-killed", false),
+        ("compile-dependencies", "test-1", true),
+        ("compile-dependencies", "test-2", false),
+        ("compile-dependencies", "test-killed", false),
     ] {
         let (passed, printed) = run(name, &[("PATH", &path), ("ENDS", ends)], None);
         assert_eq!(passed, passes, "{name} whose go {ends}: {printed}");
     }
-    // Where no package was listed the go command is asked to list and
-    // build nothing: one that would fail the action is not run. (An
+    // Where no package was listed the go command is asked to list,
+    // build and vet nothing: one that would fail the action is not run. (An
     // xargs that runs nothing where it is handed nothing, as BSD's,
     // shows nothing here.)
     let empty = standin_of(&written).join("packages");
-    for ends in ["list-2", "build-2"] {
+    for ends in ["list-2", "build-2", "vet-2", "test-2"] {
         let layer = named(&actions, "compile-dependencies");
         written.stage(&[]);
         std::fs::write(&empty, "").unwrap();
@@ -1970,4 +2086,119 @@ fn a_fetched_package_that_imports_one_of_the_workspace_is_left_to_the_modules_ow
             "example.com/t/over"
         ]
     );
+}
+
+/// A module whose own code vet finds wrong only by what it learns of a
+/// fetched module: t's `Logf` hands its arguments to `fmt.Printf`, and
+/// the module calls it with an argument its format does not take. Its
+/// tests are of that package. Another of its packages imports one of
+/// t's that does not compile, which nothing can vet.
+const FINDS: &[(&str, &str)] = &[
+    (
+        "app/go.mod",
+        "module example.com/a\n\ngo 1.24\n\nrequire example.com/t v1.0.0\n",
+    ),
+    (
+        "app/a.go",
+        "package a\n\nimport \"example.com/t\"\n\nfunc A() { t.Logf(\"%d\", \"s\") }\n",
+    ),
+    (
+        "app/a_test.go",
+        "package a\n\nimport \"testing\"\n\nfunc TestA(tt *testing.T) { A() }\n",
+    ),
+    (
+        "app/other/o.go",
+        "package other\n\nimport _ \"example.com/t/bad\"\n",
+    ),
+];
+
+/// What vet finds of a module is what it finds without what was
+/// compiled apart: lint and the tests' compile fail, and say the same,
+/// over what `compile-dependencies` left and over no cache at all. Over
+/// what was left, neither vets a package of the standard library or of
+/// a fetched module: what vet learnt of t, by which it finds the
+/// module's call wrong, was learnt apart. A package that does not
+/// compile, and cannot be vetted, fails nothing of what compiles apart.
+/// The control is each over no cache, which vets them.
+#[test]
+fn what_vet_finds_is_the_same_over_what_vet_learnt_apart() {
+    let written = crate::programs::written("vet-finds", FINDS);
+    fetched(
+        &written,
+        "example.com/t",
+        "v1.0.0",
+        &[
+            (
+                "t.go",
+                "package t\n\nimport \"fmt\"\n\nfunc Logf(format string, args ...any) { fmt.Printf(format, args...) }\n",
+            ),
+            ("bad/b.go", "package bad\n\nvar X int = \"s\"\n"),
+        ],
+    );
+    let (project, actions, work) = planned_alone(&written);
+    let with = on_a_worker(&work);
+    let stage = || alone(&written, &project);
+    // The sums of what was fetched, written by a go command whose vet
+    // finds nothing of the module.
+    stage();
+    std::fs::write(
+        written.root.join("app/a.go"),
+        "package a\n\nimport \"example.com/t\"\n\nfunc A() { t.Logf(\"%s\", \"s\") }\n",
+    )
+    .unwrap();
+    std::fs::remove_file(written.root.join("app/other/o.go")).unwrap();
+    lock(&written, &project, &with);
+    stage();
+    let standin = built_with(&written, &project, &actions, &with);
+    assert!(
+        standin["packages"]
+            .lines()
+            .any(|path| path == "example.com/t/bad"),
+        "{standin:?}"
+    );
+    let layer = named(&actions, "compile-dependencies");
+    let apart = [("GOOS", "linux"), ("GOARCH", "amd64")];
+    compiled_apart(&written, &project, layer, &standin, &apart);
+    let cache = cache_of(&written);
+    let kept = written.kept.join("compiled-apart");
+    let _ = std::fs::remove_dir_all(&kept);
+    copied(&cache, &kept, &[]);
+    // Over what was compiled apart, or over no cache: whether it passed
+    // and each line it said, in order, run as planned; and where beside
+    // the module it ran vet, run so again told to print what it runs.
+    let fresh = |apart: bool| {
+        let _ = std::fs::remove_dir_all(&cache);
+        if apart {
+            copied(&kept, &cache, &[]);
+        }
+        stage();
+    };
+    let ran = |consumer: &str, apart: bool| {
+        let action = named(&actions, consumer);
+        fresh(apart);
+        let printed = written.run(&project, action, &with);
+        let mut said: Vec<String> = String::from_utf8_lossy(&printed.stderr)
+            .lines()
+            .map(str::to_string)
+            .collect();
+        said.sort();
+        fresh(apart);
+        let (_, told) = action_printed(&written, &project, action, &with);
+        let vetted = vetted_beside(&told, &written.root.join("app"));
+        (printed.status.code(), said, vetted)
+    };
+    for consumer in ["lint", "compile-tests"] {
+        let (ended, said, vetted) = ran(consumer, true);
+        let (control_ended, control_said, control_vetted) = ran(consumer, false);
+        assert_eq!(ended, Some(1), "{consumer}: {said:?}");
+        assert_eq!(ended, control_ended, "{consumer}");
+        assert_eq!(said, control_said, "{consumer}");
+        assert!(
+            said.iter().any(|line| line.contains("a.go:5:")
+                && line.contains("Logf format %d has arg \"s\" of wrong type string")),
+            "{consumer}: {said:?}"
+        );
+        assert!(vetted.is_empty(), "{consumer}: {vetted:?}");
+        assert!(control_vetted.len() > 10, "{consumer}: {control_vetted:?}");
+    }
 }

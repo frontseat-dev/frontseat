@@ -146,7 +146,9 @@ func TestTheGoPluginPlansAPackageOverWhatItIsBuiltWithForItsPlatform(t *testing.
 		return action
 	}
 	layer := shipped(want[1], "compile-dependencies-linux-arm64")
-	layer.Command.Arguments[3] = layer.Name
+	// Compiled for a package, which vets nothing: it keeps nothing of
+	// what vet learns.
+	layer.Command.Arguments[2], layer.Command.Arguments[3] = alikeWhicheverRun, layer.Name
 	packaged := shipped(want[5], "package/hello-linux-arm64")
 	packaged.Command.Arguments = []string{"go", "build", "-trimpath", "-o", "_package/hello-linux-arm64", "."}
 	packaged.Inputs[len(packaged.Inputs)-1] = pluginhosttest.OutputInput(layer.Name)
@@ -195,10 +197,15 @@ func expectedGoPlan() []*pluginv1.Action {
 	// It is compiled from what was listed and nothing of the module,
 	// into the go command's build cache, which a shell then makes the
 	// same as any other run's: as every action but a development
-	// compile compiles, and as that does.
+	// compile compiles, and as that does. What lint and the tests'
+	// compile are given holds, besides, what vet learnt of each package.
 	layer := func(name string, flags ...string) *pluginv1.Action {
+		script := alikeWhicheverRun
+		if name == "compile-dependencies" {
+			script = vettedAlike
+		}
 		return &pluginv1.Action{
-			Name: name, Command: &pluginv1.Command{Arguments: append([]string{"sh", "-c", alikeWhicheverRun, name, "-tags=", "go", "build", "-trimpath", "-tags="}, flags...), Environment: map[string]string{"CGO_ENABLED": "0", "GODEBUG": "goindex=0", "GOPROXY": "off", "GOSUMDB": "off", "GOWORK": "off", "MISE_GO_SET_GOBIN": "false"}},
+			Name: name, Command: &pluginv1.Command{Arguments: append([]string{"sh", "-c", script, name, "-tags=", "go", "build", "-trimpath", "-tags="}, flags...), Environment: map[string]string{"CGO_ENABLED": "0", "GODEBUG": "goindex=0", "GOPROXY": "off", "GOSUMDB": "off", "GOWORK": "off", "MISE_GO_SET_GOBIN": "false"}},
 			Inputs: []*pluginv1.Input{pluginhosttest.OutputInput("list-dependencies")}, Outputs: []*pluginv1.Output{{Path: "~/.cache/go-build/"}}, Tools: []string{"go"}, Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}},
 		}
 	}
@@ -246,9 +253,16 @@ func expectedGoPlan() []*pluginv1.Action {
 // What the Go plugin has a shell do, and asks the go command of each
 // package a module is built with, as its actions say them.
 const (
-	listing           = "set -e\nat=$HOME/built-with\nmkdir -p \"$at\"\n\"$@\" > \"$at/listed\" || [ $? -eq 1 ]\nsort -u -o \"$at/listed\" \"$at/listed\"\nsed -n 's/^P //p' \"$at/listed\" > \"$at/packages\"\nversion=$(go env GOVERSION)\nprintf 'module frontseat.invalid/built-with\\n\\ngo %s\\n\\n' \"${version#go}\" > \"$at/go.mod\"\nsed -n 's/^M /require /p' \"$at/listed\" >> \"$at/go.mod\"\nrm \"$at/listed\"\nif [ -f go.sum ]; then cp go.sum \"$at/go.sum\"; fi\n"
-	builtWithAsked    = "-f={{if not .ForTest}}{{if not .Incomplete}}{{if .Standard}}{{if ne (printf \"%.7s\" .ImportPath) \"vendor/\"}}P {{.ImportPath}}{{end}}{{else}}{{with .Module}}{{if not .Main}}{{if not .Replace}}P {{$.ImportPath}}{{\"\\n\"}}M {{.Path}} {{.Version}}{{end}}{{end}}{{end}}{{end}}{{end}}{{end}}"
-	alikeWhicheverRun = "set -e\ncache=$HOME/.cache/go-build\nmkdir -p \"$cache\"; export GOCACHE=\"$cache\"\ntags=$1; shift\ncd \"$HOME/built-with\"\nif [ -s packages ]; then xargs sh -c '\"$@\" || [ $? -eq 1 ]' \"$0\" go list -e \"$tags\" -f '{{if not .Incomplete}}{{.ImportPath}}{{end}}' < packages > \"$HOME/loadable\"; fi\nif [ -s packages ]; then xargs sh -c '\"$@\" || [ $? -eq 1 ]' \"$0\" \"$@\" < \"$HOME/loadable\"; fi\nrm -f \"$HOME/loadable\"\nfind \"$cache\" -type f -name '*-a' -exec sed -i.was 's/.\\{20\\}$/                   0/' {} +\nfind \"$cache\" -type f -name '*-a.was' -exec rm -f {} +\nrm -f \"$cache/trim.txt\"\nunread=$(find \"$cache\" -type f -name '*-a' ! -exec grep -q -x 'v1 [0-9a-f]\\{64\\} [0-9a-f]\\{64\\} [ 0-9]\\{20\\}                    0' {} \\; -print)\nif [ -n \"$unread\" ]; then echo \"$0: an entry of the go command's build cache is not as it is known to write one, so none is left: $unread\" >&2; rm -rf \"$cache\"; mkdir \"$cache\"; fi\n"
+	listing        = "set -e\nat=$HOME/built-with\nmkdir -p \"$at\"\n\"$@\" > \"$at/listed\" || [ $? -eq 1 ]\nsort -u -o \"$at/listed\" \"$at/listed\"\nsed -n 's/^P //p' \"$at/listed\" > \"$at/packages\"\nversion=$(go env GOVERSION)\nprintf 'module frontseat.invalid/built-with\\n\\ngo %s\\n\\n' \"${version#go}\" > \"$at/go.mod\"\nsed -n 's/^M /require /p' \"$at/listed\" >> \"$at/go.mod\"\nrm \"$at/listed\"\nif [ -f go.sum ]; then cp go.sum \"$at/go.sum\"; fi\n"
+	builtWithAsked = "-f={{if not .ForTest}}{{if not .Incomplete}}{{if .Standard}}{{if ne (printf \"%.7s\" .ImportPath) \"vendor/\"}}P {{.ImportPath}}{{end}}{{else}}{{with .Module}}{{if not .Main}}{{if not .Replace}}P {{$.ImportPath}}{{\"\\n\"}}M {{.Path}} {{.Version}}{{end}}{{end}}{{end}}{{end}}{{end}}{{end}}"
+	// What compiles what the module is built with, in two parts: what
+	// is between them, in the one lint and the tests' compile are
+	// given, vets each package compiled, as each of those vets.
+	compiledApart     = "set -e\ncache=$HOME/.cache/go-build\nmkdir -p \"$cache\"; export GOCACHE=\"$cache\"\ntags=$1; shift\ncd \"$HOME/built-with\"\nif [ -s packages ]; then xargs sh -c '\"$@\" || [ $? -eq 1 ]' \"$0\" go list -e \"$tags\" -f '{{if not .Incomplete}}{{.ImportPath}}{{end}}' < packages > \"$HOME/loadable\"; fi\nif [ -s packages ]; then xargs sh -c '\"$@\" || [ $? -eq 1 ]' \"$0\" \"$@\" < \"$HOME/loadable\"; fi\n"
+	madeAlike         = "rm -f \"$HOME/loadable\"\nfind \"$cache\" -type f -name '*-a' -exec sed -i.was 's/.\\{20\\}$/                   0/' {} +\nfind \"$cache\" -type f -name '*-a.was' -exec rm -f {} +\nrm -f \"$cache/trim.txt\"\nunread=$(find \"$cache\" -type f -name '*-a' ! -exec grep -q -x 'v1 [0-9a-f]\\{64\\} [0-9a-f]\\{64\\} [ 0-9]\\{20\\}                    0' {} \\; -print)\nif [ -n \"$unread\" ]; then echo \"$0: an entry of the go command's build cache is not as it is known to write one, so none is left: $unread\" >&2; rm -rf \"$cache\"; mkdir \"$cache\"; fi\n"
+	vetted            = "if [ -s \"$HOME/loadable\" ]; then\nv=$HOME/vetted; rm -rf \"$v\"; mkdir \"$v\"\ncp go.mod \"$v/go.mod\"\nif [ -f go.sum ]; then cp go.sum \"$v/go.sum\"; fi\nprintf 'package vetted\\n' > \"$v/vetted_test.go\"; printf 'package vetted\\n' > \"$v/vetted.go\"\nsed -e '/^internal$/d' -e '/^internal\\//d' -e '/\\/internal$/d' -e '/\\/internal\\//d' -e 's/.*/import _ \"&\"/' \"$HOME/loadable\" >> \"$v/vetted.go\"\nbare=${tags#-tags=}; if [ -n \"$bare\" ]; then set -- -tags \"$bare\"; else set --; fi\ncd \"$v\"\ngo vet -trimpath \"$@\" . || [ $? -eq 1 ]\ngo test -c -trimpath \"$@\" -o \"$HOME/vetted-tests/\" . || [ $? -eq 1 ]\ncd \"$HOME\"; rm -rf \"$v\" \"$HOME/vetted-tests\"\nfi\n"
+	alikeWhicheverRun = compiledApart + madeAlike
+	vettedAlike       = compiledApart + vetted + madeAlike
 )
 
 // arrangingNothing is the fixture of a plugin that arranges nothing:

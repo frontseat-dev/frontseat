@@ -121,7 +121,21 @@ package is named as any other) that the go command can load there
 (`go list -e`), and leaves the go command's build cache
 (`~/.cache/go-build/`). Lint, compile and `compile-tests` are given it,
 and compile the module, and what it is handed, and find the rest
-compiled. A package (`package/…`) is built for a platform it names, and
+compiled. It keeps there too what vet learns of each of those packages
+(its facts, which vet reads of every package a package it analyses
+imports), so that lint and `compile-tests` vet the module, and what it
+is handed, and none of the rest: a package of one file and its test,
+in a module that stands in as the listed one does, imports each
+package compiled that any package may (none of an `internal`
+directory), and is vetted by `go vet -trimpath` and by `go test -c
+-trimpath`, with the module's tags written as lint and `compile-tests`
+write them. The go command keeps facts by how a package was vetted: as
+an import, and with vet's flags, which `go test` chooses otherwise than
+`go vet`, and otherwise again for the standard library, and which hold
+the tags as written (Go 1.27.3, `src/cmd/go/internal/work/exec.go:1349-1411`,
+`action.go:874-877`), so each is run as the action it is for runs.
+What vet finds is what it finds without it: the facts are those the
+action would learn itself. A package (`package/…`) is built for a platform it names, and
 that cache is of the platform of the worker that made it, which no
 plugin is told: a module has one more for each platform it has a program
 to package for, `compile-dependencies-<os>-<arch>`, compiled for that
@@ -142,8 +156,8 @@ compiles what it does not find.
 
 Nothing the go command says of a module, or of a package, fails
 either, and neither says what a module's own action would say. A go
-command that cannot list, or cannot build what was listed (it ends with
-1), is passed by: the list or the cache is then partial or empty, and
+command that cannot list, or cannot build or vet what was listed (it
+ends with 1), is passed by: the list or the cache is then partial or empty, and
 lint, compile and `compile-tests` say what is wrong, as they do without
 a cache. A cache whose entries are not as the go command is known to
 write one, as another release's may be, is left empty, and said. A fetch
@@ -173,7 +187,8 @@ writes a list to its output and takes packages as arguments
 (`plugins/go/src/actions.rs` says each line's reason): `mkdir`, `sort`,
 `sed`, `printf`, `rm` and `cp` for the list; `mkdir`, `xargs`, which
 hands the go command the packages in as many runs as their names need,
-and what makes two runs' caches the same (below) for the compile.
+`cp`, `printf` and `sed`, which write the package vetted, and what makes
+two runs' caches the same (below) for the compile.
 
 Limits and costs, each measured 2026-12-09 with the go command this
 repository pins (1.27.3), for linux/amd64:
@@ -218,12 +233,29 @@ repository pins (1.27.3), for linux/amd64:
   each runs in the workspace the plugin arranges, where the go command
   takes a module's packages from what was fetched and passes its vendor
   directory by.
-- **`go vet` still analyses every package the module is built with**,
-  which is most of what it costs. It is given the cache, and says
-  `-trimpath` as each build does, since the go command finds nothing a
-  build made with it otherwise (a module that imports `net/http` alone:
-  186 packages compiled for vet without the flag, none with it, and vet
-  printing the same).
+- **What vet learns is kept in the cache lint and `compile-tests` are
+  given alone**, and costs that cache's action two more go commands
+  and the cache more entries. Measured 2026-12-09 on an Apple M-series
+  laptop with the go command for darwin/arm64, for `cli`: the action
+  took 17.2 s where it took 8.6 s (about 4 s of it the two go commands,
+  the rest the shell making 4,308 entries the same where it made
+  1,845), and the cache holds 391 MB in 5,562 files where it held 381 MB
+  in 2,989. After an edit to `cli`, lint over it took 2.9 s where it
+  took 4.5 s, and 20 s of processor time where it took 39 s; the tests'
+  compile 4.3 s where it took 6.8 s, and 26 s where it took 48 s, and
+  neither vetted any of the 609 packages of the standard library and of
+  fetched modules it vetted before. Lint says `-trimpath` as each build
+  does, since the go command finds nothing a build made with it
+  otherwise (a module that imports `net/http` alone: 186 packages
+  compiled for vet without the flag, none with it, and vet printing the
+  same).
+- **Not held: what makes a package unvettable apart.** A package
+  compiled apart that does not compile, and whatever imports it, is
+  vetted by lint and `compile-tests` themselves, as they would without
+  the cache; one the go command cannot import from the module that
+  stands in (a program, which no module imports) makes the whole
+  package vetted apart fail to load, and lint and `compile-tests` vet
+  everything. Each costs time and nothing else.
 - **A module's tests built with the race detector**, where that is
   served, are built with cgo and other flags, find nothing in this cache,
   and need one made so, of the packages the go command names with cgo.
