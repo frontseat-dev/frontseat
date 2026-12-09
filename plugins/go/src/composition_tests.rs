@@ -198,15 +198,37 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
         assert_eq!(program.inputs, [Input::output("compile")]);
         assert!(program.is_program());
         for built in &project.actions[1..5] {
-            assert!(
+            // gofmt reads the module's Go files and nothing else: no
+            // module that was fetched, and none it is handed.
+            assert_eq!(
                 built
                     .inputs
                     .contains(&Input::output("fetch/example.com/dep@v1.0.0")),
-                "{} reads {:?}, and not all the fetch left",
+                built.name != "format",
+                "{} reads {:?}",
                 built.name,
                 built.inputs
             );
             assert!(built.as_shared_fetch().is_none(), "{}", built.name);
+        }
+        assert_eq!(project.actions[2].inputs, [Input::set("formatted")]);
+        assert_eq!(
+            set("formatted"),
+            &[
+                Input::source("**/*.go"),
+                Input::source("!**/testdata/**"),
+                Input::source("!tools/**")
+            ]
+        );
+        // The compile is given no test file, which it builds nothing
+        // of; the checks and the tests' compile are given them.
+        for (action, given) in [(1, "sources"), (3, "module"), (4, "sources")] {
+            assert_eq!(
+                project.actions[action].inputs[0],
+                Input::set(given),
+                "{}",
+                project.actions[action].name
+            );
         }
         assert_eq!(
             project.actions[3]

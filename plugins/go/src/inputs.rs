@@ -20,6 +20,13 @@ const SOURCES: &[&str] = &[
     NOT_FIXTURES,
 ];
 
+/// The names of a module's input sets, as its actions read them: what
+/// it is checked and tested from, what it is built from, which is that
+/// but its tests, and what gofmt reads.
+pub(super) const TESTED: &str = "sources";
+pub(super) const BUILT: &str = "module";
+pub(super) const FORMATTED: &str = "formatted";
+
 /// The inputs of a module, by name, less each module nested in it, which
 /// is a module of its own: the go command stops at its go.mod.
 pub(super) fn input_sets(nested: &[String]) -> Vec<InputSet> {
@@ -50,13 +57,25 @@ pub(super) fn input_sets(nested: &[String]) -> Vec<InputSet> {
         },
         // What a module is linted, compiled and tested from.
         InputSet {
-            name: "sources".into(),
+            name: TESTED.into(),
             inputs: sources().map(Input::source).collect(),
             accepts_generated: true,
         },
         InputSet {
-            name: "module".into(),
+            name: BUILT.into(),
             inputs: module.map(Input::source).collect(),
+            accepts_generated: true,
+        },
+        // What gofmt reads: the module's Go files, a fixture's left out
+        // as from every set, and nothing they are built with.
+        InputSet {
+            name: FORMATTED.into(),
+            inputs: ["**/*.go", NOT_FIXTURES]
+                .into_iter()
+                .map(str::to_string)
+                .chain(nested())
+                .map(Input::source)
+                .collect(),
             accepts_generated: true,
         },
     ]
