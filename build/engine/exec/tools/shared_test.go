@@ -3,6 +3,8 @@ package tools_test
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -328,5 +330,66 @@ func TestAJoinedProvisionerHasStoppedWhatItHadTheGridDo(t *testing.T) {
 	defer cancel()
 	if _, _, err := p.Installed(bounded, root, nil, "repo", "go"); !errors.Is(err, tools.ErrEnded) {
 		t.Errorf("a joined provisioner asked for a tool answered %v; want %v", err, tools.ErrEnded)
+	}
+}
+
+// pinsRead is a run's files as they are on the disk, which counts how
+// often the lock of a repository's pins is read. A read of it waits
+// until as many as asking have read it, or a while has passed, so that
+// whoever asks for a tool at once reads it at once where each reads it.
+type pinsRead struct {
+	asking int32
+	read   atomic.Int32
+	all    chan struct{}
+}
+
+func (f *pinsRead) File(string) (string, int64, bool, error) {
+	return "", 0, false, errors.New("nothing but the pins is read here")
+}
+
+func (f *pinsRead) Content(at string) ([]byte, error) {
+	if filepath.Base(at) == "mise.lock" {
+		if f.read.Add(1) == f.asking {
+			close(f.all)
+		}
+		select {
+		case <-f.all:
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+	return os.ReadFile(at)
+}
+
+// Actions of a run that ask for one tool at once read its repository's
+// pins once, as the run reads any file, and not once each: the first
+// reads them while the rest wait for what it read. The control: actions
+// that ask for two tools read the pins once for each.
+func TestActionsThatAskForAToolAtOnceReadItsPinsOnce(t *testing.T) {
+	for name, tc := range map[string]struct {
+		tools []string
+		reads int32
+	}{
+		"one tool":               {[]string{"go"}, 1},
+		"the control, two tools": {[]string{"go", "node"}, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, p, _ := pinnedGo(t, installing{})
+			testpins.Node(t, filepath.Join(root, "repo"))
+			const asking = 8
+			files := &pinsRead{asking: asking, all: make(chan struct{})}
+			var actions sync.WaitGroup
+			for i := range asking {
+				tool := tc.tools[i%len(tc.tools)]
+				actions.Go(func() {
+					if _, _, err := p.Installed(context.Background(), root, files, "repo", tool); err != nil {
+						t.Error(err)
+					}
+				})
+			}
+			actions.Wait()
+			if got := files.read.Load(); got != tc.reads {
+				t.Errorf("%d actions that asked for %v at once read the lock %d times; want %d", asking, tc.tools, got, tc.reads)
+			}
+		})
 	}
 }

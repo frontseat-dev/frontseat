@@ -131,3 +131,44 @@ func (s *shared[T]) do(ctx context.Context, key string, work func(context.Contex
 		return none, ctx.Err()
 	}
 }
+
+// onceEach is what is made once for each key, by the first that asks
+// for it, while whoever asks meanwhile waits for what it made rather
+// than making it again. It waits on nothing of the grid, only on what
+// is read and worked out where the daemon is, so a waiter is not let go
+// of when it gives up. What failed is not kept: one that asks later
+// makes it anew.
+type onceEach[T any] struct {
+	mu   sync.Mutex
+	each map[string]*madeOnce[T]
+}
+
+// madeOnce is what is made for one key, once.
+type madeOnce[T any] struct {
+	once  sync.Once
+	given T
+	err   error
+}
+
+// do returns what work made for a key, made now where it was not.
+func (o *onceEach[T]) do(key string, work func() (T, error)) (T, error) {
+	o.mu.Lock()
+	m := o.each[key]
+	if m == nil {
+		if o.each == nil {
+			o.each = map[string]*madeOnce[T]{}
+		}
+		m = &madeOnce[T]{}
+		o.each[key] = m
+	}
+	o.mu.Unlock()
+	m.once.Do(func() { m.given, m.err = work() })
+	if m.err != nil {
+		o.mu.Lock()
+		if o.each[key] == m {
+			delete(o.each, key)
+		}
+		o.mu.Unlock()
+	}
+	return m.given, m.err
+}
