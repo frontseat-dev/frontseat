@@ -211,6 +211,7 @@ func TestNoTestLooksUpForWhatItReads(t *testing.T) {
 // test, and the task that runs the Rust tests. Nothing else says it, so a
 // name changed in one place is a name changed in all.
 func TestWhatATestIsToldOfItsRepositoryIsSaidByOneName(t *testing.T) {
+	t.Parallel()
 	root := repositoryRoot(t)
 	saying := []string{
 		"build/engine/exec/stage/stage.go",

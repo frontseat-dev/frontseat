@@ -195,6 +195,7 @@ func offTheLevels(packages []goPackage, listed map[string]string) []string {
 // Public for developers is in an SDK, and what frontseat-enterprise may
 // import is on one list; everything else is this repository's own.
 func TestEveryPublicPackageIsInAnSDKOrOnTheList(t *testing.T) {
+	t.Parallel()
 	var packages []goPackage
 	root := repositoryRoot(t)
 	for _, p := range packagesOf(append(goSources(t, root, root), fixtureSources(t, root)...)) {
@@ -206,6 +207,7 @@ func TestEveryPublicPackageIsInAnSDKOrOnTheList(t *testing.T) {
 }
 
 func TestAPublicPackageOnNoListIsFound(t *testing.T) {
+	t.Parallel()
 	listed := map[string]string{"sandbox": "the service"}
 	held := []goPackage{
 		{"sdk/go", "frontseat", []string{"frontseat.go"}, nil},
@@ -347,6 +349,7 @@ func misnamed(file *ast.File, nameOf func(rel string) string, declared map[strin
 // N10: a package of this repository is called what it is called, by
 // every file that imports it.
 func TestARepositoryPackageIsImportedByItsOwnName(t *testing.T) {
+	t.Parallel()
 	root := repositoryRoot(t)
 	sources := goSources(t, root, root)
 	packages := packagesOf(sources)
@@ -403,6 +406,7 @@ func topLevel(file *ast.File) map[string]bool {
 }
 
 func TestAPackageImportedUnderAnotherNameIsFound(t *testing.T) {
+	t.Parallel()
 	names := map[string]string{"common/git": "git", "build/engine/exec": "exec", "build/engine/exec/run": "run", "testsupport/box": "box", "server/other/exec": "exec", "server/yaml": "yaml"}
 	nameOf := func(rel string) string {
 		if name, ok := names[rel]; ok {
@@ -460,6 +464,7 @@ func TestAPackageImportedUnderAnotherNameIsFound(t *testing.T) {
 }
 
 func TestOnlyGeneratedFilesAreLeftUnnamed(t *testing.T) {
+	t.Parallel()
 	for rel, generated := range map[string]bool{
 		"sdk/go/api/frontseat/build/v1alpha1/run.pb.go":                           true,
 		"sdk/go/api/frontseat/build/v1alpha1/buildv1alpha1connect/run.connect.go": true,
@@ -533,6 +538,7 @@ func publishing(packages []cargoPackage) []string {
 // other crate is Frontseat's own; and every crate is one the workspace
 // builds, so none is left out of what is held.
 func TestOnlyThePluginSDKAndItsTestkitArePublishable(t *testing.T) {
+	t.Parallel()
 	root := repositoryRoot(t)
 	packages := cargoPackages(t, root)
 	for _, wrong := range publishing(packages) {
@@ -582,6 +588,7 @@ func unbuilt(found, members []string) []string {
 }
 
 func TestACrateTheWorkspaceDoesNotBuildIsFound(t *testing.T) {
+	t.Parallel()
 	members := []string{"Cargo.toml", "sdk/plugin/Cargo.toml", "plugins/go/Cargo.toml"}
 	held := []string{"Cargo.toml", "sdk/plugin/Cargo.toml", "plugins/go/Cargo.toml", "plugins/cargo/testdata/valid/Cargo.toml"}
 	if stray := unbuilt(held, members); len(stray) != 0 {
@@ -594,6 +601,7 @@ func TestACrateTheWorkspaceDoesNotBuildIsFound(t *testing.T) {
 }
 
 func TestAPublishableCrateIsFound(t *testing.T) {
+	t.Parallel()
 	none, registry := []string{}, []string{"crates-io"}
 	sdk := cargoPackage{Name: "frontseat-plugin", Version: "0.3.0", Description: "d", License: "Apache-2.0"}
 	testkit := func(change func(*cargoPackage)) []cargoPackage {

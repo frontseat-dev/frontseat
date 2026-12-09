@@ -32,6 +32,7 @@ import (
 // go.mod files were fetched; with -e it says what it could read of the
 // graph and succeeds, at versions that were not selected.
 func TestEveryModuleRequiresWhatTheWorkspaceSelects(t *testing.T) {
+	t.Parallel()
 	root := repositoryRoot(t)
 	for _, found := range unselected(moduleGraph(t, root)) {
 		t.Error(found)
@@ -39,6 +40,7 @@ func TestEveryModuleRequiresWhatTheWorkspaceSelects(t *testing.T) {
 }
 
 func TestARequirementTheWorkspaceDoesNotSelectIsFound(t *testing.T) {
+	t.Parallel()
 	if found := unselected(moduleGraph(t, requirementsFixture(t, "agree"))); len(found) != 0 {
 		t.Errorf("modules that require what the workspace selects were refused: %v", found)
 	}
@@ -59,6 +61,7 @@ func TestARequirementTheWorkspaceDoesNotSelectIsFound(t *testing.T) {
 // not copies of each other: each locks what its module needs, and may
 // lock more.
 func TestEachGoSumLocksWhatItsGoModRequires(t *testing.T) {
+	t.Parallel()
 	root := repositoryRoot(t)
 	for _, found := range unlocked(readModuleFiles(t, root)) {
 		t.Error(found)
@@ -66,6 +69,7 @@ func TestEachGoSumLocksWhatItsGoModRequires(t *testing.T) {
 }
 
 func TestAGoSumThatLocksTooLittleOrUnlikeAnotherIsFound(t *testing.T) {
+	t.Parallel()
 	if found := unlocked(readModuleFiles(t, requirementsFixture(t, "agree"))); len(found) != 0 {
 		t.Errorf("go.sums that lock what their go.mod requires, alike, were refused: %v", found)
 	}
@@ -93,6 +97,7 @@ func TestAGoSumThatLocksTooLittleOrUnlikeAnotherIsFound(t *testing.T) {
 // it is not foretold here: the go command is asked, as on the grid
 // (ungraphed says how).
 func TestSpecsGoSumLocksTheGoModOfEveryModuleInTheGraph(t *testing.T) {
+	t.Parallel()
 	root := repositoryRoot(t)
 	cache := strings.TrimSpace(string(goOutput(t, root, nil, "env", "GOMODCACHE")))
 	for _, found := range ungraphed(t, root, "specs", cache) {
@@ -101,6 +106,7 @@ func TestSpecsGoSumLocksTheGoModOfEveryModuleInTheGraph(t *testing.T) {
 }
 
 func TestAGraphTheReadersGoSumDoesNotLockIsFound(t *testing.T) {
+	t.Parallel()
 	// The fixtures' dependencies are in the module cache beside them. a
 	// requires example.com/new (go 1.22), whose go.mod is read and whose
 	// requirement example.com/pruned is not (the cache does not hold it),
@@ -145,12 +151,14 @@ func TestAGraphTheReadersGoSumDoesNotLockIsFound(t *testing.T) {
 // of a published version to whoever requires it, and nothing requires a
 // module of this repository at a version but go.work.
 func TestNoModuleExcludesOrRetracts(t *testing.T) {
+	t.Parallel()
 	for _, found := range amended(readModuleFiles(t, repositoryRoot(t))) {
 		t.Error(found)
 	}
 }
 
 func TestAModuleThatExcludesOrRetractsIsFound(t *testing.T) {
+	t.Parallel()
 	if found := amended(readModuleFiles(t, requirementsFixture(t, "agree"))); len(found) != 0 {
 		t.Errorf("modules that exclude and retract nothing were refused: %v", found)
 	}

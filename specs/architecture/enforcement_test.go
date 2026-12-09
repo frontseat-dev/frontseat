@@ -14,6 +14,7 @@ import (
 // A nested go.mod is a boundary to inspect, not a way out of inspection.
 // Fixtures remain excluded, because they are input repositories, not this one.
 func TestArchitectureScanIncludesNestedGoModules(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	testfiles.Tree(t, root, map[string]string{
 		"go.work":                 "go 1.27.3\nuse (\n .\n ./client\n)\n",
@@ -37,6 +38,7 @@ func TestArchitectureScanIncludesNestedGoModules(t *testing.T) {
 }
 
 func TestFeaturePoliciesHaveAllowedAndForbiddenControls(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		file, dependency string
 		allowed          bool
@@ -549,6 +551,7 @@ func TestFeaturePoliciesHaveAllowedAndForbiddenControls(t *testing.T) {
 }
 
 func TestEscapedImportsCannotBypassOwnership(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dir := filepath.Join(root, "client")
 	if err := os.MkdirAll(dir, 0755); err != nil {
@@ -566,6 +569,7 @@ func TestEscapedImportsCannotBypassOwnership(t *testing.T) {
 }
 
 func TestPublicSignatureControlsFollowAliasesAndValues(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, source string
 		leaks        bool

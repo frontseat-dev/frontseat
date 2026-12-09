@@ -8,6 +8,7 @@ import (
 )
 
 func TestPrivateMethodsReachableFromPublicConstructor(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name, source string
 		want         bool
