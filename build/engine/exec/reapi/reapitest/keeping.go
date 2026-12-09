@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bazelbuild/remote-apis-sdks/go/pkg/digest"
 	"github.com/bazelbuild/remote-apis-sdks/go/pkg/fakes"
 	repb "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
 	bspb "google.golang.org/genproto/googleapis/bytestream"
@@ -156,6 +157,42 @@ func (k *Keeping) LetGoOnceFound(file *repb.Digest) {
 	k.letting[file.GetHash()] = true
 }
 
+// LetGo has the grid's storage let go of a file now, as a storage that
+// evicts does: from then on it is missing, and reading it is answered
+// NotFound, until it is sent again.
+func (k *Keeping) LetGo(file *repb.Digest) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.gone == nil {
+		k.letting, k.gone = map[string]bool{}, map[string]bool{}
+	}
+	k.gone[file.GetHash()] = true
+}
+
+// sent notes files sent to the grid's storage: one it let go of (LetGo)
+// it holds again.
+func (k *Keeping) sent(files ...*repb.Digest) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	for _, file := range files {
+		if !k.letting[file.GetHash()] {
+			delete(k.gone, file.GetHash())
+		}
+	}
+}
+
+// Reads is how many times the grid's storage was asked for a file's
+// bytes.
+func (k *Keeping) Reads(file *repb.Digest) int {
+	return k.storage.BlobReads(digest.Digest{Hash: file.GetHash(), Size: file.GetSizeBytes()})
+}
+
+// Sought is how many times the grid's storage was asked whether it holds
+// a file.
+func (k *Keeping) Sought(file *repb.Digest) int {
+	return k.storage.BlobMissingReqs(digest.Digest{Hash: file.GetHash(), Size: file.GetSizeBytes()})
+}
+
 // FailReading has the grid's storage answer every read of a file with a
 // code, as a storage that fails may, while it still says it holds it.
 func (k *Keeping) FailReading(file *repb.Digest, code codes.Code) {
@@ -274,7 +311,13 @@ func (b byDigest) FindMissingBlobs(ctx context.Context, request *repb.FindMissin
 
 func (b byDigest) BatchUpdateBlobs(ctx context.Context, request *repb.BatchUpdateBlobsRequest) (*repb.BatchUpdateBlobsResponse, error) {
 	request.InstanceName = b.InstanceName
-	return b.CAS.BatchUpdateBlobs(ctx, request)
+	response, err := b.CAS.BatchUpdateBlobs(ctx, request)
+	for _, each := range response.GetResponses() {
+		if each.GetStatus().GetCode() == int32(codes.OK) {
+			b.grid.sent(each.GetDigest())
+		}
+	}
+	return response, err
 }
 
 func (b byDigest) BatchReadBlobs(ctx context.Context, request *repb.BatchReadBlobsRequest) (*repb.BatchReadBlobsResponse, error) {
@@ -301,7 +344,15 @@ func (b byDigest) Read(request *bspb.ReadRequest, stream bspb.ByteStream_ReadSer
 }
 
 func (b byDigest) Write(stream bspb.ByteStream_WriteServer) error {
-	return b.CAS.Write(renamed{stream, b})
+	written := &renamed{ByteStream_WriteServer: stream, storage: b}
+	if err := b.CAS.Write(written); err != nil {
+		return err
+	}
+	if _, after, found := strings.Cut(written.resource, "blobs/"); found {
+		hash, _, _ := strings.Cut(after, "/")
+		b.grid.sent(&repb.Digest{Hash: hash})
+	}
+	return nil
 }
 
 func (b byDigest) QueryWriteStatus(ctx context.Context, request *bspb.QueryWriteStatusRequest) (*bspb.QueryWriteStatusResponse, error) {
@@ -323,12 +374,15 @@ func (b byDigest) named(resource string) string {
 type renamed struct {
 	bspb.ByteStream_WriteServer
 	storage byDigest
+	// resource is the name the file was sent under.
+	resource string
 }
 
-func (r renamed) Recv() (*bspb.WriteRequest, error) {
+func (r *renamed) Recv() (*bspb.WriteRequest, error) {
 	request, err := r.ByteStream_WriteServer.Recv()
 	if request != nil && request.GetResourceName() != "" {
 		request.ResourceName = r.storage.named(request.GetResourceName())
+		r.resource = request.GetResourceName()
 	}
 	return request, err
 }

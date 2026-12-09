@@ -8,6 +8,7 @@ import (
 	"github.com/bazelbuild/remote-apis-sdks/go/pkg/client"
 	"google.golang.org/grpc/status"
 
+	"github.com/frontseat-dev/frontseat/build/engine/exec"
 	"github.com/frontseat-dev/frontseat/build/engine/exec/access"
 )
 
@@ -63,8 +64,13 @@ func Settled(err error) bool {
 // said is what a call to the grid answered, as the daemon tells it: that
 // nothing was sent, where its token could not be read (access.Told), and
 // that the grid did not admit it, where that is what the grid answered.
-// ctx is the call's, watched (access.Watch).
+// ctx is the call's, watched (access.Watch). Where the grid let go of
+// something (exec.ErrNotKept), what the daemon saw it hold is let go of
+// (stored).
 func (g *Grid) said(ctx context.Context, err error) error {
+	if errors.Is(err, exec.ErrNotKept) {
+		g.letGo()
+	}
 	err = access.Told(ctx, err)
 	if !NotAdmitted(err) {
 		return err

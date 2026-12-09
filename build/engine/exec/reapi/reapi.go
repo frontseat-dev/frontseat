@@ -87,6 +87,9 @@ type Grid struct {
 	told []bool
 	// memo is what the grid keeps of observed actions (observed).
 	memo memo
+	// stored is what the daemon saw the grid hold of the directories
+	// actions left (outputs).
+	stored stored
 }
 
 var _ exec.Executor = (*Grid)(nil)
@@ -1130,7 +1133,8 @@ func (g *Grid) printed(ctx context.Context, raw []byte, dg *repb.Digest) ([]byte
 
 // outputs returns what an action left. The grid answers a directory as
 // one message holding every directory under it; each is stored on its
-// own here, so that the directory can be a tree of a later action.
+// own here, so that the directory can be a tree of a later action. A
+// tree the daemon saw stored so is not read and stored again (stored).
 func (g *Grid) outputs(ctx context.Context, done *repb.ActionResult) (map[string]exec.Held, error) {
 	outputs := map[string]exec.Held{}
 	for _, file := range done.GetOutputFiles() {
@@ -1144,28 +1148,41 @@ func (g *Grid) outputs(ctx context.Context, done *repb.ActionResult) (map[string
 		if err != nil {
 			return nil, err
 		}
-		tree := &repb.Tree{}
-		if _, err := g.client.ReadProto(ctx, read, tree); err != nil {
-			return nil, err
-		}
-		root, err := uploadinfo.EntryFromProto(tree.GetRoot())
-		if err != nil {
-			return nil, err
-		}
-		entries := []*uploadinfo.Entry{root}
-		for _, child := range tree.GetChildren() {
-			entry, err := uploadinfo.EntryFromProto(child)
-			if err != nil {
+		root, known, asked := g.storedRoot(read)
+		if !known {
+			if root, err = g.store(ctx, read); err != nil {
 				return nil, err
 			}
-			entries = append(entries, entry)
+			g.sawStored(read, root, asked)
 		}
-		if _, _, err := g.client.UploadIfMissing(ctx, entries...); err != nil {
-			return nil, err
-		}
-		outputs[directory.GetPath()] = exec.Held{Digest: exec.Digest{Hash: root.Digest.Hash, Size: root.Digest.Size}, Directory: true}
+		outputs[directory.GetPath()] = exec.Held{Digest: exec.Digest{Hash: root.Hash, Size: root.Size}, Directory: true}
 	}
 	return outputs, nil
+}
+
+// store reads a tree the grid holds and stores each directory in it on
+// its own, and returns the digest of its root.
+func (g *Grid) store(ctx context.Context, read digest.Digest) (digest.Digest, error) {
+	tree := &repb.Tree{}
+	if _, err := g.client.ReadProto(ctx, read, tree); err != nil {
+		return digest.Digest{}, err
+	}
+	root, err := uploadinfo.EntryFromProto(tree.GetRoot())
+	if err != nil {
+		return digest.Digest{}, err
+	}
+	entries := []*uploadinfo.Entry{root}
+	for _, child := range tree.GetChildren() {
+		entry, err := uploadinfo.EntryFromProto(child)
+		if err != nil {
+			return digest.Digest{}, err
+		}
+		entries = append(entries, entry)
+	}
+	if _, _, err := g.client.UploadIfMissing(ctx, entries...); err != nil {
+		return digest.Digest{}, err
+	}
+	return root.Digest, nil
 }
 
 func keys[V any](m map[string]V) []string {
