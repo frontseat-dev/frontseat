@@ -48,6 +48,26 @@ func aProcessOfItsOwn(t *testing.T, directory, role string) (string, error) {
 	return string(out), err
 }
 
+// inMemory is the role of a process that keeps nothing compiled on
+// disk, as a process told nothing does.
+const inMemory = "in memory"
+
+// compilingInMemory says whether the test runs in a process that keeps
+// nothing compiled on disk, and where it does not, runs it again in one
+// of its own that does (TestMain tells a process given a role nothing),
+// passing with it. A test that loads a module of random bytes runs so:
+// this test program keeps what it compiles where every test program of
+// a gate does (pluginhosttest.KeepCompiled), and a module no run loads
+// again would stay there after each.
+func compilingInMemory(t *testing.T) bool {
+	t.Helper()
+	if os.Getenv(compiledRole) == inMemory {
+		return true
+	}
+	t.Log(inAProcessOfItsOwn(t, "", inMemory))
+	return false
+}
+
 // keptModule is a module of a digest of its own: one of the real plugins
 // with a custom section, which wasm ignores.
 func keptModule(t *testing.T) []byte {
@@ -167,6 +187,45 @@ func TestProcessesThatCompileOnePluginAtOnceEachLoadItAndKeepItWhole(t *testing.
 	for _, name := range writtenAgain(before, after) {
 		t.Errorf("%s was written again: the process after compiled the module again, so what the others left was not whole", name)
 	}
+}
+
+// A run of this package's tests keeps, where the test programs of a gate
+// keep what they compile (pluginhosttest.KeepCompiled), a file of each
+// plugin it loads and no other: a second run leaves there the files the
+// first left, and none beside, so the directory grows with the plugins
+// and not with the runs. The control: the first run kept some. Each run
+// is this test program again, whole but for this test, told a set of
+// the modules beside a directory of the test's own to keep in.
+func TestASecondRunOfThisPackagesTestsKeepsNoFileTheFirstDidNot(t *testing.T) {
+	layout, err := testmodule.Layout()
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := filepath.Join(t.TempDir(), "modules")
+	if err := os.Symlink(layout, set); err != nil {
+		t.Fatal(err)
+	}
+	run := func() map[string]os.FileInfo {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute)
+		defer cancel()
+		command := exec.CommandContext(ctx, os.Args[0], "-test.skip=^"+t.Name()+"$", "-test.count=1")
+		command.Env = append(os.Environ(), testmodule.Artifacts+"="+set)
+		if out, err := command.CombinedOutput(); err != nil {
+			t.Fatalf("a run of the package's tests: %v\n%s", err, out)
+		}
+		return keptFiles(t, filepath.Join(filepath.Dir(set), "compiled"))
+	}
+	first := run()
+	if len(first) == 0 {
+		t.Fatal("the control: the first run kept nothing where it was told to keep what it compiles")
+	}
+	second := run()
+	for name := range second {
+		if _, kept := first[name]; !kept {
+			t.Errorf("the second run left %s, which the first did not: a file more for each run", name)
+		}
+	}
+	t.Logf("%d files kept by the first run, %d after the second", len(first), len(second))
 }
 
 // keptByAFirstProcess is a directory of the test's own a process has
@@ -416,13 +475,7 @@ func TestAnotherVersionsDirectoryADaemonHoldsIsKept(t *testing.T) {
 	if err := os.Mkdir(older, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	lock, err := os.OpenFile(older+".lock", os.O_CREATE|os.O_RDONLY, 0o600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_SH); err != nil {
-		t.Fatal(err)
-	}
+	lock := heldShared(t, older+".lock")
 	inAProcessOfItsOwn(t, directory, "beside a version a daemon holds")
 	if _, err := os.Stat(older); err != nil {
 		t.Fatalf("a directory a daemon holds was removed: %v", err)
@@ -432,6 +485,59 @@ func TestAnotherVersionsDirectoryADaemonHoldsIsKept(t *testing.T) {
 	if _, err := os.Stat(older); err == nil {
 		t.Fatal("the control: a directory no daemon holds was kept")
 	}
+}
+
+// A file a process was still writing its compiled code to when it was
+// ended, which wazero names for itself and moves into place once
+// written, is removed by the next process that keeps there with no
+// other beside it, and left where another does, which may be writing
+// it. The controls: what was kept whole stays, each time.
+func TestWhatAProcessEndedAsItKeptAModuleLeftIsRemovedWhereNoOtherKeepsThere(t *testing.T) {
+	if os.Getenv(compiledRole) != "" {
+		child(t)
+		return
+	}
+	directory, kept := keptByAFirstProcess(t)
+	if len(kept) != 1 {
+		t.Fatalf("the first process kept %d files, want one", len(kept))
+	}
+	version := thisVersion(t, directory)
+	var whole string
+	for name := range kept {
+		whole = name
+	}
+	unfinished := whole + ".1234567890.tmp"
+	if err := os.WriteFile(unfinished, []byte("half of a module"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lock := heldShared(t, version+".lock")
+	inAProcessOfItsOwn(t, directory, "beside a process that keeps there")
+	if _, err := os.Stat(unfinished); err != nil {
+		t.Fatalf("a file another process may be writing was removed: %v", err)
+	}
+	_ = lock.Close()
+	inAProcessOfItsOwn(t, directory, "with no other beside it")
+	if _, err := os.Stat(unfinished); err == nil {
+		t.Error("what a process ended as it kept a module left is still there, with no process to finish it")
+	}
+	for _, name := range writtenAgain(kept, keptFiles(t, directory)) {
+		t.Errorf("%s, kept whole, was written again or removed", filepath.Base(name))
+	}
+}
+
+// heldShared holds a version's lock shared, as a process that keeps in
+// its directory does for as long as it lasts, until the file returned
+// is closed.
+func heldShared(t *testing.T, path string) *os.File {
+	t.Helper()
+	lock, err := os.OpenFile(path, os.O_CREATE|os.O_RDONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_SH); err != nil {
+		t.Fatal(err)
+	}
+	return lock
 }
 
 // thisVersion is the one directory this version of wazero keeps its code

@@ -19,6 +19,9 @@ import (
 // daemon a test starts does. The control: the first load of a module no
 // host has loaded compiles it, and allocates for each of its functions.
 func TestAPluginCompiledOnceIsNotCompiledAgainByAnotherHost(t *testing.T) {
+	if !compilingInMemory(t) {
+		return
+	}
 	ctx := context.Background()
 	base, err := testmodule.Plugin("npm")
 	if err != nil {
