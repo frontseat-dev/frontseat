@@ -723,6 +723,13 @@ fn standin_of(written: &Written) -> std::path::PathBuf {
     written.kept.join("home/built-with")
 }
 
+/// Where what compiles apart says it leaves the build cache, in the
+/// action's home: what a worker keeps of it and hands the actions given
+/// it, whatever the go command was told.
+fn cache_of(written: &Written) -> std::path::PathBuf {
+    written.kept.join("home/.cache/go-build")
+}
+
 /// Runs what lists what a module is built with over what is staged, and
 /// says what it left: each file of the module that stands in for it.
 fn built_with(
@@ -766,7 +773,7 @@ fn compiled_apart(
     for (file, content) in standin {
         std::fs::write(at.join(file), content).unwrap();
     }
-    let cache = written.kept.join("cache");
+    let cache = cache_of(written);
     let _ = std::fs::remove_dir_all(&cache);
     let printed = written.run(project, layer, with);
     assert!(
@@ -1693,7 +1700,7 @@ fn a_go_command_that_could_not_list_or_build_is_passed_by_and_one_ended_otherwis
         &[("PATH", &path), ("ENDS", "build-1")],
         None,
     );
-    assert!(written.kept.join("cache").is_dir());
+    assert!(cache_of(&written).is_dir());
 }
 
 /// An entry of the build cache that is not as the go command is known
@@ -1719,7 +1726,7 @@ fn a_cache_whose_entries_are_not_known_is_left_empty_and_fails_nothing() {
     assert!(cache.len() > 10, "{}", cache.len());
 
     written.stage(&[]);
-    let entries = written.kept.join("cache/00");
+    let entries = cache_of(&written).join("00");
     std::fs::create_dir_all(&entries).unwrap();
     std::fs::write(
         entries.join(format!("{}-a", "0".repeat(64))),
@@ -1730,8 +1737,63 @@ fn a_cache_whose_entries_are_not_known_is_left_empty_and_fails_nothing() {
     let printed = String::from_utf8_lossy(&ran.stderr).to_string();
     assert!(ran.status.success(), "{printed}");
     assert!(printed.contains("so none is left"), "{printed}");
-    assert!(written.kept.join("cache").is_dir());
-    assert_eq!(left(&written.kept.join("cache")).len(), 0);
+    assert!(cache_of(&written).is_dir());
+    assert_eq!(left(&cache_of(&written)).len(), 0);
+}
+
+/// The build cache is left where the action says it leaves it,
+/// wherever its repository's environment says the go command keeps
+/// one: what a repository's mise.toml sets is set after an action's
+/// own environment, so the go command of every action is told it, and
+/// an output that is not where it was said fails the action. Nothing
+/// is written where the repository said. The module's own actions,
+/// told the same, keep their cache where the repository says, as they
+/// do without one compiled apart, and pass. The control is told
+/// nothing, and leaves the same cache.
+#[test]
+fn what_is_compiled_apart_is_left_where_it_says_whatever_the_repository_says_of_a_cache() {
+    let written = crate::programs::written("cache-said", LONE);
+    let plugin = TestPlugin::new(crate::served());
+    let context = plugin.context(Profile::Production);
+    let (project, actions) = written.planned(&plugin, &context, "app");
+    let layer = named(&actions, "compile-dependencies");
+    assert_eq!(layer.outputs[0].path, "~/.cache/go-build/");
+    let standin = BTreeMap::from([
+        ("packages".to_string(), "errors\n".to_string()),
+        (
+            "go.mod".to_string(),
+            "module frontseat.invalid/built-with\n\ngo 1.24\n".to_string(),
+        ),
+    ]);
+    let control = compiled_apart(&written, &project, layer, &standin, &[]);
+    assert!(control.len() > 10, "{}", control.len());
+    let said = written.kept.join("said");
+    for name in ["GOCACHE", "XDG_CACHE_HOME"] {
+        let _ = std::fs::remove_dir_all(&said);
+        let told = [(name, said.to_str().unwrap())];
+        // As a repository's environment is set: after the action's own,
+        // and after what the test's go command is started with.
+        let cache = compiled_apart(&written, &project, layer, &standin, &told);
+        assert!(
+            cache.keys().eq(control.keys()),
+            "{name}: {} entries where it says, of {}",
+            cache.len(),
+            control.len()
+        );
+        assert!(!said.exists(), "{name}: written where the repository said");
+        alone(&written, &project);
+        let work = written.root.join("app/go.work");
+        let told = [told[0], ("GOWORK", work.to_str().unwrap())];
+        for consumer in ["lint", "compile"] {
+            let ran = written.run(&project, named(&actions, consumer), &told);
+            assert!(
+                ran.status.success(),
+                "{consumer} told {name}: {}",
+                String::from_utf8_lossy(&ran.stderr)
+            );
+        }
+        let _ = std::fs::remove_dir_all(&said);
+    }
 }
 
 /// A module one of whose packages embeds a file at the path the module

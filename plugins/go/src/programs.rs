@@ -33,7 +33,9 @@ fn as_planned(kept: &std::path::Path, program: &str) -> std::process::Command {
         .env_remove("GOBIN")
         .env_remove("GOFLAGS")
         .env("HOME", kept.join("home"))
-        .env("GOCACHE", kept.join("cache"))
+        // Where the go command of a worker keeps its build cache when it
+        // is told nothing: the test's own machine may keep one elsewhere.
+        .env("GOCACHE", kept.join("home/.cache/go-build"))
         .env("GOPATH", kept.join("path"));
     go
 }
