@@ -277,8 +277,7 @@ const LISTED_UNLIKE: &str = "'grep -L -x \"$0\" \"$@\" || [ $? -eq 1 ]'";
 /// a package it analyses imports, and the go command keeps in its build
 /// cache beside what it compiled: the lines a cache that lint and
 /// `compile-tests` are given holds them by, so that neither has vet
-/// analyse the standard library, a fetched module or a module of the
-/// workspace again.
+/// analyse the standard library or a fetched module again.
 ///
 /// The go command keeps the facts of a package by how it was vetted:
 /// whether as a package named to it or as one imported by such a
@@ -287,15 +286,14 @@ const LISTED_UNLIKE: &str = "'grep -L -x \"$0\" \"$@\" || [ $? -eq 1 ]'";
 /// rather than all of them, and others for the standard library under
 /// `go test`, and which hold the build tags as they are written to `go
 /// vet` (`work/exec.go:1349-1411`, `vet/vetflag.go`). So these are what
-/// a package of the module the go command runs in has the go command
-/// learn, one that is no package of the repository's, in a directory the
-/// go command passes by in a pattern (`_vetted`): that package imports
-/// each package that was compiled and that any package may import (none
-/// of an `internal` directory), and is vetted as the module's lint vets
-/// and as the module's tests' compile vets, with the build tags written
-/// as each writes them; each package it imports, and each those import,
-/// is vetted as an import. What it says of itself is nothing, and the
-/// program `go test` links of it is no part of what is left.
+/// a module that stands in for this one, of one package, has the go
+/// command learn: that package imports each package that was compiled
+/// and that any package may import (none of an `internal` directory),
+/// and is vetted as the module's lint vets and as the module's tests'
+/// compile vets, with the build tags written as each writes them; each
+/// package it imports, and each those import, is vetted as an import.
+/// What it says of itself is nothing, and the program `go test` links
+/// of it is no part of what is left.
 ///
 /// A go command that ends with 1 (a package that could not be compiled,
 /// and what imports it, is not vetted) is passed by: lint and the
@@ -303,23 +301,28 @@ const LISTED_UNLIKE: &str = "'grep -L -x \"$0\" \"$@\" || [ $? -eq 1 ]'";
 /// One that ended otherwise fails the action. Each line, by its number:
 ///
 /// 1. where anything was compiled;
-/// 2. the package, where nothing was before it: the module's own source
-///    is no input of the action;
-/// 3. and 4. of a file of its own and of its tests, which imports each
-///    package compiled that may be imported, by a line each;
-/// 5. the build tags, as the module's lint and its tests' compile
+/// 2. to 4. the module that stands in, in the action's home, which is
+///    its own and where nothing was before it, requiring what the one
+///    listed does, at the same versions;
+/// 5. and 6. its one package, of a file of its own and of its tests,
+///    which imports each package compiled that may be imported, by a
+///    line each;
+/// 7. the build tags, as the module's lint and its tests' compile
 ///    write them: none where there is none;
-/// 6. and 7. the package vetted, by `go vet` and by `go test`;
-/// 8. what was kept is no more.
+/// 8. to 10. the package vetted, by `go vet` and by `go test`;
+/// 11. what was kept in the action's home is no more.
 const VETTED: &str = concat!(
     "if [ -s \"$HOME/loadable\" ]; then\n",
-    "rm -rf _vetted; mkdir _vetted\n",
-    "printf 'package vetted\\n' > _vetted/vetted_test.go; printf 'package vetted\\n' > _vetted/vetted.go\n",
-    "sed -e '/^internal$/d' -e '/^internal\\//d' -e '/\\/internal$/d' -e '/\\/internal\\//d' -e 's/.*/import _ \"&\"/' \"$HOME/loadable\" >> _vetted/vetted.go\n",
+    "v=$HOME/vetted; rm -rf \"$v\"; mkdir \"$v\"\n",
+    "cp go.mod \"$v/go.mod\"\n",
+    "if [ -f go.sum ]; then cp go.sum \"$v/go.sum\"; fi\n",
+    "printf 'package vetted\\n' > \"$v/vetted_test.go\"; printf 'package vetted\\n' > \"$v/vetted.go\"\n",
+    "sed -e '/^internal$/d' -e '/^internal\\//d' -e '/\\/internal$/d' -e '/\\/internal\\//d' -e 's/.*/import _ \"&\"/' \"$HOME/loadable\" >> \"$v/vetted.go\"\n",
     "bare=${tags#-tags=}; if [ -n \"$bare\" ]; then set -- -tags \"$bare\"; else set --; fi\n",
-    "go vet -trimpath \"$@\" ./_vetted || [ $? -eq 1 ]\n",
-    "go test -c -trimpath \"$@\" -o \"$HOME/vetted-tests/\" ./_vetted || [ $? -eq 1 ]\n",
-    "rm -rf _vetted \"$HOME/vetted-tests\"\n",
+    "cd \"$v\"\n",
+    "go vet -trimpath \"$@\" . || [ $? -eq 1 ]\n",
+    "go test -c -trimpath \"$@\" -o \"$HOME/vetted-tests/\" . || [ $? -eq 1 ]\n",
+    "cd \"$HOME\"; rm -rf \"$v\" \"$HOME/vetted-tests\"\n",
     "fi\n",
 );
 
@@ -506,17 +509,21 @@ fn compile_dependencies(
 /// compiled it is compiled again by the action given the cache, and
 /// makes the same. It is told to keep no module index, as `over` was
 /// (`compile_dependencies`).
+///
+/// It keeps nothing of what vet learns of those packages: lint and the
+/// tests' compile vet them themselves, which costs each about a second
+/// for this repository's command line, where learning it here, before
+/// either may start, cost six.
 fn compile_workspace(
     name: &str,
     over: &str,
     flags: &[&str],
     tags: &[String],
     fetched: &[String],
-    vetted: bool,
     locked: bool,
 ) -> Action {
     let manifests: &[String] = &["go.mod".into(), "go.sum".into()];
-    compiling_apart(name, IN_WORKSPACE, flags, tags, vetted)
+    compiling_apart(name, IN_WORKSPACE, flags, tags, false)
         .inputs([Input::output(BUILT_IN_WORKSPACE), Input::output(over)])
         .inputs(named(&manifests[..if locked { 2 } else { 1 }]))
         .inputs(fetched.iter().map(Input::output))
@@ -862,7 +869,6 @@ pub(super) fn actions(
                     flags,
                     tags,
                     &fetched,
-                    vetted,
                     locked_whole,
                 )));
                 Input::output(over)

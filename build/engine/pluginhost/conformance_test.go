@@ -223,9 +223,6 @@ func expectedGoPlan() []*pluginv1.Action {
 		action := proto.Clone(over).(*pluginv1.Action)
 		action.Name, action.Command.Arguments[3] = name, name
 		action.Command.Arguments[2] = workspaceAlike
-		if name == "compile-workspace" {
-			action.Command.Arguments[2] = workspaceVettedAlike
-		}
 		delete(action.Command.Environment, "GOWORK")
 		action.Inputs = []*pluginv1.Input{pluginhosttest.OutputInput("~/built-with-workspace"), pluginhosttest.OutputInput(over.Name), pluginhost.SourceInput("go.mod"), pluginhosttest.AllDependencies(".frontseat/go/{name}")}
 		return action
@@ -279,17 +276,16 @@ const (
 	// What compiles what the module is built with, in two parts: what
 	// is between them, in the one lint and the tests' compile are
 	// given, vets each package compiled, as each of those vets.
-	compiling            = "set -e\ncache=$HOME/.cache/go-build\nmkdir -p \"$cache\"; export GOCACHE=\"$cache\"\ntouch -t 200001020000 \"$HOME/given\"\ntags=$1; shift\n"
-	fromOutside          = "cd \"$HOME/built-with\"\nlisted=packages\n"
-	compiled             = "if [ -s \"$listed\" ]; then xargs sh -c '\"$@\" || [ $? -eq 1 ]' \"$0\" go list -e \"$tags\" -f '{{if not .Incomplete}}{{.ImportPath}}{{end}}' < \"$listed\" > \"$HOME/loadable\"; fi\nif [ -s \"$listed\" ]; then xargs sh -c '\"$@\" || [ $? -eq 1 ]' \"$0\" \"$@\" < \"$HOME/loadable\"; fi\n"
-	compiledApart        = compiling + fromOutside + compiled
-	madeAlike            = "rm -f \"$HOME/loadable\"\nfind \"$cache\" -type f -name '*-a' -newer \"$HOME/given\" -exec sed -i.was 's/.\\{20\\}$/                   0/' {} +\nfind \"$cache\" -type f -name '*-a.was' -exec rm -f {} +\nrm -f \"$cache/trim.txt\" \"$HOME/given\"\nunread=$(find \"$cache\" -type f -name '*-a' -exec sh -c 'grep -L -x \"$0\" \"$@\" || [ $? -eq 1 ]' 'v1 [0-9a-f]\\{64\\} [0-9a-f]\\{64\\} [ 0-9]\\{20\\}                    0' {} +)\nif [ -n \"$unread\" ]; then echo \"$0: an entry of the go command's build cache is not as it is known to write one, so none is left: $unread\" >&2; rm -rf \"$cache\"; mkdir \"$cache\"; fi\n"
-	vetted               = "if [ -s \"$HOME/loadable\" ]; then\nrm -rf _vetted; mkdir _vetted\nprintf 'package vetted\\n' > _vetted/vetted_test.go; printf 'package vetted\\n' > _vetted/vetted.go\nsed -e '/^internal$/d' -e '/^internal\\//d' -e '/\\/internal$/d' -e '/\\/internal\\//d' -e 's/.*/import _ \"&\"/' \"$HOME/loadable\" >> _vetted/vetted.go\nbare=${tags#-tags=}; if [ -n \"$bare\" ]; then set -- -tags \"$bare\"; else set --; fi\ngo vet -trimpath \"$@\" ./_vetted || [ $? -eq 1 ]\ngo test -c -trimpath \"$@\" -o \"$HOME/vetted-tests/\" ./_vetted || [ $? -eq 1 ]\nrm -rf _vetted \"$HOME/vetted-tests\"\nfi\n"
-	inWorkspace          = "date +%s > \"$cache/trim.txt\"\nlisted=$HOME/built-with-workspace\n"
-	alikeWhicheverRun    = compiledApart + madeAlike
-	vettedAlike          = compiledApart + vetted + madeAlike
-	workspaceAlike       = compiling + inWorkspace + compiled + madeAlike
-	workspaceVettedAlike = compiling + inWorkspace + compiled + vetted + madeAlike
+	compiling         = "set -e\ncache=$HOME/.cache/go-build\nmkdir -p \"$cache\"; export GOCACHE=\"$cache\"\ntouch -t 200001020000 \"$HOME/given\"\ntags=$1; shift\n"
+	fromOutside       = "cd \"$HOME/built-with\"\nlisted=packages\n"
+	compiled          = "if [ -s \"$listed\" ]; then xargs sh -c '\"$@\" || [ $? -eq 1 ]' \"$0\" go list -e \"$tags\" -f '{{if not .Incomplete}}{{.ImportPath}}{{end}}' < \"$listed\" > \"$HOME/loadable\"; fi\nif [ -s \"$listed\" ]; then xargs sh -c '\"$@\" || [ $? -eq 1 ]' \"$0\" \"$@\" < \"$HOME/loadable\"; fi\n"
+	compiledApart     = compiling + fromOutside + compiled
+	madeAlike         = "rm -f \"$HOME/loadable\"\nfind \"$cache\" -type f -name '*-a' -newer \"$HOME/given\" -exec sed -i.was 's/.\\{20\\}$/                   0/' {} +\nfind \"$cache\" -type f -name '*-a.was' -exec rm -f {} +\nrm -f \"$cache/trim.txt\" \"$HOME/given\"\nunread=$(find \"$cache\" -type f -name '*-a' -exec sh -c 'grep -L -x \"$0\" \"$@\" || [ $? -eq 1 ]' 'v1 [0-9a-f]\\{64\\} [0-9a-f]\\{64\\} [ 0-9]\\{20\\}                    0' {} +)\nif [ -n \"$unread\" ]; then echo \"$0: an entry of the go command's build cache is not as it is known to write one, so none is left: $unread\" >&2; rm -rf \"$cache\"; mkdir \"$cache\"; fi\n"
+	vetted            = "if [ -s \"$HOME/loadable\" ]; then\nv=$HOME/vetted; rm -rf \"$v\"; mkdir \"$v\"\ncp go.mod \"$v/go.mod\"\nif [ -f go.sum ]; then cp go.sum \"$v/go.sum\"; fi\nprintf 'package vetted\\n' > \"$v/vetted_test.go\"; printf 'package vetted\\n' > \"$v/vetted.go\"\nsed -e '/^internal$/d' -e '/^internal\\//d' -e '/\\/internal$/d' -e '/\\/internal\\//d' -e 's/.*/import _ \"&\"/' \"$HOME/loadable\" >> \"$v/vetted.go\"\nbare=${tags#-tags=}; if [ -n \"$bare\" ]; then set -- -tags \"$bare\"; else set --; fi\ncd \"$v\"\ngo vet -trimpath \"$@\" . || [ $? -eq 1 ]\ngo test -c -trimpath \"$@\" -o \"$HOME/vetted-tests/\" . || [ $? -eq 1 ]\ncd \"$HOME\"; rm -rf \"$v\" \"$HOME/vetted-tests\"\nfi\n"
+	inWorkspace       = "date +%s > \"$cache/trim.txt\"\nlisted=$HOME/built-with-workspace\n"
+	alikeWhicheverRun = compiledApart + madeAlike
+	vettedAlike       = compiledApart + vetted + madeAlike
+	workspaceAlike    = compiling + inWorkspace + compiled + madeAlike
 )
 
 // arrangingNothing is the fixture of a plugin that arranges nothing:
