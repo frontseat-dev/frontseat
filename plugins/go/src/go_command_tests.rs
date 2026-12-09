@@ -1291,10 +1291,9 @@ fn elsewhere(written: &Written) -> std::path::PathBuf {
     for whole in ["pkg", "lib", "VERSION", "go.env"] {
         std::os::unix::fs::symlink(real.join(whole), there.join(whole)).unwrap();
     }
-    let touched = std::fs::File::options()
-        .write(true)
-        .open(there.join("src/net/url/url.go"))
-        .unwrap();
+    // Its owner may date a file it cannot write, as the library's
+    // files are where the go command is installed read-only.
+    let touched = std::fs::File::open(there.join("src/net/url/url.go")).unwrap();
     let then = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
     touched.set_modified(then).unwrap();
     there
