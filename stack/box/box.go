@@ -15,17 +15,17 @@
 package box
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -58,6 +58,10 @@ type Build struct {
 	Plugins map[string][]byte
 	// Log is where the build says what it does; nil says nothing.
 	Log io.Writer
+
+	// tools is how it runs the go command and the container runtime's;
+	// unset, the programs themselves.
+	tools tools
 }
 
 // Repository is the name every box image is tagged in.
@@ -97,11 +101,10 @@ func (b Build) Run(ctx context.Context) (string, error) {
 		return "", err
 	}
 
-	for _, binary := range []string{"frontseat-box", "frontseat", "frontseat-runner", "frontseat-server", "frontseat-stack", "frontseat-confine"} {
-		say("building %s for linux/%s", binary, goarch)
-		if err := linux(ctx, b.Root, binary, goarch, filepath.Join(laid, binary)); err != nil {
-			return "", err
-		}
+	held := slices.Sorted(maps.Keys(programs))
+	say("building %s for linux/%s", strings.Join(held, ", "), goarch)
+	if err := linux(ctx, b.tools, b.Root, goarch, laid, held...); err != nil {
+		return "", err
 	}
 	for _, name := range names {
 		if err := os.WriteFile(filepath.Join(laid, "plugins", name+".wasm"), b.Plugins[name], 0o644); err != nil {
@@ -118,8 +121,9 @@ func (b Build) Run(ctx context.Context) (string, error) {
 	}
 	// A build that reaches for nothing over the network: the sandbox
 	// image is on this machine already, and all else is in the context.
-	say("docker build %s on %s", Repository, sandbox)
 	return image{
+		on:         sandbox,
+		tools:      b.tools,
 		repository: Repository,
 		what:       "the box image",
 		dockerfile: filepath.Join(b.Root, "stack", "box.Dockerfile"),
@@ -136,8 +140,9 @@ func (b Build) Run(ctx context.Context) (string, error) {
 // holds.
 type image struct {
 	// repository is the name it is tagged in, what is what it is called
-	// where it fails, and dockerfile what it is built by.
-	repository, what, dockerfile string
+	// where it fails, dockerfile what it is built by, and on the image
+	// it is built on, as a person is told it.
+	repository, what, dockerfile, on string
 	// laid is its context, laid out, and dir a directory of the build's
 	// own, beside it, where the runtime writes the image's id.
 	laid, dir string
@@ -149,9 +154,19 @@ type image struct {
 	// does not answer is reported, not waited on.
 	within time.Duration
 	say    func(format string, args ...any)
+	tools  tools
 }
 
-// build builds the image and returns its tag of its content.
+// MadeOf is the label an image of this repository says what it was made
+// of by: a digest of its context, the file it is built by and how the
+// runtime was told to build it, its build arguments among it, which,
+// each base being named by its digest, are all that an image is made of.
+const MadeOf = "frontseat.dev/made-of"
+
+// build returns the image's tag of its content, once that and the other
+// tag, where one is given, are on it. An image the runtime holds that
+// says it was made of the same (MadeOf) is the image, and nothing is
+// built; otherwise it is built, saying what it is made of.
 func (i image) build(ctx context.Context) (string, error) {
 	deadline, cancel := context.WithTimeout(ctx, i.within)
 	defer cancel()
@@ -182,6 +197,26 @@ func (i image) build(ctx context.Context) (string, error) {
 		return "", err
 	}
 	i.laid = named
+	// How the runtime is told to build it, whichever build it is.
+	told := []string{"build",
+		"--pull=false",
+		// No account of the build is attached: it would say when, and
+		// make each build an image of its own.
+		"--provenance=false",
+	}
+	for _, argument := range i.arguments {
+		told = append(told, "--build-arg", argument)
+	}
+	moment := "SOURCE_DATE_EPOCH=" + strconv.FormatInt(built.Unix(), 10)
+	of, err := i.madeOf(slices.Concat(told, []string{moment}))
+	if err != nil {
+		return "", err
+	}
+	if tag, there := i.there(deadline, of); there {
+		i.say("%s is there already, made of the same: %s", i.what, tag)
+		return tag, nil
+	}
+	i.say("docker build %s on %s", i.repository, i.on)
 	// The build is known by the id the runtime writes of it, and is
 	// tagged by its content from that: a tag another build may give too
 	// could be moved between this one's end and its reading the tag. It
@@ -189,32 +224,26 @@ func (i image) build(ctx context.Context) (string, error) {
 	// then, and which is taken off after.
 	made := filepath.Join(i.dir, "image")
 	building := fmt.Sprintf("%s:building-%d-%d", i.repository, os.Getpid(), time.Now().UnixNano())
-	arguments := []string{"build",
-		"--pull=false",
-		// No account of the build is attached: it would say when, and
-		// make each build an image of its own.
-		"--provenance=false",
+	arguments := append(told,
 		"--file", i.dockerfile,
 		"--iidfile", made,
 		"--tag", building,
-	}
-	for _, argument := range i.arguments {
-		arguments = append(arguments, "--build-arg", argument)
-	}
+		"--label", MadeOf+"="+of,
+	)
 	// The context is what was laid out, and the id is written beside it,
 	// in nothing the image holds.
 	command := exec.CommandContext(deadline, "docker", append(arguments, i.laid)...)
-	command.Env = append(os.Environ(), "SOURCE_DATE_EPOCH="+strconv.FormatInt(built.Unix(), 10))
-	if out, err := command.CombinedOutput(); err != nil {
+	command.Env = append(os.Environ(), moment)
+	if _, err := i.tools.run(command); err != nil {
 		if deadline.Err() != nil {
-			return "", fmt.Errorf("building %s: the container runtime did not finish within %s\n%s", i.what, i.within, out)
+			return "", fmt.Errorf("building %s: the container runtime did not finish within %s: %w", i.what, i.within, err)
 		}
-		return "", fmt.Errorf("building %s: %w\n%s", i.what, err, out)
+		return "", fmt.Errorf("building %s: %w", i.what, err)
 	}
 	// The name it was built under is this build's own, and goes with it;
 	// the image keeps the tags given it below.
 	defer func() {
-		_ = exec.CommandContext(context.WithoutCancel(ctx), "docker", "image", "rm", building).Run()
+		_, _ = i.tools.run(exec.CommandContext(context.WithoutCancel(ctx), "docker", "image", "rm", building))
 	}()
 	read, err := os.ReadFile(made)
 	if err != nil {
@@ -224,16 +253,62 @@ func (i image) build(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if err := i.tagged(deadline, building, tag); err != nil {
+		return "", err
+	}
+	i.say("tagged %s", tag)
+	return tag, nil
+}
+
+// tagged gives an image, by a name or an id it has, its tag of its
+// content and the other tag, where one is given.
+func (i image) tagged(ctx context.Context, held, tag string) error {
 	for _, name := range []string{tag, i.also} {
 		if name == "" {
 			continue
 		}
-		if out, err := exec.CommandContext(deadline, "docker", "tag", building, name).CombinedOutput(); err != nil {
-			return "", fmt.Errorf("tagging %s %s: %w\n%s", i.what, name, err, out)
+		if _, err := i.tools.run(exec.CommandContext(ctx, "docker", "tag", held, name)); err != nil {
+			return fmt.Errorf("tagging %s %s: %w", i.what, name, err)
 		}
 	}
-	i.say("tagged %s", tag)
-	return tag, nil
+	return nil
+}
+
+// madeOf is what the image is made of, as MadeOf says it: a digest of
+// its context's name, which is one of what the context holds, of the
+// file it is built by and of what the runtime is told of every build of
+// it.
+func (i image) madeOf(told []string) (string, error) {
+	dockerfile, err := os.ReadFile(i.dockerfile)
+	if err != nil {
+		return "", err
+	}
+	digest := sha256.New()
+	fmt.Fprintf(digest, "%s\n%d\n%s\n%q\n", filepath.Base(i.laid), len(dockerfile), dockerfile, told)
+	return hex.EncodeToString(digest.Sum(nil)), nil
+}
+
+// there is the tag of an image the runtime holds that says it was made
+// of the same, once its tags are on it, and whether there is one. The
+// runtime is asked for the images that say so, by their ids, and the
+// first that takes its tags is the image: each is what this build would
+// make. Where the runtime cannot be asked, holds none or none takes its
+// tags, as one removed meanwhile, there is none, and the image is built.
+func (i image) there(ctx context.Context, of string) (string, bool) {
+	listed, err := i.tools.run(exec.CommandContext(ctx, "docker", "image", "ls", "--no-trunc", "--filter", "label="+MadeOf+"="+of, "--format", "{{.ID}}"))
+	if err != nil {
+		return "", false
+	}
+	for _, id := range slices.Compact(slices.Sorted(slices.Values(strings.Fields(string(listed))))) {
+		tag, err := tagOf(i.repository, id)
+		if err != nil {
+			continue
+		}
+		if i.tagged(ctx, id, tag) == nil {
+			return tag, true
+		}
+	}
+	return "", false
 }
 
 // byContent is the name, beside laid, of a context that holds what laid
@@ -343,21 +418,34 @@ var programs = map[string]string{
 	"frontseat-confine": "cmd/frontseat-confine",
 }
 
-// linux builds a program of this repository, by its command's name, for
-// Linux on an architecture: static, as everything the box holds is.
-func linux(ctx context.Context, root, binary, goarch, out string) error {
-	program, known := programs[binary]
-	if !known {
-		return fmt.Errorf("%s is no program the box holds", binary)
+// linux builds programs of this repository, by their commands' names,
+// for Linux on an architecture, each into a directory under its name:
+// static, as everything the box holds is. The go command is asked once
+// for them all, and builds them beside each other.
+func linux(ctx context.Context, tools tools, root, goarch, into string, binaries ...string) error {
+	// Without the checkout's path in it, nor its commit and whether it
+	// holds changes, which the go command would stamp into each: two
+	// checkouts of one source build one box, and a commit that changes
+	// none of a program's source builds the program it was. Without the
+	// symbol table and debugging information either, a third of each
+	// program: a panic still names its functions.
+	compile := exec.CommandContext(ctx, "go", "build", "-trimpath", "-buildvcs=false", "-ldflags=-s -w", "-o", into+string(filepath.Separator))
+	for _, binary := range binaries {
+		program, known := programs[binary]
+		if !known {
+			return fmt.Errorf("%s is no program the box holds", binary)
+		}
+		// The go command names what it builds into a directory by the
+		// last element of its package: its command's name.
+		if path.Base(program) != binary {
+			return fmt.Errorf("%s is built of %s, which the go command names otherwise", binary, program)
+		}
+		compile.Args = append(compile.Args, "./"+program)
 	}
-	// Without the checkout's path in it: two checkouts of one source
-	// build one box. Without the symbol table and debugging information
-	// either, a third of each program: a panic still names its functions.
-	compile := exec.CommandContext(ctx, "go", "build", "-trimpath", "-ldflags=-s -w", "-o", out, "./"+program)
 	compile.Dir = root
 	compile.Env = append(os.Environ(), "GOOS=linux", "GOARCH="+goarch, "CGO_ENABLED=0")
-	if output, err := compile.CombinedOutput(); err != nil {
-		return fmt.Errorf("building %s for linux/%s: %w\n%s", binary, goarch, err, output)
+	if _, err := tools.run(compile); err != nil {
+		return fmt.Errorf("building %s for linux/%s: %w", strings.Join(binaries, ", "), goarch, err)
 	}
 	return nil
 }
@@ -380,7 +468,7 @@ func InstallConfiner(ctx context.Context, root string) (string, error) {
 	}
 	// The directory is this call's own, made just above.
 	defer os.RemoveAll(dir)
-	if err := linux(ctx, root, "frontseat-confine", goarch, filepath.Join(dir, "frontseat-confine")); err != nil {
+	if err := linux(ctx, tools{}, root, goarch, dir, "frontseat-confine"); err != nil {
 		return "", err
 	}
 	// Into a place of the container's that is this call's own, named by
@@ -415,10 +503,18 @@ func Give(ctx context.Context, image string) error {
 // GiveTo hands an image to the Podman of a container of the stack's
 // image, as Give does to the stack's own: a test's stack beside it.
 func GiveTo(ctx context.Context, container, image string) error {
+	return give(ctx, tools{}, container, image)
+}
+
+// give hands an image to a container's Podman, unless that Podman holds
+// it already: an image is named by its digest, and one Podman holds
+// under the image's name and by that digest is the image.
+func give(ctx context.Context, tools tools, container, image string) error {
 	// The stack's Podman answers once the container has laid out what is
 	// frontseat's, which a container just started has yet to do.
 	answered, err := poll.Tries(ctx, 120, time.Second, func() bool {
-		return local.Podman(ctx, container, "info", "--format", "{{.Host.Arch}}").Run() == nil
+		_, err := tools.run(local.Podman(ctx, container, "info", "--format", "{{.Host.Arch}}"))
+		return err == nil
 	})
 	if err != nil {
 		return err
@@ -426,26 +522,37 @@ func GiveTo(ctx context.Context, container, image string) error {
 	if !answered {
 		return fmt.Errorf("the stack's Podman did not answer in two minutes: docker logs %s", container)
 	}
-	save := exec.CommandContext(ctx, "docker", "save", image)
-	load := local.Podman(ctx, container, "load", "-q")
-	piped, err := save.StdoutPipe()
-	if err != nil {
-		return err
+	if held(ctx, tools, container, image) {
+		return nil
 	}
-	load.Stdin = piped
-	// Each says what went wrong into its own buffer: the two run at once.
-	var saving, loading bytes.Buffer
-	save.Stderr, load.Stderr = &saving, &loading
-	if err := save.Start(); err != nil {
-		return err
-	}
-	loaded := load.Run()
-	// What load did not read is read by no one: save is told so, rather
-	// than writing on into a pipe no one empties.
-	_ = piped.Close()
-	saved := save.Wait()
-	if err := errors.Join(saved, loaded); err != nil {
-		return fmt.Errorf("handing %s to the stack's Podman: %w: %s", image, err, strings.TrimSpace(saving.String()+" "+loading.String()))
+	if err := tools.pipe(exec.CommandContext(ctx, "docker", "save", image), local.Podman(ctx, container, "load", "-q")); err != nil {
+		return fmt.Errorf("handing %s to the stack's Podman: %w", image, err)
 	}
 	return nil
+}
+
+// held reports whether a container's Podman holds an image the runtime
+// holds: under its name, and by the digest the runtime names it by, its
+// id, which Podman says as the image's id or as its digest, as the
+// runtime keeps images by the one or the other. Where either cannot be
+// asked, or says otherwise, it is not known to hold it.
+func held(ctx context.Context, tools tools, container, image string) bool {
+	id, err := tools.run(exec.CommandContext(ctx, "docker", "image", "inspect", "--format", "{{.Id}}", image))
+	if err != nil {
+		return false
+	}
+	digest, is := strings.CutPrefix(strings.TrimSpace(string(id)), "sha256:")
+	if !is || digest == "" {
+		return false
+	}
+	said, err := tools.run(local.Podman(ctx, container, "image", "inspect", "--format", "{{.Id}} {{.Digest}}", image))
+	if err != nil {
+		return false
+	}
+	for _, each := range strings.Fields(string(said)) {
+		if strings.TrimPrefix(each, "sha256:") == digest {
+			return true
+		}
+	}
+	return false
 }
