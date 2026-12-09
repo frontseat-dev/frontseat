@@ -276,13 +276,21 @@ func (g *Grid) described(ctx context.Context, action exec.Action) (made descript
 	return made, nil
 }
 
-// Execute implements exec.Executor.
+// Execute implements exec.Executor. An action a file of which the run
+// wrote once it was made ready is made ready again (exec.ErrRewritten):
+// once for each such write at most, since one made ready again as the
+// action it was before is not asked for again.
 func (g *Grid) Execute(ctx context.Context, action exec.Action) (exec.Result, error) {
-	made, err := g.Prepare(ctx, action)
-	if err != nil {
-		return exec.Result{}, err
+	for before := ""; ; {
+		made, err := g.Prepare(ctx, action)
+		if err != nil {
+			return exec.Result{}, err
+		}
+		if result, err := made.Execute(ctx); !errors.Is(err, exec.ErrRewritten) || made.Key == before {
+			return result, err
+		}
+		before = made.Key
 	}
-	return made.Execute(ctx)
 }
 
 // execute has an action answered, as it was made ready (Prepare).
@@ -309,9 +317,16 @@ func (g *Grid) execute(ctx context.Context, action exec.Action, made description
 				if blob.Path == "" {
 					continue
 				}
-				if _, _, _, changed := action.Files.File(blob.Path); changed != nil {
+				hash, size, _, changed := action.Files.File(blob.Path)
+				if changed != nil {
 					err = changed
 					break
+				}
+				// The run's files hold it to other content than it was
+				// described with: the run wrote it since, and the action
+				// is another now (exec.ErrRewritten).
+				if hash != blob.Digest.Hash || size != blob.Digest.Size {
+					return exec.Result{}, fmt.Errorf("reapi: %s: %w", action.Label, exec.ErrRewritten)
 				}
 			}
 		}

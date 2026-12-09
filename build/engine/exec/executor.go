@@ -69,6 +69,14 @@ func (c *Clash) Error() string { return "two different things at " + c.Path }
 // ErrNotKept is content a store does not hold.
 var ErrNotKept = errors.New("the grid keeps nothing under that digest")
 
+// ErrRewritten is an action that could not be sent as it was made ready
+// (Preparing), because the run itself has written one of its files
+// since: the files it is sent by (Action.Files) hold the file to other
+// content now. It is made ready again, as what the file holds now, and
+// asked for as that. A file anything else wrote is no such thing: its
+// action fails, by the file's name.
+var ErrRewritten = errors.New("the run has written a file of the action since the action was made ready")
+
 // ErrUnobserved is an observed action the grid ran and kept no record of
 // what it touched that can be read: the grid's failure, never the
 // action's author's.
