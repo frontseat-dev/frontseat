@@ -1451,7 +1451,7 @@ func weaker(command string, read gatecommand.Command, needs stack) []string {
 func TestValidationTasksCoverEveryModule(t *testing.T) {
 	t.Parallel()
 	root := repositoryRoot(t)
-	for task, verbs := range map[string][]string{"check": {"vet", "test", "fmt", "budget"}, "test": {"test"}, "test:all": {"test"}} {
+	run := func(task string) []string {
 		cmd := exec.Command("mise", "tasks", "info", task, "--json")
 		cmd.Dir = root
 		raw, err := cmd.Output()
@@ -1466,16 +1466,158 @@ func TestValidationTasksCoverEveryModule(t *testing.T) {
 		if err = json.Unmarshal(raw, &config); err != nil {
 			t.Fatal(err)
 		}
+		return config.Run
+	}
+	for task, verbs := range map[string][]string{"check": {"vet", "test", "fmt", "budget"}, "test": {"test"}, "test:all": {"test"}} {
+		steps := taskSteps(run(task), run)
+		commands := make([]string, len(steps))
+		for i, each := range steps {
+			commands[i] = each.command
+		}
 		for _, verb := range verbs {
-			if missing := uncovered(config.Run, verb, stack(task != "check")); len(missing) > 0 {
+			if missing := uncovered(commands, verb, stack(task != "check")); len(missing) > 0 {
 				t.Errorf("mise %s does not run gate %s over %s", task, verb, strings.Join(missing, "; "))
 			}
 		}
+		for _, command := range besideABudget(steps) {
+			t.Errorf("mise %s holds a budget beside another branch: %s", task, command)
+		}
 		// test:all runs every spec, choosing none by its key.
-		for _, command := range config.Run {
+		for _, command := range commands {
 			if read, ok := asked(command); ok && read.Verb == "chosen" && task != "test" {
 				t.Errorf("mise %s chooses specs by their keys: %s", task, command)
 			}
+		}
+	}
+}
+
+// step is a command a task runs, and whether it runs beside another
+// branch of the task: within a task named, with others, by one step
+// that runs tasks with mise.
+type step struct {
+	command string
+	beside  bool
+}
+
+// taskSteps is what a task's run runs, in order: each step that runs
+// tasks with mise (ranTasks) in place of the steps of the tasks it
+// names (run says a task's run, as mise reads it), beside each other
+// where it names more than one.
+func taskSteps(commands []string, run func(task string) []string) []step {
+	var out []step
+	for _, command := range commands {
+		named, runs := ranTasks(command)
+		if !runs {
+			out = append(out, step{command: command})
+			continue
+		}
+		for _, task := range named {
+			for _, each := range taskSteps(run(task), run) {
+				out = append(out, step{command: each.command, beside: each.beside || len(named) > 1})
+			}
+		}
+	}
+	return out
+}
+
+// ranTasks reads a step that runs tasks with mise (mise run A ::: B …),
+// and returns the tasks it names. It is told only that every task runs
+// to its end whatever another does (--continue-on-error), and how many
+// run at once (--jobs); a step told anything else, or that gives a task
+// arguments, is read as no step that runs tasks, so that nothing a gate
+// is asked for is hidden in it: it covers no module.
+func ranTasks(command string) ([]string, bool) {
+	fields := strings.Fields(command)
+	if len(fields) < 3 || fields[0] != "mise" || fields[1] != "run" {
+		return nil, false
+	}
+	rest := fields[2:]
+	for len(rest) > 0 && strings.HasPrefix(rest[0], "-") {
+		switch {
+		case rest[0] == "--continue-on-error" || rest[0] == "-c" || strings.HasPrefix(rest[0], "--jobs="):
+			rest = rest[1:]
+		case (rest[0] == "--jobs" || rest[0] == "-j") && len(rest) > 1:
+			rest = rest[2:]
+		default:
+			return nil, false
+		}
+	}
+	var named []string
+	for i, field := range rest {
+		if i%2 == 1 {
+			if field != ":::" {
+				return nil, false
+			}
+			continue
+		}
+		if field == ":::" || strings.HasPrefix(field, "-") {
+			return nil, false
+		}
+		named = append(named, field)
+	}
+	if len(named) == 0 || len(rest)%2 == 0 {
+		return nil, false
+	}
+	return named, true
+}
+
+// besideABudget is each command that holds a budget (gate budget)
+// beside another branch of its task: a budget's time is held only with
+// nothing beside it (testsupport/testbudget).
+func besideABudget(steps []step) []string {
+	var out []string
+	for _, each := range steps {
+		if read, ok := asked(each.command); ok && read.Verb == "budget" && each.beside {
+			out = append(out, each.command)
+		}
+	}
+	return out
+}
+
+// A step that runs tasks with mise is read as their steps, so a gate
+// asked for in one of them covers what it runs; one told what could
+// leave a task unrun covers nothing, and a budget held in a branch
+// beside another is found, where one held after the branches is not.
+func TestATaskThatRunsTasksBesideEachOtherIsReadAsTheirSteps(t *testing.T) {
+	t.Parallel()
+	tasks := map[string][]string{
+		"go":     {gate + "vet", gate + "test -no-stack -- -count=1 -race"},
+		"static": {gate + "fmt"},
+		"budget": {gate + "budget"},
+	}
+	run := func(task string) []string { return tasks[task] }
+	commands := func(steps []step) []string {
+		var out []string
+		for _, each := range steps {
+			out = append(out, each.command)
+		}
+		return out
+	}
+	beside := taskSteps([]string{"mise run --continue-on-error --jobs 3 go ::: static", gate + "budget"}, run)
+	for _, verb := range []string{"vet", "test", "fmt", "budget"} {
+		if missing := uncovered(commands(beside), verb, noStack); len(missing) > 0 {
+			t.Errorf("gate %s run in a task beside another left out %v", verb, missing)
+		}
+	}
+	if got := besideABudget(beside); len(got) != 0 {
+		t.Errorf("a budget held after the branches is found beside one: %v", got)
+	}
+	if got := besideABudget(taskSteps([]string{"mise run -c -j 2 go ::: budget"}, run)); !slices.Equal(got, []string{gate + "budget"}) {
+		t.Errorf("a budget held beside another branch is found as %v", got)
+	}
+	if got := besideABudget(taskSteps([]string{"mise run budget"}, run)); len(got) != 0 {
+		t.Errorf("a budget held in a task alone is found beside another: %v", got)
+	}
+	for _, command := range []string{
+		"mise run --force go ::: static",
+		"mise run go static",
+		"mise run go ::: static :::",
+		"mise run go ::: --jobs 2",
+		"mise run",
+		"mise go",
+	} {
+		if missing := uncovered(commands(taskSteps([]string{command}, run)), "vet", noStack); !slices.Equal(missing, []string{"every module"}) {
+			t.Errorf("%q: gate vet left out %v, want every module", command, missing)
 		}
 	}
 }
