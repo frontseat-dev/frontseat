@@ -105,7 +105,9 @@ else needs the local stack: one container of your container runtime,
 given what nested containers need and nothing of your machine. `mise
 start` builds Frontseat and starts the stack, which runs what was built,
 and `mise run test` runs against it every package whose tests can ask
-for it (`mise run check` runs the rest, and those too, with no stack):
+for it, but the build specs that passed before with the same key
+(`mise run test:all` runs those too; `mise run check` runs the rest,
+and those too, with no stack):
 
 ```sh
 mise start

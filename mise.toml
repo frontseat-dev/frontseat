@@ -225,7 +225,7 @@ description = "Fail where Frontseat is clearly slower than Bazel on the local gr
 run = "go run ./specs/cmd/gate go-test -count=1 -timeout 120m -run TestPerf -v ./specs/compare/ -args -perf"
 
 [tasks.test]
-description = "Every test that can ask for the local stack, against it: start it first (mise start); mise run check runs the rest"
+description = "Every test that can ask for the local stack, against it, but the build specs whose key has a recorded pass: start it first (mise start); mise run check runs the rest"
 # The build specs take tens of minutes, the self-build among them the
 # most; their deadline leaves room for all of it.
 #
@@ -262,6 +262,18 @@ run = [
   # What the comparisons leave behind: their fixture's sandbox is seen gone
   # at the real gateway. Asked for by a flag, as the comparisons are, so
   # that `check`, which runs the same package, makes no sandbox.
+  "go run ./specs/cmd/gate go-test -count=1 -race -v -timeout 20m -run '^TestFrontseatComparison' ./specs/compare/ -args -cleanup",
+  # A build spec runs where what it is given changed since it last passed
+  # (gate chosen, specs/cmd/gate/chosen.go): its program, the plugins,
+  # the stack, these flags and what it reads of the repository. test:all
+  # runs every one.
+  "go run ./specs/cmd/gate chosen -only specs/build -- -count=1 -race -v -parallel 12 -timeout 45m",
+]
+
+[tasks."test:all"]
+description = "Every test that can ask for the local stack, against it, every build spec among them: for nightly and before a release"
+run = [
+  "go run ./specs/cmd/gate test -needs-stack -except specs/build -- -count=1 -race -v -timeout 45m",
   "go run ./specs/cmd/gate go-test -count=1 -race -v -timeout 20m -run '^TestFrontseatComparison' ./specs/compare/ -args -cleanup",
   "go run ./specs/cmd/gate test -only specs/build -- -count=1 -race -v -parallel 12 -timeout 45m",
 ]

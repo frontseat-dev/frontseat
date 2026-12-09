@@ -28,13 +28,14 @@ func TestAGateCommandIsReadAsTheGateReadsIt(t *testing.T) {
 		{[]string{"test", "--needs-stack", "-except", "specs/build", "--", "-race"}, gatecommand.Command{Verb: "test", NeedsStack: true, Except: []string{"specs/build"}, Go: []string{"-race"}}},
 		{[]string{"vet"}, gatecommand.Command{Verb: "vet"}},
 		{[]string{"generated"}, gatecommand.Command{Verb: "generated"}},
+		{[]string{"chosen", "-only", "specs/build/", "--", "-race"}, gatecommand.Command{Verb: "chosen", Only: []string{"specs/build"}, Go: []string{"-race"}}},
 	} {
 		got, err := gatecommand.Parse(each.arguments)
 		if err != nil || got.Verb != each.want.Verb || got.NoStack != each.want.NoStack || got.NeedsStack != each.want.NeedsStack || got.Modules != each.want.Modules || !slices.Equal(got.Except, each.want.Except) || !slices.Equal(got.Only, each.want.Only) || !slices.Equal(got.Go, each.want.Go) {
 			t.Errorf("%q: read %+v (%v), want %+v", each.arguments, got, err, each.want)
 		}
 	}
-	for _, refused := range [][]string{nil, {"tests"}, {"vet", "./..."}, {"generated", "api"}, {"test", "-count=1"}, {"test", "-except", "a", "-only", "b"}, {"test", "-no-stack=maybe"}, {"test", "-no-stack", "-needs-stack"}, {"go-test", "-modules"}, {"go-test", "-modules="}, {"test", "-modules="}} {
+	for _, refused := range [][]string{nil, {"tests"}, {"vet", "./..."}, {"generated", "api"}, {"test", "-count=1"}, {"test", "-except", "a", "-only", "b"}, {"test", "-no-stack=maybe"}, {"test", "-no-stack", "-needs-stack"}, {"go-test", "-modules"}, {"go-test", "-modules="}, {"test", "-modules="}, {"chosen"}, {"chosen", "-no-stack", "-only", "a"}, {"chosen", "-except", "a"}} {
 		if got, err := gatecommand.Parse(refused); err == nil {
 			t.Errorf("%q was read as %+v", refused, got)
 		}

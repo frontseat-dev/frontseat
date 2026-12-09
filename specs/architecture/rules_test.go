@@ -1354,7 +1354,9 @@ const (
 // program, or run weaker than it must: "every module" where no command
 // runs the verb over all of them; each directory one command leaves to
 // another (-except DIR) that no later command runs whole (-only DIR, by
-// the same reading of what is beneath it); and, for test, a command that
+// the same reading of what is beneath it, of test, or of chosen, which
+// runs every spec of it whose key has no recorded pass); and, for test,
+// a command that
 // weaker refuses. A gate that leaves nothing out covers every module,
 // which the gate program's own tests hold
 // (TestEveryModuleTheWorkspaceUsesIsGated).
@@ -1374,7 +1376,7 @@ func uncovered(commands []string, verb string, needs stack) []string {
 		for _, dir := range read.Except {
 			ran := false
 			for _, later := range commands[i+1:] {
-				if then, ok := asked(later); ok && then.Verb == "test" && slices.Contains(then.Only, dir) {
+				if then, ok := asked(later); ok && (then.Verb == "test" || then.Verb == "chosen") && slices.Contains(then.Only, dir) {
 					ran = true
 					missing = append(missing, weaker(later, then, needs)...)
 				}
@@ -1449,7 +1451,7 @@ func weaker(command string, read gatecommand.Command, needs stack) []string {
 func TestValidationTasksCoverEveryModule(t *testing.T) {
 	t.Parallel()
 	root := repositoryRoot(t)
-	for task, verbs := range map[string][]string{"check": {"vet", "test", "fmt", "budget"}, "test": {"test"}} {
+	for task, verbs := range map[string][]string{"check": {"vet", "test", "fmt", "budget"}, "test": {"test"}, "test:all": {"test"}} {
 		cmd := exec.Command("mise", "tasks", "info", task, "--json")
 		cmd.Dir = root
 		raw, err := cmd.Output()
@@ -1465,8 +1467,14 @@ func TestValidationTasksCoverEveryModule(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, verb := range verbs {
-			if missing := uncovered(config.Run, verb, stack(task == "test")); len(missing) > 0 {
+			if missing := uncovered(config.Run, verb, stack(task != "check")); len(missing) > 0 {
 				t.Errorf("mise %s does not run gate %s over %s", task, verb, strings.Join(missing, "; "))
+			}
+		}
+		// test:all runs every spec, choosing none by its key.
+		for _, command := range config.Run {
+			if read, ok := asked(command); ok && read.Verb == "chosen" && task != "test" {
+				t.Errorf("mise %s chooses specs by their keys: %s", task, command)
 			}
 		}
 	}
@@ -1497,6 +1505,12 @@ func TestMissingValidationModuleIsRefused(t *testing.T) {
 	refused([]string{gate + "test -except=specs/build -- -count=1 -race", gate + "test --only=specs/build -- -count=1 -race"}, "test", needStack, "")
 	refused([]string{gate + "test --except specs/build -- -count=1 -race"}, "test", needStack, "specs/build")
 	refused([]string{except}, "test", needStack, "specs/build")
+	// What one command leaves to another may be chosen by its keys, the
+	// flags held as a test command's are; a chosen command of another
+	// directory runs none of it.
+	refused([]string{except, gate + "chosen -only specs/build -- -count=1 -race -parallel 12"}, "test", needStack, "")
+	refused([]string{except, gate + "chosen -only specs/build -- -race"}, "test", needStack, "-count=1, which runs every test again, in "+gate+"chosen -only specs/build -- -race")
+	refused([]string{except, gate + "chosen -only specs/builds -- -count=1 -race"}, "test", needStack, "specs/build")
 	// A task against the stack may run only the packages whose tests can
 	// ask for it (-needs-stack), what it leaves to a later command still
 	// run whole by one; a task with no stack runs every package, and one
