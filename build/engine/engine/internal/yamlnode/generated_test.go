@@ -221,13 +221,10 @@ func TestEveryFileGeneratedIsWrittenAsTheEditOrRefused(t *testing.T) {
 	if testing.Short() {
 		seeds = 2000
 	}
-	failures := map[string]int{}
-	fail := func(kind string, seed int64, values []string, raw string, out []byte, err error) {
-		failures[kind]++
-		if failures[kind] <= 3 {
-			t.Errorf("%s, seed %d, values %q:\nin:  %q\nout: %q\nerr: %v", kind, seed, values, raw, out, err)
-		}
-	}
+	// The files are generated one after another, since each comment is
+	// numbered after the last, and then tried beside each other, in
+	// shares: every seed's file is what it was, and each is tried.
+	files := make([]generated, 0, seeds)
 	for seed := range seeds {
 		r := rand.New(rand.NewSource(seed))
 		pre, entry, post, crlf := gen(r)
@@ -258,6 +255,38 @@ func TestEveryFileGeneratedIsWrittenAsTheEditOrRefused(t *testing.T) {
 		default:
 			values = []string{"multi\n# h1", "q"}
 		}
+		files = append(files, generated{seed: seed, pre: pre, entry: entry, post: post, raw: raw, values: values})
+	}
+	const shares = 16
+	for share := range shares {
+		from, to := len(files)*share/shares, len(files)*(share+1)/shares
+		t.Run(fmt.Sprintf("seeds %d to %d", from, to-1), func(t *testing.T) {
+			t.Parallel()
+			writtenAsTheEditOrRefused(t, files[from:to])
+		})
+	}
+}
+
+// generated is the file generated of a seed, in the parts it was made
+// of, and the values its entry is set to.
+type generated struct {
+	seed             int64
+	pre, entry, post string
+	raw              string
+	values           []string
+}
+
+// writtenAsTheEditOrRefused holds SetStrings to each file generated.
+func writtenAsTheEditOrRefused(t *testing.T, files []generated) {
+	failures := map[string]int{}
+	fail := func(kind string, seed int64, values []string, raw string, out []byte, err error) {
+		failures[kind]++
+		if failures[kind] <= 3 {
+			t.Errorf("%s, seed %d, values %q:\nin:  %q\nout: %q\nerr: %v", kind, seed, values, raw, out, err)
+		}
+	}
+	for _, file := range files {
+		seed, pre, entry, post, raw, values := file.seed, file.pre, file.entry, file.post, file.raw, file.values
 		before, err := decodeAll([]byte(raw))
 		if err != nil {
 			continue
