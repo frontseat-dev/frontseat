@@ -89,6 +89,7 @@ pub(super) const PROGRAMS: &str = "~/go/bin/";
 /// are asked by.
 pub(super) const COMPILE: &str = kinds::COMPILE;
 const LINT: &str = kinds::LINT;
+use crate::inputs::{BUILT, FORMATTED, TESTED};
 const FORMAT: &str = kinds::FORMAT;
 /// What builds the test programs of a module's packages: a compile, of
 /// the tests, the first of them by this name and each other a piece of
@@ -354,7 +355,11 @@ pub(super) fn actions(
     // this one requires of the workspace, and waits for the ones it
     // requires from outside. It reaches nothing, and is told so, so that
     // a module that was not fetched is said to be missing.
-    let action = |name: &str, arguments: Vec<String>, given: &[&[String]]| {
+    //
+    // What it reads of its own module is a set of its inputs, by name
+    // (`crate::inputs`): a compile reads no test file, which it builds
+    // nothing of, so a change to one is no change to it.
+    let action = |name: &str, arguments: Vec<String>, set: &str, given: &[&[String]]| {
         // Pure Go: with cgo, the go command reaches for whatever C compiler
         // the worker has, which is no input of the action.
         let command = Command::new(arguments)
@@ -370,7 +375,7 @@ pub(super) fn actions(
         // each fetch left: what it reads is what it waits for.
         Action::new(name, command)
             .tool("go")
-            .inputs([Input::set("sources")])
+            .inputs([Input::set(set)])
             .inputs(given.iter().flat_map(|files| named(files)))
             .inputs(fetched.iter().map(Input::output))
             .inputs([Input::dependencies(format!("{REQUIRED}/{{name}}"))])
@@ -393,7 +398,8 @@ pub(super) fn actions(
     if let Some(flag) = &version {
         compiling.insert(compiling.len() - 1, flag.clone());
     }
-    let mut compile = action(COMPILE, compiling, &[embeds]).output(Output::optional(PROGRAMS));
+    let mut compile =
+        action(COMPILE, compiling, BUILT, &[embeds]).output(Output::optional(PROGRAMS));
     // Only the action that links the programs is given the version: the
     // tests and the checks of a module are the same from one release to
     // the next.
@@ -405,18 +411,19 @@ pub(super) fn actions(
     let lint = action(
         LINT,
         over_module(&["go", "vet"], tags),
+        TESTED,
         &[embeds, test_embeds],
     )
     .check();
     // gofmt -l names what it would change and writes nothing: a check.
-    // Its fix, gofmt -w, runs where the checkout is and nowhere else.
-    let format = action(
-        FORMAT,
-        ["gofmt", "-l", "."].map(str::to_string).to_vec(),
-        &[],
-    )
-    .check()
-    .fix(Command::new(["gofmt", "-w", "."]), ["**/*.go"]);
+    // Its fix, gofmt -w, runs where the checkout is and nowhere else. It
+    // reads the module's Go files and resolves nothing they import: it
+    // is given no module, fetched or handed, and waits for none.
+    let format = Action::new(FORMAT, Command::new(["gofmt", "-l", "."]))
+        .tool("go")
+        .inputs([Input::set(FORMATTED)])
+        .check()
+        .fix(Command::new(["gofmt", "-w", "."]), ["**/*.go"]);
     // What the module ships: each of its programs, made for each
     // platform its entity ships for, as the go command makes one for
     // another system, and named for both. Both profiles build these packages.
@@ -440,9 +447,14 @@ pub(super) fn actions(
             } else {
                 format!("./{directory}")
             });
-            let mut package = action(&format!("package/{name}-{os}-{arch}"), arguments, &[embeds])
-                .output(Output::required(file))
-                .package();
+            let mut package = action(
+                &format!("package/{name}-{os}-{arch}"),
+                arguments,
+                BUILT,
+                &[embeds],
+            )
+            .output(Output::required(file))
+            .package();
             if let Some(command) = package.command.as_mut() {
                 command.environment.insert("GOOS".into(), os.clone());
                 command.environment.insert("GOARCH".into(), arch.clone());
@@ -517,7 +529,7 @@ struct Testing<'a> {
 /// test is then run again.
 fn tests(
     testing: &Testing,
-    action: &impl Fn(&str, Vec<String>, &[&[String]]) -> Action,
+    action: &impl Fn(&str, Vec<String>, &str, &[&[String]]) -> Action,
 ) -> Result<Vec<Action>, Error> {
     let Testing {
         root,
@@ -616,7 +628,7 @@ fn tests(
         for each in group {
             arguments.push(each.argument.clone());
         }
-        let mut build = action(&built, arguments, given);
+        let mut build = action(&built, arguments, TESTED, given);
         let mut pieces = Vec::new();
         for (each, name) in group.iter().map(|each| (each.tested, &each.name)) {
             let directory = &each.directory;
@@ -675,7 +687,7 @@ fn tests(
                     }
                     arguments.push(selection);
                 }
-                let mut test = action(&named, arguments, &[]).test();
+                let mut test = action(&named, arguments, TESTED, &[]).test();
                 if let Some(command) = test.command.as_mut() {
                     command.directory = directory.to_string();
                 }
@@ -1291,14 +1303,15 @@ mod tests {
             } else {
                 assert_eq!(outputs, [], "{}", action.name);
             }
-            // mise is told to leave where programs are installed alone.
+            // mise is told to leave where programs are installed alone,
+            // wherever the go command runs: gofmt installs nothing.
             assert_eq!(
                 action
                     .command
                     .as_ref()
                     .and_then(|command| command.environment.get("MISE_GO_SET_GOBIN"))
                     .map(String::as_str),
-                Some("false"),
+                (action.name != "format").then_some("false"),
                 "{}",
                 action.name
             );
