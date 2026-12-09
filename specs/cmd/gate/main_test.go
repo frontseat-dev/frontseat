@@ -234,13 +234,24 @@ func TestAnExportedWordOnTheStackIsNotTheGates(t *testing.T) {
 	t.Setenv(testrequired.Variable, testrequired.NoStack)
 	t.Setenv(probe, "1")
 	if code, printed := quietly(t, func() int {
-		return gate(withModules(t, "go-test", "-count=1", "-run", "^TestTheStackWordAsTheGateGaveIt$", "./specs/cmd/gate/"))
+		return unboxed().gate(withModules(t, "go-test", "-count=1", "-run", "^TestTheStackWordAsTheGateGaveIt$", "./specs/cmd/gate/"))
 	}); code != 0 {
 		t.Fatalf("with %s=%s exported, a gate that needs the stack told its test there was none (exit %d):\n%s", testrequired.Variable, testrequired.NoStack, code, printed)
 	}
 	if code, printed := ofThisPackage(t, none, "TestTheStackWordAsTheGateGaveIt"); code == 0 {
 		t.Fatalf("the control, a test told there is no stack, passed:\n%s", printed)
 	}
+}
+
+// unboxed is a gate that makes the wasm modules ready and runs what it
+// runs as a gate does, and makes no box: it tells the tests it runs
+// what it is given here in a box's place. A test of how a gate reads
+// its command and of what it tells its tests runs it, so that the box,
+// its confiner and the stack's image are made ready by the gate that
+// runs this package, once, and by one test of that
+// (TestAGateAgainstTheStackMakesReadyOnceWhatItsTestsAreGiven).
+func unboxed(told ...string) means {
+	return means{modules: prepared, run: run, box: func(string, string) ([]string, error) { return told, nil }}
 }
 
 // ofThisPackage runs one test of this package as the gate runs a test
@@ -545,12 +556,12 @@ func TestAGateGivenItsModulesBuildsNoneAndTellsTheTestsThose(t *testing.T) {
 	t.Setenv(probe, "1")
 	t.Setenv(wantModules, given)
 	if code, printed := quietly(t, func() int {
-		return gate([]string{"go-test", "-modules", given, "-count=1", "-run", "^TestTheModulesAsTheGateGaveThem$", "./specs/cmd/gate/"})
+		return unboxed().gate([]string{"go-test", "-modules", given, "-count=1", "-run", "^TestTheModulesAsTheGateGaveThem$", "./specs/cmd/gate/"})
 	}); code != 0 {
 		t.Fatalf("given %s, the gate's test was not told it (exit %d):\n%s", given, code, printed)
 	}
 	if code, printed := quietly(t, func() int {
-		return gate([]string{"go-test", "-modules", layout(crates[1:]), "-count=1", "-run", "^TestTheModulesAsTheGateGaveThem$", "./specs/cmd/gate/"})
+		return unboxed().gate([]string{"go-test", "-modules", layout(crates[1:]), "-count=1", "-run", "^TestTheModulesAsTheGateGaveThem$", "./specs/cmd/gate/"})
 	}); code == 0 || !strings.Contains(printed, "holds no wasm module of "+filepath.Base(filepath.Dir(crates[0]))) {
 		t.Fatalf("the control: given the modules of every plugin but one, the gate ran (exit %d):\n%s", code, printed)
 	}
@@ -566,5 +577,102 @@ func TestTheModulesAsTheGateGaveThem(t *testing.T) {
 	}
 	if got, want := os.Getenv(testmodule.Artifacts), os.Getenv(wantModules); got != want {
 		t.Fatalf("told the modules are in %q, want %q", got, want)
+	}
+}
+
+// A gate run by hand tells the tests it runs the box it made ready,
+// whatever box it was itself told of: here one this test names in the
+// place of the making, beside another exported to the gate.
+func TestAGateTellsItsTestsTheBoxItMadeReady(t *testing.T) {
+	runsTheGate(t)
+	const made = "frontseat-box-image:made"
+	t.Setenv(testbox.Variable, "frontseat-box-image:exported")
+	t.Setenv(probe, "1")
+	t.Setenv(wantBox, made)
+	if code, printed := quietly(t, func() int {
+		return unboxed(testbox.Variable + "=" + made).gate(withModules(t, "go-test", "-count=1", "-run", "^TestTheBoxAsTheGateGaveIt$", "./specs/cmd/gate/"))
+	}); code != 0 {
+		t.Fatalf("the gate's test was not told the box the gate made ready (exit %d):\n%s", code, printed)
+	}
+	if code, printed := quietly(t, func() int {
+		return unboxed().gate(withModules(t, "go-test", "-count=1", "-run", "^TestTheBoxAsTheGateGaveIt$", "./specs/cmd/gate/"))
+	}); code == 0 {
+		t.Fatalf("the control, a gate that made no box ready, told its test of one:\n%s", printed)
+	}
+}
+
+// wantBox is the box TestTheBoxAsTheGateGaveIt is to be told, in the
+// run the test above makes.
+const wantBox = "FRONTSEAT_GATE_PROBE_BOX"
+
+func TestTheBoxAsTheGateGaveIt(t *testing.T) {
+	if os.Getenv(probe) == "" {
+		return
+	}
+	if got, want := os.Getenv(testbox.Variable), os.Getenv(wantBox); got != want {
+		t.Fatalf("told the box is %q, want %q", got, want)
+	}
+}
+
+// A gate against the stack makes ready what its tests are given once.
+// The gate that runs this test built the box of this checkout, handed
+// it to the stack, installed its confiner and built the stack's image a
+// moment ago; made ready again here, as a gate does it, with nothing
+// changed, they are the same box, confiner and stack's image, and the
+// runtime is asked to build none. It is the one test that makes them
+// ready: a changed source builds what it reaches, and nothing else,
+// in the box's own tests (stack/box).
+func TestAGateAgainstTheStackMakesReadyOnceWhatItsTestsAreGiven(t *testing.T) {
+	runsTheGate(t)
+	want := []string{testbox.Variable + "=" + testbox.Image(t), testgrid.ConfinerVariable + "=" + testgrid.Confiner(t), testbox.StackVariable + "=" + testbox.StackImage(t)}
+	root, err := testmodule.Root()
+	if err != nil {
+		t.Fatal(err)
+	}
+	modules, err := testmodule.Layout()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var told []string
+	code, printed := quietly(t, func() int {
+		if told, err = boxed(root, testmodule.Artifacts+"="+modules); err != nil {
+			return failed(err)
+		}
+		return 0
+	})
+	if code != 0 || !slices.Equal(told, want) {
+		t.Fatalf("made ready again, a gate tells its tests %q; the gate that runs this test told it %q:\n%s", told, want, printed)
+	}
+	if strings.Contains(printed, "docker build") || !strings.Contains(printed, "is there already") {
+		t.Errorf("with nothing changed, the gate had an image built:\n%s", printed)
+	}
+}
+
+// A budget is held with nothing beside it: the go command is told to
+// build and run one package at a time. The control: the benchmarks,
+// which the go command runs one package at a time of itself, are told
+// nothing of it.
+func TestABudgetIsHeldOnePackageAtATime(t *testing.T) {
+	runsTheGate(t)
+	ran := func(verb string) []string {
+		t.Helper()
+		var arguments []string
+		by := means{
+			modules: func(string, string) (string, error) { return testmodule.Artifacts + "=nowhere", nil },
+			run: func(_ string, _ []string, program string, given ...string) int {
+				arguments = append([]string{program}, given...)
+				return 0
+			},
+		}
+		if code, printed := quietly(t, func() int { return by.gate([]string{verb}) }); code != 0 {
+			t.Fatalf("gate %s: exit %d:\n%s", verb, code, printed)
+		}
+		return arguments
+	}
+	if budget := ran("budget"); len(budget) < 3 || budget[0] != "go" || budget[1] != "test" || !slices.Contains(budget, "-p=1") {
+		t.Errorf("the budgets are run by %q, which runs packages beside each other", budget)
+	}
+	if bench := ran("bench"); slices.Contains(bench, "-p=1") || !slices.Contains(bench, "-bench") {
+		t.Errorf("the control: the benchmarks are run by %q", bench)
 	}
 }

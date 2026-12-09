@@ -114,7 +114,8 @@ mise run test
 
 `mise start` builds what changed and has the stack run it; run it again
 after a change to what the stack runs. It is `frontseat-stack up`: it
-builds the box image from this checkout every time and names it by what
+builds the box image from this checkout every time, unless the container
+runtime holds one made of the same, and names it by what
 it holds, so the stack runs this checkout's box whatever another checkout
 built since; a stack another checkout started is refused, and `mise
 stop` (`frontseat-stack down`) stops it from any checkout. It also lays out the token the

@@ -35,6 +35,10 @@ type Stack struct {
 	Architecture string
 	// Log is where the build says what it does; nil says nothing.
 	Log io.Writer
+
+	// tools is how it runs the container runtime's command; unset, the
+	// program itself.
+	tools tools
 }
 
 // Run builds the stack's image and returns its tag of its content.
@@ -86,8 +90,9 @@ func (s Stack) Run(ctx context.Context) (string, error) {
 	if err := layPortal(filepath.Join(s.Root, "portal"), filepath.Join(laid, "portal")); err != nil {
 		return "", err
 	}
-	say("docker build %s on %s", StackRepository, s.Box)
 	return image{
+		on:         s.Box,
+		tools:      s.tools,
 		repository: StackRepository,
 		what:       "the stack's image",
 		dockerfile: filepath.Join(source, "Dockerfile"),

@@ -30,7 +30,8 @@
 // of the box), and tells the tests both (FRONTSEAT_TEST_BOX, the box's
 // tag of its content, and FRONTSEAT_TEST_CONFINER): they are built from
 // the source of the server and the command line, which no test builds
-// itself. With -no-stack the tests are told that the gate runs with no
+// itself. What is there already, made of the same, is not made again
+// (boxed). With -no-stack the tests are told that the gate runs with no
 // local stack (FRONTSEAT_TEST_STACK=none, package testrequired): every
 // test that needs it says so first and is skipped, and the container
 // runtime is out of every test's reach (DOCKER_HOST names an engine
@@ -82,7 +83,25 @@ func main() {
 	os.Exit(gate(os.Args[1:]))
 }
 
+// gate does what a gate is told, making ready and running by the
+// programs themselves.
 func gate(arguments []string) int {
+	return means{modules: prepared, box: boxed, run: run}.gate(arguments)
+}
+
+// means is how a gate makes ready what the tests are given and runs
+// what it runs: modules prepares the wasm modules (prepared), box the
+// box, its confiner and the stack's image (boxed), and run runs a
+// program (run). A test of how a gate reads its command and what it
+// tells the tests gives it others, and one test makes ready as a gate
+// does (TestAGateAgainstTheStackMakesReadyOnceWhatItsTestsAreGiven).
+type means struct {
+	modules func(root, given string) (string, error)
+	box     func(root, artifacts string) ([]string, error)
+	run     func(root string, environment []string, program string, arguments ...string) int
+}
+
+func (by means) gate(arguments []string) int {
 	command, err := gatecommand.Parse(arguments)
 	if err != nil {
 		fmt.Fprintln(complained, "gate:", err)
@@ -100,7 +119,7 @@ func gate(arguments []string) int {
 	case "fmt":
 		return formatted(root, dirs)
 	case "vet":
-		return run(root, environment(os.Environ(), unsaid), "go", append([]string{"vet"}, patterns(dirs)...)...)
+		return by.run(root, environment(os.Environ(), unsaid), "go", append([]string{"vet"}, patterns(dirs)...)...)
 	case "generated":
 		return compareGenerated(root)
 	case "test":
@@ -118,19 +137,19 @@ func gate(arguments []string) int {
 				return failed(err)
 			}
 		}
-		artifacts, err := prepared(root, command.Modules)
+		artifacts, err := by.modules(root, command.Modules)
 		if err != nil {
 			return failed(err)
 		}
 		arguments := append(append([]string{"test"}, command.Go...), selected...)
 		if !command.NoStack {
-			boxes, err := boxed(root, artifacts)
+			boxes, err := by.box(root, artifacts)
 			if err != nil {
 				return failed(err)
 			}
-			return run(root, environment(os.Environ(), required, append([]string{artifacts, source(root)}, boxes...)...), "go", arguments...)
+			return by.run(root, environment(os.Environ(), required, append([]string{artifacts, source(root)}, boxes...)...), "go", arguments...)
 		}
-		return run(root, environment(os.Environ(), none, artifacts, source(root)), "go", arguments...)
+		return by.run(root, environment(os.Environ(), none, artifacts, source(root)), "go", arguments...)
 	case "budget", "bench":
 		held, err := budgeted(root, dirs)
 		if err != nil {
@@ -139,31 +158,35 @@ func gate(arguments []string) int {
 		if len(held) == 0 {
 			return failed(errors.New("no package holds a budget (a test named TestBudget…)"))
 		}
-		artifacts, err := prepared(root, command.Modules)
+		artifacts, err := by.modules(root, command.Modules)
 		if err != nil {
 			return failed(err)
 		}
 		// A budget is held without the race detector, which changes what
-		// code costs; the benchmarks are measured ten times each, in the
-		// form benchstat compares.
-		arguments := []string{"test", "-count=1", "-run", "TestBudget"}
+		// code costs, and with nothing beside it: the go command builds
+		// and runs one package at a time (-p=1), where it would run as
+		// many test programs at once as this machine has processors. The
+		// benchmarks are measured ten times each, in the form benchstat
+		// compares; the go command runs those of one package at a time of
+		// itself.
+		arguments := []string{"test", "-p=1", "-count=1", "-run", "TestBudget"}
 		if command.Verb == "bench" {
 			arguments = []string{"test", "-run", "^$", "-bench", ".", "-benchmem", "-count", "10"}
 		}
 		// Here alone is a budget's time held: the gate runs nothing else
 		// beside it.
 		timed := testbudget.Variable + "=" + testbudget.Timed
-		return run(root, environment(os.Environ(), unsaid, artifacts, timed, source(root)), "go", append(arguments, held...)...)
+		return by.run(root, environment(os.Environ(), unsaid, artifacts, timed, source(root)), "go", append(arguments, held...)...)
 	case "go-test":
-		artifacts, err := prepared(root, command.Modules)
+		artifacts, err := by.modules(root, command.Modules)
 		if err != nil {
 			return failed(err)
 		}
-		boxes, err := boxed(root, artifacts)
+		boxes, err := by.box(root, artifacts)
 		if err != nil {
 			return failed(err)
 		}
-		return run(root, environment(os.Environ(), required, append([]string{artifacts, source(root)}, boxes...)...), "go", append([]string{"test"}, command.Go...)...)
+		return by.run(root, environment(os.Environ(), required, append([]string{artifacts, source(root)}, boxes...)...), "go", append([]string{"test"}, command.Go...)...)
 	}
 	return failed(fmt.Errorf("gate does not %s", command.Verb))
 }
@@ -419,14 +442,23 @@ func modulesMissing(root, dir string) []string {
 // prepared for the tests, hands it to the local stack's Podman, which
 // runs the sandboxes the tests make of it, and installs its confiner,
 // frontseat-confine, for the stack's workers, and returns the environment
-// that tells a test both. Where no container runtime answers it does
+// that tells a test both. Each is asked for every time, and made only
+// where it is not there: the go command says whether a program's source
+// is as it was, the runtime whether it holds an image made of the same
+// (box.MadeOf), the stack's Podman whether it holds the box, and the
+// stack whether it holds a confiner of this form. So each gate of a
+// task runs against this checkout's own, and only the first makes them.
+// Where no container runtime answers it does
 // neither, and a test that needs either fails as one that needs the
 // runtime does, told that the gate runs against the stack: only go-test,
 // run by hand, gets so far, since test, with the stack, asks first that
 // the stack answers (stackAnswers).
 func boxed(root, artifacts string) ([]string, error) {
 	ctx := context.Background()
-	if box.Answers(ctx) != nil {
+	// The runtime is asked its architecture once, for the box and the
+	// stack's image alike; one that does not answer says none.
+	architecture, err := local.Architecture(ctx)
+	if err != nil {
 		return nil, nil
 	}
 	_, dir, _ := strings.Cut(artifacts, "=")
@@ -434,7 +466,7 @@ func boxed(root, artifacts string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	tag, err := box.Build{Root: root, Plugins: plugins, Log: complained}.Run(ctx)
+	tag, err := box.Build{Root: root, Architecture: architecture, Plugins: plugins, Log: complained}.Run(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("building the box image: %w", err)
 	}
@@ -452,7 +484,7 @@ func boxed(root, artifacts string) ([]string, error) {
 	// reaches the network: where it fails, the gate says why and runs
 	// on, and the tests that need it fail saying it was not built
 	// (testbox.Stack), and no other.
-	stack, err := box.Stack{Root: root, Box: tag, Log: complained}.Run(ctx)
+	stack, err := box.Stack{Root: root, Box: tag, Architecture: architecture, Log: complained}.Run(ctx)
 	if err != nil {
 		fmt.Fprintln(complained, "gate: the stack's image was not built, and tests of it will fail:", err)
 		return told, nil
