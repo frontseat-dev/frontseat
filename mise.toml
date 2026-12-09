@@ -224,7 +224,7 @@ description = "Fail where Frontseat is clearly slower than Bazel on the local gr
 run = "go run ./specs/cmd/gate go-test -count=1 -timeout 120m -run TestPerf -v ./specs/compare/ -args -perf"
 
 [tasks.test]
-description = "Every test, against the local stack: start it first (mise start)"
+description = "Every test that can ask for the local stack, against it: start it first (mise start); mise run check runs the rest"
 # The build specs take tens of minutes, the self-build among them the
 # most; their deadline leaves room for all of it.
 #
@@ -250,8 +250,14 @@ description = "Every test, against the local stack: start it first (mise start)"
 # sequential tests before starting their parallel siblings. This admission
 # bound belongs to one test process; independent grid shards still require
 # isolated infrastructure.
+#
+# The first runs only the packages whose tests can ask for the stack
+# (-needs-stack: their test program links testsupport/testrequired,
+# through which alone a test asks for it): every other package runs the
+# same tests with a stack and with none, and `check` has run it whole.
+# A package that holds both kinds is run whole by both.
 run = [
-  "go run ./specs/cmd/gate test -except specs/build -- -count=1 -race -v -timeout 45m",
+  "go run ./specs/cmd/gate test -needs-stack -except specs/build -- -count=1 -race -v -timeout 45m",
   # What the comparisons leave behind: their fixture's sandbox is seen gone
   # at the real gateway. Asked for by a flag, as the comparisons are, so
   # that `check`, which runs the same package, makes no sandbox.

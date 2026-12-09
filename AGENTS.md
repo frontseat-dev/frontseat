@@ -1521,7 +1521,7 @@ mise run ready            # whether the local stack can be started from this che
 mise start                # build, then bring the local stack up from this checkout, on its own box (never `mise up`)
 mise stop                 # bring the local stack down, whichever checkout started it
 mise run check            # what must always pass; needs no stack
-mise run test             # everything, against the local stack
+mise run test             # every package whose tests can ask for the local stack, against it; check runs the rest
 mise run go:test -- ARGS  # go test with ARGS, over the wasm modules of this checkout, against the local stack
 mise run protos           # lint the contracts and regenerate their Go and Rust
 mise run bench            # measure what is budgeted

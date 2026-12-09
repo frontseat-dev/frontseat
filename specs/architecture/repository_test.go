@@ -8,6 +8,7 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -904,11 +905,11 @@ func unstacked(sources map[string][]byte) ([]string, error) {
 	packages := map[string]map[string]function{}
 	reaches, says, skips := map[string]map[string]bool{}, map[string]map[string]bool{}, map[string]map[string]bool{}
 	calls := map[string]map[string][]string{}
-	for name, source := range sources {
-		file, err := parser.ParseFile(token.NewFileSet(), name, source, parser.SkipObjectResolution)
-		if err != nil {
-			return nil, err
-		}
+	files, err := parsedSources(sources)
+	if err != nil {
+		return nil, err
+	}
+	for name, file := range files {
 		dir := path.Dir(name)
 		if packages[dir] == nil {
 			packages[dir], reaches[dir], says[dir], skips[dir], calls[dir] = map[string]function{}, map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string][]string{}
@@ -1152,4 +1153,116 @@ func pluginsNotGiven(catalog string, plugins []string) []string {
 		missing = append(missing, examplesGiven)
 	}
 	return missing
+}
+
+// stackWords are the variables by which a gate tells a test of the
+// stack: that there is one or none, and what of it the gate made.
+var stackWords = []string{"FRONTSEAT_TEST_STACK", "FRONTSEAT_TEST_BOX", "FRONTSEAT_TEST_LOCAL_IMAGE", "FRONTSEAT_TEST_GRID", "FRONTSEAT_TEST_CONFINER"}
+
+// `mise run test` runs only the packages whose test program links
+// testsupport/testrequired (gate test -needs-stack, stacktests.Of), and
+// `mise run check` every package with no stack. So that the two run
+// every test as it runs where its stack is, a test program that does
+// not link testrequired is told nothing of the stack: each variable a
+// gate tells of it by is named in one package, testrequired or one that
+// imports it, and read through that package by every other. A test that
+// reaches the container runtime without a word of the stack is another
+// rule's (TestATestThatReachesTheContainerRuntimeSaysItNeedsTheStack).
+func TestOnlyATestProgramThatLinksTestrequiredIsToldOfTheStack(t *testing.T) {
+	root := repositoryRoot(t)
+	sources := map[string][]byte{}
+	for _, file := range repositoryFiles(t, root) {
+		// This file names the variables to hold them.
+		if !strings.HasSuffix(file, ".go") || slices.Contains(strings.Split(file, "/"), "testdata") || file == "specs/architecture/repository_test.go" {
+			continue
+		}
+		content, err := os.ReadFile(filepath.Join(root, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sources[file] = content
+	}
+	found, err := toldOfTheStackUnlinked(sources)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, each := range found {
+		t.Error(each)
+	}
+}
+
+func TestAStackVariableNamedWhereTestrequiredIsNotLinkedIsFound(t *testing.T) {
+	const required = "\"" + module + "/testsupport/testrequired\""
+	found, err := toldOfTheStackUnlinked(map[string][]byte{
+		"testsupport/testrequired/required.go": []byte("package testrequired\n\nconst Variable = \"FRONTSEAT_TEST_STACK\"\n"),
+		"stack/testsupport/testbox/testbox.go": []byte("package testbox\n\nimport _ " + required + "\n\nconst Variable = \"FRONTSEAT_TEST_BOX\"\n"),
+		"stack/testsupport/testbox/stack.go":   []byte("package testbox\n\nconst StackVariable = \"FRONTSEAT_TEST_LOCAL_IMAGE\"\n"),
+		"a/a_test.go":                          []byte("package a\n\nimport \"os\"\n\nvar none = os.Getenv(\"FRONTSEAT_TEST_STACK\") == \"none\"\n"),
+		"b/b.go":                               []byte("package b\n\nconst grid = `FRONTSEAT_TEST_GRID`\n"),
+		"c/c_test.go":                          []byte("package c\n\n// FRONTSEAT_TEST_STACK is said in prose.\nconst other = \"FRONTSEAT_TEST_STACKED\"\n"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"a/a_test.go names FRONTSEAT_TEST_STACK, and its package imports no testsupport/testrequired: a test asks for the stack through testrequired, so that the gate against the stack runs its package",
+		"b/b.go names FRONTSEAT_TEST_GRID, and its package imports no testsupport/testrequired: a test asks for the stack through testrequired, so that the gate against the stack runs its package",
+	}
+	if !slices.Equal(found, want) {
+		t.Errorf("found %q, want %q", found, want)
+	}
+}
+
+// toldOfTheStackUnlinked names each Go file that writes one of the
+// parsedSources is each Go source parsed, by its name.
+func parsedSources(sources map[string][]byte) (map[string]*ast.File, error) {
+	files := map[string]*ast.File{}
+	for name, source := range sources {
+		file, err := parser.ParseFile(token.NewFileSet(), name, source, parser.SkipObjectResolution)
+		if err != nil {
+			return nil, err
+		}
+		files[name] = file
+	}
+	return files, nil
+}
+
+// stackWords as a string in a package that neither is testrequired nor
+// imports it in any of its files, its tests' among them: what one file
+// of a package imports, every test program of it links.
+func toldOfTheStackUnlinked(sources map[string][]byte) ([]string, error) {
+	const required = module + "/testsupport/testrequired"
+	linked := map[string]bool{"testsupport/testrequired": true}
+	written := map[string][]string{}
+	files, err := parsedSources(sources)
+	if err != nil {
+		return nil, err
+	}
+	for name, file := range files {
+		for _, each := range file.Imports {
+			if imported, err := strconv.Unquote(each.Path.Value); err == nil && imported == required {
+				linked[path.Dir(name)] = true
+			}
+		}
+		ast.Inspect(file, func(node ast.Node) bool {
+			literal, ok := node.(*ast.BasicLit)
+			if !ok || literal.Kind != token.STRING {
+				return true
+			}
+			if word, err := strconv.Unquote(literal.Value); err == nil && slices.Contains(stackWords, word) {
+				written[name] = append(written[name], word)
+			}
+			return true
+		})
+	}
+	var found []string
+	for _, name := range slices.Sorted(maps.Keys(written)) {
+		if linked[path.Dir(name)] {
+			continue
+		}
+		for _, word := range written[name] {
+			found = append(found, fmt.Sprintf("%s names %s, and its package imports no testsupport/testrequired: a test asks for the stack through testrequired, so that the gate against the stack runs its package", name, word))
+		}
+	}
+	return found, nil
 }
