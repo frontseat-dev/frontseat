@@ -15,3 +15,10 @@ spec:
     # The command line is shipped for where people and CI run it: each
     # platform is a program of its own in a release, frontseat-<os>-<arch>.
     platforms: [linux/amd64, linux/arm64, darwin/arm64]
+    # Each test of internal/cmd runs alone, since they share what the
+    # package holds, and most of their time is spent waiting: its tests
+    # are cut into four actions, which run at once, so that a change to
+    # the command line is tested in the time of the slowest share.
+    plugins:
+      go:
+        test-shards: 4
