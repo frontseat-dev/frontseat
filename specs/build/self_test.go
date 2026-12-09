@@ -81,7 +81,12 @@ func TestRunsThisRepositorysOwnTestsOnTheGrid(t *testing.T) {
 	for _, label := range []string{
 		"//sdk/go:go.test/.", "//build/engine:go.test/pluginhost", "//build/engine:go.test/pattern",
 		"//common/confine:go.test/.", "//stack:go.test/.", "//specs:go.test/architecture",
-		"//cli:go.test/internal/cmd", "//sdk/plugin/generate:cargo.test", "//plugins/go:cargo.test",
+		"//sdk/plugin/generate:cargo.test", "//plugins/go:cargo.test",
+		// The command line's own package's tests, which wait more than
+		// they compute and each of which runs alone, are cut into shards
+		// its catalog file asks for, each its own action.
+		"//cli:go.test/internal/cmd@1of4", "//cli:go.test/internal/cmd@2of4",
+		"//cli:go.test/internal/cmd@3of4", "//cli:go.test/internal/cmd@4of4",
 	} {
 		spec.Expect(tested.outcomeOf(label)).To(Equal("passed"), label)
 	}
