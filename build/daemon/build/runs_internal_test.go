@@ -145,7 +145,6 @@ func TestARunIsMadeWithItsBuild(t *testing.T) {
 // run as it is then; the run is told to end, and WaitRun returns once it
 // has. Cancelling it again changes nothing.
 func TestCancellingARunReturnsAtOnceAndWaitFollows(t *testing.T) {
-	t.Parallel()
 	going := aRun()
 	going.state.Id, going.state.State = "run_0123456789ab", buildv1.Run_STATE_RUNNING
 	s := &runService{runs: &runs{made: []*run{going}}}

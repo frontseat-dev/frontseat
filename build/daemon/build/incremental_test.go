@@ -340,7 +340,6 @@ func (c *crowded) Execute(ctx context.Context, action exec.Action) (exec.Result,
 // holding actions back from a grid that could take them only makes a
 // build longer.
 func TestARunAsksTheGridAboutEveryActionThatIsReady(t *testing.T) {
-	t.Parallel()
 	workspace := oneModule(t)
 	modules := []string{"a", "b", "c", "d", "hello"}
 	for _, name := range modules[:4] {

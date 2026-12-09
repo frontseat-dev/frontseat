@@ -72,7 +72,6 @@ func TestRetainedBuildSharesGraphEvaluationAndPlan(t *testing.T) {
 }
 
 func TestRetainedBuildShutdownClosesBuildAdmissionBeforeJoiningGraph(t *testing.T) {
-	t.Parallel()
 	c, g := serveWithGraph(t, configuration{Workspace: oneModule(t), Mounted: true, Executor: scripted{}})
 	c.daemon.graph.session.Close()
 	entered, cancelled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
