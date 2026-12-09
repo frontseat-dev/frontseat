@@ -869,7 +869,8 @@ fn fetched(written: &Written, module: &str, version: &str, files: &[(&str, &str)
 /// A module that requires a module of the workspace, b, and through it
 /// alone a fetched module, t, one of whose packages is internal; both
 /// import another, u, which b requires at a later version than the
-/// module does. Its tests import what nothing else of it does.
+/// module does. Its tests import what nothing else of it does, and so
+/// does a file of it that is built for one system alone.
 const THROUGH: &[(&str, &str)] = &[
     (
         "app/go.mod",
@@ -886,6 +887,10 @@ const THROUGH: &[(&str, &str)] = &[
     (
         "app/x_test.go",
         "package main_test\n\nimport (\n\t\"net/url\"\n\t\"testing\"\n)\n\nfunc TestX(t *testing.T) { _ = url.Parse }\n",
+    ),
+    (
+        "app/only_darwin.go",
+        "package main\n\nimport _ \"hash/adler32\"\n",
     ),
 ];
 
@@ -983,7 +988,14 @@ fn what_a_module_is_built_with_through_its_workspace_is_compiled_once_and_found(
         fetched(&written, "example.com/u", version, &[("u.go", &source)]);
     }
     let plugin = TestPlugin::new(crate::served());
-    let context = plugin.context(Profile::Development);
+    let context = plugin
+        .context(Profile::Development)
+        .platform("linux/arm64")
+        .platform("darwin/arm64")
+        .option(
+            "version",
+            Value::StringList(vec!["main.version=version".to_string()]),
+        );
     let (project, actions) = written.planned(&plugin, &context, "app");
     let module = written.root.join("app");
     let work = module.join("go.work");
@@ -1138,6 +1150,53 @@ fn what_a_module_is_built_with_through_its_workspace_is_compiled_once_and_found(
                 "{consumer} over what {} left compiled {compiled:?}",
                 layer.name
             );
+        }
+    }
+
+    // A package is built for the platform it names, and is given what
+    // the module is built with compiled for that platform, from the
+    // same list: over it, it compiles the module and the one it is
+    // handed, and no package that was listed, and leaves the very
+    // program it leaves with no cache at all, the version it is told
+    // among its flags. What only that platform's build of the module
+    // is built with, which the worker did not list, it compiles
+    // itself. The control is the package over what the worker's
+    // platform compiled, of which it takes nothing.
+    let told = [("GOWORK", work.to_str().unwrap())];
+    for platform in ["linux-arm64", "darwin-arm64"] {
+        let package = named(&actions, &format!("package/a-{platform}"));
+        let own = named(&actions, &format!("compile-dependencies-{platform}"));
+        let made = || std::fs::read(module.join(format!("_package/a-{platform}"))).unwrap();
+        let _ = std::fs::remove_dir_all(written.kept.join("cache"));
+        stage(source, HANDED_SOURCE);
+        let compiled = action_compiles(&written, &project, package, &told);
+        assert!(compiled.contains("runtime"), "{platform}: {compiled:?}");
+        let alone = made();
+        for (layer, of, found) in [(own, &[][..], true), (layer, &apart[..], false)] {
+            compiled_apart(&written, &project, layer, &standin, of);
+            stage(source, HANDED_SOURCE);
+            let compiled = action_compiles(&written, &project, package, &told);
+            assert!(
+                compiled.contains("example.com/b"),
+                "{platform}: {compiled:?}"
+            );
+            assert_eq!(
+                compiled.contains("hash/adler32"),
+                platform == "darwin-arm64",
+                "{platform}: {compiled:?}"
+            );
+            let again = compiled
+                .iter()
+                .filter(|path| packages.contains(&path.as_str()))
+                .count();
+            assert_eq!(
+                again == 0,
+                found,
+                "{} over what {} left compiled {compiled:?}",
+                package.name,
+                layer.name
+            );
+            assert!(made() == alone, "{} over {}", package.name, layer.name);
         }
     }
 
