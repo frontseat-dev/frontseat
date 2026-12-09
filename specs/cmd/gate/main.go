@@ -10,6 +10,7 @@
 //	                                    go test every module's packages, but those beneath each DIR
 //	gate test [-no-stack] -only DIR... [-- go test flags]
 //	                                    go test the packages beneath each DIR, and no other
+//	gate test -needs-stack ...         go test, of those, only the packages whose tests can ask for the stack
 //	gate budget                         the budgets (TestBudget…), without the race detector
 //	gate bench                          the benchmarks of the packages that hold a budget
 //	gate go-test [go test arguments]    go test as it is given
@@ -67,6 +68,7 @@ import (
 
 	"github.com/frontseat-dev/frontseat/core/ports"
 	"github.com/frontseat-dev/frontseat/specs/internal/gatecommand"
+	"github.com/frontseat-dev/frontseat/specs/internal/stacktests"
 	"github.com/frontseat-dev/frontseat/stack/box"
 	"github.com/frontseat-dev/frontseat/stack/local"
 	"github.com/frontseat-dev/frontseat/stack/testsupport/testbox"
@@ -105,6 +107,11 @@ func gate(arguments []string) int {
 		selected, err := selection(root, dirs, command.Except, command.Only)
 		if err != nil {
 			return failed(err)
+		}
+		if command.NeedsStack {
+			if selected, err = stacktests.Of(root, selected); err != nil {
+				return failed(err)
+			}
 		}
 		if !command.NoStack {
 			if err := stackAnswers(context.Background(), box.Answers, theStack()); err != nil {

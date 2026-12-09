@@ -1369,7 +1369,10 @@ func uncovered(commands []string, verb string, needs stack) []string {
 // -timeout and -parallel, each once at most, the race detector and
 // -count=1 always),
 // so that no test is left out by name, length, listing or another runner;
-// and what it tells its tests of the stack is not what the task needs.
+// it runs only the packages whose tests can ask for the stack
+// (-needs-stack) where the task runs with none, which is the task that
+// runs every other; and what it tells its tests of the stack is not what
+// the task needs.
 func weaker(command string, read gatecommand.Command, needs stack) []string {
 	var out []string
 	seen := map[string]bool{}
@@ -1396,6 +1399,9 @@ func weaker(command string, read gatecommand.Command, needs stack) []string {
 	if !seen["-count"] {
 		out = append(out, "-count=1, which runs every test again, in "+command)
 	}
+	if read.NeedsStack && needs == noStack {
+		out = append(out, "the packages whose tests ask for no stack, in "+command)
+	}
 	if read.NoStack != bool(!needs) {
 		if needs {
 			out = append(out, "the stack its tests need, in "+command)
@@ -1410,7 +1416,10 @@ func weaker(command string, read gatecommand.Command, needs stack) []string {
 // tests, is every module, through the gate program, with the race
 // detector and nothing else that could leave a test out: a new module or
 // package cannot escape them. `check` tells its tests there is no stack,
-// and `test`, which needs it, never does.
+// and runs every package; `test`, which needs it, never does, and may
+// run only the packages whose tests can ask for it
+// (TestOnlyATestProgramThatLinksTestrequiredIsToldOfTheStack): the two
+// together run every test, each as it is run where its stack is.
 func TestValidationTasksCoverEveryModule(t *testing.T) {
 	root := repositoryRoot(t)
 	for task, verbs := range map[string][]string{"check": {"vet", "test", "fmt", "budget"}, "test": {"test"}} {
@@ -1460,6 +1469,15 @@ func TestMissingValidationModuleIsRefused(t *testing.T) {
 	refused([]string{gate + "test -except=specs/build -- -count=1 -race", gate + "test --only=specs/build -- -count=1 -race"}, "test", needStack, "")
 	refused([]string{gate + "test --except specs/build -- -count=1 -race"}, "test", needStack, "specs/build")
 	refused([]string{except}, "test", needStack, "specs/build")
+	// A task against the stack may run only the packages whose tests can
+	// ask for it (-needs-stack), what it leaves to a later command still
+	// run whole by one; a task with no stack runs every package, and one
+	// told both words is no gate's command, so it runs nothing.
+	needing := gate + "test -needs-stack -except specs/build -- -count=1 -race"
+	refused([]string{needing, gate + "test -only specs/build -- -count=1 -race"}, "test", needStack, "")
+	refused([]string{needing}, "test", needStack, "specs/build")
+	refused([]string{gate + "test -needs-stack -- -count=1 -race"}, "test", noStack, "the packages whose tests ask for no stack, in "+gate+"test -needs-stack -- -count=1 -race; the word that it runs with no stack, in "+gate+"test -needs-stack -- -count=1 -race")
+	refused([]string{gate + "test -no-stack -needs-stack -- -count=1 -race"}, "test", noStack, "every module")
 	refused([]string{gate + "test -only specs/build -- -count=1 -race", except}, "test", needStack, "specs/build")
 	refused([]string{except, gate + "go-test -race ./specs/build/..."}, "test", needStack, "specs/build")
 	refused([]string{except, gate + "test -only specs/builds -- -count=1 -race"}, "test", needStack, "specs/build")

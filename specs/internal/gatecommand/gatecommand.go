@@ -14,7 +14,7 @@ import (
 )
 
 // Usage is how the gate is asked.
-const Usage = "usage: gate fmt | vet | generated | test [-no-stack] [-modules DIR] [-except DIR... | -only DIR...] [-- go test flags] | budget | bench | go-test [-modules DIR] [go test arguments]"
+const Usage = "usage: gate fmt | vet | generated | test [-no-stack | -needs-stack] [-modules DIR] [-except DIR... | -only DIR...] [-- go test flags] | budget | bench | go-test [-modules DIR] [go test arguments]"
 
 // Command is what a command line asks of the gate.
 type Command struct {
@@ -22,6 +22,10 @@ type Command struct {
 	Verb string
 	// NoStack tells the tests the gate runs with no local stack.
 	NoStack bool
+	// NeedsStack leaves out of what a test command runs every package
+	// whose tests cannot ask for the local stack (stacktests.Of): what
+	// the gate with no stack ran whole already.
+	NeedsStack bool
 	// Modules is a directory of the wasm modules the tests load, laid
 	// out already, which the gate takes as they are and builds none of:
 	// a test that runs the gate names what it was itself given. Empty,
@@ -75,6 +79,7 @@ func Parse(arguments []string) (Command, error) {
 		options := flag.NewFlagSet("gate test", flag.ContinueOnError)
 		options.SetOutput(io.Discard)
 		options.BoolVar(&command.NoStack, "no-stack", false, "tell the tests the gate runs with no local stack")
+		options.BoolVar(&command.NeedsStack, "needs-stack", false, "run only the packages whose tests can ask for the local stack")
 		modules(options, &command)
 		options.Func("except", "a directory beneath a module whose packages are left to another command", func(dir string) error {
 			command.Except = append(command.Except, filepath.ToSlash(filepath.Clean(dir)))
@@ -89,6 +94,9 @@ func Parse(arguments []string) (Command, error) {
 		}
 		if len(command.Except) > 0 && len(command.Only) > 0 {
 			return Command{}, errors.New("gate test: -except and -only are two commands' work: give one")
+		}
+		if command.NoStack && command.NeedsStack {
+			return Command{}, errors.New("gate test: -needs-stack runs what asks for the stack, and -no-stack says there is none: give one")
 		}
 		command.Go = options.Args()
 	default:
