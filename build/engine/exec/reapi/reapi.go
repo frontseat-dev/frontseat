@@ -224,46 +224,69 @@ func requiredDigest(name string, value *repb.Digest) error {
 	return nil
 }
 
-var _ exec.Keyed = (*Grid)(nil)
+var _ exec.Preparing = (*Grid)(nil)
 
-// Key implements exec.Keyed: the digest of the action as the grid is
-// sent it, which is everything that decides its answer. Nothing is
-// asked of the grid, and no file is read that the action's files
-// already answer for.
-func (g *Grid) Key(ctx context.Context, action exec.Action) (string, error) {
-	described, _, _, _, err := g.described(ctx, action)
+// Prepare implements exec.Preparing: the action as the grid is sent it,
+// made once, known by its digest, which is everything that decides its
+// answer. Nothing is asked of the grid, and no file is read that the
+// action's files already answer for. What is made is what the action is
+// looked up by, what the grid is sent of it, and what is run.
+func (g *Grid) Prepare(ctx context.Context, action exec.Action) (exec.Prepared, error) {
+	rooting, rooted := telemetry.Start(ctx, "grid.root", attribute.String("label", action.Label))
+	made, err := g.described(rooting, action)
+	rooted.SetAttributes(attribute.Int("blobs", len(made.blobs)))
+	telemetry.End(rooted, err)
 	if err != nil {
-		return "", err
+		return exec.Prepared{}, err
 	}
-	return fmt.Sprintf("%s-%d", described.Digest.Hash, described.Digest.Size), nil
+	return exec.Prepared{
+		Key:     fmt.Sprintf("%s-%d", made.action.Digest.Hash, made.action.Digest.Size),
+		Execute: func(ctx context.Context) (exec.Result, error) { return g.execute(ctx, action, made) },
+	}, nil
 }
 
-// described returns an action as the grid is sent it, the command it
-// names, everything else the grid must hold for it, and its root's
-// digest.
-func (g *Grid) described(ctx context.Context, action exec.Action) (described, named *uploadinfo.Entry, blobs []*uploadinfo.Entry, root digest.Digest, err error) {
-	root, blobs, err = g.root(ctx, action)
-	if err != nil {
-		return nil, nil, nil, root, err
+// description is an action as the grid is sent it: the action and the
+// command it names, everything else the grid must hold for it but what
+// it holds already, and its root's digest. It is made once for an
+// action and changed by no one.
+type description struct {
+	action, command *uploadinfo.Entry
+	blobs           []*uploadinfo.Entry
+	root            digest.Digest
+}
+
+// described returns an action as the grid is sent it.
+func (g *Grid) described(ctx context.Context, action exec.Action) (made description, err error) {
+	if made.root, made.blobs, err = g.root(ctx, action); err != nil {
+		return description{}, err
 	}
 	// The command and the platform are said as the weak key of an
 	// observed action names them (exec.WeakDigest).
-	if named, err = uploadinfo.EntryFromProto(action.Command()); err != nil {
-		return nil, nil, nil, root, err
+	if made.command, err = uploadinfo.EntryFromProto(action.Command()); err != nil {
+		return description{}, err
 	}
 	act := &repb.Action{
-		CommandDigest:   named.Digest.ToProto(),
-		InputRootDigest: root.ToProto(),
+		CommandDigest:   made.command.Digest.ToProto(),
+		InputRootDigest: made.root.ToProto(),
 		Platform:        action.PlatformMessage(),
 	}
-	if described, err = uploadinfo.EntryFromProto(act); err != nil {
-		return nil, nil, nil, root, err
+	if made.action, err = uploadinfo.EntryFromProto(act); err != nil {
+		return description{}, err
 	}
-	return described, named, blobs, root, nil
+	return made, nil
 }
 
 // Execute implements exec.Executor.
-func (g *Grid) Execute(ctx context.Context, action exec.Action) (result exec.Result, err error) {
+func (g *Grid) Execute(ctx context.Context, action exec.Action) (exec.Result, error) {
+	made, err := g.Prepare(ctx, action)
+	if err != nil {
+		return exec.Result{}, err
+	}
+	return made.Execute(ctx)
+}
+
+// execute has an action answered, as it was made ready (Prepare).
+func (g *Grid) execute(ctx context.Context, action exec.Action, made description) (result exec.Result, err error) {
 	if len(action.Arguments) == 0 {
 		return exec.Result{}, errors.New("reapi: the action runs nothing")
 	}
@@ -273,13 +296,7 @@ func (g *Grid) Execute(ctx context.Context, action exec.Action) (result exec.Res
 		err = g.said(ctx, executionError(err))
 		telemetry.End(span, err)
 	}()
-	rooting, rooted := telemetry.Start(ctx, "grid.root")
-	actionEntry, commandEntry, blobs, root, err := g.described(rooting, action)
-	rooted.SetAttributes(attribute.Int("blobs", len(blobs)))
-	telemetry.End(rooted, err)
-	if err != nil {
-		return exec.Result{}, err
-	}
+	actionEntry, commandEntry, blobs, root := made.action, made.command, made.blobs, made.root
 	sending, sent := telemetry.Start(ctx, "grid.send")
 	missing, moved, err := g.client.UploadIfMissing(sending, append(blobs, commandEntry, actionEntry)...)
 	sent.SetAttributes(attribute.Int("missing", len(missing)), attribute.Int64("bytes", moved))

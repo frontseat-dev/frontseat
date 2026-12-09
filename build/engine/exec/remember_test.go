@@ -18,8 +18,14 @@ type counting struct {
 	err  map[string]error
 }
 
-func (c *counting) Key(_ context.Context, action exec.Action) (string, error) {
-	return fmt.Sprint(action.Label, action.Arguments), nil
+func (c *counting) Prepare(_ context.Context, action exec.Action) (exec.Prepared, error) {
+	return byKey(c, action, fmt.Sprint(action.Label, action.Arguments)), nil
+}
+
+// byKey is an action an executor knows by a key, to be answered by it
+// as it is.
+func byKey(executor exec.Executor, action exec.Action, key string) exec.Prepared {
+	return exec.Prepared{Key: key, Execute: func(ctx context.Context) (exec.Result, error) { return executor.Execute(ctx, action) }}
 }
 
 func (c *counting) Execute(_ context.Context, action exec.Action) (exec.Result, error) {

@@ -69,6 +69,11 @@ func askedOfEachBuild(t *testing.T, workspace string) func() []string {
 	}
 }
 
+// Prepare implements exec.Preparing.
+func (a asking) Prepare(ctx context.Context, action exec.Action) (exec.Prepared, error) {
+	return keyed(ctx, a, a.Key, action)
+}
+
 // Key says what an action is as a grid does: by what it runs, where, and
 // what each of its inputs held. Each part is written with its length
 // before it, so no two actions are written alike.

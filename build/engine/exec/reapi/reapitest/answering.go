@@ -128,7 +128,8 @@ func Key(t testing.TB, action exec.Action) string {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { grid.Close() })
-	key, err := grid.Key(t.Context(), action)
+	made, err := grid.Prepare(t.Context(), action)
+	key := made.Key
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -248,6 +248,10 @@ type keeping struct {
 	ran *ran
 }
 
+func (k *keeping) Prepare(ctx context.Context, action exec.Action) (exec.Prepared, error) {
+	return keyed(ctx, k, k.Key, action)
+}
+
 func (k *keeping) Execute(ctx context.Context, action exec.Action) (exec.Result, error) {
 	key := fmt.Sprint(action.Label, action.Arguments, action.Held)
 	if !strings.HasPrefix(action.Label, "mise install ") {

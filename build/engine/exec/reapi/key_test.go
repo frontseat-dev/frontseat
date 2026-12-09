@@ -10,6 +10,12 @@ import (
 	"github.com/frontseat-dev/frontseat/stack/testsupport/testgrid"
 )
 
+// keyOf is what a grid knows an action by.
+func keyOf(grid exec.Preparing, action exec.Action) (string, error) {
+	made, err := grid.Prepare(context.Background(), action)
+	return made.Key, err
+}
+
 // What the grid knows an action by is said without asking the grid, and
 // is what the action is run and answered under: the same for the same
 // action, and another for an action that differs in anything it is
@@ -27,12 +33,12 @@ func TestAnActionIsKnownByWhatItIsMadeFrom(t *testing.T) {
 		Environment: map[string]string{"A": "1"},
 		Platform:    exec.Recorded(testgrid.Platform()),
 	}
-	key, err := grid.Key(context.Background(), action)
+	key, err := keyOf(grid, action)
 	if err != nil || key == "" {
 		t.Fatalf("key %q, err %v", key, err)
 	}
 
-	again, err := grid.Key(context.Background(), action)
+	again, err := keyOf(grid, action)
 	if err != nil || again != key {
 		t.Errorf("asked twice: %q and then %q, err %v; want the same", key, again, err)
 	}
@@ -58,7 +64,7 @@ func TestAnActionIsKnownByWhatItIsMadeFrom(t *testing.T) {
 	} {
 		changed := action
 		other(&changed)
-		differs, err := grid.Key(context.Background(), changed)
+		differs, err := keyOf(grid, changed)
 		if err != nil || differs == key {
 			t.Errorf("%s: known by %q, err %v; want another than %q", name, differs, err, key)
 		}
@@ -66,7 +72,7 @@ func TestAnActionIsKnownByWhatItIsMadeFrom(t *testing.T) {
 	// The label is what the action is called, and no part of what it is.
 	named := action
 	named.Label = "//test:another"
-	if same, err := grid.Key(context.Background(), named); err != nil || same != key {
+	if same, err := keyOf(grid, named); err != nil || same != key {
 		t.Errorf("under another label: %q, err %v; want %q", same, err, key)
 	}
 }

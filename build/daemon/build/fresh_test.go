@@ -23,10 +23,22 @@ type keptGrid struct {
 	ran  map[string][]bool
 }
 
-// Key implements exec.Keyed: the daemon remembers what the grid
-// answered by it.
+// Key is what the grid knows an action by.
 func (k keptGrid) Key(_ context.Context, action exec.Action) (string, error) {
 	return fmt.Sprint(action.Label, action.Arguments, action.Environment, action.Outputs), nil
+}
+
+// Prepare implements exec.Preparing: the daemon remembers what the grid
+// answered by the action's key.
+func (k keptGrid) Prepare(ctx context.Context, action exec.Action) (exec.Prepared, error) {
+	return keyed(ctx, k, k.Key, action)
+}
+
+// keyed is an action made ready for an executor that knows it by key,
+// to be answered by that executor as it is.
+func keyed(ctx context.Context, executor exec.Executor, key func(context.Context, exec.Action) (string, error), action exec.Action) (exec.Prepared, error) {
+	known, err := key(ctx, action)
+	return exec.Prepared{Key: known, Execute: func(ctx context.Context) (exec.Result, error) { return executor.Execute(ctx, action) }}, err
 }
 
 func (k keptGrid) Execute(ctx context.Context, action exec.Action) (exec.Result, error) {
