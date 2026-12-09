@@ -18,14 +18,21 @@ import (
 
 // specs is a repository of one package of specs, in git, and a gate over
 // it whose go, test program and stack are the test's own: the program
-// "built" is what program holds, each spec passes but those in failing,
-// and the stack is what stack says each time it is asked.
+// "built" is what program holds, each spec passes each time it is run
+// but at the repetition failing names (from 1), the program exits as exit
+// says where it is not zero, the stack is what stack says each time it
+// is asked, and the gate is given flags and the environment told; given
+// is the names of what the program was last given.
 type specs struct {
 	t        *testing.T
 	root     string
 	records  string
 	program  string
-	failing  map[string]bool
+	failing  map[string]int
+	exit     int
+	flags    []string
+	told     []string
+	given    []string
 	stack    []string
 	asked    int
 	ran      []string
@@ -58,7 +65,7 @@ func newSpecs(t *testing.T) *specs {
 		t.Fatalf("git init: %v: %s", err, out)
 	}
 	records := filepath.Join(t.TempDir(), "records")
-	return &specs{t: t, root: root, records: records, program: "the program", failing: map[string]bool{}, stack: []string{"stack"}}
+	return &specs{t: t, root: root, records: records, program: "the program", failing: map[string]int{}, flags: []string{"-count=1", "-race", "-v"}, told: []string{"FRONTSEAT_TEST_STACK=required", "LANG=C"}, stack: []string{"stack"}}
 }
 
 func (s *specs) means() means {
@@ -74,7 +81,7 @@ func (s *specs) means() means {
 }
 
 // runIn is go and the test program, as the gate runs them.
-func (s *specs) runIn(dir string, _ []string, out io.Writer, program string, arguments ...string) int {
+func (s *specs) runIn(dir string, environment []string, out io.Writer, program string, arguments ...string) int {
 	switch {
 	case program == "go" && arguments[0] == "test":
 		if err := os.WriteFile(arguments[3], []byte(s.program), 0o755); err != nil {
@@ -84,16 +91,28 @@ func (s *specs) runIn(dir string, _ []string, out io.Writer, program string, arg
 	case slices.Equal(arguments, []string{"-test.list", "."}):
 		fmt.Fprintln(out, "TestOne\nTestTwo\nTestWhole\nBenchmarkNone")
 	case program == "go" && arguments[0] == "tool":
-		code := 0
+		s.given = nil
+		for _, each := range environment {
+			name, _, _ := strings.Cut(each, "=")
+			s.given = append(s.given, name)
+		}
+		code, count := 0, 1
+		var names []string
 		for _, each := range arguments {
-			run, ok := strings.CutPrefix(each, "-test.run=")
-			if !ok {
-				continue
+			if run, ok := strings.CutPrefix(each, "-test.run="); ok {
+				names = regexp.MustCompile(`Test\w+`).FindAllString(run, -1)
 			}
-			for _, name := range regexp.MustCompile(`Test\w+`).FindAllString(run, -1) {
-				s.ran = append(s.ran, name)
+			if repeated, ok := strings.CutPrefix(each, "-test.count="); ok {
+				fmt.Sscan(repeated, &count)
+			}
+		}
+		for _, name := range names {
+			s.ran = append(s.ran, name)
+		}
+		for repetition := 1; repetition <= count; repetition++ {
+			for _, name := range names {
 				action := "pass"
-				if s.failing[name] {
+				if s.failing[name] == repetition {
 					action, code = "fail", 1
 				}
 				for _, said := range []event{{Action: "run", Test: name, Output: "=== RUN   " + name + "\n"}, {Action: "run", Test: name + "/sub"}, {Action: "pass", Test: name + "/sub"}, {Action: action, Test: name, Output: "--- " + strings.ToUpper(action) + ": " + name + "\n"}} {
@@ -101,6 +120,9 @@ func (s *specs) runIn(dir string, _ []string, out io.Writer, program string, arg
 					fmt.Fprintf(out, "%s\n", line)
 				}
 			}
+		}
+		if s.exit != 0 {
+			return s.exit
 		}
 		return code
 	default:
@@ -115,7 +137,7 @@ func (s *specs) round() []string {
 	s.t.Helper()
 	s.ran, s.asked = nil, 0
 	_, s.lastSaid = quietly(s.t, func() int {
-		return s.means().chosen(s.root, []string{"./pkg"}, []string{"-count=1", "-race", "-v"}, nil)
+		return s.means().chosen(s.root, []string{"./pkg"}, s.flags, s.told)
 	})
 	return slices.Sorted(slices.Values(s.ran))
 }
@@ -157,10 +179,10 @@ func TestASpecThatPassedIsNotRunAgainWithTheSameKeyAndIsWhereItsKeyChanged(t *te
 // control is the spec beside it, which passed and does not.
 func TestASpecThatFailedIsNeverRecorded(t *testing.T) {
 	s := newSpecs(t)
-	s.failing["TestTwo"] = true
+	s.failing["TestTwo"] = 1
 	s.wants(s.round(), "TestOne", "TestTwo", "TestWhole")
 	s.wants(s.round(), "TestTwo")
-	s.failing = map[string]bool{}
+	s.failing = map[string]int{}
 	s.wants(s.round(), "TestTwo")
 	s.wants(s.round())
 }
@@ -212,4 +234,46 @@ func TestWhatGoTestIsToldIsSplitBetweenTheBuildAndTheProgram(t *testing.T) {
 			t.Errorf("%q was taken", refused)
 		}
 	}
+}
+
+// A spec run several times is recorded only where every time passed: one
+// that passed and then failed runs again. The control is the spec
+// beside it, which passed each time and does not.
+func TestASpecIsRecordedOnlyWhereEveryRepetitionPassed(t *testing.T) {
+	s := newSpecs(t)
+	s.flags = []string{"-count=2", "-race", "-v"}
+	s.failing["TestTwo"] = 2
+	s.wants(s.round(), "TestOne", "TestTwo", "TestWhole")
+	s.wants(s.round(), "TestTwo")
+}
+
+// A program that ended otherwise than it does when its specs pass, though
+// no spec said it failed (what runs after them failed, or it was
+// killed), has nothing recorded. The control: the same run, the program
+// ending as it does when they pass, records every one.
+func TestNothingIsRecordedWhereTheProgramFailedThoughNoSpecDid(t *testing.T) {
+	s := newSpecs(t)
+	s.exit = 1
+	s.wants(s.round(), "TestOne", "TestTwo", "TestWhole")
+	s.exit = 0
+	s.wants(s.round(), "TestOne", "TestTwo", "TestWhole")
+	s.wants(s.round())
+}
+
+// The specs are given only what the gate allows of its environment, and
+// the key holds all of it: a variable that changes what a spec's daemon
+// does (OTEL_SDK_DISABLED) is not given, and one given that changed runs
+// every spec again. What the specs were given is said by name alone,
+// never by value.
+func TestASpecIsGivenOnlyWhatItsKeyHoldsOfTheEnvironment(t *testing.T) {
+	s := newSpecs(t)
+	s.told = append(s.told, "OTEL_SDK_DISABLED=true")
+	s.wants(s.round(), "TestOne", "TestTwo", "TestWhole")
+	if slices.Contains(s.given, "OTEL_SDK_DISABLED") || !slices.Contains(s.given, "FRONTSEAT_TEST_STACK") || !slices.Contains(s.given, "LANG") {
+		t.Errorf("the specs were given %q", s.given)
+	}
+	s.told = []string{"FRONTSEAT_TEST_STACK=required", "LANG=C"}
+	s.wants(s.round())
+	s.told = []string{"FRONTSEAT_TEST_STACK=required", "LANG=en_US.UTF-8"}
+	s.wants(s.round(), "TestOne", "TestTwo", "TestWhole")
 }

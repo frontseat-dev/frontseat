@@ -102,12 +102,18 @@ the change that fixes it.
   chosen`, `specs/cmd/gate/chosen.go`). The key is of content: the test
   program, which the gate builds once and runs as built; every wasm
   module the tests are given; the stack, by the image its container runs
-  and the confiner installed for its workers; what go test is told; what
+  and the confiner installed for its workers; what go test is told; every
+  value of the environment the specs are given, which is only what the
+  gate allows of its own (`allowed`: what finds and runs their tools,
+  whose they are, where they keep things, the container runtime, a
+  proxy, git's and the gate's own variables); what
   every spec reads of the repository beside its program (`mise.toml`,
   `mise.lock`, the Go SDK's `go.mod` and `go.sum`, the plugins' fixtures
   and the package's own files but its Go source); and, for a spec that
   reaches `ownCheckout`, every file a clone of the repository holds, as
-  it copies them. A pass alone is recorded, never a failure; nothing is
+  it copies them. A pass alone is recorded, never a failure, and only
+  where the spec passed every time it was run (`-count`, `-cpu`) and the
+  program ended as its specs said; nothing is
   where the stack changed while the specs ran, and where the records are
   not the user's alone every spec runs and none is recorded. No spec is
   skipped: one not chosen is not run, and the gate says how many it ran
@@ -120,6 +126,9 @@ the change that fixes it.
   `TestASpecThatFailedIsNeverRecorded`,
   `TestNothingIsRecordedWhereTheStackChangedWhileTheSpecsRan`,
   `TestRecordsOthersMayReadAreNeitherReadNorWritten`,
+  `TestASpecIsRecordedOnlyWhereEveryRepetitionPassed`,
+  `TestNothingIsRecordedWhereTheProgramFailedThoughNoSpecDid`,
+  `TestASpecIsGivenOnlyWhatItsKeyHoldsOfTheEnvironment`,
   `TestWhatGoTestIsToldIsSplitBetweenTheBuildAndTheProgram`,
   `TestWhatATestReachesIsReadThroughWhatItCalls`,
   `TestOnlyWhatTheGateKeysReadsTheRepositoryBesideASpec` and its control
