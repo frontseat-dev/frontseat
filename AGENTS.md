@@ -120,7 +120,8 @@ the change that fixes it.
   directory or a file); and, for a spec that
   reaches `ownCheckout`, every file a clone of the repository holds, as
   it copies them. A pass alone is recorded, never a failure, and only
-  where the spec passed every time it was run (`-count`, `-cpu`) and the
+  where the spec passed every time it was run (`-count`, `-cpu`; a gate
+  told to run each no times is refused) and the
   program ended as its specs said: its summary the last it said and
   agreeing with its own exit, so one spec that fails as a spec fails
   leaves the others recorded, and a panic, a timeout, a cleanup that
@@ -148,6 +149,7 @@ the change that fixes it.
   `TestAProgramEndedByASignalIsSaidToHaveBeen`,
   `TestAFixtureThatIsALinkToADirectoryIsNotTheDirectory`,
   `TestNothingIsRecordedWhereWhatTheSpecsReadChangedWhileTheyRan`,
+  `TestASpecRunNoTimesIsNeverRecorded`,
   `TestWhatGoTestIsToldIsSplitBetweenTheBuildAndTheProgram`,
   `TestWhatATestReachesIsReadThroughWhatItCalls`,
   `TestOnlyWhatTheGateKeysReadsTheRepositoryBesideASpec` and its control
