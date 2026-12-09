@@ -71,5 +71,5 @@ func TestAnActionStillRunsWithItsTools(t *testing.T) {
 
 	build := spec.workspaceOf("gateway").build()
 
-	spec.Expect(build.passed()).To(Equal(6))
+	spec.Expect(build.passed()).To(Equal(12))
 }

@@ -157,8 +157,10 @@ func TestAWorkspaceClonesARepositoryAndBuildsIt(t *testing.T) {
 		t.Errorf("a build asked of the workspace through its control plane: %v, want %v", err, frontseat.ErrBuiltInside)
 	}
 	ended, labels := buildIn(t, made)
-	if ended.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS || ended.GetCounts().GetPassed() != 3 {
-		t.Errorf("the build ended %s with %d actions passed (%s), want SUCCESS and 3", ended.GetExitCode(), ended.GetCounts().GetPassed(), labels)
+	// Its lint, format and compile, what lists what it is built with
+	// and what compiles that, as its compile has it and as its lint does.
+	if ended.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS || ended.GetCounts().GetPassed() != 6 {
+		t.Errorf("the build ended %s with %d actions passed (%s), want SUCCESS and 6", ended.GetExitCode(), ended.GetCounts().GetPassed(), labels)
 	}
 }
 
@@ -357,8 +359,11 @@ func TestAWorkspaceOpenedByEntityClonesWhatItsBackstageSays(t *testing.T) {
 		},
 		Dial: made.Forward,
 	})
-	if ended.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS || ended.GetCounts().GetPassed() != 6 {
-		t.Errorf("the build ended %s with %d actions passed, want SUCCESS and 6", ended.GetExitCode(), ended.GetCounts().GetPassed())
+	// The lint, format and compile of each module, and for each what
+	// lists what it is built with and what compiles that, as its
+	// compile has it and as its lint does.
+	if ended.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS || ended.GetCounts().GetPassed() != 12 {
+		t.Errorf("the build ended %s with %d actions passed, want SUCCESS and 12", ended.GetExitCode(), ended.GetCounts().GetPassed())
 	}
 	if !strings.Contains(labels, "//platform/gateway:go.compile") || !strings.Contains(labels, "//services/greet:go.compile") {
 		t.Errorf("the build ran %s, want the entities' modules, one in each repository", labels)

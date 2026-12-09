@@ -129,7 +129,7 @@ func TestLinksNewlyExecutedActionsToThisCommandSCachedDependencies(t *testing.T)
 		spec.Expect(after.cameFrom(label)).To(Equal("grid_cache"), label)
 	}
 	spec.Expect(after.cameFrom("//lab/tool:go.compile")).To(Equal("executed"))
-	spec.Expect(after.needsOf("//lab/tool:go.compile")).To(ConsistOf(fetched))
+	spec.Expect(after.needsOf("//lab/tool:go.compile")).To(ConsistOf(append(fetched, unoptimizedWithOf("//lab/tool"))))
 	previous := spec.actionSpans(collector, before)
 	current := spec.actionSpans(collector, after)
 	for _, label := range fetched {

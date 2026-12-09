@@ -122,7 +122,11 @@ func TestTheActionsThatBuildWaitForWhatWasFetched(t *testing.T) {
 	build := spec.workspaceOf("tool").build()
 
 	spec.Expect(build.needsOf("//lab/tool:go.compile")).To(ContainElements(cobraFetch, pflagFetch, mousetrapFetch))
-	spec.Expect(build.needsOf("//lab/tool:go.compile")).To(ConsistOf(spec.fetches(build)))
+	// And for what compiles what it is built with, which waits for
+	// what was fetched too.
+	spec.Expect(build.needsOf("//lab/tool:go.compile")).To(ConsistOf(append(spec.fetches(build), unoptimizedWithOf("//lab/tool"))))
+	spec.Expect(build.needsOf(unoptimizedWithOf("//lab/tool"))).To(ConsistOf(append(spec.fetches(build), listedOf("//lab/tool"))))
+	spec.Expect(build.needsOf(listedOf("//lab/tool"))).To(ConsistOf(spec.fetches(build)))
 }
 
 // What a project requires from outside / A module two projects lock alike is fetched once, for both.

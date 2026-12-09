@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -170,7 +171,7 @@ func TestABuildThatReadsAnotherInstanceRunsNothingThatInstanceBuilt(t *testing.T
 	all := helloActions
 
 	branch := built("frontseat/b")
-	if got := strings.Join(branch.Executed(), " "); got != strings.Join(all, " ") {
+	if got := strings.Join(ofTheCommit(branch.Executed()), " "); got != strings.Join(all, " ") {
 		t.Fatalf("under frontseat/b a worker ran %q, want %q: the commit is one no run had built", got, all)
 	}
 
@@ -185,20 +186,106 @@ func TestABuildThatReadsAnotherInstanceRunsNothingThatInstanceBuilt(t *testing.T
 	}
 
 	// The control: the second instance, told to read nothing else.
-	if got := strings.Join(built("frontseat/p").Executed(), " "); got != strings.Join(all, " ") {
+	if got := strings.Join(ofTheCommit(built("frontseat/p").Executed()), " "); got != strings.Join(all, " ") {
 		t.Errorf("under frontseat/p, told to read nothing else, a worker ran %q, want %q: what frontseat/b kept is no answer to an instance that does not read it", got, all)
 	}
 }
 
-// helloActions are the actions a build of helloModule runs.
-var helloActions = []string{"//hello:go.compile", "//hello:go.format", "//hello:go.lint"}
+// What a Go module is built with is one build cache whichever run
+// compiled it, so that what one instance built is found by a build of
+// another that compiled its own. Two commits are built with one tag,
+// which no build had been, and say two words. The first is built under
+// frontseat/b: a worker lists what the module is built with and
+// compiles it, and the module. The second is built under frontseat/p,
+// which reads nothing else: a worker lists again, since the source is
+// another, and leaves the very list, so that what compiles what the
+// module is built with is the very action, which a worker runs again,
+// frontseat/p keeping a result of its own. The first commit is then
+// built under frontseat/p, told to read frontseat/b: it is given the
+// build cache frontseat/p made, and no worker runs anything, since each
+// action of the module is the action frontseat/b ran, given a cache
+// that is the same to the byte.
+//
+// The go command writes into its cache when it compiled each package:
+// left as the go command writes it, the two caches differ, the
+// module's actions under frontseat/p are other actions than
+// frontseat/b's, and a worker runs each again.
+func TestWhatAGoModuleIsBuiltWithIsOneCacheWhicheverInstanceCompiledIt(t *testing.T) {
+	// Skipped before anything is built, where no grid is up.
+	testgrid.Address(t)
+	root, command := builtCommand(t)
+
+	// The tag of both: one no build had been given, so that what
+	// compiles what the module is built with, which is told its tags,
+	// is an action no instance kept.
+	settings := fmt.Sprintf("plugins:\n  go:\n    tags: [%s]\n  backstage: {}\n", strings.ReplaceAll(aWord(), "-", "_"))
+	commit := func() string {
+		t.Helper()
+		source := helloModule(t)
+		testfiles.Write(t, filepath.Join(source, "frontseat.yaml"), settings)
+		testfiles.Write(t, filepath.Join(source, "hello", "main.go"), fmt.Sprintf("package main\n\nfunc main() { println(%q) }\n", aWord()))
+		testforge.Committed(t, source)
+		return source
+	}
+	first, second := commit(), commit()
+	compiled := func(results testbuild.Results) string {
+		return strings.Join(slices.DeleteFunc(results.Executed(), func(label string) bool { return !builtWith(label) }), " ")
+	}
+
+	branch := builtUnder(t, root, command, first, "frontseat/b")
+	if got := compiled(branch); got != strings.Join(helloBuiltWith, " ") {
+		t.Fatalf("under frontseat/b a worker ran %q of what the module is built with, want %q: its tag is one no run had been given", got, helloBuiltWith)
+	}
+	apart := builtUnder(t, root, command, second, "frontseat/p")
+	if got := compiled(apart); got != strings.Join(helloBuiltWith, " ") {
+		t.Fatalf("under frontseat/p, which reads nothing else, a worker ran %q of what the module is built with, want %q: frontseat/b's is no answer to it", got, helloBuiltWith)
+	}
+	for _, label := range helloBuiltWith {
+		if was, is := branch[label].GetActionDigest().GetHash(), apart[label].GetActionDigest().GetHash(); was == "" || was != is {
+			t.Fatalf("%s is %.12s for one commit and %.12s for the other, want one action: it reads what was listed of the module, which is the same of both", label, was, is)
+		}
+	}
+
+	protected := builtUnder(t, root, command, first, "frontseat/p", "frontseat/b")
+	if again := protected.Rebuilt(branch, nil); len(again) != 0 {
+		t.Errorf("under frontseat/p, which compiled what the module is built with itself, a build told to read frontseat/b had a worker run what frontseat/b built:\n%s", strings.Join(again, "\n"))
+	}
+	for _, label := range helloActions {
+		if was, is := branch[label].GetActionDigest().GetHash(), protected[label].GetActionDigest().GetHash(); was == "" || was != is {
+			t.Errorf("%s is %.12s given the cache frontseat/b made and %.12s given the one frontseat/p made, want one action: the two caches are the same", label, was, is)
+		}
+	}
+}
+
+// helloActions are the actions a build of helloModule runs that read
+// its source, what lists what it is built with among them, and
+// helloBuiltWith those that compile what it is built with, for its
+// lint and for its compile, which read what was listed and none of its
+// source: a commit that changes the source alone finds them as
+// whatever run made them first left them.
+var (
+	helloActions   = []string{"//hello:go.compile", "//hello:go.format", "//hello:go.lint", "//hello:go.list-dependencies"}
+	helloBuiltWith = []string{"//hello:go.compile-dependencies", "//hello:go.compile-dependencies-unoptimized"}
+)
+
+// builtWith is whether an action compiles what a module is built with.
+func builtWith(label string) bool { return slices.Contains(helloBuiltWith, label) }
+
+// ofTheCommit are the actions among those given that read a commit's
+// source.
+func ofTheCommit(labels []string) []string {
+	return slices.DeleteFunc(slices.Clone(labels), builtWith)
+}
+
+// aWord is a word no build has built.
+func aWord() string { return fmt.Sprintf("word-%d", time.Now().UnixNano()) }
 
 // aNewCommit is a repository of helloModule at a commit of its own, of
 // a word no build has built.
 func aNewCommit(t *testing.T) string {
 	t.Helper()
 	source := helloModule(t)
-	testfiles.Write(t, filepath.Join(source, "hello", "main.go"), fmt.Sprintf("package main\n\nfunc main() { println(%q) }\n", fmt.Sprintf("word-%d", time.Now().UnixNano())))
+	testfiles.Write(t, filepath.Join(source, "hello", "main.go"), fmt.Sprintf("package main\n\nfunc main() { println(%q) }\n", aWord()))
 	testforge.Committed(t, source)
 	return source
 }
