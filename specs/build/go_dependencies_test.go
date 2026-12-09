@@ -21,13 +21,19 @@ import (
 // listedOf is what lists what a module is built with; builtWithOf what
 // compiles it, as its lint and its tests' compile have it;
 // unoptimizedWithOf, as a development build's compile has it, which
-// leaves the compiler's optimisations off. A module has them where it
-// has a package.
+// leaves the compiler's optimisations off; packagedWithOf, as the
+// packages of a platform have it, compiled for that platform. A module
+// has them where it has a package, and the last where it has a program
+// to package for the platform.
 func listedOf(module string) string { return module + ":go.list-dependencies" }
 
 func builtWithOf(module string) string { return module + ":go.compile-dependencies" }
 
 func unoptimizedWithOf(module string) string { return builtWithOf(module) + "-unoptimized" }
+
+func packagedWithOf(module, os, arch string) string {
+	return builtWithOf(module) + "-" + os + "-" + arch
+}
 
 // A Go module's dependencies, compiled apart / A change to the module's source compiles the module again, and not what it is built with.
 func TestWhatAGoModuleIsBuiltWithIsNotCompiledAgainWhenItsSourceChanges(t *testing.T) {
