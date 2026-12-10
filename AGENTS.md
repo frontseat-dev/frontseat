@@ -119,7 +119,8 @@ the change that fixes it.
   reaches `ownCheckout`, every file a clone of the repository holds, as
   it copies them. A link among what the specs read beside the whole
   tree (beneath the modules' directory, in the fixtures, among the
-  runtime's certificates) chooses no spec: every one runs and none is
+  runtime's certificates, or partway along the path to any of them but
+  the modules' directory itself) chooses no spec: every one runs and none is
   recorded, and the gate says so, since a root reads a link one way and
   a plain read another; neither the modules the gate prepares nor the
   repository hold one. A pass alone is recorded, never a failure, and only
@@ -151,6 +152,7 @@ the change that fixes it.
   `TestAProgramEndedByASignalIsSaidToHaveBeen`,
   `TestWhatTheSpecsReadThroughALinkRunsEverySpecAndRecordsNone`,
   `TestModulesGivenThroughALinkAreKeyedByWhatTheyHold`,
+  `TestALinkPartwayAlongWhatTheSpecsReadRunsEverySpecAndRecordsNone`,
   `TestNothingIsRecordedWhereWhatTheSpecsReadChangedWhileTheyRan`,
   `TestASpecRunNoTimesIsNeverRecorded`,
   `TestWhatGoTestIsToldIsSplitBetweenTheBuildAndTheProgram`,

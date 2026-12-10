@@ -354,7 +354,14 @@ func common(stack string, given, told []string) ([]byte, error) {
 			}
 		case "DOCKER_CERT_PATH":
 			fmt.Fprintf(digest, "environment %q\n", each)
-			if err := digestTree(digest, "certificates", value, func(string) bool { return false }); err != nil {
+			certificates, err := filepath.Abs(value)
+			if err != nil {
+				return nil, err
+			}
+			if err := unlinkedAlong(string(filepath.Separator), certificates); err != nil {
+				return nil, err
+			}
+			if err := digestTree(digest, "certificates", certificates, func(string) bool { return false }); err != nil {
 				return nil, err
 			}
 		default:
@@ -582,6 +589,12 @@ func digestModules(digest io.Writer, dir string) error {
 func digestRead(digest io.Writer, root, dir string) error {
 	var tops []string
 	for _, each := range everyRead {
+		// What is written before a pattern's first wildcard, which Glob
+		// would go through whatever it is.
+		fixed, _, _ := strings.Cut(each, "*")
+		if err := unlinkedAlong(root, filepath.Join(root, filepath.FromSlash(fixed))); err != nil {
+			return err
+		}
 		found, err := filepath.Glob(filepath.Join(root, filepath.FromSlash(each)))
 		if err != nil {
 			return err
@@ -596,6 +609,9 @@ func digestRead(digest io.Writer, root, dir string) error {
 	for _, top := range slices.Compact(tops) {
 		rel, err := filepath.Rel(root, top)
 		if err != nil {
+			return err
+		}
+		if err := unlinkedAlong(root, top); err != nil {
 			return err
 		}
 		skip := func(at string) bool { return filepath.Dir(at) == dir && strings.HasSuffix(at, ".go") } // in the program
@@ -614,6 +630,31 @@ func digestRead(digest io.Writer, root, dir string) error {
 type linked struct{ at string }
 
 func (l linked) Error() string { return l.at + " is a link" }
+
+// unlinkedAlong is linked where a directory between top, which is not
+// looked at, and at, which is, is a link: a path is read through every
+// link along it, which no walk beneath it sees. It stops at the first
+// that is not there.
+func unlinkedAlong(top, at string) error {
+	rel, err := filepath.Rel(top, at)
+	if err != nil || rel == "." {
+		return err
+	}
+	along := top
+	for _, each := range strings.Split(rel, string(filepath.Separator)) {
+		along = filepath.Join(along, each)
+		info, err := os.Lstat(along)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			return nil
+		case err != nil:
+			return err
+		case info.Mode()&fs.ModeSymlink != 0:
+			return linked{along}
+		}
+	}
+	return nil
+}
 
 // digestTree adds a file, or every file beneath a directory, to a
 // digest: whether each is a directory or a file, and a file's mode and
