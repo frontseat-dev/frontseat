@@ -354,7 +354,7 @@ func common(stack string, given, told []string) ([]byte, error) {
 			}
 		case "DOCKER_CERT_PATH":
 			fmt.Fprintf(digest, "environment %q\n", each)
-			if err := digestFollowed(digest, "certificates", value, func(string) bool { return false }, map[string]bool{}); err != nil {
+			if err := digestTree(digest, "certificates", value, func(string) bool { return false }); err != nil {
 				return nil, err
 			}
 		default:
@@ -426,7 +426,12 @@ func (by means) chooseIn(root, pkg string, build, flags, given, told []string, s
 		return keysOf(root, dir, program, shared, declared, specs)
 	}
 	keys, err := keyed()
-	if err != nil {
+	var link linked
+	switch {
+	case errors.As(err, &link):
+		fmt.Fprintf(said, "gate: a link is among what the specs read (%s), so every spec runs and none is recorded\n", link.at)
+		keep = ""
+	case err != nil:
 		return failed(err)
 	}
 	ran, keep := passedBefore(specs, keys, keep)
@@ -560,22 +565,20 @@ func digestFile(digest io.Writer, name, at string) error {
 }
 
 // digestModules adds every wasm module beneath the directory the tests
-// are given to a digest, by its path there and its content, read as the
-// tests read them: through a link given as the directory, and through any
-// link beneath it (digestFollowed).
+// are given to a digest, by its path there and its content, the directory
+// read where it leads, as the tests open it; a link beneath it is linked.
 func digestModules(digest io.Writer, dir string) error {
-	notAModule := func(at string) bool {
-		info, err := os.Stat(at)
-		return err == nil && !info.IsDir() && !strings.HasSuffix(at, ".wasm")
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return err
 	}
-	return digestFollowed(digest, "modules", dir, notAModule, map[string]bool{})
+	return digestTree(digest, "modules", real, func(at string) bool { return !strings.HasSuffix(at, ".wasm") })
 }
 
 // digestRead adds what of the repository every spec reads to a digest:
 // each path of everyRead, a file or every file beneath a directory, and
-// every file beneath the package's directory but its own Go source, each
-// as it is read, through any link, wherever it leads (digestFollowed),
-// and what is not there as that.
+// every file beneath the package's directory but its own Go source
+// (digestTree), and what is not there as that.
 func digestRead(digest io.Writer, root, dir string) error {
 	var tops []string
 	for _, each := range everyRead {
@@ -596,62 +599,50 @@ func digestRead(digest io.Writer, root, dir string) error {
 			return err
 		}
 		skip := func(at string) bool { return filepath.Dir(at) == dir && strings.HasSuffix(at, ".go") } // in the program
-		if err := digestFollowed(digest, filepath.ToSlash(rel), top, skip, map[string]bool{}); err != nil {
+		if err := digestTree(digest, filepath.ToSlash(rel), top, skip); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// digestFollowed adds a file, or every file beneath a directory, to a
-// digest as a reader reads it, through any link: whether it is a link,
-// and where it is written to lead, then a directory or a file, and a file's mode and content, by its name
-// from where it was named. What a link leads to that is not
-// there is added as that, and a directory reached again within itself
-// is added once. Where skip says so of a path, it is left out.
-func digestFollowed(digest io.Writer, name, at string, skip func(string) bool, within map[string]bool) error {
-	if skip(at) {
-		return nil
-	}
-	// What it is where it is named: a link is no file or directory, to
-	// a reader that walks without following one; and where it is written
-	// to lead, since a reader through a root (os.Root) follows a relative
-	// link within it and refuses an absolute one, whatever both lead to.
-	if named, err := os.Lstat(at); err == nil && named.Mode()&fs.ModeSymlink != 0 {
-		target, err := os.Readlink(at)
-		if err != nil {
-			return err
-		}
-		fmt.Fprintf(digest, "link %s %q\n", name, target)
-	}
-	info, err := os.Stat(at)
-	if errors.Is(err, fs.ErrNotExist) {
+// linked is what the specs read through a link: a link is read one way
+// through a root (the modules, os.Root, which refuses one that is
+// absolute or leaves it) and another by a plain read (the fixtures), so
+// no key says what a spec reads through one, and no spec is chosen.
+// Neither the modules the gate prepares nor the repository hold one.
+type linked struct{ at string }
+
+func (l linked) Error() string { return l.at + " is a link" }
+
+// digestTree adds a file, or every file beneath a directory, to a
+// digest: whether each is a directory or a file, and a file's mode and
+// content, by its name from where it was named, but a file skip says
+// so of; what is not there as that. A link anywhere in it, skipped or
+// not, is not followed: it is linked.
+func digestTree(digest io.Writer, name, at string, skip func(string) bool) error {
+	info, err := os.Lstat(at)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
 		_, err = fmt.Fprintf(digest, "absent %s\n", name)
 		return err
-	}
-	if err != nil {
+	case err != nil:
 		return err
-	}
-	if !info.IsDir() {
+	case info.Mode()&fs.ModeSymlink != 0:
+		return linked{at}
+	case !info.IsDir():
+		if skip(at) {
+			return nil
+		}
 		return digestFile(digest, fmt.Sprintf("file %s %o", name, info.Mode().Perm()), at)
 	}
 	fmt.Fprintf(digest, "directory %s\n", name)
-	real, err := filepath.EvalSymlinks(at)
-	if err != nil {
-		return err
-	}
-	if within[real] {
-		_, err = fmt.Fprintf(digest, "again %s\n", name)
-		return err
-	}
-	within[real] = true
-	defer delete(within, real)
 	entries, err := os.ReadDir(at)
 	if err != nil {
 		return err
 	}
 	for _, entry := range entries {
-		if err := digestFollowed(digest, name+"/"+entry.Name(), filepath.Join(at, entry.Name()), skip, within); err != nil {
+		if err := digestTree(digest, name+"/"+entry.Name(), filepath.Join(at, entry.Name()), skip); err != nil {
 			return err
 		}
 	}
