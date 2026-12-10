@@ -1095,7 +1095,8 @@ func (s *service) step(ctx context.Context, h *held) *workspacev1.WorkspaceStatu
 			h.starting = time.Now()
 		}
 		if time.Since(h.starting) > s.Starts {
-			h.again = false
+			// Nor is it gone on with any more.
+			h.again, h.resume = false, false
 			return failed("its sandbox did not come to run: it was not answered for: " + err.Error())
 		}
 		return starting()
@@ -1229,7 +1230,7 @@ func (s *service) step(ctx context.Context, h *held) *workspacev1.WorkspaceStatu
 			h.starting = time.Now()
 		}
 		if time.Since(h.starting) > s.Starts {
-			h.again = false
+			h.again, h.resume = false, false
 			return failed("its sandbox did not come to run")
 		}
 		return &workspacev1.WorkspaceStatus{State: workspacev1.WorkspaceStatus_STATE_STARTING}

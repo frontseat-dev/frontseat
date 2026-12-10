@@ -1361,6 +1361,46 @@ func TestAWorkspaceWhoseSandboxCouldNotBeMadeIsMadeWhenAskedForAgain(t *testing.
 	}
 }
 
+// A paused workspace that is gone on with, whose sandbox's resume
+// outlasts a pass, has not failed: it is still to be gone on with, and
+// the next pass asks again, and it is ready. One whose resume outlasts
+// every pass for longer than a sandbox is waited for to run has failed
+// then, and is waited for no more nor gone on with again. The control
+// is the same workspace gone on with in one pass
+// (TestAPausedWorkspaceIsGoneOnWithAndALifetimeEnds).
+func TestAResumeAPassRanOutBeforeIsAskedAgain(t *testing.T) {
+	for name, c := range map[string]struct {
+		outlasts int
+		want     workspacev1.WorkspaceStatus_State
+	}{
+		"once":   {outlasts: 1, want: workspacev1.WorkspaceStatus_STATE_READY},
+		"always": {outlasts: 1 << 20, want: workspacev1.WorkspaceStatus_STATE_FAILED},
+	} {
+		t.Run(name, func(t *testing.T) {
+			spec := of("https://forge.example/acme/code.git")
+			s, client := made(t, "kept", spec, func(c *Config) { c.Pass, c.Starts = 200*time.Millisecond, time.Second })
+			ctx := context.Background()
+			waited(t, client, "kept")
+			pausedAt(t, s, client, "kept", "sbx_1")
+			s.mu.Lock()
+			s.outlasts["ResumeSandbox"] = c.outlasts
+			s.mu.Unlock()
+			if _, err := client.CreateWorkspace(ctx, &workspacev1.CreateWorkspaceRequest{Name: "kept", Spec: spec}); err != nil {
+				t.Fatal(err)
+			}
+			ended := waited(t, client, "kept")
+			if ended.GetStatus().GetState() != c.want {
+				t.Fatalf("gone on with, its resume outlasting a pass %s, it is %v, want %v", name, ended.GetStatus(), c.want)
+			}
+			asked := c.outlasts - s.outlasting("ResumeSandbox")
+			time.Sleep(time.Second)
+			if again := c.outlasts - s.outlasting("ResumeSandbox"); again != asked {
+				t.Errorf("once it was %v, its sandbox was asked to resume %d times more", ended.GetStatus().GetState(), again-asked)
+			}
+		})
+	}
+}
+
 // A call a pass over a workspace ran out before has failed nothing of
 // the workspace's: it is as it was, and the next pass asks again. Its
 // sandbox's making answered for no sooner than the pass ran out is found
@@ -1369,31 +1409,6 @@ func TestAWorkspaceWhoseSandboxCouldNotBeMadeIsMadeWhenAskedForAgain(t *testing.
 // is told again. Each workspace comes to be ready. The control is
 // TestAWorkspaceWhoseSandboxCouldNotBeMadeIsMadeWhenAskedForAgain: a
 // sandbox refused, not outlasted, fails the workspace.
-// A paused workspace that is gone on with, whose sandbox's resume
-// outlasts a pass, has not failed: it is still to be gone on with, and
-// the next pass asks again, and it is ready. The control is the same
-// workspace gone on with in one pass (TestAPausedWorkspaceIsGoneOnWithAndALifetimeEnds).
-func TestAResumeAPassRanOutBeforeIsAskedAgain(t *testing.T) {
-	spec := of("https://forge.example/acme/code.git")
-	s, client := made(t, "kept", spec, func(c *Config) { c.Pass = 300 * time.Millisecond })
-	ctx := context.Background()
-	waited(t, client, "kept")
-	pausedAt(t, s, client, "kept", "sbx_1")
-	s.mu.Lock()
-	s.outlasts["ResumeSandbox"] = 1
-	s.mu.Unlock()
-	if _, err := client.CreateWorkspace(ctx, &workspacev1.CreateWorkspaceRequest{Name: "kept", Spec: spec}); err != nil {
-		t.Fatal(err)
-	}
-	ready := waited(t, client, "kept")
-	s.mu.Lock()
-	resumed := slices.Clone(s.resumed)
-	s.mu.Unlock()
-	if ready.GetStatus().GetState() != workspacev1.WorkspaceStatus_STATE_READY || s.outlasting("ResumeSandbox") != 0 || !slices.Equal(resumed, []string{"sbx_1"}) {
-		t.Errorf("gone on with, its resume outlasting a pass, it is %v, and %v was resumed", ready.GetStatus(), resumed)
-	}
-}
-
 func TestACallAPassRanOutBeforeFailsNothing(t *testing.T) {
 	for _, call := range []string{"CreateSandbox", "DescribeCredential", "SetSource"} {
 		s := over(t)
