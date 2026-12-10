@@ -360,7 +360,11 @@ func TestAToolTheSpecsRunIsKeyedByWhatItHolds(t *testing.T) {
 // what they hold.
 func TestTheContainerRuntimesTLSIsGivenAndKeyed(t *testing.T) {
 	s := newSpecs(t)
-	certs := t.TempDir()
+	// Where no directory along it is a link (macOS links /var).
+	certs, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	testfiles.Write(t, filepath.Join(certs, "ca.pem"), "one")
 	s.told = append(s.told, "DOCKER_TLS_VERIFY=1", "DOCKER_TLS=1", "DOCKER_CERT_PATH="+certs)
 	s.wants(s.round(), "TestOne", "TestTwo", "TestWhole")
@@ -508,5 +512,53 @@ func symlink(t *testing.T, to, at string) {
 	}
 	if err := os.Symlink(to, at); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A link partway along a path the specs read is a link among what they
+// read, as one at its end is: a directory of the repository's that leads
+// elsewhere, and one along the container runtime's certificates. The
+// control: the same trees with no link run nothing the second time.
+func TestALinkPartwayAlongWhatTheSpecsReadRunsEverySpecAndRecordsNone(t *testing.T) {
+	for name, partway := range map[string]func(t *testing.T, s *specs, linked bool){
+		"a directory of the repository": func(t *testing.T, s *specs, linked bool) {
+			at := filepath.Join(s.root, "plugins/x")
+			if !linked {
+				testfiles.Write(t, filepath.Join(at, "testdata/valid/file"), "data")
+				return
+			}
+			elsewhere := filepath.Join(t.TempDir(), "x")
+			testfiles.Write(t, filepath.Join(elsewhere, "testdata/valid/file"), "data")
+			symlink(t, elsewhere, at)
+		},
+		"the container runtime's certificates": func(t *testing.T, s *specs, linked bool) {
+			base, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			testfiles.Write(t, filepath.Join(base, "real/certs/ca.pem"), "ca")
+			along := filepath.Join(base, "real")
+			if linked {
+				along = filepath.Join(base, "link")
+				symlink(t, filepath.Join(base, "real"), along)
+			}
+			s.told = append(s.told, "DOCKER_CERT_PATH="+filepath.Join(along, "certs"))
+		},
+	} {
+		for _, linked := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, linked %v", name, linked), func(t *testing.T) {
+				s := newSpecs(t)
+				partway(t, s, linked)
+				s.wants(s.round(), "TestOne", "TestTwo", "TestWhole")
+				if !linked {
+					s.wants(s.round())
+					return
+				}
+				s.wants(s.round(), "TestOne", "TestTwo", "TestWhole")
+				if !strings.Contains(s.lastSaid, "a link is among what the specs read") {
+					t.Errorf("the gate did not say why every spec ran:\n%s", s.lastSaid)
+				}
+			})
+		}
 	}
 }
