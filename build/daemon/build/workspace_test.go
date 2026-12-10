@@ -73,9 +73,11 @@ func TestADirectoryOfEntitiesInSeveralRepositoriesBuildsOnTheGrid(t *testing.T) 
 	c := serve(t, grid, t.TempDir(), false)
 	ended := ranGateway(t, c, forge)
 
-	if ended.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS || ended.GetCounts().GetPassed() != 12 {
+	// The fourteen it plans: six of greet, and eight of gateway, which
+	// compiles what it is built with of greet besides.
+	if ended.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS || ended.GetCounts().GetPassed() != 14 {
 		actions, _ := c.builds.ListBuildActions(context.Background(), &buildv1.ListBuildActionsRequest{BuildId: ended.GetId()})
-		t.Fatalf("the run ended %s (%s) with %d passed, want SUCCESS and 12: %v", ended.GetExitCode(), ended.GetFailure(), ended.GetCounts().GetPassed(), actions.GetActions())
+		t.Fatalf("the run ended %s (%s) with %d passed, want SUCCESS and 14: %v", ended.GetExitCode(), ended.GetFailure(), ended.GetCounts().GetPassed(), actions.GetActions())
 	}
 }
 
