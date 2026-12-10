@@ -174,8 +174,13 @@ description = "Everything that must pass and needs no containers: lint, formatti
 # Bazel runs independent actions at once, bounded by --jobs
 # (BuildRequestOptions), and a test tagged "exclusive" with nothing
 # beside it (TargetUtils.isExclusiveTestRule, bazel 94776af184).
+#
+# The wasm modules the Go tests load are prepared once, before the
+# branches, by the cargo of this checkout's one directory of what is
+# built, and check:go is told where (-modules): no cargo command of the
+# Go branch runs beside those of the Rust branch.
 run = [
-  "mise run --continue-on-error --jobs 3 check:static ::: check:go ::: check:rust",
+  "modules=\"$(go run ./specs/cmd/prepare-modules)\" && FRONTSEAT_TEST_ARTIFACTS=\"$modules\" mise run --continue-on-error --jobs 3 check:static ::: check:go ::: check:rust",
   "go run ./specs/cmd/gate budget",
 ]
 
@@ -203,7 +208,7 @@ run = [
 ]
 
 [tasks."check:go"]
-description = "Of check: go vet, and every Go test that needs no local stack, with the race detector"
+description = "Of check: go vet, and every Go test that needs no local stack, with the race detector, over the wasm modules check prepared (FRONTSEAT_TEST_ARTIFACTS)"
 hide = true
 run = [
   "go run ./specs/cmd/gate vet",
@@ -211,7 +216,8 @@ run = [
   # stack: a test that needs one says so (testsupport/testrequired),
   # and is skipped here and run by `test`; no test here reaches a
   # container runtime (specs/cmd/gate).
-  "go run ./specs/cmd/gate test -no-stack -- -count=1 -race",
+  # The modules are those check prepared before the branches.
+  "go run ./specs/cmd/gate test -no-stack -modules \"$FRONTSEAT_TEST_ARTIFACTS\" -- -count=1 -race",
 ]
 
 [tasks."check:rust"]
