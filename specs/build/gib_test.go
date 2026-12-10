@@ -258,8 +258,12 @@ spec:
 			built := workspace.build(request...).succeeded()
 			spec.Expect(built.needsOf(image)).To(ContainElement("//app:go.package/hello-linux-" + platform.arch))
 			// The binary is built over what its module is built
-			// with, compiled for the image's platform.
-			spec.Expect(built.needsOf("//app:go.package/hello-linux-" + platform.arch)).To(ContainElement(packagedWithOf("//app", "linux", platform.arch)))
+			// with of its workspace, compiled for the image's
+			// platform, and that over what it is built with from
+			// outside, compiled for it too.
+			workspaced := "//app:go.compile-workspace-linux-" + platform.arch
+			spec.Expect(built.needsOf("//app:go.package/hello-linux-" + platform.arch)).To(ContainElement(workspaced))
+			spec.Expect(built.needsOf(workspaced)).To(ContainElement(packagedWithOf("//app", "linux", platform.arch)))
 			spec.Expect(strings.Fields(built.printed(inspect))).To(Equal([]string{platform.machine, "0"}))
 		}
 	}
@@ -271,6 +275,7 @@ spec:
 		changed := workspace.build(of(packaged)).succeeded()
 		spec.Expect(changed.cameFrom(packaged)).To(Equal("executed"))
 		spec.Expect(changed.cameFrom(packagedWithOf("//app", "linux", arch))).NotTo(Equal("executed"))
+		spec.Expect(changed.cameFrom("//app:go.compile-workspace-linux-" + arch)).NotTo(Equal("executed"))
 	}
 	const shadow = "app/_package/hello-linux-amd64"
 	for _, at := range []string{shadow, shadow + "/stale"} {
