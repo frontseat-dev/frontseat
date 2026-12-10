@@ -1206,7 +1206,10 @@ func (s *service) step(ctx context.Context, h *held) *workspacev1.WorkspaceStatu
 			h.again = false
 			return &workspacev1.WorkspaceStatus{State: workspacev1.WorkspaceStatus_STATE_PAUSED}
 		}
-		if _, err := s.Sandboxes.ResumeSandbox(ctx, &sandboxv1.ResumeSandboxRequest{SandboxId: h.sandbox}); err != nil {
+		if _, err := s.Sandboxes.ResumeSandbox(ctx, &sandboxv1.ResumeSandboxRequest{SandboxId: h.sandbox}); err != nil && cut(err) {
+			// It is still to be gone on with: the next pass asks again.
+			return unanswered(err)
+		} else if err != nil {
 			h.resume, h.again = false, false
 			return failed("its sandbox could not be gone on with: " + err.Error())
 		}

@@ -8,6 +8,7 @@ import (
 
 	client "github.com/ai-openshell/sdk-go/openshell/v1"
 	"github.com/ai-openshell/sdk-go/openshell/v1/fake"
+	"github.com/ai-openshell/sdk-go/openshell/v1/types"
 
 	"github.com/frontseat-dev/frontseat/sandbox/driver"
 )
@@ -30,6 +31,9 @@ type stoppingSandboxes struct {
 	// sandbox that is, which it is held to until it is stopped.
 	failing int
 	failed  client.SandboxStatus
+	// slow, where it is not nil, holds each Stop after a start until it
+	// is closed: a pause before any start is not held.
+	slow chan struct{}
 
 	mu      sync.Mutex
 	starts  int
@@ -47,6 +51,16 @@ func (s *stoppingSandboxes) Start(ctx context.Context, workspace, name string) (
 }
 
 func (s *stoppingSandboxes) Stop(ctx context.Context, workspace, name string) (*client.Sandbox, error) {
+	s.mu.Lock()
+	held := s.slow != nil && s.starts > 0
+	s.mu.Unlock()
+	if held {
+		select {
+		case <-s.slow:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 	s.mu.Lock()
 	s.stopped = false
 	s.mu.Unlock()
@@ -80,64 +94,135 @@ func (s *stoppingSandboxes) started() int {
 }
 
 // exitedAsStarted is the status OpenShell 0.1.10 gave a sandbox whose
-// container its Podman driver stopped as it resumed it.
-var exitedAsStarted = client.SandboxStatus{Phase: client.SandboxError, Conditions: []client.SandboxCondition{
-	{Type: "Ready", Status: "False", Reason: "ContainerExited"},
-	{Type: "ConfigurationReady", Status: "False", Reason: "ConfigurationPending", Message: "Waiting for effective configuration validation before workload activation"},
-}}
+// container its Podman driver stopped as it resumed it: its program
+// never started, its configuration still pending.
+var exitedAsStarted = client.SandboxStatus{
+	Phase:                  client.SandboxError,
+	ConfigurationAdmission: &types.SandboxConfigurationAdmission{State: types.ConfigurationAdmissionPending},
+	Conditions: []client.SandboxCondition{
+		{Type: "Ready", Status: "False", Reason: "ContainerExited"},
+		{Type: "ConfigurationReady", Status: "False", Reason: "ConfigurationPending", Message: "Waiting for effective configuration validation before workload activation"},
+	},
+}
+
+// overStopping is a driver over a gateway that stops a sandbox as it
+// starts it, as sandboxes says, which looks again at one so stopped for
+// a moment alone.
+func overStopping(t *testing.T, sandboxes *stoppingSandboxes, held *fake.Client) *Driver {
+	t.Helper()
+	d := overHeld(t, stopsAsItStarts{ClientInterface: held, sandboxes: sandboxes})
+	d.grace = 200 * time.Millisecond
+	t.Cleanup(d.letGoAll)
+	return d
+}
+
+// pausedThenResumed makes a sandbox, pauses it, and asks for it to be
+// resumed, which is answered within a second: what the resume answered.
+func pausedThenResumed(t *testing.T, d *Driver) driver.Sandbox {
+	t.Helper()
+	record := driver.Sandbox{ID: "sbx-resumed", Image: "box", Egress: driver.Egress{Block: true}}
+	if _, err := d.Apply(t.Context(), record); err != nil {
+		t.Fatal(err)
+	}
+	record.Paused = true
+	if now, err := d.Apply(t.Context(), record); err != nil || now.State != driver.Paused {
+		t.Fatalf("paused: %v (%v)", now.State, err)
+	}
+	record.Paused = false
+	ctx, stop := context.WithTimeout(t.Context(), time.Second)
+	defer stop()
+	now, err := d.Apply(ctx, record)
+	if err != nil {
+		t.Fatalf("resumed: %v", err)
+	}
+	return now
+}
+
+// settledAs waits until the driver says a sandbox is no longer
+// starting, and its resume is no longer under way: where it is then.
+func settledAs(t *testing.T, d *Driver, id string) driver.Sandbox {
+	t.Helper()
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		now, err := d.Observe(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if now.State != driver.Starting && !d.underWay(id) {
+			return now
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("it is still %v", now.State)
+		}
+	}
+}
 
 // A paused sandbox whose container the gateway stopped as it resumed it
 // is resumed: stopped and started again, as the gateway says one in
 // error is, and running. The controls: one the gateway stops every time
-// it starts it is said to have failed, once it was started three times,
-// and promptly; and one that failed otherwise, its own program having
-// exited, is said to have failed and is not started again.
+// it starts it is said to have failed, once it was started three times;
+// one whose own program exited is failed and not started again; and so
+// is one whose own program started and exited fast, before what it
+// reported came: its container exited and no exit of its own is said
+// yet, but it ran.
 func TestASandboxTheGatewayStoppedAsItResumedItIsResumed(t *testing.T) {
 	exited := int32(3)
 	ownExit := client.SandboxStatus{Phase: client.SandboxError, ExitCode: &exited, Conditions: []client.SandboxCondition{
 		{Type: "Ready", Status: "False", Reason: "MainProcessFailed", Message: "Canonical main process exited with status 3"},
 	}}
+	ranAndExited := client.SandboxStatus{
+		Phase:                  client.SandboxError,
+		MainProcessStartedAtMs: time.Now().UnixMilli(),
+		ConfigurationAdmission: &types.SandboxConfigurationAdmission{State: types.ConfigurationAdmissionAccepted},
+		Conditions: []client.SandboxCondition{
+			{Type: "Ready", Status: "False", Reason: "ContainerExited"},
+			{Type: "ConfigurationReady", Status: "True", Reason: "ConfigurationAccepted"},
+		},
+	}
 	for name, c := range map[string]struct {
 		failing int
 		failed  client.SandboxStatus
 		want    driver.State
 		starts  int
 	}{
-		"stopped once as it started":       {failing: 1, failed: exitedAsStarted, want: driver.Running, starts: 2},
-		"stopped every time it started":    {failing: 1 << 10, failed: exitedAsStarted, want: driver.Failed, starts: resumes},
-		"failed by its own program's exit": {failing: 1, failed: ownExit, want: driver.Failed, starts: 1},
+		"stopped once as it started":                 {failing: 1, failed: exitedAsStarted, want: driver.Running, starts: 2},
+		"stopped every time it started":              {failing: 1 << 10, failed: exitedAsStarted, want: driver.Failed, starts: resumes},
+		"failed by its own program's exit":           {failing: 1, failed: ownExit, want: driver.Failed, starts: 1},
+		"its own program ran and exited, unreported": {failing: 1, failed: ranAndExited, want: driver.Failed, starts: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			held := fake.NewClient()
 			sandboxes := &stoppingSandboxes{SandboxInterface: held.Sandboxes(), failing: c.failing, failed: c.failed}
-			d := overHeld(t, stopsAsItStarts{ClientInterface: held, sandboxes: sandboxes})
-			record := driver.Sandbox{ID: "sbx-resumed", Image: "box", Egress: driver.Egress{Block: true}}
-			ctx, stop := context.WithTimeout(t.Context(), 30*time.Second)
-			defer stop()
-			if _, err := d.Apply(ctx, record); err != nil {
-				t.Fatal(err)
-			}
-			record.Paused = true
-			if now, err := d.Apply(ctx, record); err != nil || now.State != driver.Paused {
-				t.Fatalf("paused: %v (%v)", now.State, err)
-			}
-			record.Paused = false
-			now, err := d.Apply(ctx, record)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if now.State != c.want {
+			d := overStopping(t, sandboxes, held)
+			pausedThenResumed(t, d)
+			if now := settledAs(t, d, "sbx-resumed"); now.State != c.want {
 				t.Errorf("resumed, it is %v (%q), want %v", now.State, now.Message, c.want)
-			}
-			if observed, err := d.Observe(ctx, record.ID); err != nil || observed.State != c.want {
-				t.Errorf("looked at after, it is %v (%v), want %v", observed.State, err, c.want)
 			}
 			if got := sandboxes.started(); got != c.starts {
 				t.Errorf("it was started %d times, want %d", got, c.starts)
 			}
-			if ctx.Err() != nil {
-				t.Errorf("it was resumed only as the test's time ran out")
-			}
 		})
+	}
+}
+
+// A resume is answered once the gateway was asked to start the sandbox,
+// and not after it was stopped and started again: a stop takes as long
+// as the gateway's supervisor takes to end, which may be longer than
+// whoever asked waits (the control plane's pass). Until it is done, the
+// sandbox is said to be starting, never failed or paused; then it runs.
+func TestAResumeIsAnsweredBeforeItsSandboxIsStoppedAndStartedAgain(t *testing.T) {
+	held := fake.NewClient()
+	sandboxes := &stoppingSandboxes{SandboxInterface: held.Sandboxes(), failing: 1, failed: exitedAsStarted, slow: make(chan struct{})}
+	d := overStopping(t, sandboxes, held)
+	if now := pausedThenResumed(t, d); now.State == driver.Failed || now.State == driver.Paused {
+		t.Errorf("resumed, it is answered %v", now.State)
+	}
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if now, err := d.Observe(t.Context(), "sbx-resumed"); err != nil || now.State != driver.Starting {
+			t.Fatalf("while it is stopped again, it is %v (%v), want it starting", now.State, err)
+		}
+	}
+	close(sandboxes.slow)
+	if now := settledAs(t, d, "sbx-resumed"); now.State != driver.Running || sandboxes.started() != 2 {
+		t.Errorf("stopped and started again, it is %v, started %d times; want it running, started twice", now.State, sandboxes.started())
 	}
 }
