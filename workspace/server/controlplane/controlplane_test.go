@@ -328,7 +328,11 @@ func (s *sandboxes) DeleteSandbox(_ context.Context, asked *sandboxv1.DeleteSand
 	return &sandboxv1.DeleteSandboxResponse{}, nil
 }
 
-func (s *sandboxes) ResumeSandbox(_ context.Context, asked *sandboxv1.ResumeSandboxRequest) (*sandboxv1.ResumeSandboxResponse, error) {
+func (s *sandboxes) ResumeSandbox(ctx context.Context, asked *sandboxv1.ResumeSandboxRequest) (*sandboxv1.ResumeSandboxResponse, error) {
+	// One that outlasts its pass is not gone on with: it is paused still.
+	if err := s.outlast(ctx, "ResumeSandbox"); err != nil {
+		return nil, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.resumed, s.state[asked.GetSandboxId()] = append(s.resumed, asked.GetSandboxId()), sandboxv1.Sandbox_STATE_RUNNING
@@ -553,14 +557,34 @@ func serve(t *testing.T, configured func(address string) Config) (workspacev1alp
 
 // made serves a control plane over a test's sandboxes and asks it for a
 // workspace of a name and a spec, and returns the sandboxes and a client.
-func made(t *testing.T, name string, spec *workspacev1.WorkspaceSpec) (*sandboxes, workspacev1alpha1connect.WorkspaceServiceClient) {
+func made(t *testing.T, name string, spec *workspacev1.WorkspaceSpec, configure ...func(*Config)) (*sandboxes, workspacev1alpha1connect.WorkspaceServiceClient) {
 	t.Helper()
 	s := over(t)
-	client, _, _ := served(t, s, t.TempDir(), nil)
+	var configured func(*Config)
+	if len(configure) > 0 {
+		configured = configure[0]
+	}
+	client, _, _ := served(t, s, t.TempDir(), configured)
 	if _, err := client.CreateWorkspace(context.Background(), &workspacev1.CreateWorkspaceRequest{Name: name, Spec: spec}); err != nil {
 		t.Fatal(err)
 	}
 	return s, client
+}
+
+// pausedAt pauses a workspace's sandbox, and returns once the workspace
+// is said to be paused.
+func pausedAt(t *testing.T, s *sandboxes, client workspacev1alpha1connect.WorkspaceServiceClient, name, sandbox string) {
+	t.Helper()
+	s.set(sandbox, sandboxv1.Sandbox_STATE_PAUSED)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		got, err := client.DescribeWorkspace(context.Background(), &workspacev1.DescribeWorkspaceRequest{Name: name})
+		if err == nil && got.GetWorkspace().GetStatus().GetState() == workspacev1.WorkspaceStatus_STATE_PAUSED {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("a workspace whose sandbox paused is %v (%v)", got.GetWorkspace().GetStatus(), err)
+		}
+	}
 }
 
 func of(remotes ...string) *workspacev1.WorkspaceSpec {
@@ -1219,18 +1243,7 @@ func TestAPausedWorkspaceIsGoneOnWithAndALifetimeEnds(t *testing.T) {
 	s, client := made(t, "kept", spec)
 	ctx := context.Background()
 	waited(t, client, "kept")
-	s.set("sbx_1", sandboxv1.Sandbox_STATE_PAUSED)
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		got, err := client.DescribeWorkspace(ctx, &workspacev1.DescribeWorkspaceRequest{Name: "kept"})
-		if err == nil && got.GetWorkspace().GetStatus().GetState() == workspacev1.WorkspaceStatus_STATE_PAUSED {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("a workspace whose sandbox paused is %v (%v)", got.GetWorkspace().GetStatus(), err)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	pausedAt(t, s, client, "kept", "sbx_1")
 	resumed := func() []string {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -1356,6 +1369,31 @@ func TestAWorkspaceWhoseSandboxCouldNotBeMadeIsMadeWhenAskedForAgain(t *testing.
 // is told again. Each workspace comes to be ready. The control is
 // TestAWorkspaceWhoseSandboxCouldNotBeMadeIsMadeWhenAskedForAgain: a
 // sandbox refused, not outlasted, fails the workspace.
+// A paused workspace that is gone on with, whose sandbox's resume
+// outlasts a pass, has not failed: it is still to be gone on with, and
+// the next pass asks again, and it is ready. The control is the same
+// workspace gone on with in one pass (TestAPausedWorkspaceIsGoneOnWithAndALifetimeEnds).
+func TestAResumeAPassRanOutBeforeIsAskedAgain(t *testing.T) {
+	spec := of("https://forge.example/acme/code.git")
+	s, client := made(t, "kept", spec, func(c *Config) { c.Pass = 300 * time.Millisecond })
+	ctx := context.Background()
+	waited(t, client, "kept")
+	pausedAt(t, s, client, "kept", "sbx_1")
+	s.mu.Lock()
+	s.outlasts["ResumeSandbox"] = 1
+	s.mu.Unlock()
+	if _, err := client.CreateWorkspace(ctx, &workspacev1.CreateWorkspaceRequest{Name: "kept", Spec: spec}); err != nil {
+		t.Fatal(err)
+	}
+	ready := waited(t, client, "kept")
+	s.mu.Lock()
+	resumed := slices.Clone(s.resumed)
+	s.mu.Unlock()
+	if ready.GetStatus().GetState() != workspacev1.WorkspaceStatus_STATE_READY || s.outlasting("ResumeSandbox") != 0 || !slices.Equal(resumed, []string{"sbx_1"}) {
+		t.Errorf("gone on with, its resume outlasting a pass, it is %v, and %v was resumed", ready.GetStatus(), resumed)
+	}
+}
+
 func TestACallAPassRanOutBeforeFailsNothing(t *testing.T) {
 	for _, call := range []string{"CreateSandbox", "DescribeCredential", "SetSource"} {
 		s := over(t)

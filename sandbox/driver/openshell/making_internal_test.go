@@ -86,9 +86,9 @@ func TestWhatTheGatewayCannotGiveIsRefusedByNameBeforeAnythingIsMade(t *testing.
 	gateway := fake.NewClient()
 	held := overHeld(t, gateway)
 	over := func(compute string, private bool) *Driver {
-		d := *held
+		d := &Driver{config: held.config, gateway: held.gateway}
 		d.config.Compute, d.config.Private = compute, private
-		return &d
+		return d
 	}
 	bound := driver.Volume{Name: "work", Kind: driver.Host, Source: t.TempDir(), Path: "/work"}
 	sandbox := func(change func(*driver.Sandbox)) driver.Sandbox {
