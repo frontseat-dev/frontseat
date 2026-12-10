@@ -116,8 +116,9 @@ func TestAnActionCanReadAllAnActionOfAPluginLeft(t *testing.T) {
 	build := spec.workspaceOf("chain").build(of("//lab/chain:custom.report"))
 
 	// And what the compile reads itself: what chain is built with,
-	// listed and compiled.
-	spec.Expect(build.actions()).To(Equal([]string{"//lab/chain:custom.report", "//lab/chain:go.compile", unoptimizedWithOf("//lab/chain"), listedOf("//lab/chain")}))
+	// listed and compiled over the standard library compiled as the
+	// compile has it.
+	spec.Expect(build.actions()).To(Equal([]string{"//lab/chain:custom.report", "//lab/chain:go.compile", unoptimizedWithOf("//lab/chain"), listedOf("//lab/chain"), standardUnoptimizedOf("lab")}))
 }
 
 // Actions that read what other actions left / An action can read what an action of another entity left.

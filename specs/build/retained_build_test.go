@@ -52,7 +52,7 @@ func TestRetainedBuildReplansWhenTheRequestedFilterChanges(t *testing.T) {
 
 	second := w.build(of("./lab/tool"), only("lint"))
 	expectRetainedBuildSucceeded(second)
-	spec.Expect(second.actions()).To(ConsistOf(append(spec.fetches(second), lint, builtWithOf("//lab/tool"), listedOf("//lab/tool"))))
+	spec.Expect(second.actions()).To(ConsistOf(append(spec.fetches(second), lint, builtWithOf("//lab/tool"), listedOf("//lab/tool"), standardOf("lab"))))
 	spec.Expect(second.actions()).NotTo(ContainElement(compile))
 	secondStages := spec.retainedRunStages(collector, second)
 	spec.expectEvaluateStage(secondStages.evaluate, true, false)

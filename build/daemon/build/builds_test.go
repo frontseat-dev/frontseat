@@ -115,16 +115,30 @@ func oneModule(t *testing.T) string {
 	return workspace
 }
 
-// moduleActions are the actions of a Go module that has a package, in a
-// development build, in the order a build plans them: what lists what
-// it is built with, what compiles that, as its lint has it and as its
-// compile does, and its lint, format and compile.
+// moduleActions are the actions of a Go module of a checkout that has a
+// package, in a development build, in the order a build plans them:
+// what lists what it is built with, the standard library compiled as
+// its lint has it, what compiles the rest over it, the same as its
+// compile has it, and its lint, format and compile. The standard
+// library is the checkout's (standardLibrary).
 func moduleActions(module string) []string {
+	std := standardLibrary("//")
 	var labels []string
-	for _, name := range []string{"list-dependencies", "compile-dependencies", "compile-dependencies-unoptimized", "lint", "format", "compile"} {
+	for _, name := range []string{"list-dependencies", "", "compile-dependencies", "", "compile-dependencies-unoptimized", "lint", "format", "compile"} {
+		if name == "" {
+			labels, std = append(labels, std[0]), std[1:]
+			continue
+		}
 		labels = append(labels, module+":go."+name)
 	}
 	return labels
+}
+
+// standardLibrary are the standard library's two compiles of a
+// development build, plain and unoptimized: the repository's, made once
+// for each of its modules.
+func standardLibrary(repository string) []string {
+	return []string{repository + ":go.compile/std", repository + ":go.compile/std-unoptimized"}
 }
 
 // clients are one daemon and the clients of it.
@@ -428,8 +442,8 @@ func TestEventsAreNumberedFromOneWithNoGapsAndEndWithTheBuild(t *testing.T) {
 	if last == nil {
 		t.Fatalf("the last event is %v, want the build's end", got[len(got)-1])
 	}
-	if last.GetCounts().GetPassed() != 6 || last.GetLastSequence() != int64(len(got)) {
-		t.Errorf("the build ended with %d passed at sequence %d, want 6 at %d", last.GetCounts().GetPassed(), last.GetLastSequence(), len(got))
+	if last.GetCounts().GetPassed() != 8 || last.GetLastSequence() != int64(len(got)) {
+		t.Errorf("the build ended with %d passed at sequence %d, want 8 at %d", last.GetCounts().GetPassed(), last.GetLastSequence(), len(got))
 	}
 }
 
@@ -532,8 +546,8 @@ func TestAFailedActionFailsTheBuildAndTheOthersStillRun(t *testing.T) {
 	built := create(t, client)
 
 	ended := wait(t, client, built.GetId())
-	if ended.GetState() != buildv1.Build_STATE_FAILED || ended.GetExitCode() != buildv1.ExitCode_EXIT_CODE_BUILD_FAILURE || ended.GetCounts().GetPassed() != 5 || ended.GetCounts().GetFailed() != 1 {
-		t.Errorf("the build ended %s, %s with %d passed and %d failed, want failed, BUILD_FAILURE with 5 and 1", ended.GetState(), ended.GetExitCode(), ended.GetCounts().GetPassed(), ended.GetCounts().GetFailed())
+	if ended.GetState() != buildv1.Build_STATE_FAILED || ended.GetExitCode() != buildv1.ExitCode_EXIT_CODE_BUILD_FAILURE || ended.GetCounts().GetPassed() != 7 || ended.GetCounts().GetFailed() != 1 {
+		t.Errorf("the build ended %s, %s with %d passed and %d failed, want failed, BUILD_FAILURE with 7 and 1", ended.GetState(), ended.GetExitCode(), ended.GetCounts().GetPassed(), ended.GetCounts().GetFailed())
 	}
 
 	listed, err := client.ListBuildActions(context.Background(), &buildv1.ListBuildActionsRequest{BuildId: built.GetId()})
@@ -574,9 +588,10 @@ func TestABuildExecutesItsActionsOnTheGridAndTheNextIsAnsweredFromWhatItKept(t *
 		t.Fatalf("the build ended %s (%s): %v", first.GetExitCode(), first.GetFailure(), actions.GetActions())
 	}
 	// Each action that reads the module's source, which no run before
-	// held, is executed; what compiles what the module is built with
-	// reads none of it, and may be answered from what an earlier run of
-	// any module built with the same kept: that is what it is for.
+	// held, is executed; what compiles what the module is built with,
+	// and the standard library each module built alike shares, read none
+	// of it, and may be answered from what an earlier run of any module
+	// built with the same kept: that is what they are for.
 	listed, err := client.ListBuildActions(context.Background(), &buildv1.ListBuildActionsRequest{BuildId: first.GetId()})
 	if err != nil {
 		t.Fatal(err)
@@ -585,17 +600,17 @@ func TestABuildExecutesItsActionsOnTheGridAndTheNextIsAnsweredFromWhatItKept(t *
 	for _, action := range listed.GetActions() {
 		if action.GetProvenance() == buildv1.Provenance_PROVENANCE_EXECUTED {
 			executed = append(executed, action.GetLabel())
-		} else if !strings.Contains(action.GetLabel(), ":go.compile-dependencies") {
+		} else if !strings.Contains(action.GetLabel(), ":go.compile-dependencies") && !strings.Contains(action.GetLabel(), ":go.compile/std") {
 			t.Errorf("%s was answered from what the grid kept, though no run before read its source", action.GetLabel())
 		}
 	}
-	if len(listed.GetActions()) != 6 || int(first.GetCost().GetActionsExecuted()) != len(executed) || len(executed) < 4 {
-		t.Errorf("of %d actions, %d were executed (%v), as the cost says %d; want 6, of which every one that reads the source", len(listed.GetActions()), len(executed), executed, first.GetCost().GetActionsExecuted())
+	if len(listed.GetActions()) != 8 || int(first.GetCost().GetActionsExecuted()) != len(executed) || len(executed) < 4 {
+		t.Errorf("of %d actions, %d were executed (%v), as the cost says %d; want 8, of which every one that reads the source", len(listed.GetActions()), len(executed), executed, first.GetCost().GetActionsExecuted())
 	}
 
 	second := wait(t, client, create(t, client).GetId())
-	if second.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS || second.GetCounts().GetPassed() != 6 || second.GetCost().GetActionsExecuted() != 0 {
-		t.Errorf("the second build ended %s with %d passed and %d executed; want all 6 answered from the grid's cache", second.GetExitCode(), second.GetCounts().GetPassed(), second.GetCost().GetActionsExecuted())
+	if second.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS || second.GetCounts().GetPassed() != 8 || second.GetCost().GetActionsExecuted() != 0 {
+		t.Errorf("the second build ended %s with %d passed and %d executed; want all 8 answered from the grid's cache", second.GetExitCode(), second.GetCounts().GetPassed(), second.GetCost().GetActionsExecuted())
 	}
 	t.Logf("first build %s, second %s", first.GetCost().GetWallTime().AsDuration().Round(time.Millisecond), second.GetCost().GetWallTime().AsDuration().Round(time.Millisecond))
 }

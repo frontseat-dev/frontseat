@@ -217,9 +217,10 @@ func TestARunAsksTheGridOnlyAboutTheActionsThatChanged(t *testing.T) {
 
 	built()
 	// Each module is listed by the go command for each platform it is
-	// built for (go.evaluate/linux-*), and then its six actions run.
-	if first := asked.since(); len(first) != 16 {
-		t.Fatalf("the first run asked the grid about %v; want the two evaluations and six actions of each of the two modules", first)
+	// built for (go.evaluate/linux-*), and then its six actions run,
+	// over the standard library's two compiles, which both read.
+	if first := asked.since(); len(first) != 18 {
+		t.Fatalf("the first run asked the grid about %v; want the two evaluations and six actions of each of the two modules, and the standard library's two compiles", first)
 	}
 
 	second := built()
@@ -347,11 +348,12 @@ func TestARunAsksTheGridAboutEveryActionThatIsReady(t *testing.T) {
 		write(t, workspace, name+"/main.go", "package main\n\nfunc main() {}\n")
 	}
 	// Five modules, none needing another. Of each, two actions wait for
-	// nothing: its format, and what lists what it is built with. What
-	// compiles that waits for the list, twice, and its lint and its
-	// compile for what was compiled: two more of each module are ready
-	// each time, and never more than two.
-	var ready []string
+	// nothing: its format, and what lists what it is built with; and so
+	// do the standard library's two compiles, which every module reads.
+	// What compiles the rest waits for the list and the library, twice,
+	// and its lint and its compile for what was compiled: two more of
+	// each module are ready each time, and never more than two.
+	ready := standardLibrary("//")
 	for _, name := range modules {
 		ready = append(ready, "//"+name+":go.format", "//"+name+":go.list-dependencies")
 	}
