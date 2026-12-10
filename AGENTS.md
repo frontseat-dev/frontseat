@@ -116,8 +116,8 @@ the change that fixes it.
   every spec reads of the repository beside its program (`mise.toml`,
   `mise.lock`, the Go SDK's `go.mod` and `go.sum`, the plugins' fixtures
   and the package's own files but its Go source, each as it is read,
-  through any link, wherever it leads, and whether it is a link, a
-  directory or a file); and, for a spec that
+  through any link, wherever it leads, and whether it is a link, where
+  it is written to lead, a directory or a file); and, for a spec that
   reaches `ownCheckout`, every file a clone of the repository holds, as
   it copies them. A pass alone is recorded, never a failure, and only
   where the spec passed every time it was run (`-count`, `-cpu`; a gate
@@ -151,6 +151,7 @@ the change that fixes it.
   `TestNothingIsRecordedWhereWhatTheSpecsReadChangedWhileTheyRan`,
   `TestASpecRunNoTimesIsNeverRecorded`,
   `TestTheModulesAreKeyedThroughTheLinksTheTestsReadThemBy`,
+  `TestALinkIsKeyedByWhereItIsWrittenToLead`,
   `TestWhatGoTestIsToldIsSplitBetweenTheBuildAndTheProgram`,
   `TestWhatATestReachesIsReadThroughWhatItCalls`,
   `TestOnlyWhatTheGateKeysReadsTheRepositoryBesideASpec` and its control

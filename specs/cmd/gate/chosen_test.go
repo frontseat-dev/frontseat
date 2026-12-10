@@ -504,3 +504,30 @@ func TestTheModulesAreKeyedThroughTheLinksTheTestsReadThemBy(t *testing.T) {
 	testfiles.Write(t, filepath.Join(elsewhere, "evaluating.wasm"), "three")
 	s.wants(s.round(), "TestOne", "TestTwo", "TestWhole")
 }
+
+// A link is keyed by where it is written to lead, beside what it leads
+// to: the tests read a module through a root that follows a relative
+// link within it and refuses an absolute one, so the same file behind
+// each is not the same input. The control: the relative link made again
+// runs nothing.
+func TestALinkIsKeyedByWhereItIsWrittenToLead(t *testing.T) {
+	s := newSpecs(t)
+	dir := t.TempDir()
+	examples := filepath.Join(dir, "sdk/plugin", testmodule.Released, "examples")
+	testfiles.Write(t, filepath.Join(examples, "built.wasm"), "module")
+	linked := filepath.Join(examples, "evaluating.wasm")
+	link := func(to string) {
+		t.Helper()
+		os.Remove(linked)
+		if err := os.Symlink(to, linked); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link("built.wasm")
+	s.told = append(s.told, testmodule.Artifacts+"="+dir)
+	s.wants(s.round(), "TestOne", "TestTwo", "TestWhole")
+	link("built.wasm")
+	s.wants(s.round())
+	link(filepath.Join(examples, "built.wasm"))
+	s.wants(s.round(), "TestOne", "TestTwo", "TestWhole")
+}
