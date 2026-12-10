@@ -9,6 +9,7 @@ import (
 
 // reuses an unchanged evaluation, validates changed plugin input, and keeps per-build traces.
 func TestRetainedBuildReusesValidatedEvaluationAndKeepsPerBuildTraces(t *testing.T) {
+	t.Parallel()
 	spec := newScenario(t)
 	compile := "//lab/tool:go.compile"
 	collector, w, _, firstActions := spec.firstRetainedToolRun(compile)
@@ -43,6 +44,7 @@ func TestRetainedBuildReusesValidatedEvaluationAndKeepsPerBuildTraces(t *testing
 
 // reuses evaluation but replans when the requested action filter changes.
 func TestRetainedBuildReplansWhenTheRequestedFilterChanges(t *testing.T) {
+	t.Parallel()
 	spec := newScenario(t)
 	compile := "//lab/tool:go.compile"
 	lint := "//lab/tool:go.lint"

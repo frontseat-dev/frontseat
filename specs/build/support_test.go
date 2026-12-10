@@ -1544,16 +1544,12 @@ func (b *Build) followedAgainAfter(seen int) int {
 	return int(told[0].GetSequence())
 }
 
-// observeBuilds receives telemetry from the daemon a spec starts afterwards.
+// observeBuilds receives telemetry from the daemons a spec starts
+// afterwards, and from no other spec's (buildtest.Observe).
 func (spec *scenario) observeBuilds() *testtelemetry.Collector {
 	spec.Helper()
-	t := spec.TB
-	collector := testtelemetry.Start(t)
-	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", collector.Endpoint)
-	t.Setenv("OTEL_EXPORTER_OTLP_PROTOCOL", "grpc")
-	t.Setenv("OTEL_BSP_SCHEDULE_DELAY", "50")
-	t.Setenv("OTEL_BLRP_SCHEDULE_DELAY", "50")
-	t.Setenv("OTEL_METRIC_EXPORT_INTERVAL", "50")
+	collector := testtelemetry.Start(spec.TB)
+	buildtest.Observe(spec.TB, collector.Endpoint)
 	return collector
 }
 

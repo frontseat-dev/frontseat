@@ -22,12 +22,13 @@ import (
 // the build goes through the API and the real grid.
 // Observability / keeps a command's run, action logs and metric exemplars in one trace.
 func TestKeepsACommandSRunActionLogsAndMetricExemplarsInOneTrace(t *testing.T) {
+	t.Parallel()
 	spec := newScenario(t)
 
 	collector := spec.observeBuilds()
 	// A module whose test prints, so that an action has output.
 	w := spec.workspaceOf("fixtures")
-	exporter, err := otlptracegrpc.New(context.Background())
+	exporter, err := otlptracegrpc.New(context.Background(), otlptracegrpc.WithEndpointURL(collector.Endpoint))
 	spec.Expect(err).NotTo(HaveOccurred())
 	provider := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
 	spec.Cleanup(func() { spec.Expect(provider.Shutdown(context.Background())).To(Succeed()) })
@@ -112,6 +113,7 @@ func TestKeepsACommandSRunActionLogsAndMetricExemplarsInOneTrace(t *testing.T) {
 
 // Observability / links newly executed actions to this command's cached dependencies.
 func TestLinksNewlyExecutedActionsToThisCommandSCachedDependencies(t *testing.T) {
+	t.Parallel()
 	spec := newScenario(t)
 
 	collector := spec.observeBuilds()
@@ -141,6 +143,7 @@ func TestLinksNewlyExecutedActionsToThisCommandSCachedDependencies(t *testing.T)
 
 // Observability / keeps skipped actions linked to the dependencies that failed.
 func TestKeepsSkippedActionsLinkedToTheDependenciesThatFailed(t *testing.T) {
+	t.Parallel()
 	spec := newScenario(t)
 
 	collector := spec.observeBuilds()
