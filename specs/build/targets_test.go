@@ -91,8 +91,8 @@ func TestAnActionIsNamedExactlyAsFrontseatPrintsIt(t *testing.T) {
 	build := spec.workspaceOf("gateway").build(of("//platform/gateway:go.lint"))
 
 	// And what it reads: what gateway is built with, listed and
-	// compiled.
-	spec.Expect(build.actions()).To(Equal([]string{builtWithOf("//platform/gateway"), "//platform/gateway:go.lint", listedOf("//platform/gateway")}))
+	// compiled, and what it is built with of greet, compiled over that.
+	spec.Expect(build.actions()).To(Equal([]string{builtWithOf("//platform/gateway"), workspacedOf("//platform/gateway"), "//platform/gateway:go.lint", listedOf("//platform/gateway")}))
 }
 
 // Saying what to build / Several things can be pointed at.
@@ -115,8 +115,9 @@ func TestOnlyOneKindOfActionIsKept(t *testing.T) {
 	build := spec.workspaceOf("gateway").build(only("lint"))
 
 	// Each lint, and what each reads: what its module is built with,
-	// listed and compiled.
-	spec.Expect(build.actions()).To(Equal([]string{builtWithOf("//platform/gateway"), "//platform/gateway:go.lint", listedOf("//platform/gateway"), builtWithOf("//services/greet"), "//services/greet:go.lint", listedOf("//services/greet")}))
+	// listed and compiled, and for gateway what it is built with of
+	// greet, compiled over that.
+	spec.Expect(build.actions()).To(Equal([]string{builtWithOf("//platform/gateway"), workspacedOf("//platform/gateway"), "//platform/gateway:go.lint", listedOf("//platform/gateway"), builtWithOf("//services/greet"), "//services/greet:go.lint", listedOf("//services/greet")}))
 }
 
 // Saying what to build / One kind of action, of one thing.
@@ -126,7 +127,9 @@ func TestOneKindOfActionOfOneThing(t *testing.T) {
 
 	build := spec.workspaceOf("gateway").build(of("gateway"), only("lint"))
 
-	spec.Expect(build.actions()).To(Equal([]string{builtWithOf("//platform/gateway"), "//platform/gateway:go.lint", listedOf("//platform/gateway")}))
+	// Gateway's lint and what it reads, what gateway is built with of
+	// greet among it; nothing of greet's own.
+	spec.Expect(build.actions()).To(Equal([]string{builtWithOf("//platform/gateway"), workspacedOf("//platform/gateway"), "//platform/gateway:go.lint", listedOf("//platform/gateway")}))
 }
 
 // Saying what to build / A name nothing has is refused, with the nearest.
