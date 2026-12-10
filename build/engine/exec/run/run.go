@@ -133,8 +133,8 @@ type Runner struct {
 // may change could not be read.
 func (runner Runner) Run(ctx context.Context, snapshot *source.Snapshot, needed []plan.Action, events Events) error {
 	var stale *tools.Provisioner
-	// What a fix wrote stays written when the run starts over, over the
-	// snapshot it changed: the fix is not run again (fixed).
+	// What a run asked to fix wrote stays written when it starts over, over
+	// the snapshot it changed, and is not written again (fixed).
 	wrote := &fixed{}
 	for again := false; ; again = true {
 		events.Planned()
@@ -584,7 +584,7 @@ func (runner Runner) run(ctx context.Context, events Events, snapshot *source.Sn
 	// One the run wrote before it started over is not run again: it was
 	// worked out from the files as they were, and its check runs over
 	// what it wrote.
-	if done, was := wrote.of(action); was {
+	if done, was := wrote.of(action, byFix); was {
 		proposals = done
 	} else if runner.Fix && action.IsCheck() && action.Declared.GetCheck().GetFix() != nil {
 		changes, err := fixer.Run(ctx, snapshot, action)
@@ -596,7 +596,7 @@ func (runner Runner) run(ctx context.Context, events Events, snapshot *source.Sn
 				events.Patched(action.Repository, patched)
 			}
 			if err == nil {
-				wrote.wrote(action, proposals)
+				wrote.wrote(action, byFix, proposals)
 			}
 		}
 		if err != nil {
@@ -668,17 +668,23 @@ func (runner Runner) run(ctx context.Context, events Events, snapshot *source.Sn
 	// What a producer generated is what the checkout's copies of it
 	// should say: a copy out of step is a rewrite, which a run asked to
 	// fix writes, and which otherwise fails the run and says so.
-	var drifted []proposal
+	// What the run wrote of them before it started over is not out of
+	// step now, and is still what it wrote (fixed).
+	drifted, _ := wrote.of(action, byDrift)
 	if err == nil && missing == "" && len(action.GeneratedSources) > 0 {
 		var changes []source.Change
 		if changes, err = runner.drift(ctx, snapshot, action, left); err == nil && len(changes) > 0 {
-			drifted = record(events, action, changes)
+			now := record(events, action, changes)
 			if runner.Fix {
-				var wrote []string
-				wrote, err = apply(snapshot, action, drifted)
-				if len(wrote) > 0 {
-					events.Patched(action.Repository, wrote)
+				var patched []string
+				patched, err = apply(snapshot, action, now)
+				if len(patched) > 0 {
+					events.Patched(action.Repository, patched)
 				}
+			}
+			drifted = append(drifted, now...)
+			if err == nil && runner.Fix {
+				wrote.wrote(action, byDrift, drifted)
 			}
 		}
 	}
@@ -834,27 +840,41 @@ func heldAbove(origin map[string]model.Label, own map[string]bool, from model.La
 	return false
 }
 
-// fixed are the fixes a run wrote, by their check's label, with what
-// each wrote: kept across the run's attempts, since the snapshot is.
+// fixed is what a run asked to fix wrote, by action and by what wrote
+// it: kept across the run's attempts, since the snapshot is. A run that
+// starts over writes none of it again, and says it wrote it.
 type fixed struct {
 	mu   sync.Mutex
-	done map[string][]proposal
+	done map[wroteBy][]proposal
 }
 
-// wrote keeps that a check's fix wrote what it proposed.
-func (f *fixed) wrote(action plan.Action, proposals []proposal) {
+// wroteBy is an action and what of it wrote: its check's fix, or the
+// copies of what it generated (drift).
+type wroteBy struct {
+	label string
+	by    int
+}
+
+// What of an action writes.
+const (
+	byFix = iota
+	byDrift
+)
+
+// wrote keeps what of an action wrote what.
+func (f *fixed) wrote(action plan.Action, by int, proposals []proposal) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.done == nil {
-		f.done = map[string][]proposal{}
+		f.done = map[wroteBy][]proposal{}
 	}
-	f.done[action.Label.String()] = proposals
+	f.done[wroteBy{action.Label.String(), by}] = proposals
 }
 
-// of is what a check's fix wrote, where the run wrote it.
-func (f *fixed) of(action plan.Action) ([]proposal, bool) {
+// of is what of an action wrote, where the run wrote it.
+func (f *fixed) of(action plan.Action, by int) ([]proposal, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	done, was := f.done[action.Label.String()]
+	done, was := f.done[wroteBy{action.Label.String(), by}]
 	return done, was
 }
