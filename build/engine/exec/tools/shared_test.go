@@ -22,7 +22,7 @@ import (
 // so that actions asking at once overlap, unless it is given up on.
 type counting struct {
 	installing
-	asked, gaveUp atomic.Int32
+	asked atomic.Int32
 }
 
 func (c *counting) Execute(ctx context.Context, action exec.Action) (exec.Result, error) {
@@ -32,11 +32,52 @@ func (c *counting) Execute(ctx context.Context, action exec.Action) (exec.Result
 		select {
 		case <-time.After(50 * time.Millisecond):
 		case <-ctx.Done():
-			c.gaveUp.Add(1)
 			return exec.Result{}, ctx.Err()
 		}
 	}
 	return c.installing.Execute(ctx, action)
+}
+
+// abandoned is a grid that holds the first ask for the environment of
+// the tools until it is given up on, closing held once it is asked and
+// gaveUp once it has given up, and answers every ask after it at once,
+// counting them all. It answers the first by no time of its own: an
+// answer that came first would leave nothing to give up. Where it is
+// never given up on, it lets go when the test ends (ended).
+type abandoned struct {
+	installing
+	asked        atomic.Int32
+	held, gaveUp chan struct{}
+	ended        <-chan struct{}
+}
+
+func (a *abandoned) Execute(ctx context.Context, action exec.Action) (exec.Result, error) {
+	if toolstest.Asks(action) && a.asked.Add(1) == 1 {
+		close(a.held)
+		select {
+		case <-ctx.Done():
+			close(a.gaveUp)
+			return exec.Result{}, ctx.Err()
+		case <-a.ended:
+			return exec.Result{}, errors.New("the test ended with the ask held")
+		}
+	}
+	return a.installing.Execute(ctx, action)
+}
+
+// awaited returns what comes on a channel, and fails the test where
+// nothing has come within the time given what is not to wait (within):
+// it waits for the event, and the time is a ceiling that fails one that
+// never comes.
+func awaited[T any](t *testing.T, what string, come <-chan T) T {
+	t.Helper()
+	var got T
+	select {
+	case got = <-come:
+	case <-time.After(within):
+		t.Fatalf("%s: not within %s", what, within)
+	}
+	return got
 }
 
 // Actions of a run that ask at once for the environment of the same
@@ -122,22 +163,31 @@ func TestAnActionThatComesAsTheEnvironmentIsGivenDoesNotAskAgain(t *testing.T) {
 
 // Asking stops when none waits for the answer: the grid is told to give
 // up, nothing is kept of it, and an action that asks later asks anew and
-// is answered.
+// is answered. The action gives up once the grid holds its ask, and
+// each step waits for the one before it, so that no answer of the grid
+// comes before the giving up, however slow the machine.
 func TestAskingForAnEnvironmentNoneWaitsForStops(t *testing.T) {
-	grid := &counting{}
+	grid := &abandoned{held: make(chan struct{}), gaveUp: make(chan struct{}), ended: t.Context().Done()}
 	root, p, action := pinnedGo(t, grid)
+	// Whatever asks the grid has returned before the test's files go.
+	t.Cleanup(p.Join)
 	installedGo(t, p, root)
-	impatient, giveUp := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	impatient, giveUp := context.WithCancel(context.Background())
 	defer giveUp()
-	if _, err := p.Use(impatient, action, "repo", []string{"go"}, false, nil); !errors.Is(err, context.DeadlineExceeded) {
+	told := make(chan error, 1)
+	go func() {
+		_, err := p.Use(impatient, action, "repo", []string{"go"}, false, nil)
+		told <- err
+	}()
+	awaited(t, "the grid was never asked for the environment", grid.held)
+	giveUp()
+	if err := awaited(t, "the action that gave up was not told so", told); !errors.Is(err, context.Canceled) {
 		t.Fatalf("the action that gave up was told %v", err)
 	}
-	for wait := time.Now(); grid.gaveUp.Load() == 0; time.Sleep(time.Millisecond) {
-		if time.Since(wait) > time.Second {
-			t.Fatal("the grid was never told to give up: the asking goes on with none waiting for it")
-		}
-	}
-	if _, err := p.Use(context.Background(), action, "repo", []string{"go"}, false, nil); err != nil {
+	awaited(t, "the grid was never told to give up: the asking goes on with none waiting for it", grid.gaveUp)
+	later, done := context.WithTimeout(context.Background(), within)
+	defer done()
+	if _, err := p.Use(later, action, "repo", []string{"go"}, false, nil); err != nil {
 		t.Fatalf("an action that asked later was told %v", err)
 	}
 	if asked := grid.asked.Load(); asked != 2 {
