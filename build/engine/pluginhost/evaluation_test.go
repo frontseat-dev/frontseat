@@ -185,3 +185,31 @@ func TestOnlyAnActionThatReadsFilesOnAWorkerIsGivenTheWholeRepository(t *testing
 func resultFile(at string) *pluginv1.ResultSource {
 	return &pluginv1.ResultSource{Source: &pluginv1.ResultSource_File{File: at}}
 }
+
+// What a shared build leaves is read by its name alone, as the plan
+// resolves it: an evaluation that reads a place a fetch leaves is given
+// what the fetch left, though a shared build declared before the fetch
+// leaves the same place. The control is the shared build read by its
+// name, which is no fetch's and is refused.
+func TestAnEvaluationReadsWhatAFetchLeavesThoughASharedBuildLeavesThereToo(t *testing.T) {
+	sharing := func(p *pluginv1.Project) {
+		shared := &pluginv1.Action{
+			Name:    "compile/std",
+			Kind:    &pluginv1.Action_SharedBuild{SharedBuild: &pluginv1.SharedBuild{}},
+			Command: &pluginv1.Command{Arguments: []string{"dotnet", "build"}},
+			Tools:   []string{"dotnet"},
+			Outputs: []*pluginv1.Output{{Path: "~/.nuget/packages/"}},
+		}
+		p.Actions = append([]*pluginv1.Action{shared}, p.Actions...)
+	}
+	analysis := func(read string) *pluginv1.AnalyzeResponse {
+		return &pluginv1.AnalyzeResponse{Analyses: []*pluginv1.Analysis{{Root: "app", Projects: []*pluginv1.Project{evaluationProject(func(a *pluginv1.Action) {
+			a.Inputs = []*pluginv1.Input{wholeRepository(), {Kind: &pluginv1.Input_Output{Output: read}}}
+		}, sharing)}}}}
+	}
+	if err := CheckAnalysis("dotnet", []string{"app"}, analysis("~/.nuget/packages/")); err != nil {
+		t.Errorf("an evaluation that reads the place a fetch leaves was refused: %v", err)
+	}
+	refusedAs(t, "the control: the shared build by its name", CheckAnalysis("dotnet", []string{"app"}, analysis("compile/std")),
+		`the evaluation evaluate reads what compile/std leaves: an evaluation is given the repository and what a fetch left`)
+}

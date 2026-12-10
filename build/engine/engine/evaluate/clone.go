@@ -52,6 +52,13 @@ func (e Evaluation) clone(actions func([]plan.Action) []plan.Action) Evaluation 
 	for key, values := range out.DependsOn {
 		out.DependsOn[key] = slices.Clone(values)
 	}
+	// Each taken action's encoding is the copy's own, and so is the
+	// buffer it encodes another into.
 	out.shared = maps.Clone(e.shared)
+	for label, taken := range out.shared {
+		taken.wire = slices.Clone(taken.wire)
+		out.shared[label] = taken
+	}
+	out.sharing = nil
 	return out
 }

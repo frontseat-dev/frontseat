@@ -924,9 +924,9 @@ pub struct Action {
     /// fill or that does not close, and one anywhere but an argument or a
     /// value of the environment, are refused. A versioned action names at
     /// least one of the version's.
-    /// A fetch, a shared fetch, an evaluation, a program and what publishes
-    /// are never versioned: what publishes is filled whether or not it says
-    /// so.
+    /// A fetch, a shared fetch, a shared build, an evaluation, a program
+    /// and what publishes are never versioned: what publishes is filled
+    /// whether or not it says so.
     ///
     /// What is filled in is data: give it to a tool as an argument or a
     /// value of its own, never inside text a shell reads as a program.
@@ -959,7 +959,7 @@ pub struct Action {
     /// Kind is what the action is to a build, and is required: the host
     /// refuses an action that says none. What only one kind of action says,
     /// it says in its kind.
-    #[prost(oneof = "action::Kind", tags = "7, 8, 9, 10, 11, 12, 13, 14, 15")]
+    #[prost(oneof = "action::Kind", tags = "7, 8, 9, 10, 11, 12, 13, 14, 15, 18")]
     pub kind: ::core::option::Option<action::Kind>,
 }
 /// Nested message and enum types in `Action`.
@@ -999,6 +999,10 @@ pub mod action {
         /// for Plan to read.
         #[prost(message, tag = "15")]
         Evaluate(super::Evaluate),
+        /// Shared_build is a step of a build that belongs to no project, made
+        /// once for every project of the repository that declares it alike.
+        #[prost(message, tag = "18")]
+        SharedBuild(super::SharedBuild),
     }
 }
 /// Build is the kind of an ordinary step of a build. It says nothing more.
@@ -1166,6 +1170,27 @@ pub struct SharedFetch {
     #[prost(message, repeated, tag = "2")]
     pub downloads: ::prost::alloc::vec::Vec<Download>,
 }
+/// SharedBuild is the kind of a step of a build that belongs to no
+/// project: one whose work is the same whichever project of the
+/// repository asks for it, as the standard library a compiler is given
+/// is the same for every module built with the same flags. It reads no
+/// source, is handed nothing and needs nothing; it runs its command, with
+/// its tools alone, in a directory of its own, and reaches no network, as
+/// any step of a build does. So it is the same action, by the same key,
+/// whichever project declared it: a run of the repository runs it once,
+/// and its label is the repository's, not the project's. It runs only
+/// where an action the run asked for reads what it leaves: it is never
+/// asked for by itself, by a directory, an entity or a kind.
+///
+/// Its command says, in its arguments and its environment, everything
+/// that makes what it leaves differ: two projects that declare a shared
+/// build of one name differently are refused, naming both. What it
+/// leaves is in its home ("~/..."), where the actions that read it by its
+/// name (an output input of its name) are given it; it is read by its
+/// name alone, never by a place it leaves, which a project's own action
+/// may leave too. It says nothing more.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SharedBuild {}
 /// Program is the kind of a program to run, and no step of a build: no
 /// build runs it, and a run (RunService of the build API) runs it and
 /// nothing else. Its command is the program and what it is given first;
@@ -1433,8 +1458,8 @@ pub mod input {
         #[prost(string, tag = "2")]
         InputSet(::prost::alloc::string::String),
         /// Output names a declared output of this plugin's own project, or an
-        /// action for all its outputs and exports, including a shared fetch by
-        /// its whole name.
+        /// action for all its outputs and exports, including a shared fetch or
+        /// a shared build by its whole name.
         /// There is no leading colon. The name must resolve uniquely; ambiguous,
         /// missing and outputless producers are refused. An exact output keeps
         /// its declared path, including ~/ for an output in the action's home.
@@ -1448,8 +1473,8 @@ pub mod input {
         /// Repository selects the whole of the action's repository, every file
         /// with its content, but what no action may read as source: see
         /// WholeRepository. An action that reaches no network may be given it,
-        /// which is kept by what its tool reads of it (Action); a fetch and a
-        /// shared fetch are not. Only an action's own inputs give it: an input
+        /// which is kept by what its tool reads of it (Action); a fetch, a
+        /// shared fetch and a shared build are not. Only an action's own inputs give it: an input
         /// set never holds it.
         #[prost(message, tag = "5")]
         Repository(super::WholeRepository),
@@ -1619,8 +1644,8 @@ pub struct PlanResponse {
     /// name the project's input sets and its other actions, as Analyze's
     /// may. Each that reaches no network is observed (Action), so one whose
     /// tool reads what only it knows is given the whole repository. One of a
-    /// name the project has already, a shared fetch and what publishes are
-    /// refused. A further evaluation is run, and Plan asked again (see Plan).
+    /// name the project has already, a shared fetch, a shared build and
+    /// what publishes are refused. A further evaluation is run, and Plan asked again (see Plan).
     ///
     /// An input or an output is a path relative to the project, as for any
     /// action: one that is absolute, as a path of the root an evaluation

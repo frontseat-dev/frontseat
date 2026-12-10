@@ -85,15 +85,32 @@ type Evaluation struct {
 	// shared are the shared actions taken so far, by label: where each
 	// is in Actions and which project declared it first.
 	shared map[model.Label]sharedAt
+	// sharing is where a shared action is encoded to be compared with
+	// the one taken (share), kept to be written over by the next.
+	sharing []byte
 	// planning is what is kept where an action is given the whole of its
 	// repository, or a project has evaluations; nil where none does.
 	planning *basis
 }
 
-// sharedAt is a shared action as it was first declared.
+// sharedAt is a shared action as it was first declared: the
+// declaration, the project that declared it, and its encoding, by which
+// another declaration of it is known to be alike. It is kept itself, and
+// not by where it is among the actions, which planning moves as it
+// takes a project's own actions out and admits them again.
 type sharedAt struct {
-	index int
-	root  string
+	declared *pluginv1.Action
+	root     string
+	wire     []byte
+}
+
+// encoded is a shared action's encoding, the same for two declarations
+// that are alike but where a field the host does not know is kept in
+// another order: every project of a repository declares the same shared
+// actions, and comparing them as messages costs far more than comparing
+// their bytes, which is done first. It is appended to buffer.
+func encoded(buffer []byte, declared *pluginv1.Action) ([]byte, error) {
+	return proto.MarshalOptions{Deterministic: true}.MarshalAppend(buffer, declared)
 }
 
 // share takes a shared action a project declared. The first project to
@@ -110,18 +127,29 @@ func (out *Evaluation) share(repository, plugin, root string, declared *pluginv1
 			return &model.Mistake{Message: fmt.Sprintf("plugin %s: %s is given %s, which is where the repository's tool pins are", plugin, label, path.Clean(file.GetPath()))}
 		}
 	}
+	wire, err := encoded(out.sharing[:0], declared)
+	if err != nil {
+		return err
+	}
+	out.sharing = wire
 	if first, taken := out.shared[label]; taken {
-		if proto.Equal(out.Actions[first.index].Declared, declared) {
+		// Alike by its encoding, as every project's almost always is;
+		// and alike as a message, which an encoding of fields the host
+		// does not know, kept in another order, may be still.
+		if bytes.Equal(first.wire, wire) || proto.Equal(first.declared, declared) {
 			return nil
 		}
 		roots := []string{path.Join(repository, first.root), path.Join(repository, root)}
 		sort.Strings(roots)
+		if declared.GetSharedBuild() != nil {
+			return &model.Mistake{Message: fmt.Sprintf("%s is declared differently by the projects at %q and %q, and one shared build cannot be both", label, roots[0], roots[1])}
+		}
 		return &model.Mistake{Message: fmt.Sprintf("%s is declared differently by the projects at %q and %q: they lock it differently, and one fetch cannot be both", label, roots[0], roots[1])}
 	}
 	if out.shared == nil {
 		out.shared = map[model.Label]sharedAt{}
 	}
-	out.shared[label] = sharedAt{index: len(out.Actions), root: root}
+	out.shared[label] = sharedAt{declared: declared, root: root, wire: slices.Clone(wire)}
 	out.Actions = append(out.Actions, plan.Action{
 		Label:      label,
 		Repository: repository,
@@ -510,6 +538,10 @@ func waitsForPlan(actions []plan.Action, planning func(plan.Reference) []string)
 		label := action.Label
 		declaring[label.Plugin] = true
 		answered[at{label.Path, label.Plugin + "." + label.Name}] = true
+		if action.IsSharedBuild() {
+			// What a shared build leaves is read by its name alone.
+			continue
+		}
 		for _, output := range action.Declared.GetOutputs() {
 			answered[at{label.Path, strings.TrimSuffix(output.GetPath(), "/")}] = true
 		}
@@ -1413,7 +1445,7 @@ func admit(found graph.Project, project *pluginv1.Project, generatesSources bool
 	}
 	out.Projects = append(out.Projects, found)
 	for _, declared := range project.GetActions() {
-		if declared.GetSharedFetch() != nil {
+		if pluginhost.IsShared(declared) {
 			if err := out.share(repository, name, project.GetRoot(), declared); err != nil {
 				return err
 			}

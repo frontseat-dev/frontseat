@@ -37,7 +37,7 @@ func mavenFixture(t *testing.T) conformance.Fixture {
 		Arrange: &pluginv1.ArrangeRequest{Context: context, Root: "app", Actions: []string{"compile"}, Handed: []*pluginv1.Handoff{{Coordinate: &pluginv1.Coordinate{Ecosystem: "maven", Name: "com.example:lib"}, Into: "lib"}}},
 		Files:   []*pluginv1.File{}, InvalidArrange: &pluginv1.ArrangeRequest{Context: context, Root: "app", Actions: []string{"invented"}},
 		ArrangeErrorCode: "UNSUPPORTED_ARRANGEMENT", ArrangeErrorPath: "app/pom.xml",
-		Name: "maven", ABI: 35, Description: &pluginv1.DescribeResponse{Name: "maven", Interests: []string{"**/pom.xml", "**/.classpath", "!**/testdata/**"}},
+		Name: "maven", ABI: 36, Description: &pluginv1.DescribeResponse{Name: "maven", Interests: []string{"**/pom.xml", "**/.classpath", "!**/testdata/**"}},
 		Source: fixtureSource(t, "maven", "valid"), Absent: files{}, Malformed: fixtureSource(t, "maven", "malformed"), ErrorCode: "INVALID_MANIFEST",
 		Analyze: &pluginv1.AnalyzeRequest{Context: context, Roots: []string{"app"}},
 		Projects: []*pluginv1.Project{{Root: "app", Name: "app", Kind: "maven-project", Manifest: "app/pom.xml",

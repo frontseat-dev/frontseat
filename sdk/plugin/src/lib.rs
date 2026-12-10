@@ -78,12 +78,12 @@ pub use wire::{
 /// action of that kind says: what an action's builder sets, and what a
 /// test of a plugin reads back.
 pub use wire::{
-    Build, Check, Coverage, Evaluate, Fetch, Package, Program, Publish, SharedFetch, Test,
-    WholeRepository,
+    Build, Check, Coverage, Evaluate, Fetch, Package, Program, Publish, SharedBuild, SharedFetch,
+    Test, WholeRepository,
 };
 
 /// The plugin ABI this SDK speaks.
-pub const ABI: u32 = 35;
+pub const ABI: u32 = 36;
 
 mod actions;
 mod contract;

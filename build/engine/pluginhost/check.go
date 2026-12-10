@@ -339,7 +339,8 @@ func SplitInputs(inputs []*pluginv1.Input) (patterns, references []string) {
 // checkReferences holds what a project's actions name of each other to
 // the project: a plugin names only its own actions, so each reference
 // is ":what", and what follows the colon is one action of the project,
-// which leaves something, or one output of one.
+// which leaves something, or one output of one that is no shared build,
+// read by its name alone.
 func checkReferences(project *pluginv1.Project) error {
 	// A project whose actions name nothing of each other, as most are
 	// answered on every build, is not looked at further.
@@ -359,6 +360,10 @@ func checkReferences(project *pluginv1.Project) error {
 	outputs := map[string]int{}
 	for _, action := range project.GetActions() {
 		leaves[action.GetName()] = len(action.GetOutputs()) > 0
+		if action.GetSharedBuild() != nil {
+			// What a shared build leaves is read by its name alone.
+			continue
+		}
 		for i, output := range action.GetOutputs() {
 			// By where it sits: a file and a directory of one name
 			// are one place, and an action that declares a place twice
@@ -513,12 +518,12 @@ func checkProject(plugin, root string, project *pluginv1.Project, found map[stri
 		}
 		switch action.GetKind().(type) {
 		case nil:
-			return wrong("the action %q says no kind: an action is a step of a build, a test, a check, a fetch, a shared fetch, an evaluation, a program, a package or what publishes", action.GetName())
+			return wrong("the action %q says no kind: an action is a step of a build, a test, a check, a fetch, a shared fetch, a shared build, an evaluation, a program, a package or what publishes", action.GetName())
 		case *pluginv1.Action_Program:
 			if err := checkProgram(action); err != nil {
 				return wrong("%v", err)
 			}
-		case *pluginv1.Action_SharedFetch:
+		case *pluginv1.Action_SharedFetch, *pluginv1.Action_SharedBuild:
 			if err := checkShared(action); err != nil {
 				return wrong("%v", err)
 			}
@@ -533,7 +538,7 @@ func checkProject(plugin, root string, project *pluginv1.Project, found map[stri
 		seen[action.GetName()] = true
 		// A project's tests are one action or pieces, never both: asked
 		// for its tests, a run would test what a piece tests twice.
-		if kind, _, pieced := strings.Cut(action.GetName(), "/"); kind == "test" && action.GetSharedFetch() == nil {
+		if kind, _, pieced := strings.Cut(action.GetName(), "/"); kind == "test" && !IsShared(action) {
 			if other, had := tested[!pieced]; had {
 				return wrong("it declares the tests %q and %q: a project's tests are one action named test, or pieces of it, never both", other, action.GetName())
 			}
@@ -666,7 +671,7 @@ func checkProvidedArtifacts(project *pluginv1.Project) error {
 		var paths []string
 		for _, artifact := range provide.GetArtifacts() {
 			action := actions[artifact.GetAction()]
-			if action == nil || action.GetSharedFetch() != nil || action.GetProgram() != nil || action.GetPublish() != nil {
+			if action == nil || IsShared(action) || action.GetProgram() != nil || action.GetPublish() != nil {
 				return fmt.Errorf("provided artifact %q names no finite action of its project", artifact.GetAction())
 			}
 			output := artifact.GetOutput()
@@ -768,7 +773,7 @@ func checkShards(project *pluginv1.Project) error {
 	whole := map[string]bool{}
 	for _, action := range project.GetActions() {
 		kind, piece, pieced := strings.Cut(action.GetName(), "/")
-		if kind != "test" || !pieced || action.GetSharedFetch() != nil {
+		if kind != "test" || !pieced || IsShared(action) {
 			continue
 		}
 		parts := shardName.FindStringSubmatch(piece)
@@ -824,6 +829,10 @@ func checkIdle(project *pluginv1.Project, action *pluginv1.Action) error {
 			continue
 		}
 		for _, other := range project.GetActions() {
+			if other.GetSharedBuild() != nil {
+				// What a shared build leaves is read by its name alone.
+				continue
+			}
 			for _, output := range other.GetOutputs() {
 				if output.GetOptional() && input.GetOutput() == output.GetPath() {
 					return nil
@@ -849,7 +858,7 @@ func checkDirectory(action *pluginv1.Action) error {
 		return nil
 	case action.GetProgram() != nil:
 		return fmt.Errorf("the action %q is a program to run, and says where it runs, which is not served yet", n)
-	case action.GetSharedFetch() != nil:
+	case IsShared(action):
 		return fmt.Errorf("the shared action %q says where it runs: it runs in a directory of its own", n)
 	case !plainDirectory(directory):
 		return fmt.Errorf("the action %q runs in %q, which is not a plain path beneath the project", n, directory)
@@ -885,9 +894,17 @@ const VersionAtMost = 256
 // named, a slash, and what it is of.
 var sharedName = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*/[A-Za-z0-9._~+@/-]+$`)
 
-// checkShared holds a shared fetch to what no project gives it: it reads
-// no source, is handed nothing, needs nothing, leaves only what its home
-// holds, and is given files of its own directory alone.
+// IsShared reports whether an action belongs to no project: a shared
+// fetch or a shared build, each the repository's, made once for every
+// project that declares it alike.
+func IsShared(action *pluginv1.Action) bool {
+	return action.GetSharedFetch() != nil || action.GetSharedBuild() != nil
+}
+
+// checkShared holds a shared action to what no project gives it: it
+// reads no source, is handed nothing, needs nothing, leaves only what its
+// home holds, and is given files of its own directory alone. A shared
+// build is given no files and downloads nothing: it runs its command.
 func checkShared(action *pluginv1.Action) error {
 	n := action.GetName()
 	shared := action.GetSharedFetch()
@@ -901,6 +918,8 @@ func checkShared(action *pluginv1.Action) error {
 		return fmt.Errorf("the shared action %q is named as a piece of a project's tests, which only a test is", n)
 	case len(action.GetInputs()) > 0:
 		return fmt.Errorf("the shared action %q reads source, which no project gives it", n)
+	case action.GetSharedBuild() != nil && len(action.GetCommand().GetArguments()) == 0:
+		return fmt.Errorf("the shared build %q runs nothing: a shared build runs its command", n)
 	case len(shared.GetDownloads()) > 0 && len(action.GetCommand().GetArguments()) > 0:
 		return fmt.Errorf("the shared action %q downloads and runs a command; one that downloads runs nothing of its own", n)
 	case len(shared.GetDownloads()) > 0 && len(action.GetTools()) > 0:

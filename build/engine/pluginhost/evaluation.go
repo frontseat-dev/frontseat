@@ -182,7 +182,8 @@ func handing(provides []*pluginv1.Provision, files []*pluginv1.HandedFiles) ([]*
 }
 
 // leaverOf is the action of a project an input that names what an action
-// left names: the action of that name, or the one that leaves that place.
+// left names: the action of that name, or the one that leaves that place,
+// which is never a shared build, read by its name alone (plan.Resolve).
 func leaverOf(project *pluginv1.Project, named string) *pluginv1.Action {
 	place := strings.TrimSuffix(named, "/")
 	for _, action := range project.GetActions() {
@@ -191,6 +192,9 @@ func leaverOf(project *pluginv1.Project, named string) *pluginv1.Action {
 		}
 	}
 	for _, action := range project.GetActions() {
+		if action.GetSharedBuild() != nil {
+			continue
+		}
 		for _, output := range action.GetOutputs() {
 			if strings.TrimSuffix(output.GetPath(), "/") == place {
 				return action
@@ -257,6 +261,8 @@ func CheckPlan(plugin string, analyzed *pluginv1.Project, answer *pluginv1.PlanR
 		switch {
 		case action.GetSharedFetch() != nil:
 			return nil, wrong("the action %s is a shared fetch: a Plan declares none, as the repository's lock says them", action.GetName())
+		case action.GetSharedBuild() != nil:
+			return nil, wrong("the action %s is a shared build: a Plan declares none, as Analyze declares what belongs to no project", action.GetName())
 		case action.GetPublish() != nil:
 			return nil, wrong("the action %s publishes: a Plan's actions may not publish", action.GetName())
 		}
