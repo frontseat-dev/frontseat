@@ -18,6 +18,7 @@ pub(super) fn of() -> Vec<Action> {
         FETCH,
         Command::new([
             "node",
+            "--input-type=commonjs",
             "-e",
             include_str!("fetch.cjs"),
             "ci",
