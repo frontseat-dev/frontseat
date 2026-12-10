@@ -2,6 +2,8 @@ package openshell
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -34,6 +36,9 @@ type stoppingSandboxes struct {
 	// slow, where it is not nil, holds each Stop after a start until it
 	// is closed: a pause before any start is not held.
 	slow chan struct{}
+	// refuses names the call that fails once a start was stopped again
+	// (Start or WaitStopped), where it names one.
+	refuses string
 
 	mu      sync.Mutex
 	starts  int
@@ -41,7 +46,28 @@ type stoppingSandboxes struct {
 	stopped bool
 }
 
+// refused is the refusal of a call that the test has fail once a
+// start was stopped again.
+func (s *stoppingSandboxes) refused(call string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.refuses == call && s.starts > 0 {
+		return errors.New("the test's gateway refused " + call)
+	}
+	return nil
+}
+
+func (s *stoppingSandboxes) WaitStopped(ctx context.Context, workspace, name string, options ...client.WaitOptions) (*client.Sandbox, error) {
+	if err := s.refused("WaitStopped"); err != nil {
+		return nil, err
+	}
+	return s.SandboxInterface.WaitStopped(ctx, workspace, name, options...)
+}
+
 func (s *stoppingSandboxes) Start(ctx context.Context, workspace, name string) (*client.Sandbox, error) {
+	if err := s.refused("Start"); err != nil {
+		return nil, err
+	}
 	started, err := s.SandboxInterface.Start(ctx, workspace, name)
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -224,5 +250,25 @@ func TestAResumeIsAnsweredBeforeItsSandboxIsStoppedAndStartedAgain(t *testing.T)
 	close(sandboxes.slow)
 	if now := settledAs(t, d, "sbx-resumed"); now.State != driver.Running || sandboxes.started() != 2 {
 		t.Errorf("stopped and started again, it is %v, started %d times; want it running, started twice", now.State, sandboxes.started())
+	}
+}
+
+// A sandbox stopped again as it was resumed, which the gateway then
+// would not see stopped or start, has failed, saying why: it is never
+// left paused, as if it had been asked to pause. The control is
+// TestASandboxTheGatewayStoppedAsItResumedItIsResumed, where both are
+// answered and it runs.
+func TestAResumeThatCouldNotStartASandboxAgainHasFailed(t *testing.T) {
+	for _, call := range []string{"WaitStopped", "Start"} {
+		t.Run(call, func(t *testing.T) {
+			held := fake.NewClient()
+			sandboxes := &stoppingSandboxes{SandboxInterface: held.Sandboxes(), failing: 1, failed: exitedAsStarted, refuses: call}
+			d := overStopping(t, sandboxes, held)
+			pausedThenResumed(t, d)
+			now := settledAs(t, d, "sbx-resumed")
+			if now.State != driver.Failed || !strings.Contains(now.Message, "refused "+call) {
+				t.Errorf("its %s refused, it is %v (%q), want it failed saying so", call, now.State, now.Message)
+			}
+		})
 	}
 }

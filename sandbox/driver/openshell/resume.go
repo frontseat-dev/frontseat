@@ -3,6 +3,7 @@ package openshell
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	client "github.com/ai-openshell/sdk-go/openshell/v1"
@@ -52,38 +53,44 @@ func (d *Driver) resume(id, name string) {
 	r := &resumption{stop: stop, done: make(chan struct{})}
 	d.mu.Lock()
 	if d.resuming == nil {
-		d.resuming = map[string]*resumption{}
+		d.resuming, d.failures = map[string]*resumption{}, map[string]string{}
 	}
 	d.resuming[id] = r
+	delete(d.failures, id)
 	d.mu.Unlock()
 	go func() {
-		defer func() {
-			d.mu.Lock()
-			if d.resuming[id] == r {
-				delete(d.resuming, id)
+		err := d.bringBack(ctx, id, name)
+		d.mu.Lock()
+		if d.resuming[id] == r {
+			delete(d.resuming, id)
+			if err != nil {
+				// One stopped again and not started is failed, never
+				// paused: no one asked for it to pause.
+				d.failures[id] = fmt.Sprintf("openshell: resuming %s, whose container exited as it started: %v", id, err)
 			}
-			d.mu.Unlock()
-			stop()
-			close(r.done)
-		}()
-		d.bringBack(ctx, id, name)
+		}
+		d.mu.Unlock()
+		stop()
+		close(r.done)
 	}()
 }
 
-func (d *Driver) bringBack(ctx context.Context, id, name string) {
+// bringBack stops and starts again a sandbox the gateway stopped as it
+// started it, and says what failed where it could not.
+func (d *Driver) bringBack(ctx context.Context, id, name string) error {
 	sandboxes := d.gateway.Sandboxes()
 	for started := 1; ; started++ {
 		if !d.stoppedAsItStarted(ctx, id) || started == resumes {
-			return
+			return nil
 		}
 		if _, err := sandboxes.Stop(ctx, d.config.Workspace, name); err != nil {
-			return
+			return fmt.Errorf("stopping it: %w", err)
 		}
 		if _, err := sandboxes.WaitStopped(ctx, d.config.Workspace, name); err != nil {
-			return
+			return fmt.Errorf("it had not stopped: %w", err)
 		}
 		if _, err := sandboxes.Start(ctx, d.config.Workspace, name); err != nil {
-			return
+			return fmt.Errorf("starting it again: %w", err)
 		}
 	}
 }
@@ -161,6 +168,14 @@ func exitedAsItStarted(status client.SandboxStatus) bool {
 	return exited
 }
 
+// failure is why a resume of a sandbox failed, where one did and it was
+// not let go of since.
+func (d *Driver) failure(id string) string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.failures[id]
+}
+
 // underWay is whether a resume of a sandbox is under way.
 func (d *Driver) underWay(id string) bool {
 	d.mu.Lock()
@@ -178,6 +193,9 @@ func (d *Driver) letGo(id string) {
 		r.stop()
 		<-r.done
 	}
+	d.mu.Lock()
+	delete(d.failures, id)
+	d.mu.Unlock()
 }
 
 // letGoAll stops every resume under way, and returns once each has.

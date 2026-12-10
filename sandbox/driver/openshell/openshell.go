@@ -86,8 +86,10 @@ type Driver struct {
 	grace time.Duration
 
 	mu sync.Mutex
-	// resuming are the resumes under way, by sandbox id (resume).
+	// resuming are the resumes under way, by sandbox id (resume);
+	// failures, why each that failed did, until it is let go of.
 	resuming map[string]*resumption
+	failures map[string]string
 }
 
 // New returns a driver that asks the gateway at an address.
@@ -450,7 +452,10 @@ func (d *Driver) Observe(ctx context.Context, id string) (driver.Sandbox, error)
 		return driver.Sandbox{}, err
 	}
 	now := observed(held)
-	if (now.State == driver.Failed || now.State == driver.Paused) && d.underWay(id) {
+	if failure := d.failure(id); failure != "" {
+		// One whose resume failed is failed, however the gateway holds it.
+		now.State, now.Paused, now.Message = driver.Failed, false, failure
+	} else if (now.State == driver.Failed || now.State == driver.Paused) && d.underWay(id) {
 		// One being resumed is starting, whatever a moment of its
 		// resume looks like.
 		now.State, now.Paused, now.Message = driver.Starting, false, ""
