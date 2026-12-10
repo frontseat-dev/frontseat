@@ -311,7 +311,7 @@ func TestAResumeThatCouldNotStartASandboxAgainHasFailed(t *testing.T) {
 // it as it started, that start is one of its three, and the next is
 // asked. Each runs, not failed by the lost answer. The control: a
 // first start the gateway refuses, starting nothing, is failed, saying
-// so.
+// so, and runs once it is resumed again and the gateway starts it.
 func TestAResumeWhoseStartWasAnsweredOtherwiseIsFollowedToWhereItRuns(t *testing.T) {
 	for name, c := range map[string]struct {
 		failing int
@@ -337,8 +337,22 @@ func TestAResumeWhoseStartWasAnsweredOtherwiseIsFollowedToWhereItRuns(t *testing
 			if now.State != c.want || sandboxes.started() != c.starts {
 				t.Errorf("it is %v (%q), started %d times; want it %v, started %d times", now.State, now.Message, sandboxes.started(), c.want, c.starts)
 			}
-			if c.refused && !strings.Contains(now.Message, "refused Start") {
+			if !c.refused {
+				return
+			}
+			if !strings.Contains(now.Message, "refused Start") {
 				t.Errorf("its start refused, it says %q", now.Message)
+			}
+			// Resumed again once the gateway starts what it is asked
+			// to, it runs.
+			sandboxes.mu.Lock()
+			sandboxes.refuses = ""
+			sandboxes.mu.Unlock()
+			if _, err := d.Apply(t.Context(), driver.Sandbox{ID: "sbx-resumed", Image: "box", Egress: driver.Egress{Block: true}}); err != nil {
+				t.Fatal(err)
+			}
+			if now := settledAs(t, d, "sbx-resumed"); now.State != driver.Running {
+				t.Errorf("resumed again, it is %v (%q), want it running", now.State, now.Message)
 			}
 		})
 	}

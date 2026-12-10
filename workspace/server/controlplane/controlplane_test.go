@@ -571,18 +571,31 @@ func made(t *testing.T, name string, spec *workspacev1.WorkspaceSpec, configure 
 	return s, client
 }
 
-// pausedAt pauses a workspace's sandbox, and returns once the workspace
-// is said to be paused.
-func pausedAt(t *testing.T, s *sandboxes, client workspacev1alpha1connect.WorkspaceServiceClient, name, sandbox string) {
+// keptAs makes the workspace kept, of one repository, configured as
+// configure says where it says anything, waits for it to be ready, and
+// sets its sandbox to a state, returning once the workspace is said to
+// be in another.
+func keptAs(t *testing.T, set sandboxv1.Sandbox_State, want workspacev1.WorkspaceStatus_State, configure func(*Config)) (*workspacev1.WorkspaceSpec, *sandboxes, workspacev1alpha1connect.WorkspaceServiceClient) {
 	t.Helper()
-	s.set(sandbox, sandboxv1.Sandbox_STATE_PAUSED)
+	spec := of("https://forge.example/acme/code.git")
+	s, client := made(t, "kept", spec, configure)
+	waited(t, client, "kept")
+	became(t, s, client, "kept", "sbx_1", set, want)
+	return spec, s, client
+}
+
+// became sets a workspace's sandbox to a state, and returns once the
+// workspace is said to be in another.
+func became(t *testing.T, s *sandboxes, client workspacev1alpha1connect.WorkspaceServiceClient, name, sandbox string, set sandboxv1.Sandbox_State, want workspacev1.WorkspaceStatus_State) {
+	t.Helper()
+	s.set(sandbox, set)
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		got, err := client.DescribeWorkspace(context.Background(), &workspacev1.DescribeWorkspaceRequest{Name: name})
-		if err == nil && got.GetWorkspace().GetStatus().GetState() == workspacev1.WorkspaceStatus_STATE_PAUSED {
+		if err == nil && got.GetWorkspace().GetStatus().GetState() == want {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("a workspace whose sandbox paused is %v (%v)", got.GetWorkspace().GetStatus(), err)
+			t.Fatalf("a workspace whose sandbox is %v is %v (%v)", set, got.GetWorkspace().GetStatus(), err)
 		}
 	}
 }
@@ -1239,11 +1252,8 @@ func TestAWorkspaceThatFailedSaysWhyAndIsTriedAgainWhenAskedFor(t *testing.T) {
 // there; asked for again it is gone on with, and is ready. A workspace
 // with a lifetime ends itself, with its sandbox, when that has run out.
 func TestAPausedWorkspaceIsGoneOnWithAndALifetimeEnds(t *testing.T) {
-	spec := of("https://forge.example/acme/code.git")
-	s, client := made(t, "kept", spec)
+	spec, s, client := keptAs(t, sandboxv1.Sandbox_STATE_PAUSED, workspacev1.WorkspaceStatus_STATE_PAUSED, nil)
 	ctx := context.Background()
-	waited(t, client, "kept")
-	pausedAt(t, s, client, "kept", "sbx_1")
 	resumed := func() []string {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -1361,6 +1371,25 @@ func TestAWorkspaceWhoseSandboxCouldNotBeMadeIsMadeWhenAskedForAgain(t *testing.
 	}
 }
 
+// A workspace whose sandbox failed as it was gone on with, its start
+// refused while the sandbox was still stopped, stays failed; asked for
+// again once what refused it has mended, its sandbox is gone on with
+// again, and it is ready.
+func TestAWorkspaceWhoseSandboxFailedAsItWasGoneOnWithIsGoneOnWithWhenAskedForAgain(t *testing.T) {
+	spec, s, client := keptAs(t, sandboxv1.Sandbox_STATE_FAILED, workspacev1.WorkspaceStatus_STATE_FAILED, nil)
+	ctx := context.Background()
+	if _, err := client.CreateWorkspace(ctx, &workspacev1.CreateWorkspaceRequest{Name: "kept", Spec: spec}); err != nil {
+		t.Fatal(err)
+	}
+	ready := waited(t, client, "kept")
+	s.mu.Lock()
+	resumed := slices.Clone(s.resumed)
+	s.mu.Unlock()
+	if ready.GetStatus().GetState() != workspacev1.WorkspaceStatus_STATE_READY || !slices.Equal(resumed, []string{"sbx_1"}) {
+		t.Errorf("asked for again, it is %v, and %v was gone on with", ready.GetStatus(), resumed)
+	}
+}
+
 // A paused workspace that is gone on with, whose sandbox's resume
 // outlasts a pass, has not failed: it is still to be gone on with, and
 // the next pass asks again, and it is ready. One whose resume outlasts
@@ -1378,11 +1407,8 @@ func TestAResumeAPassRanOutBeforeIsAskedAgain(t *testing.T) {
 		"always": {outlasts: 1 << 20, want: workspacev1.WorkspaceStatus_STATE_FAILED},
 	} {
 		t.Run(name, func(t *testing.T) {
-			spec := of("https://forge.example/acme/code.git")
-			s, client := made(t, "kept", spec, func(c *Config) { c.Pass, c.Starts = 200*time.Millisecond, time.Second })
+			spec, s, client := keptAs(t, sandboxv1.Sandbox_STATE_PAUSED, workspacev1.WorkspaceStatus_STATE_PAUSED, func(c *Config) { c.Pass, c.Starts = 200*time.Millisecond, time.Second })
 			ctx := context.Background()
-			waited(t, client, "kept")
-			pausedAt(t, s, client, "kept", "sbx_1")
 			s.mu.Lock()
 			s.outlasts["ResumeSandbox"] = c.outlasts
 			s.mu.Unlock()
