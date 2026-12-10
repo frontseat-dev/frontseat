@@ -35,8 +35,10 @@ func TestEveryActionOfEveryModuleIsRun(t *testing.T) {
 
 	// The lint, the format and the compile of each of its two modules,
 	// and for each what lists what it is built with and what compiles
-	// that, as its compile has it and as its lint does.
-	spec.Expect(build.passed()).To(Equal(12))
+	// that, as its compile has it and as its lint does; and for
+	// gateway, what compiles what it is built with of greet, in the
+	// workspace, both ways.
+	spec.Expect(build.passed()).To(Equal(14))
 }
 
 // Builds / A second build is answered from what the grid kept.
@@ -62,7 +64,9 @@ func TestWhatTheGridKeptStillCountsAsPassed(t *testing.T) {
 
 	second := workspace.build()
 
-	spec.Expect(second.passed()).To(Equal(12))
+	// Every action of the first, gateway's compiles of what it is
+	// built with of greet among them.
+	spec.Expect(second.passed()).To(Equal(14))
 }
 
 // Builds / Source that does not pass the linter fails the build.

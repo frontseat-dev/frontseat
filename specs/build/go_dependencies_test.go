@@ -24,10 +24,15 @@ import (
 // leaves the compiler's optimisations off; packagedWithOf, as the
 // packages of a platform have it, compiled for that platform. A module
 // has them where it has a package, and the last where it has a program
-// to package for the platform.
+// to package for the platform. workspacedOf is what compiles, over
+// builtWithOf, what a module is built with of another module of its
+// workspace, as its lint has it; a module has it where it is built
+// with one.
 func listedOf(module string) string { return module + ":go.list-dependencies" }
 
 func builtWithOf(module string) string { return module + ":go.compile-dependencies" }
+
+func workspacedOf(module string) string { return module + ":go.compile-workspace" }
 
 func unoptimizedWithOf(module string) string { return builtWithOf(module) + "-unoptimized" }
 
