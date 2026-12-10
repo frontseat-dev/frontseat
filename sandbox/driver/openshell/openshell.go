@@ -266,11 +266,8 @@ func (d *Driver) Apply(ctx context.Context, record driver.Sandbox) (driver.Sandb
 		}
 	case !record.Paused && stopped(held.Status.Phase):
 		// And starts only what has stopped.
-		if _, err := d.gateway.Sandboxes().WaitStopped(ctx, d.config.Workspace, name); err != nil {
-			return driver.Sandbox{}, d.ending(ctx, record.ID, fmt.Errorf("openshell: %s had not stopped: %w", record.ID, err))
-		}
-		if _, err := d.gateway.Sandboxes().Start(ctx, d.config.Workspace, name); err != nil {
-			return driver.Sandbox{}, d.ending(ctx, record.ID, fmt.Errorf("openshell: resuming %s: %w", record.ID, err))
+		if err := d.resume(ctx, record.ID, name); err != nil {
+			return driver.Sandbox{}, err
 		}
 	}
 	now, err := d.Observe(ctx, record.ID)
@@ -317,6 +314,67 @@ func (d *Driver) ending(ctx context.Context, id string, failed error) error {
 // stopped is whether a phase is one of a paused sandbox.
 func stopped(phase client.SandboxPhase) bool {
 	return phase == client.SandboxStopped || phase == client.SandboxStopping
+}
+
+// resumes is how many times a sandbox is started, on one resume, before
+// one whose container the gateway stopped as it started is taken to
+// have failed.
+const resumes = 3
+
+// resume starts a stopped sandbox, and waits until the gateway says
+// whether it came back. OpenShell's Podman driver (0.1.10) starts a
+// sandbox's container before its supervisor's, and stops that container
+// where it finds it running beside no supervisor: a look or an event
+// that lands between the two stops the sandbox it is starting, which the
+// gateway then holds as failed, its container exited and nothing of what
+// it runs reported. A sandbox so stopped is stopped and started again,
+// as the gateway says one in error is, up to resumes times in all; one
+// that fails otherwise, or every time, is left failed.
+func (d *Driver) resume(ctx context.Context, id, name string) error {
+	for started := 1; ; started++ {
+		if _, err := d.gateway.Sandboxes().WaitStopped(ctx, d.config.Workspace, name); err != nil {
+			return d.ending(ctx, id, fmt.Errorf("openshell: %s had not stopped: %w", id, err))
+		}
+		if _, err := d.gateway.Sandboxes().Start(ctx, d.config.Workspace, name); err != nil {
+			return d.ending(ctx, id, fmt.Errorf("openshell: resuming %s: %w", id, err))
+		}
+		var held *client.Sandbox
+		err := poll.Until(ctx, 100*time.Millisecond, func() (bool, error) {
+			var err error
+			held, err = d.find(ctx, id)
+			return err == nil && !starting(held.Status.Phase), err
+		})
+		if err != nil {
+			return d.ending(ctx, id, fmt.Errorf("openshell: resuming %s: %w", id, err))
+		}
+		if !exitedAsItStarted(held.Status) || started == resumes {
+			return nil
+		}
+		if _, err := d.gateway.Sandboxes().Stop(ctx, d.config.Workspace, name); err != nil {
+			return d.ending(ctx, id, fmt.Errorf("openshell: stopping %s, whose container exited as it was resumed: %w", id, err))
+		}
+	}
+}
+
+// starting is whether a phase is one the gateway is still bringing a
+// sandbox to where it runs or fails.
+func starting(phase client.SandboxPhase) bool {
+	return phase == client.SandboxStarting || phase == client.SandboxProvisioning || phase == client.SandboxUnknown
+}
+
+// exitedAsItStarted is whether the gateway holds a sandbox as failed
+// because its container exited before what it runs reported anything:
+// in error, not ready for that reason, and with no exit of its own.
+func exitedAsItStarted(status client.SandboxStatus) bool {
+	if status.Phase != client.SandboxError || status.ExitCode != nil {
+		return false
+	}
+	for _, condition := range status.Conditions {
+		if condition.Type == "Ready" && condition.Status != "True" && condition.Reason == "ContainerExited" {
+			return true
+		}
+	}
+	return false
 }
 
 // find returns the sandbox of an id as the gateway holds it, and
