@@ -48,7 +48,7 @@ type resumption struct {
 // and started again, as the gateway says one in error is, up to resumes
 // starts in all; one that fails otherwise, or every time, is left
 // failed. A pause, a delete and the driver's closing stop it (letGo).
-func (d *Driver) resume(id, name string) {
+func (d *Driver) resume(id, name string, started error) {
 	ctx, stop := context.WithTimeout(context.Background(), resumeLasts)
 	r := &resumption{stop: stop, done: make(chan struct{})}
 	d.mu.Lock()
@@ -58,7 +58,7 @@ func (d *Driver) resume(id, name string) {
 	d.changes[id]++
 	d.mu.Unlock()
 	go func() {
-		err := d.bringBack(ctx, id, name)
+		err := d.bringBack(ctx, id, name, started)
 		d.mu.Lock()
 		if d.resuming[id] == r {
 			delete(d.resuming, id)
@@ -66,7 +66,7 @@ func (d *Driver) resume(id, name string) {
 			if err != nil {
 				// One stopped again and not started is failed, never
 				// paused: no one asked for it to pause.
-				d.failures[id] = fmt.Sprintf("openshell: resuming %s, whose container exited as it started: %v", id, err)
+				d.failures[id] = fmt.Sprintf("openshell: resuming %s: %v", id, err)
 			}
 		}
 		d.mu.Unlock()
@@ -75,38 +75,43 @@ func (d *Driver) resume(id, name string) {
 	}()
 }
 
-// bringBack stops and starts again a sandbox the gateway stopped as it
-// started it, and says what failed where it could not.
-func (d *Driver) bringBack(ctx context.Context, id, name string) error {
+// bringBack follows a sandbox the gateway was asked to start, whose
+// start answered started, to where the gateway brings it; and stops and
+// starts again one the gateway stopped as it started it, each start one
+// of resumes. It says what failed where it could not bring it back: a
+// start answered with an error has failed only where the gateway does
+// not then run the sandbox, since one whose answer was lost may have
+// begun all the same.
+func (d *Driver) bringBack(ctx context.Context, id, name string, started error) error {
 	sandboxes := d.gateway.Sandboxes()
-	for started := 1; ; started++ {
-		if !d.stoppedAsItStarted(ctx, id) || started == resumes {
+	for starts := 1; ; starts++ {
+		held, race := d.settled(ctx, id)
+		switch {
+		case race && starts < resumes:
+			// Stopped as it started: started once more.
+		case started != nil && (held == nil || held.Status.Phase != client.SandboxReady):
+			return fmt.Errorf("starting it: %w", started)
+		default:
 			return nil
 		}
 		if _, err := sandboxes.Stop(ctx, d.config.Workspace, name); err != nil {
-			return fmt.Errorf("stopping it: %w", err)
+			return fmt.Errorf("stopping it, whose container exited as it started: %w", err)
 		}
 		if _, err := sandboxes.WaitStopped(ctx, d.config.Workspace, name); err != nil {
-			return fmt.Errorf("it had not stopped: %w", err)
+			return fmt.Errorf("it had not stopped, whose container exited as it started: %w", err)
 		}
-		if _, err := sandboxes.Start(ctx, d.config.Workspace, name); err != nil && !d.cameUp(ctx, id) {
-			// A start whose answer was lost may have begun all the
-			// same: it has failed only where the gateway does not
-			// bring the sandbox to run.
-			return fmt.Errorf("starting it again: %w", err)
-		}
+		_, started = sandboxes.Start(ctx, d.config.Workspace, name)
 	}
 }
 
-// stoppedAsItStarted waits until the gateway is no longer bringing a
-// sandbox it started, and says whether it holds it stopped as it
-// started: so held then, and still after the grace, in which what its
-// program reported would have come.
-func (d *Driver) stoppedAsItStarted(ctx context.Context, id string) bool {
+// settled waits until the gateway is no longer bringing a sandbox it
+// started: how it holds it then, and whether as stopped as it started,
+// so held then and still after the grace, in which what its program
+// reported would have come. Nothing is held of one that is gone.
+func (d *Driver) settled(ctx context.Context, id string) (*client.Sandbox, bool) {
 	var held *client.Sandbox
 	var until time.Time
-	// What is not answered is asked again; one that is gone is resumed
-	// no more.
+	// What is not answered is asked again.
 	err := poll.Until(ctx, 100*time.Millisecond, func() (bool, error) {
 		found, err := d.find(ctx, id)
 		if errors.Is(err, driver.ErrNotFound) {
@@ -127,25 +132,7 @@ func (d *Driver) stoppedAsItStarted(ctx context.Context, id string) bool {
 		}
 		return time.Now().After(until), nil
 	})
-	return err == nil && held != nil && exitedAsItStarted(held.Status)
-}
-
-// cameUp waits until the gateway is no longer bringing a sandbox, and
-// says whether it runs it then.
-func (d *Driver) cameUp(ctx context.Context, id string) bool {
-	var phase client.SandboxPhase
-	err := poll.Until(ctx, 100*time.Millisecond, func() (bool, error) {
-		found, err := d.find(ctx, id)
-		if errors.Is(err, driver.ErrNotFound) {
-			return true, err
-		}
-		if err != nil {
-			return false, nil
-		}
-		phase = found.Status.Phase
-		return !starting(phase), nil
-	})
-	return err == nil && phase == client.SandboxReady
+	return held, err == nil && held != nil && exitedAsItStarted(held.Status)
 }
 
 // graceOr is the driver's grace, graceDefault where it was given none.

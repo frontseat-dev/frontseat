@@ -3,6 +3,7 @@ package openshell
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -39,10 +40,12 @@ type stoppingSandboxes struct {
 	// refuses names the call that fails once a start was stopped again
 	// (Start or WaitStopped), where it names one.
 	refuses string
-	// startLost, where it is set, has each start after the first begun
-	// and its answer lost: the gateway starts the sandbox, and says the
-	// call failed.
-	startLost bool
+	// lost are the starts, counted from one, that are begun and their
+	// answer lost: the gateway starts the sandbox, and says the call
+	// failed.
+	lost []int
+	// refusesAll has every start refused, the first among them.
+	refusesAll bool
 	// held, where it is not nil, holds a look asked on a context that
 	// carries observing: it says what it found on it, then waits for it
 	// to be closed.
@@ -60,7 +63,7 @@ type stoppingSandboxes struct {
 func (s *stoppingSandboxes) refused(call string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.refuses == call && s.starts > 0 {
+	if s.refuses == call && (s.starts > 0 || s.refusesAll) {
 		return errors.New("the test's gateway refused " + call)
 	}
 	return nil
@@ -82,7 +85,7 @@ func (s *stoppingSandboxes) Start(ctx context.Context, workspace, name string) (
 	defer s.mu.Unlock()
 	s.starts++
 	s.looks, s.stopped = 0, s.starts <= s.failing
-	if err == nil && s.startLost && s.starts > 1 {
+	if err == nil && slices.Contains(s.lost, s.starts) {
 		return nil, errors.New("the test's gateway lost what Start answered")
 	}
 	return started, err
@@ -302,16 +305,42 @@ func TestAResumeThatCouldNotStartASandboxAgainHasFailed(t *testing.T) {
 	}
 }
 
-// A sandbox started again as it was resumed, whose start the gateway
-// began though its answer was lost, is followed to where the gateway
-// brings it: it runs, and is not failed by the lost answer.
+// A sandbox whose start the gateway began though its answer was lost is
+// followed to where the gateway brings it: the first start, asked for
+// by the resume, and one asked again alike. Where the gateway stopped
+// it as it started, that start is one of its three, and the next is
+// asked. Each runs, not failed by the lost answer. The control: a
+// first start the gateway refuses, starting nothing, is failed, saying
+// so.
 func TestAResumeWhoseStartWasAnsweredOtherwiseIsFollowedToWhereItRuns(t *testing.T) {
-	held := fake.NewClient()
-	sandboxes := &stoppingSandboxes{SandboxInterface: held.Sandboxes(), failing: 1, failed: exitedAsStarted, startLost: true}
-	d := overStopping(t, sandboxes, held)
-	pausedThenResumed(t, d)
-	if now := settledAs(t, d, "sbx-resumed"); now.State != driver.Running || sandboxes.started() != 2 {
-		t.Errorf("its second start's answer lost, it is %v (%q), started %d times; want it running, started twice", now.State, now.Message, sandboxes.started())
+	for name, c := range map[string]struct {
+		failing int
+		lost    []int
+		refused bool
+		want    driver.State
+		starts  int
+	}{
+		"its first start's answer lost":                        {failing: 1, lost: []int{1}, want: driver.Running, starts: 2},
+		"its second start's answer lost":                       {failing: 1, lost: []int{2}, want: driver.Running, starts: 2},
+		"its second start's answer lost, and it stopped again": {failing: 2, lost: []int{2}, want: driver.Running, starts: 3},
+		"its first start refused":                              {refused: true, want: driver.Failed, starts: 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			held := fake.NewClient()
+			sandboxes := &stoppingSandboxes{SandboxInterface: held.Sandboxes(), failing: c.failing, failed: exitedAsStarted, lost: c.lost}
+			d := overStopping(t, sandboxes, held)
+			if c.refused {
+				sandboxes.refuses, sandboxes.refusesAll = "Start", true
+			}
+			pausedThenResumed(t, d)
+			now := settledAs(t, d, "sbx-resumed")
+			if now.State != c.want || sandboxes.started() != c.starts {
+				t.Errorf("it is %v (%q), started %d times; want it %v, started %d times", now.State, now.Message, sandboxes.started(), c.want, c.starts)
+			}
+			if c.refused && !strings.Contains(now.Message, "refused Start") {
+				t.Errorf("its start refused, it says %q", now.Message)
+			}
+		})
 	}
 }
 

@@ -1365,7 +1365,8 @@ func TestAWorkspaceWhoseSandboxCouldNotBeMadeIsMadeWhenAskedForAgain(t *testing.
 // outlasts a pass, has not failed: it is still to be gone on with, and
 // the next pass asks again, and it is ready. One whose resume outlasts
 // every pass for longer than a sandbox is waited for to run has failed
-// then, and is waited for no more nor gone on with again. The control
+// then, and stays so, and is waited for no more nor gone on with
+// again. The control
 // is the same workspace gone on with in one pass
 // (TestAPausedWorkspaceIsGoneOnWithAndALifetimeEnds).
 func TestAResumeAPassRanOutBeforeIsAskedAgain(t *testing.T) {
@@ -1396,6 +1397,11 @@ func TestAResumeAPassRanOutBeforeIsAskedAgain(t *testing.T) {
 			time.Sleep(time.Second)
 			if again := c.outlasts - s.outlasting("ResumeSandbox"); again != asked {
 				t.Errorf("once it was %v, its sandbox was asked to resume %d times more", ended.GetStatus().GetState(), again-asked)
+			}
+			// And it is so still, passes after.
+			got, err := client.DescribeWorkspace(ctx, &workspacev1.DescribeWorkspaceRequest{Name: "kept"})
+			if err != nil || got.GetWorkspace().GetStatus().GetState() != c.want {
+				t.Errorf("passes after it was %v, it is %v (%v)", c.want, got.GetWorkspace().GetStatus(), err)
 			}
 		})
 	}
