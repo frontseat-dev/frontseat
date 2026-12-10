@@ -102,10 +102,10 @@ the change that fixes it.
   chosen`, `specs/cmd/gate/chosen.go`). The key is of content: the test
   program, which the gate builds once and runs itself, as built, reading
   what it says as `go tool test2json` does; every wasm module the tests
-  are given, read as they read it, through any link; the stack, by its
-  container, when that was made and last started, and its image, so
-  that a stack made anew or started again runs every spec, and the confiner installed for its
-  workers; what go test is told; every
+  are given, in the directory a link given as theirs leads to; the
+  stack, by its container, when that was made and last started, and its
+  image, so that a stack made anew or started again runs every spec, and
+  the confiner installed for its workers; what go test is told; every
   value of the environment the specs are given, which is only what the
   gate allows of its own (`allowed`: what finds and runs their tools,
   whose they are, where they keep things, the container runtime and its
@@ -115,11 +115,14 @@ the change that fixes it.
   where that PATH finds it; what
   every spec reads of the repository beside its program (`mise.toml`,
   `mise.lock`, the Go SDK's `go.mod` and `go.sum`, the plugins' fixtures
-  and the package's own files but its Go source, each as it is read,
-  through any link, wherever it leads, and whether it is a link, where
-  it is written to lead, a directory or a file); and, for a spec that
+  and the package's own files but its Go source); and, for a spec that
   reaches `ownCheckout`, every file a clone of the repository holds, as
-  it copies them. A pass alone is recorded, never a failure, and only
+  it copies them. A link among what the specs read beside the whole
+  tree (beneath the modules' directory, in the fixtures, among the
+  runtime's certificates) chooses no spec: every one runs and none is
+  recorded, and the gate says so, since a root reads a link one way and
+  a plain read another; neither the modules the gate prepares nor the
+  repository hold one. A pass alone is recorded, never a failure, and only
   where the spec passed every time it was run (`-count`, `-cpu`; a gate
   told to run each no times is refused) and the
   program ended as its specs said: its summary the last it said and
@@ -144,14 +147,12 @@ the change that fixes it.
   `TestNothingIsRecordedWhereTheProgramEndedOtherwiseThanItsSpecsSaid`,
   `TestTheStackIsKnownByItsContainerAndWhenItWasMadeAndStarted`,
   `TestAToolTheSpecsRunIsKeyedByWhatItHolds`,
-  `TestAFixtureThatIsALinkIsKeyedByWhatItLeadsTo`,
   `TestTheContainerRuntimesTLSIsGivenAndKeyed`,
   `TestAProgramEndedByASignalIsSaidToHaveBeen`,
-  `TestAFixtureThatIsALinkToADirectoryIsNotTheDirectory`,
+  `TestWhatTheSpecsReadThroughALinkRunsEverySpecAndRecordsNone`,
+  `TestModulesGivenThroughALinkAreKeyedByWhatTheyHold`,
   `TestNothingIsRecordedWhereWhatTheSpecsReadChangedWhileTheyRan`,
   `TestASpecRunNoTimesIsNeverRecorded`,
-  `TestTheModulesAreKeyedThroughTheLinksTheTestsReadThemBy`,
-  `TestALinkIsKeyedByWhereItIsWrittenToLead`,
   `TestWhatGoTestIsToldIsSplitBetweenTheBuildAndTheProgram`,
   `TestWhatATestReachesIsReadThroughWhatItCalls`,
   `TestOnlyWhatTheGateKeysReadsTheRepositoryBesideASpec` and its control

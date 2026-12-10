@@ -356,24 +356,6 @@ func TestAToolTheSpecsRunIsKeyedByWhatItHolds(t *testing.T) {
 	s.wants(s.round(), "TestOne", "TestTwo", "TestWhole")
 }
 
-// A fixture that is a link is keyed by what it leads to, as the spec that
-// copies it reads it, wherever that is.
-func TestAFixtureThatIsALinkIsKeyedByWhatItLeadsTo(t *testing.T) {
-	s := newSpecs(t)
-	outside := filepath.Join(t.TempDir(), "fixture")
-	testfiles.Write(t, outside, "one")
-	if err := os.MkdirAll(filepath.Join(s.root, "plugins/x/testdata/valid"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(outside, filepath.Join(s.root, "plugins/x/testdata/valid/linked")); err != nil {
-		t.Fatal(err)
-	}
-	s.wants(s.round(), "TestOne", "TestTwo", "TestWhole")
-	s.wants(s.round())
-	testfiles.Write(t, outside, "two")
-	s.wants(s.round(), "TestOne", "TestTwo", "TestWhole")
-}
-
 // The container runtime's TLS is given and keyed, its certificates by
 // what they hold.
 func TestTheContainerRuntimesTLSIsGivenAndKeyed(t *testing.T) {
@@ -403,25 +385,6 @@ func TestAProgramEndedByASignalIsSaidToHaveBeen(t *testing.T) {
 	if code, _ := quietly(t, func() int { return runIn(t.TempDir(), nil, io.Discard, "/bin/sh", "-c", "exit 1") }); code != 1 {
 		t.Errorf("a program that exits 1 was said to exit %d", code)
 	}
-}
-
-// A fixture that is a link to a directory is not the directory: the
-// spec that copies it walks it and does not follow the link.
-func TestAFixtureThatIsALinkToADirectoryIsNotTheDirectory(t *testing.T) {
-	s := newSpecs(t)
-	fixture := filepath.Join(s.root, "plugins/x/testdata/valid")
-	testfiles.Write(t, filepath.Join(fixture, "sub/file"), "same")
-	s.wants(s.round(), "TestOne", "TestTwo", "TestWhole")
-	outside := t.TempDir()
-	testfiles.Write(t, filepath.Join(outside, "file"), "same")
-	if err := os.RemoveAll(filepath.Join(fixture, "sub")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(outside, filepath.Join(fixture, "sub")); err != nil {
-		t.Fatal(err)
-	}
-	s.wants(s.round(), "TestOne", "TestTwo", "TestWhole")
-	s.wants(s.round())
 }
 
 // What the specs read that changed while they ran has none of them
@@ -462,72 +425,88 @@ func TestASpecRunNoTimesIsNeverRecorded(t *testing.T) {
 	s.wants(s.round(), "TestOne", "TestTwo", "TestWhole")
 }
 
-// The wasm modules are keyed as the tests read them: through a link
-// given as their directory, and through a link beneath it, wherever each
-// leads. The control: the same modules again run nothing.
-func TestTheModulesAreKeyedThroughTheLinksTheTestsReadThemBy(t *testing.T) {
+// layoutOfModules is a directory of wasm modules laid out as the gate
+// prepares them, the SDK's example evaluating holding what is given.
+func layoutOfModules(t *testing.T, example string) string {
+	t.Helper()
+	dir := t.TempDir()
+	testfiles.Write(t, filepath.Join(dir, "plugins/go", testmodule.Released, "go.wasm"), "go")
+	testfiles.Write(t, filepath.Join(dir, "sdk/plugin", testmodule.Released, "examples/evaluating.wasm"), example)
+	return dir
+}
+
+// Where what the specs read holds a link, anywhere beneath the modules'
+// directory or the repository's fixtures, a link to a file or to a
+// directory, at the end of a chain or within it, no spec is chosen: every
+// one runs, none is recorded, and the gate says why, since a link is read
+// one way by a root (the modules, os.Root) and another by a plain read
+// (the fixtures). The gate prepares its modules with no link in them.
+// The control: the same trees with no link run nothing the second time.
+func TestWhatTheSpecsReadThroughALinkRunsEverySpecAndRecordsNone(t *testing.T) {
+	for name, linked := range map[string]func(t *testing.T, s *specs, modules string){
+		"a fixture linked to a file": func(t *testing.T, s *specs, _ string) {
+			outside := filepath.Join(t.TempDir(), "fixture")
+			testfiles.Write(t, outside, "data")
+			symlink(t, outside, filepath.Join(s.root, "plugins/x/testdata/valid/linked"))
+		},
+		"a fixture linked to a directory": func(t *testing.T, s *specs, _ string) {
+			outside := t.TempDir()
+			testfiles.Write(t, filepath.Join(outside, "file"), "data")
+			symlink(t, outside, filepath.Join(s.root, "plugins/x/testdata/valid/sub"))
+		},
+		"a module through a link within a chain": func(t *testing.T, s *specs, modules string) {
+			examples := filepath.Join(modules, "sdk/plugin", testmodule.Released, "examples")
+			testfiles.Write(t, filepath.Join(examples, "payload.wasm"), "payload")
+			if err := os.Remove(filepath.Join(examples, "evaluating.wasm")); err != nil {
+				t.Fatal(err)
+			}
+			symlink(t, filepath.Join(examples, "payload.wasm"), filepath.Join(examples, "current"))
+			symlink(t, "current", filepath.Join(examples, "evaluating.wasm"))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSpecs(t)
+			modules := layoutOfModules(t, "one")
+			testfiles.Write(t, filepath.Join(s.root, "plugins/x/testdata/valid/file"), "data")
+			s.told = append(s.told, testmodule.Artifacts+"="+modules)
+			s.wants(s.round(), "TestOne", "TestTwo", "TestWhole")
+			s.wants(s.round())
+			linked(t, s, modules)
+			for range 2 {
+				s.wants(s.round(), "TestOne", "TestTwo", "TestWhole")
+				if !strings.Contains(s.lastSaid, "a link is among what the specs read") {
+					t.Errorf("the gate did not say why every spec ran:\n%s", s.lastSaid)
+				}
+			}
+		})
+	}
+}
+
+// The modules' directory given as a link is read where it leads, as the
+// tests open it, and keyed by what it holds there: pointed at another
+// that differs in one example, every spec runs again. The control: the
+// same again runs nothing.
+func TestModulesGivenThroughALinkAreKeyedByWhatTheyHold(t *testing.T) {
 	s := newSpecs(t)
-	layout := func(example string) string {
-		dir := t.TempDir()
-		testfiles.Write(t, filepath.Join(dir, "plugins/go", testmodule.Released, "go.wasm"), "go")
-		testfiles.Write(t, filepath.Join(dir, "sdk/plugin", testmodule.Released, "examples/evaluating.wasm"), example)
-		return dir
-	}
 	link := filepath.Join(t.TempDir(), "modules")
-	point := func(at string) {
-		t.Helper()
-		os.Remove(link)
-		if err := os.Symlink(at, link); err != nil {
-			t.Fatal(err)
-		}
-	}
-	point(layout("one"))
+	symlink(t, layoutOfModules(t, "one"), link)
 	s.told = append(s.told, testmodule.Artifacts+"="+link)
 	s.wants(s.round(), "TestOne", "TestTwo", "TestWhole")
 	s.wants(s.round())
-	point(layout("two"))
-	s.wants(s.round(), "TestOne", "TestTwo", "TestWhole")
-	// A directory beneath, linked elsewhere.
-	beneath := layout("two")
-	examples := filepath.Join(beneath, "sdk/plugin", testmodule.Released, "examples")
-	elsewhere := t.TempDir()
-	testfiles.Write(t, filepath.Join(elsewhere, "evaluating.wasm"), "two")
-	if err := os.RemoveAll(examples); err != nil {
+	if err := os.Remove(link); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(elsewhere, examples); err != nil {
-		t.Fatal(err)
-	}
-	point(beneath)
+	symlink(t, layoutOfModules(t, "two"), link)
 	s.wants(s.round(), "TestOne", "TestTwo", "TestWhole")
 	s.wants(s.round())
-	testfiles.Write(t, filepath.Join(elsewhere, "evaluating.wasm"), "three")
-	s.wants(s.round(), "TestOne", "TestTwo", "TestWhole")
 }
 
-// A link is keyed by where it is written to lead, beside what it leads
-// to: the tests read a module through a root that follows a relative
-// link within it and refuses an absolute one, so the same file behind
-// each is not the same input. The control: the relative link made again
-// runs nothing.
-func TestALinkIsKeyedByWhereItIsWrittenToLead(t *testing.T) {
-	s := newSpecs(t)
-	dir := t.TempDir()
-	examples := filepath.Join(dir, "sdk/plugin", testmodule.Released, "examples")
-	testfiles.Write(t, filepath.Join(examples, "built.wasm"), "module")
-	linked := filepath.Join(examples, "evaluating.wasm")
-	link := func(to string) {
-		t.Helper()
-		os.Remove(linked)
-		if err := os.Symlink(to, linked); err != nil {
-			t.Fatal(err)
-		}
+func symlink(t *testing.T, to, at string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(at), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	link("built.wasm")
-	s.told = append(s.told, testmodule.Artifacts+"="+dir)
-	s.wants(s.round(), "TestOne", "TestTwo", "TestWhole")
-	link("built.wasm")
-	s.wants(s.round())
-	link(filepath.Join(examples, "built.wasm"))
-	s.wants(s.round(), "TestOne", "TestTwo", "TestWhole")
+	if err := os.Symlink(to, at); err != nil {
+		t.Fatal(err)
+	}
 }
