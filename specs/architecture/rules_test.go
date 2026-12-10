@@ -1521,13 +1521,22 @@ func taskSteps(commands []string, run func(task string) []string) []step {
 }
 
 // ranTasks reads a step that runs tasks with mise (mise run A ::: B …),
-// and returns the tasks it names. It is told only that every task runs
+// after whatever it runs first and with what it is given in its
+// environment (… && NAME=value mise run …), and returns the tasks
+// it names. It is told only that every task runs
 // to its end whatever another does (--continue-on-error), and how many
 // run at once (--jobs); a step told anything else, or that gives a task
 // arguments, is read as no step that runs tasks, so that nothing a gate
 // is asked for is hidden in it: it covers no module.
 func ranTasks(command string) ([]string, bool) {
+	if at := strings.LastIndex(command, " && "); at >= 0 {
+		command = command[at+len(" && "):]
+	}
 	fields := strings.Fields(command)
+	// What it is given in its environment (NAME=value mise run …).
+	for len(fields) > 0 && strings.Contains(fields[0], "=") && !strings.HasPrefix(fields[0], "-") {
+		fields = fields[1:]
+	}
 	if len(fields) < 3 || fields[0] != "mise" || fields[1] != "run" {
 		return nil, false
 	}
@@ -1593,7 +1602,7 @@ func TestATaskThatRunsTasksBesideEachOtherIsReadAsTheirSteps(t *testing.T) {
 		}
 		return out
 	}
-	beside := taskSteps([]string{"mise run --continue-on-error --jobs 3 go ::: static", gate + "budget"}, run)
+	beside := taskSteps([]string{`modules="$(prepare)" && MODULES="$modules" mise run --continue-on-error --jobs 3 go ::: static`, gate + "budget"}, run)
 	for _, verb := range []string{"vet", "test", "fmt", "budget"} {
 		if missing := uncovered(commands(beside), verb, noStack); len(missing) > 0 {
 			t.Errorf("gate %s run in a task beside another left out %v", verb, missing)
