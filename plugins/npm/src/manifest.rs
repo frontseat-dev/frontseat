@@ -152,10 +152,10 @@ mod tests {
             action.command.clone().unwrap().arguments
         };
         let fetch = command("fetch");
-        assert_eq!(fetch[..2], ["node", "-e"]);
-        assert!(fetch[2].contains("npm-install-checks"), "{fetch:?}");
+        assert_eq!(fetch[..3], ["node", "--input-type=commonjs", "-e"]);
+        assert!(fetch[3].contains("npm-install-checks"), "{fetch:?}");
         assert_eq!(
-            fetch[3..],
+            fetch[4..],
             ["ci", "--ignore-scripts", "--no-audit", "--no-fund"]
         );
         assert_eq!(command("install")[0], "npm");

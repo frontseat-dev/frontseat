@@ -1,3 +1,4 @@
+// Run as CommonJS whatever NODE_OPTIONS says (--input-type=commonjs).
 // Runs the npm that comes with this Node, the one the action's PATH runs
 // (mise's npm runs it too), and fails where the cache npm left is short of
 // an archive npm itself says it installs here. npm skips an optional dependency
@@ -27,8 +28,15 @@ async function missing() {
     process.argv = [process.execPath, cli, ...process.argv.slice(1)];
     const configured = new Npm();
     await configured.load();
+    // npm told to change nothing brought nothing, as it was told.
+    if (configured.config.get("dry-run")) return [];
     const options = { ...configured.flatOptions, packageLock: true, path: configured.prefix, save: false };
-    const ideal = await new Arborist(options).buildIdealTree();
+    // As npm ci builds it: npm before 11.11.1 builds the tree over the
+    // lock it loaded, on the same Arborist; later npm builds it anew.
+    const arb = new Arborist(options);
+    const semver = require(join(npm, "node_modules", "semver"));
+    if (semver.lt(require(join(npm, "package.json")).version, "11.11.1")) await arb.loadVirtual();
+    const ideal = await arb.buildIdealTree();
     const { npmVersion, nodeVersion, cpu, os, libc } = new Arborist(options).options;
     for (const node of ideal.inventory.values()) {
         if (!node.optional || node.inert) continue;
