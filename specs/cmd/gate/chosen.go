@@ -560,18 +560,15 @@ func digestFile(digest io.Writer, name, at string) error {
 }
 
 // digestModules adds every wasm module beneath the directory the tests
-// are given to a digest, by its path there and its content.
+// are given to a digest, by its path there and its content, read as the
+// tests read them: through a link given as the directory, and through any
+// link beneath it (digestFollowed).
 func digestModules(digest io.Writer, dir string) error {
-	return filepath.WalkDir(dir, func(at string, entry fs.DirEntry, err error) error {
-		if err != nil || entry.IsDir() || !strings.HasSuffix(at, ".wasm") {
-			return err
-		}
-		rel, err := filepath.Rel(dir, at)
-		if err != nil {
-			return err
-		}
-		return digestFile(digest, "module "+filepath.ToSlash(rel), at)
-	})
+	notAModule := func(at string) bool {
+		info, err := os.Stat(at)
+		return err == nil && !info.IsDir() && !strings.HasSuffix(at, ".wasm")
+	}
+	return digestFollowed(digest, "modules", dir, notAModule, map[string]bool{})
 }
 
 // digestRead adds what of the repository every spec reads to a digest:
