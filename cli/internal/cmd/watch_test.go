@@ -145,6 +145,9 @@ func (s *spoken) String() string {
 // how it ended.
 type watch struct {
 	directory string
+	// beside is a directory of the test's own beside the one watched,
+	// on the same disk, where what is written is written first (write).
+	beside    string
 	printed   *spoken
 	interrupt context.CancelFunc
 	ended     chan int
@@ -160,7 +163,7 @@ type watch struct {
 func watches(t *testing.T, daemons []*rounds, args ...string) *watch {
 	t.Helper()
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	w := &watch{directory: t.TempDir(), printed: &spoken{}, ended: make(chan int, 1)}
+	w := &watch{directory: t.TempDir(), beside: t.TempDir(), printed: &spoken{}, ended: make(chan int, 1)}
 	w.write(t, "frontseat.yaml", "plugins: {}\n")
 	w.write(t, "app/main.go", "package main\n")
 	w.write(t, ".cargo/config.toml", "[build]\n")
@@ -204,10 +207,45 @@ func watches(t *testing.T, daemons []*rounds, args ...string) *watch {
 	return w
 }
 
-// write writes a file of the directory watched.
+// write writes a file of the directory watched, whole at once: it is
+// written beside the directory and moved over the file there, so that
+// whoever looks finds the file as it was or as it is written, and
+// never emptied with what it is to hold still to come. A write that
+// empties a file and then writes it (os.WriteFile) is two changes to a
+// watch where the writer is held up between them for longer than a
+// file takes to settle, as a test under load may be: the empty file
+// is built, and then the file as it was written, one round more than
+// the test wrote.
 func (w *watch) write(t *testing.T, name, content string) {
 	t.Helper()
-	testfiles.Write(t, filepath.Join(w.directory, filepath.FromSlash(name)), content)
+	w.moved(t, name, func(at string) { testfiles.Write(t, at, content) })
+}
+
+// writeAll makes a directory of the directory watched that holds files,
+// each named by its path beneath it with slashes, all at once, as write
+// writes one: so many writes one after another are as many changes
+// where the writer is held up between them.
+func (w *watch) writeAll(t *testing.T, name string, files map[string]string) {
+	t.Helper()
+	w.moved(t, name, func(at string) { testfiles.Tree(t, at, files) })
+}
+
+// moved has made make what is to be at a name of the directory watched
+// beside it, and moves it there.
+func (w *watch) moved(t *testing.T, name string, made func(at string)) {
+	t.Helper()
+	staged, err := os.MkdirTemp(w.beside, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	from, at := filepath.Join(staged, "made"), filepath.Join(w.directory, filepath.FromSlash(name))
+	made(from)
+	if err := os.MkdirAll(filepath.Dir(at), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(from, at); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // until waits for something to be so, and fails the test where it is
@@ -285,11 +323,9 @@ func TestAWatchBuildsAgainWhenAFileChangesAndNotOtherwise(t *testing.T) {
 			}
 			d.mu.Unlock()
 
-			for name, content := range map[string]string{"app/a.go": "a", "app/b.go": "b", "app/c.go": "c", "app/d.go": "d", "app/e.go": "e"} {
-				w.write(t, name, content)
-			}
+			w.writeAll(t, "app/many", map[string]string{"a.go": "a", "b.go": "b", "c.go": "c", "d.go": "d", "e.go": "e"})
 			w.until(t, "the line of many files", func() bool {
-				return strings.Contains(w.printed.String(), "app/a.go, app/b.go, app/c.go and 2 more changed, 5 files: building again\n")
+				return strings.Contains(w.printed.String(), "app/many/a.go, app/many/b.go, app/many/c.go and 2 more changed, 5 files: building again\n")
 			})
 			w.interrupt()
 			w.ends(t, "interrupted while it waits", ExitInterrupted)
