@@ -125,16 +125,47 @@ mod tests {
     const PACKAGE: &str = r#"{"name":"web","devDependencies":{"jest":"30.5.2"}}"#;
     const LOCK: &str = r#"{"lockfileVersion":3,"packages":{"":{},"node_modules/jest":{"resolved":"https://registry.npmjs.org/jest/-/jest-30.5.2.tgz","integrity":"sha512-41Cifkg6e8TylSpdtTpeLVMqvSBEVzTttHvERD741+pnZ8ANv0004MRL43QKPDlK9cGvNp6NZWZUBlbGXYxxng=="}}}"#;
 
-    #[test]
-    fn a_native_install_accepts_a_manifest_with_lifecycle_scripts() {
+    /// The projects found of a package that says `manifest`, with its lock.
+    fn projects(manifest: &str) -> Vec<Project> {
         let files = Files::new()
-            .with("app/package.json", r#"{"name":"web","scripts":{"preinstall":"exit 73","preprepare":"exit 73","postinstall":"exit 73"}}"#)
+            .with("app/package.json", manifest)
             .with("app/package-lock.json", LOCK);
         let plugin = TestPlugin::new(crate::served());
         let context = plugin.context(Profile::Development);
-        let projects = plugin
+        plugin
             .analyze(&TestHost::new(files), &context, &["app"])
-            .projects();
+            .projects()
+    }
+
+    /// The fetch is npm's own `ci`, run by the pinned Node through the
+    /// check that fails it where npm skipped an optional dependency it
+    /// could not bring; the install is npm alone.
+    #[test]
+    fn the_fetch_fails_where_npm_could_not_bring_an_optional_dependency() {
+        let projects = projects(PACKAGE);
+        let command = |name: &str| {
+            let action = projects[0]
+                .actions
+                .iter()
+                .find(|action| action.name == name)
+                .unwrap();
+            action.command.clone().unwrap().arguments
+        };
+        let fetch = command("fetch");
+        assert_eq!(fetch[..2], ["node", "-e"]);
+        assert!(fetch[2].contains("failed optional dependency"), "{fetch:?}");
+        assert_eq!(
+            fetch[3..],
+            ["ci", "--ignore-scripts", "--no-audit", "--no-fund"]
+        );
+        assert_eq!(command("install")[0], "npm");
+    }
+
+    #[test]
+    fn a_native_install_accepts_a_manifest_with_lifecycle_scripts() {
+        let projects = projects(
+            r#"{"name":"web","scripts":{"preinstall":"exit 73","preprepare":"exit 73","postinstall":"exit 73"}}"#,
+        );
         assert_eq!(projects[0].actions.len(), 2);
     }
 

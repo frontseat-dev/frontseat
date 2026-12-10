@@ -47,6 +47,7 @@ spec:
         - /plugins/*/testdata/**
         - /plugins/maven/src/Fetch.java
         - /plugins/typescript/src/plugin/evaluate.mjs
+        - /plugins/npm/src/fetch.cjs
         - /sdk/plugin-test/testdata/**
         - //plugins/apko:cargo.package/wasm32-wasip1
         - //plugins/backstage:cargo.package/wasm32-wasip1
