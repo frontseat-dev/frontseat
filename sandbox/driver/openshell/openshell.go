@@ -291,10 +291,10 @@ func (d *Driver) Apply(ctx context.Context, record driver.Sandbox) (driver.Sandb
 		if _, err := d.gateway.Sandboxes().WaitStopped(ctx, d.config.Workspace, name); err != nil {
 			return driver.Sandbox{}, d.ending(ctx, record.ID, fmt.Errorf("openshell: %s had not stopped: %w", record.ID, err))
 		}
-		if _, err := d.gateway.Sandboxes().Start(ctx, d.config.Workspace, name); err != nil {
-			return driver.Sandbox{}, d.ending(ctx, record.ID, fmt.Errorf("openshell: resuming %s: %w", record.ID, err))
-		}
-		d.resume(record.ID, name)
+		// A start whose answer is an error may have begun all the same:
+		// it is followed to where the gateway brings the sandbox.
+		_, err := d.gateway.Sandboxes().Start(ctx, d.config.Workspace, name)
+		d.resume(record.ID, name, err)
 	}
 	now, err := d.Observe(ctx, record.ID)
 	if err != nil && created && ctx.Err() == nil {
