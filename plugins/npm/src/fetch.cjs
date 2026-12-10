@@ -28,8 +28,9 @@ async function missing() {
     process.argv = [process.execPath, cli, ...process.argv.slice(1)];
     const configured = new Npm();
     await configured.load();
-    // npm told to change nothing brought nothing, as it was told.
-    if (configured.config.get("dry-run")) return [];
+    // npm told to change nothing, or to write the lock alone, brought
+    // nothing, as it was told.
+    if (configured.config.get("dry-run") || configured.config.get("package-lock-only")) return [];
     const options = { ...configured.flatOptions, packageLock: true, path: configured.prefix, save: false };
     // As npm ci builds it: npm before 11.11.1 builds the tree over the
     // lock it loaded, on the same Arborist; later npm builds it anew.
