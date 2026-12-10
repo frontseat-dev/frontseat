@@ -605,7 +605,7 @@ func digestRead(digest io.Writer, root, dir string) error {
 
 // digestFollowed adds a file, or every file beneath a directory, to a
 // digest as a reader reads it, through any link: whether it is a link,
-// then a directory or a file, and a file's mode and content, by its name
+// and where it is written to lead, then a directory or a file, and a file's mode and content, by its name
 // from where it was named. What a link leads to that is not
 // there is added as that, and a directory reached again within itself
 // is added once. Where skip says so of a path, it is left out.
@@ -614,9 +614,15 @@ func digestFollowed(digest io.Writer, name, at string, skip func(string) bool, w
 		return nil
 	}
 	// What it is where it is named: a link is no file or directory, to
-	// a reader that walks without following one.
+	// a reader that walks without following one; and where it is written
+	// to lead, since a reader through a root (os.Root) follows a relative
+	// link within it and refuses an absolute one, whatever both lead to.
 	if named, err := os.Lstat(at); err == nil && named.Mode()&fs.ModeSymlink != 0 {
-		fmt.Fprintf(digest, "link %s\n", name)
+		target, err := os.Readlink(at)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(digest, "link %s %q\n", name, target)
 	}
 	info, err := os.Stat(at)
 	if errors.Is(err, fs.ErrNotExist) {
