@@ -11,6 +11,7 @@ package buildtest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -19,6 +20,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	connect "connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
@@ -35,6 +37,12 @@ import (
 	"github.com/frontseat-dev/frontseat/testsupport/testmodule"
 	"github.com/frontseat-dev/frontseat/workspace/box/source"
 	"github.com/frontseat-dev/frontseat/workspace/server/toldtest"
+	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc"
+	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc"
+	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
+	sdklog "go.opentelemetry.io/otel/sdk/log"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 )
 
 var (
@@ -48,7 +56,52 @@ var (
 	// generations counts what is told through them, as the control plane
 	// counts what it tells a supervisor.
 	generations atomic.Int64
+	// observed are the signals each daemon a test starts exports
+	// through, by the test's name (Observe).
+	observed sync.Map
 )
+
+// Observe has every daemon t starts from now on export its traces,
+// metrics and logs over OTLP/gRPC to endpoint (http://host:port), every
+// 50 ms, and no daemon of another test: a test that observes its builds
+// runs beside the others, where the variables of OpenTelemetry's SDK
+// would tell every daemon of the process. What the daemons hold is
+// exported when the test ends, before endpoint is let go of, where t
+// was given it before. What telemetry.Setup makes of those variables
+// is held by its own tests.
+func Observe(t testing.TB, endpoint string) {
+	t.Helper()
+	ctx := context.Background()
+	traces, err := otlptracegrpc.New(ctx, otlptracegrpc.WithEndpointURL(endpoint))
+	if err != nil {
+		t.Fatal(err)
+	}
+	metrics, err := otlpmetricgrpc.New(ctx, otlpmetricgrpc.WithEndpointURL(endpoint))
+	if err != nil {
+		t.Fatal(err)
+	}
+	logs, err := otlploggrpc.New(ctx, otlploggrpc.WithEndpointURL(endpoint))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const every = 50 * time.Millisecond
+	tp := sdktrace.NewTracerProvider(sdktrace.WithBatcher(traces, sdktrace.WithBatchTimeout(every)))
+	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(sdkmetric.NewPeriodicReader(metrics, sdkmetric.WithInterval(every))))
+	lp := sdklog.NewLoggerProvider(sdklog.WithProcessor(sdklog.NewBatchProcessor(logs, sdklog.WithExportInterval(every))))
+	t.Cleanup(func() {
+		observed.Delete(t.Name())
+		if err := telemetry.Ended(func(ctx context.Context) error {
+			return errors.Join(tp.Shutdown(ctx), mp.Shutdown(ctx), lp.Shutdown(ctx))
+		}); err != nil {
+			t.Error(err)
+		}
+	})
+	signals, err := telemetry.New(tp, mp, lp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	observed.Store(t.Name(), signals)
+}
 
 // Start serves the build API over an empty workspace directory and
 // returns its address. It skips the test where no grid answers.
@@ -86,6 +139,9 @@ func start(t testing.TB, workspace string, mounted bool, rewrites map[string]str
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if given, ok := observed.Load(t.Name()); ok {
+		signals = given.(*telemetry.Signals)
 	}
 	ctx = signals.Context(ctx)
 	once.Do(func() {
