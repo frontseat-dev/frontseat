@@ -16,7 +16,7 @@ use crate::{
         ReportedExport, ResultSource, StandardOutput, TestReport,
     },
     Action, ActionKind, Build, Check, Command, Download, Fetch, File, Input, Output, Package,
-    Program, Publish, SharedFetch, Test,
+    Program, Publish, SharedBuild, SharedFetch, Test,
 };
 
 impl ResultSource {
@@ -343,6 +343,36 @@ impl Action {
         }
     }
 
+    /// A shared build: a step of a build that belongs to no project, made
+    /// once for every project of the repository that declares it alike,
+    /// as the standard library a compiler is given is the same for every
+    /// module built with the same flags. It reads nothing, reaches no
+    /// network, runs `command` with the tools it names, and leaves each
+    /// of `outputs`, in its home (`~/...`), which it must. Its command
+    /// says everything that makes what it leaves differ. An action reads
+    /// what it leaves by its name ([`Input::output`]), and it runs only
+    /// where one the build asked for does:
+    ///
+    /// ```
+    /// # use frontseat_plugin::prelude::*;
+    /// let std = Action::shared_build("compile/std", Command::new(["go", "build", "std"]), ["~/.cache/go-build/"])
+    ///     .tool("go");
+    /// assert!(std.is_shared_build());
+    /// ```
+    pub fn shared_build<O: Into<String>>(
+        name: impl Into<String>,
+        command: Command,
+        outputs: impl IntoIterator<Item = O>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            command: Some(command),
+            outputs: outputs.into_iter().map(Output::required).collect(),
+            kind: Some(ActionKind::SharedBuild(SharedBuild {})),
+            ..Default::default()
+        }
+    }
+
     /// The same shared fetch, told a file: written into its directory,
     /// or its home (`~/...`), before it runs.
     #[must_use]
@@ -465,6 +495,11 @@ impl Action {
         }
     }
 
+    /// Whether the action is a shared build, which belongs to no project.
+    pub fn is_shared_build(&self) -> bool {
+        matches!(self.kind, Some(ActionKind::SharedBuild(_)))
+    }
+
     /// Whether the action is a fetch of its project's own lock.
     pub fn is_fetch(&self) -> bool {
         matches!(self.kind, Some(ActionKind::Fetch(_)))
@@ -484,7 +519,9 @@ impl Action {
 #[cfg(test)]
 mod tests {
     use crate::wire::{export::Contents, ReportedExport, ResultSource, TestReport};
-    use crate::{Action, ActionKind, Check, Command, Input, Output, SharedFetch, Test};
+    use crate::{
+        Action, ActionKind, Check, Command, Input, Output, SharedBuild, SharedFetch, Test,
+    };
 
     #[test]
     fn an_export_is_a_path_or_what_a_report_names_within_an_output() {
@@ -581,6 +618,29 @@ mod tests {
         assert!(fixed.as_check().is_some_and(|check| check.fix.is_some()));
         let package = fixed.package();
         assert!(package.is_package() && package.as_check().is_none());
+    }
+
+    #[test]
+    fn a_shared_build_runs_its_command_and_leaves_what_it_must() {
+        let built = Action::shared_build(
+            "compile/std",
+            Command::new(["go", "build", "std"]),
+            ["~/c/"],
+        );
+        assert_eq!(
+            built,
+            Action {
+                name: "compile/std".into(),
+                command: Some(Command::new(["go", "build", "std"])),
+                outputs: vec![Output {
+                    path: "~/c/".into(),
+                    optional: false
+                }],
+                kind: Some(ActionKind::SharedBuild(SharedBuild {})),
+                ..Default::default()
+            }
+        );
+        assert!(built.is_shared_build() && built.as_shared_fetch().is_none());
     }
 
     #[test]

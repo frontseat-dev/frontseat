@@ -171,10 +171,17 @@ func (a Action) Outputs() []string {
 func (a Action) Name() string { return a.Declared.GetName() }
 
 // IsShared reports whether the action belongs to no project: a fetch of
-// one thing a lock holds, the repository's, run once for every project
-// that locks it alike. No entity owns it, and it is the project of no
-// file.
-func (a Action) IsShared() bool { return a.Declared.GetSharedFetch() != nil }
+// one thing a lock holds, or a shared build, the repository's, run once
+// for every project that declares it alike. No entity owns it, and it is
+// the project of no file.
+func (a Action) IsShared() bool {
+	return a.Declared.GetSharedFetch() != nil || a.Declared.GetSharedBuild() != nil
+}
+
+// IsSharedBuild reports whether the action is a shared build: a step of
+// a build that belongs to no project, run only where an action the run
+// asked for reads what it leaves.
+func (a Action) IsSharedBuild() bool { return a.Declared.GetSharedBuild() != nil }
 
 // IsRefused reports whether its plugin refuses it, saying why
 // (Action.refusal): a run asked for it ends it as failed, saying so, and

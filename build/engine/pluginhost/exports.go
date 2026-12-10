@@ -190,7 +190,7 @@ func checkExports(action *pluginv1.Action, named map[string]bool) error {
 // it.
 func exportOf(project *pluginv1.Project, ref *pluginv1.ExportRef) (*pluginv1.Action, *pluginv1.Export) {
 	for _, action := range project.GetActions() {
-		if action.GetName() != ref.GetAction() || action.GetSharedFetch() != nil || action.GetProgram() != nil || action.GetPublish() != nil {
+		if action.GetName() != ref.GetAction() || IsShared(action) || action.GetProgram() != nil || action.GetPublish() != nil {
 			continue
 		}
 		for _, export := range action.GetExports() {

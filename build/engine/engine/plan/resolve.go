@@ -90,6 +90,12 @@ func Resolve(actions []Action) error {
 			named[name{as.Path, as.Plugin, as.Name}] = i
 		}
 		for _, declared := range action.Declared.GetOutputs() {
+			// What a shared build leaves is read by its name alone: it
+			// belongs to no project, and a project at the repository's
+			// root that leaves the same place keeps it its own.
+			if action.IsSharedBuild() {
+				break
+			}
 			// By where it sits, so that a file and a directory of one
 			// name are one place. By whichever plugin, for a catalog
 			// file; and by its own plugin, shared or not, for a plugin,

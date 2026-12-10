@@ -49,6 +49,11 @@ func Pointed(actions []Action, entities []record.Located, targets, only []string
 			if actions[i].IsPublish() && strings.HasPrefix(target, "//") {
 				return nil, &model.Mistake{Message: fmt.Sprintf("%s publishes, which no build runs: a release of what it publishes runs it", target)}
 			}
+			// Nor a shared build: it is asked for by nothing, and runs
+			// where an action asked for reads it.
+			if actions[i].IsSharedBuild() {
+				return nil, &model.Mistake{Message: fmt.Sprintf("%s is a shared build, which runs only where an action that is asked for reads it", target)}
+			}
 			chosen[i] = true
 		}
 	}
@@ -57,8 +62,10 @@ func Pointed(actions []Action, entities []record.Located, targets, only []string
 		known := map[string]bool{}
 		// A program is no action of a build, nor what publishes: its
 		// name is none to keep.
+		// Nor is a shared build, which no name asks for: it runs where
+		// what is asked for reads it.
 		for _, action := range actions {
-			if action.Built() {
+			if action.Built() && !action.IsSharedBuild() {
 				known[action.Name()], known[kindOf(action.Name())] = true, true
 			}
 		}
@@ -73,6 +80,12 @@ func Pointed(actions []Action, entities []record.Located, targets, only []string
 			continue
 		}
 		if len(targets) > 0 && !chosen[i] {
+			continue
+		}
+		// A shared build is brought by what reads it, and asked for by
+		// no kind, directory, entity or label: one nothing reads is not
+		// run.
+		if action.IsSharedBuild() {
 			continue
 		}
 		if len(only) > 0 && !asked(names, action) {
@@ -151,7 +164,7 @@ func pointed(actions []Action, entities []record.Located, target string) ([]int,
 					return []int{i}, nil
 				}
 				pieces = append(pieces, i)
-			} else if action.Label.Path == whole.Path && action.Label.Plugin == whole.Plugin && action.Built() &&
+			} else if action.Label.Path == whole.Path && action.Label.Plugin == whole.Plugin && action.Built() && !action.IsSharedBuild() &&
 				(together && kindOf(action.Label.Name) == whole.Name || shards != "" && strings.HasPrefix(action.Label.Name, shards)) {
 				pieces = append(pieces, i)
 			}

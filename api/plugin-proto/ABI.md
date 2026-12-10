@@ -21,7 +21,7 @@ or host imports of its own.
 
 | Function | Signature | What it does |
 |---|---|---|
-| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 35. |
+| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 36. |
 | `frontseat_alloc` | `(size: i32) -> i32` | Returns the address of `size` bytes the host may write to. |
 | `frontseat_free` | `(ptr: i32, size: i32)` | Gives back what `frontseat_alloc` returned. |
 | `frontseat_call` | `(ptr: i32, size: i32) -> i64` | Takes a serialized `Call`, returns a serialized `Reply`. |
@@ -362,7 +362,7 @@ action reads, encoded as `Input` messages with an explicit `kind`:
   are included; requirements with no workspace provider remain external.
 - `repository`: the whole of the action's repository, but what actions leave
   and generated regions. Any action that reaches no network may be given it;
-  a fetch and a shared fetch are not.
+  a fetch, a shared fetch and a shared build are not.
 - `export`: an export of an action of this plugin's project, by the action's
   name and the export's (`ExportRef`): what the export holds, at its paths.
 
@@ -483,12 +483,20 @@ named `test` or a piece of it (below).
 Every action is of one kind (`Action.kind`), and the host refuses one
 that says none: a step of a build (`Build`), a test (`Test`), a check
 (`Check`), a fetch of its project's lock (`Fetch`), a shared fetch
-(`SharedFetch`), a program to run (`Program`), a package (`Package`) or
-what publishes (`Publish`). What only one kind says is said in that
+(`SharedFetch`), a shared step of a build (`SharedBuild`), a program to
+run (`Program`), a package (`Package`) or what publishes (`Publish`). What only one kind says is said in that
 kind: a test whether it may be idle, a check its fix and what the fix
 may change, a shared fetch its files and downloads, what publishes the
 variables it is given. So no action is two kinds at once, and nothing
 of one kind is said of another.
+
+A shared build (ABI 36) is a step of a build that belongs to no
+project, as a shared fetch is a fetch that belongs to none: it reads no
+source and nothing another action left, runs its command with its
+tools in a directory of its own, and is one action, by one key,
+whichever project of the repository declared it, so a run makes it
+once. Unlike a shared fetch it reaches no network. It runs only where an
+action the run asked for reads what it leaves, by its name.
 
 ## What a project ships
 
