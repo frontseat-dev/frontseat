@@ -92,8 +92,8 @@ func TestAnalyzeCrossesTheBoundaryAndTheHostSeesWhatWasRead(t *testing.T) {
 		t.Errorf("the answer breaks the contract: %v", err)
 	}
 	project := got.GetAnalyses()[0].GetProjects()[0]
-	if project.GetName() != "example.com/hello" || len(project.GetActions()) != 2 {
-		t.Errorf("project %q with %d actions, want example.com/hello with 2: the go command asked of it on each worker's platform", project.GetName(), len(project.GetActions()))
+	if project.GetName() != "example.com/hello" || len(project.GetActions()) != 4 {
+		t.Errorf("project %q with %d actions, want example.com/hello with 4: the standard library, plain and unoptimized, and the go command asked of it on each worker's platform", project.GetName(), len(project.GetActions()))
 	}
 	if len(reads) != 3 || reads[0].Import != "read" || reads[0].Argument != "services/hello/go.mod" || !reads[0].Found || reads[0].Digest == "" {
 		t.Fatalf("reads = %+v, want three, the read of the go.mod first, found, with its digest", reads)
@@ -225,8 +225,8 @@ func TestAModuleWithALockFetchesEachModuleTheLockHoldsOnItsOwn(t *testing.T) {
 		}
 	}
 	for _, action := range actions[len(want):] {
-		if action.GetEvaluate() == nil {
-			t.Errorf("%s is declared beside the fetches, want only evaluations", action.GetName())
+		if action.GetEvaluate() == nil && action.GetSharedBuild() == nil {
+			t.Errorf("%s is declared beside the fetches, want only the standard library and evaluations", action.GetName())
 		}
 	}
 	// What is planned of the module reads all each fetch left.

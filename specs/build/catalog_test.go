@@ -37,7 +37,13 @@ func TestDiscoveredCatalogIdentitiesSelectBuildsAndOwnTheirRecordedActions(t *te
 	spec.Expect(build.says()).To(BeEmpty())
 	spec.Expect(build.outcomeOf("//nested:go.compile")).To(Equal("passed"))
 	for _, action := range build.results() {
-		spec.Expect(entity.FromProto(action.GetEntity()).String()).To(Equal("component:default/repository"))
+		// The standard library the repository's modules share is a
+		// shared build, of no project, which no entity owns.
+		if strings.Contains(action.GetLabel(), ":go.compile/std") {
+			spec.Expect(action.GetEntity()).To(BeNil(), action.GetLabel())
+			continue
+		}
+		spec.Expect(entity.FromProto(action.GetEntity()).String()).To(Equal("component:default/repository"), action.GetLabel())
 	}
 }
 

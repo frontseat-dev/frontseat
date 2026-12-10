@@ -71,6 +71,6 @@ func TestItRunsInItsPackagesDirectory(t *testing.T) {
 	// Its lint, format and compile, the program of its one tested
 	// package, that package's test, what lists what it is built with
 	// and what compiles that, as its compile has it and as its lint and
-	// its tests do.
-	spec.Expect(build.passed()).To(Equal(8))
+	// its tests do, and the standard library compiled as each has it.
+	spec.Expect(build.passed()).To(Equal(10))
 }

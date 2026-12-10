@@ -2455,3 +2455,111 @@ fn what_vet_finds_is_the_same_over_what_vet_learnt_apart() {
         assert!(control_vetted.len() > 10, "{consumer}: {control_vetted:?}");
     }
 }
+
+/// Whether a package is the standard library's: its path has no dot in
+/// its first element, as no module's has but one of the go command's.
+fn standard(package: &str) -> bool {
+    !package.split('/').next().unwrap_or_default().contains('.')
+}
+
+/// A layer given the standard library compiled as it is (`compile/std`)
+/// leaves it whole in the cache it leaves, what the module uses and what
+/// it does not, though each entry is dated as what an action is given
+/// is; and lint, given that cache, compiles no package of the library.
+/// The go command, as it ends, trims a cache it was not told it trimmed
+/// lately of every entry older than five days it did not use, and a
+/// worker that gives an action its files from the grid's store dates no
+/// entry anew when it is used: so a layer that let it trim would leave
+/// none of the library, and every action given it would compile it
+/// again. The control is the go command, run over the same library as
+/// the layer runs it but not told so, which removes what it did not use.
+#[test]
+fn a_layer_keeps_the_standard_library_it_is_given_and_compiles_none_of_it() {
+    let through = Through::new("standard");
+    let Through {
+        written,
+        project,
+        actions,
+        ..
+    } = &through;
+    let with = through.with();
+    let source = THROUGH[1].1;
+    let apart = [("GOOS", "linux"), ("GOARCH", "amd64")];
+    through.stage(source, HANDED_SOURCE);
+    let standin = built_with(written, project, actions, &with);
+    let library = crate::actions::standard_library(Profile::Development, &[], &[]);
+    assert_eq!(library[0].name, "compile/std");
+    // The library, compiled where it is compiled, into a cache of
+    // nothing, dated as what an action is given.
+    let compiled = || {
+        written.stage(&[]);
+        let cache = cache_of(written);
+        let _ = std::fs::remove_dir_all(&cache);
+        let printed = written.run(project, &library[0], &apart);
+        assert!(
+            printed.status.success(),
+            "{}",
+            String::from_utf8_lossy(&printed.stderr)
+        );
+        dated_as_given(&cache);
+        let held = left(&cache);
+        assert!(held.len() > 300, "the library holds {} entries", held.len());
+        held
+    };
+    let given = compiled();
+    // The layer, over it, in the module that stands in.
+    let at = standin_of(written);
+    let _ = std::fs::remove_dir_all(&at);
+    std::fs::create_dir_all(&at).unwrap();
+    for (file, content) in &standin {
+        std::fs::write(at.join(file), content).unwrap();
+    }
+    let layer = named(actions, "compile-dependencies");
+    let printed = written.run(project, layer, &apart);
+    assert!(
+        printed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&printed.stderr)
+    );
+    let left_by_layer = left(&cache_of(written));
+    let lost: Vec<&String> = given
+        .keys()
+        .filter(|entry| !left_by_layer.contains_key(*entry))
+        .collect();
+    assert!(
+        lost.is_empty(),
+        "the layer lost {} of the library: {lost:?}",
+        lost.len()
+    );
+    through.stage(source, HANDED_SOURCE);
+    let again: Vec<String> = action_compiles(written, project, named(actions, "lint"), &with)
+        .into_iter()
+        .filter(|package| standard(package))
+        .collect();
+    assert!(
+        again.is_empty(),
+        "lint compiled the library again: {again:?}"
+    );
+    // The control: the go command not told it trimmed the cache lately.
+    let given = compiled();
+    let printed = crate::programs::go_command(&written.kept, "go")
+        .args(["build", "-trimpath", "-tags="])
+        .arg("encoding/json")
+        .env("CGO_ENABLED", "0")
+        .env("GOWORK", "off")
+        .env("GOCACHE", cache_of(written))
+        .envs(apart)
+        .current_dir(&at)
+        .output()
+        .unwrap();
+    assert!(
+        printed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&printed.stderr)
+    );
+    let trimmed = left(&cache_of(written));
+    assert!(
+        given.keys().any(|entry| !trimmed.contains_key(entry)),
+        "the go command, not told it trimmed the cache, removed nothing"
+    );
+}

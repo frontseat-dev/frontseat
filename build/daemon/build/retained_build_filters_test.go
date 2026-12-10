@@ -20,9 +20,9 @@ func TestRetainedBuildFiltersAndGlobalRefusalThroughAPI(t *testing.T) {
 	// lint are each given what the module is built with, compiled as
 	// each has it, from what was listed.
 	onlyOf := map[string][]string{
-		"compile": {"//hello:go.compile", "//hello:go.compile-dependencies-unoptimized", "//hello:go.list-dependencies"},
+		"compile": {"//:go.compile/std-unoptimized", "//hello:go.compile", "//hello:go.compile-dependencies-unoptimized", "//hello:go.list-dependencies"},
 		"format":  {"//hello:go.format"},
-		"lint":    {"//hello:go.compile-dependencies", "//hello:go.lint", "//hello:go.list-dependencies"},
+		"lint":    {"//:go.compile/std", "//hello:go.compile-dependencies", "//hello:go.lint", "//hello:go.list-dependencies"},
 	}
 	for _, only := range [][]string{{"compile"}, {"format"}, {"compile", "compile"}, nil, {"unknown"}, {"lint"}} {
 		made, err := c.builds.CreateBuild(t.Context(), &buildv1.CreateBuildRequest{Targets: []string{"hello/"}, Only: only})
