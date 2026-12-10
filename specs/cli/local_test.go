@@ -361,9 +361,11 @@ func TestAWorkspaceOpenedByEntityClonesWhatItsBackstageSays(t *testing.T) {
 	})
 	// The lint, format and compile of each module, and for each what
 	// lists what it is built with and what compiles that, as its
-	// compile has it and as its lint does.
-	if ended.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS || ended.GetCounts().GetPassed() != 12 {
-		t.Errorf("the build ended %s with %d actions passed, want SUCCESS and 12", ended.GetExitCode(), ended.GetCounts().GetPassed())
+	// compile has it and as its lint does; and for gateway, what
+	// compiles what it is built with of greet, in the workspace, both
+	// ways.
+	if ended.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS || ended.GetCounts().GetPassed() != 14 {
+		t.Errorf("the build ended %s with %d actions passed, want SUCCESS and 14", ended.GetExitCode(), ended.GetCounts().GetPassed())
 	}
 	if !strings.Contains(labels, "//platform/gateway:go.compile") || !strings.Contains(labels, "//services/greet:go.compile") {
 		t.Errorf("the build ran %s, want the entities' modules, one in each repository", labels)
