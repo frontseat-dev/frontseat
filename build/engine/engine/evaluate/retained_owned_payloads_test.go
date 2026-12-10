@@ -57,7 +57,7 @@ func ownedFixture(t *testing.T) Evaluation {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return Evaluation{Actions: []plan.Action{action}, Projects: projects, Generated: []plan.GeneratedSource{generated}, producerReads: []observedGeneration{{repository: "", plugin: "generator", matched: []string{"catalog.yaml"}, reads: []pluginhost.Read{{Import: "read", Argument: "manifest", Found: true}}}}, Entities: []record.Located{{Ref: ref, Root: "pkg"}}, Catalog: catalogGraph, descriptors: descriptors, Graph: provider, Releases: []config.Release{{Entity: ref, Settings: map[string]string{"initial": "0.1.0"}}}, Listed: map[string][]string{"": {"go"}}, DependsOn: map[entity.Ref][]entity.Ref{ref: {other}}, shared: map[model.Label]sharedAt{label: {index: 0, root: "pkg"}}}
+	return Evaluation{Actions: []plan.Action{action}, Projects: projects, Generated: []plan.GeneratedSource{generated}, producerReads: []observedGeneration{{repository: "", plugin: "generator", matched: []string{"catalog.yaml"}, reads: []pluginhost.Read{{Import: "read", Argument: "manifest", Found: true}}}}, Entities: []record.Located{{Ref: ref, Root: "pkg"}}, Catalog: catalogGraph, descriptors: descriptors, Graph: provider, Releases: []config.Release{{Entity: ref, Settings: map[string]string{"initial": "0.1.0"}}}, Listed: map[string][]string{"": {"go"}}, DependsOn: map[entity.Ref][]entity.Ref{ref: {other}}, shared: map[model.Label]sharedAt{label: {declared: action.Declared, root: "pkg", wire: []byte("encoded")}}, sharing: append(make([]byte, 0, 256), "encoding"...)}
 }
 
 func ownedFingerprint(t *testing.T, e Evaluation) []byte {
@@ -78,7 +78,7 @@ func ownedFingerprint(t *testing.T, e Evaluation) []byte {
 	}
 	shared := map[string]string{}
 	for label, v := range e.shared {
-		shared[label.String()] = fmt.Sprintf("%d:%s", v.index, v.root)
+		shared[label.String()] = fmt.Sprintf("%s:%s:%s", v.declared.GetName(), v.root, v.wire)
 	}
 	wire, err := json.Marshal(struct {
 		Semantic    []byte
@@ -160,6 +160,11 @@ func TestRetainedOwnedNestedPayloadsDoNotAlias(t *testing.T) {
 			}
 		},
 		"private shared map": func(e *Evaluation) { clear(e.shared) },
+		"private shared encoding": func(e *Evaluation) {
+			for _, taken := range e.shared {
+				taken.wire[0] = 'x'
+			}
+		},
 	}
 	for name, mutate := range mutations {
 		t.Run(name, func(t *testing.T) {
@@ -187,7 +192,7 @@ func TestRetainedOwnedMutableFieldInventory(t *testing.T) {
 		value  any
 		fields []string
 	}{
-		{Evaluation{}, []string{"Actions", "Evaluations", "Unplanned", "reaching", "reaches", "servicesUnplanned", "Projects", "Generated", "producerReads", "Entities", "missingParents", "Catalog", "descriptors", "Graph", "Releases", "Listed", "DependsOn", "shared", "planning"}},
+		{Evaluation{}, []string{"Actions", "Evaluations", "Unplanned", "reaching", "reaches", "servicesUnplanned", "Projects", "Generated", "producerReads", "Entities", "missingParents", "Catalog", "descriptors", "Graph", "Releases", "Listed", "DependsOn", "shared", "sharing", "planning"}},
 		{plan.Action{}, []string{"Also", "Declared", "Context", "Sources", "References", "Reads", "IdleWithout", "Needs", "ArtifactOnly", "Artifacts", "GeneratedSources", "WorkspaceFiles", "Handed", "Arranged", "Environment", "InStep", "Beside"}},
 		{pattern.Group{}, []string{"Patterns", "Generated"}},
 		{graph.Project{}, []string{"Options", "Platforms", "Provides", "Requires"}},
@@ -215,7 +220,7 @@ func TestRetainedOwnedMutableFieldInventory(t *testing.T) {
 		{record.Located{}, nil},
 		{pluginhost.Read{}, nil},
 		{observedGeneration{}, []string{"reads", "matched"}},
-		{sharedAt{}, nil},
+		{sharedAt{}, []string{"declared", "wire"}},
 		{model.Reference{}, nil},
 		{model.Label{}, nil},
 		{model.Coordinate{}, nil},
@@ -359,5 +364,26 @@ func TestRetainedOwnedPluginAndStructuralDiagnosticsUseFreshControl(t *testing.T
 		if _, again := p.run(t.Context(), input, profile, nil); again == nil || again.Error() != want.Error() {
 			t.Fatalf("a refused source was answered from what was kept: %v", again)
 		}
+	}
+}
+
+// The buffer a copy encodes a shared action into, to compare it with
+// the one taken, is its own: encoding into it leaves the original's as
+// it was. The control is the original's own buffer, which is written.
+func TestRetainedOwnedSharingBufferIsTheCopysOwn(t *testing.T) {
+	original := ownedFixture(t)
+	copy := original.Clone()
+	declared := &pluginv1.Action{Name: "compile/std", Kind: &pluginv1.Action_SharedBuild{SharedBuild: &pluginv1.SharedBuild{}}}
+	if err := copy.share("lab", "go", "pkg", declared); err != nil {
+		t.Fatal(err)
+	}
+	if string(original.sharing) != "encoding" {
+		t.Errorf("sharing in a copy wrote the original's buffer: %q", original.sharing)
+	}
+	if err := original.share("lab", "go", "pkg", declared); err != nil {
+		t.Fatal(err)
+	}
+	if string(original.sharing) == "encoding" {
+		t.Error("the control: sharing in the original did not write its buffer")
 	}
 }

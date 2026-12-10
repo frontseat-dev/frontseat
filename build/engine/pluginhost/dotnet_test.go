@@ -41,7 +41,7 @@ func quietly(more map[string]string) map[string]string {
 func dotnetFixture(t *testing.T) conformance.Fixture {
 	context := dotnetContext()
 	return arrangingNothing(context, conformance.Fixture{
-		Name: "dotnet", ABI: 35, Description: &pluginv1.DescribeResponse{Name: "dotnet", Interests: []string{"**/*.csproj", "**/*.fsproj", "!**/testdata/**"}},
+		Name: "dotnet", ABI: 36, Description: &pluginv1.DescribeResponse{Name: "dotnet", Interests: []string{"**/*.csproj", "**/*.fsproj", "!**/testdata/**"}},
 		Source: fixtureSource(t, "dotnet", "valid"), Absent: files{}, Malformed: fixtureSource(t, "dotnet", "malformed"), ErrorCode: "INVALID_MANIFEST",
 		Analyze: &pluginv1.AnalyzeRequest{Context: context, Roots: []string{"app"}},
 		Projects: []*pluginv1.Project{{Root: "app", Name: "app", Kind: "dotnet-project", Manifest: "app/app.csproj",

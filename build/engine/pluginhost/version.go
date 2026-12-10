@@ -180,6 +180,8 @@ func CheckVersion(what string, action *pluginv1.Action) error {
 			kind = "a fetch"
 		case *pluginv1.Action_SharedFetch:
 			kind = "a shared fetch"
+		case *pluginv1.Action_SharedBuild:
+			kind = "a shared build"
 		case *pluginv1.Action_Program:
 			kind = "a program to run"
 		case *pluginv1.Action_Evaluate:

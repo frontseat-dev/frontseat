@@ -680,6 +680,14 @@ func TestTestsInPiecesAndWhereACommandRunsAreHeldToTheContract(t *testing.T) {
 			actions(a)[2].Outputs[0].Optional = true
 			piece(a).GetTest().IdleWithoutInputs = true
 		}, "reads no output another action may pass without leaving"},
+		// A shared build is read by its name alone, so what it may pass
+		// without leaving is not the place the project's action leaves.
+		"an action idle without a place a shared build may pass without leaving": {func(a *pluginv1.AnalyzeResponse) {
+			actions(a)[2].Outputs = append(actions(a)[2].Outputs, &pluginv1.Output{Path: "~/cache/"})
+			shared := &pluginv1.Action{Name: "compile/std", Kind: &pluginv1.Action_SharedBuild{SharedBuild: &pluginv1.SharedBuild{}}, Command: &pluginv1.Command{Arguments: []string{"go", "build", "std"}}, Tools: []string{"go"}, Outputs: []*pluginv1.Output{{Path: "~/cache/", Optional: true}}}
+			a.GetAnalyses()[0].GetProjects()[0].Actions = append([]*pluginv1.Action{shared}, actions(a)...)
+			piece(a).GetTest().IdleWithoutInputs, piece(a).Inputs = true, []*pluginv1.Input{pluginhosttest.OutputInput("~/cache/")}
+		}, "reads no output another action may pass without leaving"},
 		"an action that may be idle and says it leaves something": {func(a *pluginv1.AnalyzeResponse) {
 			for _, output := range actions(a)[2].Outputs {
 				output.Optional = true
