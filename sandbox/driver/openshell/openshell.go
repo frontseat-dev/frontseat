@@ -90,6 +90,9 @@ type Driver struct {
 	// failures, why each that failed did, until it is let go of.
 	resuming map[string]*resumption
 	failures map[string]string
+	// changes counts each change to either, so that what is said of a
+	// sandbox is of one moment (Observe).
+	changes uint64
 }
 
 // New returns a driver that asks the gateway at an address.
@@ -447,20 +450,39 @@ func programs(named []string) []client.PolicyNetworkBinary {
 }
 
 func (d *Driver) Observe(ctx context.Context, id string) (driver.Sandbox, error) {
-	held, err := d.find(ctx, id)
-	if err != nil {
-		return driver.Sandbox{}, err
+	for {
+		// What is said is of one moment: where a resume began, ended or
+		// failed while the gateway was asked, it is asked again.
+		d.mu.Lock()
+		before := d.changes
+		d.mu.Unlock()
+		held, err := d.find(ctx, id)
+		if err != nil {
+			return driver.Sandbox{}, err
+		}
+		now := observed(held)
+		d.mu.Lock()
+		if d.changes != before {
+			d.mu.Unlock()
+			continue
+		}
+		switch failure := d.failures[id]; {
+		case failure != "" && now.State == driver.Running:
+			// One the gateway runs runs, however its resume failed.
+			delete(d.failures, id)
+			d.changes++
+		case failure != "":
+			// One whose resume failed is failed, however the gateway
+			// holds it.
+			now.State, now.Paused, now.Message = driver.Failed, false, failure
+		case (now.State == driver.Failed || now.State == driver.Paused) && d.resuming[id] != nil:
+			// One being resumed is starting, whatever a moment of its
+			// resume looks like.
+			now.State, now.Paused, now.Message = driver.Starting, false, ""
+		}
+		d.mu.Unlock()
+		return now, nil
 	}
-	now := observed(held)
-	if failure := d.failure(id); failure != "" {
-		// One whose resume failed is failed, however the gateway holds it.
-		now.State, now.Paused, now.Message = driver.Failed, false, failure
-	} else if (now.State == driver.Failed || now.State == driver.Paused) && d.underWay(id) {
-		// One being resumed is starting, whatever a moment of its
-		// resume looks like.
-		now.State, now.Paused, now.Message = driver.Starting, false, ""
-	}
-	return now, nil
 }
 
 // observed is a sandbox this driver made, as the gateway holds it, in

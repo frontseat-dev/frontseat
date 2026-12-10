@@ -57,12 +57,14 @@ func (d *Driver) resume(id, name string) {
 	}
 	d.resuming[id] = r
 	delete(d.failures, id)
+	d.changes++
 	d.mu.Unlock()
 	go func() {
 		err := d.bringBack(ctx, id, name)
 		d.mu.Lock()
 		if d.resuming[id] == r {
 			delete(d.resuming, id)
+			d.changes++
 			if err != nil {
 				// One stopped again and not started is failed, never
 				// paused: no one asked for it to pause.
@@ -89,7 +91,10 @@ func (d *Driver) bringBack(ctx context.Context, id, name string) error {
 		if _, err := sandboxes.WaitStopped(ctx, d.config.Workspace, name); err != nil {
 			return fmt.Errorf("it had not stopped: %w", err)
 		}
-		if _, err := sandboxes.Start(ctx, d.config.Workspace, name); err != nil {
+		if _, err := sandboxes.Start(ctx, d.config.Workspace, name); err != nil && !d.cameUp(ctx, id) {
+			// A start whose answer was lost may have begun all the
+			// same: it has failed only where the gateway does not
+			// bring the sandbox to run.
 			return fmt.Errorf("starting it again: %w", err)
 		}
 	}
@@ -125,6 +130,24 @@ func (d *Driver) stoppedAsItStarted(ctx context.Context, id string) bool {
 		return time.Now().After(until), nil
 	})
 	return err == nil && held != nil && exitedAsItStarted(held.Status)
+}
+
+// cameUp waits until the gateway is no longer bringing a sandbox, and
+// says whether it runs it then.
+func (d *Driver) cameUp(ctx context.Context, id string) bool {
+	var phase client.SandboxPhase
+	err := poll.Until(ctx, 100*time.Millisecond, func() (bool, error) {
+		found, err := d.find(ctx, id)
+		if errors.Is(err, driver.ErrNotFound) {
+			return true, err
+		}
+		if err != nil {
+			return false, nil
+		}
+		phase = found.Status.Phase
+		return !starting(phase), nil
+	})
+	return err == nil && phase == client.SandboxReady
 }
 
 // graceOr is the driver's grace, graceDefault where it was given none.
@@ -195,6 +218,7 @@ func (d *Driver) letGo(id string) {
 	}
 	d.mu.Lock()
 	delete(d.failures, id)
+	d.changes++
 	d.mu.Unlock()
 }
 
