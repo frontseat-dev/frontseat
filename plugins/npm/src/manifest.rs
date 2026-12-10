@@ -138,8 +138,8 @@ mod tests {
     }
 
     /// The fetch is npm's own `ci`, run by the pinned Node through the
-    /// check that fails it where npm skipped an optional dependency it
-    /// could not bring; the install is npm alone.
+    /// check that fails it where what npm left is short of what the lock
+    /// says this platform installs; the install is npm alone.
     #[test]
     fn the_fetch_fails_where_npm_could_not_bring_an_optional_dependency() {
         let projects = projects(PACKAGE);
@@ -153,7 +153,7 @@ mod tests {
         };
         let fetch = command("fetch");
         assert_eq!(fetch[..2], ["node", "-e"]);
-        assert!(fetch[2].contains("failed optional dependency"), "{fetch:?}");
+        assert!(fetch[2].contains("npm-install-checks"), "{fetch:?}");
         assert_eq!(
             fetch[3..],
             ["ci", "--ignore-scripts", "--no-audit", "--no-fund"]

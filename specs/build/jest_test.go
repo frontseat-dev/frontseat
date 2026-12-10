@@ -72,7 +72,7 @@ func TestNpmFailsAFetchThatCouldNotBringAnOptionalDependencyThePlatformInstalls(
 	failed := workspace.build(of("//web:npm.install"))
 	spec.Expect(failed.cameFrom(fetch)).To(Equal("executed"))
 	spec.Expect(failed.outcomeOf(fetch)).To(Equal("failed"), "%s\n%s", failed.saysOf(fetch), failed.printed(fetch))
-	spec.Expect(failed.printed(fetch)).To(ContainSubstring("npm could not bring node_modules/is-number"))
+	spec.Expect(failed.printed(fetch)).To(ContainSubstring("npm did not bring node_modules/is-number@7.0.0"))
 	spec.Expect(failed.outcomeOf("//web:npm.install")).To(Equal("skipped"))
 	// The control: the archive the lock names is brought and installed.
 	workspace.write("web/package-lock.json", lock)
