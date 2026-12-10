@@ -31,9 +31,12 @@ npm verifies the downloaded bytes against it. npm itself accepts some malformed
 integrity values as though no checksum were supplied, so its verifier alone
 is insufficient. npm skips an optional dependency it could not bring, a
 platform's binary (`@esbuild/linux-arm64`) among them, and succeeds: the
-fetch then reads the lock and fails, naming each, where a package npm's own
-checks (`npm-install-checks`: os, cpu, libc, engines) say this platform and
-Node install is not in `node_modules` at its lock path and version. So a
+fetch then builds the tree `npm ci` builds, with npm's own Arborist and
+configuration, leaves out what npm leaves out (what it is told to omit, and
+an optional package `npm-install-checks` says this platform or Node cannot
+take, with each that only it needed), and fails, naming each, where npm's
+cache does not hold a package's archive by the lock's digest, as the
+offline install reads it. So a
 cache that lacks what the worker's platform installs is never kept, and
 read offline by every install after it. Dependency install hooks
 run only during offline installation. A root manifest may declare scripts
