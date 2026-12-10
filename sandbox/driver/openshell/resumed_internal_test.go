@@ -356,3 +356,68 @@ func TestWhatIsSaidOfASandboxBeingResumedIsOfOneMoment(t *testing.T) {
 		t.Errorf("looked at as it was started again, it is said %v (%q, %v), want it running", got.now.State, got.now.Message, got.err)
 	}
 }
+
+// lookingSandboxes is a gateway that counts the looks asked on a
+// context that carries observing, and has each of the first so many
+// do what the test says as it is answered.
+type lookingSandboxes struct {
+	client.SandboxInterface
+	during func()
+	times  int
+
+	mu    sync.Mutex
+	looks int
+}
+
+func (s *lookingSandboxes) Get(ctx context.Context, workspace, name string) (*client.Sandbox, error) {
+	held, err := s.SandboxInterface.Get(ctx, workspace, name)
+	if ctx.Value(observing{}) == nil {
+		return held, err
+	}
+	s.mu.Lock()
+	s.looks++
+	during := s.looks <= s.times
+	s.mu.Unlock()
+	if during {
+		s.during()
+	}
+	return held, err
+}
+
+type lookingGateway struct {
+	client.ClientInterface
+	sandboxes *lookingSandboxes
+}
+
+func (g lookingGateway) Sandboxes() client.SandboxInterface { return g.sandboxes }
+
+// A look at a sandbox is asked of the gateway again only where its own
+// resume changed while it was asked, and then a few times at most:
+// another sandbox's resumes, however many, ask nothing again, and its
+// own, changing as often as it is looked at, are answered from the
+// last look.
+func TestASandboxIsLookedAtAgainOnlyForItsOwnResumeAndAFewTimes(t *testing.T) {
+	for name, c := range map[string]struct {
+		changing string
+		most     int
+	}{
+		"another's resumes change": {changing: "sbx-other", most: 1},
+		"its own resume changes":   {changing: "sbx-looked", most: 4},
+	} {
+		t.Run(name, func(t *testing.T) {
+			held := fake.NewClient()
+			sandboxes := &lookingSandboxes{SandboxInterface: held.Sandboxes(), times: 100}
+			d := overHeld(t, lookingGateway{ClientInterface: held, sandboxes: sandboxes})
+			if _, err := d.Apply(t.Context(), driver.Sandbox{ID: "sbx-looked", Image: "box", Egress: driver.Egress{Block: true}}); err != nil {
+				t.Fatal(err)
+			}
+			sandboxes.during = func() { d.letGo(c.changing) }
+			if _, err := d.Observe(context.WithValue(t.Context(), observing{}, true), "sbx-looked"); err != nil {
+				t.Fatal(err)
+			}
+			if sandboxes.looks > c.most {
+				t.Errorf("it was looked at %d times, want %d at most", sandboxes.looks, c.most)
+			}
+		})
+	}
+}

@@ -52,19 +52,17 @@ func (d *Driver) resume(id, name string) {
 	ctx, stop := context.WithTimeout(context.Background(), resumeLasts)
 	r := &resumption{stop: stop, done: make(chan struct{})}
 	d.mu.Lock()
-	if d.resuming == nil {
-		d.resuming, d.failures = map[string]*resumption{}, map[string]string{}
-	}
+	d.tracking()
 	d.resuming[id] = r
 	delete(d.failures, id)
-	d.changes++
+	d.changes[id]++
 	d.mu.Unlock()
 	go func() {
 		err := d.bringBack(ctx, id, name)
 		d.mu.Lock()
 		if d.resuming[id] == r {
 			delete(d.resuming, id)
-			d.changes++
+			d.changes[id]++
 			if err != nil {
 				// One stopped again and not started is failed, never
 				// paused: no one asked for it to pause.
@@ -217,9 +215,26 @@ func (d *Driver) letGo(id string) {
 		<-r.done
 	}
 	d.mu.Lock()
+	d.tracking()
 	delete(d.failures, id)
-	d.changes++
+	d.changes[id]++
 	d.mu.Unlock()
+}
+
+// forget lets go of a sandbox that is ended: nothing of it is kept.
+func (d *Driver) forget(id string) {
+	d.letGo(id)
+	d.mu.Lock()
+	delete(d.changes, id)
+	d.mu.Unlock()
+}
+
+// tracking makes what resumes are kept in, where nothing was yet; the
+// driver's lock is held.
+func (d *Driver) tracking() {
+	if d.resuming == nil {
+		d.resuming, d.failures, d.changes = map[string]*resumption{}, map[string]string{}, map[string]uint64{}
+	}
 }
 
 // letGoAll stops every resume under way, and returns once each has.

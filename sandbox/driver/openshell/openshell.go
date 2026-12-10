@@ -90,9 +90,9 @@ type Driver struct {
 	// failures, why each that failed did, until it is let go of.
 	resuming map[string]*resumption
 	failures map[string]string
-	// changes counts each change to either, so that what is said of a
-	// sandbox is of one moment (Observe).
-	changes uint64
+	// changes counts, by sandbox id, each change to either, so that
+	// what is said of a sandbox is of one moment (Observe).
+	changes map[string]uint64
 }
 
 // New returns a driver that asks the gateway at an address.
@@ -449,12 +449,18 @@ func programs(named []string) []client.PolicyNetworkBinary {
 	return out
 }
 
+// looksAgain is how many times in all a sandbox is looked at, by one
+// Observe, while its resume changes.
+const looksAgain = 4
+
 func (d *Driver) Observe(ctx context.Context, id string) (driver.Sandbox, error) {
-	for {
-		// What is said is of one moment: where a resume began, ended or
-		// failed while the gateway was asked, it is asked again.
+	for asked := 1; ; asked++ {
+		// What is said is of one moment: where its resume began, ended
+		// or failed while the gateway was asked, it is asked again, so
+		// many times at most, and then said as the last look found it
+		// beside its resume as it is then.
 		d.mu.Lock()
-		before := d.changes
+		before := d.changes[id]
 		d.mu.Unlock()
 		held, err := d.find(ctx, id)
 		if err != nil {
@@ -462,7 +468,7 @@ func (d *Driver) Observe(ctx context.Context, id string) (driver.Sandbox, error)
 		}
 		now := observed(held)
 		d.mu.Lock()
-		if d.changes != before {
+		if d.changes[id] != before && asked < looksAgain {
 			d.mu.Unlock()
 			continue
 		}
@@ -470,7 +476,7 @@ func (d *Driver) Observe(ctx context.Context, id string) (driver.Sandbox, error)
 		case failure != "" && now.State == driver.Running:
 			// One the gateway runs runs, however its resume failed.
 			delete(d.failures, id)
-			d.changes++
+			d.changes[id]++
 		case failure != "":
 			// One whose resume failed is failed, however the gateway
 			// holds it.
@@ -531,7 +537,7 @@ func observed(held *client.Sandbox) driver.Sandbox {
 }
 
 func (d *Driver) Delete(ctx context.Context, id string) error {
-	d.letGo(id)
+	d.forget(id)
 	name := named(id)
 	// Only what this driver made, of this id, is its to end.
 	held, err := d.gateway.Sandboxes().Get(ctx, d.config.Workspace, name)
