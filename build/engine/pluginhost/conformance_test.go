@@ -38,7 +38,7 @@ func pluginFixtures(t *testing.T) map[string]conformance.Fixture {
 		"pytest":            pytestFixture(),
 		"maven":             mavenFixture(t),
 		"postgres":          postgresFixture(t),
-		"npm":               npmFixture(),
+		"npm":               npmFixture(t),
 		"jest":              jestFixture(),
 		"typescript":        typescriptFixture(t),
 		"esbuild":           esbuildFixture(),

@@ -11,9 +11,20 @@ pub(super) fn of() -> Vec<Action> {
     // npm ci checks the native lock's SRI. `npm cache add URL` cannot be
     // told that SRI, so fetching one URL that way would lose the check.
     // Only the cache survives; no dependency code runs with a network.
+    // npm skips an optional dependency it could not bring and succeeds;
+    // the fetch fails then, so that no cache short of what this platform
+    // installs is kept.
     let fetch = Action::new(
         FETCH,
-        Command::new(["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"]),
+        Command::new([
+            "node",
+            "-e",
+            include_str!("fetch.cjs"),
+            "ci",
+            "--ignore-scripts",
+            "--no-audit",
+            "--no-fund",
+        ]),
     )
     .tool("node")
     .inputs(["package.json", "package-lock.json"].map(Input::source))

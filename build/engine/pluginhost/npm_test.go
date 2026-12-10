@@ -8,6 +8,7 @@ import (
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost/pluginhosttest"
 	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
 	"github.com/frontseat-dev/frontseat/testsupport/testbudget"
+	"github.com/frontseat-dev/frontseat/testsupport/testmodule"
 	"slices"
 	"strings"
 	"testing"
@@ -22,7 +23,12 @@ func npmContext() *pluginv1.Context {
 	return &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT}
 }
 
-func npmFixture() conformance.Fixture {
+func npmFixture(t *testing.T) conformance.Fixture {
+	t.Helper()
+	fetch, err := testmodule.Read("plugins/npm/src/fetch.cjs")
+	if err != nil {
+		t.Fatal(err)
+	}
 	context := npmContext()
 	return arrangingNothing(context, conformance.Fixture{
 		Name: "npm",
@@ -31,7 +37,7 @@ func npmFixture() conformance.Fixture {
 		Absent: files{}, Malformed: files{"app/package.json": `{"name":"web"}`}, ErrorCode: "INVALID_MANIFEST",
 		Analyze: &pluginv1.AnalyzeRequest{Context: context, Roots: []string{"app"}},
 		Projects: []*pluginv1.Project{{Root: "app", Name: "web", Kind: "npm-package", Manifest: "app/package.json", Provides: []*pluginv1.Provision{{Coordinate: &pluginv1.Coordinate{Ecosystem: "javascript-install", Name: "web"}, Artifacts: []*pluginv1.OutputRef{{Action: "install", Output: "node_modules/"}}}}, Actions: []*pluginv1.Action{
-			{Name: "fetch", Command: &pluginv1.Command{Arguments: []string{"npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"}}, Inputs: []*pluginv1.Input{pluginhost.SourceInput("package.json"), pluginhost.SourceInput("package-lock.json")}, Outputs: []*pluginv1.Output{{Path: "~/.npm/_cacache/", Optional: true}}, Tools: []string{"node"}, Kind: &pluginv1.Action_Fetch{Fetch: &pluginv1.Fetch{}}},
+			{Name: "fetch", Command: &pluginv1.Command{Arguments: []string{"node", "-e", string(fetch), "ci", "--ignore-scripts", "--no-audit", "--no-fund"}}, Inputs: []*pluginv1.Input{pluginhost.SourceInput("package.json"), pluginhost.SourceInput("package-lock.json")}, Outputs: []*pluginv1.Output{{Path: "~/.npm/_cacache/", Optional: true}}, Tools: []string{"node"}, Kind: &pluginv1.Action_Fetch{Fetch: &pluginv1.Fetch{}}},
 			{Name: "install", Command: &pluginv1.Command{Arguments: []string{"npm", "ci", "--offline", "--no-audit", "--no-fund"}}, Inputs: []*pluginv1.Input{pluginhost.SourceInput("package.json"), pluginhost.SourceInput("package-lock.json"), pluginhosttest.OutputInput("fetch")}, Outputs: []*pluginv1.Output{{Path: "node_modules/", Optional: true}}, Tools: []string{"node"}, Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}}},
 		}}},
 		Reads: []conformance.Observation{

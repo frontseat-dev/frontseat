@@ -10,7 +10,7 @@ The actions of a package in `web/` are:
 
 | Action | What it does |
 |---|---|
-| `//web:npm.fetch` | `npm ci --ignore-scripts --no-audit --no-fund`, through the registry proxy; retains only npm's content cache |
+| `//web:npm.fetch` | `npm ci --ignore-scripts --no-audit --no-fund`, through the registry proxy, failed where npm skipped an optional dependency it could not bring; retains only npm's content cache |
 | `//web:npm.install` | `npm ci --offline --no-audit --no-fund`; retains `node_modules/` |
 
 The project provides `javascript-install:<package name>` (a package that
@@ -29,7 +29,11 @@ Frontseat preserves absence rather than manufacturing an empty directory.
 The SDK first checks that each lock integrity is one canonical SHA-512 value;
 npm verifies the downloaded bytes against it. npm itself accepts some malformed
 integrity values as though no checksum were supplied, so its verifier alone
-is insufficient. Dependency install hooks
+is insufficient. npm skips an optional dependency it could not bring, a
+platform's binary (`@esbuild/linux-arm64`) among them, and succeeds: the
+fetch runs npm in the pinned Node through a check that fails it then, so a
+cache that lacks what the worker's platform installs is never kept, and
+read offline by every install after it. Dependency install hooks
 run only during offline installation. A root manifest may declare scripts
 such as `prepare` or `postinstall`. The offline install stages a copy of the
 manifest with those lifecycle entries removed, at the usual package path.

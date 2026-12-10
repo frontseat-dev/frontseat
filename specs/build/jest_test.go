@@ -53,6 +53,34 @@ func TestNpmOwnsWhetherOptionalPlatformDependenciesProduceAnInstallation(t *test
 	spec.Expect(present.printed("//web:npm.install")).To(ContainSubstring("added 1 package"))
 }
 
+// Jest test atoms / npm fails a fetch that could not bring an optional dependency the worker's platform installs.
+// npm skips such a dependency and succeeds; a fetch kept so would leave
+// every install after it without the package, offline, for good.
+func TestNpmFailsAFetchThatCouldNotBringAnOptionalDependencyThePlatformInstalls(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	workspace := spec.jestWorkspace()
+	workspace.write("frontseat.yaml", "plugins: {npm: {}, backstage: {}}\n")
+	workspace.write("web/package.json", `{"name":"optional-package","version":"1.0.0","optionalDependencies":{"is-number":"7.0.0"}}`)
+	const sound = "sha512-41Cifkg6e8TylSpdtTpeLVMqvSBEVzTttHvERD741+pnZ8ANv0004MRL43QKPDlK9cGvNp6NZWZUBlbGXYxxng=="
+	lock := `{"name":"optional-package","version":"1.0.0","lockfileVersion":3,"packages":{"":{"name":"optional-package","version":"1.0.0","optionalDependencies":{"is-number":"7.0.0"}},"node_modules/is-number":{"version":"7.0.0","resolved":"https://registry.npmjs.org/is-number/-/is-number-7.0.0.tgz","integrity":"` + sound + `","optional":true}}}`
+	// An archive npm cannot bring, as one that does not download: its
+	// bytes are not the lock's.
+	workspace.write("web/package-lock.json", strings.Replace(lock, sound, "sha512-"+strings.Repeat("A", 86)+"==", 1))
+	const fetch = "//web:npm.fetch"
+	failed := workspace.build(of("//web:npm.install"))
+	spec.Expect(failed.cameFrom(fetch)).To(Equal("executed"))
+	spec.Expect(failed.outcomeOf(fetch)).To(Equal("failed"), "%s\n%s", failed.saysOf(fetch), failed.printed(fetch))
+	spec.Expect(failed.printed(fetch)).To(ContainSubstring("npm could not bring node_modules/is-number"))
+	spec.Expect(failed.outcomeOf("//web:npm.install")).To(Equal("skipped"))
+	// The control: the archive the lock names is brought and installed.
+	workspace.write("web/package-lock.json", lock)
+	brought := workspace.build(of("//web:npm.install"))
+	spec.Expect(brought.outcomeOf(fetch)).To(Equal("passed"), "%s\n%s", brought.saysOf(fetch), brought.printed(fetch))
+	spec.Expect(brought.printed("//web:npm.install")).To(ContainSubstring("added 1 package"))
+}
+
 // Jest test atoms / A configured Jest suite keeps native setup and retries, caches, and reports a changed test failure.
 func TestAConfiguredJestSuiteKeepsNativeSetupAndRetriesCachesAndReportsAChangedTestFailure(t *testing.T) {
 	t.Parallel()
