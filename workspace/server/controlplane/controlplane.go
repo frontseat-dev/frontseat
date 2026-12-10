@@ -1202,6 +1202,19 @@ func (s *service) step(ctx context.Context, h *held) *workspacev1.WorkspaceStatu
 	if err != nil {
 		return unknown()
 	}
+	// goOn asks for the sandbox to be gone on with, as the workspace was
+	// asked for again; where it could not be, it has failed as why says.
+	goOn := func(why string) *workspacev1.WorkspaceStatus {
+		if _, err := s.Sandboxes.ResumeSandbox(ctx, &sandboxv1.ResumeSandboxRequest{SandboxId: h.sandbox}); err != nil && cut(err) {
+			// It is still to be gone on with: the next pass asks again.
+			return unanswered(err)
+		} else if err != nil {
+			h.resume, h.again = false, false
+			return failed(why + err.Error())
+		}
+		h.resume = false
+		return &workspacev1.WorkspaceStatus{State: workspacev1.WorkspaceStatus_STATE_STARTING}
+	}
 	switch now.GetSandbox().GetState() {
 	case sandboxv1.Sandbox_STATE_PAUSED:
 		h.running = time.Time{}
@@ -1209,17 +1222,14 @@ func (s *service) step(ctx context.Context, h *held) *workspacev1.WorkspaceStatu
 			h.again = false
 			return &workspacev1.WorkspaceStatus{State: workspacev1.WorkspaceStatus_STATE_PAUSED}
 		}
-		if _, err := s.Sandboxes.ResumeSandbox(ctx, &sandboxv1.ResumeSandboxRequest{SandboxId: h.sandbox}); err != nil && cut(err) {
-			// It is still to be gone on with: the next pass asks again.
-			return unanswered(err)
-		} else if err != nil {
-			h.resume, h.again = false, false
-			return failed("its sandbox could not be gone on with: " + err.Error())
-		}
-		h.resume = false
-		return &workspacev1.WorkspaceStatus{State: workspacev1.WorkspaceStatus_STATE_STARTING}
+		return goOn("its sandbox could not be gone on with: ")
 	case sandboxv1.Sandbox_STATE_FAILED:
-		h.again, h.resume = false, false
+		if h.resume {
+			// A failed one asked for again is tried again: one whose
+			// going on failed may go on now.
+			return goOn(strings.TrimSuffix("its sandbox failed: "+now.GetSandbox().GetFailure(), ": ") + ", and could not be gone on with: ")
+		}
+		h.again = false
 		return failed(strings.TrimSuffix("its sandbox failed: "+now.GetSandbox().GetFailure(), ": "))
 	case sandboxv1.Sandbox_STATE_ENDING:
 		h.again, h.resume = false, false
