@@ -99,15 +99,16 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
         // Analysis fetches what the module locks, and asks the go command
         // what the module is made of, on each worker's platform.
         let names: Vec<_> = project.actions.iter().map(|a| a.name.as_str()).collect();
-        assert_eq!(
-            names,
-            [
-                "fetch/example.com/dep@v1.0.0",
-                "evaluate/linux-amd64",
-                "evaluate/linux-arm64"
-            ]
-        );
-        let evaluate = &project.actions[1];
+        // And it declares the standard library compiled as its layers
+        // are compiled, which belongs to no module.
+        // A production build compiles nothing unoptimized.
+        let mut expected = vec!["fetch/example.com/dep@v1.0.0", "compile/std"];
+        if profile == Profile::Development {
+            expected.push("compile/std-unoptimized");
+        }
+        expected.extend(["evaluate/linux-amd64", "evaluate/linux-arm64"]);
+        assert_eq!(names, expected);
+        let evaluate = &project.actions[expected.len() - 2];
         assert_eq!(evaluate.inputs, [Input::set("listed")]);
         assert_eq!(
             evaluate.command.as_ref().unwrap().arguments[..4],
@@ -176,10 +177,16 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
             }
         );
         for layer in &layers {
+            let std = if layer.name.ends_with("unoptimized") {
+                "compile/std-unoptimized"
+            } else {
+                "compile/std"
+            };
             assert_eq!(
                 layer.inputs,
                 [
                     Input::output("~/built-with/"),
+                    Input::output(std),
                     Input::output("fetch/example.com/dep@v1.0.0")
                 ],
                 "{}",
@@ -686,7 +693,20 @@ fn served_plugin_packages_each_program_for_each_platform_it_ships_for() {
         environment.insert("GOOS".into(), platform.0.into());
         environment.insert("GOARCH".into(), platform.1.into());
         assert_eq!(command.environment, environment);
-        assert_eq!(layer.inputs, worker.inputs);
+        // Its standard library is the one compiled for its platform.
+        let std = Input::output(format!("compile/std-{}-{}", platform.0, platform.1));
+        let inputs: Vec<Input> = worker
+            .inputs
+            .iter()
+            .map(|input| {
+                if *input == Input::output("compile/std") {
+                    std.clone()
+                } else {
+                    input.clone()
+                }
+            })
+            .collect();
+        assert_eq!(layer.inputs, inputs);
         assert_eq!(layer.outputs, worker.outputs);
         assert!(!layer.versioned && !layer.is_package());
     }
@@ -791,4 +811,145 @@ fn a_replacement_alone_adds_no_requirement() {
         )
         .answered();
     assert!(answer.analyses[0].projects[0].requires.is_empty());
+}
+
+/// The shared builds of the standard library a module of the repository
+/// at `root` declares, as Analyze says them in a context.
+fn std_of(
+    plugin: &TestPlugin<impl Plugin>,
+    context: &frontseat_plugin_test::TestContext,
+    root: &str,
+) -> Vec<Action> {
+    let mut files = files(false, true);
+    files = files
+        .with("kit/go.mod", "module example.com/kit\n\ngo 1.21\n")
+        .with("kit/kit.go", "package kit\n");
+    let host = TestHost::new(files);
+    let got = plugin.analyze(&host, context, &[root]).answered();
+    got.analyses[0].projects[0]
+        .actions
+        .iter()
+        .filter(|action| action.is_shared_build())
+        .cloned()
+        .collect()
+}
+
+/// Two modules of a repository built with the same flags declare the
+/// standard library alike, whatever else of them differs (their go
+/// directive, what they require), so that the host takes one action of
+/// the repository for both and runs it once. Each compiles it with the
+/// flags its layer has: plain, unoptimized for a development build, and
+/// for each platform the module ships for, which its command says; and
+/// a module built with other tags is given another, by another name, as
+/// is a library unoptimized or for another platform: none is fed a
+/// library compiled otherwise. The control is the two modules alike.
+#[test]
+fn modules_built_alike_share_one_standard_library_and_no_other() {
+    let plugin = plugin();
+    let development = plugin.context(Profile::Development).platform("linux/amd64");
+    let app = std_of(&plugin, &development, "app");
+    let core = std_of(&plugin, &development, "kit");
+    // The control: alike, action for action.
+    assert_eq!(app, core);
+    let names: Vec<&str> = app.iter().map(|a| a.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "compile/std",
+            "compile/std-unoptimized",
+            "compile/std-linux-amd64"
+        ]
+    );
+    for std in &app {
+        let command = std.command.as_ref().unwrap();
+        assert_eq!(std.tools, ["go"]);
+        assert_eq!(std.outputs, [Output::required("~/.cache/go-build/")]);
+        assert!(std.inputs.is_empty(), "{} reads {:?}", std.name, std.inputs);
+        // Told what its key must hold, as the layers are, and nothing
+        // of how a module would be fetched or installed; and that it
+        // takes no workspace, in its script.
+        let told: Vec<&str> = command.environment.keys().map(String::as_str).collect();
+        let platform = ["GOARCH", "GOOS"];
+        assert_eq!(
+            told.iter()
+                .filter(|name| !platform.contains(name))
+                .collect::<Vec<_>>(),
+            [&"CGO_ENABLED", &"GODEBUG"],
+            "{}",
+            std.name
+        );
+        assert_eq!(command.environment["CGO_ENABLED"], "0");
+        assert_eq!(command.environment["GODEBUG"], "goindex=0");
+        assert!(command.arguments[2].contains("GOWORK=off \"$@\" std"));
+        // As every layer compiles: -trimpath, and the build tags.
+        assert_eq!(
+            command.arguments[4..8],
+            ["-tags=", "go", "build", "-trimpath"]
+        );
+        assert_eq!(command.arguments[8], "-tags=");
+        let unoptimized = command.arguments.iter().any(|a| a == "-gcflags=all=-N -l");
+        assert_eq!(unoptimized, std.name == "compile/std-unoptimized");
+        let platform = (
+            command.environment.get("GOOS").map(String::as_str),
+            command.environment.get("GOARCH").map(String::as_str),
+        );
+        if std.name == "compile/std-linux-amd64" {
+            assert_eq!(platform, (Some("linux"), Some("amd64")));
+        } else {
+            assert_eq!(platform, (None, None));
+        }
+    }
+    // Each layer of a module starts from the one compiled as it is.
+    let written = crate::programs::written("shared-std", MODULE);
+    let (_, planned) = written.planned(&plugin, &development, "app");
+    for (layer, std) in [
+        ("compile-dependencies", "compile/std"),
+        (
+            "compile-dependencies-unoptimized",
+            "compile/std-unoptimized",
+        ),
+    ] {
+        let layer = planned.iter().find(|a| a.name == layer).unwrap();
+        let read: Vec<&Input> = layer
+            .inputs
+            .iter()
+            .filter(|input| {
+                matches!(&input.kind, Some(frontseat_plugin::wire::input::Kind::Output(name)) if name.starts_with("compile/std"))
+            })
+            .collect();
+        assert_eq!(read, [&Input::output(std)], "{}", layer.name);
+    }
+    // A production build compiles nothing unoptimized.
+    let production = std_of(&plugin, &plugin.context(Profile::Production), "app");
+    assert!(production
+        .iter()
+        .all(|std| !std.name.contains("unoptimized")));
+    // Other tags, in any order and said twice, are another library, by
+    // another name, compiled with them.
+    let tagged = |tags: &[&str]| {
+        plugin.context(Profile::Development).option(
+            "tags",
+            Value::StringList(tags.iter().map(|t| t.to_string()).collect()),
+        )
+    };
+    let netgo = std_of(&plugin, &tagged(&["purego", "netgo", "netgo"]), "kit");
+    assert_eq!(netgo[0].name, "compile/std+netgo+purego");
+    assert_eq!(
+        netgo[0].command.as_ref().unwrap().arguments[8],
+        "-tags=netgo,purego"
+    );
+    assert_ne!(netgo[0], app[0]);
+    assert_eq!(netgo, std_of(&plugin, &tagged(&["netgo", "purego"]), "app"));
+    // A tag no name of an action may hold leaves the library to each
+    // layer to compile.
+    assert!(std_of(&plugin, &tagged(&["a,b"]), "app").is_empty());
+    // Nor may a name be longer than the host takes of a shared action's
+    // (1024 bytes): a library whose name would be is left to the layer
+    // to compile, and the others, of shorter names, are shared. The
+    // control is the plain library of the same tag, whose name fits.
+    let long = "t".repeat(1024 - "compile/std+".len());
+    let fitting = std_of(&plugin, &tagged(&[&long]), "app");
+    let names: Vec<&str> = fitting.iter().map(|std| std.name.as_str()).collect();
+    assert_eq!(names, [format!("compile/std+{long}")], "{names:?}");
+    assert!(names.iter().all(|name| name.len() <= 1024));
 }

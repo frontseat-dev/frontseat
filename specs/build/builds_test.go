@@ -37,8 +37,9 @@ func TestEveryActionOfEveryModuleIsRun(t *testing.T) {
 	// and for each what lists what it is built with and what compiles
 	// that, as its compile has it and as its lint does; and for
 	// gateway, what compiles what it is built with of greet, in the
-	// workspace, both ways.
-	spec.Expect(build.passed()).To(Equal(14))
+	// workspace, both ways; and the standard library compiled as each
+	// has it, once for each of the two repositories.
+	spec.Expect(build.passed()).To(Equal(18))
 }
 
 // Builds / A second build is answered from what the grid kept.
@@ -65,8 +66,9 @@ func TestWhatTheGridKeptStillCountsAsPassed(t *testing.T) {
 	second := workspace.build()
 
 	// Every action of the first, gateway's compiles of what it is
-	// built with of greet among them.
-	spec.Expect(second.passed()).To(Equal(14))
+	// built with of greet and each repository's standard library among
+	// them.
+	spec.Expect(second.passed()).To(Equal(18))
 }
 
 // Builds / Source that does not pass the linter fails the build.
@@ -97,8 +99,9 @@ func TestOneFailureDoesNotStopTheOtherActions(t *testing.T) {
 	build := spec.workspaceOf("broken").build()
 
 	// Its format and its compile, what lists what it is built with and
-	// what compiles that, for its compile and for its lint, which failed.
-	spec.Expect(build.passed()).To(Equal(5))
+	// what compiles that, for its compile and for its lint, which failed,
+	// and the standard library compiled as each has it.
+	spec.Expect(build.passed()).To(Equal(7))
 }
 
 // Builds / A test that fails ends the build as tests failed.

@@ -173,8 +173,8 @@ func TestARunCancelledWhileEvaluatingLeavesTheNextOneWhole(t *testing.T) {
 	}
 
 	run := wait(t, c.builds, create(t, c.builds).GetId())
-	if run.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS || run.GetCounts().GetPassed() != 1806 {
-		t.Errorf("the run after ended %s with %v: %s; want SUCCESS and 1806 actions passed, six of each of 301 modules", run.GetExitCode(), run.GetCounts(), run.GetFailure())
+	if run.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS || run.GetCounts().GetPassed() != 1808 {
+		t.Errorf("the run after ended %s with %v: %s; want SUCCESS and 1808 actions passed, six of each of 301 modules and the standard library's two", run.GetExitCode(), run.GetCounts(), run.GetFailure())
 	}
 	if got := projectsOf(t, graph); len(got) != 301 {
 		t.Errorf("the graph holds %d projects; want 301", len(got))
@@ -212,22 +212,24 @@ func TestAnOptionThatChangesChangesTheActions(t *testing.T) {
 	t.Parallel()
 	workspace := twoModules(t)
 	built := askedOfEachBuild(t, workspace)
-	// Each module's two evaluations, and its six actions.
-	if first := built(); len(first) != 16 {
+	// Each module's two evaluations and its six actions, and the
+	// standard library's two compiles, which both modules read.
+	if first := built(); len(first) != 18 {
 		t.Fatalf("the first run asked the grid about %v", first)
 	}
 	// An entity sets a tag for one module: the five of its actions that
 	// build with tags change, and so do its evaluations, which list the
-	// module with them; format takes none, and is not asked again.
+	// module with them, and it reads the standard library compiled with
+	// the tag; format takes none, and is not asked again.
 	write(t, workspace, "hello/catalog-info.yaml", "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata:\n  name: hello\nspec:\n  type: service\n  lifecycle: production\n  owner: team\n  frontseat:\n    plugins:\n      go:\n        tags: [integration]\n")
-	if second := built(); fmt.Sprint(second) != "[//hello:go.compile //hello:go.compile-dependencies //hello:go.compile-dependencies-unoptimized //hello:go.evaluate/linux-amd64 //hello:go.evaluate/linux-arm64 //hello:go.lint //hello:go.list-dependencies]" {
-		t.Errorf("with a tag set for hello, the grid was asked about %v; want hello's evaluations and the five of its actions that build with tags", second)
+	if second := built(); fmt.Sprint(second) != "[//:go.compile/std+integration //:go.compile/std-unoptimized+integration //hello:go.compile //hello:go.compile-dependencies //hello:go.compile-dependencies-unoptimized //hello:go.evaluate/linux-amd64 //hello:go.evaluate/linux-arm64 //hello:go.lint //hello:go.list-dependencies]" {
+		t.Errorf("with a tag set for hello, the grid was asked about %v; want hello's evaluations, the five of its actions that build with tags and the standard library with its tag", second)
 	}
 	// The repository sets another tag: the module no entity sets one
 	// for changes, and hello keeps what its entity set.
 	write(t, workspace, "frontseat.yaml", "plugins:\n  go:\n    tags: [slow]\n")
-	if third := built(); fmt.Sprint(third) != "[//other:go.compile //other:go.compile-dependencies //other:go.compile-dependencies-unoptimized //other:go.evaluate/linux-amd64 //other:go.evaluate/linux-arm64 //other:go.lint //other:go.list-dependencies]" {
-		t.Errorf("with a tag set for the repository, the grid was asked about %v; want other's evaluations and the five of its actions that build with tags", third)
+	if third := built(); fmt.Sprint(third) != "[//:go.compile/std+slow //:go.compile/std-unoptimized+slow //other:go.compile //other:go.compile-dependencies //other:go.compile-dependencies-unoptimized //other:go.evaluate/linux-amd64 //other:go.evaluate/linux-arm64 //other:go.lint //other:go.list-dependencies]" {
+		t.Errorf("with a tag set for the repository, the grid was asked about %v; want other's evaluations, the five of its actions that build with tags and the standard library with its tag", third)
 	}
 	// Both taken away: every action is what it was in the first run, and
 	// the grid answered for those. hello's evaluations are given the
@@ -331,8 +333,8 @@ func TestWhatARememberedActionLeftIsMadeAgainWhenALaterActionNeedsIt(t *testing.
 		return succeeded(t, c, create(t, c.builds)), grid.ran.since()
 	}
 	first, asked := built()
-	if first.GetCounts().GetPassed() != 7 {
-		t.Fatalf("the first run passed %v, having asked %v; want fetch and the module's six actions", first.GetCounts(), asked)
+	if first.GetCounts().GetPassed() != 9 {
+		t.Fatalf("the first run passed %v, having asked %v; want fetch, the standard library's two compiles and the module's six actions", first.GetCounts(), asked)
 	}
 
 	// The control: nothing let go, a file changed: no start over. This
@@ -348,8 +350,8 @@ func TestWhatARememberedActionLeftIsMadeAgainWhenALaterActionNeedsIt(t *testing.
 	write(t, workspace, "hello/main.go", "package main\n\nfunc main() { println(2) }\n")
 	third, asked := built()
 	over, _ := startedOver(t, c, third.GetId())
-	if len(over) != 1 || third.GetCounts().GetPassed() != 7 || third.GetCounts().GetErrored() != 0 {
-		t.Errorf("with what fetch left let go: started over %d times, %v, asked %v; want one start over and seven passed", len(over), third.GetCounts(), asked)
+	if len(over) != 1 || third.GetCounts().GetPassed() != 9 || third.GetCounts().GetErrored() != 0 {
+		t.Errorf("with what fetch left let go: started over %d times, %v, asked %v; want one start over and nine passed", len(over), third.GetCounts(), asked)
 	}
 	fetched := false
 	for _, label := range asked {

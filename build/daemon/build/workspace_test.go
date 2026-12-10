@@ -65,8 +65,8 @@ func TestOnlyTheDirectoriesTakenOfEachRepositoryAreBuilt(t *testing.T) {
 	broughtGateway(t, c, forge)
 
 	labels := strings.Fields(planned(t, c))
-	if len(labels) != 14 {
-		t.Errorf("a build plans %v, want the six actions of greet and the eight of gateway, which compiles what it is built with of greet besides, and no others", labels)
+	if len(labels) != 18 {
+		t.Errorf("a build plans %v, want the six actions of greet and the eight of gateway, which compiles what it is built with of greet besides, the standard library's two compiles of each repository, and no others", labels)
 	}
 }
 
@@ -77,11 +77,12 @@ func TestADirectoryOfEntitiesInSeveralRepositoriesBuildsOnTheGrid(t *testing.T) 
 	c := serve(t, grid, t.TempDir(), false)
 	ended := ranGateway(t, c, forge)
 
-	// The fourteen it plans: six of greet, and eight of gateway, which
-	// compiles what it is built with of greet besides.
-	if ended.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS || ended.GetCounts().GetPassed() != 14 {
+	// The eighteen it plans: six of greet, and eight of gateway, which
+	// compiles what it is built with of greet besides, and the standard
+	// library's two compiles of each repository.
+	if ended.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS || ended.GetCounts().GetPassed() != 18 {
 		actions, _ := c.builds.ListBuildActions(context.Background(), &buildv1.ListBuildActionsRequest{BuildId: ended.GetId()})
-		t.Fatalf("the run ended %s (%s) with %d passed, want SUCCESS and 14: %v", ended.GetExitCode(), ended.GetFailure(), ended.GetCounts().GetPassed(), actions.GetActions())
+		t.Fatalf("the run ended %s (%s) with %d passed, want SUCCESS and 18: %v", ended.GetExitCode(), ended.GetFailure(), ended.GetCounts().GetPassed(), actions.GetActions())
 	}
 }
 
@@ -100,8 +101,8 @@ func TestADirectoryThatHoldsMoreIsBuiltAsItIsThen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if labels := strings.Fields(planned(t, c)); len(labels) != 6 {
-		t.Fatalf("the control: a build of greet alone plans %v, want its six actions", labels)
+	if labels := strings.Fields(planned(t, c)); len(labels) != 8 {
+		t.Fatalf("the control: a build of greet alone plans %v, want its six actions and the standard library's two compiles", labels)
 	}
 
 	brought(t, c, nil, platform)
@@ -113,8 +114,8 @@ func TestADirectoryThatHoldsMoreIsBuiltAsItIsThen(t *testing.T) {
 	if err := manifest.Write(root, more); err != nil {
 		t.Fatal(err)
 	}
-	if labels := strings.Fields(planned(t, c)); len(labels) != 14 {
-		t.Errorf("the same daemon, its directory holding gateway too, plans %v, want the six actions of greet and the eight of gateway, which compiles what it is built with of greet besides", labels)
+	if labels := strings.Fields(planned(t, c)); len(labels) != 18 {
+		t.Errorf("the same daemon, its directory holding gateway too, plans %v, want the six actions of greet and the eight of gateway, which compiles what it is built with of greet besides, and the standard library's two compiles of each repository", labels)
 	}
 }
 

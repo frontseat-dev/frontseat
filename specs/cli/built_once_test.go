@@ -144,7 +144,14 @@ func TestACheckoutOfACommitAWorkspaceBuiltIsBuiltByTheCommandLineWithNothingExec
 			before[label] = result
 		}
 	}
-	inWorkspace := func(label string) string { return "//code/" + strings.TrimPrefix(label, "//") }
+	// The workspace holds the repository as code: what is at its root,
+	// as the standard library it shares, is at //code.
+	inWorkspace := func(label string) string {
+		if rest, atRoot := strings.CutPrefix(label, "//:"); atRoot {
+			return "//code:" + rest
+		}
+		return "//code/" + strings.TrimPrefix(label, "//")
+	}
 	// The control: a worker ran each action of what no run had built.
 	ranThere := strings.Join(before.Executed(), " ")
 	for _, label := range testforge.GreetingActions.Changed {
@@ -313,9 +320,12 @@ var (
 func builtWith(label string) bool { return slices.Contains(helloBuiltWith, label) }
 
 // ofTheCommit are the actions among those given that read a commit's
-// source.
+// source: neither what compiles what its module is built with nor the
+// standard library every module built alike shares, which reads nothing.
 func ofTheCommit(labels []string) []string {
-	return slices.DeleteFunc(slices.Clone(labels), builtWith)
+	return slices.DeleteFunc(slices.Clone(labels), func(label string) bool {
+		return builtWith(label) || strings.HasPrefix(label, "//:go.compile/std")
+	})
 }
 
 // aWord is a word no build has built.

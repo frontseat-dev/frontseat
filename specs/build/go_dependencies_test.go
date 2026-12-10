@@ -36,6 +36,13 @@ func workspacedOf(module string) string { return module + ":go.compile-workspace
 
 func unoptimizedWithOf(module string) string { return builtWithOf(module) + "-unoptimized" }
 
+// standardOf is the standard library compiled once for every module of
+// a repository that compiles it alike (a shared build), as a module's
+// lint has it; standardUnoptimizedOf is the same as its compile has it.
+func standardOf(repository string) string { return "//" + repository + ":go.compile/std" }
+
+func standardUnoptimizedOf(repository string) string { return standardOf(repository) + "-unoptimized" }
+
 func packagedWithOf(module, os, arch string) string {
 	return builtWithOf(module) + "-" + os + "-" + arch
 }

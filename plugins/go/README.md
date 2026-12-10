@@ -65,7 +65,7 @@ encoding do not belong in a plugin.
 | Method | Go behavior | Error/control |
 |---|---|---|
 | Describe | Names the plugin, interests, `test-timeout`, `test-shards`, `tags` and `version` options | Shared SDK refuses incompatible ABI; method reads no source |
-| Analyze | Finds a module, provides/requires coordinates with origins and named inputs; declares its fetches and its evaluations, `go list -e -find` for each worker's platform (`linux/amd64`, `linux/arm64`) and each declared target platform, each given all of the module but what is nested in it, beneath every directory whose name begins with a dot too (`source_all`), and what is generated into it, its producer run first. It reads no Go file | Absent manifest yields no project; a malformed go.mod or go.sum is refused `invalid-manifest`, and a local replacement that names a missing, excluded or differently named provider is refused at its declaring line; version-qualified replacements, remote replacements and unsupported directives are refused `directive-not-served` (`UNIMPLEMENTED`), each with its path, line and help |
+| Analyze | Finds a module, provides/requires coordinates with origins and named inputs; declares its fetches, the standard library compiled once for the repository (`compile/std…`, below), and its evaluations, `go list -e -find` for each worker's platform (`linux/amd64`, `linux/arm64`) and each declared target platform, each given all of the module but what is nested in it, beneath every directory whose name begins with a dot too (`source_all`), and what is generated into it, its producer run first. It reads no Go file | Absent manifest yields no project; a malformed go.mod or go.sum is refused `invalid-manifest`, and a local replacement that names a missing, excluded or differently named provider is refused at its declaring line; version-qualified replacements, remote replacements and unsupported directives are refused `directive-not-served` (`UNIMPLEMENTED`), each with its path, line and help |
 | Plan | Declares what lists and what compiles the packages the module is built with (below), lint, format, compile, the test programs and tests, the packages and the programs to run from what the evaluations printed: what a package embeds is given by name; where a package's tests embed files, a further evaluation (`evaluate/tests/<os>-<arch>`, `go list -e -test`) says which. It keeps what Analyze said the module provides, what it compiles less its tests, and requires, and hands beside it, by name, what its packages embed (`KeepInterface.files`), so a module that requires it is handed those and nothing else of it. | What is printed otherwise than an evaluation writes is refused (`unread-evaluation`); a pattern that matches nothing fails as the go command fails it |
 | Arrange | Writes a workspace using the pinned Go version and replacements for handed modules | Missing tool pin (`unpinned-tool`) or invalid handover is refused; valid calls work afterwards |
 | Report | Reads `go vet`'s `path:line[:col]: message` lines and `gofmt -l`'s files into findings | A line that names no file beneath the module is no finding |
@@ -114,8 +114,33 @@ that imports one, one the standard library keeps of another module
 (`vendor/…`), and every package of the module, of a module of the
 workspace and of a module its `go.mod` replaces with a directory.
 
-`compile-dependencies` reads `~/built-with/` and what each fetch left, and
-nothing of the module or of the workspace. It runs `go build -trimpath`
+The standard library is compiled once for every module of the
+repository built alike, by shared builds (`SharedBuild`), which belong
+to no module and reach no network: `compile/std`, `compile/std-unoptimized`
+in a development build, and `compile/std-<os>-<arch>` for each platform
+the module's entity ships for, each with `+<tag>` for each build tag the
+module is built with, sorted (`compile/std+netgo`). Each runs `go build
+-trimpath std` in the action's home, where no `go.mod` is, with the flags,
+tags, system and architecture of the layer it is for, and leaves the go
+command's build cache, made alike as a layer's is; each layer starts from
+the one compiled as it is. The go command keeps each package of it by
+all it was compiled from, which is the same for every module built with
+the same flags whatever its `go.mod` says (Go 1.27.3: a cache made so
+served modules of `go 1.21` and `go 1.27` with no package compiled
+again, and one made with other flags, tags, `GOARM64` or `GOEXPERIMENT`
+was compiled again), so a layer given a library made otherwise compiles
+it again and never uses it. Analyze declares them; a build runs only
+those a layer it needs reads. A tag no action's name may hold, or tags
+that would make a name longer than 1024 bytes, leave the library to
+each layer to compile. Not held: where a module ships for
+the workers' own platform, `compile/std` and `compile/std-<os>-<arch>`
+compile the same library under two keys, about 21 s of a worker once for
+each toolchain and flags, since the plugin is not told which platform the
+workers are (`WORKERS` names the two they may be).
+
+`compile-dependencies` reads `~/built-with/`, the standard library
+compiled as it is (above) and what each fetch left, and nothing of the
+module or of the workspace. It runs `go build -trimpath`
 in the module that stands in, over the packages by name (an internal
 package is named as any other) that the go command can load there
 (`go list -e`), and leaves the go command's build cache

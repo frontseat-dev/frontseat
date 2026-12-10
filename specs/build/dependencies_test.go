@@ -125,7 +125,7 @@ func TestTheActionsThatBuildWaitForWhatWasFetched(t *testing.T) {
 	// And for what compiles what it is built with, which waits for
 	// what was fetched too.
 	spec.Expect(build.needsOf("//lab/tool:go.compile")).To(ConsistOf(append(spec.fetches(build), unoptimizedWithOf("//lab/tool"))))
-	spec.Expect(build.needsOf(unoptimizedWithOf("//lab/tool"))).To(ConsistOf(append(spec.fetches(build), listedOf("//lab/tool"))))
+	spec.Expect(build.needsOf(unoptimizedWithOf("//lab/tool"))).To(ConsistOf(append(spec.fetches(build), listedOf("//lab/tool"), standardUnoptimizedOf("lab"))))
 	spec.Expect(build.needsOf(listedOf("//lab/tool"))).To(ConsistOf(spec.fetches(build)))
 }
 

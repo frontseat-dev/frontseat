@@ -125,8 +125,8 @@ func TestWhoeverMadeARunLearnsHowItEnded(t *testing.T) {
 	}
 }
 
-// lintPassed waits until a run says three of its actions passed, its
-// lint and the two it waits for (halting), for at most half a minute.
+// lintPassed waits until a run says four of its actions passed, its
+// lint and the three it waits for (halting), for at most half a minute.
 func lintPassed(t *testing.T, c clients, id string) {
 	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
@@ -135,7 +135,7 @@ func lintPassed(t *testing.T, c clients, id string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if described.GetBuild().GetCounts().GetPassed() == 3 {
+		if described.GetBuild().GetCounts().GetPassed() == 4 {
 			return
 		}
 		if time.Now().After(deadline) {

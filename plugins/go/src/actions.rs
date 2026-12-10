@@ -177,6 +177,12 @@ const COMPILE_DEPENDENCIES_UNOPTIMIZED: &str = "compile-dependencies-unoptimized
 const COMPILE_WORKSPACE: &str = "compile-workspace";
 const BUILD_CACHE: &str = "~/.cache/go-build/";
 
+/// What compiles the standard library, once for every module of the
+/// repository built with the same flags: a shared build, which belongs to
+/// no module (`standard_library`). Each layer of what a module is built
+/// with from outside starts from the one compiled with its own flags.
+const COMPILE_STD: &str = "compile/std";
+
 /// What `list-dependencies` asks of each package the module's packages
 /// and their tests are built with, the module's own among them: a line
 /// `P` and its import path where it is the standard library's or a
@@ -331,9 +337,36 @@ const VETTED: &str = concat!(
 /// them (`alike_whichever_run`).
 ///
 /// Those a module is built with from outside are listed in the module
-/// that stands in (`LISTING`), and compiled there, into a cache of
-/// nothing.
-const FROM_OUTSIDE: &str = concat!("cd \"$HOME/built-with\"\n", "listed=packages\n",);
+/// that stands in (`LISTING`), and compiled there, into the cache of the
+/// standard library compiled as they are (`standard_library`). The go
+/// command, as it ends, would trim that cache of every entry it finds
+/// older than five days, once a day (`src/cmd/go/internal/cache/cache.go`,
+/// `Trim`), and an entry it was given is dated as no file an action
+/// writes is: what it used it dates anew where the worker lets it, which
+/// a worker that gives an action its files from the grid's store does
+/// not. So it would remove the library it was given, used or not, after
+/// its first run, and what runs after it, and every action given the
+/// cache, would compile it again. It is told that it trimmed the cache
+/// just now, which the cache is not left saying (`IN_WORKSPACE`).
+const FROM_OUTSIDE: &str = concat!(
+    "date +%s > \"$cache/trim.txt\"\n",
+    "cd \"$HOME/built-with\"\n",
+    "listed=packages\n",
+);
+
+/// The standard library, whole, is compiled where nothing of a module
+/// is, the action's home, into a cache of nothing: no go.mod is read, and
+/// the go command keeps each package by what it was compiled from alone,
+/// which is the same for every module built with the same flags, whatever
+/// its go.mod says. It is told to take no workspace, as one of the
+/// repository's is above the action's home. A go command that ends with
+/// 1 is passed by, as a layer's is: a module's own actions say what is
+/// wrong. Nothing is then listed: the library is compiled by name.
+const STANDARD: &str = concat!(
+    "cd \"$HOME\"\n",
+    "GOWORK=off \"$@\" std || [ $? -eq 1 ]\n",
+    "listed=\n",
+);
 
 /// Those of the workspace are listed beside it (`BUILT_IN_WORKSPACE`),
 /// and compiled where the module is, under the workspace arranged for
@@ -482,9 +515,11 @@ fn compile_dependencies(
     tags: &[String],
     fetched: &[String],
     vetted: bool,
+    std: Option<String>,
 ) -> Action {
     let mut action = compiling_apart(name, FROM_OUTSIDE, flags, tags, vetted)
         .inputs([Input::output(BUILT_WITH)])
+        .inputs(std.map(Input::output))
         .inputs(fetched.iter().map(Input::output));
     if let Some(command) = action.command.as_mut() {
         command.environment.insert("GOWORK".into(), "off".into());
@@ -540,6 +575,114 @@ fn compiling_apart(
     tags: &[String],
     vetted: bool,
 ) -> Action {
+    Action::new(name, apart(name, from, flags, tags, vetted))
+        .tool("go")
+        .output(Output::required(BUILD_CACHE))
+}
+
+/// The name of the shared build that compiles the standard library with
+/// the flags of a layer: for a platform it is told (`made_for`), or for
+/// the worker's where none is; unoptimized or not; and with the build
+/// tags a module is built with, which the go command reads of the
+/// library's files too (`netgo`, `purego`), sorted and once each, as
+/// what they select is the same in any order. None where a tag holds
+/// what no name of an action may, which a module's own go command
+/// refuses anyway, or where the name would be longer than the host
+/// takes: its layers then compile the library themselves.
+fn std_named(platform: Option<(&str, &str)>, unoptimized: bool, tags: &[String]) -> Option<String> {
+    let mut name = COMPILE_STD.to_string();
+    if unoptimized {
+        name.push_str("-unoptimized");
+    }
+    if let Some((os, arch)) = platform {
+        name.push_str(&format!("-{os}-{arch}"));
+    }
+    let mut sorted: Vec<&str> = tags.iter().map(String::as_str).collect();
+    sorted.sort_unstable();
+    sorted.dedup();
+    for tag in sorted {
+        if tag.is_empty()
+            || !tag
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
+        {
+            return None;
+        }
+        name.push('+');
+        name.push_str(tag);
+    }
+    // Nor one longer than the host takes of a shared action's name.
+    (name.len() <= SHARED_NAME_AT_MOST).then_some(name)
+}
+
+/// The most bytes the host takes of a shared action's name
+/// (`SharedNameAtMost`): a library whose name would be longer is left to
+/// each layer to compile, as one of a tag no name may hold is.
+const SHARED_NAME_AT_MOST: usize = 1024;
+
+/// The shared builds that compile the standard library for a module, as
+/// its layers are compiled (`compile_dependencies`): with the go
+/// command's own flags, for the worker's platform and for each platform
+/// the module's entity ships for, and, in a build that is no production
+/// one, unoptimized for the worker's. Each is the same action for every
+/// module of the repository built with the same tags, and runs once,
+/// where a layer the build needs reads it: a module that ships nothing
+/// for a platform reads none of that platform's.
+///
+/// What makes the go command compile the library otherwise is said in
+/// the command, or is the same for every action of the repository: the
+/// flags (`-trimpath`, `-gcflags`), the build tags, the system and its
+/// architecture, cgo (off, as every action of the module has it), the
+/// go command itself (the tool the repository pins) and what the
+/// repository's environment says of the go command (`GOFLAGS`,
+/// `GOEXPERIMENT`, `GOAMD64`, `GOARM64`), which every action of it is
+/// given alike. The go command keeps a package by all of those, so a
+/// layer given a library compiled otherwise compiles it again, and makes
+/// the same: never another.
+pub(super) fn standard_library(
+    profile: Profile,
+    tags: &[String],
+    platforms: &[(&str, &str)],
+) -> Vec<Action> {
+    let mut variants: Vec<(Option<(&str, &str)>, bool)> = vec![(None, false)];
+    if profile != Profile::Production {
+        variants.push((None, true));
+    }
+    variants.extend(platforms.iter().map(|platform| (Some(*platform), false)));
+    let mut built = Vec::new();
+    for (platform, unoptimized) in variants {
+        let Some(name) = std_named(platform, unoptimized, tags) else {
+            continue;
+        };
+        let flags: &[&str] = if unoptimized { &[UNOPTIMIZED] } else { &[] };
+        let mut sorted = tags.to_vec();
+        sorted.sort_unstable();
+        sorted.dedup();
+        let mut command = apart(&name, STANDARD, flags, &sorted, false);
+        // What compiles the library apart is told only what its key
+        // must hold, as each of the actions that read it is told: no
+        // module is fetched or installed, so what says how one would be
+        // is no part of it, and each variable more is decoded again for
+        // every module that declares it.
+        command
+            .environment
+            .retain(|name, _| ALIKE.contains(&name.as_str()));
+        let action = Action::shared_build(name, command, [BUILD_CACHE]).tool("go");
+        built.push(match platform {
+            Some((os, arch)) => made_for(action, os, arch),
+            None => action,
+        });
+    }
+    built
+}
+
+/// What the actions given the standard library are told, and what
+/// compiles it is told alike: whether cgo is on, and that the go
+/// command keeps no index of a package in the cache it leaves.
+const ALIKE: [&str; 2] = ["CGO_ENABLED", "GODEBUG"];
+
+/// The command of what compiles a cache apart (`compiling_apart`).
+fn apart(name: &str, from: &str, flags: &[&str], tags: &[String], vetted: bool) -> Command {
     let script = alike_whichever_run(from, vetted);
     // The tags, to what lists and to what builds: none is written as
     // the go command reads none.
@@ -559,9 +702,7 @@ fn compiling_apart(
     .chain(flags)
     .map(|v| v.to_string())
     .collect();
-    Action::new(name, offline(arguments).env("GODEBUG", "goindex=0"))
-        .tool("go")
-        .output(Output::required(BUILD_CACHE))
+    offline(arguments).env("GODEBUG", "goindex=0")
 }
 
 /// An action whose go command builds for a system it is told, as the go
@@ -855,9 +996,14 @@ pub(super) fn actions(
         // modules of the workspace, those compiled over it: what the
         // module's actions are given is the last.
         let mut layer =
-            |name: &str, flags: &[&str], vetted: bool, made: &dyn Fn(Action) -> Action| {
+            |name: &str, flags: &[&str], vetted: bool, platform: Option<(&str, &str)>| {
+                let made = |action: Action| match platform {
+                    Some((os, arch)) => made_for(action, os, arch),
+                    None => action,
+                };
+                let std = std_named(platform, flags.contains(&UNOPTIMIZED), tags);
                 layers.push(made(compile_dependencies(
-                    name, flags, tags, &fetched, vetted,
+                    name, flags, tags, &fetched, vetted, std,
                 )));
                 if !handed {
                     return Input::output(name);
@@ -873,11 +1019,10 @@ pub(super) fn actions(
                 )));
                 Input::output(over)
             };
-        let anywhere = |action: Action| action;
         // Lint and the tests' compile, which vet, are given the one
         // compiled as the go command's own flags have it, and it alone
         // keeps what vet learns.
-        let given = layer(COMPILE_DEPENDENCIES, &[], true, &anywhere);
+        let given = layer(COMPILE_DEPENDENCIES, &[], true, None);
         plain = Some(given.clone());
         debugged = Some(if repo.profile()? == Profile::Production {
             given
@@ -886,7 +1031,7 @@ pub(super) fn actions(
                 COMPILE_DEPENDENCIES_UNOPTIMIZED,
                 &[UNOPTIMIZED],
                 false,
-                &anywhere,
+                None,
             )
         });
         // And once for each platform the module is packaged for, as a
@@ -902,7 +1047,7 @@ pub(super) fn actions(
         for Shipped { os, arch, programs } in shipped {
             if !programs.is_empty() {
                 let name = format!("{COMPILE_DEPENDENCIES}-{os}-{arch}");
-                let given = layer(&name, &[], false, &|action| made_for(action, os, arch));
+                let given = layer(&name, &[], false, Some((os.as_str(), arch.as_str())));
                 for_platform.push(given);
             }
         }
@@ -1522,8 +1667,16 @@ mod tests {
                 frontseat_plugin::Output::required(super::BUILT_IN_WORKSPACE)
             ]
         );
-        for layer in &apart[1..] {
-            assert_eq!(layer.inputs, [Input::output(super::BUILT_WITH)]);
+        // Each layer starts from the standard library compiled with its
+        // own flags, which belongs to no module.
+        for (layer, std) in apart[1..]
+            .iter()
+            .zip(["compile/std", "compile/std-unoptimized"])
+        {
+            assert_eq!(
+                layer.inputs,
+                [Input::output(super::BUILT_WITH), Input::output(std)]
+            );
             assert_eq!(
                 layer.outputs,
                 [frontseat_plugin::Output::required(super::BUILD_CACHE)]

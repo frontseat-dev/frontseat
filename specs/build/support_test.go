@@ -1489,13 +1489,18 @@ func (b *Build) started(label string) {
 	}
 }
 
-// covers are the projects the build planned actions of, sorted.
+// covers are the projects the build planned actions of, sorted: the
+// standard library a repository's modules share, labelled at the
+// repository, is of no project.
 func (b *Build) covers() []string {
 	b.scenario.Helper()
 	seen := map[string]bool{}
 	var projects []string
 	for _, event := range b.events(0) {
 		for _, planned := range event.GetPlanned().GetActions() {
+			if strings.HasPrefix(planned.GetName(), "compile/std") {
+				continue
+			}
 			project, _, _ := strings.Cut(strings.TrimPrefix(planned.GetLabel(), "//"), ":")
 			if !seen[project] {
 				seen[project] = true

@@ -64,16 +64,18 @@ func TestARunIsOneTraceOfWhatItDid(t *testing.T) {
 	// One module: its files are listed once, the plugin is asked to find
 	// it once, to plan it once from what its two evaluations left (the go
 	// command's listing of it for each platform) and, once each of its
-	// two checks has ended, what the check found; its two evaluations and
-	// six actions are each staged and run. The tool they name is
+	// two checks has ended, what the check found; its two evaluations,
+	// six actions and the standard library's two compiles are each
+	// staged and run. The tool they name is
 	// fetched once (what confines them is the worker's own); and mise is
 	// asked what it puts in their environment once for each environment
 	// they run in: that of the actions that run the go command, that of
 	// gofmt, which is told nothing of it, each evaluation's, which
 	// names its platform, that of what lists what the module is built
-	// with, which is told the order to list in, and that of what
-	// compiles it, which is told of no workspace.
-	if got, want := countSpans(spans), "BUILD build |, POST |, action ||||||||, environment ||||||, evaluate |, execute |, plan |, plugin ||||, snapshot |, stage ||||||||, tool |"; got != want {
+	// with, which is told the order to list in, that of what compiles
+	// it, which is told of no workspace, and that of what compiles the
+	// standard library, which is told only what its key holds.
+	if got, want := countSpans(spans), "BUILD build |, POST |, action ||||||||||, environment |||||||, evaluate |, execute |, plan |, plugin ||||, snapshot |, stage ||||||||||, tool |"; got != want {
 		t.Errorf("the run's spans are %s, want %s", got, want)
 	}
 	byID := map[string]sdktrace.ReadOnlySpan{}

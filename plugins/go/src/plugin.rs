@@ -189,6 +189,19 @@ impl Plugin for GoPlugin {
         let options = Options::read(repo, root)?;
         let nested = repo.nested(root, "go.mod", &[])?;
         let mut actions: Vec<Action> = locked.entries.iter().map(crate::actions::fetch).collect();
+        // The standard library, compiled once for every module of the
+        // repository built alike, for each platform the module's entity
+        // ships for: the build runs those a layer of it reads.
+        let shipped: Vec<(&str, &str)> = repo
+            .platforms()
+            .iter()
+            .filter_map(|platform| platform.split_once('/'))
+            .collect();
+        actions.extend(crate::actions::standard_library(
+            repo.profile()?,
+            options.tags,
+            &shipped,
+        ));
         // Evaluate each worker platform and each declared target platform once.
         let mut platforms: Vec<(&str, &str)> = WORKERS.to_vec();
         for platform in repo.platforms() {

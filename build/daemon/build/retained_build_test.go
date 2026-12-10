@@ -48,7 +48,7 @@ func TestRetainedBuildSharesGraphEvaluationAndPlan(t *testing.T) {
 	}
 	for round := range 2 {
 		got := retainedRun(t, c, &buildv1.CreateBuildRequest{})
-		if len(actions(t, c, got)) != 6 {
+		if len(actions(t, c, got)) != len(moduleActions("//hello")) {
 			t.Fatal("control did not plan module actions")
 		}
 		stats := sessionStats(t, c)
