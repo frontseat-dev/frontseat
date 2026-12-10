@@ -378,24 +378,17 @@ func TestTwoCommandsThatWouldStartDifferentDaemonsBothEndSoon(t *testing.T) {
 	}
 }
 
-// A daemon this command started that lost the directory to the daemon
-// another command started is no failure: the one that holds the
-// directory is looked at as any is, asked to stop where it is not the
-// one wanted, and another is started in its place. The control is
-// TestADaemonThatEndsAsItIsStartedIsSaidAtOnceWithWhatItPrinted, where
-// none holds the directory and the daemon's end is the command's.
-func TestADaemonThatLostTheDirectoryToAnotherIsNoFailure(t *testing.T) {
-	s, _ := settled(t)
-	real := spawn
+// losesTo is a spawn whose first daemon loses the directory to another
+// command's daemon, of another program, which real starts and which
+// takes the directory first: the first is refused it, and is said to
+// have ended in failure when ended, given the directory's state, says.
+// Every later daemon is real's.
+func losesTo(real func(life.Options) (*begun, error), ended func(state string) <-chan struct{}) func(life.Options) (*begun, error) {
 	var once atomic.Bool
-	lost := make(chan struct{})
-	close(lost)
-	spawn = func(o life.Options) (*begun, error) {
+	return func(o life.Options) (*begun, error) {
 		if !once.CompareAndSwap(false, true) {
 			return real(o)
 		}
-		// Another command's daemon, of another program, takes the
-		// directory first; this command's is refused it, and ends.
 		rival := o
 		rival.Version = "another"
 		if _, err := real(rival); err != nil {
@@ -404,11 +397,46 @@ func TestADaemonThatLostTheDirectoryToAnotherIsNoFailure(t *testing.T) {
 		for !life.Held(o.State) {
 			time.Sleep(time.Millisecond)
 		}
-		return &begun{ended: lost, failed: func() bool { return true }, printed: func() string { return "another build daemon serves the directory" }}, nil
+		return &begun{ended: ended(o.State), failed: func() bool { return true }, printed: func() string { return "another build daemon serves the directory" }}, nil
 	}
-	found, err := BuildDaemon(t.Context(), t.TempDir(), false)
-	if err != nil || found.Address == "" || s.count() != 2 {
-		t.Errorf("after its daemon lost the directory to another: %+v, %v, after %d daemons; want that one replaced by its own, and no failure", found, err, s.count())
+}
+
+// A daemon this command started that lost the directory to the daemon
+// another command started is no failure: the one that holds the
+// directory is looked at as any is, asked to stop where it is not the
+// one wanted, and another is started in its place; and so where this
+// command's daemon is found ended only once the other, asked to stop,
+// has let go of the directory too, which two commands that would start
+// different daemons at once meet
+// (TestTwoCommandsThatWouldStartDifferentDaemonsBothEndSoon). The
+// control is TestADaemonThatEndsAsItIsStartedIsSaidAtOnceWithWhatItPrinted,
+// where none holds the directory and the daemon's end is the command's.
+func TestADaemonThatLostTheDirectoryToAnotherIsNoFailure(t *testing.T) {
+	for name, ended := range map[string]func(state string) <-chan struct{}{
+		"at once": func(string) <-chan struct{} {
+			lost := make(chan struct{})
+			close(lost)
+			return lost
+		},
+		"once the other has let go of the directory": func(state string) <-chan struct{} {
+			lost := make(chan struct{})
+			go func() {
+				for life.Held(state) {
+					time.Sleep(time.Millisecond)
+				}
+				close(lost)
+			}()
+			return lost
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, _ := settled(t)
+			spawn = losesTo(spawn, ended)
+			found, err := BuildDaemon(t.Context(), t.TempDir(), false)
+			if err != nil || found.Address == "" || s.count() != 2 {
+				t.Errorf("after its daemon lost the directory to another, said to have ended %s: %+v, %v, after %d daemons; want its own started, and no failure", name, found, err, s.count())
+			}
+		})
 	}
 }
 

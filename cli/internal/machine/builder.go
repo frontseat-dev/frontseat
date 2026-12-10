@@ -131,6 +131,10 @@ func BuildDaemon(ctx context.Context, directory string, inside bool) (Builder, e
 		// and asked the daemon it asked to stop, by what it said of itself.
 		child *begun
 		asked life.Info
+		// rival is whether another daemon than the one wanted held the
+		// directory while child was there to take it: child may have
+		// lost it to that one, which may have ended since.
+		rival bool
 	)
 	for {
 		// Whether the child has ended is asked before who holds the
@@ -154,6 +158,7 @@ func BuildDaemon(ctx context.Context, directory string, inside bool) (Builder, e
 				return Builder{Address: said.Address, Token: said.Token, Log: filepath.Join(state, logFile)}, nil
 			}
 		case held:
+			rival = rival || child != nil
 			switch ask(waited, http.MethodPost, said, life.StopPath) {
 			case http.StatusNoContent:
 				asked = said
@@ -164,10 +169,12 @@ func BuildDaemon(ctx context.Context, directory string, inside bool) (Builder, e
 			return Builder{}, err
 		case child != nil && !over:
 			// Started, and not yet holding the directory.
-		case child != nil && !child.failed():
+		case child != nil && (!child.failed() || rival):
 			// It served, and ended as another command asked it to before
-			// this one found it serving: no failure, and looked at again.
-			child = nil
+			// this one found it serving, or it lost the directory to
+			// another daemon, which has let go of it since: no failure,
+			// and looked at again.
+			child, rival = nil, false
 		case child != nil:
 			return Builder{}, fmt.Errorf("the build daemon ended as it was started: %s (all it said is in %s)", child.printed(), filepath.Join(state, logFile))
 		default:
