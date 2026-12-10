@@ -39,6 +39,15 @@ type stoppingSandboxes struct {
 	// refuses names the call that fails once a start was stopped again
 	// (Start or WaitStopped), where it names one.
 	refuses string
+	// startLost, where it is set, has each start after the first begun
+	// and its answer lost: the gateway starts the sandbox, and says the
+	// call failed.
+	startLost bool
+	// held, where it is not nil, holds a look asked on a context that
+	// carries observing: it says what it found on it, then waits for it
+	// to be closed.
+	held chan client.SandboxPhase
+	let  chan struct{}
 
 	mu      sync.Mutex
 	starts  int
@@ -73,8 +82,14 @@ func (s *stoppingSandboxes) Start(ctx context.Context, workspace, name string) (
 	defer s.mu.Unlock()
 	s.starts++
 	s.looks, s.stopped = 0, s.starts <= s.failing
+	if err == nil && s.startLost && s.starts > 1 {
+		return nil, errors.New("the test's gateway lost what Start answered")
+	}
 	return started, err
 }
+
+// observing marks the context of a look the test holds.
+type observing struct{}
 
 func (s *stoppingSandboxes) Stop(ctx context.Context, workspace, name string) (*client.Sandbox, error) {
 	s.mu.Lock()
@@ -109,6 +124,12 @@ func (s *stoppingSandboxes) Get(ctx context.Context, workspace, name string) (*c
 		held.Status.Phase = client.SandboxStarting
 	case s.stopped:
 		held.Status = s.failed
+	}
+	if s.held != nil && ctx.Value(observing{}) != nil {
+		s.held <- held.Status.Phase
+		s.mu.Unlock()
+		<-s.let
+		s.mu.Lock()
 	}
 	return held, nil
 }
@@ -255,7 +276,8 @@ func TestAResumeIsAnsweredBeforeItsSandboxIsStoppedAndStartedAgain(t *testing.T)
 
 // A sandbox stopped again as it was resumed, which the gateway then
 // would not see stopped or start, has failed, saying why: it is never
-// left paused, as if it had been asked to pause. The control is
+// left paused, as if it had been asked to pause. Once the gateway runs
+// it, it runs. The control is
 // TestASandboxTheGatewayStoppedAsItResumedItIsResumed, where both are
 // answered and it runs.
 func TestAResumeThatCouldNotStartASandboxAgainHasFailed(t *testing.T) {
@@ -269,6 +291,68 @@ func TestAResumeThatCouldNotStartASandboxAgainHasFailed(t *testing.T) {
 			if now.State != driver.Failed || !strings.Contains(now.Message, "refused "+call) {
 				t.Errorf("its %s refused, it is %v (%q), want it failed saying so", call, now.State, now.Message)
 			}
+			// Brought to run all the same, it runs.
+			if _, err := held.Sandboxes().Start(t.Context(), d.config.Workspace, named("sbx-resumed")); err != nil {
+				t.Fatal(err)
+			}
+			if now := settledAs(t, d, "sbx-resumed"); now.State != driver.Running {
+				t.Errorf("its %s refused and the gateway running it then, it is %v (%q), want it running", call, now.State, now.Message)
+			}
 		})
+	}
+}
+
+// A sandbox started again as it was resumed, whose start the gateway
+// began though its answer was lost, is followed to where the gateway
+// brings it: it runs, and is not failed by the lost answer.
+func TestAResumeWhoseStartWasAnsweredOtherwiseIsFollowedToWhereItRuns(t *testing.T) {
+	held := fake.NewClient()
+	sandboxes := &stoppingSandboxes{SandboxInterface: held.Sandboxes(), failing: 1, failed: exitedAsStarted, startLost: true}
+	d := overStopping(t, sandboxes, held)
+	pausedThenResumed(t, d)
+	if now := settledAs(t, d, "sbx-resumed"); now.State != driver.Running || sandboxes.started() != 2 {
+		t.Errorf("its second start's answer lost, it is %v (%q), started %d times; want it running, started twice", now.State, now.Message, sandboxes.started())
+	}
+}
+
+// What is said of a sandbox being resumed is of one moment: a look at
+// the gateway that found it failed while it was being started again,
+// answered after it was, says it runs, not that it failed.
+func TestWhatIsSaidOfASandboxBeingResumedIsOfOneMoment(t *testing.T) {
+	held := fake.NewClient()
+	sandboxes := &stoppingSandboxes{SandboxInterface: held.Sandboxes(), failing: 1, failed: exitedAsStarted, slow: make(chan struct{})}
+	d := overStopping(t, sandboxes, held)
+	pausedThenResumed(t, d)
+	// Its stopping again is held; a look then finds it failed, and is
+	// held too.
+	sandboxes.mu.Lock()
+	sandboxes.held, sandboxes.let = make(chan client.SandboxPhase), make(chan struct{})
+	sandboxes.mu.Unlock()
+	type seen struct {
+		now driver.Sandbox
+		err error
+	}
+	looked := make(chan seen, 1)
+	go func() {
+		now, err := d.Observe(context.WithValue(t.Context(), observing{}, true), "sbx-resumed")
+		looked <- seen{now, err}
+	}()
+	for phase := <-sandboxes.held; phase != client.SandboxError; phase = <-sandboxes.held {
+		// Not yet found failed: looked at again.
+		sandboxes.let <- struct{}{}
+	}
+	// It is started again and runs, while what the look found is held.
+	sandboxes.mu.Lock()
+	sandboxes.held = nil
+	sandboxes.mu.Unlock()
+	close(sandboxes.slow)
+	for deadline := time.Now().Add(10 * time.Second); d.underWay("sbx-resumed"); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("it is still being resumed")
+		}
+	}
+	close(sandboxes.let)
+	if got := <-looked; got.err != nil || got.now.State != driver.Running {
+		t.Errorf("looked at as it was started again, it is said %v (%q, %v), want it running", got.now.State, got.now.Message, got.err)
 	}
 }
