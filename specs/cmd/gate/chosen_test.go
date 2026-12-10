@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/frontseat-dev/frontseat/testsupport/testfiles"
+	"github.com/frontseat-dev/frontseat/testsupport/testmodule"
 )
 
 // specs is a repository of one package of specs, in git, and a gate over
@@ -458,5 +459,48 @@ func TestASpecRunNoTimesIsNeverRecorded(t *testing.T) {
 		t.Error("a spec that passed no times, asked to run no times, was taken to have passed")
 	}
 	s.flags = []string{"-count=1", "-race"}
+	s.wants(s.round(), "TestOne", "TestTwo", "TestWhole")
+}
+
+// The wasm modules are keyed as the tests read them: through a link
+// given as their directory, and through a link beneath it, wherever each
+// leads. The control: the same modules again run nothing.
+func TestTheModulesAreKeyedThroughTheLinksTheTestsReadThemBy(t *testing.T) {
+	s := newSpecs(t)
+	layout := func(example string) string {
+		dir := t.TempDir()
+		testfiles.Write(t, filepath.Join(dir, "plugins/go", testmodule.Released, "go.wasm"), "go")
+		testfiles.Write(t, filepath.Join(dir, "sdk/plugin", testmodule.Released, "examples/evaluating.wasm"), example)
+		return dir
+	}
+	link := filepath.Join(t.TempDir(), "modules")
+	point := func(at string) {
+		t.Helper()
+		os.Remove(link)
+		if err := os.Symlink(at, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	point(layout("one"))
+	s.told = append(s.told, testmodule.Artifacts+"="+link)
+	s.wants(s.round(), "TestOne", "TestTwo", "TestWhole")
+	s.wants(s.round())
+	point(layout("two"))
+	s.wants(s.round(), "TestOne", "TestTwo", "TestWhole")
+	// A directory beneath, linked elsewhere.
+	beneath := layout("two")
+	examples := filepath.Join(beneath, "sdk/plugin", testmodule.Released, "examples")
+	elsewhere := t.TempDir()
+	testfiles.Write(t, filepath.Join(elsewhere, "evaluating.wasm"), "two")
+	if err := os.RemoveAll(examples); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, examples); err != nil {
+		t.Fatal(err)
+	}
+	point(beneath)
+	s.wants(s.round(), "TestOne", "TestTwo", "TestWhole")
+	s.wants(s.round())
+	testfiles.Write(t, filepath.Join(elsewhere, "evaluating.wasm"), "three")
 	s.wants(s.round(), "TestOne", "TestTwo", "TestWhole")
 }

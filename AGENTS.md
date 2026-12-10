@@ -101,10 +101,10 @@ the change that fixes it.
   spec (`specs/build`) only where its key has no recorded pass (`gate
   chosen`, `specs/cmd/gate/chosen.go`). The key is of content: the test
   program, which the gate builds once and runs itself, as built, reading
-  what it says as `go tool test2json` does; every wasm
-  module the tests are given; the stack, by its container, when that was
-  made and last started, and its image, so that a stack made anew or
-  started again runs every spec, and the confiner installed for its
+  what it says as `go tool test2json` does; every wasm module the tests
+  are given, read as they read it, through any link; the stack, by its
+  container, when that was made and last started, and its image, so
+  that a stack made anew or started again runs every spec, and the confiner installed for its
   workers; what go test is told; every
   value of the environment the specs are given, which is only what the
   gate allows of its own (`allowed`: what finds and runs their tools,
@@ -150,6 +150,7 @@ the change that fixes it.
   `TestAFixtureThatIsALinkToADirectoryIsNotTheDirectory`,
   `TestNothingIsRecordedWhereWhatTheSpecsReadChangedWhileTheyRan`,
   `TestASpecRunNoTimesIsNeverRecorded`,
+  `TestTheModulesAreKeyedThroughTheLinksTheTestsReadThemBy`,
   `TestWhatGoTestIsToldIsSplitBetweenTheBuildAndTheProgram`,
   `TestWhatATestReachesIsReadThroughWhatItCalls`,
   `TestOnlyWhatTheGateKeysReadsTheRepositoryBesideASpec` and its control
