@@ -8,6 +8,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/frontseat-dev/frontseat/build/engine/pattern"
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 )
 
@@ -301,14 +302,36 @@ func Reported(action *pluginv1.Action, output string) bool {
 	return ExportAt(action, output).GetReported() != nil
 }
 
+// GivenToPlan is whether a file an evaluation's tool left beneath the
+// directory it fills for its Plan, by its path relative to that
+// directory, is given to the Plan: whether its patterns select it
+// (Evaluate.files).
+func GivenToPlan(action *pluginv1.Action, file string) bool {
+	return pattern.Select(action.GetEvaluate().GetFiles(), file)
+}
+
 // checkEvaluationDirectory holds the directory an evaluation's tool
 // fills for its Plan (Evaluate.directory): a plain directory beneath its
 // project, not in its home, and neither where its result or an output
-// is, nor beneath or above either.
+// is, nor beneath or above either; and the patterns of the files of it
+// Plan is given (Evaluate.files), there exactly where it is, each a
+// pattern of files beneath it.
 func checkEvaluationDirectory(what string, action *pluginv1.Action) error {
 	directory := action.GetEvaluate().GetDirectory()
+	files := action.GetEvaluate().GetFiles()
 	if directory == "" {
+		if len(files) > 0 {
+			return fmt.Errorf("%s selects files of a directory for its Plan, and fills none", what)
+		}
 		return nil
+	}
+	if len(files) == 0 {
+		return fmt.Errorf("%s fills %q for its Plan, and says no pattern of the files it gives it", what, directory)
+	}
+	for _, each := range files {
+		if !pattern.Valid(each) {
+			return fmt.Errorf("%s gives its Plan the files of %q that %q selects, which is no pattern of files beneath it", what, directory, each)
+		}
 	}
 	if strings.HasPrefix(directory, "~/") || strings.HasSuffix(directory, "/") || !plainOutput(directory) {
 		return fmt.Errorf("%s fills %q for its Plan, which is not a plain directory beneath the project", what, directory)

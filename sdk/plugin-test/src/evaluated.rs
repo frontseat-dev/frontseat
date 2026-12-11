@@ -140,11 +140,15 @@ impl Written {
     }
 
     /// Runs an action's command where it runs, at the root, its program
-    /// started as `starting` says.
+    /// started as `starting` says: the directory of each output beneath
+    /// its project made first, as a worker makes it, and each file it is
+    /// told (`Action.files`) written where it is told it, beneath the
+    /// command's directory.
     ///
     /// # Panics
     ///
-    /// Where the action has no command, or it cannot be started.
+    /// Where the action has no command, it cannot be started, or it is
+    /// told a file in its home, which this does not stage.
     #[must_use]
     pub fn run(
         &self,
@@ -157,6 +161,28 @@ impl Written {
         let mut run = (self.starting)(&self.kept, program);
         let at = self.root.join(&project.root).join(&command.directory);
         std::fs::create_dir_all(&at).unwrap();
+        for output in action.outputs.iter().filter(|o| !o.path.starts_with("~/")) {
+            let place = self.root.join(&project.root).join(&output.path);
+            if let Some(parent) = place.parent() {
+                std::fs::create_dir_all(parent).unwrap();
+            }
+        }
+        for file in &action.files {
+            assert!(
+                !file.path.starts_with("~/"),
+                "{} is told {}, in its home, which a test does not stage",
+                action.name,
+                file.path
+            );
+            let place = at.join(&file.path);
+            std::fs::create_dir_all(place.parent().unwrap()).unwrap();
+            std::fs::write(&place, &file.content).unwrap();
+            #[cfg(unix)]
+            if file.executable {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&place, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        }
         run.args(arguments)
             .envs(&command.environment)
             .envs(with.iter().copied())
@@ -272,7 +298,14 @@ impl Written {
                 // each file by its path relative to the project, sorted.
                 if !directory.is_empty() {
                     let project_root = self.root.join(&project.root);
-                    for (path, content) in filled(&project_root, directory) {
+                    let selecting: Vec<&str> = action
+                        .as_evaluation()
+                        .unwrap()
+                        .files
+                        .iter()
+                        .map(String::as_str)
+                        .collect();
+                    for (path, content) in filled(&project_root, directory, &selecting) {
                         evaluations.push(Evaluation {
                             root: root.into(),
                             action: action.name.clone(),
@@ -304,11 +337,16 @@ impl Written {
     }
 }
 
-/// Each file beneath `directory` of the project at `project_root`, by its
-/// path relative to the project, sorted, as the host hands what an
-/// evaluation's tool filled for its Plan (`Evaluate.directory`): none
-/// where it filled nothing, and no link.
-fn filled(project_root: &std::path::Path, directory: &str) -> Vec<(String, Vec<u8>)> {
+/// Each file beneath `directory` of the project at `project_root` that
+/// `selecting` selects, by its path relative to the directory, given by
+/// its path relative to the project, sorted, as the host hands what an
+/// evaluation's tool filled for its Plan (`Evaluate.directory`,
+/// `Evaluate.files`): none where it filled nothing, and no link.
+fn filled(
+    project_root: &std::path::Path,
+    directory: &str,
+    selecting: &[&str],
+) -> Vec<(String, Vec<u8>)> {
     let mut out = Vec::new();
     let mut pending = vec![directory.to_string()];
     while let Some(at) = pending.pop() {
@@ -320,7 +358,10 @@ fn filled(project_root: &std::path::Path, directory: &str) -> Vec<(String, Vec<u
             match entry.file_type() {
                 Ok(kind) if kind.is_dir() => pending.push(name),
                 Ok(kind) if kind.is_file() => {
-                    out.push((name.clone(), std::fs::read(entry.path()).unwrap()));
+                    let within = &name[directory.len() + 1..];
+                    if crate::glob::select(selecting, within) {
+                        out.push((name.clone(), std::fs::read(entry.path()).unwrap()));
+                    }
                 }
                 _ => {}
             }

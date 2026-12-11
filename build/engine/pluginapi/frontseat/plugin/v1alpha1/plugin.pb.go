@@ -3244,11 +3244,19 @@ type Evaluate struct {
 	// command runs, as a result's file is, so only this run's files are
 	// read; it is none of the evaluation's outputs, nor where the result or
 	// an output is, nor above either; and nothing but Plan reads it. Each
-	// file the command left beneath it, reached through no link, is given
-	// to Plan whole, by its path (EvaluationResult.path), within the same
-	// 16 MiB as the result: one that leaves more fails, as one whose
-	// result is more does. A tool that left nothing there leaves no file.
-	Directory     string `protobuf:"bytes,3,opt,name=directory,proto3" json:"directory,omitempty"`
+	// file the command left beneath it that files selects, reached through
+	// no link, is given to Plan whole, by its path (EvaluationResult.path),
+	// within the same 16 MiB as the result: one that leaves more fails, as
+	// one whose result is more does. A tool that left nothing there leaves
+	// no file.
+	Directory string `protobuf:"bytes,3,opt,name=directory,proto3" json:"directory,omitempty"`
+	// Files are the patterns, relative to directory and in the pattern
+	// language host.proto says, of the files beneath it given to Plan: a
+	// pattern after "!" excludes what it matches, and the last to match
+	// decides. Whatever else the tool left there, as the records of when
+	// it wrote what it keeps, is neither given nor counted. Required where
+	// directory is set, and refused where it is not.
+	Files         []string `protobuf:"bytes,4,rep,name=files,proto3" json:"files,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3302,6 +3310,13 @@ func (x *Evaluate) GetDirectory() string {
 		return x.Directory
 	}
 	return ""
+}
+
+func (x *Evaluate) GetFiles() []string {
+	if x != nil {
+		return x.Files
+	}
+	return nil
 }
 
 // Coverage is a project an evaluation covers, and the file it leaves for
@@ -5734,11 +5749,12 @@ const file_frontseat_plugin_v1alpha1_plugin_proto_rawDesc = "" +
 	"\aProgram\"\t\n" +
 	"\aPackage\"+\n" +
 	"\aPublish\x12 \n" +
-	"\venvironment\x18\x01 \x03(\tR\venvironment\"\xa6\x01\n" +
+	"\venvironment\x18\x01 \x03(\tR\venvironment\"\xbc\x01\n" +
 	"\bEvaluate\x12;\n" +
 	"\x06covers\x18\x01 \x03(\v2#.frontseat.plugin.v1alpha1.CoverageR\x06covers\x12?\n" +
 	"\x06result\x18\x02 \x01(\v2'.frontseat.plugin.v1alpha1.ResultSourceR\x06result\x12\x1c\n" +
-	"\tdirectory\x18\x03 \x01(\tR\tdirectory\"6\n" +
+	"\tdirectory\x18\x03 \x01(\tR\tdirectory\x12\x14\n" +
+	"\x05files\x18\x04 \x03(\tR\x05files\"6\n" +
 	"\bCoverage\x12\x12\n" +
 	"\x04root\x18\x01 \x01(\tR\x04root\x12\x16\n" +
 	"\x06output\x18\x02 \x01(\tR\x06output\"s\n" +
