@@ -12,6 +12,7 @@ import (
 	"github.com/frontseat-dev/frontseat/sdk/go"
 	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
 	"github.com/frontseat-dev/frontseat/testsupport/testforge"
+	"github.com/frontseat-dev/frontseat/testsupport/testtelemetry"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 )
@@ -19,7 +20,9 @@ import (
 // A command's caller gives the API a trace context. The daemon's asynchronous
 // run retains it after CreateBuild returns, and exports action output and metric
 // exemplars associated with that same trace. The collector receives real OTLP;
-// the build goes through the API and the real grid.
+// the build goes through the API and the real grid. Each is read once the
+// run has ended, and waited for no longer: the daemon sent them before it
+// said so.
 // Observability / keeps a command's run, action logs and metric exemplars in one trace.
 func TestKeepsACommandSRunActionLogsAndMetricExemplarsInOneTrace(t *testing.T) {
 	t.Parallel()
@@ -48,7 +51,7 @@ func TestKeepsACommandSRunActionLogsAndMetricExemplarsInOneTrace(t *testing.T) {
 	command.End()
 	// Control: our parent reached this collector, so a missing daemon
 	// span cannot pass as a successful export test.
-	spec.Eventually(func() bool {
+	spec.Expect(func() bool {
 		for _, r := range collector.Snapshot().Traces {
 			for _, scope := range r.ScopeSpans {
 				for _, span := range scope.Spans {
@@ -59,8 +62,8 @@ func TestKeepsACommandSRunActionLogsAndMetricExemplarsInOneTrace(t *testing.T) {
 			}
 		}
 		return false
-	}, 5*time.Second).Should(BeTrue())
-	spec.Eventually(func() bool {
+	}()).To(BeTrue())
+	spec.Expect(func() bool {
 		for _, r := range collector.Snapshot().Traces {
 			for _, scope := range r.ScopeSpans {
 				for _, span := range scope.Spans {
@@ -71,8 +74,8 @@ func TestKeepsACommandSRunActionLogsAndMetricExemplarsInOneTrace(t *testing.T) {
 			}
 		}
 		return false
-	}, 5*time.Second).Should(BeTrue(), "the daemon's run must continue the caller's trace")
-	spec.Eventually(func() bool {
+	}()).To(BeTrue(), "the daemon's run must continue the caller's trace")
+	spec.Expect(func() bool {
 		for _, r := range collector.Snapshot().Logs {
 			for _, scope := range r.ScopeLogs {
 				for _, entry := range scope.LogRecords {
@@ -89,8 +92,8 @@ func TestKeepsACommandSRunActionLogsAndMetricExemplarsInOneTrace(t *testing.T) {
 			}
 		}
 		return false
-	}, 5*time.Second).Should(BeTrue(), "action output must be correlated with its trace and span")
-	spec.Eventually(func() bool {
+	}()).To(BeTrue(), "action output must be correlated with its trace and span")
+	spec.Expect(func() bool {
 		for _, r := range collector.Snapshot().Metrics {
 			for _, scope := range r.ScopeMetrics {
 				for _, metric := range scope.Metrics {
@@ -108,7 +111,7 @@ func TestKeepsACommandSRunActionLogsAndMetricExemplarsInOneTrace(t *testing.T) {
 			}
 		}
 		return false
-	}, 5*time.Second).Should(BeTrue(), "measurements must link back to the command through exemplars")
+	}()).To(BeTrue(), "measurements must link back to the command through exemplars")
 }
 
 // Observability / links newly executed actions to this command's cached dependencies.
@@ -157,4 +160,23 @@ func TestKeepsSkippedActionsLinkedToTheDependenciesThatFailed(t *testing.T) {
 	spans := spec.actionSpans(collector, refused)
 	spec.Expect(spanAttribute(spans["//lab/tool:go.compile"], "cicd.pipeline.task.run.result")).To(Equal("skip"))
 	spec.expectTraceDependencies(refused, spans)
+}
+
+// Observability / finds no span of a run where its daemon never sent one.
+// The control of reading a run's spans once it has ended: a collector
+// the daemon was not told of holds none, and the one it was told of
+// holds them.
+func TestFindsNoSpanOfARunWhereItsDaemonNeverSentOne(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	told := spec.observeBuilds()
+	elsewhere := testtelemetry.Start(spec.TB)
+	run := spec.workspaceOf("tool").build(of("//lab/tool:go.compile"))
+	spec.Expect(run.outcome()).To(Equal("SUCCESS"))
+
+	_, err := runTrace(elsewhere, run)
+	spec.Expect(err).To(HaveOccurred(), "spans that never came must not be found")
+	_, err = runTrace(told, run)
+	spec.Expect(err).NotTo(HaveOccurred())
 }
