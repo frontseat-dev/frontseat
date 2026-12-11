@@ -169,7 +169,7 @@ const StopPath = "/frontseat.daemon/stop"
 // it until it is released.
 type Taken struct {
 	state string
-	lock  *os.File
+	lock  *lockfile.Lock
 }
 
 // Take takes a state directory for a daemon, making it, and refuses
@@ -259,7 +259,7 @@ func (t *Taken) Keep(ctx context.Context, l Life) error {
 
 // taken takes a state directory's lock for a daemon, and says whether
 // another holds it; held, no lock is returned.
-func taken(state string) (lock *os.File, held bool, err error) {
+func taken(state string) (lock *lockfile.Lock, held bool, err error) {
 	lock, held, err = lockfile.Try(filepath.Join(state, lockFile))
 	if err != nil {
 		return nil, false, fmt.Errorf("the build daemon's state: %w", err)
