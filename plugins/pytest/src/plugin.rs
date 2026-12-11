@@ -395,6 +395,7 @@ mod tests {
             sha256: "0".repeat(64),
             size: content.len() as u64,
             content,
+            path: String::new(),
         }
     }
 

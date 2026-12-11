@@ -2138,7 +2138,27 @@ type Action struct {
 	// passes) or the repository declares (an option its entity sets), or
 	// its files are the ones the tool's own report names. Only a build and
 	// a package export. Each is named once in its project.
-	Exports       []*Export `protobuf:"bytes,17,rep,name=exports,proto3" json:"exports,omitempty"`
+	Exports []*Export `protobuf:"bytes,17,rep,name=exports,proto3" json:"exports,omitempty"`
+	// Files are written where the action runs before it runs, each by its
+	// path relative to the action's directory (its project's, for a
+	// project's action) or in its home ("~/..."), beneath it and never
+	// above: what the plugin computed for its tool to read, as the import
+	// configuration a compiler is given for one package, or what a shared
+	// fetch is told of the lock entry it fetches. They are part of what
+	// the action is, as its command is: another file, or another byte of
+	// one, is another action, and an observed action is kept by what of
+	// them its tool read, as by any file it is given.
+	//
+	// Only a build, a package, a check that has no fix and a shared fetch
+	// are given files; any other that is, and a check with a fix, which
+	// runs where the checkout is and not where its files are written, is
+	// refused. A file is never written where a file the action is given
+	// is, or where another file of its own or one Arrange writes for it
+	// is, and none names what the host fills of a version: each is
+	// refused. Builds that plugins declare as one action (above) are given
+	// what files either is, and are refused, naming both, where each is
+	// given one path otherwise.
+	Files         []*File `protobuf:"bytes,19,rep,name=files,proto3" json:"files,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2322,6 +2342,13 @@ func (x *Action) GetRefusal() *status.Status {
 func (x *Action) GetExports() []*Export {
 	if x != nil {
 		return x.Exports
+	}
+	return nil
+}
+
+func (x *Action) GetFiles() []*File {
+	if x != nil {
+		return x.Files
 	}
 	return nil
 }
@@ -2791,16 +2818,14 @@ func (*Fetch) Descriptor() ([]byte, []int) {
 // label is the repository's, not the project's. Two projects that
 // declare a shared fetch of one name differently are refused, naming
 // both.
+//
+// Its files (Action.files) are what it is told of the lock entry it
+// fetches, or writes beside what it downloads. A shared fetch of
+// something its lock holds whole, as an apk lock holds a signing key,
+// has files and outputs and neither a command nor downloads: it reaches
+// nothing, and its files, in its home, are what it leaves.
 type SharedFetch struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Files are written into the action's directory before it runs, by
-	// path relative to it, or into its home ("~/..."): what it is told of
-	// the lock entry it fetches, or writes beside what it downloads. They
-	// are part of what the action is. A shared fetch of something its lock
-	// holds whole, as an apk lock holds a signing key, has files and
-	// outputs and neither a command nor downloads: it reaches nothing, and
-	// its files are what it leaves.
-	Files []*File `protobuf:"bytes,1,rep,name=files,proto3" json:"files,omitempty"`
 	// Downloads are what it brings from outside without running a tool:
 	// each a URL and what the lock holds of what it serves. Where the lock
 	// holds the sha256 of the whole of it, the host fetches it through the
@@ -2846,13 +2871,6 @@ func (x *SharedFetch) ProtoReflect() protoreflect.Message {
 // Deprecated: Use SharedFetch.ProtoReflect.Descriptor instead.
 func (*SharedFetch) Descriptor() ([]byte, []int) {
 	return file_frontseat_plugin_v1alpha1_plugin_proto_rawDescGZIP(), []int{33}
-}
-
-func (x *SharedFetch) GetFiles() []*File {
-	if x != nil {
-		return x.Files
-	}
-	return nil
 }
 
 func (x *SharedFetch) GetDownloads() []*Download {
@@ -3217,7 +3235,20 @@ type Evaluate struct {
 	// leaves, or its standard output (ResultSource). It is required. A file
 	// named here is none of the evaluation's outputs, which are the files
 	// it leaves for the projects it covers, and nothing but Plan reads it.
-	Result        *ResultSource `protobuf:"bytes,2,opt,name=result,proto3" json:"result,omitempty"`
+	Result *ResultSource `protobuf:"bytes,2,opt,name=result,proto3" json:"result,omitempty"`
+	// Directory is a directory, relative to the project and written
+	// plainly, never in its home ("~/"), that its tool fills with files
+	// of its own making for its project's Plan to read beside the result:
+	// what the go command writes into a cache it is told is there, as the
+	// test main it generates for each package. It is cleared before the
+	// command runs, as a result's file is, so only this run's files are
+	// read; it is none of the evaluation's outputs, nor where the result or
+	// an output is, nor above either; and nothing but Plan reads it. Each
+	// file the command left beneath it, reached through no link, is given
+	// to Plan whole, by its path (EvaluationResult.path), within the same
+	// 16 MiB as the result: one that leaves more fails, as one whose
+	// result is more does. A tool that left nothing there leaves no file.
+	Directory     string `protobuf:"bytes,3,opt,name=directory,proto3" json:"directory,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3264,6 +3295,13 @@ func (x *Evaluate) GetResult() *ResultSource {
 		return x.Result
 	}
 	return nil
+}
+
+func (x *Evaluate) GetDirectory() string {
+	if x != nil {
+		return x.Directory
+	}
+	return ""
 }
 
 // Coverage is a project an evaluation covers, and the file it leaves for
@@ -4026,7 +4064,8 @@ type PlanRequest struct {
 	// Analyze found, that an evaluation covers.
 	Root string `protobuf:"bytes,2,opt,name=root,proto3" json:"root,omitempty"`
 	// Evaluations are the files the evaluations that cover the project left
-	// for it, sorted by each evaluation's label.
+	// for it, sorted by each evaluation's label, each evaluation's result
+	// first and then the files of its directory (Evaluate.directory).
 	Evaluations   []*EvaluationResult `protobuf:"bytes,3,rep,name=evaluations,proto3" json:"evaluations,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4083,8 +4122,8 @@ func (x *PlanRequest) GetEvaluations() []*EvaluationResult {
 	return nil
 }
 
-// EvaluationResult is the file an evaluation left for the project, whole,
-// with its digest.
+// EvaluationResult is a file an evaluation left for the project, whole,
+// with its digest: its result, or a file of its directory.
 type EvaluationResult struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Root is the directory of the project that declares the evaluation,
@@ -4101,7 +4140,12 @@ type EvaluationResult struct {
 	Size uint64 `protobuf:"varint,4,opt,name=size,proto3" json:"size,omitempty"`
 	// Content is the file, whole. The files of one request hold at most
 	// 16 MiB (16777216 bytes) in all.
-	Content       []byte `protobuf:"bytes,5,opt,name=content,proto3" json:"content,omitempty"`
+	Content []byte `protobuf:"bytes,5,opt,name=content,proto3" json:"content,omitempty"`
+	// Path is empty for the evaluation's result, and otherwise the path,
+	// relative to the project that declares the evaluation, of a file its
+	// tool left beneath its directory (Evaluate.directory). An
+	// evaluation's files follow its result, sorted by path.
+	Path          string `protobuf:"bytes,6,opt,name=path,proto3" json:"path,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4169,6 +4213,13 @@ func (x *EvaluationResult) GetContent() []byte {
 		return x.Content
 	}
 	return nil
+}
+
+func (x *EvaluationResult) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
 }
 
 // PlanResponse is what a project's evaluations say of it, added to what
@@ -5169,9 +5220,9 @@ func (x *InputSet) GetAcceptsGenerated() bool {
 // File is a file with its content.
 type File struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Path is where it is: relative to the repository, or, among a shared
-	// action's files, relative to the action's directory or in its home
-	// ("~/..."). A file an
+	// Path is where it is: relative to the repository, or, among an
+	// action's own files (Action.files), relative to the action's
+	// directory or in its home ("~/..."). A file an
 	// Arrange writes is beneath its project, or directly in a directory
 	// above it where the tool reads it for the whole workspace (a
 	// workspace manifest narrowed to the projects present, in place of
@@ -5638,7 +5689,7 @@ const file_frontseat_plugin_v1alpha1_plugin_proto_rawDesc = "" +
 	"\aoutside\x18\x04 \x01(\bR\aoutside\"0\n" +
 	"\x06Origin\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
-	"\x04line\x18\x02 \x01(\x05R\x04line\"\xfa\a\n" +
+	"\x04line\x18\x02 \x01(\x05R\x04line\"\xb1\b\n" +
 	"\x06Action\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12<\n" +
 	"\acommand\x18\x02 \x01(\v2\".frontseat.plugin.v1alpha1.CommandR\acommand\x128\n" +
@@ -5658,7 +5709,8 @@ const file_frontseat_plugin_v1alpha1_plugin_proto_rawDesc = "" +
 	"\bevaluate\x18\x0f \x01(\v2#.frontseat.plugin.v1alpha1.EvaluateH\x00R\bevaluate\x12K\n" +
 	"\fshared_build\x18\x12 \x01(\v2&.frontseat.plugin.v1alpha1.SharedBuildH\x00R\vsharedBuild\x12,\n" +
 	"\arefusal\x18\x10 \x01(\v2\x12.google.rpc.StatusR\arefusal\x12;\n" +
-	"\aexports\x18\x11 \x03(\v2!.frontseat.plugin.v1alpha1.ExportR\aexportsB\x06\n" +
+	"\aexports\x18\x11 \x03(\v2!.frontseat.plugin.v1alpha1.ExportR\aexports\x125\n" +
+	"\x05files\x18\x13 \x03(\v2\x1f.frontseat.plugin.v1alpha1.FileR\x05filesB\x06\n" +
 	"\x04kind\"\a\n" +
 	"\x05Build\"u\n" +
 	"\x04Test\x12.\n" +
@@ -5675,18 +5727,18 @@ const file_frontseat_plugin_v1alpha1_plugin_proto_rawDesc = "" +
 	"\x05Check\x124\n" +
 	"\x03fix\x18\x01 \x01(\v2\".frontseat.plugin.v1alpha1.CommandR\x03fix\x12\x1a\n" +
 	"\brewrites\x18\x02 \x03(\tR\brewrites\"\a\n" +
-	"\x05Fetch\"\x87\x01\n" +
-	"\vSharedFetch\x125\n" +
-	"\x05files\x18\x01 \x03(\v2\x1f.frontseat.plugin.v1alpha1.FileR\x05files\x12A\n" +
+	"\x05Fetch\"P\n" +
+	"\vSharedFetch\x12A\n" +
 	"\tdownloads\x18\x02 \x03(\v2#.frontseat.plugin.v1alpha1.DownloadR\tdownloads\"\r\n" +
 	"\vSharedBuild\"\t\n" +
 	"\aProgram\"\t\n" +
 	"\aPackage\"+\n" +
 	"\aPublish\x12 \n" +
-	"\venvironment\x18\x01 \x03(\tR\venvironment\"\x88\x01\n" +
+	"\venvironment\x18\x01 \x03(\tR\venvironment\"\xa6\x01\n" +
 	"\bEvaluate\x12;\n" +
 	"\x06covers\x18\x01 \x03(\v2#.frontseat.plugin.v1alpha1.CoverageR\x06covers\x12?\n" +
-	"\x06result\x18\x02 \x01(\v2'.frontseat.plugin.v1alpha1.ResultSourceR\x06result\"6\n" +
+	"\x06result\x18\x02 \x01(\v2'.frontseat.plugin.v1alpha1.ResultSourceR\x06result\x12\x1c\n" +
+	"\tdirectory\x18\x03 \x01(\tR\tdirectory\"6\n" +
 	"\bCoverage\x12\x12\n" +
 	"\x04root\x18\x01 \x01(\tR\x04root\x12\x16\n" +
 	"\x06output\x18\x02 \x01(\tR\x06output\"s\n" +
@@ -5732,13 +5784,14 @@ const file_frontseat_plugin_v1alpha1_plugin_proto_rawDesc = "" +
 	"\vPlanRequest\x12<\n" +
 	"\acontext\x18\x01 \x01(\v2\".frontseat.plugin.v1alpha1.ContextR\acontext\x12\x12\n" +
 	"\x04root\x18\x02 \x01(\tR\x04root\x12M\n" +
-	"\vevaluations\x18\x03 \x03(\v2+.frontseat.plugin.v1alpha1.EvaluationResultR\vevaluations\"\x84\x01\n" +
+	"\vevaluations\x18\x03 \x03(\v2+.frontseat.plugin.v1alpha1.EvaluationResultR\vevaluations\"\x98\x01\n" +
 	"\x10EvaluationResult\x12\x12\n" +
 	"\x04root\x18\x01 \x01(\tR\x04root\x12\x16\n" +
 	"\x06action\x18\x02 \x01(\tR\x06action\x12\x16\n" +
 	"\x06sha256\x18\x03 \x01(\tR\x06sha256\x12\x12\n" +
 	"\x04size\x18\x04 \x01(\x04R\x04size\x12\x18\n" +
-	"\acontent\x18\x05 \x01(\fR\acontent\"\xa5\x01\n" +
+	"\acontent\x18\x05 \x01(\fR\acontent\x12\x12\n" +
+	"\x04path\x18\x06 \x01(\tR\x04path\"\xa5\x01\n" +
 	"\fPlanResponse\x12;\n" +
 	"\aactions\x18\x01 \x03(\v2!.frontseat.plugin.v1alpha1.ActionR\aactions\x12X\n" +
 	"\x11planned_interface\x18\x02 \x01(\v2+.frontseat.plugin.v1alpha1.PlannedInterfaceR\x10plannedInterface\"\xa5\x01\n" +
@@ -5981,10 +6034,10 @@ var file_frontseat_plugin_v1alpha1_plugin_proto_depIdxs = []int32{
 	34, // 44: frontseat.plugin.v1alpha1.Action.shared_build:type_name -> frontseat.plugin.v1alpha1.SharedBuild
 	78, // 45: frontseat.plugin.v1alpha1.Action.refusal:type_name -> google.rpc.Status
 	21, // 46: frontseat.plugin.v1alpha1.Action.exports:type_name -> frontseat.plugin.v1alpha1.Export
-	29, // 47: frontseat.plugin.v1alpha1.Test.report:type_name -> frontseat.plugin.v1alpha1.TestReport
-	40, // 48: frontseat.plugin.v1alpha1.TestReport.source:type_name -> frontseat.plugin.v1alpha1.ResultSource
-	61, // 49: frontseat.plugin.v1alpha1.Check.fix:type_name -> frontseat.plugin.v1alpha1.Command
-	64, // 50: frontseat.plugin.v1alpha1.SharedFetch.files:type_name -> frontseat.plugin.v1alpha1.File
+	64, // 47: frontseat.plugin.v1alpha1.Action.files:type_name -> frontseat.plugin.v1alpha1.File
+	29, // 48: frontseat.plugin.v1alpha1.Test.report:type_name -> frontseat.plugin.v1alpha1.TestReport
+	40, // 49: frontseat.plugin.v1alpha1.TestReport.source:type_name -> frontseat.plugin.v1alpha1.ResultSource
+	61, // 50: frontseat.plugin.v1alpha1.Check.fix:type_name -> frontseat.plugin.v1alpha1.Command
 	46, // 51: frontseat.plugin.v1alpha1.SharedFetch.downloads:type_name -> frontseat.plugin.v1alpha1.Download
 	39, // 52: frontseat.plugin.v1alpha1.Evaluate.covers:type_name -> frontseat.plugin.v1alpha1.Coverage
 	40, // 53: frontseat.plugin.v1alpha1.Evaluate.result:type_name -> frontseat.plugin.v1alpha1.ResultSource

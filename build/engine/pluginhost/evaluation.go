@@ -111,6 +111,9 @@ func checkEvaluation(project *pluginv1.Project, action *pluginv1.Action) error {
 	if err := checkResultSource(func() string { return what + "'s result" }, action, evaluate.GetResult()); err != nil {
 		return err
 	}
+	if err := checkEvaluationDirectory(what, action); err != nil {
+		return err
+	}
 	if !given {
 		return fmt.Errorf("%s is given neither the whole repository nor its project's own directory: a tool that evaluates a project reads its files", what)
 	}

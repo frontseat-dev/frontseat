@@ -109,6 +109,19 @@ func Reported(action plan.Action, source *pluginv1.ResultSource, done exec.Resul
 	return held, nil, held.Digest.Size, there, nil
 }
 
+// Filled is what an evaluation's tool left at the directory it fills
+// for its Plan (Evaluate.directory), as the grid answered the action: a
+// place it was asked for as one more output (Of). There is false where
+// it left nothing there.
+func Filled(action plan.Action, done exec.Result) (held exec.Held, there bool, err error) {
+	_, asked, err := Sits(own, action.ProjectRoot, action.Declared.GetCommand().GetDirectory(), action.Declared.GetEvaluate().GetDirectory())
+	if err != nil {
+		return exec.Held{}, false, err
+	}
+	held, there = done.Outputs[asked]
+	return held, there, nil
+}
+
 // Ended returns the code by which an action's command ended: the one its
 // confiner says at confine.IdleMark, where it ended 0 for the code by
 // which the action's test's runner ends a run of no tests, and the code
@@ -269,7 +282,7 @@ func of(ctx context.Context, snapshot *source.Snapshot, action plan.Action, prov
 			Files: within,
 		}
 	}
-	written := make(map[string]exec.Written, len(action.Arranged)+len(action.Declared.GetSharedFetch().GetFiles()))
+	written := make(map[string]exec.Written, len(action.Arranged)+len(action.Declared.GetFiles()))
 	for _, file := range action.Arranged {
 		// Above the project, a file is written for the workspace, and
 		// never in place of a workspace file the action reads: nothing
@@ -279,13 +292,27 @@ func of(ctx context.Context, snapshot *source.Snapshot, action plan.Action, prov
 		}
 		written[path.Join(own, file.Path)] = exec.Written{Content: file.Content, Executable: file.Executable}
 	}
-	// A shared action's files are its own, in its directory or its home.
-	for _, file := range action.Declared.GetSharedFetch().GetFiles() {
+	// An action's own files (Action.files), in its directory or its
+	// home: never where Arrange writes one for it, which would replace
+	// the other without a word.
+	for _, file := range action.Declared.GetFiles() {
 		at, _, err := Sits(own, action.ProjectRoot, "", file.GetPath())
 		if err != nil {
 			return exec.Action{}, err
 		}
+		if _, over := written[at]; over {
+			return exec.Action{}, fmt.Errorf("%s is given %s, where what it was handed is arranged for its tool", action.Label, file.GetPath())
+		}
 		written[at] = exec.Written{Content: file.GetContent(), Executable: file.GetExecutable()}
+	}
+	// Nothing written is beneath another written: one would be a file
+	// where the other needs a directory.
+	for at := range written {
+		for dir := path.Dir(at); dir != "." && dir != "/"; dir = path.Dir(dir) {
+			if _, over := written[dir]; over {
+				return exec.Action{}, fmt.Errorf("%s writes %s, and %s beneath it as though it were a directory", action.Label, dir, at)
+			}
+		}
 	}
 	// Nothing written is put where a file of the source is: one would
 	// replace the other without a word.
@@ -298,6 +325,9 @@ func of(ctx context.Context, snapshot *source.Snapshot, action plan.Action, prov
 	arguments, environment := command.GetArguments(), command.GetEnvironment()
 	held := make(map[string]exec.Held, len(left)+len(action.Declared.GetSharedFetch().GetDownloads()))
 	for at, each := range left {
+		if _, over := written[at]; over {
+			return exec.Action{}, fmt.Errorf("%s writes %s, which is where what another action left is given it", action.Label, at)
+		}
 		held[at] = each
 	}
 	// What a shared fetch downloads is brought by the asset service and

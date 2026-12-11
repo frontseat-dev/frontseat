@@ -48,8 +48,9 @@ func TestAnAnswerNothingAsksForIsLetGo(t *testing.T) {
 // A Plan request is kept, and its answer known, by the digests of the
 // files evaluations left and not by the files, which a Plan is given
 // whole: what is kept of a request of a MiB is a few hundred bytes, and
-// the request the plugin is asked keeps its files. The control is a
-// request of another method, kept as it is.
+// the request the plugin is asked keeps its files; a file of an
+// evaluation's directory is kept by its path as well as its digest. The
+// control is a request of another method, kept as it is.
 func TestAPlanRequestIsKeptByItsDigestsAndNotItsFiles(t *testing.T) {
 	left := bytes.Repeat([]byte("x"), 1<<20)
 	request := &pluginv1.PlanRequest{Root: "app", Evaluations: []*pluginv1.EvaluationResult{{Root: "app", Action: "evaluate", Sha256: strings.Repeat("a", 64), Size: uint64(len(left)), Content: left}}}
@@ -62,6 +63,21 @@ func TestAPlanRequestIsKeptByItsDigestsAndNotItsFiles(t *testing.T) {
 	}
 	if len(request.GetEvaluations()[0].GetContent()) != len(left) {
 		t.Errorf("keeping a Plan request took its files from what the plugin is asked")
+	}
+	// A file of an evaluation's directory is kept by its path too: the
+	// same bytes at another path are another request.
+	file := func(at string) []byte {
+		key, err := proto.Marshal(keyOf(&pluginv1.PlanRequest{Root: "app", Evaluations: []*pluginv1.EvaluationResult{{Root: "app", Action: "evaluate", Sha256: strings.Repeat("b", 64), Size: 1, Content: []byte("x"), Path: at}}}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return key
+	}
+	if bytes.Equal(file("_evaluated/a-d"), file("_evaluated/b-d")) {
+		t.Errorf("files of an evaluation's directory at two paths are kept as one request")
+	}
+	if !bytes.Equal(file("_evaluated/a-d"), file("_evaluated/a-d")) {
+		t.Errorf("the control: one file at one path is not kept as one request")
 	}
 	analyze := &pluginv1.AnalyzeRequest{Roots: []string{"app"}}
 	if keyOf(analyze) != proto.Message(analyze) {

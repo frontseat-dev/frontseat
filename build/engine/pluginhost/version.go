@@ -146,7 +146,7 @@ func elsewhere(action *pluginv1.Action) string {
 			return "what it reads"
 		}
 	}
-	for _, file := range action.GetSharedFetch().GetFiles() {
+	for _, file := range action.GetFiles() {
 		if strings.Contains(file.GetPath(), begins) || bytes.Contains(file.GetContent(), beginning) {
 			return "a file it is given"
 		}
