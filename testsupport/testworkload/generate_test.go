@@ -13,7 +13,7 @@ import (
 func TestEveryToolIsGivenTheSameSource(t *testing.T) {
 	shape := testworkload.Shape{Modules: 12, Group: 5}
 	written := map[string]string{}
-	frontseat := func(dir string, shape testworkload.Shape) error { return testworkload.Frontseat(dir, shape, "compare") }
+	frontseat := func(dir string, shape testworkload.Shape) error { return testworkload.Frontseat(dir, shape) }
 	bazel := func(dir string, shape testworkload.Shape) error { return testworkload.Bazel(dir, shape, "", nil) }
 	for tool, write := range map[string]func(string, testworkload.Shape) error{"frontseat": frontseat, "bazel": bazel, "buck2": testworkload.Buck2} {
 		dir := t.TempDir()

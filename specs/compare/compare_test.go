@@ -291,7 +291,7 @@ func frontseatInASandbox(t *testing.T, shape testworkload.Shape) tool {
 		t.Fatal(err)
 	}
 	source := filepath.Join(remotes, repository)
-	if err := testworkload.Frontseat(source, shape, repository); err != nil {
+	if err := testworkload.Frontseat(source, shape); err != nil {
 		t.Fatal(err)
 	}
 	for _, args := range [][]string{
