@@ -1569,40 +1569,54 @@ func spanAttribute(span *tracepb.Span, key string) string {
 	return ""
 }
 
-// actionSpans waits for the final run span as the export control, then requires
-// one action span for each action in this run's API plan, and returns those.
-// A project's evaluation, which ran on the grid for this run and is no step
-// of its build, has a span too: every other span of a task is one.
+// runTrace is every span of b's run's trace that the collector holds,
+// read once: the daemon has sent them before it says the run ended, so
+// nothing is waited for. A run whose span is not there is an error.
+func runTrace(collector *testtelemetry.Collector, b *Build) ([]*tracepb.Span, error) {
+	var run []byte
+	all := collector.TraceSpansFor("cicd.pipeline.run.id", b.run.GetId())
+	for _, span := range all {
+		if spanAttribute(span, "cicd.pipeline.run.id") == b.run.GetId() {
+			run = span.TraceId
+			break
+		}
+	}
+	if run == nil {
+		return nil, fmt.Errorf("the span of run %s had not reached the collector when the run ended", b.run.GetId())
+	}
+	var out []*tracepb.Span
+	for _, span := range all {
+		if bytes.Equal(span.TraceId, run) {
+			out = append(out, span)
+		}
+	}
+	return out, nil
+}
+
+// actionSpans requires one action span for each action in this run's
+// API plan, as the collector holds them once the run has ended, and
+// returns those. A project's evaluation, which ran on the grid for this
+// run and is no step of its build, has a span too: every other span of
+// a task is one.
 func (spec *scenario) actionSpans(collector *testtelemetry.Collector, b *Build) map[string]*tracepb.Span {
 	spec.Helper()
-	var out map[string]*tracepb.Span
-	spec.Eventually(func(g Gomega) {
-		all := collector.TraceSpansFor("cicd.pipeline.run.id", b.run.GetId())
-		var id []byte
-		for _, span := range all {
-			if spanAttribute(span, "cicd.pipeline.run.id") == b.run.GetId() {
-				id = span.TraceId
-			}
+	all, err := runTrace(collector, b)
+	spec.Expect(err).NotTo(HaveOccurred())
+	out := map[string]*tracepb.Span{}
+	planned := b.actions()
+	for _, span := range all {
+		label := spanAttribute(span, "cicd.pipeline.task.name")
+		if label == "" {
+			continue
 		}
-		g.Expect(id).NotTo(BeEmpty(), "the run span must reach the collector")
-		out = map[string]*tracepb.Span{}
-		planned := b.actions()
-		for _, span := range all {
-			if bytes.Equal(span.TraceId, id) {
-				label := spanAttribute(span, "cicd.pipeline.task.name")
-				if label == "" {
-					continue
-				}
-				if !slices.Contains(planned, label) {
-					g.Expect(isEvaluation(label)).To(BeTrue(), "%s has a span and is neither an action of the run nor an evaluation", label)
-					continue
-				}
-				g.Expect(out).NotTo(HaveKey(label))
-				out[label] = span
-			}
+		if !slices.Contains(planned, label) {
+			spec.Expect(isEvaluation(label)).To(BeTrue(), "%s has a span and is neither an action of the run nor an evaluation", label)
+			continue
 		}
-		g.Expect(out).To(HaveLen(len(planned)), "every planned action must have a span")
-	}, 5*time.Second).Should(Succeed())
+		spec.Expect(out).NotTo(HaveKey(label))
+		out[label] = span
+	}
+	spec.Expect(out).To(HaveLen(len(planned)), "every planned action must have a span")
 	return out
 }
 
@@ -1636,37 +1650,25 @@ type retainedStages struct {
 }
 
 // retainedRunStages finds evaluation spans by the run ID returned by the API,
-// not by assumptions about the daemon's in-memory session implementation.
+// not by assumptions about the daemon's in-memory session implementation,
+// as the collector holds them once the run has ended.
 func (spec *scenario) retainedRunStages(collector *testtelemetry.Collector, b *Build) retainedStages {
 	spec.Helper()
+	all, err := runTrace(collector, b)
+	spec.Expect(err).NotTo(HaveOccurred())
 	var out retainedStages
-	spec.Eventually(func(g Gomega) {
-		all := collector.TraceSpansFor("cicd.pipeline.run.id", b.run.GetId())
-		var traceID []byte
-		for _, span := range all {
-			if spanAttribute(span, "cicd.pipeline.run.id") == b.run.GetId() {
-				traceID = span.TraceId
-				break
-			}
+	for _, span := range all {
+		switch span.GetName() {
+		case "evaluate":
+			spec.Expect(out.evaluate).To(BeNil(), "one evaluation span per run")
+			out.evaluate = span
+		case "plan":
+			spec.Expect(out.plan).To(BeNil(), "one planning span per run")
+			out.plan = span
 		}
-		g.Expect(traceID).NotTo(BeEmpty(), "this run's span must reach the collector")
-		out = retainedStages{}
-		for _, span := range all {
-			if !bytes.Equal(span.TraceId, traceID) {
-				continue
-			}
-			switch span.GetName() {
-			case "evaluate":
-				g.Expect(out.evaluate).To(BeNil(), "one evaluation span per run")
-				out.evaluate = span
-			case "plan":
-				g.Expect(out.plan).To(BeNil(), "one planning span per run")
-				out.plan = span
-			}
-		}
-		g.Expect(out.evaluate).NotTo(BeNil(), "the run must report evaluation")
-		g.Expect(out.plan).NotTo(BeNil(), "the build must report planning")
-	}, 5*time.Second).Should(Succeed())
+	}
+	spec.Expect(out.evaluate).NotTo(BeNil(), "the run must report evaluation")
+	spec.Expect(out.plan).NotTo(BeNil(), "the build must report planning")
 	return out
 }
 
