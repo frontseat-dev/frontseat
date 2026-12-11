@@ -2,6 +2,7 @@ package evaluate
 
 import (
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -17,7 +18,8 @@ import (
 // sees, as any other action sees it (the repository's own ignore file
 // applies, IgnoreFile), but the repository's .frontseat, every place an
 // action of the repository Analyze declared leaves and every generated
-// region.
+// region, which an evaluation is given as its producer left it where
+// the producer can be built before planning (wholeGenerated).
 type wholeRepository struct {
 	// left are the places, relative to the repository, the actions
 	// Analyze declared leave, and generated the generated regions: each
@@ -278,4 +280,64 @@ func declaredBy(actions []plan.Action) map[model.Label]*pluginv1.Action {
 		declared[action.Label] = action.Declared
 	}
 	return declared
+}
+
+// bindEvaluations gives each evaluation what a producer generates where
+// an input set it reads accepts it (plan.BindEvaluations), and then each
+// evaluation given the whole of its repository each region generated in
+// that repository, as its producer left it, where the producer can be
+// built before anything is planned (wholeGenerated).
+func bindEvaluations(out *Evaluation) error {
+	if err := plan.BindEvaluations(out.Evaluations, out.Generated); err != nil {
+		return err
+	}
+	return wholeGenerated(out)
+}
+
+// wholeGenerated gives each evaluation given the whole of its repository
+// each region generated in it whose producer can be built before
+// anything is planned (Evaluate): an action Analyze declared, of a
+// project no evaluation covers, as an input set that accepts generated
+// source is given it (generatedBeforePlanning). What the checkout holds
+// there is never read: the region stays left out of what the evaluation
+// reads of the checkout (wholeRepository.group), and the producer's files
+// are placed there in its stead. A region whose producer cannot be built
+// before planning stays left out and is not given, as it is of every
+// action given the whole repository; one bound already is bound once.
+func wholeGenerated(out *Evaluation) error {
+	if len(out.Evaluations) == 0 || len(out.Generated) == 0 {
+		return nil
+	}
+	var byLabel map[model.Label]plan.Action
+	var generators map[model.Label]bool
+	for i := range out.Evaluations {
+		evaluation := &out.Evaluations[i]
+		if pluginhost.WholeRepositoryOf(evaluation.Declared) == nil {
+			continue
+		}
+		for _, claim := range out.Generated {
+			if claim.Repository != evaluation.Repository || slices.ContainsFunc(evaluation.Artifacts, func(bound plan.ArtifactInput) bool {
+				return bound.Source.Producer == claim.Producer && bound.Source.Directory == claim.Directory
+			}) {
+				continue
+			}
+			if byLabel == nil {
+				byLabel, generators = declared(out)
+			}
+			if coveredBy(out.Evaluations, claim.Repository, claim.ProjectRoot, claim.Producer.Plugin) || unbuilt(out, byLabel, generators, claim.Producer, true) != "" {
+				continue
+			}
+			// The repository's root, from the evaluation's project.
+			into, err := filepath.Rel(filepath.FromSlash("/"+evaluation.ProjectRoot), filepath.FromSlash("/"))
+			if err != nil {
+				return err
+			}
+			evaluation.Artifacts = append(evaluation.Artifacts, plan.ArtifactInput{Source: claim, Into: filepath.ToSlash(into), Within: path.Clean(claim.Directory), Patterns: []string{"**"}, Generated: []pattern.Selection{{{"**"}}}})
+			if !slices.Contains(evaluation.Needs, claim.Producer) {
+				evaluation.Needs = append(evaluation.Needs, claim.Producer)
+				evaluation.ArtifactOnly = append(evaluation.ArtifactOnly, claim.Producer)
+			}
+		}
+	}
+	return nil
 }
