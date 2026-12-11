@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jbadeau <152763+jbadeau@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 11:05:59 +0100
-Subject: [PATCH 2/5] Record which parts of an input root an action observes
+Subject: [PATCH 2/6] Record which parts of an input root an action observes
 
 Add InputRootAccessRecorder, which records the names an action resolves
 through the virtual file system and what they resolve to (a file with

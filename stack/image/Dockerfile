@@ -25,8 +25,10 @@ FROM ghcr.io/buildbarn/bb-remote-asset:20261008T155419Z-07cb3ab@sha256:e550abb1b
 # scheduler's release is of (582d07f) with the patches beside this file
 # (buildbarn/*.patch, Apache-2.0 as Buildbarn is), in order: a worker
 # that records what an action touched of its input root and indexes it
-# (observe=v1), and runs an action held to the root at one fixed
-# directory of its slot (bb/worker.jsonnet). By the Go this repository
+# (observe=v1), runs an action held to the root at one fixed
+# directory of its slot (bb/worker.jsonnet), and lets the kernel keep
+# what an action read of a file of the storage when the action opens it
+# again. By the Go this repository
 # pins (mise.toml); its modules are fetched by the source's go.sum, and
 # what is built is built the same each time.
 FROM golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e AS worker
