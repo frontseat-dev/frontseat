@@ -24,6 +24,12 @@ type rewriting struct {
 	once    sync.Once
 }
 
+// FileIn is File of the two joined, so that every file asked about is
+// asked as File.
+func (r *rewriting) FileIn(directory, name string) (string, int64, bool, error) {
+	return r.File(filepath.Join(directory, name))
+}
+
 func (r *rewriting) File(at string) (string, int64, bool, error) {
 	hash, size, executable, err := r.Snapshot.File(at)
 	if at == r.at {
