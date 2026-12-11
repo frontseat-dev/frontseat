@@ -60,7 +60,7 @@ type saying struct {
 
 // answer is what a plugin answered a call, and what it read to.
 type answer struct {
-	response []byte
+	response keptWire
 	reads    []pluginhost.Read
 	// last is when it was last asked for.
 	last time.Time
@@ -178,7 +178,7 @@ func (a *Answers) answerObserved(ctx context.Context, plugin *pluginhost.Plugin,
 			return false, nil, nil, err
 		}
 		if same {
-			if err := proto.Unmarshal(before.response, response); err != nil {
+			if err := proto.Unmarshal(before.response.bytes(), response); err != nil {
 				return false, nil, nil, err
 			}
 			a.mu.Lock()
@@ -202,12 +202,13 @@ func (a *Answers) keep(key string, response proto.Message, reads []pluginhost.Re
 	if err != nil {
 		return nil, err
 	}
+	kept := keepWire(answered, response.ProtoReflect().Descriptor())
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.kept == nil {
 		a.kept = map[string]*answer{}
 	}
-	a.kept[key] = &answer{response: answered, reads: reads, last: a.clock()}
+	a.kept[key] = &answer{response: kept, reads: reads, last: a.clock()}
 	return a.kept[key], nil
 }
 
@@ -245,7 +246,7 @@ func (a *Answers) answerAlone(ctx context.Context, plugin *pluginhost.Plugin, me
 	}
 	a.mu.Unlock()
 	if before != nil {
-		return true, before, proto.Unmarshal(before.response, response)
+		return true, before, proto.Unmarshal(before.response.bytes(), response)
 	}
 	if fill != nil {
 		if err := fill(ctx); err != nil {

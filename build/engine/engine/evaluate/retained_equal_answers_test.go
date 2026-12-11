@@ -18,7 +18,7 @@ func TestRetainedUnchangedAnswerIsSharedAcrossReassembly(t *testing.T) {
 				continue
 			}
 			req := &pluginv1.AnalyzeRequest{}
-			if err := proto.Unmarshal(q.request, req); err != nil {
+			if err := proto.Unmarshal(q.request.bytes(), req); err != nil {
 				t.Fatal(err)
 			}
 			if len(req.Roots) == 1 && req.Roots[0] == "m0000" {
