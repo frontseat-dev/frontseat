@@ -143,7 +143,7 @@ func merged(out *Evaluation) error {
 				action.Handed[j].Artifacts = renamedReads(action.Handed[j].Artifacts)
 			}
 			action.Reads, action.IdleWithout = renamedReads(action.Reads), renamedReads(action.IdleWithout)
-			action.Needs, action.ArtifactOnly = renamedAll(action.Needs), renamedAll(action.ArtifactOnly)
+			action.Needs, action.ArtifactOnly, action.WholeOnly = renamedAll(action.Needs), renamedAll(action.ArtifactOnly), renamedAll(action.WholeOnly)
 		}
 	}
 	for i := range out.Generated {

@@ -98,9 +98,9 @@ const TOLD: [(&str, &[&str]); 5] = [
 /// evaluation asks (`DefaultGODEBUG`, of go 1.21 and on): where it does
 /// not, or none is pinned, no graph is evaluated and the module keeps
 /// today's actions.
-pub(super) fn listable(repo: &Repository, root: &str) -> bool {
-    repo.pinned("go", &join(root, "go.mod"))
-        .is_ok_and(|pinned| numbers(pinned) >= vec![1, 21])
+pub(super) fn listable(repo: &Repository) -> bool {
+    repo.tool_version("go")
+        .is_some_and(|pinned| numbers(pinned) >= vec![1, 21])
 }
 
 /// The name of the evaluation of what a module is built of, whole, for a
