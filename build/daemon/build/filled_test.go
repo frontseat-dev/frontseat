@@ -37,17 +37,20 @@ func (g fillingGrid) Materialize(_ context.Context, held exec.Held, into string)
 }
 
 // What an evaluation's tool left beneath the directory it fills for its
-// Plan (Evaluate.directory) is brought whole, each file by its path
-// relative to the evaluation's project, sorted, and no directory; one
+// Plan (Evaluate.directory) that its patterns select (Evaluate.files) is
+// brought whole, each file by its path relative to the evaluation's
+// project, sorted, and no directory, nor a file they do not select,
+// which is not counted either (the control, exactly as many bytes as a
+// Plan is given, holds the record beside the test mains); one
 // that left nothing there leaves no file; a file in its place, or more
 // than a Plan is given with the result, fails it, and nothing is brought.
 // The control is the same directory within what a Plan is given.
 func TestWhatAnEvaluationFilledForItsPlanIsBroughtByPath(t *testing.T) {
-	files := map[string][]byte{"9e/main-d": []byte("package main\n"), "1a/main-d": []byte("package main // 1\n")}
+	files := map[string][]byte{"9e/main-d": []byte("package main\n"), "1a/main-d": []byte("package main // 1\n"), "9e/main-a": []byte("v1 main 1797013951690523000, written now\n")}
 	bs := &builds{answered: &exec.Remembering{Executor: fillingGrid{files: files}}}
 	evaluation := plan.Action{ProjectRoot: "app", Declared: &pluginv1.Action{
 		Name: "evaluate/linux-amd64", Command: &pluginv1.Command{Arguments: []string{"go", "list"}},
-		Kind: &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Directory: "_evaluated"}},
+		Kind: &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Directory: "_evaluated", Files: []string{"**/*-d"}}},
 	}}
 	ended := func(outputs map[string]exec.Held) evaluationEnded {
 		return evaluationEnded{done: exec.Result{Outputs: outputs}}
