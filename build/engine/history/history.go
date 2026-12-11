@@ -36,7 +36,7 @@ import (
 type Store struct {
 	dir string
 	// held is the directory's lock, held from Open until Release.
-	held *os.File
+	held *lockfile.Lock
 	// printed is the directory of what was printed, opened as a root
 	// (os.Root): every file of it is written, read and removed through
 	// it, so nothing it does is led outside it. It is not closed by
@@ -116,8 +116,8 @@ func Open(dir string) (*Store, error) {
 		return nil, fmt.Errorf("the builds' records: %w", err)
 	}
 	// A directory another let go of a moment ago is waited for
-	// (lockfile.Take): a program started as it did holds the lock until
-	// it executes.
+	// (lockfile.Take): one that ended without letting go is held until
+	// a program it was starting executes.
 	file, held, err := lockfile.Take(filepath.Join(dir, lockFile))
 	if err != nil {
 		return nil, fmt.Errorf("the builds' records: %w", err)

@@ -11,11 +11,13 @@ import (
 
 // A directory of runs let go of (Release) is taken again at once by the
 // same process, beside goroutines that start programs too: a program
-// forked while the lock's file was open holds it until it executes,
-// and Open waits that out (lockfile.Take), where taking the lock at
-// one try was refused the directory, "where another daemon keeps its
-// builds", some two hundred times of three thousand. The control is
-// the same with no program started.
+// forked while the lock's file was open has it open until it executes,
+// and the lock is let go of before its file is closed (lockfile.Lock),
+// so that program holds nothing. Closed without letting go, the lock
+// was held that long, and the directory refused, "where another daemon
+// keeps its builds", once in some three thousand times under load
+// beside Open's wait (lockfile.Take), and some two hundred times
+// without it. The control is the same with no program started.
 func TestADirectoryLetGoOfIsTakenAgainBesideProgramsThatStart(t *testing.T) {
 	refusedOf := func(starters int) (refused int, started int64) {
 		dir := t.TempDir()
