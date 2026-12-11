@@ -40,7 +40,9 @@ pub(super) const EVALUATED: &str = "_evaluated";
 /// is not Go (assembly, cgo, an object, C); X each import it maps to
 /// another package, the import and the package; e each pattern it
 /// embeds by, t each its tests embed by and E each file it embeds; and,
-/// of a program, B the GODEBUG it is linked with.
+/// of a program, B the GODEBUG it is linked with; and O the platform the
+/// go command lists for, `linux/amd64`, which an evaluation told none
+/// learns of the worker that ran it.
 pub(super) const ASKED: &str = concat!(
     r#"-f=P{{.ImportPath}}{{"\x00"}}{{if .ForTest}}Q{{.ForTest}}{{"\x00"}}{{end}}"#,
     r#"N{{.Name}}{{"\x00"}}{{if .Standard}}S{{"\x00"}}{{end}}"#,
@@ -49,7 +51,7 @@ pub(super) const ASKED: &str = concat!(
     r#"{{if .Main}}m{{"\x00"}}{{end}}{{if .GoVersion}}G{{.GoVersion}}{{"\x00"}}{{end}}"#,
     r#"{{with .Replace}}R{{.Path}}{{"\x00"}}{{end}}{{end}}"#,
     r#"{{if not .Standard}}{{range .Imports}}I{{.}}{{"\x00"}}{{end}}{{end}}"#,
-    r#"{{if and .Module .Module.Main}}D{{.Dir}}{{"\x00"}}"#,
+    r#"{{if and .Module .Module.Main}}D{{.Dir}}{{"\x00"}}O{{context.GOOS}}/{{context.GOARCH}}{{"\x00"}}"#,
     r#"{{range .GoFiles}}g{{.}}{{"\x00"}}{{end}}"#,
     r#"{{range .IgnoredGoFiles}}i{{.}}{{"\x00"}}{{end}}{{range .IgnoredOtherFiles}}i{{.}}{{"\x00"}}{{end}}"#,
     r#"{{range .SFiles}}a{{.}}{{"\x00"}}{{end}}{{range .CgoFiles}}a{{.}}{{"\x00"}}{{end}}"#,
@@ -67,10 +69,18 @@ pub(super) fn evaluation(os: &str, arch: &str) -> String {
     format!("{}/graph/{os}-{arch}", frontseat_plugin::kinds::EVALUATE)
 }
 
+/// The name of the evaluation of what a module is built of on the
+/// platform of the worker that runs it, which it is told none of: what
+/// a module's programs are linked for, as the go command installs them
+/// for the worker it runs on (`crate::link`).
+pub(super) fn of_the_worker() -> String {
+    format!("{}/graph/worker", frontseat_plugin::kinds::EVALUATE)
+}
+
 /// The workspace the go command finds for a module where its repository
 /// is: the nearest go.work above the module, within the repository, as
 /// a path from the repository's root; none where there is none.
-fn workspace_of(repo: &Repository, root: &str) -> Result<Option<String>, Error> {
+pub(super) fn workspace_of(repo: &Repository, root: &str) -> Result<Option<String>, Error> {
     let mut at = root.to_string();
     loop {
         let work = join(&at, "go.work");
@@ -98,7 +108,7 @@ fn workspace_of(repo: &Repository, root: &str) -> Result<Option<String>, Error> 
 pub(super) fn evaluate(
     repo: &Repository,
     root: &str,
-    (os, arch): (&str, &str),
+    platform: Option<(&str, &str)>,
     tags: &[String],
     fetched: &[String],
 ) -> Result<Action, Error> {
@@ -114,14 +124,25 @@ pub(super) fn evaluate(
     };
     let arguments =
         crate::listed::of_every_package(&["go", "list", "-e", "-deps", "-test", ASKED], tags);
-    let command = crate::listed::listing(arguments, os, arch)
+    let (os, arch) = platform.unwrap_or(APART);
+    let mut command = crate::listed::listing(arguments, os, arch);
+    let name = match platform {
+        Some(_) => evaluation(os, arch),
+        None => {
+            // The worker's own platform, which the listing says (`O`).
+            command.environment.remove("GOOS");
+            command.environment.remove("GOARCH");
+            of_the_worker()
+        }
+    };
+    let command = command
         .env("GOWORK", work)
         .env("GODEBUG", "goindex=0")
         .env("GOCACHE", join(&module, EVALUATED));
     // Plan is handed, of the build cache, only the test mains the go
     // command made (`*-d`): the rest says when it was written, and would
     // make every Plan of the module another.
-    Ok(Action::new(evaluation(os, arch), command)
+    Ok(Action::new(name, command)
         .tool("go")
         .evaluate(ResultSource::stdout())
         .plan_directory(EVALUATED, ["**/*-d"])
@@ -167,6 +188,8 @@ pub(super) struct Node {
     pub(super) embed_patterns: Vec<String>,
     pub(super) test_embeds: bool,
     pub(super) embed_files: Vec<String>,
+    /// Of a program, the GODEBUG it is linked with.
+    pub(super) default_godebug: String,
 }
 
 impl Node {
@@ -177,7 +200,7 @@ impl Node {
 
     /// Whether it is a package of a main module other than the
     /// standard library.
-    fn of_main(&self) -> bool {
+    pub(super) fn of_main(&self) -> bool {
         self.module.as_ref().is_some_and(|module| module.main)
     }
 }
@@ -186,6 +209,9 @@ impl Node {
 #[derive(Default, Debug)]
 pub(super) struct Graph {
     pub(super) nodes: Vec<Node>,
+    /// The platform the go command listed for, as it names it:
+    /// `linux/amd64`; empty where the module has no package.
+    pub(super) platform: String,
 }
 
 /// Reads what the evaluation printed (`ASKED`).
@@ -193,6 +219,10 @@ pub(super) fn read(manifest: &str, name: &str, content: &[u8]) -> Result<Graph, 
     let mut graph = Graph::default();
     for (what, value) in crate::listed::letters(manifest, name, content)? {
         let value = value.to_string();
+        if what == 'O' {
+            graph.platform = value;
+            continue;
+        }
         if what == 'P' {
             graph.nodes.push(Node {
                 id: value,
@@ -234,7 +264,7 @@ pub(super) fn read(manifest: &str, name: &str, content: &[u8]) -> Result<Graph, 
             'e' => node.embed_patterns.push(value),
             't' => node.test_embeds = true,
             'E' => node.embed_files.push(value),
-            'B' => {}
+            'B' => node.default_godebug = value,
             _ => return Err(unread(manifest, name, "it says what no evaluation asks")),
         }
     }
@@ -246,9 +276,8 @@ pub(super) fn read(manifest: &str, name: &str, content: &[u8]) -> Result<Graph, 
 pub(super) fn left<'a>(
     evaluations: &'a [Evaluation],
     root: &str,
-    (os, arch): (&str, &str),
+    name: &str,
 ) -> Option<&'a Evaluation> {
-    let name = evaluation(os, arch);
     evaluations.iter().find(|evaluation| {
         evaluation.root == root && evaluation.action == name && evaluation.path.is_empty()
     })
@@ -265,7 +294,7 @@ pub(super) struct Fallback {
 }
 
 impl Fallback {
-    fn of(reason: &'static str, what: impl Into<String>) -> Self {
+    pub(super) fn of(reason: &'static str, what: impl Into<String>) -> Self {
         Self {
             reason,
             what: what.into(),
@@ -347,9 +376,27 @@ pub(super) fn admit(
     module: &Module,
     evaluations: &[Evaluation],
 ) -> Result<Result<Admitted, Fallback>, Error> {
+    admit_of(
+        repo,
+        root,
+        module,
+        evaluations,
+        &evaluation(APART.0, APART.1),
+    )
+}
+
+/// Whether a module is admitted, from what an evaluation of its graph by
+/// name said (`admit`).
+pub(super) fn admit_of(
+    repo: &Repository,
+    root: &str,
+    module: &Module,
+    evaluations: &[Evaluation],
+    name: &str,
+) -> Result<Result<Admitted, Fallback>, Error> {
     let manifest = join(root, "go.mod");
-    let Some(evaluated) = left(evaluations, root, APART) else {
-        return Ok(Err(Fallback::of("unlisted", evaluation(APART.0, APART.1))));
+    let Some(evaluated) = left(evaluations, root, name) else {
+        return Ok(Err(Fallback::of("unlisted", name)));
     };
     let graph = read(&manifest, &evaluated.action, &evaluated.content)?;
     Ok(admitting(repo, root, module, graph))

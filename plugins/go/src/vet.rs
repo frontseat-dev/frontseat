@@ -170,7 +170,7 @@ impl Unit {
 
 /// The characters of a piece of an action's name, but `@`, which says
 /// a package with its tests.
-fn nameable(piece: &str) -> bool {
+pub(super) fn nameable(piece: &str) -> bool {
     !piece.is_empty()
         && piece
             .chars()
@@ -411,6 +411,16 @@ fn map(items: &BTreeMap<String, String>, raw: bool) -> String {
 }
 
 impl Planned {
+    /// The action that compiles a package of the module for what imports
+    /// it, by its import path, and where it leaves what it made, beneath
+    /// the module: the compile the go command makes of it for the
+    /// platform vet is for.
+    pub(super) fn compiled(&self, path: &str) -> Option<(String, String)> {
+        let unit = self.units.get(path)?;
+        (unit.imported && !unit.tested && !unit.external)
+            .then(|| (unit.named(kinds::COMPILE), unit.kept("a")))
+    }
+
     /// A path beneath the module, whole.
     fn whole(&self, path: &str) -> String {
         join(&self.at, path)
@@ -548,20 +558,10 @@ pub(super) const VET: &str = "vet";
 
 /// A go command's tool, for the platform vet is for.
 fn tool(arguments: Vec<String>) -> Command {
-    Command::new(arguments)
-        .env("GOOS", APART.0)
-        .env("GOARCH", APART.1)
-        .env("CGO_ENABLED", "0")
+    crate::link::tool(arguments, APART)
 }
 
-/// A file an action is told.
-fn told(path: &str, content: String) -> File {
-    File {
-        path: path.into(),
-        content: content.into_bytes(),
-        ..Default::default()
-    }
-}
+use crate::link::told;
 
 /// The actions that vet a planned module apart: what learns of what it
 /// imports from outside, over the cache `cache` leaves (the module's
@@ -607,26 +607,22 @@ pub(super) fn actions(
             } else {
                 unit.path.clone()
             };
-            let mut arguments: Vec<String> = vec![
-                "go".into(),
-                "tool".into(),
-                "compile".into(),
-                "-o".into(),
-                planned.whole(&unit.kept("a")),
-                "-trimpath".into(),
-                format!("{}=>{}", unit.dir, unit.path),
-                "-p".into(),
-                pkgpath,
-                format!("-lang=go{}", planned.lang),
-                "-complete".into(),
-                "-goversion".into(),
-                planned.version.clone(),
-                "-nolocalimports".into(),
-                "-importcfg".into(),
-                planned.whole(IMPORTS),
-                "-pack".into(),
-            ];
-            arguments.extend(unit.go_files.iter().map(|file| join(&unit.dir, file)));
+            let arguments = crate::link::Compiling {
+                out: planned.whole(&unit.kept("a")),
+                dir: &unit.dir,
+                path: &unit.path,
+                as_path: &pkgpath,
+                lang: &planned.lang,
+                version: &planned.version,
+                flags: &[],
+                importcfg: planned.whole(IMPORTS),
+                files: unit
+                    .go_files
+                    .iter()
+                    .map(|file| join(&unit.dir, file))
+                    .collect(),
+            }
+            .arguments();
             actions.push(
                 Action::new(unit.named(kinds::COMPILE), tool(arguments))
                     .tool("go")
