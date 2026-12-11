@@ -275,10 +275,16 @@ fn of_graph<'a>(graph: &'a crate::graph::Graph, module: &str) -> Option<Vec<Writ
         let path = node.path();
         let external = format!("{path}_test");
         let variant = |id: &str| {
-            graph
-                .nodes
-                .iter()
-                .find(|each| each.for_test == path && each.path() == id && ours(each))
+            graph.nodes.iter().find(|each| {
+                // And not a package it imports built again for its
+                // tests (with a profile, `recompileForTest`), which
+                // the pattern does not name.
+                each.listed
+                    && each.dir == node.dir
+                    && each.for_test == path
+                    && each.path() == id
+                    && ours(each)
+            })
         };
         // Its test files: those of it built again with its tests, which
         // are its own and then its tests' (`load.TestPackagesFor`), and
