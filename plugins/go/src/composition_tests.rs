@@ -106,9 +106,13 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
         if profile == Profile::Development {
             expected.push("compile/std-unoptimized");
         }
+        // And for the platform its packages are vetted apart for, and
+        // what the module is built of, whole, there (`crate::graph`).
+        expected.push("compile/std-linux-amd64");
         expected.extend(["evaluate/linux-amd64", "evaluate/linux-arm64"]);
+        expected.push("evaluate/graph/linux-amd64");
         assert_eq!(names, expected);
-        let evaluate = &project.actions[expected.len() - 2];
+        let evaluate = &project.actions[expected.len() - 3];
         assert_eq!(evaluate.inputs, [Input::set("listed")]);
         assert_eq!(
             evaluate.command.as_ref().unwrap().arguments[..4],

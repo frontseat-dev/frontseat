@@ -60,33 +60,43 @@ fn of_tests(os: &str, arch: &str) -> String {
 /// module's own directory and nothing of a module nested in it
 /// (`crate::inputs`).
 fn asking(name: String, os: &str, arch: &str, arguments: Vec<String>) -> Action {
-    let command = Command::new(arguments)
-        .env("GOOS", os)
-        .env("GOARCH", arch)
-        .env("CGO_ENABLED", "0")
-        .env("GOPROXY", "off")
-        .env("GOSUMDB", "off")
-        // The module alone: a workspace's go.work, which an evaluation
-        // is not given anyway, would make it list others.
-        .env("GOWORK", "off")
-        // Where the go command installs programs, as the compile is told.
-        .env("MISE_GO_SET_GOBIN", "false");
+    // The module alone: a workspace's go.work, which an evaluation is not
+    // given anyway, would make it list others.
+    let command = listing(arguments, os, arch).env("GOWORK", "off");
     Action::new(name, command)
         .tool("go")
         .evaluate(ResultSource::stdout())
         .inputs([Input::set("listed")])
 }
 
-/// The evaluation of a module for a platform: `go list` of every package
-/// of it, with the tags it is built with.
-pub(super) fn evaluate(os: &str, arch: &str, tags: &[String]) -> Action {
-    let mut arguments: Vec<String> = ["go", "list", "-e", "-find", ASKED]
-        .map(str::to_string)
-        .to_vec();
+/// A go command that lists, offline and without cgo as every action of
+/// the module is, for one platform.
+pub(super) fn listing(arguments: Vec<String>, os: &str, arch: &str) -> Command {
+    Command::new(arguments)
+        .env("GOOS", os)
+        .env("GOARCH", arch)
+        .env("CGO_ENABLED", "0")
+        .env("GOPROXY", "off")
+        .env("GOSUMDB", "off")
+        // Where the go command installs programs, as the compile is told.
+        .env("MISE_GO_SET_GOBIN", "false")
+}
+
+/// `go list` asked these, with the tags the module is built with, of
+/// every package of the module.
+pub(super) fn of_every_package(asked: &[&str], tags: &[String]) -> Vec<String> {
+    let mut arguments: Vec<String> = asked.iter().map(|v| v.to_string()).collect();
     if !tags.is_empty() {
         arguments.extend(["-tags".to_string(), tags.join(",")]);
     }
     arguments.push("./...".into());
+    arguments
+}
+
+/// The evaluation of a module for a platform: `go list` of every package
+/// of it, with the tags it is built with.
+pub(super) fn evaluate(os: &str, arch: &str, tags: &[String]) -> Action {
+    let arguments = of_every_package(&["go", "list", "-e", "-find", ASKED], tags);
     asking(evaluation(os, arch), os, arch, arguments)
 }
 
@@ -150,7 +160,7 @@ impl Listed {
 
 /// A package's directory within its module, from the path the go
 /// command names it by: beneath the one root every action runs at.
-fn within(
+pub(super) fn within(
     repo: &Repository,
     root: &str,
     manifest: &str,
@@ -177,7 +187,7 @@ fn within(
 }
 
 /// An evaluation whose answer is not as the go command writes one.
-fn unread(manifest: &str, evaluation: &str, why: &str) -> Error {
+pub(super) fn unread(manifest: &str, evaluation: &str, why: &str) -> Error {
     Error::invalid(
         "unread-evaluation",
         manifest,
@@ -186,20 +196,33 @@ fn unread(manifest: &str, evaluation: &str, why: &str) -> Error {
     )
 }
 
+/// Each value an evaluation printed, by the letter that says what it is:
+/// a NUL after each, and a newline after each package, as `go list -f`
+/// ends each.
+pub(super) fn letters<'a>(
+    manifest: &str,
+    name: &str,
+    content: &'a [u8],
+) -> Result<Vec<(char, &'a str)>, Error> {
+    let text =
+        std::str::from_utf8(content).map_err(|_| unread(manifest, name, "it is not UTF-8"))?;
+    Ok(text
+        .split('\0')
+        .filter_map(|item| {
+            let item = item.trim_start_matches('\n');
+            let mut letters = item.chars();
+            let what = letters.next()?;
+            Some((what, letters.as_str()))
+        })
+        .collect())
+}
+
 /// Each package of what one evaluation printed (`ASKED`): a NUL after
 /// each value, and a newline after each package, as `go list -f` ends
 /// each.
 fn written<'a>(manifest: &str, name: &str, content: &'a [u8]) -> Result<Vec<Written<'a>>, Error> {
-    let text =
-        std::str::from_utf8(content).map_err(|_| unread(manifest, name, "it is not UTF-8"))?;
     let mut packages: Vec<Written> = Vec::new();
-    for item in text.split('\0') {
-        let item = item.trim_start_matches('\n');
-        let mut letters = item.chars();
-        let Some(what) = letters.next() else {
-            continue;
-        };
-        let value = letters.as_str();
+    for (what, value) in letters(manifest, name, content)? {
         if what == 'D' {
             packages.push(Written {
                 dir: value,

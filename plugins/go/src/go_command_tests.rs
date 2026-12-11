@@ -83,7 +83,7 @@ const HARD: &[(&str, &str)] = &[
 /// The platforms of a worker, as the go command names them.
 const WORKERS: [(&str, &str); 2] = [("linux", "amd64"), ("linux", "arm64")];
 
-fn named<'a>(actions: &'a [Action], name: &str) -> &'a Action {
+pub(super) fn named<'a>(actions: &'a [Action], name: &str) -> &'a Action {
     actions
         .iter()
         .find(|action| action.name == name)
@@ -97,7 +97,7 @@ fn named<'a>(actions: &'a [Action], name: &str) -> &'a Action {
 
 /// Each file beneath a directory, by its path relative to it, and what
 /// it holds.
-fn left(directory: &Path) -> BTreeMap<String, Vec<u8>> {
+pub(super) fn left(directory: &Path) -> BTreeMap<String, Vec<u8>> {
     fn walk(root: &Path, at: &Path, into: &mut BTreeMap<String, Vec<u8>>) {
         let Ok(entries) = std::fs::read_dir(at) else {
             return;
@@ -192,7 +192,7 @@ fn alike(
 
 /// Every file of the repository beneath a project, as a worker given all
 /// of it would have it.
-fn whole(written: &Written, project: &Project) -> Vec<String> {
+pub(super) fn whole(written: &Written, project: &Project) -> Vec<String> {
     left(&written.repository.join(&project.root))
         .into_keys()
         .map(|file| frontseat_plugin::repository::join(&project.root, &file))
@@ -259,7 +259,8 @@ fn plans_what_the_go_command_builds_and_gives_each_action_what_it_reads() {
         [
             "evaluate/linux-amd64",
             "evaluate/linux-arm64",
-            "evaluate/windows-amd64"
+            "evaluate/windows-amd64",
+            "evaluate/graph/linux-amd64"
         ]
     );
     // What the module is built with is listed and compiled on either
@@ -913,7 +914,7 @@ fn action_compiles(
 
 /// A module as a fetch leaves it in the go command's module cache: its
 /// go.mod, a hash for its archive, and its files unpacked.
-fn fetched(written: &Written, module: &str, version: &str, files: &[(&str, &str)]) {
+pub(super) fn fetched(written: &Written, module: &str, version: &str, files: &[(&str, &str)]) {
     let cache = written.kept.join("path/pkg/mod");
     let download = cache.join(format!("cache/download/{module}/@v"));
     std::fs::create_dir_all(&download).unwrap();
@@ -990,7 +991,7 @@ fn planned_alone(written: &Written) -> (Project, Vec<Action>, std::path::PathBuf
 
 /// Stages a module whole, alone in its workspace: handed no module,
 /// under a go.work as the plugin arranges one of it.
-fn alone(written: &Written, project: &Project) {
+pub(super) fn alone(written: &Written, project: &Project) {
     written.stage(&whole(written, project));
     std::fs::write(written.root.join("app/go.work"), "go 1.24\n\nuse .\n").unwrap();
 }
@@ -1008,7 +1009,7 @@ fn on_a_worker(work: &Path) -> [(&'static str, &str); 3] {
 /// Writes the go.sum of the module staged at `app`, as the go command
 /// writes the sums of what it reads of the module cache where a
 /// workspace has none.
-fn lock(written: &Written, project: &Project, with: &[(&str, &str)]) {
+pub(super) fn lock(written: &Written, project: &Project, with: &[(&str, &str)]) {
     compiles(written, project, &["vet"], with);
     std::fs::copy(
         written.root.join("app/go.work.sum"),
