@@ -112,7 +112,7 @@ fn planned(written: &Written, with: &[(&str, &str)]) -> (Project, Vec<Action>) {
 
 /// What each action left, by its name: kept apart from the root, as the
 /// grid keeps an action's outputs.
-fn kept_of(written: &Written) -> PathBuf {
+pub(super) fn kept_of(written: &Written) -> PathBuf {
     written.kept.join("outputs")
 }
 
@@ -121,10 +121,23 @@ fn kept_of(written: &Written) -> PathBuf {
 /// workspace arranged for it, and keeps what it left. Whether it passed
 /// and what it printed.
 fn run(written: &Written, project: &Project, action: &Action) -> (bool, String) {
+    run_under(written, project, action, &|module| {
+        std::fs::write(module.join("go.work"), "go 1.24\n\nuse .\n").unwrap();
+    })
+}
+
+/// Runs an action as `run` does, the workspace arranged for it, and
+/// what it is handed, as `arranged` stages them in the module.
+pub(super) fn run_under(
+    written: &Written,
+    project: &Project,
+    action: &Action,
+    arranged: &dyn Fn(&Path),
+) -> (bool, String) {
     written.stage(&written.selected(project, action));
     let module = written.root.join(&project.root);
     std::fs::create_dir_all(&module).unwrap();
-    std::fs::write(module.join("go.work"), "go 1.24\n\nuse .\n").unwrap();
+    arranged(&module);
     for input in &action.inputs {
         if let Some(frontseat_plugin::wire::input::Kind::Output(name)) = &input.kind {
             for (file, content) in left(&kept_of(written).join(name)) {
@@ -167,23 +180,25 @@ fn run(written: &Written, project: &Project, action: &Action) -> (bool, String) 
 /// The actions that vet the module apart, in an order in which each
 /// comes after what it reads.
 fn in_order(actions: &[Action]) -> Vec<&Action> {
-    let apart = |action: &&Action| {
-        action.name == crate::vet::VET_DEPENDENCIES
-            || action.name.starts_with("compile/")
-            || action.name.starts_with("vet-facts/")
-            || crate::vet::checks(&action.name)
-    };
-    let mut pending: Vec<&Action> = actions.iter().filter(apart).collect();
+    ordered(actions, &|name| {
+        name == crate::vet::VET_DEPENDENCIES
+            || name.starts_with("compile/")
+            || name.starts_with("vet-facts/")
+            || crate::vet::checks(name)
+    })
+}
+
+/// The actions whose names `chosen` takes, in an order in which each
+/// comes after what it reads of them.
+pub(super) fn ordered<'a>(actions: &'a [Action], chosen: &dyn Fn(&str) -> bool) -> Vec<&'a Action> {
+    let mut pending: Vec<&Action> = actions.iter().filter(|a| chosen(&a.name)).collect();
     let mut ordered: Vec<&Action> = Vec::new();
     while !pending.is_empty() {
         let before = pending.len();
         pending.retain(|action| {
             let ready = action.inputs.iter().all(|input| match &input.kind {
                 Some(frontseat_plugin::wire::input::Kind::Output(name)) => {
-                    !name.starts_with("compile/")
-                        && !name.starts_with("vet-facts/")
-                        && name != crate::vet::VET_DEPENDENCIES
-                        || ordered.iter().any(|done| &done.name == name)
+                    !chosen(name) || ordered.iter().any(|done| &done.name == name)
                 }
                 _ => true,
             });
@@ -411,7 +426,7 @@ fn what_the_graph_leaves_is_the_same_whichever_run_made_it() {
 
 /// Runs an evaluation over what it selects, its directory cleared, and
 /// says what it printed.
-fn evaluated(
+pub(super) fn evaluated(
     written: &Written,
     project: &Project,
     action: &Action,
@@ -454,7 +469,7 @@ fn admitted(written: &Written, with: &[(&str, &str)], go: &str) -> Result<(), St
 }
 
 /// The go command's version, as a go.work writes it.
-fn go_version(written: &Written) -> String {
+pub(super) fn go_version(written: &Written) -> String {
     let version = crate::programs::go_command(&written.kept, "go")
         .args(["env", "GOVERSION"])
         .output()
