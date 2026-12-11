@@ -228,14 +228,15 @@ fn an_action_is_run_with_the_files_it_is_told_and_where_it_leaves_made() {
         root: "app".into(),
         ..Default::default()
     };
-    let action = Action::new(
-        kinds::COMPILE,
-        Command::new([
-            "sh",
-            "-c",
-            "cat cfg/importcfg > out/left && ./run.sh >> out/left",
-        ]),
-    )
+    // Run beneath its project, it finds what it is told relative to the
+    // project, as the host writes it.
+    let mut command = Command::new([
+        "sh",
+        "-c",
+        "cat ../cfg/importcfg > ../out/left && ../run.sh >> ../out/left",
+    ]);
+    command.directory = "sub".into();
+    let action = Action::new(kinds::COMPILE, command)
     .file(File {
         path: "cfg/importcfg".into(),
         content: b"packagefile a=a.a\n".to_vec(),
