@@ -1218,11 +1218,19 @@ message Evaluate {
   // command runs, as a result's file is, so only this run's files are
   // read; it is none of the evaluation's outputs, nor where the result or
   // an output is, nor above either; and nothing but Plan reads it. Each
-  // file the command left beneath it, reached through no link, is given
-  // to Plan whole, by its path (EvaluationResult.path), within the same
-  // 16 MiB as the result: one that leaves more fails, as one whose
-  // result is more does. A tool that left nothing there leaves no file.
+  // file the command left beneath it that files selects, reached through
+  // no link, is given to Plan whole, by its path (EvaluationResult.path),
+  // within the same 16 MiB as the result: one that leaves more fails, as
+  // one whose result is more does. A tool that left nothing there leaves
+  // no file.
   string directory = 3;
+  // Files are the patterns, relative to directory and in the pattern
+  // language host.proto says, of the files beneath it given to Plan: a
+  // pattern after "!" excludes what it matches, and the last to match
+  // decides. Whatever else the tool left there, as the records of when
+  // it wrote what it keeps, is neither given nor counted. Required where
+  // directory is set, and refused where it is not.
+  repeated string files = 4;
 }
 
 // Coverage is a project an evaluation covers, and the file it leaves for

@@ -115,10 +115,11 @@ fn an_evaluation_is_given_the_whole_repository_and_says_where_its_result_is() {
     assert!(compile.as_evaluation().is_none());
 }
 
-/// Declares an evaluation whose tool fills `_evaluated` for its Plan,
-/// and plans nothing but what it was given, which it says in the name of
-/// its one action.
-struct Filling;
+/// Declares an evaluation whose tool fills `_evaluated` for its Plan
+/// with a file it makes and a record beside it, the files it gives its
+/// Plan being those its patterns select, and plans nothing but what it
+/// was given, which it says in the name of its one action.
+struct Filling(&'static [&'static str]);
 
 impl Plugin for Filling {
     fn describe(&self) -> Description {
@@ -135,11 +136,11 @@ impl Plugin for Filling {
             Command::new([
                 "sh",
                 "-c",
-                "mkdir -p _evaluated/a && printf made > _evaluated/a/new && echo said",
+                "mkdir -p _evaluated/a && printf made > _evaluated/a/new && date > _evaluated/a/record && echo said",
             ]),
         )
         .evaluate(ResultSource::stdout())
-        .plan_directory("_evaluated")
+        .plan_directory("_evaluated", self.0.iter().copied())
         .inputs([Input::whole_repository()]);
         Ok(Analysis {
             root: root.into(),
@@ -183,7 +184,7 @@ fn what_an_evaluation_fills_for_its_plan_is_this_runs_alone_and_follows_its_resu
         "evaluation-directory",
         &[("app/plan.txt", ""), ("app/_evaluated/stale", "old")],
     );
-    let plugin = TestPlugin::new(Filling);
+    let plugin = TestPlugin::new(Filling(&["**/new"]));
     let context = plugin.context(Profile::Development);
     let (_, planned) = written.planned(&plugin, &context, "app");
     let names: Vec<&str> = planned.iter().map(|action| action.name.as_str()).collect();
@@ -196,4 +197,64 @@ fn what_an_evaluation_fills_for_its_plan_is_this_runs_alone_and_follows_its_resu
     let (_, planned) = written.planned(&plugin, &context, "app");
     let names: Vec<&str> = planned.iter().map(|action| action.name.as_str()).collect();
     assert_eq!(names, ["compile/=said,_evaluated/a/new=made"]);
+}
+
+#[test]
+fn only_what_an_evaluations_patterns_select_of_its_directory_is_given_to_its_plan() {
+    let written = frontseat_plugin_test::Written::new(
+        "evaluation-directory-selected",
+        &[("app/plan.txt", "")],
+    );
+    // What the patterns leave out, the record, is not given.
+    let plugin = TestPlugin::new(Filling(&["**", "!**/record"]));
+    let context = plugin.context(Profile::Development);
+    let (_, planned) = written.planned(&plugin, &context, "app");
+    let names: Vec<&str> = planned.iter().map(|action| action.name.as_str()).collect();
+    assert_eq!(names, ["compile/=said,_evaluated/a/new=made"]);
+    // The control: selected, it is given.
+    let plugin = TestPlugin::new(Filling(&["a/*"]));
+    let (_, planned) = written.planned(&plugin, &context, "app");
+    assert!(
+        planned[0].name.contains("_evaluated/a/record="),
+        "{}",
+        planned[0].name
+    );
+}
+
+#[test]
+fn an_action_is_run_with_the_files_it_is_told_and_where_it_leaves_made() {
+    let written = frontseat_plugin_test::Written::new("told-files", &[("app/plan.txt", "")]);
+    let project = Project {
+        root: "app".into(),
+        ..Default::default()
+    };
+    let action = Action::new(
+        kinds::COMPILE,
+        Command::new([
+            "sh",
+            "-c",
+            "cat cfg/importcfg > out/left && ./run.sh >> out/left",
+        ]),
+    )
+    .file(File {
+        path: "cfg/importcfg".into(),
+        content: b"packagefile a=a.a\n".to_vec(),
+        ..Default::default()
+    })
+    .file(File {
+        path: "run.sh".into(),
+        content: b"#!/bin/sh\necho ran\n".to_vec(),
+        executable: true,
+    })
+    .output(Output::required("out/left"));
+    let printed = written.run(&project, &action, &[]);
+    assert!(
+        printed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&printed.stderr)
+    );
+    assert_eq!(
+        std::fs::read_to_string(written.root.join("app/out/left")).unwrap(),
+        "packagefile a=a.a\nran\n"
+    );
 }

@@ -139,8 +139,11 @@ project it covers. What it says of its own project is its result
 byte. Beside it, its tool may fill a directory of its project
 (`Evaluate.directory`, ABI 37), cleared before it runs, with files of
 its own making, as the go command fills a cache with the test main it
-generates for each package: each comes to its project's `Plan` by its
-path (`EvaluationResult.path`), after the result. It may be handed what its project's
+generates for each package: each that its patterns select
+(`Evaluate.files`, relative to the directory, required with it) comes to
+its project's `Plan` by its path (`EvaluationResult.path`), after the
+result, and what else the tool left there (the go command's records of
+when it wrote what it keeps) is neither given nor counted. It may be handed what its project's
 `Analyze` requires of a provider that has no evaluation and whose
 handoff its own `Analyze` actions leave (`Input.dependency`, a
 JavaScript package's installation, which runs Vite or tsdown to load
