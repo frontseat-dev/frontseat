@@ -232,19 +232,10 @@ impl Plugin for GoPlugin {
         if !shipped.contains(&crate::graph::APART) {
             shipped.push(crate::graph::APART);
         }
-        // And for each platform a worker may be, which a module's
-        // programs are built apart for, as the profile has them
-        // (`crate::link`).
-        let mut built = shipped.clone();
-        for worker in WORKERS {
-            if !built.contains(&worker) {
-                built.push(worker);
-            }
-        }
         actions.extend(crate::actions::standard_library(
             repo.profile()?,
             options.tags,
-            &built,
+            &shipped,
         ));
         // Evaluate each worker platform and each declared target platform once.
         let mut platforms: Vec<(&str, &str)> = WORKERS.to_vec();
@@ -263,14 +254,24 @@ impl Plugin for GoPlugin {
         let fetched: Vec<String> = locked.entries.iter().map(crate::actions::fetched).collect();
         // And for each other platform it ships for, and the worker's,
         // which its programs are built apart for (`crate::link`).
-        let mut graphs: Vec<Option<(&str, &str)>> = vec![Some(crate::graph::APART), None];
-        for platform in shipped.iter().filter(|p| **p != crate::graph::APART) {
-            graphs.push(Some(*platform));
+        // Those are built apart only where its repository has a
+        // workspace (`crate::link`), which is read once.
+        let workspace = crate::graph::workspace_of(repo, root)?;
+        let mut graphs: Vec<Option<(&str, &str)>> = Vec::new();
+        if crate::graph::listable(repo, root) {
+            graphs.push(Some(crate::graph::APART));
+        }
+        if workspace.is_some() && !graphs.is_empty() {
+            graphs.push(None);
+            for platform in shipped.iter().filter(|p| **p != crate::graph::APART) {
+                graphs.push(Some(*platform));
+            }
         }
         for platform in graphs {
             actions.push(crate::graph::evaluate(
                 repo,
                 root,
+                workspace.as_deref(),
                 platform,
                 options.tags,
                 &fetched,

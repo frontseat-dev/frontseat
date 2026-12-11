@@ -6,7 +6,7 @@
 //! for what imports it to read (`compile/<dir>`), vet learns what it
 //! says of itself (`vet-facts/<dir>`) and vet checks it
 //! (`vet/<dir>`), each told the configuration the go command writes for
-//! vet ([`config`], `cmd/go/internal/work/exec.go`, `buildVetConfig`).
+//! vet ([`config`], `src/cmd/go/internal/work/exec.go`, `buildVetConfig`).
 //! An edit to one package runs those of it, and of what imports it, and
 //! nothing of the rest.
 //!
@@ -332,26 +332,12 @@ pub(super) fn plan(
             outside.insert(id.clone(), standard);
         }
     }
-    // The go command's own version, which it tells the compiler: the Go
-    // the repository pins, which every action runs. Where none is pinned
-    // (a plan asked without the repository's tools, as the plugin's
-    // older specs ask it), the module keeps its lint.
-    let Ok(pinned) = repo.pinned("go", &manifest) else {
-        return Ok(Err(Fallback {
-            reason: "unpinned",
-            what: manifest,
-        }));
-    };
-    let version = format!("go{pinned}");
-    let lang: Vec<&str> = if admitted.go_version.is_empty() {
-        vec!["1", "16"]
-    } else {
-        admitted.go_version.split('.').take(2).collect()
-    };
+    // The go command's own version, which it tells the compiler, as the
+    // graph's evaluation said it.
     Ok(Ok(Planned {
         at,
-        version,
-        lang: lang.join("."),
+        version: admitted.version.clone(),
+        lang: admitted.lang(),
         module: admitted.module.clone(),
         go_version: admitted.go_version.clone(),
         units,
@@ -430,6 +416,12 @@ impl Planned {
         (unit.imported && unit.tested).then(|| (unit.named(kinds::COMPILE), unit.kept("a")))
     }
 
+    /// Whether a package of the module imports any from outside that
+    /// is compiled (`unsafe` is not), which `vet-dependencies` learns of.
+    fn learns(&self) -> bool {
+        self.outside.keys().any(|id| id != "unsafe")
+    }
+
     /// A path beneath the module, whole.
     fn whole(&self, path: &str) -> String {
         join(&self.at, path)
@@ -450,7 +442,7 @@ impl Planned {
     }
 
     /// The configuration the go command writes for vet of a package
-    /// (`cmd/go/internal/work/exec.go`, `buildVetConfig` and `vet`),
+    /// (`src/cmd/go/internal/work/exec.go`, `buildVetConfig` and `vet`),
     /// field by field, in its order: vet that learns the package's facts
     /// alone and leaves them, or that checks it.
     fn config(&self, unit: &Unit, facts: bool) -> String {
@@ -553,7 +545,7 @@ impl Planned {
                 }
             }
         }
-        if !self.outside.is_empty() {
+        if self.learns() {
             inputs.push(Input::output(VET_DEPENDENCIES));
         }
         inputs
@@ -583,7 +575,7 @@ pub(super) fn actions(
     given: impl Fn(Action) -> Action,
 ) -> Vec<Action> {
     let mut actions = Vec::new();
-    if !planned.outside.is_empty() {
+    if planned.learns() {
         let required: Vec<&str> = planned
             .outside
             .keys()
