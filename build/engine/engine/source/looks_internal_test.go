@@ -226,10 +226,20 @@ func awaitedWithin(t *testing.T, looks *Looks, within time.Duration) ([]string, 
 	return looks.Await(ctx, time.Millisecond)
 }
 
-// awaits holds a wait, looking every millisecond, to answer want within
-// a while; where want is nil, nothing.
+// answeredWithin is how long a wait that is to answer is given to: it is
+// waited on until it answers, and a machine however loaded answers
+// well within it. A wait's own pace is its looks' (Await), which take
+// longer the more loaded the machine is, so no wait is held to a time
+// it answers by.
+const answeredWithin = time.Minute
+
+// awaits holds a wait, looking every millisecond, to answer want; where
+// want is nil, nothing within a while.
 func awaits(t *testing.T, looks *Looks, within time.Duration, want []string) {
 	t.Helper()
+	if want != nil {
+		within = answeredWithin
+	}
 	changed, err := awaitedWithin(t, looks, within)
 	if want == nil && !errors.Is(err, context.DeadlineExceeded) || want != nil && (err != nil || !slices.Equal(changed, want)) {
 		t.Errorf("%v (%v); want %v", changed, err, want)
@@ -293,7 +303,7 @@ func TestAFileBesideIsLookedAtOnceAndReadAgainWhereItHadNotSettled(t *testing.T)
 				return
 			}
 			unlike.whole[file] = usedOf{hashes: []string{hashOf("settings: other\n")}}
-			if changed, err := awaitedWithin(t, unlike, time.Second); err != nil || !slices.Equal(changed, []string{file}) {
+			if changed, err := awaitedWithin(t, unlike, answeredWithin); err != nil || !slices.Equal(changed, []string{file}) {
 				t.Errorf("the control, not holding what was read: %v (%v); want %s", changed, err, file)
 			}
 		})

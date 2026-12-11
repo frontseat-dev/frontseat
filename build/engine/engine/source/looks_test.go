@@ -201,10 +201,20 @@ func awaited(t *testing.T, wait func(context.Context) ([]string, error), within 
 	return wait(ctx)
 }
 
-// answers holds waiting for what was looked at to change, within a
-// while, to answer want; where want is nil, nothing.
+// answeredWithin is how long a wait that is to answer is given to: it
+// is waited on until it answers, and a machine however loaded answers
+// well within it. A wait's own pace is its looks' (Await), which take
+// longer the more loaded the machine is, so no wait is held to a time
+// it answers by.
+const answeredWithin = time.Minute
+
+// answers holds waiting for what was looked at to change to answer
+// want; where want is nil, nothing within a while.
 func answers(t *testing.T, what string, looks *source.Looks, within time.Duration, want []string) {
 	t.Helper()
+	if want != nil {
+		within = answeredWithin
+	}
 	changed, err := awaited(t, func(ctx context.Context) ([]string, error) { return looks.Await(ctx, time.Millisecond) }, within)
 	if want == nil && !errors.Is(err, context.DeadlineExceeded) || want != nil && (err != nil || !slices.Equal(changed, want)) {
 		t.Errorf("%s: %v (%v); want %v", what, changed, err, want)
@@ -239,7 +249,11 @@ func TestWhatARunReadByNameBeneathADotDirectoryIsWaitedOn(t *testing.T) {
 				t.Fatal(err)
 			}
 			write(t, filepath.Join(root, filepath.FromSlash(tc.written)), "as it is now")
-			changed, err := awaited(t, wait, 500*time.Millisecond)
+			within := 500 * time.Millisecond
+			if tc.want != nil {
+				within = answeredWithin
+			}
+			changed, err := awaited(t, wait, within)
 			if tc.want == nil && !errors.Is(err, context.DeadlineExceeded) || tc.want != nil && (err != nil || !slices.Equal(changed, tc.want)) {
 				t.Errorf("%s written: %v (%v); want %v", tc.written, changed, err, tc.want)
 			}
