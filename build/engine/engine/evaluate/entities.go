@@ -13,9 +13,10 @@ import (
 // its actions need. Nobody writes this; it is what the source says.
 func dependsOn(g *graph.Graph, projects []graph.Project, entities []record.Located, actions []plan.Action) map[entity.Ref][]entity.Ref {
 	on := map[entity.Ref]map[entity.Ref]bool{}
+	owners := graph.Owning(entities)
 	depend := func(from, to string) {
-		a, owned := graph.Owner(entities, from)
-		b, held := graph.Owner(entities, to)
+		a, owned := owners.Of(from)
+		b, held := owners.Of(to)
 		if !owned || !held || a.Ref == b.Ref {
 			return
 		}

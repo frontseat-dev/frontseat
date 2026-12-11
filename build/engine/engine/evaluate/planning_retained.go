@@ -95,8 +95,14 @@ func (p *retainedEngine) planEvaluations(ctx context.Context, src Source, result
 	traced := &keptPlanning{left: map[model.Label][]string{}}
 	tracing := func(ctx context.Context, evaluations []plan.Action) map[model.Label]Evaluated {
 		left := evaluate(ctx, evaluations)
+		// What they needed of the rest, each once.
+		known := make(map[model.Label]bool, len(evaluations)+len(traced.needed))
+		for _, each := range slices.Concat(evaluations, traced.needed) {
+			known[each.Label] = true
+		}
 		for _, need := range plan.With(universe, evaluations) {
-			if !slices.ContainsFunc(evaluations, func(a plan.Action) bool { return a.Label == need.Label }) && !slices.ContainsFunc(traced.needed, func(a plan.Action) bool { return a.Label == need.Label }) {
+			if !known[need.Label] {
+				known[need.Label] = true
 				traced.needed = append(traced.needed, need)
 			}
 		}

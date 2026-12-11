@@ -27,11 +27,12 @@ func (e Evaluation) ProjectList() *buildv1.ListProjectsResponse {
 	origins := make([]typev1.SourceLocation, requirements)
 	next := 0
 	out := &buildv1.ListProjectsResponse{Projects: make([]*buildv1.Project, 0, len(e.Projects))}
+	owners := graph.Owning(e.Entities)
 	for p, project := range e.Projects {
 		ref := project.Ref()
 		listed := &projects[p]
 		listed.Ref, listed.Kind, listed.Name, listed.Manifest, listed.Failure = wire.ProjectRefIn(&refs[p], ref), project.Kind, project.Name, project.Manifest, project.Failure
-		if owner, owned := graph.Owner(e.Entities, project.Path()); owned {
+		if owner, owned := owners.Of(project.Path()); owned {
 			listed.Owner = entity.Proto(owner.Ref)
 		}
 		// Each list is made at the length it ends at: a project is listed

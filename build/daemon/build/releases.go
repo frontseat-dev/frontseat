@@ -588,6 +588,7 @@ func (rs *releases) publish(ctx context.Context, m *made, planned *release.Plann
 		units[entity.FromProto(unit.GetEntity()).String()] = unit
 	}
 	began := false
+	owners := graph.Owning(with.entities)
 	for at, became := range m.snapshot().GetUnits() {
 		ref := entity.FromProto(became.GetEntity())
 		unit := units[ref.String()]
@@ -608,7 +609,7 @@ func (rs *releases) publish(ctx context.Context, m *made, planned *release.Plann
 			}
 		}
 		for _, action := range with.actions {
-			if !publishes(action, with.entities, members, repository) {
+			if !publishes(action, owners, members, repository) {
 				continue
 			}
 			if !began {
@@ -643,8 +644,8 @@ func (rs *releases) publish(ctx context.Context, m *made, planned *release.Plann
 // publishes is whether an action that publishes is a unit's: its
 // owner's unit's, or, where no entity owns it, as at a repository's
 // root, each unit's of its repository.
-func publishes(action plan.Action, entities []record.Located, members map[string]bool, repository string) bool {
-	owner, owned := graph.Owner(entities, action.Label.Path)
+func publishes(action plan.Action, owners graph.Owners, members map[string]bool, repository string) bool {
+	owner, owned := owners.Of(action.Label.Path)
 	return owned && members[owner.Ref.String()] || !owned && action.Repository == repository
 }
 
@@ -652,6 +653,7 @@ func publishes(action plan.Action, entities []record.Located, members map[string
 // tags, by its label: a unit found released already, or a prerelease
 // that is not tagged, is published by nothing.
 func publishedBy(actions []plan.Action, entities []record.Located, planned *release.Planned) (string, bool) {
+	owners := graph.Owning(entities)
 	for _, unit := range planned.Plan.GetUnits() {
 		if unit.GetNextVersion() == "" || unit.GetTag() == "" {
 			continue
@@ -662,7 +664,7 @@ func publishedBy(actions []plan.Action, entities []record.Located, planned *rele
 		}
 		repository := planned.Repositories[entity.FromProto(unit.GetEntity())]
 		for _, action := range actions {
-			if action.IsPublish() && publishes(action, entities, members, repository) {
+			if action.IsPublish() && publishes(action, owners, members, repository) {
 				return action.Label.String(), true
 			}
 		}
