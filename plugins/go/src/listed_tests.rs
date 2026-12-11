@@ -105,6 +105,9 @@ type Read = (
 struct Had<'a> {
     uses: Option<&'a str>,
     spoilt: bool,
+    /// The platform compared, beside linux/amd64, which the module ships
+    /// for; linux/amd64 where none is said.
+    platform: Option<(&'a str, &'a str)>,
 }
 
 /// What a module's two ways of planning read: the project, what it reads
@@ -112,7 +115,8 @@ struct Had<'a> {
 /// what it reads of the graph of linux/amd64, and of each evaluation
 /// that asks further; and those, by name.
 struct Both {
-    project: Project,
+    /// The names of the actions its analysis declares.
+    names: Vec<String>,
     before: Read,
     after: Read,
     asked: Vec<String>,
@@ -131,13 +135,16 @@ fn both(name: &str, files: &[&[(&str, &str)]], had: Had) -> Both {
         )
         .unwrap();
     }
+    let (os, arch) = had.platform.unwrap_or(("linux", "amd64"));
     let plugin = TestPlugin::new(crate::served());
-    let context = written.context(
-        plugin
-            .context(Profile::Development)
-            .tool("go", &go)
-            .platform("linux/amd64"),
-    );
+    let mut context = plugin
+        .context(Profile::Development)
+        .tool("go", &go)
+        .platform("linux/amd64");
+    if (os, arch) != ("linux", "amd64") {
+        context = context.platform(&format!("{os}/{arch}"));
+    }
+    let context = written.context(context);
     let host = written.host();
     let project = plugin
         .analyze(&host, &context, &["app"])
@@ -167,12 +174,12 @@ fn both(name: &str, files: &[&[(&str, &str)]], had: Had) -> Both {
     };
     // The module's own evaluation, as it was declared before the graph
     // said all of it, and the further one it asks.
-    let own = crate::listed::evaluate("linux", "amd64", &[]);
+    let own = crate::listed::evaluate(os, arch, &[]);
     let before = further(
         vec![left(&own, evaluated(&written, &project, &own, &[]))],
         &mut Vec::new(),
     );
-    let graph = named(&project.actions, "evaluate/graph/linux-amd64");
+    let graph = named(&project.actions, &format!("evaluate/graph/{os}-{arch}"));
     let mut printed = evaluated(&written, &project, graph, &[]);
     if had.spoilt {
         printed.splice(0..0, *b"Zspoilt\0");
@@ -180,9 +187,9 @@ fn both(name: &str, files: &[&[(&str, &str)]], had: Had) -> Both {
     let mut asked = Vec::new();
     let after = further(vec![left(graph, printed)], &mut asked);
     Both {
-        project,
-        before: of(&before),
-        after: of(&after),
+        names: project.actions.iter().map(|a| a.name.clone()).collect(),
+        before: of(&before, os, arch),
+        after: of(&after, os, arch),
         asked,
     }
 }
@@ -191,13 +198,12 @@ fn both(name: &str, files: &[&[(&str, &str)]], had: Had) -> Both {
 const BOTH_USED: Had = Had {
     uses: Some("\t./app\n\t./app/nested\n"),
     spoilt: false,
+    platform: None,
 };
 
-/// What Plan reads of a listing of linux/amd64.
-fn of(listed: &crate::listed::Listed) -> Read {
-    let listing = listed
-        .of("linux", "amd64")
-        .expect("no listing of linux/amd64");
+/// What Plan reads of a listing of a platform.
+fn of(listed: &crate::listed::Listed, os: &str, arch: &str) -> Read {
+    let listing = listed.of(os, arch).expect("no listing of the platform");
     let packages = listing
         .packages
         .iter()
@@ -216,14 +222,15 @@ fn of(listed: &crate::listed::Listed) -> Read {
 #[test]
 fn a_module_alone_is_planned_from_its_graph_as_from_its_own_evaluation() {
     let both = both("listed-alone", &[MODULE], Had::default());
-    let names: Vec<&str> = both
-        .project
-        .actions
-        .iter()
-        .map(|a| a.name.as_str())
-        .collect();
-    assert!(!names.contains(&"evaluate/linux-amd64"), "{names:?}");
-    assert!(names.contains(&"evaluate/linux-arm64"), "{names:?}");
+    let names = &both.names;
+    assert!(
+        !names.iter().any(|n| n == "evaluate/linux-amd64"),
+        "{names:?}"
+    );
+    assert!(
+        names.iter().any(|n| n == "evaluate/linux-arm64"),
+        "{names:?}"
+    );
     // What it reads names every kind of package the module has, and
     // the graph alone says it.
     let directories: Vec<&str> = both.before.0.iter().map(|p| p.0.as_str()).collect();
@@ -235,13 +242,11 @@ fn a_module_alone_is_planned_from_its_graph_as_from_its_own_evaluation() {
 #[test]
 fn a_module_of_a_workspace_is_planned_from_its_graph_as_from_its_own_evaluation() {
     let both = both("listed-workspace", &[MODULE], BOTH_USED);
-    let names: Vec<&str> = both
-        .project
-        .actions
-        .iter()
-        .map(|a| a.name.as_str())
-        .collect();
-    assert!(!names.contains(&"evaluate/linux-amd64"), "{names:?}");
+    let names = &both.names;
+    assert!(
+        !names.iter().any(|n| n == "evaluate/linux-amd64"),
+        "{names:?}"
+    );
     assert_eq!(both.asked, [""; 0]);
     assert_eq!(both.after, both.before);
 }
@@ -265,7 +270,7 @@ fn a_module_whose_tests_embed_is_planned_from_its_graph_as_from_its_own_evaluati
 fn a_module_its_workspace_does_not_use_is_listed_by_its_own_evaluation() {
     let had = Had {
         uses: Some("\t./app/nested\n"),
-        spoilt: false,
+        ..Had::default()
     };
     let both = both("listed-unused", &[MODULE], had);
     assert_eq!(both.asked, ["evaluate/linux-amd64"]);
@@ -278,11 +283,48 @@ fn a_module_its_workspace_does_not_use_is_listed_by_its_own_evaluation() {
 #[test]
 fn a_graph_that_cannot_be_read_has_the_modules_own_evaluation_asked() {
     let had = Had {
-        uses: None,
         spoilt: true,
+        ..Had::default()
     };
     let both = both("listed-spoilt", &[MODULE], had);
     assert_eq!(both.asked, ["evaluate/linux-amd64"]);
+    assert_eq!(both.after, both.before);
+}
+
+/// Under a workspace, the graph of each other platform the module ships
+/// for says what its own evaluation of it said.
+#[test]
+fn a_module_is_planned_from_its_graph_of_each_platform_it_ships_for() {
+    let had = Had {
+        platform: Some(("darwin", "arm64")),
+        ..BOTH_USED
+    };
+    let both = both("listed-darwin", &[MODULE, TESTS_EMBED], had);
+    let names = &both.names;
+    assert!(
+        !names.iter().any(|n| n == "evaluate/darwin-arm64"),
+        "{names:?}"
+    );
+    assert_eq!(both.asked, [""; 0]);
+    assert_eq!(both.after, both.before);
+}
+
+/// A program the go command cannot link for a platform without cgo is
+/// listed in the graph with no module: what the graph lists of the
+/// module is not all of it, and the module's own evaluation is asked.
+#[test]
+fn a_module_whose_graph_lists_a_package_of_no_module_is_listed_by_its_own_evaluation() {
+    let had = Had {
+        platform: Some(("ios", "arm64")),
+        ..BOTH_USED
+    };
+    let both = both("listed-ios", &[MODULE], had);
+    assert_eq!(both.asked, ["evaluate/ios-arm64"]);
+    assert!(
+        both.after.0.iter().any(|p| p.1.is_some()),
+        "{:?}",
+        both.after
+    );
     assert_eq!(both.after, both.before);
 }
 
