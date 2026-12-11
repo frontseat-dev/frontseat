@@ -255,9 +255,9 @@ type OfGraph<'a> = (Vec<Written<'a>>, Vec<(&'a str, Vec<&'a str>)>);
 /// workspace beneath it, but the test mains it lists of their tests;
 /// and, by the directory of each, the files its tests embed, as the go
 /// command resolved them. None where the graph names none of the
-/// module's packages: a workspace that does not use the module lists
+/// module's packages (a workspace that does not use the module lists
 /// none of it, nor does a module of no package, which its own
-/// evaluation says.
+/// evaluation says), or lists one of no module.
 fn of_graph<'a>(graph: &'a crate::graph::Graph, module: &str) -> Option<OfGraph<'a>> {
     let mut printed = Vec::new();
     let mut embedded = Vec::new();
@@ -313,7 +313,15 @@ fn of_graph<'a>(graph: &'a crate::graph::Graph, module: &str) -> Option<OfGraph<
             test_patterns: Vec::new(),
         });
     }
-    (!printed.is_empty()).then_some((printed, embedded))
+    // A package the go command could not say the module of, which it
+    // does of one it fails to load early (a program it cannot link for
+    // the platform), may be the module's: what is read is then not all
+    // of it.
+    let unaccounted = graph
+        .nodes
+        .iter()
+        .any(|node| node.listed && !node.standard && node.module.is_none());
+    (!printed.is_empty() && !unaccounted).then_some((printed, embedded))
 }
 
 /// Reads what a module's evaluations left: those for each platform it
