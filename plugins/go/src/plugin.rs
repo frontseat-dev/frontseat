@@ -117,7 +117,7 @@ impl Plugin for GoPlugin {
         let locked = locked(repo, root, &module)?;
         let options = Options::read(repo, root)?;
         let nested = repo.nested(root, "go.mod", &[])?;
-        let listed = crate::listed::read(repo, root, evaluations, options.tags)?;
+        let listed = crate::listed::read(repo, root, &module.path, evaluations, options.tags)?;
         if !listed.complete {
             return Ok(Plan::keep(listed.further));
         }
@@ -248,11 +248,8 @@ impl Plugin for GoPlugin {
                 }
             }
         }
-        for (os, arch) in platforms {
-            actions.push(crate::listed::evaluate(os, arch, options.tags));
-        }
-        // And what it is built of, whole, for the platform what is built
-        // of each of its packages apart is built for (`crate::graph`).
+        // What it is built of, whole, for the platform what is built of
+        // each of its packages apart is built for (`crate::graph`).
         let fetched: Vec<String> = locked.entries.iter().map(crate::actions::fetched).collect();
         // And for each other platform it ships for, and the worker's,
         // which its programs are built apart for (`crate::link`).
@@ -271,6 +268,13 @@ impl Plugin for GoPlugin {
             graphs.push(None);
             for platform in shipped.iter().filter(|p| **p != crate::graph::APART) {
                 graphs.push(Some(*platform));
+            }
+        }
+        // Each platform's own evaluation, where no graph is evaluated
+        // for it: a graph says all of it (`crate::listed::read`).
+        for (os, arch) in platforms {
+            if !graphs.contains(&Some((os, arch))) {
+                actions.push(crate::listed::evaluate(os, arch, options.tags));
             }
         }
         for platform in graphs {

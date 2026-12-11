@@ -35,7 +35,7 @@ func TestAChangeToWhatADependencyNeitherCompilesNorEmbedsRunsNothingThatRequires
 	}
 	write(t, workspace, "lib/README.md", "nothing reads it, still\n")
 	again := built()
-	if !slices.Contains(again, "//lib:go.evaluate/linux-amd64") {
+	if !slices.Contains(again, "//lib:go.evaluate/graph/linux-amd64") {
 		t.Errorf("with lib's README changed a run asked the grid about %v; want lib's evaluations, which read all of it", again)
 	}
 	if slices.ContainsFunc(again, func(label string) bool { return strings.HasPrefix(label, "//app:") }) {

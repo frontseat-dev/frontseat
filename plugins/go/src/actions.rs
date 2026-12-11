@@ -1087,10 +1087,10 @@ pub(super) fn actions(
         for build in linked.iter().flat_map(|linked| linked.builds.iter()) {
             let (piece, platform, unoptimized) = build.layer();
             let name = format!("{COMPILE_DEPENDENCIES}{piece}");
-            if !made.contains_key(&name) {
+            if let std::collections::btree_map::Entry::Vacant(entry) = made.entry(name) {
                 let flags: &[&str] = if unoptimized { &[UNOPTIMIZED] } else { &[] };
-                let given = layer(&name, flags, false, platform);
-                made.insert(name, given);
+                let given = layer(entry.key(), flags, false, platform);
+                entry.insert(given);
             }
         }
     }

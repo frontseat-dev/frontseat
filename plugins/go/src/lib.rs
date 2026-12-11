@@ -19,6 +19,8 @@ mod go_command_tests;
 #[cfg(test)]
 mod link_tests;
 #[cfg(test)]
+mod listed_tests;
+#[cfg(test)]
 mod vet_tests;
 
 #[cfg(test)]
