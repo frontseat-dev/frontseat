@@ -81,12 +81,13 @@ func services(out *Evaluation, services map[entity.Ref]config.Service, waits fun
 		files[node.Ref] = manifest{node.Repository, node.Manifest}
 	}
 	made := map[entity.Ref]givenBeside{}
+	owners := graph.Owning(out.Entities)
 	for i := range out.Actions {
 		action := &out.Actions[i]
 		if !plainTest(*action) {
 			continue
 		}
-		owner, ok := graph.Owner(out.Entities, action.Label.Path)
+		owner, ok := owners.Of(action.Label.Path)
 		if !ok || owner.Ref.Kind != entity.KindComponent {
 			continue
 		}

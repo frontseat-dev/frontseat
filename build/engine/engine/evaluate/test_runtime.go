@@ -57,8 +57,8 @@ func testRuntimes(out *Evaluation, configured map[string][]config.TestRuntime, p
 		}
 	}
 	// Many atoms share one project. Resolve its owner once, not for every
-	// shard; graph.Owner retains the normal nested ownership semantics.
-	owners := map[string]testOwner{}
+	// shard; graph.Owners keeps the normal nested ownership semantics.
+	owners, owning := map[string]testOwner{}, graph.Owning(out.Entities)
 	for i := range out.Actions {
 		action := &out.Actions[i]
 		if !plainTest(*action) {
@@ -66,7 +66,7 @@ func testRuntimes(out *Evaluation, configured map[string][]config.TestRuntime, p
 		}
 		key, found := owners[action.Label.Path]
 		if !found {
-			owner, _ := graph.Owner(out.Entities, action.Label.Path)
+			owner, _ := owning.Of(action.Label.Path)
 			key = testOwner{owner.Repository, owner.Ref}
 			owners[action.Label.Path] = key
 		}

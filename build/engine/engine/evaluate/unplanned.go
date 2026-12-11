@@ -139,9 +139,10 @@ func (e Evaluation) ReachesUnplanned(targets []string) error {
 	}
 	reached := plan.Reached(slices.Concat(e.Actions, e.Evaluations), e.Entities, targets)
 	if len(e.missingParents) != 0 {
+		owners := graph.Owning(e.Entities)
 		for _, action := range reached {
 			if !action.IsShared() {
-				if err := e.checkOwner(action.Label.Path); err != nil {
+				if err := e.checkOwner(owners, action.Label.Path); err != nil {
 					return err
 				}
 			}
@@ -157,9 +158,10 @@ func (e Evaluation) ReachesUnplanned(targets []string) error {
 // reaches none is built, run or released as it would be.
 func (e Evaluation) NeedsUnplanned(actions []plan.Action) error {
 	if len(e.missingParents) != 0 {
+		owners := graph.Owning(e.Entities)
 		for _, action := range actions {
 			if !action.IsShared() {
-				if err := e.checkActionMembership(action); err != nil {
+				if err := e.checkActionMembership(owners, action); err != nil {
 					return err
 				}
 			}
