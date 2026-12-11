@@ -125,6 +125,22 @@ impl Plugin for GoPlugin {
         // Whether its packages are vetted one at a time, or as today's
         // lint vets them: decided here, by name (`crate::graph`).
         let apart = crate::vet::apart(repo, root, &module, evaluations)?.ok();
+        // And whether its programs are built one package at a time
+        // (`crate::link`), or as today's compile and packages build them.
+        let linked = crate::link::plan(
+            repo,
+            root,
+            &crate::link::Asked {
+                module: &module,
+                locked: &locked,
+                evaluations,
+                vetted: apart.as_ref(),
+                programs: &planned.programs,
+                shipped: &planned.shipped,
+                tags: options.tags,
+            },
+        )?
+        .ok();
         let mut actions = listed.further;
         actions.extend(crate::actions::actions(
             repo,
@@ -140,9 +156,13 @@ impl Plugin for GoPlugin {
                 test_embeds: &listed.test_embeds,
                 handed: module.handed(&locked),
                 apart: apart.as_ref(),
+                linked: linked.as_ref(),
             },
         )?);
-        actions.extend(programs(&planned.programs));
+        actions.extend(match &linked {
+            Some(linked) => crate::programs::linked(&planned.programs, linked),
+            None => programs(&planned.programs),
+        });
         let mut provides = Vec::new();
         for package in actions.iter().filter(|a| a.is_package()) {
             for output in &package.outputs {
@@ -206,10 +226,19 @@ impl Plugin for GoPlugin {
         if !shipped.contains(&crate::graph::APART) {
             shipped.push(crate::graph::APART);
         }
+        // And for each platform a worker may be, which a module's
+        // programs are built apart for, as the profile has them
+        // (`crate::link`).
+        let mut built = shipped.clone();
+        for worker in WORKERS {
+            if !built.contains(&worker) {
+                built.push(worker);
+            }
+        }
         actions.extend(crate::actions::standard_library(
             repo.profile()?,
             options.tags,
-            &shipped,
+            &built,
         ));
         // Evaluate each worker platform and each declared target platform once.
         let mut platforms: Vec<(&str, &str)> = WORKERS.to_vec();
@@ -226,13 +255,21 @@ impl Plugin for GoPlugin {
         // And what it is built of, whole, for the platform what is built
         // of each of its packages apart is built for (`crate::graph`).
         let fetched: Vec<String> = locked.entries.iter().map(crate::actions::fetched).collect();
-        actions.push(crate::graph::evaluate(
-            repo,
-            root,
-            crate::graph::APART,
-            options.tags,
-            &fetched,
-        )?);
+        // And for each other platform it ships for, and the worker's,
+        // which its programs are built apart for (`crate::link`).
+        let mut graphs: Vec<Option<(&str, &str)>> = vec![Some(crate::graph::APART), None];
+        for platform in shipped.iter().filter(|p| **p != crate::graph::APART) {
+            graphs.push(Some(*platform));
+        }
+        for platform in graphs {
+            actions.push(crate::graph::evaluate(
+                repo,
+                root,
+                platform,
+                options.tags,
+                &fetched,
+            )?);
+        }
         let input_sets = input_sets(&nested);
         let name = module.path.clone();
         let (provides, requires) = interface(module, &manifest);
