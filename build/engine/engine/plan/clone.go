@@ -56,6 +56,7 @@ func cloneAction(a *Action, contexts map[*pluginv1.Context]*pluginv1.Context) {
 	a.IdleWithout = slices.Clone(a.IdleWithout)
 	a.Needs = slices.Clone(a.Needs)
 	a.ArtifactOnly = slices.Clone(a.ArtifactOnly)
+	a.WholeOnly = slices.Clone(a.WholeOnly)
 	a.Artifacts = slices.Clone(a.Artifacts)
 	for j := range a.Artifacts {
 		v := &a.Artifacts[j]

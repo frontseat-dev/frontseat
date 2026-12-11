@@ -40,7 +40,7 @@ func ownedFixture(t *testing.T) Evaluation {
 		Label: label, Also: []model.Label{label}, Repository: "", ProjectRoot: "pkg",
 		Declared: &pluginv1.Action{Name: "build", Command: &pluginv1.Command{Arguments: []string{"tool"}, Environment: map[string]string{"A": "original"}}, Files: []*pluginv1.File{{Path: "config", Content: []byte("payload")}}, Kind: &pluginv1.Action_SharedFetch{SharedFetch: &pluginv1.SharedFetch{}}}, Context: ctx,
 		Sources: []pattern.Group{{Directory: "pkg", Patterns: []string{"*.go"}, Generated: selection}}, IdleWithout: []plan.Read{{From: label, Output: "out"}}, Environment: map[string]string{"GIVEN": "original"}, References: []plan.Reference{{Reference: model.Reference{Path: "pkg", Rest: "build", Written: ":build"}}}, Reads: []plan.Read{{From: label, Output: "out"}},
-		Needs: []model.Label{label}, ArtifactOnly: []model.Label{label}, Artifacts: []plan.ArtifactInput{{Source: generated, Patterns: []string{"*.go"}, Generated: selection}},
+		Needs: []model.Label{label}, ArtifactOnly: []model.Label{label}, WholeOnly: []model.Label{label}, Artifacts: []plan.ArtifactInput{{Source: generated, Patterns: []string{"*.go"}, Generated: selection}},
 		GeneratedSources: []plan.GeneratedSource{generated}, WorkspaceFiles: []string{"go.work"}, Handed: []plan.Handed{{Patterns: []string{"*.go"}, Generated: selection, Artifacts: []plan.Read{{From: label, Output: "install", Optional: true}}}}, Arranged: []plan.Arranged{{Path: "go.work", Content: []byte("workspace")}},
 		InStep: &plan.InStep{File: "catalog-info.yaml", Fixed: []byte("rewrite"), Entities: []plan.Described{{Entity: ref, Says: []entity.Ref{other}, Should: []entity.Ref{ref}}}},
 		Beside: &plan.Beside{Sandbox: []byte("sandbox"), Environment: map[string]string{"URL": "original"}, TestNeeds: []model.Label{label}, Programs: map[string]plan.Action{
@@ -193,7 +193,7 @@ func TestRetainedOwnedMutableFieldInventory(t *testing.T) {
 		fields []string
 	}{
 		{Evaluation{}, []string{"Actions", "Evaluations", "Unplanned", "reaching", "reaches", "servicesUnplanned", "Projects", "Generated", "producerReads", "Entities", "missingParents", "Catalog", "descriptors", "Graph", "Releases", "Listed", "DependsOn", "shared", "sharing", "planning"}},
-		{plan.Action{}, []string{"Also", "Declared", "Context", "Sources", "References", "Reads", "IdleWithout", "Needs", "ArtifactOnly", "Artifacts", "GeneratedSources", "WorkspaceFiles", "Handed", "Arranged", "Environment", "InStep", "Beside"}},
+		{plan.Action{}, []string{"Also", "Declared", "Context", "Sources", "References", "Reads", "IdleWithout", "Needs", "ArtifactOnly", "WholeOnly", "Artifacts", "GeneratedSources", "WorkspaceFiles", "Handed", "Arranged", "Environment", "InStep", "Beside"}},
 		{pattern.Group{}, []string{"Patterns", "Generated"}},
 		{graph.Project{}, []string{"Options", "Platforms", "Provides", "Requires"}},
 		{graph.Graph{}, []string{"projects", "provider", "elsewhere"}},
