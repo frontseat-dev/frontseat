@@ -170,8 +170,9 @@ func TestAnActionWhoseFileItsRunRewroteIsMadeReadyAgainAndRunAsThat(t *testing.T
 				return
 			}
 			// What is remembered is what ran: run again, the reader as its
-			// file is now is answered from what the daemon remembers, and
-			// the grid is sent nothing.
+			// file is now is answered from what the daemon remembers, by
+			// its definition, without being made ready, and the grid is
+			// sent nothing.
 			looked, sent, _ := served.Asked()
 			again := &overtaken{Grid: dialed, label: reader.Label.String(), happened: happened}
 			kept.Executor = again
@@ -183,8 +184,8 @@ func TestAnActionWhoseFileItsRunRewroteIsMadeReadyAgainAndRunAsThat(t *testing.T
 				t.Fatalf("run again, the reader ended %v", outcome)
 			}
 			lookedAgain, sentAgain, _ := served.Asked()
-			if last := grid.made[len(grid.made)-1]; len(again.made) != 1 || again.made[0] != last || len(sentAgain) != len(sent) || len(lookedAgain) != len(looked) {
-				t.Errorf("run again the reader is known by %v and the grid was asked %d times more; want it known by what it last ran as, %s, and remembered", again.made, len(sentAgain)-len(sent)+len(lookedAgain)-len(looked), last)
+			if len(again.made) != 0 || len(sentAgain) != len(sent) || len(lookedAgain) != len(looked) {
+				t.Errorf("run again the reader was made ready as %v and the grid was asked %d times more; want it answered from what was remembered of what it last ran as, %s", again.made, len(sentAgain)-len(sent)+len(lookedAgain)-len(looked), grid.made[len(grid.made)-1])
 			}
 		})
 	}

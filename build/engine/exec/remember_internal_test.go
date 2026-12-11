@@ -67,7 +67,7 @@ func TestWhatIsKeptBesideTheActionsIsGoneByForAWhile(t *testing.T) {
 	if got, there := kept.Recall("tool"); there {
 		t.Errorf("after its while, recalled %v; want nothing", got)
 	}
-	kept.Begin()
+	kept.Begin(t.Context())
 	if len(kept.kept) != 0 {
 		t.Errorf("a run began and kept %v; want what is too old let go of", kept.kept)
 	}

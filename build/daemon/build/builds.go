@@ -143,6 +143,9 @@ func (bs *builds) stop() {
 		r.cancel()
 	}
 	bs.going.Wait()
+	// Nothing asks the grid whether it is the one it was once the
+	// daemon lets it go.
+	bs.answered.Settle()
 	// What it knew of the directory's files is kept for the daemon after
 	// it, once no build reads them, and while the state is still this
 	// daemon's: whoever ends it lets go of the state only after this
@@ -472,7 +475,7 @@ func (bs *builds) execute(ctx context.Context, r *build) {
 // ended before anything ran, and whether it was cancelled.
 func (bs *builds) work(ctx context.Context, r *build) (code buildv1.ExitCode, failure error, cancelled bool) {
 	r.stage(buildv1.Build_STAGE_EVALUATING)
-	bs.answered.Begin()
+	bs.answered.Begin(ctx)
 	// What the build reads is looked at before it is read, for whoever
 	// waits for it to change: a write after shows. It is read through
 	// the look, which holds it to the very bytes the build read of it,

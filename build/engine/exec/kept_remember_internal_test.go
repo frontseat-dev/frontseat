@@ -23,7 +23,7 @@ func (each) Execute(context.Context, Action) (Result, error) {
 func TestAnAnswerTooOldToGoByIsLetGo(t *testing.T) {
 	now := time.Date(2026, 11, 6, 12, 0, 0, 0, time.UTC)
 	kept := &Remembering{Executor: each{}, now: func() time.Time { return now }}
-	kept.Begin()
+	kept.Begin(t.Context())
 	for i := range 100 {
 		if _, err := kept.Execute(context.Background(), Action{Label: fmt.Sprint(i)}); err != nil {
 			t.Fatal(err)
@@ -35,7 +35,7 @@ func TestAnAnswerTooOldToGoByIsLetGo(t *testing.T) {
 	}
 
 	now = now.Add(24 * time.Hour)
-	kept.Begin()
+	kept.Begin(t.Context())
 
 	if len(kept.answers) != 0 {
 		t.Errorf("a day later, as a run begins, %d answers are still held, none of which will be gone by again", len(kept.answers))
