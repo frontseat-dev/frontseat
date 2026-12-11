@@ -213,10 +213,7 @@ func TestAGeneratorCanReadCheckedInSourcesBeforePlanning(t *testing.T) {
 // repository is given nothing of a region beyond its own.
 func TestAnEvaluationGivenTheWholeRepositoryIsGivenWhatIsGeneratedInItBeforePlanning(t *testing.T) {
 	_, claim, producer := generatingInto()
-	whole := plan.Action{
-		Label: model.Label{Path: "cli", Plugin: "go", Name: "evaluate/graph/linux-amd64"}, ProjectRoot: "cli",
-		Declared: &pluginv1.Action{Inputs: []*pluginv1.Input{{Kind: &pluginv1.Input_Repository{Repository: &pluginv1.WholeRepository{}}}}},
-	}
+	whole := ofTheWholeRepository()
 	alone := plan.Action{Label: model.Label{Path: "app", Plugin: "go", Name: "evaluate/linux-amd64"}, ProjectRoot: "app", Declared: &pluginv1.Action{}}
 	out := &Evaluation{Actions: []plan.Action{producer}, Evaluations: []plan.Action{whole, alone}, Generated: []plan.GeneratedSource{claim}}
 	if err := generatedBeforePlanning(out); err != nil {
@@ -264,10 +261,7 @@ func TestAnEvaluationGivenTheWholeRepositoryIsGivenWhatIsGeneratedInItBeforePlan
 // not run again.
 func TestAnEvaluationOfTheWholeRepositoryRunsWithoutAProducerThatFailed(t *testing.T) {
 	_, claim, producer := generatingInto()
-	whole := plan.Action{
-		Label: model.Label{Path: "cli", Plugin: "go", Name: "evaluate/graph/linux-amd64"}, ProjectRoot: "cli",
-		Declared: &pluginv1.Action{Inputs: []*pluginv1.Input{{Kind: &pluginv1.Input_Repository{Repository: &pluginv1.WholeRepository{}}}}},
-	}
+	whole := ofTheWholeRepository()
 	out := &Evaluation{Actions: []plan.Action{producer}, Evaluations: []plan.Action{whole}, Generated: []plan.GeneratedSource{claim}}
 	if err := generatedBeforePlanning(out); err != nil {
 		t.Fatal(err)
@@ -303,5 +297,14 @@ func TestAnEvaluationOfTheWholeRepositoryRunsWithoutAProducerThatFailed(t *testi
 	}
 	if required := withoutFailedProducers(out.Evaluations, map[model.Label]Evaluated{accepting.Label: {Blocked: []model.Label{producer.Label}}}); len(required) != 0 {
 		t.Errorf("the control: one an accepting set needed the producer for runs again as %+v", required)
+	}
+}
+
+// ofTheWholeRepository is an evaluation of the Go module cli given the
+// whole of its repository.
+func ofTheWholeRepository() plan.Action {
+	return plan.Action{
+		Label: model.Label{Path: "cli", Plugin: "go", Name: "evaluate/graph/linux-amd64"}, ProjectRoot: "cli",
+		Declared: &pluginv1.Action{Inputs: []*pluginv1.Input{{Kind: &pluginv1.Input_Repository{Repository: &pluginv1.WholeRepository{}}}}},
 	}
 }
