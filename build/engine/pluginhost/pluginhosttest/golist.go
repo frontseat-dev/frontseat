@@ -66,6 +66,10 @@ func GoGraphed(files map[string]string, at string) []byte {
 		for _, source := range sources {
 			out.WriteString("g" + source + "\x00")
 		}
+		// Each file it embeds is named outright: its pattern is its name.
+		for _, embedded := range embeds {
+			out.WriteString("e" + embedded + "\x00")
+		}
 		for _, embedded := range embeds {
 			out.WriteString("E" + embedded + "\x00")
 		}

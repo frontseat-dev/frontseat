@@ -27,9 +27,8 @@ const MODULE: &[(&str, &str)] = &[
     ("app/go.mod", "module example.com/v\n\ngo 1.24\n"),
     (
         "app/main.go",
-        "package main\n\nimport (\n\t_ \"embed\"\n\n\t\"example.com/v/lib\"\n)\n\n//go:embed version.txt\nvar version string\n\nfunc main() { println(lib.F(), version) }\n",
+        "package main\n\nimport \"example.com/v/lib\"\n\nfunc main() { println(lib.F()) }\n",
     ),
-    ("app/version.txt", "1\n"),
     (
         "app/main_test.go",
         "package main\n\nimport \"testing\"\n\nfunc TestMain1(t *testing.T) {}\n",
@@ -48,10 +47,7 @@ const MODULE: &[(&str, &str)] = &[
         "app/lib/x_test.go",
         "package lib_test\n\nimport \"testing\"\n\nfunc TestX(t *testing.T) {}\n",
     ),
-    (
-        "app/tool/main.go",
-        "package main\n\nfunc main() {}\n",
-    ),
+    ("app/tool/main.go", "package main\n\nfunc main() {}\n"),
     (
         "app/only/only_test.go",
         "package only\n\nimport \"testing\"\n\nfunc TestOnly(t *testing.T) {}\n",
@@ -64,14 +60,17 @@ const MODULE: &[(&str, &str)] = &[
         "app/testdata/fixture/main.go",
         "package main\n\nfunc main() {}\n",
     ),
-    ("app/nested/go.mod", "module example.com/nested\n\ngo 1.24\n"),
+    (
+        "app/nested/go.mod",
+        "module example.com/nested\n\ngo 1.24\n",
+    ),
     ("app/nested/n.go", "package nested\n\nconst N = 1\n"),
 ];
 
-/// What its tests embed, beside the module: which keeps today's actions
-/// (`crate::graph`), and is planned from its graph all the same. Its
-/// tests embed what the package embeds too, and its external test file
-/// is named before its internal one, which the go command lists after.
+/// A package that embeds files, and whose tests do, beside the module:
+/// its tests embed what the package embeds too, by a pattern, and its
+/// external test file is named before its internal one, which the go
+/// command lists after.
 const TESTS_EMBED: &[(&str, &str)] = &[
     (
         "app/embedded/e.go",
@@ -82,7 +81,7 @@ const TESTS_EMBED: &[(&str, &str)] = &[
     ("app/embedded/x.txt", "x\n"),
     (
         "app/embedded/e_test.go",
-        "package embedded\n\nimport (\n\t_ \"embed\"\n\t\"testing\"\n)\n\n//go:embed t.txt e.txt\nvar T string\n\nfunc TestE(t *testing.T) {}\n",
+        "package embedded\n\nimport (\n\t_ \"embed\"\n\t\"testing\"\n)\n\n//go:embed t.txt e.t?t\nvar T string\n\nfunc TestE(t *testing.T) {}\n",
     ),
     (
         "app/embedded/a_test.go",
@@ -251,15 +250,21 @@ fn a_module_of_a_workspace_is_planned_from_its_graph_as_from_its_own_evaluation(
     assert_eq!(both.after, both.before);
 }
 
+/// A module that embeds files, or whose tests do, is listed by its own
+/// evaluations: the graph keeps the go command's cache beneath the
+/// module, where a pattern may match it.
 #[test]
-fn a_module_whose_tests_embed_is_planned_from_its_graph_as_from_its_own_evaluations() {
+fn a_module_that_embeds_is_listed_by_its_own_evaluations() {
     let both = both("listed-embed", &[MODULE, TESTS_EMBED], BOTH_USED);
     // What a package and its tests both embed is what its tests embed.
     assert_eq!(
         both.before.1,
         ["embedded/e.txt", "embedded/t.txt", "embedded/x.txt"].map(str::to_string)
     );
-    assert_eq!(both.asked, [""; 0]);
+    assert_eq!(
+        both.asked,
+        ["evaluate/linux-amd64", "evaluate/tests/linux-amd64"]
+    );
     assert_eq!(both.after, both.before);
 }
 
@@ -295,18 +300,17 @@ fn a_graph_that_cannot_be_read_has_the_modules_own_evaluation_asked() {
 /// for says what its own evaluation of it said.
 #[test]
 fn a_module_is_planned_from_its_graph_of_each_platform_it_ships_for() {
-    let had = Had {
-        platform: Some(("darwin", "arm64")),
-        ..BOTH_USED
-    };
-    let both = both("listed-darwin", &[MODULE, TESTS_EMBED], had);
-    let names = &both.names;
-    assert!(
-        !names.iter().any(|n| n == "evaluate/darwin-arm64"),
-        "{names:?}"
-    );
-    assert_eq!(both.asked, [""; 0]);
-    assert_eq!(both.after, both.before);
+    for platform in [("darwin", "arm64"), ("linux", "arm64")] {
+        let had = Had {
+            platform: Some(platform),
+            ..BOTH_USED
+        };
+        let both = both(&format!("listed-{}", platform.0), &[MODULE], had);
+        let own = format!("evaluate/{}-{}", platform.0, platform.1);
+        assert!(!both.names.contains(&own), "{:?}", both.names);
+        assert_eq!(both.asked, [""; 0]);
+        assert_eq!(both.after, both.before);
+    }
 }
 
 /// A program the go command cannot link for a platform without cgo is

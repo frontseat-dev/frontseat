@@ -40,8 +40,7 @@ pub(super) const EVALUATED: &str = "_evaluated";
 /// platform; i the files it passes by; a each file it would build that
 /// is not Go (assembly, cgo, an object, C); X each import it maps to
 /// another package, the import and the package; e each pattern it
-/// embeds by, t each its tests embed by, E each file it embeds and T
-/// each its tests embed, as the go command resolved them; and,
+/// embeds by, t each its tests embed by and E each file it embeds; and,
 /// of a program, B the GODEBUG it is linked with; and O the platform the
 /// go command lists for, `linux/amd64`, which an evaluation told none
 /// learns of the worker that ran it.
@@ -62,7 +61,6 @@ pub(super) const ASKED: &str = concat!(
     r#"{{range $k, $v := .ImportMap}}X{{$k}} {{$v}}{{"\x00"}}{{end}}"#,
     r#"{{range .EmbedPatterns}}e{{.}}{{"\x00"}}{{end}}"#,
     r#"{{range .TestEmbedPatterns}}t{{.}}{{"\x00"}}{{end}}{{range .XTestEmbedPatterns}}t{{.}}{{"\x00"}}{{end}}"#,
-    r#"{{range .TestEmbedFiles}}T{{.}}{{"\x00"}}{{end}}{{range .XTestEmbedFiles}}T{{.}}{{"\x00"}}{{end}}"#,
     r#"{{range .EmbedFiles}}E{{.}}{{"\x00"}}{{end}}"#,
     r#"{{if eq .Name "main"}}B{{.DefaultGODEBUG}}{{"\x00"}}{{end}}{{end}}"#,
 );
@@ -243,8 +241,6 @@ pub(super) struct Node {
     pub(super) embed_patterns: Vec<String>,
     pub(super) test_embeds: bool,
     pub(super) embed_files: Vec<String>,
-    /// What its tests, internal and external, embed.
-    pub(super) test_embed_files: Vec<String>,
     /// Of a program, the GODEBUG it is linked with.
     pub(super) default_godebug: String,
 }
@@ -352,7 +348,6 @@ pub(super) fn read(manifest: &str, name: &str, content: &[u8]) -> Result<Graph, 
             'e' => node.embed_patterns.push(value),
             't' => node.test_embeds = true,
             'E' => node.embed_files.push(value),
-            'T' => node.test_embed_files.push(value),
             'B' => node.default_godebug = value,
             _ => return Err(unread(manifest, name, "it says what no evaluation asks")),
         }
