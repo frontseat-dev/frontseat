@@ -199,3 +199,43 @@ func TestAGeneratorCanReadCheckedInSourcesBeforePlanning(t *testing.T) {
 		})
 	}
 }
+
+// An evaluation given the whole of its repository is given each region
+// generated in it as its producer left it, where the producer can be
+// built before the workspace is planned, as an input set that accepts
+// generated source is given it: it needs the producer, and the producer's
+// files are placed at the region, from the repository's root. So a Go
+// module's listing sees a package another module's generator writes, the
+// command line's of the SDK's. A region whose producer cannot be built
+// before planning stays left out, as it is of every action given the
+// whole repository, and is no refusal; an evaluation not given the whole
+// repository is given nothing of a region beyond its own.
+func TestAnEvaluationGivenTheWholeRepositoryIsGivenWhatIsGeneratedInItBeforePlanning(t *testing.T) {
+	_, claim, producer := generatingInto()
+	whole := plan.Action{
+		Label: model.Label{Path: "cli", Plugin: "go", Name: "evaluate/graph/linux-amd64"}, ProjectRoot: "cli",
+		Declared: &pluginv1.Action{Inputs: []*pluginv1.Input{{Kind: &pluginv1.Input_Repository{Repository: &pluginv1.WholeRepository{}}}}},
+	}
+	alone := plan.Action{Label: model.Label{Path: "app", Plugin: "go", Name: "evaluate/linux-amd64"}, ProjectRoot: "app", Declared: &pluginv1.Action{}}
+	out := &Evaluation{Actions: []plan.Action{producer}, Evaluations: []plan.Action{whole, alone}, Generated: []plan.GeneratedSource{claim}}
+	if err := generatedBeforePlanning(out); err != nil {
+		t.Fatal(err)
+	}
+	given := out.Evaluations[0]
+	if len(given.Artifacts) != 1 || given.Artifacts[0].Source.Producer != producer.Label || given.Artifacts[0].Into != ".." || given.Artifacts[0].Within != "lib/gen" || !given.Artifacts[0].Accepts("x/y.go") || !slices.Contains(given.Needs, producer.Label) {
+		t.Errorf("the evaluation given the whole repository is given %+v and needs %v; want what %s generates at lib/gen, from the repository's root, and it", given.Artifacts, given.Needs, producer.Label)
+	}
+	if err := generatedBeforePlanning(out); err != nil || len(out.Evaluations[0].Artifacts) != 1 {
+		t.Errorf("bound again, it is given %+v (%v); want the region once", out.Evaluations[0].Artifacts, err)
+	}
+	if control := out.Evaluations[1]; len(control.Artifacts) != 0 || len(control.Needs) != 0 {
+		t.Errorf("the control: an evaluation not given the whole repository is given %+v and needs %v", control.Artifacts, control.Needs)
+	}
+	// A producer no Analyze declared cannot be built before planning:
+	// its region stays left out, and nothing is refused.
+	out = &Evaluation{Evaluations: []plan.Action{whole}, Generated: []plan.GeneratedSource{claim}}
+	out.Evaluations[0].Artifacts, out.Evaluations[0].Needs = nil, nil
+	if err := generatedBeforePlanning(out); err != nil || len(out.Evaluations[0].Artifacts) != 0 || len(out.Evaluations[0].Needs) != 0 {
+		t.Errorf("a region whose producer cannot be built before planning gave %+v, needs %v, %v; want it left out and nothing refused", out.Evaluations[0].Artifacts, out.Evaluations[0].Needs, err)
+	}
+}
