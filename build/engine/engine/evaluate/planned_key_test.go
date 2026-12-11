@@ -18,6 +18,7 @@ func aPlanRequest() *pluginv1.PlanRequest {
 		Evaluations: []*pluginv1.EvaluationResult{
 			{Root: "app", Action: "evaluate/linux-amd64", Sha256: "aa", Size: 3, Content: []byte("one")},
 			{Root: "app", Action: "evaluate/darwin-arm64", Sha256: "bb", Size: 3, Content: []byte("two")},
+			{Root: "app", Action: "evaluate/darwin-arm64", Sha256: "cc", Size: 5, Content: []byte("three"), Path: "_evaluated/1a/main-d"},
 		},
 	}
 }
@@ -64,6 +65,8 @@ func TestAPlanRequestsKeyChangesWithEachPartItIsKeptBy(t *testing.T) {
 		"an evaluation's action": func(r *pluginv1.PlanRequest) { r.Evaluations[1].Action = "evaluate/tests/linux-amd64" },
 		"an evaluation's digest": func(r *pluginv1.PlanRequest) { r.Evaluations[1].Sha256 = "cc" },
 		"an evaluation's size":   func(r *pluginv1.PlanRequest) { r.Evaluations[1].Size = 4 },
+		"a file's path":          func(r *pluginv1.PlanRequest) { r.Evaluations[2].Path = "_evaluated/2b/main-d" },
+		"a result made a file":   func(r *pluginv1.PlanRequest) { r.Evaluations[1].Path = "_evaluated/b" },
 		"an evaluation more":     func(r *pluginv1.PlanRequest) { r.Evaluations = append(r.Evaluations, &pluginv1.EvaluationResult{}) },
 		"an evaluation fewer":    func(r *pluginv1.PlanRequest) { r.Evaluations = r.Evaluations[:1] },
 		"its evaluations' order": func(r *pluginv1.PlanRequest) { r.Evaluations[0], r.Evaluations[1] = r.Evaluations[1], r.Evaluations[0] },
