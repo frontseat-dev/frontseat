@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -95,9 +96,9 @@ type Remembering struct {
 	// before then. vouching is every asking under way.
 	vouched  chan struct{}
 	vouching sync.WaitGroup
-	// asking is held while the grid is asked to vouch for itself and
-	// what it says is acted on.
-	asking sync.Mutex
+	// turn is held while the grid is asked to vouch for itself and what
+	// it says is acted on (made by Begin).
+	turn chan struct{}
 }
 
 // definedAt is the key an action's definition was made ready as, and
@@ -175,6 +176,10 @@ func (r *Remembering) Begin(ctx context.Context) {
 		vouched := make(chan struct{})
 		r.mu.Lock()
 		r.vouched = vouched
+		if r.turn == nil {
+			r.turn = make(chan struct{}, 1)
+		}
+		turn := r.turn
 		r.mu.Unlock()
 		r.vouching.Add(1)
 		go func() {
@@ -184,12 +189,20 @@ func (r *Remembering) Begin(ctx context.Context) {
 			// next asks: a grid made anew vouches for itself to the next
 			// once it is marked, and what was learnt of the grid before
 			// must be gone by then.
-			r.asking.Lock()
-			defer r.asking.Unlock()
 			// A run that is cancelled leaves what is kept as it was: the
-			// asking is the daemon's, not the run's.
+			// asking is the daemon's, not the run's. Its time runs from
+			// when it began, its turn included: a grid that does not
+			// answer holds no run up longer than that, however many wait.
 			asking, cancel := context.WithTimeout(context.WithoutCancel(ctx), vouchWithin)
 			defer cancel()
+			select {
+			case turn <- struct{}{}:
+				defer func() { <-turn }()
+			case <-asking.Done():
+				// Not asked in time: nothing kept is gone by.
+				r.Forget()
+				return
+			}
 			if same, err := vouching.Vouch(asking); err != nil || !same {
 				r.Forget()
 			}
@@ -459,7 +472,7 @@ func (r *Remembering) Execute(ctx context.Context, action Action) (Result, error
 	// made ready again, and looked for, asked for and kept as that
 	// (ErrRewritten): once for each such write at most, since one made
 	// ready again as the action it was before is not asked for again.
-	var key string
+	var key, answered string
 	var result Result
 	var asked uint64
 	for again := false; ; again = true {
@@ -479,13 +492,14 @@ func (r *Remembering) Execute(ctx context.Context, action Action) (Result, error
 		}
 		before := key
 		key = prepared.Key
+		answered = answerKey(key, action)
 		r.mu.Lock()
-		remembered, kept := r.answers[key]
+		remembered, kept := r.answers[answered]
 		asked = r.forgotten
 		r.mu.Unlock()
 		if look && kept && r.clock().Sub(remembered.at) < Lasts {
 			if known {
-				r.define(defined, key, asked)
+				r.define(defined, answered, asked)
 			}
 			return cachedAgain(remembered.result), nil
 		}
@@ -503,10 +517,7 @@ func (r *Remembering) Execute(ctx context.Context, action Action) (Result, error
 		}
 		break
 	}
-	// What it printed and was not brought (StdoutAtMost) is not kept: the
-	// answer is of what was asked of it alone, and the same action asked
-	// with another limit is asked again.
-	if result.ExitCode != 0 || len(result.Stdout)+len(result.Stderr) > printed || result.StdoutNotBrought > 0 {
+	if result.ExitCode != 0 || len(result.Stdout)+len(result.Stderr) > printed {
 		return result, nil
 	}
 	at := r.clock()
@@ -520,14 +531,26 @@ func (r *Remembering) Execute(ctx context.Context, action Action) (Result, error
 	if r.answers == nil {
 		r.answers = map[string]remembered{}
 	}
-	r.answers[key] = remembered{result: result, at: at}
+	r.answers[answered] = remembered{result: result, at: at}
 	if known {
 		if r.defined == nil {
 			r.defined = map[definition]definedAt{}
 		}
-		r.defined[defined] = definedAt{key: key, at: at}
+		r.defined[defined] = definedAt{key: answered, at: at}
 	}
 	return result, nil
+}
+
+// answerKey is what an answer is kept under: the key of what the grid
+// was sent, and what of the asking shapes the answer without being sent,
+// whether the action is observed, whose answer says what it touched, and
+// how much of what it printed is brought (StdoutAtMost). The same action
+// asked otherwise is asked again.
+func answerKey(key string, action Action) string {
+	if !action.Observed && action.StdoutAtMost == 0 {
+		return key
+	}
+	return key + " observed=" + strconv.FormatBool(action.Observed) + " printed=" + strconv.FormatInt(action.StdoutAtMost, 10)
 }
 
 // recalled is the answer kept for the key an action's definition was

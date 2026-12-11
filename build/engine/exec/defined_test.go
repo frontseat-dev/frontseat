@@ -24,14 +24,15 @@ func (f told) FileIn(string, string) (string, int64, bool, error) { return f.has
 
 // preparedOnce is an executor that knows every action by one key and
 // answers each as having passed.
-type preparedOnce struct{ made int }
+type preparedOnce struct{ made, ran int }
 
 func (p *preparedOnce) Prepare(_ context.Context, action Action) (Prepared, error) {
 	p.made++
 	return Prepared{Key: "one", Execute: func(ctx context.Context) (Result, error) { return p.Execute(ctx, action) }}, nil
 }
 
-func (*preparedOnce) Execute(context.Context, Action) (Result, error) {
+func (p *preparedOnce) Execute(context.Context, Action) (Result, error) {
+	p.ran++
 	return Result{Outputs: map[string]Held{"out": {}}}, nil
 }
 
@@ -144,4 +145,36 @@ func TestARunIsNotAnsweredFromWhatAnotherIsFindingGone(t *testing.T) {
 		t.Errorf("once the grid had said it was made anew, the action was answered cached %v, made ready %d times in all; want it asked again", done.Cached, grid.made)
 	}
 	kept.Settle()
+}
+
+// What is asked of an action that shapes its answer and is not sent,
+// whether it is observed and how much of what it prints is brought, is
+// asked again where it differs, though the grid is sent the same: an
+// observed action's answer says what it touched, and one brought whole
+// is not one of which some was not brought. The control: the same asked
+// alike is answered from what was kept.
+func TestWhatShapesAnAnswerAndIsNotSentIsAskedAgainWhereItDiffers(t *testing.T) {
+	for name, change := range map[string]func(*Action){
+		"the control, asked alike": func(*Action) {},
+		"observed":                 func(a *Action) { a.Observed = true },
+		"brought up to a limit":    func(a *Action) { a.StdoutAtMost = 5 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			grid := &preparedOnce{}
+			kept := &Remembering{Executor: grid}
+			action := Action{Files: told{hash: "a"}, Inputs: []string{"a.txt"}, Root: "/workspace", Arguments: []string{"tool"}}
+			if _, err := kept.Execute(t.Context(), action); err != nil {
+				t.Fatal(err)
+			}
+			change(&action)
+			done, err := kept.Execute(t.Context(), action)
+			if err != nil {
+				t.Fatal(err)
+			}
+			alike := name == "the control, asked alike"
+			if alike != done.Cached || alike != (grid.ran == 1) {
+				t.Errorf("asked again, the action was answered cached %v, the grid asked %d times in all; want it answered from what was kept only where asked alike", done.Cached, grid.ran)
+			}
+		})
+	}
 }
