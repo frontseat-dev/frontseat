@@ -109,10 +109,19 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
         // And for the platform its packages are vetted apart for, and
         // what the module is built of, whole, there (`crate::graph`).
         expected.push("compile/std-linux-amd64");
+        // And for each platform a worker may be, which its programs are
+        // built apart for, as the profile has them (`crate::link`).
+        expected.push("compile/std-linux-arm64");
+        if profile == Profile::Development {
+            expected.extend([
+                "compile/std-unoptimized-linux-amd64",
+                "compile/std-unoptimized-linux-arm64",
+            ]);
+        }
         expected.extend(["evaluate/linux-amd64", "evaluate/linux-arm64"]);
-        expected.push("evaluate/graph/linux-amd64");
+        expected.extend(["evaluate/graph/linux-amd64", "evaluate/graph/worker"]);
         assert_eq!(names, expected);
-        let evaluate = &project.actions[expected.len() - 3];
+        let evaluate = &project.actions[expected.len() - 4];
         assert_eq!(evaluate.inputs, [Input::set("listed")]);
         assert_eq!(
             evaluate.command.as_ref().unwrap().arguments[..4],
@@ -841,7 +850,8 @@ fn std_of(
 /// directive, what they require), so that the host takes one action of
 /// the repository for both and runs it once. Each compiles it with the
 /// flags its layer has: plain, unoptimized for a development build, and
-/// for each platform the module ships for, which its command says; and
+/// for each platform the module ships for or a worker may be, plain and,
+/// for a development build, unoptimized, which its command says; and
 /// a module built with other tags is given another, by another name, as
 /// is a library unoptimized or for another platform: none is fed a
 /// library compiled otherwise. The control is the two modules alike.
@@ -859,7 +869,10 @@ fn modules_built_alike_share_one_standard_library_and_no_other() {
         [
             "compile/std",
             "compile/std-unoptimized",
-            "compile/std-linux-amd64"
+            "compile/std-linux-amd64",
+            "compile/std-linux-arm64",
+            "compile/std-unoptimized-linux-amd64",
+            "compile/std-unoptimized-linux-arm64"
         ]
     );
     for std in &app {
@@ -890,15 +903,14 @@ fn modules_built_alike_share_one_standard_library_and_no_other() {
         );
         assert_eq!(command.arguments[8], "-tags=");
         let unoptimized = command.arguments.iter().any(|a| a == "-gcflags=all=-N -l");
-        assert_eq!(unoptimized, std.name == "compile/std-unoptimized");
+        assert_eq!(unoptimized, std.name.starts_with("compile/std-unoptimized"));
         let platform = (
             command.environment.get("GOOS").map(String::as_str),
             command.environment.get("GOARCH").map(String::as_str),
         );
-        if std.name == "compile/std-linux-amd64" {
-            assert_eq!(platform, (Some("linux"), Some("amd64")));
-        } else {
-            assert_eq!(platform, (None, None));
+        match std.name.rsplit_once("linux-") {
+            Some((_, arch)) => assert_eq!(platform, (Some("linux"), Some(arch)), "{}", std.name),
+            None => assert_eq!(platform, (None, None), "{}", std.name),
         }
     }
     // Each layer of a module starts from the one compiled as it is.
