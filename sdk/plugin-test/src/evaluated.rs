@@ -142,8 +142,8 @@ impl Written {
     /// Runs an action's command where it runs, at the root, its program
     /// started as `starting` says: the directory of each output beneath
     /// its project made first, as a worker makes it, and each file it is
-    /// told (`Action.files`) written where it is told it, beneath the
-    /// command's directory.
+    /// told (`Action.files`) written where it is told it, relative to its
+    /// project as the host writes it, whatever the command's directory.
     ///
     /// # Panics
     ///
@@ -174,7 +174,7 @@ impl Written {
                 action.name,
                 file.path
             );
-            let place = at.join(&file.path);
+            let place = self.root.join(&project.root).join(&file.path);
             std::fs::create_dir_all(place.parent().unwrap()).unwrap();
             std::fs::write(&place, &file.content).unwrap();
             #[cfg(unix)]
