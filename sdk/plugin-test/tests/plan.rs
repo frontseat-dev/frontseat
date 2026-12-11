@@ -49,6 +49,7 @@ fn evaluated(content: &str) -> Evaluation {
         sha256: "b".repeat(64),
         size: content.len() as u64,
         content: content.into(),
+        path: String::new(),
     }
 }
 
@@ -112,4 +113,87 @@ fn an_evaluation_is_given_the_whole_repository_and_says_where_its_result_is() {
     assert!(reactor.outputs.iter().any(|o| o.path == "target/lib.json"));
     let compile = Action::new(kinds::COMPILE, Command::new(["make"]));
     assert!(compile.as_evaluation().is_none());
+}
+
+/// Declares an evaluation whose tool fills `_evaluated` for its Plan,
+/// and plans nothing but what it was given, which it says in the name of
+/// its one action.
+struct Filling;
+
+impl Plugin for Filling {
+    fn describe(&self) -> Description {
+        Description {
+            name: "filling".into(),
+            interests: vec!["**/plan.txt".into()],
+            ..Default::default()
+        }
+    }
+
+    fn analyze(&self, _repo: &Repository, root: &str) -> Result<Analysis, Error> {
+        let evaluate = Action::new(
+            kinds::EVALUATE,
+            Command::new([
+                "sh",
+                "-c",
+                "mkdir -p _evaluated/a && printf made > _evaluated/a/new && echo said",
+            ]),
+        )
+        .evaluate(ResultSource::stdout())
+        .plan_directory("_evaluated")
+        .inputs([Input::whole_repository()]);
+        Ok(Analysis {
+            root: root.into(),
+            projects: vec![Project {
+                root: "app".into(),
+                kind: "filling".into(),
+                name: "app".into(),
+                manifest: "app/plan.txt".into(),
+                actions: vec![evaluate],
+                ..Default::default()
+            }],
+        })
+    }
+
+    fn plan(
+        &self,
+        _repo: &Repository,
+        _root: &str,
+        evaluations: &[Evaluation],
+    ) -> Result<Plan, Error> {
+        let given: Vec<String> = evaluations
+            .iter()
+            .map(|each| {
+                format!(
+                    "{}={}",
+                    each.path,
+                    String::from_utf8_lossy(&each.content).trim()
+                )
+            })
+            .collect();
+        Ok(Plan::keep(vec![Action::new(
+            format!("compile/{}", given.join(",")),
+            Command::new(["true"]),
+        )]))
+    }
+}
+
+#[test]
+fn what_an_evaluation_fills_for_its_plan_is_this_runs_alone_and_follows_its_result() {
+    let written = frontseat_plugin_test::Written::new(
+        "evaluation-directory",
+        &[("app/plan.txt", ""), ("app/_evaluated/stale", "old")],
+    );
+    let plugin = TestPlugin::new(Filling);
+    let context = plugin.context(Profile::Development);
+    let (_, planned) = written.planned(&plugin, &context, "app");
+    let names: Vec<&str> = planned.iter().map(|action| action.name.as_str()).collect();
+    assert_eq!(names, ["compile/=said,_evaluated/a/new=made"]);
+    // A file at its place is cleared as a directory is.
+    let written = frontseat_plugin_test::Written::new(
+        "evaluation-directory-file",
+        &[("app/plan.txt", ""), ("app/_evaluated", "old")],
+    );
+    let (_, planned) = written.planned(&plugin, &context, "app");
+    let names: Vec<&str> = planned.iter().map(|action| action.name.as_str()).collect();
+    assert_eq!(names, ["compile/=said,_evaluated/a/new=made"]);
 }

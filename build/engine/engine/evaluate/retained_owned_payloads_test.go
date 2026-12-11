@@ -38,7 +38,7 @@ func ownedFixture(t *testing.T) Evaluation {
 	generated := plan.GeneratedSource{Directory: "pkg", Patterns: []string{"*.pb.go"}, Producer: label}
 	action := plan.Action{
 		Label: label, Also: []model.Label{label}, Repository: "", ProjectRoot: "pkg",
-		Declared: &pluginv1.Action{Name: "build", Command: &pluginv1.Command{Arguments: []string{"tool"}, Environment: map[string]string{"A": "original"}}, Kind: &pluginv1.Action_SharedFetch{SharedFetch: &pluginv1.SharedFetch{Files: []*pluginv1.File{{Path: "config", Content: []byte("payload")}}}}}, Context: ctx,
+		Declared: &pluginv1.Action{Name: "build", Command: &pluginv1.Command{Arguments: []string{"tool"}, Environment: map[string]string{"A": "original"}}, Files: []*pluginv1.File{{Path: "config", Content: []byte("payload")}}, Kind: &pluginv1.Action_SharedFetch{SharedFetch: &pluginv1.SharedFetch{}}}, Context: ctx,
 		Sources: []pattern.Group{{Directory: "pkg", Patterns: []string{"*.go"}, Generated: selection}}, IdleWithout: []plan.Read{{From: label, Output: "out"}}, Environment: map[string]string{"GIVEN": "original"}, References: []plan.Reference{{Reference: model.Reference{Path: "pkg", Rest: "build", Written: ":build"}}}, Reads: []plan.Read{{From: label, Output: "out"}},
 		Needs: []model.Label{label}, ArtifactOnly: []model.Label{label}, Artifacts: []plan.ArtifactInput{{Source: generated, Patterns: []string{"*.go"}, Generated: selection}},
 		GeneratedSources: []plan.GeneratedSource{generated}, WorkspaceFiles: []string{"go.work"}, Handed: []plan.Handed{{Patterns: []string{"*.go"}, Generated: selection, Artifacts: []plan.Read{{From: label, Output: "install", Optional: true}}}}, Arranged: []plan.Arranged{{Path: "go.work", Content: []byte("workspace")}},
@@ -97,7 +97,7 @@ func ownedFingerprint(t *testing.T, e Evaluation) []byte {
 func TestRetainedOwnedNestedPayloadsDoNotAlias(t *testing.T) {
 	mutations := map[string]func(*Evaluation){
 		"command map":                func(e *Evaluation) { e.Actions[0].Declared.Command.Environment["A"] = "changed" },
-		"declared file bytes":        func(e *Evaluation) { e.Actions[0].Declared.GetSharedFetch().Files[0].Content[0] = 'X' },
+		"declared file bytes":        func(e *Evaluation) { e.Actions[0].Declared.Files[0].Content[0] = 'X' },
 		"context nested option":      func(e *Evaluation) { e.Actions[0].Context.Options["tags"].GetStringListValue().Values[0] = "changed" },
 		"also":                       func(e *Evaluation) { e.Actions[0].Also[0].Name = "changed" },
 		"references":                 func(e *Evaluation) { e.Actions[0].References[0].Rest = "changed" },

@@ -46,7 +46,7 @@ func TestASharedFetchThatRunsNothingIsHeldToItsFiles(t *testing.T) {
 		a := sound()
 		p := a.GetAnalyses()[0].GetProjects()[0]
 		p.Actions = append(p.Actions, &pluginv1.Action{
-			Name: "fetch/packages.wolfi.dev/os/wolfi-signing.rsa.pub", Kind: &pluginv1.Action_SharedFetch{SharedFetch: &pluginv1.SharedFetch{Files: []*pluginv1.File{{Path: "~/.cache/keys/wolfi.rsa.pub/locked.etag", Content: []byte("key")}}}}, Outputs: []*pluginv1.Output{{Path: "~/.cache/keys/wolfi.rsa.pub/"}},
+			Name: "fetch/packages.wolfi.dev/os/wolfi-signing.rsa.pub", Files: []*pluginv1.File{{Path: "~/.cache/keys/wolfi.rsa.pub/locked.etag", Content: []byte("key")}}, Kind: &pluginv1.Action_SharedFetch{SharedFetch: &pluginv1.SharedFetch{}}, Outputs: []*pluginv1.Output{{Path: "~/.cache/keys/wolfi.rsa.pub/"}},
 		})
 		p.Actions[1].Inputs = append(p.Actions[1].Inputs, pluginhosttest.OutputInput("fetch/packages.wolfi.dev/os/wolfi-signing.rsa.pub"))
 		return a
@@ -63,7 +63,7 @@ func TestASharedFetchThatRunsNothingIsHeldToItsFiles(t *testing.T) {
 		// Its files in its own directory are no output of a shared action
 		// (outputs are of the home alone), so they are left nowhere.
 		"only files of its own directory, which it cannot leave": func(a *pluginv1.AnalyzeResponse) {
-			fetch(a).GetSharedFetch().Files = []*pluginv1.File{{Path: "key.rsa.pub", Content: []byte("key")}}
+			fetch(a).Files = []*pluginv1.File{{Path: "key.rsa.pub", Content: []byte("key")}}
 		},
 		// It runs nothing, so a tool is installed for nothing.
 		"tools, with nothing to run them": func(a *pluginv1.AnalyzeResponse) { fetch(a).Tools = []string{"apko"} },

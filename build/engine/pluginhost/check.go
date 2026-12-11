@@ -556,12 +556,18 @@ func checkProject(plugin, root string, project *pluginv1.Project, found map[stri
 		if err := checkIdle(project, action); err != nil {
 			return wrong("%v", err)
 		}
+		// A shared action's files are held with what it downloads.
+		if !IsShared(action) {
+			if err := CheckFiles(action); err != nil {
+				return wrong("%v", err)
+			}
+		}
 		// A shared action that downloads runs nothing of its own: the
 		// host unpacks what it downloaded. One whose lock holds the
 		// whole of what it fetches, as an apk lock holds a signing key,
 		// downloads nothing either: its files are what it leaves.
 		shared := action.GetSharedFetch()
-		whole := shared != nil && len(shared.GetFiles()) > 0 && len(action.GetOutputs()) > 0
+		whole := shared != nil && len(action.GetFiles()) > 0 && len(action.GetOutputs()) > 0
 		if len(action.GetCommand().GetArguments()) == 0 && len(shared.GetDownloads()) == 0 && !whole {
 			return wrong("the action %q runs nothing", action.GetName())
 		}
@@ -689,10 +695,6 @@ func checkProvidedArtifacts(project *pluginv1.Project) error {
 	}
 	return nil
 }
-
-// SharedFilesAtMost is the most bytes a shared action's files may hold
-// together. They are what it is told of one entry of a lock.
-const SharedFilesAtMost = 1 << 20
 
 // pieceName is what a piece of an action of a kind is named: the kind,
 // lower-case [a-z0-9-], a slash and what piece it is, in letters,
@@ -942,14 +944,14 @@ func checkShared(action *pluginv1.Action) error {
 		if len(action.GetTools()) > 0 {
 			return fmt.Errorf("the shared action %q names tools and runs nothing", n)
 		}
-		for _, file := range shared.GetFiles() {
+		for _, file := range action.GetFiles() {
 			if !strings.HasPrefix(file.GetPath(), "~/") {
 				return fmt.Errorf("the shared action %q runs nothing, and is given %s in its own directory, which it cannot leave", n, file.GetPath())
 			}
 		}
 		for _, output := range action.GetOutputs() {
 			left := false
-			for _, file := range shared.GetFiles() {
+			for _, file := range action.GetFiles() {
 				left = left || leaves(output.GetPath(), file.GetPath())
 			}
 			if !left {
@@ -957,24 +959,9 @@ func checkShared(action *pluginv1.Action) error {
 			}
 		}
 	}
-	seen := map[string]bool{}
-	size := 0
-	for _, file := range shared.GetFiles() {
-		at := path.Clean(file.GetPath())
-		// A file of its own directory, or of its home.
-		if rest, home := strings.CutPrefix(file.GetPath(), "~/"); home {
-			if !pattern.Local(rest) || path.Clean(rest) == "." {
-				return fmt.Errorf("the shared action %q is given %q, which is not a file of its home", n, file.GetPath())
-			}
-			at = "~/" + path.Clean(rest)
-		} else if !pattern.Local(file.GetPath()) || at == "." || at == ".frontseat" || strings.HasPrefix(at, ".frontseat/") {
-			return fmt.Errorf("the shared action %q is given %q, which is not a file of its own directory", n, file.GetPath())
-		}
-		if seen[at] {
-			return fmt.Errorf("the shared action %q is given %s twice", n, at)
-		}
-		seen[at] = true
-		size += len(file.GetContent())
+	seen, err := checkFiles(action)
+	if err != nil {
+		return err
 	}
 	// A part of a download is kept where nothing the action is given is.
 	for _, download := range shared.GetDownloads() {
@@ -986,18 +973,145 @@ func checkShared(action *pluginv1.Action) error {
 			return fmt.Errorf("the shared action %q keeps a part of %s as %s, which it is also given as a file", n, download.GetUrl(), part.GetPath())
 		}
 	}
-	// A file cannot also be a directory of another.
-	for at := range seen {
-		for dir := path.Dir(at); dir != "."; dir = path.Dir(dir) {
-			if seen[dir] {
-				return fmt.Errorf("the shared action %q is given %s, and %s beneath it as though it were a directory", n, dir, at)
+	return nested(action, seen)
+}
+
+// FilesAtMost is the most bytes an action's own files (Action.files)
+// may hold together: what a plugin computed for its tool to read, as a
+// compiler's import configuration, or what a shared fetch is told of
+// one entry of a lock.
+const FilesAtMost = 1 << 20
+
+// who is how a mistake names an action: a shared one is no project's.
+func who(action *pluginv1.Action) string {
+	if IsShared(action) {
+		return fmt.Sprintf("the shared action %q", action.GetName())
+	}
+	return fmt.Sprintf("the action %q", action.GetName())
+}
+
+// checkFiles holds an action's own files (Action.files) to the
+// contract: only a build, a package, a check with no fix and a shared
+// fetch are given any; each is a file of the action's own directory or
+// of its home, never above it nor where the host places what it hands
+// (.frontseat), named once however it is spelled, and all of them hold
+// at most FilesAtMost bytes. It answers each place, cleaned, a file of
+// its home written "~/…".
+func checkFiles(action *pluginv1.Action) (map[string]bool, error) {
+	files := action.GetFiles()
+	if len(files) == 0 {
+		return map[string]bool{}, nil
+	}
+	named := who(action)
+	switch action.GetKind().(type) {
+	case *pluginv1.Action_Build, *pluginv1.Action_Package, *pluginv1.Action_SharedFetch:
+	case *pluginv1.Action_Check:
+		if action.GetCheck().GetFix() != nil {
+			return nil, fmt.Errorf("%s is given files and has a fix, which runs where the checkout is, where none of them is written: only a check with no fix is given files", named)
+		}
+	default:
+		return nil, fmt.Errorf("%s is given files, and is %s: only a build, a package, a check with no fix and a shared fetch are given files", named, kindOf(action))
+	}
+	seen := make(map[string]bool, len(files))
+	size := 0
+	for _, file := range files {
+		at := path.Clean(file.GetPath())
+		// A file of its own directory, or of its home.
+		if rest, home := strings.CutPrefix(file.GetPath(), "~/"); home {
+			if !pattern.Local(rest) || path.Clean(rest) == "." {
+				return nil, fmt.Errorf("%s is given %q, which is not a file of its home", named, file.GetPath())
+			}
+			at = "~/" + path.Clean(rest)
+		} else if !pattern.Local(file.GetPath()) || at == "." || at == "~" || strings.HasPrefix(at, "~/") || at == ".frontseat" || strings.HasPrefix(at, ".frontseat/") {
+			// A directory named ~ of its own would be spelled as its
+			// home is, once cleaned: it is refused, so that one place
+			// is written one way.
+			return nil, fmt.Errorf("%s is given %q, which is not a file of its own directory", named, file.GetPath())
+		}
+		if seen[at] {
+			return nil, fmt.Errorf("%s is given %s twice", named, at)
+		}
+		seen[at] = true
+		size += len(file.GetContent())
+	}
+	if size > FilesAtMost {
+		return nil, fmt.Errorf("%s is given %d bytes of files, more than the %d allowed", named, size, FilesAtMost)
+	}
+	// What an observed action is told is never where it leaves anything,
+	// nor above nor beneath it: a result is matched by what was read of
+	// what is given now, and a file told once and no longer, which was
+	// not read, would still be in what a kept result left. A shared
+	// fetch, kept by all it is given, leaves what its lock holds whole.
+	if action.GetSharedFetch() == nil {
+		// Every place it leaves: its outputs, its exports' and what its
+		// tool reports into.
+		for _, leaves := range Leaves(action) {
+			left := leaves
+			if rest, home := strings.CutPrefix(left, "~/"); home {
+				left = "~/" + path.Clean(rest)
+			} else {
+				left = path.Clean(left)
+			}
+			for at := range seen {
+				if at == left || strings.HasPrefix(at, left+"/") || strings.HasPrefix(left, at+"/") {
+					return nil, fmt.Errorf("%s is given %s, where it leaves %s: what it is told is no part of what it leaves", named, at, leaves)
+				}
 			}
 		}
 	}
-	if size > SharedFilesAtMost {
-		return fmt.Errorf("the shared action %q is given %d bytes of files, more than the %d allowed", n, size, SharedFilesAtMost)
+	return seen, nil
+}
+
+// CheckFiles holds an action's own files (Action.files) to the
+// contract (checkFiles), none of them beneath another: what a project's
+// action is told, as its plugin declared it or as builds plugins
+// declared as one action are told together.
+func CheckFiles(action *pluginv1.Action) error {
+	seen, err := checkFiles(action)
+	if err != nil {
+		return err
+	}
+	return nested(action, seen)
+}
+
+// nested refuses a place an action is given as a file that is also a
+// directory of another it is given.
+func nested(action *pluginv1.Action, seen map[string]bool) error {
+	for at := range seen {
+		for dir := path.Dir(at); dir != "." && dir != "~"; dir = path.Dir(dir) {
+			if seen[dir] {
+				return fmt.Errorf("%s is given %s, and %s beneath it as though it were a directory", who(action), dir, at)
+			}
+		}
 	}
 	return nil
+}
+
+// kindOf is an action's kind, as a mistake says it.
+func kindOf(action *pluginv1.Action) string {
+	switch action.GetKind().(type) {
+	case *pluginv1.Action_Build:
+		return "a build"
+	case *pluginv1.Action_Test:
+		return "a test"
+	case *pluginv1.Action_Check:
+		return "a check"
+	case *pluginv1.Action_Fetch:
+		return "a fetch"
+	case *pluginv1.Action_SharedFetch:
+		return "a shared fetch"
+	case *pluginv1.Action_SharedBuild:
+		return "a shared build"
+	case *pluginv1.Action_Program:
+		return "a program to run"
+	case *pluginv1.Action_Package:
+		return "a package"
+	case *pluginv1.Action_Publish:
+		return "what publishes"
+	case *pluginv1.Action_Evaluate:
+		return "an evaluation"
+	}
+	return "of no kind"
 }
 
 // checkDownloads holds a shared action's downloads to the contract: each
