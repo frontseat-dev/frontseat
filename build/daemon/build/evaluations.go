@@ -18,6 +18,7 @@ import (
 	runexec "github.com/frontseat-dev/frontseat/build/engine/exec/run"
 	"github.com/frontseat-dev/frontseat/build/engine/exec/tools"
 	"github.com/frontseat-dev/frontseat/build/engine/model"
+	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
 	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
 	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
 )
@@ -234,10 +235,12 @@ func (bs *builds) evaluated(ctx context.Context, runner runexec.Runner, tree sou
 }
 
 // filled is each file an evaluation's tool left beneath the directory
-// it fills for its Plan (Evaluate.directory), by its path relative to
-// the evaluation's project, sorted, brought whole: none where it left
-// nothing there. Its result's bytes (given) and these hold at most what
-// a Plan is given; more fails it, and nothing is cut or brought.
+// it fills for its Plan (Evaluate.directory) that its patterns select
+// (Evaluate.files), by its path relative to the evaluation's project,
+// sorted, brought whole: none where it left nothing there. What they do
+// not select is neither brought nor counted. Its result's bytes (given)
+// and these hold at most what a Plan is given; more fails it, and
+// nothing is cut or brought.
 func (bs *builds) filled(ctx context.Context, runner runexec.Runner, evaluation plan.Action, ended evaluationEnded, directory string, given int) ([]evaluate.EvaluatedFile, error) {
 	held, there, err := runner.EvaluationDirectory(evaluation, ended.done)
 	switch {
@@ -255,7 +258,7 @@ func (bs *builds) filled(ctx context.Context, runner runexec.Runner, evaluation 
 	names := make([]string, 0, len(listed))
 	size := int64(given)
 	for name, file := range listed {
-		if file.Directory {
+		if file.Directory || !pluginhost.GivenToPlan(evaluation.Declared, name) {
 			continue
 		}
 		names = append(names, name)

@@ -449,22 +449,32 @@ impl Action {
     /// The same evaluation, with a directory, relative to its project,
     /// that its tool fills with files of its own making for the
     /// project's Plan to read beside the result: each file left beneath
-    /// it comes to [`crate::Plugin::plan`] as an evaluation result whose
-    /// `path` is that file's, relative to the project. It is cleared
-    /// before the tool runs, and counts within the result's 16 MiB. The
-    /// go command fills a cache it is told is there with the test main
-    /// it generates for each package:
+    /// it that `files` selects (patterns relative to the directory, the
+    /// last to match deciding, `!` excluding) comes to
+    /// [`crate::Plugin::plan`] as an evaluation result whose `path` is
+    /// that file's, relative to the project; whatever else the tool left
+    /// there is neither given nor counted. It is cleared before the tool
+    /// runs, and what is given counts within the result's 16 MiB. The go
+    /// command fills a cache it is told is there with the test main it
+    /// generates for each package, each a file whose name ends in `-d`,
+    /// beside records of when it wrote each, which change from run to run:
     ///
     /// ```
     /// # use frontseat_plugin::prelude::*;
     /// let list = Action::new(frontseat_plugin::kinds::EVALUATE, Command::new(["go", "list", "-test", "./..."]).env("GOCACHE", "_evaluated"))
     ///     .evaluate(ResultSource::stdout())
-    ///     .plan_directory("_evaluated");
+    ///     .plan_directory("_evaluated", ["**/*-d"]);
     /// assert_eq!(list.as_evaluation().map(|evaluation| evaluation.directory.as_str()), Some("_evaluated"));
     /// ```
     #[must_use]
-    pub fn plan_directory(mut self, directory: impl Into<String>) -> Self {
-        self.evaluation().directory = directory.into();
+    pub fn plan_directory(
+        mut self,
+        directory: impl Into<String>,
+        files: impl IntoIterator<Item = impl Into<String>>,
+    ) -> Self {
+        let evaluation = self.evaluation();
+        evaluation.directory = directory.into();
+        evaluation.files = files.into_iter().map(Into::into).collect();
         self
     }
 
