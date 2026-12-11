@@ -13,15 +13,23 @@ import (
 // publishHeld is bringing's grid, which holds what a publish asks it of
 // mise: the first thing a publish does is have its artifacts brought,
 // and whatever asks mise for an environment from then on is held, told
-// to stop when the daemon ends, and goes on until the test lets it.
+// to stop when the daemon ends, and goes on until the test lets it. The
+// daemon lets go of what it kept of the grid's answers as the publish
+// begins (forget), as one that found the grid let something go does, so
+// that the publish asks mise and is not answered with what the build was.
 type publishHeld struct {
 	bringing
 	publishing *atomic.Bool
 	asked      *toolstest.Unwinding
+	forget     *atomic.Pointer[func()]
 }
 
 func (p publishHeld) Materialize(ctx context.Context, held exec.Held, into string) error {
-	p.publishing.Store(true)
+	if !p.publishing.Swap(true) {
+		if forget := p.forget.Load(); forget != nil {
+			(*forget)()
+		}
+	}
 	return p.bringing.Materialize(ctx, held, into)
 }
 
@@ -40,8 +48,10 @@ func (p publishHeld) Execute(ctx context.Context, action exec.Action) (exec.Resu
 // same call before it is let, which had not ended.
 func TestADaemonEndsOnlyOnceWhatItsPublishAskedOfTheGridHasStopped(t *testing.T) {
 	t.Parallel()
-	grid := publishHeld{publishing: &atomic.Bool{}, asked: toolstest.NewUnwinding()}
+	grid := publishHeld{publishing: &atomic.Bool{}, asked: toolstest.NewUnwinding(), forget: &atomic.Pointer[func()]{}}
 	c, _, _ := givenACheckoutWith(t, grid, "release/1.0", publishingSource(t, t.TempDir(), false, false), 3)
+	forget := c.daemon.releases.graph.builds.answered.Forget
+	grid.forget.Store(&forget)
 	s := &releaseService{graph: c.daemon.releases.graph, releases: c.daemon.releases}
 	going := releaseBegun(t, s, "greet")
 	grid.asked.Begun(t)

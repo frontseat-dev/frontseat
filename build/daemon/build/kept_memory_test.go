@@ -7,6 +7,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -254,6 +256,8 @@ type keeping struct {
 	cas map[string]bool
 	ac  map[string]exec.Result
 	ran *ran
+	// tools are what an install of a tool left, which lose spares.
+	tools map[string]bool
 }
 
 func (k *keeping) Prepare(ctx context.Context, action exec.Action) (exec.Prepared, error) {
@@ -301,6 +305,12 @@ func (k *keeping) Execute(ctx context.Context, action exec.Action) (exec.Result,
 		hash := hex.EncodeToString(sum[:])
 		left[output] = exec.Held{Digest: exec.Digest{Hash: hash, Size: 1}, Directory: true}
 		k.cas[hash] = true
+		if strings.HasPrefix(action.Label, "mise install ") {
+			if k.tools == nil {
+				k.tools = map[string]bool{}
+			}
+			k.tools[hash] = true
+		}
 	}
 	done := exec.Result{Outputs: left, Stdout: []byte("ok\n")}
 	if toolstest.Asks(action) {
@@ -310,11 +320,16 @@ func (k *keeping) Execute(ctx context.Context, action exec.Action) (exec.Result,
 	return done, nil
 }
 
-// lose has the grid let go of all the content it holds.
+// lose has the grid let go of all the content it holds but the tools'
+// trees: what the daemon keeps of where a tool is, and the grid letting
+// one go, are TestAToolTheGridLetGoOfIsAskedForAgainAndTheBuildPasses's.
 func (k *keeping) lose() {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	k.cas = map[string]bool{}
+	k.cas = maps.Clone(k.tools)
+	if k.cas == nil {
+		k.cas = map[string]bool{}
+	}
 }
 
 // An action whose answer the daemon kept left something a later action
@@ -396,8 +411,9 @@ func TestAskingTheGraphDoesNotLetGoOfWhatABuildOfAnotherProfileLearned(t *testin
 }
 
 // On the real grid, with the grid's own Key: a second build asks the
-// grid only where its tools are, and a file changed has the grid asked
-// about the actions that read it.
+// grid nothing, its tools' whereabouts kept as its actions' answers are,
+// and a file changed has the grid asked about the actions that read it.
+// The control is the first build, which asks where its tools are.
 func TestOnTheRealGridARunAsksOnlyAboutWhatChanged(t *testing.T) {
 	t.Parallel()
 	grid := reapitest.Dial(t)
@@ -429,11 +445,12 @@ func TestOnTheRealGridARunAsksOnlyAboutWhatChanged(t *testing.T) {
 	}
 	first, _ := built()
 	t.Logf("the first run asked the grid about %v", first)
+	if !slices.ContainsFunc(first, func(label string) bool { return strings.HasPrefix(label, "mise install ") }) {
+		t.Errorf("the control: the first run asked the grid about %v; want where its tools are among it", first)
+	}
 	second, run := built()
-	for _, label := range second {
-		if strings.HasPrefix(label, "//") {
-			t.Errorf("with nothing changed the grid was asked about %s", label)
-		}
+	if len(second) != 0 {
+		t.Errorf("with nothing changed the grid was asked about %v; want nothing", second)
 	}
 	for label, action := range actions(t, c, run) {
 		if action.GetProvenance() != buildv1.Provenance_PROVENANCE_GRID_CACHE {

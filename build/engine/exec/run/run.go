@@ -107,8 +107,9 @@ type Runner struct {
 	// holds that answer, so that one build asks once for each tool, and
 	// whoever gave it ends it (Shared.Join) once every run of it has. A
 	// run that starts over renews it (Shared.Renew), so that it and every
-	// run after it ask again. Nil, the run asks the grid itself, and again
-	// where it starts over.
+	// run after it ask again. Nil, the run holds its own, which keeps
+	// what the grid answered with Answers, and asks again where it starts
+	// over.
 	Tools *tools.Shared
 	// Deliver is told of the program a run's build ends with, once all
 	// it reads has been built: the action, and what the actions it needs
@@ -138,16 +139,17 @@ func (runner Runner) Run(ctx context.Context, snapshot *source.Snapshot, needed 
 	wrote := &fixed{}
 	for again := false; ; again = true {
 		events.Planned()
-		// Where its tools are is asked of the grid by this run, and held
-		// for as long as it runs: the next run asks again, the grid being
-		// free to let a tool go in between.
+		// Where its tools are is held for as long as it runs, and kept
+		// with what the daemon keeps of the grid's answers (Answers) for
+		// the runs after it: a run that finds the grid let something go
+		// lets go of it all, and starts over asking the grid again.
 		// Every action that reaches no network runs at the grid's one
 		// root (exec.HeldRoot), recorded.
 		var held *tools.Provisioner
 		own := runner.Tools == nil
 		switch {
 		case own:
-			held = &tools.Provisioner{Executor: runner.Executor, Platform: runner.Platform, Root: exec.HeldRoot}
+			held = &tools.Provisioner{Executor: runner.Executor, Answers: runner.Answers, Platform: runner.Platform, Root: exec.HeldRoot}
 		case again:
 			held = runner.Tools.Renew(stale)
 		default:
