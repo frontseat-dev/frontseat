@@ -279,7 +279,7 @@ func generatedBeforePlanning(out *Evaluation) error {
 	if len(out.Evaluations) == 0 || len(out.Generated) == 0 {
 		return nil
 	}
-	if err := plan.BindEvaluations(out.Evaluations, out.Generated); err != nil {
+	if err := bindEvaluations(out); err != nil {
 		return err
 	}
 	return checkBoundGenerators(out)
