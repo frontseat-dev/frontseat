@@ -97,28 +97,59 @@ RUN tar -xzf /portal/packages/backend/dist/skeleton.tar.gz \
 
 FROM ${BASE} AS box
 
+# Unbound, the container's own resolver (BSD-3-Clause), which Wolfi no
+# longer packages: built from NLnet Labs' release by its checksum (the
+# one their .sha256 says, whose release was checked once, by hand,
+# against the signature of their releases key G2), as Wolfi built its
+# package (unbound.yaml in wolfi-dev/os, 1.25.1-r1, at its commit
+# 8224e73): configured with Wolfi's paths and flags, by Wolfi's compiler
+# and against the libraries the stack's image holds, each at the version
+# it resolved to when it was chosen, the compiler build-base names among
+# them, which build-base itself does not pin. The release ships its
+# parser and lexer generated, so neither bison nor flex is needed. What
+# the image runs of it is taken from the prefix it was installed into:
+# the resolver, unbound-host, which a spec asks it with, and the library
+# unbound-host is linked to; neither links Expat, which unbound-anchor
+# alone, not taken, reads.
+FROM ${WOLFI} AS unbound
+RUN apk add --no-cache build-base=1-r11 binutils=2.47-r4 gcc=16.2.0-r4 \
+      glibc-2.44-dev=2.44-r21 make=4.4.1-r16 pkgconf=3.0.11-r1 expat-dev=2.10.0-r1 \
+      libevent-dev=2.1.13-r4 libsodium-dev=1.0.22-r5 openssl-dev=3.6.5-r7
+ADD --checksum=sha256:0fe8b6277b0959cfd17562debac0aa5f71e0b02dc4ffa9c60271c583edab586f https://nlnetlabs.nl/downloads/unbound/unbound-1.25.1.tar.gz /tmp/unbound.tar.gz
+WORKDIR /src
+RUN tar --strip-components=1 -xzf /tmp/unbound.tar.gz \
+ && ./configure --prefix=/usr --sysconfdir=/etc --localstatedir=/var --libdir=/usr/lib \
+      --mandir=/usr/share/man --infodir=/usr/share/info --sbindir=/usr/bin \
+      --with-libevent --with-expat --enable-dnscrypt \
+ && make -j"$(nproc)" && make install DESTDIR=/out \
+ && strip /out/usr/bin/unbound /out/usr/bin/unbound-host \
+ && find /out/usr/lib -type f -name 'libunbound.so.*' -exec strip {} +
+
 FROM ${WOLFI}
 # Every package at the version it resolved to when it was last chosen, so
 # that the same source builds the same image; Podman 5.8, since Podman 6
 # dropped slirp4netns, its rootless networking here, and Wolfi packages
 # no passt; with neither its remote client nor its systemd generator,
-# which nothing here runs; Unbound, the container's own resolver (BSD),
-# which runs as dns, and what its package requires: among them bash
-# (GPL-3), which becomes /bin/sh, as the owner accepted, beside the GPL
-# programs the image held already (busybox, crun, util-linux). The users
-# are written as they are, with no date in them.
+# which nothing here runs; the libraries Unbound, the container's own
+# resolver, is linked to (built above, it runs as dns); and bash
+# (GPL-3), which becomes /bin/sh, as Wolfi's Unbound package had it and
+# the owner accepted, beside the GPL programs the image held already
+# (busybox, crun, util-linux). The users are written as they are, with
+# no date in them.
 RUN apk add --no-cache podman=5.8.3-r0 crun=1.30.1-r0 conmon=2.2.1-r3 \
       netavark=2.1.0-r6 aardvark-dns=2.1.0-r4 fuse-overlayfs=1.18-r2 fuse3=3.18.3-r3 \
       slirp4netns=1.3.7-r1 shadow=4.20.3-r4 shadow-subids=4.20.3-r4 mount=2.42.4-r3 \
-      util-linux-misc=2.42.4-r3 ca-certificates=20261020-r0 xz=5.8.4-r2 unbound=1.25.1-r1 \
-      unbound-libs=1.25.1-r1 unbound-config=1.25.1-r1 libevent=2.1.13-r4 libexpat1=2.10.0-r1 \
-      libsodium=1.0.22-r5 bash=5.3-r14 bash-binsh=5.3-r14 libstdc++=16.2.0-r5 \
+      util-linux-misc=2.42.4-r3 ca-certificates=20261020-r0 xz=5.8.4-r2 libevent=2.1.13-r4 \
+      libsodium=1.0.22-r5 openssl-3.6-libcrypto=3.6.5-r7 openssl-3.6-libssl=3.6.5-r7 \
+      bash=5.3-r14 bash-binsh=5.3-r14 libstdc++=16.2.0-r5 \
  && printf 'frontseat:x:1000:1000::/home/frontseat:/sbin/nologin\nbb:x:1001:1001::/home/bb:/sbin/nologin\ndns:x:1002:1002::/var/empty:/sbin/nologin\nportal:x:1003:1003::/var/lib/frontseat/portal:/sbin/nologin\n' >> /etc/passwd \
  && printf 'frontseat:x:1000:\nbb:x:1001:\ndns:x:1002:\nportal:x:1003:\n' >> /etc/group \
  && printf 'frontseat:!:0:0:99999:7:::\nbb:!:0:0:99999:7:::\ndns:!:0:0:99999:7:::\nportal:!:0:0:99999:7:::\n' >> /etc/shadow \
  && mkdir -p /home/frontseat /home/bb && chown 1000:1000 /home/frontseat && chown 1001:1001 /home/bb \
  && echo frontseat:100000:65536 > /etc/subuid && echo frontseat:100000:65536 > /etc/subgid \
  && rm /usr/bin/podman-remote /usr/libexec/podman/quadlet
+COPY --from=unbound /out/usr/bin/unbound /out/usr/bin/unbound-host /usr/bin/
+COPY --from=unbound /out/usr/lib/libunbound.so.8* /usr/lib/
 ADD --checksum=sha256:5379750ed30a84bbd2e2dd74847ba6b5bd29cd0b2e3ea2ec58049b57eb2eda12 https://github.com/just-containers/s6-overlay/releases/download/v3.2.3.2/s6-overlay-noarch.tar.xz /tmp/s6-noarch.tar.xz
 COPY --from=s6 /s6-arch.tar.xz /tmp/s6-arch.tar.xz
 RUN tar -C / -Jxpf /tmp/s6-noarch.tar.xz && tar -C / -Jxpf /tmp/s6-arch.tar.xz && rm /tmp/s6-*.tar.xz
