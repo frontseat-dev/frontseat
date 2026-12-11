@@ -52,3 +52,23 @@ func TestAnAnswerIsGoneByForAWhileAndThenAskedForAgain(t *testing.T) {
 		t.Errorf("the grid was asked %d times; want the newer answer gone by", grid.ran)
 	}
 }
+
+// What is kept beside the actions is gone by as long as an answer is,
+// and then let go of.
+func TestWhatIsKeptBesideTheActionsIsGoneByForAWhile(t *testing.T) {
+	now := time.Now()
+	kept := &Remembering{now: func() time.Time { return now }}
+	kept.Keep("tool", "tree", kept.Since())
+	now = now.Add(Lasts - time.Second)
+	if _, there := kept.Recall("tool"); !there {
+		t.Fatal("the control: within its while, it was not recalled")
+	}
+	now = now.Add(2 * time.Second)
+	if got, there := kept.Recall("tool"); there {
+		t.Errorf("after its while, recalled %v; want nothing", got)
+	}
+	kept.Begin()
+	if len(kept.kept) != 0 {
+		t.Errorf("a run began and kept %v; want what is too old let go of", kept.kept)
+	}
+}

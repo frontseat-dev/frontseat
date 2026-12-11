@@ -5,7 +5,7 @@
 // tool's installation as a directory. That directory is then a tree in the root of every action
 // that names the tool, which runs offline, in a home of its own, with
 // what mise says the tool and the repository's mise.toml put in the
-// environment: asked of mise once for the run, by an action laid out as
+// environment: asked of mise once, by an action laid out as
 // the action's root is, and not at every action. An action so sees its
 // tools as it sees its sources: as inputs, the same on every worker.
 //
@@ -185,7 +185,7 @@ func Within(label string, within map[string]string, mise []string, own ...map[st
 // is the repository's word on what the action's own environment said. What a fetch's network holds is not this one's to say: a
 // worker is on a network that holds the proxy and nothing else.
 //
-// The environment is mise's, asked once for the run (environ), and not
+// The environment is mise's, asked once (environ), and not
 // asked again at every action: mise x around each command cost every
 // action a process of its own.
 //
@@ -269,12 +269,21 @@ func mustEncode(spec confine.Spec) string {
 }
 
 // Provisioner puts tools on a grid, for one run. It asks the grid for a
-// tool once and holds where it is from then on, so it is made anew for
-// each run: the grid is what knows whether it still holds a tool, and
-// may let one go between two runs.
+// tool once and holds where it is from then on. The grid is what knows
+// whether it still holds a tool, and may let one go at any time; where
+// the daemon keeps what the grid answered (Answers), an answer is kept
+// from one run to the next, as the answer of an action is, and let go of
+// with it whenever the grid is found to have let something go: the run
+// that found it starts over, and asks the grid again.
 type Provisioner struct {
 	// Executor runs the action that fetches a tool.
 	Executor exec.Executor
+	// Answers is what the daemon keeps of what the grid answered, for
+	// its whole life: where the grid holds each tool, by the action that
+	// installs it, and what mise gave an action of some tools, by
+	// everything it was asked with, are kept there, so that a run asks
+	// the grid only of what changed. Nil, each run asks the grid itself.
+	Answers *exec.Remembering
 	// Platform is the platform of the workers the tools are for.
 	Platform map[string]string
 	// Root is the one absolute root every action that reaches no network
@@ -289,13 +298,14 @@ type Provisioner struct {
 	recorded     map[string]string
 	recordedOnce sync.Once
 
-	// installs are the trees of the tools installed for the run, each
-	// installed once however many actions ask for it at once, and none
-	// holding up the install of another.
+	// installs are the trees of the tools installed for the run, or
+	// kept by the daemon (Answers), each installed once however many
+	// actions ask for it at once, and none holding up the install of
+	// another.
 	installs shared[exec.Digest]
 	// environs are the commands an action of some tools of a repository
 	// runs by, with what mise puts in their environment, asked of mise
-	// once for the run.
+	// once for the run where the daemon did not keep them (Answers).
 	environs shared[commands]
 
 	// mu guards asked, and is held across nothing that waits.
@@ -335,12 +345,13 @@ func (p *Provisioner) Join() {
 // Shared is where a build's tools are, for each of its runs (its
 // evaluations, then its actions): one provisioner, so that one build asks
 // the grid once for each tool, until a run finds the grid let go of what
-// it was answered and starts over. That run renews it (Renew), and every
-// run after it holds the new answer. Join ends every provisioner it held,
+// it was answered and starts over. That run renews it (Renew), letting go
+// of what the daemon kept, and every run after it holds the new answer. Join ends every provisioner it held,
 // once the build's runs have ended.
 type Shared struct {
-	// Executor, Platform and Root are each provisioner's.
+	// Executor, Answers, Platform and Root are each provisioner's.
 	Executor exec.Executor
+	Answers  *exec.Remembering
 	Platform map[string]string
 	Root     string
 
@@ -361,18 +372,24 @@ func (s *Shared) Current() *Provisioner {
 
 // Renew is the provisioner a run that held stale starts over with: a new
 // one, which asks the grid again, where stale is still the current one,
-// and the current one where another run renewed it already.
+// and the current one where another run renewed it already. What the
+// daemon kept of the grid's answers is let go of (Answers.Forget), the
+// tools among it: whatever found the grid let go of something, a tool's
+// tree may be what it let go.
 func (s *Shared) Renew(stale *Provisioner) *Provisioner {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.current == nil || s.current == stale {
+		if s.Answers != nil {
+			s.Answers.Forget()
+		}
 		s.renew()
 	}
 	return s.current
 }
 
 func (s *Shared) renew() {
-	s.current = &Provisioner{Executor: s.Executor, Platform: s.Platform, Root: s.Root}
+	s.current = &Provisioner{Executor: s.Executor, Answers: s.Answers, Platform: s.Platform, Root: s.Root}
 	s.held = append(s.held, s.current)
 }
 
@@ -529,7 +546,7 @@ func (p *Provisioner) Use(ctx context.Context, action exec.Action, repository st
 
 // environ returns the commands an action of a repository that names
 // some tools runs by, with what mise puts in their environment, asked of
-// mise once for the run: by an action laid out as the action's root is,
+// mise once (keptEnviron): by an action laid out as the action's root is,
 // the tools' trees where the action has them and the pins it is given
 // (pinsOf), which hold the repository's [env], with the action's own
 // environment, and in the repository's directory, where its mise.toml
@@ -548,8 +565,77 @@ func (p *Provisioner) environ(ctx context.Context, root string, files exec.Files
 		return given, nil
 	}
 	return p.environs.do(ctx, key, func(asking context.Context) (commands, error) {
-		return p.ask(asking, root, files, repository, tools, held, variables)
+		kept, err := p.keptEnviron(key, root, files, repository, tools, held)
+		if err != nil {
+			// What it would be kept by could not be read: it is asked, and
+			// fails as the asking does.
+			return p.ask(asking, root, files, repository, tools, held, variables)
+		}
+		return remembered(asking, p.Answers, kept, func(asking context.Context) (commands, error) {
+			return p.ask(asking, root, files, repository, tools, held, variables)
+		})
 	})
+}
+
+// keptEnviron is what the daemon keeps what mise gave an action of some
+// tools by, from one run to the next (Answers): the run's key (keyOf)
+// and everything the ask is laid out with that the key does not say,
+// each by its content: the pins written where the repository is, and
+// each tool's tree where it sits. Pins changed, or a tool installed
+// anew, are another key.
+func (p *Provisioner) keptEnviron(key, root string, files exec.Files, repository string, tools []string, held map[string]exec.Held) (string, error) {
+	if p.Answers == nil {
+		return "", nil
+	}
+	given, err := p.pinsOf(root, files, repository, tools)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.New()
+	fmt.Fprintf(sum, "%s\x00%d\n", p.Root, len(key))
+	sum.Write([]byte(key))
+	written := make([]string, 0, len(given.inRepository))
+	for at := range given.inRepository {
+		written = append(written, at)
+	}
+	sort.Strings(written)
+	for _, at := range written {
+		content := given.inRepository[at].Content
+		fmt.Fprintf(sum, "written %s\x00%d\n", at, len(content))
+		sum.Write(content)
+	}
+	installs := make([]string, 0, len(held))
+	for at := range held {
+		if strings.HasPrefix(at, confine.MiseInstalls+"/") {
+			installs = append(installs, at)
+		}
+	}
+	sort.Strings(installs)
+	for _, at := range installs {
+		fmt.Fprintf(sum, "held %s\x00%s/%d\n", at, held[at].Digest.Hash, held[at].Digest.Size)
+	}
+	return "mise env\x00" + hex.EncodeToString(sum.Sum(nil)), nil
+}
+
+// remembered is what ask answers, kept by the daemon under a key from
+// one run to the next (exec.Remembering.Keep): recalled where it was
+// kept, and asked and kept where it was not. With nothing to keep it in,
+// or no key, it is asked.
+func remembered[T any](ctx context.Context, answers *exec.Remembering, key string, ask func(context.Context) (T, error)) (T, error) {
+	if answers == nil || key == "" {
+		return ask(ctx)
+	}
+	if kept, there := answers.Recall(key); there {
+		if given, is := kept.(T); is {
+			return given, nil
+		}
+	}
+	since := answers.Since()
+	given, err := ask(ctx)
+	if err == nil {
+		answers.Keep(key, given, since)
+	}
+	return given, err
 }
 
 // keyOf is what environ knows an answer by: the root, the repository,
@@ -633,7 +719,7 @@ func (p *Provisioner) ask(ctx context.Context, root string, files exec.Files, re
 			ask.Held[at] = each
 		}
 		spanned, span := telemetry.Start(ctx, "environment", attribute.StringSlice("tools", tools))
-		done, err := p.Executor.Execute(spanned, ask)
+		done, err := p.execute(spanned, ask)
 		telemetry.End(span, err)
 		if err != nil {
 			return commands{}, err
@@ -894,7 +980,11 @@ func (p *Provisioner) pinned(ctx context.Context, root string, files exec.Files,
 		return exec.Digest{}, "", err
 	}
 	tree, err = p.installs.do(ctx, pin.key, func(fetching context.Context) (exec.Digest, error) {
-		return p.install(fetching, root, repository, tool, pin.named, pin.installed, pin.given)
+		// Kept from one run to the next by the action that installs it:
+		// pins changed are another install.
+		return remembered(fetching, p.Answers, "mise install\x00"+pin.key, func(fetching context.Context) (exec.Digest, error) {
+			return p.install(fetching, root, repository, tool, pin.named, pin.installed, pin.given)
+		})
 	})
 	return tree, pin.installed, err
 }
@@ -925,7 +1015,7 @@ func (p *Provisioner) install(ctx context.Context, root, repository, tool, named
 		// It fetches the tool, so it is sent where the network is reached.
 		Platform: exec.Reaching(p.Platform),
 	}
-	done, err := p.Executor.Execute(ctx, fetch)
+	done, err := p.execute(ctx, fetch)
 	if err != nil {
 		return exec.Digest{}, err
 	}
@@ -937,6 +1027,20 @@ func (p *Provisioner) install(ctx context.Context, root, repository, tool, named
 		return exec.Digest{}, fmt.Errorf("the tool %s: mise install left nothing at %s", tool, output)
 	}
 	return left.Digest, nil
+}
+
+// execute has the grid answer what the provisioner asks it itself, an
+// install or an ask of mise. Where the grid says it let go of something
+// the ask was handed (exec.ErrNotKept), everything the daemon kept of
+// the grid's answers is let go of (Answers.Forget), as it is where an
+// action finds it so, whether or not whoever asked asks again: what is
+// known gone is never kept for whatever comes after.
+func (p *Provisioner) execute(ctx context.Context, action exec.Action) (exec.Result, error) {
+	done, err := p.Executor.Execute(ctx, action)
+	if p.Answers != nil && errors.Is(err, exec.ErrNotKept) {
+		p.Answers.Forget()
+	}
+	return done, err
 }
 
 // pinned is what a repository pins some tools by, cut to them
