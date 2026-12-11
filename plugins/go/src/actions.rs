@@ -1115,6 +1115,7 @@ pub(super) fn actions(
         shards,
         timeout,
         tags,
+        linked,
     };
     let tests = tests(&testing, &action)?;
     let mut compiling = over_module(compile(repo.profile()?), tags);
@@ -1271,6 +1272,9 @@ struct Testing<'a> {
     shards: usize,
     timeout: &'a str,
     tags: &'a [String],
+    /// How the module's tests are built one package at a time, where
+    /// they are (`crate::link`): `compile-tests` is then no more.
+    linked: Option<&'a crate::link::Linked>,
 }
 
 /// A module's tests: one action for each package that has tests, which
@@ -1326,7 +1330,16 @@ fn tests(
         shards,
         timeout,
         tags,
+        linked,
     } = *testing;
+    // Each test program linked apart, by its directory, where every one
+    // is.
+    let apart: Option<Vec<(String, String)>> = linked.and_then(|linked| {
+        tested
+            .iter()
+            .map(|each| linked.testing(&each.directory))
+            .collect()
+    });
     let beneath = |directory: &str, package: &str| {
         directory.is_empty()
             || package == directory
@@ -1416,11 +1429,23 @@ fn tests(
         let mut pieces = Vec::new();
         for (each, name) in group.iter().map(|each| (each.tested, &each.name)) {
             let directory = &each.directory;
-            let program = format!("{TESTS}/{number}/{name}.test");
+            let mut program = format!("{TESTS}/{number}/{name}.test");
+            // A program linked apart is left where its link says, always.
+            let mut everywhere = each.everywhere;
+            if let Some(apart) = &apart {
+                if let Some((_, at)) = tested
+                    .iter()
+                    .position(|other| other.directory == *directory)
+                    .map(|at| &apart[at])
+                {
+                    program = at.clone();
+                    everywhere = true;
+                }
+            }
             // Left wherever the go command says it builds the package's
             // tests; where it says so of one worker alone, where it is
             // built on that one.
-            build.outputs.push(if each.everywhere {
+            build.outputs.push(if everywhere {
                 Output::required(program.clone())
             } else {
                 Output::optional(program.clone())
@@ -1508,14 +1533,16 @@ fn tests(
                 .chain(fetched.iter().map(Input::output))
                 .collect();
                 // A program the build is sure to leave is always there.
-                pieces.push(if each.everywhere {
+                pieces.push(if everywhere {
                     test
                 } else {
                     test.idle_without_inputs()
                 });
             }
         }
-        actions.push(build);
+        if apart.is_none() {
+            actions.push(build);
+        }
         actions.extend(pieces);
     }
     Ok(actions)
