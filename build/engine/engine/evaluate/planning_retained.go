@@ -43,6 +43,13 @@ type keptPlanning struct {
 	// rested are the answers it was planned with: what is kept rests on
 	// them as it does on the evaluation's own (keepWhatIsRestedOn).
 	rested []*answer
+	// generated are the regions generated in what was planned, which a
+	// Plan is listed without (listedView).
+	generated []plan.GeneratedSource
+	// retried says an evaluation ran again without a producer that
+	// failed (withoutFailedProducers): what was planned then is not
+	// held, so that a producer that passes again is given once more.
+	retried bool
 }
 
 // planEvaluations plans every project of a kept evaluation that has an
@@ -107,6 +114,9 @@ func (p *retainedEngine) planEvaluations(ctx context.Context, src Source, result
 			}
 		}
 		for _, evaluation := range evaluations {
+			if _, again := traced.left[evaluation.Label]; again {
+				traced.retried = true
+			}
 			traced.ran = append(traced.ran, evaluation)
 			traced.left[evaluation.Label] = digestsOf(left[evaluation.Label])
 		}
@@ -122,7 +132,7 @@ func (p *retainedEngine) planEvaluations(ctx context.Context, src Source, result
 	if err != nil {
 		return retainedResult{}, nil, false, err
 	}
-	traced.reads, traced.rested = reads, answers.rested
+	traced.reads, traced.rested, traced.generated = reads, answers.rested, plan.CloneGenerated(e.Generated)
 	kept := retainedResult{evaluation: e}
 	for _, a := range e.Actions {
 		if a.IsPublish() {
@@ -199,6 +209,9 @@ func kind(build bool) int {
 // (retainedTrace.same): what it reads then is what holds the plan. The
 // Plans it asks are counted in work.
 func (k *keptPlanning) holds(ctx context.Context, src Source, grid Grid, plugins []*pluginhost.Plugin, answers *Answers, work *Work) (bool, error) {
+	if k.retried {
+		return false, nil
+	}
 	left := grid(ctx, src, k.needed, k.ran)
 	for _, evaluation := range k.ran {
 		if !slices.Equal(digestsOf(left[evaluation.Label]), k.left[evaluation.Label]) {
@@ -206,7 +219,7 @@ func (k *keptPlanning) holds(ctx context.Context, src Source, grid Grid, plugins
 		}
 	}
 	for ref, asked := range k.reads {
-		view := repositoryView{source: src, repository: ref.Repository}
+		view := repositoryView{source: listedView{Source: src, generated: k.generated}, repository: ref.Repository}
 		same, err := pluginhost.Same(ctx, view, asked.reads)
 		if err != nil {
 			return false, err

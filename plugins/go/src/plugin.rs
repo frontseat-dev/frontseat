@@ -230,7 +230,7 @@ impl Plugin for GoPlugin {
         // And for the platform its packages are vetted apart for, which
         // a layer of a module admitted to it reads (`crate::vet`): where
         // the go it pins lists what admits it.
-        let listable = crate::graph::listable(repo, root);
+        let listable = crate::graph::listable(repo);
         if listable && !shipped.contains(&crate::graph::APART) {
             shipped.push(crate::graph::APART);
         }
