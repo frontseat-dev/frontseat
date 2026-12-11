@@ -201,6 +201,17 @@ func (k *Keeping) Keep(instance, action string, result *repb.ActionResult) {
 	k.kept[instance+" "+action] = result
 }
 
+// Empty has the grid hold nothing from now on, as a grid made anew or
+// emptied holds nothing: no result in its cache and no file in its
+// storage, under any instance.
+func (k *Keeping) Empty() {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.kept = nil
+	k.letting, k.gone = nil, nil
+	k.storage.Clear()
+}
+
 // Holds has the grid's storage hold a file, and returns its digest.
 func (k *Keeping) Holds(blob []byte) *repb.Digest {
 	return k.storage.Put(blob).ToProto()

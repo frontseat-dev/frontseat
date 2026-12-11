@@ -79,7 +79,38 @@ type Remembering struct {
 	// kept is what others keep here of what the grid answered them
 	// (Keep), let go of with the rest.
 	kept map[string]keptAt
+	// defined is the key each action's definition was made ready as
+	// (definitionOf), by the definition: an action of one is answered
+	// with what its key was answered with, without being made ready.
+	defined map[definition]definedAt
+	// vouched is closed once the grid has been asked, as the latest run
+	// began, whether it is the grid what is kept was learnt of
+	// (Vouching); nil where it was never asked. Nothing kept is gone by
+	// before then. vouching is every asking under way.
+	vouched  chan struct{}
+	vouching sync.WaitGroup
 }
+
+// definedAt is the key an action's definition was made ready as, and
+// when.
+type definedAt struct {
+	key string
+	at  time.Time
+}
+
+// Vouching is an executor that can say whether the grid it asks is the
+// one it asked before: the grid that what the daemon keeps of its
+// answers was learnt of, holding what it held, as far as it can tell. A
+// grid made anew, or emptied, is not.
+type Vouching interface {
+	// Vouch says whether the grid is the one it was when Vouch was last
+	// asked. The first time it is asked it is not, nothing being known
+	// of it yet; an error is a grid that cannot be vouched for.
+	Vouch(ctx context.Context) (bool, error)
+}
+
+// vouchWithin is how long the grid is waited for to vouch for itself.
+const vouchWithin = 30 * time.Second
 
 // keptAt is what was kept by Keep, and when the grid answered it.
 type keptAt struct {
@@ -126,11 +157,64 @@ func (r *Remembering) clock() time.Time {
 }
 
 // Begin says a run begins. The answers that are too old to be gone by
-// are let go.
-func (r *Remembering) Begin() {
+// are let go, and an executor that can say whether its grid is the one
+// it asked before (Vouching) is asked: where it is not, or cannot say,
+// everything kept is let go, since it names what that grid held. Until
+// it has answered, nothing kept is gone by.
+func (r *Remembering) Begin(ctx context.Context) {
+	if vouching, can := r.Executor.(Vouching); can {
+		vouched := make(chan struct{})
+		r.mu.Lock()
+		r.vouched = vouched
+		r.mu.Unlock()
+		r.vouching.Add(1)
+		go func() {
+			defer r.vouching.Done()
+			defer close(vouched)
+			// A run that is cancelled leaves what is kept as it was: the
+			// asking is the daemon's, not the run's.
+			asking, cancel := context.WithTimeout(context.WithoutCancel(ctx), vouchWithin)
+			defer cancel()
+			if same, err := vouching.Vouch(asking); err != nil || !same {
+				r.Forget()
+			}
+		}()
+	}
+	r.expire()
+}
+
+// Settle returns once no grid is being asked whether it is the one it
+// was (Begin): what a daemon does before it lets the grid go.
+func (r *Remembering) Settle() { r.vouching.Wait() }
+
+// vouchedFor waits until the grid has said, as the latest run began,
+// whether it is the one it was, and says whether what is kept may be
+// gone by: not where ctx ended first.
+func (r *Remembering) vouchedFor(ctx context.Context) bool {
+	r.mu.Lock()
+	vouched := r.vouched
+	r.mu.Unlock()
+	if vouched == nil {
+		return true
+	}
+	select {
+	case <-vouched:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// expire lets go of what is too old to be gone by.
+func (r *Remembering) expire() {
 	now := r.clock()
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	for key, each := range r.defined {
+		if now.Sub(each.at) >= Lasts {
+			delete(r.defined, key)
+		}
+	}
 	for key, each := range r.answers {
 		if now.Sub(each.at) >= Lasts {
 			delete(r.answers, key)
@@ -184,6 +268,9 @@ func (r *Remembering) Keep(key string, value any, since uint64) {
 // Recall is what was kept under a key (Keep), where it still is and is
 // still gone by.
 func (r *Remembering) Recall(key string) (any, bool) {
+	if !r.vouchedFor(context.Background()) {
+		return nil, false
+	}
 	now := r.clock()
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -202,6 +289,7 @@ func (r *Remembering) Forget() {
 	r.forgotten++
 	r.answers, r.merged = nil, nil
 	r.listed, r.kept = nil, nil
+	r.defined = nil
 }
 
 // List remembers immutable directory metadata by its content digest. Consumers
@@ -215,11 +303,12 @@ func (r *Remembering) List(ctx context.Context, directory Held) (map[string]Held
 	if !directory.Directory {
 		return nil, fmt.Errorf("generated output is not a directory")
 	}
+	vouched := r.vouchedFor(ctx)
 	r.mu.Lock()
 	known, kept := r.listed[directory.Digest]
 	asked := r.forgotten
 	r.mu.Unlock()
-	if kept && r.clock().Sub(known.at) < Lasts {
+	if vouched && kept && r.clock().Sub(known.at) < Lasts {
 		return known.files, nil
 	}
 	files, err := listing.List(ctx, directory)
@@ -301,11 +390,12 @@ func (r *Remembering) Merge(ctx context.Context, all []Held) (Held, error) {
 	}
 	sort.Strings(names)
 	key := strings.Join(names, " ")
+	vouched := r.vouchedFor(ctx)
 	r.mu.Lock()
 	known, kept := r.merged[key]
 	asked := r.forgotten
 	r.mu.Unlock()
-	if kept && r.clock().Sub(known.at) < Lasts {
+	if vouched && kept && r.clock().Sub(known.at) < Lasts {
 		return known.held, nil
 	}
 	held, err := merging.Merge(ctx, all)
@@ -327,11 +417,24 @@ func (r *Remembering) Merge(ctx context.Context, all []Held) (Held, error) {
 	return held, nil
 }
 
-// Execute implements Executor.
+// Execute implements Executor. An action is looked for by its
+// definition first (definitionOf), which is made of what the run already
+// knows, and only an action not found so is made ready, which builds its
+// root, and looked for by its key.
 func (r *Remembering) Execute(ctx context.Context, action Action) (Result, error) {
 	preparing, can := r.Executor.(Preparing)
 	if !can {
 		return r.Executor.Execute(ctx, action)
+	}
+	// A fresh action is answered by the executor, whatever was kept; its
+	// answer is kept as any other's is.
+	look := r.vouchedFor(ctx) && !action.Fresh
+	if look {
+		if defined, _, known := definitionOf(action, false); known {
+			if again, kept := r.recalled(defined); kept {
+				return again, nil
+			}
+		}
 	}
 	// An action a file of which the run wrote once it was made ready is
 	// made ready again, and looked for, asked for and kept as that
@@ -340,24 +443,31 @@ func (r *Remembering) Execute(ctx context.Context, action Action) (Result, error
 	var key string
 	var result Result
 	var asked uint64
+	var defined definition
+	var known bool
 	for {
-		prepared, err := preparing.Prepare(ctx, action)
+		// It is made ready as its definition read its files, file for
+		// file, so that its key is the key of that definition.
+		var ready Action
+		defined, ready, known = definitionOf(action, true)
+		prepared, err := preparing.Prepare(ctx, ready)
+		if known {
+			known = sealAll(ready)
+		}
 		if err != nil {
 			return Result{}, err
 		}
 		before := key
 		key = prepared.Key
-		// A fresh action is answered by the executor, whatever was kept;
-		// its answer is kept as any other's is.
 		r.mu.Lock()
-		known, kept := r.answers[key]
+		remembered, kept := r.answers[key]
 		asked = r.forgotten
 		r.mu.Unlock()
-		if kept && !action.Fresh && r.clock().Sub(known.at) < Lasts {
-			// Kept from an earlier execution, and of no worker's for this one.
-			again := known.result
-			again.Cached, again.Started, again.Worked, again.Duration = true, time.Time{}, 0, 0
-			return again, nil
+		if look && kept && r.clock().Sub(remembered.at) < Lasts {
+			if known {
+				r.define(defined, key, asked)
+			}
+			return cachedAgain(remembered.result), nil
 		}
 		// What was made ready to say the key is what is asked for: the
 		// action is described once.
@@ -376,6 +486,7 @@ func (r *Remembering) Execute(ctx context.Context, action Action) (Result, error
 	if result.ExitCode != 0 || len(result.Stdout)+len(result.Stderr) > printed {
 		return result, nil
 	}
+	at := r.clock()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	// Something was found gone while this was asked: the answer is its
@@ -386,6 +497,51 @@ func (r *Remembering) Execute(ctx context.Context, action Action) (Result, error
 	if r.answers == nil {
 		r.answers = map[string]remembered{}
 	}
-	r.answers[key] = remembered{result: result, at: r.clock()}
+	r.answers[key] = remembered{result: result, at: at}
+	if known {
+		if r.defined == nil {
+			r.defined = map[definition]definedAt{}
+		}
+		r.defined[defined] = definedAt{key: key, at: at}
+	}
 	return result, nil
+}
+
+// recalled is the answer kept for the key an action's definition was
+// made ready as, where both are still gone by.
+func (r *Remembering) recalled(defined definition) (Result, bool) {
+	now := r.clock()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	known, there := r.defined[defined]
+	if !there || now.Sub(known.at) >= Lasts {
+		return Result{}, false
+	}
+	answer, kept := r.answers[known.key]
+	if !kept || now.Sub(answer.at) >= Lasts {
+		return Result{}, false
+	}
+	return cachedAgain(answer.result), true
+}
+
+// define keeps the key an action's definition was made ready as, where
+// nothing was let go since the key was looked for (asked).
+func (r *Remembering) define(defined definition, key string, asked uint64) {
+	at := r.clock()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.forgotten != asked {
+		return
+	}
+	if r.defined == nil {
+		r.defined = map[definition]definedAt{}
+	}
+	r.defined[defined] = definedAt{key: key, at: at}
+}
+
+// cachedAgain is an answer kept from an earlier execution, and of no
+// worker's for this one.
+func cachedAgain(result Result) Result {
+	result.Cached, result.Started, result.Worked, result.Duration = true, time.Time{}, 0, 0
+	return result
 }

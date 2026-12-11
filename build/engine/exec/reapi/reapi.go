@@ -90,6 +90,8 @@ type Grid struct {
 	// stored is what the daemon saw the grid hold of the directories
 	// actions left (outputs).
 	stored stored
+	// mark is what tells this grid apart from another (Vouch).
+	mark mark
 }
 
 var _ exec.Executor = (*Grid)(nil)

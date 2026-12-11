@@ -88,7 +88,7 @@ func TestRememberingAtOnce(t *testing.T) {
 				label := fmt.Sprint("//m", (worker+i)%50)
 				switch {
 				case i%97 == 0:
-					kept.Begin()
+					kept.Begin(t.Context())
 				case i%211 == 0:
 					_, _ = kept.Execute(context.Background(), exec.Action{Label: "gone", Arguments: []string{"x"}})
 				default:
