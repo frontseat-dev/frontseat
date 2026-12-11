@@ -1569,6 +1569,13 @@ func spanAttribute(span *tracepb.Span, key string) string {
 	return ""
 }
 
+// spansExported is how long a spec waits for a run's spans to reach its
+// collector. The daemon exports them in batches (sdktrace.WithBatcher),
+// sent every five seconds by default, so a wait of five seconds raced
+// the batch and lost it under load; a minute still fails spans that
+// never come.
+const spansExported = time.Minute
+
 // actionSpans waits for the final run span as the export control, then requires
 // one action span for each action in this run's API plan, and returns those.
 // A project's evaluation, which ran on the grid for this run and is no step
@@ -1602,7 +1609,7 @@ func (spec *scenario) actionSpans(collector *testtelemetry.Collector, b *Build) 
 			}
 		}
 		g.Expect(out).To(HaveLen(len(planned)), "every planned action must have a span")
-	}, 5*time.Second).Should(Succeed())
+	}, spansExported).Should(Succeed())
 	return out
 }
 
@@ -1666,7 +1673,7 @@ func (spec *scenario) retainedRunStages(collector *testtelemetry.Collector, b *B
 		}
 		g.Expect(out.evaluate).NotTo(BeNil(), "the run must report evaluation")
 		g.Expect(out.plan).NotTo(BeNil(), "the build must report planning")
-	}, 5*time.Second).Should(Succeed())
+	}, spansExported).Should(Succeed())
 	return out
 }
 
