@@ -30,7 +30,10 @@ const (
 	// built with of its workspace apart: with those two actions more for
 	// each module that requires another, the thousand modules keep some
 	// 9.1 MiB (9,104,600 bytes measured), and at 8 MiB were evaluated for
-	// every build. They are 12 MiB (owner, 2026-12-09).
+	// every build. They are 12 MiB (owner, 2026-12-09). A text that answers
+	// share, a script every module's action holds, is counted once since
+	// the session keeps it once (keptWire): the thousand modules keep
+	// 3,766,858 bytes of 11,696,000 before (2026-12-12).
 	retainedRecords   = 32768
 	retainedWireBytes = 12 << 20
 	// graphRequestsAdmitted graph requests own source at once, each from

@@ -26,7 +26,7 @@ func queryProbe(t *testing.T, p *retainedEngine) *retainedQuery {
 			continue
 		}
 		request := new(pluginv1.AnalyzeRequest)
-		if err := proto.Unmarshal(q.request, request); err != nil {
+		if err := proto.Unmarshal(q.request.bytes(), request); err != nil {
 			t.Fatal(err)
 		}
 		if slices.Equal(request.Roots, []string{"m0000"}) {
@@ -50,30 +50,30 @@ func TestRetainedQuerySemanticAndWireEquality(t *testing.T) {
 			original := q.value
 			var alternate []byte
 			if unknown {
-				alternate = protowire.AppendVarint(protowire.AppendTag(slices.Clone(original.response), 9999, protowire.VarintType), 1)
+				alternate = protowire.AppendVarint(protowire.AppendTag(slices.Clone(original.response.bytes()), 9999, protowire.VarintType), 1)
 			} else {
 				// The sole Analysis repeats its root field with the same value:
 				// a legal different wire representation of the same message.
-				number, kind, n := protowire.ConsumeTag(original.response)
-				body, m := protowire.ConsumeBytes(original.response[n:])
-				if number != 1 || kind != protowire.BytesType || n < 0 || m < 0 || n+m != len(original.response) {
+				number, kind, n := protowire.ConsumeTag(original.response.bytes())
+				body, m := protowire.ConsumeBytes(original.response.bytes()[n:])
+				if number != 1 || kind != protowire.BytesType || n < 0 || m < 0 || n+m != len(original.response.bytes()) {
 					t.Fatal("fixture must contain one Analysis")
 				}
 				body = protowire.AppendString(protowire.AppendTag(slices.Clone(body), 1, protowire.BytesType), "m0000")
 				alternate = protowire.AppendBytes(protowire.AppendTag(nil, 1, protowire.BytesType), body)
 			}
 			before, after := new(pluginv1.AnalyzeResponse), new(pluginv1.AnalyzeResponse)
-			if err := proto.Unmarshal(original.response, before); err != nil {
+			if err := proto.Unmarshal(original.response.bytes(), before); err != nil {
 				t.Fatal(err)
 			}
 			if err := proto.Unmarshal(alternate, after); err != nil {
 				t.Fatal(err)
 			}
-			if bytes.Equal(original.response, alternate) || proto.Equal(before, after) == unknown {
+			if bytes.Equal(original.response.bytes(), alternate) || proto.Equal(before, after) == unknown {
 				t.Fatal("wire/equality control does not distinguish the intended case")
 			}
 			// Replace only the trace's prior value, never cache-owned bytes.
-			q.value = &answer{response: alternate, reads: original.reads, last: original.last}
+			q.value = &answer{response: keptWire{own: alternate}, reads: original.reads, last: original.last}
 			retainedWrite(t, root, "m0000/go.mod", "module example.com/m0000\n\ngo 1.27\n// comment\n")
 			retainedOracle(t, p, files, root, profile, nil)
 			want := 1
@@ -129,7 +129,7 @@ func TestRetainedQueryEqualReplyReplacesAnswerAndReads(t *testing.T) {
 	if p.reasked != before+1 || p.evaluations != 1 {
 		t.Fatal("new observation was not replayed")
 	}
-	if q.value == newValue || !bytes.Equal(old.response, newValue.response) {
+	if q.value == newValue || !bytes.Equal(old.response.bytes(), newValue.response.bytes()) {
 		t.Fatal("replacement mutated or retained the obsolete cache record")
 	}
 }
@@ -143,9 +143,9 @@ func TestRetainedQueryCachedBytesAndExpiry(t *testing.T) {
 	retainedOracle(t, p, files, root, profile, nil)
 	q := queryProbe(t, p)
 	old := q.value
-	requestBytes, responseBytes := slices.Clone(q.request), slices.Clone(old.response)
+	requestBytes, responseBytes := slices.Clone(q.request.bytes()), slices.Clone(old.response.bytes())
 	request, response := new(pluginv1.AnalyzeRequest), new(pluginv1.AnalyzeResponse)
-	if err := proto.Unmarshal(q.request, request); err != nil {
+	if err := proto.Unmarshal(q.request.bytes(), request); err != nil {
 		t.Fatal(err)
 	}
 	again, wire, value, err := p.answers.answerObserved(t.Context(), q.plugin, repositoryView{source: retainedTake(t, files, root)}, q.method, request, response)
@@ -154,7 +154,7 @@ func TestRetainedQueryCachedBytesAndExpiry(t *testing.T) {
 	}
 	request.Roots[0] = "modified"
 	response.Analyses[0].Projects[0].Name = "modified"
-	if !bytes.Equal(q.request, requestBytes) || !bytes.Equal(wire, requestBytes) || !bytes.Equal(old.response, responseBytes) {
+	if !bytes.Equal(q.request.bytes(), requestBytes) || !bytes.Equal(wire, requestBytes) || !bytes.Equal(old.response.bytes(), responseBytes) {
 		t.Fatal("decoded values alias retained wire bytes")
 	}
 	now = now.Add(4 * time.Hour)
@@ -168,7 +168,7 @@ func TestRetainedQueryCachedBytesAndExpiry(t *testing.T) {
 	}
 	retainedWrite(t, root, "m0000/go.mod", "module example.com/m0000\n\ngo 1.27\n// after expiry\n")
 	retainedOracle(t, p, files, root, profile, nil)
-	if p.evaluations != 1 || q.value == old || !bytes.Equal(old.response, responseBytes) {
+	if p.evaluations != 1 || q.value == old || !bytes.Equal(old.response.bytes(), responseBytes) {
 		t.Fatal("fresh answer after eviction damaged prior value or reran assembly")
 	}
 }
@@ -222,7 +222,7 @@ func TestRetainedQueryGuardsAndUnsupportedViews(t *testing.T) {
 	q := queryProbe(t, p)
 	plugin := q.plugin
 	request := new(pluginv1.AnalyzeRequest)
-	if err := proto.Unmarshal(q.request, request); err != nil {
+	if err := proto.Unmarshal(q.request.bytes(), request); err != nil {
 		t.Fatal(err)
 	}
 	for _, mode := range []string{"eligible", "overlay", "guarded"} {

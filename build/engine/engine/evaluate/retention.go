@@ -8,7 +8,8 @@ import (
 // RetentionLimits say how much may be kept for a session to keep an
 // evaluation between requests. Records counts the answers and repository
 // configuration kept and the queries of the trace; WireBytes counts each
-// kept answer's response once and each query's request. Over either, what
+// kept answer's response once and each query's request, and a text they
+// share once however many hold it (keptWire). Over either, what
 // the evaluation does not rest on is let go and then the evaluation; the
 // answers a workspace rests on are not, so those of a workspace that does
 // not fit stay over, as a daemon that keeps no evaluation keeps them. They
@@ -32,11 +33,12 @@ func (p *retainedEngine) retainedUsage() retentionUsage {
 	p.answers.mu.Lock()
 	defer p.answers.mu.Unlock()
 	out := retentionUsage{Records: int64(len(p.answers.kept) + len(p.answers.repositories))}
+	var count wireCount
 	seen := map[*answer]bool{}
 	add := func(value *answer) {
 		if value != nil && !seen[value] {
 			seen[value] = true
-			out.WireBytes += int64(len(value.response))
+			count.add(value.response)
 		}
 	}
 	for _, value := range p.answers.kept {
@@ -45,10 +47,11 @@ func (p *retainedEngine) retainedUsage() retentionUsage {
 	if p.trace != nil {
 		out.Records += int64(len(p.trace.queries))
 		for _, query := range p.trace.queries {
-			out.WireBytes += int64(len(query.request))
+			count.add(query.request)
 			add(query.value)
 		}
 	}
+	out.WireBytes = count.bytes
 	return out
 }
 

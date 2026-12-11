@@ -241,7 +241,7 @@ func (p *retainedEngine) projected(ctx context.Context, src Source, profile type
 type retainedQuery struct {
 	plugin                    *pluginhost.Plugin
 	repository, method        string
-	request                   []byte
+	request                   keptWire
 	requestType, responseType protoreflect.MessageType
 	value                     *answer
 	guarded                   bool
@@ -307,7 +307,7 @@ func (a *retainedAsking) askObserved(ctx context.Context, plugin *pluginhost.Plu
 	if err != nil {
 		return false, nil, err
 	}
-	q.request, q.value = wire, value
+	q.request, q.value = keepWire(wire, request.ProtoReflect().Descriptor()), value
 	q.requestType, q.responseType = request.ProtoReflect().Type(), response.ProtoReflect().Type()
 	a.mu.Lock()
 	a.queries = append(a.queries, q)
@@ -385,10 +385,10 @@ func (t *retainedTrace) same(ctx context.Context, src Source, answers *Answers, 
 			continue
 		}
 		request, before := q.requestType.New().Interface(), q.responseType.New().Interface()
-		if err := proto.Unmarshal(q.request, request); err != nil {
+		if err := proto.Unmarshal(q.request.bytes(), request); err != nil {
 			return false, err
 		}
-		if err := proto.Unmarshal(q.value.response, before); err != nil {
+		if err := proto.Unmarshal(q.value.response.bytes(), before); err != nil {
 			return false, err
 		}
 		after := q.responseType.New().Interface()
