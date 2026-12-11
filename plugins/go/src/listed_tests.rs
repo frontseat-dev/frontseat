@@ -13,7 +13,7 @@
 //! own evaluation.
 
 use crate::go_command_tests::named;
-use crate::vet_tests::{evaluated, go_version};
+use crate::vet_tests::{evaluated, go_version, left_of};
 use frontseat_plugin::prelude::*;
 use frontseat_plugin::repository::Evaluation;
 use frontseat_plugin_test::TestPlugin;
@@ -49,7 +49,7 @@ const MODULE: &[(&str, &str)] = &[
         "package lib_test\n\nimport \"testing\"\n\nfunc TestX(t *testing.T) {}\n",
     ),
     (
-        "app/cmd/tool/main.go",
+        "app/tool/main.go",
         "package main\n\nfunc main() {}\n",
     ),
     (
@@ -69,7 +69,9 @@ const MODULE: &[(&str, &str)] = &[
 ];
 
 /// What its tests embed, beside the module: which keeps today's actions
-/// (`crate::graph`), and is planned from its graph all the same.
+/// (`crate::graph`), and is planned from its graph all the same. Its
+/// tests embed what the package embeds too, and its external test file
+/// is named before its internal one, which the go command lists after.
 const TESTS_EMBED: &[(&str, &str)] = &[
     (
         "app/embedded/e.go",
@@ -80,10 +82,10 @@ const TESTS_EMBED: &[(&str, &str)] = &[
     ("app/embedded/x.txt", "x\n"),
     (
         "app/embedded/e_test.go",
-        "package embedded\n\nimport (\n\t_ \"embed\"\n\t\"testing\"\n)\n\n//go:embed t.txt\nvar T string\n\nfunc TestE(t *testing.T) {}\n",
+        "package embedded\n\nimport (\n\t_ \"embed\"\n\t\"testing\"\n)\n\n//go:embed t.txt e.txt\nvar T string\n\nfunc TestE(t *testing.T) {}\n",
     ),
     (
-        "app/embedded/x_test.go",
+        "app/embedded/a_test.go",
         "package embedded_test\n\nimport (\n\t_ \"embed\"\n\t\"testing\"\n)\n\n//go:embed x.txt\nvar X string\n\nfunc TestX(t *testing.T) {}\n",
     ),
 ];
@@ -96,19 +98,36 @@ type Read = (
     Vec<String>,
 );
 
+/// How the graph is had: under a workspace of the repository that uses
+/// these, where there is one, and as the go command printed it, or
+/// spoilt.
+#[derive(Clone, Copy, Default)]
+struct Had<'a> {
+    uses: Option<&'a str>,
+    spoilt: bool,
+}
+
+/// What a module's two ways of planning read: the project, what it reads
+/// of its own evaluation of linux/amd64 and of the further one it asks;
+/// what it reads of the graph of linux/amd64, and of each evaluation
+/// that asks further; and those, by name.
+struct Both {
+    project: Project,
+    before: Read,
+    after: Read,
+    asked: Vec<String>,
+}
+
 /// The module written, beneath a workspace of the repository where
-/// asked, planned with the go the test is given pinned: its project, and
-/// what it reads of the module's own evaluation of linux/amd64, run
-/// with the further one where it declares it, and of the graph of
-/// linux/amd64.
-fn both(name: &str, files: &[&[(&str, &str)]], workspace: bool) -> (Project, Read, Read) {
+/// asked, planned with the go the test is given pinned, both ways.
+fn both(name: &str, files: &[&[(&str, &str)]], had: Had) -> Both {
     let all: Vec<(&str, &str)> = files.iter().flat_map(|f| f.iter().copied()).collect();
     let written = crate::programs::written(name, &all);
     let go = go_version(&written);
-    if workspace {
+    if let Some(uses) = had.uses {
         std::fs::write(
             written.repository.join("go.work"),
-            format!("go {go}\n\nuse (\n\t./app\n\t./app/nested\n)\n"),
+            format!("go {go}\n\nuse (\n{uses})\n"),
         )
         .unwrap();
     }
@@ -129,32 +148,50 @@ fn both(name: &str, files: &[&[(&str, &str)]], workspace: bool) -> (Project, Rea
     let repo = context.repository(&host);
     let raw = repo.text("app/go.mod").unwrap().unwrap();
     let module = crate::manifest::Module::read(&repo, "app", "app/go.mod", &raw).unwrap();
-    let left = |action: &Action, content: Vec<u8>| Evaluation {
-        root: "app".into(),
-        action: action.name.clone(),
-        sha256: "0".repeat(64),
-        size: content.len() as u64,
-        content,
-        path: String::new(),
-    };
+    let left = |action: &Action, content: Vec<u8>| left_of(&action.name, content);
     let read = |evaluations: &[Evaluation]| {
         crate::listed::read(&repo, "app", &module.path, evaluations, &[]).unwrap()
+    };
+    // Each evaluation read asks, run, until none asks more.
+    let further = |mut evaluations: Vec<Evaluation>, asked: &mut Vec<String>| loop {
+        let listed = read(&evaluations);
+        if listed.complete {
+            return listed;
+        }
+        for action in &listed.further {
+            if !evaluations.iter().any(|e| e.action == action.name) {
+                asked.push(action.name.clone());
+                evaluations.push(left(action, evaluated(&written, &project, action, &[])));
+            }
+        }
     };
     // The module's own evaluation, as it was declared before the graph
     // said all of it, and the further one it asks.
     let own = crate::listed::evaluate("linux", "amd64", &[]);
-    let mut evaluations = vec![left(&own, evaluated(&written, &project, &own, &[]))];
-    let first = read(&evaluations);
-    for further in &first.further {
-        evaluations.push(left(further, evaluated(&written, &project, further, &[])));
-    }
-    let before = read(&evaluations);
-    assert!(before.complete);
+    let before = further(
+        vec![left(&own, evaluated(&written, &project, &own, &[]))],
+        &mut Vec::new(),
+    );
     let graph = named(&project.actions, "evaluate/graph/linux-amd64");
-    let after = read(&[left(graph, evaluated(&written, &project, graph, &[]))]);
-    assert!(after.complete && after.further.is_empty());
-    (project, of(&before), of(&after))
+    let mut printed = evaluated(&written, &project, graph, &[]);
+    if had.spoilt {
+        printed.splice(0..0, *b"Zspoilt\0");
+    }
+    let mut asked = Vec::new();
+    let after = further(vec![left(graph, printed)], &mut asked);
+    Both {
+        project,
+        before: of(&before),
+        after: of(&after),
+        asked,
+    }
 }
+
+/// The workspace of the module and the one nested beneath it.
+const BOTH_USED: Had = Had {
+    uses: Some("\t./app\n\t./app/nested\n"),
+    spoilt: false,
+};
 
 /// What Plan reads of a listing of linux/amd64.
 fn of(listed: &crate::listed::Listed) -> Read {
@@ -178,32 +215,75 @@ fn of(listed: &crate::listed::Listed) -> Read {
 
 #[test]
 fn a_module_alone_is_planned_from_its_graph_as_from_its_own_evaluation() {
-    let (project, before, after) = both("listed-alone", &[MODULE], false);
-    let names: Vec<&str> = project.actions.iter().map(|a| a.name.as_str()).collect();
+    let both = both("listed-alone", &[MODULE], Had::default());
+    let names: Vec<&str> = both
+        .project
+        .actions
+        .iter()
+        .map(|a| a.name.as_str())
+        .collect();
     assert!(!names.contains(&"evaluate/linux-amd64"), "{names:?}");
     assert!(names.contains(&"evaluate/linux-arm64"), "{names:?}");
-    // What it reads names every kind of package the module has.
-    let directories: Vec<&str> = before.0.iter().map(|p| p.0.as_str()).collect();
-    assert_eq!(directories, ["", "cmd/tool", "lib", "only"]);
-    assert_eq!(after, before);
+    // What it reads names every kind of package the module has, and
+    // the graph alone says it.
+    let directories: Vec<&str> = both.before.0.iter().map(|p| p.0.as_str()).collect();
+    assert_eq!(directories, ["", "lib", "only", "tool"]);
+    assert_eq!(both.asked, [""; 0]);
+    assert_eq!(both.after, both.before);
 }
 
 #[test]
 fn a_module_of_a_workspace_is_planned_from_its_graph_as_from_its_own_evaluation() {
-    let (project, before, after) = both("listed-workspace", &[MODULE], true);
-    let names: Vec<&str> = project.actions.iter().map(|a| a.name.as_str()).collect();
+    let both = both("listed-workspace", &[MODULE], BOTH_USED);
+    let names: Vec<&str> = both
+        .project
+        .actions
+        .iter()
+        .map(|a| a.name.as_str())
+        .collect();
     assert!(!names.contains(&"evaluate/linux-amd64"), "{names:?}");
-    assert_eq!(after, before);
+    assert_eq!(both.asked, [""; 0]);
+    assert_eq!(both.after, both.before);
 }
 
 #[test]
 fn a_module_whose_tests_embed_is_planned_from_its_graph_as_from_its_own_evaluations() {
-    let (_, before, after) = both("listed-embed", &[MODULE, TESTS_EMBED], true);
+    let both = both("listed-embed", &[MODULE, TESTS_EMBED], BOTH_USED);
+    // What a package and its tests both embed is what its tests embed.
     assert_eq!(
-        before.1,
-        ["embedded/t.txt", "embedded/x.txt"].map(str::to_string)
+        both.before.1,
+        ["embedded/e.txt", "embedded/t.txt", "embedded/x.txt"].map(str::to_string)
     );
-    assert_eq!(after, before);
+    assert_eq!(both.asked, [""; 0]);
+    assert_eq!(both.after, both.before);
+}
+
+/// A workspace that does not use the module lists none of it in its
+/// graph: the module's own evaluation of the platform is asked, and
+/// says it.
+#[test]
+fn a_module_its_workspace_does_not_use_is_listed_by_its_own_evaluation() {
+    let had = Had {
+        uses: Some("\t./app/nested\n"),
+        spoilt: false,
+    };
+    let both = both("listed-unused", &[MODULE], had);
+    assert_eq!(both.asked, ["evaluate/linux-amd64"]);
+    assert!(!both.after.0.is_empty());
+    assert_eq!(both.after, both.before);
+}
+
+/// A graph that cannot be read says nothing of the module: its own
+/// evaluation of the platform is asked, and says it.
+#[test]
+fn a_graph_that_cannot_be_read_has_the_modules_own_evaluation_asked() {
+    let had = Had {
+        uses: None,
+        spoilt: true,
+    };
+    let both = both("listed-spoilt", &[MODULE], had);
+    assert_eq!(both.asked, ["evaluate/linux-amd64"]);
+    assert_eq!(both.after, both.before);
 }
 
 /// The control: where the repository pins no go that lists the graph,
@@ -225,39 +305,4 @@ fn a_module_with_no_graph_keeps_its_own_evaluation() {
         !names.iter().any(|n| n.starts_with("evaluate/graph/")),
         "{names:?}"
     );
-}
-
-/// That the reading of a graph is held to something: a graph whose
-/// module is another reads none of the module's packages.
-#[test]
-fn a_graph_of_another_module_lists_none_of_the_modules_packages() {
-    let written = crate::programs::written("listed-other-read", MODULE);
-    let plugin = TestPlugin::new(crate::served());
-    let go = go_version(&written);
-    let context = written.context(plugin.context(Profile::Development).tool("go", &go));
-    let host = written.host();
-    let project = plugin
-        .analyze(&host, &context, &["app"])
-        .answered()
-        .analyses[0]
-        .projects[0]
-        .clone();
-    let graph = named(&project.actions, "evaluate/graph/linux-amd64");
-    let content = evaluated(&written, &project, graph, &[]);
-    let repo = context.repository(&host);
-    let evaluation = Evaluation {
-        root: "app".into(),
-        action: graph.name.clone(),
-        sha256: "0".repeat(64),
-        size: content.len() as u64,
-        content,
-        path: String::new(),
-    };
-    let read = |module: &str| {
-        let listed =
-            crate::listed::read(&repo, "app", module, std::slice::from_ref(&evaluation), &[]);
-        of(&listed.unwrap()).0.len()
-    };
-    assert_eq!(read("example.com/other"), 0);
-    assert_eq!(read("example.com/v"), 4);
 }

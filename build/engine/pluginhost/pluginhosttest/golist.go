@@ -21,9 +21,11 @@ import (
 // A directory the go command looks in that holds a Go file is a package,
 // named by the package clause of its first file that is no test's; one
 // named main is a program, its target named for the last element of its
-// import path. A file whose name ends _test.go is a test file. What a
-// directory named testdata, one named with _ or ., or a module nested
-// in this one holds is no package of it.
+// import path. A file whose name ends _test.go is a test file, an
+// external one where its package clause ends _test, listed after the
+// rest, as the go command lists them. What a directory named testdata,
+// one named with _ or ., or a module nested in this one holds is no
+// package of it.
 func GoListed(files map[string]string, at string) []byte {
 	module, packages := goPackages(files)
 	var out strings.Builder
@@ -36,7 +38,7 @@ func GoListed(files map[string]string, at string) []byte {
 		for _, embedded := range held.embeds {
 			out.WriteString("E" + embedded + "\x00")
 		}
-		for _, test := range held.tests {
+		for _, test := range slices.Concat(held.tests, held.xtests) {
 			out.WriteString("F" + test + "\x00")
 		}
 		out.WriteString("\n")
@@ -47,8 +49,8 @@ func GoListed(files map[string]string, at string) []byte {
 // GoGraphed is what the Go plugin's evaluation of what a module is built
 // of, whole, prints (`evaluate/graph/…`, plugins/go/src/graph.rs), of the
 // same files as GoListed and read the same: each package of the module,
-// named by the pattern listed, and each built again with its tests, every
-// test file among them. No import is resolved here, so each package is
+// named by the pattern listed, each built again with its tests, and its
+// external tests, as the go command lists them (load.TestPackagesFor). No import is resolved here, so each package is
 // said to be incomplete, as the go command says one whose imports it
 // could not load: the module keeps today's actions, as a module does
 // whose graph lists what it could not load.
@@ -72,9 +74,13 @@ func GoGraphed(files map[string]string, at string) []byte {
 	for _, held := range packages {
 		importPath, there := held.at(module, at)
 		write(importPath, "", held.name, there, held.sources, held.embeds)
+		test := " [" + importPath + ".test]"
 		if len(held.tests) > 0 {
 			tested := slices.Concat(held.sources, held.tests)
-			write(importPath+" ["+importPath+".test]", importPath, held.name, there, tested, held.embeds)
+			write(importPath+test, importPath, held.name, there, tested, held.embeds)
+		}
+		if len(held.xtests) > 0 {
+			write(importPath+"_test"+test, importPath, held.name+"_test", there, held.xtests, nil)
 		}
 	}
 	return []byte(out.String())
@@ -86,6 +92,7 @@ type goPackage struct {
 	name    string
 	sources []string
 	tests   []string
+	xtests  []string
 	embeds  []string
 }
 
@@ -133,7 +140,11 @@ func goPackages(files map[string]string) (string, []*goPackage) {
 			}
 		}
 		if strings.HasSuffix(name, "_test.go") {
-			held.tests = append(held.tests, name)
+			if strings.HasSuffix(clause, "_test") {
+				held.xtests = append(held.xtests, name)
+			} else {
+				held.tests = append(held.tests, name)
+			}
 			if held.name == "" {
 				held.name = strings.TrimSuffix(clause, "_test")
 			}
@@ -157,6 +168,7 @@ func goPackages(files map[string]string) (string, []*goPackage) {
 	for _, held := range packages {
 		sort.Strings(held.sources)
 		sort.Strings(held.tests)
+		sort.Strings(held.xtests)
 		sort.Strings(held.embeds)
 		listed = append(listed, held)
 	}

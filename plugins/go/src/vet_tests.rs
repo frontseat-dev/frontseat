@@ -424,6 +424,19 @@ fn what_the_graph_leaves_is_the_same_whichever_run_made_it() {
     assert_eq!(runs[0], runs[1]);
 }
 
+/// What an evaluation of the module at app left, as the host hands it to
+/// Plan.
+pub(super) fn left_of(action: &str, content: Vec<u8>) -> Evaluation {
+    Evaluation {
+        root: "app".into(),
+        action: action.into(),
+        sha256: "0".repeat(64),
+        size: content.len() as u64,
+        content,
+        path: String::new(),
+    }
+}
+
 /// Runs an evaluation over what it selects, its directory cleared, and
 /// says what it printed.
 pub(super) fn evaluated(
@@ -454,14 +467,7 @@ fn admitted(written: &Written, with: &[(&str, &str)], go: &str) -> Result<(), St
     let repo = context.repository(&host);
     let raw = repo.text("app/go.mod").unwrap().unwrap();
     let module = crate::manifest::Module::read(&repo, "app", "app/go.mod", &raw).unwrap();
-    let evaluations = [Evaluation {
-        root: "app".into(),
-        action: graph.name.clone(),
-        sha256: "0".repeat(64),
-        size: content.len() as u64,
-        content,
-        path: String::new(),
-    }];
+    let evaluations = [left_of(&graph.name, content)];
     match crate::vet::apart(&repo, "app", &module, &evaluations).unwrap() {
         Ok(_) => Ok(()),
         Err(fallback) => Err(fallback.reason.to_string()),
