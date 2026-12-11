@@ -60,11 +60,11 @@ func TestWhatIsKeptBesideTheActionsIsGoneByForAWhile(t *testing.T) {
 	kept := &Remembering{now: func() time.Time { return now }}
 	kept.Keep("tool", "tree", kept.Since())
 	now = now.Add(Lasts - time.Second)
-	if _, there := kept.Recall("tool"); !there {
+	if _, there := kept.Recall(t.Context(), "tool"); !there {
 		t.Fatal("the control: within its while, it was not recalled")
 	}
 	now = now.Add(2 * time.Second)
-	if got, there := kept.Recall("tool"); there {
+	if got, there := kept.Recall(t.Context(), "tool"); there {
 		t.Errorf("after its while, recalled %v; want nothing", got)
 	}
 	kept.Begin(t.Context())

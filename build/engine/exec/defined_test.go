@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,6 +18,9 @@ type told struct{ hash string }
 
 func (f told) File(string) (string, int64, bool, error) { return f.hash, 42, false, nil }
 func (told) Content(string) ([]byte, error)             { return nil, nil }
+
+// FileIn is File, as a run's source says it (FilesIn).
+func (f told) FileIn(string, string) (string, int64, bool, error) { return f.hash, 42, false, nil }
 
 // preparedOnce is an executor that knows every action by one key and
 // answers each as having passed.
@@ -72,8 +76,72 @@ func BenchmarkAnsweringAnActionByItsDefinition(b *testing.B) {
 
 // Measured 2026-12-11 on an Apple M4 Max, three runs of `go test -run XX
 // -bench AnsweringAnActionByItsDefinition -benchmem -count=3 ./exec/` in
-// build/engine: see the commit. The time allowed is ten times that, the
-// allocations what they are.
+// build/engine, the machine busy beside it: 377 to 380 µs and no
+// allocation. The time allowed is ten times that, the allocations what
+// they are.
 func TestBudgetOfAnsweringAnActionByItsDefinition(t *testing.T) {
-	testbudget.Hold(t, testbudget.Budget{Time: time.Second, Allocs: 1000}, BenchmarkAnsweringAnActionByItsDefinition)
+	testbudget.Hold(t, testbudget.Budget{Time: 3800 * time.Microsecond, Allocs: 0}, BenchmarkAnsweringAnActionByItsDefinition)
+}
+
+// madeAnew is a grid that is made anew between two runs and is slow to
+// say so: the second asking whether it is the one it was waits until it
+// is let go (said), then says it is not; every asking after says it is,
+// a grid made anew holding the mark it was given.
+type madeAnew struct {
+	preparedOnce
+	asked  atomic.Int64
+	asking chan struct{}
+	said   chan struct{}
+}
+
+func (m *madeAnew) Vouch(context.Context) (bool, error) {
+	switch m.asked.Add(1) {
+	case 1:
+		return false, nil
+	case 2:
+		close(m.asking)
+		<-m.said
+		return false, nil
+	}
+	return true, nil
+}
+
+// A run that begins while another run is still finding the grid made
+// anew is not answered from what was learnt of the grid before, though
+// the grid vouches for itself to it: the grid is asked one at a time,
+// and what it says is acted on before it is asked again. The control is
+// the first run on the grid, which is answered as soon as it is asked.
+func TestARunIsNotAnsweredFromWhatAnotherIsFindingGone(t *testing.T) {
+	grid := &madeAnew{asking: make(chan struct{}), said: make(chan struct{})}
+	kept := &Remembering{Executor: grid}
+	action := Action{Files: told{hash: "a"}, Inputs: []string{"a.txt"}, Root: "/workspace", Arguments: []string{"tool"}}
+	kept.Begin(t.Context())
+	if _, err := kept.Execute(t.Context(), action); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := kept.Execute(t.Context(), action); err != nil || !again.Cached {
+		t.Fatalf("the control was not answered from what was kept: cached %v, err %v", again.Cached, err)
+	}
+
+	kept.Begin(t.Context())
+	<-grid.asking
+	kept.Begin(t.Context())
+	answered := make(chan Result, 1)
+	go func() {
+		done, err := kept.Execute(context.Background(), action)
+		if err != nil {
+			t.Error(err)
+		}
+		answered <- done
+	}()
+	select {
+	case done := <-answered:
+		t.Fatalf("the action was answered (cached %v) before the grid had said it was made anew", done.Cached)
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(grid.said)
+	if done := <-answered; done.Cached || grid.made != 2 {
+		t.Errorf("once the grid had said it was made anew, the action was answered cached %v, made ready %d times in all; want it asked again", done.Cached, grid.made)
+	}
+	kept.Settle()
 }
