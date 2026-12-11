@@ -245,18 +245,20 @@ fn written<'a>(manifest: &str, name: &str, content: &'a [u8]) -> Result<Vec<Writ
     Ok(packages)
 }
 
+/// A module's own packages as `of_graph` reads them, and what their
+/// tests embed, by the directory of each.
+type OfGraph<'a> = (Vec<Written<'a>>, Vec<(&'a str, Vec<&'a str>)>);
+
 /// The module's own packages, as its own evaluation would print them
 /// (`ASKED`), of what it is built of, whole (`crate::graph`): those the
 /// listing's pattern names, of the module itself and not another of a
 /// workspace beneath it, but the test mains it lists of their tests;
 /// and, by the directory of each, the files its tests embed, as the go
-/// command resolved them for the test packages it builds (its own built
-/// again with its tests, which embeds what it embeds beside them, and
-/// its external tests').
-fn of_graph<'a>(
-    graph: &'a crate::graph::Graph,
-    module: &str,
-) -> (Vec<Written<'a>>, Vec<(&'a str, Vec<&'a str>)>) {
+/// command resolved them. None where the graph names none of the
+/// module's packages: a workspace that does not use the module lists
+/// none of it, nor does a module of no package, which its own
+/// evaluation says.
+fn of_graph<'a>(graph: &'a crate::graph::Graph, module: &str) -> Option<OfGraph<'a>> {
     let mut printed = Vec::new();
     let mut embedded = Vec::new();
     let ours = |node: &crate::graph::Node| {
@@ -273,27 +275,32 @@ fn of_graph<'a>(
     {
         let path = node.path();
         let external = format!("{path}_test");
-        let variants: Vec<&crate::graph::Node> = graph
+        // Its test files: those of it built again with its tests, which
+        // are its own and then its tests' (`load.TestPackagesFor`), and
+        // those of its external tests.
+        let mut tests: Vec<&str> = Vec::new();
+        for variant in graph
             .nodes
             .iter()
             .filter(|each| each.for_test == path && ours(each))
-            .collect();
-        let with_tests = variants.iter().find(|each| each.path() == path);
-        let external = variants.iter().find(|each| each.path() == external);
-        let mut tests: Vec<&str> = Vec::new();
-        let mut embeds: Vec<&str> = Vec::new();
-        if let Some(variant) = with_tests {
-            let own = |file: &&String| !node.go_files.contains(file);
-            tests.extend(variant.go_files.iter().filter(own).map(String::as_str));
-            let own = |file: &&String| !node.embed_files.contains(file);
-            embeds.extend(variant.embed_files.iter().filter(own).map(String::as_str));
+        {
+            if variant.path() == path {
+                let own = |file: &&String| !node.go_files.contains(file);
+                tests.extend(variant.go_files.iter().filter(own).map(String::as_str));
+            }
         }
-        if let Some(variant) = external {
-            tests.extend(variant.go_files.iter().map(String::as_str));
-            embeds.extend(variant.embed_files.iter().map(String::as_str));
+        for variant in graph
+            .nodes
+            .iter()
+            .filter(|each| each.for_test == path && ours(each))
+        {
+            if variant.path() == external {
+                tests.extend(variant.go_files.iter().map(String::as_str));
+            }
         }
-        if !embeds.is_empty() {
-            embedded.push((node.dir.as_str(), embeds));
+        if !node.test_embed_files.is_empty() {
+            let files = node.test_embed_files.iter().map(String::as_str).collect();
+            embedded.push((node.dir.as_str(), files));
         }
         printed.push(Written {
             dir: &node.dir,
@@ -306,7 +313,7 @@ fn of_graph<'a>(
             test_patterns: Vec::new(),
         });
     }
-    (printed, embedded)
+    (!printed.is_empty()).then_some((printed, embedded))
 }
 
 /// Reads what a module's evaluations left: those for each platform it
@@ -357,8 +364,17 @@ pub(super) fn read(
             // for says nothing more of it.
             Some(_) if left(&self::evaluation(os, arch)).is_some() => continue,
             Some(_) => {
-                graph = crate::graph::read(&manifest, &evaluation.action, &evaluation.content)?;
-                let (printed, embedded) = of_graph(&graph, module);
+                // Where the graph cannot be read, or names none of the
+                // module's packages, the module's own evaluation of the
+                // platform says them, and is asked.
+                let read = crate::graph::read(&manifest, &evaluation.action, &evaluation.content);
+                graph = read.ok();
+                let Some((printed, embedded)) = graph.as_ref().and_then(|g| of_graph(g, module))
+                else {
+                    further.push(self::evaluate(os, arch, tags));
+                    complete = false;
+                    continue;
+                };
                 // What tests embed is read of a worker's platform, as
                 // the further evaluation asks it there.
                 let embedded = embedded
