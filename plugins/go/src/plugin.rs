@@ -93,12 +93,12 @@ impl Plugin for GoPlugin {
 
     fn report(
         &self,
-        _repo: &Repository,
+        repo: &Repository,
         root: &str,
         action: &str,
         printed: &Printed,
     ) -> Result<Vec<Diagnostic>, Error> {
-        Ok(crate::actions::report(root, action, printed))
+        Ok(crate::actions::report(repo.root(), root, action, printed))
     }
 
     // What a module is made of is the go command's to say: its
@@ -122,6 +122,9 @@ impl Plugin for GoPlugin {
             return Ok(Plan::keep(listed.further));
         }
         let planned = Planned::of(repo, root, &listed, options.shards)?;
+        // Whether its packages are vetted one at a time, or as today's
+        // lint vets them: decided here, by name (`crate::graph`).
+        let apart = crate::vet::apart(repo, root, &module, evaluations)?.ok();
         let mut actions = listed.further;
         actions.extend(crate::actions::actions(
             repo,
@@ -136,6 +139,7 @@ impl Plugin for GoPlugin {
                 embeds: &planned.embeds,
                 test_embeds: &listed.test_embeds,
                 handed: module.handed(&locked),
+                apart: apart.as_ref(),
             },
         )?);
         actions.extend(programs(&planned.programs));
@@ -192,11 +196,16 @@ impl Plugin for GoPlugin {
         // The standard library, compiled once for every module of the
         // repository built alike, for each platform the module's entity
         // ships for: the build runs those a layer of it reads.
-        let shipped: Vec<(&str, &str)> = repo
+        let mut shipped: Vec<(&str, &str)> = repo
             .platforms()
             .iter()
             .filter_map(|platform| platform.split_once('/'))
             .collect();
+        // And for the platform its packages are vetted apart for, which
+        // a layer of a module admitted to it reads (`crate::vet`).
+        if !shipped.contains(&crate::graph::APART) {
+            shipped.push(crate::graph::APART);
+        }
         actions.extend(crate::actions::standard_library(
             repo.profile()?,
             options.tags,
@@ -214,6 +223,16 @@ impl Plugin for GoPlugin {
         for (os, arch) in platforms {
             actions.push(crate::listed::evaluate(os, arch, options.tags));
         }
+        // And what it is built of, whole, for the platform what is built
+        // of each of its packages apart is built for (`crate::graph`).
+        let fetched: Vec<String> = locked.entries.iter().map(crate::actions::fetched).collect();
+        actions.push(crate::graph::evaluate(
+            repo,
+            root,
+            crate::graph::APART,
+            options.tags,
+            &fetched,
+        )?);
         let input_sets = input_sets(&nested);
         let name = module.path.clone();
         let (provides, requires) = interface(module, &manifest);

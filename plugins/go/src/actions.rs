@@ -117,6 +117,9 @@ pub(super) struct Found<'a> {
     pub(super) test_embeds: &'a [String],
     /// Whether it requires a module of the workspace, which it is handed.
     pub(super) handed: bool,
+    /// How its packages are vetted one at a time, where they are
+    /// (`crate::vet`): its lint is then no more.
+    pub(super) apart: Option<&'a crate::vet::Planned>,
 }
 
 /// A directory of a module whose package has tests, by the names of
@@ -934,6 +937,7 @@ pub(super) fn actions(
         embeds,
         test_embeds,
         handed,
+        apart,
     } = *found;
     // Whether the module has a go.sum, which what compiles the
     // workspace's packages reads where it has one.
@@ -975,6 +979,9 @@ pub(super) fn actions(
     // What each platform's packages are given, in the order of `shipped`
     // of those with a program.
     let mut for_platform: Vec<Input> = Vec::new();
+    // What the module is built with, compiled for the platform its
+    // packages are vetted apart for, where they are.
+    let mut apart_cache: Option<Input> = None;
     let listed = !packages.is_empty() || !tested.is_empty();
     if listed {
         let mut listing: Vec<String> = ["sh", "-c", LISTING, LIST_DEPENDENCIES]
@@ -1048,8 +1055,16 @@ pub(super) fn actions(
             if !programs.is_empty() {
                 let name = format!("{COMPILE_DEPENDENCIES}-{os}-{arch}");
                 let given = layer(&name, &[], false, Some((os.as_str(), arch.as_str())));
+                if (os.as_str(), arch.as_str()) == crate::graph::APART {
+                    apart_cache = Some(given.clone());
+                }
                 for_platform.push(given);
             }
+        }
+        if apart.is_some() && apart_cache.is_none() {
+            let (os, arch) = crate::graph::APART;
+            let name = format!("{COMPILE_DEPENDENCIES}-{os}-{arch}");
+            apart_cache = Some(layer(&name, &[], false, Some((os, arch))));
         }
     }
     let testing = Testing {
@@ -1153,7 +1168,23 @@ pub(super) fn actions(
         }
     }
     let mut actions = layers;
-    actions.extend([lint, format, compile]);
+    match (apart, apart_cache) {
+        (Some(planned), Some(cache)) => {
+            // What vets apart reads of the module: its go.mod and go.sum,
+            // what each fetch left and the modules of the workspace it
+            // is handed, under the workspace arranged for it.
+            let manifests: &[String] = &["go.mod".into(), "go.sum".into()];
+            let given = |action: Action| {
+                action
+                    .inputs(named(&manifests[..if locked_whole { 2 } else { 1 }]))
+                    .inputs(fetched.iter().map(Input::output))
+                    .inputs([Input::dependencies(format!("{REQUIRED}/{{name}}"))])
+            };
+            actions.extend(crate::vet::actions(planned, cache, tags, given));
+            actions.extend([format, compile]);
+        }
+        _ => actions.extend([lint, format, compile]),
+    }
     actions.extend(packages);
     actions.extend(tests);
     Ok(actions)
@@ -1477,11 +1508,21 @@ fn selecting(names: &[&str], shard: usize, count: usize) -> String {
 /// command's vet writes each as `path:line:col: message`, the path
 /// relative to the module, under a `# package` line for each package.
 /// gofmt -l names each file it would change, one a line.
-pub(super) fn report(root: &str, action: &str, printed: &Printed) -> Vec<Diagnostic> {
+pub(super) fn report(
+    root_whole: &str,
+    root: &str,
+    action: &str,
+    printed: &Printed,
+) -> Vec<Diagnostic> {
     match action {
         LINT => String::from_utf8_lossy(&printed.stderr)
             .lines()
             .filter_map(|line| vet(root, line))
+            .collect(),
+        // vet of one package names each file by its path whole.
+        checked if crate::vet::checks(checked) => String::from_utf8_lossy(&printed.stderr)
+            .lines()
+            .filter_map(|line| vet(root, crate::vet::relative(root_whole, root, line)))
             .collect(),
         FORMAT => unformatted(root, printed),
         _ => Vec::new(),
@@ -1593,6 +1634,7 @@ mod tests {
                 embeds: &[],
                 test_embeds: &[],
                 handed: false,
+                apart: None,
             },
         )
     }
@@ -2224,7 +2266,7 @@ mod report_tests {
     #[test]
     fn vet_findings_are_read_with_their_file_and_line() {
         let printed = Printed::new(1, Vec::new(), b"# example.com/app\n./main.go:6:14: fmt.Printf format %d has arg \"x\" of wrong type string\nsub/other.go:3: unreachable code\n".to_vec());
-        let found = report("app", "lint", &printed);
+        let found = report("", "app", "lint", &printed);
         assert_eq!(found.len(), 2);
         assert_eq!(found[0].rule_id, "go/vet");
         assert_eq!(
@@ -2243,7 +2285,7 @@ mod report_tests {
         assert_eq!(found[1].source_location.as_ref().unwrap().line, 3);
         // The root module's files are named from the repository's root.
         assert_eq!(
-            report("", "lint", &printed)[0]
+            report("", "", "lint", &printed)[0]
                 .source_location
                 .as_ref()
                 .unwrap()
@@ -2267,6 +2309,7 @@ mod report_tests {
             assert!(vet("app", line).is_none(), "{line:?}");
         }
         let formatted = report(
+            "",
             "app",
             "format",
             &Printed::new(
@@ -2285,6 +2328,6 @@ mod report_tests {
             formatted[1].source_location.as_ref().unwrap().path,
             "app/sub/x.go"
         );
-        assert!(report("app", "format", &Printed::default()).is_empty());
+        assert!(report("", "app", "format", &Printed::default()).is_empty());
     }
 }
