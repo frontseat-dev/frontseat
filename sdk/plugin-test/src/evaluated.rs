@@ -246,6 +246,12 @@ impl Written {
                     continue;
                 }
                 self.stage(&self.selected(&project, action));
+                // What its tool fills for its Plan is this run's alone, as
+                // the host clears it before the command runs.
+                let directory = &action.as_evaluation().unwrap().directory;
+                if !directory.is_empty() {
+                    clear(&self.root.join(&project.root).join(directory));
+                }
                 let printed = self.run(&project, action, with);
                 if !printed.status.success() {
                     return Err(format!(
@@ -260,7 +266,23 @@ impl Written {
                     sha256: "0".repeat(64),
                     size: printed.stdout.len() as u64,
                     content: printed.stdout,
+                    path: String::new(),
                 });
+                // What its tool filled for its Plan follows its result,
+                // each file by its path relative to the project, sorted.
+                if !directory.is_empty() {
+                    let project_root = self.root.join(&project.root);
+                    for (path, content) in filled(&project_root, directory) {
+                        evaluations.push(Evaluation {
+                            root: root.into(),
+                            action: action.name.clone(),
+                            sha256: "0".repeat(64),
+                            size: content.len() as u64,
+                            content,
+                            path,
+                        });
+                    }
+                }
             }
             evaluations.sort_by(|a, b| a.action.cmp(&b.action));
             let answer = plugin.plan(&host, &context, root, &evaluations);
@@ -279,5 +301,49 @@ impl Written {
             asked = answered.actions.clone();
         }
         panic!("Plan asked for evaluations past the rounds there are");
+    }
+}
+
+/// Each file beneath `directory` of the project at `project_root`, by its
+/// path relative to the project, sorted, as the host hands what an
+/// evaluation's tool filled for its Plan (`Evaluate.directory`): none
+/// where it filled nothing, and no link.
+fn filled(project_root: &std::path::Path, directory: &str) -> Vec<(String, Vec<u8>)> {
+    let mut out = Vec::new();
+    let mut pending = vec![directory.to_string()];
+    while let Some(at) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(project_root.join(&at)) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let name = format!("{at}/{}", entry.file_name().to_string_lossy());
+            match entry.file_type() {
+                Ok(kind) if kind.is_dir() => pending.push(name),
+                Ok(kind) if kind.is_file() => {
+                    out.push((name.clone(), std::fs::read(entry.path()).unwrap()));
+                }
+                _ => {}
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Removes what is at `at`, a file or a directory, as the host clears an
+/// evaluation's directory before it runs; nothing where nothing is.
+///
+/// # Panics
+///
+/// Where what is there cannot be removed.
+fn clear(at: &std::path::Path) {
+    let removed = match std::fs::symlink_metadata(at) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+        Err(error) => Err(error),
+        Ok(found) if found.is_dir() => std::fs::remove_dir_all(at),
+        Ok(_) => std::fs::remove_file(at),
+    };
+    if let Err(error) = removed {
+        panic!("{} could not be cleared: {error}", at.display());
     }
 }

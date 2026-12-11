@@ -169,3 +169,10 @@ func describe(source *pluginv1.ResultSource) string {
 	}
 	return "standard output"
 }
+
+// EvaluationDirectory is what an evaluation that passed left at the
+// directory its tool fills for its Plan (Evaluate.directory), as the
+// grid holds it; there is false where it left nothing there.
+func (runner Runner) EvaluationDirectory(action plan.Action, done exec.Result) (exec.Held, bool, error) {
+	return stage.Filled(action, done)
+}

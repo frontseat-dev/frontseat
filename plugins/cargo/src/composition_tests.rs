@@ -199,8 +199,6 @@ fn a_package_is_a_project_requiring_what_it_depends_on_by_path() {
         )
     );
     let files: Vec<(&str, &str)> = itoa
-        .as_shared_fetch()
-        .unwrap()
         .files
         .iter()
         .map(|f| (f.path.as_str(), std::str::from_utf8(&f.content).unwrap()))
@@ -808,6 +806,7 @@ fn left(content: String) -> [Evaluation; 1] {
         sha256: "0".repeat(64),
         size: content.len() as u64,
         content: content.into_bytes(),
+        path: String::new(),
     }]
 }
 

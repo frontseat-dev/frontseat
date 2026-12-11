@@ -240,8 +240,9 @@ func (k *keptPlanning) holds(ctx context.Context, src Source, grid Grid, plugins
 	return true, nil
 }
 
-// digestsOf is what an evaluation left, by digest: its own file's and
-// each project's it covers, in order; none where it failed.
+// digestsOf is what an evaluation left, by digest: its own file's, each
+// project's it covers and each its tool left beneath its directory, in
+// order; none where it failed.
 func digestsOf(left Evaluated) []string {
 	if left.Failed != nil || left.SHA256 == "" {
 		return nil
@@ -254,6 +255,10 @@ func digestsOf(left Evaluated) []string {
 	slices.Sort(shards)
 	for _, root := range shards {
 		out = append(out, root+"\x00"+left.Shards[root].SHA256)
+	}
+	// And each file its tool left beneath its directory, by its path.
+	for _, file := range left.Files {
+		out = append(out, "\x01"+file.Path+"\x00"+file.SHA256)
 	}
 	return out
 }
