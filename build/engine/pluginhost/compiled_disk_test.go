@@ -95,6 +95,7 @@ const builtAgain = "built again"
 // runs nothing of a plugin that is no longer the one it loads. The
 // control: the same module, given again, is loaded from what was kept.
 func TestAPluginBuiltAgainIsCompiledWhateverWasKeptOfItBefore(t *testing.T) {
+	t.Parallel()
 	if os.Getenv(compiledRole) != "" {
 		child(t)
 		return
@@ -130,6 +131,7 @@ func child(t *testing.T) {
 // disk leaves the file as it was. The control: the first process kept
 // the module.
 func TestAPluginKeptCompiledOnDiskIsLoadedByAnotherProcessWithoutCompiling(t *testing.T) {
+	t.Parallel()
 	if os.Getenv(compiledRole) != "" {
 		child(t)
 		return
@@ -153,6 +155,7 @@ func TestAPluginKeptCompiledOnDiskIsLoadedByAnotherProcessWithoutCompiling(t *te
 // it. That is how the test programs of a gate share what they compile
 // (pluginhosttest.KeepCompiled). The control: something was kept.
 func TestProcessesThatCompileOnePluginAtOnceEachLoadItAndKeepItWhole(t *testing.T) {
+	t.Parallel()
 	if os.Getenv(compiledRole) != "" {
 		child(t)
 		return
@@ -197,6 +200,7 @@ func TestProcessesThatCompileOnePluginAtOnceEachLoadItAndKeepItWhole(t *testing.
 // is this test program again, whole but for this test, told a set of
 // the modules beside a directory of the test's own to keep in.
 func TestASecondRunOfThisPackagesTestsKeepsNoFileTheFirstDidNot(t *testing.T) {
+	t.Parallel()
 	layout, err := testmodule.Layout()
 	if err != nil {
 		t.Fatal(err)
@@ -273,12 +277,12 @@ func keptFiles(t *testing.T, directory string) map[string]os.FileInfo {
 // removed. The control: wazero
 // alone, told the same directory, fails to compile the module.
 func TestCompiledCodeOnDiskThatCannotBeUsedFailsNoLoad(t *testing.T) {
+	t.Parallel()
 	if os.Getenv(compiledRole) != "" {
 		child(t)
 		return
 	}
-	directory := filepath.Join(t.TempDir(), "compiled")
-	inAProcessOfItsOwn(t, directory, "keeps")
+	directory, _ := keptByAFirstProcess(t)
 	kept, err := filepath.Glob(filepath.Join(directory, "*", "wazero-*", "*"))
 	if err != nil || len(kept) == 0 {
 		t.Fatalf("nothing was kept on disk (%v)", err)
@@ -315,6 +319,7 @@ func TestCompiledCodeOnDiskThatCannotBeUsedFailsNoLoad(t *testing.T) {
 // A directory others may write is not kept in, being machine code a
 // daemon runs. The control: the same directory, its user's alone, is.
 func TestCompiledPluginsAreKeptOnlyInADirectoryOfTheirUsersAlone(t *testing.T) {
+	t.Parallel()
 	if os.Getenv(compiledRole) != "" {
 		if err := pluginhost.Compiled(os.Getenv(compiledDirectory)); err != nil {
 			t.Fatal(err)
@@ -342,12 +347,12 @@ func TestCompiledPluginsAreKeptOnlyInADirectoryOfTheirUsersAlone(t *testing.T) {
 // is removed; what one kept for another architecture, and what is no
 // version's, is left. The control: this version's own is kept.
 func TestWhatAnotherVersionCompiledForThisMachineIsRemoved(t *testing.T) {
+	t.Parallel()
 	if os.Getenv(compiledRole) != "" {
 		child(t)
 		return
 	}
-	directory := filepath.Join(t.TempDir(), "compiled")
-	inAProcessOfItsOwn(t, directory, "keeps")
+	directory, _ := keptByAFirstProcess(t)
 	ours := thisVersion(t, directory)
 	configured := filepath.Dir(ours)
 	older := filepath.Join(configured, "wazero-v0.0.1-"+runtime.GOARCH+"-"+runtime.GOOS)
@@ -372,13 +377,12 @@ func TestWhatAnotherVersionCompiledForThisMachineIsRemoved(t *testing.T) {
 // read, and what a link led to is left as it was. The control: what it
 // wrote itself is kept, and read.
 func TestCompiledCodeThisUserDidNotKeepIsRemovedBeforeItIsRead(t *testing.T) {
+	t.Parallel()
 	if os.Getenv(compiledRole) != "" {
 		child(t)
 		return
 	}
-	directory := filepath.Join(t.TempDir(), "compiled")
-	inAProcessOfItsOwn(t, directory, "keeps")
-	before := keptFiles(t, directory)
+	directory, before := keptByAFirstProcess(t)
 	inAProcessOfItsOwn(t, directory, "reads what it kept")
 	after := keptFiles(t, directory)
 	for _, name := range writtenAgain(before, after) {
@@ -446,6 +450,7 @@ func TestCompiledCodeThisUserDidNotKeepIsRemovedBeforeItIsRead(t *testing.T) {
 // loads its plugins all the same, compiling them in memory. The control:
 // the same process loads the module.
 func TestADirectoryThatCannotBeKeptInIsRefusedAndPluginsLoadAllTheSame(t *testing.T) {
+	t.Parallel()
 	if os.Getenv(compiledRole) != "" {
 		if err := pluginhost.Compiled(os.Getenv(compiledDirectory)); err == nil {
 			t.Fatal("a directory that cannot be kept in was taken")
@@ -465,12 +470,12 @@ func TestADirectoryThatCannotBeKeptInIsRefusedAndPluginsLoadAllTheSame(t *testin
 // that daemon compiles into it still; once it lets go, it is. The control
 // is that release.
 func TestAnotherVersionsDirectoryADaemonHoldsIsKept(t *testing.T) {
+	t.Parallel()
 	if os.Getenv(compiledRole) != "" {
 		child(t)
 		return
 	}
-	directory := filepath.Join(t.TempDir(), "compiled")
-	inAProcessOfItsOwn(t, directory, "keeps")
+	directory, _ := keptByAFirstProcess(t)
 	older := filepath.Join(filepath.Dir(thisVersion(t, directory)), "wazero-v0.0.1-"+runtime.GOARCH+"-"+runtime.GOOS)
 	if err := os.Mkdir(older, 0o700); err != nil {
 		t.Fatal(err)
@@ -493,6 +498,7 @@ func TestAnotherVersionsDirectoryADaemonHoldsIsKept(t *testing.T) {
 // other beside it, and left where another does, which may be writing
 // it. The controls: what was kept whole stays, each time.
 func TestWhatAProcessEndedAsItKeptAModuleLeftIsRemovedWhereNoOtherKeepsThere(t *testing.T) {
+	t.Parallel()
 	if os.Getenv(compiledRole) != "" {
 		child(t)
 		return
@@ -530,6 +536,7 @@ func TestWhatAProcessEndedAsItKeptAModuleLeftIsRemovedWhereNoOtherKeepsThere(t *
 // beside it removes a file it may still be writing its compiled code to.
 // The control: once it has ended, the next process removes the file.
 func TestAProcessThatKeepsInADirectoryHoldsItWhileItLasts(t *testing.T) {
+	t.Parallel()
 	switch os.Getenv(compiledRole) {
 	case "":
 	case holds:

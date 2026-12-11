@@ -14,6 +14,7 @@ import (
 // holds something, and of one that holds nothing, which the message
 // leaves out.
 func TestACallIsWrittenAsItsCallMessageIs(t *testing.T) {
+	t.Parallel()
 	for _, request := range []proto.Message{
 		&pluginv1.AnalyzeRequest{Roots: []string{"app", "lib"}, Context: &pluginv1.Context{Root: "/root"}},
 		&pluginv1.DescribeRequest{},

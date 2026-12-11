@@ -141,6 +141,7 @@ func postgresFixture(t testing.TB) conformance.Fixture {
 // changed what was written is refused, each thing by its name, beside
 // the same answer with it kept.
 func TestAPluginThatChangesWhatWasWrittenOfAServiceIsRefused(t *testing.T) {
+	t.Parallel()
 	request := &pluginv1.ServiceRequest{Name: "container", Written: greeter()}
 	if err := pluginhost.CheckService("container", request, &pluginv1.ServiceResponse{Service: greeter()}); err != nil {
 		t.Fatalf("what was written, kept, was refused: %v", err)
@@ -187,6 +188,7 @@ func TestAPluginThatChangesWhatWasWrittenOfAServiceIsRefused(t *testing.T) {
 // field added to the shape and not to it would be one a plugin could
 // change unseen: this fails then, and says where to add it.
 func TestEveryFieldOfAServiceIsOneAPluginMustKeep(t *testing.T) {
+	t.Parallel()
 	kept := map[string]bool{"image": true, "arguments": true, "ports": true, "environment": true, "ready": true, "timeout": true, "exports": true, "apis": true, "endpoints": true, "user": true, "writable": true}
 	fields := (&typev1.Service{}).ProtoReflect().Descriptor().Fields()
 	for i := range fields.Len() {

@@ -85,6 +85,7 @@ func TestAHostThatIsClosedEndsAModuleWhereverItRuns(t *testing.T) {
 // A host closed while its plugin answers many calls ends each: a call
 // answers or says the host is closed, and none goes on after.
 func TestAHostClosedWhileItsPluginAnswersEndsEveryCall(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	host, err := pluginhost.New(ctx)
 	if err != nil {
@@ -120,6 +121,7 @@ func TestAHostClosedWhileItsPluginAnswersEndsEveryCall(t *testing.T) {
 // their own source and are told their own reads: what the hosts share is
 // what the module compiled to, and nothing of a call.
 func TestCallsAtOnceOfOneModuleAreEachToldTheirOwnReads(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	var plugins []*pluginhost.Plugin
 	for range 2 {

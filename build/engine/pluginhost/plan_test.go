@@ -21,6 +21,7 @@ import (
 // wrote, of many lines, is read whole, and the Plan is held to the
 // contract. The plugin reads nothing of it through the host.
 func TestAPluginPlansFromWhatItsEvaluationLeftInItsRequest(t *testing.T) {
+	t.Parallel()
 	plugin := conformance.SDKExample(t, "evaluating")
 	lines := 1 << 16
 	left := []byte("lines\n" + string(bytes.Repeat([]byte("a line of what MSBuild said\n"), lines)))
@@ -75,6 +76,7 @@ func analyzedRequiring() *pluginv1.Project {
 // it declares. The control: one that replaces it with nothing requires
 // and provides nothing.
 func TestAPlanThatKeepsItsInterfaceKeepsWhatAnalyzeRequired(t *testing.T) {
+	t.Parallel()
 	kept, err := pluginhost.CheckPlan("evaluating", analyzedRequiring(), planOf(&pluginv1.PlannedInterface{Choice: &pluginv1.PlannedInterface_Keep{Keep: &pluginv1.KeepInterface{}}}))
 	if err != nil {
 		t.Fatalf("a Plan that keeps its interface was refused: %v", err)
@@ -95,6 +97,7 @@ func TestAPlanThatKeepsItsInterfaceKeepsWhatAnalyzeRequired(t *testing.T) {
 // what replaces it is refused by name: nothing it says is taken for one.
 // The control is the same Plan keeping it.
 func TestAPlanThatSaysNothingOfItsInterfaceIsRefused(t *testing.T) {
+	t.Parallel()
 	_, err := pluginhost.CheckPlan("evaluating", analyzedRequiring(), planOf(nil))
 	if err == nil || !strings.Contains(err.Error(), "it says neither that it keeps what Analyze said the project provides and needs, nor what replaces it") {
 		t.Errorf("a Plan that says nothing of its interface: %v, want it refused by name", err)
@@ -110,6 +113,7 @@ func TestAPlanThatSaysNothingOfItsInterfaceIsRefused(t *testing.T) {
 // is the same plugin's Analyze asked with no source, which reads through
 // the host and fails.
 func TestAReportOfATestReadsNothingThroughTheHost(t *testing.T) {
+	t.Parallel()
 	plugin := conformance.SDKExample(t, "evaluating")
 	report := []byte(`<testsuites><testsuite name="s"><testcase name="a"/><testcase name="b"><skipped/></testcase></testsuite></testsuites>`)
 	sum := sha256.Sum256(report)
@@ -136,6 +140,7 @@ func TestAReportOfATestReadsNothingThroughTheHost(t *testing.T) {
 // that does is. The control is a compile the same Plan declares reading
 // the same pattern, which an action that is no evaluation may.
 func TestAnEvaluationAPlanDeclaresReadsNothingAboveItsProject(t *testing.T) {
+	t.Parallel()
 	declaring := func(kind *pluginv1.Action) *pluginv1.PlanResponse {
 		answer := planOf(&pluginv1.PlannedInterface{Choice: &pluginv1.PlannedInterface_Keep{Keep: &pluginv1.KeepInterface{}}})
 		answer.Actions = []*pluginv1.Action{kind}
@@ -155,6 +160,7 @@ func TestAnEvaluationAPlanDeclaresReadsNothingAboveItsProject(t *testing.T) {
 }
 
 func TestAKeptPlanAddsBuiltOutputsAndPreservesAnalyzedRequirements(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name     string
 		files    []string

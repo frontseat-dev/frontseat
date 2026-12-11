@@ -11,6 +11,7 @@ import (
 )
 
 func TestBackstageBuiltinValidation(t *testing.T) {
+	t.Parallel()
 	raw, err := testmodule.Plugin("backstage")
 	if err != nil {
 		t.Fatal(err)
@@ -71,6 +72,7 @@ func TestBackstageBuiltinValidation(t *testing.T) {
 }
 
 func TestPluginCatalogIdentityIsProviderNeutral(t *testing.T) {
+	t.Parallel()
 	entity := &pluginv1.Entity{Ref: &typev1.EntityRef{Kind: "service-blueprint", Namespace: "tenant.scope", Name: strings.Repeat("a", 100)}, Manifest: "catalog.yaml"}
 	if err := pluginhost.CheckCatalog("catalog", "", &pluginv1.CatalogResponse{Entities: []*pluginv1.Entity{entity}}); err != nil {
 		t.Fatal(err)
@@ -78,6 +80,7 @@ func TestPluginCatalogIdentityIsProviderNeutral(t *testing.T) {
 }
 
 func TestCatalogRootAliasCannotBypassOwnershipUniqueness(t *testing.T) {
+	t.Parallel()
 	for _, root := range []string{"", "."} {
 		entity := &pluginv1.Entity{Ref: &typev1.EntityRef{Kind: "component", Namespace: "default", Name: "app"}, Manifest: "catalog-info.yaml", Roots: []string{root}}
 		err := pluginhost.CheckCatalog("fake", "", &pluginv1.CatalogResponse{Entities: []*pluginv1.Entity{entity}})
@@ -93,6 +96,7 @@ func TestCatalogRootAliasCannotBypassOwnershipUniqueness(t *testing.T) {
 // Each rule an entity is held to is said by its own words, and the
 // control, an entity that keeps every rule, is accepted.
 func TestAnEntityIsRefusedByTheRuleItBroke(t *testing.T) {
+	t.Parallel()
 	entity := func(roots []string, relations ...*pluginv1.EntityRelation) *pluginv1.Entity {
 		return &pluginv1.Entity{Ref: &typev1.EntityRef{Kind: "component", Namespace: "default", Name: "app"}, Manifest: "app/catalog-info.yaml", Roots: roots, Relations: relations}
 	}

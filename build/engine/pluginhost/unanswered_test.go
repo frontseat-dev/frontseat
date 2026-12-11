@@ -243,6 +243,7 @@ func asking(t *testing.T, ctx context.Context, method string, module []byte, sou
 // A plugin that panics says why on standard error and traps. The host
 // says it trapped, which plugin and in which call, with what it printed.
 func TestAModuleThatTrapsIsSaidToWithWhatItPrinted(t *testing.T) {
+	t.Parallel()
 	const panicked = "thread '<unnamed>' panicked at src/lib.rs:7:9:\nthe lock is gone\n"
 	err := report(t, t.Context(), moduleThat(t, append(printing(), unreachable...), panicked, nil), files{})
 	if err == nil {
@@ -307,6 +308,7 @@ func TestACallItsCallerGaveUpIsNotSaidToBeATrap(t *testing.T) {
 // it is called, is said to have trapped, with what it printed, as one
 // that traps once called is.
 func TestAModuleThatTrapsAsItGivesMemoryIsSaidToWithWhatItPrinted(t *testing.T) {
+	t.Parallel()
 	const failed = "memory allocation of 1024 bytes failed\n"
 	_, err := loadModule(t, moduleGiving(t, append(printing(), unreachable...), unreachable, failed, nil))
 	if err == nil || !strings.Contains(err.Error(), "the module trapped") || !strings.Contains(err.Error(), "memory allocation of 1024 bytes failed") {
@@ -326,6 +328,7 @@ func (unavailable) Read(context.Context, string) ([]byte, bool, error) {
 // A module is not told of a read the host could not serve, and may trap
 // on what it was given in its place. What went wrong is the read.
 func TestAReadTheHostCouldNotServeIsNotSaidToBeATrap(t *testing.T) {
+	t.Parallel()
 	reads, request := readsThroughTheHost(t)
 	module := moduleThat(t, append(reads, unreachable...), "", request)
 	err := report(t, t.Context(), module, unavailable{})
@@ -343,6 +346,7 @@ func TestAReadTheHostCouldNotServeIsNotSaidToBeATrap(t *testing.T) {
 // method was asked about, which the plugin does not build yet: a failure
 // of the call, and no word that the plugin has nothing to answer.
 func TestUnimplementedIsAMethodUnservedOnlyForTheMethodsOwnReason(t *testing.T) {
+	t.Parallel()
 	for _, each := range []struct {
 		method, reason string
 		unserved       bool
@@ -385,6 +389,7 @@ func TestUnimplementedIsAMethodUnservedOnlyForTheMethodsOwnReason(t *testing.T) 
 // loaded, and the same module whose _initialize returns is, as is one
 // that exports none.
 func TestAReactorIsStartedByItsInitialize(t *testing.T) {
+	t.Parallel()
 	if _, err := loadModule(t, moduleStarting(t, unreachable, constant(givenAt), unreachable, "", nil)); err == nil || !strings.Contains(err.Error(), "instantiating") {
 		t.Errorf("a module whose _initialize traps was loaded: %v", err)
 	}

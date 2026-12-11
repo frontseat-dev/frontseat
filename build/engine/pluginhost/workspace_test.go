@@ -24,6 +24,7 @@ func packageAt(root, into string, workspaceFiles ...string) *pluginv1.AnalyzeRes
 // A project may name files above it that its tool reads for the whole
 // workspace: literal paths of the repository, not of the project.
 func TestWorkspaceFilesAreLiteralFilesAboveTheProject(t *testing.T) {
+	t.Parallel()
 	if err := pluginhost.CheckAnalysis("cargo", []string{"hello"}, packageAt("hello", "{root}", "Cargo.lock", ".cargo/config.toml")); err != nil {
 		t.Fatalf("sound workspace files were refused: %v", err)
 	}
@@ -52,6 +53,7 @@ func TestWorkspaceFilesAreLiteralFilesAboveTheProject(t *testing.T) {
 // What is handed may be placed at its own root in the repository, for a
 // tool that finds a dependency by the path its manifest names.
 func TestAHandedDependencyMayBePlacedAtItsOwnRoot(t *testing.T) {
+	t.Parallel()
 	if err := pluginhost.CheckAnalysis("cargo", []string{"hello"}, packageAt("hello", "{root}")); err != nil {
 		t.Fatalf("{root} was refused: %v", err)
 	}
@@ -81,6 +83,7 @@ func TestAHandedDependencyMayBePlacedAtItsOwnRoot(t *testing.T) {
 // workspace, but never outside the repository, never in place of the
 // project, and never in a directory beside it, which may be another's.
 func TestAnArrangedFileMayBeAboveItsProject(t *testing.T) {
+	t.Parallel()
 	arranged := func(paths ...string) *pluginv1.ArrangeResponse {
 		var files []*pluginv1.File
 		for _, p := range paths {
@@ -103,6 +106,7 @@ func TestAnArrangedFileMayBeAboveItsProject(t *testing.T) {
 // and nothing of what either holds is said, as staging would otherwise
 // keep the last without a word. The control is two files of two paths.
 func TestAnArrangedFileSaidTwiceIsRefusedByName(t *testing.T) {
+	t.Parallel()
 	answer := func(paths ...string) *pluginv1.ArrangeResponse {
 		var files []*pluginv1.File
 		for i, p := range paths {
@@ -129,6 +133,7 @@ func TestAnArrangedFileSaidTwiceIsRefusedByName(t *testing.T) {
 // A reconciliation edits only the files it was asked about, at plain
 // keys, with plain strings, each place once.
 func TestAReconciliationIsHeldToTheFilesAsked(t *testing.T) {
+	t.Parallel()
 	request := &pluginv1.ReconcileRequest{Root: "app", Entities: []*pluginv1.EntityDependencies{{Manifest: "app/catalog-info.yaml"}}}
 	edit := func(path string, document int32, keys []string, values ...string) *pluginv1.ReconcileResponse {
 		return &pluginv1.ReconcileResponse{Edits: []*pluginv1.Edit{{Path: path, Document: document, Keys: keys, Values: values}}}

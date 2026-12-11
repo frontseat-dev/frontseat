@@ -24,6 +24,19 @@ import (
 // The Go plugin, as the wasm module the tests load.
 var module []byte
 
+// The tests of this package run beside each other (t.Parallel): each
+// makes the hosts it loads on, and what every host shares, the modules
+// the process compiled, is shared as a daemon's hosts share it. Two kinds
+// run alone, one after another, before those:
+//
+//   - a test that holds what it tries to a time on the clock, a wait, a
+//     close or a cancellation within ten seconds or less: beside the
+//     others it is the machine that is timed;
+//   - a budget, which counts what the process allocates.
+//
+// A test that measures what the process allocates, or keeps compiled
+// plugins on disk, does so in a process of its own (compilingInMemory,
+// keepingOfItsOwn, inAProcessOfItsOwn), which runs that test alone.
 func TestMain(m *testing.M) {
 	module = testmodule.PluginOrExit("go")
 	// A process a test starts with a role is told nothing here: one that
@@ -61,6 +74,7 @@ func load(t *testing.T) *pluginhost.Plugin {
 }
 
 func TestAModuleSaysWhatItIsWhenItIsLoaded(t *testing.T) {
+	t.Parallel()
 	plugin := load(t)
 
 	if got := plugin.Description.GetName(); got != "go" {
@@ -79,6 +93,7 @@ func TestAModuleSaysWhatItIsWhenItIsLoaded(t *testing.T) {
 }
 
 func TestAnalyzeCrossesTheBoundaryAndTheHostSeesWhatWasRead(t *testing.T) {
+	t.Parallel()
 	plugin := load(t)
 	source := files{"services/hello/go.mod": goMod, "services/hello/main.go": "package main\n", "services/hello/main_test.go": "package main\n"}
 	roots := []string{"services/hello"}
@@ -179,6 +194,7 @@ func planGo(t *testing.T, plugin *pluginhost.Plugin, source files, asked *plugin
 const goSum = "example.com/dep v1.2.3 h1:AAAA=\nexample.com/dep v1.2.3/go.mod h1:BBBB=\nexample.com/other v0.9.0/go.mod h1:CCCC=\n"
 
 func TestAModuleWithALockFetchesEachModuleTheLockHoldsOnItsOwn(t *testing.T) {
+	t.Parallel()
 	plugin := load(t)
 	source := files{"go.mod": goMod, "go.sum": goSum}
 
@@ -255,6 +271,7 @@ func TestAModuleWithALockFetchesEachModuleTheLockHoldsOnItsOwn(t *testing.T) {
 }
 
 func TestAModuleWithNoLockFetchesNothing(t *testing.T) {
+	t.Parallel()
 	plugin := load(t)
 
 	got := &pluginv1.AnalyzeResponse{}
@@ -275,6 +292,7 @@ func TestAModuleWithNoLockFetchesNothing(t *testing.T) {
 // each allowed form: an action by name, a shared one by its whole name,
 // and an output as declared.
 func TestWhatAnActionReadsOfOthersIsOneThingOfItsProject(t *testing.T) {
+	t.Parallel()
 	answer := func(inputs ...string) *pluginv1.AnalyzeResponse {
 		// Written here as a catalog file writes them, for brevity; a
 		// plugin says each as a message of its kind.
@@ -341,6 +359,7 @@ func TestWhatAnActionReadsOfOthersIsOneThingOfItsProject(t *testing.T) {
 }
 
 func TestAPluginToldWhatAProjectWasHandedWritesWhatItsToolNeeds(t *testing.T) {
+	t.Parallel()
 	plugin := load(t)
 	source := files{"services/hello/go.mod": goMod}
 
@@ -364,6 +383,7 @@ func TestAPluginToldWhatAProjectWasHandedWritesWhatItsToolNeeds(t *testing.T) {
 }
 
 func TestAWorkspaceIsNotWrittenForAGoNobodyPinned(t *testing.T) {
+	t.Parallel()
 	plugin := load(t)
 
 	_, err := plugin.Call(context.Background(), files{}, "Arrange", &pluginv1.ArrangeRequest{
@@ -377,6 +397,7 @@ func TestAWorkspaceIsNotWrittenForAGoNobodyPinned(t *testing.T) {
 }
 
 func TestAPluginsErrorArrivesWithItsCodeItsFileAndItsHelp(t *testing.T) {
+	t.Parallel()
 	plugin := load(t)
 
 	_, err := plugin.Call(context.Background(), files{"go.mod": "go 1.26\n"}, "Analyze", &pluginv1.AnalyzeRequest{Context: goContext()}, &pluginv1.AnalyzeResponse{})
@@ -391,6 +412,7 @@ func TestAPluginsErrorArrivesWithItsCodeItsFileAndItsHelp(t *testing.T) {
 }
 
 func TestAMethodThePluginDoesNotServeIsUnsupported(t *testing.T) {
+	t.Parallel()
 	plugin := load(t)
 
 	_, err := plugin.Call(context.Background(), files{}, "Release", &pluginv1.DescribeRequest{}, &pluginv1.DescribeResponse{})
@@ -404,6 +426,7 @@ func TestAMethodThePluginDoesNotServeIsUnsupported(t *testing.T) {
 // answering: one build that was cancelled does not take the plugin from
 // the builds after it.
 func TestACallThatWasCancelledLeavesThePluginAnswering(t *testing.T) {
+	t.Parallel()
 	plugin := load(t)
 	source := files{"go.mod": goMod}
 	gone, cancel := context.WithCancel(context.Background())
@@ -427,6 +450,7 @@ func TestACallThatWasCancelledLeavesThePluginAnswering(t *testing.T) {
 // with other shapes is refused when it is loaded, by the name that is
 // wrong, and the host is still there.
 func TestAModuleWhoseExportsAreNotTheABIsIsRefused(t *testing.T) {
+	t.Parallel()
 	// A module that exports the four names, each a function that takes
 	// nothing and returns nothing.
 	exports := []byte{4}
@@ -455,6 +479,7 @@ func TestAModuleWhoseExportsAreNotTheABIsIsRefused(t *testing.T) {
 // asked what it is, and a plugin built with the SDK, which loads and
 // says this host's ABI.
 func TestAModuleBuiltForAnotherABIIsRefusedByItsNumber(t *testing.T) {
+	t.Parallel()
 	// 17 is the ABI whose Action.program was a message: a module built at
 	// it would mark no program here.
 	for _, abi := range []uint32{17, pluginhost.MinABI - 1, pluginhost.MaxABI + 1} {
@@ -520,22 +545,25 @@ func handWritten(types, functions, memory, exports, code []byte) []byte {
 // loadModule loads module into a host of its own.
 func loadModule(t *testing.T, module []byte) (*pluginhost.Plugin, error) {
 	t.Helper()
+	return aHost(t).Load(context.Background(), module)
+}
+
+// aHost is a host, closed when the test ends.
+func aHost(t *testing.T) *pluginhost.Host {
+	t.Helper()
 	ctx := context.Background()
 	host, err := pluginhost.New(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = host.Close(ctx) })
-	return host.Load(ctx, module)
+	return host
 }
 
 func TestAModuleThatIsNotAPluginIsRefused(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	host, err := pluginhost.New(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer host.Close(ctx)
+	host := aHost(t)
 
 	// The smallest valid module: the magic number and the version.
 	if _, err := host.Load(ctx, []byte("\x00asm\x01\x00\x00\x00")); err == nil {
@@ -546,12 +574,9 @@ func TestAModuleThatIsNotAPluginIsRefused(t *testing.T) {
 // TestWhatTheBoundaryCosts measures, and asserts nothing: the size of the
 // module, the time to load it, and the time of a call once it is loaded.
 func TestWhatTheBoundaryCosts(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	host, err := pluginhost.New(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer host.Close(ctx)
+	host := aHost(t)
 
 	start := time.Now()
 	plugin, err := host.Load(ctx, module)
@@ -625,6 +650,7 @@ func testsNamed(names ...string) string {
 // The module that ships is wasm, where a count is thirty-two bits wide:
 // what a repository sets is sixty-four, and is not cut to its low bits.
 func TestAShardCountPastAModulesWordIsAsManyAsThereAreTests(t *testing.T) {
+	t.Parallel()
 	source := files{"m/go.mod": goMod, "m/many/many.go": "package many\n", "m/many/many_test.go": testsNamed("TestA", "TestB", "TestC", "TestD")}
 	if tests, err := sharded(t, 4, source); err != nil || len(tests) != 4 {
 		t.Fatalf("four shards of four tests are %v (%v), so what follows proves nothing", tests, err)
@@ -640,6 +666,7 @@ func TestAShardCountPastAModulesWordIsAsManyAsThereAreTests(t *testing.T) {
 // worker takes none past 131072 bytes: more tests than that names are
 // refused by where they are, never sent to fail there.
 func TestMoreTestsThanAShardCanNameAreRefused(t *testing.T) {
+	t.Parallel()
 	var names []string
 	for i := range 8000 {
 		names = append(names, fmt.Sprintf("TestGeneratedConformanceCase%05d", i))
@@ -658,6 +685,7 @@ func TestMoreTestsThanAShardCanNameAreRefused(t *testing.T) {
 // shard is, which the go command takes for no package, is refused by the
 // plugin's own reason and never answered as two actions of one name.
 func TestADirectoryNamedAsAShardIsRefusedByThePlugin(t *testing.T) {
+	t.Parallel()
 	source := files{
 		"m/go.mod": goMod,
 		"m/x/x.go": "package many\n", "m/x/x_test.go": testsNamed("TestA", "TestB"),
@@ -672,6 +700,7 @@ func TestADirectoryNamedAsAShardIsRefusedByThePlugin(t *testing.T) {
 // Of two plugins loaded under one name, the one asked is the last
 // loaded, whoever asks; a name none has is no plugin.
 func TestThePluginOfANameIsTheLastLoadedOfIt(t *testing.T) {
+	t.Parallel()
 	first := &pluginhost.Plugin{Description: &pluginv1.DescribeResponse{Name: "go"}, Digest: "first"}
 	last := &pluginhost.Plugin{Description: &pluginv1.DescribeResponse{Name: "go"}, Digest: "last"}
 	other := &pluginhost.Plugin{Description: &pluginv1.DescribeResponse{Name: "rust"}}

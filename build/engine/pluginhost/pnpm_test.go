@@ -115,6 +115,7 @@ func pnpmFixture() conformance.Fixture {
 // reason through the real module; the control is the workspace, which is
 // built; and npm and Yarn refuse a pnpm workspace by name.
 func TestPnpmRefusesWhatItDoesNotServeAndNpmAndYarnRefuseItsWorkspaces(t *testing.T) {
+	t.Parallel()
 	pnpm := conformance.Plugin(t, "pnpm")
 	analyze := func(plugin *pluginhost.Plugin, s files, context *pluginv1.Context, roots ...string) error {
 		var answer pluginv1.AnalyzeResponse

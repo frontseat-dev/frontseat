@@ -30,6 +30,7 @@ func sharedBuilding() *pluginv1.AnalyzeResponse {
 // versioned, and is never declared by a Plan, as nothing that belongs to
 // no project is. The control is the sound one, accepted.
 func TestASharedBuildIsHeldToWhatNoProjectGivesIt(t *testing.T) {
+	t.Parallel()
 	roots := []string{"services"}
 	if err := pluginhost.CheckAnalysis("go", roots, sharedBuilding()); err != nil {
 		t.Fatalf("a sound shared build was refused, so this test proves nothing: %v", err)
