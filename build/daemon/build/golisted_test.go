@@ -33,7 +33,7 @@ func asks(action exec.Action, tool, subcommand string) bool {
 }
 
 // goListed answers an evaluation of the Go plugin, `go list` of a
-// module, as the go command would (pluginhosttest.GoListed), from the
+// module, as the go command would (pluginhosttest.GoAnswered), from the
 // files it was given, and says it read each of them: for a grid of a
 // test, where no go command runs. It is no such evaluation where it
 // says so.
@@ -49,7 +49,7 @@ func goListed(action exec.Action) (exec.Result, bool, error) {
 	if err != nil {
 		return exec.Result{}, true, err
 	}
-	said := pluginhosttest.GoListed(files, path.Join(exec.HeldRoot, module))
+	said := pluginhosttest.GoAnswered(action.Arguments, files, path.Join(exec.HeldRoot, module))
 	return exec.Result{Stdout: said, Observation: observation}, true, nil
 }
 
