@@ -12,6 +12,7 @@ import (
 // interests select directly in it, and not those beneath, nor those of a
 // root it is not asked about; asked about none, the repository's root.
 func TestARootIsToldTheFilesItsInterestsSelectDirectlyInIt(t *testing.T) {
+	t.Parallel()
 	source := files{
 		"catalog-info.yaml":             "",
 		"a/catalog-info.yaml":           "",

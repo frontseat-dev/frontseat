@@ -31,6 +31,7 @@ func openapiFixture(t *testing.T) conformance.Fixture {
 // through the module, as the host reads it; the control is the same
 // spec referring to a file of its directory, which is a project.
 func TestOpenAPIRefusesAReferenceABuildCannotFollowByName(t *testing.T) {
+	t.Parallel()
 	plugin := conformance.Plugin(t, "openapi")
 	request := &pluginv1.AnalyzeRequest{Roots: []string{"app"}, Context: &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT}}
 	spec := func(reference string) files {

@@ -8,6 +8,7 @@ import (
 )
 
 func TestGeneratedNestedExclusionDoesNotLeakThroughSnapshotSibling(t *testing.T) {
+	t.Parallel()
 	sets := map[string]*pluginv1.InputSet{
 		"generated": {Inputs: []*pluginv1.Input{pluginhost.SourceInput("**/*.go")}, AcceptsGenerated: true},
 		"wrapper":   {Inputs: []*pluginv1.Input{pluginhost.SetInput("generated"), pluginhost.SourceInput("!private.go")}},

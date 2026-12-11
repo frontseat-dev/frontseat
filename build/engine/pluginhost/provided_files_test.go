@@ -25,6 +25,7 @@ func handing(files ...string) *pluginv1.Project {
 // or is written two ways, the project itself, and what is closed. The
 // control is a plain file.
 func TestAPlanHandsFilesOfItsProjectWrittenPlainlyAndNoOther(t *testing.T) {
+	t.Parallel()
 	replacing := func(files ...string) error {
 		project := handing(files...)
 		_, err := pluginhost.CheckPlan("evaluating", handing(), planOf(&pluginv1.PlannedInterface{Choice: &pluginv1.PlannedInterface_Replace{Replace: &pluginv1.ProjectInterface{Provides: project.GetProvides()}}}))
@@ -47,6 +48,7 @@ func TestAPlanHandsFilesOfItsProjectWrittenPlainlyAndNoOther(t *testing.T) {
 // asked. A provision of Analyze's that names one is refused by name; the
 // control is the same project naming none.
 func TestAnAnalysisThatHandsFilesByNameIsRefused(t *testing.T) {
+	t.Parallel()
 	analyzed := func(project *pluginv1.Project) error {
 		return pluginhost.CheckAnalysis("evaluating", []string{"app"}, &pluginv1.AnalyzeResponse{Analyses: []*pluginv1.Analysis{{Root: "app", Projects: []*pluginv1.Project{project}}}})
 	}
@@ -64,6 +66,7 @@ func TestAnAnalysisThatHandsFilesByNameIsRefused(t *testing.T) {
 // written to exclude is refused by name. The control is the same
 // pattern written to select.
 func TestAPatternOfEveryFileExcludesNothing(t *testing.T) {
+	t.Parallel()
 	analyzed := func(all string) error {
 		project := handing()
 		project.InputSets[0].Inputs = []*pluginv1.Input{{Kind: &pluginv1.Input_SourceAll{SourceAll: all}}, pluginhost.SourceInput("!vendor/**")}
@@ -96,6 +99,7 @@ func keeping(name string, files ...string) *pluginv1.PlanResponse {
 // controls are a Keep that hands nothing, whose provision hands no file,
 // and a file that is no plain path, refused as a replacing Plan's is.
 func TestAPlanThatKeepsItsInterfaceHandsFilesBesideWhatItProvides(t *testing.T) {
+	t.Parallel()
 	analyzed := handing()
 	kept, err := pluginhost.CheckPlan("evaluating", analyzed, keeping("app", ".well-known/x.json"))
 	if err != nil {
@@ -120,6 +124,7 @@ func TestAPlanThatKeepsItsInterfaceHandsFilesBesideWhatItProvides(t *testing.T) 
 // project provides: a coordinate it does not provide is refused by name.
 // The control is the coordinate it does provide.
 func TestAKeepThatHandsFilesWithWhatTheProjectDoesNotProvideIsRefused(t *testing.T) {
+	t.Parallel()
 	if _, err := pluginhost.CheckPlan("evaluating", handing(), keeping("app", "x.json")); err != nil {
 		t.Fatalf("the control: %v", err)
 	}

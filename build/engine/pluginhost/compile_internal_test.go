@@ -120,6 +120,7 @@ func keepingOfItsOwn(t *testing.T, environment ...string) bool {
 // for by taking its turn, another loads. The control: a load of the
 // module whose turn is taken waits, for as long as its caller does.
 func TestALoadOfOneModuleWaitsForNoLoadOfAnother(t *testing.T) {
+	t.Parallel()
 	// Its modules are of random bytes, which no run loads again: they
 	// are kept where this process alone keeps what it compiles, and not
 	// where every test program of a gate does.
@@ -155,6 +156,7 @@ func TestALoadOfOneModuleWaitsForNoLoadOfAnother(t *testing.T) {
 // of its own, since where compiled code is kept is told once. The
 // control: the same module loads from there once its turn is free.
 func TestAWaitThatItsCallerGaveUpGivesUpNothingKeptOnDisk(t *testing.T) {
+	t.Parallel()
 	// On one processor a module is compiled by one worker, which wazero
 	// does not end for a caller that has gone: the module would compile
 	// in memory, and the disk be given up.
@@ -195,6 +197,7 @@ func (panicking) CompileModule(context.Context, []byte) (wazero.CompiledModule, 
 // free, so the next load of it compiles it. The control: the same
 // module, on the runtime itself, compiles and is held.
 func TestACompileThatPanicsLeavesNothingHeld(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	on, err := holder(shared())
 	if err != nil {

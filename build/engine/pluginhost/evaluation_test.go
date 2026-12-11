@@ -52,6 +52,7 @@ func evaluationProject(change func(evaluation *pluginv1.Action), more ...func(*p
 // one handed what one coordinate names, and one given its project's own
 // directory less the project nested in it.
 func TestAnEvaluationIsHeldToWhatAnEvaluationIs(t *testing.T) {
+	t.Parallel()
 	analysis := func(change func(*pluginv1.Action), more ...func(*pluginv1.Project)) *pluginv1.AnalyzeResponse {
 		return &pluginv1.AnalyzeResponse{Analyses: []*pluginv1.Analysis{{Root: "app", Projects: []*pluginv1.Project{evaluationProject(change, more...)}}}}
 	}
@@ -147,6 +148,7 @@ func TestAnEvaluationIsHeldToWhatAnEvaluationIs(t *testing.T) {
 // is; each given the whole repository is refused by name, and so is an
 // action given it twice. The control is a compile given it.
 func TestOnlyAnActionThatReadsFilesOnAWorkerIsGivenTheWholeRepository(t *testing.T) {
+	t.Parallel()
 	given := func(name string, kind func(*pluginv1.Action)) *pluginv1.Action {
 		action := &pluginv1.Action{Name: name, Inputs: []*pluginv1.Input{wholeRepository()}, Command: &pluginv1.Command{Arguments: []string{"tool"}}, Outputs: []*pluginv1.Output{{Path: "out/x"}}}
 		kind(action)
@@ -192,6 +194,7 @@ func resultFile(at string) *pluginv1.ResultSource {
 // leaves the same place. The control is the shared build read by its
 // name, which is no fetch's and is refused.
 func TestAnEvaluationReadsWhatAFetchLeavesThoughASharedBuildLeavesThereToo(t *testing.T) {
+	t.Parallel()
 	sharing := func(p *pluginv1.Project) {
 		shared := &pluginv1.Action{
 			Name:    "compile/std",

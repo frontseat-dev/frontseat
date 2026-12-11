@@ -53,6 +53,7 @@ func helmFixture(t *testing.T) conformance.Fixture {
 // Local dependencies are handed to Helm. Exact remote dependencies are
 // fetched, and an unlocked range is refused at its declaration.
 func TestHelmFetchesExactRemoteDependenciesAndRequiresALockForRanges(t *testing.T) {
+	t.Parallel()
 	plugin := conformance.Plugin(t, "helm")
 	request := &pluginv1.AnalyzeRequest{Roots: []string{"web"}, Context: helmContext()}
 	depending := func(repository string) files {

@@ -46,6 +46,7 @@ func hostInMemory(t *testing.T, ctx context.Context) *pluginhost.Host {
 // whichever compiled first: a later one of a name is the one asked. The
 // largest is given first, so it is not the first done.
 func TestPluginsLoadedTogetherAreInTheOrderGiven(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	host := hostInMemory(t, ctx)
 	if host == nil {
@@ -73,6 +74,7 @@ func TestPluginsLoadedTogetherAreInTheOrderGiven(t *testing.T) {
 // given of those that do not. The control: the same modules without them
 // load.
 func TestPluginsLoadedTogetherFailByTheOneThatDoesNotLoad(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	host := hostInMemory(t, ctx)
 	if host == nil {
