@@ -212,7 +212,8 @@ func of(ctx context.Context, snapshot *source.Snapshot, action plan.Action, prov
 	}
 	// What it is handed of other projects, in the directory its tool
 	// looks in.
-	copies := map[string]exec.Copy{}
+	// Made only where something is: most actions are handed nothing.
+	var copies map[string]exec.Copy
 	// What the action is given of its own repository, once it is handed
 	// some where it is: each file once.
 	var given map[string]bool
@@ -264,12 +265,12 @@ func of(ctx context.Context, snapshot *source.Snapshot, action plan.Action, prov
 			slices.Sort(within)
 			within = slices.Compact(within)
 		}
-		copies[at] = exec.Copy{
+		copies = put(copies, at, exec.Copy{
 			From:  filepath.Join(snapshot.Root, filepath.FromSlash(from), filepath.FromSlash(handed.Root)),
 			Files: within,
-		}
+		})
 	}
-	written := make(map[string]exec.Written, len(action.Arranged)+len(action.Declared.GetSharedFetch().GetFiles()))
+	var written map[string]exec.Written
 	for _, file := range action.Arranged {
 		// Above the project, a file is written for the workspace, and
 		// never in place of a workspace file the action reads: nothing
@@ -277,7 +278,7 @@ func of(ctx context.Context, snapshot *source.Snapshot, action plan.Action, prov
 		if above(action.ProjectRoot, file.Path) && slices.Contains(action.WorkspaceFiles, path.Clean(file.Path)) {
 			return exec.Action{}, fmt.Errorf("%s writes %s for its workspace, which is a workspace file it reads", action.Label, path.Join(folder, file.Path))
 		}
-		written[path.Join(own, file.Path)] = exec.Written{Content: file.Content, Executable: file.Executable}
+		written = put(written, path.Join(own, file.Path), exec.Written{Content: file.Content, Executable: file.Executable})
 	}
 	// A shared action's files are its own, in its directory or its home.
 	for _, file := range action.Declared.GetSharedFetch().GetFiles() {
@@ -285,7 +286,7 @@ func of(ctx context.Context, snapshot *source.Snapshot, action plan.Action, prov
 		if err != nil {
 			return exec.Action{}, err
 		}
-		written[at] = exec.Written{Content: file.GetContent(), Executable: file.GetExecutable()}
+		written = put(written, at, exec.Written{Content: file.GetContent(), Executable: file.GetExecutable()})
 	}
 	// Nothing written is put where a file of the source is: one would
 	// replace the other without a word.
@@ -296,9 +297,9 @@ func of(ctx context.Context, snapshot *source.Snapshot, action plan.Action, prov
 	}
 	command := action.Declared.GetCommand()
 	arguments, environment := command.GetArguments(), command.GetEnvironment()
-	held := make(map[string]exec.Held, len(left)+len(action.Declared.GetSharedFetch().GetDownloads()))
+	var held map[string]exec.Held
 	for at, each := range left {
-		held[at] = each
+		held = put(held, at, each)
 	}
 	// What a shared fetch downloads is brought by the asset service and
 	// placed in the root by digest, beside the home; the command unpacks
@@ -318,7 +319,7 @@ func of(ctx context.Context, snapshot *source.Snapshot, action plan.Action, prov
 				return exec.Action{}, fmt.Errorf("%s: %w", action.Label, err)
 			}
 			at := path.Join(tools.Downloads, digest.Hash)
-			held[at] = exec.Held{Digest: digest}
+			held = put(held, at, exec.Held{Digest: digest})
 			archive, err := filepath.Rel(filepath.FromSlash("/"+path.Join(own, action.ProjectRoot)), filepath.FromSlash("/"+at))
 			if err != nil {
 				return exec.Action{}, err
@@ -356,8 +357,9 @@ func of(ctx context.Context, snapshot *source.Snapshot, action plan.Action, prov
 	if action.IsShared() && len(arguments) == 0 {
 		arguments, environment, fetch = download.Unpacking(), nil, false
 	}
-	outputs := make([]string, 0, len(action.Outputs()))
-	for _, output := range action.Outputs() {
+	declared := action.Outputs()
+	outputs := make([]string, 0, len(declared))
+	for _, output := range declared {
 		_, asked, err := Sits(own, action.ProjectRoot, action.Declared.GetCommand().GetDirectory(), output)
 		if err != nil {
 			return exec.Action{}, err
@@ -402,7 +404,7 @@ func of(ctx context.Context, snapshot *source.Snapshot, action plan.Action, prov
 		if taken(inputs, written, held, copies) {
 			return exec.Action{}, fmt.Errorf("%s is given %s, which is where what its runner sandbox holds is written", action.Label, RunnerSandbox)
 		}
-		written[RunnerSandbox] = exec.Written{Content: beside.Sandbox}
+		written = put(written, RunnerSandbox, exec.Written{Content: beside.Sandbox})
 		// What they export is set as written, inside what confines the
 		// action and nowhere else (Use): it is what the repository's
 		// catalog says, and reaches nothing that starts or confines the
@@ -769,4 +771,14 @@ func Place(repository, projectRoot, output string) string {
 		return path.Join(tools.Home, rest)
 	}
 	return path.Join(repository, projectRoot, output)
+}
+
+// put puts a value in a map, made where there is none yet, and returns
+// the map.
+func put[V any](m map[string]V, at string, value V) map[string]V {
+	if m == nil {
+		m = map[string]V{}
+	}
+	m[at] = value
+	return m
 }

@@ -625,7 +625,7 @@ func remembered[T any](ctx context.Context, answers *exec.Remembering, key strin
 	if answers == nil || key == "" {
 		return ask(ctx)
 	}
-	if kept, there := answers.Recall(key); there {
+	if kept, there := answers.Recall(ctx, key); there {
 		if given, is := kept.(T); is {
 			return given, nil
 		}

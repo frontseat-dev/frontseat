@@ -228,7 +228,7 @@ func TestAGridMadeAnewIsNotAnsweredFromWhatWasLearntOfTheOldOne(t *testing.T) {
 			}
 			done := build()
 			_, sentAfter, _ := keeping.Asked()
-			_, recalled := kept.Recall("where the tool is")
+			_, recalled := kept.Recall(t.Context(), "where the tool is")
 			if anew && (done.Cached || len(sentAfter) != len(sent)+1 || recalled) {
 				t.Errorf("after the grid was made anew the action was answered cached %v, with %d actions sent before and %d after, and the tool recalled %v; want it sent again and nothing recalled", done.Cached, len(sent), len(sentAfter), recalled)
 			}

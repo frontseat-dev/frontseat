@@ -39,7 +39,13 @@ type Prepared struct {
 // asked only about an action it was not asked about before. This is
 // what Bazel's server and Buck2's daemon do for an action whose inputs
 // have not changed. An executor that cannot say what an action is
-// (Preparing) is asked every time.
+// (Preparing) is asked every time. An action is looked for by its
+// definition before it is made ready (definitionOf), and is made ready,
+// which builds its root, only where it is not found so.
+//
+// What is kept is of one grid: an executor that can say whether its grid
+// is the one it asked before (Vouching) is asked as each run begins, and
+// everything is let go where it is not (Begin).
 //
 // What is kept is what a grid keeps: the answer for an action that
 // passed. One that failed is asked again, as the grid runs it again.
@@ -89,6 +95,9 @@ type Remembering struct {
 	// before then. vouching is every asking under way.
 	vouched  chan struct{}
 	vouching sync.WaitGroup
+	// asking is held while the grid is asked to vouch for itself and
+	// what it says is acted on.
+	asking sync.Mutex
 }
 
 // definedAt is the key an action's definition was made ready as, and
@@ -171,6 +180,12 @@ func (r *Remembering) Begin(ctx context.Context) {
 		go func() {
 			defer r.vouching.Done()
 			defer close(vouched)
+			// One asks at a time, and lets go of what is kept before the
+			// next asks: a grid made anew vouches for itself to the next
+			// once it is marked, and what was learnt of the grid before
+			// must be gone by then.
+			r.asking.Lock()
+			defer r.asking.Unlock()
 			// A run that is cancelled leaves what is kept as it was: the
 			// asking is the daemon's, not the run's.
 			asking, cancel := context.WithTimeout(context.WithoutCancel(ctx), vouchWithin)
@@ -267,8 +282,8 @@ func (r *Remembering) Keep(key string, value any, since uint64) {
 
 // Recall is what was kept under a key (Keep), where it still is and is
 // still gone by.
-func (r *Remembering) Recall(key string) (any, bool) {
-	if !r.vouchedFor(context.Background()) {
+func (r *Remembering) Recall(ctx context.Context, key string) (any, bool) {
+	if !r.vouchedFor(ctx) {
 		return nil, false
 	}
 	now := r.clock()
@@ -429,11 +444,15 @@ func (r *Remembering) Execute(ctx context.Context, action Action) (Result, error
 	// A fresh action is answered by the executor, whatever was kept; its
 	// answer is kept as any other's is.
 	look := r.vouchedFor(ctx) && !action.Fresh
-	if look {
-		if defined, _, known := definitionOf(action, false); known {
-			if again, kept := r.recalled(defined); kept {
-				return again, nil
-			}
+	// Its files are read once, for its definition, and it is made ready
+	// as they were read, file for file, so that its key is the key of
+	// that definition.
+	definer, defined, ready, known := definitionOf(action)
+	// What the definer kept is used until the action is answered.
+	defer func() { definer.done() }()
+	if look && known {
+		if again, kept := r.recalled(defined); kept {
+			return again, nil
 		}
 	}
 	// An action a file of which the run wrote once it was made ready is
@@ -443,13 +462,14 @@ func (r *Remembering) Execute(ctx context.Context, action Action) (Result, error
 	var key string
 	var result Result
 	var asked uint64
-	var defined definition
-	var known bool
-	for {
-		// It is made ready as its definition read its files, file for
-		// file, so that its key is the key of that definition.
-		var ready Action
-		defined, ready, known = definitionOf(action, true)
+	for again := false; ; again = true {
+		if again {
+			definer.done()
+			definer, defined, ready, known = definitionOf(action)
+		}
+		if known {
+			sortAll(ready)
+		}
 		prepared, err := preparing.Prepare(ctx, ready)
 		if known {
 			known = sealAll(ready)
@@ -483,7 +503,10 @@ func (r *Remembering) Execute(ctx context.Context, action Action) (Result, error
 		}
 		break
 	}
-	if result.ExitCode != 0 || len(result.Stdout)+len(result.Stderr) > printed {
+	// What it printed and was not brought (StdoutAtMost) is not kept: the
+	// answer is of what was asked of it alone, and the same action asked
+	// with another limit is asked again.
+	if result.ExitCode != 0 || len(result.Stdout)+len(result.Stderr) > printed || result.StdoutNotBrought > 0 {
 		return result, nil
 	}
 	at := r.clock()

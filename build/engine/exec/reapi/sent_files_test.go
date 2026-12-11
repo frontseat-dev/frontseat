@@ -56,6 +56,12 @@ type changing struct {
 	err  error
 }
 
+// FileIn is File of the two joined, so that every file asked about is
+// asked as File.
+func (c *changing) FileIn(directory, name string) (string, int64, bool, error) {
+	return c.File(filepath.Join(directory, name))
+}
+
 func (c *changing) File(path string) (string, int64, bool, error) {
 	hash, size, executable, err := c.Snapshot.File(path)
 	if path == c.file {

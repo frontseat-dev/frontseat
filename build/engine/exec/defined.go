@@ -1,11 +1,14 @@
 package exec
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/binary"
 	"hash"
+	"maps"
 	"path/filepath"
 	"slices"
+	"sync"
 	"sync/atomic"
 )
 
@@ -32,62 +35,95 @@ type definition [sha256.Size]byte
 
 // defining writes an action's definition. One that cannot be written,
 // an action whose files are not said (Action.Files) or a file of which
-// cannot be said, is none: the action is made ready to be known. Where
-// fixed is given, what each file was said to hold is kept in it, to make
-// the action ready as that and nothing read after (fixed).
+// cannot be said, is none: the action is made ready to be known. What
+// each file was said to hold is kept, to make the action ready as that
+// and nothing read after (fixed). A definer is used by one action at a
+// time, and handed back (done) once nothing it keeps is used: once its
+// action is answered.
 type defining struct {
 	hash   hash.Hash
 	buffer []byte
+	// names is where the names of a map are sorted, for one map at a
+	// time.
+	names []string
+	// files are what the action was handed of its files, as read for its
+	// definition; those of a root prepared beneath it are made apart.
+	files fixed
 }
 
 // definitionOf returns an action's definition, and false where it has
-// none. With fixed, the action returned has its files, and those of each
-// root prepared beneath it, answered from what was read here.
-func definitionOf(action Action, fix bool) (definition, Action, bool) {
+// none; and the action with its files, and those of each root prepared
+// beneath it, answered from what was read for the definition (fixed).
+// Each file is read once. The definer is handed back (done) once the
+// action returned is no longer used.
+func definitionOf(action Action) (*defining, definition, Action, bool) {
+	d := definers.Get().(*defining)
 	if action.Files == nil {
-		return definition{}, action, false
+		return d, definition{}, action, false
 	}
-	d := defining{hash: sha256.New(), buffer: make([]byte, 0, 512)}
+	d.hash.Reset()
+	d.buffer = d.buffer[:0]
 	d.text("frontseat: an action's definition, 1")
-	made, ok := d.action(action, fix, 0)
+	made, ok := d.action(action, 0)
 	if !ok {
-		return definition{}, action, false
+		return d, definition{}, action, false
 	}
 	d.flush()
+	// Summed into what is buffered, which the hash is handed as a slice
+	// and so is kept on no stack.
 	var out definition
-	d.hash.Sum(out[:0])
-	return out, made, true
+	copy(out[:], d.hash.Sum(d.buffer[:0]))
+	return d, out, made, true
 }
 
+// done hands a definer back, to be used for another action.
+func (d *defining) done() {
+	d.files.live = nil
+	clear(d.files.read)
+	d.files.read = d.files.read[:0]
+	definers.Put(d)
+}
+
+// definers are what writes definitions, each used by one at a time.
+var definers = sync.Pool{New: func() any {
+	return &defining{hash: sha256.New(), buffer: make([]byte, 0, spilled+512)}
+}}
+
+// spilled is how much of a definition is gathered before it is hashed.
+const spilled = 4096
+
 // action writes an action, beneath another at a depth.
-func (d *defining) action(action Action, fix bool, depth int) (Action, bool) {
+func (d *defining) action(action Action, depth int) (Action, bool) {
 	if action.Files == nil || depth > 8 {
 		return action, false
 	}
-	var files *fixed
-	if fix {
-		files = &fixed{live: action.Files, said: make(map[string]said, len(action.Inputs))}
+	// The action's own files are kept in the definer; those of a root
+	// prepared beneath it, which few actions have, apart.
+	files := &d.files
+	if depth > 0 {
+		files = &fixed{}
 	}
+	files.live, files.read = action.Files, files.read[:0]
+	files.sealed.Store(false)
+	files.stray.Store(false)
 	d.text(action.Root)
 	d.number(uint64(len(action.Inputs)))
 	for _, input := range action.Inputs {
 		d.text(input)
-		if !d.file(action.Files, files, filepath.Join(action.Root, input)) {
+		if !d.file(files, action.Root, input) {
 			return action, false
 		}
 	}
 	d.texts(action.Directories)
 	d.number(uint64(len(action.Written)))
-	for _, at := range sortedKeys(action.Written) {
+	for _, at := range d.sorted(keysOf(d.names, action.Written)) {
 		written := action.Written[at]
 		d.text(at)
-		sum := sha256.Sum256(written.Content)
-		d.bytes(sum[:])
-		d.number(uint64(len(written.Content)))
+		d.bytes(written.Content)
 		d.flag(written.Executable)
 	}
 	d.number(uint64(len(action.Held)))
-	for _, at := range sortedKeys(action.Held) {
+	for _, at := range d.sorted(keysOf(d.names, action.Held)) {
 		held := action.Held[at]
 		d.text(at)
 		d.text(held.Digest.Hash)
@@ -96,32 +132,34 @@ func (d *defining) action(action Action, fix bool, depth int) (Action, bool) {
 		d.flag(held.Executable)
 	}
 	d.number(uint64(len(action.Copies)))
-	for _, at := range sortedKeys(action.Copies) {
+	for _, at := range d.sorted(keysOf(d.names, action.Copies)) {
 		copied := action.Copies[at]
 		d.text(at)
 		d.text(copied.From)
 		d.number(uint64(len(copied.Files)))
 		for _, file := range copied.Files {
 			d.text(file)
-			if !d.file(action.Files, files, filepath.Join(copied.From, file)) {
+			if !d.file(files, copied.From, file) {
 				return action, false
 			}
 		}
 	}
 	d.number(uint64(len(action.Prepared)))
 	var prepared map[string]Action
-	if fix && len(action.Prepared) > 0 {
+	if len(action.Prepared) > 0 {
 		prepared = make(map[string]Action, len(action.Prepared))
 	}
-	for _, at := range sortedKeys(action.Prepared) {
+	var beneath []string
+	if len(action.Prepared) > 0 {
+		beneath = slices.Sorted(maps.Keys(action.Prepared))
+	}
+	for _, at := range beneath {
 		d.text(at)
-		beneath, ok := d.action(action.Prepared[at], fix, depth+1)
+		made, ok := d.action(action.Prepared[at], depth+1)
 		if !ok {
 			return action, false
 		}
-		if prepared != nil {
-			prepared[at] = beneath
-		}
+		prepared[at] = made
 	}
 	d.text(action.WorkingDirectory)
 	d.texts(action.Arguments)
@@ -130,41 +168,58 @@ func (d *defining) action(action Action, fix bool, depth int) (Action, bool) {
 	d.pairs(action.Platform)
 	d.flag(action.Observed)
 	d.number(uint64(action.StdoutAtMost))
-	if fix {
-		action.Files = files
-		if prepared != nil {
-			action.Prepared = prepared
-		}
+	action.Files = files
+	if prepared != nil {
+		action.Prepared = prepared
 	}
 	return action, true
 }
 
-// file writes what a file was said to hold, keeping it where it is to be
-// fixed; false where it could not be said.
-func (d *defining) file(files Files, into *fixed, at string) bool {
-	hash, size, executable, err := files.File(at)
+// file writes what a file of a directory was said to hold, as the files
+// of the run say it of the directory and the file's path joined, keeping
+// it to be fixed; false where it could not be said.
+func (d *defining) file(into *fixed, directory, name string) bool {
+	each := read{directory: directory, name: name}
+	var err error
+	if in, can := into.live.(FilesIn); can && joinsPlainly(directory, name) {
+		each.hash, each.size, each.executable, err = in.FileIn(directory, name)
+	} else {
+		each.directory, each.name = "", filepath.Join(directory, name)
+		each.hash, each.size, each.executable, err = into.live.File(each.name)
+	}
 	if err != nil {
 		return false
 	}
-	d.text(hash)
-	d.number(uint64(size))
-	d.flag(executable)
-	if into != nil {
-		into.said[at] = said{hash: hash, size: size, executable: executable}
-	}
+	d.text(each.hash)
+	d.number(uint64(each.size))
+	d.flag(each.executable)
+	into.read = append(into.read, each)
 	return true
+}
+
+// joinsPlainly says whether a directory and a path within it are, joined
+// by filepath.Join, the two with a separator between: the directory
+// absolute and clean, not the root, and the path clean and local.
+func joinsPlainly(directory, name string) bool {
+	return filepath.IsAbs(directory) && filepath.Clean(directory) == directory && directory != string(filepath.Separator) &&
+		filepath.IsLocal(name) && filepath.Clean(name) == name
 }
 
 func (d *defining) text(s string) {
 	d.number(uint64(len(s)))
-	d.buffer = append(d.buffer, s...)
-	d.spill()
+	for len(s) > 0 {
+		n := min(len(s), cap(d.buffer)-len(d.buffer))
+		d.buffer = append(d.buffer, s[:n]...)
+		s = s[n:]
+		d.spill()
+	}
 }
 
 func (d *defining) bytes(b []byte) {
 	d.number(uint64(len(b)))
-	d.buffer = append(d.buffer, b...)
-	d.spill()
+	d.hash.Write(d.buffer)
+	d.buffer = d.buffer[:0]
+	d.hash.Write(b)
 }
 
 func (d *defining) texts(all []string) {
@@ -176,13 +231,16 @@ func (d *defining) texts(all []string) {
 
 func (d *defining) pairs(values map[string]string) {
 	d.number(uint64(len(values)))
-	for _, name := range sortedKeys(values) {
+	for _, name := range d.sorted(keysOf(d.names, values)) {
 		d.text(name)
 		d.text(values[name])
 	}
 }
 
-func (d *defining) number(n uint64) { d.buffer = binary.AppendUvarint(d.buffer, n) }
+func (d *defining) number(n uint64) {
+	d.buffer = binary.AppendUvarint(d.buffer, n)
+	d.spill()
+}
 
 func (d *defining) flag(b bool) {
 	if b {
@@ -192,9 +250,10 @@ func (d *defining) flag(b bool) {
 	}
 }
 
-// spill hashes what is buffered once there is enough of it.
+// spill hashes what is buffered once there is enough of it, so that
+// what is buffered never grows.
 func (d *defining) spill() {
-	if len(d.buffer) >= 4096 {
+	if len(d.buffer) >= spilled {
 		d.flush()
 	}
 }
@@ -204,24 +263,82 @@ func (d *defining) flush() {
 	d.buffer = d.buffer[:0]
 }
 
-// sortedKeys is a map's keys, sorted.
-func sortedKeys[V any](m map[string]V) []string {
-	if len(m) == 0 {
-		return nil
+// keysOf is a map's names, put where names are, which is given back.
+func keysOf[V any](names []string, m map[string]V) []string {
+	names = names[:0]
+	for name := range m {
+		names = append(names, name)
 	}
-	out := make([]string, 0, len(m))
-	for key := range m {
-		out = append(out, key)
-	}
-	slices.Sort(out)
-	return out
+	return names
 }
 
-// said is what a file was said to hold.
-type said struct {
-	hash       string
-	size       int64
-	executable bool
+// sorted sorts names and keeps where they are for the next map: what is
+// returned is read before another map's names are asked for.
+func (d *defining) sorted(names []string) []string {
+	slices.Sort(names)
+	d.names = names
+	return names
+}
+
+// read is a file the definition read and what it was said to hold: by
+// the directory it is in and its path there, which filepath.Join joins
+// to the path the files of the run are asked by, the two with a
+// separator between; or, where they do not join so, by that path alone
+// (name), with no directory.
+type read struct {
+	directory, name string
+	hash            string
+	size            int64
+	executable      bool
+}
+
+// parts are the path a file was read by, in parts to be read as one.
+func (r read) parts() [3]string {
+	if r.directory == "" {
+		return [3]string{r.name}
+	}
+	return [3]string{r.directory, string(filepath.Separator), r.name}
+}
+
+// compare compares the path a file was read by with another, as
+// strings.Compare compares the path whole.
+func (r read) compare(at string) int { return compareParts(r.parts(), [3]string{at}) }
+
+// before orders two files read by the paths they were read by.
+func before(a, b read) int { return compareParts(a.parts(), b.parts()) }
+
+// compareParts compares two strings, each given in parts, as
+// strings.Compare compares them whole, joining nothing.
+func compareParts(x, y [3]string) int {
+	i, j, xi, yj := 0, 0, 0, 0
+	for {
+		for i < 3 && xi == len(x[i]) {
+			i, xi = i+1, 0
+		}
+		for j < 3 && yj == len(y[j]) {
+			j, yj = j+1, 0
+		}
+		switch {
+		case i == 3 && j == 3:
+			return 0
+		case i == 3:
+			return -1
+		case j == 3:
+			return 1
+		}
+		if c := cmp.Compare(x[i][xi], y[j][yj]); c != 0 {
+			return c
+		}
+		xi, yj = xi+1, yj+1
+	}
+}
+
+// FilesIn is files that can say what a file held by the directory it is
+// in and its path there, exactly as File says it of the two joined by
+// filepath.Join, without joining them: the source of a run, asked about
+// every file of every action.
+type FilesIn interface {
+	FileIn(directory, name string) (hash string, size int64, executable bool, err error)
 }
 
 // fixed is an action's files as its definition read them: what it is
@@ -234,8 +351,10 @@ type said struct {
 // asked of the live files too, and the definition is not taken for the
 // key then (strayed).
 type fixed struct {
-	live   Files
-	said   map[string]said
+	live Files
+	// read are the files the definition read, sorted by their paths
+	// before any is asked for (sortAll).
+	read   []read
 	sealed atomic.Bool
 	stray  atomic.Bool
 }
@@ -245,7 +364,8 @@ var _ Files = (*fixed)(nil)
 // File implements Files.
 func (f *fixed) File(at string) (string, int64, bool, error) {
 	if !f.sealed.Load() {
-		if known, there := f.said[at]; there {
+		if i, there := slices.BinarySearchFunc(f.read, at, read.compare); there {
+			known := f.read[i]
 			return known.hash, known.size, known.executable, nil
 		}
 		f.stray.Store(true)
@@ -259,6 +379,20 @@ func (f *fixed) Content(at string) ([]byte, error) { return f.live.Content(at) }
 
 // seal has every file asked of the run's files from now on.
 func (f *fixed) seal() { f.sealed.Store(true) }
+
+// sortAll sorts what was read of an action's files, and of those of
+// each root prepared beneath it, by path, before it is made ready and
+// any is asked for.
+func sortAll(action Action) {
+	files, is := action.Files.(*fixed)
+	if !is {
+		return
+	}
+	slices.SortFunc(files.read, before)
+	for _, beneath := range action.Prepared {
+		sortAll(beneath)
+	}
+}
 
 // sealAll seals an action's fixed files, and those of each root prepared
 // beneath it, and says whether each was made ready with what its

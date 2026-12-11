@@ -566,6 +566,54 @@ func (s *Snapshot) File(at string) (hash string, size int64, executable bool, er
 	return was.hash, was.size, was.executable, nil
 }
 
+// FileIn returns what File returns of a directory and a path within it
+// joined by filepath.Join, joining them only where the directory is not
+// itself a repository's, at which the path is written beneath no deeper
+// one: what is asked about every file of every action, by the directory
+// of its repository (exec.FilesIn). The path is clean and local.
+func (s *Snapshot) FileIn(directory, name string) (hash string, size int64, executable bool, err error) {
+	repository, own := s.own(directory, name)
+	if !own {
+		return s.File(filepath.Join(directory, name))
+	}
+	was, found, err := s.ask(repository, filepath.ToSlash(name), nil)
+	if err != nil {
+		return "", 0, false, err
+	}
+	if !found {
+		return "", 0, false, fmt.Errorf("%s: %w", path.Join(repository, filepath.ToSlash(name)), fs.ErrNotExist)
+	}
+	return was.hash, was.size, was.executable, nil
+}
+
+// own returns the repository whose directory, as the workspace names it
+// or with its links followed, is the directory given, where the path
+// within it is beneath no repository deeper: the repository beneath
+// would return of the two joined.
+func (s *Snapshot) own(directory, name string) (repository string, found bool) {
+	if !filepath.IsLocal(name) {
+		return "", false
+	}
+	for each, t := range s.repositories {
+		for _, at := range [2]string{t.at, t.directory} {
+			switch {
+			case at == directory:
+				if !found {
+					repository, found = each, true
+				}
+			case len(at) > len(directory) && at[len(directory)] == filepath.Separator && strings.HasPrefix(at, directory):
+				// A repository beneath the directory, which the path may
+				// be within.
+				rest := at[len(directory)+1:]
+				if len(name) > len(rest) && name[len(rest)] == filepath.Separator && strings.HasPrefix(name, rest) {
+					return "", false
+				}
+			}
+		}
+	}
+	return repository, found
+}
+
 // Content returns what the file at a path held, the path being one
 // where the daemon runs, as File's is.
 func (s *Snapshot) Content(at string) ([]byte, error) {

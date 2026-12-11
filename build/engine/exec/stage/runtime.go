@@ -53,6 +53,6 @@ func Runtimes(action exec.Action, description *runnerv1.RunnerSandbox, programs 
 	if err != nil {
 		return exec.Action{}, err
 	}
-	action.Written[RunnerSandbox] = exec.Written{Content: encoded}
+	action.Written = put(action.Written, RunnerSandbox, exec.Written{Content: encoded})
 	return action, nil
 }

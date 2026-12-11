@@ -26,7 +26,7 @@ func TestWhatIsKeptBesideTheActionsIsLetGoOfWithThem(t *testing.T) {
 			r := &exec.Remembering{}
 			since := c.forget(r, r.Since())
 			r.Keep("tool", "tree", since)
-			if got, there := r.Recall("tool"); there != c.kept || (there && got != "tree") {
+			if got, there := r.Recall(t.Context(), "tool"); there != c.kept || (there && got != "tree") {
 				t.Errorf("recalled %v, %t; want it kept: %t", got, there, c.kept)
 			}
 		})
@@ -34,7 +34,7 @@ func TestWhatIsKeptBesideTheActionsIsLetGoOfWithThem(t *testing.T) {
 	r := &exec.Remembering{}
 	r.Keep("tool", "tree", r.Since())
 	r.Forget()
-	if got, there := r.Recall("tool"); there {
+	if got, there := r.Recall(t.Context(), "tool"); there {
 		t.Errorf("once everything was let go, recalled %v; want nothing", got)
 	}
 }
