@@ -112,6 +112,11 @@ func (bs *builds) evaluations(ctx context.Context, src evaluate.Source, actions,
 		evaluated := bs.evaluated(ctx, runner, snapshot.Tree, evaluation, ended[evaluation.Label])
 		if _, ran := ended[evaluation.Label]; !ran {
 			evaluated.Failed = unrunBecause(evaluation.Label.String(), finished, printed)
+			for _, need := range evaluation.Needs {
+				if result := finished[need.String()]; result != nil && result.GetOutcome() != buildv1.Outcome_OUTCOME_PASSED {
+					evaluated.Blocked = append(evaluated.Blocked, need)
+				}
+			}
 		}
 		out[evaluation.Label] = evaluated
 	}

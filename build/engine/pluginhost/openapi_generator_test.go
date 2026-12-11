@@ -25,7 +25,7 @@ func generatorFixture(t *testing.T) conformance.Fixture {
 		return source
 	}
 	return conformance.Fixture{
-		Name: "openapi-generator", ABI: 37, Description: &pluginv1.DescribeResponse{Name: "openapi-generator", Interests: []string{"**/openapi-generator.yaml", "**/openapi-generator.*.yaml", "!**/node_modules/**", "!**/testdata/**"}, GeneratesSources: true},
+		Name: "openapi-generator", ABI: 38, Description: &pluginv1.DescribeResponse{Name: "openapi-generator", Interests: []string{"**/openapi-generator.yaml", "**/openapi-generator.*.yaml", "!**/node_modules/**", "!**/testdata/**"}, GeneratesSources: true},
 		Source: pinned(fixtureSource(t, "openapi-generator", "valid")), Absent: files{"mise.toml": generatorPins}, Malformed: pinned(fixtureSource(t, "openapi-generator", "malformed")), ErrorCode: "INVALID_YAML",
 		Analyze: &pluginv1.AnalyzeRequest{Context: context, Roots: []string{"app"}},
 		Projects: []*pluginv1.Project{{Root: "app", Name: "app", Kind: "openapi-generator", Manifest: "app/openapi-generator.yaml", AlwaysArranged: true,

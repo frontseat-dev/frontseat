@@ -2,6 +2,7 @@ package evaluate
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -251,5 +252,40 @@ func TestAnEvaluationGivenTheWholeRepositoryIsGivenWhatIsGeneratedInItBeforePlan
 	out.Evaluations[0].Artifacts, out.Evaluations[0].Needs = nil, nil
 	if err := generatedBeforePlanning(out); err != nil || len(out.Evaluations[0].Artifacts) != 0 || len(out.Evaluations[0].Needs) != 0 {
 		t.Errorf("a region whose producer cannot be built before planning gave %+v, needs %v, %v; want it left out and nothing refused", out.Evaluations[0].Artifacts, out.Evaluations[0].Needs, err)
+	}
+}
+
+// An evaluation given the whole of its repository that did not run for
+// want of a producer of what is generated in it, which it is given for
+// that alone, runs again without it, its region left out as one whose
+// producer cannot be built is: a generator that fails fails no
+// evaluation of another project. The controls: one that failed of its
+// own, and one a producer failed that it is given otherwise too, are
+// not run again.
+func TestAnEvaluationOfTheWholeRepositoryRunsWithoutAProducerThatFailed(t *testing.T) {
+	_, claim, producer := generatingInto()
+	whole := plan.Action{
+		Label: model.Label{Path: "cli", Plugin: "go", Name: "evaluate/graph/linux-amd64"}, ProjectRoot: "cli",
+		Declared: &pluginv1.Action{Inputs: []*pluginv1.Input{{Kind: &pluginv1.Input_Repository{Repository: &pluginv1.WholeRepository{}}}}},
+	}
+	out := &Evaluation{Actions: []plan.Action{producer}, Evaluations: []plan.Action{whole}, Generated: []plan.GeneratedSource{claim}}
+	if err := generatedBeforePlanning(out); err != nil {
+		t.Fatal(err)
+	}
+	given := out.Evaluations[0]
+	again := withoutFailedProducers([]plan.Action{given}, map[model.Label]Evaluated{given.Label: {Failed: errors.New("it did not run"), Blocked: []model.Label{producer.Label}}})
+	if len(again) != 1 || len(again[0].Artifacts) != 0 || slices.Contains(again[0].Needs, producer.Label) || slices.Contains(again[0].ArtifactOnly, producer.Label) {
+		t.Fatalf("with %s failed, the evaluation runs again as %+v; want it once, given nothing of it and needing nothing of it", producer.Label, again)
+	}
+	if len(given.Artifacts) != 1 || !slices.Contains(given.Needs, producer.Label) {
+		t.Errorf("what was due is changed: %+v", given)
+	}
+	if own := withoutFailedProducers([]plan.Action{given}, map[model.Label]Evaluated{given.Label: {Failed: errors.New("it exited 1")}}); len(own) != 0 {
+		t.Errorf("the control: one that failed of its own runs again as %+v", own)
+	}
+	otherwise := given
+	otherwise.Artifacts = append(slices.Clone(given.Artifacts), plan.ArtifactInput{Source: claim, Into: "deps/lib", Patterns: []string{"**/*.go"}, Generated: []pattern.Selection{{{"**/*.go"}}}})
+	if bound := withoutFailedProducers([]plan.Action{otherwise}, map[model.Label]Evaluated{given.Label: {Blocked: []model.Label{producer.Label}}}); len(bound) != 0 {
+		t.Errorf("the control: one given the producer otherwise too runs again as %+v", bound)
 	}
 }

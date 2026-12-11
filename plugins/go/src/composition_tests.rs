@@ -106,10 +106,9 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
         if profile == Profile::Development {
             expected.push("compile/std-unoptimized");
         }
-        // And for the platform its packages are vetted apart for
-        // (`crate::graph`); what the module is built of, whole, is not
-        // evaluated where no go is pinned that lists it.
-        expected.push("compile/std-linux-amd64");
+        // Neither what the module is built of, whole, nor the library
+        // for the platform its packages are vetted apart for
+        // (`crate::graph`) where no go is pinned that lists it.
         expected.extend(["evaluate/linux-amd64", "evaluate/linux-arm64"]);
         assert_eq!(names, expected);
         let evaluate = &project.actions[expected.len() - 2];

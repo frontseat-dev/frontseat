@@ -359,3 +359,43 @@ func wholeGenerated(out *Evaluation) error {
 func wholly(bound plan.ArtifactInput) bool {
 	return slices.Equal(bound.Patterns, []string{"**"}) && len(bound.Generated) == 1 && len(bound.Generated[0]) == 1 && slices.Equal(bound.Generated[0][0], []string{"**"})
 }
+
+// withoutFailedProducers is each evaluation that did not run for want of
+// producers wholeGenerated gave it, and of nothing else, without them:
+// their regions left out, as a region whose producer cannot be built
+// before planning is. So a generator that fails fails no evaluation of
+// the whole repository that it is given to: what it would have
+// generated is not there, which the evaluation's tool says as it says
+// any file that is not there. One a producer failed that it is given
+// otherwise too, or that did not run for another reason, is not run
+// again.
+func withoutFailedProducers(due []plan.Action, left map[model.Label]Evaluated) []plan.Action {
+	var again []plan.Action
+	for _, evaluation := range due {
+		blocked := left[evaluation.Label].Blocked
+		if len(blocked) == 0 || pluginhost.WholeRepositoryOf(evaluation.Declared) == nil {
+			continue
+		}
+		wholeOnly := func(producer model.Label) bool {
+			given := false
+			for _, bound := range evaluation.Artifacts {
+				if bound.Source.Producer == producer {
+					if !wholly(bound) {
+						return false
+					}
+					given = true
+				}
+			}
+			return given && slices.Contains(evaluation.ArtifactOnly, producer)
+		}
+		if !slices.ContainsFunc(blocked, func(label model.Label) bool { return !wholeOnly(label) }) {
+			stripped := plan.CloneActions([]plan.Action{evaluation})[0]
+			failed := func(label model.Label) bool { return slices.Contains(blocked, label) }
+			stripped.Artifacts = slices.DeleteFunc(stripped.Artifacts, func(bound plan.ArtifactInput) bool { return failed(bound.Source.Producer) })
+			stripped.Needs = slices.DeleteFunc(stripped.Needs, failed)
+			stripped.ArtifactOnly = slices.DeleteFunc(stripped.ArtifactOnly, failed)
+			again = append(again, stripped)
+		}
+	}
+	return again
+}

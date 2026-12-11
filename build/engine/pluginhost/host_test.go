@@ -107,18 +107,11 @@ func TestAnalyzeCrossesTheBoundaryAndTheHostSeesWhatWasRead(t *testing.T) {
 		t.Errorf("the answer breaks the contract: %v", err)
 	}
 	project := got.GetAnalyses()[0].GetProjects()[0]
-	if project.GetName() != "example.com/hello" || len(project.GetActions()) != 6 {
-		t.Errorf("project %q with %d actions, want example.com/hello with 6: the standard library, plain, unoptimized and for the platform it is vetted for apart, the go command asked of it on each worker's platform, and what it is built of, whole, for that platform", project.GetName(), len(project.GetActions()))
+	if project.GetName() != "example.com/hello" || len(project.GetActions()) != 4 {
+		t.Errorf("project %q with %d actions, want example.com/hello with 4: the standard library, plain and unoptimized, and the go command asked of it on each worker's platform; what it is built of, whole, and vetted apart, is evaluated of no go that is not pinned", project.GetName(), len(project.GetActions()))
 	}
-	if len(reads) != 6 || reads[0].Import != "read" || reads[0].Argument != "services/hello/go.mod" || !reads[0].Found || reads[0].Digest == "" {
-		t.Fatalf("reads = %+v, want six, the read of the go.mod first, found, with its digest", reads)
-	}
-	// Whether a workspace is above it, which what it is built of is
-	// listed under, is something the answer depended on too.
-	for i, work := range []string{"services/hello/go.work", "services/go.work", "go.work"} {
-		if reads[3+i].Argument != work || reads[3+i].Found {
-			t.Errorf("reads = %+v, want %s read, not found", reads, work)
-		}
+	if len(reads) != 3 || reads[0].Import != "read" || reads[0].Argument != "services/hello/go.mod" || !reads[0].Found || reads[0].Digest == "" {
+		t.Fatalf("reads = %+v, want three, the read of the go.mod first, found, with its digest: no workspace above it is looked for where no go that lists what it is built of is pinned", reads)
 	}
 	// That a file was not there is something the answer depended on too.
 	if reads[1].Argument != "services/hello/go.sum" || reads[1].Found {
