@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jbadeau <152763+jbadeau@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 11:20:45 +0100
-Subject: [PATCH 4/5] Index recorded actions by a weak key in the Action Cache
+Subject: [PATCH 4/6] Index recorded actions by a weak key in the Action Cache
 
 A client can only reuse the result of an action whose input root
 differs from what it observed if it can find that action. Add

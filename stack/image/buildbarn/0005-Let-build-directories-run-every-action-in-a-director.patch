@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jbadeau <152763+jbadeau@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 11:28:25 +0100
-Subject: [PATCH 5/5] Let build directories run every action in a directory of
+Subject: [PATCH 5/6] Let build directories run every action in a directory of
  a fixed name
 
 Actions whose outputs depend on the absolute path at which they run,

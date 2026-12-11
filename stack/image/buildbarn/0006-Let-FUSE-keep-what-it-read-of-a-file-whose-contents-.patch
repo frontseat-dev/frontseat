@@ -1,0 +1,79 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: jbadeau <152763+jbadeau@users.noreply.github.com>
+Date: Fri, 11 Dec 2026 09:14:51 +0100
+Subject: [PATCH 6/6] Let FUSE keep what it read of a file whose contents
+ cannot change
+
+A file backed by the Content Addressable Storage holds the object its
+digest names for as long as its node exists. Answer FOPEN_KEEP_CACHE
+when one is opened, so that opening the file again no longer drops what
+the kernel holds of it: a tool that opens a file several times (the go
+command reads a source file's imports, then hashes it, then vet reads
+it) is served what was read before from the page cache, for as long as
+the kernel keeps it. Other files, an action's own among them, are
+opened as before.
+---
+ .../virtual/blob_access_cas_file_factory.go        |  2 ++
+ .../virtual/fuse/simple_raw_file_system.go         | 14 +++++++++++++-
+ pkg/filesystem/virtual/node.go                     | 10 ++++++++++
+ 3 files changed, 25 insertions(+), 1 deletion(-)
+
+diff --git a/pkg/filesystem/virtual/blob_access_cas_file_factory.go b/pkg/filesystem/virtual/blob_access_cas_file_factory.go
+index 7455de8..8ea4f30 100644
+--- a/pkg/filesystem/virtual/blob_access_cas_file_factory.go
++++ b/pkg/filesystem/virtual/blob_access_cas_file_factory.go
+@@ -83,6 +83,8 @@ func (f *blobAccessCASFile) virtualApplyCommon(data any) bool {
+ 		p.Digest = f.digest
+ 	case *ApplyGetContainingDigests:
+ 		p.ContainingDigests = f.digest.ToSingletonSet()
++	case *ApplyGetContentsImmutable:
++		p.Immutable = true
+ 	case *ApplyGetBazelOutputServiceStat:
+ 		// Assume that the file uses the same hash algorithm as
+ 		// the provided digest function. Incompatible files are
+diff --git a/pkg/filesystem/virtual/fuse/simple_raw_file_system.go b/pkg/filesystem/virtual/fuse/simple_raw_file_system.go
+index 2711388..7dac32f 100644
+--- a/pkg/filesystem/virtual/fuse/simple_raw_file_system.go
++++ b/pkg/filesystem/virtual/fuse/simple_raw_file_system.go
+@@ -705,7 +705,19 @@ func (rfs *simpleRawFileSystem) Open(cancel <-chan struct{}, input *fuse.OpenIn,
+ 	var options virtual.OpenExistingOptions
+ 	oflagsToOpenExistingOptions(input.Flags, &options)
+ 
+-	return toFUSEStatus(i.VirtualOpenSelf(ctx, shareAccess, &options, 0, &virtual.Attributes{}))
++	if s := toFUSEStatus(i.VirtualOpenSelf(ctx, shareAccess, &options, 0, &virtual.Attributes{})); s != fuse.OK {
++		return s
++	}
++	// A file whose contents are fixed for as long as its node exists
++	// may be read from the kernel's page cache when it is opened again,
++	// instead of the kernel dropping what it read at every open. The
++	// node is evicted, and what was cached of it with it, once the
++	// kernel lets go of it.
++	var immutable virtual.ApplyGetContentsImmutable
++	if i.VirtualApply(&immutable) && immutable.Immutable {
++		out.OpenFlags |= fuse.FOPEN_KEEP_CACHE
++	}
++	return fuse.OK
+ }
+ 
+ func (rfs *simpleRawFileSystem) Read(cancel <-chan struct{}, input *fuse.ReadIn, buf []byte) (fuse.ReadResult, fuse.Status) {
+diff --git a/pkg/filesystem/virtual/node.go b/pkg/filesystem/virtual/node.go
+index c2259df..4544c5d 100644
+--- a/pkg/filesystem/virtual/node.go
++++ b/pkg/filesystem/virtual/node.go
+@@ -94,6 +94,16 @@ type ApplyAppendOutputPathPersistencyDirectoryNode struct {
+ 	Name      path.Component
+ }
+ 
++// ApplyGetContentsImmutable is an operation for VirtualApply that
++// reports whether the contents of a file are fixed for as long as the
++// node exists, as those of a file backed by the Content Addressable
++// Storage are: they are the object its digest names. A file system may
++// then let its clients keep what they read of it across opens.
++type ApplyGetContentsImmutable struct {
++	// Outputs.
++	Immutable bool
++}
++
+ // ApplyOpenReadFrozen is an operation for VirtualApply that opens a
+ // regular file for reading. The file's contents are guaranteed to be
+ // immutable as long as the file is kept open.
