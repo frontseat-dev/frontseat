@@ -60,7 +60,7 @@ type Action struct {
 	// repository needs for that alone: given nothing of them otherwise,
 	// it may run without one that failed, its region left out.
 	WholeOnly []model.Label
-	Artifacts    []ArtifactInput
+	Artifacts []ArtifactInput
 	// GeneratedSources excludes authoritative generated paths from the snapshot.
 	GeneratedSources []GeneratedSource
 	// WorkspaceFiles are files above the project, relative to its

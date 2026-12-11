@@ -28,8 +28,9 @@ pub(super) const EVALUATED: &str = "_evaluated";
 /// What the evaluation asks of each package, a letter that says what it
 /// is and the value, each ended by a NUL, which no path holds, so that
 /// nothing is quoted: P its import path, which begins it (`fmt [fmt.test]`
-/// for a package built again for a test); Q the package whose tests it
-/// is built for; N its name; S where it is the standard library's; !
+/// for a package built again for a test); L where the pattern listed
+/// names it, and not only what it is built with; Q the package whose
+/// tests it is built for; N its name; S where it is the standard library's; !
 /// where the go command could not load it or what it imports; x what
 /// the go command said was wrong with it; its module's path M, version
 /// V, m where it is a main module, G the go version its go.mod says and
@@ -44,7 +45,8 @@ pub(super) const EVALUATED: &str = "_evaluated";
 /// go command lists for, `linux/amd64`, which an evaluation told none
 /// learns of the worker that ran it.
 pub(super) const ASKED: &str = concat!(
-    r#"-f=P{{.ImportPath}}{{"\x00"}}{{if .ForTest}}Q{{.ForTest}}{{"\x00"}}{{end}}"#,
+    r#"-f=P{{.ImportPath}}{{"\x00"}}{{if not .DepOnly}}L{{"\x00"}}{{end}}"#,
+    r#"{{if .ForTest}}Q{{.ForTest}}{{"\x00"}}{{end}}"#,
     r#"N{{.Name}}{{"\x00"}}{{if .Standard}}S{{"\x00"}}{{end}}"#,
     r#"{{if .Incomplete}}!{{"\x00"}}{{end}}{{with .Error}}x{{.Err}}{{"\x00"}}{{end}}"#,
     r#"{{with .Module}}M{{.Path}}{{"\x00"}}{{if .Version}}V{{.Version}}{{"\x00"}}{{end}}"#,
@@ -216,6 +218,9 @@ pub(super) struct Node {
     /// Its import path as the listing writes it, with the tests it is
     /// built again for after it (`p [p.test]`).
     pub(super) id: String,
+    /// Whether the pattern listed names it (`./...`), and not only what
+    /// it is built with.
+    pub(super) listed: bool,
     /// The package whose tests it is built for, where it is.
     pub(super) for_test: String,
     pub(super) name: String,
@@ -266,6 +271,24 @@ pub(super) struct Graph {
     pub(super) platform: String,
 }
 
+impl Graph {
+    /// Whether a package of the listing is the test main of another's
+    /// tests: a program the go command names for the package it tests,
+    /// of which it lists a package built for those tests.
+    pub(super) fn testmain(&self, node: &Node) -> bool {
+        // Its one file is the go command's own, beneath its cache, where
+        // a package's are named in its directory.
+        node.name == "main"
+            && node.for_test.is_empty()
+            && node.go_files.len() == 1
+            && node.go_files[0].starts_with('/')
+            && node
+                .path()
+                .strip_suffix(".test")
+                .is_some_and(|tested| self.nodes.iter().any(|other| other.for_test == tested))
+    }
+}
+
 /// Reads what the evaluation printed (`ASKED`).
 pub(super) fn read(manifest: &str, name: &str, content: &[u8]) -> Result<Graph, Error> {
     let mut graph = Graph::default();
@@ -295,6 +318,7 @@ pub(super) fn read(manifest: &str, name: &str, content: &[u8]) -> Result<Graph, 
         };
         let module = || unread(manifest, name, "it says of a module before naming it");
         match what {
+            'L' => node.listed = true,
             'Q' => node.for_test = value,
             'N' => node.name = value,
             'S' => node.standard = true,
@@ -432,18 +456,7 @@ impl Admitted {
     /// tests: a program the go command names for the package it tests,
     /// of which it lists a package built for those tests.
     pub(super) fn testmain(&self, node: &Node) -> bool {
-        // Its one file is the go command's own, beneath its cache, where
-        // a package's are named in its directory.
-        node.name == "main"
-            && node.for_test.is_empty()
-            && node.go_files.len() == 1
-            && node.go_files[0].starts_with('/')
-            && node.path().strip_suffix(".test").is_some_and(|tested| {
-                self.graph
-                    .nodes
-                    .iter()
-                    .any(|other| other.for_test == tested)
-            })
+        self.graph.testmain(node)
     }
 
     /// Whether a package of the listing is one of the module's own.

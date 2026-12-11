@@ -137,21 +137,22 @@ pub(super) fn told(path: &str, content: String) -> File {
     }
 }
 
+/// A platform's link mode, what it adds to every compile, its C linker,
+/// and its architecture's level, by the variable that says it (`built_as`).
+type BuiltAs = (
+    &'static str,
+    &'static [&'static str],
+    &'static str,
+    (&'static str, &'static str),
+);
+
 /// What a platform is built as, by the go command's rules for it: the
 /// mode it links in, what that adds to every compile, the C linker it
 /// names, and the level of its architecture it says it was built for
 /// (`src/cmd/go/internal/work/init.go`, `buildModeInit`; `src/internal/platform`,
 /// `DefaultPIE`; `src/cmd/go/internal/cfg`, `GetArchEnv`). None of a
 /// platform not written here.
-fn built_as(
-    os: &str,
-    arch: &str,
-) -> Option<(
-    &'static str,
-    &'static [&'static str],
-    &'static str,
-    (&'static str, &'static str),
-)> {
+fn built_as(os: &str, arch: &str) -> Option<BuiltAs> {
     let level = match arch {
         "amd64" => ("GOAMD64", "v1"),
         "arm64" => ("GOARM64", "v8.0"),
@@ -351,7 +352,10 @@ pub(super) fn plan(
     let mut builds = Vec::new();
     let mut lang = String::new();
     let mut version = String::new();
-    let mut wanted: Vec<(String, &[(String, String)], bool, bool)> = vec![(
+    // Each graph a module's programs are linked from: its name, the
+    // programs, whether unoptimized, and whether for the worker.
+    type Wanted<'a> = (String, &'a [(String, String)], bool, bool);
+    let mut wanted: Vec<Wanted> = vec![(
         crate::graph::of_the_worker(),
         asked.programs,
         unoptimized,

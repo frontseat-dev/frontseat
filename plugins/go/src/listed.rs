@@ -245,6 +245,70 @@ fn written<'a>(manifest: &str, name: &str, content: &'a [u8]) -> Result<Vec<Writ
     Ok(packages)
 }
 
+/// The module's own packages, as its own evaluation would print them
+/// (`ASKED`), of what it is built of, whole (`crate::graph`): those the
+/// listing's pattern names, of the module itself and not another of a
+/// workspace beneath it, but the test mains it lists of their tests;
+/// and, by the directory of each, the files its tests embed, as the go
+/// command resolved them for the test packages it builds (its own built
+/// again with its tests, which embeds what it embeds beside them, and
+/// its external tests').
+fn of_graph<'a>(
+    graph: &'a crate::graph::Graph,
+    module: &str,
+) -> (Vec<Written<'a>>, Vec<(&'a str, Vec<&'a str>)>) {
+    let mut printed = Vec::new();
+    let mut embedded = Vec::new();
+    let ours = |node: &crate::graph::Node| {
+        node.module
+            .as_ref()
+            .is_some_and(|of| of.main && of.path == module)
+    };
+    for node in graph
+        .nodes
+        .iter()
+        .filter(|node| node.listed && node.for_test.is_empty() && ours(node))
+        // Nor the test main the go command lists for a package's tests.
+        .filter(|node| !graph.testmain(node))
+    {
+        let path = node.path();
+        let external = format!("{path}_test");
+        let variants: Vec<&crate::graph::Node> = graph
+            .nodes
+            .iter()
+            .filter(|each| each.for_test == path && ours(each))
+            .collect();
+        let with_tests = variants.iter().find(|each| each.path() == path);
+        let external = variants.iter().find(|each| each.path() == external);
+        let mut tests: Vec<&str> = Vec::new();
+        let mut embeds: Vec<&str> = Vec::new();
+        if let Some(variant) = with_tests {
+            let own = |file: &&String| !node.go_files.contains(file);
+            tests.extend(variant.go_files.iter().filter(own).map(String::as_str));
+            let own = |file: &&String| !node.embed_files.contains(file);
+            embeds.extend(variant.embed_files.iter().filter(own).map(String::as_str));
+        }
+        if let Some(variant) = external {
+            tests.extend(variant.go_files.iter().map(String::as_str));
+            embeds.extend(variant.embed_files.iter().map(String::as_str));
+        }
+        if !embeds.is_empty() {
+            embedded.push((node.dir.as_str(), embeds));
+        }
+        printed.push(Written {
+            dir: &node.dir,
+            name: &node.name,
+            import_path: if node.go_files.is_empty() { "" } else { path },
+            embeds: node.embed_files.iter().map(String::as_str).collect(),
+            tests,
+            // What its tests embed is said above: no further evaluation
+            // asks it.
+            test_patterns: Vec::new(),
+        });
+    }
+    (printed, embedded)
+}
+
 /// Reads what a module's evaluations left: those for each platform it
 /// was evaluated for, and, where a package's tests embed files on a
 /// worker's platform, the further evaluation of what they embed there,
@@ -252,6 +316,7 @@ fn written<'a>(manifest: &str, name: &str, content: &'a [u8]) -> Result<Vec<Writ
 pub(super) fn read(
     repo: &Repository,
     root: &str,
+    module: &str,
     evaluations: &[Evaluation],
     tags: &[String],
 ) -> Result<Listed, Error> {
@@ -267,23 +332,49 @@ pub(super) fn read(
     let mut complete = true;
     for evaluation in evaluations
         .iter()
-        .filter(|evaluation| evaluation.root == root)
+        .filter(|evaluation| evaluation.root == root && evaluation.path.is_empty())
     {
-        // A platform's own evaluation, `evaluate/<os>-<arch>`, and not
-        // a further one of what tests embed.
-        let Some((os, arch)) = evaluation
+        let piece = evaluation
             .action
             .strip_prefix(frontseat_plugin::kinds::EVALUATE)
-            .and_then(|piece| piece.strip_prefix('/'))
-            .filter(|platform| !platform.contains('/'))
-            .and_then(|platform| platform.split_once('-'))
-        else {
+            .and_then(|piece| piece.strip_prefix('/'));
+        // A platform's own evaluation, `evaluate/<os>-<arch>`, and not
+        // a further one of what tests embed; or, where the module has
+        // none for a platform, what it is built of there, whole
+        // (`crate::graph`), which says all its own does and what its
+        // tests embed beside.
+        let own = piece.filter(|platform| !platform.contains('/'));
+        let whole = piece
+            .and_then(|piece| piece.strip_prefix("graph/"))
+            .filter(|platform| !platform.contains('/'));
+        let Some((os, arch)) = own.or(whole).and_then(|platform| platform.split_once('-')) else {
             continue;
+        };
+        let graph;
+        let printed = match whole {
+            None => written(&manifest, &evaluation.action, &evaluation.content)?,
+            // A graph of a platform the module has its own evaluation
+            // for says nothing more of it.
+            Some(_) if left(&self::evaluation(os, arch)).is_some() => continue,
+            Some(_) => {
+                graph = crate::graph::read(&manifest, &evaluation.action, &evaluation.content)?;
+                let (printed, embedded) = of_graph(&graph, module);
+                // What tests embed is read of a worker's platform, as
+                // the further evaluation asks it there.
+                let embedded = embedded
+                    .into_iter()
+                    .filter(|_| WORKERS.contains(&(os, arch)));
+                for (dir, files) in embedded {
+                    let directory = within(repo, root, &manifest, dir, &evaluation.action)?;
+                    test_embeds.extend(files.iter().map(|file| join(&directory, file)));
+                }
+                printed
+            }
         };
         // What the module's packages are, from what its evaluation
         // printed.
         let mut packages = Vec::new();
-        for each in written(&manifest, &evaluation.action, &evaluation.content)? {
+        for each in printed {
             let directory = within(repo, root, &manifest, each.dir, &evaluation.action)?;
             let file = |name: &&str| join(&directory, name);
             // Named as the go command names the program it builds of
