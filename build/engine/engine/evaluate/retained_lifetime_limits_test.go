@@ -14,13 +14,13 @@ import (
 )
 
 func TestRetainedLifetimeUsageCountsAliasesAndExpiredPinnedValues(t *testing.T) {
-	a := &answer{response: []byte("same")}
-	b := &answer{response: []byte("same")}
-	c := &answer{response: []byte("pinned")}
-	request := []byte("rq")
+	a := &answer{response: keptWire{own: []byte("same")}}
+	b := &answer{response: keptWire{own: []byte("same")}}
+	c := &answer{response: keptWire{own: []byte("pinned")}}
+	request := keptWire{own: []byte("rq")}
 	p := &retainedEngine{answers: &Answers{}, trace: &retainedTrace{queries: []retainedQuery{
 		{request: request, value: a}, {request: request, value: c},
-		{request: []byte("req"), value: c}, {},
+		{request: keptWire{own: []byte("req")}, value: c}, {},
 	}}}
 	p.answers.kept = map[string]*answer{"a": a, "alias": a, "b": b}
 	p.answers.repositories = map[string]*saying{"first": {}, "second": {}}
@@ -45,7 +45,7 @@ func TestRetainedLifetimeUsageCountsAliasesAndExpiredPinnedValues(t *testing.T) 
 	p.retention = RetentionLimits{Records: 4, WireBytes: 16}
 	p.enforceRetention()
 	assertEvaluationDropped(t, p)
-	if p.evictions != 1 || string(a.response) != "same" || string(b.response) != "same" || string(c.response) != "pinned" || string(request) != "rq" {
+	if p.evictions != 1 || string(a.response.own) != "same" || string(b.response.own) != "same" || string(c.response.own) != "pinned" || string(request.own) != "rq" {
 		t.Fatal("release failed or mutated externally held wire values")
 	}
 }
