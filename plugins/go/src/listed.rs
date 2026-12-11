@@ -245,27 +245,23 @@ fn written<'a>(manifest: &str, name: &str, content: &'a [u8]) -> Result<Vec<Writ
     Ok(packages)
 }
 
-/// A module's own packages as `of_graph` reads them, and what their
-/// tests embed, by the directory of each.
-type OfGraph<'a> = (Vec<Written<'a>>, Vec<(&'a str, Vec<&'a str>)>);
-
 /// The module's own packages, as its own evaluation would print them
 /// (`ASKED`), of what it is built of, whole (`crate::graph`): those the
 /// listing's pattern names, of the module itself and not another of a
-/// workspace beneath it, but the test mains it lists of their tests;
-/// and, by the directory of each, the files its tests embed, as the go
-/// command resolved them. None where the graph names none of the
-/// module's packages (a workspace that does not use the module lists
-/// none of it, nor does a module of no package, which its own
-/// evaluation says), or lists one of no module.
-fn of_graph<'a>(graph: &'a crate::graph::Graph, module: &str) -> Option<OfGraph<'a>> {
-    let mut printed = Vec::new();
-    let mut embedded = Vec::new();
+/// workspace beneath it, but the test mains it lists of their tests.
+/// None where the graph names none of the module's packages (a
+/// workspace that does not use the module lists none of it, nor does a
+/// module of no package, which its own evaluation says), lists one of
+/// no module, or one of the module embeds files or its tests do: the
+/// graph keeps the go command's cache beneath the module, where a
+/// pattern may match it, which the module's own evaluation does not.
+fn of_graph<'a>(graph: &'a crate::graph::Graph, module: &str) -> Option<Vec<Written<'a>>> {
     let ours = |node: &crate::graph::Node| {
         node.module
             .as_ref()
             .is_some_and(|of| of.main && of.path == module)
     };
+    let mut printed = Vec::new();
     for node in graph
         .nodes
         .iter()
@@ -273,43 +269,34 @@ fn of_graph<'a>(graph: &'a crate::graph::Graph, module: &str) -> Option<OfGraph<
         // Nor the test main the go command lists for a package's tests.
         .filter(|node| !graph.testmain(node))
     {
+        if !node.embed_patterns.is_empty() || node.test_embeds {
+            return None;
+        }
         let path = node.path();
         let external = format!("{path}_test");
+        let variant = |id: &str| {
+            graph
+                .nodes
+                .iter()
+                .find(|each| each.for_test == path && each.path() == id && ours(each))
+        };
         // Its test files: those of it built again with its tests, which
         // are its own and then its tests' (`load.TestPackagesFor`), and
         // those of its external tests.
         let mut tests: Vec<&str> = Vec::new();
-        for variant in graph
-            .nodes
-            .iter()
-            .filter(|each| each.for_test == path && ours(each))
-        {
-            if variant.path() == path {
-                let own = |file: &&String| !node.go_files.contains(file);
-                tests.extend(variant.go_files.iter().filter(own).map(String::as_str));
-            }
+        if let Some(with_tests) = variant(path) {
+            let own = |file: &&String| !node.go_files.contains(file);
+            tests.extend(with_tests.go_files.iter().filter(own).map(String::as_str));
         }
-        for variant in graph
-            .nodes
-            .iter()
-            .filter(|each| each.for_test == path && ours(each))
-        {
-            if variant.path() == external {
-                tests.extend(variant.go_files.iter().map(String::as_str));
-            }
-        }
-        if !node.test_embed_files.is_empty() {
-            let files = node.test_embed_files.iter().map(String::as_str).collect();
-            embedded.push((node.dir.as_str(), files));
+        if let Some(external) = variant(&external) {
+            tests.extend(external.go_files.iter().map(String::as_str));
         }
         printed.push(Written {
             dir: &node.dir,
             name: &node.name,
             import_path: if node.go_files.is_empty() { "" } else { path },
-            embeds: node.embed_files.iter().map(String::as_str).collect(),
+            embeds: Vec::new(),
             tests,
-            // What its tests embed is said above: no further evaluation
-            // asks it.
             test_patterns: Vec::new(),
         });
     }
@@ -321,7 +308,7 @@ fn of_graph<'a>(graph: &'a crate::graph::Graph, module: &str) -> Option<OfGraph<
         .nodes
         .iter()
         .any(|node| node.listed && !node.standard && node.module.is_none());
-    (!printed.is_empty() && !unaccounted).then_some((printed, embedded))
+    (!printed.is_empty() && !unaccounted).then_some(printed)
 }
 
 /// Reads what a module's evaluations left: those for each platform it
@@ -372,26 +359,16 @@ pub(super) fn read(
             // for says nothing more of it.
             Some(_) if left(&self::evaluation(os, arch)).is_some() => continue,
             Some(_) => {
-                // Where the graph cannot be read, or names none of the
-                // module's packages, the module's own evaluation of the
+                // Where the graph cannot say the module's packages
+                // (`of_graph`), the module's own evaluation of the
                 // platform says them, and is asked.
                 let read = crate::graph::read(&manifest, &evaluation.action, &evaluation.content);
                 graph = read.ok();
-                let Some((printed, embedded)) = graph.as_ref().and_then(|g| of_graph(g, module))
-                else {
+                let Some(printed) = graph.as_ref().and_then(|g| of_graph(g, module)) else {
                     further.push(self::evaluate(os, arch, tags));
                     complete = false;
                     continue;
                 };
-                // What tests embed is read of a worker's platform, as
-                // the further evaluation asks it there.
-                let embedded = embedded
-                    .into_iter()
-                    .filter(|_| WORKERS.contains(&(os, arch)));
-                for (dir, files) in embedded {
-                    let directory = within(repo, root, &manifest, dir, &evaluation.action)?;
-                    test_embeds.extend(files.iter().map(|file| join(&directory, file)));
-                }
                 printed
             }
         };
