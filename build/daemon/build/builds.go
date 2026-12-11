@@ -422,9 +422,18 @@ func (bs *builds) list() []*build {
 	return out
 }
 
+// sentWithin is how long a build's end waits for what it exported to be
+// sent (telemetry.Signals.Flush): past it, the build ends, and what it
+// exported is sent after. What is sent is what has ended: a build that
+// is cancelled may end while a download it began goes on for whoever
+// else waits for it (download.Fetcher), and that download's spans are
+// sent once it ends, after the build's end.
+const sentWithin = time.Second
+
 // execute is a build, from evaluation to its last event. Its span has
-// ended before its last event is out, so that whoever saw the build end
-// finds the whole trace.
+// ended, and what it exported has been sent within sentWithin, before
+// its last event is out, so that whoever saw the build end finds the
+// whole trace.
 func (bs *builds) execute(ctx context.Context, r *build) {
 	ctx, span := telemetry.Pipeline(ctx, "build", r.state.GetId())
 	started := time.Now()
@@ -454,6 +463,7 @@ func (bs *builds) execute(ctx context.Context, r *build) {
 	telemetry.PipelineDuration(ctx, "build", time.Since(started), result, errorType)
 	telemetry.Message(ctx, severity, "build finished", result)
 	span.End()
+	bs.telemetry.Flush(sentWithin)
 	r.finish(bs.clock(), code, failure, cancelled)
 	bs.prune()
 }

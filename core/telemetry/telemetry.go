@@ -32,11 +32,13 @@ type Signals struct {
 	duration  cicdconv.PipelineRunDuration
 	logger    log.Logger
 	transport *clientTransport
+	flushes   flushes
 }
 
 // New uses the supplied providers. Nil providers disable their signal.
 func New(traces trace.TracerProvider, metrics metric.MeterProvider, logs log.LoggerProvider) (*Signals, error) {
 	s := &Signals{Traces: traces, Metrics: metrics, Logs: logs}
+	s.flushes.sending, s.flushes.abandon = context.WithCancel(context.Background())
 	if metrics != nil {
 		var err error
 		s.duration, err = cicdconv.NewPipelineRunDuration(metrics.Meter(scope, metric.WithSchemaURL(semconv.SchemaURL)))

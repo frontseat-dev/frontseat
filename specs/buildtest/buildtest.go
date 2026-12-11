@@ -20,7 +20,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	connect "connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
@@ -62,8 +61,9 @@ var (
 )
 
 // Observe has every daemon t starts from now on export its traces,
-// metrics and logs over OTLP/gRPC to endpoint (http://host:port), every
-// 50 ms, and no daemon of another test: a test that observes its builds
+// metrics and logs over OTLP/gRPC to endpoint (http://host:port), as
+// often as the SDK does unless told otherwise, as telemetry.Setup's
+// providers do, and no daemon of another test: a test that observes its builds
 // runs beside the others, where the variables of OpenTelemetry's SDK
 // would tell every daemon of the process. What the daemons hold is
 // exported when the test ends, before endpoint is let go of, where t
@@ -84,19 +84,19 @@ func Observe(t testing.TB, endpoint string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const every = 50 * time.Millisecond
-	tp := sdktrace.NewTracerProvider(sdktrace.WithBatcher(traces, sdktrace.WithBatchTimeout(every)))
-	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(sdkmetric.NewPeriodicReader(metrics, sdkmetric.WithInterval(every))))
-	lp := sdklog.NewLoggerProvider(sdklog.WithProcessor(sdklog.NewBatchProcessor(logs, sdklog.WithExportInterval(every))))
+	tp := sdktrace.NewTracerProvider(sdktrace.WithBatcher(traces))
+	mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(sdkmetric.NewPeriodicReader(metrics)))
+	lp := sdklog.NewLoggerProvider(sdklog.WithProcessor(sdklog.NewBatchProcessor(logs)))
+	signals, err := telemetry.New(tp, mp, lp)
 	t.Cleanup(func() {
 		observed.Delete(t.Name())
 		if err := telemetry.Ended(func(ctx context.Context) error {
+			signals.Flushed(ctx)
 			return errors.Join(tp.Shutdown(ctx), mp.Shutdown(ctx), lp.Shutdown(ctx))
 		}); err != nil {
 			t.Error(err)
 		}
 	})
-	signals, err := telemetry.New(tp, mp, lp)
 	if err != nil {
 		t.Fatal(err)
 	}

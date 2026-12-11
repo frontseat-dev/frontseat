@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc"
@@ -40,12 +41,12 @@ func Ended(stop func(context.Context) error) error {
 // The returned shutdown function must be called even when setup fails partway.
 func Setup(ctx context.Context, service string) (*Signals, func(context.Context) error, error) {
 	var stops []func(context.Context) error
+	var signals *Signals
 	stop := func(ctx context.Context) error {
-		var errs []error
-		for _, f := range stops {
-			errs = append(errs, f(ctx))
-		}
-		return errors.Join(errs...)
+		// What a Flush still sends has ended before the providers are
+		// shut.
+		signals.Flushed(ctx)
+		return together(ctx, stops)
 	}
 	if strings.EqualFold(os.Getenv("OTEL_SDK_DISABLED"), "true") {
 		return nil, stop, nil
@@ -111,7 +112,26 @@ func Setup(ctx context.Context, service string) (*Signals, func(context.Context)
 		stops = append(stops, p.Shutdown)
 	}
 	s, err := New(tp, mp, lp)
-	return s, stop, err
+	if err != nil {
+		return nil, stop, err
+	}
+	signals = s
+	return s, stop, nil
+}
+
+// together shuts each provider down at once, each with the whole of the
+// time ctx gives: one after another, a provider whose collector does
+// not answer would spend it all, and the SDK's providers given a context
+// that has ended say they are shut down and leave their exporters
+// running.
+func together(ctx context.Context, stops []func(context.Context) error) error {
+	errs := make([]error, len(stops))
+	var all sync.WaitGroup
+	for i, stop := range stops {
+		all.Go(func() { errs[i] = stop(ctx) })
+	}
+	all.Wait()
+	return errors.Join(errs...)
 }
 
 // protocol selects an exporter, leaving its configuration to that exporter.
