@@ -316,9 +316,18 @@ func wholeGenerated(out *Evaluation) error {
 			continue
 		}
 		for _, claim := range out.Generated {
-			if claim.Repository != evaluation.Repository || slices.ContainsFunc(evaluation.Artifacts, func(bound plan.ArtifactInput) bool {
-				return bound.Source.Producer == claim.Producer && bound.Source.Directory == claim.Directory
-			}) {
+			if claim.Repository != evaluation.Repository {
+				continue
+			}
+			// Where it is bound already at the region itself, by an input
+			// set that accepts generated source, that binding may select
+			// part of it alone: the whole of it takes its place. One that
+			// places it elsewhere (handed into another directory) stays.
+			at := path.Clean(claim.Directory)
+			whole := slices.ContainsFunc(evaluation.Artifacts, func(bound plan.ArtifactInput) bool {
+				return bound.Source.Producer == claim.Producer && bound.Source.Directory == claim.Directory && wholly(bound) && path.Join(evaluation.ProjectRoot, bound.Into, bound.Within) == at
+			})
+			if whole {
 				continue
 			}
 			if byLabel == nil {
@@ -332,7 +341,10 @@ func wholeGenerated(out *Evaluation) error {
 			if err != nil {
 				return err
 			}
-			evaluation.Artifacts = append(evaluation.Artifacts, plan.ArtifactInput{Source: claim, Into: filepath.ToSlash(into), Within: path.Clean(claim.Directory), Patterns: []string{"**"}, Generated: []pattern.Selection{{{"**"}}}})
+			evaluation.Artifacts = slices.DeleteFunc(evaluation.Artifacts, func(bound plan.ArtifactInput) bool {
+				return bound.Source.Producer == claim.Producer && bound.Source.Directory == claim.Directory && path.Join(evaluation.ProjectRoot, bound.Into, bound.Within) == at
+			})
+			evaluation.Artifacts = append(evaluation.Artifacts, plan.ArtifactInput{Source: claim, Into: filepath.ToSlash(into), Within: at, Patterns: []string{"**"}, Generated: []pattern.Selection{{{"**"}}}})
 			if !slices.Contains(evaluation.Needs, claim.Producer) {
 				evaluation.Needs = append(evaluation.Needs, claim.Producer)
 				evaluation.ArtifactOnly = append(evaluation.ArtifactOnly, claim.Producer)
@@ -340,4 +352,10 @@ func wholeGenerated(out *Evaluation) error {
 		}
 	}
 	return nil
+}
+
+// wholly is whether a binding is the one wholeGenerated makes: every
+// file of the region, at its place from the repository's root.
+func wholly(bound plan.ArtifactInput) bool {
+	return slices.Equal(bound.Patterns, []string{"**"}) && len(bound.Generated) == 1 && len(bound.Generated[0]) == 1 && slices.Equal(bound.Generated[0][0], []string{"**"})
 }
