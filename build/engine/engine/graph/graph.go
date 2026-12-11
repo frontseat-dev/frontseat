@@ -176,30 +176,50 @@ func (g *Graph) Handed(project Project) []Handover {
 	return out
 }
 
-// Owner returns the entity that owns what is at a path of the workspace:
+// Owners are the entities of a workspace by their directories, to say
+// which owns what is at a path: made once and asked for many paths
+// (Owning).
+type Owners struct {
+	// at is each directory an entity is in, cleaned, with the first
+	// entity there.
+	at map[string]record.Located
+}
+
+// Owning indexes entities by their directories.
+func Owning(entities []record.Located) Owners {
+	at := make(map[string]record.Located, len(entities))
+	for _, entity := range entities {
+		root := path.Clean(entity.Path())
+		if _, taken := at[root]; !taken {
+			at[root] = entity
+		}
+	}
+	return Owners{at: at}
+}
+
+// Of returns the entity that owns what is at a path of the workspace:
 // the one whose directory it is in, the deepest where one entity's
-// directory is in another's.
-func Owner(entities []record.Located, at string) (record.Located, bool) {
+// directory is in another's, and the first of the entities where two
+// are in one directory.
+func (o Owners) Of(at string) (record.Located, bool) {
 	at = path.Clean(at)
 	if !filepath.IsLocal(filepath.FromSlash(at)) {
 		return record.Located{}, false
 	}
-	var owner record.Located
-	found := false
-	depth := -1
-	for _, entity := range entities {
-		root := path.Clean(entity.Path())
-		if root != "." && at != root && !strings.HasPrefix(at, root+"/") {
-			continue
+	for {
+		if owner, found := o.at[at]; found {
+			return owner, true
 		}
-		length := len(root)
-		if root == "." {
-			length = 0
+		if at == "." {
+			return record.Located{}, false
 		}
-		if !found || length > depth {
-			owner, found = entity, true
-			depth = length
-		}
+		at = path.Dir(at)
 	}
-	return owner, found
+}
+
+// Owner returns the entity that owns what is at a path of the workspace,
+// as Owners.Of does, for one path: where many are asked of the same
+// entities, index them once (Owning).
+func Owner(entities []record.Located, at string) (record.Located, bool) {
+	return Owning(entities).Of(at)
 }

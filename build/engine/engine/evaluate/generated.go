@@ -139,9 +139,10 @@ func checkGenerationDiscovery(ctx context.Context, src Source, out Evaluation) e
 // be its own Component's to give: a directory of a Component nested in
 // it is that Component's.
 func consented(out Evaluation, said map[string][]config.Generated) error {
+	owners := graph.Owning(out.Entities)
 	for _, repository := range slices.Sorted(maps.Keys(said)) {
 		for _, consent := range said[repository] {
-			owner, found := graph.Owner(out.Entities, path.Join(repository, consent.Directory))
+			owner, found := owners.Of(path.Join(repository, consent.Directory))
 			if !found || owner.Repository != repository || owner.Ref != consent.Entity {
 				whose := "no Component's"
 				if found {
@@ -154,8 +155,8 @@ func consented(out Evaluation, said map[string][]config.Generated) error {
 	for _, claim := range out.Generated {
 		at := path.Join(claim.Repository, claim.Directory)
 		help := "Generate beneath the project, or have the Component that owns the directory say in its catalog file that the producer's Component generates it: spec.frontseat.generated: [{directory: <relative to that file>, by: component:<name>}]."
-		owner, owned := graph.Owner(out.Entities, at)
-		producer, produced := graph.Owner(out.Entities, path.Join(claim.Repository, claim.ProjectRoot))
+		owner, owned := owners.Of(at)
+		producer, produced := owners.Of(path.Join(claim.Repository, claim.ProjectRoot))
 		// No Component beneath the claim but its owner's: a claim over
 		// a nested Component's directory would hide and rewrite its files
 		// on its owner's word alone.

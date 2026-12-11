@@ -30,6 +30,9 @@ import (
 // but what planning fakes answer, so it is its description alone.
 const evaluating = "evaluating"
 
+// planningAsked is held while a fake planning answers a Plan.
+var planningAsked sync.Mutex
+
 // planning answers each plugin's analysis with the projects of its name
 // at the root it was asked about, its Plan with what plan says of the
 // request, keeping each Plan request, and its Arrange with no file.
@@ -51,6 +54,10 @@ func (p planning) askObserved(ctx context.Context, plugin *pluginhost.Plugin, vi
 	case "Arrange":
 		// What a project is handed its tool is told of by nothing more.
 	case "Plan":
+		// Plans are asked several at once; these fakes, and what each
+		// test answers by, are asked one at a time.
+		planningAsked.Lock()
+		defer planningAsked.Unlock()
 		asked := request.(*pluginv1.PlanRequest)
 		*p.asked = append(*p.asked, asked)
 		answer := p.plan(asked)

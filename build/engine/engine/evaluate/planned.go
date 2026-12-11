@@ -224,35 +224,46 @@ type covers struct {
 	shard      string
 }
 
-// covering are the evaluations that cover a project, as of e, sorted by
-// their labels: those its plugin declared of it, and those of other
-// projects of its plugin that say they cover it, Analyze's, those Plans
-// declare now and those Plans declared that ran.
-func (p *planner) covering(ref model.ProjectRef, e *Evaluation) []covers {
-	var out []covers
+// covering are the evaluations that cover each project, as of e, each
+// project's sorted by their labels: those its plugin declared of it, and
+// those of other projects of its plugin that say they cover it,
+// Analyze's, those Plans declare now and those Plans declared that ran.
+// They are found once for every project, and hold the evaluations as e
+// holds them now.
+func (p *planner) covering(e *Evaluation) func(model.ProjectRef) []covers {
 	candidates := e.Evaluations
-	for label, had := range p.furtherRan {
-		if !slices.ContainsFunc(e.Evaluations, func(a plan.Action) bool { return a.Label == label }) {
-			candidates = append(slices.Clip(candidates), had)
+	if len(p.furtherRan) > 0 {
+		declared := make(map[model.Label]bool, len(e.Evaluations))
+		for _, evaluation := range e.Evaluations {
+			declared[evaluation.Label] = true
 		}
-	}
-	for _, evaluation := range candidates {
-		if evaluation.Repository != ref.Repository || evaluation.Label.Plugin != ref.Plugin {
-			continue
-		}
-		at := covers{evaluation: evaluation}
-		if root := model.NewProjectRef(evaluation.Repository, evaluation.ProjectRoot, ref.Plugin).Root; root != ref.Root {
-			if !slices.ContainsFunc(evaluation.Declared.GetEvaluate().GetCovers(), func(c *pluginv1.Coverage) bool { return c.GetRoot() == ref.Root }) {
-				continue
+		for label, had := range p.furtherRan {
+			if !declared[label] {
+				candidates = append(slices.Clip(candidates), had)
 			}
-			at.shard = ref.Root
 		}
-		out = append(out, at)
 	}
-	slices.SortFunc(out, func(a, b covers) int {
-		return strings.Compare(a.evaluation.Label.String(), b.evaluation.Label.String())
-	})
-	return out
+	by := map[model.ProjectRef][]covers{}
+	for _, evaluation := range candidates {
+		own := model.NewProjectRef(evaluation.Repository, evaluation.ProjectRoot, evaluation.Label.Plugin)
+		by[own] = append(by[own], covers{evaluation: evaluation})
+		// A project it says it covers, other than its own, by the root
+		// as it is written there; each once.
+		var shards []string
+		for _, cover := range evaluation.Declared.GetEvaluate().GetCovers() {
+			if root := cover.GetRoot(); root != own.Root && !slices.Contains(shards, root) {
+				shards = append(shards, root)
+				ref := model.ProjectRef{Repository: evaluation.Repository, Root: root, Plugin: evaluation.Label.Plugin}
+				by[ref] = append(by[ref], covers{evaluation: evaluation, shard: root})
+			}
+		}
+	}
+	for _, each := range by {
+		slices.SortFunc(each, func(a, b covers) int {
+			return strings.Compare(a.evaluation.Label.String(), b.evaluation.Label.String())
+		})
+	}
+	return func(ref model.ProjectRef) []covers { return by[ref] }
 }
 
 // run plans every project an evaluation covers, round by round: each
@@ -274,12 +285,15 @@ func (p *planner) run(ctx context.Context) error {
 			return err
 		}
 		var due []plan.Action
+		dueAlready := map[model.Label]bool{}
+		covering := p.covering(fresh)
 		for _, ref := range p.st.order {
 			if p.failed[ref] != "" {
 				continue
 			}
-			for _, each := range p.covering(ref, fresh) {
-				if p.due(each.evaluation) && !slices.ContainsFunc(due, func(a plan.Action) bool { return a.Label == each.evaluation.Label }) {
+			for _, each := range covering(ref) {
+				if !dueAlready[each.evaluation.Label] && p.due(each.evaluation) {
+					dueAlready[each.evaluation.Label] = true
 					due = append(due, each.evaluation)
 				}
 			}
@@ -405,24 +419,49 @@ func (p *planner) encoded(declared *pluginv1.Action) []byte {
 // is not planned provides and requires nothing: only its Plan says.
 func (p *planner) fresh() (*Evaluation, error) {
 	e := p.st.analyzed.copied()
-	planned := map[string]bool{}
+	// Each project planned so far is taken out where analysis found it,
+	// with what analysis declared of it, and admitted again as its Plan
+	// says, in the planner's order: what is left of analysis keeps its
+	// order, and what each Plan says follows it, as if each were taken
+	// out and admitted in turn. What a Plan admits is of its own project
+	// alone (CheckPlan), so no project's taking out reaches another's.
+	at := make(map[model.ProjectRef]int, len(e.Projects))
+	for i := len(e.Projects) - 1; i >= 0; i-- {
+		at[e.Projects[i].Ref()] = i
+	}
+	var replanned []model.ProjectRef
+	bases := map[model.ProjectRef]graph.Project{}
 	for _, ref := range p.st.order {
-		answered := p.plans[ref]
-		if answered == nil {
+		i, found := at[ref]
+		if p.plans[ref] == nil || !found {
 			continue
 		}
-		at := slices.IndexFunc(e.Projects, func(project graph.Project) bool { return project.Ref() == ref })
-		if at < 0 {
-			continue
-		}
-		base := e.Projects[at]
+		base := e.Projects[i]
 		base.Provides, base.Requires = nil, nil
-		e.Projects = slices.Delete(e.Projects, at, at+1)
+		bases[ref] = base
+		replanned = append(replanned, ref)
+	}
+	if len(replanned) > 0 {
+		out := 0
+		for i, project := range e.Projects {
+			if _, taken := bases[project.Ref()]; taken && at[project.Ref()] == i {
+				continue
+			}
+			e.Projects[out] = project
+			out++
+		}
+		clear(e.Projects[out:])
+		e.Projects = e.Projects[:out]
 		of := func(action plan.Action) bool {
-			return !action.IsShared() && action.Repository == ref.Repository && action.Label.Plugin == ref.Plugin && model.NewProjectRef(action.Repository, action.ProjectRoot, ref.Plugin).Root == ref.Root
+			_, taken := bases[model.NewProjectRef(action.Repository, action.ProjectRoot, action.Label.Plugin)]
+			return taken && !action.IsShared()
 		}
 		e.Actions = slices.DeleteFunc(e.Actions, of)
 		e.Evaluations = slices.DeleteFunc(e.Evaluations, of)
+	}
+	planned := map[string]bool{}
+	for _, ref := range replanned {
+		answered, base := p.plans[ref], bases[ref]
 		// What the project generates is admitted again with it, as
 		// Analyze said it (CheckPlan): the claims analysis admitted go
 		// first, so that the workspace claims each once.
@@ -459,8 +498,9 @@ func (p *planner) fresh() (*Evaluation, error) {
 	for repository := range planned {
 		leftOut(repository, &e, p.st.wholes[repository])
 	}
+	covering := p.covering(&e)
 	for i := range e.Projects {
-		if ref := e.Projects[i].Ref(); p.plans[ref] == nil && len(p.covering(ref, &e)) > 0 {
+		if ref := e.Projects[i].Ref(); p.plans[ref] == nil && len(covering(ref)) > 0 {
 			e.Projects[i].Provides, e.Projects[i].Requires = nil, nil
 		}
 	}
@@ -472,14 +512,28 @@ func (p *planner) fresh() (*Evaluation, error) {
 
 // plan asks Plan of each project whose evaluations have all run
 // where what they left is not what its Plan was last asked with, and
-// says whether it asked any.
+// says whether it asked any. The projects are asked several at once, and
+// what each answered is taken in their order, so that the first mistake
+// in that order is the one said.
 func (p *planner) plan(ctx context.Context, fresh *Evaluation) (bool, error) {
-	asked := false
+	type asking struct {
+		ref      model.ProjectRef
+		covering []covers
+		request  *pluginv1.PlanRequest
+		encoded  []byte
+		touched  map[string]bool
+		answer   *pluginv1.PlanResponse
+		again    bool
+		reads    []pluginhost.Read
+		err      error
+	}
+	var asks []*asking
+	coverage := p.covering(fresh)
 	for _, ref := range p.st.order {
 		if p.failed[ref] != "" {
 			continue
 		}
-		covering := p.covering(ref, fresh)
+		covering := coverage(ref)
 		if len(covering) == 0 || slices.ContainsFunc(covering, func(c covers) bool { return p.due(c.evaluation) }) {
 			continue
 		}
@@ -489,27 +543,44 @@ func (p *planner) plan(ctx context.Context, fresh *Evaluation) (bool, error) {
 				p.failed[ref] = err.Error()
 				continue
 			}
-			return false, err
+			// What was asked before it is said first, as it would have
+			// been had each been asked in turn.
+			asks = append(asks, &asking{ref: ref, err: err})
+			break
 		}
 		if before := p.plans[ref]; before != nil && bytes.Equal(before.request, encoded) {
 			continue
 		}
-		answer, err := p.ask(ctx, ref, request, encoded)
+		asks = append(asks, &asking{ref: ref, covering: covering, request: request, encoded: encoded, touched: touched})
+	}
+	_ = each(len(asks), func(i int) error {
+		a := asks[i]
+		if a.err == nil {
+			a.answer, a.again, a.reads, a.err = p.ask(ctx, a.ref, a.request, a.encoded)
+		}
+		return nil
+	})
+	asked := false
+	for _, a := range asks {
+		if a.err != nil {
+			return false, a.err
+		}
+		// Counted as Analyze's answers are: a run of a program or a
+		// release says the plugins it asked to plan as a build does.
+		p.out.count(a.again)
+		p.reads[a.ref] = &askedPlan{request: a.request, key: a.encoded, answer: a.answer, reads: a.reads}
+		found := p.st.projects[a.ref]
+		merged, err := pluginhost.CheckPlan(a.ref.Plugin, found.project, a.answer)
 		if err != nil {
 			return false, err
 		}
-		found := p.st.projects[ref]
-		merged, err := pluginhost.CheckPlan(ref.Plugin, found.project, answer)
-		if err != nil {
+		if err := p.declaredFurther(a.ref, a.covering, a.answer); err != nil {
 			return false, err
 		}
-		if err := p.declaredFurther(ref, covering, answer); err != nil {
+		if err := p.handsFiles(ctx, a.ref, merged); err != nil {
 			return false, err
 		}
-		if err := p.handsFiles(ctx, ref, merged); err != nil {
-			return false, err
-		}
-		p.plans[ref] = &planAnswer{request: encoded, answer: answer, merged: merged, touched: touched}
+		p.plans[a.ref] = &planAnswer{request: a.encoded, answer: a.answer, merged: merged, touched: a.touched}
 		asked = true
 	}
 	return asked, nil
@@ -606,28 +677,24 @@ func reportKey(request *pluginv1.ReportRequest) proto.Message {
 	return keyed
 }
 
-// ask asks a project's plugin to plan it.
-func (p *planner) ask(ctx context.Context, ref model.ProjectRef, request *pluginv1.PlanRequest, key []byte) (*pluginv1.PlanResponse, error) {
+// ask asks a project's plugin to plan it, and says whether the answer
+// was one given before, and what the plugin read to give it. It is
+// asked of several projects at once, and changes nothing of the planner.
+func (p *planner) ask(ctx context.Context, ref model.ProjectRef, request *pluginv1.PlanRequest, key []byte) (*pluginv1.PlanResponse, bool, []pluginhost.Read, error) {
 	plugin := pluginhost.Named(p.st.plugins, ref.Plugin)
 	if plugin == nil {
-		return nil, fmt.Errorf("plugin %s, which found %s, is not loaded", ref.Plugin, ref)
+		return nil, false, nil, fmt.Errorf("plugin %s, which found %s, is not loaded", ref.Plugin, ref)
 	}
 	view := repositoryView{source: p.src, repository: ref.Repository}
 	answer := &pluginv1.PlanResponse{}
 	again, reads, err := p.answers.askObserved(keyed(ctx, request, key), plugin, view, "Plan", request, answer)
-	if err == nil {
-		// Counted as Analyze's answers are: a run of a program or a
-		// release says the plugins it asked to plan as a build does.
-		p.out.count(again)
-	}
 	switch {
 	case errors.Is(err, pluginhost.ErrUnsupported):
-		return nil, &model.Mistake{Repository: ref.Repository, Message: fmt.Sprintf("plugin %s declares an evaluation of %s and serves no Plan: the project cannot be planned", ref.Plugin, ref)}
+		return nil, false, nil, &model.Mistake{Repository: ref.Repository, Message: fmt.Sprintf("plugin %s declares an evaluation of %s and serves no Plan: the project cannot be planned", ref.Plugin, ref)}
 	case err != nil:
-		return nil, mistaken(ref.Repository, err)
+		return nil, false, nil, mistaken(ref.Repository, err)
 	}
-	p.reads[ref] = &askedPlan{request: request, key: key, answer: answer, reads: reads}
-	return answer, nil
+	return answer, again, reads, nil
 }
 
 // handsFiles holds the files a Plan says its project hands over

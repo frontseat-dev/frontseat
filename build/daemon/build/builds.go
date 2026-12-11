@@ -320,13 +320,14 @@ type versions struct {
 // marks so, and no more: what they read is answered as any action's is.
 func versioned(actions []plan.Action, entities []record.Located, of *versions) []plan.Action {
 	out := actions
+	owners := graph.Owning(entities)
 	for i, action := range actions {
 		versioned, packages := action.Declared.GetVersioned(), action.IsPackage()
 		if !versioned && !packages {
 			continue
 		}
 		version, moves := pluginhost.Development, false
-		if owner, owned := graph.Owner(entities, action.Label.Path); owned && of != nil {
+		if owner, owned := owners.Of(action.Label.Path); owned && of != nil {
 			var planned pluginhost.Version
 			if planned, moves = of.units[owner.Ref.String()]; moves {
 				version = planned
@@ -647,8 +648,8 @@ type build struct {
 	// running is what a build made for a run brings its program to;
 	// nil, the build is made for none.
 	running *delivery
-	// entities are the entities that own what the build makes.
-	entities []record.Located
+	// owners are the entities that own what the build makes.
+	owners graph.Owners
 
 	mu      sync.Mutex
 	state   *buildv1.Build
@@ -684,7 +685,7 @@ type build struct {
 func (r *build) owned(entities []record.Located) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.entities = entities
+	r.owners = graph.Owning(entities)
 }
 
 // artifact is what a package left, where it sits in the workspace, and
@@ -713,7 +714,7 @@ func (r *build) packaged(action plan.Action, left map[string]exec.Held) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	owner := ""
-	if owned, is := graph.Owner(r.entities, action.Label.Path); is {
+	if owned, is := r.owners.Of(action.Label.Path); is {
 		owner = owned.Ref.String()
 	}
 	for at, held := range left {
@@ -748,7 +749,7 @@ func (r *build) shipped() map[string][]artifact {
 func (r *build) owner(at string) *typev1.EntityRef {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	owner, owned := graph.Owner(r.entities, at)
+	owner, owned := r.owners.Of(at)
 	if !owned {
 		return nil
 	}
@@ -943,7 +944,7 @@ func (r *build) planned(actions, asked []plan.Action) {
 	for _, a := range actions {
 		label := a.Label.String()
 		action := &buildv1.BuildEvent_PlannedAction{Label: label, Name: a.Name()}
-		if owner, owned := graph.Owner(r.entities, a.Label.Path); owned && !a.IsShared() {
+		if owner, owned := r.owners.Of(a.Label.Path); owned && !a.IsShared() {
 			action.Entity = entity.Proto(owner.Ref)
 		}
 		for _, need := range a.Needs {

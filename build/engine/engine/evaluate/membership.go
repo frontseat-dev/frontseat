@@ -55,25 +55,25 @@ func (e Evaluation) checkMember(ref entity.Ref) error {
 	return nil
 }
 
-func (e Evaluation) checkOwner(at string) error {
-	if owner, found := graph.Owner(e.Entities, at); found {
+func (e Evaluation) checkOwner(owners graph.Owners, at string) error {
+	if owner, found := owners.Of(at); found {
 		return e.checkMember(owner.Ref)
 	}
 	return nil
 }
 
-func (e Evaluation) checkActionMembership(action plan.Action) error {
-	if err := e.checkOwner(action.Label.Path); err != nil {
+func (e Evaluation) checkActionMembership(owners graph.Owners, action plan.Action) error {
+	if err := e.checkOwner(owners, action.Label.Path); err != nil {
 		return err
 	}
 	for _, files := range action.Handed {
-		if err := e.checkOwner(path.Join(files.Repository, files.Root)); err != nil {
+		if err := e.checkOwner(owners, path.Join(files.Repository, files.Root)); err != nil {
 			return err
 		}
 	}
 	if action.Beside != nil {
 		for _, name := range slices.Sorted(maps.Keys(action.Beside.Programs)) {
-			if err := e.checkActionMembership(action.Beside.Programs[name]); err != nil {
+			if err := e.checkActionMembership(owners, action.Beside.Programs[name]); err != nil {
 				return err
 			}
 		}

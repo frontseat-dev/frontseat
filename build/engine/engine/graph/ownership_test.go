@@ -23,3 +23,30 @@ func TestRepositoryRootOwnershipIncludesChildrenAndYieldsToNestedOwners(t *testi
 		}
 	}
 }
+
+// Of two entities in one directory the first owns it, in either order,
+// and an index of the entities says what each path's owner is as asked
+// one path at a time: the deepest directory a path is in, of any
+// repository, and none outside every one.
+func TestOfTwoEntitiesInOneDirectoryTheFirstOwnsIt(t *testing.T) {
+	first := record.Located{Ref: entity.New("component", "", "first"), Repository: "r", Root: "a"}
+	second := record.Located{Ref: entity.New("component", "", "second"), Repository: "r", Root: "a/"}
+	deeper := record.Located{Ref: entity.New("component", "", "deeper"), Repository: "r", Root: "a/b"}
+	other := record.Located{Ref: entity.New("component", "", "other"), Repository: "s"}
+	for _, entities := range [][]record.Located{{first, second, deeper, other}, {second, deeper, first, other}} {
+		owners := Owning(entities)
+		for at, want := range map[string]record.Located{"r/a": entities[0], "r/a/c": entities[0], "r/a/b": deeper, "r/a/b/c/d": deeper, "r/a/bc": entities[0], "s": other, "s/x/y": other} {
+			if got, found := owners.Of(at); !found || got != want {
+				t.Errorf("Of(%q) = %v,%v; want %v", at, got, found, want)
+			}
+			if got, found := Owner(entities, at); !found || got != want {
+				t.Errorf("Owner(%q) = %v,%v; want %v", at, got, found, want)
+			}
+		}
+		for _, at := range []string{"r", "r/b", "t", ".", "../r/a", "/r/a"} {
+			if owner, found := owners.Of(at); found {
+				t.Errorf("Of(%q) = %v, which owns nothing there", at, owner)
+			}
+		}
+	}
+}

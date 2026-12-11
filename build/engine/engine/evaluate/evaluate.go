@@ -728,23 +728,47 @@ func kept(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers
 		}
 		held.resolved = append(held.resolved, resolved)
 	}
+	// What a plugin's catalog interests select of a repository is listed
+	// once, when a file of its out of step is first read again as
+	// rewritten, and serves every other: a rewrite changes what a file
+	// holds and not what is listed.
+	type listedBy struct{ repository, plugin string }
+	matched := map[listedBy]func() (map[string][]string, error){}
+	var outOfStep []int
 	for n, held := range files {
 		if !held.outOfStep {
 			continue
 		}
+		outOfStep = append(outOfStep, n)
+		key := listedBy{held.descriptor.Repository, held.descriptor.Plugin}
+		plugin := byName[held.descriptor.Plugin]
+		if _, listed := matched[key]; listed || plugin == nil {
+			continue
+		}
+		view := repositoryView{source: src, repository: held.descriptor.Repository}
+		matched[key] = sync.OnceValues(func() (map[string][]string, error) {
+			listing, err := view.Glob(ctx, "", plugin.Description.GetCatalogInterests())
+			return pluginhost.ByDirectory(listing), err
+		})
+	}
+	// Each file is reconciled on its own, several at once; the first
+	// mistake, in the files' order, is the one said.
+	err := each(len(outOfStep), func(i int) error {
+		n := outOfStep[i]
+		held := files[n]
 		at := manifest{held.descriptor.Repository, held.descriptor.Manifest}
 		plugin := byName[held.descriptor.Plugin]
 		if plugin == nil {
-			return nil, at.mistake("the plugin %s that found its entities is not loaded", held.descriptor.Plugin)
+			return at.mistake("the plugin %s that found its entities is not loaded", held.descriptor.Plugin)
 		}
 		request := &pluginv1.ReconcileRequest{Context: held.descriptor.Context, Root: held.descriptor.Root, Entities: held.resolved}
 		response := new(pluginv1.ReconcileResponse)
 		view := repositoryView{source: src, repository: held.descriptor.Repository}
 		if _, err := answers.ask(ctx, plugin, view, "Reconcile", request, response); err != nil {
-			return nil, mistaken(held.descriptor.Repository, err)
+			return mistaken(held.descriptor.Repository, err)
 		}
 		if err := pluginhost.CheckReconciliation(held.descriptor.Plugin, request, response); err != nil {
-			return nil, at.mistake("%v", err)
+			return at.mistake("%v", err)
 		}
 		fixed := held.raw
 		for _, edit := range response.GetEdits() {
@@ -753,29 +777,34 @@ func kept(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers
 			}
 			var err error
 			if fixed, err = yamlnode.SetStrings(fixed, int(edit.GetDocument()), edit.GetKeys(), edit.GetValues()); err != nil {
-				return nil, at.mistake("%v", err)
+				return at.mistake("%v", err)
 			}
 		}
 		if bytes.Equal(fixed, held.raw) {
-			return nil, at.mistake("the plugin %s proposes no change, though the file does not say what the source says", held.descriptor.Plugin)
+			return at.mistake("the plugin %s proposes no change, though the file does not say what the source says", held.descriptor.Plugin)
 		}
 		// The plugin's own reading of what it proposed must say what the
 		// source says: the graph and the rewrite agree, or neither is used.
 		again := new(pluginv1.CatalogResponse)
 		overlay := repositoryView{source: overlaid{Source: src, repository: held.descriptor.Repository, path: held.descriptor.Manifest, content: fixed}, repository: held.descriptor.Repository}
-		files, err := overlay.Glob(ctx, "", plugin.Description.GetCatalogInterests())
+		listing, err := matched[listedBy{held.descriptor.Repository, held.descriptor.Plugin}]()
 		if err != nil {
-			return nil, err
+			return err
 		}
-		if _, err := answers.ask(ctx, plugin, overlay, "Catalog", &pluginv1.CatalogRequest{Root: held.descriptor.Root, Matched: pluginhost.ByDirectory(files)[held.descriptor.Root]}, again); err != nil {
-			return nil, mistaken(held.descriptor.Repository, err)
+		listed := listing[held.descriptor.Root]
+		if _, err := answers.ask(ctx, plugin, overlay, "Catalog", &pluginv1.CatalogRequest{Root: held.descriptor.Root, Matched: listed}, again); err != nil {
+			return mistaken(held.descriptor.Repository, err)
 		}
 		for _, resolved := range held.resolved {
 			if err := agrees(again, resolved); err != nil {
-				return nil, at.mistake("the plugin %s's rewrite does not say what the source says: %v", held.descriptor.Plugin, err)
+				return at.mistake("the plugin %s's rewrite does not say what the source says: %v", held.descriptor.Plugin, err)
 			}
 		}
 		actions[n].InStep.Fixed = fixed
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	// A file that describes no entity that says what it depends on is
 	// held to nothing.
@@ -1250,17 +1279,29 @@ func discover(ctx context.Context, view repositoryView, plugin *pluginhost.Plugi
 		return err
 	}
 	matched := pluginhost.ByDirectory(files)
-	for _, root := range directories(files) {
-		req := &pluginv1.CatalogRequest{Root: root, Matched: matched[root]}
-		response := new(pluginv1.CatalogResponse)
-		reused, reads, err := answers.askObserved(ctx, plugin, view, "Catalog", req, response)
-		if err != nil {
-			return mistaken(view.repository, err)
+	// The plugin is asked about each directory on its own, several at
+	// once, and what it found is taken in the order the directories come
+	// in, as analyze takes what it is answered.
+	roots := directories(files)
+	responses := make([]*pluginv1.CatalogResponse, len(roots))
+	reused := make([]bool, len(roots))
+	observed := make([][]pluginhost.Read, len(roots))
+	failed := make([]error, len(roots))
+	_ = each(len(roots), func(i int) error {
+		responses[i] = new(pluginv1.CatalogResponse)
+		reused[i], observed[i], failed[i] = answers.askObserved(ctx, plugin, view, "Catalog", &pluginv1.CatalogRequest{Root: roots[i], Matched: matched[roots[i]]}, responses[i])
+		return nil
+	})
+	for i, root := range roots {
+		// Each answer is taken in turn, so that a root's failure is said
+		// before any after it, whatever that failure is.
+		if failed[i] != nil {
+			return mistaken(view.repository, failed[i])
 		}
-		out.count(reused)
+		response := responses[i]
+		out.count(reused[i])
 		name := plugin.Description.GetName()
-		observed := observedGeneration{repository: view.repository, plugin: name, reads: reads, matched: req.Matched}
-		out.producerReads = append(out.producerReads, observed)
+		out.producerReads = append(out.producerReads, observedGeneration{repository: view.repository, plugin: name, reads: observed[i], matched: matched[root]})
 		if err := pluginhost.CheckCatalog(name, root, response); err != nil {
 			return err
 		}
