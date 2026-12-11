@@ -70,12 +70,17 @@ func ResultFiles(action *pluginv1.Action) []string {
 }
 
 // ResultSources are the places an action's tool says what its plugin
-// reads: its evaluation's result, its test's report and each report of
-// what it exports, in that order.
+// reads: its evaluation's result and its directory (Evaluate.directory),
+// its test's report and each report of what it exports, in that order.
 func ResultSources(action *pluginv1.Action) []*pluginv1.ResultSource {
 	var out []*pluginv1.ResultSource
 	if result := action.GetEvaluate().GetResult(); result != nil {
 		out = append(out, result)
+	}
+	// What its tool fills for its Plan beside the result is cleared,
+	// asked of the grid and guarded as a result's file is.
+	if directory := action.GetEvaluate().GetDirectory(); directory != "" {
+		out = append(out, &pluginv1.ResultSource{Source: &pluginv1.ResultSource_File{File: directory}})
 	}
 	if report := action.GetTest().GetReport().GetSource(); report != nil {
 		out = append(out, report)
@@ -294,4 +299,31 @@ func ExportAt(action *pluginv1.Action, place string) *pluginv1.Export {
 // may report nothing of, which hands nothing.
 func Reported(action *pluginv1.Action, output string) bool {
 	return ExportAt(action, output).GetReported() != nil
+}
+
+// checkEvaluationDirectory holds the directory an evaluation's tool
+// fills for its Plan (Evaluate.directory): a plain directory beneath its
+// project, not in its home, and neither where its result or an output
+// is, nor beneath or above either.
+func checkEvaluationDirectory(what string, action *pluginv1.Action) error {
+	directory := action.GetEvaluate().GetDirectory()
+	if directory == "" {
+		return nil
+	}
+	if strings.HasPrefix(directory, "~/") || strings.HasSuffix(directory, "/") || !plainOutput(directory) {
+		return fmt.Errorf("%s fills %q for its Plan, which is not a plain directory beneath the project", what, directory)
+	}
+	clash := func(at string) bool {
+		at = strings.TrimSuffix(at, "/")
+		return at == directory || strings.HasPrefix(at, directory+"/") || strings.HasPrefix(directory, at+"/")
+	}
+	if file := action.GetEvaluate().GetResult().GetFile(); file != "" && clash(file) {
+		return fmt.Errorf("%s fills %q for its Plan, where its result %q is", what, directory, file)
+	}
+	for _, output := range action.GetOutputs() {
+		if clash(output.GetPath()) {
+			return fmt.Errorf("%s fills %q for its Plan, where it leaves %q", what, directory, output.GetPath())
+		}
+	}
+	return nil
 }

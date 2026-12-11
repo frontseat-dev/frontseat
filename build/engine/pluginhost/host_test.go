@@ -224,7 +224,7 @@ func TestAModuleWithALockFetchesEachModuleTheLockHoldsOnItsOwn(t *testing.T) {
 			t.Errorf("%s reads %v of the project, want nothing", w.name, fetch.GetInputs())
 		}
 		told := map[string]string{}
-		for _, file := range fetch.GetSharedFetch().GetFiles() {
+		for _, file := range fetch.GetFiles() {
 			told[file.GetPath()] = string(file.GetContent())
 		}
 		if told["go.sum"] != w.sum || told["go.mod"] != "module fetch.invalid\n\ngo 1.21\n" || len(told) != 2 {

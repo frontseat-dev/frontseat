@@ -46,7 +46,7 @@ func TestNeedingASharedFetchDependsOnNoEntity(t *testing.T) {
 // it; two that declare it differently are refused, and both are named.
 func TestASharedFetchIsTakenOnceAndOnlyAlike(t *testing.T) {
 	declared := func(sum string) *pluginv1.Action {
-		return &pluginv1.Action{Name: "fetch/example.com/dep@v1.0.0", Kind: &pluginv1.Action_SharedFetch{SharedFetch: &pluginv1.SharedFetch{Files: []*pluginv1.File{{Path: "go.sum", Content: []byte(sum)}}}}}
+		return &pluginv1.Action{Name: "fetch/example.com/dep@v1.0.0", Files: []*pluginv1.File{{Path: "go.sum", Content: []byte(sum)}}, Kind: &pluginv1.Action_SharedFetch{SharedFetch: &pluginv1.SharedFetch{}}}
 	}
 	var out Evaluation
 	for _, root := range []string{"tool", "tool/kit"} {
@@ -68,7 +68,7 @@ func TestASharedFetchIsTakenOnceAndOnlyAlike(t *testing.T) {
 func TestASharedFetchIsGivenNoFileWhereThePinsAre(t *testing.T) {
 	for _, at := range []string{"mise.toml", "./mise.lock", "mise.toml.d/go.sum"} {
 		var out Evaluation
-		err := out.share("lab", "go", "tool", &pluginv1.Action{Name: "fetch/a.com/x@v1.0.0", Kind: &pluginv1.Action_SharedFetch{SharedFetch: &pluginv1.SharedFetch{Files: []*pluginv1.File{{Path: at}}}}})
+		err := out.share("lab", "go", "tool", &pluginv1.Action{Name: "fetch/a.com/x@v1.0.0", Files: []*pluginv1.File{{Path: at}}, Kind: &pluginv1.Action_SharedFetch{SharedFetch: &pluginv1.SharedFetch{}}})
 		if beside := at == "mise.toml.d/go.sum"; beside != (err == nil) {
 			t.Errorf("a file at %s: %v", at, err)
 		}

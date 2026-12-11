@@ -198,7 +198,7 @@ func TestADownloadingFetchIsGivenWhatWasFetchedAndUnpacksItOffline(t *testing.T)
 	sum := strings.Repeat("8f", 32)
 	action := plan.Action{
 		Declared: &pluginv1.Action{
-			Name: "fetch/itoa@1.0.18", Kind: &pluginv1.Action_SharedFetch{SharedFetch: &pluginv1.SharedFetch{Files: []*pluginv1.File{{Path: "~/.cargo/vendor/itoa-1.0.18/.cargo-checksum.json", Content: []byte("{}")}}, Downloads: []*pluginv1.Download{{Url: "https://static.crates.io/crates/itoa/1.0.18/download", Sha256: sum, Into: "~/.cargo/vendor/"}}}}, Outputs: []*pluginv1.Output{{Path: "~/.cargo/vendor/itoa-1.0.18/"}},
+			Name: "fetch/itoa@1.0.18", Files: []*pluginv1.File{{Path: "~/.cargo/vendor/itoa-1.0.18/.cargo-checksum.json", Content: []byte("{}")}}, Kind: &pluginv1.Action_SharedFetch{SharedFetch: &pluginv1.SharedFetch{Downloads: []*pluginv1.Download{{Url: "https://static.crates.io/crates/itoa/1.0.18/download", Sha256: sum, Into: "~/.cargo/vendor/"}}}}, Outputs: []*pluginv1.Output{{Path: "~/.cargo/vendor/itoa-1.0.18/"}},
 		},
 	}
 	service, staged := fetching(t, snapshot, action)
@@ -293,7 +293,7 @@ func TestAFetchOfWhatItsLockHoldsWholeLeavesItsFilesAndReachesNothing(t *testing
 	const within = "~/.cache/dev.chainguard.go-apk/https%3A%2F%2Fpackages.wolfi.dev%2F/os/wolfi-signing.rsa.pub/"
 	action := plan.Action{
 		Declared: &pluginv1.Action{
-			Name: "fetch/packages.wolfi.dev/os/wolfi-signing.rsa.pub", Kind: &pluginv1.Action_SharedFetch{SharedFetch: &pluginv1.SharedFetch{Files: []*pluginv1.File{{Path: within + "locked.etag", Content: []byte("key")}}}}, Outputs: []*pluginv1.Output{{Path: within}},
+			Name: "fetch/packages.wolfi.dev/os/wolfi-signing.rsa.pub", Files: []*pluginv1.File{{Path: within + "locked.etag", Content: []byte("key")}}, Kind: &pluginv1.Action_SharedFetch{SharedFetch: &pluginv1.SharedFetch{}}, Outputs: []*pluginv1.Output{{Path: within}},
 		},
 	}
 	provisioner := installed()
