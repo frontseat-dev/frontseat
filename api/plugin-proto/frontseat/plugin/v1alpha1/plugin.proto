@@ -1329,7 +1329,7 @@ message Input {
 // where that producer can be built before anything is planned
 // (Evaluate), as an input set that accepts generated source is given
 // one: a Go module's listing sees a package another module's generator
-// writes; a region whose producer cannot stays left out. Nothing of the repository's version control is given: a
+// writes; a region whose producer cannot, or fails, stays left out. Nothing of the repository's version control is given: a
 // tool that reads its version from it is given none, and is told the
 // version where its command names it (Action.versioned). An action is
 // kept only by what its tool reads of it, but a test given services,

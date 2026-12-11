@@ -21,7 +21,7 @@ or host imports of its own.
 
 | Function | Signature | What it does |
 |---|---|---|
-| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 37. |
+| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 38. |
 | `frontseat_alloc` | `(size: i32) -> i32` | Returns the address of `size` bytes the host may write to. |
 | `frontseat_free` | `(ptr: i32, size: i32)` | Gives back what `frontseat_alloc` returned. |
 | `frontseat_call` | `(ptr: i32, size: i32) -> i64` | Takes a serialized `Call`, returns a serialized `Reply`. |
@@ -369,8 +369,9 @@ action reads, encoded as `Input` messages with an explicit `kind`:
   are included; requirements with no workspace provider remain external.
 - `repository`: the whole of the action's repository, but what actions leave
   and generated regions; an evaluation is given each generated region as its
-  producer left it, where the producer is built before anything is planned,
-  and the rest left out. Any action that reaches no network may be given it;
+  producer left it, where the producer is built before anything is planned
+  (ABI 38), and the rest left out, as is a region whose producer failed. A
+  Plan lists the repository as its Analyze did, without generated regions. Any action that reaches no network may be given it;
   a fetch, a shared fetch and a shared build are not.
 - `export`: an export of an action of this plugin's project, by the action's
   name and the export's (`ExportRef`): what the export holds, at its paths.

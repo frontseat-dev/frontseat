@@ -83,15 +83,13 @@ const LISTED: &str = concat!(
 
 /// What the go command is told, as `go env` says each, in `LISTED`'s
 /// order, as the actions built apart take it: nothing in GOFLAGS, the
-/// default level of each architecture, which a program's build
-/// information says (a go before 1.23, which knows no GOARM64 and says
-/// none, says it otherwise, and keeps today's actions), no experiment,
-/// no FIPS module; and the go command's own version, which the compiler
-/// is told.
+/// default level of each architecture (none, for another than the one
+/// listed for), no experiment, no FIPS module; and the go command's own
+/// version, which the compiler is told.
 const TOLD: [(&str, &[&str]); 5] = [
     ("GOFLAGS", &[""]),
     ("GOAMD64", &["", "v1"]),
-    ("GOARM64", &["v8.0"]),
+    ("GOARM64", &["", "v8.0"]),
     ("GOEXPERIMENT", &[""]),
     ("GOFIPS140", &["", "off"]),
 ];
@@ -143,9 +141,10 @@ pub(super) fn workspace_of(repo: &Repository, root: &str) -> Result<Option<Strin
 /// workspace its repository has (`workspace_of`), where it has one: the go
 /// command's listing of every package of the module and its tests and of
 /// every package they are built with, run where the module is, under the
-/// workspace its repository has, given the whole repository, what its
-/// own listing reads (which takes what is generated into it) and what
-/// each fetch left. It reaches nothing, and is told so, as every action
+/// workspace its repository has, given the whole repository where there
+/// is one (and only then: what is given the whole repository is asked
+/// again whenever any file of it changes), what its own listing reads
+/// (which takes what is generated into it) and what each fetch left. It reaches nothing, and is told so, as every action
 /// of the module is; it keeps no module index in the build cache, which
 /// would say where the module is and when its files were written.
 pub(super) fn evaluate(
@@ -194,7 +193,8 @@ pub(super) fn evaluate(
         .tool("go")
         .evaluate(ResultSource::stdout())
         .plan_directory(EVALUATED, ["**/*-d"])
-        .inputs([Input::whole_repository(), Input::set("listed")])
+        .inputs(workspace.map(|_| Input::whole_repository()))
+        .inputs([Input::set("listed")])
         .inputs(fetched.iter().map(Input::output)))
 }
 
@@ -554,6 +554,12 @@ fn admitting(
     let Some(version) = told.next().filter(|v| v.starts_with("go")).cloned() else {
         return Err(Fallback::of("told", "GOVERSION"));
     };
+    // A go before 1.23 knows no GOARM64, and a program's build
+    // information, which what is linked apart writes as the go command
+    // of 1.23 and on does (`crate::link`), says none of it there.
+    if numbers(version.trim_start_matches("go")) < vec![1, 23] {
+        return Err(Fallback::of("go-version", version));
+    }
     if let Some(file) = graph.debugged.first() {
         return Err(Fallback::of("godebug", file.clone()));
     }

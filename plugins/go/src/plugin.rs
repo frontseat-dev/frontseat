@@ -228,8 +228,10 @@ impl Plugin for GoPlugin {
             .filter_map(|platform| platform.split_once('/'))
             .collect();
         // And for the platform its packages are vetted apart for, which
-        // a layer of a module admitted to it reads (`crate::vet`).
-        if !shipped.contains(&crate::graph::APART) {
+        // a layer of a module admitted to it reads (`crate::vet`): where
+        // the go it pins lists what admits it.
+        let listable = crate::graph::listable(repo, root);
+        if listable && !shipped.contains(&crate::graph::APART) {
             shipped.push(crate::graph::APART);
         }
         actions.extend(crate::actions::standard_library(
@@ -255,13 +257,17 @@ impl Plugin for GoPlugin {
         // And for each other platform it ships for, and the worker's,
         // which its programs are built apart for (`crate::link`).
         // Those are built apart only where its repository has a
-        // workspace (`crate::link`), which is read once.
-        let workspace = crate::graph::workspace_of(repo, root)?;
+        // workspace (`crate::link`), which is read once, where any is
+        // evaluated.
+        let workspace = match listable {
+            true => crate::graph::workspace_of(repo, root)?,
+            false => None,
+        };
         let mut graphs: Vec<Option<(&str, &str)>> = Vec::new();
-        if crate::graph::listable(repo, root) {
+        if listable {
             graphs.push(Some(crate::graph::APART));
         }
-        if workspace.is_some() && !graphs.is_empty() {
+        if workspace.is_some() && listable {
             graphs.push(None);
             for platform in shipped.iter().filter(|p| **p != crate::graph::APART) {
                 graphs.push(Some(*platform));

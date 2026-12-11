@@ -42,6 +42,9 @@ type Evaluated struct {
 	Shards map[string]Evaluated
 	// Touched are the files of the repository the worker saw it read.
 	Touched []string
+	// Blocked are the actions it needs that did not pass, where it did
+	// not run for want of them.
+	Blocked []model.Label
 	// Files are what its tool left beneath its directory
 	// (Evaluate.directory) for its own project's Plan, sorted by path.
 	Files []EvaluatedFile
@@ -323,6 +326,14 @@ func (p *planner) run(ctx context.Context) error {
 				*p.universe = fresh.Actions
 			}
 			left := p.evaluate(ctx, due)
+			// One that did not run for want of a producer of what is
+			// generated, given it whole for the whole repository alone,
+			// runs again without it, as if it could not be built.
+			if again := withoutFailedProducers(due, left); len(again) > 0 {
+				for label, evaluated := range p.evaluate(ctx, again) {
+					left[label] = evaluated
+				}
+			}
 			for _, evaluation := range due {
 				p.ran[evaluation.Label] = &ran{declared: p.encoded(evaluation.Declared), sources: pattern.CloneGroups(evaluation.Sources), left: left[evaluation.Label]}
 				if !slices.ContainsFunc(p.st.analyzed.Evaluations, func(a plan.Action) bool { return a.Label == evaluation.Label }) {
