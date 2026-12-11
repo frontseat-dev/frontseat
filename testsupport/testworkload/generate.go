@@ -6,7 +6,6 @@ package testworkload
 import (
 	"fmt"
 	"os"
-	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -74,10 +73,10 @@ func write(file, content string) error {
 }
 
 // Frontseat writes a repository frontseat builds: each module is an
-// entity whose catalog file gives it its three actions. The repository
-// is named as the workspace will name it, since an action names what
-// it reads of another module's action by its whole label.
-func Frontseat(dir string, shape Shape, repository string) error {
+// entity whose catalog file gives it its three actions. An action names
+// what it reads of another module's action from the repository's root,
+// whatever the workspace names the repository.
+func Frontseat(dir string, shape Shape) error {
 	if err := write(filepath.Join(dir, "frontseat.yaml"), "plugins: {}\n"); err != nil {
 		return err
 	}
@@ -85,7 +84,7 @@ func Frontseat(dir string, shape Shape, repository string) error {
 		read, reads := strings.Join(Sources, " "), ""
 		if first >= 0 {
 			read += " ../" + Module(first) + "/compile.out"
-			reads = ", \"//" + path.Join(repository, Module(first)) + ":compile.out\""
+			reads = ", \"//" + Module(first) + ":compile.out\""
 		}
 		var catalog strings.Builder
 		fmt.Fprintf(&catalog, "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata:\n  name: %s\nspec:\n  type: library\n  lifecycle: production\n  owner: compare\n  frontseat:\n    actions:\n", Module(i))

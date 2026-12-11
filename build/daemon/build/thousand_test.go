@@ -255,7 +255,7 @@ func TestBudgetOfAThousandModulesOneFileChanged(t *testing.T) {
 // thousand entities whose catalog files give each its three actions.
 func BenchmarkAThousandEntitiesUnchanged(b *testing.B) {
 	workspace := b.TempDir()
-	if err := testworkload.Frontseat(workspace, testworkload.Shape{Modules: 1000, Group: 10, Salt: "budget"}, ""); err != nil {
+	if err := testworkload.Frontseat(workspace, testworkload.Shape{Modules: 1000, Group: 10, Salt: "budget"}); err != nil {
 		b.Fatal(err)
 	}
 	c, recorder := daemonOver(b, workspace)
