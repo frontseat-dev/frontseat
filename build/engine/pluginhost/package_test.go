@@ -12,6 +12,7 @@ import (
 // That a package is no test, check or fetch as well is said by the
 // contract itself: an action is of one kind.
 func TestAPackageLeavesFilesItIsSureToLeave(t *testing.T) {
+	t.Parallel()
 	packaged := func(change func(*pluginv1.Action)) *pluginv1.Action {
 		action := &pluginv1.Action{Name: "package/linux-amd64", Kind: &pluginv1.Action_Package{Package: &pluginv1.Package{}}, Command: &pluginv1.Command{Arguments: []string{"tool"}}, Outputs: []*pluginv1.Output{{Path: "_package/greet-linux-amd64"}}}
 		change(action)
@@ -43,6 +44,7 @@ func TestAPackageLeavesFilesItIsSureToLeave(t *testing.T) {
 // that only a test is named as a piece of the tests. The controls are
 // pieces of several kinds, and of what is no package and no publish.
 func TestAnActionIsNamedAKindOrAKindAndAPiece(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		action *pluginv1.Action
 		says   string

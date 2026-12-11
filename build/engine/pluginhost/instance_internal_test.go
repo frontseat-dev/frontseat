@@ -41,6 +41,7 @@ func hostAndPlugin(t *testing.T) (*Host, *Plugin) {
 // no name, the one a module's name section says neither, so nothing of
 // it can be imported. The control: the host's own read is imported.
 func TestAGuestImportsNothingOfAnotherInstance(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	host, plugin := hostAndPlugin(t)
 	other, err := plugin.instantiate(ctx, io.Discard)
@@ -99,6 +100,7 @@ func TestAGuestImportsNothingOfAnotherInstance(t *testing.T) {
 // serves, one that read where it was given nothing to read, and one
 // that answered.
 func TestNothingIsLeftRunningHoweverACallEnds(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	host, plugin := hostAndPlugin(t)
 	gone, cancel := context.WithCancel(ctx)

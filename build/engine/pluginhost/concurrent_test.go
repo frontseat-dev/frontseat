@@ -15,6 +15,7 @@ import (
 // keeping compiled plugins on disk (pluginhosttest.KeepCompiled) makes a
 // compilation cache, which initializes that version cache too.
 func TestPluginHostsCanBeCreatedConcurrentlyFromCold(t *testing.T) {
+	t.Parallel()
 	if os.Getenv(compiledRole) != cold {
 		inAProcessOfItsOwn(t, "", cold)
 		return

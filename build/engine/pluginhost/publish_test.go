@@ -22,6 +22,7 @@ func publishing(change func(*pluginv1.Action)) *pluginv1.Action {
 // is to publish, each artifact an argument of its own. The action as it
 // was declared is left as it was.
 func TestAnActionThatPublishesIsGivenTheReleaseAndItsArtifacts(t *testing.T) {
+	t.Parallel()
 	declared := publishing(func(a *pluginv1.Action) { a.Command.Environment = map[string]string{"GH_REPO": "{frontseat.remote}"} })
 	filled := FillPublish(declared, Version{Version: "1.4.0", Tag: "greet/v1.4.0", Commit: "0123abcd", Unit: "component:lab/greet"},
 		Published{Artifacts: []string{"/given/checksums.txt", "/given/greet-linux-amd64"}, Notes: "/given/notes.md", Remote: "https://forge.example/acme/code", Prerelease: true})
@@ -44,6 +45,7 @@ func TestAnActionThatPublishesIsGivenTheReleaseAndItsArtifacts(t *testing.T) {
 // it, and is nothing the host sets; and only one that publishes names
 // what one is given. The control is one that does.
 func TestAnActionThatPublishesRunsSomethingAndLeavesNothing(t *testing.T) {
+	t.Parallel()
 	for name, c := range map[string]struct {
 		action *pluginv1.Action
 		says   string

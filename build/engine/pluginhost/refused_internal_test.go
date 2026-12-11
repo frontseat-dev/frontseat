@@ -20,6 +20,7 @@ import (
 // says no more, beside a compile, is answered, and so said of the
 // workspace's repository.
 func TestARefusedActionSaysWhyAndNothingElse(t *testing.T) {
+	t.Parallel()
 	why := func() *statuspb.Status {
 		return &statuspb.Status{Code: int32(codes.Unimplemented), Message: "app/angular.json: the tests run in Karma", Details: []*anypb.Any{
 			errorDetail(t, &errdetails.ErrorInfo{Reason: "KARMA_NOT_SERVED", Domain: "angular.plugins.frontseat.dev"}),

@@ -53,6 +53,7 @@ await startVitest("test", [], {
 // or read. The control is a package whose test script is vitest and that
 // does not depend on Vitest, which is no suite.
 func TestAVitestSuiteIsTestedByVitestItselfWhateverItsScriptsSay(t *testing.T) {
+	t.Parallel()
 	manifest := func(scripts string) string {
 		return `{"name":"web","scripts":{` + scripts + `},"devDependencies":{"vitest":"5.1.2"}}`
 	}

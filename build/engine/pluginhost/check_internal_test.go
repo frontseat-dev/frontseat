@@ -14,6 +14,7 @@ import (
 // no pattern, or reaches out of the repository, is refused. The control
 // is a plugin whose interests select and exclude as the language allows.
 func TestAPluginWhoseInterestsAreNoPatternsIsRefused(t *testing.T) {
+	t.Parallel()
 	described := func(interests ...string) *pluginv1.DescribeResponse {
 		return &pluginv1.DescribeResponse{Name: "tool", Interests: interests}
 	}
@@ -30,6 +31,7 @@ func TestAPluginWhoseInterestsAreNoPatternsIsRefused(t *testing.T) {
 // What a repository sets is held to the options a plugin declares, so a
 // plugin whose declarations do not hold together is not loaded.
 func TestAPluginWhoseOptionsDoNotHoldTogetherIsRefused(t *testing.T) {
+	t.Parallel()
 	described := func(options ...*pluginv1.OptionDeclaration) *pluginv1.DescribeResponse {
 		return &pluginv1.DescribeResponse{Name: "tool", Options: options}
 	}
@@ -62,6 +64,7 @@ func TestAPluginWhoseOptionsDoNotHoldTogetherIsRefused(t *testing.T) {
 // qualifies, a message, a file of the repository or none, and never the
 // repository's name, which is the host's.
 func TestWhatACheckFoundIsHeldToTheContract(t *testing.T) {
+	t.Parallel()
 	sound := &pluginv1.ReportResponse{Diagnostics: []*typev1.Diagnostic{
 		{RuleId: "go/vet", Message: "Printf format %d has arg of wrong type", SourceLocation: &typev1.SourceLocation{Path: "app/main.go", Line: 6}},
 		{RuleId: "go/vet", Message: "something about no file"},
@@ -93,6 +96,7 @@ func TestWhatACheckFoundIsHeldToTheContract(t *testing.T) {
 
 // An action's rewrite patterns are patterns of files beneath its project.
 func TestRewritePatternsAreHeldToTheProject(t *testing.T) {
+	t.Parallel()
 	if err := CheckRewrites("the action format", []string{"**/*.go", "!**/testdata/**", "f.txt"}); err != nil {
 		t.Fatalf("sound patterns were refused: %v", err)
 	}
@@ -107,6 +111,7 @@ func TestRewritePatternsAreHeldToTheProject(t *testing.T) {
 // are found and what mise reads, it cannot set: a fix that did would find
 // a program the host did not give it.
 func TestAFixCannotSetWhatTheHostSets(t *testing.T) {
+	t.Parallel()
 	sound := func(env map[string]string) *pluginv1.Action {
 		return &pluginv1.Action{Name: "format", Kind: &pluginv1.Action_Check{Check: &pluginv1.Check{Fix: &pluginv1.Command{Arguments: []string{"gofmt", "-w", "."}, Environment: env}, Rewrites: []string{"**/*.go"}}}}
 	}
@@ -125,6 +130,7 @@ func TestAFixCannotSetWhatTheHostSets(t *testing.T) {
 // each by a name of its own: a role that names no strategy, a name said
 // twice and a name that is none are refused.
 func TestWhatAPluginSaysItServesOfReleasingIsHeldToWhatIsServed(t *testing.T) {
+	t.Parallel()
 	sound := &pluginv1.ReleaseRoles{Branchings: []string{"release-flow"}, Versionings: []string{"conventional-commits"}}
 	if err := checkDescription(&pluginv1.DescribeResponse{Name: "tool", Release: sound}); err != nil {
 		t.Fatalf("a branching and a versioning strategy were refused, so this test proves nothing: %v", err)
@@ -153,6 +159,7 @@ func TestWhatAPluginSaysItServesOfReleasingIsHeldToWhatIsServed(t *testing.T) {
 // What a plugin says it starts is names, each said once: a name that
 // is none, or said twice, is refused, beside two that are different.
 func TestTheNamesAPluginStartsAreNamesEachSaidOnce(t *testing.T) {
+	t.Parallel()
 	described := func(services ...string) *pluginv1.DescribeResponse {
 		return &pluginv1.DescribeResponse{Name: "p", Services: services}
 	}

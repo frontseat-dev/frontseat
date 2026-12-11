@@ -17,6 +17,7 @@ func (sourceControl) Glob(context.Context, string, []string) ([]string, error) {
 }
 
 func TestFaultInjectionSelectsTheDeclaredOperation(t *testing.T) {
+	t.Parallel()
 	failure := errors.New("source unavailable")
 	source := failingSource{Source: sourceControl{}, operation: Observation{Import: "glob", Directory: "pkg", Argument: "**/*.go\x00!**/*_test.go"}, err: failure}
 	for _, call := range []struct {

@@ -110,6 +110,7 @@ func yarnFixture() conformance.Fixture {
 // own reason through the real module; the control is a workspace, which
 // is built; and npm refuses a Yarn workspace by name.
 func TestYarnRefusesWhatItDoesNotServeAndNpmRefusesItsWorkspaces(t *testing.T) {
+	t.Parallel()
 	yarn := conformance.Plugin(t, "yarn")
 	npm := conformance.Plugin(t, "npm")
 	analyze := func(plugin *pluginhost.Plugin, s files, roots ...string) (*pluginv1.AnalyzeResponse, error) {

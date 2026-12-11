@@ -15,6 +15,7 @@ import (
 // check printed into findings of files of the project, and of nothing
 // else.
 func TestTheSDKsExamplePluginIsServedByTheHost(t *testing.T) {
+	t.Parallel()
 	plugin := conformance.SDKExample(t, "make")
 	context := &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT}
 	analyzed := new(pluginv1.AnalyzeResponse)

@@ -27,6 +27,7 @@ func (s snapshotSource) Glob(ctx context.Context, directory string, patterns []s
 // analysis reads no Go file of either, since what is built and embedded
 // is the go command's to say. The control is a root that is no pattern.
 func TestAnEvaluationIsGivenItsProjectsDirectoryByItsName(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name, root string
 		neighbor   bool

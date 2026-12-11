@@ -55,6 +55,7 @@ func npmFixture(t *testing.T) conformance.Fixture {
 }
 
 func TestNpmRefusesPreparationSemanticsItDoesNotServe(t *testing.T) {
+	t.Parallel()
 	plugin := conformance.Plugin(t, "npm")
 	cases := map[string]func(files, *pluginv1.Context){
 		"workspace": func(s files, _ *pluginv1.Context) {

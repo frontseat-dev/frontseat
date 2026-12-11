@@ -17,6 +17,7 @@ import (
 // module that reads a, and reads b as a's answer is given, is answered
 // a's file for a, as it would be were b never read.
 func TestAReadAskedWhileAnotherIsAnsweredLeavesThatAnswerItsOwn(t *testing.T) {
+	t.Parallel()
 	if reason := readingA(t, asAIsAnswered); reason != "A" {
 		t.Fatalf("the read of a was answered %q, want a's file", reason)
 	}
@@ -26,6 +27,7 @@ func TestAReadAskedWhileAnotherIsAnsweredLeavesThatAnswerItsOwn(t *testing.T) {
 // itself, before any read: that read is answered, and so is the call's
 // own read of a, with a's file.
 func TestAReadAskedWhileTheCallIsGivenLeavesTheCallItsOwn(t *testing.T) {
+	t.Parallel()
 	if reason := readingA(t, asTheCallIsGiven); reason != "A" {
 		t.Fatalf("the read of a was answered %q, want a's file", reason)
 	}
@@ -33,6 +35,7 @@ func TestAReadAskedWhileTheCallIsGivenLeavesTheCallItsOwn(t *testing.T) {
 
 // The control: a module that reads a alone is answered a's file.
 func TestAReadIsAnsweredItsOwnFile(t *testing.T) {
+	t.Parallel()
 	if reason := readingA(t, never); reason != "A" {
 		t.Fatalf("the read of a was answered %q, want a's file", reason)
 	}

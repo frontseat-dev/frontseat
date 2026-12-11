@@ -174,6 +174,7 @@ func uvFixture() conformance.Fixture {
 // reason through the real module; the control is the workspace, which is
 // built.
 func TestUvRefusesWhatItsFetchCannotBring(t *testing.T) {
+	t.Parallel()
 	uv := conformance.Plugin(t, "uv")
 	analyze := func(s files) error {
 		var answer pluginv1.AnalyzeResponse

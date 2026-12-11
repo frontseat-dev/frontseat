@@ -19,6 +19,7 @@ import (
 // daemon a test starts does. The control: the first load of a module no
 // host has loaded compiles it, and allocates for each of its functions.
 func TestAPluginCompiledOnceIsNotCompiledAgainByAnotherHost(t *testing.T) {
+	t.Parallel()
 	if !compilingInMemory(t) {
 		return
 	}
@@ -79,6 +80,7 @@ func loadAllocations(t *testing.T, ctx context.Context, module []byte) uint64 {
 // functions, and what is left of a load is an instance and what the
 // module says it is. The control is the first load, which does all of it.
 func TestAModuleTheProcessCompiledIsNotDecodedAgain(t *testing.T) {
+	t.Parallel()
 	if !compilingInMemory(t) {
 		return
 	}
@@ -103,6 +105,7 @@ func TestAModuleTheProcessCompiledIsNotDecodedAgain(t *testing.T) {
 // again otherwise is compiled anew. The control: the first of them,
 // loaded again, is not.
 func TestTwoModulesOfOtherContentAreEachCompiled(t *testing.T) {
+	t.Parallel()
 	if !compilingInMemory(t) {
 		return
 	}
@@ -124,6 +127,7 @@ func TestTwoModulesOfOtherContentAreEachCompiled(t *testing.T) {
 // the others wait for the one that compiles. The control is one load of
 // a module like it, alone.
 func TestLoadsOfOneModuleAtOnceCompileItOnce(t *testing.T) {
+	t.Parallel()
 	if !compilingInMemory(t) {
 		return
 	}
@@ -166,6 +170,7 @@ func TestLoadsOfOneModuleAtOnceCompileItOnce(t *testing.T) {
 // what the two share is what the module compiled to, and nothing a host
 // ends.
 func TestAClosedHostAnswersNothingAndAnotherHostsPluginAnswers(t *testing.T) {
+	t.Parallel()
 	if !compilingInMemory(t) {
 		return
 	}
@@ -212,6 +217,7 @@ func TestAClosedHostAnswersNothingAndAnotherHostsPluginAnswers(t *testing.T) {
 // (LoadAll). Only a load that waits for another's compile gives way to
 // its caller.
 func TestAModuleThatDoesNotCompileIsRefusedForWhatItIsThoughItsCallerHasGone(t *testing.T) {
+	t.Parallel()
 	host, err := pluginhost.New(context.Background())
 	if err != nil {
 		t.Fatal(err)

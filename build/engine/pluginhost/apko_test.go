@@ -97,6 +97,7 @@ func analyzeApko(t testing.TB, plugin *pluginhost.Plugin, source files) (*plugin
 // is a file, is refused by name, each beside the same configuration
 // taken without it.
 func TestApkoRefusesAConfigurationThatReadsWhatNoActionIsGiven(t *testing.T) {
+	t.Parallel()
 	plugin := conformance.Plugin(t, "apko")
 	valid := fixtureSource(t, "apko", "valid")
 	config := valid["app/apko.yaml"]
@@ -142,6 +143,7 @@ func TestApkoRefusesAConfigurationThatReadsWhatNoActionIsGiven(t *testing.T) {
 // committed by whoever wrote the image: one that is not what apko writes
 // is refused, each beside the lock apko wrote.
 func TestApkoRefusesALockThatIsNotWhatApkoWrites(t *testing.T) {
+	t.Parallel()
 	plugin := conformance.Plugin(t, "apko")
 	valid := fixtureSource(t, "apko", "valid")
 	lock := valid["app/apko.lock.json"]
@@ -222,6 +224,7 @@ func TestApkoRefusesALockThatIsNotWhatApkoWrites(t *testing.T) {
 // A package the lock holds twice alike is fetched once; twice with
 // different sections, it is refused.
 func TestApkoFetchesAPackageHeldTwiceOnceAndRefusesItHeldDifferently(t *testing.T) {
+	t.Parallel()
 	plugin := conformance.Plugin(t, "apko")
 	entry := func(control string) string {
 		return `{"name": "a", "url": "https://packages.wolfi.dev/os/aarch64/a-1-r0.apk", "version": "1-r0", "architecture": "aarch64",

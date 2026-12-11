@@ -37,6 +37,7 @@ func sound() *pluginv1.AnalyzeResponse {
 // an action. A plugin is a module someone else wrote: its answer is held
 // to the contract before any of it is used.
 func TestAnAnswerThatBreaksTheContractIsRefused(t *testing.T) {
+	t.Parallel()
 	roots := []string{"services"}
 	if err := pluginhost.CheckAnalysis("go", roots, sound()); err != nil {
 		t.Fatalf("an answer that holds to the contract was refused, so this test proves nothing: %v", err)
@@ -100,6 +101,7 @@ func TestAnAnswerThatBreaksTheContractIsRefused(t *testing.T) {
 // Independent review found that raw root spellings bypassed the uniqueness
 // check. These are distinct coordinates, so provider conflicts cannot hide it.
 func TestProjectRootAliasesCannotDuplicateIdentity(t *testing.T) {
+	t.Parallel()
 	for _, roots := range [][2]string{{"", "."}, {"pkg", "sub/../pkg"}, {"pkg", "./pkg"}, {"pkg", "pkg/"}, {"pkg", "pkg/."}, {"pkg", "pkg"}, {"pkg", "other"}} {
 		var projects []*pluginv1.Project
 		for i, root := range roots {
@@ -119,6 +121,7 @@ func TestProjectRootAliasesCannotDuplicateIdentity(t *testing.T) {
 // What a plugin writes for its tool is written into the root of an
 // action, at a path of the project's.
 func TestAFileAPluginWritesIsAFileOfItsProject(t *testing.T) {
+	t.Parallel()
 	answer := func(path string) *pluginv1.ArrangeResponse {
 		return &pluginv1.ArrangeResponse{Files: []*pluginv1.File{{Path: path, Content: []byte("go 1.27\n")}}}
 	}
@@ -182,6 +185,7 @@ func refused(t *testing.T, name, plugin string, roots []string, sound func() *pl
 // leaves in a project. Only a fetch is shared, and only a shared action
 // is given files.
 func TestASharedActionIsHeldToWhatNoProjectGivesIt(t *testing.T) {
+	t.Parallel()
 	roots := []string{"services"}
 	if err := pluginhost.CheckAnalysis("go", roots, shared()); err != nil {
 		t.Fatalf("a sound shared fetch was refused, so this test proves nothing: %v", err)
@@ -280,6 +284,7 @@ func downloading() *pluginv1.AnalyzeResponse {
 // a hex sha256 and a directory of the fetch's home; its files may be of
 // its home too. Only a shared fetch downloads.
 func TestASharedDownloadIsHeldToTheContract(t *testing.T) {
+	t.Parallel()
 	roots := []string{"services"}
 	if err := pluginhost.CheckAnalysis("cargo", roots, downloading()); err != nil {
 		t.Fatalf("a sound download was refused, so this test proves nothing: %v", err)
@@ -366,6 +371,7 @@ func TestASharedDownloadIsHeldToTheContract(t *testing.T) {
 // in its home, one spelling for one place and never the whole of either:
 // it is a name others read it by. The control is each plain form.
 func TestAnOutputIsWrittenPlainly(t *testing.T) {
+	t.Parallel()
 	for _, plain := range []string{"made", "made/", "made/deep/word.txt", "out.tar.gz", "~/go/bin/", "~/.cargo/config.toml", ".hidden/", "a..b", "~/.frontseat/x", ".frontseatx/", "x/.frontseat/"} {
 		if err := pluginhost.CheckOutputs("the action write", []string{plain}); err != nil {
 			t.Errorf("%q was refused: %v", plain, err)
@@ -384,6 +390,7 @@ func TestAnOutputIsWrittenPlainly(t *testing.T) {
 // spellings. The control is a directory whose name only begins or ends
 // the same.
 func TestNoProjectIsWhereAnActionsHomeIs(t *testing.T) {
+	t.Parallel()
 	answer := func(root string) *pluginv1.AnalyzeResponse {
 		return &pluginv1.AnalyzeResponse{Analyses: []*pluginv1.Analysis{{Projects: []*pluginv1.Project{{Root: root, Name: "a", Kind: "go-module", Manifest: root + "/go.mod",
 			Actions: []*pluginv1.Action{{Name: "compile", Command: &pluginv1.Command{Arguments: []string{"true"}}, Outputs: []*pluginv1.Output{{Path: "home/x"}}, Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}}}}}}}}}
@@ -422,6 +429,7 @@ func cutting() *pluginv1.AnalyzeResponse {
 // and each part is a run of bytes, one checksum of it, and a file of the
 // fetch's home that nothing else of the fetch is.
 func TestADownloadCutIntoPartsIsHeldToTheContract(t *testing.T) {
+	t.Parallel()
 	roots := []string{"services"}
 	if err := pluginhost.CheckAnalysis("cargo", roots, cutting()); err != nil {
 		t.Fatalf("a sound download in parts was refused, so this test proves nothing: %v", err)
@@ -501,6 +509,7 @@ func TestADownloadCutIntoPartsIsHeldToTheContract(t *testing.T) {
 // plugin wrote may hold a value. The answers refused here are refused
 // for that value alone; the sound answers beside them are not.
 func TestARefusedDownloadOrNameIsNotRepeated(t *testing.T) {
+	t.Parallel()
 	roots := []string{"services"}
 	for _, sound := range []func() *pluginv1.AnalyzeResponse{downloading, running} {
 		if err := pluginhost.CheckAnalysis("go", roots, sound()); err != nil {
@@ -553,6 +562,7 @@ func running() *pluginv1.AnalyzeResponse {
 // actions left. What a run may say that nothing serves yet is refused
 // by name, so that none of it is taken and ignored.
 func TestAnActionThatIsAProgramIsHeldToWhatOneIs(t *testing.T) {
+	t.Parallel()
 	roots := []string{"services"}
 	if err := pluginhost.CheckAnalysis("go", roots, running()); err != nil {
 		t.Fatalf("a sound program was refused, so this test proves nothing: %v", err)
@@ -633,6 +643,7 @@ func pieced() *pluginv1.AnalyzeResponse {
 // piece it is, and a command may run beneath its project. Both are a
 // plugin's word about paths, and are held to the project.
 func TestTestsInPiecesAndWhereACommandRunsAreHeldToTheContract(t *testing.T) {
+	t.Parallel()
 	roots := []string{"services"}
 	if err := pluginhost.CheckAnalysis("go", roots, pieced()); err != nil {
 		t.Fatalf("sound pieces of a project's tests were refused, so this test proves nothing: %v", err)
@@ -821,6 +832,7 @@ func TestTestsInPiecesAndWhereACommandRunsAreHeldToTheContract(t *testing.T) {
 // requires it. One that is not a word of printable text is refused,
 // without being repeated.
 func TestARequirementsVersionIsOneWordOfPrintableText(t *testing.T) {
+	t.Parallel()
 	roots := []string{"services"}
 	for _, version := range []string{"", "v1.9.1", "1.0.228", "v0.0.0-20240101000000-abcdef123456", "v2.0.0+incompatible"} {
 		a := sound()
@@ -843,6 +855,7 @@ func TestARequirementsVersionIsOneWordOfPrintableText(t *testing.T) {
 // one line of printable text, and no longer than a name is. A refusal
 // says the rule and not the name.
 func TestAProjectsNameAndKindAreHeldToWhatIsPrinted(t *testing.T) {
+	t.Parallel()
 	roots := []string{"services"}
 	for _, name := range []string{"example.com/hello", "@scope/package", "héllo wörld", strings.Repeat("n", pluginhost.ProjectNameAtMost)} {
 		a := sound()

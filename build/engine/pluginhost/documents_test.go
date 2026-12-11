@@ -19,6 +19,7 @@ import (
 // These readers execute as Wasm, including their parser dependencies. This
 // fixture proves SDK behavior; ecosystem builds remain separate API specs.
 func TestSDKDocumentsThroughWasm(t *testing.T) {
+	t.Parallel()
 	plugin := documentPlugin(t)
 	for _, test := range []struct {
 		name, path, source, reason string

@@ -26,6 +26,7 @@ func elsewhereIn(change func(*pluginv1.Action)) *pluginv1.Action {
 // else; the action as it was declared is left as it was, since what is
 // kept of an evaluation is of no release.
 func TestAVersionedActionIsGivenTheVersionWhereItNamesIt(t *testing.T) {
+	t.Parallel()
 	declared := versionedAction(true,
 		[]string{"go", "install", "-ldflags=-X main.version={frontseat.version} -X main.commit={frontseat.commit}", "{frontseat.tag}", "{frontseat.unit}", "plain"},
 		map[string]string{"VERSION": "v{frontseat.version}", "PLAIN": "as it was"})
@@ -55,6 +56,7 @@ func TestAVersionedActionIsGivenTheVersionWhereItNamesIt(t *testing.T) {
 // filled, and only what the host knows; one that is versioned names
 // something, and is a step of a build.
 func TestOnlyAVersionedActionNamesTheVersion(t *testing.T) {
+	t.Parallel()
 	fix := versionedAction(true, []string{"tool", "{frontseat.version}"}, nil)
 	fix.Kind = &pluginv1.Action_Check{Check: &pluginv1.Check{Fix: &pluginv1.Command{Arguments: []string{"tool", "-w", "{frontseat.version}"}}, Rewrites: []string{"*.go"}}}
 	directory := versionedAction(true, []string{"tool", "{frontseat.version}"}, nil)

@@ -59,6 +59,7 @@ func jest() []string {
 // does not depend on Jest, which is no suite. Its installation is handed
 // at its own root alone.
 func TestJestIsRunItselfWhateverThePackagesScriptsSayAndRequiresItsOwnInstallation(t *testing.T) {
+	t.Parallel()
 	plugin := conformance.Plugin(t, "jest")
 	manifest := func(scripts string) string {
 		return strings.Replace(npmPackage, `"test":"jest"`, scripts, 1)
@@ -82,6 +83,7 @@ func TestJestIsRunItselfWhateverThePackagesScriptsSayAndRequiresItsOwnInstallati
 }
 
 func TestNpmPreparesDependenciesWithoutATestRunner(t *testing.T) {
+	t.Parallel()
 	module, err := testmodule.Plugin("npm")
 	if err != nil {
 		t.Fatal(err)

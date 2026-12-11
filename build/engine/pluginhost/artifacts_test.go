@@ -8,6 +8,7 @@ import (
 )
 
 func TestAProvidedArtifactNamesAnOutputOfItsOwnProject(t *testing.T) {
+	t.Parallel()
 	sound := func() *pluginv1.Project {
 		return &pluginv1.Project{Root: "app", Kind: "fixture", Name: "app", Manifest: "app/package.json",
 			Provides: []*pluginv1.Provision{{Coordinate: &pluginv1.Coordinate{Ecosystem: "fixture", Name: "app"}, Artifacts: []*pluginv1.OutputRef{{Action: "install", Output: "modules/"}}}},

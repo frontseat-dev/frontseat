@@ -12,6 +12,7 @@ import (
 // meets the other's requirement, and no mutation shows a service fixture
 // that proves too little refused.
 func TestAServiceFixtureThatProvesTooLittleIsRefused(t *testing.T) {
+	t.Parallel()
 	valid := func(name string, f conformance.Fixture) error {
 		return conformance.ValidateFixtures([]string{name}, map[string]conformance.Fixture{name: f})
 	}

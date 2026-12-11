@@ -3,17 +3,15 @@ package pluginhost_test
 import (
 	"testing"
 
+	"google.golang.org/protobuf/proto"
+
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
 )
 
 func TestGeneratedSourcesNameRequiredDeclaredOutputs(t *testing.T) {
-	valid := func() *pluginv1.AnalyzeResponse {
-		answer := sound()
-		project := answer.Analyses[0].Projects[0]
-		project.GeneratedSources = []*pluginv1.GeneratedSource{{Action: "compile", Output: "bin/", Directory: "gen/go", Patterns: []string{"**/*.pb.go"}}}
-		return answer
-	}
+	t.Parallel()
+	valid := generating(&pluginv1.GeneratedSource{Action: "compile", Output: "bin/", Directory: "gen/go", Patterns: []string{"**/*.pb.go"}})
 	if err := pluginhost.CheckAnalysis("fixture", []string{"services"}, valid()); err != nil {
 		t.Fatalf("valid contribution control: %v", err)
 	}
@@ -50,12 +48,8 @@ func TestGeneratedSourcesNameRequiredDeclaredOutputs(t *testing.T) {
 // and never by both. Whether the destination's Component lets it go
 // there is the evaluation's to hold (TestAGeneratedDestinationNeedsTheConsentOfItsComponent).
 func TestAGeneratedDestinationIsAPlainPlaceOutsideItsProject(t *testing.T) {
-	valid := func() *pluginv1.AnalyzeResponse {
-		answer := sound()
-		project := answer.Analyses[0].Projects[0]
-		project.GeneratedSources = []*pluginv1.GeneratedSource{{Action: "compile", Output: "bin/", Destination: "lib/gen", Patterns: []string{"**/*.pb.go"}}}
-		return answer
-	}
+	t.Parallel()
+	valid := generating(&pluginv1.GeneratedSource{Action: "compile", Output: "bin/", Destination: "lib/gen", Patterns: []string{"**/*.pb.go"}})
 	if err := pluginhost.CheckAnalysis("fixture", []string{"services"}, valid()); err != nil {
 		t.Fatalf("a destination outside the project was refused, so this test proves nothing: %v", err)
 	}
@@ -106,5 +100,15 @@ func TestAGeneratedDestinationIsAPlainPlaceOutsideItsProject(t *testing.T) {
 	twice.Analyses[0].Projects[0].GeneratedSources = append(twice.Analyses[0].Projects[0].GeneratedSources, &pluginv1.GeneratedSource{Action: "compile", Output: "bin/", Destination: "lib/gen", Patterns: []string{"**/*.pb.go"}})
 	if err := pluginhost.CheckAnalysis("fixture", []string{"services"}, twice); err == nil {
 		t.Fatal("one destination contributed twice accepted")
+	}
+}
+
+// generating is a sound answer whose project contributes the generated
+// source given, a copy of it each time it is asked.
+func generating(source *pluginv1.GeneratedSource) func() *pluginv1.AnalyzeResponse {
+	return func() *pluginv1.AnalyzeResponse {
+		answer := sound()
+		answer.Analyses[0].Projects[0].GeneratedSources = []*pluginv1.GeneratedSource{proto.Clone(source).(*pluginv1.GeneratedSource)}
+		return answer
 	}
 }

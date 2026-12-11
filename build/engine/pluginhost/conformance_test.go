@@ -65,6 +65,7 @@ func pluginFixtures(t *testing.T) map[string]conformance.Fixture {
 }
 
 func TestEveryPluginConforms(t *testing.T) {
+	t.Parallel()
 	fixtures := pluginFixtures(t)
 	root, err := testmodule.Root()
 	if err != nil {
@@ -88,6 +89,8 @@ func TestEveryPluginConforms(t *testing.T) {
 			t.Fatalf("plugin %s has no shared conformance fixture", name)
 		}
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var err error
 			fixture.Module, err = testmodule.Plugin(name)
 			if err != nil {
 				t.Fatal(err)
@@ -139,6 +142,7 @@ func expectedGoStandardLibrary() []*pluginv1.Action {
 // the go command says of it on each worker (pluginhosttest.GoListed),
 // spelled out independently of the Rust implementation.
 func TestTheGoPluginPlansTheConformanceModuleFromWhatTheGoCommandSays(t *testing.T) {
+	t.Parallel()
 	planned := plannedGoModule(t, goContext(), expectedGoPlan())
 	// It keeps what analysis said, and hands beside it the files its
 	// packages embed: none, here.
@@ -153,6 +157,7 @@ func TestTheGoPluginPlansTheConformanceModuleFromWhatTheGoCommandSays(t *testing
 // program for it, which is given that and the module as its compile is.
 // The control is the plan above, of a module that ships for none.
 func TestTheGoPluginPlansAPackageOverWhatItIsBuiltWithForItsPlatform(t *testing.T) {
+	t.Parallel()
 	want := expectedGoPlan()
 	shipped := func(like *pluginv1.Action, name string) *pluginv1.Action {
 		action := proto.Clone(like).(*pluginv1.Action)
@@ -376,6 +381,7 @@ func fixtureSource(t testing.TB, plugin, name string) files {
 	return out
 }
 func TestConformanceInventoryRejectsMissingPluginsAndMethods(t *testing.T) {
+	t.Parallel()
 	fixtures := pluginFixtures(t)
 	if err := conformance.ValidateFixtures([]string{"go", "backstage", "buf", "cargo", "release", "apko", "container", "crossplane", "postgres", "npm", "yarn", "jest", "github", "helm", "dotnet", "gib", "pnpm", "uv", "pytest", "typescript", "esbuild", "tsdown", "vite", "angular", "maven", "openapi", "openapi-generator"}, fixtures); err != nil {
 		t.Fatal(err)
@@ -421,6 +427,7 @@ func TestConformanceInventoryRejectsMissingPluginsAndMethods(t *testing.T) {
 // could pass it: a strategy it says and is never asked, asked only what
 // it answers one way, never refused, or dressed as a plugin with a source.
 func TestAStrategyFixtureThatProvesTooLittleIsRefused(t *testing.T) {
+	t.Parallel()
 	sound := func() conformance.Fixture { return releaseFixture() }
 	valid := func(f conformance.Fixture) error {
 		return conformance.ValidateFixtures([]string{"release"}, map[string]conformance.Fixture{"release": f})

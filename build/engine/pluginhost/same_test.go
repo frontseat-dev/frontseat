@@ -23,12 +23,9 @@ func (f files) Digest(_ context.Context, path string) (string, bool, error) {
 // the files it read, those it looked for and did not find, and the files
 // its patterns matched.
 func TestWhatACallReadIsTheSameOrIsNot(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	host, err := pluginhost.New(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer host.Close(ctx)
+	host := aHost(t)
 	plugin, err := host.Load(ctx, module)
 	if err != nil {
 		t.Fatal(err)
@@ -56,6 +53,7 @@ func TestWhatACallReadIsTheSameOrIsNot(t *testing.T) {
 }
 
 func TestScopedGlobDependenciesFollowOnlyTheirLiteralDirectory(t *testing.T) {
+	t.Parallel()
 	plugin := load(t)
 	read := files{"pkg[1]/go.mod": goMod, "pkg[1]/main.go": "package main\n", "pkg1/other.go": "package other\n"}
 	reads, err := plugin.Call(t.Context(), read, "Analyze", &pluginv1.AnalyzeRequest{Context: goContext(), Roots: []string{"pkg[1]"}}, new(pluginv1.AnalyzeResponse))
@@ -80,6 +78,7 @@ func TestScopedGlobDependenciesFollowOnlyTheirLiteralDirectory(t *testing.T) {
 }
 
 func TestGlobRefusesDirectoriesOutsideTheRepository(t *testing.T) {
+	t.Parallel()
 	plugin := load(t)
 	for _, directory := range []string{"", "safe", "../outside", "/outside"} {
 		manifest := "go.mod"

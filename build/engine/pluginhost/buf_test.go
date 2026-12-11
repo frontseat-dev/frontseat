@@ -55,6 +55,7 @@ func TestBudgetOfBufAnalysis(t *testing.T) {
 }
 
 func TestBufRejectsUnsupportedGeneration(t *testing.T) {
+	t.Parallel()
 	plugin := conformance.Plugin(t, "buf")
 	request := &pluginv1.AnalyzeRequest{Roots: []string{"app"}, Context: &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT}}
 	valid := "version: v2\nplugins:\n  - local: protoc-gen-go\n    out: gen/go\ninputs:\n  - directory: .\n"
@@ -94,6 +95,7 @@ func TestBufRejectsUnsupportedGeneration(t *testing.T) {
 // generate or generate/<name>: a name that cannot be an action's is
 // refused by its file, beside a well-named one accepted.
 func TestBufNamesAnActionForEachTemplate(t *testing.T) {
+	t.Parallel()
 	plugin := conformance.Plugin(t, "buf")
 	request := &pluginv1.AnalyzeRequest{Roots: []string{"app"}, Context: &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT}}
 	template := "version: v2\nplugins:\n  - local: protoc-gen-go\n    out: ../sdk/go/api\ninputs:\n  - directory: .\n"

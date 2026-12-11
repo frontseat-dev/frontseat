@@ -53,6 +53,7 @@ func pytestEvaluation() *pluginv1.Action {
 // uv would install no pytest (locked for another platform alone), no
 // action, which a test that could not start would be.
 func TestThePytestPluginPlansItsTestFromWhatUvSays(t *testing.T) {
+	t.Parallel()
 	plugin := conformance.Plugin(t, "pytest")
 	coordinate := &pluginv1.Coordinate{Ecosystem: "python-install", Name: "app"}
 	analyzed := pytestFixture().Projects[0]

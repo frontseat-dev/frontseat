@@ -47,6 +47,7 @@ func exporting() *pluginv1.Project {
 // or a provision of an export no finite action exports, and an
 // evaluation given an export. The control is the sound project.
 func TestWhatAProjectExportsIsHeldToTheContract(t *testing.T) {
+	t.Parallel()
 	if err := checkProject("p", "", exporting(), map[string]bool{}); err != nil {
 		t.Fatalf("the control: a sound project that exports was refused: %v", err)
 	}
@@ -107,6 +108,7 @@ func TestWhatAProjectExportsIsHeldToTheContract(t *testing.T) {
 // it and beneath it, which no export sits at, and an export of a path,
 // which is not reported.
 func TestAnExportIsFoundAtItsPlaceHoweverItIsSpelled(t *testing.T) {
+	t.Parallel()
 	action := &pluginv1.Action{Exports: []*pluginv1.Export{
 		{Name: "site", Contents: &pluginv1.Export_Path{Path: "dist/"}},
 		{Name: "bundle", Contents: &pluginv1.Export_Reported{Reported: &pluginv1.ReportedExport{Within: "out/"}}},

@@ -10,6 +10,7 @@ import (
 )
 
 func TestTypedSourceInputsCannotBecomeReferences(t *testing.T) {
+	t.Parallel()
 	answer := sound()
 	action := answer.Analyses[0].Projects[0].Actions[1]
 	names := []string{":literal", "=literal", "@literal"}
@@ -29,6 +30,7 @@ func TestTypedSourceInputsCannotBecomeReferences(t *testing.T) {
 }
 
 func TestTypedDependencyInputsAreHeldToTheirProject(t *testing.T) {
+	t.Parallel()
 	coordinate := &pluginv1.Coordinate{Ecosystem: "go", Name: "example.com/greet"}
 	valid := pluginhost.DependencyInput(coordinate, "deps/{name}")
 	check := func(input *pluginv1.Input, inSet bool) error {

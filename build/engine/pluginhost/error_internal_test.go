@@ -27,6 +27,7 @@ func errorDetail(t *testing.T, message proto.Message) *anypb.Any {
 }
 
 func TestPluginFailuresAreValidatedBeforeAttribution(t *testing.T) {
+	t.Parallel()
 	valid := func() *statuspb.Status {
 		return &statuspb.Status{Code: int32(codes.FailedPrecondition), Message: "manifest: repair this", Details: []*anypb.Any{
 			errorDetail(t, &errdetails.ErrorInfo{Reason: "INVALID_MANIFEST", Domain: "go.plugins.frontseat.dev"}),
@@ -112,6 +113,7 @@ func TestPluginFailuresAreValidatedBeforeAttribution(t *testing.T) {
 }
 
 func TestPluginErrorBindingDoesNotMutateSharedDetails(t *testing.T) {
+	t.Parallel()
 	s := &statuspb.Status{Code: int32(codes.FailedPrecondition), Message: "manifest: repair this", Details: []*anypb.Any{
 		errorDetail(t, &errdetails.ErrorInfo{Reason: "INVALID_MANIFEST", Domain: "go.plugins.frontseat.dev"}),
 		errorDetail(t, &typev1.Diagnostic{RuleId: "go/invalid-manifest", Message: "repair this", SourceLocation: &typev1.SourceLocation{Path: "manifest"}}),
@@ -150,6 +152,7 @@ func TestPluginErrorBindingDoesNotMutateSharedDetails(t *testing.T) {
 // built here by hand, and are held to the SDK's by the conformance of
 // the shipped plugins alone.
 func TestTheSDKRefusesTheFailuresTheHostRefuses(t *testing.T) {
+	t.Parallel()
 	raw, err := testmodule.Read("sdk/plugin-test/testdata/failures.json")
 	if err != nil {
 		t.Fatal(err)
@@ -198,6 +201,7 @@ func TestTheSDKRefusesTheFailuresTheHostRefuses(t *testing.T) {
 // Each rule a failure is held to has a refusal of its own, which says
 // the rule and repeats nothing of what was refused.
 func TestARefusedFailureSaysTheRuleItBroke(t *testing.T) {
+	t.Parallel()
 	failure := func(reason, domain, rule, message, path string) *statuspb.Status {
 		return &statuspb.Status{Code: int32(codes.FailedPrecondition), Message: "it is wrong", Details: []*anypb.Any{
 			errorDetail(t, &errdetails.ErrorInfo{Reason: reason, Domain: domain}),

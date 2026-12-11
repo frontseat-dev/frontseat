@@ -16,6 +16,7 @@ import (
 
 // This is an SDK transport fixture, not a substitute for any ecosystem build.
 func TestSDKOptionsThroughWasm(t *testing.T) {
+	t.Parallel()
 	plugin := conformance.SDKExample(t, "options")
 	values := func(integer int64, boolean bool, text string, list []string) *pluginv1.Context {
 		return &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT, Options: map[string]*typev1.OptionValue{

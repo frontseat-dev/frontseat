@@ -12,6 +12,7 @@ import (
 )
 
 func TestNpmRequiresAVerifiableNativeLockIntegrity(t *testing.T) {
+	t.Parallel()
 	module, err := testmodule.Plugin("npm")
 	if err != nil {
 		t.Fatal(err)
