@@ -106,22 +106,13 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
         if profile == Profile::Development {
             expected.push("compile/std-unoptimized");
         }
-        // And for the platform its packages are vetted apart for, and
-        // what the module is built of, whole, there (`crate::graph`).
+        // And for the platform its packages are vetted apart for
+        // (`crate::graph`); what the module is built of, whole, is not
+        // evaluated where no go is pinned that lists it.
         expected.push("compile/std-linux-amd64");
-        // And for each platform a worker may be, which its programs are
-        // built apart for, as the profile has them (`crate::link`).
-        expected.push("compile/std-linux-arm64");
-        if profile == Profile::Development {
-            expected.extend([
-                "compile/std-unoptimized-linux-amd64",
-                "compile/std-unoptimized-linux-arm64",
-            ]);
-        }
         expected.extend(["evaluate/linux-amd64", "evaluate/linux-arm64"]);
-        expected.extend(["evaluate/graph/linux-amd64", "evaluate/graph/worker"]);
         assert_eq!(names, expected);
-        let evaluate = &project.actions[expected.len() - 4];
+        let evaluate = &project.actions[expected.len() - 2];
         assert_eq!(evaluate.inputs, [Input::set("listed")]);
         assert_eq!(
             evaluate.command.as_ref().unwrap().arguments[..4],
@@ -850,8 +841,7 @@ fn std_of(
 /// directive, what they require), so that the host takes one action of
 /// the repository for both and runs it once. Each compiles it with the
 /// flags its layer has: plain, unoptimized for a development build, and
-/// for each platform the module ships for or a worker may be, plain and,
-/// for a development build, unoptimized, which its command says; and
+/// for each platform the module ships for, which its command says; and
 /// a module built with other tags is given another, by another name, as
 /// is a library unoptimized or for another platform: none is fed a
 /// library compiled otherwise. The control is the two modules alike.
@@ -869,10 +859,7 @@ fn modules_built_alike_share_one_standard_library_and_no_other() {
         [
             "compile/std",
             "compile/std-unoptimized",
-            "compile/std-linux-amd64",
-            "compile/std-linux-arm64",
-            "compile/std-unoptimized-linux-amd64",
-            "compile/std-unoptimized-linux-arm64"
+            "compile/std-linux-amd64"
         ]
     );
     for std in &app {

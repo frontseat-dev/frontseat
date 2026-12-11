@@ -559,6 +559,32 @@ fn a_module_keeps_its_lint_by_name_where_it_is_not_vetted_apart() {
                 ("app/lib/lib.txt".into(), "text\n".into()),
             ],
         ),
+        (
+            "godebug",
+            vec![(
+                "app/lib/debugged.go".into(),
+                "//go:debug panicnil=1\n\npackage lib\n".into(),
+            )],
+        ),
+        (
+            "imports-the-module",
+            vec![
+                ("go.work".into(), format!("go {go}\n\nuse (\n\t./app\n\t./b\n)\n")),
+                (
+                    "app/go.mod".into(),
+                    "module example.com/v\n\ngo 1.24\n\nrequire example.com/b v0.0.0\n".into(),
+                ),
+                (
+                    "app/main.go".into(),
+                    "package main\n\nimport \"example.com/b\"\n\nfunc main() { println(b.G()) }\n".into(),
+                ),
+                ("b/go.mod".into(), "module example.com/b\n\ngo 1.24\n".into()),
+                (
+                    "b/b.go".into(),
+                    "package b\n\nimport \"example.com/v/lib\"\n\nfunc G() string { return lib.F() }\n".into(),
+                ),
+            ],
+        ),
     ];
     for (reason, files) in cases {
         eprintln!("the module whose fallback is {reason}");
@@ -583,6 +609,13 @@ fn a_module_keeps_its_lint_by_name_where_it_is_not_vetted_apart() {
             "{reason}: {names:?}"
         );
     }
+    // What the go command is told otherwise than the actions built apart
+    // repeat: a flag of the environment's. The control is the module
+    // told nothing, admitted above.
+    assert_eq!(
+        admitted(&written, &[("GOFLAGS", "-ldflags=-X=main.mode=told")], &go),
+        Err("told".to_string())
+    );
     // A workspace of the repository the module is built under alike, for
     // the Go the repository pins, is admitted.
     let worked = crate::programs::written("admission-worked", &[]);

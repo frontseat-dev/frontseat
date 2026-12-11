@@ -2,7 +2,7 @@
 //! one package at a time and linked, as the go command builds them
 //! (`go install`, `go build`): each package of the module that a program
 //! is built of is compiled by the go command's compiler, told what the
-//! go command tells it (`cmd/go/internal/work/gc.go`, `gc` and `ld`),
+//! go command tells it (`src/cmd/go/internal/work/gc.go`, `gc` and `ld`),
 //! and each program is linked of them and of what the go command
 //! compiled once of every package from outside (`link-dependencies/…`).
 //! An edit to one package compiles it, and what imports it, and links
@@ -16,7 +16,7 @@
 //! package's flags have it (`package/<name>-<os>-<arch>`). Each is the
 //! program the go command builds of the module under the workspace
 //! arranged for it (`plugin.rs`, `arrange`), but its build ID: what the
-//! go command says it was built with (`modinfo`, `cmd/go/internal/load`,
+//! go command says it was built with (`modinfo`, `src/cmd/go/internal/load`,
 //! `setBuildInfo`) is written as the go command writes it there.
 
 use crate::graph::{Admitted, Fallback, Node};
@@ -140,8 +140,8 @@ pub(super) fn told(path: &str, content: String) -> File {
 /// What a platform is built as, by the go command's rules for it: the
 /// mode it links in, what that adds to every compile, the C linker it
 /// names, and the level of its architecture it says it was built for
-/// (`cmd/go/internal/work/init.go`, `buildModeInit`; `internal/platform`,
-/// `DefaultPIE`; `cmd/go/internal/cfg`, `GetArchEnv`). None of a
+/// (`src/cmd/go/internal/work/init.go`, `buildModeInit`; `src/internal/platform`,
+/// `DefaultPIE`; `src/cmd/go/internal/cfg`, `GetArchEnv`). None of a
 /// platform not written here.
 fn built_as(
     os: &str,
@@ -171,6 +171,11 @@ pub(super) struct Build {
     unoptimized: bool,
     /// Whether it is for the worker, or what the module ships.
     worker: bool,
+    /// Whether what it is linked with from outside is laid out over the
+    /// layer compiled for the worker's own platform, which a worker of
+    /// another platform than its graph's leaves for the go command to
+    /// compile again (`LAID_OUT`): a build for the worker, and its tests.
+    native: bool,
     /// Each package of the module a program is built of, by import path.
     units: BTreeMap<String, Unit>,
     /// Each package from outside the module the programs may be linked
@@ -216,12 +221,13 @@ struct Program {
 }
 
 impl Build {
-    fn new(os: &str, arch: &str, unoptimized: bool, worker: bool) -> Self {
+    fn new(os: &str, arch: &str, unoptimized: bool, worker: bool, native: bool) -> Self {
         Self {
             os: os.to_string(),
             arch: arch.to_string(),
             unoptimized,
             worker,
+            native,
             units: BTreeMap::new(),
             outside: BTreeSet::new(),
             programs: Vec::new(),
@@ -242,12 +248,17 @@ impl Build {
 
     /// The layer of what the module is built with that what lays out its
     /// dependencies is given, by its name's piece after
-    /// `compile-dependencies`: `-linux-amd64`, `-unoptimized-linux-arm64`.
-    pub(super) fn layer(&self) -> (String, (&str, &str), bool) {
+    /// `compile-dependencies`: `-linux-amd64`, `-unoptimized-linux-arm64`;
+    /// of a build over the worker's own (`native`), `` or `-unoptimized`,
+    /// for no platform.
+    pub(super) fn layer(&self) -> (String, Option<(&str, &str)>, bool) {
         let unoptimized = if self.unoptimized { "-unoptimized" } else { "" };
+        if self.native {
+            return (unoptimized.to_string(), None, self.unoptimized);
+        }
         (
             format!("{unoptimized}-{}-{}", self.os, self.arch),
-            self.platform(),
+            Some(self.platform()),
             self.unoptimized,
         )
     }
@@ -336,12 +347,10 @@ pub(super) fn plan(
     if crate::graph::workspace_of(repo, root)?.is_none() {
         return Ok(Err(Fallback::of("unworked", manifest)));
     }
-    let Ok(pinned) = repo.pinned("go", &manifest) else {
-        return Ok(Err(Fallback::of("unpinned", manifest)));
-    };
     let unoptimized = repo.profile()? != Profile::Production;
     let mut builds = Vec::new();
     let mut lang = String::new();
+    let mut version = String::new();
     let mut wanted: Vec<(String, &[(String, String)], bool, bool)> = vec![(
         crate::graph::of_the_worker(),
         asked.programs,
@@ -376,13 +385,9 @@ pub(super) fn plan(
                 admitted.graph.platform.clone(),
             )));
         }
-        lang = admitted
-            .go_version
-            .split('.')
-            .take(2)
-            .collect::<Vec<_>>()
-            .join(".");
-        let build = Build::new(os, arch, unoptimized, worker);
+        lang = admitted.lang();
+        version = admitted.version.clone();
+        let build = Build::new(os, arch, unoptimized, worker, worker);
         match building(repo, root, asked, &admitted, programs, build)? {
             Ok(build) => builds.push(build),
             Err(fallback) => return Ok(Err(fallback)),
@@ -408,7 +413,7 @@ pub(super) fn plan(
                     .position(|b| b.os == os && b.arch == arch && !b.unoptimized);
                 let mut build = match found {
                     Some(at) => builds.remove(at),
-                    None => Build::new(os, arch, false, false),
+                    None => Build::new(os, arch, false, false, true),
                 };
                 let done = tests(repo, root, asked, &admitted, &name, &mut build)?.is_ok();
                 // Kept in its place, which says which of two builds alike
@@ -431,7 +436,7 @@ pub(super) fn plan(
         } else {
             join(at_root, root)
         },
-        version: format!("go{pinned}"),
+        version,
         lang,
         builds,
     }))
@@ -474,6 +479,19 @@ fn building(
         });
         pending.push(node.id.clone());
     }
+    // And, for the worker, every package of the module, which the go
+    // command compiles of it (`go install ./...`), as a compile of it
+    // that fails fails the module's build.
+    if build.worker {
+        pending.extend(
+            admitted
+                .graph
+                .nodes
+                .iter()
+                .filter(|node| plain(admitted, node) && !node.go_files.is_empty())
+                .map(|node| node.id.clone()),
+        );
+    }
     if let Err(fallback) = units(repo, root, asked, admitted, &mut build, pending, None)? {
         return Ok(Err(fallback));
     }
@@ -506,7 +524,7 @@ fn outside(admitted: &Admitted) -> impl Iterator<Item = String> + '_ {
 /// Whether a package of the listing is one of the module's own as it is
 /// built for no tests: no test main, and built again for none.
 fn plain(admitted: &Admitted, node: &Node) -> bool {
-    admitted.own(node) && node.for_test.is_empty() && !node.path().ends_with(".test")
+    admitted.own(node) && node.for_test.is_empty() && !admitted.testmain(node)
 }
 
 /// Adds to a build each package of the module the packages `pending`
@@ -536,7 +554,10 @@ fn units(
         let path = node.path().to_string();
         // Of the tests of a package, what is built for them alone.
         let of_test = match test {
-            Some((tested, _)) if node.for_test == tested || path == format!("{tested}.test") => {
+            Some((tested, _))
+                if node.for_test == tested
+                    || (path == format!("{tested}.test") && admitted.testmain(node)) =>
+            {
                 Some(tested.to_string())
             }
             _ if !plain(admitted, node) => return Ok(Err(Fallback::of("retested", id))),
@@ -684,9 +705,7 @@ fn tests(
     for directory in asked.tested {
         let found = admitted.graph.nodes.iter().find(|node| {
             admitted.own(node)
-                && node.name == "main"
-                && node.for_test.is_empty()
-                && node.path().ends_with(".test")
+                && admitted.testmain(node)
                 && crate::listed::within(repo, root, &manifest, &node.dir, "graph")
                     .is_ok_and(|within| &within == directory)
         });
@@ -836,7 +855,7 @@ fn modinfo(
 }
 
 /// What the go command brackets a program's build information by, as
-/// the linker is told it (`cmd/go/internal/modload`, `infoStart` and
+/// the linker is told it (`src/cmd/go/internal/modload`, `infoStart` and
 /// `infoEnd`).
 const INFO_START: [u8; 16] = [
     0x30, 0x77, 0xaf, 0x0c, 0x92, 0x74, 0x08, 0x02, 0x41, 0xe1, 0xc1, 0x07, 0xe6, 0xd6, 0x18, 0xe6,
@@ -880,6 +899,7 @@ const LAID_OUT: &str = concat!(
     "export GOCACHE=$HOME/.cache/go-build; mkdir -p \"$GOCACHE\"; date +%s > \"$GOCACHE/trim.txt\"\n",
     "out=$1; shift\n",
     "rm -rf \"$out/pkg\"; mkdir -p \"$out/pkg\"\n",
+    "if [ ! -s \"$out/required\" ]; then exit 0; fi\n",
     "xargs sh -c '\"$@\" || [ $? -eq 1 ]' \"$0\" go list -e -export \"$@\" -f '{{if .Export}}{{.ImportPath}} {{.Export}}{{end}}' < \"$out/required\" > \"$out/exported\"\n",
     "while read -r ip file; do mkdir -p \"$(dirname \"$out/pkg/$ip\")\"; cp \"$file\" \"$out/pkg/$ip.a\"; done < \"$out/exported\"\n",
     "while read -r ip; do if [ ! -f \"$out/pkg/$ip.a\" ]; then echo \"$0: $ip, which a program of the module is linked with, was not compiled; the go command said:\" >&2; go list -e -export \"$@\" -f '{{.Error}}' \"$ip\" >&2 || true; exit 1; fi; done < \"$out/required\"\n",
@@ -1095,7 +1115,9 @@ pub(super) fn actions(
         let mut required: Vec<&str> = build.outside.iter().map(String::as_str).collect();
         required.sort_unstable();
         let mut required = required.join("\n");
-        required.push('\n');
+        if !required.is_empty() {
+            required.push('\n');
+        }
         let at = format!("{LINKED}/{}", build.piece());
         let mut arguments: Vec<String> = [
             "sh",

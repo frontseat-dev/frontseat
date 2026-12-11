@@ -120,11 +120,50 @@ func expectedGoEvaluations() []*pluginv1.Action {
 			Kind:    &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Result: &pluginv1.ResultSource{Source: &pluginv1.ResultSource_Stdout{Stdout: &pluginv1.StandardOutput{}}}}},
 		})
 	}
-	return evaluations
+	// And what the module is built of, whole, for the platform it is
+	// vetted for one package at a time: every package of it and its tests
+	// and every one they are built with, under no workspace, as none is
+	// above it, over the whole repository; Plan is handed the test mains
+	// the go command generates in the cache it is told.
+	q := func(letter, value string) string { return letter + value + `{{"\x00"}}` }
+	graph := `-f=` + q("P", "{{.ImportPath}}") + `{{if .ForTest}}` + q("Q", "{{.ForTest}}") + `{{end}}` +
+		q("N", "{{.Name}}") + `{{if .Standard}}` + q("S", "") + `{{end}}` +
+		`{{if .Incomplete}}` + q("!", "") + `{{end}}{{with .Error}}` + q("x", "{{.Err}}") + `{{end}}` +
+		`{{with .Module}}` + q("M", "{{.Path}}") + `{{if .Version}}` + q("V", "{{.Version}}") + `{{end}}` +
+		`{{if .Main}}` + q("m", "") + `{{end}}{{if .GoVersion}}` + q("G", "{{.GoVersion}}") + `{{end}}` +
+		`{{with .Replace}}` + q("R", "{{.Path}}") + `{{end}}{{end}}` +
+		`{{if not .Standard}}{{range .Imports}}` + q("I", "{{.}}") + `{{end}}{{end}}` +
+		`{{if and .Module .Module.Main}}` + q("D", "{{.Dir}}") + q("O", "{{context.GOOS}}/{{context.GOARCH}}") +
+		`{{range .GoFiles}}` + q("g", "{{.}}") + `{{end}}` +
+		`{{range .IgnoredGoFiles}}` + q("i", "{{.}}") + `{{end}}{{range .IgnoredOtherFiles}}` + q("i", "{{.}}") + `{{end}}` +
+		`{{range .SFiles}}` + q("a", "{{.}}") + `{{end}}{{range .CgoFiles}}` + q("a", "{{.}}") + `{{end}}` +
+		`{{range .SysoFiles}}` + q("a", "{{.}}") + `{{end}}{{range .CFiles}}` + q("a", "{{.}}") + `{{end}}` +
+		`{{range $k, $v := .ImportMap}}` + q("X", "{{$k}} {{$v}}") + `{{end}}` +
+		`{{range .EmbedPatterns}}` + q("e", "{{.}}") + `{{end}}` +
+		`{{range .TestEmbedPatterns}}` + q("t", "{{.}}") + `{{end}}{{range .XTestEmbedPatterns}}` + q("t", "{{.}}") + `{{end}}` +
+		`{{range .EmbedFiles}}` + q("E", "{{.}}") + `{{end}}` +
+		`{{if eq .Name "main"}}` + q("B", "{{.DefaultGODEBUG}}") + `{{end}}{{end}}`
+	// First what the go command is told that is built otherwise apart,
+	// and each file that sets a //go:debug, which it lists as nothing.
+	graphTold := "set -e\n" +
+		"go env GOFLAGS GOAMD64 GOARM64 GOEXPERIMENT GOFIPS140 GOVERSION > \"$HOME/told\"\n" +
+		"while IFS= read -r told; do printf 'F%s\\0' \"$told\"; done < \"$HOME/told\"\n" +
+		"find . -name '*.go' -type f -exec grep -lE '^//go:debug' {} + > \"$HOME/debugged\" || [ $? -eq 1 ]\n" +
+		"while IFS= read -r file; do printf 'Y%s\\0' \"$file\"; done < \"$HOME/debugged\"\n" +
+		"rm -f \"$HOME/told\" \"$HOME/debugged\"\n" +
+		"exec \"$@\"\n"
+	return append(evaluations, &pluginv1.Action{
+		Name:    "evaluate/graph/linux-amd64",
+		Command: &pluginv1.Command{Arguments: []string{"sh", "-c", graphTold, "graph", "go", "list", "-e", "-deps", "-test", graph, "./..."}, Environment: map[string]string{"GOOS": "linux", "GOARCH": "amd64", "CGO_ENABLED": "0", "GOPROXY": "off", "GOSUMDB": "off", "GOWORK": "off", "MISE_GO_SET_GOBIN": "false", "GODEBUG": "goindex=0", "GOCACHE": "app/_evaluated"}},
+		Inputs:  []*pluginv1.Input{{Kind: &pluginv1.Input_Repository{Repository: &pluginv1.WholeRepository{}}}, pluginhost.SetInput("listed")},
+		Tools:   []string{"go"},
+		Kind:    &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Result: &pluginv1.ResultSource{Source: &pluginv1.ResultSource_Stdout{Stdout: &pluginv1.StandardOutput{}}}, Directory: "_evaluated", Files: []string{"**/*-d"}}},
+	})
 }
 
 // The standard library, compiled as the module's layers compile what
-// it is built with, plain and unoptimized for a development build: each
+// it is built with, plain, unoptimized for a development build and for
+// the platform the module is vetted for one package at a time: each
 // a shared build, which belongs to no module and reaches no network,
 // told nothing of the module, compiled where none is, and made alike as
 // every layer's cache is.
@@ -135,7 +174,11 @@ func expectedGoStandardLibrary() []*pluginv1.Action {
 			Outputs: []*pluginv1.Output{{Path: "~/.cache/go-build/"}}, Tools: []string{"go"}, Kind: &pluginv1.Action_SharedBuild{SharedBuild: &pluginv1.SharedBuild{}},
 		}
 	}
-	return []*pluginv1.Action{std("compile/std"), std("compile/std-unoptimized", "-gcflags=all=-N -l")}
+	// And for the platform the module is vetted for one package at a
+	// time, told it.
+	apart := std("compile/std-linux-amd64")
+	apart.Command.Environment["GOOS"], apart.Command.Environment["GOARCH"] = "linux", "amd64"
+	return []*pluginv1.Action{std("compile/std"), std("compile/std-unoptimized", "-gcflags=all=-N -l"), apart}
 }
 
 // What the Go plugin plans of the conformance fixture's module from what

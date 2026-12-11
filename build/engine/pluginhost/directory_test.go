@@ -72,7 +72,9 @@ func TestAnEvaluationIsGivenItsProjectsDirectoryByItsName(t *testing.T) {
 			project := reply.GetAnalyses()[0].GetProjects()[0]
 			evaluations := 0
 			for _, action := range project.GetActions() {
-				if action.GetEvaluate() == nil {
+				// What a module is built of, whole, is listed over the
+				// whole repository, under its workspace.
+				if action.GetEvaluate() == nil || strings.HasPrefix(action.GetName(), "evaluate/graph/") {
 					continue
 				}
 				evaluations++
