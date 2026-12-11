@@ -789,7 +789,7 @@ fn compiled_apart(
 /// The packages the go command compiles when it is asked this of the
 /// module staged, with the build cache there is: each `-p` it hands
 /// its compiler.
-fn compiles(
+pub(super) fn compiles(
     written: &Written,
     project: &Project,
     asked: &[&str],

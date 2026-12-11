@@ -120,6 +120,9 @@ pub(super) struct Found<'a> {
     /// How its packages are vetted one at a time, where they are
     /// (`crate::vet`): its lint is then no more.
     pub(super) apart: Option<&'a crate::vet::Planned>,
+    /// How its programs are built one package at a time, where they are
+    /// (`crate::link`): its compile and its packages are then no more.
+    pub(super) linked: Option<&'a crate::link::Linked>,
 }
 
 /// A directory of a module whose package has tests, by the names of
@@ -652,6 +655,16 @@ pub(super) fn standard_library(
         variants.push((None, true));
     }
     variants.extend(platforms.iter().map(|platform| (Some(*platform), false)));
+    // And unoptimized for each platform a worker may be, and each the
+    // module ships for, which its programs may be built apart for, as
+    // the go command installs them for the worker (`crate::link`).
+    if profile != Profile::Production {
+        for platform in crate::listed::WORKERS.iter().chain(platforms) {
+            if !variants.contains(&(Some(*platform), true)) {
+                variants.push((Some(*platform), true));
+            }
+        }
+    }
     let mut built = Vec::new();
     for (platform, unoptimized) in variants {
         let Some(name) = std_named(platform, unoptimized, tags) else {
@@ -736,7 +749,7 @@ fn offline(arguments: Vec<String>) -> Command {
 
 /// Where a module's packages are left, beneath it: a directory the go
 /// command passes by, as it does every one named with an underscore.
-const PACKAGES: &str = "_package/";
+pub(super) const PACKAGES: &str = "_package/";
 
 /// The most bytes the argument that names a shard's tests may hold.
 const SELECTION_AT_MOST: usize = 100_000;
@@ -751,6 +764,10 @@ const TESTS: &str = "_tests";
 /// Where the modules a module requires of the workspace are placed, each
 /// in a directory of its own path, relative to the module.
 const REQUIRED: &str = ".frontseat/go";
+
+/// Where a module of the workspace a module requires is handed, beneath
+/// the module, as the workspace arranged for it replaces it there.
+pub(super) const HANDED_AT: &str = REQUIRED;
 
 /// A go command over the whole module, with the build tags the module is
 /// built with.
@@ -938,6 +955,7 @@ pub(super) fn actions(
         test_embeds,
         handed,
         apart,
+        linked,
     } = *found;
     // Whether the module has a go.sum, which what compiles the
     // workspace's packages reads where it has one.
@@ -982,6 +1000,8 @@ pub(super) fn actions(
     // What the module is built with, compiled for the platform its
     // packages are vetted apart for, where they are.
     let mut apart_cache: Option<Input> = None;
+    // Each layer made for a platform, by its name.
+    let mut made: std::collections::BTreeMap<String, Input> = Default::default();
     let listed = !packages.is_empty() || !tested.is_empty();
     if listed {
         let mut listing: Vec<String> = ["sh", "-c", LISTING, LIST_DEPENDENCIES]
@@ -1031,16 +1051,18 @@ pub(super) fn actions(
         // keeps what vet learns.
         let given = layer(COMPILE_DEPENDENCIES, &[], true, None);
         plain = Some(given.clone());
-        debugged = Some(if repo.profile()? == Profile::Production {
-            given
-        } else {
-            layer(
-                COMPILE_DEPENDENCIES_UNOPTIMIZED,
-                &[UNOPTIMIZED],
-                false,
-                None,
-            )
-        });
+        debugged = Some(
+            if repo.profile()? == Profile::Production || linked.is_some() {
+                given
+            } else {
+                layer(
+                    COMPILE_DEPENDENCIES_UNOPTIMIZED,
+                    &[UNOPTIMIZED],
+                    false,
+                    None,
+                )
+            },
+        );
         // And once for each platform the module is packaged for, as a
         // package's flags have it, which are the go command's own: the
         // go command keeps a compiled package by the system it is for
@@ -1058,13 +1080,27 @@ pub(super) fn actions(
                 if (os.as_str(), arch.as_str()) == crate::graph::APART {
                     apart_cache = Some(given.clone());
                 }
+                made.insert(name, given.clone());
                 for_platform.push(given);
             }
         }
         if apart.is_some() && apart_cache.is_none() {
             let (os, arch) = crate::graph::APART;
             let name = format!("{COMPILE_DEPENDENCIES}-{os}-{arch}");
-            apart_cache = Some(layer(&name, &[], false, Some((os, arch))));
+            let given = layer(&name, &[], false, Some((os, arch)));
+            made.insert(name, given.clone());
+            apart_cache = Some(given);
+        }
+        // And for each platform and flags a module's programs are built
+        // apart for (`crate::link`).
+        for build in linked.iter().flat_map(|linked| linked.builds.iter()) {
+            let (piece, platform, unoptimized) = build.layer();
+            let name = format!("{COMPILE_DEPENDENCIES}{piece}");
+            if !made.contains_key(&name) {
+                let flags: &[&str] = if unoptimized { &[UNOPTIMIZED] } else { &[] };
+                let given = layer(&name, flags, false, Some(platform));
+                made.insert(name, given);
+            }
         }
     }
     let testing = Testing {
@@ -1168,24 +1204,50 @@ pub(super) fn actions(
         }
     }
     let mut actions = layers;
+    // What vets and links apart reads of the module: its go.mod and
+    // go.sum, what each fetch left and the modules of the workspace it is
+    // handed, under the workspace arranged for it.
+    let manifests: &[String] = &["go.mod".into(), "go.sum".into()];
+    let given = |action: Action| {
+        action
+            .inputs(named(&manifests[..if locked_whole { 2 } else { 1 }]))
+            .inputs(fetched.iter().map(Input::output))
+            .inputs([Input::dependencies(format!("{REQUIRED}/{{name}}"))])
+    };
     match (apart, apart_cache) {
         (Some(planned), Some(cache)) => {
-            // What vets apart reads of the module: its go.mod and go.sum,
-            // what each fetch left and the modules of the workspace it
-            // is handed, under the workspace arranged for it.
-            let manifests: &[String] = &["go.mod".into(), "go.sum".into()];
-            let given = |action: Action| {
-                action
-                    .inputs(named(&manifests[..if locked_whole { 2 } else { 1 }]))
-                    .inputs(fetched.iter().map(Input::output))
-                    .inputs([Input::dependencies(format!("{REQUIRED}/{{name}}"))])
-            };
             actions.extend(crate::vet::actions(planned, cache, tags, given));
-            actions.extend([format, compile]);
+            actions.push(format);
         }
-        _ => actions.extend([lint, format, compile]),
+        _ => actions.extend([lint, format]),
     }
-    actions.extend(packages);
+    match linked {
+        Some(linked) => {
+            // The variables the version option sets, as the linker is
+            // told each: `-X <variable>=<what>`.
+            let versioned: Vec<String> = version
+                .as_deref()
+                .and_then(|flag| flag.strip_prefix("-ldflags="))
+                .map(|sets| {
+                    sets.split(' ')
+                        .filter(|set| *set != "-X")
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let layer = |build: &crate::link::Build| {
+                let name = format!("{COMPILE_DEPENDENCIES}{}", build.layer().0);
+                made.get(&name)
+                    .cloned()
+                    .unwrap_or_else(|| Input::output(name))
+            };
+            actions.extend(crate::link::actions(linked, layer, tags, &versioned, given));
+        }
+        None => {
+            actions.push(compile);
+            actions.extend(packages);
+        }
+    }
     actions.extend(tests);
     Ok(actions)
 }
@@ -1635,6 +1697,7 @@ mod tests {
                 test_embeds: &[],
                 handed: false,
                 apart: None,
+                linked: None,
             },
         )
     }
