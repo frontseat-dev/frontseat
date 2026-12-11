@@ -421,6 +421,15 @@ impl Planned {
             .then(|| (unit.named(kinds::COMPILE), unit.kept("a")))
     }
 
+    /// The action that compiles a package of the module with its tests
+    /// for its external tests, by the listing's id, and where it leaves
+    /// what it made: the compile `go test -c` makes of it for the
+    /// platform vet is for.
+    pub(super) fn compiled_tests(&self, id: &str) -> Option<(String, String)> {
+        let unit = self.units.get(id)?;
+        (unit.imported && unit.tested).then(|| (unit.named(kinds::COMPILE), unit.kept("a")))
+    }
+
     /// A path beneath the module, whole.
     fn whole(&self, path: &str) -> String {
         join(&self.at, path)
@@ -621,6 +630,7 @@ pub(super) fn actions(
                     .iter()
                     .map(|file| join(&unit.dir, file))
                     .collect(),
+                work: None,
             }
             .arguments();
             actions.push(

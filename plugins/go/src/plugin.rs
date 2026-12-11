@@ -127,6 +127,11 @@ impl Plugin for GoPlugin {
         let apart = crate::vet::apart(repo, root, &module, evaluations)?.ok();
         // And whether its programs are built one package at a time
         // (`crate::link`), or as today's compile and packages build them.
+        let tested: Vec<String> = planned
+            .tested
+            .iter()
+            .map(|tested| tested.directory.clone())
+            .collect();
         let linked = crate::link::plan(
             repo,
             root,
@@ -138,6 +143,7 @@ impl Plugin for GoPlugin {
                 programs: &planned.programs,
                 shipped: &planned.shipped,
                 tags: options.tags,
+                tested: &tested,
             },
         )?
         .ok();

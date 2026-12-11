@@ -15,7 +15,8 @@ use frontseat_plugin_test::{TestPlugin, Written};
 use std::path::{Path, PathBuf};
 
 /// The module, its library, the module of the workspace it requires and
-/// the program of all of them and of a fetched module.
+/// the program of all of them and of a fetched module; and tests of the
+/// program and of the library, internal and external.
 const LINKED: &[(&str, &str)] = &[
     (
         "app/go.mod",
@@ -28,6 +29,18 @@ const LINKED: &[(&str, &str)] = &[
     (
         "app/lib/lib.go",
         "package lib\n\nimport \"fmt\"\n\nfunc F() string { return fmt.Sprintf(\"%d\", 1) }\n",
+    ),
+    (
+        "app/main_test.go",
+        "package main\n\nimport \"testing\"\n\nfunc TestRun(t *testing.T) { main() }\n",
+    ),
+    (
+        "app/lib/lib_test.go",
+        "package lib\n\nimport \"testing\"\n\nfunc TestF(t *testing.T) {\n\tif F() != \"1\" {\n\t\tt.Fatal(F())\n\t}\n}\n",
+    ),
+    (
+        "app/lib/x_test.go",
+        "package lib_test\n\nimport (\n\t\"testing\"\n\n\t\"example.com/p\"\n\t\"example.com/v/lib\"\n)\n\nfunc TestX(t *testing.T) { t.Log(p.Logf(\"%s\", lib.F())) }\n",
     ),
     ("b/go.mod", "module example.com/b\n\ngo 1.24\n"),
     ("b/b.go", "package b\n\nconst V = \"b\"\n"),
@@ -173,6 +186,12 @@ fn held(before: Option<&str>, argument: &str, module: &str) -> String {
     }
     if before == Some("-trimpath") {
         let trimmed = argument.split(';').next().unwrap_or_default();
+        // A test main's directory, of work or told.
+        if let Some((from, to)) = trimmed.split_once("=>") {
+            if from.starts_with("$WORK") || from.ends_with("/_go/") {
+                return format!("<work>/=>{to}");
+            }
+        }
         return trimmed.replace(module, "<module>");
     }
     if argument.starts_with("$WORK") || argument.contains("/_go/") || argument.contains("/_vet/") {
@@ -265,144 +284,196 @@ fn a_program_built_apart_is_the_program_the_go_command_builds() {
         let (ok, printed) = module.run(action);
         assert!(ok, "{}: {printed}", action.name);
     }
-    let at = module.module();
-    let at = at.to_str().unwrap();
-    for link in built
-        .iter()
-        .filter(|a| a.name.starts_with("link/") || a.name.starts_with("package/"))
-    {
-        let command = link.command.as_ref().unwrap();
-        let platform = (
-            command.environment["GOOS"].as_str(),
-            command.environment["GOARCH"].as_str(),
-        );
+    for link in built.iter().filter(|a| {
+        (a.name.starts_with("link/") || a.name.starts_with("package/")) && !a.name.ends_with("@test")
+    }) {
         let mut flags = vec!["-trimpath", "-ldflags=-X main.version={frontseat.version}"];
         if link.name.starts_with("link/") {
             flags.push("-gcflags=all=-N -l");
         }
-        // What the go command runs, of the module's packages.
-        let mut asked = vec!["build", "-a", "-n"];
-        asked.extend(&flags);
-        asked.extend(["-o", "/nowhere/v", "."]);
-        let printed = module.go(platform, &asked);
-        let printed = String::from_utf8(printed.stderr).unwrap();
-        let mut theirs: Vec<String> = Vec::new();
-        for printed in printed.lines() {
-            let words = split(printed.trim_start_matches("GOROOT='' "));
-            if words.is_empty() {
-                continue;
-            }
-            let own = words
-                .windows(2)
-                .any(|w| w[0] == "-p" && (w[1] == "main" || w[1].starts_with("example.com/v")));
-            if (words[0].ends_with("/compile") && own) || words[0].ends_with("/link") {
-                theirs.push(line(&words, at));
-            }
-        }
-        let mut ours: Vec<String> = link
-            .inputs
-            .iter()
-            .filter_map(|input| match &input.kind {
-                Some(frontseat_plugin::wire::input::Kind::Output(name))
-                    if name.starts_with("compile/") =>
-                {
-                    Some(module.action(name))
-                }
-                _ => None,
-            })
-            .chain([*link])
-            .map(|action| {
-                // After `go tool`, and after the shell that starts the
-                // linker, by the name it is given.
-                let arguments = &action.command.as_ref().unwrap().arguments;
-                let from = if action.name.starts_with("compile/") {
-                    2
-                } else {
-                    3
-                };
-                line(&arguments[from..], at)
-            })
-            .collect();
-        theirs.sort();
-        ours.sort();
-        assert_eq!(ours, theirs, "{}", link.name);
-        // What the program is told it was built with.
-        let modinfo = |text: &str| -> String {
-            text.lines()
-                .find(|l| l.starts_with("modinfo "))
-                .unwrap_or_default()
-                .to_string()
-        };
-        let told = String::from_utf8(link.files[0].content.clone()).unwrap();
-        assert_eq!(modinfo(&told), modinfo(&printed), "{}", link.name);
-        // The program, but its build ID: linked again with the go
-        // command's, it is the same bytes.
-        // Named as the program built apart, which a Mach-O program's
-        // signature names it by.
-        let out = link.outputs[0].path.clone();
-        let want = module
-            .written
-            .kept
-            .join("want")
-            .join(Path::new(&out).file_name().unwrap());
-        std::fs::create_dir_all(want.parent().unwrap()).unwrap();
         let mut asked = vec!["build"];
         asked.extend(&flags);
-        asked.extend(["-o", want.to_str().unwrap(), "."]);
-        let made = module.go(platform, &asked);
-        assert!(
-            made.status.success(),
-            "{}",
-            String::from_utf8_lossy(&made.stderr)
-        );
-        let id = crate::programs::go_command(&module.written.kept, "go")
-            .args(["tool", "buildid", want.to_str().unwrap()])
-            .output()
-            .unwrap();
-        let id = String::from_utf8(id.stdout).unwrap();
-        let ours = kept_of(&module.written).join(&link.name).join(&out);
-        let version = |program: &Path| {
-            let printed = crate::programs::go_command(&module.written.kept, "go")
-                .args(["version", "-m", program.to_str().unwrap()])
-                .output()
-                .unwrap();
-            let printed = String::from_utf8(printed.stdout).unwrap();
-            printed.lines().skip(1).collect::<Vec<_>>().join("\n")
-        };
-        assert_eq!(version(&ours), version(&want), "{}", link.name);
-        // The program, but the name the go command links it by (`a.out`,
-        // which a Mach-O program's signature holds) and its build ID: linked
-        // again by that name with the build ID the go command linked it
-        // with, which it then writes again of what it made (`go tool
-        // buildid -w`), as it does, it is the same bytes.
-        let parts: Vec<&str> = id.trim().split('/').collect();
-        let linked_with = format!("{}/{}/{}/{}", parts[0], parts[1], parts[2], parts[0]);
-        let mut again = (*link).clone();
-        let renamed = Path::new(&out).with_file_name("a.out");
-        let renamed = renamed.to_str().unwrap();
-        let command = again.command.as_mut().unwrap();
-        let mut output = false;
-        for argument in &mut command.arguments {
-            if argument.starts_with("-buildid=") {
-                *argument = format!("-buildid={linked_with}");
-            } else if output {
-                *argument = module.module().join(renamed).to_str().unwrap().to_string();
-            }
-            output = argument == "-o";
-        }
-        again.outputs[0].path = renamed.to_string();
-        let (ok, printed) = module.run(&again);
-        assert!(ok, "{printed}");
-        let ours = kept_of(&module.written).join(&link.name).join(renamed);
-        let rewritten = crate::programs::go_command(&module.written.kept, "go")
-            .args(["tool", "buildid", "-w", ours.to_str().unwrap()])
-            .output()
-            .unwrap();
-        assert!(rewritten.status.success());
-        assert!(
-            std::fs::read(&ours).unwrap() == std::fs::read(&want).unwrap(),
-            "{} is not the program the go command builds",
-            link.name
+        held_to_the_go_command(&module, link, &asked, ".", "a.out");
+    }
+}
+
+/// Each test program built apart is the program `go test -c` builds of
+/// its package, but its build ID, as a program is held
+/// (`a_program_built_apart_is_the_program_the_go_command_builds`): of a
+/// library's tests, internal and external, which import a fetched
+/// module, and of a program's; each test is given the program its link
+/// left, and `go test -c` builds nothing.
+#[test]
+fn a_test_program_built_apart_is_the_program_go_test_builds() {
+    let module = Module::new("link-tests");
+    let names: Vec<&str> = module.actions.iter().map(|a| a.name.as_str()).collect();
+    assert!(
+        !names.iter().any(|name| name.starts_with("compile-tests")),
+        "{names:?}"
+    );
+    let built = ordered(&module.actions, &|name| {
+        name.starts_with("link") || name.starts_with("compile/") || name == crate::vet::VET_DEPENDENCIES
+    });
+    for action in &built {
+        let (ok, printed) = module.run(action);
+        assert!(ok, "{}: {printed}", action.name);
+    }
+    for (directory, package, name) in [(".", ".", "v"), ("lib", "./lib", "lib")] {
+        let link = module.action(&format!("link/{directory}@test"));
+        let test = module.action(&format!("test/{directory}"));
+        let program = &link.outputs[0].path;
+        assert!(program.ends_with(&format!("/{name}.test")), "{program}");
+        assert_eq!(test.inputs[0], Input::output(program), "{}", test.name);
+        held_to_the_go_command(
+            &module,
+            link,
+            &["test", "-c", "-trimpath"],
+            package,
+            &format!("{name}.test"),
         );
     }
+}
+
+/// A program the module's actions linked (`link`) held to what the go
+/// command `asked` (`build` or `test -c`, and its flags) makes of the
+/// package `package`, by the name it links it by (`linked_as`): each
+/// compile of the module's and the link to what it prints with `-a -n`,
+/// what it says it was built with to what it writes, and the program,
+/// but its build ID, byte for byte.
+fn held_to_the_go_command(
+    module: &Module,
+    link: &Action,
+    asked: &[&str],
+    package: &str,
+    linked_as: &str,
+) {
+    let at = module.module();
+    let at = at.to_str().unwrap();
+    let command = link.command.as_ref().unwrap();
+    let platform = (
+        command.environment["GOOS"].as_str(),
+        command.environment["GOARCH"].as_str(),
+    );
+    // What the go command runs, of the module's packages.
+    let mut printing = asked.to_vec();
+    printing.extend(["-a", "-n", "-o", "/nowhere/v", package]);
+    let printed = module.go(platform, &printing);
+    let printed = String::from_utf8(printed.stderr).unwrap();
+    let mut theirs: Vec<String> = Vec::new();
+    for printed in printed.lines() {
+        let words = split(printed.trim_start_matches("GOROOT='' "));
+        if words.is_empty() {
+            continue;
+        }
+        let own = words
+            .windows(2)
+            .any(|w| w[0] == "-p" && (w[1] == "main" || w[1].starts_with("example.com/v")));
+        if (words[0].ends_with("/compile") && own) || words[0].ends_with("/link") {
+            theirs.push(line(&words, at));
+        }
+    }
+    let mut ours: Vec<String> = link
+        .inputs
+        .iter()
+        .filter_map(|input| match &input.kind {
+            Some(frontseat_plugin::wire::input::Kind::Output(name))
+                if name.starts_with("compile/") =>
+            {
+                Some(module.action(name))
+            }
+            _ => None,
+        })
+        .chain([link])
+        .map(|action| {
+            // After `go tool`, and after the shell that starts the
+            // linker, by the name it is given.
+            let arguments = &action.command.as_ref().unwrap().arguments;
+            let from = if action.name.starts_with("compile/") {
+                2
+            } else {
+                3
+            };
+            line(&arguments[from..], at)
+        })
+        .collect();
+    theirs.sort();
+    ours.sort();
+    assert_eq!(ours, theirs, "{}", link.name);
+    // What the program is told it was built with.
+    let modinfo = |text: &str| -> String {
+        text.lines()
+            .find(|l| l.starts_with("modinfo "))
+            .unwrap_or_default()
+            .to_string()
+    };
+    let told = String::from_utf8(link.files[0].content.clone()).unwrap();
+    assert_eq!(modinfo(&told), modinfo(&printed), "{}", link.name);
+    // The program, but its build ID: linked again with the go
+    // command's, it is the same bytes.
+    // Named as the program built apart, which a Mach-O program's
+    // signature names it by.
+    let out = link.outputs[0].path.clone();
+    let want = module
+        .written
+        .kept
+        .join("want")
+        .join(Path::new(&out).file_name().unwrap());
+    std::fs::create_dir_all(want.parent().unwrap()).unwrap();
+    let mut making = asked.to_vec();
+    making.extend(["-o", want.to_str().unwrap(), package]);
+    let made = module.go(platform, &making);
+    assert!(
+        made.status.success(),
+        "{}",
+        String::from_utf8_lossy(&made.stderr)
+    );
+    let id = crate::programs::go_command(&module.written.kept, "go")
+        .args(["tool", "buildid", want.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let id = String::from_utf8(id.stdout).unwrap();
+    let ours = kept_of(&module.written).join(&link.name).join(&out);
+    let version = |program: &Path| {
+        let printed = crate::programs::go_command(&module.written.kept, "go")
+            .args(["version", "-m", program.to_str().unwrap()])
+            .output()
+            .unwrap();
+        let printed = String::from_utf8(printed.stdout).unwrap();
+        printed.lines().skip(1).collect::<Vec<_>>().join("\n")
+    };
+    assert_eq!(version(&ours), version(&want), "{}", link.name);
+    // The program, but the name the go command links it by (`a.out`,
+    // which a Mach-O program's signature holds) and its build ID: linked
+    // again by that name with the build ID the go command linked it
+    // with, which it then writes again of what it made (`go tool
+    // buildid -w`), as it does, it is the same bytes.
+    let parts: Vec<&str> = id.trim().split('/').collect();
+    let linked_with = format!("{}/{}/{}/{}", parts[0], parts[1], parts[2], parts[0]);
+    let mut again = link.clone();
+    let renamed = Path::new(&out).with_file_name(linked_as);
+    let renamed = renamed.to_str().unwrap();
+    let command = again.command.as_mut().unwrap();
+    let mut output = false;
+    for argument in &mut command.arguments {
+        if argument.starts_with("-buildid=") {
+            *argument = format!("-buildid={linked_with}");
+        } else if output {
+            *argument = module.module().join(renamed).to_str().unwrap().to_string();
+        }
+        output = argument == "-o";
+    }
+    again.outputs[0].path = renamed.to_string();
+    let (ok, printed) = module.run(&again);
+    assert!(ok, "{printed}");
+    let ours = kept_of(&module.written).join(&link.name).join(renamed);
+    let rewritten = crate::programs::go_command(&module.written.kept, "go")
+        .args(["tool", "buildid", "-w", ours.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(rewritten.status.success());
+    assert!(
+        std::fs::read(&ours).unwrap() == std::fs::read(&want).unwrap(),
+        "{} is not the program the go command builds",
+        link.name
+    );
 }
