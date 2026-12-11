@@ -134,19 +134,6 @@ fn run(written: &Written, project: &Project, action: &Action) -> (bool, String) 
             }
         }
     }
-    // As a worker makes the directories leading to what an action
-    // leaves, and the host writes what it is told.
-    for output in &action.outputs {
-        if !output.path.starts_with("~/") {
-            let leaves = module.join(output.path.trim_end_matches('/'));
-            std::fs::create_dir_all(leaves.parent().unwrap()).unwrap();
-        }
-    }
-    for file in &action.files {
-        let at = module.join(&file.path);
-        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
-        std::fs::write(at, &file.content).unwrap();
-    }
     let printed = written.run(project, action, &[]);
     for output in &action.outputs {
         if output.path.starts_with("~/") {
@@ -412,8 +399,8 @@ fn what_the_graph_leaves_is_the_same_whichever_run_made_it() {
     let mut runs = Vec::new();
     for _ in 0..2 {
         let printed = evaluated(&written, &project, graph, &[]);
-        // TODO(go-per-package-1b): of what the go command left, only what
-        // it made is handed to Plan, by the directory's pattern (`*-d`).
+        // Of what the go command left, what is handed to Plan: what it
+        // made, by the directory's pattern.
         let mut filled = left(&written.root.join("app/_evaluated"));
         filled.retain(|file, _| file.ends_with("-d"));
         assert!(!filled.is_empty(), "no test main was left");
