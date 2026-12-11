@@ -509,8 +509,10 @@ func (bs *builds) work(ctx context.Context, r *build) (code buildv1.ExitCode, fa
 	var needed, asked []plan.Action
 	// Where the build's tools are is asked of the grid once, by whichever
 	// of its evaluations and actions needs a tool first, and held for the
-	// rest of the build.
-	held := &tools.Shared{Executor: bs.executor, Platform: bs.platform, Root: exec.HeldRoot}
+	// rest of the build, and kept for the builds after it with what the
+	// daemon keeps of the grid's answers (answered), until the grid is
+	// found to have let something go.
+	held := &tools.Shared{Executor: bs.executor, Answers: bs.answered, Platform: bs.platform, Root: exec.HeldRoot}
 	defer held.Join()
 	evaluating := withTools(ctx, held)
 	if r.running == nil {

@@ -3,89 +3,258 @@ package build
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/frontseat-dev/frontseat/build/engine/exec"
+	"github.com/frontseat-dev/frontseat/build/engine/exec/tools/toolstest"
 	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
 )
 
-// forgetful is a grid that holds a tool anew each time it is asked for
-// it: what it left the last time is gone, as a grid may let it go, and
-// what it leaves now is under another digest. It keeps which tree of Go
-// each action was handed.
-type forgetful struct {
+// evicting is a grid that installs a tool anew each time it is asked
+// for it, as a tree of its own, and may let go of what it installed: an
+// action handed a tree it let go of is refused, as Buildbarn refuses an
+// input it no longer holds (exec.ErrNotKept). It counts what it was
+// asked for the tools, and keeps which tree of Go each action was handed.
+type evicting struct {
 	scripted
 
-	mu       sync.Mutex
-	installs map[string]int
+	mu sync.Mutex
+	// installs and asks are how often a tool was installed and mise asked
+	// for an environment.
+	installs, asks int
+	gone           map[string]bool
+	// forever lets go of every tree it installs from now on, as soon as
+	// it is installed.
+	forever bool
+	// together, where set, is how many actions handed what is gone are
+	// held until that many are, before each is refused; reached is closed
+	// once they are.
+	together int
+	refused  int
+	reached  chan struct{}
 	handed   []string
 }
 
-func (f *forgetful) Execute(ctx context.Context, action exec.Action) (exec.Result, error) {
-	f.mu.Lock()
+func (e *evicting) Execute(ctx context.Context, action exec.Action) (exec.Result, error) {
+	e.mu.Lock()
 	if strings.HasPrefix(action.Label, "mise install ") {
-		defer f.mu.Unlock()
-		if f.installs == nil {
-			f.installs = map[string]int{}
+		defer e.mu.Unlock()
+		e.installs++
+		tree := fmt.Sprintf("%064d", e.installs)
+		if e.forever {
+			e.gone[tree] = true
 		}
-		f.installs[action.Label]++
 		left := map[string]exec.Held{}
 		for _, output := range action.Outputs {
-			left[output] = exec.Held{Digest: exec.Digest{Hash: fmt.Sprintf("%064d", f.installs[action.Label]), Size: 1}, Directory: true}
+			left[output] = exec.Held{Digest: exec.Digest{Hash: tree, Size: 1}, Directory: true}
 		}
 		return exec.Result{Outputs: left}, nil
 	}
+	refused := false
 	for at, each := range action.Held {
-		if strings.Contains(at, "installs/go") {
-			f.handed = append(f.handed, each.Digest.Hash)
+		refused = refused || e.gone[each.Digest.Hash]
+		if strings.Contains(at, "installs/go") && !toolstest.Asks(action) {
+			e.handed = append(e.handed, each.Digest.Hash)
 		}
 	}
-	f.mu.Unlock()
-	return f.scripted.Execute(ctx, action)
+	if toolstest.Asks(action) {
+		e.asks++
+	}
+	if !refused {
+		e.mu.Unlock()
+		return e.scripted.Execute(ctx, action)
+	}
+	e.refused++
+	if e.reached != nil && e.refused == e.together {
+		close(e.reached)
+	}
+	reached := e.reached
+	e.mu.Unlock()
+	if reached != nil {
+		select {
+		case <-reached:
+		case <-ctx.Done():
+			return exec.Result{}, ctx.Err()
+		}
+	}
+	return exec.Result{}, fmt.Errorf("reapi: %s: Failed to obtain input directory: the grid: %w", action.Label, exec.ErrNotKept)
 }
 
-// took returns the trees of Go the actions since the last call were
-// handed, each once, and how often the grid was asked to install Go.
-func (f *forgetful) took() (trees []string, installs int) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for _, tree := range f.handed {
-		if len(trees) == 0 || trees[len(trees)-1] != tree {
+// builtOnce is a daemon over an evicting grid that has built the module
+// once, installing Go once.
+func builtOnce(t *testing.T) (*evicting, clients) {
+	t.Helper()
+	grid := &evicting{gone: map[string]bool{}}
+	c := serve(t, grid, oneModule(t), true)
+	succeeded(t, c, create(t, c.builds))
+	if installs, _, _ := grid.took(); installs != 1 {
+		t.Fatalf("the first build installed Go %d times, want once", installs)
+	}
+	return grid, c
+}
+
+// letGo lets go of every tree installed so far.
+func (e *evicting) letGo() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for i := 1; i <= e.installs; i++ {
+		e.gone[fmt.Sprintf("%064d", i)] = true
+	}
+}
+
+// took returns how often a tool was installed and mise asked, and the
+// trees of Go the actions since the last call were handed, each once.
+func (e *evicting) took() (installs, asks int, trees []string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, tree := range e.handed {
+		if !slices.Contains(trees, tree) {
 			trees = append(trees, tree)
 		}
 	}
-	f.handed = nil
-	for label, count := range f.installs {
-		if strings.Contains(label, "go") {
-			installs += count
-		}
-	}
-	return trees, installs
+	e.handed = nil
+	return e.installs, e.asks, trees
 }
 
-// The grid is what knows whether it still holds a tool: it answers from
-// what it kept only while all of that is there, and installs the tool
-// again when it is not. A run asks it once for each tool and holds the
-// answer while it runs; the next run asks again. A daemon that kept the
-// answer from one run to the next would hand an action a tree the grid
-// has let go.
-func TestEveryRunAsksTheGridWhereItsToolsAre(t *testing.T) {
+// The daemon keeps where the grid holds each tool from one run to the
+// next, by the action that installs it, and what mise gave its actions,
+// by everything it was asked with: a run in which nothing changed asks
+// the grid nothing for its tools. The control is the repository's pins
+// changed, which install the tool anew and ask mise again.
+func TestASecondRunAsksTheGridNothingForItsTools(t *testing.T) {
 	t.Parallel()
-	grid := &forgetful{}
-	c := serve(t, grid, oneModule(t), true)
+	grid := &evicting{gone: map[string]bool{}}
+	workspace := oneModule(t)
+	c := serve(t, grid, workspace, true)
 
-	first := wait(t, c.builds, create(t, c.builds).GetId())
-	trees, installs := grid.took()
-	if first.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS || len(trees) != 1 || trees[0] != fmt.Sprintf("%064d", 1) || installs != 1 {
-		t.Fatalf("the first run ended %s, its actions handed Go at %v after %d installs; want all of them handed the one tree the grid installed, once", first.GetExitCode(), trees, installs)
+	succeeded(t, c, create(t, c.builds))
+	installs, asks, trees := grid.took()
+	if installs != 1 || asks == 0 || !slices.Equal(trees, []string{fmt.Sprintf("%064d", 1)}) {
+		t.Fatalf("the first run installed Go %d times, asked mise %d times and handed Go at %v; want once, at least once, and the one tree", installs, asks, trees)
 	}
 
-	second := wait(t, c.builds, create(t, c.builds).GetId())
-	trees, installs = grid.took()
-	if second.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS || len(trees) != 1 || trees[0] != fmt.Sprintf("%064d", 2) || installs != 2 {
-		t.Errorf("the second run ended %s, its actions handed Go at %v after %d installs in all; want it to have asked the grid again, and all of them handed where Go is now", second.GetExitCode(), trees, installs)
+	succeeded(t, c, create(t, c.builds))
+	again, asked, trees := grid.took()
+	if again != installs || asked != asks || !slices.Equal(trees, []string{fmt.Sprintf("%064d", 1)}) {
+		t.Errorf("the second run took Go to %d installs and mise to %d asks, and handed Go at %v; want %d and %d, the grid asked nothing, and Go where the first was handed it", again, asked, trees, installs, asks)
+	}
+
+	lock := filepath.Join(workspace, "mise.lock")
+	pinned, err := os.ReadFile(lock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, workspace, "mise.lock", strings.ReplaceAll(string(pinned), "sha256:", "sha256:0"))
+	succeeded(t, c, create(t, c.builds))
+	if changed, askedAgain, trees := grid.took(); changed != installs+1 || askedAgain == asked || !slices.Equal(trees, []string{fmt.Sprintf("%064d", 2)}) {
+		t.Errorf("the control: once the lock changed, Go was installed %d times in all, mise asked %d times in all, and Go handed at %v; want %d, more than %d, and the tree installed anew", changed, askedAgain, trees, installs+1, asked)
+	}
+}
+
+// A grid may let go of a tool between two runs. An action handed the
+// tree the daemon kept is refused its input; the run lets go of what it
+// kept, asks the grid where the tool is, which installs it again, and
+// runs the action again, and the build passes. The control is the same
+// grid letting go of nothing, where the second run asks nothing.
+func TestAToolTheGridLetGoOfIsAskedForAgainAndTheBuildPasses(t *testing.T) {
+	t.Parallel()
+	for name, lets := range map[string]bool{"let go": true, "the control: kept": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			grid, c := builtOnce(t)
+			if lets {
+				grid.letGo()
+			}
+
+			run := succeeded(t, c, create(t, c.builds))
+
+			installs, _, trees := grid.took()
+			want, tree := 1, fmt.Sprintf("%064d", 1)
+			if lets {
+				want, tree = 2, fmt.Sprintf("%064d", 2)
+			}
+			if installs != want || len(trees) == 0 || trees[len(trees)-1] != tree {
+				t.Errorf("Go was installed %d times, and handed at %v; want %d, and last at %s", installs, trees, want, tree)
+			}
+			for label, action := range actions(t, c, run) {
+				if action.GetOutcome() != buildv1.Outcome_OUTCOME_PASSED {
+					t.Errorf("%s ended %s (%s); want it passed", label, action.GetOutcome(), action.GetMessage())
+				}
+			}
+		})
+	}
+}
+
+// A tool the grid lets go of again once it is asked for again is not
+// asked for without end: a run asks once, and the build fails, saying
+// what the grid let go; what the daemon kept is let go of all the same,
+// so the next build asks again. The control is
+// TestAToolTheGridLetGoOfIsAskedForAgainAndTheBuildPasses, the tool held
+// once it is installed again.
+func TestAToolTheGridLetGoOfAgainFailsTheBuildByName(t *testing.T) {
+	t.Parallel()
+	grid, c := builtOnce(t)
+	grid.mu.Lock()
+	grid.forever = true
+	grid.mu.Unlock()
+	grid.letGo()
+
+	run := wait(t, c.builds, create(t, c.builds).GetId())
+
+	// Each run of the build (its evaluations, then its actions) starts
+	// over once at most; this one fails in its evaluations, which are
+	// one run or two.
+	installs, _, _ := grid.took()
+	if run.GetExitCode() == buildv1.ExitCode_EXIT_CODE_SUCCESS || installs < 2 || installs > 3 {
+		t.Errorf("the run ended %s after %d installs of Go in all; want it failed after Go was asked for again once for each of its runs", run.GetExitCode(), installs)
+	}
+	named := strings.Contains(run.GetFailure(), "keeps nothing under that digest")
+	for _, action := range actions(t, c, run) {
+		named = named || action.GetOutcome() == buildv1.Outcome_OUTCOME_ERRORED && strings.Contains(action.GetMessage(), "keeps nothing under that digest")
+	}
+	if !named {
+		t.Errorf("the run failed %q, and none of its actions is in error for what the grid let go; want it said", run.GetFailure())
+	}
+
+	// What the daemon kept is let go of though the run asks no more:
+	// the next build asks the grid again, and, the grid holding what it
+	// installs once more, passes.
+	grid.mu.Lock()
+	grid.forever = false
+	grid.mu.Unlock()
+	succeeded(t, c, create(t, c.builds))
+	if again, _, _ := grid.took(); again != installs+1 {
+		t.Errorf("the next build took Go to %d installs in all; want %d: asked for once more", again, installs+1)
+	}
+}
+
+// Actions that find at once that the grid let go of the one tool they
+// were handed have it installed once, not once each. The control is the
+// tool held, which is not installed again.
+func TestActionsThatMissOneToolAtOnceHaveItInstalledOnce(t *testing.T) {
+	t.Parallel()
+	grid, c := builtOnce(t)
+	grid.mu.Lock()
+	grid.together, grid.reached = 2, make(chan struct{})
+	grid.mu.Unlock()
+	grid.letGo()
+
+	succeeded(t, c, create(t, c.builds))
+
+	grid.mu.Lock()
+	defer grid.mu.Unlock()
+	select {
+	case <-grid.reached:
+	default:
+		t.Fatalf("%d actions were handed the tree the grid let go of; want two at once", grid.refused)
+	}
+	if grid.installs != 2 {
+		t.Errorf("after %d actions missed it at once, Go was installed %d times in all; want twice: once more", grid.refused, grid.installs)
 	}
 }
 

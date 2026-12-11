@@ -366,21 +366,35 @@ func TestAnActionIsOfTheImageItRunsIn(t *testing.T) {
 
 // A grid may let go of what it kept. An action handed something the grid
 // no longer holds was not run, and is told apart from one that failed:
-// whoever handed it over can have it made again.
+// whoever handed it over can have it made again. Buildbarn says so in
+// the operation's answer, NotFound, and never as a precondition that
+// failed: a directory or a file beneath the root is fetched as the
+// action reaches it through the worker's virtual file system, which
+// fails the read and keeps the code ("I/O error while running command:
+// … Object not found", bb-remote-execution at 582d07f). The control is
+// an action handed what every grid holds, the empty directory, which
+// runs.
 func TestAnActionHandedWhatTheGridLetGoSaysSo(t *testing.T) {
 	grid := dial(t)
 	for name, held := range map[string]exec.Held{
-		"a directory": {Digest: exec.Digest{Hash: strings.Repeat("ab", 32), Size: 142}, Directory: true},
-		"a file":      {Digest: exec.Digest{Hash: strings.Repeat("cd", 32), Size: 142}},
+		"a directory":               {Digest: exec.Digest{Hash: strings.Repeat("ab", 32), Size: 142}, Directory: true},
+		"a file":                    {Digest: exec.Digest{Hash: strings.Repeat("cd", 32), Size: 142}},
+		"the control: what is held": {Digest: exec.Digest{Hash: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}, Directory: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			action := shell(root(t, map[string]string{}), "ls -R gone; cat gone")
+			action := shell(root(t, map[string]string{}), "ls -R gone; cat gone/* gone 2>/dev/null; true")
 			action.Held = map[string]exec.Held{"gone": held}
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 			defer cancel()
 
 			result, err := grid.Execute(ctx, action)
 
+			if strings.HasPrefix(name, "the control") {
+				if err != nil || result.ExitCode != 0 {
+					t.Errorf("exit %d, stderr %q, err %v; want it run", result.ExitCode, result.Stderr, err)
+				}
+				return
+			}
 			if !errors.Is(err, exec.ErrNotKept) {
 				t.Errorf("exit %d, stderr %q, err %v; want it said that the grid keeps nothing under what the action was handed", result.ExitCode, result.Stderr, err)
 			}

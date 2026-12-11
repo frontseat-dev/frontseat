@@ -76,6 +76,15 @@ type Remembering struct {
 	answers   map[string]remembered
 	merged    map[string]mergedAt
 	listed    map[Digest]listedAt
+	// kept is what others keep here of what the grid answered them
+	// (Keep), let go of with the rest.
+	kept map[string]keptAt
+}
+
+// keptAt is what was kept by Keep, and when the grid answered it.
+type keptAt struct {
+	value any
+	at    time.Time
 }
 
 type listedAt struct {
@@ -137,6 +146,52 @@ func (r *Remembering) Begin() {
 			delete(r.listed, key)
 		}
 	}
+	for key, each := range r.kept {
+		if now.Sub(each.at) >= Lasts {
+			delete(r.kept, key)
+		}
+	}
+}
+
+// Since is what Keep is told of an answer about to be asked for: how
+// many times everything was let go before it was asked.
+func (r *Remembering) Since() uint64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.forgotten
+}
+
+// Keep keeps what the grid answered under a key, as an answer of an
+// action is kept: for as long as it is gone by (Lasts), and let go of
+// whenever everything is (Forget). It is kept only where nothing was
+// let go since it was asked for (since, from Since): an answer that was
+// on its way when something was found gone is its asker's alone. What
+// the daemon remembers of the grid beside its actions, such as where it
+// holds each tool, is so let go of exactly when the rest is.
+func (r *Remembering) Keep(key string, value any, since uint64) {
+	at := r.clock()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.forgotten != since {
+		return
+	}
+	if r.kept == nil {
+		r.kept = map[string]keptAt{}
+	}
+	r.kept[key] = keptAt{value: value, at: at}
+}
+
+// Recall is what was kept under a key (Keep), where it still is and is
+// still gone by.
+func (r *Remembering) Recall(key string) (any, bool) {
+	now := r.clock()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	known, kept := r.kept[key]
+	if !kept || now.Sub(known.at) >= Lasts {
+		return nil, false
+	}
+	return known.value, true
 }
 
 // Forget lets go of everything kept: what a run does when it starts
@@ -146,7 +201,7 @@ func (r *Remembering) Forget() {
 	defer r.mu.Unlock()
 	r.forgotten++
 	r.answers, r.merged = nil, nil
-	r.listed = nil
+	r.listed, r.kept = nil, nil
 }
 
 // List remembers immutable directory metadata by its content digest. Consumers
