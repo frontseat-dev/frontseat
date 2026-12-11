@@ -3718,7 +3718,12 @@ func (*Input_SourceAll) isInput_Kind() {}
 // (its outputs, its exports' paths, the directories its reported exports
 // are within, and every file a ResultSource names) and every generated
 // region (GeneratedSource): an action's result is read as what that
-// action left, never from the checkout. Nothing of the repository's version control is given: a
+// action left, never from the checkout. An evaluation given it is given
+// each generated region of the repository as its producer left it,
+// where that producer can be built before anything is planned
+// (Evaluate), as an input set that accepts generated source is given
+// one: a Go module's listing sees a package another module's generator
+// writes; a region whose producer cannot stays left out. Nothing of the repository's version control is given: a
 // tool that reads its version from it is given none, and is told the
 // version where its command names it (Action.versioned). An action is
 // kept only by what its tool reads of it, but a test given services,
