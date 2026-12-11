@@ -655,16 +655,6 @@ pub(super) fn standard_library(
         variants.push((None, true));
     }
     variants.extend(platforms.iter().map(|platform| (Some(*platform), false)));
-    // And unoptimized for each platform a worker may be, and each the
-    // module ships for, which its programs may be built apart for, as
-    // the go command installs them for the worker (`crate::link`).
-    if profile != Profile::Production {
-        for platform in crate::listed::WORKERS.iter().chain(platforms) {
-            if !variants.contains(&(Some(*platform), true)) {
-                variants.push((Some(*platform), true));
-            }
-        }
-    }
     let mut built = Vec::new();
     for (platform, unoptimized) in variants {
         let Some(name) = std_named(platform, unoptimized, tags) else {
@@ -1050,6 +1040,7 @@ pub(super) fn actions(
         // compiled as the go command's own flags have it, and it alone
         // keeps what vet learns.
         let given = layer(COMPILE_DEPENDENCIES, &[], true, None);
+        made.insert(COMPILE_DEPENDENCIES.to_string(), given.clone());
         plain = Some(given.clone());
         debugged = Some(
             if repo.profile()? == Profile::Production || linked.is_some() {
@@ -1098,7 +1089,7 @@ pub(super) fn actions(
             let name = format!("{COMPILE_DEPENDENCIES}{piece}");
             if !made.contains_key(&name) {
                 let flags: &[&str] = if unoptimized { &[UNOPTIMIZED] } else { &[] };
-                let given = layer(&name, flags, false, Some(platform));
+                let given = layer(&name, flags, false, platform);
                 made.insert(name, given);
             }
         }
