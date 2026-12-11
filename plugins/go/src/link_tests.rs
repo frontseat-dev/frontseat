@@ -91,13 +91,7 @@ impl Module {
                 Value::StringList(vec!["main.version=version".to_string()]),
             );
         let (project, _) = written.planned(&plugin, &context, "app");
-        let handed = Handoff {
-            coordinate: Some(Coordinate {
-                ecosystem: "go".into(),
-                name: "example.com/b".into(),
-            }),
-            into: HANDED.into(),
-        };
+        let handed = crate::go_command_tests::handed_b();
         let arranged = plugin
             .arrange(&written.host(), &context, "app", &[], &[handed])
             .answered()
@@ -139,6 +133,22 @@ impl Module {
             std::fs::copy(self.written.repository.join("b").join(file), at).unwrap();
         }
         std::fs::write(module.join("go.work"), &self.arranged).unwrap();
+    }
+
+    /// Runs, in order, what compiles and links its programs, and its
+    /// packages too where `packages`; and says what it ran.
+    fn built(&self, packages: bool) -> Vec<&Action> {
+        let built = ordered(&self.actions, &|name| {
+            name.starts_with("link")
+                || name.starts_with("compile/")
+                || packages && name.starts_with("package/")
+                || name == crate::vet::VET_DEPENDENCIES
+        });
+        for action in &built {
+            let (ok, printed) = self.run(action);
+            assert!(ok, "{}: {printed}", action.name);
+        }
+        built
     }
 
     fn run(&self, action: &Action) -> (bool, String) {
@@ -274,18 +284,10 @@ fn a_program_built_apart_is_the_program_the_go_command_builds() {
     assert!(!names.contains(&"compile"), "{names:?}");
     let run = module.action("run/v");
     assert_eq!(run.inputs, [Input::output("link/v")]);
-    let built = ordered(&module.actions, &|name| {
-        name.starts_with("link")
-            || name.starts_with("compile/")
-            || name.starts_with("package/")
-            || name == crate::vet::VET_DEPENDENCIES
-    });
-    for action in &built {
-        let (ok, printed) = module.run(action);
-        assert!(ok, "{}: {printed}", action.name);
-    }
+    let built = module.built(true);
     for link in built.iter().filter(|a| {
-        (a.name.starts_with("link/") || a.name.starts_with("package/")) && !a.name.ends_with("@test")
+        (a.name.starts_with("link/") || a.name.starts_with("package/"))
+            && !a.name.ends_with("@test")
     }) {
         let mut flags = vec!["-trimpath", "-ldflags=-X main.version={frontseat.version}"];
         if link.name.starts_with("link/") {
@@ -311,13 +313,7 @@ fn a_test_program_built_apart_is_the_program_go_test_builds() {
         !names.iter().any(|name| name.starts_with("compile-tests")),
         "{names:?}"
     );
-    let built = ordered(&module.actions, &|name| {
-        name.starts_with("link") || name.starts_with("compile/") || name == crate::vet::VET_DEPENDENCIES
-    });
-    for action in &built {
-        let (ok, printed) = module.run(action);
-        assert!(ok, "{}: {printed}", action.name);
-    }
+    module.built(false);
     for (directory, package, name) in [(".", ".", "v"), ("lib", "./lib", "lib")] {
         let link = module.action(&format!("link/{directory}@test"));
         let test = module.action(&format!("test/{directory}"));

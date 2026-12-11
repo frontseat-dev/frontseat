@@ -63,6 +63,20 @@ func (v generatedView) Within(ctx context.Context, repository, directory string,
 	return kept, nil
 }
 
+// listedView lists a repository to a Plan as its Analyze listed it,
+// without what is generated: what a Plan finds by listing is the
+// checkout's own, as what Analyze found was, and a file generated where
+// the checkout holds one too is the generated one, which no listing of
+// the checkout's says. What it reads by name it reads as it is.
+type listedView struct {
+	Source
+	generated []plan.GeneratedSource
+}
+
+func (v listedView) Within(ctx context.Context, repository, directory string, patterns []string) ([]string, error) {
+	return generatedView(v).Within(ctx, repository, directory, patterns)
+}
+
 type observedGeneration struct {
 	repository, plugin string
 	reads              []pluginhost.Read

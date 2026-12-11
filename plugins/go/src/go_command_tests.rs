@@ -962,6 +962,17 @@ const THROUGH: &[(&str, &str)] = &[
 
 /// The module of the workspace THROUGH requires, as it is handed it.
 const HANDED: &str = ".frontseat/go/example.com/b";
+
+/// The module `example.com/b`, handed where a workspace's is.
+pub(super) fn handed_b() -> Handoff {
+    Handoff {
+        coordinate: Some(Coordinate {
+            ecosystem: "go".into(),
+            name: "example.com/b".into(),
+        }),
+        into: HANDED.into(),
+    }
+}
 const HANDED_MANIFEST: &str = "module example.com/b\n\ngo 1.24\n\nrequire (\n\texample.com/t v1.0.0\n\texample.com/u v1.1.0\n)\n";
 const HANDED_SOURCE: &str =
     "package b\n\nimport (\n\t\"example.com/t\"\n\t\"example.com/u\"\n)\n\nconst V = t.V + u.V\n";
@@ -1088,13 +1099,7 @@ impl Through {
         let pinned = context
             .clone()
             .tool("go", version.trim().trim_start_matches("go"));
-        let handed = Handoff {
-            coordinate: Some(Coordinate {
-                ecosystem: "go".into(),
-                name: "example.com/b".into(),
-            }),
-            into: HANDED.into(),
-        };
+        let handed = handed_b();
         let arranged = plugin
             .arrange(&written.host(), &pinned, "app", &[], &[handed])
             .answered()
