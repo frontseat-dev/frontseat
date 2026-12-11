@@ -138,13 +138,18 @@ func TestASharedBuildIsToldNoFiles(t *testing.T) {
 // An evaluation's tool may fill a directory of its project for its Plan
 // (Evaluate.directory): a plain directory beneath the project, never in
 // its home, and neither where its result or an output is nor above or
-// beneath either. The controls are a directory beside its result file
-// and one beside a result it prints.
+// beneath either; with the patterns of the files of it Plan is given
+// (Evaluate.files), each of files beneath it, and none without one. The
+// controls are a directory beside its result file and one beside a
+// result it prints, each with a pattern.
 func TestAnEvaluationFillsADirectoryOfItsProjectForItsPlan(t *testing.T) {
 	t.Parallel()
 	analysis := func(directory string, change ...func(*pluginv1.Action)) *pluginv1.AnalyzeResponse {
 		return &pluginv1.AnalyzeResponse{Analyses: []*pluginv1.Analysis{{Root: "app", Projects: []*pluginv1.Project{evaluationProject(func(a *pluginv1.Action) {
 			a.GetEvaluate().Directory = directory
+			if directory != "" {
+				a.GetEvaluate().Files = []string{"**/*-d"}
+			}
 			for _, each := range change {
 				each(a)
 			}
@@ -174,6 +179,19 @@ func TestAnEvaluationFillsADirectoryOfItsProjectForItsPlan(t *testing.T) {
 		if err := check(analysis(directory)); err == nil {
 			t.Errorf("a directory %s (%q) was not refused", name, directory)
 		}
+	}
+	for name, files := range map[string][]string{
+		"no pattern":                 nil,
+		"a pattern above it":         {"../*-d"},
+		"a pattern of no language's": {"a/***"},
+		"a pattern by a full path":   {"/a/*-d"},
+	} {
+		if err := check(analysis("_evaluated", func(a *pluginv1.Action) { a.GetEvaluate().Files = files })); err == nil {
+			t.Errorf("a directory given its Plan with %s (%q) was not refused", name, files)
+		}
+	}
+	if err := check(analysis("", func(a *pluginv1.Action) { a.GetEvaluate().Files = []string{"**/*-d"} })); err == nil {
+		t.Error("patterns of a directory that is not filled were not refused")
 	}
 	covered := func(a *pluginv1.Action) {
 		a.Outputs = []*pluginv1.Output{{Path: "obj/lib.json"}}

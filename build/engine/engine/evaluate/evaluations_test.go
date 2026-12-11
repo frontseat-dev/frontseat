@@ -1162,8 +1162,12 @@ func TestAPlanIsGivenTheFilesItsEvaluationLeftBeneathItsDirectory(t *testing.T) 
 // files, and the app; it answers what each Plan was asked.
 func plansAReactor(t *testing.T, directory string, files []EvaluatedFile) []*pluginv1.PlanRequest {
 	t.Helper()
+	var selecting []string
+	if directory != "" {
+		selecting = []string{"**"}
+	}
 	root := &pluginv1.Project{Root: "", Kind: "maven-reactor", Name: "reactor", Manifest: "pom.xml", Actions: []*pluginv1.Action{
-		{Name: "evaluate", Command: &pluginv1.Command{Arguments: []string{"mvn", "-o", "io.mojo:graph"}}, Inputs: []*pluginv1.Input{whole()}, Outputs: []*pluginv1.Output{{Path: "target/app.json"}}, Kind: &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Result: resultIn("target/evaluation.json"), Directory: directory, Covers: []*pluginv1.Coverage{{Root: "app", Output: "target/app.json"}}}}},
+		{Name: "evaluate", Command: &pluginv1.Command{Arguments: []string{"mvn", "-o", "io.mojo:graph"}}, Inputs: []*pluginv1.Input{whole()}, Outputs: []*pluginv1.Output{{Path: "target/app.json"}}, Kind: &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Result: resultIn("target/evaluation.json"), Directory: directory, Files: selecting, Covers: []*pluginv1.Coverage{{Root: "app", Output: "target/app.json"}}}}},
 	}}
 	out, fake, asked := evaluated(t, func(request *pluginv1.PlanRequest) *pluginv1.PlanResponse {
 		answer := compiles(request)
