@@ -707,7 +707,7 @@ func (p *planner) ask(ctx context.Context, ref model.ProjectRef, request *plugin
 	if plugin == nil {
 		return nil, false, nil, fmt.Errorf("plugin %s, which found %s, is not loaded", ref.Plugin, ref)
 	}
-	view := repositoryView{source: p.src, repository: ref.Repository}
+	view := repositoryView{source: listedView{Source: p.src, generated: p.out.Generated}, repository: ref.Repository}
 	answer := &pluginv1.PlanResponse{}
 	again, reads, err := p.answers.askObserved(keyed(ctx, request, key), plugin, view, "Plan", request, answer)
 	switch {

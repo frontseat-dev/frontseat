@@ -67,14 +67,15 @@ pub(super) const ASKED: &str = concat!(
 /// command is told that the actions built apart would not repeat, each
 /// a letter and the value, ended by a NUL: F each of `TOLD`, as `go env`
 /// says it, in its order; and Y each Go file beneath the module that
-/// sets a `//go:debug`, which the go command checks as it builds and
-/// lists as nothing. A shell's, as `crate::vet`'s, of what every worker's
+/// says `//go:debug` anywhere, which the go command checks as it builds
+/// where it is a directive and lists as nothing: wherever it is in a
+/// file, as a directive may follow a comment on its line. A shell's, as `crate::vet`'s, of what every worker's
 /// image holds; no line is a pipe.
 const LISTED: &str = concat!(
     "set -e\n",
     "go env GOFLAGS GOAMD64 GOARM64 GOEXPERIMENT GOFIPS140 GOVERSION > \"$HOME/told\"\n",
     "while IFS= read -r told; do printf 'F%s\\0' \"$told\"; done < \"$HOME/told\"\n",
-    "find . -name '*.go' -type f -exec grep -lE '^//go:debug' {} + > \"$HOME/debugged\" || [ $? -eq 1 ]\n",
+    "find . -name '*.go' -type f -exec grep -lF '//go:debug' {} + > \"$HOME/debugged\" || [ $? -eq 1 ]\n",
     "while IFS= read -r file; do printf 'Y%s\\0' \"$file\"; done < \"$HOME/debugged\"\n",
     "rm -f \"$HOME/told\" \"$HOME/debugged\"\n",
     "exec \"$@\"\n",
@@ -82,13 +83,15 @@ const LISTED: &str = concat!(
 
 /// What the go command is told, as `go env` says each, in `LISTED`'s
 /// order, as the actions built apart take it: nothing in GOFLAGS, the
-/// default level of each architecture (none, for another than the one
-/// listed for), no experiment, no FIPS module; and the go command's own
-/// version, which the compiler is told.
+/// default level of each architecture, which a program's build
+/// information says (a go before 1.23, which knows no GOARM64 and says
+/// none, says it otherwise, and keeps today's actions), no experiment,
+/// no FIPS module; and the go command's own version, which the compiler
+/// is told.
 const TOLD: [(&str, &[&str]); 5] = [
     ("GOFLAGS", &[""]),
     ("GOAMD64", &["", "v1"]),
-    ("GOARM64", &["", "v8.0"]),
+    ("GOARM64", &["v8.0"]),
     ("GOEXPERIMENT", &[""]),
     ("GOFIPS140", &["", "off"]),
 ];
@@ -429,8 +432,12 @@ impl Admitted {
     /// tests: a program the go command names for the package it tests,
     /// of which it lists a package built for those tests.
     pub(super) fn testmain(&self, node: &Node) -> bool {
+        // Its one file is the go command's own, beneath its cache, where
+        // a package's are named in its directory.
         node.name == "main"
             && node.for_test.is_empty()
+            && node.go_files.len() == 1
+            && node.go_files[0].starts_with('/')
             && node.path().strip_suffix(".test").is_some_and(|tested| {
                 self.graph
                     .nodes
@@ -568,7 +575,14 @@ fn admitting(
         graph,
     };
     let mut go_version = None;
+    // Two packages listed by one import path, as a program named for the
+    // test main of another package's tests, are told apart by nothing a
+    // package is found by here.
+    let mut ids = std::collections::BTreeSet::new();
     for node in &admitted.graph.nodes {
+        if !ids.insert(node.id.as_str()) {
+            return Err(Fallback::of("listed-twice", node.id.clone()));
+        }
         if node.incomplete || node.error.is_some() {
             return Err(Fallback::of("incomplete", node.id.clone()));
         }
@@ -648,15 +662,29 @@ fn admitting(
     let Some(go_version) = go_version else {
         return Err(Fallback::of("no-package", module.path.clone()));
     };
-    // Each file of the module's packages is the checkout's: what is
-    // generated is given to what reads it by an input set that accepts it
-    // alone, which what is built of each package apart is not given.
+    // Each file of the module's packages, and each its build leaves out,
+    // which vet is told, is the checkout's: what is generated is given to
+    // what reads it by an input set that accepts it alone, which what is
+    // built of each package apart is not given. The host lists to a Plan
+    // what its Analyze was listed, without what is generated.
+    let others = admitted
+        .graph
+        .nodes
+        .iter()
+        .filter(|node| admitted.own(node))
+        .flat_map(|node| &node.ignored)
+        .any(|file| !file.ends_with(".go"));
     let checked: std::collections::BTreeSet<String> = repo
-        .glob(root, &["**/*.go"])
+        .glob(root, &[if others { "**/*" } else { "**/*.go" }])
         .unwrap_or_default()
         .into_iter()
         .collect();
-    for node in admitted.graph.nodes.iter().filter(|node| admitted.own(node)) {
+    for node in admitted
+        .graph
+        .nodes
+        .iter()
+        .filter(|node| admitted.own(node))
+    {
         if admitted.testmain(node) {
             continue;
         }
@@ -671,6 +699,7 @@ fn admitting(
         if let Some(file) = node
             .go_files
             .iter()
+            .chain(&node.ignored)
             .map(|file| join(&at, file))
             .find(|file| !checked.contains(file))
         {
