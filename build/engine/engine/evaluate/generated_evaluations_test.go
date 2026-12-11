@@ -228,6 +228,20 @@ func TestAnEvaluationGivenTheWholeRepositoryIsGivenWhatIsGeneratedInItBeforePlan
 	if err := generatedBeforePlanning(out); err != nil || len(out.Evaluations[0].Artifacts) != 1 {
 		t.Errorf("bound again, it is given %+v (%v); want the region once", out.Evaluations[0].Artifacts, err)
 	}
+	// One bound already at the region by an input set that selects part
+	// of it is given the whole of it in that binding's place; one handed
+	// elsewhere stays beside it.
+	partly := out.Evaluations[0].Artifacts[0]
+	partly.Into, partly.Within, partly.Patterns, partly.Generated = "..", "lib/gen", []string{"**/*.go"}, []pattern.Selection{{{"**/*.go"}}}
+	elsewhere := partly
+	elsewhere.Into, elsewhere.Within = "deps/lib", ""
+	out.Evaluations[0].Artifacts = []plan.ArtifactInput{partly, elsewhere}
+	if err := generatedBeforePlanning(out); err != nil {
+		t.Fatal(err)
+	}
+	if bound := out.Evaluations[0].Artifacts; len(bound) != 2 || bound[0].Into != "deps/lib" || !bound[1].Accepts("lib/gen/x.txt") {
+		t.Errorf("bound partly at the region and elsewhere, it is given %+v; want the one elsewhere and the whole region", bound)
+	}
 	if control := out.Evaluations[1]; len(control.Artifacts) != 0 || len(control.Needs) != 0 {
 		t.Errorf("the control: an evaluation not given the whole repository is given %+v and needs %v", control.Artifacts, control.Needs)
 	}
