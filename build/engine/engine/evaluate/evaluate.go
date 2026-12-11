@@ -951,7 +951,7 @@ func handEvaluations(ctx context.Context, src Source, plugins []*pluginhost.Plug
 	if err != nil {
 		return err
 	}
-	if err := plan.BindEvaluations(out.Evaluations, out.Generated); err != nil {
+	if err := bindEvaluations(out); err != nil {
 		return err
 	}
 	var needs []model.Label

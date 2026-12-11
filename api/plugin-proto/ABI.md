@@ -368,7 +368,9 @@ action reads, encoded as `Input` messages with an explicit `kind`:
   coordinate, with a required `into` placement. Transitive workspace handoffs
   are included; requirements with no workspace provider remain external.
 - `repository`: the whole of the action's repository, but what actions leave
-  and generated regions. Any action that reaches no network may be given it;
+  and generated regions; an evaluation is given each generated region as its
+  producer left it, where the producer is built before anything is planned,
+  and the rest left out. Any action that reaches no network may be given it;
   a fetch, a shared fetch and a shared build are not.
 - `export`: an export of an action of this plugin's project, by the action's
   name and the export's (`ExportRef`): what the export holds, at its paths.
