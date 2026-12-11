@@ -348,6 +348,7 @@ func wholeGenerated(out *Evaluation) error {
 			if !slices.Contains(evaluation.Needs, claim.Producer) {
 				evaluation.Needs = append(evaluation.Needs, claim.Producer)
 				evaluation.ArtifactOnly = append(evaluation.ArtifactOnly, claim.Producer)
+				evaluation.WholeOnly = append(evaluation.WholeOnly, claim.Producer)
 			}
 		}
 	}
@@ -361,7 +362,8 @@ func wholly(bound plan.ArtifactInput) bool {
 }
 
 // withoutFailedProducers is each evaluation that did not run for want of
-// producers wholeGenerated gave it, and of nothing else, without them:
+// producers wholeGenerated gave it, which it needed for nothing else
+// before (Action.WholeOnly), and of nothing else, without them:
 // their regions left out, as a region whose producer cannot be built
 // before planning is. So a generator that fails fails no evaluation of
 // the whole repository that it is given to: what it would have
@@ -386,7 +388,7 @@ func withoutFailedProducers(due []plan.Action, left map[model.Label]Evaluated) [
 					given = true
 				}
 			}
-			return given && slices.Contains(evaluation.ArtifactOnly, producer)
+			return given && slices.Contains(evaluation.WholeOnly, producer)
 		}
 		if !slices.ContainsFunc(blocked, func(label model.Label) bool { return !wholeOnly(label) }) {
 			stripped := plan.CloneActions([]plan.Action{evaluation})[0]
@@ -394,6 +396,7 @@ func withoutFailedProducers(due []plan.Action, left map[model.Label]Evaluated) [
 			stripped.Artifacts = slices.DeleteFunc(stripped.Artifacts, func(bound plan.ArtifactInput) bool { return failed(bound.Source.Producer) })
 			stripped.Needs = slices.DeleteFunc(stripped.Needs, failed)
 			stripped.ArtifactOnly = slices.DeleteFunc(stripped.ArtifactOnly, failed)
+			stripped.WholeOnly = slices.DeleteFunc(stripped.WholeOnly, failed)
 			again = append(again, stripped)
 		}
 	}

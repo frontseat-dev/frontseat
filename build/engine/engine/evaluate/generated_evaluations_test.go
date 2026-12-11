@@ -288,4 +288,20 @@ func TestAnEvaluationOfTheWholeRepositoryRunsWithoutAProducerThatFailed(t *testi
 	if bound := withoutFailedProducers([]plan.Action{otherwise}, map[model.Label]Evaluated{given.Label: {Blocked: []model.Label{producer.Label}}}); len(bound) != 0 {
 		t.Errorf("the control: one given the producer otherwise too runs again as %+v", bound)
 	}
+	// One an input set that accepts generated source gave part of the
+	// region at its place, which the whole of it then took the place of,
+	// needed the producer before: it is not run again without it.
+	accepting := whole
+	accepting.Artifacts = []plan.ArtifactInput{{Source: claim, Into: "..", Within: "lib/gen", Patterns: []string{"**/*.go"}, Generated: []pattern.Selection{{{"**/*.go"}}}}}
+	accepting.Needs, accepting.ArtifactOnly = []model.Label{producer.Label}, []model.Label{producer.Label}
+	out = &Evaluation{Actions: []plan.Action{producer}, Evaluations: []plan.Action{accepting}, Generated: []plan.GeneratedSource{claim}}
+	if err := generatedBeforePlanning(out); err != nil {
+		t.Fatal(err)
+	}
+	if widened := out.Evaluations[0]; len(widened.Artifacts) != 1 || !wholly(widened.Artifacts[0]) {
+		t.Fatalf("the accepting binding was not widened: %+v", widened.Artifacts)
+	}
+	if required := withoutFailedProducers(out.Evaluations, map[model.Label]Evaluated{accepting.Label: {Blocked: []model.Label{producer.Label}}}); len(required) != 0 {
+		t.Errorf("the control: one an accepting set needed the producer for runs again as %+v", required)
+	}
 }
