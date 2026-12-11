@@ -22,7 +22,7 @@ import (
 const heldRoot = "/slot/build/action/root"
 
 // goListing is a grid that answers each evaluation of the Go plugin with
-// what the go command lists of its module (pluginhosttest.GoListed), read
+// what the go command lists of its module (pluginhosttest.GoAnswered), read
 // of the source it is asked of: for the tests of a workspace of Go
 // modules, where no go command runs. It counts the evaluations it ran.
 type goListing struct {
@@ -84,7 +84,7 @@ func (g *goListing) run(ctx context.Context, src Source, _, evaluations []plan.A
 		if _, failed := out[evaluation.Label]; failed {
 			continue
 		}
-		said := pluginhosttest.GoListed(files, path.Join(heldRoot, evaluation.ProjectRoot))
+		said := pluginhosttest.GoAnswered(evaluation.Declared.GetCommand().GetArguments(), files, path.Join(heldRoot, evaluation.ProjectRoot))
 		sum := sha256.Sum256(said)
 		out[evaluation.Label] = Evaluated{Content: said, SHA256: hex.EncodeToString(sum[:])}
 	}

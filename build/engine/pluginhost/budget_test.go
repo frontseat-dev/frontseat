@@ -187,8 +187,13 @@ func TestBudgetOfLoadingAPlugin(t *testing.T) {
 	testbudget.Hold(t, testbudget.Budget{Time: 10 * time.Millisecond, Allocs: 760}, BenchmarkLoad)
 }
 
+// Raised from 800 to 1,000 allocations on the owner's word (2026-12-11):
+// a module built one package at a time declares, beside what it declared,
+// the standard library compiled for what is vetted apart and the
+// evaluation of what the module is built of, whole, and analysis came to
+// 804 allocations.
 func TestBudgetOfAnalyzingAModule(t *testing.T) {
-	testbudget.Hold(t, testbudget.Budget{Time: 1500 * time.Microsecond, Allocs: 800}, BenchmarkAnalyze)
+	testbudget.Hold(t, testbudget.Budget{Time: 1500 * time.Microsecond, Allocs: 1000}, BenchmarkAnalyze)
 }
 
 // BenchmarkReport is a check's output read for its findings through the

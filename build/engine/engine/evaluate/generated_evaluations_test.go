@@ -41,7 +41,7 @@ func TestAnEvaluationIsGivenWhatIsGeneratedIntoItsModuleAndItsProducerRunsFirst(
 	if _, err := plannedWhole(t.Context(), src, r.plugins, &Answers{}, typev1.Profile_PROFILE_DEVELOPMENT, nil, heldRoot, grid); err != nil {
 		t.Fatal(err)
 	}
-	const evaluation, producer = "//api/gen/go:go.evaluate/linux-amd64", "//api:buf.generate"
+	const evaluation, producer = "//api/gen/go:go.evaluate/linux-arm64", "//api:buf.generate"
 	found := false
 	for _, labels := range ran {
 		at := slices.Index(labels, evaluation)
@@ -65,7 +65,7 @@ func TestAnEvaluationIsGivenWhatIsGeneratedIntoItsModuleAndItsProducerRunsFirst(
 	if len(given.Artifacts) == 0 || !strings.HasPrefix(given.Artifacts[0].Source.Producer.String(), producer) || !slices.Contains(given.Needs, given.Artifacts[0].Source.Producer) {
 		t.Errorf("%s is given %+v and needs %v; want what %s generates, and it", evaluation, given.Artifacts, given.Needs, producer)
 	}
-	control := readinessAction(t, out.Evaluations, "//app:go.evaluate/linux-amd64")
+	control := readinessAction(t, out.Evaluations, "//app:go.evaluate/linux-arm64")
 	if len(control.Artifacts) != 0 || len(control.Needs) != 0 {
 		t.Errorf("the control: app's evaluation is given %+v and needs %v; want nothing generated", control.Artifacts, control.Needs)
 	}
