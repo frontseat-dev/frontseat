@@ -28,9 +28,14 @@ func TestALockLetGoOfIsFreeThoughAProgramStartedHasItsFileOpen(t *testing.T) {
 	if err := program.Start(); err != nil {
 		t.Fatal(err)
 	}
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		_ = program.Wait()
+	}()
 	t.Cleanup(func() {
 		_ = program.Process.Kill()
-		_ = program.Wait()
+		<-ended
 	})
 	if _, held, err := Try(path); err != nil || !held {
 		t.Fatalf("the control: a lock still held, beside a program that has its file open: held %v, %v", held, err)
@@ -43,4 +48,10 @@ func TestALockLetGoOfIsFreeThoughAProgramStartedHasItsFileOpen(t *testing.T) {
 		t.Fatalf("a lock let go of, beside a program that has its file open: held %v, %v; want it free", held, err)
 	}
 	again.Close()
+	// The program had the file open throughout: it is running still.
+	select {
+	case <-ended:
+		t.Fatal("the program that has the lock's file open ended before the lock was taken again")
+	default:
+	}
 }
