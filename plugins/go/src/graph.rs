@@ -118,14 +118,13 @@ pub(super) fn evaluate(
         .env("GOWORK", work)
         .env("GODEBUG", "goindex=0")
         .env("GOCACHE", join(&module, EVALUATED));
-    // TODO(go-per-package-1b): hand Plan only the test mains the go
-    // command made (`*-d`), by the pattern the evaluation's directory is
-    // to take (ABI 37): the rest of the cache says when it was written,
-    // and would make every Plan of the module another.
+    // Plan is handed, of the build cache, only the test mains the go
+    // command made (`*-d`): the rest says when it was written, and would
+    // make every Plan of the module another.
     Ok(Action::new(evaluation(os, arch), command)
         .tool("go")
         .evaluate(ResultSource::stdout())
-        .plan_directory(EVALUATED)
+        .plan_directory(EVALUATED, ["**/*-d"])
         .inputs([Input::whole_repository(), Input::set("listed")])
         .inputs(fetched.iter().map(Input::output)))
 }
