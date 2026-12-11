@@ -260,7 +260,10 @@ fn plans_what_the_go_command_builds_and_gives_each_action_what_it_reads() {
             "evaluate/linux-amd64",
             "evaluate/linux-arm64",
             "evaluate/windows-amd64",
-            "evaluate/graph/linux-amd64"
+            "evaluate/graph/linux-amd64",
+            "evaluate/graph/worker",
+            "evaluate/graph/linux-arm64",
+            "evaluate/graph/windows-amd64"
         ]
     );
     // What the module is built with is listed and compiled on either
