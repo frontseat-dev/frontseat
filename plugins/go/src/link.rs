@@ -403,11 +403,7 @@ pub(super) fn plan(
         let name = crate::graph::of_the_worker();
         match crate::graph::admit_of(repo, root, asked.module, asked.evaluations, &name)? {
             Ok(admitted) => {
-                let (os, arch) = admitted
-                    .graph
-                    .platform
-                    .split_once('/')
-                    .unwrap_or_default();
+                let (os, arch) = admitted.graph.platform.split_once('/').unwrap_or_default();
                 let found = builds
                     .iter()
                     .position(|b| b.os == os && b.arch == arch && !b.unoptimized);
