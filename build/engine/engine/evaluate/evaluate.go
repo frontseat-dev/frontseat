@@ -122,7 +122,7 @@ func (out *Evaluation) share(repository, plugin, root string, declared *pluginv1
 	label := model.Label{Path: repository, Plugin: plugin, Name: declared.GetName()}
 	// Its directory is its repository's, where the repository's tool
 	// pins are staged: a file of its own there would stand in their place.
-	for _, file := range declared.GetSharedFetch().GetFiles() {
+	for _, file := range declared.GetFiles() {
 		if slices.Contains(pins.Files, path.Clean(file.GetPath())) {
 			return &model.Mistake{Message: fmt.Sprintf("plugin %s: %s is given %s, which is where the repository's tool pins are", plugin, label, path.Clean(file.GetPath()))}
 		}

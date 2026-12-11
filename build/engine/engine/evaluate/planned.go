@@ -42,6 +42,18 @@ type Evaluated struct {
 	Shards map[string]Evaluated
 	// Touched are the files of the repository the worker saw it read.
 	Touched []string
+	// Files are what its tool left beneath its directory
+	// (Evaluate.directory) for its own project's Plan, sorted by path.
+	Files []EvaluatedFile
+}
+
+// EvaluatedFile is a file an evaluation's tool left beneath its
+// directory: its path relative to the evaluation's project, its bytes,
+// whole, and their sha256.
+type EvaluatedFile struct {
+	Path    string
+	Content []byte
+	SHA256  string
 }
 
 // Evaluator runs evaluations on the grid, with what they read of other
@@ -634,6 +646,16 @@ func (p *planner) request(ref model.ProjectRef, covering []covers) (*pluginv1.Pl
 		request.Evaluations = append(request.Evaluations, &pluginv1.EvaluationResult{
 			Root: each.evaluation.ProjectRoot, Action: each.evaluation.Name(), Sha256: file.SHA256, Size: uint64(len(file.Content)), Content: file.Content,
 		})
+		// What its tool left for its own project beside the result.
+		if each.shard != "" {
+			continue
+		}
+		for _, more := range had.Files {
+			left += len(more.Content)
+			request.Evaluations = append(request.Evaluations, &pluginv1.EvaluationResult{
+				Root: each.evaluation.ProjectRoot, Action: each.evaluation.Name(), Sha256: more.SHA256, Size: uint64(len(more.Content)), Content: more.Content, Path: more.Path,
+			})
+		}
 	}
 	if left > plan.ReportAtMost {
 		return nil, nil, nil, failing("its evaluations left %d bytes for it, more than the %d its Plan is given; nothing is cut", left, plan.ReportAtMost)
@@ -654,7 +676,7 @@ func keyOf(request proto.Message) proto.Message {
 	}
 	keyed := &pluginv1.PlanRequest{Context: planning.GetContext(), Root: planning.GetRoot()}
 	for _, each := range planning.GetEvaluations() {
-		keyed.Evaluations = append(keyed.Evaluations, &pluginv1.EvaluationResult{Root: each.GetRoot(), Action: each.GetAction(), Sha256: each.GetSha256(), Size: each.GetSize()})
+		keyed.Evaluations = append(keyed.Evaluations, &pluginv1.EvaluationResult{Root: each.GetRoot(), Action: each.GetAction(), Sha256: each.GetSha256(), Size: each.GetSize(), Path: each.GetPath()})
 	}
 	return keyed
 }

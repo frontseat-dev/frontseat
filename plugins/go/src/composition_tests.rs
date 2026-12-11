@@ -302,8 +302,6 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
         // It is told the module's own lines of the lock, and nothing of
         // the project.
         let told: Vec<_> = fetch
-            .as_shared_fetch()
-            .unwrap()
             .files
             .iter()
             .map(|file| {
