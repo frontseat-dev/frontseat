@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: jbadeau <152763+jbadeau@users.noreply.github.com>
 Date: Mon, 30 Nov 2026 10:59:47 +0100
-Subject: [PATCH 1/5] Add an option to disable READDIRPLUS on FUSE mounts
+Subject: [PATCH 1/6] Add an option to disable READDIRPLUS on FUSE mounts
 
 With READDIRPLUS the kernel populates its directory entry cache from
 directory listings, and stops calling LOOKUP for the children that were
