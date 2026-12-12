@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/frontseat-dev/frontseat/testsupport/testfiles"
 	"github.com/frontseat-dev/frontseat/testsupport/testmodule"
@@ -254,14 +255,14 @@ func TestRecordsOthersMayReadAreNeitherReadNorWritten(t *testing.T) {
 
 // What go test is told is split as go test splits it: the race detector
 // builds the program, the rest the program is told, and what would
-// choose the specs is the gate's own.
+// choose the specs, and how long each may run, is the gate's own.
 func TestWhatGoTestIsToldIsSplitBetweenTheBuildAndTheProgram(t *testing.T) {
-	build, told, err := split([]string{"-count=1", "-race", "-v", "-timeout", "45m", "-parallel=12"})
-	if err != nil || !slices.Equal(build, []string{"-race"}) || !slices.Equal(told, []string{"-test.count=1", "-test.timeout=45m", "-test.parallel=12"}) {
-		t.Errorf("split into %q and %q (%v)", build, told, err)
+	build, told, limit, err := split([]string{"-count=1", "-race", "-v", "-timeout", "45m", "-parallel=12"})
+	if err != nil || !slices.Equal(build, []string{"-race"}) || !slices.Equal(told, []string{"-test.count=1", "-test.parallel=12"}) || limit != 45*time.Minute {
+		t.Errorf("split into %q, %q and a limit of %s (%v)", build, told, limit, err)
 	}
-	for _, refused := range [][]string{{"-run", "X"}, {"-json"}, {"-coverprofile=x"}, {"./pkg"}, {"-timeout"}} {
-		if _, _, err := split(refused); err == nil {
+	for _, refused := range [][]string{{"-run", "X"}, {"-json"}, {"-coverprofile=x"}, {"./pkg"}, {"-timeout"}, {"-timeout=forever"}} {
+		if _, _, _, err := split(refused); err == nil {
 			t.Errorf("%q was taken", refused)
 		}
 	}
@@ -559,6 +560,212 @@ func TestALinkPartwayAlongWhatTheSpecsReadRunsEverySpecAndRecordsNone(t *testing
 					t.Errorf("the gate did not say why every spec ran:\n%s", s.lastSaid)
 				}
 			})
+		}
+	}
+}
+
+// queuedSource is a package of three specs that run beside each other,
+// a second each, and hungSource one of a spec that runs for as long as
+// it is let.
+const (
+	queuedSource = `package pkg_test
+
+import (
+	"testing"
+	"time"
+)
+
+func TestFirst(t *testing.T)  { t.Parallel(); time.Sleep(time.Second) }
+func TestSecond(t *testing.T) { t.Parallel(); time.Sleep(time.Second) }
+func TestThird(t *testing.T)  { t.Parallel(); time.Sleep(time.Second) }
+`
+	hungSource = `package pkg_test
+
+import (
+	"testing"
+	"time"
+)
+
+func TestHung(t *testing.T) { time.Sleep(time.Hour) }
+`
+	// quitQuietlySource is a spec that passes and hungSource's, in a
+	// program that, quit, says its specs passed and exits as though they
+	// had.
+	quitQuietlySource = `package pkg_test
+
+import (
+	"fmt"
+	"os"
+	"os/signal"
+	"syscall"
+	"testing"
+	"time"
+)
+
+func TestMain(m *testing.M) {
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, syscall.SIGQUIT)
+	go func() { <-quit; fmt.Println("\x16PASS"); os.Exit(0) }()
+	os.Exit(m.Run())
+}
+
+func TestFirst(t *testing.T) {}
+func TestHung(t *testing.T)  { time.Sleep(time.Hour) }
+`
+)
+
+// timed is newSpecs over a real package of specs of the source given,
+// built and run as the gate builds and runs one, with the environment
+// the gate is run with.
+func timed(t *testing.T, source string, flags ...string) *specs {
+	t.Helper()
+	s := newSpecs(t)
+	testfiles.Tree(t, s.root, map[string]string{
+		"go.mod":            "module example.com/timed\n\ngo 1.24\n",
+		"pkg/specs_test.go": source,
+	})
+	s.flags, s.told = flags, os.Environ()
+	return s
+}
+
+// run runs the gate chosen with the program as it runs it, and returns
+// how it ended and what was said.
+func (s *specs) run() (int, string) {
+	s.t.Helper()
+	by := s.means()
+	by.runIn = runIn
+	return quietly(s.t, func() int { return by.chosen(s.root, []string{"./pkg"}, s.flags, s.told) })
+}
+
+// A spec's time limit (-timeout) counts the time it runs, as Bazel's
+// --test_timeout counts a test's from when it is let run
+// (LocalSpawnRunner, bazel 94776af184), and not the time it waits for
+// its turn beside the others: of three specs of a second each, one at a
+// time (-parallel 1), none runs out of a limit of two seconds, though
+// the program runs three. The control is a spec that runs on: it is
+// stopped at its limit, and the gate names it.
+func TestASpecsTimeLimitCountsTheTimeItRunsAndNotItsTurn(t *testing.T) {
+	queued := timed(t, queuedSource, "-count=1", "-v", "-parallel=1", "-timeout=2s")
+	if code, said := queued.run(); code != 0 {
+		t.Errorf("three specs of a second each, one at a time, under a limit of two seconds ended %d:\n%s", code, said)
+	}
+
+	hung := timed(t, hungSource, "-count=1", "-race", "-v", "-timeout=2s")
+	started := time.Now()
+	code, said := hung.run()
+	if code == 0 {
+		t.Errorf("a spec that runs on passed:\n%s", said)
+	}
+	if took := time.Since(started); took > time.Minute {
+		t.Errorf("a spec that runs on, under a limit of two seconds, was let run %s", took)
+	}
+	if !strings.Contains(said, "TestHung has run") || !strings.Contains(said, "goroutine") {
+		t.Errorf("the gate did not name the spec that ran on, and what each goroutine was doing:\n%s", said)
+	}
+
+	// Quit, a program that says its specs passed and exits as though they
+	// had has failed all the same, and nothing of it is recorded, not even
+	// the spec that passed before.
+	quiet := timed(t, quitQuietlySource, "-count=1", "-v", "-timeout=2s")
+	if code, said := quiet.run(); code == 0 {
+		t.Errorf("a program quit for running over that then said PASS and exited 0 was taken to pass:\n%s", said)
+	}
+	if entries, _ := os.ReadDir(quiet.records); len(entries) != 0 {
+		t.Errorf("a program quit for running over had %d passes recorded", len(entries))
+	}
+}
+
+// A spec is timed from when it is let run, as the testing package says
+// it is: from === RUN and from === CONT, and not while it is paused for
+// its turn, nor once it has ended. A test that has had subtests is not
+// timed itself, since the program does not say what it does apart from
+// what it waits for; it, and the program as it sets up or ends, are held
+// by the program's moving: no test begun, paused or ended for longer
+// than the limit. The control is each just within the limit.
+func TestWhatRunsIsTimedFromWhenItIsLetRun(t *testing.T) {
+	start := time.Unix(1000, 0)
+	at := func(seconds int) time.Time { return start.Add(time.Duration(seconds) * time.Second) }
+	p := &passes{limit: 10 * time.Second}
+	within := func(seconds int) {
+		t.Helper()
+		if said := p.over(at(seconds)); said != "" {
+			t.Errorf("at %ds, within the limit, was said %q", seconds, said)
+		}
+	}
+	over := func(seconds int, want string, not ...string) {
+		t.Helper()
+		said := p.over(at(seconds))
+		if !strings.Contains(said, want) {
+			t.Errorf("at %ds was said %q, want %q", seconds, said, want)
+		}
+		for _, each := range not {
+			if strings.Contains(said, each) {
+				t.Errorf("at %ds was said %q, want nothing of %q", seconds, said, each)
+			}
+		}
+	}
+
+	p.begun(at(0))
+	within(10)
+	over(11, "no test has begun or ended for 11s")
+
+	// TestA waits its turn behind two others, 18s, and then runs.
+	p.timed("=== RUN   TestA", at(1))
+	p.timed("=== PAUSE TestA", at(2))
+	p.timed("=== RUN   TestB", at(2))
+	p.timed("--- PASS: TestB (9.00s)", at(11))
+	p.timed("=== RUN   TestC", at(11))
+	p.timed("--- PASS: TestC (9.00s)", at(20))
+	p.timed("=== CONT  TestA", at(20))
+	within(30)
+	over(31, "TestA has run 11s")
+	p.timed("--- PASS: TestA (11.00s)", at(31))
+	within(41)
+	over(42, "no test has begun or ended for 11s")
+
+	// A subtest is timed, and the test it is of, waiting for it, is not.
+	p.timed("=== RUN   TestD", at(50))
+	p.timed("=== RUN   TestD/one", at(51))
+	p.timed("=== PAUSE TestD/one", at(51))
+	p.timed("=== CONT  TestD/one", at(55))
+	within(65)
+	over(66, "TestD/one has run 11s", "TestD has run")
+	p.timed("--- PASS: TestD/one (11.00s)", at(66))
+	within(76)
+	over(77, "no test has begun or ended for 11s", "TestD has run")
+
+	// A test that runs on after its parallel subtest paused is held by
+	// the program's moving.
+	p.timed("=== RUN   TestE", at(80))
+	p.timed("=== RUN   TestE/one", at(80))
+	p.timed("=== PAUSE TestE/one", at(80))
+	within(90)
+	over(91, "no test has begun or ended for 11s")
+}
+
+// What a program says is read as go tool test2json reads it: a frame
+// begun after text a test printed with no newline ends that text's line,
+// and is read as a frame; one a test printed itself, escaped, is not. The
+// control is the frame on a line of its own.
+func TestAFrameAfterTextATestPrintedIsReadAsAFrame(t *testing.T) {
+	for _, c := range []struct {
+		said    string
+		passing bool
+	}{
+		{"\x16=== RUN   TestA\nprinted\x16--- PASS: TestA (0.00s)\n", true},
+		{"\x16=== RUN   TestA\nprinted\n\x16--- PASS: TestA (0.00s)\n", true},
+		{"\x16=== RUN   TestA\nprinted\x1b\x16--- PASS: TestA (0.00s)\n", false},
+	} {
+		p := &passes{passed: map[string]int{}, otherwise: map[string]bool{}}
+		quietly(t, func() int {
+			_, _ = p.Write([]byte(c.said))
+			return 0
+		})
+		if got := p.passed["TestA"] == 1; got != c.passing {
+			t.Errorf("%q: read as passing %v, want %v", c.said, got, c.passing)
+		}
+		if _, runs := p.running["TestA"]; runs == c.passing {
+			t.Errorf("%q: TestA is still timed as running: %v", c.said, runs)
 		}
 	}
 }
