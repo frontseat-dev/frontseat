@@ -62,6 +62,9 @@ func (c *changing) FileIn(directory, name string) (string, int64, bool, error) {
 	return c.File(filepath.Join(directory, name))
 }
 
+// Known knows nothing, so that every file is asked about, as File.
+func (*changing) Known(string, string) (string, int64, bool, bool) { return "", 0, false, false }
+
 func (c *changing) File(path string) (string, int64, bool, error) {
 	hash, size, executable, err := c.Snapshot.File(path)
 	if path == c.file {
