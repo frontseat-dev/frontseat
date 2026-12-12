@@ -101,7 +101,13 @@ mistake.
 | The Helm plugin found a vendored chart by its file's name, where Helm knows a chart in `charts/` by the name inside it, and refused a valid one held under another name; then, refusing only where `charts/` held no chart at all, it took a `file://` dependency whose own dependency was fetched from outside and missing, which Helm renders without, saying nothing. | Helm decides what Helm finds: a dependency fetched from outside is fetched by Helm itself, `helm dependency build` from the chart's lock in a fetch (`a_chart_that_depends_on_charts_fetched_from_outside_is_fetched_from_its_lock`, `TestAChartIsLintedAndRenderedWithWhatHelmFetchedFromItsLock`), and one a fetch does not serve is refused by name, a dependency's own among them (`what_a_fetch_does_not_serve_beside_it_is_refused_by_name`, `TestAChartOfTheRepositoryIsHandedWithWhatItsLockFetched`); a place the tool reads silently is held by a spec that renders through it. |
 | pnpm fetch could run a dependency's install lifecycle while it could reach the network. Refusing manifests with install scripts also refused workspaces that could otherwise be installed normally. | Suppress scripts during fetch. For the offline install, omit workspace lifecycle scripts from copies of the affected manifests and let the package manager build permitted dependencies. Held by `TestPackageInstallationDoesNotRunWorkspaceLifecycleScripts`, `TestPnpmKeepsAllowedDependencyLifecycleOutputFromOfflineInstall` and the Backstage fixture's database test. |
 
-A Maven test action keeps the package produced by its verify lifecycle. A
+A Maven build compiles a project's tests, unless Maven is told to skip
+compiling them, and makes its package, with the goals that run tests left out
+(`compile/package`, read by no test); its test action runs what `mvn
+verify` runs after the compile, in one Maven, so that a goal that reads what
+a test left, wherever it is bound, and an integration test's setup and
+teardown run in order around the tests. Where no test runs, that is one
+action a build runs (`compile/verify`). A
 Tycho OSGi test runs that lifecycle in one Maven session so the test runner
 sees the compiler's live bundle model. The grid spec
 `TestATychoUpdateSiteAndItsOsgiTestsAreBuiltOnTheGrid` opens the cached
