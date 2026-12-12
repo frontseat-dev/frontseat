@@ -122,7 +122,7 @@ func (out *Evaluation) share(repository, plugin, root string, declared *pluginv1
 	label := model.Label{Path: repository, Plugin: plugin, Name: declared.GetName()}
 	// Its directory is its repository's, where the repository's tool
 	// pins are staged: a file of its own there would stand in their place.
-	for _, file := range declared.GetSharedFetch().GetFiles() {
+	for _, file := range declared.GetFiles() {
 		if slices.Contains(pins.Files, path.Clean(file.GetPath())) {
 			return &model.Mistake{Message: fmt.Sprintf("plugin %s: %s is given %s, which is where the repository's tool pins are", plugin, label, path.Clean(file.GetPath()))}
 		}
@@ -951,7 +951,7 @@ func handEvaluations(ctx context.Context, src Source, plugins []*pluginhost.Plug
 	if err != nil {
 		return err
 	}
-	if err := plan.BindEvaluations(out.Evaluations, out.Generated); err != nil {
+	if err := bindEvaluations(out); err != nil {
 		return err
 	}
 	var needs []model.Label
@@ -1391,7 +1391,7 @@ func analyze(ctx context.Context, view repositoryView, plugin *pluginhost.Plugin
 
 					AlwaysArranged: project.GetAlwaysArranged(),
 				}
-				if err := admit(found, project, plugin.Description.GetGeneratesSources(), requests[i].GetContext(), out); err != nil {
+				if err := admit(found, project, plugin.Description.GetGeneratesSources(), requests[i].GetContext(), out, false); err != nil {
 					return err
 				}
 			}
@@ -1407,7 +1407,13 @@ func analyze(ctx context.Context, view repositoryView, plugin *pluginhost.Plugin
 // what its plugin was told of where it is. An evaluation is taken apart
 // from the build's actions (Evaluations): it is what runs before its
 // project is planned, and it is always observed.
-func admit(found graph.Project, project *pluginv1.Project, generatesSources bool, context *pluginv1.Context, out *Evaluation) error {
+//
+// A project planned is admitted again (planned): its shared actions are
+// those its Analyze declared, which a Plan declares none of
+// (CheckPlan), and which were taken when it was found, alike or first,
+// and kept since (Evaluation.shared). They are not taken again: each
+// would be encoded again to be found alike to itself.
+func admit(found graph.Project, project *pluginv1.Project, generatesSources bool, context *pluginv1.Context, out *Evaluation, planned bool) error {
 	name, repository := found.Plugin, found.Repository
 	project = pluginhost.Lowered(project)
 	sets := map[string][]*pluginv1.Input{}
@@ -1487,6 +1493,9 @@ func admit(found graph.Project, project *pluginv1.Project, generatesSources bool
 	out.Projects = append(out.Projects, found)
 	for _, declared := range project.GetActions() {
 		if pluginhost.IsShared(declared) {
+			if planned {
+				continue
+			}
 			if err := out.share(repository, name, project.GetRoot(), declared); err != nil {
 				return err
 			}

@@ -158,18 +158,33 @@ pub(super) fn offered<'a>(
 pub(super) fn programs(offered: &[(String, String)]) -> Vec<Action> {
     offered
         .iter()
-        .map(|(name, _)| Action {
-            name: format!("{}/{name}", frontseat_plugin::kinds::RUN),
-            command: Some(Command {
-                arguments: vec![format!("{PROGRAMS}{name}")],
-                ..Default::default()
-            }),
-            // All the compile left: the programs, and nothing else.
-            inputs: vec![Input::output(COMPILE)],
-            kind: Some(ActionKind::Program(Default::default())),
-            ..Default::default()
-        })
+        .map(|(name, _)| program(name, PROGRAMS, COMPILE.to_string()))
         .collect()
+}
+
+/// A program action for each program of a module built apart
+/// (`crate::link`) that a link leaves for the worker: the program where
+/// its link left it, run as it is.
+pub(super) fn linked(offered: &[(String, String)], linked: &crate::link::Linked) -> Vec<Action> {
+    offered
+        .iter()
+        .filter_map(|(name, _)| Some(program(name, crate::link::PROGRAMS, linked.linking(name)?)))
+        .collect()
+}
+
+/// The program of a name, left in `at` by the action `by`, run as it is.
+fn program(name: &str, at: &str, by: String) -> Action {
+    Action {
+        name: format!("{}/{name}", frontseat_plugin::kinds::RUN),
+        command: Some(Command {
+            arguments: vec![format!("{at}{name}")],
+            ..Default::default()
+        }),
+        // All the action left: the program, and nothing else.
+        inputs: vec![Input::output(by)],
+        kind: Some(ActionKind::Program(Default::default())),
+        ..Default::default()
+    }
 }
 
 #[cfg(test)]

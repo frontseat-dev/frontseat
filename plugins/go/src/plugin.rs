@@ -93,12 +93,12 @@ impl Plugin for GoPlugin {
 
     fn report(
         &self,
-        _repo: &Repository,
+        repo: &Repository,
         root: &str,
         action: &str,
         printed: &Printed,
     ) -> Result<Vec<Diagnostic>, Error> {
-        Ok(crate::actions::report(root, action, printed))
+        Ok(crate::actions::report(repo.root(), root, action, printed))
     }
 
     // What a module is made of is the go command's to say: its
@@ -117,11 +117,36 @@ impl Plugin for GoPlugin {
         let locked = locked(repo, root, &module)?;
         let options = Options::read(repo, root)?;
         let nested = repo.nested(root, "go.mod", &[])?;
-        let listed = crate::listed::read(repo, root, evaluations, options.tags)?;
+        let listed = crate::listed::read(repo, root, &module.path, evaluations, options.tags)?;
         if !listed.complete {
             return Ok(Plan::keep(listed.further));
         }
         let planned = Planned::of(repo, root, &listed, options.shards)?;
+        // Whether its packages are vetted one at a time, or as today's
+        // lint vets them: decided here, by name (`crate::graph`).
+        let apart = crate::vet::apart(repo, root, &module, evaluations)?.ok();
+        // And whether its programs are built one package at a time
+        // (`crate::link`), or as today's compile and packages build them.
+        let tested: Vec<String> = planned
+            .tested
+            .iter()
+            .map(|tested| tested.directory.clone())
+            .collect();
+        let linked = crate::link::plan(
+            repo,
+            root,
+            &crate::link::Asked {
+                module: &module,
+                locked: &locked,
+                evaluations,
+                vetted: apart.as_ref(),
+                programs: &planned.programs,
+                shipped: &planned.shipped,
+                tags: options.tags,
+                tested: &tested,
+            },
+        )?
+        .ok();
         let mut actions = listed.further;
         actions.extend(crate::actions::actions(
             repo,
@@ -136,9 +161,14 @@ impl Plugin for GoPlugin {
                 embeds: &planned.embeds,
                 test_embeds: &listed.test_embeds,
                 handed: module.handed(&locked),
+                apart: apart.as_ref(),
+                linked: linked.as_ref(),
             },
         )?);
-        actions.extend(programs(&planned.programs));
+        actions.extend(match &linked {
+            Some(linked) => crate::programs::linked(&planned.programs, linked),
+            None => programs(&planned.programs),
+        });
         let mut provides = Vec::new();
         for package in actions.iter().filter(|a| a.is_package()) {
             for output in &package.outputs {
@@ -192,11 +222,18 @@ impl Plugin for GoPlugin {
         // The standard library, compiled once for every module of the
         // repository built alike, for each platform the module's entity
         // ships for: the build runs those a layer of it reads.
-        let shipped: Vec<(&str, &str)> = repo
+        let mut shipped: Vec<(&str, &str)> = repo
             .platforms()
             .iter()
             .filter_map(|platform| platform.split_once('/'))
             .collect();
+        // And for the platform its packages are vetted apart for, which
+        // a layer of a module admitted to it reads (`crate::vet`): where
+        // the go it pins lists what admits it.
+        let listable = crate::graph::listable(repo);
+        if listable && !shipped.contains(&crate::graph::APART) {
+            shipped.push(crate::graph::APART);
+        }
         actions.extend(crate::actions::standard_library(
             repo.profile()?,
             options.tags,
@@ -211,8 +248,44 @@ impl Plugin for GoPlugin {
                 }
             }
         }
+        // What it is built of, whole, for the platform what is built of
+        // each of its packages apart is built for (`crate::graph`).
+        let fetched: Vec<String> = locked.entries.iter().map(crate::actions::fetched).collect();
+        // And for each other platform it ships for, and the worker's,
+        // which its programs are built apart for (`crate::link`).
+        // Those are built apart only where its repository has a
+        // workspace (`crate::link`), which is read once, where any is
+        // evaluated.
+        let workspace = match listable {
+            true => crate::graph::workspace_of(repo, root)?,
+            false => None,
+        };
+        let mut graphs: Vec<Option<(&str, &str)>> = Vec::new();
+        if listable {
+            graphs.push(Some(crate::graph::APART));
+        }
+        if workspace.is_some() && listable {
+            graphs.push(None);
+            for platform in shipped.iter().filter(|p| **p != crate::graph::APART) {
+                graphs.push(Some(*platform));
+            }
+        }
+        // Each platform's own evaluation, where no graph is evaluated
+        // for it: a graph says all of it (`crate::listed::read`).
         for (os, arch) in platforms {
-            actions.push(crate::listed::evaluate(os, arch, options.tags));
+            if !graphs.contains(&Some((os, arch))) {
+                actions.push(crate::listed::evaluate(os, arch, options.tags));
+            }
+        }
+        for platform in graphs {
+            actions.push(crate::graph::evaluate(
+                repo,
+                root,
+                workspace.as_deref(),
+                platform,
+                options.tags,
+                &fetched,
+            )?);
         }
         let input_sets = input_sets(&nested);
         let name = module.path.clone();

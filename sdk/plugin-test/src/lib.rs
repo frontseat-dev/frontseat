@@ -1039,6 +1039,7 @@ pub fn left(root: &str, content: &str) -> frontseat_plugin::Evaluation {
         sha256: String::new(),
         size: content.len() as u64,
         content: content.into(),
+        path: String::new(),
     }
 }
 

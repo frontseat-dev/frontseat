@@ -60,33 +60,43 @@ fn of_tests(os: &str, arch: &str) -> String {
 /// module's own directory and nothing of a module nested in it
 /// (`crate::inputs`).
 fn asking(name: String, os: &str, arch: &str, arguments: Vec<String>) -> Action {
-    let command = Command::new(arguments)
-        .env("GOOS", os)
-        .env("GOARCH", arch)
-        .env("CGO_ENABLED", "0")
-        .env("GOPROXY", "off")
-        .env("GOSUMDB", "off")
-        // The module alone: a workspace's go.work, which an evaluation
-        // is not given anyway, would make it list others.
-        .env("GOWORK", "off")
-        // Where the go command installs programs, as the compile is told.
-        .env("MISE_GO_SET_GOBIN", "false");
+    // The module alone: a workspace's go.work, which an evaluation is not
+    // given anyway, would make it list others.
+    let command = listing(arguments, os, arch).env("GOWORK", "off");
     Action::new(name, command)
         .tool("go")
         .evaluate(ResultSource::stdout())
         .inputs([Input::set("listed")])
 }
 
-/// The evaluation of a module for a platform: `go list` of every package
-/// of it, with the tags it is built with.
-pub(super) fn evaluate(os: &str, arch: &str, tags: &[String]) -> Action {
-    let mut arguments: Vec<String> = ["go", "list", "-e", "-find", ASKED]
-        .map(str::to_string)
-        .to_vec();
+/// A go command that lists, offline and without cgo as every action of
+/// the module is, for one platform.
+pub(super) fn listing(arguments: Vec<String>, os: &str, arch: &str) -> Command {
+    Command::new(arguments)
+        .env("GOOS", os)
+        .env("GOARCH", arch)
+        .env("CGO_ENABLED", "0")
+        .env("GOPROXY", "off")
+        .env("GOSUMDB", "off")
+        // Where the go command installs programs, as the compile is told.
+        .env("MISE_GO_SET_GOBIN", "false")
+}
+
+/// `go list` asked these, with the tags the module is built with, of
+/// every package of the module.
+pub(super) fn of_every_package(asked: &[&str], tags: &[String]) -> Vec<String> {
+    let mut arguments: Vec<String> = asked.iter().map(|v| v.to_string()).collect();
     if !tags.is_empty() {
         arguments.extend(["-tags".to_string(), tags.join(",")]);
     }
     arguments.push("./...".into());
+    arguments
+}
+
+/// The evaluation of a module for a platform: `go list` of every package
+/// of it, with the tags it is built with.
+pub(super) fn evaluate(os: &str, arch: &str, tags: &[String]) -> Action {
+    let arguments = of_every_package(&["go", "list", "-e", "-find", ASKED], tags);
     asking(evaluation(os, arch), os, arch, arguments)
 }
 
@@ -150,7 +160,7 @@ impl Listed {
 
 /// A package's directory within its module, from the path the go
 /// command names it by: beneath the one root every action runs at.
-fn within(
+pub(super) fn within(
     repo: &Repository,
     root: &str,
     manifest: &str,
@@ -177,7 +187,7 @@ fn within(
 }
 
 /// An evaluation whose answer is not as the go command writes one.
-fn unread(manifest: &str, evaluation: &str, why: &str) -> Error {
+pub(super) fn unread(manifest: &str, evaluation: &str, why: &str) -> Error {
     Error::invalid(
         "unread-evaluation",
         manifest,
@@ -186,20 +196,33 @@ fn unread(manifest: &str, evaluation: &str, why: &str) -> Error {
     )
 }
 
+/// Each value an evaluation printed, by the letter that says what it is:
+/// a NUL after each, and a newline after each package, as `go list -f`
+/// ends each.
+pub(super) fn letters<'a>(
+    manifest: &str,
+    name: &str,
+    content: &'a [u8],
+) -> Result<Vec<(char, &'a str)>, Error> {
+    let text =
+        std::str::from_utf8(content).map_err(|_| unread(manifest, name, "it is not UTF-8"))?;
+    Ok(text
+        .split('\0')
+        .filter_map(|item| {
+            let item = item.trim_start_matches('\n');
+            let mut letters = item.chars();
+            let what = letters.next()?;
+            Some((what, letters.as_str()))
+        })
+        .collect())
+}
+
 /// Each package of what one evaluation printed (`ASKED`): a NUL after
 /// each value, and a newline after each package, as `go list -f` ends
 /// each.
 fn written<'a>(manifest: &str, name: &str, content: &'a [u8]) -> Result<Vec<Written<'a>>, Error> {
-    let text =
-        std::str::from_utf8(content).map_err(|_| unread(manifest, name, "it is not UTF-8"))?;
     let mut packages: Vec<Written> = Vec::new();
-    for item in text.split('\0') {
-        let item = item.trim_start_matches('\n');
-        let mut letters = item.chars();
-        let Some(what) = letters.next() else {
-            continue;
-        };
-        let value = letters.as_str();
+    for (what, value) in letters(manifest, name, content)? {
         if what == 'D' {
             packages.push(Written {
                 dir: value,
@@ -222,6 +245,78 @@ fn written<'a>(manifest: &str, name: &str, content: &'a [u8]) -> Result<Vec<Writ
     Ok(packages)
 }
 
+/// The module's own packages, as its own evaluation would print them
+/// (`ASKED`), of what it is built of, whole (`crate::graph`): those the
+/// listing's pattern names, of the module itself and not another of a
+/// workspace beneath it, but the test mains it lists of their tests.
+/// None where the graph names none of the module's packages (a
+/// workspace that does not use the module lists none of it, nor does a
+/// module of no package, which its own evaluation says), lists one of
+/// no module, or one of the module embeds files or its tests do: the
+/// graph keeps the go command's cache beneath the module, where a
+/// pattern may match it, which the module's own evaluation does not.
+fn of_graph<'a>(graph: &'a crate::graph::Graph, module: &str) -> Option<Vec<Written<'a>>> {
+    let ours = |node: &crate::graph::Node| {
+        node.module
+            .as_ref()
+            .is_some_and(|of| of.main && of.path == module)
+    };
+    let mut printed = Vec::new();
+    for node in graph
+        .nodes
+        .iter()
+        .filter(|node| node.listed && node.for_test.is_empty() && ours(node))
+        // Nor the test main the go command lists for a package's tests.
+        .filter(|node| !graph.testmain(node))
+    {
+        if !node.embed_patterns.is_empty() || node.test_embeds {
+            return None;
+        }
+        let path = node.path();
+        let external = format!("{path}_test");
+        let variant = |id: &str| {
+            graph.nodes.iter().find(|each| {
+                // And not a package it imports built again for its
+                // tests (with a profile, `recompileForTest`), which
+                // the pattern does not name.
+                each.listed
+                    && each.dir == node.dir
+                    && each.for_test == path
+                    && each.path() == id
+                    && ours(each)
+            })
+        };
+        // Its test files: those of it built again with its tests, which
+        // are its own and then its tests' (`load.TestPackagesFor`), and
+        // those of its external tests.
+        let mut tests: Vec<&str> = Vec::new();
+        if let Some(with_tests) = variant(path) {
+            let own = |file: &&String| !node.go_files.contains(file);
+            tests.extend(with_tests.go_files.iter().filter(own).map(String::as_str));
+        }
+        if let Some(external) = variant(&external) {
+            tests.extend(external.go_files.iter().map(String::as_str));
+        }
+        printed.push(Written {
+            dir: &node.dir,
+            name: &node.name,
+            import_path: if node.go_files.is_empty() { "" } else { path },
+            embeds: Vec::new(),
+            tests,
+            test_patterns: Vec::new(),
+        });
+    }
+    // A package the go command could not say the module of, which it
+    // does of one it fails to load early (a program it cannot link for
+    // the platform), may be the module's: what is read is then not all
+    // of it.
+    let unaccounted = graph
+        .nodes
+        .iter()
+        .any(|node| node.listed && !node.standard && node.module.is_none());
+    (!printed.is_empty() && !unaccounted).then_some(printed)
+}
+
 /// Reads what a module's evaluations left: those for each platform it
 /// was evaluated for, and, where a package's tests embed files on a
 /// worker's platform, the further evaluation of what they embed there,
@@ -229,6 +324,7 @@ fn written<'a>(manifest: &str, name: &str, content: &'a [u8]) -> Result<Vec<Writ
 pub(super) fn read(
     repo: &Repository,
     root: &str,
+    module: &str,
     evaluations: &[Evaluation],
     tags: &[String],
 ) -> Result<Listed, Error> {
@@ -244,23 +340,48 @@ pub(super) fn read(
     let mut complete = true;
     for evaluation in evaluations
         .iter()
-        .filter(|evaluation| evaluation.root == root)
+        .filter(|evaluation| evaluation.root == root && evaluation.path.is_empty())
     {
-        // A platform's own evaluation, `evaluate/<os>-<arch>`, and not
-        // a further one of what tests embed.
-        let Some((os, arch)) = evaluation
+        let piece = evaluation
             .action
             .strip_prefix(frontseat_plugin::kinds::EVALUATE)
-            .and_then(|piece| piece.strip_prefix('/'))
-            .filter(|platform| !platform.contains('/'))
-            .and_then(|platform| platform.split_once('-'))
-        else {
+            .and_then(|piece| piece.strip_prefix('/'));
+        // A platform's own evaluation, `evaluate/<os>-<arch>`, and not
+        // a further one of what tests embed; or, where the module has
+        // none for a platform, what it is built of there, whole
+        // (`crate::graph`), which says all its own does and what its
+        // tests embed beside.
+        let own = piece.filter(|platform| !platform.contains('/'));
+        let whole = piece
+            .and_then(|piece| piece.strip_prefix("graph/"))
+            .filter(|platform| !platform.contains('/'));
+        let Some((os, arch)) = own.or(whole).and_then(|platform| platform.split_once('-')) else {
             continue;
+        };
+        let graph;
+        let printed = match whole {
+            None => written(&manifest, &evaluation.action, &evaluation.content)?,
+            // A graph of a platform the module has its own evaluation
+            // for says nothing more of it.
+            Some(_) if left(&self::evaluation(os, arch)).is_some() => continue,
+            Some(_) => {
+                // Where the graph cannot say the module's packages
+                // (`of_graph`), the module's own evaluation of the
+                // platform says them, and is asked.
+                let read = crate::graph::read(&manifest, &evaluation.action, &evaluation.content);
+                graph = read.ok();
+                let Some(printed) = graph.as_ref().and_then(|g| of_graph(g, module)) else {
+                    further.push(self::evaluate(os, arch, tags));
+                    complete = false;
+                    continue;
+                };
+                printed
+            }
         };
         // What the module's packages are, from what its evaluation
         // printed.
         let mut packages = Vec::new();
-        for each in written(&manifest, &evaluation.action, &evaluation.content)? {
+        for each in printed {
             let directory = within(repo, root, &manifest, each.dir, &evaluation.action)?;
             let file = |name: &&str| join(&directory, name);
             // Named as the go command names the program it builds of

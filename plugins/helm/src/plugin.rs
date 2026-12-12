@@ -476,7 +476,7 @@ mod analysis_tests {
         };
         let repositories = action("fetch/helm/repositories/web");
         assert_eq!(
-            repositories.as_shared_fetch().unwrap().files,
+            repositories.files,
             [File {
                 path: "~/.config/helm/repositories.yaml".into(),
                 content: b"repositories:\n- name: \"0\"\n  url: \"https://stefanprodan.github.io/podinfo\"\n".to_vec(),

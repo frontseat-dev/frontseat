@@ -2,6 +2,7 @@ package evaluate
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -40,7 +41,7 @@ func TestAnEvaluationIsGivenWhatIsGeneratedIntoItsModuleAndItsProducerRunsFirst(
 	if _, err := plannedWhole(t.Context(), src, r.plugins, &Answers{}, typev1.Profile_PROFILE_DEVELOPMENT, nil, heldRoot, grid); err != nil {
 		t.Fatal(err)
 	}
-	const evaluation, producer = "//api/gen/go:go.evaluate/linux-amd64", "//api:buf.generate"
+	const evaluation, producer = "//api/gen/go:go.evaluate/linux-arm64", "//api:buf.generate"
 	found := false
 	for _, labels := range ran {
 		at := slices.Index(labels, evaluation)
@@ -64,7 +65,7 @@ func TestAnEvaluationIsGivenWhatIsGeneratedIntoItsModuleAndItsProducerRunsFirst(
 	if len(given.Artifacts) == 0 || !strings.HasPrefix(given.Artifacts[0].Source.Producer.String(), producer) || !slices.Contains(given.Needs, given.Artifacts[0].Source.Producer) {
 		t.Errorf("%s is given %+v and needs %v; want what %s generates, and it", evaluation, given.Artifacts, given.Needs, producer)
 	}
-	control := readinessAction(t, out.Evaluations, "//app:go.evaluate/linux-amd64")
+	control := readinessAction(t, out.Evaluations, "//app:go.evaluate/linux-arm64")
 	if len(control.Artifacts) != 0 || len(control.Needs) != 0 {
 		t.Errorf("the control: app's evaluation is given %+v and needs %v; want nothing generated", control.Artifacts, control.Needs)
 	}
@@ -197,5 +198,113 @@ func TestAGeneratorCanReadCheckedInSourcesBeforePlanning(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// An evaluation given the whole of its repository is given each region
+// generated in it as its producer left it, where the producer can be
+// built before the workspace is planned, as an input set that accepts
+// generated source is given it: it needs the producer, and the producer's
+// files are placed at the region, from the repository's root. So a Go
+// module's listing sees a package another module's generator writes, the
+// command line's of the SDK's. A region whose producer cannot be built
+// before planning stays left out, as it is of every action given the
+// whole repository, and is no refusal; an evaluation not given the whole
+// repository is given nothing of a region beyond its own.
+func TestAnEvaluationGivenTheWholeRepositoryIsGivenWhatIsGeneratedInItBeforePlanning(t *testing.T) {
+	_, claim, producer := generatingInto()
+	whole := ofTheWholeRepository()
+	alone := plan.Action{Label: model.Label{Path: "app", Plugin: "go", Name: "evaluate/linux-amd64"}, ProjectRoot: "app", Declared: &pluginv1.Action{}}
+	out := &Evaluation{Actions: []plan.Action{producer}, Evaluations: []plan.Action{whole, alone}, Generated: []plan.GeneratedSource{claim}}
+	if err := generatedBeforePlanning(out); err != nil {
+		t.Fatal(err)
+	}
+	given := out.Evaluations[0]
+	if len(given.Artifacts) != 1 || given.Artifacts[0].Source.Producer != producer.Label || given.Artifacts[0].Into != ".." || given.Artifacts[0].Within != "lib/gen" || !given.Artifacts[0].Accepts("x/y.go") || !slices.Contains(given.Needs, producer.Label) {
+		t.Errorf("the evaluation given the whole repository is given %+v and needs %v; want what %s generates at lib/gen, from the repository's root, and it", given.Artifacts, given.Needs, producer.Label)
+	}
+	if err := generatedBeforePlanning(out); err != nil || len(out.Evaluations[0].Artifacts) != 1 {
+		t.Errorf("bound again, it is given %+v (%v); want the region once", out.Evaluations[0].Artifacts, err)
+	}
+	// One bound already at the region by an input set that selects part
+	// of it is given the whole of it in that binding's place; one handed
+	// elsewhere stays beside it.
+	partly := out.Evaluations[0].Artifacts[0]
+	partly.Into, partly.Within, partly.Patterns, partly.Generated = "..", "lib/gen", []string{"**/*.go"}, []pattern.Selection{{{"**/*.go"}}}
+	elsewhere := partly
+	elsewhere.Into, elsewhere.Within = "deps/lib", ""
+	out.Evaluations[0].Artifacts = []plan.ArtifactInput{partly, elsewhere}
+	if err := generatedBeforePlanning(out); err != nil {
+		t.Fatal(err)
+	}
+	if bound := out.Evaluations[0].Artifacts; len(bound) != 2 || bound[0].Into != "deps/lib" || !bound[1].Accepts("lib/gen/x.txt") {
+		t.Errorf("bound partly at the region and elsewhere, it is given %+v; want the one elsewhere and the whole region", bound)
+	}
+	if control := out.Evaluations[1]; len(control.Artifacts) != 0 || len(control.Needs) != 0 {
+		t.Errorf("the control: an evaluation not given the whole repository is given %+v and needs %v", control.Artifacts, control.Needs)
+	}
+	// A producer no Analyze declared cannot be built before planning:
+	// its region stays left out, and nothing is refused.
+	out = &Evaluation{Evaluations: []plan.Action{whole}, Generated: []plan.GeneratedSource{claim}}
+	out.Evaluations[0].Artifacts, out.Evaluations[0].Needs = nil, nil
+	if err := generatedBeforePlanning(out); err != nil || len(out.Evaluations[0].Artifacts) != 0 || len(out.Evaluations[0].Needs) != 0 {
+		t.Errorf("a region whose producer cannot be built before planning gave %+v, needs %v, %v; want it left out and nothing refused", out.Evaluations[0].Artifacts, out.Evaluations[0].Needs, err)
+	}
+}
+
+// An evaluation given the whole of its repository that did not run for
+// want of a producer of what is generated in it, which it is given for
+// that alone, runs again without it, its region left out as one whose
+// producer cannot be built is: a generator that fails fails no
+// evaluation of another project. The controls: one that failed of its
+// own, and one a producer failed that it is given otherwise too, are
+// not run again.
+func TestAnEvaluationOfTheWholeRepositoryRunsWithoutAProducerThatFailed(t *testing.T) {
+	_, claim, producer := generatingInto()
+	whole := ofTheWholeRepository()
+	out := &Evaluation{Actions: []plan.Action{producer}, Evaluations: []plan.Action{whole}, Generated: []plan.GeneratedSource{claim}}
+	if err := generatedBeforePlanning(out); err != nil {
+		t.Fatal(err)
+	}
+	given := out.Evaluations[0]
+	again := withoutFailedProducers([]plan.Action{given}, map[model.Label]Evaluated{given.Label: {Failed: errors.New("it did not run"), Blocked: []model.Label{producer.Label}}})
+	if len(again) != 1 || len(again[0].Artifacts) != 0 || slices.Contains(again[0].Needs, producer.Label) || slices.Contains(again[0].ArtifactOnly, producer.Label) {
+		t.Fatalf("with %s failed, the evaluation runs again as %+v; want it once, given nothing of it and needing nothing of it", producer.Label, again)
+	}
+	if len(given.Artifacts) != 1 || !slices.Contains(given.Needs, producer.Label) {
+		t.Errorf("what was due is changed: %+v", given)
+	}
+	if own := withoutFailedProducers([]plan.Action{given}, map[model.Label]Evaluated{given.Label: {Failed: errors.New("it exited 1")}}); len(own) != 0 {
+		t.Errorf("the control: one that failed of its own runs again as %+v", own)
+	}
+	otherwise := given
+	otherwise.Artifacts = append(slices.Clone(given.Artifacts), plan.ArtifactInput{Source: claim, Into: "deps/lib", Patterns: []string{"**/*.go"}, Generated: []pattern.Selection{{{"**/*.go"}}}})
+	if bound := withoutFailedProducers([]plan.Action{otherwise}, map[model.Label]Evaluated{given.Label: {Blocked: []model.Label{producer.Label}}}); len(bound) != 0 {
+		t.Errorf("the control: one given the producer otherwise too runs again as %+v", bound)
+	}
+	// One an input set that accepts generated source gave part of the
+	// region at its place, which the whole of it then took the place of,
+	// needed the producer before: it is not run again without it.
+	accepting := whole
+	accepting.Artifacts = []plan.ArtifactInput{{Source: claim, Into: "..", Within: "lib/gen", Patterns: []string{"**/*.go"}, Generated: []pattern.Selection{{{"**/*.go"}}}}}
+	accepting.Needs, accepting.ArtifactOnly = []model.Label{producer.Label}, []model.Label{producer.Label}
+	out = &Evaluation{Actions: []plan.Action{producer}, Evaluations: []plan.Action{accepting}, Generated: []plan.GeneratedSource{claim}}
+	if err := generatedBeforePlanning(out); err != nil {
+		t.Fatal(err)
+	}
+	if widened := out.Evaluations[0]; len(widened.Artifacts) != 1 || !wholly(widened.Artifacts[0]) {
+		t.Fatalf("the accepting binding was not widened: %+v", widened.Artifacts)
+	}
+	if required := withoutFailedProducers(out.Evaluations, map[model.Label]Evaluated{accepting.Label: {Blocked: []model.Label{producer.Label}}}); len(required) != 0 {
+		t.Errorf("the control: one an accepting set needed the producer for runs again as %+v", required)
+	}
+}
+
+// ofTheWholeRepository is an evaluation of the Go module cli given the
+// whole of its repository.
+func ofTheWholeRepository() plan.Action {
+	return plan.Action{
+		Label: model.Label{Path: "cli", Plugin: "go", Name: "evaluate/graph/linux-amd64"}, ProjectRoot: "cli",
+		Declared: &pluginv1.Action{Inputs: []*pluginv1.Input{{Kind: &pluginv1.Input_Repository{Repository: &pluginv1.WholeRepository{}}}}},
 	}
 }

@@ -94,7 +94,7 @@ func installedFixture(name, kind string, source, absent, malformed files, reads 
 		}
 	}
 	return conformance.Fixture{
-		Name: name, ABI: 36, Description: &pluginv1.DescribeResponse{Name: name, Interests: []string{"**/package.json", "!**/node_modules/**", "!**/testdata/**"}},
+		Name: name, ABI: 38, Description: &pluginv1.DescribeResponse{Name: name, Interests: []string{"**/package.json", "!**/node_modules/**", "!**/testdata/**"}},
 		Source: source, Absent: absent, Malformed: malformed, ErrorCode: "INVALID_JSON",
 		Analyze: &pluginv1.AnalyzeRequest{Context: context, Roots: []string{"app"}},
 		Projects: []*pluginv1.Project{{Root: "app", Name: "web", Kind: kind, Manifest: "app/package.json", AlwaysArranged: true,

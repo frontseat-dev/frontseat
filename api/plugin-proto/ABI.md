@@ -21,7 +21,7 @@ or host imports of its own.
 
 | Function | Signature | What it does |
 |---|---|---|
-| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 36. |
+| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 38. |
 | `frontseat_alloc` | `(size: i32) -> i32` | Returns the address of `size` bytes the host may write to. |
 | `frontseat_free` | `(ptr: i32, size: i32)` | Gives back what `frontseat_alloc` returned. |
 | `frontseat_call` | `(ptr: i32, size: i32) -> i64` | Takes a serialized `Call`, returns a serialized `Reply`. |
@@ -136,7 +136,14 @@ It may cover other projects of the plugin's
 (`Evaluate.covers`, a Maven reactor) and leaves one file for each
 project it covers. What it says of its own project is its result
 (`Evaluate.result`): a file it leaves, or its standard output, byte for
-byte. It may be handed what its project's
+byte. Beside it, its tool may fill a directory of its project
+(`Evaluate.directory`, ABI 37), cleared before it runs, with files of
+its own making, as the go command fills a cache with the test main it
+generates for each package: each that its patterns select
+(`Evaluate.files`, relative to the directory, required with it) comes to
+its project's `Plan` by its path (`EvaluationResult.path`), after the
+result, and what else the tool left there (the go command's records of
+when it wrote what it keeps) is neither given nor counted. It may be handed what its project's
 `Analyze` requires of a provider that has no evaluation and whose
 handoff its own `Analyze` actions leave (`Input.dependency`, a
 JavaScript package's installation, which runs Vite or tsdown to load
@@ -361,7 +368,10 @@ action reads, encoded as `Input` messages with an explicit `kind`:
   coordinate, with a required `into` placement. Transitive workspace handoffs
   are included; requirements with no workspace provider remain external.
 - `repository`: the whole of the action's repository, but what actions leave
-  and generated regions. Any action that reaches no network may be given it;
+  and generated regions; an evaluation is given each generated region as its
+  producer left it, where the producer is built before anything is planned
+  (ABI 38), and the rest left out, as is a region whose producer failed. A
+  Plan lists the repository as its Analyze did, without generated regions. Any action that reaches no network may be given it;
   a fetch, a shared fetch and a shared build are not.
 - `export`: an export of an action of this plugin's project, by the action's
   name and the export's (`ExportRef`): what the export holds, at its paths.
@@ -486,9 +496,16 @@ that says none: a step of a build (`Build`), a test (`Test`), a check
 (`SharedFetch`), a shared step of a build (`SharedBuild`), a program to
 run (`Program`), a package (`Package`) or what publishes (`Publish`). What only one kind says is said in that
 kind: a test whether it may be idle, a check its fix and what the fix
-may change, a shared fetch its files and downloads, what publishes the
+may change, a shared fetch its downloads, what publishes the
 variables it is given. So no action is two kinds at once, and nothing
 of one kind is said of another.
+
+An action may be told files (`Action.files`, ABI 37): written into its
+directory or its home before it runs, and part of what it is, as its
+command is. They are what the plugin computed for its tool to read, as
+the import configuration a compiler is given for one package, or what a
+shared fetch is told of the lock entry it fetches. Only a build, a
+package, a check with no fix and a shared fetch are told files.
 
 A shared build (ABI 36) is a step of a build that belongs to no
 project, as a shared fetch is a fetch that belongs to none: it reads no

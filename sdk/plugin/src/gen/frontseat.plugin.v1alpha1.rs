@@ -956,6 +956,27 @@ pub struct Action {
     /// a package export. Each is named once in its project.
     #[prost(message, repeated, tag = "17")]
     pub exports: ::prost::alloc::vec::Vec<Export>,
+    /// Files are written where the action runs before it runs, each by its
+    /// path relative to the action's directory (its project's, for a
+    /// project's action) or in its home ("~/..."), beneath it and never
+    /// above: what the plugin computed for its tool to read, as the import
+    /// configuration a compiler is given for one package, or what a shared
+    /// fetch is told of the lock entry it fetches. They are part of what
+    /// the action is, as its command is: another file, or another byte of
+    /// one, is another action, and an observed action is kept by what of
+    /// them its tool read, as by any file it is given.
+    ///
+    /// Only a build, a package, a check that has no fix and a shared fetch
+    /// are given files; any other that is, and a check with a fix, which
+    /// runs where the checkout is and not where its files are written, is
+    /// refused. A file is never written where a file the action is given
+    /// is, or where another file of its own or one Arrange writes for it
+    /// is, and none names what the host fills of a version: each is
+    /// refused. Builds that plugins declare as one action (above) are given
+    /// what files either is, and are refused, naming both, where each is
+    /// given one path otherwise.
+    #[prost(message, repeated, tag = "19")]
+    pub files: ::prost::alloc::vec::Vec<File>,
     /// Kind is what the action is to a build, and is required: the host
     /// refuses an action that says none. What only one kind of action says,
     /// it says in its kind.
@@ -1144,17 +1165,14 @@ pub struct Fetch {}
 /// label is the repository's, not the project's. Two projects that
 /// declare a shared fetch of one name differently are refused, naming
 /// both.
+///
+/// Its files (Action.files) are what it is told of the lock entry it
+/// fetches, or writes beside what it downloads. A shared fetch of
+/// something its lock holds whole, as an apk lock holds a signing key,
+/// has files and outputs and neither a command nor downloads: it reaches
+/// nothing, and its files, in its home, are what it leaves.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct SharedFetch {
-    /// Files are written into the action's directory before it runs, by
-    /// path relative to it, or into its home ("~/..."): what it is told of
-    /// the lock entry it fetches, or writes beside what it downloads. They
-    /// are part of what the action is. A shared fetch of something its lock
-    /// holds whole, as an apk lock holds a signing key, has files and
-    /// outputs and neither a command nor downloads: it reaches nothing, and
-    /// its files are what it leaves.
-    #[prost(message, repeated, tag = "1")]
-    pub files: ::prost::alloc::vec::Vec<File>,
     /// Downloads are what it brings from outside without running a tool:
     /// each a URL and what the lock holds of what it serves. Where the lock
     /// holds the sha256 of the whole of it, the host fetches it through the
@@ -1387,6 +1405,29 @@ pub struct Evaluate {
     /// it leaves for the projects it covers, and nothing but Plan reads it.
     #[prost(message, optional, tag = "2")]
     pub result: ::core::option::Option<ResultSource>,
+    /// Directory is a directory, relative to the project and written
+    /// plainly, never in its home ("~/"), that its tool fills with files
+    /// of its own making for its project's Plan to read beside the result:
+    /// what the go command writes into a cache it is told is there, as the
+    /// test main it generates for each package. It is cleared before the
+    /// command runs, as a result's file is, so only this run's files are
+    /// read; it is none of the evaluation's outputs, nor where the result or
+    /// an output is, nor above either; and nothing but Plan reads it. Each
+    /// file the command left beneath it that files selects, reached through
+    /// no link, is given to Plan whole, by its path (EvaluationResult.path),
+    /// within the same 16 MiB as the result: one that leaves more fails, as
+    /// one whose result is more does. A tool that left nothing there leaves
+    /// no file.
+    #[prost(string, tag = "3")]
+    pub directory: ::prost::alloc::string::String,
+    /// Files are the patterns, relative to directory and in the pattern
+    /// language host.proto says, of the files beneath it given to Plan: a
+    /// pattern after "!" excludes what it matches, and the last to match
+    /// decides. Whatever else the tool left there, as the records of when
+    /// it wrote what it keeps, is neither given nor counted. Required where
+    /// directory is set, and refused where it is not.
+    #[prost(string, repeated, tag = "4")]
+    pub files: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// Coverage is a project an evaluation covers, and the file it leaves for
 /// that project.
@@ -1504,7 +1545,12 @@ pub mod input {
 /// (its outputs, its exports' paths, the directories its reported exports
 /// are within, and every file a ResultSource names) and every generated
 /// region (GeneratedSource): an action's result is read as what that
-/// action left, never from the checkout. Nothing of the repository's version control is given: a
+/// action left, never from the checkout. An evaluation given it is given
+/// each generated region of the repository as its producer left it,
+/// where that producer can be built before anything is planned
+/// (Evaluate), as an input set that accepts generated source is given
+/// one: a Go module's listing sees a package another module's generator
+/// writes; a region whose producer cannot, or fails, stays left out. Nothing of the repository's version control is given: a
 /// tool that reads its version from it is given none, and is told the
 /// version where its command names it (Action.versioned). An action is
 /// kept only by what its tool reads of it, but a test given services,
@@ -1606,12 +1652,13 @@ pub struct PlanRequest {
     #[prost(string, tag = "2")]
     pub root: ::prost::alloc::string::String,
     /// Evaluations are the files the evaluations that cover the project left
-    /// for it, sorted by each evaluation's label.
+    /// for it, sorted by each evaluation's label, each evaluation's result
+    /// first and then the files of its directory (Evaluate.directory).
     #[prost(message, repeated, tag = "3")]
     pub evaluations: ::prost::alloc::vec::Vec<EvaluationResult>,
 }
-/// EvaluationResult is the file an evaluation left for the project, whole,
-/// with its digest.
+/// EvaluationResult is a file an evaluation left for the project, whole,
+/// with its digest: its result, or a file of its directory.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct EvaluationResult {
     /// Root is the directory of the project that declares the evaluation,
@@ -1634,6 +1681,12 @@ pub struct EvaluationResult {
     /// 16 MiB (16777216 bytes) in all.
     #[prost(bytes = "vec", tag = "5")]
     pub content: ::prost::alloc::vec::Vec<u8>,
+    /// Path is empty for the evaluation's result, and otherwise the path,
+    /// relative to the project that declares the evaluation, of a file its
+    /// tool left beneath its directory (Evaluate.directory). An
+    /// evaluation's files follow its result, sorted by path.
+    #[prost(string, tag = "6")]
+    pub path: ::prost::alloc::string::String,
 }
 /// PlanResponse is what a project's evaluations say of it, added to what
 /// Analyze found.
@@ -1902,9 +1955,9 @@ pub struct InputSet {
 /// File is a file with its content.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct File {
-    /// Path is where it is: relative to the repository, or, among a shared
-    /// action's files, relative to the action's directory or in its home
-    /// ("~/..."). A file an
+    /// Path is where it is: relative to the repository, or, among an
+    /// action's own files (Action.files), relative to the action's
+    /// directory or in its home ("~/..."). A file an
     /// Arrange writes is beneath its project, or directly in a directory
     /// above it where the tool reads it for the whole workspace (a
     /// workspace manifest narrowed to the projects present, in place of

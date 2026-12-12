@@ -53,6 +53,11 @@ type Snapshot struct {
 
 	mu           sync.Mutex
 	repositories map[string]*taken
+	// wrote is whether the run has written, or begun to write, any file
+	// (Apply): a file written through a link is the file the link leads
+	// to as well, by another name, and from then on nothing is known of
+	// any file without looking at it again (Known).
+	wrote bool
 }
 
 // taken is one repository of a snapshot. What is listed, what is held
@@ -392,9 +397,10 @@ func (s *Snapshot) Glob(ctx context.Context, repository string, patterns []strin
 	}
 	var out []string
 	from := 0
+	selector := pattern.NewSelector(patterns)
 	for _, span := range spans {
 		for i := max(span[0], from); i < span[1]; i++ {
-			if pattern.Select(patterns, names[i]) {
+			if selector.Select(names[i]) {
 				out = append(out, names[i])
 			}
 		}
@@ -451,8 +457,9 @@ func (s *Snapshot) Within(ctx context.Context, repository, directory string, pat
 // returns once.
 func selected(names []string, cut int, patterns []string) []string {
 	var out []string
+	selector := pattern.NewSelector(patterns)
 	for _, name := range names {
-		if pattern.Select(patterns, name[cut:]) {
+		if selector.Select(name[cut:]) {
 			out = append(out, name)
 		}
 	}
@@ -586,6 +593,34 @@ func (s *Snapshot) FileIn(directory, name string) (hash string, size int64, exec
 	return was.hash, was.size, was.executable, nil
 }
 
+// Known returns what the run already holds of a file it listed and has
+// asked about, as FileIn returns it, without looking at the file again:
+// what an action's definition is made of (exec.Knowing). It holds
+// nothing where the run has not asked about the file, where what it read
+// had not settled, or where FileIn would not find it; and nothing of any
+// file once the run has written one, which may be another's name for it
+// through a link. A file asked for by FileIn is looked at again, so that an
+// action sent is held to the files as they were when the run began.
+func (s *Snapshot) Known(directory, name string) (hash string, size int64, executable bool, known bool) {
+	repository, own := s.own(directory, name)
+	if !own {
+		return "", 0, false, false
+	}
+	t := s.repositories[repository]
+	key := path.Clean(filepath.ToSlash(name))
+	if t == nil || t.ignores.ignored(key, false) || pattern.Closed(key) {
+		return "", 0, false, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	found, asked := t.held[key]
+	was, listed := t.listed[key]
+	if s.wrote || !asked || !listed || t.absent[key] || !found.settled || found.looked != was {
+		return "", 0, false, false
+	}
+	return found.held.hash, found.held.size, found.held.executable, true
+}
+
 // own returns the repository whose directory, as the workspace names it
 // or with its links followed, is the directory given, where the path
 // within it is beneath no repository deeper: the repository beneath
@@ -696,6 +731,7 @@ func (s *Snapshot) Apply(repository string, change Change) error {
 	// the change left it.
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.wrote = true
 	switch change.Kind {
 	case Replace, Delete:
 		known, read := t.held[key]

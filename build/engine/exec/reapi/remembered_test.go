@@ -30,6 +30,9 @@ func (r *rewriting) FileIn(directory, name string) (string, int64, bool, error) 
 	return r.File(filepath.Join(directory, name))
 }
 
+// Known knows nothing, so that every file is asked about, as File.
+func (*rewriting) Known(string, string) (string, int64, bool, bool) { return "", 0, false, false }
+
 func (r *rewriting) File(at string) (string, int64, bool, error) {
 	hash, size, executable, err := r.Snapshot.File(at)
 	if at == r.at {

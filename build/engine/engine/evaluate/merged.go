@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"maps"
+	"path"
 	"reflect"
 	"slices"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/frontseat-dev/frontseat/build/engine/model"
 	"github.com/frontseat-dev/frontseat/build/engine/pattern"
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
+	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
 )
 
 // merged makes one action of the builds of one project that plugins
@@ -30,7 +32,7 @@ import (
 // Refused by name, naming both plugins: the same command with another
 // environment, or another directory, versioned or exporting otherwise;
 // one that leaves a file where the other leaves a directory; and a file
-// both arrange otherwise. Each is a command that would run twice and
+// both arrange, or are given (Action.files), otherwise. Each is a command that would run twice and
 // write over itself, or one action that is two.
 func merged(out *Evaluation) error {
 	// By where and what first, which costs nothing of an action that
@@ -141,7 +143,7 @@ func merged(out *Evaluation) error {
 				action.Handed[j].Artifacts = renamedReads(action.Handed[j].Artifacts)
 			}
 			action.Reads, action.IdleWithout = renamedReads(action.Reads), renamedReads(action.IdleWithout)
-			action.Needs, action.ArtifactOnly = renamedAll(action.Needs), renamedAll(action.ArtifactOnly)
+			action.Needs, action.ArtifactOnly, action.WholeOnly = renamedAll(action.Needs), renamedAll(action.ArtifactOnly), renamedAll(action.WholeOnly)
 		}
 	}
 	for i := range out.Generated {
@@ -230,6 +232,22 @@ func merge(one *plan.Action, other plan.Action) error {
 			one.Arranged = append(one.Arranged, file)
 		case !bytes.Equal(one.Arranged[at].Content, file.Content) || one.Arranged[at].Executable != file.Executable:
 			return refused(fmt.Sprintf("%s arranged otherwise for each", file.Path))
+		}
+	}
+	for _, file := range theirs.GetFiles() {
+		at := slices.IndexFunc(ours.GetFiles(), func(had *pluginv1.File) bool { return path.Clean(had.GetPath()) == path.Clean(file.GetPath()) })
+		switch {
+		case at < 0:
+			ours.Files = append(ours.Files, file)
+		case !bytes.Equal(ours.GetFiles()[at].GetContent(), file.GetContent()) || ours.GetFiles()[at].GetExecutable() != file.GetExecutable():
+			return refused(fmt.Sprintf("%s given otherwise to each", path.Clean(file.GetPath())))
+		}
+	}
+	// What either is told is held together: one's file is not where
+	// the other's is a directory, nor where either leaves anything.
+	if len(ours.GetFiles()) > 0 {
+		if err := pluginhost.CheckFiles(ours); err != nil {
+			return refused(fmt.Sprintf("files told together that cannot be: %v", err))
 		}
 	}
 	return nil

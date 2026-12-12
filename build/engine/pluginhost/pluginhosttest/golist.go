@@ -1,6 +1,7 @@
 package pluginhosttest
 
 import (
+	"bytes"
 	"path"
 	"slices"
 	"sort"
@@ -21,23 +22,124 @@ import (
 // A directory the go command looks in that holds a Go file is a package,
 // named by the package clause of its first file that is no test's; one
 // named main is a program, its target named for the last element of its
-// import path. A file whose name ends _test.go is a test file. What a
-// directory named testdata, one named with _ or ., or a module nested
-// in this one holds is no package of it.
+// import path. A file whose name ends _test.go is a test file, an
+// external one where its package clause ends _test, listed after the
+// rest, as the go command lists them. What a directory named testdata,
+// one named with _ or ., or a module nested in this one holds is no
+// package of it.
 func GoListed(files map[string]string, at string) []byte {
+	module, packages := goPackages(files)
+	var out bytes.Buffer
+	for _, held := range packages {
+		importPath, there := held.at(module, at)
+		said(&out, "D", there)
+		said(&out, "N", held.name)
+		if len(held.sources) > 0 {
+			said(&out, "I", importPath)
+		}
+		for _, embedded := range held.embeds {
+			said(&out, "E", embedded)
+		}
+		for _, tests := range [][]string{held.tests, held.xtests} {
+			for _, test := range tests {
+				said(&out, "F", test)
+			}
+		}
+		out.WriteByte('\n')
+	}
+	return out.Bytes()
+}
+
+// said writes one thing an evaluation says: its letter, the value and
+// the NUL that ends it.
+func said(out *bytes.Buffer, letter, value string) {
+	out.WriteString(letter)
+	out.WriteString(value)
+	out.WriteByte(0)
+}
+
+// GoGraphed is what the Go plugin's evaluation of what a module is built
+// of, whole, prints (`evaluate/graph/…`, plugins/go/src/graph.rs), of the
+// same files as GoListed and read the same: each package of the module,
+// named by the pattern listed, each built again with its tests, and its
+// external tests, as the go command lists them (load.TestPackagesFor). No import is resolved here, so each package is
+// said to be incomplete, as the go command says one whose imports it
+// could not load: the module keeps today's actions, as a module does
+// whose graph lists what it could not load.
+func GoGraphed(files map[string]string, at string) []byte {
+	module, packages := goPackages(files)
+	var out bytes.Buffer
+	write := func(id, test, forTest, name, there string, sources, more, embeds []string) {
+		out.WriteString("P")
+		out.WriteString(id)
+		out.WriteString(test)
+		out.WriteString("\x00L\x00")
+		if forTest != "" {
+			said(&out, "Q", forTest)
+		}
+		said(&out, "N", name)
+		out.WriteString("!\x00")
+		said(&out, "M", module)
+		out.WriteString("m\x00")
+		said(&out, "D", there)
+		out.WriteString("Olinux/amd64\x00")
+		for _, files := range [][]string{sources, more} {
+			for _, source := range files {
+				said(&out, "g", source)
+			}
+		}
+		// Each file it embeds is named outright: its pattern is its name.
+		for _, embedded := range embeds {
+			said(&out, "e", embedded)
+		}
+		for _, embedded := range embeds {
+			said(&out, "E", embedded)
+		}
+		out.WriteByte('\n')
+	}
+	for _, held := range packages {
+		importPath, there := held.at(module, at)
+		write(importPath, "", "", held.name, there, held.sources, nil, held.embeds)
+		test := " [" + importPath + ".test]"
+		if len(held.tests) > 0 {
+			write(importPath, test, importPath, held.name, there, held.sources, held.tests, held.embeds)
+		}
+		if len(held.xtests) > 0 {
+			write(importPath+"_test", test, importPath, held.name+"_test", there, held.xtests, nil, nil)
+		}
+	}
+	return out.Bytes()
+}
+
+// goPackage is a package of a module as GoListed and GoGraphed read it.
+type goPackage struct {
+	dir     string
+	name    string
+	sources []string
+	tests   []string
+	xtests  []string
+	embeds  []string
+}
+
+// at is a package's import path, and its directory as an evaluation
+// names it.
+func (p *goPackage) at(module, at string) (importPath, there string) {
+	if p.dir == "" {
+		return module, at
+	}
+	return module + "/" + p.dir, at + "/" + p.dir
+}
+
+// goPackages reads a module's files: its path, and its packages by their
+// directories, each one's files sorted.
+func goPackages(files map[string]string) (string, []*goPackage) {
 	module := ""
 	for _, line := range strings.Split(files["go.mod"], "\n") {
 		if name, ok := strings.CutPrefix(strings.TrimSpace(line), "module "); ok {
 			module = strings.TrimSpace(name)
 		}
 	}
-	type listed struct {
-		name    string
-		sources []string
-		tests   []string
-		embeds  []string
-	}
-	packages := map[string]*listed{}
+	packages := map[string]*goPackage{}
 	nested := map[string]bool{}
 	for file := range files {
 		if dir := path.Dir(file); path.Base(file) == "go.mod" && dir != "." {
@@ -52,7 +154,7 @@ func GoListed(files map[string]string, at string) []byte {
 		}
 		held := packages[dir]
 		if held == nil {
-			held = &listed{}
+			held = &goPackage{dir: dir}
 			packages[dir] = held
 		}
 		clause := ""
@@ -63,7 +165,11 @@ func GoListed(files map[string]string, at string) []byte {
 			}
 		}
 		if strings.HasSuffix(name, "_test.go") {
-			held.tests = append(held.tests, name)
+			if strings.HasSuffix(clause, "_test") {
+				held.xtests = append(held.xtests, name)
+			} else {
+				held.tests = append(held.tests, name)
+			}
 			if held.name == "" {
 				held.name = strings.TrimSuffix(clause, "_test")
 			}
@@ -83,33 +189,16 @@ func GoListed(files map[string]string, at string) []byte {
 			}
 		}
 	}
-	directories := make([]string, 0, len(packages))
-	for dir := range packages {
-		directories = append(directories, dir)
-	}
-	sort.Strings(directories)
-	var out strings.Builder
-	for _, dir := range directories {
-		held := packages[dir]
+	listed := make([]*goPackage, 0, len(packages))
+	for _, held := range packages {
+		sort.Strings(held.sources)
 		sort.Strings(held.tests)
-		importPath, there := module, at
-		if dir != "" {
-			importPath, there = module+"/"+dir, at+"/"+dir
-		}
-		out.WriteString("D" + there + "\x00N" + held.name + "\x00")
-		if len(held.sources) > 0 {
-			out.WriteString("I" + importPath + "\x00")
-		}
+		sort.Strings(held.xtests)
 		sort.Strings(held.embeds)
-		for _, embedded := range held.embeds {
-			out.WriteString("E" + embedded + "\x00")
-		}
-		for _, test := range held.tests {
-			out.WriteString("F" + test + "\x00")
-		}
-		out.WriteString("\n")
+		listed = append(listed, held)
 	}
-	return []byte(out.String())
+	sort.Slice(listed, func(i, j int) bool { return listed[i].dir < listed[j].dir })
+	return module, listed
 }
 
 // passedBy says whether the go command passes a Go file by: one named
@@ -129,4 +218,15 @@ func passedBy(dir, name string, nested map[string]bool) bool {
 		}
 	}
 	return false
+}
+
+// GoAnswered is what the Go plugin's evaluation run with these arguments
+// prints of a module's files: what it is built of, whole (GoGraphed),
+// where it asks of what its packages are built with (`-deps`); else what
+// its packages are (GoListed).
+func GoAnswered(arguments []string, files map[string]string, at string) []byte {
+	if slices.Contains(arguments, "-deps") {
+		return GoGraphed(files, at)
+	}
+	return GoListed(files, at)
 }

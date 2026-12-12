@@ -106,6 +106,9 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
         if profile == Profile::Development {
             expected.push("compile/std-unoptimized");
         }
+        // Neither what the module is built of, whole, nor the library
+        // for the platform its packages are vetted apart for
+        // (`crate::graph`) where no go is pinned that lists it.
         expected.extend(["evaluate/linux-amd64", "evaluate/linux-arm64"]);
         assert_eq!(names, expected);
         let evaluate = &project.actions[expected.len() - 2];
@@ -302,8 +305,6 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
         // It is told the module's own lines of the lock, and nothing of
         // the project.
         let told: Vec<_> = fetch
-            .as_shared_fetch()
-            .unwrap()
             .files
             .iter()
             .map(|file| {
@@ -888,15 +889,14 @@ fn modules_built_alike_share_one_standard_library_and_no_other() {
         );
         assert_eq!(command.arguments[8], "-tags=");
         let unoptimized = command.arguments.iter().any(|a| a == "-gcflags=all=-N -l");
-        assert_eq!(unoptimized, std.name == "compile/std-unoptimized");
+        assert_eq!(unoptimized, std.name.starts_with("compile/std-unoptimized"));
         let platform = (
             command.environment.get("GOOS").map(String::as_str),
             command.environment.get("GOARCH").map(String::as_str),
         );
-        if std.name == "compile/std-linux-amd64" {
-            assert_eq!(platform, (Some("linux"), Some("amd64")));
-        } else {
-            assert_eq!(platform, (None, None));
+        match std.name.rsplit_once("linux-") {
+            Some((_, arch)) => assert_eq!(platform, (Some("linux"), Some(arch)), "{}", std.name),
+            None => assert_eq!(platform, (None, None), "{}", std.name),
         }
     }
     // Each layer of a module starts from the one compiled as it is.

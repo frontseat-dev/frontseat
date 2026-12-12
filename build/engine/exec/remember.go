@@ -2,6 +2,8 @@ package exec
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -51,8 +53,13 @@ type Prepared struct {
 // What is kept is what a grid keeps: the answer for an action that
 // passed. One that failed is asked again, as the grid runs it again.
 // An answer is kept with what its action printed, so one that printed
-// more than a little is not kept: the grid is asked for it each time,
-// and answers from what it kept.
+// more than a little is not kept with it: where the grid said the digest
+// it holds the standard output by, and what was printed is what it names,
+// the answer is kept with that, and
+// what was printed is brought again by it when the answer is given
+// again; otherwise the grid is asked for the answer each time, and
+// answers from what it kept. A file brought of the grid (Bring) that is
+// as little is kept by its digest beside the answers.
 //
 // An answer names content by its digest, and the grid may let content
 // go. Nothing here says that it has; the action that is handed such
@@ -83,6 +90,9 @@ type Remembering struct {
 	answers   map[string]remembered
 	merged    map[string]mergedAt
 	listed    map[Digest]listedAt
+	// brought is the bytes of each file brought that was no larger than
+	// what is kept of what an action printed, by its digest.
+	brought map[Digest]broughtAt
 	// kept is what others keep here of what the grid answered them
 	// (Keep), let go of with the rest.
 	kept map[string]keptAt
@@ -138,16 +148,26 @@ var (
 	_ Merging  = (*Remembering)(nil)
 )
 
+// broughtAt is a file's bytes, and when the grid gave them.
+type broughtAt struct {
+	content []byte
+	at      time.Time
+}
+
 // mergedAt is directories put together, and when the grid did it.
 type mergedAt struct {
 	held Held
 	at   time.Time
 }
 
-// remembered is an answer, and when the grid gave it.
+// remembered is an answer, and when the grid gave it. Where its action
+// printed more than is kept (printed), its standard output is not kept
+// with it (unprinted), and is brought again by its digest
+// (Result.StdoutHeld).
 type remembered struct {
-	result Result
-	at     time.Time
+	result    Result
+	at        time.Time
+	unprinted bool
 }
 
 // Lasts is how long an answer is gone by after the grid gave it, and
@@ -258,6 +278,11 @@ func (r *Remembering) expire() {
 			delete(r.listed, key)
 		}
 	}
+	for key, each := range r.brought {
+		if now.Sub(each.at) >= Lasts {
+			delete(r.brought, key)
+		}
+	}
 	for key, each := range r.kept {
 		if now.Sub(each.at) >= Lasts {
 			delete(r.kept, key)
@@ -317,7 +342,7 @@ func (r *Remembering) Forget() {
 	r.forgotten++
 	r.answers, r.merged = nil, nil
 	r.listed, r.kept = nil, nil
-	r.defined = nil
+	r.defined, r.brought = nil, nil
 }
 
 // List remembers immutable directory metadata by its content digest. Consumers
@@ -390,8 +415,40 @@ func (r *Remembering) Materialize(ctx context.Context, directory Held, into stri
 }
 
 // Bring is the bytes of a file the grid holds, brought to where the
-// daemon is: what a plugin reads of what an action left.
+// daemon is: what a plugin reads of what an action left. A file no
+// larger than what is kept of what an action printed is kept by its
+// digest, as an answer is, and not brought again while it is gone by.
+// The bytes returned are shared, and never changed.
 func (r *Remembering) Bring(ctx context.Context, file Held) ([]byte, error) {
+	if file.Digest.Size > printed {
+		return r.bring(ctx, file)
+	}
+	vouched := r.vouchedFor(ctx)
+	r.mu.Lock()
+	known, kept := r.brought[file.Digest]
+	asked := r.forgotten
+	r.mu.Unlock()
+	if vouched && kept && r.clock().Sub(known.at) < Lasts {
+		return known.content, nil
+	}
+	content, err := r.bring(ctx, file)
+	if err != nil || int64(len(content)) != file.Digest.Size {
+		return content, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.forgotten != asked {
+		return content, nil
+	}
+	if r.brought == nil {
+		r.brought = map[Digest]broughtAt{}
+	}
+	r.brought[file.Digest] = broughtAt{content: content, at: r.clock()}
+	return content, nil
+}
+
+// bring is the bytes of a file the grid holds, asked of the grid.
+func (r *Remembering) bring(ctx context.Context, file Held) ([]byte, error) {
 	directory, err := os.MkdirTemp("", "frontseat-brought-")
 	if err != nil {
 		return nil, err
@@ -464,7 +521,7 @@ func (r *Remembering) Execute(ctx context.Context, action Action) (Result, error
 	// What the definer kept is used until the action is answered.
 	defer func() { definer.done() }()
 	if look && known {
-		if again, kept := r.recalled(defined); kept {
+		if again, kept := r.recalled(ctx, defined); kept {
 			return again, nil
 		}
 	}
@@ -498,10 +555,12 @@ func (r *Remembering) Execute(ctx context.Context, action Action) (Result, error
 		asked = r.forgotten
 		r.mu.Unlock()
 		if look && kept && r.clock().Sub(remembered.at) < Lasts {
-			if known {
-				r.define(defined, answered, asked)
+			if again, there := r.again(ctx, remembered); there {
+				if known {
+					r.define(defined, answered, asked)
+				}
+				return again, nil
 			}
-			return cachedAgain(remembered.result), nil
 		}
 		// What was made ready to say the key is what is asked for: the
 		// action is described once.
@@ -517,10 +576,20 @@ func (r *Remembering) Execute(ctx context.Context, action Action) (Result, error
 		}
 		break
 	}
-	if result.ExitCode != 0 || len(result.Stdout)+len(result.Stderr) > printed {
+	if result.ExitCode != 0 {
 		return result, nil
 	}
+	keeping := remembered{result: result}
+	if len(result.Stdout)+len(result.Stderr) > printed {
+		// What it printed is kept by its digest alone, where the grid
+		// said one for all of it.
+		if len(result.Stderr) > printed || !holds(result.StdoutHeld, result.Stdout) {
+			return result, nil
+		}
+		keeping.result.Stdout, keeping.unprinted = nil, true
+	}
 	at := r.clock()
+	keeping.at = at
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	// Something was found gone while this was asked: the answer is its
@@ -531,7 +600,7 @@ func (r *Remembering) Execute(ctx context.Context, action Action) (Result, error
 	if r.answers == nil {
 		r.answers = map[string]remembered{}
 	}
-	r.answers[answered] = remembered{result: result, at: at}
+	r.answers[answered] = keeping
 	if known {
 		if r.defined == nil {
 			r.defined = map[definition]definedAt{}
@@ -555,19 +624,43 @@ func answerKey(key string, action Action) string {
 
 // recalled is the answer kept for the key an action's definition was
 // made ready as, where both are still gone by.
-func (r *Remembering) recalled(defined definition) (Result, bool) {
+func (r *Remembering) recalled(ctx context.Context, defined definition) (Result, bool) {
 	now := r.clock()
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	known, there := r.defined[defined]
-	if !there || now.Sub(known.at) >= Lasts {
-		return Result{}, false
-	}
 	answer, kept := r.answers[known.key]
-	if !kept || now.Sub(answer.at) >= Lasts {
+	r.mu.Unlock()
+	if !there || now.Sub(known.at) >= Lasts || !kept || now.Sub(answer.at) >= Lasts {
 		return Result{}, false
 	}
-	return cachedAgain(answer.result), true
+	return r.again(ctx, answer)
+}
+
+// again is an answer kept, given again: with what its action printed
+// brought again by its digest where that was not kept with it. One whose
+// standard output cannot be brought is not given: its action is asked
+// for, as one not kept is.
+func (r *Remembering) again(ctx context.Context, answer remembered) (Result, bool) {
+	result := cachedAgain(answer.result)
+	if !answer.unprinted {
+		return result, true
+	}
+	stdout, err := r.bring(ctx, Held{Digest: result.StdoutHeld})
+	if err != nil || !holds(result.StdoutHeld, stdout) {
+		return Result{}, false
+	}
+	result.Stdout = stdout
+	return result, true
+}
+
+// holds says whether content is what a digest the grid holds it by
+// names: its SHA-256 and its size.
+func holds(digest Digest, content []byte) bool {
+	if !digest.Valid() || digest.Size != int64(len(content)) {
+		return false
+	}
+	sum := sha256.Sum256(content)
+	return hex.EncodeToString(sum[:]) == digest.Hash
 }
 
 // define keeps the key an action's definition was made ready as, where

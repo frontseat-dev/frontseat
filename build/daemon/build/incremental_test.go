@@ -216,9 +216,11 @@ func TestARunAsksTheGridOnlyAboutTheActionsThatChanged(t *testing.T) {
 	}
 
 	built()
-	// Each module is listed by the go command for each platform it is
-	// built for (go.evaluate/linux-*), and then its six actions run,
-	// over the standard library's two compiles, which both read.
+	// Each module is listed by the go command, whole, for the platform
+	// what is built apart is built for (go.evaluate/graph/linux-amd64),
+	// and for the other worker's (go.evaluate/linux-arm64), and then its
+	// six actions run, over the standard library's two compiles, which
+	// both read.
 	if first := asked.since(); len(first) != 18 {
 		t.Fatalf("the first run asked the grid about %v; want the two evaluations and six actions of each of the two modules, and the standard library's two compiles", first)
 	}
@@ -241,7 +243,7 @@ func TestARunAsksTheGridOnlyAboutTheActionsThatChanged(t *testing.T) {
 	// The module is listed again, as what it lists may have changed,
 	// and so is what it is built with; what compiles that reads what
 	// was listed, which is as it was, and is not asked about.
-	want := []string{"//hello:go.compile", "//hello:go.evaluate/linux-amd64", "//hello:go.evaluate/linux-arm64", "//hello:go.format", "//hello:go.lint", "//hello:go.list-dependencies"}
+	want := []string{"//hello:go.compile", "//hello:go.evaluate/graph/linux-amd64", "//hello:go.evaluate/linux-arm64", "//hello:go.format", "//hello:go.lint", "//hello:go.list-dependencies"}
 	if third := asked.since(); !reflect.DeepEqual(third, want) {
 		t.Errorf("with a file of one module changed a run asked the grid about %v; want %v", third, want)
 	}

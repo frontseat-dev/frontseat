@@ -108,10 +108,10 @@ func TestAnalyzeCrossesTheBoundaryAndTheHostSeesWhatWasRead(t *testing.T) {
 	}
 	project := got.GetAnalyses()[0].GetProjects()[0]
 	if project.GetName() != "example.com/hello" || len(project.GetActions()) != 4 {
-		t.Errorf("project %q with %d actions, want example.com/hello with 4: the standard library, plain and unoptimized, and the go command asked of it on each worker's platform", project.GetName(), len(project.GetActions()))
+		t.Errorf("project %q with %d actions, want example.com/hello with 4: the standard library, plain and unoptimized, and the go command asked of it on each worker's platform; what it is built of, whole, and vetted apart, is evaluated of no go that is not pinned", project.GetName(), len(project.GetActions()))
 	}
 	if len(reads) != 3 || reads[0].Import != "read" || reads[0].Argument != "services/hello/go.mod" || !reads[0].Found || reads[0].Digest == "" {
-		t.Fatalf("reads = %+v, want three, the read of the go.mod first, found, with its digest", reads)
+		t.Fatalf("reads = %+v, want three, the read of the go.mod first, found, with its digest: no workspace above it is looked for where no go that lists what it is built of is pinned", reads)
 	}
 	// That a file was not there is something the answer depended on too.
 	if reads[1].Argument != "services/hello/go.sum" || reads[1].Found {
@@ -224,7 +224,7 @@ func TestAModuleWithALockFetchesEachModuleTheLockHoldsOnItsOwn(t *testing.T) {
 			t.Errorf("%s reads %v of the project, want nothing", w.name, fetch.GetInputs())
 		}
 		told := map[string]string{}
-		for _, file := range fetch.GetSharedFetch().GetFiles() {
+		for _, file := range fetch.GetFiles() {
 			told[file.GetPath()] = string(file.GetContent())
 		}
 		if told["go.sum"] != w.sum || told["go.mod"] != "module fetch.invalid\n\ngo 1.21\n" || len(told) != 2 {

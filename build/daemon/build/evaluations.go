@@ -18,6 +18,7 @@ import (
 	runexec "github.com/frontseat-dev/frontseat/build/engine/exec/run"
 	"github.com/frontseat-dev/frontseat/build/engine/exec/tools"
 	"github.com/frontseat-dev/frontseat/build/engine/model"
+	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
 	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
 	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
 )
@@ -111,6 +112,11 @@ func (bs *builds) evaluations(ctx context.Context, src evaluate.Source, actions,
 		evaluated := bs.evaluated(ctx, runner, snapshot.Tree, evaluation, ended[evaluation.Label])
 		if _, ran := ended[evaluation.Label]; !ran {
 			evaluated.Failed = unrunBecause(evaluation.Label.String(), finished, printed)
+			for _, need := range evaluation.Needs {
+				if result := finished[need.String()]; result != nil && result.GetOutcome() != buildv1.Outcome_OUTCOME_PASSED {
+					evaluated.Blocked = append(evaluated.Blocked, need)
+				}
+			}
 		}
 		out[evaluation.Label] = evaluated
 	}
@@ -223,7 +229,59 @@ func (bs *builds) evaluated(ctx context.Context, runner runexec.Runner, tree sou
 		}
 		left.Shards[cover.GetRoot()] = evaluate.Evaluated{Content: content, SHA256: digest(content)}
 	}
+	if directory := evaluation.Declared.GetEvaluate().GetDirectory(); directory != "" {
+		files, err := bs.filled(ctx, runner, evaluation, ended, directory, len(result.Content))
+		if err != nil {
+			return evaluate.Evaluated{Failed: err}
+		}
+		left.Files = files
+	}
 	return left
+}
+
+// filled is each file an evaluation's tool left beneath the directory
+// it fills for its Plan (Evaluate.directory) that its patterns select
+// (Evaluate.files), by its path relative to the evaluation's project,
+// sorted, brought whole: none where it left nothing there. What they do
+// not select is neither brought nor counted. Its result's bytes (given)
+// and these hold at most what a Plan is given; more fails it, and
+// nothing is cut or brought.
+func (bs *builds) filled(ctx context.Context, runner runexec.Runner, evaluation plan.Action, ended evaluationEnded, directory string, given int) ([]evaluate.EvaluatedFile, error) {
+	held, there, err := runner.EvaluationDirectory(evaluation, ended.done)
+	switch {
+	case err != nil:
+		return nil, err
+	case !there:
+		return nil, nil
+	case !held.Directory:
+		return nil, fmt.Errorf("it left a file at %s, where its tool fills a directory for its Plan", directory)
+	}
+	listed, err := bs.answered.List(ctx, held)
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(listed))
+	size := int64(given)
+	for name, file := range listed {
+		if file.Directory || !pluginhost.GivenToPlan(evaluation.Declared, name) {
+			continue
+		}
+		names = append(names, name)
+		size += file.Digest.Size
+	}
+	if size > plan.ReportAtMost {
+		return nil, fmt.Errorf("it left %d bytes in its result and beneath %s, more than the %d a Plan is given; nothing is cut", size, directory, plan.ReportAtMost)
+	}
+	slices.Sort(names)
+	files := make([]evaluate.EvaluatedFile, 0, len(names))
+	for _, name := range names {
+		content, err := bs.answered.Bring(ctx, listed[name])
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, evaluate.EvaluatedFile{Path: path.Join(directory, name), Content: content, SHA256: listed[name].Digest.Hash})
+	}
+	return files, nil
 }
 
 // touched are the files of its own repository the worker saw an

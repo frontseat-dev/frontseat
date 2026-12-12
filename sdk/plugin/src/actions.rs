@@ -373,11 +373,30 @@ impl Action {
         }
     }
 
-    /// The same shared fetch, told a file: written into its directory,
-    /// or its home (`~/...`), before it runs.
+    /// The same action, told a file: written into its directory, or its
+    /// home (`~/...`), before it runs, and part of what the action is.
+    /// It is what the plugin computed for its tool to read, as the
+    /// import configuration a compiler is given for one package, or
+    /// what a shared fetch is told of the lock entry it fetches. Only a
+    /// build, a package, a check with no fix and a shared fetch are
+    /// given files:
+    ///
+    /// ```
+    /// # use frontseat_plugin::prelude::*;
+    /// let compile = Action::new("compile/internal/ui", Command::new(["go", "tool", "compile", "-importcfg", "importcfg"]))
+    ///     .file(File { path: "importcfg".into(), content: b"packagefile fmt=~/std/fmt.a\n".to_vec(), ..Default::default() });
+    /// assert_eq!(compile.files[0].path, "importcfg");
+    /// ```
     #[must_use]
     pub fn file(mut self, file: File) -> Self {
-        self.shared().files.push(file);
+        self.files.push(file);
+        self
+    }
+
+    /// The same action, told each of `files` ([`Action::file`]).
+    #[must_use]
+    pub fn files(mut self, files: impl IntoIterator<Item = File>) -> Self {
+        self.files.extend(files);
         self
     }
 
@@ -389,7 +408,7 @@ impl Action {
     }
 
     /// What the action says of itself as a shared fetch, which it is
-    /// made where it was not.
+    /// made where it was not (what it downloads).
     fn shared(&mut self) -> &mut SharedFetch {
         if !matches!(self.kind, Some(ActionKind::SharedFetch(_))) {
             self.kind = Some(ActionKind::SharedFetch(SharedFetch::default()));
@@ -424,6 +443,38 @@ impl Action {
     #[must_use]
     pub fn evaluate(mut self, result: ResultSource) -> Self {
         self.evaluation().result = Some(result);
+        self
+    }
+
+    /// The same evaluation, with a directory, relative to its project,
+    /// that its tool fills with files of its own making for the
+    /// project's Plan to read beside the result: each file left beneath
+    /// it that `files` selects (patterns relative to the directory, the
+    /// last to match deciding, `!` excluding) comes to
+    /// [`crate::Plugin::plan`] as an evaluation result whose `path` is
+    /// that file's, relative to the project; whatever else the tool left
+    /// there is neither given nor counted. It is cleared before the tool
+    /// runs, and what is given counts within the result's 16 MiB. The go
+    /// command fills a cache it is told is there with the test main it
+    /// generates for each package, each a file whose name ends in `-d`,
+    /// beside records of when it wrote each, which change from run to run:
+    ///
+    /// ```
+    /// # use frontseat_plugin::prelude::*;
+    /// let list = Action::new(frontseat_plugin::kinds::EVALUATE, Command::new(["go", "list", "-test", "./..."]).env("GOCACHE", "_evaluated"))
+    ///     .evaluate(ResultSource::stdout())
+    ///     .plan_directory("_evaluated", ["**/*-d"]);
+    /// assert_eq!(list.as_evaluation().map(|evaluation| evaluation.directory.as_str()), Some("_evaluated"));
+    /// ```
+    #[must_use]
+    pub fn plan_directory(
+        mut self,
+        directory: impl Into<String>,
+        files: impl IntoIterator<Item = impl Into<String>>,
+    ) -> Self {
+        let evaluation = self.evaluation();
+        evaluation.directory = directory.into();
+        evaluation.files = files.into_iter().map(Into::into).collect();
         self
     }
 
@@ -479,7 +530,7 @@ impl Action {
     }
 
     /// What the action says as a shared fetch, where it is one: its
-    /// files and downloads.
+    /// downloads.
     pub fn as_shared_fetch(&self) -> Option<&SharedFetch> {
         match &self.kind {
             Some(ActionKind::SharedFetch(shared)) => Some(shared),
@@ -520,7 +571,8 @@ impl Action {
 mod tests {
     use crate::wire::{export::Contents, ReportedExport, ResultSource, TestReport};
     use crate::{
-        Action, ActionKind, Check, Command, Input, Output, SharedBuild, SharedFetch, Test,
+        Action, ActionKind, Build, Check, Command, File, Input, Output, SharedBuild, SharedFetch,
+        Test,
     };
 
     #[test]
@@ -641,6 +693,22 @@ mod tests {
             }
         );
         assert!(built.is_shared_build() && built.as_shared_fetch().is_none());
+    }
+
+    #[test]
+    fn a_file_told_to_an_action_leaves_its_kind_as_it_was() {
+        let file = |path: &str| File {
+            path: path.into(),
+            ..Default::default()
+        };
+        let compile = Action::new("compile/a", Command::new(["go", "tool", "compile"]))
+            .file(file("importcfg"))
+            .files([file("~/embedcfg")]);
+        assert!(compile.as_shared_fetch().is_none() && !compile.is_shared_build());
+        assert_eq!(compile.kind, Some(ActionKind::Build(Build {})));
+        assert_eq!(compile.files, [file("importcfg"), file("~/embedcfg")]);
+        let fetch = Action::shared_fetch("fetch/a", ["~/a/"]).file(file("~/a/x"));
+        assert!(fetch.as_shared_fetch().is_some() && fetch.files == [file("~/a/x")]);
     }
 
     #[test]

@@ -37,12 +37,12 @@ func mavenFixture(t *testing.T) conformance.Fixture {
 		Arrange: &pluginv1.ArrangeRequest{Context: context, Root: "app", Actions: []string{"compile"}, Handed: []*pluginv1.Handoff{{Coordinate: &pluginv1.Coordinate{Ecosystem: "maven", Name: "com.example:lib"}, Into: "lib"}}},
 		Files:   []*pluginv1.File{}, InvalidArrange: &pluginv1.ArrangeRequest{Context: context, Root: "app", Actions: []string{"invented"}},
 		ArrangeErrorCode: "UNSUPPORTED_ARRANGEMENT", ArrangeErrorPath: "app/pom.xml",
-		Name: "maven", ABI: 36, Description: &pluginv1.DescribeResponse{Name: "maven", Interests: []string{"**/pom.xml", "**/.classpath", "!**/testdata/**"}},
+		Name: "maven", ABI: 38, Description: &pluginv1.DescribeResponse{Name: "maven", Interests: []string{"**/pom.xml", "**/.classpath", "!**/testdata/**"}},
 		Source: fixtureSource(t, "maven", "valid"), Absent: files{}, Malformed: fixtureSource(t, "maven", "malformed"), ErrorCode: "INVALID_MANIFEST",
 		Analyze: &pluginv1.AnalyzeRequest{Context: context, Roots: []string{"app"}},
 		Projects: []*pluginv1.Project{{Root: "app", Name: "app", Kind: "maven-project", Manifest: "app/pom.xml",
 			Actions: []*pluginv1.Action{
-				{Name: "fetch/mojo-io@0.4.0", Outputs: []*pluginv1.Output{{Path: "~/mojo-io/"}}, Kind: &pluginv1.Action_SharedFetch{SharedFetch: &pluginv1.SharedFetch{Files: []*pluginv1.File{{Path: "~/mojo-io/Fetch.java", Content: program}}, Downloads: []*pluginv1.Download{{
+				{Name: "fetch/mojo-io@0.4.0", Outputs: []*pluginv1.Output{{Path: "~/mojo-io/"}}, Files: []*pluginv1.File{{Path: "~/mojo-io/Fetch.java", Content: program}}, Kind: &pluginv1.Action_SharedFetch{SharedFetch: &pluginv1.SharedFetch{Downloads: []*pluginv1.Download{{
 					Url: "https://github.com/frontseat-dev/frontseat-maven/releases/download/v0.4.0/mojo-io-0.4.0.tar.gz", Sha256: "0951f5901703225390664ae49e295fdf1f0e83a973ef743b6f058233df36d0e3", Into: "~/mojo-io/"}}}}},
 				{Name: "fetch/maven", Command: &pluginv1.Command{Arguments: append([]string{"java", "../.frontseat/home/mojo-io/Fetch.java", "../.frontseat/home"}, maven("-f", "pom.xml", "-Dmaven.repo.local=.frontseat-maven/repository",
 					"-Dmaven.ext.class.path=../.frontseat/home/mojo-io/mojo-io-maven-extension.jar:../.frontseat/home/mojo-io/mojo-io-spec.jar", "-Djava.io.tmpdir=../.frontseat/home",

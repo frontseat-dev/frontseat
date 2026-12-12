@@ -2,6 +2,8 @@ package exec_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"runtime"
 	"testing"
@@ -18,6 +20,21 @@ func (l loud) Prepare(_ context.Context, action exec.Action) (exec.Prepared, err
 
 func (l loud) Execute(context.Context, exec.Action) (exec.Result, error) {
 	return exec.Result{Stdout: make([]byte, l.prints)}, nil
+}
+
+// saying is the same grid, which says the digest it holds what each
+// action printed by: the answer is kept with the digest alone.
+type saying struct{ loud }
+
+func (s saying) Prepare(_ context.Context, action exec.Action) (exec.Prepared, error) {
+	return byKey(s, action, action.Label), nil
+}
+
+func (s saying) Execute(ctx context.Context, action exec.Action) (exec.Result, error) {
+	result, err := s.loud.Execute(ctx, action)
+	sum := sha256.Sum256(result.Stdout)
+	result.StdoutHeld = exec.Digest{Hash: hex.EncodeToString(sum[:]), Size: int64(len(result.Stdout))}
+	return result, err
 }
 
 // quiet is the same grid, which cannot say what an action is: nothing
@@ -42,7 +59,7 @@ func heap() uint64 {
 // actions that each printed eight.
 func TestWhatAnActionPrintedIsNotHeldByTheDaemon(t *testing.T) {
 	const actions, prints = 50, 8 << 20
-	for name, grid := range map[string]exec.Executor{"the control, a grid whose answers are not kept": struct{ exec.Executor }{quiet{loud{prints}}}, "a grid whose answers are kept": loud{prints}} {
+	for name, grid := range map[string]exec.Executor{"the control, a grid whose answers are not kept": struct{ exec.Executor }{quiet{loud{prints}}}, "a grid whose answers are kept": loud{prints}, "a grid that says the digest of what was printed": saying{loud{prints}}} {
 		t.Run(name, func(t *testing.T) {
 			kept := &exec.Remembering{Executor: grid}
 			before := heap()

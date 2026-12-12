@@ -117,6 +117,12 @@ pub(super) struct Found<'a> {
     pub(super) test_embeds: &'a [String],
     /// Whether it requires a module of the workspace, which it is handed.
     pub(super) handed: bool,
+    /// How its packages are vetted one at a time, where they are
+    /// (`crate::vet`): its lint is then no more.
+    pub(super) apart: Option<&'a crate::vet::Planned>,
+    /// How its programs are built one package at a time, where they are
+    /// (`crate::link`): its compile and its packages are then no more.
+    pub(super) linked: Option<&'a crate::link::Linked>,
 }
 
 /// A directory of a module whose package has tests, by the names of
@@ -733,7 +739,7 @@ fn offline(arguments: Vec<String>) -> Command {
 
 /// Where a module's packages are left, beneath it: a directory the go
 /// command passes by, as it does every one named with an underscore.
-const PACKAGES: &str = "_package/";
+pub(super) const PACKAGES: &str = "_package/";
 
 /// The most bytes the argument that names a shard's tests may hold.
 const SELECTION_AT_MOST: usize = 100_000;
@@ -748,6 +754,10 @@ const TESTS: &str = "_tests";
 /// Where the modules a module requires of the workspace are placed, each
 /// in a directory of its own path, relative to the module.
 const REQUIRED: &str = ".frontseat/go";
+
+/// Where a module of the workspace a module requires is handed, beneath
+/// the module, as the workspace arranged for it replaces it there.
+pub(super) const HANDED_AT: &str = REQUIRED;
 
 /// A go command over the whole module, with the build tags the module is
 /// built with.
@@ -934,6 +944,8 @@ pub(super) fn actions(
         embeds,
         test_embeds,
         handed,
+        apart,
+        linked,
     } = *found;
     // Whether the module has a go.sum, which what compiles the
     // workspace's packages reads where it has one.
@@ -975,6 +987,11 @@ pub(super) fn actions(
     // What each platform's packages are given, in the order of `shipped`
     // of those with a program.
     let mut for_platform: Vec<Input> = Vec::new();
+    // What the module is built with, compiled for the platform its
+    // packages are vetted apart for, where they are.
+    let mut apart_cache: Option<Input> = None;
+    // Each layer made for a platform, by its name.
+    let mut made: std::collections::BTreeMap<String, Input> = Default::default();
     let listed = !packages.is_empty() || !tested.is_empty();
     if listed {
         let mut listing: Vec<String> = ["sh", "-c", LISTING, LIST_DEPENDENCIES]
@@ -1023,17 +1040,20 @@ pub(super) fn actions(
         // compiled as the go command's own flags have it, and it alone
         // keeps what vet learns.
         let given = layer(COMPILE_DEPENDENCIES, &[], true, None);
+        made.insert(COMPILE_DEPENDENCIES.to_string(), given.clone());
         plain = Some(given.clone());
-        debugged = Some(if repo.profile()? == Profile::Production {
-            given
-        } else {
-            layer(
-                COMPILE_DEPENDENCIES_UNOPTIMIZED,
-                &[UNOPTIMIZED],
-                false,
-                None,
-            )
-        });
+        debugged = Some(
+            if repo.profile()? == Profile::Production || linked.is_some() {
+                given
+            } else {
+                layer(
+                    COMPILE_DEPENDENCIES_UNOPTIMIZED,
+                    &[UNOPTIMIZED],
+                    false,
+                    None,
+                )
+            },
+        );
         // And once for each platform the module is packaged for, as a
         // package's flags have it, which are the go command's own: the
         // go command keeps a compiled package by the system it is for
@@ -1048,7 +1068,29 @@ pub(super) fn actions(
             if !programs.is_empty() {
                 let name = format!("{COMPILE_DEPENDENCIES}-{os}-{arch}");
                 let given = layer(&name, &[], false, Some((os.as_str(), arch.as_str())));
+                if (os.as_str(), arch.as_str()) == crate::graph::APART {
+                    apart_cache = Some(given.clone());
+                }
+                made.insert(name, given.clone());
                 for_platform.push(given);
+            }
+        }
+        if apart.is_some() && apart_cache.is_none() {
+            let (os, arch) = crate::graph::APART;
+            let name = format!("{COMPILE_DEPENDENCIES}-{os}-{arch}");
+            let given = layer(&name, &[], false, Some((os, arch)));
+            made.insert(name, given.clone());
+            apart_cache = Some(given);
+        }
+        // And for each platform and flags a module's programs are built
+        // apart for (`crate::link`).
+        for build in linked.iter().flat_map(|linked| linked.builds.iter()) {
+            let (piece, platform, unoptimized) = build.layer();
+            let name = format!("{COMPILE_DEPENDENCIES}{piece}");
+            if let std::collections::btree_map::Entry::Vacant(entry) = made.entry(name) {
+                let flags: &[&str] = if unoptimized { &[UNOPTIMIZED] } else { &[] };
+                let given = layer(entry.key(), flags, false, platform);
+                entry.insert(given);
             }
         }
     }
@@ -1064,6 +1106,7 @@ pub(super) fn actions(
         shards,
         timeout,
         tags,
+        linked,
     };
     let tests = tests(&testing, &action)?;
     let mut compiling = over_module(compile(repo.profile()?), tags);
@@ -1153,8 +1196,50 @@ pub(super) fn actions(
         }
     }
     let mut actions = layers;
-    actions.extend([lint, format, compile]);
-    actions.extend(packages);
+    // What vets and links apart reads of the module: its go.mod and
+    // go.sum, what each fetch left and the modules of the workspace it is
+    // handed, under the workspace arranged for it.
+    let manifests: &[String] = &["go.mod".into(), "go.sum".into()];
+    let given = |action: Action| {
+        action
+            .inputs(named(&manifests[..if locked_whole { 2 } else { 1 }]))
+            .inputs(fetched.iter().map(Input::output))
+            .inputs([Input::dependencies(format!("{REQUIRED}/{{name}}"))])
+    };
+    match (apart, apart_cache) {
+        (Some(planned), Some(cache)) => {
+            actions.extend(crate::vet::actions(planned, cache, tags, given));
+            actions.push(format);
+        }
+        _ => actions.extend([lint, format]),
+    }
+    match linked {
+        Some(linked) => {
+            // The variables the version option sets, as the linker is
+            // told each: `-X <variable>=<what>`.
+            let versioned: Vec<String> = version
+                .as_deref()
+                .and_then(|flag| flag.strip_prefix("-ldflags="))
+                .map(|sets| {
+                    sets.split(' ')
+                        .filter(|set| *set != "-X")
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let layer = |build: &crate::link::Build| {
+                let name = format!("{COMPILE_DEPENDENCIES}{}", build.layer().0);
+                made.get(&name)
+                    .cloned()
+                    .unwrap_or_else(|| Input::output(name))
+            };
+            actions.extend(crate::link::actions(linked, layer, tags, &versioned, given));
+        }
+        None => {
+            actions.push(compile);
+            actions.extend(packages);
+        }
+    }
     actions.extend(tests);
     Ok(actions)
 }
@@ -1178,6 +1263,9 @@ struct Testing<'a> {
     shards: usize,
     timeout: &'a str,
     tags: &'a [String],
+    /// How the module's tests are built one package at a time, where
+    /// they are (`crate::link`): `compile-tests` is then no more.
+    linked: Option<&'a crate::link::Linked>,
 }
 
 /// A module's tests: one action for each package that has tests, which
@@ -1233,7 +1321,16 @@ fn tests(
         shards,
         timeout,
         tags,
+        linked,
     } = *testing;
+    // Each test program linked apart, by its directory, where every one
+    // is.
+    let apart: Option<Vec<(String, String)>> = linked.and_then(|linked| {
+        tested
+            .iter()
+            .map(|each| linked.testing(&each.directory))
+            .collect()
+    });
     let beneath = |directory: &str, package: &str| {
         directory.is_empty()
             || package == directory
@@ -1323,11 +1420,23 @@ fn tests(
         let mut pieces = Vec::new();
         for (each, name) in group.iter().map(|each| (each.tested, &each.name)) {
             let directory = &each.directory;
-            let program = format!("{TESTS}/{number}/{name}.test");
+            let mut program = format!("{TESTS}/{number}/{name}.test");
+            // A program linked apart is left where its link says, always.
+            let mut everywhere = each.everywhere;
+            if let Some(apart) = &apart {
+                if let Some((_, at)) = tested
+                    .iter()
+                    .position(|other| other.directory == *directory)
+                    .map(|at| &apart[at])
+                {
+                    program = at.clone();
+                    everywhere = true;
+                }
+            }
             // Left wherever the go command says it builds the package's
             // tests; where it says so of one worker alone, where it is
             // built on that one.
-            build.outputs.push(if each.everywhere {
+            build.outputs.push(if everywhere {
                 Output::required(program.clone())
             } else {
                 Output::optional(program.clone())
@@ -1415,14 +1524,16 @@ fn tests(
                 .chain(fetched.iter().map(Input::output))
                 .collect();
                 // A program the build is sure to leave is always there.
-                pieces.push(if each.everywhere {
+                pieces.push(if everywhere {
                     test
                 } else {
                     test.idle_without_inputs()
                 });
             }
         }
-        actions.push(build);
+        if apart.is_none() {
+            actions.push(build);
+        }
         actions.extend(pieces);
     }
     Ok(actions)
@@ -1477,11 +1588,21 @@ fn selecting(names: &[&str], shard: usize, count: usize) -> String {
 /// command's vet writes each as `path:line:col: message`, the path
 /// relative to the module, under a `# package` line for each package.
 /// gofmt -l names each file it would change, one a line.
-pub(super) fn report(root: &str, action: &str, printed: &Printed) -> Vec<Diagnostic> {
+pub(super) fn report(
+    root_whole: &str,
+    root: &str,
+    action: &str,
+    printed: &Printed,
+) -> Vec<Diagnostic> {
     match action {
         LINT => String::from_utf8_lossy(&printed.stderr)
             .lines()
             .filter_map(|line| vet(root, line))
+            .collect(),
+        // vet of one package names each file by its path whole.
+        checked if crate::vet::checks(checked) => String::from_utf8_lossy(&printed.stderr)
+            .lines()
+            .filter_map(|line| vet(root, crate::vet::relative(root_whole, root, line)))
             .collect(),
         FORMAT => unformatted(root, printed),
         _ => Vec::new(),
@@ -1593,6 +1714,8 @@ mod tests {
                 embeds: &[],
                 test_embeds: &[],
                 handed: false,
+                apart: None,
+                linked: None,
             },
         )
     }
@@ -2224,7 +2347,7 @@ mod report_tests {
     #[test]
     fn vet_findings_are_read_with_their_file_and_line() {
         let printed = Printed::new(1, Vec::new(), b"# example.com/app\n./main.go:6:14: fmt.Printf format %d has arg \"x\" of wrong type string\nsub/other.go:3: unreachable code\n".to_vec());
-        let found = report("app", "lint", &printed);
+        let found = report("", "app", "lint", &printed);
         assert_eq!(found.len(), 2);
         assert_eq!(found[0].rule_id, "go/vet");
         assert_eq!(
@@ -2243,7 +2366,7 @@ mod report_tests {
         assert_eq!(found[1].source_location.as_ref().unwrap().line, 3);
         // The root module's files are named from the repository's root.
         assert_eq!(
-            report("", "lint", &printed)[0]
+            report("", "", "lint", &printed)[0]
                 .source_location
                 .as_ref()
                 .unwrap()
@@ -2267,6 +2390,7 @@ mod report_tests {
             assert!(vet("app", line).is_none(), "{line:?}");
         }
         let formatted = report(
+            "",
             "app",
             "format",
             &Printed::new(
@@ -2285,6 +2409,6 @@ mod report_tests {
             formatted[1].source_location.as_ref().unwrap().path,
             "app/sub/x.go"
         );
-        assert!(report("app", "format", &Printed::default()).is_empty());
+        assert!(report("", "app", "format", &Printed::default()).is_empty());
     }
 }

@@ -67,12 +67,14 @@ func planKey(context []byte, request *pluginv1.PlanRequest) []byte {
 			key = protowire.AppendTag(key, 4, protowire.VarintType)
 			key = protowire.AppendVarint(key, each.GetSize())
 		}
+		key = appendString(key, 6, each.GetPath())
 	}
 	return key
 }
 
 // evaluationKeySize is how long what an evaluation left is, as a Plan
-// request is kept by it: its root, action, digest and size.
+// request is kept by it: its root, action, digest, size and the path of
+// a file its directory held.
 func evaluationKeySize(each *pluginv1.EvaluationResult) int {
 	size := 0
 	for number, value := range []string{each.GetRoot(), each.GetAction(), each.GetSha256()} {
@@ -82,6 +84,9 @@ func evaluationKeySize(each *pluginv1.EvaluationResult) int {
 	}
 	if each.GetSize() != 0 {
 		size += protowire.SizeTag(4) + protowire.SizeVarint(each.GetSize())
+	}
+	if path := each.GetPath(); path != "" {
+		size += protowire.SizeTag(6) + protowire.SizeBytes(len(path))
 	}
 	return size
 }

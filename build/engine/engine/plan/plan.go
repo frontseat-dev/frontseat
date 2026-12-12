@@ -56,7 +56,11 @@ type Action struct {
 	// ArtifactOnly are inferred ordering edges with selective output bindings;
 	// they do not import every output at its original path.
 	ArtifactOnly []model.Label
-	Artifacts    []ArtifactInput
+	// WholeOnly are the producers an evaluation given the whole of its
+	// repository needs for that alone: given nothing of them otherwise,
+	// it may run without one that failed, its region left out.
+	WholeOnly []model.Label
+	Artifacts []ArtifactInput
 	// GeneratedSources excludes authoritative generated paths from the snapshot.
 	GeneratedSources []GeneratedSource
 	// WorkspaceFiles are files above the project, relative to its

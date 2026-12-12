@@ -16,7 +16,7 @@ import (
 func openapiFixture(t *testing.T) conformance.Fixture {
 	context := &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT}
 	return arrangingNothing(context, conformance.Fixture{
-		Name: "openapi", ABI: 36, Description: &pluginv1.DescribeResponse{Name: "openapi", Interests: []string{"**/catalog-info.yaml", "**/openapi.yaml", "**/openapi.yml", "**/openapi.json", "!**/node_modules/**", "!**/testdata/**"}},
+		Name: "openapi", ABI: 38, Description: &pluginv1.DescribeResponse{Name: "openapi", Interests: []string{"**/catalog-info.yaml", "**/openapi.yaml", "**/openapi.yml", "**/openapi.json", "!**/node_modules/**", "!**/testdata/**"}},
 		Source: fixtureSource(t, "openapi", "valid"), Absent: files{}, Malformed: fixtureSource(t, "openapi", "malformed"), ErrorCode: "INVALID_YAML",
 		Analyze: &pluginv1.AnalyzeRequest{Context: context, Roots: []string{"app"}},
 		Projects: []*pluginv1.Project{{Root: "app", Name: "pets-api", Kind: "openapi-spec", Manifest: "app/openapi.yaml",

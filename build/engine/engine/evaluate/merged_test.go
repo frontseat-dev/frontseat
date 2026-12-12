@@ -95,6 +95,22 @@ func TestOneCommandThatPluginsDeclareOfAProjectIsOneAction(t *testing.T) {
 	arranged.Arranged = []plan.Arranged{{Path: "web/.npmrc", Content: []byte("a")}}
 	arrangedOtherwise := compileOf("typescript", build, "x", "dist/")
 	arrangedOtherwise.Arranged = []plan.Arranged{{Path: "web/.npmrc", Content: []byte("b")}}
+	told := compileOf("vite", build, "src/**", "dist/")
+	told.Declared.Files = []*pluginv1.File{{Path: "~/cfg", Content: []byte("a")}}
+	toldOtherwise := compileOf("typescript", build, "x", "dist/")
+	toldOtherwise.Declared.Files = []*pluginv1.File{{Path: "~/./cfg", Content: []byte("b")}}
+	toldBeneath := compileOf("typescript", build, "x", "dist/")
+	toldBeneath.Declared.Files = []*pluginv1.File{{Path: "~/cfg/more", Content: []byte("b")}}
+	// One told a file where the other, told none, leaves: whichever
+	// plugin comes first by name.
+	toldWithin := compileOf("typescript", build, "x", "dist/")
+	toldWithin.Declared.Files = []*pluginv1.File{{Path: "out/old.cfg"}}
+	leavingIt := compileOf("vite", build, "src/**", "dist/", "out/")
+	leavingFirst := compileOf("typescript", build, "x", "dist/", "out/")
+	toldWithinLast := compileOf("vite", build, "src/**", "dist/")
+	toldWithinLast.Declared.Files = []*pluginv1.File{{Path: "out/old.cfg"}}
+	toldAlike := compileOf("typescript", build, "x", "dist/")
+	toldAlike.Declared.Files = []*pluginv1.File{{Path: "~/cfg", Content: []byte("a")}, {Path: "more", Content: []byte("c")}}
 	test := compileOf("vite", build, "src/**", "dist/")
 	test.Declared.Kind = &pluginv1.Action_Test{Test: &pluginv1.Test{}}
 	file := compileOf("vite", build, "src/**", "dist")
@@ -104,21 +120,37 @@ func TestOneCommandThatPluginsDeclareOfAProjectIsOneAction(t *testing.T) {
 		actions []plan.Action
 		says    string
 	}{
-		"another environment":         {[]plan.Action{otherwise, compileOf("typescript", build, "x", "dist/")}, "//repo/web:typescript.compile and //repo/web:vite.compile run the same command, \"npm run build --\", with another environment"},
-		"a file where a directory is": {[]plan.Action{file, compileOf("typescript", build, "x", "dist/")}, "dist left as a file by one and as a directory by the other"},
-		"another directory":           {[]plan.Action{beneath, compileOf("typescript", build, "x", "dist/")}, "with another directory"},
-		"one versioned":               {[]plan.Action{versioned, compileOf("typescript", build, "x", "dist/")}, "with one versioned and the other not"},
-		"one exporting":               {[]plan.Action{exporting, compileOf("typescript", build, "x", "dist/")}, "with other exports"},
-		"a file arranged otherwise":   {[]plan.Action{arranged, arrangedOtherwise}, "with web/.npmrc arranged otherwise for each"},
-		"the control: a test beside":  {[]plan.Action{test, compileOf("typescript", build, "x", "dist/")}, ""},
-		"the control: other commands": {[]plan.Action{compileOf("vite", []string{"vite", "build"}, "x", "dist/"), compileOf("typescript", []string{"tsc", "-b"}, "x", "dist/")}, ""},
-		"the control: other projects": {[]plan.Action{compileOf("vite", build, "x", "dist/"), elsewhere}, ""},
+		"another environment":                {[]plan.Action{otherwise, compileOf("typescript", build, "x", "dist/")}, "//repo/web:typescript.compile and //repo/web:vite.compile run the same command, \"npm run build --\", with another environment"},
+		"a file where a directory is":        {[]plan.Action{file, compileOf("typescript", build, "x", "dist/")}, "dist left as a file by one and as a directory by the other"},
+		"another directory":                  {[]plan.Action{beneath, compileOf("typescript", build, "x", "dist/")}, "with another directory"},
+		"one versioned":                      {[]plan.Action{versioned, compileOf("typescript", build, "x", "dist/")}, "with one versioned and the other not"},
+		"one exporting":                      {[]plan.Action{exporting, compileOf("typescript", build, "x", "dist/")}, "with other exports"},
+		"a file arranged otherwise":          {[]plan.Action{arranged, arrangedOtherwise}, "with web/.npmrc arranged otherwise for each"},
+		"a file told otherwise":              {[]plan.Action{told, toldOtherwise}, "with ~/cfg given otherwise to each"},
+		"a file told beneath another":        {[]plan.Action{told, toldBeneath}, "beneath it as though it were a directory"},
+		"a file told where the other leaves": {[]plan.Action{toldWithin, leavingIt}, "what it is told is no part of what it leaves"},
+		"a file told where the first leaves": {[]plan.Action{leavingFirst, toldWithinLast}, "what it is told is no part of what it leaves"},
+		"the control: a test beside":         {[]plan.Action{test, compileOf("typescript", build, "x", "dist/")}, ""},
+		"the control: other commands":        {[]plan.Action{compileOf("vite", []string{"vite", "build"}, "x", "dist/"), compileOf("typescript", []string{"tsc", "-b"}, "x", "dist/")}, ""},
+		"the control: other projects":        {[]plan.Action{compileOf("vite", build, "x", "dist/"), elsewhere}, ""},
 	} {
 		out := Evaluation{Actions: c.actions}
 		err := merged(&out)
 		if answeredAs(t, name, err, c.says) && c.says == "" && len(out.Actions) != len(c.actions) {
 			t.Errorf("%s: actions = %v, want each its own", name, labels(out.Actions))
 		}
+	}
+	// The control for files: told alike where both are told one, the
+	// one is told what either is, each once.
+	out = Evaluation{Actions: []plan.Action{told, toldAlike}}
+	if err := merged(&out); err != nil || len(out.Actions) != 1 {
+		t.Fatalf("builds told one file alike were not made one: %v %v", err, labels(out.Actions))
+	}
+	if files := out.Actions[0].Declared.GetFiles(); len(files) != 2 || files[0].GetPath() != "~/cfg" || files[1].GetPath() != "more" {
+		t.Errorf("the one is told %v, want what either is, each once", files)
+	}
+	if len(told.Declared.GetFiles()) != 1 {
+		t.Errorf("what the plugin declared was changed: %v", told.Declared.GetFiles())
 	}
 }
 

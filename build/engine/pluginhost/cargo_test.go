@@ -21,7 +21,7 @@ func cargoFixture(t *testing.T) conformance.Fixture {
 	with := &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT, Tools: tools, Options: options}
 	without := &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT, Options: options}
 	return conformance.Fixture{
-		ABI: 36, Description: &pluginv1.DescribeResponse{Name: "cargo", Interests: []string{"**/Cargo.toml", "**/Cargo.lock", "**/*.rs", "**/rustfmt.toml", "**/.rustfmt.toml", "**/clippy.toml", "**/.clippy.toml", "!**/target/**", "!**/testdata/**"}, Options: []*pluginv1.OptionDeclaration{{Name: "wasm", Default: &typev1.OptionValue{Value: &typev1.OptionValue_BoolValue{BoolValue: false}}, EntitySettable: true}}},
+		ABI: 38, Description: &pluginv1.DescribeResponse{Name: "cargo", Interests: []string{"**/Cargo.toml", "**/Cargo.lock", "**/*.rs", "**/rustfmt.toml", "**/.rustfmt.toml", "**/clippy.toml", "**/.clippy.toml", "!**/target/**", "!**/testdata/**"}, Options: []*pluginv1.OptionDeclaration{{Name: "wasm", Default: &typev1.OptionValue{Value: &typev1.OptionValue_BoolValue{BoolValue: false}}, EntitySettable: true}}},
 		Name: "cargo", Source: fixtureSource(t, "cargo", "valid"),
 		Absent: files{}, Malformed: fixtureSource(t, "cargo", "malformed"), ErrorCode: "INVALID_TOML",
 		Projects: []*pluginv1.Project{{
@@ -65,10 +65,10 @@ func expectedCargoActions() []*pluginv1.Action {
 	fetch := func(name, version, checksum string) *pluginv1.Action {
 		return &pluginv1.Action{
 			Name: "fetch/" + name + "@" + version,
-			Kind: &pluginv1.Action_SharedFetch{SharedFetch: &pluginv1.SharedFetch{Files: []*pluginv1.File{
+			Files: []*pluginv1.File{
 				{Path: "~/.cargo/vendor/" + name + "-" + version + "/.cargo-checksum.json", Content: []byte(`{"files":{},"package":"` + checksum + `"}`)},
 				{Path: "~/.cargo/config.toml", Content: []byte("[source.crates-io]\nreplace-with = \"vendored\"\n\n[source.vendored]\ndirectory = \".cargo/vendor\"\n")},
-			}, Downloads: []*pluginv1.Download{{Url: "https://static.crates.io/crates/" + name + "/" + version + "/download", Sha256: checksum, Into: "~/.cargo/vendor/"}}}},
+			}, Kind: &pluginv1.Action_SharedFetch{SharedFetch: &pluginv1.SharedFetch{Downloads: []*pluginv1.Download{{Url: "https://static.crates.io/crates/" + name + "/" + version + "/download", Sha256: checksum, Into: "~/.cargo/vendor/"}}}},
 			Outputs: []*pluginv1.Output{{Path: "~/.cargo/vendor/" + name + "-" + version + "/"}, {Path: "~/.cargo/config.toml"}},
 		}
 	}
