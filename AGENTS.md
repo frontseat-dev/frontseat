@@ -181,14 +181,26 @@ the change that fixes it.
   an action's name) and builds what each needs, so a test program that
   does not link still fails it; a release builds so too (held by
   `TestABuildRunsNoTestAndBuildsWhatTheTestsNeedAndATestRunsThem` and
-  `TestABuildRunsNoTestAndBuildsWhatEachNeeds`; not held: a test an
-  action the build keeps reads the result of is needed, and runs, as a
-  Maven project's verification another project of its reactor reads;
-  and where a plugin's tool compiles and runs tests in one action, as
-  `cargo test` and a Maven project's test, which runs what `mvn verify`
-  runs after it, a build links no test program of it (clippy still
-  checks Cargo's test targets), nor runs that verification or packages
-  the Maven project's jar). `test` is a
+  `TestABuildRunsNoTestAndBuildsWhatEachNeeds`, and for Maven, whose
+  tests a build of the project compiles, packaging with the goals that
+  run tests left out, unless Maven is told to skip compiling them, by
+  `TestAMavenProjectsTestsAreCompiledByABuildAndRunByATest`; not held: a
+  test an action the build keeps reads the result of is needed, and
+  runs, as a Maven project's whose verification another project of its
+  reactor reads, Tycho's among them; a build of a Maven project that
+  runs tests runs nothing Maven binds after its package (a check bound
+  to verify runs in its test), and a goal Maven would skip with its
+  tests (`skipTests`) runs; a build pointed at a Maven test, or `--only
+  test`, builds what that test reads, its compile, and not the compile
+  of its tests; and where a plugin's tool compiles and runs tests in
+  one action, as `cargo test` and Tycho's tests of a bundle, which run
+  in the Maven that packages it, a build compiles none of them (clippy
+  still checks Cargo's test targets), nor packages that bundle. Cargo's
+  tests are compiled by `test`, since plain cargo cannot run over a
+  target directory another action left, its files kept read-only;
+  cargo-nextest's archive, opted into, is the known way forward; and a
+  Maven project's test runs what `mvn verify` runs after the compile in
+  one Maven, as it did, so it compiles the tests again). `test` is a
   build that keeps those actions, and what they need, and ends
   `NO_TESTS_FOUND`, exit 4, where there are none, or where each it ran
   ran none, as its runner's report said, read by its plugin

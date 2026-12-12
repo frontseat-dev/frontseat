@@ -45,6 +45,20 @@ fn repository() -> Files {
         )
 }
 
+/// A project with Surefire's executions taken out of it and its tasks.
+fn without_surefire(project: &mut serde_json::Value) {
+    project["executions"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|e| e["plugin"] != "org.apache.maven.plugins:maven-surefire-plugin");
+    for task in project["tasks"].as_array_mut().unwrap() {
+        task["executions"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|i| !i.as_str().unwrap().contains("maven-surefire-plugin"));
+    }
+}
+
 /// What an action runs, word by word.
 fn arguments(action: &Action) -> Vec<&str> {
     let command = action.command.as_ref().expect("the action runs a command");
@@ -601,8 +615,19 @@ fn a_module_is_compiled_and_tested_as_mojo_io_runs_a_task() {
     assert_eq!(compile.outputs, [Output::required("target/")]);
     let test = named(&planned.actions, "test");
     assert!(test.as_test().is_some());
+    // Its tests compiled and its package made, by a build, which runs no
+    // test; its test runs its test task and the tasks `mvn verify` runs
+    // after it, over its compile alone.
+    let package = arguments(named(&planned.actions, "compile/package"));
+    assert_eq!(
+        package[package.len() - 3..],
+        [
+            "org.apache.maven.plugins:maven-resources-plugin:3.3.1:testResources@default-testResources",
+            "org.apache.maven.plugins:maven-compiler-plugin:3.13.0:testCompile@default-testCompile",
+            "org.apache.maven.plugins:maven-jar-plugin:3.4.1:jar@default-jar",
+        ]
+    );
     let arguments_of_test = arguments(test);
-    // Its test task, and the tasks `mvn verify` runs after it.
     assert_eq!(
         arguments_of_test[arguments_of_test.len() - 4..],
         [
@@ -613,6 +638,7 @@ fn a_module_is_compiled_and_tested_as_mojo_io_runs_a_task() {
         ]
     );
     assert!(test.inputs.contains(&Input::output("compile")));
+    assert!(!test.inputs.contains(&Input::output("compile/package")));
     assert_eq!(
         planned.replaced().unwrap().provides,
         [Provision {
@@ -797,19 +823,7 @@ fn a_project_whose_runner_is_not_skipped_is_tested_and_its_run_says_whether_it_r
     ));
     assert!(none.actions.iter().all(|a| a.name != "compile/verify"));
 
-    let runnerless = graph(|graph| {
-        let app = project(graph, "app");
-        app["executions"]
-            .as_array_mut()
-            .unwrap()
-            .retain(|e| e["plugin"] != "org.apache.maven.plugins:maven-surefire-plugin");
-        for task in app["tasks"].as_array_mut().unwrap() {
-            task["executions"]
-                .as_array_mut()
-                .unwrap()
-                .retain(|i| !i.as_str().unwrap().contains("maven-surefire-plugin"));
-        }
-    });
+    let runnerless = graph(|graph| without_surefire(project(graph, "app")));
     let unrun = planned_in(without(), "services/app", runnerless).answered();
     assert!(unrun.actions.iter().all(|a| a.as_test().is_none()));
     let verified = named(&unrun.actions, "compile/verify");
@@ -863,7 +877,6 @@ fn a_project_another_needs_packaged_hands_its_package() {
         .iter()
         .any(|r| r.coordinate.as_ref().unwrap().name == "osgi.bundle/lib"));
     let plain = planned("services/app", graph(|_| {})).answered();
-    assert!(plain.actions.iter().all(|a| a.name != "compile/package"));
     assert_eq!(
         plain.replaced().unwrap().provides[0].artifacts[0].action,
         "compile"
@@ -890,9 +903,10 @@ fn a_package_another_needs_is_made_after_its_test_classes() {
 }
 
 /// What `mvn verify` runs after a module's tests (an integration test, a
-/// check) is run with them, in the test, where it runs tests; where it
-/// runs none, it is run all the same, and is no test. The control: a
-/// module with nothing bound after its package tests and packages.
+/// check) is run with them, in the test, where it runs tests, and not by
+/// the build's package; where it runs none, it is run all the same, and
+/// is no test. The control: a module with nothing bound after its package
+/// tests and packages.
 #[test]
 fn what_maven_verifies_after_the_tests_is_run_with_them() {
     let enforce = "org.apache.maven.plugins:maven-enforcer-plugin:3.5.0:enforce@no-forbidden-file";
@@ -926,11 +940,56 @@ fn what_maven_verifies_after_the_tests_is_run_with_them() {
     assert!(skipped.actions.iter().all(|a| a.as_test().is_none()));
     let checked = named(&skipped.actions, "compile/verify");
     assert_eq!(arguments(checked).last(), Some(&enforce));
+    assert!(!arguments(named(&tested.actions, "compile/package")).contains(&enforce));
     let plain = planned("services/app", graph(|_| {})).answered();
     assert!(arguments(named(&plain.actions, "test"))
         .last()
         .unwrap()
         .ends_with("jar@default-jar"));
+}
+
+/// An integration test's setup, its tests, its teardown and failsafe's
+/// verify run in the test, in the order Maven runs them, where no unit
+/// test runs; the build compiles and packages, and runs none of them.
+#[test]
+fn an_integration_test_runs_between_its_setup_and_its_teardown_in_the_test() {
+    let goals = [
+        ("org.eclipse.jetty:jetty-maven-plugin", "start"),
+        (
+            "org.apache.maven.plugins:maven-failsafe-plugin",
+            "integration-test",
+        ),
+        ("org.eclipse.jetty:jetty-maven-plugin", "stop"),
+        ("org.apache.maven.plugins:maven-failsafe-plugin", "verify"),
+    ];
+    let invocation = |(plugin, goal): (&str, &str)| format!("{plugin}:1:{goal}@{goal}");
+    let integrated = graph(move |graph| {
+        let app = project(graph, "app");
+        let template = app["executions"][0].clone();
+        without_surefire(app);
+        let mut names = Vec::new();
+        for (plugin, goal) in goals {
+            let mut execution = template.clone();
+            let name = invocation((plugin, goal));
+            execution["id"] = name.clone().into();
+            execution["plugin"] = plugin.into();
+            execution["goal"] = goal.into();
+            execution["invocation"] = name.clone().into();
+            execution["skip"] = false.into();
+            app["executions"].as_array_mut().unwrap().push(execution);
+            names.push(name);
+        }
+        app["tasks"].as_array_mut().unwrap().push(serde_json::json!(
+            {"name": "verify", "executions": names, "dependsOn": ["com.example.frontseat:app:package"]}
+        ));
+    });
+    let planned = planned("services/app", integrated).answered();
+    let expected: Vec<String> = goals.into_iter().map(invocation).collect();
+    let test = arguments(named(&planned.actions, "test"));
+    assert_eq!(test[test.len() - 4..], expected);
+    let package = arguments(named(&planned.actions, "compile/package"));
+    assert!(package.last().unwrap().ends_with("jar@default-jar"));
+    assert!(!expected.iter().any(|goal| package.contains(&goal.as_str())));
 }
 
 /// A graph grouped otherwise than by stage is refused, as .mvn/maven.config
@@ -1195,7 +1254,7 @@ fn tycho_fetches_nested_and_shared_target_definitions() {
 #[test]
 fn the_final_jar_is_kept_and_a_package_only_project_hands_its_artifact_to_consumers() {
     let app = planned("services/app", graph(|_| {})).answered();
-    assert!(named(&app.actions, "test")
+    assert!(named(&app.actions, "compile/package")
         .outputs
         .contains(&Output::required("target/")));
 
