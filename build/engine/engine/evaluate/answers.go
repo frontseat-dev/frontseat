@@ -187,29 +187,25 @@ func (a *Answers) answerObserved(ctx context.Context, plugin *pluginhost.Plugin,
 			return true, asked, before, nil
 		}
 	}
-	reads, err := plugin.Call(ctx, view, method, request, response)
+	reads, written, err := plugin.CallWritten(ctx, view, method, request, response)
 	if err != nil {
 		return false, nil, nil, err
 	}
-	kept, err := a.keep(key, response, reads)
-	return false, asked, kept, err
+	return false, asked, a.keep(key, written, response, reads), nil
 }
 
-// keep keeps what a plugin answered under its key, with what it read
-// to answer, and returns what is kept.
-func (a *Answers) keep(key string, response proto.Message, reads []pluginhost.Read) (*answer, error) {
-	answered, err := proto.Marshal(response)
-	if err != nil {
-		return nil, err
-	}
-	kept := keepWire(answered, response.ProtoReflect().Descriptor())
+// keep keeps what a plugin answered under its key, as the plugin wrote
+// it (written, which response was decoded from), with what it read to
+// answer, and returns what is kept.
+func (a *Answers) keep(key string, written []byte, response proto.Message, reads []pluginhost.Read) *answer {
+	kept := keepWire(written, response.ProtoReflect().Descriptor())
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.kept == nil {
 		a.kept = map[string]*answer{}
 	}
 	a.kept[key] = &answer{response: kept, reads: reads, last: a.clock()}
-	return a.kept[key], nil
+	return a.kept[key]
 }
 
 // askAlone has a plugin answer a call that is told nothing of a
@@ -253,11 +249,11 @@ func (a *Answers) answerAlone(ctx context.Context, plugin *pluginhost.Plugin, me
 			return false, nil, &unreadReport{err}
 		}
 	}
-	if _, err := plugin.Call(ctx, nil, method, request, response); err != nil {
+	_, written, err := plugin.CallWritten(ctx, nil, method, request, response)
+	if err != nil {
 		return false, nil, err
 	}
-	kept, err = a.keep(key, response, nil)
-	return false, kept, err
+	return false, a.keep(key, written, response, nil), nil
 }
 
 // unreadReport is what a tool reported that could not be brought to be

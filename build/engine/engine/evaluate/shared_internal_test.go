@@ -104,7 +104,7 @@ func TestASharedBuildIsTakenOnceAndOnlyAlike(t *testing.T) {
 		found := graph.Project{Repository: "lab", Root: root, Plugin: "go"}
 		lint := &pluginv1.Action{Name: "lint", Command: &pluginv1.Command{Arguments: []string{"go", "vet"}}}
 		project := &pluginv1.Project{Root: root, Actions: []*pluginv1.Action{std, lint}}
-		return admit(found, project, false, &pluginv1.Context{}, out)
+		return admit(found, project, false, &pluginv1.Context{}, out, false)
 	}
 	var out Evaluation
 	for _, root := range []string{"cli", "core"} {
@@ -158,7 +158,7 @@ func TestASharedActionAlikeAsAMessageIsSharedWhateverItsEncoding(t *testing.T) {
 		found := graph.Project{Repository: "lab", Root: root, Plugin: "go"}
 		lint := &pluginv1.Action{Name: "lint", Command: &pluginv1.Command{Arguments: []string{"go", "vet"}}}
 		project := &pluginv1.Project{Root: root, Actions: []*pluginv1.Action{lint, std}}
-		return admit(found, project, false, &pluginv1.Context{}, out)
+		return admit(found, project, false, &pluginv1.Context{}, out, false)
 	}
 	ordered, reordered := declared(field(100, 1), field(101, 2)), declared(field(101, 2), field(100, 1))
 	var out Evaluation
