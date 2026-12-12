@@ -28,31 +28,36 @@ func TestAPackageIsBuiltByViteAndTestedByVitestEachKeptByWhatItsConfigurationRea
 	// What this run reads is its own, so that its first build runs.
 	workspace.write("web/src/greet.ts", workspace.file("web/src/greet.ts")+"\n// "+nonce(spec)+"\n")
 
-	first := workspace.build(of(viteCompile, viteTest))
+	// The package is built, and its test run, by a build and a test of
+	// the workspace.
+	both := func() (*Build, *Build) { return workspace.builtAndTested(viteCompile, viteTest) }
+	first, firstTested := both()
 	spec.Expect(first.says()).To(BeEmpty())
-	spec.Expect(first.outcome()).To(Equal("SUCCESS"), "%s\n%s\n%s", first.diagnostics(), first.printed(viteCompile), first.printed(viteTest))
-	spec.Expect(first.outcomeOf(viteTest)).To(Equal("passed"))
+	spec.Expect(first.outcome()).To(Equal("SUCCESS"), "%s\n%s", first.diagnostics(), first.printed(viteCompile))
+	spec.Expect(firstTested.outcome()).To(Equal("SUCCESS"), "%s\n%s", firstTested.diagnostics(), firstTested.printed(viteTest))
+	spec.Expect(firstTested.outcomeOf(viteTest)).To(Equal("passed"))
 	spec.Expect(first.cameFrom(viteCompile)).To(Equal("executed"))
-	spec.Expect(first.cameFrom(viteTest)).To(Equal("executed"))
-	again := workspace.build(of(viteCompile, viteTest))
+	spec.Expect(firstTested.cameFrom(viteTest)).To(Equal("executed"))
+	again, againTested := both()
 	spec.Expect(again.cameFrom(viteCompile)).NotTo(Equal("executed"))
-	spec.Expect(again.cameFrom(viteTest)).NotTo(Equal("executed"))
+	spec.Expect(againTested.cameFrom(viteTest)).NotTo(Equal("executed"))
 
 	// A file neither reads changed, nothing runs again.
 	workspace.write("docs/notes.md", "# Notes\n\nChanged, and read by nothing of the build: "+nonce(spec)+"\n")
-	unrelated := workspace.build(of(viteCompile, viteTest)).succeeded()
-	spec.Expect(unrelated.ranOnAWorker()).To(BeZero(), unrelated.ranSince(again))
+	unrelated, unrelatedTested := both()
+	unrelated.ranNothingSince(again)
+	unrelatedTested.ranNothingSince(againTested)
 
 	// The control: the module above the package, which the configuration
 	// imports, changed, both run again, and the test that holds the
 	// greeting to it fails, as Vitest fails it.
 	workspace.write("shared/greeting.ts", "export const greeting = \"hi\";\n"+"// "+nonce(spec)+"\n")
-	changed := workspace.build(of(viteCompile, viteTest))
+	changed, changedTested := both()
 	spec.Expect(changed.cameFrom(viteCompile)).To(Equal("executed"), changed.diagnostics())
 	spec.Expect(changed.outcomeOf(viteCompile)).To(Equal("passed"), changed.diagnostics())
-	spec.Expect(changed.cameFrom(viteTest)).To(Equal("executed"), changed.diagnostics())
-	spec.Expect(changed.outcome()).To(Equal("TESTS_FAILED"), changed.diagnostics())
-	spec.Expect(changed.printed(viteTest)).To(ContainSubstring("hi grid"))
+	spec.Expect(changedTested.cameFrom(viteTest)).To(Equal("executed"), changedTested.diagnostics())
+	spec.Expect(changedTested.outcome()).To(Equal("TESTS_FAILED"), changedTested.diagnostics())
+	spec.Expect(changedTested.printed(viteTest)).To(ContainSubstring("hi grid"))
 }
 
 // Vite / A snapshot that is not there fails a Vitest test, as it fails in CI, and one that is there passes it.
@@ -64,13 +69,13 @@ func TestASnapshotThatIsNotThereFailsAVitestTest(t *testing.T) {
 	// is told it runs in CI: on the grid what it wrote is kept nowhere,
 	// and the test would pass for ever with nothing held.
 	workspace.write("web/src/snapshot.test.ts", "import { expect, test } from \"vitest\";\n\ntest(\"is held to its snapshot\", () => {\n  expect({ greeting: \"hello\" }).toMatchSnapshot();\n});\n")
-	missing := workspace.build(of(viteTest))
+	missing := workspace.build(of(viteTest), testsOnly())
 	spec.Expect(missing.cameFrom(viteTest)).To(Equal("executed"), missing.diagnostics())
 	spec.Expect(missing.outcome()).To(Equal("TESTS_FAILED"), "%s\n%s", missing.diagnostics(), missing.printed(viteTest))
 
 	// The control: the snapshot written, as Vitest writes it, passes.
 	workspace.write("web/src/__snapshots__/snapshot.test.ts.snap", "// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html\n\nexports[`is held to its snapshot 1`] = `\n{\n  \"greeting\": \"hello\",\n}\n`;\n")
-	held := workspace.build(of(viteTest))
+	held := workspace.build(of(viteTest), testsOnly())
 	spec.Expect(held.outcome()).To(Equal("SUCCESS"), "%s\n%s", held.diagnostics(), held.printed(viteTest))
 }
 
@@ -230,8 +235,9 @@ func TestAPackageWhoseViteConfigurationOnlyTestsIsGivenNoBuild(t *testing.T) {
 			workspace.write("web/package.json", strings.Replace(manifest, `"test": "vitest"`, `"test": "vitest", "build": "vite build"`, 1))
 		}
 		built := workspace.build()
-		spec.Expect(built.outcome()).To(Equal("SUCCESS"), "%s: %s\n%s", c.name, built.diagnostics(), built.printed(viteTest))
-		spec.Expect(built.outcomeOf(viteTest)).To(Equal("passed"), c.name)
+		spec.Expect(built.outcome()).To(Equal("SUCCESS"), "%s: %s", c.name, built.diagnostics())
+		tested := workspace.build(testsOnly())
+		spec.Expect(tested.outcomeOf(viteTest)).To(Equal("passed"), "%s: %s\n%s", c.name, tested.diagnostics(), tested.printed(viteTest))
 		spec.Expect(slices.Contains(built.actions(), viteCompile)).To(Equal(c.built), "%s: %v", c.name, built.actions())
 	}
 }
@@ -315,20 +321,22 @@ func TestAVitePackageCanBuildAndTestBesideATypeScriptCheck(t *testing.T) {
 	const check = "//web:typescript.check"
 	source := workspace.file("web/src/greet.ts") + "\n// " + nonce(spec) + "\n"
 	workspace.write("web/src/greet.ts", source)
-	passed := workspace.build(of(viteCompile, viteTest, check))
-	for _, action := range []string{viteCompile, viteTest, check} {
+	passed := workspace.build(of(viteCompile, check))
+	for _, action := range []string{viteCompile, check} {
 		spec.Expect(passed.outcomeOf(action)).To(Equal("passed"), "%s\n%s", passed.diagnostics(), passed.printed(action))
 	}
 	spec.Expect(slices.Contains(passed.actions(), typescriptCompile)).To(BeFalse())
+	tested := workspace.build(of(viteTest), testsOnly())
+	spec.Expect(tested.outcomeOf(viteTest)).To(Equal("passed"), "%s\n%s", tested.diagnostics(), tested.printed(viteTest))
 
 	workspace.write("web/src/greet.ts", source+"\nexport const wrong: number = \"only the type checker rejects this\";\n")
 	failed := workspace.build(of(check))
 	spec.Expect(failed.outcomeOf(check)).To(Equal("failed"), "%s\n%s", failed.diagnostics(), failed.printed(check))
 	spec.Expect(failed.printed(check)).To(ContainSubstring("TS2322"))
-	built := workspace.build(of(viteCompile, viteTest))
-	for _, action := range []string{viteCompile, viteTest} {
-		spec.Expect(built.outcomeOf(action)).To(Equal("passed"), "%s\n%s", built.diagnostics(), built.printed(action))
-	}
+	built := workspace.build(of(viteCompile))
+	spec.Expect(built.outcomeOf(viteCompile)).To(Equal("passed"), "%s\n%s", built.diagnostics(), built.printed(viteCompile))
+	tested = workspace.build(of(viteTest), testsOnly())
+	spec.Expect(tested.outcomeOf(viteTest)).To(Equal("passed"), "%s\n%s", tested.diagnostics(), tested.printed(viteTest))
 }
 
 // Vite / A package that TypeScript and Vite each build from their own configuration is built by each, as two actions, whatever its build script runs, and what reads both is given both.

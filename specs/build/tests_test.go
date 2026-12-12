@@ -36,7 +36,7 @@ func TestEachPackageThatHasTestsIsTestedByAnActionOfItsOwnNamedForIt(t *testing.
 	t.Parallel()
 	spec := newScenario(t)
 
-	build := spec.testedPackages().build(only("test"))
+	build := spec.testedPackages().build(testsOnly())
 
 	spec.Expect(build.outcome()).To(Equal("SUCCESS"), build.diagnostics())
 	spec.Expect(build.actions()).To(ContainElements(
@@ -73,16 +73,64 @@ func TestATestOfWhatHoldsNoTestsEndsNoTestsFoundAndOfWhatHoldsThemRunsThem(t *te
 	))
 }
 
+// A build runs no test, as `bazel build` runs none: it leaves out the
+// actions their plugins say run tests, and builds what they need, so a
+// test that does not compile still fails the build. `frontseat test`
+// runs them. The control: the same workspace, a test of it failing, is
+// tested, and the test fails.
+// frontseat build / A build runs no test and builds what the tests need; a test runs them.
+func TestABuildRunsNoTestAndBuildsWhatTheTestsNeedAndATestRunsThem(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	workspace := spec.testedPackages().write("lab/fixtures/orders/orders_test.go", "package orders\n\nimport \"testing\"\n\nfunc TestCount(t *testing.T) {\n\tt.Fatal(\"counted wrong\")\n}")
+
+	built := workspace.build(of("fixtures")).succeeded()
+	spec.Expect(testsOf(built)).To(BeEmpty())
+	spec.Expect(built.actions()).To(ContainElement("//lab/fixtures:go.compile-tests"))
+
+	tested := workspace.build(of("fixtures"), testsOnly())
+	spec.Expect(tested.outcome()).To(Equal("TESTS_FAILED"), tested.diagnostics())
+	spec.Expect(tested.failed()).To(Equal([]string{"//lab/fixtures:go.test/orders"}))
+}
+
+// A build pointed at tests, by a name or as an action is printed, builds
+// what they need and runs none of them, as `bazel build` of a test
+// target links it: a test that does not compile fails it. The control:
+// the tests mended, the same build passes, having run none.
+// frontseat build / A build pointed at tests builds what they need, and a test that does not compile fails it.
+func TestABuildPointedAtTestsBuildsWhatTheyNeedAndATestThatDoesNotCompileFailsIt(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	workspace := spec.testedPackages()
+	broken := "package orders\n\nimport \"testing\"\n\nfunc TestCount(t *testing.T) { undefined() }\n"
+
+	workspace.write("lab/fixtures/orders/orders_test.go", broken)
+	for _, how := range []asking{only("test"), of("//lab/fixtures:go.test/orders")} {
+		named := workspace.build(how)
+		spec.Expect(named.outcome()).To(Equal("BUILD_FAILURE"), named.diagnostics())
+		spec.Expect(named.failed()).To(Equal([]string{"//lab/fixtures:go.compile-tests"}))
+		spec.Expect(testsOf(named)).To(BeEmpty())
+	}
+
+	workspace.write("lab/fixtures/orders/orders_test.go", "package orders\n\nimport \"testing\"\n\nfunc TestCount(t *testing.T) {}\n")
+	for _, how := range []asking{only("test"), of("//lab/fixtures:go.test/orders")} {
+		mended := workspace.build(how)
+		spec.Expect(mended.outcome()).To(Equal("SUCCESS"), mended.diagnostics())
+		spec.Expect(mended.actions()).To(ContainElement("//lab/fixtures:go.compile-tests"))
+		spec.Expect(testsOf(mended)).To(BeEmpty())
+	}
+}
+
 // A Go module's tests, one action for each package / A package whose tests changed is tested again, and no other package is.
 func TestAPackageWhoseTestsChangedIsTestedAgainAndNoOtherPackageIs(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
 
 	workspace := spec.testedPackages()
-	workspace.build(only("test")).succeeded()
+	workspace.build(testsOnly()).succeeded()
 
 	// What the test is changed to, no build before this one tested.
-	second := workspace.write("lab/fixtures/ledger/ledger_test.go", ledgerTest(time.Now().Format(time.RFC3339Nano))).build(only("test")).succeeded()
+	second := workspace.write("lab/fixtures/ledger/ledger_test.go", ledgerTest(time.Now().Format(time.RFC3339Nano))).build(testsOnly()).succeeded()
 
 	spec.Expect(second.cameFrom("//lab/fixtures:go.test/ledger")).To(Equal("executed"))
 	// billing imports ledger, and not ledger's tests.
@@ -96,9 +144,9 @@ func TestAPackageIsTestedAgainWhenAPackageItImportsChangedAndOneThatImportsNeith
 	spec := newScenario(t)
 
 	workspace := spec.testedPackages()
-	workspace.build(only("test")).succeeded()
+	workspace.build(testsOnly()).succeeded()
 
-	second := workspace.write("lab/fixtures/ledger/ledger.go", ledger(time.Now().Format(time.RFC3339Nano))).build(only("test")).succeeded()
+	second := workspace.write("lab/fixtures/ledger/ledger.go", ledger(time.Now().Format(time.RFC3339Nano))).build(testsOnly()).succeeded()
 
 	spec.Expect(second.cameFrom("//lab/fixtures:go.test/ledger")).To(Equal("executed"))
 	spec.Expect(second.cameFrom("//lab/fixtures:go.test/billing")).To(Equal("executed"))
@@ -112,7 +160,7 @@ func TestATestThatFailsFailsItsOwnPackageSActionAndTheOtherPackagesAreTested(t *
 
 	workspace := spec.testedPackages()
 
-	build := workspace.write("lab/fixtures/orders/orders_test.go", "package orders\n\nimport \"testing\"\n\nfunc TestCount(t *testing.T) { t.Fatal(\"counted wrong\") }\n").build(only("test"))
+	build := workspace.write("lab/fixtures/orders/orders_test.go", "package orders\n\nimport \"testing\"\n\nfunc TestCount(t *testing.T) { t.Fatal(\"counted wrong\") }\n").build(testsOnly())
 
 	spec.Expect(build.outcome()).To(Equal("TESTS_FAILED"))
 	spec.Expect(build.failed()).To(Equal([]string{"//lab/fixtures:go.test/orders"}))
@@ -129,7 +177,7 @@ func TestATestThatEndsItsProgramAsIfAllHadPassedHasNotPassedAsTheGoCommandHasIt(
 
 	// The first test ends the program with 0; the one after it, which
 	// fails, is never run.
-	build := workspace.write("lab/fixtures/orders/orders_test.go", "package orders\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\nfunc TestCount(t *testing.T) { os.Exit(0) }\n\nfunc TestNeverRun(t *testing.T) { t.Fatal(\"never run\") }\n").build(only("test"))
+	build := workspace.write("lab/fixtures/orders/orders_test.go", "package orders\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\nfunc TestCount(t *testing.T) { os.Exit(0) }\n\nfunc TestNeverRun(t *testing.T) { t.Fatal(\"never run\") }\n").build(testsOnly())
 
 	spec.Expect(build.outcome()).To(Equal("TESTS_FAILED"))
 	spec.Expect(build.failed()).To(Equal([]string{"//lab/fixtures:go.test/orders"}))
@@ -146,7 +194,7 @@ func TestTwoPackagesTheGoCommandWouldNameAlikeAreEachTested(t *testing.T) {
 		source.says("lab", "fixtures/"+directory+"/util_test.go", "package util\n\nimport \"testing\"\n\nfunc TestWhere(t *testing.T) {\n\tif Where() != \""+directory+"\" {\n\t\tt.Fatal(Where())\n\t}\n}\n")
 	}
 
-	build := source.workspaceOf("fixtures").build(only("test")).succeeded()
+	build := source.workspaceOf("fixtures").build(testsOnly()).succeeded()
 
 	spec.Expect(build.outcomeOf("//lab/fixtures:go.test/near/util")).To(Equal("passed"))
 	spec.Expect(build.outcomeOf("//lab/fixtures:go.test/far/util")).To(Equal("passed"))
@@ -173,7 +221,7 @@ func TestAPackageTheGoCommandBuildsNoTestsForOnAWorkerHasNothingToDoThereAndFail
 	// command, were it named to it outright, would fail on.
 	source.says("lab", "fixtures/e2e/e2e_test.go", "//go:build e2e\n\npackage e2e\n\nimport \"testing\"\n\nfunc TestEndToEnd(t *testing.T) { t.Fatal(\"nobody gave the tag\") }\n")
 
-	build := source.workspaceOf("fixtures").build(only("test")).succeeded()
+	build := source.workspaceOf("fixtures").build(testsOnly()).succeeded()
 
 	// The go command lists no test of theirs for a worker, so nothing
 	// is planned to test them, and nothing fails.
@@ -220,7 +268,7 @@ func TestTwoPackagesOfOneNameOneOfThemWithNoTestsDoNotStandInEachOtherSWay(t *te
 	source.says("lab", "fixtures/near/util/util_test.go", "package util\n\nimport \"testing\"\n\nfunc TestNear(t *testing.T) {}\n")
 	source.says("lab", "fixtures/far/util/util.go", "package util\n")
 
-	build := source.workspaceOf("fixtures").build(only("test")).succeeded()
+	build := source.workspaceOf("fixtures").build(testsOnly()).succeeded()
 
 	spec.Expect(build.outcomeOf("//lab/fixtures:go.test/near/util")).To(Equal("passed"))
 }
@@ -234,7 +282,7 @@ func TestAPackageInADirectoryNamedVendorIsTestedAsTheGoCommandTestsIt(t *testing
 	source.says("lab", "fixtures/internal/vendor/vendor.go", "package vendor\n")
 	source.says("lab", "fixtures/internal/vendor/vendor_test.go", "package vendor\n\nimport \"testing\"\n\nfunc TestSupplier(t *testing.T) {}\n")
 
-	build := source.workspaceOf("fixtures").build(only("test")).succeeded()
+	build := source.workspaceOf("fixtures").build(testsOnly()).succeeded()
 
 	spec.Expect(build.outcomeOf("//lab/fixtures:go.test/internal/vendor")).To(Equal("passed"))
 }
@@ -248,7 +296,7 @@ func TestAPackageIsTestedWhereTheRepositoryBuildsWithTheTagItsTestsAskFor(t *tes
 	source.says("lab", "fixtures/tagged/tagged.go", "package tagged\n")
 	source.says("lab", "fixtures/tagged/tagged_test.go", "//go:build integration\n\npackage tagged\n\nimport \"testing\"\n\nfunc TestTagged(t *testing.T) {}\n")
 
-	build := source.workspaceOf("fixtures").build(only("test")).succeeded()
+	build := source.workspaceOf("fixtures").build(testsOnly()).succeeded()
 
 	spec.Expect(build.outcomeOf("//lab/fixtures:go.test/tagged")).To(Equal("passed"))
 }
@@ -260,7 +308,7 @@ func TestAPackageWhoseTestsDoNotCompileFailsWhatBuildsTheTestsAndNoPackageOfTheM
 
 	workspace := spec.testedPackages()
 
-	build := workspace.write("lab/fixtures/orders/orders_test.go", "package orders\n\nimport \"testing\"\n\nfunc TestCount(t *testing.T) { undefined() }\n").build(only("test"))
+	build := workspace.write("lab/fixtures/orders/orders_test.go", "package orders\n\nimport \"testing\"\n\nfunc TestCount(t *testing.T) { undefined() }\n").build(testsOnly())
 
 	spec.Expect(build.outcome()).To(Equal("BUILD_FAILURE"))
 	spec.Expect(build.failed()).To(Equal([]string{"//lab/fixtures:go.compile-tests"}))
@@ -274,7 +322,7 @@ func TestPointingAtAModuleSTestsIsEveryPackageSAndOnePackageSIsPointedAtAlone(t 
 
 	workspace := spec.testedPackages()
 
-	all := workspace.build(of("//lab/fixtures:go.test"))
+	all := workspace.build(of("//lab/fixtures:go.test"), testsOnly())
 	spec.Expect(all.outcome()).To(Equal("SUCCESS"), all.diagnostics())
 	spec.Expect(testsOf(all)).To(ContainElements(
 		"//lab/fixtures:go.test/ledger",
@@ -282,7 +330,7 @@ func TestPointingAtAModuleSTestsIsEveryPackageSAndOnePackageSIsPointedAtAlone(t 
 		"//lab/fixtures:go.test/orders",
 	))
 
-	one := workspace.build(of("//lab/fixtures:go.test/orders"))
+	one := workspace.build(of("//lab/fixtures:go.test/orders"), testsOnly())
 	spec.Expect(one.outcome()).To(Equal("SUCCESS"), one.diagnostics())
 	spec.Expect(testsOf(one)).To(Equal([]string{"//lab/fixtures:go.test/orders"}))
 }
@@ -337,7 +385,7 @@ func TestEachTestOfAPackageIsRunByOneShardAndNoMoreOneThePluginDidNotReadAmongTh
 
 	workspace := spec.shardedPackage("")
 
-	build := workspace.build(only("test"))
+	build := workspace.build(testsOnly())
 
 	spec.Expect(build.outcome()).To(Equal("SUCCESS"), build.diagnostics())
 	first, last := "//lab/fixtures:go.test/many@1of2", "//lab/fixtures:go.test/many@2of2"
@@ -360,7 +408,7 @@ func TestATestThatFailsFailsTheShardThatRunsItAndTheOtherShardPasses(t *testing.
 	t.Parallel()
 	spec := newScenario(t)
 
-	build := spec.shardedPackage("TestC").build(only("test"))
+	build := spec.shardedPackage("TestC").build(testsOnly())
 
 	spec.Expect(build.outcome()).To(Equal("TESTS_FAILED"))
 	spec.Expect(build.failed()).To(Equal([]string{"//lab/fixtures:go.test/many@1of2"}))
@@ -372,7 +420,7 @@ func TestPointingAtAModuleSTestsIsEveryShardOfEveryPackage(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
 
-	build := spec.shardedPackage("").build(of("//lab/fixtures:go.test"))
+	build := spec.shardedPackage("").build(of("//lab/fixtures:go.test"), testsOnly())
 
 	spec.Expect(build.outcome()).To(Equal("SUCCESS"), build.diagnostics())
 	spec.Expect(testsOf(build)).To(ContainElements("//lab/fixtures:go.test/many@1of2", "//lab/fixtures:go.test/many@2of2", "//lab/fixtures:go.test/."))
@@ -383,7 +431,7 @@ func TestPointingAtAPackageThatIsCutIntoShardsIsEachOfItsShards(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
 
-	build := spec.shardedPackage("").build(of("//lab/fixtures:go.test/many"))
+	build := spec.shardedPackage("").build(of("//lab/fixtures:go.test/many"), testsOnly())
 
 	spec.Expect(build.outcome()).To(Equal("SUCCESS"), build.diagnostics())
 	spec.Expect(testsOf(build)).To(Equal([]string{"//lab/fixtures:go.test/many@1of2", "//lab/fixtures:go.test/many@2of2"}))
@@ -400,7 +448,7 @@ func TestAnEntitySaysHowManyShardsItsOwnPackagesAreCutIntoAndNoOtherS(t *testing
 		source.says("services", module+"/many/many_test.go", "package many\n\nimport \"testing\"\n\nfunc TestA(t *testing.T) {}\nfunc TestB(t *testing.T) {}\n")
 	}
 
-	build := source.workspaceOf("hello").build(only("test"))
+	build := source.workspaceOf("hello").build(testsOnly())
 
 	spec.Expect(build.outcome()).To(Equal("SUCCESS"), build.diagnostics())
 	spec.Expect(build.actions()).To(ContainElements("//services/greet:go.test/many@1of2", "//services/greet:go.test/many@2of2"))

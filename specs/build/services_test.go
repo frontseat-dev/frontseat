@@ -19,7 +19,7 @@ func TestAComponentSTestsReachTheServiceItsResourceStarts(t *testing.T) {
 
 	workspace := spec.greeterWorkspace(greeterComponent(true), greeterResource(greeterService))
 
-	build := workspace.build()
+	build := workspace.build(testsOnly())
 
 	spec.Expect(build.outcomeOf("//svc:go.test/.")).To(Equal("passed"), build.printed("//svc:go.test/."))
 }
@@ -30,13 +30,13 @@ func TestHowAResourceIsStartedIsPartOfItsTestsKeyTheSameIsAnsweredAgainAChangeRu
 	spec := newScenario(t)
 
 	workspace := spec.greeterWorkspace(greeterComponent(true), greeterResource(greeterService))
-	spec.Expect(workspace.build().outcomeOf("//svc:go.test/.")).To(Equal("passed"))
+	spec.Expect(workspace.build(testsOnly()).outcomeOf("//svc:go.test/.")).To(Equal("passed"))
 
-	again := workspace.build()
+	again := workspace.build(testsOnly())
 	spec.Expect(again.cameFrom("//svc:go.test/.")).NotTo(Equal("executed"))
 
 	workspace.write("catalog-info.yaml", greeterComponent(true)+"---\n"+greeterResource(greeterService+"      environment: {CHANGED: \"1\"}\n"))
-	changed := workspace.build()
+	changed := workspace.build(testsOnly())
 	spec.Expect(changed.outcomeOf("//svc:go.test/.")).To(Equal("passed"))
 	spec.Expect(changed.cameFrom("//svc:go.test/.")).To(Equal("executed"))
 }
@@ -48,7 +48,7 @@ func TestAComponentThatNamesNoResourceHasItsTestsRunWithoutIt(t *testing.T) {
 
 	workspace := spec.greeterWorkspace(greeterComponent(false), greeterResource(greeterService))
 
-	build := workspace.build()
+	build := workspace.build(testsOnly())
 
 	spec.Expect(build.outcomeOf("//svc:go.test/.")).To(Equal("failed"))
 	spec.Expect(build.printed("//svc:go.test/.")).To(ContainSubstring("no GREETER_ADDR"))
@@ -62,7 +62,7 @@ func TestAnExportTheRepositorySMiseTomlSetsTooIsRefusedByNameNotReplaced(t *test
 	workspace := spec.greeterWorkspace(greeterComponent(true), greeterResource(greeterService))
 	workspace.write("mise.toml", workspace.file("mise.toml")+"\n[env]\nGREETER_ADDR = \"the repository's\"\n")
 
-	build := workspace.build()
+	build := workspace.build(testsOnly())
 
 	spec.Expect(build.outcomeOf("//svc:go.test/.")).To(Equal("errored"))
 	spec.Expect(build.saysOf("//svc:go.test/.")).To(ContainSubstring("must be given GREETER_ADDR as it is, and mise sets GREETER_ADDR"))
@@ -76,7 +76,7 @@ func TestAnExportNamedAsWhatRunsATestSetsItselfIsRefusedByName(t *testing.T) {
 	home := strings.Replace(greeterService, "GREETER_ADDR:", "HOME:", 1)
 	workspace := spec.greeterWorkspace(greeterComponent(true), greeterResource(home))
 
-	build := workspace.build()
+	build := workspace.build(testsOnly())
 
 	spec.Expect(build.outcomeOf("//svc:go.test/.")).To(Equal("errored"))
 	spec.Expect(build.saysOf("//svc:go.test/.")).To(ContainSubstring("must be given HOME as it is, and what runs and confines it sets HOME itself"))
@@ -90,7 +90,7 @@ func TestAnExportThatIsNoNameTheShellCanExportIsRefusedByName(t *testing.T) {
 	dashed := strings.Replace(greeterService, "GREETER_ADDR:", "GREETER-ADDR:", 1)
 	workspace := spec.greeterWorkspace(greeterComponent(true), greeterResource(dashed))
 
-	spec.Expect(workspace.build().says()).To(ContainSubstring("service.exports: a name the shell can export is letters, digits and underscores, beginning with no digit"))
+	spec.Expect(workspace.build(testsOnly()).says()).To(ContainSubstring("service.exports: a name the shell can export is letters, digits and underscores, beginning with no digit"))
 }
 
 // A test's services / An image named without its registry is refused by name.
@@ -101,7 +101,7 @@ func TestAnImageNamedWithoutItsRegistryIsRefusedByName(t *testing.T) {
 	short := strings.Replace(greeterService, "docker.io/library/busybox", "busybox", 1)
 	workspace := spec.greeterWorkspace(greeterComponent(true), greeterResource(short))
 
-	spec.Expect(workspace.build().says()).To(ContainSubstring("does not name its registry"))
+	spec.Expect(workspace.build(testsOnly()).says()).To(ContainSubstring("does not name its registry"))
 }
 
 // A test's services / A key service does not take is refused by name.
@@ -112,7 +112,7 @@ func TestAKeyServiceDoesNotTakeIsRefusedByName(t *testing.T) {
 	privileged := greeterService + "      privileged: true\n"
 	workspace := spec.greeterWorkspace(greeterComponent(true), greeterResource(privileged))
 
-	spec.Expect(workspace.build().says()).To(ContainSubstring("service takes no key privileged"))
+	spec.Expect(workspace.build(testsOnly()).says()).To(ContainSubstring("service takes no key privileged"))
 }
 
 // A test's services / A Resource started as postgres is a database its component's tests reach, with nothing more written.
@@ -122,7 +122,7 @@ func TestAResourceStartedAsPostgresIsADatabaseItsComponentSTestsReachWithNothing
 
 	workspace := spec.databaseWorkspace("      as: postgres\n")
 
-	build := workspace.build()
+	build := workspace.build(testsOnly())
 
 	spec.Expect(build.outcomeOf("//svc:go.test/.")).To(Equal("passed"), build.printed("//svc:go.test/."))
 }
@@ -134,7 +134,7 @@ func TestWhatIsWrittenBesideAsIsKeptTheTestsAreToldWhatTheResourceExportsAndNotW
 
 	workspace := spec.databaseWorkspace("      as: postgres\n      exports: {DATABASE: \"{host}:{port.sql}\"}\n")
 
-	build := workspace.build()
+	build := workspace.build(testsOnly())
 
 	// Its test reaches the database by the name written, and fails
 	// if it is told the plugin's names beside it.
@@ -148,7 +148,7 @@ func TestAPortWrittenBesideAsIsThePortTheDatabaseServesOn(t *testing.T) {
 
 	workspace := spec.databaseWorkspace("      as: postgres\n      ports: {sql: 6543}\n      exports: {DATABASE: \"{host}:6543\"}\n")
 
-	build := workspace.build()
+	build := workspace.build(testsOnly())
 
 	spec.Expect(build.outcomeOf("//svc:go.test/.")).To(Equal("passed"), build.printed("//svc:go.test/."))
 }
@@ -160,7 +160,7 @@ func TestWhatAPluginCannotMakeFitWhatIsWrittenIsRefusedWhereItIsWritten(t *testi
 
 	workspace := spec.databaseWorkspace("      as: postgres\n      environment: {TZ: UTC}\n")
 
-	spec.Expect(workspace.build().says()).To(And(
+	spec.Expect(workspace.build(testsOnly()).says()).To(And(
 		ContainSubstring("catalog-info.yaml"),
 		ContainSubstring("resource:default/db, started as postgres: the environment written gives PostgreSQL no POSTGRES_PASSWORD"),
 	))
@@ -174,7 +174,7 @@ func TestAServiceThatDoesNotSayWhatItIsStartedAsIsRefused(t *testing.T) {
 	bare := strings.Replace(greeterService, "      as: container\n", "", 1)
 	workspace := spec.greeterWorkspace(greeterComponent(true), greeterResource(bare))
 
-	spec.Expect(workspace.build().says()).To(ContainSubstring("service does not say what it is: write as: container"))
+	spec.Expect(workspace.build(testsOnly()).says()).To(ContainSubstring("service does not say what it is: write as: container"))
 }
 
 // A test's services / A service as something no plugin of the repository starts is refused by name, with what is started.
@@ -185,7 +185,7 @@ func TestAServiceAsSomethingNoPluginOfTheRepositoryStartsIsRefusedByNameWithWhat
 	unknown := strings.Replace(greeterService, "as: container", "as: mainframe", 1)
 	workspace := spec.greeterWorkspace(greeterComponent(true), greeterResource(unknown))
 
-	spec.Expect(workspace.build().says()).To(ContainSubstring("started as mainframe, which no plugin of the repository starts: container, postgres"))
+	spec.Expect(workspace.build(testsOnly()).says()).To(ContainSubstring("started as mainframe, which no plugin of the repository starts: container, postgres"))
 }
 
 // A test's services / Only a Resource is started.
@@ -196,7 +196,7 @@ func TestOnlyAResourceIsStarted(t *testing.T) {
 	component := strings.Replace(greeterComponent(true), "  owner: team\n", "  owner: team\n  frontseat:\n    service:\n      as: container\n      image: x\n", 1)
 	workspace := spec.greeterWorkspace(component, greeterResource(greeterService))
 
-	spec.Expect(workspace.build().says()).To(ContainSubstring("only a Resource is started"))
+	spec.Expect(workspace.build(testsOnly()).says()).To(ContainSubstring("only a Resource is started"))
 }
 
 // A test's services were once said under spec.frontseat.launch: a
@@ -209,14 +209,14 @@ func TestAResourceThatSaysLaunchIsRefusedByNameTheSameSaidAsServiceIsStarted(t *
 	spec := newScenario(t)
 
 	launched := strings.Replace(greeterResource(greeterService), "    service:\n", "    launch:\n", 1)
-	refused := spec.greeterWorkspace(greeterComponent(true), launched).build()
+	refused := spec.greeterWorkspace(greeterComponent(true), launched).build(testsOnly())
 	spec.Expect(refused.says()).To(And(
 		ContainSubstring("catalog-info.yaml"),
 		ContainSubstring("spec.frontseat takes no key launch; it takes actions, generated, platforms, plugins, release, service and test"),
 	))
 	spec.Expect(refused.actions()).To(BeEmpty())
 
-	started := spec.greeterWorkspace(greeterComponent(true), greeterResource(greeterService)).build()
+	started := spec.greeterWorkspace(greeterComponent(true), greeterResource(greeterService)).build(testsOnly())
 	spec.Expect(started.outcomeOf("//svc:go.test/.")).To(Equal("passed"), started.printed("//svc:go.test/."))
 }
 
@@ -235,12 +235,12 @@ func TestATestReachesAServiceAtTheEndpointItIsTold(t *testing.T) {
 
 	workspace := spec.greeterWorkspace(greeterComponent(true), greeterResource(told))
 	workspace.write("svc/greeter_test.go", endpointTest)
-	build := workspace.build()
+	build := workspace.build(testsOnly())
 	spec.Expect(build.outcomeOf("//svc:go.test/.")).To(Equal("passed"), build.printed("//svc:go.test/."))
 
 	control := spec.greeterWorkspace(greeterComponent(true), greeterResource(plain))
 	control.write("svc/greeter_test.go", endpointTest)
-	untold := control.build()
+	untold := control.build(testsOnly())
 	spec.Expect(untold.outcomeOf("//svc:go.test/.")).To(Equal("failed"))
 	spec.Expect(untold.printed("//svc:go.test/.")).To(ContainSubstring("no FRONTSEAT_ENDPOINTS"))
 }

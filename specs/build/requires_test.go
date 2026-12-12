@@ -193,7 +193,8 @@ func TestGoBuildsWithVerifiedLocalReplacements(t *testing.T) {
 	w.write("app/main.go", "package main\nimport \"example.org/middle\"\nfunc main() { println(middle.Message) }")
 	w.write("app/expected.txt", "hello")
 	w.write("app/main_test.go", "package main\nimport ( _ \"embed\"; \"strings\"; \"testing\"; \"example.org/middle\" )\n//go:embed expected.txt\nvar expected string\nfunc TestReplacement(t *testing.T) { if middle.Message != strings.TrimSpace(expected) { t.Fatal(middle.Message) } }")
-	w.build(of("//app:go.compile", "//app:go.test/.")).succeeded()
+	w.build(of("//app:go.compile")).succeeded()
+	w.build(of("//app:go.test/."), testsOnly()).succeeded()
 }
 
 // A module fetched from outside may require what its consumer replaces by
@@ -214,4 +215,5 @@ func TestAFetchedModuleIsBuiltWithWhatItsConsumerReplacesByADirectory(t *testing
 	built.succeeded()
 	spec.Expect(spec.fetches(built)).NotTo(ContainElement(ContainSubstring("mousetrap")))
 	spec.Expect(spec.fetches(built)).To(ContainElement(ContainSubstring("github.com/spf13/cobra@v1.8.1")))
+	w.build(of("//cli:go.test/."), testsOnly()).succeeded()
 }

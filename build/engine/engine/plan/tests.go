@@ -38,3 +38,37 @@ func Tests(needed, asked []Action, targets []string) (runs, tests []Action, err 
 	}
 	return With(needed, tests), tests, nil
 }
+
+// Untested leaves out, of what a build was asked, the actions that run
+// tests, as the plugin that declared each says (its test flag), and asks
+// instead for what each of them needs: a build builds what its tests
+// would run and runs none of them, as `bazel build` links a test's
+// program and runs nothing, and `frontseat test` runs them. A test that
+// an action kept reads the result of is no test left out: it is needed,
+// and runs. needed holds all that asked needs.
+func Untested(needed, asked []Action) (runs, kept []Action) {
+	byLabel := make(map[string]Action, len(needed))
+	for _, action := range needed {
+		byLabel[action.Label.String()] = action
+	}
+	seen := map[string]bool{}
+	var keep func(action Action)
+	keep = func(action Action) {
+		label := action.Label.String()
+		if seen[label] {
+			return
+		}
+		seen[label] = true
+		if !action.IsTest() {
+			kept = append(kept, action)
+			return
+		}
+		for _, need := range action.Needs {
+			keep(byLabel[need.String()])
+		}
+	}
+	for _, action := range asked {
+		keep(action)
+	}
+	return With(needed, kept), kept
+}

@@ -31,7 +31,7 @@ func TestAnActionCannotOpenAConnection(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
 
-	build := spec.workspaceOf("caller").build()
+	build := spec.workspaceOf("caller").build(testsOnly())
 
 	spec.Expect(build.outcome()).To(Equal("SUCCESS"))
 	// By its test, which a worker ran for this build: a result kept
@@ -45,7 +45,7 @@ func TestAnActionCannotReachItsRunnerNorWriteItsSlot(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
 
-	build := spec.workspaceOf("snoop").build()
+	build := spec.workspaceOf("snoop").build(testsOnly())
 
 	spec.Expect(build.outcome()).To(Equal("SUCCESS"))
 	spec.Expect(build.outcomeOf("//lab/snoop:go.test/.")).To(Equal("passed"))
@@ -57,7 +57,7 @@ func TestAnActionCannotChangeWhatItWasGiven(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
 
-	build := spec.workspaceOf("vandal").build()
+	build := spec.workspaceOf("vandal").build(testsOnly())
 
 	spec.Expect(build.outcome()).To(Equal("SUCCESS"))
 	spec.Expect(build.outcomeOf("//lab/vandal:go.test/.")).To(Equal("passed"))

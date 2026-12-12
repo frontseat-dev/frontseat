@@ -21,18 +21,18 @@ func TestAConsumedAPIStartsItsBuiltProviderAfterItsOwnResourceIsReady(t *testing
 
 	workspace := spec.applicationServiceWorkspace()
 
-	build := workspace.build(of("//svc:go.test/."))
+	build := workspace.tested("//svc:go.test/.")
 
 	spec.Expect(build.says()).To(BeEmpty())
 	spec.Expect(build.outcomeOf("//svc:go.test/.")).To(Equal("passed"), "%s\n%s\n%s", build.says(), build.saysOf("//svc:go.test/."), build.printed("//svc:go.test/."))
 	spec.Expect(build.cameFrom("//svc:go.test/.")).To(Equal("executed"))
 	spec.Expect(build.printed("//svc:go.test/.")).To(ContainSubstring("provider-version=one"))
-	spec.Expect(workspace.build(of("//svc:go.test/.")).cameFrom("//svc:go.test/.")).NotTo(Equal("executed"))
+	spec.Expect(workspace.tested("//svc:go.test/.").cameFrom("//svc:go.test/.")).NotTo(Equal("executed"))
 	program, err := os.ReadFile(filepath.Join(workspace.directory, "orders/main.go"))
 	spec.Expect(err).NotTo(HaveOccurred())
 	spec.Expect(string(program)).To(ContainSubstring(`"X-Provider-Version", "one"`))
 	workspace.write("orders/main.go", strings.Replace(string(program), `"X-Provider-Version", "one"`, `"X-Provider-Version", "two"`, 1))
-	changed := workspace.build(of("//svc:go.test/."))
+	changed := workspace.tested("//svc:go.test/.")
 	spec.Expect(changed.outcomeOf("//svc:go.test/.")).To(Equal("passed"), "%s\n%s", changed.saysOf("//svc:go.test/."), changed.printed("//svc:go.test/."))
 	spec.Expect(changed.cameFrom("//svc:go.test/.")).To(Equal("executed"))
 	spec.Expect(changed.printed("//svc:go.test/.")).To(ContainSubstring("provider-version=two"))
@@ -45,14 +45,14 @@ func TestAPinnedMiseProgramServesAnAPIThroughAnotherProviderAndKeysItsRuntimeCon
 
 	workspace := spec.miseServiceWorkspace()
 	label := "//svc:go.test/."
-	first := workspace.build(of(label))
+	first := workspace.tested(label)
 	spec.Expect(first.says()).To(BeEmpty())
 	spec.Expect(first.outcomeOf(label)).To(Equal("passed"), "%s\n%s", first.saysOf(label), first.printed(label))
 	spec.Expect(first.cameFrom(label)).To(Equal("executed"))
 	spec.Expect(first.printed(label)).To(ContainSubstring("proxy-version=one"))
-	spec.Expect(workspace.build(of(label)).cameFrom(label)).NotTo(Equal("executed"))
+	spec.Expect(workspace.tested(label).cameFrom(label)).NotTo(Equal("executed"))
 	workspace.write("proxy/caddy.json", strings.Replace(caddyRuntimeConfiguration, "one", "two", 1))
-	changed := workspace.build(of(label))
+	changed := workspace.tested(label)
 	spec.Expect(changed.outcomeOf(label)).To(Equal("passed"), "%s\n%s", changed.saysOf(label), changed.printed(label))
 	spec.Expect(changed.cameFrom(label)).To(Equal("executed"))
 	spec.Expect(changed.printed(label)).To(ContainSubstring("proxy-version=two"))
@@ -95,7 +95,7 @@ func TestSecond(t *testing.T){
   body,err:=io.ReadAll(response.Body);if err!=nil||strings.TrimSpace(string(body))!="second"{t.Fatalf("resource inherited the program owner's dependency: %q %v",body,err)}
 }
 `)
-	build := workspace.build(of("//svc:go.test/."))
+	build := workspace.tested("//svc:go.test/.")
 	spec.Expect(build.says()).To(BeEmpty())
 	spec.Expect(build.outcomeOf("//svc:go.test/.")).To(Equal("passed"), "%s\n%s", build.saysOf("//svc:go.test/."), build.printed("//svc:go.test/."))
 	spec.Expect(build.cameFrom("//svc:go.test/.")).To(Equal("executed"))

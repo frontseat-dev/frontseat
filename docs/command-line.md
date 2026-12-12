@@ -11,7 +11,7 @@ how it ends.
 | 0 | done |
 | 1 | the server refused it by name, or what was asked for did not succeed: a release that failed, was not pushed or was cancelled (`ship`), `query --why` that found no path, a program that was not run (`run`) |
 | 2 | the command line was written wrongly (an unknown flag, an argument missing, flags that do not go together), what this machine keeps cannot be read, or the command line refused it of itself, asking no server: `build`, `test`, `run`, `query` or `ship` run outside a sandbox while a workspace is selected, which says to run it in the workspace (`frontseat workspace ssh`) or to forget the selection (`frontseat workspace close`) |
-| 3, 4, 8, … | a build's own exit code, as the build API names them (`build`, `test`, `build events`): 3 a test failed, 4 no tests were found (`NO_TESTS_FOUND`), 8 interrupted |
+| 3, 4, 8, … | a build's own exit code, as the build API names them (`build`, `test`, `build events`): 3 a test failed (`test`, or a `build` that reads what a test left), 4 no tests were found (`NO_TESTS_FOUND`), 8 interrupted |
 | 36 | the server refused who asked: no token, or a token it does not take (`UNAUTHENTICATED`, `PERMISSION_DENIED`) |
 | 37 | the server did not answer (`UNAVAILABLE`, `DEADLINE_EXCEEDED`), or stopped answering before what was followed ended |
 | 130 | interrupted (Ctrl-C, `SIGTERM`); nothing more is printed. `workspace forward` serves until it is interrupted, and so ends this way; so do `build --watch` and `test --watch`, which build until they are |
@@ -41,6 +41,23 @@ and ends itself once it has had nothing to do for long enough.
 
 A workspace is built from inside it: nothing builds one from outside,
 and a control plane neither serves nor forwards the build API.
+
+## What `build` and `test` run
+
+`frontseat build` runs no test, as `bazel build` runs none: the actions
+their plugins say run tests (the contract's action kind `Test`) are
+left out, and what each needs is built: where a plugin builds a test's
+program apart, as the Go plugin does, a test program that does not
+compile or link still fails the build. `frontseat test` runs them,
+and what they need, and nothing else. `--only` keeps the actions of a
+name or kind of what each would run: `build --only test` builds what
+the tests need and runs none. A release builds as `build` does, with
+the production profile, and runs no test either. Two exceptions: a
+test whose result an action the build keeps reads is run, and can end
+the build `TESTS_FAILED`; and where a tool compiles and runs tests in
+one step (`cargo test`, a Maven project's tests and what `mvn verify`
+runs after them, its jar among it), a build neither compiles those
+tests nor does that work.
 
 ## Building again as files change
 

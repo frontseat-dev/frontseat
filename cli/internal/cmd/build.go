@@ -28,6 +28,13 @@ var buildCmd = &cobra.Command{
 
 ` + targets + `
 
+It runs no test, as bazel build runs none: the actions their plugins
+say run tests are left out, and what they need is built, so a test
+program a plugin builds apart (Go's) that does not compile still fails
+the build. frontseat test runs them. A test an action of the build
+reads the result of still runs, and a tool that compiles and runs its
+tests in one step (cargo test, Maven's test) compiles none in a build.
+
 The command follows the build to its end and exits with its exit code.
 
 With --watch it then builds again each time something a build reads
