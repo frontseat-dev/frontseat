@@ -246,6 +246,9 @@ type Result struct {
 	ExitCode int
 	// Stdout is what it printed.
 	Stdout []byte
+	// StdoutHeld is the digest the grid holds what it printed by, where
+	// the grid said one; zero otherwise.
+	StdoutHeld Digest
 	// StdoutNotBrought is how much it printed where that was more than
 	// the action's StdoutAtMost, and none of it was brought (Stdout is
 	// empty); zero otherwise.
