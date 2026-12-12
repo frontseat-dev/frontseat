@@ -27,31 +27,36 @@ func TestAnApplicationIsBuiltAndTestedByTheAngularCLIEachKeptByWhatItRead(t *tes
 	// What this run reads is its own, so that its first build runs.
 	workspace.write("shared/greeting.ts", workspace.file("shared/greeting.ts")+"\n// "+nonce(spec)+"\n")
 
-	first := workspace.build(of(angularCompile, angularTest))
+	// The application is built, and its test run, by a build and a
+	// test of the workspace.
+	both := func() (*Build, *Build) { return workspace.builtAndTested(angularCompile, angularTest) }
+	first, firstTested := both()
 	spec.Expect(first.says()).To(BeEmpty())
-	spec.Expect(first.outcome()).To(Equal("SUCCESS"), "%s\n%s\n%s\n%s", first.diagnostics(), first.printed("//web:npm.install"), first.printed(angularCompile), first.printed(angularTest))
-	spec.Expect(first.outcomeOf(angularTest)).To(Equal("passed"))
+	spec.Expect(first.outcome()).To(Equal("SUCCESS"), "%s\n%s\n%s", first.diagnostics(), first.printed("//web:npm.install"), first.printed(angularCompile))
+	spec.Expect(firstTested.outcome()).To(Equal("SUCCESS"), "%s\n%s", firstTested.diagnostics(), firstTested.printed(angularTest))
+	spec.Expect(firstTested.outcomeOf(angularTest)).To(Equal("passed"))
 	spec.Expect(first.cameFrom(angularCompile)).To(Equal("executed"))
-	spec.Expect(first.cameFrom(angularTest)).To(Equal("executed"))
-	again := workspace.build(of(angularCompile, angularTest))
+	spec.Expect(firstTested.cameFrom(angularTest)).To(Equal("executed"))
+	again, againTested := both()
 	spec.Expect(again.cameFrom(angularCompile)).NotTo(Equal("executed"))
-	spec.Expect(again.cameFrom(angularTest)).NotTo(Equal("executed"))
+	spec.Expect(againTested.cameFrom(angularTest)).NotTo(Equal("executed"))
 
 	// A file the CLI does not read changed, nothing runs again.
 	workspace.write("docs/notes.md", "# Notes\n\nChanged, and read by nothing of the build: "+nonce(spec)+"\n")
-	unrelated := workspace.build(of(angularCompile, angularTest)).succeeded()
-	spec.Expect(unrelated.ranOnAWorker()).To(BeZero(), unrelated.ranSince(again))
+	unrelated, unrelatedTested := both()
+	unrelated.ranNothingSince(again)
+	unrelatedTested.ranNothingSince(againTested)
 
 	// The control: the module above the package that the application
 	// imports changed, both run again, and the test that holds the title
 	// to it fails, as ng test fails it.
 	workspace.write("shared/greeting.ts", "export const greeting = 'grid';\n"+"// "+nonce(spec)+"\n")
-	changed := workspace.build(of(angularCompile, angularTest))
+	changed, changedTested := both()
 	spec.Expect(changed.cameFrom(angularCompile)).To(Equal("executed"), changed.diagnostics())
 	spec.Expect(changed.outcomeOf(angularCompile)).To(Equal("passed"), changed.diagnostics())
-	spec.Expect(changed.cameFrom(angularTest)).To(Equal("executed"), changed.diagnostics())
-	spec.Expect(changed.outcome()).To(Equal("TESTS_FAILED"), changed.diagnostics())
-	spec.Expect(changed.printed(angularTest)).To(ContainSubstring("Hello, grid"))
+	spec.Expect(changedTested.cameFrom(angularTest)).To(Equal("executed"), changedTested.diagnostics())
+	spec.Expect(changedTested.outcome()).To(Equal("TESTS_FAILED"), changedTested.diagnostics())
+	spec.Expect(changedTested.printed(angularTest)).To(ContainSubstring("Hello, grid"))
 }
 
 // Angular / Whether tests ran is what Vitest's own JUnit report says, and a
@@ -84,8 +89,7 @@ func TestATestInKarmaIsRefusedAloneAndTheApplicationIsBuilt(t *testing.T) {
 	compiled := workspace.build(of(angularCompile))
 	spec.Expect(compiled.outcome()).To(Equal("SUCCESS"), compiled.diagnostics())
 
-	built := workspace.build(of(angularCompile, angularTest))
-	spec.Expect(built.outcomeOf(angularCompile)).To(Equal("passed"), built.diagnostics())
+	built := workspace.build(of(angularTest), testsOnly())
 	spec.Expect(built.outcomeOf(angularTest)).To(Equal("failed"), built.diagnostics())
 	spec.Expect(built.cameFrom(angularTest)).To(Equal("daemon"))
 	spec.Expect(built.saysOf(angularTest)).To(ContainSubstring("run in Karma"))
@@ -109,7 +113,8 @@ func TestAngularAndTypeScriptEachBuildTheirOwnConfigurations(t *testing.T) {
 
 	angular := workspace.build()
 	spec.Expect(angular.outcome()).To(Equal("SUCCESS"), angular.diagnostics())
-	spec.Expect(angular.actions()).To(ContainElements(angularCompile, angularTest))
+	spec.Expect(angular.actions()).To(ContainElement(angularCompile))
+	spec.Expect(workspace.build(testsOnly()).actions()).To(ContainElement(angularTest))
 	spec.Expect(angular.actions()).NotTo(ContainElement(typescriptCompile))
 	const check = "//web:typescript.check"
 	spec.Expect(angular.actions()).NotTo(ContainElement(check))

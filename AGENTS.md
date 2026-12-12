@@ -175,9 +175,21 @@ the change that fixes it.
   the gate's box, `FRONTSEAT_TEST_BOX`). Held for the stack by
   `TestAStackRunsTheImageAndBoxOfItsCheckout`.
 - **What to build is pointed at**: an entity, a path, or an action as it is
-  printed, by `frontseat build` and `frontseat test` alike. `test` is a
-  build that keeps the actions their plugins say run tests (the
-  contract's action kind `Test`, never an action's name), and ends
+  printed, by `frontseat build` and `frontseat test` alike. `build`
+  runs no test, as `bazel build` runs none: it leaves out the actions
+  their plugins say run tests (the contract's action kind `Test`, never
+  an action's name) and builds what each needs, so a test program that
+  does not link still fails it; a release builds so too (held by
+  `TestABuildRunsNoTestAndBuildsWhatTheTestsNeedAndATestRunsThem` and
+  `TestABuildRunsNoTestAndBuildsWhatEachNeeds`; not held: a test an
+  action the build keeps reads the result of is needed, and runs, as a
+  Maven project's verification another project of its reactor reads;
+  and where a plugin's tool compiles and runs tests in one action, as
+  `cargo test` and a Maven project's test, which runs what `mvn verify`
+  runs after it, a build links no test program of it (clippy still
+  checks Cargo's test targets), nor runs that verification or packages
+  the Maven project's jar). `test` is a
+  build that keeps those actions, and what they need, and ends
   `NO_TESTS_FOUND`, exit 4, where there are none, or where each it ran
   ran none, as its runner's report said, read by its plugin
   (`Test.report`, read by `Report`). `--only NAME` keeps the

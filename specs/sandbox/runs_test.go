@@ -57,10 +57,10 @@ func TestAProgramOfAModuleIsBuiltOnTheGridAndRunWhereTheDaemonIsWithWhatItIsGive
 	spec.Expect(provenance).To(HaveKeyWithValue("//code/hello:go.run/hello", buildv1.Provenance_PROVENANCE_DAEMON))
 	spec.Expect(provenance).To(HaveKeyWithValue("//code/hello:go.compile", Or(Equal(buildv1.Provenance_PROVENANCE_EXECUTED), Equal(buildv1.Provenance_PROVENANCE_GRID_CACHE))))
 	for label := range provenance {
-		spec.Expect(label).NotTo(ContainSubstring(":go.test"), "a run builds what its program reads, and nothing else")
+		spec.Expect(label).NotTo(Or(ContainSubstring(":go.test"), ContainSubstring(":go.compile-tests")), "a run builds what its program reads, and nothing else")
 	}
-	// The module has a test, which a build of it runs: its absence
-	// above is the run's doing.
+	// The module has a test, whose program a build of it links: its
+	// absence above is the run's doing.
 	built := workspace.build()
 	listed, err := buildsAt(workspace).ListBuildActions(context.Background(), &buildv1.ListBuildActionsRequest{PageSize: 1000, BuildId: built.run.GetId()})
 	spec.Expect(err).NotTo(HaveOccurred())
@@ -68,7 +68,7 @@ func TestAProgramOfAModuleIsBuiltOnTheGridAndRunWhereTheDaemonIsWithWhatItIsGive
 	for _, action := range listed.GetActions() {
 		labels = append(labels, action.GetLabel())
 	}
-	spec.Expect(labels).To(ContainElement("//code/hello:go.test/."))
+	spec.Expect(labels).To(ContainElement("//code/hello:go.compile-tests"))
 	// Given nothing to fail by, the same program ends well.
 	spec.Expect(workspace.runProgram("//code/hello:go.run/hello").ended.GetExitCode()).To(BeEquivalentTo(0))
 	// Nothing brought for a program outlives it.

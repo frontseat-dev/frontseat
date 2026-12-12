@@ -26,7 +26,7 @@ func TestRetainedBuildKeepsArtifactHandoffsAndRebuildsChangedServicePrograms(t *
 });
 `)
 	const label = "//web:jest.test"
-	first := w.build(of(label))
+	first := w.build(of(label), testsOnly())
 	expectRetainedBuildSucceeded(first)
 	spec.Expect(first.cameFrom(label)).To(Equal("executed"))
 	spec.Expect(first.printed(label)).To(ContainSubstring("retained-provider=one"))
@@ -34,7 +34,7 @@ func TestRetainedBuildKeepsArtifactHandoffsAndRebuildsChangedServicePrograms(t *
 	cold := spec.retainedRunStages(collector, first)
 	spec.Expect(spec.requiredSpanBool(cold.evaluate, "retained")).To(BeFalse())
 
-	second := w.build(of(label))
+	second := w.build(of(label), testsOnly())
 	expectRetainedBuildSucceeded(second)
 	spec.Expect(second.cameFrom(label)).To(Equal("grid_cache"))
 	warm := spec.retainedRunStages(collector, second)
@@ -44,7 +44,7 @@ func TestRetainedBuildKeepsArtifactHandoffsAndRebuildsChangedServicePrograms(t *
 	program := w.file("orders/main.go")
 	spec.Expect(program).To(ContainSubstring(`"X-Provider-Version", "one"`))
 	w.write("orders/main.go", strings.Replace(program, `"X-Provider-Version", "one"`, `"X-Provider-Version", "two"`, 1))
-	changed := w.build(of(label))
+	changed := w.build(of(label), testsOnly())
 	expectRetainedBuildSucceeded(changed)
 	spec.Expect(changed.cameFrom(label)).To(Equal("executed"))
 	spec.Expect(changed.cameFrom("//web:npm.install")).To(Equal("grid_cache"))

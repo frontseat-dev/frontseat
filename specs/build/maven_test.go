@@ -201,7 +201,8 @@ func TestTestsMavenIsConfiguredToSkipAreCompiled(t *testing.T) {
 	// The control: with maven.test.skip, Maven compiles no test either, and
 	// the build passes.
 	workspace.write("lib/pom.xml", strings.Replace(workspace.file("lib/pom.xml"), "<skipTests>true</skipTests>", "<maven.test.skip>true</maven.test.skip>", 1))
-	spec.Expect(workspace.build().succeeded().outcomeOf(mavenAppTest)).To(Equal("passed"))
+	workspace.build().succeeded()
+	spec.Expect(workspace.build(testsOnly()).succeeded().outcomeOf(mavenAppTest)).To(Equal("passed"))
 }
 
 // Maven reactors / A reactor with no test to run is tested with nothing found, and one test file gives it a test.
