@@ -612,6 +612,19 @@ func TestAnObservedActionADaemonFoundByItsExactKeyIsFoundAgainByIt(t *testing.T)
 	ranAs(dial("frontseat/b"), 1)
 }
 
+// askedOnAMiss is how many times a daemon asked the grid for a result
+// as it ran the action once read.txt said content.
+func askedOnAMiss(t *testing.T, grid *reapitest.Keeping, daemon *reapi.Grid, action exec.Action, content string) int {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(action.Root, "read.txt"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before, _, _ := grid.Asked()
+	executed(t, daemon, action)
+	after, _, _ := grid.Asked()
+	return len(after) - len(before)
+}
+
 // A daemon that knows a dozen results of an observed action's weak key,
 // none of which holds of what is staged now, asks the grid nothing more
 // of them on a miss than a daemon that knows none: what each touched is
@@ -639,17 +652,88 @@ func TestAMissAsksTheGridNothingOfWhatTheDaemonKnows(t *testing.T) {
 	reversed(t, grid, kept, action)
 	looks := func(daemon *reapi.Grid, content string) int {
 		t.Helper()
-		if err := os.WriteFile(filepath.Join(action.Root, "read.txt"), []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		before, _, _ := grid.Asked()
-		executed(t, daemon, action)
-		after, _, _ := grid.Asked()
-		return len(after) - len(before)
+		return askedOnAMiss(t, grid, daemon, action, content)
 	}
 	knowing, control := looks(daemon, "a miss"), looks(dial("frontseat/b"), "another miss")
 	if knowing != control {
 		t.Errorf("a miss by a daemon that knows a dozen results asked the grid %d times, one that knows none %d", knowing, control)
+	}
+}
+
+// A daemon asks the grid once for each result its index of an observed
+// action's weak key lists: on a later miss it holds what each touched to
+// the root from the reference it read, and asks only for its exact key
+// and the index. A result that holds of the root is asked for again and
+// found, nothing run. The control is a daemon that read none of them,
+// which asks for each.
+func TestAMissAsksTheGridOnceForEachResultItsIndexListed(t *testing.T) {
+	grid, dial, daemon := recordingDaemon(t)
+	action := compiling(t, map[string]string{"read.txt": "read", "other.txt": "was"})
+	kept := &seeing{grid: grid}
+	listed := stale(exec.ObservedAtMost)
+	for _, content := range listed {
+		kept.kept(t, "frontseat/b", action, candidate{record: readAs(content)})
+	}
+	looks := func(daemon *reapi.Grid, content string) int {
+		t.Helper()
+		return askedOnAMiss(t, grid, daemon, action, content)
+	}
+	if first := looks(daemon, "a miss"); first != exec.ObservedAtMost+2 {
+		t.Fatalf("a first miss asked the grid %d times, want its exact key, the index and each of the %d listed", first, exec.ObservedAtMost)
+	}
+	if again := looks(daemon, "another miss"); again != 2 {
+		t.Errorf("a miss of a daemon that read every result listed asked the grid %d times, want its exact key and the index", again)
+	}
+	if control := looks(dial("frontseat/b"), "a third miss"); control != exec.ObservedAtMost+2 {
+		t.Errorf("the control: a daemon that read none asked the grid %d times, want %d", control, exec.ObservedAtMost+2)
+	}
+	if err := os.WriteFile(filepath.Join(action.Root, "read.txt"), []byte(listed[3]), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, before, _ := grid.Asked()
+	if got := executed(t, daemon, action); !got.Cached {
+		t.Error("a listed result that holds of the root was not found")
+	}
+	if _, after, _ := grid.Asked(); len(after) != len(before) {
+		t.Errorf("a listed result that holds of the root ran the action %d times", len(after)-len(before))
+	}
+}
+
+// A result the grid keeps anew at a place whose result the daemon read
+// is held to the root by its own record, not the one read: where the
+// one read holds and its own does not, the action is run. The control
+// is the same place kept as it was read, whose result is found.
+func TestAResultKeptAnewWhereADaemonReadOneIsHeldToTheRootByItsOwnRecord(t *testing.T) {
+	for _, anew := range []bool{true, false} {
+		grid, _, daemon := recordingDaemon(t)
+		action := compiling(t, map[string]string{"read.txt": "read", "other.txt": "was"})
+		kept := &seeing{grid: grid}
+		kept.kept(t, "frontseat/b", action, candidate{record: readAs("as read")})
+		if err := os.WriteFile(filepath.Join(action.Root, "read.txt"), []byte("a miss"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		executed(t, daemon, action)
+		if anew {
+			weak, err := exec.WeakDigest(action, "frontseat/b", exec.ObserveVersion)
+			if err != nil {
+				t.Fatal(err)
+			}
+			encoded, err := proto.Marshal(readAs("kept anew"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			grid.Keep("frontseat/b", kept.index["frontseat/b"][0].GetHash(), &repb.ActionResult{ExecutionMetadata: &repb.ExecutedActionMetadata{AuxiliaryMetadata: []*anypb.Any{
+				anyOf(t, &inputrootaccess.RecordReference{RecordDigest: grid.Holds(encoded), WeakKeyDigest: &repb.Digest{Hash: weak.Hash, SizeBytes: weak.Size}})}}})
+		}
+		if err := os.WriteFile(filepath.Join(action.Root, "read.txt"), []byte("as read"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, before, _ := grid.Asked()
+		got := executed(t, daemon, action)
+		_, after, _ := grid.Asked()
+		if ran := len(after) > len(before); ran != anew {
+			t.Errorf("kept anew %v: ran %v (cached %v)", anew, ran, got.Cached)
+		}
 	}
 }
 
