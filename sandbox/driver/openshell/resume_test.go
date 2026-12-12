@@ -37,8 +37,6 @@ func TestAResumedOpenShellBoxAnswersThroughItsRestartedSupervisor(t *testing.T) 
 			native := driven(t)
 			d := captureFailures(t, native)
 			record := box(t, fmt.Sprintf("frontseat-resume-%x", time.Now().UnixNano()))
-			ctx, stop := context.WithTimeout(t.Context(), 2*time.Minute)
-			defer stop()
 			t.Cleanup(func() {
 				cleanup, stop := context.WithTimeout(context.Background(), time.Minute)
 				defer stop()
@@ -46,10 +44,16 @@ func TestAResumedOpenShellBoxAnswersThroughItsRestartedSupervisor(t *testing.T) 
 					t.Errorf("cleanup: %v", err)
 				}
 			})
-			if _, err := d.Apply(ctx, record); err != nil {
+			// It is made as the conformance makes one: how long the
+			// gateway takes to make it is its compute driver's, which
+			// under a full gate is minutes (Podman's), and is not what
+			// is held here. What is held is the pause and the resume.
+			if _, err := d.Apply(t.Context(), record); err != nil {
 				t.Fatal(err)
 			}
 			drivertest.Await(t, d, record.ID, driver.Running)
+			ctx, stop := context.WithTimeout(t.Context(), 2*time.Minute)
+			defer stop()
 			if ready {
 				answerAfterResume(t, ctx, d, record.ID)
 				code, output, _, err := native.Exec(ctx, record.ID, "", []string{"touch", "/work/kept-before-pause"}, 1024)
