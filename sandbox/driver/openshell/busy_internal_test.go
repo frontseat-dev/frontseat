@@ -1,0 +1,222 @@
+package openshell
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"testing"
+	"time"
+
+	client "github.com/ai-openshell/sdk-go/openshell/v1"
+	"github.com/ai-openshell/sdk-go/openshell/v1/fake"
+	"github.com/ai-openshell/sdk-go/openshell/v1/types"
+
+	"github.com/frontseat-dev/frontseat/sandbox/driver"
+)
+
+// busyGateway is a gateway whose compute driver is slow, as the local
+// stack's Podman is under a full gate: it refuses to delete a sandbox
+// while something it asked of it is under way, so many times, as
+// OpenShell refuses one whose making its caller gave up waiting for;
+// and a stop it is asked for it answers with an error, the sandbox held
+// then as the test says.
+type busyGateway struct {
+	client.ClientInterface
+	sandboxes *busySandboxes
+}
+
+func (b busyGateway) Sandboxes() client.SandboxInterface { return b.sandboxes }
+
+type busySandboxes struct {
+	client.SandboxInterface
+	// pending is how many deletes are refused as an operation of the
+	// sandbox still pending; refusal, what each is refused with.
+	pending int
+	refusal error
+	// replaced, where it is not empty, has the sandbox ended after the
+	// first refusal and another made under its name, carrying this id.
+	replaced string
+	// stopTimesOut has every stop answered with the error the gateway
+	// gives where its compute driver did not stop it in its time; after
+	// it, the sandbox is held in each phase of afterStop, one look each,
+	// and in the last from then on. None, it is held as it was.
+	stopTimesOut bool
+	afterStop    []client.SandboxPhase
+
+	mu sync.Mutex
+	// generation counts the sandboxes made under the name: the id the
+	// gateway gives each.
+	generation, deletes, looks int
+	stopped                    bool
+}
+
+func (b *busySandboxes) Delete(ctx context.Context, workspace, name string, options ...client.DeleteOptions) (*client.DeletionResult, error) {
+	b.mu.Lock()
+	b.deletes++
+	refused, replace := b.deletes <= b.pending, b.deletes == 1 && b.replaced != ""
+	b.mu.Unlock()
+	if replace {
+		if _, err := b.SandboxInterface.Delete(ctx, workspace, name); err != nil {
+			return nil, err
+		}
+		spec := &client.SandboxSpec{Template: &client.SandboxTemplate{Image: "box"}}
+		if _, err := b.SandboxInterface.Create(ctx, workspace, name, spec, client.WithLabels(map[string]string{identity: b.replaced})); err != nil {
+			return nil, err
+		}
+		b.mu.Lock()
+		b.generation++
+		b.mu.Unlock()
+	}
+	if refused {
+		return nil, b.refusal
+	}
+	return b.SandboxInterface.Delete(ctx, workspace, name, options...)
+}
+
+func (b *busySandboxes) Get(ctx context.Context, workspace, name string) (*client.Sandbox, error) {
+	held, err := b.SandboxInterface.Get(ctx, workspace, name)
+	if err != nil {
+		return held, err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	held.ID = fmt.Sprintf("generation-%d", b.generation)
+	if b.stopped && len(b.afterStop) > 0 {
+		held.Status.Phase = b.afterStop[min(b.looks, len(b.afterStop)-1)]
+		b.looks++
+	}
+	return held, nil
+}
+
+func (b *busySandboxes) asked() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.deletes
+}
+
+func (b *busySandboxes) Stop(ctx context.Context, workspace, name string) (*client.Sandbox, error) {
+	if !b.stopTimesOut {
+		return b.SandboxInterface.Stop(ctx, workspace, name)
+	}
+	b.mu.Lock()
+	b.stopped = true
+	b.mu.Unlock()
+	return nil, &types.StatusError{Code: types.ErrorInternal, Message: "stop sandbox failed: timeout after 50s"}
+}
+
+// stillPending is what OpenShell 0.1.10 refuses a delete with while an
+// operation of its compute driver on the sandbox is under way.
+var stillPending = &types.StatusError{Code: types.ErrorConflict, GRPCCode: 9, Message: "previous driver operation is still pending; retry and deletion are blocked"}
+
+// madeAtBusy is a sandbox the driver made at a busy gateway.
+func madeAtBusy(t *testing.T, sandboxes *busySandboxes) (*Driver, driver.Sandbox, *fake.Client) {
+	t.Helper()
+	held := fake.NewClient()
+	sandboxes.SandboxInterface = held.Sandboxes()
+	d := overHeld(t, busyGateway{ClientInterface: held, sandboxes: sandboxes})
+	record := driver.Sandbox{ID: "sbx-busy", Image: "box", Egress: driver.Egress{Block: true}}
+	if _, err := d.Apply(t.Context(), record); err != nil {
+		t.Fatal(err)
+	}
+	return d, record, held
+}
+
+// A sandbox the gateway refuses to end while an operation of it is
+// still pending, as one whose making was given up, is ended once the
+// gateway takes the delete, and not left running to no one. The
+// controls: a delete refused otherwise is said as failed at once; one
+// refused for as long as Delete is let ask fails saying so, having
+// asked again; and one made in the sandbox's place between two asks,
+// of another id or of the same, is not ended.
+func TestASandboxTheGatewayIsStillMakingIsEndedOnceItCanBe(t *testing.T) {
+	sandboxes := &busySandboxes{pending: 3, refusal: stillPending}
+	d, record, _ := madeAtBusy(t, sandboxes)
+	if err := d.Delete(t.Context(), record.ID); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	if _, err := d.Observe(t.Context(), record.ID); !errors.Is(err, driver.ErrNotFound) {
+		t.Errorf("after Delete it is there: %v", err)
+	}
+	if got := sandboxes.asked(); got != 4 {
+		t.Errorf("the gateway was asked to delete it %d times, want 4", got)
+	}
+
+	t.Run("refused otherwise", func(t *testing.T) {
+		sandboxes := &busySandboxes{pending: 1, refusal: &types.StatusError{Code: types.ErrorInternal, Message: "the test's gateway failed"}}
+		d, record, _ := madeAtBusy(t, sandboxes)
+		if err := d.Delete(t.Context(), record.ID); err == nil {
+			t.Fatal("a delete the gateway failed was said to have ended it")
+		}
+		if got := sandboxes.asked(); got != 1 {
+			t.Errorf("the gateway was asked to delete it %d times, want 1", got)
+		}
+	})
+
+	t.Run("refused for as long as it is asked", func(t *testing.T) {
+		sandboxes := &busySandboxes{pending: 1 << 30, refusal: stillPending}
+		d, record, _ := madeAtBusy(t, sandboxes)
+		ctx, stop := context.WithTimeout(t.Context(), time.Second)
+		defer stop()
+		err := d.Delete(ctx, record.ID)
+		if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, stillPending) {
+			t.Errorf("Delete: %v, want its deadline and the gateway's last refusal", err)
+		}
+		if got := sandboxes.asked(); got < 2 {
+			t.Errorf("the gateway was asked to delete it %d times, want it asked again", got)
+		}
+		if _, err := d.Observe(t.Context(), record.ID); err != nil {
+			t.Errorf("the sandbox the gateway kept is not there: %v", err)
+		}
+	})
+
+	for name, id := range map[string]string{"replaced by another's": "sbx-another", "replaced under its own id": "sbx-busy"} {
+		t.Run(name, func(t *testing.T) {
+			sandboxes := &busySandboxes{pending: 1, refusal: stillPending, replaced: id}
+			d, record, held := madeAtBusy(t, sandboxes)
+			if err := d.Delete(t.Context(), record.ID); err != nil {
+				t.Fatalf("Delete: %v", err)
+			}
+			if got := sandboxes.asked(); got != 1 {
+				t.Errorf("the gateway was asked to delete %d times, want 1", got)
+			}
+			if _, err := held.Sandboxes().Get(t.Context(), "default", named(record.ID)); err != nil {
+				t.Errorf("the sandbox made in its place was ended: %v", err)
+			}
+		})
+	}
+}
+
+// A pause whose stop the gateway answered with an error, its compute
+// driver not done in the gateway's time, is followed while the gateway
+// holds the sandbox stopping, and is paused once it holds it stopped.
+// The controls: one held stopping for as long as the pause is waited
+// for, one that comes to be in error, and one the gateway did not stop,
+// are each said as failed, never paused.
+func TestAPauseTheGatewayStoppedThoughItAnsweredOtherwiseIsPaused(t *testing.T) {
+	stopping, stopped := client.SandboxStopping, client.SandboxStopped
+	for name, c := range map[string]struct {
+		after  []client.SandboxPhase
+		paused bool
+	}{
+		"stopped then":           {after: []client.SandboxPhase{stopped}, paused: true},
+		"stopping, then stopped": {after: []client.SandboxPhase{stopping, stopping, stopped}, paused: true},
+		"stopping for good":      {after: []client.SandboxPhase{stopping}},
+		"stopping, then failed":  {after: []client.SandboxPhase{stopping, client.SandboxError}},
+		"not stopped":            {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d, record, _ := madeAtBusy(t, &busySandboxes{stopTimesOut: true, afterStop: c.after})
+			record.Paused = true
+			ctx, stop := context.WithTimeout(t.Context(), 2*time.Second)
+			defer stop()
+			now, err := d.Apply(ctx, record)
+			if c.paused && (err != nil || now.State != driver.Paused) {
+				t.Errorf("paused: %v (%v), want it paused", now.State, err)
+			}
+			if !c.paused && err == nil {
+				t.Errorf("a pause the gateway did not stop was answered %v and no error", now.State)
+			}
+		})
+	}
+}

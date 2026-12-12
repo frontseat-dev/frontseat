@@ -281,7 +281,7 @@ func (d *Driver) Apply(ctx context.Context, record driver.Sandbox) (driver.Sandb
 		if _, err := d.gateway.Sandboxes().WaitReady(ctx, d.config.Workspace, name); err != nil {
 			return driver.Sandbox{}, d.ending(ctx, record.ID, fmt.Errorf("openshell: %s was not ready to be paused: %w", record.ID, err))
 		}
-		if _, err := d.gateway.Sandboxes().Stop(ctx, d.config.Workspace, name); err != nil {
+		if _, err := d.gateway.Sandboxes().Stop(ctx, d.config.Workspace, name); err != nil && !d.stoppedSince(ctx, record.ID) {
 			return driver.Sandbox{}, d.ending(ctx, record.ID, fmt.Errorf("openshell: pausing %s: %w", record.ID, err))
 		}
 	case !record.Paused && d.underWay(record.ID):
@@ -335,6 +335,28 @@ func (d *Driver) ending(ctx context.Context, id string, failed error) error {
 		return fmt.Errorf("openshell: %s: %w", id, driver.ErrEnding)
 	}
 	return failed
+}
+
+// stoppedSince is whether a sandbox the gateway was asked to stop, and
+// answered with an error, came to be stopped all the same: a stop its
+// compute driver did not finish in the gateway's time (under load,
+// Podman's "timeout after 50s") may go on. It is followed while the
+// gateway holds it stopping, for as long as whoever asked waits, and is
+// stopped only where the gateway comes to hold it so: one still
+// stopping when the wait ends, or held otherwise, has not been paused,
+// since the gateway holds a sandbox stopping from before it asks its
+// compute driver, and keeps it so where it could not tell.
+func (d *Driver) stoppedSince(ctx context.Context, id string) bool {
+	stopped := false
+	_ = poll.Until(ctx, 100*time.Millisecond, func() (bool, error) {
+		held, err := d.find(ctx, id)
+		if err != nil {
+			return true, nil
+		}
+		stopped = held.Status.Phase == client.SandboxStopped
+		return held.Status.Phase != client.SandboxStopping, nil
+	})
+	return stopped
 }
 
 // stopped is whether a phase is one of a paused sandbox.
@@ -539,28 +561,61 @@ func observed(held *client.Sandbox) driver.Sandbox {
 func (d *Driver) Delete(ctx context.Context, id string) error {
 	d.forget(id)
 	name := named(id)
-	// Only what this driver made, of this id, is its to end.
-	held, err := d.gateway.Sandboxes().Get(ctx, d.config.Workspace, name)
-	if client.IsNotFound(err) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("openshell: asking after %s: %w", id, err)
-	}
-	if held.Labels[identity] != id {
-		return nil
-	}
-	if _, err := d.gateway.Sandboxes().Delete(ctx, d.config.Workspace, name); err != nil && !client.IsNotFound(err) {
-		return fmt.Errorf("openshell: ending %s: %w", id, err)
-	}
-	// It is gone when the gateway no longer holds it.
+	// The gateway refuses to end a sandbox while something it asked its
+	// compute driver of it is still under way, as its making is after
+	// whoever asked for it gave up waiting, and says to ask again
+	// (FailedPrecondition, "retry and deletion are blocked"; Aborted
+	// where it changed meanwhile): it is asked again until the gateway
+	// takes it, for a minute at most, so that a sandbox whose making was
+	// given up is not left running to no one. Each time, only what this
+	// driver made, of this id, is its to end, and only the one the
+	// gateway held when it was first asked: one made in its place since
+	// is another's, and the one that was this driver's is gone.
 	deadline := time.Now().Add(time.Minute)
+	first, taken := "", false
+	var refused error
+	err := poll.Until(ctx, 100*time.Millisecond, func() (bool, error) {
+		held, err := d.gateway.Sandboxes().Get(ctx, d.config.Workspace, name)
+		switch {
+		case client.IsNotFound(err):
+			return true, nil
+		case err != nil:
+			return false, fmt.Errorf("openshell: asking after %s: %w", id, err)
+		case held.Labels[identity] != id || (first != "" && held.ID != first):
+			return true, nil
+		}
+		if first == "" {
+			first = held.ID
+		}
+		_, err = d.gateway.Sandboxes().Delete(ctx, d.config.Workspace, name)
+		switch {
+		case err == nil:
+			taken = true
+			return true, nil
+		case client.IsNotFound(err):
+			return true, nil
+		case client.IsConflict(err) && time.Now().Before(deadline):
+			refused = err
+			return false, nil
+		}
+		return false, fmt.Errorf("openshell: ending %s: %w", id, err)
+	})
+	if err != nil && refused != nil && ctx.Err() != nil {
+		// What the gateway said last, beside why it was asked no more.
+		return fmt.Errorf("openshell: ending %s: %w, after %w", id, err, refused)
+	}
+	if err != nil || !taken {
+		return err
+	}
+	// It is gone when the gateway no longer holds it, or holds another
+	// in its place.
 	return poll.Until(ctx, 100*time.Millisecond, func() (bool, error) {
-		if _, err := d.gateway.Sandboxes().Get(ctx, d.config.Workspace, name); client.IsNotFound(err) {
+		held, err := d.gateway.Sandboxes().Get(ctx, d.config.Workspace, name)
+		if client.IsNotFound(err) || (err == nil && (held.Labels[identity] != id || held.ID != first)) {
 			return true, nil
 		}
 		if time.Now().After(deadline) {
-			return false, fmt.Errorf("openshell: %s was not gone a minute after it was ended", id)
+			return false, fmt.Errorf("openshell: %s was not gone a minute after it was first asked to end", id)
 		}
 		return false, nil
 	})
