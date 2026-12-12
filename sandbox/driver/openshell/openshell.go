@@ -558,6 +558,17 @@ func observed(held *client.Sandbox) driver.Sandbox {
 	return out
 }
 
+// askedFirst and askedMost are how long Delete waits before it asks the
+// gateway again of a sandbox it is ending, the first time and at most:
+// twice as long each time (poll.Backing). Each look is a read of the
+// gateway's database, and a sandbox the gateway holds ending for good,
+// which a control plane ends again every minute, would be asked after
+// ten times a second for ever, beside every other sandbox's.
+const (
+	askedFirst = 100 * time.Millisecond
+	askedMost  = 2 * time.Second
+)
+
 func (d *Driver) Delete(ctx context.Context, id string) error {
 	d.forget(id)
 	name := named(id)
@@ -574,7 +585,7 @@ func (d *Driver) Delete(ctx context.Context, id string) error {
 	deadline := time.Now().Add(time.Minute)
 	first, taken := "", false
 	var refused error
-	err := poll.Until(ctx, 100*time.Millisecond, func() (bool, error) {
+	err := poll.Backing(ctx, askedFirst, askedMost, func() (bool, error) {
 		held, err := d.gateway.Sandboxes().Get(ctx, d.config.Workspace, name)
 		switch {
 		case client.IsNotFound(err):
@@ -609,7 +620,7 @@ func (d *Driver) Delete(ctx context.Context, id string) error {
 	}
 	// It is gone when the gateway no longer holds it, or holds another
 	// in its place.
-	return poll.Until(ctx, 100*time.Millisecond, func() (bool, error) {
+	return poll.Backing(ctx, askedFirst, askedMost, func() (bool, error) {
 		held, err := d.gateway.Sandboxes().Get(ctx, d.config.Workspace, name)
 		if client.IsNotFound(err) || (err == nil && (held.Labels[identity] != id || held.ID != first)) {
 			return true, nil
