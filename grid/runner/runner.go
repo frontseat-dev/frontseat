@@ -101,7 +101,38 @@ type runner struct {
 	ending    <-chan struct{}
 	admitOnce sync.Once
 	admission *semaphore.Weighted
+	// asking is what the runner asks of its gateway at once: a sandbox
+	// from when it is asked for until it runs or has failed, and each
+	// removal until the sandbox is gone. One more waits its turn, in
+	// order, so that the gateway is never asked for more than it
+	// sustains, however many actions are under way or being cleaned up.
+	// makings is how many; zero for Makings.
+	askOnce   sync.Once
+	asking    *semaphore.Weighted
+	makings   int
 	creations creations
+}
+
+// Makings is how many sandboxes a runner asks its gateway for, or to
+// remove, at once, where it is told no other number: what the local
+// stack's gateway was measured to sustain before the time a sandbox
+// takes to be made climbs.
+const Makings = 8
+
+// ask waits for the runner's turn to ask its gateway for one thing, and
+// returns what gives the turn back.
+func (r *runner) ask(ctx context.Context) (func(), error) {
+	r.askOnce.Do(func() {
+		n := r.makings
+		if n <= 0 {
+			n = Makings
+		}
+		r.asking = semaphore.NewWeighted(int64(n))
+	})
+	if err := r.asking.Acquire(ctx, 1); err != nil {
+		return nil, err
+	}
+	return func() { r.asking.Release(1) }, nil
 }
 
 // Config is what the runner is told.
@@ -122,6 +153,9 @@ type Config struct {
 	// BB is the directory the runner and the confiners are in, as the
 	// container runtime sees it.
 	BB string
+	// Makings is how many sandboxes it asks the gateway for, or to
+	// remove, at once; zero for Makings.
+	Makings int
 	// Registries maps each registry an image may come from to the
 	// proxy's address for it (docker.io: localhost:8081/dockerhub); empty
 	// where there is no proxy, and images are pulled from their registry.
@@ -134,8 +168,11 @@ type Config struct {
 // Serve runs the runner until ctx ends, as it is told, and returns once
 // what it answered is removed.
 func Serve(ctx context.Context, config Config) error {
-	r := &runner{worker: config.Worker, host: config.Host, image: config.Image, bb: config.BB, registries: config.Registries, ending: ctx.Done()}
+	r := &runner{worker: config.Worker, host: config.Host, image: config.Image, bb: config.BB, registries: config.Registries, ending: ctx.Done(), makings: config.Makings}
 	socket, state := config.Socket, config.State
+	if config.Makings < 0 {
+		return fmt.Errorf("--makings is how many sandboxes are asked for at once, and is not below zero")
+	}
 	for name, given := range map[string]string{"--socket": socket, "--worker": r.worker, "--worker-host": r.host, "--image": r.image, "--bb": r.bb, "--state": state, "--gateway": config.Gateway, "--identity": config.Identity, "--runtime": config.Runtime} {
 		if given == "" {
 			return fmt.Errorf("%s is not given", name)
@@ -233,6 +270,24 @@ func (r *runner) labelled(ctx context.Context, label, value string) ([]*sandboxv
 	})
 }
 
+// remove asks the gateway to remove a sandbox, in its turn, and waits
+// until it is gone.
+func (r *runner) remove(ctx context.Context, id string) error {
+	done, err := r.ask(ctx)
+	if err != nil {
+		return err
+	}
+	defer done()
+	return r.removeNow(ctx, id)
+}
+
+// removeNow asks the gateway to remove a sandbox in a turn its caller
+// holds, and waits until it is gone.
+func (r *runner) removeNow(ctx context.Context, id string) error {
+	_, err := r.sandboxes.DeleteSandbox(ctx, &sandboxv1.DeleteSandboxRequest{SandboxId: id})
+	return err
+}
+
 // sweep removes the runner sandboxes a runner that ended left.
 func (r *runner) sweep(ctx context.Context) error {
 	remaining, err := r.labelled(ctx, label, "1")
@@ -246,7 +301,7 @@ func (r *runner) sweep(ctx context.Context) error {
 		if s.GetSpec().GetLabels()[label] != "1" {
 			return fmt.Errorf("restart cleanup encountered an unowned sandbox")
 		}
-		if _, err := r.sandboxes.DeleteSandbox(ctx, &sandboxv1.DeleteSandboxRequest{SandboxId: s.GetId()}); err != nil {
+		if err := r.remove(ctx, s.GetId()); err != nil {
 			return fmt.Errorf("removing %s, left: %w", s.GetId(), err)
 		}
 	}
