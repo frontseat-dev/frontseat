@@ -39,7 +39,7 @@ func installed() *tools.Provisioner {
 // handed to it.
 func inputsOf(t *testing.T, snapshot *source.Snapshot, action plan.Action) []string {
 	t.Helper()
-	staged, err := Of(t.Context(), snapshot, action, installed(), nil, nil)
+	staged, err := Of(t.Context(), snapshot, nil, action, installed(), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,7 @@ func inputsOf(t *testing.T, snapshot *source.Snapshot, action plan.Action) []str
 func fetching(t *testing.T, snapshot *source.Snapshot, action plan.Action) (*fetched, exec.Action) {
 	t.Helper()
 	service := &fetched{}
-	staged, err := Of(t.Context(), snapshot, action, installed(), service, nil)
+	staged, err := Of(t.Context(), snapshot, nil, action, installed(), service, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestHandedSourcesCannotOverwriteAtOneDestination(t *testing.T) {
 				{Root: "right", Patterns: []string{"own.txt"}, Into: destination},
 			},
 		}
-		staged, err := Of(t.Context(), snapshot, action, installed(), nil, nil)
+		staged, err := Of(t.Context(), snapshot, nil, action, installed(), nil, nil)
 		if destination == ".deps/other" {
 			if err != nil || len(staged.Copies) != 2 {
 				t.Fatalf("separate-placement control: %v %+v", err, staged.Copies)
@@ -94,7 +94,7 @@ func TestDependenciesOfOneDirectoryAtOnePlaceAreStagedTogether(t *testing.T) {
 			Declared:    &pluginv1.Action{Command: &pluginv1.Command{Arguments: []string{"true"}}, Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}}},
 			Handed:      handed,
 		}
-		got, err := Of(t.Context(), snapshot, action, installed(), nil, nil)
+		got, err := Of(t.Context(), snapshot, nil, action, installed(), nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -132,7 +132,7 @@ func TestWhatIsHandedOfItsOwnRepositoryWhereItIsIsReadAsItsOwnInputs(t *testing.
 				{Root: workspace, Patterns: []string{"packages/plugin/**"}, Into: "../.."},
 			},
 		}
-		staged, err := Of(t.Context(), snapshot, action, installed(), nil, nil)
+		staged, err := Of(t.Context(), snapshot, nil, action, installed(), nil, nil)
 		if err != nil {
 			t.Fatalf("%q: %v", workspace, err)
 		}
@@ -145,7 +145,7 @@ func TestWhatIsHandedOfItsOwnRepositoryWhereItIsIsReadAsItsOwnInputs(t *testing.
 		}
 		// The control: handed elsewhere, it is a copy.
 		action.Handed = []plan.Handed{{Root: workspace, Patterns: []string{"package.json"}, Into: ".deps"}}
-		staged, err = Of(t.Context(), snapshot, action, installed(), nil, nil)
+		staged, err = Of(t.Context(), snapshot, nil, action, installed(), nil, nil)
 		if err != nil || len(staged.Copies) != 1 {
 			t.Errorf("%q: handed elsewhere, copies %+v, %v; want one", workspace, staged.Copies, err)
 		}
@@ -162,7 +162,7 @@ func TestNothingWrittenStandsInPlaceOfASourceFile(t *testing.T) {
 			Declared: &pluginv1.Action{Command: &pluginv1.Command{Arguments: []string{"true"}}, Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}}},
 			Arranged: []plan.Arranged{{Path: at, Content: []byte("go 1.21\n")}},
 		}
-		_, err := Of(t.Context(), snapshot, action, installed(), nil, nil)
+		_, err := Of(t.Context(), snapshot, nil, action, installed(), nil, nil)
 		switch {
 		case at == "go.work" && err != nil:
 			t.Errorf("a file beside the source was refused: %v", err)
@@ -225,7 +225,7 @@ func TestADownloadingFetchIsGivenWhatWasFetchedAndUnpacksItOffline(t *testing.T)
 		t.Errorf("outputs %v", staged.Outputs)
 	}
 	// The control: the daemon has no asset service.
-	_, err := Of(t.Context(), snapshot, action, installed(), nil, nil)
+	_, err := Of(t.Context(), snapshot, nil, action, installed(), nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "grid.assets") {
 		t.Errorf("without an asset service: %v; want a refusal naming grid.assets", err)
 	}
@@ -300,7 +300,7 @@ func TestAFetchOfWhatItsLockHoldsWholeLeavesItsFilesAndReachesNothing(t *testing
 	service := &fetched{}
 	// With no asset service at all, too: it downloads nothing.
 	for _, downloads := range []download.Fetcher{service, nil} {
-		staged, err := Of(t.Context(), snapshot, action, provisioner, downloads, nil)
+		staged, err := Of(t.Context(), snapshot, nil, action, provisioner, downloads, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

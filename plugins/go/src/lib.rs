@@ -1,6 +1,7 @@
 //! Reference Go plugin: discovers modules and declares Go tool actions.
 mod actions;
 mod duration;
+mod excerpt;
 mod graph;
 mod inputs;
 mod link;
@@ -14,6 +15,8 @@ frontseat_plugin::serve!(plugin::GoPlugin);
 
 #[cfg(test)]
 mod composition_tests;
+#[cfg(test)]
+mod excerpt_tests;
 #[cfg(test)]
 mod go_command_tests;
 #[cfg(test)]

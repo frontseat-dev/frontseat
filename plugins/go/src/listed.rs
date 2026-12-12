@@ -66,7 +66,7 @@ fn asking(name: String, os: &str, arch: &str, arguments: Vec<String>) -> Action 
     Action::new(name, command)
         .tool("go")
         .evaluate(ResultSource::stdout())
-        .inputs([Input::set("listed")])
+        .inputs([Input::set(crate::inputs::LISTED)])
 }
 
 /// A go command that lists, offline and without cgo as every action of

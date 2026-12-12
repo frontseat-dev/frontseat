@@ -91,6 +91,15 @@ impl Plugin for GoPlugin {
         }])
     }
 
+    // What the go command reads of a Go file where it lists packages: as
+    // far as its imports (`crate::excerpt`). Only Go files are excerpted.
+    fn excerpt(&self, path: &str, content: &[u8]) -> Result<Vec<u8>, Error> {
+        if !path.ends_with(".go") {
+            return Ok(content.to_vec());
+        }
+        Ok(crate::excerpt::excerpt(content))
+    }
+
     fn report(
         &self,
         repo: &Repository,

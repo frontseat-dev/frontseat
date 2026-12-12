@@ -140,6 +140,9 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
         // own that reads what was listed and what each fetch left, and
         // no source of the module: once as every action but a
         // development compile compiles, and once as that does.
+        // It is given the module's Go files as far as their imports, as
+        // the go command reads them where it lists, and its tests whole
+        // (`crate::inputs::IMPORTED`), from what its lint reads whole.
         let list = planned
             .iter()
             .find(|action| action.name == "list-dependencies")
@@ -150,9 +153,31 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
             lint.inputs
                 .iter()
                 .filter(|input| **input != Input::output("compile-dependencies"))
-                .cloned()
+                .map(|input| if *input == Input::set("sources") {
+                    Input::set("imported")
+                } else {
+                    input.clone()
+                })
                 .collect::<Vec<_>>()
         );
+        let excerpted = |name: &str| {
+            &project
+                .input_sets
+                .iter()
+                .find(|set| set.name == name)
+                .unwrap()
+                .excerpted
+        };
+        assert_eq!(excerpted("imported"), &["**/*.go", "!**/*_test.go"]);
+        assert_eq!(excerpted("listed"), &["**/*.go", "!**/*_test.go"]);
+        assert!(excerpted("sources").is_empty() && excerpted("module").is_empty());
+        let imported = &project
+            .input_sets
+            .iter()
+            .find(|set| set.name == "imported")
+            .unwrap()
+            .inputs;
+        assert_eq!(imported, set("sources"));
         let listing = &list.command.as_ref().unwrap().arguments;
         assert_eq!(listing[..2], ["sh", "-c"]);
         assert_eq!(

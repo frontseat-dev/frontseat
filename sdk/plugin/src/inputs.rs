@@ -72,7 +72,23 @@ impl Input {
     /// never given it. Nothing of its version control is given.
     pub fn whole_repository() -> Self {
         Self {
-            kind: Some(wire::input::Kind::Repository(WholeRepository {})),
+            kind: Some(wire::input::Kind::Repository(WholeRepository::default())),
+        }
+    }
+
+    /// Select the whole of the repository, as [`Input::whole_repository`]
+    /// does, with the files `excerpted` selects, patterns relative to the
+    /// repository, given as what [`crate::Plugin::excerpt`] says its tool
+    /// reads of each, and not whole.
+    pub fn whole_repository_excerpted<I, S>(excerpted: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        Self {
+            kind: Some(wire::input::Kind::Repository(WholeRepository {
+                excerpted: excerpted.into_iter().map(Into::into).collect(),
+            })),
         }
     }
 

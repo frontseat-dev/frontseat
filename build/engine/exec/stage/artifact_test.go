@@ -19,7 +19,7 @@ func TestArtifactOnlyHandoffCopiesNoSourceAndCannotReplaceReadSource(t *testing.
 		if readsModules {
 			action.Sources[0].Patterns = append(action.Sources[0].Patterns, "modules/**")
 		}
-		staged, err := Of(t.Context(), snapshot, action, installed(), nil, map[string]exec.Held{"app/modules": {Directory: true, Digest: exec.Digest{Hash: strings.Repeat("1", 64), Size: 1}}})
+		staged, err := Of(t.Context(), snapshot, nil, action, installed(), nil, map[string]exec.Held{"app/modules": {Directory: true, Digest: exec.Digest{Hash: strings.Repeat("1", 64), Size: 1}}})
 		if readsModules {
 			if err == nil || !strings.Contains(err.Error(), "also a file of the repository") {
 				t.Fatalf("source collision: %v", err)
@@ -43,7 +43,7 @@ func TestWhatIsHandedWhereAFileIsSaysTheFileByItsPlaceInTheWorkspace(t *testing.
 		files := map[string]string{path.Join(c.folder, "app/package.json"): "source", path.Join(c.folder, "app/modules/committed.js"): "source"}
 		snapshot := sourcetest.Workspace(t, map[string]string{"app": c.folder}, files)
 		action := plan.Action{Repository: "app", ProjectRoot: "app", Sources: []pattern.Group{{Directory: "app", Patterns: []string{"package.json", "modules/**"}}}, Handed: []plan.Handed{{Root: "app", Into: ".", Artifacts: []plan.Read{{ProjectRoot: "app", Output: "modules/"}}}}, Declared: &pluginv1.Action{Command: &pluginv1.Command{Arguments: []string{"true"}}, Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}}}}
-		_, err := Of(t.Context(), snapshot, action, installed(), nil, map[string]exec.Held{path.Join(c.folder, "app/modules"): {Directory: true, Digest: exec.Digest{Hash: strings.Repeat("1", 64), Size: 1}}})
+		_, err := Of(t.Context(), snapshot, nil, action, installed(), nil, map[string]exec.Held{path.Join(c.folder, "app/modules"): {Directory: true, Digest: exec.Digest{Hash: strings.Repeat("1", 64), Size: 1}}})
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("in %s: %v; want it to say %q", c.folder, err, c.want)
 		}

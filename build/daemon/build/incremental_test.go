@@ -240,12 +240,81 @@ func TestARunAsksTheGridOnlyAboutTheActionsThatChanged(t *testing.T) {
 
 	write(t, workspace, "hello/main.go", "package main\n\nfunc main() { println() }\n")
 	built()
-	// The module is listed again, as what it lists may have changed,
-	// and so is what it is built with; what compiles that reads what
-	// was listed, which is as it was, and is not asked about.
-	want := []string{"//hello:go.compile", "//hello:go.evaluate/graph/linux-amd64", "//hello:go.evaluate/linux-arm64", "//hello:go.format", "//hello:go.lint", "//hello:go.list-dependencies"}
+	// What reads the file whole is asked about. What lists the module,
+	// and what lists what it is built with, are given the file as far
+	// as its imports (Excerpt), which are as they were: they are not
+	// asked about, nor is what compiles what was listed.
+	want := []string{"//hello:go.compile", "//hello:go.format", "//hello:go.lint"}
 	if third := asked.since(); !reflect.DeepEqual(third, want) {
 		t.Errorf("with a file of one module changed a run asked the grid about %v; want %v", third, want)
+	}
+}
+
+// What lists a module is given its Go files as far as their imports
+// (Excerpt), so an edit that keeps those lists nothing again; and every
+// edit that may change what the go command lists, an import, a build
+// constraint, an embed, a file come or gone, lists the module again,
+// and what it is built with.
+func TestAnEditThatKeepsAFilesImportsListsNothingAgain(t *testing.T) {
+	t.Parallel()
+	workspace := oneModule(t)
+	write(t, workspace, "hello/web.go", "package main\n\nimport \"embed\"\n\n//go:embed static\nvar static embed.FS\n")
+	write(t, workspace, "hello/static/a.txt", "a\n")
+	asked := &ran{}
+	c := serve(t, asking{edited: &sync.Once{}, ran: asked}, workspace, true)
+	built := func() []string {
+		t.Helper()
+		succeeded(t, c, create(t, c.builds))
+		return asked.since()
+	}
+	built()
+	listed := []string{"//hello:go.evaluate/graph/linux-amd64", "//hello:go.evaluate/linux-arm64", "//hello:go.list-dependencies"}
+	edits := []struct {
+		what   string
+		edit   func()
+		listed bool
+	}{
+		{"a body changed", func() { write(t, workspace, "hello/main.go", "package main\n\nfunc main() { println(\"hello\") }\n") }, false},
+		{"a comment beneath the imports changed", func() {
+			write(t, workspace, "hello/main.go", "package main\n\n// main says hello.\nfunc main() { println(\"hello\") }\n")
+		}, true},
+		{"an import added", func() {
+			write(t, workspace, "hello/main.go", "package main\n\nimport \"fmt\"\n\n// main says hello.\nfunc main() { fmt.Println(\"hello\") }\n")
+		}, true},
+		{"the body after the imports changed", func() {
+			write(t, workspace, "hello/main.go", "package main\n\nimport \"fmt\"\n\n// main says hello.\nfunc main() { fmt.Println(\"hello, world\") }\n")
+		}, false},
+		{"a build constraint added", func() {
+			write(t, workspace, "hello/main.go", "//go:build linux\n\npackage main\n\nimport \"fmt\"\n\n// main says hello.\nfunc main() { fmt.Println(\"hello, world\") }\n")
+		}, true},
+		{"an embed pattern changed", func() {
+			write(t, workspace, "hello/web.go", "package main\n\nimport \"embed\"\n\n//go:embed static/*.txt\nvar static embed.FS\n")
+		}, true},
+		{"a file embedded come", func() { write(t, workspace, "hello/static/b.txt", "b\n") }, true},
+		{"a Go file come", func() { write(t, workspace, "hello/more.go", "package main\n") }, true},
+		// One that was there from the first: what is left was never
+		// built before, which a grid would answer as it did.
+		{"a Go file gone", func() {
+			if err := os.Remove(filepath.Join(workspace, "hello/web.go")); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+	}
+	for _, each := range edits {
+		each.edit()
+		got := built()
+		for _, label := range listed {
+			// What lists what the module is built with is given what it
+			// embeds by name, as its listing says, which is the go
+			// command's to say and not this grid's: of an embed, only the
+			// module's listings are held.
+			if strings.HasSuffix(label, "list-dependencies") && strings.Contains(each.what, "embed") {
+				continue
+			}
+			if slices.Contains(got, label) != each.listed {
+				t.Errorf("with %s, a run asked the grid about %v; want %s asked: %v", each.what, got, label, each.listed)
+			}
+		}
 	}
 }
 

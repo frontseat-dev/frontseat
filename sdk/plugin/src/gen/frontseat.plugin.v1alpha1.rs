@@ -397,6 +397,24 @@ pub struct ServiceResponse {
     #[prost(message, optional, tag = "1")]
     pub service: ::core::option::Option<super::super::r#type::v1alpha1::Service>,
 }
+/// ExcerptRequest is the files to excerpt.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ExcerptRequest {
+    /// Files are the files, each by its path relative to the repository
+    /// and its content, whole; executable is not set. Each path is named
+    /// once.
+    #[prost(message, repeated, tag = "1")]
+    pub files: ::prost::alloc::vec::Vec<File>,
+}
+/// ExcerptResponse is the excerpt of each file asked about.
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct ExcerptResponse {
+    /// Files are the excerpts, one for each file asked about, in the same
+    /// order and by the same path: its content is what the action is given
+    /// of the file. A file the tool reads whole is answered whole.
+    #[prost(message, repeated, tag = "1")]
+    pub files: ::prost::alloc::vec::Vec<File>,
+}
 /// CatalogRequest asks for the descriptors in one directory of the repository.
 /// Discovery is independent of project options, platforms and profile.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -1555,8 +1573,14 @@ pub mod input {
 /// version where its command names it (Action.versioned). An action is
 /// kept only by what its tool reads of it, but a test given services,
 /// which is kept by all of it (Action).
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
-pub struct WholeRepository {}
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct WholeRepository {
+    /// Excerpted are patterns, relative to the repository and in the
+    /// pattern language host.proto says, of the files of it given as their
+    /// excerpt (Excerpt) and not whole, as for InputSet.excerpted.
+    #[prost(string, repeated, tag = "1")]
+    pub excerpted: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+}
 /// DependencyInput selects project requirements and places their workspace
 /// handoffs. Transitive requirements are included. Requirements without a
 /// workspace provider remain external, as in the project's requirement graph.
@@ -1951,6 +1975,18 @@ pub struct InputSet {
     /// not acquire generated content merely by sharing an action with this set.
     #[prost(bool, tag = "3")]
     pub accepts_generated: bool,
+    /// Excerpted are patterns, relative to the project and in the pattern
+    /// language host.proto says, of the files of this set that are given as
+    /// their excerpt, which its plugin says (Excerpt), and not whole: a Go
+    /// file as far as its imports, to the go command's listing. A file is
+    /// given as its excerpt only where every selection of the action that
+    /// takes it excerpts it; one that another selection takes whole is
+    /// given whole. Only an evaluation and a build are given excerpts; an
+    /// action of another kind that takes a set that excerpts is refused by
+    /// name. A generated source, a file handed and a file an action left are
+    /// never excerpted: each is given as it is.
+    #[prost(string, repeated, tag = "4")]
+    pub excerpted: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// File is a file with its content.
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]

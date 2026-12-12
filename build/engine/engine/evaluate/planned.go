@@ -510,7 +510,7 @@ func (p *planner) fresh() (*Evaluation, error) {
 			for _, added := range [][]plan.Action{e.Actions[before:], e.Evaluations[evaluations:]} {
 				for i := range added {
 					if pluginhost.WholeRepositoryOf(added[i].Declared) != nil {
-						added[i].Sources = append(added[i].Sources, whole.group())
+						added[i].Sources = append(added[i].Sources, wholeFor(whole.group(), added[i].Declared))
 					}
 				}
 			}
