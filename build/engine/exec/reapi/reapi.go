@@ -413,6 +413,9 @@ func (g *Grid) execute(ctx context.Context, action exec.Action, made description
 		result.Started = ran.GetExecutionStartTimestamp().AsTime()
 		result.Worked = ran.GetExecutionCompletedTimestamp().AsTime().Sub(result.Started)
 	}
+	if held := done.GetStdoutDigest(); held.GetSizeBytes() > 0 {
+		result.StdoutHeld = exec.Digest{Hash: held.GetHash(), Size: held.GetSizeBytes()}
+	}
 	if size := done.GetStdoutDigest().GetSizeBytes(); action.StdoutAtMost > 0 && len(done.GetStdoutRaw()) == 0 && size > action.StdoutAtMost {
 		// What its plugin could not be given is not brought.
 		result.StdoutNotBrought = size
