@@ -81,6 +81,20 @@ type memo struct {
 	// tried before the grid's index, which keeps a dozen of every build
 	// of the command and may lose an entry two workers write at once.
 	known map[exec.Digest][]known
+	// references are, by where each is kept, the references of the
+	// results an index listed that the daemon asked the grid for: the
+	// record each names is held to the root before the grid is asked for
+	// the result again (Grid.observed). A grid that keeps another result
+	// there since is asked for it only where the one read holds; one not
+	// asked for is run, which is always right.
+	references map[at]referenced
+}
+
+// referenced is a result's reference to its record, as the daemon keeps
+// it: the record's digest and the weak key it names, each a digest.
+type referenced struct {
+	record digest.Digest
+	weak   exec.Digest
 }
 
 // known is a result of an observed action the daemon ran or found: the
@@ -148,6 +162,35 @@ func (g *Grid) knownOf(own exec.Digest) []known {
 	g.memo.Lock()
 	defer g.memo.Unlock()
 	return slices.Clone(g.memo.known[own])
+}
+
+// referenceAt is the reference of the result kept at where that the
+// daemon read, or nil where it read none.
+func (g *Grid) referenceAt(where at) *inputrootaccess.RecordReference {
+	g.memo.Lock()
+	kept, read := g.memo.references[where]
+	g.memo.Unlock()
+	if !read {
+		return nil
+	}
+	return &inputrootaccess.RecordReference{RecordDigest: kept.record.ToProto(), WeakKeyDigest: &repb.Digest{Hash: kept.weak.Hash, SizeBytes: kept.weak.Size}}
+}
+
+// remember keeps the reference of a result read of where, where it holds
+// one whose digests are sound: those alone, and nothing else it says.
+func (g *Grid) remember(where at, done *repb.ActionResult) {
+	reference := &inputrootaccess.RecordReference{}
+	if !auxiliary(done, referenceType, reference) {
+		return
+	}
+	record, sound := digestOf(reference.GetRecordDigest())
+	weak, named := digestOf(reference.GetWeakKeyDigest())
+	if !sound || !named {
+		return
+	}
+	g.memo.Lock()
+	defer g.memo.Unlock()
+	keep(&g.memo.references, where, referenced{record: record, weak: exec.Digest{Hash: weak.Hash, Size: weak.Size}})
 }
 
 // keep keeps a thing in one of a memo's maps, its lock held: one that is
@@ -228,12 +271,22 @@ func (g *Grid) observed(ctx context.Context, action exec.Action, root digest.Dig
 		return nil, ctx.Err()
 	}
 	try := func(candidate known) (*repb.ActionResult, error) {
-		seen[at{candidate.instance, candidate.key}] = true
+		where := at{candidate.instance, candidate.key}
+		seen[where] = true
 		tried++
+		// A result read before is asked for again only where what it
+		// touched holds of the root: the grid answers a result slowly,
+		// checking it holds every file it names first.
+		if reference := g.referenceAt(where); reference != nil {
+			if holds, err := g.holdsRecord(ctx, reference, candidate.weak, root, staged, program, directory); err != nil || !holds {
+				return nil, ctx.Err()
+			}
+		}
 		done, err := once(ctx, g.client, candidate.instance, candidate.key.ToProto())
 		if err != nil {
 			return nil, ctx.Err()
 		}
+		g.remember(where, done)
 		if holds, err := g.holdsOf(ctx, done, candidate.weak, root, staged, program, directory); err != nil || !holds {
 			return nil, ctx.Err()
 		}
