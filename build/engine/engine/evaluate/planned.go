@@ -493,7 +493,7 @@ func (p *planner) fresh() (*Evaluation, error) {
 		})
 		found := p.st.projects[ref]
 		before, evaluations := len(e.Actions), len(e.Evaluations)
-		if err := admit(base, answered.merged, found.generates, found.context, &e); err != nil {
+		if err := admit(base, answered.merged, found.generates, found.context, &e, true); err != nil {
 			return nil, err
 		}
 		// A further evaluation reads no checkout copy of what a producer

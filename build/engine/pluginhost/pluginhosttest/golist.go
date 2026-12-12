@@ -1,6 +1,7 @@
 package pluginhosttest
 
 import (
+	"bytes"
 	"path"
 	"slices"
 	"sort"
@@ -28,22 +29,33 @@ import (
 // package of it.
 func GoListed(files map[string]string, at string) []byte {
 	module, packages := goPackages(files)
-	var out strings.Builder
+	var out bytes.Buffer
 	for _, held := range packages {
 		importPath, there := held.at(module, at)
-		out.WriteString("D" + there + "\x00N" + held.name + "\x00")
+		said(&out, "D", there)
+		said(&out, "N", held.name)
 		if len(held.sources) > 0 {
-			out.WriteString("I" + importPath + "\x00")
+			said(&out, "I", importPath)
 		}
 		for _, embedded := range held.embeds {
-			out.WriteString("E" + embedded + "\x00")
+			said(&out, "E", embedded)
 		}
-		for _, test := range slices.Concat(held.tests, held.xtests) {
-			out.WriteString("F" + test + "\x00")
+		for _, tests := range [][]string{held.tests, held.xtests} {
+			for _, test := range tests {
+				said(&out, "F", test)
+			}
 		}
-		out.WriteString("\n")
+		out.WriteByte('\n')
 	}
-	return []byte(out.String())
+	return out.Bytes()
+}
+
+// said writes one thing an evaluation says: its letter, the value and
+// the NUL that ends it.
+func said(out *bytes.Buffer, letter, value string) {
+	out.WriteString(letter)
+	out.WriteString(value)
+	out.WriteByte(0)
 }
 
 // GoGraphed is what the Go plugin's evaluation of what a module is built
@@ -56,38 +68,47 @@ func GoListed(files map[string]string, at string) []byte {
 // whose graph lists what it could not load.
 func GoGraphed(files map[string]string, at string) []byte {
 	module, packages := goPackages(files)
-	var out strings.Builder
-	write := func(id, forTest, name, there string, sources, embeds []string) {
-		out.WriteString("P" + id + "\x00L\x00")
+	var out bytes.Buffer
+	write := func(id, test, forTest, name, there string, sources, more, embeds []string) {
+		out.WriteString("P")
+		out.WriteString(id)
+		out.WriteString(test)
+		out.WriteString("\x00L\x00")
 		if forTest != "" {
-			out.WriteString("Q" + forTest + "\x00")
+			said(&out, "Q", forTest)
 		}
-		out.WriteString("N" + name + "\x00!\x00M" + module + "\x00m\x00D" + there + "\x00Olinux/amd64\x00")
-		for _, source := range sources {
-			out.WriteString("g" + source + "\x00")
+		said(&out, "N", name)
+		out.WriteString("!\x00")
+		said(&out, "M", module)
+		out.WriteString("m\x00")
+		said(&out, "D", there)
+		out.WriteString("Olinux/amd64\x00")
+		for _, files := range [][]string{sources, more} {
+			for _, source := range files {
+				said(&out, "g", source)
+			}
 		}
 		// Each file it embeds is named outright: its pattern is its name.
 		for _, embedded := range embeds {
-			out.WriteString("e" + embedded + "\x00")
+			said(&out, "e", embedded)
 		}
 		for _, embedded := range embeds {
-			out.WriteString("E" + embedded + "\x00")
+			said(&out, "E", embedded)
 		}
-		out.WriteString("\n")
+		out.WriteByte('\n')
 	}
 	for _, held := range packages {
 		importPath, there := held.at(module, at)
-		write(importPath, "", held.name, there, held.sources, held.embeds)
+		write(importPath, "", "", held.name, there, held.sources, nil, held.embeds)
 		test := " [" + importPath + ".test]"
 		if len(held.tests) > 0 {
-			tested := slices.Concat(held.sources, held.tests)
-			write(importPath+test, importPath, held.name, there, tested, held.embeds)
+			write(importPath, test, importPath, held.name, there, held.sources, held.tests, held.embeds)
 		}
 		if len(held.xtests) > 0 {
-			write(importPath+"_test"+test, importPath, held.name+"_test", there, held.xtests, nil)
+			write(importPath+"_test", test, importPath, held.name+"_test", there, held.xtests, nil, nil)
 		}
 	}
-	return []byte(out.String())
+	return out.Bytes()
 }
 
 // goPackage is a package of a module as GoListed and GoGraphed read it.

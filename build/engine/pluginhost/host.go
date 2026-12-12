@@ -442,6 +442,15 @@ var ErrUnsupported = errors.New("pluginhost: the plugin does not serve the metho
 // plugin read, or the module trapped, which is a bug in the module and
 // is said with what the module printed to standard error.
 func (p *Plugin) Call(ctx context.Context, src Source, method string, request, response proto.Message) (reads []Read, err error) {
+	reads, _, err = p.CallWritten(ctx, src, method, request, response)
+	return reads, err
+}
+
+// CallWritten is Call, and returns the answer too as the module wrote
+// it, which response was decoded from: bytes of the host's own, which
+// whoever keeps the answer keeps as they are, rather than encoding again
+// what was just decoded.
+func (p *Plugin) CallWritten(ctx context.Context, src Source, method string, request, response proto.Message) (reads []Read, written []byte, err error) {
 	ctx, span := telemetry.Start(ctx, "plugin", attribute.String("plugin", p.Description.GetName()), attribute.String("method", method))
 	defer func() {
 		span.SetAttributes(attribute.Int("reads", len(reads)))
@@ -452,7 +461,7 @@ func (p *Plugin) Call(ctx context.Context, src Source, method string, request, r
 	}
 	envelope, err := enveloped(method, request)
 	if err != nil {
-		return nil, unanswered("%w", err)
+		return nil, nil, unanswered("%w", err)
 	}
 	state := &callState{source: src}
 	ctx = context.WithValue(ctx, callKey{}, state)
@@ -476,7 +485,7 @@ func (p *Plugin) Call(ctx context.Context, src Source, method string, request, r
 	}
 	instance, err := p.instantiate(ctx, stderr)
 	if err != nil {
-		return nil, stopped(err)
+		return nil, nil, stopped(err)
 	}
 	defer p.ended(ctx, instance)
 	alloc, free, call := instance.ExportedFunction("frontseat_alloc"), instance.ExportedFunction("frontseat_free"), instance.ExportedFunction("frontseat_call")
@@ -490,9 +499,9 @@ func (p *Plugin) Call(ctx context.Context, src Source, method string, request, r
 	state.inImport--
 	switch {
 	case errors.Is(err, errNoMemory):
-		return nil, unanswered("%w", err)
+		return nil, nil, unanswered("%w", err)
 	case err != nil:
-		return nil, stopped(err)
+		return nil, nil, stopped(err)
 	}
 	// On the call's own stack, as writeInto calls: the module's
 	// functions take two values and answer one at most.
@@ -500,7 +509,7 @@ func (p *Plugin) Call(ctx context.Context, src Source, method string, request, r
 	stack[0], stack[1] = uint64(ptr), uint64(len(envelope))
 	err = call.CallWithStack(ctx, stack)
 	if err != nil || ctx.Err() != nil || state.err != nil {
-		return nil, stopped(err)
+		return nil, nil, stopped(err)
 	}
 	packed := stack[0]
 	stack[0], stack[1] = uint64(ptr), uint64(len(envelope))
@@ -508,27 +517,29 @@ func (p *Plugin) Call(ctx context.Context, src Source, method string, request, r
 	rptr, rsize := uint32(packed>>32), uint32(packed)
 	raw, ok := instance.Memory().Read(rptr, rsize)
 	if !ok {
-		return nil, unanswered("the module answered outside its memory")
+		return nil, nil, unanswered("the module answered outside its memory")
 	}
 	reply := &pluginv1.Reply{}
 	if err := proto.Unmarshal(raw, reply); err != nil {
-		return nil, unanswered("%w", err)
+		return nil, nil, unanswered("%w", err)
 	}
 	switch r := reply.GetResult().(type) {
 	case *pluginv1.Reply_Response:
 		if err := proto.Unmarshal(r.Response, response); err != nil {
-			return nil, unanswered("%w", err)
+			return nil, nil, unanswered("%w", err)
 		}
-		return state.reads, nil
+		// The answer's bytes were copied out of the module's memory as
+		// the reply was decoded: they are the host's.
+		return state.reads, r.Response, nil
 	case *pluginv1.Reply_Error:
 		failure, err := readError(p.Description.GetName(), r.Error)
 		if err != nil {
-			return nil, unanswered("%w", err)
+			return nil, nil, unanswered("%w", err)
 		}
 		failure.method = method
-		return nil, failure
+		return nil, nil, failure
 	default:
-		return nil, unanswered("the module answered nothing")
+		return nil, nil, unanswered("the module answered nothing")
 	}
 }
 
