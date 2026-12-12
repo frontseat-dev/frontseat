@@ -26,15 +26,24 @@ func modulePlan(module, script string) *pluginv1.PlanResponse {
 	}}}
 }
 
+// keptAnswer keeps an answer as a plugin that wrote it would have it
+// kept.
+func keptAnswer(t *testing.T, a *Answers, key string, response *pluginv1.PlanResponse) {
+	t.Helper()
+	written, err := proto.Marshal(response)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.keep(key, written, response, nil)
+}
+
 // keptOf keeps the plans of two modules and says how many bytes the
 // session counts of them.
 func keptOf(t *testing.T, first, second string) int64 {
 	t.Helper()
 	p := &retainedEngine{answers: &Answers{}}
 	for i, script := range []string{first, second} {
-		if _, err := p.answers.keep(fmt.Sprint(i), modulePlan(fmt.Sprintf("m%04d", i), script), nil); err != nil {
-			t.Fatal(err)
-		}
+		keptAnswer(t, p.answers, fmt.Sprint(i), modulePlan(fmt.Sprintf("m%04d", i), script))
 	}
 	return p.retainedUsage().WireBytes
 }
@@ -69,9 +78,7 @@ func TestATextManyAnswersHoldIsInMemoryOnceAndLetGoWithThem(t *testing.T) {
 		before := heap()
 		a := &Answers{}
 		for i := range answers {
-			if _, err := a.keep(fmt.Sprint(i), modulePlan(fmt.Sprintf("m%04d", i), script(i)), nil); err != nil {
-				t.Fatal(err)
-			}
+			keptAnswer(t, a, fmt.Sprint(i), modulePlan(fmt.Sprintf("m%04d", i), script(i)))
 		}
 		kept = heap() - before
 		runtime.KeepAlive(a)
