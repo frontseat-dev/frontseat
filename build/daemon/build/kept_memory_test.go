@@ -471,9 +471,11 @@ func TestOnTheRealGridARunAsksOnlyAboutWhatChanged(t *testing.T) {
 		}
 	}
 	// hello's two evaluations read the file too, as four of its actions
-	// do. What lists what it is built with lists the same, so what
-	// compiles that is the action it was, and is not asked about.
-	if fmt.Sprint(of) != "[//hello:go.compile //hello:go.evaluate/graph/linux-amd64 //hello:go.evaluate/linux-arm64 //hello:go.format //hello:go.lint //hello:go.list-dependencies]" {
+	// do: hello is vetted apart, so vet checks it as vet/. does. What
+	// lists what it is built with lists the same, so what compiles that,
+	// and what vet learns of what hello imports, which reads its go.mod
+	// alone, are the actions they were, and are not asked about.
+	if fmt.Sprint(of) != "[//hello:go.compile //hello:go.evaluate/graph/linux-amd64 //hello:go.evaluate/linux-arm64 //hello:go.format //hello:go.list-dependencies //hello:go.vet/.]" {
 		t.Errorf("with a file of hello changed the grid was asked about %v; want hello's two evaluations and the four of its actions that read it", of)
 	}
 }
