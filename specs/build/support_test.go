@@ -1594,14 +1594,34 @@ func runTrace(collector *testtelemetry.Collector, b *Build) ([]*tracepb.Span, er
 }
 
 // actionSpans requires one action span for each action in this run's
-// API plan, as the collector holds them once the run has ended, and
-// returns those. A project's evaluation, which ran on the grid for this
-// run and is no step of its build, has a span too: every other span of
-// a task is one.
+// API plan, beneath the run's execution, as the collector holds them
+// once the run has ended, and returns those. A project's evaluation,
+// which ran on the grid for this run and is no step of its build, has a
+// span too, beneath the run's evaluation, and so has a fetch it needed
+// run, which the build may need too: every other span of a task is one
+// of those.
 func (spec *scenario) actionSpans(collector *testtelemetry.Collector, b *Build) map[string]*tracepb.Span {
 	spec.Helper()
 	all, err := runTrace(collector, b)
 	spec.Expect(err).NotTo(HaveOccurred())
+	parents := map[string]string{}
+	stages := map[string]string{}
+	for _, span := range all {
+		id := hex.EncodeToString(span.SpanId)
+		parents[id] = hex.EncodeToString(span.ParentSpanId)
+		if name := span.GetName(); name == "execute" || name == "evaluate" {
+			stages[id] = name
+		}
+	}
+	// beneath is the stage a span is beneath, or none.
+	beneath := func(span *tracepb.Span) string {
+		for id := hex.EncodeToString(span.ParentSpanId); id != ""; id = parents[id] {
+			if stage, ok := stages[id]; ok {
+				return stage
+			}
+		}
+		return ""
+	}
 	out := map[string]*tracepb.Span{}
 	planned := b.actions()
 	for _, span := range all {
@@ -1609,10 +1629,11 @@ func (spec *scenario) actionSpans(collector *testtelemetry.Collector, b *Build) 
 		if label == "" {
 			continue
 		}
-		if !slices.Contains(planned, label) {
-			spec.Expect(isEvaluation(label)).To(BeTrue(), "%s has a span and is neither an action of the run nor an evaluation", label)
+		if stage := beneath(span); stage != "execute" {
+			spec.Expect(stage == "evaluate" && (isEvaluation(label) || isFetch(label))).To(BeTrue(), "%s has a span beneath %q, and is neither an action of the run's execution nor an evaluation or a fetch beneath its evaluation", label, stage)
 			continue
 		}
+		spec.Expect(planned).To(ContainElement(label), "%s has a span beneath the run's execution and is no action of the run", label)
 		spec.Expect(out).NotTo(HaveKey(label))
 		out[label] = span
 	}
@@ -1622,10 +1643,18 @@ func (spec *scenario) actionSpans(collector *testtelemetry.Collector, b *Build) 
 
 // isEvaluation reports whether a label is an evaluation's: its name, the
 // part after the plugin's, is evaluate or of that kind.
-func isEvaluation(label string) bool {
+func isEvaluation(label string) bool { return ofKind(label, "evaluate") }
+
+// isFetch reports whether a label is a fetch's: its name is fetch or of
+// that kind.
+func isFetch(label string) bool { return ofKind(label, "fetch") }
+
+// ofKind reports whether a label's name, the part after the plugin's,
+// is a kind or of that kind.
+func ofKind(label, kind string) bool {
 	_, action, _ := strings.Cut(label, ":")
 	_, name, _ := strings.Cut(action, ".")
-	return name == "evaluate" || strings.HasPrefix(name, "evaluate/")
+	return name == kind || strings.HasPrefix(name, kind+"/")
 }
 
 func (spec *scenario) expectTraceDependencies(b *Build, spans map[string]*tracepb.Span) {

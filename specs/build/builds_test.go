@@ -38,8 +38,11 @@ func TestEveryActionOfEveryModuleIsRun(t *testing.T) {
 	// that, as its compile has it and as its lint does; and for
 	// gateway, what compiles what it is built with of greet, in the
 	// workspace, both ways; and the standard library compiled as each
-	// has it, once for each of the two repositories.
-	spec.Expect(build.passed()).To(Equal(18))
+	// has it, once for each of the two repositories. greet, whose graph
+	// the grid evaluates, is linted one package at a time (lint/.), and
+	// what it is built with and its repository's standard library are
+	// compiled for the platform vet is for besides.
+	spec.Expect(build.passed()).To(Equal(20))
 }
 
 // Builds / A second build is answered from what the grid kept.
@@ -68,7 +71,7 @@ func TestWhatTheGridKeptStillCountsAsPassed(t *testing.T) {
 	// Every action of the first, gateway's compiles of what it is
 	// built with of greet and each repository's standard library among
 	// them.
-	spec.Expect(second.passed()).To(Equal(18))
+	spec.Expect(second.passed()).To(Equal(20))
 }
 
 // Builds / Source that does not pass the linter fails the build.
@@ -88,7 +91,8 @@ func TestTheActionThatFailedIsNamed(t *testing.T) {
 
 	build := spec.workspaceOf("broken").build()
 
-	spec.Expect(build.failed()).To(Equal([]string{"//lab/broken:go.lint"}), build.says())
+	// broken is linted one package at a time: its one package's lint.
+	spec.Expect(build.failed()).To(Equal([]string{"//lab/broken:go.lint/."}), build.says())
 }
 
 // Builds / One failure does not stop the other actions.
@@ -99,9 +103,11 @@ func TestOneFailureDoesNotStopTheOtherActions(t *testing.T) {
 	build := spec.workspaceOf("broken").build()
 
 	// Its format and its compile, what lists what it is built with and
-	// what compiles that, for its compile and for its lint, which failed,
-	// and the standard library compiled as each has it.
-	spec.Expect(build.passed()).To(Equal(7))
+	// what compiles that, for its compile, as it is debugged and for the
+	// platform vet is for, what vet learns of what it imports, and the
+	// standard library compiled as each has it; and not the lint of its
+	// one package, which failed.
+	spec.Expect(build.passed()).To(Equal(10), "%v", build.actions())
 }
 
 // Builds / A test that fails ends the build as tests failed.

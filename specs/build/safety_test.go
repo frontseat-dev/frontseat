@@ -73,6 +73,6 @@ func TestAnActionStillRunsWithItsTools(t *testing.T) {
 
 	// Every action of its two modules, gateway's compiles of what it
 	// is built with of greet and each repository's standard library
-	// among them.
-	spec.Expect(build.passed()).To(Equal(18))
+	// among them, and greet's for the platform vet is for.
+	spec.Expect(build.passed()).To(Equal(20))
 }
