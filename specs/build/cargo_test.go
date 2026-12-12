@@ -70,9 +70,9 @@ func TestAPackageIsBuiltFromItsLockWithWhatItRequiresBesideIt(t *testing.T) {
 	workspace := spec.cargoWorkspace()
 	built := workspace.build()
 	spec.Expect(built.outcome()).To(Equal("SUCCESS"), built.diagnostics())
-	// compile, test, lint and format of each package, and a fetch of
-	// each of the two crates.
-	spec.Expect(built.passed()).To(Equal(10))
+	// compile, lint and format of each package, and a fetch of each of
+	// the two crates: a build runs no test.
+	spec.Expect(built.passed()).To(Equal(8))
 }
 
 // Cargo packages / Each crate the lock holds is fetched by an action of its own, which belongs to no package and reaches nothing.
@@ -290,11 +290,15 @@ func TestMembersThatTurnOnDifferentFeaturesOfACrateTheyShareAreEachBuiltFromTheW
 	workspace := spec.featuredCargo()
 	built := workspace.build()
 	spec.Expect(built.outcome()).To(Equal("SUCCESS"), built.diagnostics())
+	tested := workspace.build(testsOnly())
+	spec.Expect(tested.outcome()).To(Equal("SUCCESS"), tested.diagnostics())
 	for _, member := range []string{"logging", "plain"} {
-		for _, action := range []string{"compile", "test", "lint", "format"} {
+		for _, action := range []string{"compile", "lint", "format"} {
 			label := "//" + member + ":cargo." + action
 			spec.Expect(built.outcomeOf(label)).To(Equal("passed"), label)
 		}
+		label := "//" + member + ":cargo.test"
+		spec.Expect(tested.outcomeOf(label)).To(Equal("passed"), label)
 	}
 }
 
@@ -354,11 +358,11 @@ func TestWhatCargoBuiltBeforeInTheSourceIsNotWhatAPackageIsBuiltFrom(t *testing.
 
 	const test = "//greet:cargo.test"
 	workspace := spec.builtBefore()
-	failed := workspace.build(of(test))
+	failed := workspace.build(of(test), testsOnly())
 	spec.Expect(failed.outcomeOf(test)).To(Equal("failed"), failed.diagnostics())
 
 	workspace.write("greet/src/lib.rs", strings.Replace(workspace.file("greet/src/lib.rs"), "marker-one", "marker-two", 1))
-	mended := workspace.build(of(test))
+	mended := workspace.build(of(test), testsOnly())
 	spec.Expect(mended.outcome()).To(Equal("SUCCESS"), mended.diagnostics())
 	spec.Expect(mended.outcomeOf(test)).To(Equal("passed"))
 }

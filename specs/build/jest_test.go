@@ -89,16 +89,16 @@ func TestAConfiguredJestSuiteKeepsNativeSetupAndRetriesCachesAndReportsAChangedT
 	workspace := spec.jestWorkspace()
 	workspace.write("frontseat.yaml", "plugins: {npm: {}, jest: {}, backstage: {}}\n")
 	const label = "//web:jest.test"
-	first := workspace.build(of(label))
+	first := workspace.build(of(label), testsOnly())
 	spec.Expect(first.says()).To(BeEmpty())
 	spec.Expect(first.outcome()).To(Equal("SUCCESS"), "%s\n%s\n%s", first.diagnostics(), first.printed("//web:npm.fetch"), first.printed(label))
 	spec.Expect(first.outcomeOf("//web:npm.install")).To(Equal("passed"))
 	spec.Expect(first.cameFrom(label)).To(Equal("executed"))
 	spec.Expect(first.printed(label)).To(ContainSubstring("jest-suite-once"))
 	spec.Expect(first.printed(label)).To(ContainSubstring("native-retry-passed"))
-	spec.Expect(workspace.build(of(label)).cameFrom(label)).NotTo(Equal("executed"))
+	spec.Expect(workspace.build(of(label), testsOnly()).cameFrom(label)).NotTo(Equal("executed"))
 	workspace.write("web/value.cjs", "module.exports = 42;\n")
-	changed := workspace.build(of(label))
+	changed := workspace.build(of(label), testsOnly())
 	spec.Expect(changed.cameFrom(label)).To(Equal("executed"))
 	spec.Expect(changed.cameFrom("//web:npm.install")).NotTo(Equal("executed"))
 	spec.Expect(changed.outcome()).To(Equal("TESTS_FAILED"), changed.diagnostics())
@@ -123,14 +123,14 @@ func TestAJestRunWhoseReportSaysItDidNotFinishFails(t *testing.T) {
 	workspace := spec.jestWorkspace()
 	workspace.write("frontseat.yaml", "plugins: {npm: {}, jest: {}, backstage: {}}\n")
 	const label = "//web:jest.test"
-	finished := workspace.build(of(label))
+	finished := workspace.build(of(label), testsOnly())
 	spec.Expect(finished.outcomeOf(label)).To(Equal("passed"), "%s\n%s", finished.diagnostics(), finished.printed(label))
 	// Jest's own configuration rewrites its results before it writes the
 	// report (testResultsProcessor), saying the run was interrupted; Jest
 	// still ends 0, by the results as they were.
 	workspace.write("web/interrupted.cjs", "module.exports = (results) => ({...results, wasInterrupted: true});\n")
 	workspace.appends("web/jest.config.cjs", "module.exports.testResultsProcessor = './interrupted.cjs'; // "+nonce(spec)+"\n")
-	interrupted := workspace.build(of(label))
+	interrupted := workspace.build(of(label), testsOnly())
 	spec.Expect(interrupted.cameFrom(label)).To(Equal("executed"))
 	spec.Expect(interrupted.outcomeOf(label)).To(Equal("failed"), interrupted.diagnostics())
 	spec.Expect(interrupted.saysOf(label)).To(ContainSubstring("its runner's report says the run did not finish"))
@@ -152,7 +152,7 @@ func TestAJestSuiteIsTestedByJestItselfAndNoScriptOfItsPackageRuns(t *testing.T)
 	workspace.write("web/package.json", `{"name":"frontseat-jest-fixture","version":"1.0.0","private":true,"scripts":{"pretest":"`+hook("pre")+`","test":"node -e \"process.exit(3)\"","posttest":"`+hook("post")+`"},"devDependencies":{"jest":"30.5.2"}}`)
 	workspace.write("web/hooks.test.cjs", "const fs = require('node:fs');\ntest('no hook of the package ran', () => {\n  expect(fs.existsSync('hooked-pre')).toBe(false);\n  expect(fs.existsSync('hooked-post')).toBe(false);\n});\n")
 	const label = "//web:jest.test"
-	tested := workspace.build(of(label))
+	tested := workspace.build(of(label), testsOnly())
 	spec.Expect(tested.outcomeOf(label)).To(Equal("passed"), "%s\n%s", tested.diagnostics(), tested.printed(label))
 }
 
@@ -170,10 +170,10 @@ func TestJestRequiresItsPackageManagerAndNpmCanPrepareAPackageWithoutATestRunner
 	spec.Expect(prepared.outcome()).To(Equal("SUCCESS"), "%s\n%s", prepared.diagnostics(), prepared.printed("//web:npm.install"))
 	spec.addJestSuite(workspace)
 	workspace.write("frontseat.yaml", "plugins: {jest: {}, backstage: {}}\n")
-	refused := workspace.build(of("//web:jest.test"))
+	refused := workspace.build(of("//web:jest.test"), testsOnly())
 	spec.Expect(refused.says()).To(ContainSubstring("Jest requires the installed dependencies of this package at its own root"))
 	workspace.write("frontseat.yaml", "plugins: {npm: {}, jest: {}, backstage: {}}\n")
-	control := workspace.build(of("//web:jest.test"))
+	control := workspace.build(of("//web:jest.test"), testsOnly())
 	spec.Expect(control.says()).To(BeEmpty())
 	spec.Expect(control.outcome()).To(Equal("SUCCESS"), control.diagnostics())
 }
@@ -207,15 +207,15 @@ test('only the consumed API is reachable', async () => {
 });
 `)
 	const label = "//web:jest.test"
-	first := workspace.build(of(label))
+	first := workspace.build(of(label), testsOnly())
 	spec.Expect(first.says()).To(BeEmpty())
 	spec.Expect(first.outcomeOf(label)).To(Equal("passed"), "%s\n%s", first.saysOf(label), first.printed(label))
 	spec.Expect(first.cameFrom(label)).To(Equal("executed"))
 	spec.Expect(first.printed(label)).To(ContainSubstring("jest-api-provider=one"))
-	spec.Expect(workspace.build(of(label)).cameFrom(label)).NotTo(Equal("executed"))
+	spec.Expect(workspace.build(of(label), testsOnly()).cameFrom(label)).NotTo(Equal("executed"))
 	// Native Jest configuration remains input to a service-backed atom too.
 	workspace.write("web/jest.config.cjs", "module.exports = {testMatch:['**/service.test.cjs'], maxWorkers:1};\n")
-	changed := workspace.build(of(label))
+	changed := workspace.build(of(label), testsOnly())
 	spec.Expect(changed.outcomeOf(label)).To(Equal("passed"), "%s\n%s", changed.saysOf(label), changed.printed(label))
 	spec.Expect(changed.cameFrom(label)).To(Equal("executed"))
 }
@@ -239,7 +239,7 @@ func TestNpmRefusesARegistryArchiveWhoseBytesDifferFromTheCommittedLock(t *testi
 	changed, err := json.Marshal(lock)
 	spec.Expect(err).NotTo(HaveOccurred())
 	workspace.write("web/package-lock.json", string(changed))
-	refused := workspace.build(of("//web:jest.test"))
+	refused := workspace.build(of("//web:jest.test"), testsOnly())
 	spec.Expect(refused.cameFrom(label)).To(Equal("executed"))
 	spec.Expect(refused.outcomeOf(label)).NotTo(Equal("passed"))
 	spec.Expect(refused.printed(label)).To(ContainSubstring("EINTEGRITY"))
@@ -256,7 +256,7 @@ func TestNpmInstallsAPackageThatNamesNpmAsItsPackageManager(t *testing.T) {
 	// As ng new writes it: npm, at a version other than the one pinned
 	// Node brings, which npm reads nothing of.
 	workspace.write("web/package.json", strings.Replace(package_, `"private": true,`, `"private": true, "packageManager": "npm@10.9.2",`, 1))
-	installed := workspace.build(of("//web:jest.test"))
+	installed := workspace.build(of("//web:jest.test"), testsOnly())
 	spec.Expect(installed.says()).To(BeEmpty())
 	spec.Expect(installed.outcome()).To(Equal("SUCCESS"), "%s\n%s", installed.diagnostics(), installed.printed("//web:npm.install"))
 

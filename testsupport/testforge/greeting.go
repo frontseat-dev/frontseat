@@ -45,9 +45,9 @@ func Greets(word string) string {
 	return "package greet\n\n// Hello is a greeting.\nfunc Hello() string { return \"" + word + "\" }\n"
 }
 
-// GreetingActions are the actions a build of Greeting is made of, each
-// as it is printed for a repository that is the whole directory built
-// (//greet:go.lint); a workspace that holds the repository under a name
+// GreetingActions are the actions a build of Greeting is made of, which
+// runs no test, each as it is printed for a repository that is the
+// whole directory built (//greet:go.lint); a workspace that holds the repository under a name
 // prints that name first (//code/greet:go.lint). Changed are those a
 // change to what greet says reaches: greet's own, and those of hello,
 // which reads greet, that read it, what lists what each is built with
@@ -63,11 +63,11 @@ func Greets(word string) string {
 // as it was, and of a module its go.mod, and none of its source.
 var GreetingActions = struct{ Changed, Unchanged []string }{
 	Changed: []string{
-		"//greet:go.compile", "//greet:go.compile-tests", "//greet:go.format", "//greet:go.lint/.", "//greet:go.list-dependencies", "//greet:go.test/.",
+		"//greet:go.compile", "//greet:go.compile-tests", "//greet:go.format", "//greet:go.lint/.", "//greet:go.list-dependencies",
 		"//hello:go.compile", "//hello:go.compile-workspace", "//hello:go.compile-workspace-unoptimized", "//hello:go.lint", "//hello:go.list-dependencies",
 	},
 	Unchanged: []string{
-		"//aside:go.compile", "//aside:go.compile-dependencies", "//aside:go.compile-dependencies-linux-amd64", "//aside:go.compile-dependencies-unoptimized", "//aside:go.compile-tests", "//aside:go.format", "//aside:go.lint/.", "//aside:go.list-dependencies", "//aside:go.test/.", "//aside:go.vet-dependencies",
+		"//aside:go.compile", "//aside:go.compile-dependencies", "//aside:go.compile-dependencies-linux-amd64", "//aside:go.compile-dependencies-unoptimized", "//aside:go.compile-tests", "//aside:go.format", "//aside:go.lint/.", "//aside:go.list-dependencies", "//aside:go.vet-dependencies",
 		"//greet:go.compile-dependencies", "//greet:go.compile-dependencies-linux-amd64", "//greet:go.compile-dependencies-unoptimized", "//greet:go.vet-dependencies",
 		"//hello:go.compile-dependencies", "//hello:go.compile-dependencies-unoptimized", "//hello:go.format",
 		"//web:npm.fetch", "//web:npm.install",

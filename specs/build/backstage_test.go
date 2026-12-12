@@ -53,7 +53,7 @@ func TestTheBackstageCLIBuildsLintsAndTestsEachPackageAsItsRoleSays(t *testing.T
 		"//plugins/hello-backend:backstage.test",
 		"//packages/backend:backstage.test",
 	}
-	tested := workspace.build(of(tests...))
+	tested := workspace.build(of(tests...), testsOnly())
 	spec.Expect(tested.outcome()).To(Equal("SUCCESS"), tested.diagnostics())
 	for _, label := range tests {
 		spec.Expect(tested.outcomeOf(label)).To(Equal("passed"), "%s\n%s", label, tested.printed(label))

@@ -543,8 +543,13 @@ func (bs *builds) work(ctx context.Context, r *build) (code buildv1.ExitCode, fa
 		}
 		// A build of tests keeps what its plugins say runs tests, and
 		// is refused where there is none, as Bazel refuses one.
-		if err == nil && r.testsOnly {
+		// Any other build, a release's among them, runs no test and
+		// builds what each needs, as `bazel build` does.
+		switch {
+		case err == nil && r.testsOnly:
 			needed, asked, err = plan.Tests(needed, asked, r.state.GetTargets())
+		case err == nil:
+			needed, asked = plan.Untested(needed, asked)
 		}
 	} else {
 		evaluating, evaluation := telemetry.Start(evaluating, "evaluate")
@@ -672,7 +677,7 @@ type build struct {
 	// only are the names of the actions the build keeps; none is all.
 	only []string
 	// testsOnly keeps, of what the build was asked, the actions that run
-	// tests and what they need.
+	// tests and what they need; without it the build runs none of them.
 	testsOnly bool
 	// tests are the labels of the actions that are tests, whose failure
 	// is a test that failed and not a build that broke.

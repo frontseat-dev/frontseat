@@ -101,19 +101,24 @@ func TestAFileAModuleEmbedsIsOneItIsBuiltFromChangedTheModuleIsBuiltAgain(t *tes
 
 	workspace := spec.workspaceOf("embeds")
 	workspace.build()
+	workspace.build(testsOnly())
 
 	// What it is changed to, no build before this one was made from.
 	second := workspace.write("lab/embeds/static/deep/more.css", "/* "+time.Now().Format(time.RFC3339Nano)+" */").build()
 
 	spec.Expect(second.outcome()).To(Equal("SUCCESS"))
-	// Its lint and compile, the program of its tests, and its test, whose
-	// program embeds the file too. Its format is given the file as well,
-	// and read none of it: what it left is found by what it touched.
-	for _, ran := range []string{"go.lint", "go.compile", "go.compile-tests", "go.test/."} {
+	// Its lint and compile, and the program of its tests. Its format is
+	// given the file as well, and read none of it: what it left is found
+	// by what it touched.
+	for _, ran := range []string{"go.lint", "go.compile", "go.compile-tests"} {
 		spec.Expect(second.cameFrom("//lab/embeds:"+ran)).To(Equal("executed"), ran)
 	}
 	spec.Expect(second.cameFrom("//lab/embeds:go.format")).To(Equal("grid_cache"))
-	spec.Expect(second.ranOnAWorker()).To(Equal(4))
+	spec.Expect(second.ranOnAWorker()).To(Equal(3))
+	// And its test, whose program embeds the file too.
+	tested := workspace.build(testsOnly())
+	spec.Expect(tested.outcome()).To(Equal("SUCCESS"), tested.diagnostics())
+	spec.Expect(tested.cameFrom("//lab/embeds:go.test/.")).To(Equal("executed"))
 }
 
 // What a Go module is built from / A file a module does not embed is not one it is built from.
@@ -122,17 +127,17 @@ func TestAFileAModuleDoesNotEmbedIsNotOneItIsBuiltFrom(t *testing.T) {
 	spec := newScenario(t)
 
 	workspace := spec.workspaceOf("embeds")
-	first := workspace.build()
+	first := workspace.build(testsOnly())
 
 	// What it is changed to, no build before this one was made from.
-	second := workspace.write("lab/embeds/notes.txt", "nothing reads this "+time.Now().Format(time.RFC3339Nano)+"\n").build()
+	second := workspace.write("lab/embeds/notes.txt", "nothing reads this "+time.Now().Format(time.RFC3339Nano)+"\n").build(testsOnly())
 
 	// Nothing is built again. Its test is given the file, with its
 	// package's directory, as the go command runs it there, where it may
 	// read it: it is another action. It read none of it, so what it left
 	// is found by what it touched, and nothing runs on a worker.
 	spec.Expect(second.outcome()).To(Equal("SUCCESS"))
-	spec.Expect(second.action("//lab/embeds:go.compile")).To(Equal(first.action("//lab/embeds:go.compile")))
+	spec.Expect(second.action("//lab/embeds:go.compile-tests")).To(Equal(first.action("//lab/embeds:go.compile-tests")))
 	spec.Expect(second.action("//lab/embeds:go.test/.")).NotTo(Equal(first.action("//lab/embeds:go.test/.")))
 	spec.Expect(second.cameFrom("//lab/embeds:go.test/.")).To(Equal("grid_cache"))
 	spec.Expect(second.ranOnAWorker()).To(BeZero())
@@ -154,9 +159,9 @@ func TestAFixtureIsReadByTheTestsAloneChangedOnlyTheyAreRunAgain(t *testing.T) {
 	spec := newScenario(t)
 
 	workspace := spec.workspaceOf("fixtures")
-	workspace.build()
+	workspace.build(testsOnly())
 
-	second := workspace.write("lab/fixtures/testdata/golden.txt", "not golden\n").build()
+	second := workspace.write("lab/fixtures/testdata/golden.txt", "not golden\n").build(testsOnly())
 
 	spec.Expect(second.ranOnAWorker()).To(Equal(1))
 	spec.Expect(second.outcome()).To(Equal("TESTS_FAILED"))

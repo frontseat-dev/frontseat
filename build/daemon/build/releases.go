@@ -349,7 +349,9 @@ func (rs *releases) opening(ctx context.Context, targets []string) (map[string][
 	if err != nil {
 		return nil, graphFailure(err)
 	}
-	return plan.Opened(production.Needed), nil
+	// What it runs is what its build runs: no test.
+	needed, _ := plan.Untested(production.Needed, production.Asked)
+	return plan.Opened(needed), nil
 }
 
 // committed holds a repository of the workspace to being its commit, as

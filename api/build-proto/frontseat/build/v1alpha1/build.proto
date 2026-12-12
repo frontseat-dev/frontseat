@@ -407,7 +407,9 @@ message CreateBuildRequest {
   // each says (its test flag), of whatever the targets point at, and
   // what they need. Where they hold none, the build runs nothing and
   // ends EXIT_CODE_NO_TESTS_FOUND, saying so in its failure, as Bazel
-  // ends `bazel test` with no test targets.
+  // ends `bazel test` with no test targets. Without it, the build runs
+  // none of them, and builds what each needs, as `bazel build` does,
+  // but a test whose result an action the build keeps reads.
   bool tests = 5;
   // `request_id` makes a retry return the build the first call made: a
   // client that lost the answer sends the same request again with it.

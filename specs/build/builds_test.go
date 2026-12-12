@@ -5,8 +5,9 @@ import (
 	"testing"
 )
 
-// A build runs every action of the workspace: for a Go module that is
-// linting, compiling and testing. The actions run on the grid, never on
+// A build runs every action of the workspace but its tests: for a Go
+// module that is linting, compiling and linking its tests' program; a
+// test runs the tests and what they need. The actions run on the grid, never on
 // the machine you asked from, and the grid keeps what each one answered.
 //
 // A build belongs to the daemon, not to whoever asked for it. It starts
@@ -115,7 +116,7 @@ func TestATestThatFailsEndsTheBuildAsTestsFailed(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
 
-	build := spec.workspaceOf("failing").build()
+	build := spec.workspaceOf("failing").build(testsOnly())
 
 	spec.Expect(build.outcome()).To(Equal("TESTS_FAILED"))
 }
@@ -125,7 +126,7 @@ func TestABuildCarriesOnWithoutWhoeverAskedForIt(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
 
-	build := spec.workspaceOf("slow").start()
+	build := spec.workspaceOf("slow").start(testsOnly())
 
 	spec.Expect(build.state()).To(Equal("running"))
 }
@@ -135,7 +136,7 @@ func TestABuildCanBeCancelled(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
 
-	build := spec.workspaceOf("slow").start()
+	build := spec.workspaceOf("slow").start(testsOnly())
 
 	build.cancel()
 

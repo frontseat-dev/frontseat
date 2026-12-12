@@ -67,8 +67,9 @@ func TestATychoUpdateSiteAndItsOsgiTestsAreBuiltOnTheGrid(t *testing.T) {
 	spec := newScenario(t)
 	workspace := spec.mavenWorkspace("tycho-site")
 	built := workspace.build().succeeded()
-	spec.Expect(built.outcomeOf("//hello.tests:maven.test")).To(Equal("passed"), built.diagnostics())
-	spec.Expect(built.printed("//hello.tests:maven.test")).To(ContainSubstring("Tests run: 1, Failures: 0"))
+	tested := workspace.build(testsOnly()).succeeded()
+	spec.Expect(tested.outcomeOf("//hello.tests:maven.test")).To(Equal("passed"), tested.diagnostics())
+	spec.Expect(tested.printed("//hello.tests:maven.test")).To(ContainSubstring("Tests run: 1, Failures: 0"))
 	const site = "//hello.site:maven.compile/verify"
 	archive := func(name string) *zip.Reader {
 		data := built.left(site, "target/repository/"+name+".jar")

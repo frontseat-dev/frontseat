@@ -914,6 +914,28 @@ func testsOnly() asking {
 	return func(r *buildv1.CreateBuildRequest) { r.Tests = true }
 }
 
+// tested is a test of what label points at: what `frontseat test
+// LABEL` asks for.
+func (w *Workspace) tested(label string) *Build {
+	w.scenario.Helper()
+	return w.build(of(label), testsOnly())
+}
+
+// builtAndTested is a build of what built points at, and then a test of
+// what tested points at.
+func (w *Workspace) builtAndTested(built, tested string) (*Build, *Build) {
+	w.scenario.Helper()
+	return w.build(of(built)), w.tested(tested)
+}
+
+// ranNothingSince holds that the build succeeded and a worker ran
+// nothing for it, saying why each ran since earlier where one did.
+func (b *Build) ranNothingSince(earlier *Build) {
+	b.scenario.Helper()
+	b.succeeded()
+	b.scenario.Expect(b.ranOnAWorker()).To(BeZero(), b.ranSince(earlier))
+}
+
 // build is a build, and the workspace it was asked of.
 type Build struct {
 	*scenario
