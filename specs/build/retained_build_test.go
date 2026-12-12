@@ -47,12 +47,16 @@ func TestRetainedBuildReplansWhenTheRequestedFilterChanges(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
 	compile := "//lab/tool:go.compile"
-	lint := "//lab/tool:go.lint"
+	// tool is linted one package at a time: its one package's lint.
+	lint := "//lab/tool:go.lint/."
 	collector, w, _, _ := spec.firstRetainedToolRun(compile)
 
 	second := w.build(of("./lab/tool"), only("lint"))
 	expectRetainedBuildSucceeded(second)
-	spec.Expect(second.actions()).To(ConsistOf(append(spec.fetches(second), lint, builtWithOf("//lab/tool"), listedOf("//lab/tool"), standardOf("lab"))))
+	// What the lint reads: what tool is built with, listed, and
+	// compiled over the standard library for the platform vet is for,
+	// and what vet learns of what it imports.
+	spec.Expect(second.actions()).To(ConsistOf(append(spec.fetches(second), lint, builtWithOf("//lab/tool")+"-linux-amd64", "//lab/tool:go.vet-dependencies", listedOf("//lab/tool"), standardOf("lab")+"-linux-amd64")))
 	spec.Expect(second.actions()).NotTo(ContainElement(compile))
 	secondStages := spec.retainedRunStages(collector, second)
 	spec.expectEvaluateStage(secondStages.evaluate, true, false)

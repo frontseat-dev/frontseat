@@ -39,10 +39,13 @@ func TestBuildsThisRepositorySModulesAndAPIFromItsCommittedConfiguration(t *test
 	spec.Logf("the self-build ended %s after %s\n", built.outcome(), time.Since(started).Round(time.Second))
 	spec.Expect(built.outcome()).To(Equal("SUCCESS"), built.diagnostics())
 	spec.Expect(built.actions()).To(ContainElements(
-		"//cli:go.compile", "//cli:go.lint",
+		// cli and frontseat-confine are each built one package at a time,
+		// their repository holding a go.work: a package's compile, and the
+		// lint of each package, in the place of the module's.
+		"//cli:go.compile/internal/cmd", "//cli:go.lint/internal/cmd",
 		"//build/engine:go.compile", "//build/engine:go.lint",
 		"//build/daemon:go.compile", "//workspace/server:go.compile", "//core:go.compile",
-		"//cmd/frontseat-box:go.compile", "//cmd/frontseat-confine:go.compile",
+		"//cmd/frontseat-box:go.compile", "//cmd/frontseat-confine:go.compile/.@linux-amd64",
 		"//stack:go.compile",
 		"//sdk/go:go.compile", "//sdk/go:go.lint",
 		"//api:buf.lint", "//api:buf.generate/sdk", "//api:buf.generate/daemon", "//api:buf.generate/runner", "//api:buf.generate/source", "//api:buf.generate/sandbox", "//api:buf.generate/observe",

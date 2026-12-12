@@ -58,7 +58,7 @@ import (
 //   - twofold: write leaves custom.write, which read names as
 //     :custom.write.
 //   - rivals: write and copy both leave made/, which read names.
-//   - idle: read reads :go.lint, which leaves nothing.
+//   - idle: read reads :go.lint/read, which leaves nothing.
 //   - shadow: the repository holds made/word.txt, and read reads both
 //     made/** and :made/.
 //   - picky: both leaves made/ and spare/; made reads :made/ and spare
@@ -255,7 +255,7 @@ func TestReadingAnActionThatLeavesNothingIsRefusedByName(t *testing.T) {
 
 	build := spec.workspaceOf("idle").build()
 
-	spec.Expect(build.says()).To(ContainSubstring("//lab/idle:custom.read reads :go.lint, which leaves nothing"))
+	spec.Expect(build.says()).To(ContainSubstring("//lab/idle:custom.read reads :go.lint/read, which leaves nothing"))
 	spec.Expect(build.outcome()).To(Equal("BUILD_FAILURE"))
 }
 

@@ -11,7 +11,6 @@ import (
 
 	"github.com/frontseat-dev/frontseat/sdk/go"
 	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
-	"github.com/frontseat-dev/frontseat/testsupport/testforge"
 	"github.com/frontseat-dev/frontseat/testsupport/testtelemetry"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -145,20 +144,23 @@ func TestLinksNewlyExecutedActionsToThisCommandSCachedDependencies(t *testing.T)
 }
 
 // Observability / keeps skipped actions linked to the dependencies that failed.
+//
+// blocked's read reads what its write leaves, and write fails: read is
+// skipped, and its span is linked to write's. (A fetch that fails is no
+// fixture for it: a Go module's graph is evaluated with what its fetches
+// left, so one that fails refuses the module's plan, naming the fetch
+// and its error, and nothing of the module runs.)
 func TestKeepsSkippedActionsLinkedToTheDependenciesThatFailed(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
 
 	collector := spec.observeBuilds()
-	w := spec.workspaceOf("tool")
-	allowed := w.build(of("//lab/tool:go.compile"))
-	spec.Expect(allowed.outcome()).To(Equal("SUCCESS"))
-	w.write("lab/tool/go.sum", spec.wrongChecksum(testforge.ToolLock, "github.com/spf13/pflag", false))
-	refused := w.build(of("//lab/tool:go.compile"))
-	spec.Expect(refused.outcomeOf(fetchOf("github.com/spf13/pflag@v1.0.5"))).To(Equal("failed"))
-	spec.Expect(refused.outcomeOf("//lab/tool:go.compile")).To(Equal("skipped"))
+	refused := spec.workspaceOf("blocked").build(of("//lab/blocked:custom.read"))
+	spec.Expect(refused.outcomeOf("//lab/blocked:custom.write")).To(Equal("failed"))
+	spec.Expect(refused.outcomeOf("//lab/blocked:custom.read")).To(Equal("skipped"))
 	spans := spec.actionSpans(collector, refused)
-	spec.Expect(spanAttribute(spans["//lab/tool:go.compile"], "cicd.pipeline.task.run.result")).To(Equal("skip"))
+	spec.Expect(spanAttribute(spans["//lab/blocked:custom.read"], "cicd.pipeline.task.run.result")).To(Equal("skip"))
+	spec.Expect(refused.needsOf("//lab/blocked:custom.read")).To(ContainElement("//lab/blocked:custom.write"))
 	spec.expectTraceDependencies(refused, spans)
 }
 
