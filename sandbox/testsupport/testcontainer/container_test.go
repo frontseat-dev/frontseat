@@ -2,6 +2,7 @@ package testcontainer_test
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"net/http"
 	"os/exec"
@@ -133,4 +134,71 @@ func answering(t *testing.T, held sourcev1alpha1connect.SourceServiceClient) {
 func write(t *testing.T, root, name, content string) {
 	t.Helper()
 	testfiles.Write(t, filepath.Join(root, filepath.FromSlash(name)), content)
+}
+
+// A sandbox whose making was given up while the runtime was making its
+// container, and then deleted, leaves no container behind: the runtime
+// goes on making what it was asked for after whoever asked has gone, so
+// the driver waits for what it asked before it answers, and a Delete
+// after it finds the container to end; one whose Delete ran while the
+// runtime was still making it ends what it made itself. The control is
+// the same sandbox made without being given up, which is there until it
+// is deleted.
+func TestASandboxWhoseMakingWasGivenUpLeavesNoContainer(t *testing.T) {
+	testrequired.Stack(t)
+	there := func(name string) bool {
+		t.Helper()
+		out, err := exec.Command("docker", "ps", "--all", "--quiet", "--filter", "name=^"+name+"$").Output()
+		if err != nil {
+			t.Fatalf("docker ps: %v", err)
+		}
+		return strings.TrimSpace(string(out)) != ""
+	}
+	sandbox := func(name string) driver.Sandbox {
+		return driver.Sandbox{ID: name, Image: "busybox:1.37", Arguments: []string{"sleep", "300"}, Labels: map[string]string{testrun.Label: testrun.This()}}
+	}
+	for n := range 5 {
+		name := testrun.ID(t, fmt.Sprintf("frontseat-given-up-%d", n))
+		t.Cleanup(func() { _ = exec.Command("docker", "rm", "--force", name).Run() })
+		ctx, cancel := context.WithCancel(context.Background())
+		time.AfterFunc(time.Duration(50*(n+1))*time.Millisecond, cancel)
+		// Deleted while it is being made, and again once its making has
+		// ended, as the service ends a making it stopped.
+		applied := make(chan struct{})
+		go func() {
+			defer close(applied)
+			_, _ = testcontainer.Driver{}.Apply(ctx, sandbox(name))
+		}()
+		<-ctx.Done()
+		// The making may be ending what it made meanwhile, which the
+		// runtime refuses a second removal of: this Delete is the one the
+		// service sends as it stops a making, and the one after it the
+		// one it sends again.
+		_ = (testcontainer.Driver{}).Delete(context.Background(), name)
+		<-applied
+		cancel()
+		if err := (testcontainer.Driver{}).Delete(context.Background(), name); err != nil {
+			t.Fatal(err)
+		}
+		// What the runtime was still making has been made by now.
+		time.Sleep(3 * time.Second)
+		if there(name) {
+			t.Errorf("a sandbox given up after %dms and deleted left its container", 50*(n+1))
+		}
+	}
+
+	control := testrun.ID(t, "frontseat-not-given-up")
+	t.Cleanup(func() { _ = exec.Command("docker", "rm", "--force", control).Run() })
+	if _, err := (testcontainer.Driver{}).Apply(context.Background(), sandbox(control)); err != nil {
+		t.Fatal(err)
+	}
+	if !there(control) {
+		t.Fatal("a sandbox made has no container: the check above sees nothing")
+	}
+	if err := (testcontainer.Driver{}).Delete(context.Background(), control); err != nil {
+		t.Fatal(err)
+	}
+	if there(control) {
+		t.Error("a sandbox deleted kept its container")
+	}
 }
