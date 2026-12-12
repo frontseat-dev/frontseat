@@ -21,11 +21,7 @@ func TestAFileAskedForInADirectoryIsTheFileOfTheTwoJoined(t *testing.T) {
 		"app/.gitignore":  "ignored.txt\n",
 		"app/ignored.txt": "ignored\n",
 	})
-	run, err := (&source.Keeper{}).Take(t.Context(), source.Tree{Root: root, Paths: map[string]string{"app": "app"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	app := run.Directory("app")
+	run, app := takenApp(t, root)
 	for _, each := range []struct{ directory, name string }{
 		{app, "main.go"},
 		{app, "lib/lib.go"},
@@ -67,16 +63,11 @@ func TestWhatTheRunHoldsOfAFileIsKnownWithoutLookingAgain(t *testing.T) {
 		"app/other.go":  "package main // other\n",
 		"app/target.go": "package main // target\n",
 	})
-	app := filepath.Join(root, "app")
-	if err := os.Symlink("target.go", filepath.Join(app, "alias.go")); err != nil {
+	if err := os.Symlink("target.go", filepath.Join(root, "app", "alias.go")); err != nil {
 		t.Fatal(err)
 	}
 	settled()
-	run, err := (&source.Keeper{}).Take(t.Context(), source.Tree{Root: root, Paths: map[string]string{"app": "app"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	app = run.Directory("app")
+	run, app := takenApp(t, root)
 	if _, _, _, known := run.Known(app, "main.go"); known {
 		t.Error("a file the run has not asked about is known")
 	}
@@ -118,4 +109,16 @@ func TestWhatTheRunHoldsOfAFileIsKnownWithoutLookingAgain(t *testing.T) {
 	if was, _, _, known := run.Known(app, "alias.go"); known {
 		t.Errorf("a link to a file the run wrote is known as %s, what it held before (%s)", was, alias)
 	}
+}
+
+// takenApp takes a run of a tree whose one repository, app, is the
+// directory of that name, and returns the run and the repository's
+// directory as the run names it.
+func takenApp(t *testing.T, root string) (*source.Snapshot, string) {
+	t.Helper()
+	run, err := (&source.Keeper{}).Take(t.Context(), source.Tree{Root: root, Paths: map[string]string{"app": "app"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return run, run.Directory("app")
 }
