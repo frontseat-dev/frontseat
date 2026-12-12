@@ -21,7 +21,7 @@ or host imports of its own.
 
 | Function | Signature | What it does |
 |---|---|---|
-| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 38. |
+| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 39. |
 | `frontseat_alloc` | `(size: i32) -> i32` | Returns the address of `size` bytes the host may write to. |
 | `frontseat_free` | `(ptr: i32, size: i32)` | Gives back what `frontseat_alloc` returned. |
 | `frontseat_call` | `(ptr: i32, size: i32) -> i64` | Takes a serialized `Call`, returns a serialized `Reply`. |
@@ -74,8 +74,8 @@ and patterns when deciding whether a previously computed answer still holds.
 3. The module answers with a `Reply`: the response or a `google.rpc.Status`
    failure. A method it does not serve returns `UNIMPLEMENTED` for the
    method's own reason: `CATALOG_NOT_SERVED`, `PLAN_NOT_SERVED`, `REPORT_NOT_SERVED`,
-   `RECONCILE_NOT_SERVED` and `SERVICE_NOT_SERVED`, the method's name in
-   capitals;
+   `RECONCILE_NOT_SERVED`, `SERVICE_NOT_SERVED` and `EXCERPT_NOT_SERVED`,
+   the method's name in capitals;
    `BRANCHING_STRATEGY_NOT_SERVED` for `Branch` and
    `VERSIONING_STRATEGY_NOT_SERVED` for `Version`, the kind of strategy.
    The same reason answers where the plugin claims no strategy of that
@@ -88,7 +88,11 @@ and patterns when deciding whether a previously computed answer still holds.
    `METHOD_NOT_SERVED`, which the host reads alike.
 
 The methods are `Describe`, `Catalog`, `Analyze`, `Plan`, `Arrange`, `Report`,
-`Reconcile`, `Service`, `Branch` and `Version`. `Analyze` is told, beside its roots,
+`Reconcile`, `Service`, `Excerpt`, `Branch` and `Version`. `Excerpt` is told
+files, each by its path and content, and answers what of each its tool
+reads, for an action given them as their excerpt (`InputSet.excerpted`,
+`WholeRepository.excerpted`); it reads nothing through the host, and the
+host keeps each answer by the path and the content's digest. `Analyze` is told, beside its roots,
 the files the plugin's interests selected directly in them (`matched`):
 a plugin learns from them whether a file it looks for is at a root
 without reading it, and a file read by name, there or not, is asked of

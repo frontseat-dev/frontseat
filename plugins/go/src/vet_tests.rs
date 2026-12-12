@@ -102,7 +102,7 @@ fn written(name: &str, files: &[(&str, &str)]) -> Written {
 }
 
 /// The module planned, as a production build has it.
-fn planned(written: &Written, with: &[(&str, &str)]) -> (Project, Vec<Action>) {
+pub(super) fn planned(written: &Written, with: &[(&str, &str)]) -> (Project, Vec<Action>) {
     let plugin = TestPlugin::new(crate::served());
     let context = plugin
         .context(Profile::Production)

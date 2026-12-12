@@ -127,6 +127,9 @@ type Runner struct {
 	// in the workspace: what its project is planned from. Nil, nobody is
 	// told.
 	Evaluated func(action plan.Action, result *buildv1.ActionResult, done exec.Result, left map[string]exec.Held)
+	// Excerpts says what of a file an action is given as its excerpt its
+	// tool reads (stage.Of). Nil, every file is given whole.
+	Excerpts plan.Excerpter
 }
 
 // Run executes the plan, retrying once if the grid has discarded inputs.
@@ -643,7 +646,7 @@ func (runner Runner) run(ctx context.Context, events Events, snapshot *source.Sn
 	var ran tested
 	if err == nil && clash == "" {
 		var staged exec.Action
-		if staged, err = stage.Of(ctx, snapshot, action, held, runner.Downloads, needs); err == nil {
+		if staged, err = stage.Of(ctx, snapshot, runner.Excerpts, action, held, runner.Downloads, needs); err == nil {
 			if staged, err = runner.serviceInputs(ctx, snapshot, held, action, allHanded, staged); err == nil {
 				for {
 					done, err = runner.Answers.Execute(ctx, staged)

@@ -58,6 +58,16 @@ func (w *wholeRepository) group(more ...string) pattern.Group {
 	return pattern.Group{Patterns: patterns}
 }
 
+// wholeFor is the whole repository as an action is given it (group),
+// with the files its declaration has given as their excerpt
+// (WholeRepository.excerpted) taken so.
+func wholeFor(group pattern.Group, declared *pluginv1.Action) pattern.Group {
+	if excerpted := pluginhost.WholeRepositoryOf(declared).GetExcerpted(); len(excerpted) > 0 {
+		group.Takings = []pattern.Taking{{Within: pattern.Selection{slices.Clone(group.Patterns)}, Excerpted: slices.Clone(excerpted)}}
+	}
+	return group
+}
+
 // givenWhole gives each action of a repository that is given the whole of
 // it what it is given (wholeRepository.group).
 func givenWhole(repository string, out *Evaluation) {
@@ -75,7 +85,7 @@ func givenWhole(repository string, out *Evaluation) {
 				whole = wholeOf(repository, out)
 				out.planningState().wholes[repository] = whole
 			}
-			action.Sources = append(action.Sources, whole.group())
+			action.Sources = append(action.Sources, wholeFor(whole.group(), action.Declared))
 		}
 	}
 }
@@ -147,7 +157,9 @@ func leftOut(repository string, out *Evaluation, whole *wholeRepository) {
 			continue
 		}
 		filter(action, places, func(group pattern.Group) (pattern.Group, bool) {
-			return wider, whole != nil && path.Clean(group.Directory) == "." && slices.Equal(group.Patterns, plain.Patterns)
+			instead := wider
+			instead.Takings = group.Takings
+			return instead, whole != nil && path.Clean(group.Directory) == "." && slices.Equal(group.Patterns, plain.Patterns)
 		})
 	}
 }

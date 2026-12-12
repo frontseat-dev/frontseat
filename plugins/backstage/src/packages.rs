@@ -379,6 +379,7 @@ fn repository_project(repository: &Repo) -> Project {
             // package's own source, by the repository's types and by each
             // package, as the checkout's would be.
             accepts_generated: true,
+            excerpted: Vec::new(),
         },
         InputSet {
             name: "configuration".into(),
@@ -423,6 +424,7 @@ fn repository_project(repository: &Repo) -> Project {
             .map(Input::source)
             .to_vec(),
             accepts_generated: true,
+            excerpted: Vec::new(),
         });
         provides.push(Provision {
             coordinate: Some(sources(name)),
@@ -590,6 +592,7 @@ fn package_project(
                 .map(Input::source)
                 .to_vec(),
             accepts_generated: true,
+            excerpted: Vec::new(),
         }],
         requires,
         provides: vec![Provision {

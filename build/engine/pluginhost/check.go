@@ -454,6 +454,11 @@ func checkProject(plugin, root string, project *pluginv1.Project, found map[stri
 		if err := checkPatterns(fmt.Sprintf("the input set %s", set.GetName()), set.GetInputs(), sets); err != nil {
 			return wrong("%v", err)
 		}
+		for _, excerpted := range set.GetExcerpted() {
+			if err := checkSourcePattern(fmt.Sprintf("the input set %s, of what it excerpts,", set.GetName()), excerpted); err != nil {
+				return wrong("%v", err)
+			}
+		}
 	}
 	contents := map[string][]*pluginv1.Input{}
 	for _, set := range project.GetInputSets() {
@@ -506,6 +511,9 @@ func checkProject(plugin, root string, project *pluginv1.Project, found map[stri
 	exported := map[string]bool{}
 	for _, action := range project.GetActions() {
 		if err := checkWholeRepository(action); err != nil {
+			return wrong("%v", err)
+		}
+		if err := checkExcerpts(project, action); err != nil {
 			return wrong("%v", err)
 		}
 		if err := checkExports(action, exported); err != nil {
@@ -1544,6 +1552,20 @@ func CheckService(plugin string, request *pluginv1.ServiceRequest, response *plu
 		return changed("user")
 	case len(written.GetWritable()) > 0 && !slices.Equal(answered.GetWritable(), written.GetWritable()):
 		return changed("writable")
+	}
+	return nil
+}
+
+// CheckExcerpt holds an Excerpt answer to the contract: an excerpt for
+// each file asked about, in the same order and by the same path.
+func CheckExcerpt(plugin string, asked *pluginv1.ExcerptRequest, answer *pluginv1.ExcerptResponse) error {
+	if len(answer.GetFiles()) != len(asked.GetFiles()) {
+		return fmt.Errorf("plugin %s excerpted %d files, asked %d", plugin, len(answer.GetFiles()), len(asked.GetFiles()))
+	}
+	for i, file := range answer.GetFiles() {
+		if file.GetPath() != asked.GetFiles()[i].GetPath() {
+			return fmt.Errorf("plugin %s answered an excerpt out of the order it was asked: the %dth is of another file", plugin, i+1)
+		}
 	}
 	return nil
 }

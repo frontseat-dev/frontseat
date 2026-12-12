@@ -40,7 +40,7 @@ func told() plan.Action {
 // part of what the action is.
 func TestWhatAnActionIsToldIsWrittenWhereItRuns(t *testing.T) {
 	snapshot := sourcetest.Taken(t, map[string]string{"app/go.mod": "module a.com/app\n"})
-	staged, err := Of(t.Context(), snapshot, told(), installed(), nil, nil)
+	staged, err := Of(t.Context(), snapshot, nil, told(), installed(), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +61,7 @@ func TestWhatAnActionIsToldStandsInPlaceOfNothingItIsGiven(t *testing.T) {
 	stage := func(change func(*plan.Action), left map[string]exec.Held) error {
 		action := told()
 		change(&action)
-		_, err := Of(t.Context(), snapshot, action, installed(), nil, left)
+		_, err := Of(t.Context(), snapshot, nil, action, installed(), nil, left)
 		return err
 	}
 	over := func(at string) func(*plan.Action) {
@@ -120,7 +120,7 @@ func TestTheDirectoryAnEvaluationFillsIsAskedOfTheGridAndClearedBeforeItRuns(t *
 			},
 		}
 	}
-	staged, err := Of(t.Context(), snapshot, evaluation("_evaluated"), installed(), nil, nil)
+	staged, err := Of(t.Context(), snapshot, nil, evaluation("_evaluated"), installed(), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestTheDirectoryAnEvaluationFillsIsAskedOfTheGridAndClearedBeforeItRuns(t *
 	if !slices.ContainsFunc(staged.Arguments, func(argument string) bool { return strings.Contains(argument, "app/_evaluated") }) {
 		t.Errorf("the confiner is not told to clear the directory: %q", staged.Arguments)
 	}
-	plain, err := Of(t.Context(), snapshot, evaluation(""), installed(), nil, nil)
+	plain, err := Of(t.Context(), snapshot, nil, evaluation(""), installed(), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +180,7 @@ func TestAnActionWhoseToldFilesChangeIsMadeReadyAgain(t *testing.T) {
 			kept := &exec.Remembering{Executor: grid}
 			run := func(action plan.Action) {
 				t.Helper()
-				staged, err := Of(t.Context(), snapshot, action, installed(), nil, nil)
+				staged, err := Of(t.Context(), snapshot, nil, action, installed(), nil, nil)
 				if err != nil {
 					t.Fatal(err)
 				}

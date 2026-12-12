@@ -90,13 +90,16 @@ func cargoMetadata(action exec.Action) (exec.Result, bool, error) {
 // the whole of its root), each file by its path beneath it, with the
 // content of those read wants, as the run began.
 func given(action exec.Action, dir string, observed *exec.Observation, read func(input string) bool) (map[string]string, error) {
-	files := make(map[string]string, len(action.Inputs))
-	for _, input := range action.Inputs {
+	files := make(map[string]string, len(action.Inputs)+len(action.Written))
+	// Each file it is given, by its place in the root, and what it held
+	// as the run began; what was written in a file's place, as an excerpt
+	// (stage.Of), is what it reads there.
+	give := func(input string, content func() ([]byte, error)) error {
 		within := input
 		if dir != "" && dir != "." {
 			var beneath bool
 			if within, beneath = strings.CutPrefix(input, dir+"/"); !beneath {
-				continue
+				return nil
 			}
 		}
 		if observed != nil {
@@ -104,21 +107,28 @@ func given(action exec.Action, dir string, observed *exec.Observation, read func
 		}
 		files[within] = ""
 		if !read(input) {
-			continue
+			return nil
 		}
-		// As the run began, where it says what each file held.
-		at := filepath.Join(action.Root, filepath.FromSlash(input))
-		var content []byte
-		var err error
-		if action.Files != nil {
-			content, err = action.Files.Content(at)
-		} else {
-			content, err = os.ReadFile(at)
-		}
+		held, err := content()
+		files[within] = string(held)
+		return err
+	}
+	for _, input := range action.Inputs {
+		err := give(input, func() ([]byte, error) {
+			at := filepath.Join(action.Root, filepath.FromSlash(input))
+			if action.Files != nil {
+				return action.Files.Content(at)
+			}
+			return os.ReadFile(at)
+		})
 		if err != nil {
 			return nil, err
 		}
-		files[within] = string(content)
+	}
+	for at, written := range action.Written {
+		if err := give(at, func() ([]byte, error) { return written.Content, nil }); err != nil {
+			return nil, err
+		}
 	}
 	return files, nil
 }

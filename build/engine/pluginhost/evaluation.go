@@ -69,6 +69,44 @@ func checkWholeRepository(action *pluginv1.Action) error {
 	return nil
 }
 
+// checkExcerpts holds who is given files as their excerpt (Excerpt):
+// an evaluation and a build, which are kept by what their tool reads of
+// what they are given, and no other, as a test reads what it is given
+// whole; and the patterns of the whole repository's excerpt are each a
+// pattern of a source.
+func checkExcerpts(project *pluginv1.Project, action *pluginv1.Action) error {
+	sets := make(map[string]*pluginv1.InputSet, len(project.GetInputSets()))
+	for _, set := range project.GetInputSets() {
+		sets[set.GetName()] = set
+	}
+	var excerpts func(inputs []*pluginv1.Input, within []string) bool
+	excerpts = func(inputs []*pluginv1.Input, within []string) bool {
+		for _, input := range inputs {
+			if len(input.GetRepository().GetExcerpted()) > 0 {
+				return true
+			}
+			name := input.GetInputSet()
+			if name == "" || slices.Contains(within, name) {
+				continue
+			}
+			if set := sets[name]; len(set.GetExcerpted()) > 0 || excerpts(set.GetInputs(), append(within, name)) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, excerpted := range WholeRepositoryOf(action).GetExcerpted() {
+		if err := checkSourcePattern(fmt.Sprintf("the action %s, of what it excerpts of the whole repository,", action.GetName()), excerpted); err != nil {
+			return err
+		}
+	}
+	_, build := action.GetKind().(*pluginv1.Action_Build)
+	if build || action.GetKind() == nil || IsEvaluation(action) || !excerpts(action.GetInputs(), nil) {
+		return nil
+	}
+	return fmt.Errorf("the action %s is given files as their excerpt, which only an evaluation and a build are given", action.GetName())
+}
+
 // checkEvaluation holds an evaluation to what one is: given the whole
 // repository or its project's own directory (source patterns of it,
 // which select nothing of a project of its plugin nested in it: that is

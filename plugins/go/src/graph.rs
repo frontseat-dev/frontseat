@@ -200,9 +200,25 @@ pub(super) fn evaluate(
         .tool("go")
         .evaluate(ResultSource::stdout())
         .plan_directory(EVALUATED, ["**/*-d"])
-        .inputs(workspace.map(|_| Input::whole_repository()))
-        .inputs([Input::set("listed")])
+        .inputs(workspace.map(|_| Input::whole_repository_excerpted(excerpted(root))))
+        .inputs([Input::set(crate::inputs::LISTED)])
         .inputs(fetched.iter().map(Input::output)))
+}
+
+/// What of the whole repository the listing of a module at `root` is
+/// given as far as its imports: every Go file but the module's own
+/// tests, which the go command reads whole for the tests they hold; a
+/// test of another module it reads only for its imports.
+pub(super) fn excerpted(root: &str) -> Vec<String> {
+    let tests = if root.is_empty() {
+        "!**/*_test.go".to_string()
+    } else {
+        format!(
+            "!{}/**/*_test.go",
+            frontseat_plugin::repository::literal(root)
+        )
+    };
+    vec!["**/*.go".to_string(), tests]
 }
 
 /// A module as the go command says a package is of it.
@@ -760,7 +776,17 @@ fn admitting(
 
 #[cfg(test)]
 mod tests {
-    use super::{numbers, read, workspace_says};
+    use super::{excerpted, numbers, read, workspace_says};
+
+    /// What a module's listing is given of the whole repository as far as
+    /// its imports is every Go file but the module's own tests, which
+    /// the go command reads whole for the tests they hold.
+    #[test]
+    fn a_listing_is_given_the_repository_as_far_as_its_imports_but_its_tests() {
+        assert_eq!(excerpted(""), ["**/*.go", "!**/*_test.go"]);
+        assert_eq!(excerpted("cli"), ["**/*.go", "!cli/**/*_test.go"]);
+        assert_eq!(excerpted("a[b]"), ["**/*.go", "!a\\[b\\]/**/*_test.go"]);
+    }
 
     #[test]
     fn what_the_evaluation_printed_is_read_letter_by_letter() {
