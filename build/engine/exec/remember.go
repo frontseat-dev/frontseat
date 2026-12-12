@@ -2,6 +2,8 @@ package exec
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -52,7 +54,8 @@ type Prepared struct {
 // passed. One that failed is asked again, as the grid runs it again.
 // An answer is kept with what its action printed, so one that printed
 // more than a little is not kept with it: where the grid said the digest
-// it holds the standard output by, the answer is kept with that, and
+// it holds the standard output by, and what was printed is what it names,
+// the answer is kept with that, and
 // what was printed is brought again by it when the answer is given
 // again; otherwise the grid is asked for the answer each time, and
 // answers from what it kept. A file brought of the grid (Bring) that is
@@ -580,7 +583,7 @@ func (r *Remembering) Execute(ctx context.Context, action Action) (Result, error
 	if len(result.Stdout)+len(result.Stderr) > printed {
 		// What it printed is kept by its digest alone, where the grid
 		// said one for all of it.
-		if len(result.Stderr) > printed || result.StdoutHeld.Size != int64(len(result.Stdout)) || result.StdoutHeld.Hash == "" {
+		if len(result.Stderr) > printed || !holds(result.StdoutHeld, result.Stdout) {
 			return result, nil
 		}
 		keeping.result.Stdout, keeping.unprinted = nil, true
@@ -643,11 +646,21 @@ func (r *Remembering) again(ctx context.Context, answer remembered) (Result, boo
 		return result, true
 	}
 	stdout, err := r.bring(ctx, Held{Digest: result.StdoutHeld})
-	if err != nil || int64(len(stdout)) != result.StdoutHeld.Size {
+	if err != nil || !holds(result.StdoutHeld, stdout) {
 		return Result{}, false
 	}
 	result.Stdout = stdout
 	return result, true
+}
+
+// holds says whether content is what a digest the grid holds it by
+// names: its SHA-256 and its size.
+func holds(digest Digest, content []byte) bool {
+	if !digest.Valid() || digest.Size != int64(len(content)) {
+		return false
+	}
+	sum := sha256.Sum256(content)
+	return hex.EncodeToString(sum[:]) == digest.Hash
 }
 
 // define keeps the key an action's definition was made ready as, where
