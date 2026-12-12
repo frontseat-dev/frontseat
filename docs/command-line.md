@@ -55,9 +55,16 @@ the tests need and runs none. A release builds as `build` does, with
 the production profile, and runs no test either. Two exceptions: a
 test whose result an action the build keeps reads is run, and can end
 the build `TESTS_FAILED`; and where a tool compiles and runs tests in
-one step (`cargo test`, a Maven project's tests and what `mvn verify`
-runs after them, its jar among it), a build neither compiles those
-tests nor does that work.
+one step (`cargo test`, and Tycho's tests of a bundle in the Maven that
+packages it), a build neither compiles those tests nor does that work.
+A Maven project's tests are compiled, and its package made, by a
+build of the project, with the goals that run tests left out (unless
+Maven is told to skip compiling them; a build pointed at its test, or
+`--only test`, builds that test's compile alone); a test runs what `mvn verify` runs after the compile,
+in one Maven, compiling them again. Cargo's tests are compiled by `test`: plain cargo
+cannot run over a target directory another action left, whose files are
+kept read-only, and cargo-nextest's archive, opted into, is the known
+way to compile them in a build.
 
 ## Building again as files change
 
