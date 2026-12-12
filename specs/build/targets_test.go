@@ -135,6 +135,35 @@ func TestOneKindOfActionOfOneThing(t *testing.T) {
 	spec.Expect(build.actions()).To(Equal([]string{builtWithOf("//platform/gateway"), workspacedOf("//platform/gateway"), "//platform/gateway:go.lint", listedOf("//platform/gateway"), standardOf("platform")}))
 }
 
+// Saying what to build / The lint of a module linted one package at a time is the lint of each package.
+//
+// A module whose graph the grid evaluates is vetted one package at a
+// time, each package's check named as a lint, a slash and the package
+// (lint/<dir>), so that what asks for lint is given every one, whichever
+// way the module is vetted. The control asks for compile, and is given
+// none of them.
+func TestTheLintOfAModuleLintedOnePackageAtATimeIsTheLintOfEachPackage(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	workspace := spec.goWorkspace()
+	workspace.write("app/go.mod", "module example.com/app\n\ngo 1.27\n")
+	workspace.write("app/main.go", "package main\n\nimport \"example.com/app/lib\"\n\nfunc main() { println(lib.Word) }\n")
+	workspace.write("app/lib/lib.go", "// Package lib holds a word.\npackage lib\n\n// Word is a word.\nconst Word = \"word\"\n")
+
+	linted := workspace.build(of("./app"), only("lint"))
+	spec.Expect(linted.outcome()).To(Equal("SUCCESS"), linted.says())
+	spec.Expect(linted.outcomeOf("//app:go.lint/.")).To(Equal("passed"), "%v", linted.actions())
+	spec.Expect(linted.outcomeOf("//app:go.lint/lib")).To(Equal("passed"), "%v", linted.actions())
+	spec.Expect(linted.actions()).NotTo(ContainElement("//app:go.lint"), "the module is linted one package at a time")
+
+	// The control: what compiles keeps no lint.
+	compiled := workspace.build(of("./app"), only("compile"))
+	spec.Expect(compiled.outcome()).To(Equal("SUCCESS"), compiled.says())
+	spec.Expect(compiled.actions()).To(ContainElement("//app:go.compile"))
+	spec.Expect(compiled.actions()).NotTo(ContainElement(HavePrefix("//app:go.lint")))
+}
+
 // Saying what to build / A name nothing has is refused, with the nearest.
 func TestANameNothingHasIsRefusedWithTheNearest(t *testing.T) {
 	t.Parallel()
