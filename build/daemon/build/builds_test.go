@@ -589,9 +589,15 @@ func TestABuildExecutesItsActionsOnTheGridAndTheNextIsAnsweredFromWhatItKept(t *
 	}
 	// Each action that reads the module's source, which no run before
 	// held, is executed; what compiles what the module is built with,
-	// and the standard library each module built alike shares, read none
-	// of it, and may be answered from what an earlier run of any module
-	// built with the same kept: that is what they are for.
+	// the standard library each module built alike shares, and what vet
+	// learns of what the module imports from outside, which reads of the
+	// module its go.mod alone, read none of it, and may be answered from
+	// what an earlier run of any module built with the same kept: that is
+	// what they are for. The module is vetted apart, so beside its four
+	// that read the source and the two compiles of what it is built with
+	// and of the standard library, each optimized and not, are what it is
+	// built with and the standard library compiled for the platform vet
+	// is for, and what vet learns of what it imports.
 	listed, err := client.ListBuildActions(context.Background(), &buildv1.ListBuildActionsRequest{BuildId: first.GetId()})
 	if err != nil {
 		t.Fatal(err)
@@ -600,17 +606,17 @@ func TestABuildExecutesItsActionsOnTheGridAndTheNextIsAnsweredFromWhatItKept(t *
 	for _, action := range listed.GetActions() {
 		if action.GetProvenance() == buildv1.Provenance_PROVENANCE_EXECUTED {
 			executed = append(executed, action.GetLabel())
-		} else if !strings.Contains(action.GetLabel(), ":go.compile-dependencies") && !strings.Contains(action.GetLabel(), ":go.compile/std") {
+		} else if !strings.Contains(action.GetLabel(), ":go.compile-dependencies") && !strings.Contains(action.GetLabel(), ":go.compile/std") && !strings.HasSuffix(action.GetLabel(), ":go.vet-dependencies") {
 			t.Errorf("%s was answered from what the grid kept, though no run before read its source", action.GetLabel())
 		}
 	}
-	if len(listed.GetActions()) != 8 || int(first.GetCost().GetActionsExecuted()) != len(executed) || len(executed) < 4 {
-		t.Errorf("of %d actions, %d were executed (%v), as the cost says %d; want 8, of which every one that reads the source", len(listed.GetActions()), len(executed), executed, first.GetCost().GetActionsExecuted())
+	if len(listed.GetActions()) != 11 || int(first.GetCost().GetActionsExecuted()) != len(executed) || len(executed) < 4 {
+		t.Errorf("of %d actions, %d were executed (%v), as the cost says %d; want 11, of which every one that reads the source", len(listed.GetActions()), len(executed), executed, first.GetCost().GetActionsExecuted())
 	}
 
 	second := wait(t, client, create(t, client).GetId())
-	if second.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS || second.GetCounts().GetPassed() != 8 || second.GetCost().GetActionsExecuted() != 0 {
-		t.Errorf("the second build ended %s with %d passed and %d executed; want all 8 answered from the grid's cache", second.GetExitCode(), second.GetCounts().GetPassed(), second.GetCost().GetActionsExecuted())
+	if second.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS || second.GetCounts().GetPassed() != 11 || second.GetCost().GetActionsExecuted() != 0 {
+		t.Errorf("the second build ended %s with %d passed and %d executed; want all 11 answered from the grid's cache", second.GetExitCode(), second.GetCounts().GetPassed(), second.GetCost().GetActionsExecuted())
 	}
 	t.Logf("first build %s, second %s", first.GetCost().GetWallTime().AsDuration().Round(time.Millisecond), second.GetCost().GetWallTime().AsDuration().Round(time.Millisecond))
 }
