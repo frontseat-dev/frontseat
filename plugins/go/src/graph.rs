@@ -65,7 +65,8 @@ pub(super) const ASKED: &str = concat!(
     r#"{{if eq .Name "main"}}B{{.DefaultGODEBUG}}{{"\x00"}}{{end}}{{end}}"#,
 );
 
-/// What runs the listing (`ASKED`), after saying first what the go
+/// What runs the listing (`ASKED`), given first where the go command's
+/// build cache is (`EVALUATED`, beneath the module), after saying first what the go
 /// command is told that the actions built apart would not repeat, each
 /// a letter and the value, ended by a NUL: F each of `TOLD`, as `go env`
 /// says it, in its order; and Y each Go file beneath the module that
@@ -75,6 +76,7 @@ pub(super) const ASKED: &str = concat!(
 /// image holds; no line is a pipe.
 const LISTED: &str = concat!(
     "set -e\n",
+    "GOCACHE=$1; export GOCACHE; shift\n",
     "go env GOFLAGS GOAMD64 GOARM64 GOEXPERIMENT GOFIPS140 GOVERSION > \"$HOME/told\"\n",
     "while IFS= read -r told; do printf 'F%s\\0' \"$told\"; done < \"$HOME/told\"\n",
     "find . -name '*.go' -type f -exec grep -lF '//go:debug' {} + > \"$HOME/debugged\" || [ $? -eq 1 ]\n",
@@ -121,7 +123,9 @@ pub(super) fn of_the_worker() -> String {
 
 /// The workspace the go command finds for a module where its repository
 /// is: the nearest go.work above the module, within the repository, as
-/// a path from the repository's root; none where there is none.
+/// a path from the repository's root; none where there is none. Each is
+/// read by name, so that one that cannot be read (a link that leaves the
+/// repository, a directory) refuses, as the go command would not take it.
 pub(super) fn workspace_of(repo: &Repository, root: &str) -> Result<Option<String>, Error> {
     let mut at = root.to_string();
     loop {
@@ -167,9 +171,13 @@ pub(super) fn evaluate(
         Some(work) => join(at, work),
         None => "off".to_string(),
     };
+    // The build cache, beneath the module, is said to the shell and not
+    // in the environment, which is then every module's alike: what the
+    // tools' environment is asked by (`exec/tools`) is the same for each.
+    let cache = join(&module, EVALUATED);
     let arguments = crate::listed::of_every_package(
         &[
-            "sh", "-c", LISTED, "graph", "go", "list", "-e", "-deps", "-test", ASKED,
+            "sh", "-c", LISTED, "graph", &cache, "go", "list", "-e", "-deps", "-test", ASKED,
         ],
         tags,
     );
@@ -184,10 +192,7 @@ pub(super) fn evaluate(
             of_the_worker()
         }
     };
-    let command = command
-        .env("GOWORK", work)
-        .env("GODEBUG", "goindex=0")
-        .env("GOCACHE", join(&module, EVALUATED));
+    let command = command.env("GOWORK", work).env("GODEBUG", "goindex=0");
     // Plan is handed, of the build cache, only the test mains the go
     // command made (`*-d`): the rest says when it was written, and would
     // make every Plan of the module another.
@@ -515,18 +520,16 @@ pub(super) fn admit_of(
     Ok(admitting(repo, root, module, graph))
 }
 
-fn admitting(
-    repo: &Repository,
-    root: &str,
-    module: &Module,
-    graph: Graph,
-) -> Result<Admitted, Fallback> {
-    let manifest = join(root, "go.mod");
+/// What of the repository keeps a module from being admitted, whatever
+/// its graph says: a workspace that says otherwise than the repository
+/// pins, what is vendored, and a profile its programs are built with.
+fn repository_admits(repo: &Repository, root: &str, manifest: &str) -> Result<(), Fallback> {
     // What the repository's workspace says, which its listing was made
     // under, is what the workspace arranged for the module's actions says.
-    let pinned = repo.pinned("go", &manifest).ok().map(str::to_string);
-    if let Ok(Some(work)) = workspace_of(repo, root) {
-        let raw = repo.text(&work).ok().flatten().unwrap_or_default();
+    let pinned = repo.pinned("go", manifest).ok().map(str::to_string);
+    let work = workspace_of(repo, root).ok().flatten();
+    if let Some(work) = &work {
+        let raw = repo.text(work).ok().flatten().unwrap_or_default();
         let (go, otherwise) = workspace_says(&raw);
         if otherwise {
             return Err(Fallback::of(
@@ -541,20 +544,35 @@ fn admitting(
             ));
         }
     }
-    let vendored = join(root, "vendor/modules.txt");
-    if repo.read(&vendored).ok().flatten().is_some() {
-        return Err(Fallback::of("vendor", vendored));
-    }
-    // A workspace vendors beside its go.work, which the listing reads.
-    if let Ok(Some(work)) = workspace_of(repo, root) {
-        let beside = match work.rsplit_once('/') {
+    // What the module vendors, and a workspace vendors beside its go.work,
+    // which the listing reads.
+    let mut vendored = vec![join(root, "vendor/modules.txt")];
+    if let Some(work) = &work {
+        vendored.push(match work.rsplit_once('/') {
             Some((at, _)) => join(at, "vendor/modules.txt"),
             None => "vendor/modules.txt".to_string(),
-        };
-        if repo.read(&beside).ok().flatten().is_some() {
-            return Err(Fallback::of("vendor", beside));
+        });
+    }
+    for file in vendored {
+        if repo.read(&file).ok().flatten().is_some() {
+            return Err(Fallback::of("vendor", file));
         }
     }
+    if let Ok(found) = repo.glob(root, &["**/default.pgo"]) {
+        if let Some(first) = found.first() {
+            return Err(Fallback::of("profile", first.clone()));
+        }
+    }
+    Ok(())
+}
+
+fn admitting(
+    repo: &Repository,
+    root: &str,
+    module: &Module,
+    graph: Graph,
+) -> Result<Admitted, Fallback> {
+    let manifest = join(root, "go.mod");
     // What the go command is told otherwise than the actions built apart
     // would be, which it lists as nothing.
     let mut told = graph.told.iter();
@@ -575,11 +593,6 @@ fn admitting(
     }
     if let Some(file) = graph.debugged.first() {
         return Err(Fallback::of("godebug", file.clone()));
-    }
-    if let Ok(found) = repo.glob(root, &["**/default.pgo"]) {
-        if let Some(first) = found.first() {
-            return Err(Fallback::of("profile", first.clone()));
-        }
     }
     if let Some((replaced, _, _)) = module.replacements.first() {
         return Err(Fallback::of(
@@ -681,6 +694,9 @@ fn admitting(
     let Some(go_version) = go_version else {
         return Err(Fallback::of("no-package", module.path.clone()));
     };
+    // What the repository holds beside what the graph says, read only of
+    // a module the graph would admit.
+    repository_admits(repo, root, &manifest)?;
     // Each file of the module's packages, and each its build leaves out,
     // which vet is told, is the checkout's: what is generated is given to
     // what reads it by an input set that accepts it alone, which what is
