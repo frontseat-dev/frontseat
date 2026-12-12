@@ -285,3 +285,30 @@ func TestAMavenModuleCompilesSourceGeneratedByItsReactorParent(t *testing.T) {
 	built := workspace.build(of("//app:maven.compile")).succeeded()
 	spec.Expect(built.needsOf(mavenLibCompile)).To(ContainElement("//:maven.compile"))
 }
+
+// Maven projects / A project's tests are compiled, and its package made, by a build, and run by a test alone.
+// A build compiles a project's tests and makes its package, with the
+// goals that run tests left out, so a test that does not compile fails it,
+// and runs no test; a test runs them, and what `mvn verify` runs after
+// the compile, in one Maven. The control:
+// the test mended, the build passes having run no test, and a test runs
+// it.
+func TestAMavenProjectsTestsAreCompiledByABuildAndRunByATest(t *testing.T) {
+	spec := newScenario(t)
+	workspace := spec.mavenWorkspace("maven")
+	const packaged = "//lib:maven.compile/package"
+	source := "lib/src/test/java/com/example/lib/GreetingTest.java"
+	good := workspace.file(source)
+
+	broken := workspace.write(source, strings.Replace(good, "Greeting.of(\"lib\")", "Greeting.unknown(\"lib\")", 1)).build()
+	spec.Expect(broken.outcome()).To(Equal("BUILD_FAILURE"), broken.diagnostics())
+	spec.Expect(broken.failed()).To(ContainElement(packaged))
+	spec.Expect(broken.actions()).NotTo(ContainElement(mavenLibTest))
+
+	workspace.write(source, good)
+	built := workspace.build().succeeded()
+	spec.Expect(built.outcomeOf(packaged)).To(Equal("passed"))
+	spec.Expect(built.actions()).NotTo(Or(ContainElement(mavenLibTest), ContainElement(mavenAppTest)))
+	tested := workspace.tested(mavenLibTest).succeeded()
+	spec.Expect(tested.printed(mavenLibTest)).To(ContainSubstring("Tests run: 1, Failures: 0"))
+}

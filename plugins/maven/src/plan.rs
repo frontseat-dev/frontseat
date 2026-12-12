@@ -501,8 +501,7 @@ pub(crate) fn plan(
             outputs.insert(Stage::Package, actions::PACKAGED);
         }
     }
-    // Its tests and all `mvn verify` runs after them, in one Maven: what a
-    // check of verify reads of a test's run is there. A project is tested
+    // What `mvn verify` runs after the compile. A project is tested
     // where a runner runs that no switch skips as Maven is configured, and
     // the run says whether it ran a test: whatever gives a runner its test
     // classes is Maven's to know as it runs. Where no runner runs, no test
@@ -522,45 +521,94 @@ pub(crate) fn plan(
                 && runs_tests(e)
                 && e.skip != Some(true)
         });
-    let verified = if osgi {
-        vec!["verify".into()]
-    } else {
-        invocations(&tail, true)
+    let target = format!("{}/", build.trim_end_matches('/'));
+    let left = || {
+        if own.packaging == "pom" {
+            Output::optional(&target)
+        } else {
+            Output::required(&target)
+        }
     };
-    if !verified.is_empty() {
-        let stages: &[&str] = if osgi {
-            &["validate", "compile", "test", "package", "verify"]
-        } else {
-            &tail
-        };
-        let verification = task(verified, stages);
-        let mut action = if runs {
-            actions::test(&verification, root)
-        } else {
-            actions::verify(&verification, build)
-        };
-        if tasks.contains_key("package") || needed_verified {
-            let target = format!("{}/", build.trim_end_matches('/'));
-            action.outputs.retain(|o| o.path != target);
-            let output = if own.packaging == "pom" {
-                Output::optional(&target)
-            } else {
-                Output::required(&target)
-            };
-            action = action.output(output);
-            let producer = if runs {
-                frontseat_plugin::kinds::TEST
-            } else {
-                actions::VERIFIED
-            };
+    let leaves = tasks.contains_key("package") || needed_verified;
+    if osgi {
+        // One Maven, its tests among it: what Tycho's tests resolve is
+        // made in the session that runs them, so a build runs none of
+        // what `mvn verify` runs here.
+        let stages = ["validate", "compile", "test", "package", "verify"];
+        let mut action = actions::test(&task(vec!["verify".into()], &stages), root);
+        action
+            .inputs
+            .retain(|i| *i != Input::output(frontseat_plugin::kinds::COMPILE));
+        if leaves {
+            action = action.output(left());
             if needed_verified {
-                outputs.insert(Stage::Verify, producer);
+                outputs.insert(Stage::Verify, frontseat_plugin::kinds::TEST);
             }
             if !has_compile && needed_packaged {
-                outputs.insert(Stage::Package, producer);
+                outputs.insert(Stage::Package, frontseat_plugin::kinds::TEST);
             }
         }
-        if !has_compile || osgi {
+        actions.push(action);
+    } else if !runs {
+        // No test runs: all `mvn verify` runs after the compile, in one
+        // Maven, which a build runs.
+        let verified = invocations(&tail, true);
+        if !verified.is_empty() {
+            let mut action = actions::verify(&task(verified, &tail), build);
+            if leaves {
+                action.outputs.retain(|o| o.path != target);
+                action = action.output(left());
+                if needed_verified {
+                    outputs.insert(Stage::Verify, actions::VERIFIED);
+                }
+                if !has_compile && needed_packaged {
+                    outputs.insert(Stage::Package, actions::VERIFIED);
+                }
+            }
+            if !has_compile {
+                action
+                    .inputs
+                    .retain(|i| *i != Input::output(frontseat_plugin::kinds::COMPILE));
+            }
+            actions.push(action);
+        }
+    } else {
+        // A build compiles its tests and packages, with the goals that run
+        // tests left out, which is no test, and is read by no test: a
+        // test runs all `mvn verify` runs after the compile, its tests
+        // among it, in one Maven, as it would run alone, so that what a
+        // goal reads of a test's run, wherever it is bound, and an
+        // integration test's setup and teardown, are there.
+        let built = [TESTS, AFTER_TESTS[0]];
+        if outputs.get(&Stage::Package) != Some(&actions::PACKAGED) {
+            let skipping = invocations(&built, false);
+            if !skipping.is_empty() {
+                let mut action = actions::package(&task(skipping, &built), build);
+                if !has_compile {
+                    action
+                        .inputs
+                        .retain(|i| *i != Input::output(frontseat_plugin::kinds::COMPILE));
+                }
+                action.outputs.retain(|o| o.path != target);
+                action = action.output(left());
+                if needed_packaged {
+                    outputs.insert(Stage::Package, actions::PACKAGED);
+                }
+                actions.push(action);
+            }
+        }
+        let mut action = actions::test(&task(invocations(&tail, true), &tail), root);
+        if leaves {
+            action.outputs.retain(|o| o.path != target);
+            action = action.output(left());
+            if needed_verified {
+                outputs.insert(Stage::Verify, frontseat_plugin::kinds::TEST);
+            }
+            if needed_packaged && !outputs.contains_key(&Stage::Package) {
+                outputs.insert(Stage::Package, frontseat_plugin::kinds::TEST);
+            }
+        }
+        if !has_compile {
             action
                 .inputs
                 .retain(|i| *i != Input::output(frontseat_plugin::kinds::COMPILE));
