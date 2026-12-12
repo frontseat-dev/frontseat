@@ -158,11 +158,13 @@ func TestAWorkspaceClonesARepositoryAndBuildsIt(t *testing.T) {
 		t.Errorf("a build asked of the workspace through its control plane: %v, want %v", err, frontseat.ErrBuiltInside)
 	}
 	ended, labels := buildIn(t, made)
-	// Its lint, format and compile, what lists what it is built with
-	// and what compiles that, as its compile has it and as its lint does,
-	// and the standard library compiled as each has it.
-	if ended.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS || ended.GetCounts().GetPassed() != 8 {
-		t.Errorf("the build ended %s with %d actions passed (%s), want SUCCESS and 8", ended.GetExitCode(), ended.GetCounts().GetPassed(), labels)
+	// Its format and compile, the lint of its one package, what lists
+	// what it is built with and what compiles that, as its compile has
+	// it and as its lint does, for the platform vet is for, and what vet
+	// learns of what the module imports; and the standard library
+	// compiled as each has it.
+	if ended.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS || ended.GetCounts().GetPassed() != 11 {
+		t.Errorf("the build ended %s with %d actions passed (%s), want SUCCESS and 11", ended.GetExitCode(), ended.GetCounts().GetPassed(), labels)
 	}
 }
 
@@ -363,14 +365,16 @@ func TestAWorkspaceOpenedByEntityClonesWhatItsBackstageSays(t *testing.T) {
 		},
 		Dial: made.Forward,
 	})
-	// The lint, format and compile of each module, and for each what
-	// lists what it is built with and what compiles that, as its
-	// compile has it and as its lint does; and for gateway, what
-	// compiles what it is built with of greet, in the workspace, both
-	// ways; and the standard library compiled as each has it, once for
-	// each repository.
-	if ended.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS || ended.GetCounts().GetPassed() != 18 {
-		t.Errorf("the build ended %s with %d actions passed, want SUCCESS and 18", ended.GetExitCode(), ended.GetCounts().GetPassed())
+	// The format and compile of each module, and for each what lists
+	// what it is built with and what compiles that, as its compile has
+	// it and as its lint does; for gateway, its lint and what compiles
+	// what it is built with of greet, in the workspace, both ways; for
+	// greet, whose one package is linted apart (lint/.), what it is built
+	// with compiled for the platform vet is for; and the standard library
+	// compiled as each has it, once for each repository, and for that
+	// platform in greet's.
+	if ended.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS || ended.GetCounts().GetPassed() != 20 {
+		t.Errorf("the build ended %s with %d actions passed (%s), want SUCCESS and 20", ended.GetExitCode(), ended.GetCounts().GetPassed(), labels)
 	}
 	if !strings.Contains(labels, "//platform/gateway:go.compile") || !strings.Contains(labels, "//services/greet:go.compile") {
 		t.Errorf("the build ran %s, want the entities' modules, one in each repository", labels)

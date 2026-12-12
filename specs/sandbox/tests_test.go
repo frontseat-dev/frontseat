@@ -68,9 +68,11 @@ func TestItRunsInItsPackagesDirectory(t *testing.T) {
 	build := spec.inASandboxOfItsOwn(spec.cloning(checkout)).build()
 
 	spec.Expect(build.outcome()).To(Equal("SUCCESS"))
-	// Its lint, format and compile, the program of its one tested
-	// package, that package's test, what lists what it is built with
-	// and what compiles that, as its compile has it and as its lint and
-	// its tests do, and the standard library compiled as each has it.
-	spec.Expect(build.passed()).To(Equal(10))
+	// Its format and compile, the lint of each of its two packages,
+	// which are linted apart, the program of its one tested package,
+	// that package's test, what lists what it is built with and what
+	// compiles that, as its compile has it and as its tests do, and for
+	// the platform vet is for, what vet learns of what the module imports,
+	// and the standard library compiled as each has it.
+	spec.Expect(build.passed()).To(Equal(14), "%v", build.actions())
 }

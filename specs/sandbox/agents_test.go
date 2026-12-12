@@ -73,9 +73,10 @@ func TestWhoeverSentTheAgentReadsWhatTheBuildDid(t *testing.T) {
 
 	build := spec.theWorkspace().build()
 
-	// Its module has no tests: a lint, a format and a compile, what
-	// lists what it is built with and what compiles that, as its
-	// compile has it and as its lint does, and the standard library
+	// Its module has no tests: the lint of its one package, a format and
+	// a compile, what lists what it is built with and what compiles
+	// that, as its compile has it and for the platform vet is for, what
+	// vet learns of what the module imports, and the standard library
 	// compiled as each has it.
-	spec.Expect(build.passed()).To(Equal(8))
+	spec.Expect(build.passed()).To(Equal(11), "%v", build.actions())
 }

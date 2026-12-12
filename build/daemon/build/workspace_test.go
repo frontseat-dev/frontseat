@@ -80,10 +80,11 @@ func TestADirectoryOfEntitiesInSeveralRepositoriesBuildsOnTheGrid(t *testing.T) 
 	// The twenty it runs: eight of gateway, which compiles what it is
 	// built with of greet besides, and the standard library's two
 	// compiles of its repository; and of greet, whose graph the grid
-	// evaluates, so that it is vetted apart (vet/. in lint's place), the
-	// six it is planned without the grid and what it is built with
-	// compiled for the platform vet is for, and the standard library's
-	// three compiles of its repository, that platform's among them.
+	// evaluates, so that it is linted one package at a time (lint/. in
+	// lint's place), the six it is planned without the grid and what it
+	// is built with compiled for the platform vet is for, and the
+	// standard library's three compiles of its repository, that
+	// platform's among them.
 	if ended.GetExitCode() != buildv1.ExitCode_EXIT_CODE_SUCCESS || ended.GetCounts().GetPassed() != 20 {
 		actions, _ := c.builds.ListBuildActions(context.Background(), &buildv1.ListBuildActionsRequest{BuildId: ended.GetId()})
 		t.Fatalf("the run ended %s (%s) with %d passed, want SUCCESS and 20: %v", ended.GetExitCode(), ended.GetFailure(), ended.GetCounts().GetPassed(), actions.GetActions())

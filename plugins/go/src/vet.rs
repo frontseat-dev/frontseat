@@ -5,15 +5,15 @@
 //! (`vet-dependencies`), and each package of the module is then compiled
 //! for what imports it to read (`compile/<dir>`), vet learns what it
 //! says of itself (`vet-facts/<dir>`) and vet checks it
-//! (`vet/<dir>`), each told the configuration the go command writes for
+//! (`lint/<dir>`), each told the configuration the go command writes for
 //! vet ([`config`], `src/cmd/go/internal/work/exec.go`, `buildVetConfig`).
 //! An edit to one package runs those of it, and of what imports it, and
 //! nothing of the rest.
 //!
 //! The go command vets a package that has tests of its own with them
 //! (`p [p.test]`), and its external tests as a package of their own
-//! (`p_test`), so each is checked so: `vet/<dir>`, and
-//! `vet/<dir>@xtest`; what the external tests import of the package is
+//! (`p_test`), so each is checked so: `lint/<dir>`, and
+//! `lint/<dir>@xtest`; what the external tests import of the package is
 //! that package with its tests, compiled and learnt apart
 //! (`compile/<dir>@test`, `vet-facts/<dir>@test`).
 
@@ -554,8 +554,9 @@ impl Planned {
 
 /// What learns vet's facts of a package of the module.
 const VET_FACTS: &str = "vet-facts";
-/// What checks a package of the module.
-pub(super) const VET: &str = "vet";
+/// What checks a package of the module: a lint, named as one is, so
+/// that what asks for the module's lint (`--only lint`) is given it.
+pub(super) const VET: &str = kinds::LINT;
 
 /// A go command's tool, for the platform vet is for.
 fn tool(arguments: Vec<String>) -> Command {

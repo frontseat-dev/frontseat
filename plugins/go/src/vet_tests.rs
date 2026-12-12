@@ -358,9 +358,9 @@ fn what_vet_finds_of_each_package_apart_is_what_go_vet_finds_of_the_module() {
             "compile/lib@test",
             "vet-facts/lib",
             "vet-facts/lib@test",
-            "vet/.",
-            "vet/lib",
-            "vet/lib@xtest",
+            "lint/.",
+            "lint/lib",
+            "lint/lib@xtest",
             "compile",
             "compile-tests",
         ] {
