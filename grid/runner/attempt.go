@@ -39,6 +39,12 @@ type attempt struct {
 	description        *runnerv1.RunnerSandbox
 	created            int
 	creating           *httpserver.Requests
+	// turns are the runner's turns of asking its gateway (runner.ask)
+	// this attempt holds for a sandbox whose making may still be under
+	// way: one it asked for and gave up on, or whose answer it lost. Its
+	// cleanup removes that one in the turn, which stops its making, and
+	// gives the turn back once it is removed or its making has ended.
+	turns int64
 }
 
 func (r *runner) run(ctx context.Context, request []byte) ([]byte, error) {
@@ -88,11 +94,8 @@ func (r *runner) run(ctx context.Context, request []byte) ([]byte, error) {
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 	for i, spec := range specs {
-		sb, err := a.create(ctx, spec)
+		sb, err := a.running(ctx, spec)
 		if err != nil {
-			return nil, err
-		}
-		if err := r.running(ctx, sb); err != nil {
 			return nil, err
 		}
 		name := "test"
@@ -157,6 +160,45 @@ func (a *attempt) cleanUp(ctx context.Context, weight int64) {
 	}
 }
 
+// madeAlready is whether the sandbox service's making of a sandbox has
+// ended, however it did, or the service holds it no more.
+func (r *runner) madeAlready(ctx context.Context, id string) bool {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Millisecond)
+	defer cancel()
+	err := r.made(ctx, id)
+	return err == nil || connect.CodeOf(err) == connect.CodeNotFound
+}
+
+// giveTurnsBack gives back the turns the attempt holds.
+func (a *attempt) giveTurnsBack() {
+	if a.turns > 0 {
+		a.r.asking.Release(a.turns)
+		a.turns = 0
+	}
+}
+
+// running asks for a sandbox in the runner's turn, which it holds until
+// the sandbox runs, and waits for it to run. One that did not come to
+// run keeps its turn, for the attempt's cleanup to remove it in.
+func (a *attempt) running(ctx context.Context, spec *sandboxv1.SandboxSpec) (string, error) {
+	done, err := a.r.ask(ctx)
+	if err != nil {
+		return "", err
+	}
+	sb, err := a.create(ctx, spec)
+	if err == nil {
+		err = a.r.running(ctx, sb)
+	}
+	if err != nil {
+		// Its making may go on, apart from whoever asked: the turn is
+		// the cleanup's, which ends it.
+		a.turns++
+		return "", err
+	}
+	done()
+	return sb, nil
+}
+
 func (a *attempt) create(ctx context.Context, spec *sandboxv1.SandboxSpec) (string, error) {
 	if a.creating == nil {
 		return "", fmt.Errorf("creation attempt is not registered")
@@ -198,12 +240,31 @@ func (a *attempt) remove(ctx context.Context) bool {
 		slices.SortFunc(sandboxes, func(x, y *sandboxv1.Sandbox) int {
 			return strings.Compare(y.GetSpec().GetLabels()["dev.frontseat.runner-order"], x.GetSpec().GetLabels()["dev.frontseat.runner-order"])
 		})
+		if len(sandboxes) == 0 {
+			// Nothing it asked for was made, nor is being made.
+			a.giveTurnsBack()
+		}
 		removed := true
 		for _, sb := range sandboxes {
 			if sb.GetSpec().GetLabels()[attemptLabel] != a.id {
 				return false
 			}
-			if _, err := a.r.sandboxes.DeleteSandbox(ctx, &sandboxv1.DeleteSandboxRequest{SandboxId: sb.Id}); err != nil && connect.CodeOf(err) != connect.CodeNotFound {
+			var err error
+			if a.turns > 0 {
+				// The newest first, whose making may be under way, in the
+				// turn it holds: removing it stops its making. The turn is
+				// given back once it is removed, or its making has ended
+				// all the same; the rest are removed in turns of their own.
+				// One asked for again would wait on itself where the runner
+				// has no more.
+				err = a.r.removeNow(ctx, sb.Id)
+				if err == nil || connect.CodeOf(err) == connect.CodeNotFound || a.r.madeAlready(ctx, sb.Id) {
+					a.giveTurnsBack()
+				}
+			} else {
+				err = a.r.remove(ctx, sb.Id)
+			}
+			if err != nil && connect.CodeOf(err) != connect.CodeNotFound {
 				log.Printf("frontseat-runner: removing %s: %v", sb.Id, err)
 				removed = false
 				break
