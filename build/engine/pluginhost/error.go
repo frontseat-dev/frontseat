@@ -47,6 +47,7 @@ var notServed = map[string]string{
 	"Report":    "REPORT_NOT_SERVED",
 	"Reconcile": "RECONCILE_NOT_SERVED",
 	"Service":   "SERVICE_NOT_SERVED",
+	"Excerpt":   "EXCERPT_NOT_SERVED",
 	"Branch":    "BRANCHING_STRATEGY_NOT_SERVED",
 	"Version":   "VERSIONING_STRATEGY_NOT_SERVED",
 }

@@ -92,7 +92,7 @@ const UNOPTIMIZED: &str = "-gcflags=all=-N -l";
 /// are asked by.
 pub(super) const COMPILE: &str = kinds::COMPILE;
 const LINT: &str = kinds::LINT;
-use crate::inputs::{BUILT, FORMATTED, TESTED};
+use crate::inputs::{BUILT, FORMATTED, IMPORTED, TESTED};
 const FORMAT: &str = kinds::FORMAT;
 /// What builds the test programs of a module's packages: a compile, of
 /// the tests, the first of them by this name and each other a piece of
@@ -1001,7 +1001,9 @@ pub(super) fn actions(
             &["go", "list", "-e", "-deps", "-test", BUILT_WITH_ASKED],
             tags,
         ));
-        let mut list = action(LIST_DEPENDENCIES, listing, TESTED, &[embeds, test_embeds])
+        // Given its Go files as far as their imports, as the go command
+        // reads them where it lists (`crate::inputs::IMPORTED`).
+        let mut list = action(LIST_DEPENDENCIES, listing, IMPORTED, &[embeds, test_embeds])
             .output(Output::required(BUILT_WITH))
             .output(Output::required(BUILT_IN_WORKSPACE));
         // One order of what is listed, whatever the worker's is.
@@ -1779,7 +1781,7 @@ mod tests {
                 super::COMPILE_DEPENDENCIES_UNOPTIMIZED
             ]
         );
-        assert!(apart[0].inputs.contains(&Input::set(super::TESTED)));
+        assert!(apart[0].inputs.contains(&Input::set(super::IMPORTED)));
         assert!(apart[0]
             .inputs
             .contains(&Input::dependencies(".frontseat/go/{name}")));

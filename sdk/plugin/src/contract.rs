@@ -732,6 +732,20 @@ pub trait Plugin {
     fn service(&self, name: &str, _written: &crate::Service) -> Result<crate::Service, Error> {
         Err(no_service(name))
     }
+
+    /// Says what of a file its tool reads, for an action given the file
+    /// as its excerpt ([`crate::InputSet::excerpted`],
+    /// [`crate::Input::whole_repository_excerpted`]): the bytes the tool
+    /// reads, the whole file where it reads all of it. It is told the
+    /// file's path, relative to the repository, and its content, and reads
+    /// nothing else: the host keeps an excerpt by the path and the
+    /// content's digest. That the tool reads no more is the plugin's to
+    /// hold, as the action is given the excerpt in place of the file. A
+    /// plugin that declares no excerpt leaves this.
+    fn excerpt(&self, _path: &str, _content: &[u8]) -> Result<Vec<u8>, Error> {
+        Err(Error::not_served("excerpt", "this plugin excerpts no file")
+            .help("Only a plugin whose actions are given files as excerpts says what of a file its tool reads."))
+    }
 }
 
 /// What a plugin that starts no service answers when it is asked for one.

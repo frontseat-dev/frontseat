@@ -21,5 +21,6 @@ pub(super) fn input_sets(repo: &Repository, root: &str) -> Result<Vec<InputSet>,
         name: "package".into(),
         inputs: package.into_iter().map(Input::source).collect(),
         accepts_generated: true,
+        excerpted: Vec::new(),
     }])
 }

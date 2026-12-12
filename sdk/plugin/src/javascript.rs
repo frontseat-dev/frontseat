@@ -499,6 +499,7 @@ pub fn source() -> crate::InputSet {
             .map(crate::Input::source)
             .to_vec(),
         accepts_generated: true,
+        excerpted: Vec::new(),
     }
 }
 

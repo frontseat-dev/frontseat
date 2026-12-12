@@ -109,7 +109,7 @@ func TestAnActionOfARepositoryIsOneActionWhereverTheRepositoryIs(t *testing.T) {
 		}
 		action := greetTest(at.name)
 		action.Declared.Tools = []string{"go"}
-		staged, err := Of(t.Context(), snapshot, action, &tools.Provisioner{Executor: grid, Platform: installed().Platform}, nil, left)
+		staged, err := Of(t.Context(), snapshot, nil, action, &tools.Provisioner{Executor: grid, Platform: installed().Platform}, nil, left)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -163,7 +163,7 @@ func TestWhatAnActionIsHandedOfAnotherRepositoryIsOneActionWhereverEitherIs(t *t
 			Declared:    &pluginv1.Action{Name: "build", Command: &pluginv1.Command{Arguments: []string{"go", "build", "./..."}}, Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}}},
 		}
 		left := map[string]exec.Held{Place(c.lib, "greet", "made"): held(c.left)}
-		staged, err := Of(t.Context(), snapshot, action, installed(), nil, left)
+		staged, err := Of(t.Context(), snapshot, nil, action, installed(), nil, left)
 		if err != nil {
 			t.Fatalf("%s: %v", where, err)
 		}
@@ -232,7 +232,7 @@ func TestTwoPlacesOfTheWorkspaceAtOnePlaceOfTheRootAreRefused(t *testing.T) {
 		{"lib/main/made", ""},
 	} {
 		left := map[string]exec.Held{"app/main/made": held("own"), c.other: held("other")}
-		staged, err := Of(t.Context(), snapshot, action, installed(), nil, left)
+		staged, err := Of(t.Context(), snapshot, nil, action, installed(), nil, left)
 		switch {
 		case c.refused != "" && (err == nil || !strings.Contains(err.Error(), c.refused)):
 			t.Errorf("handed %s beside app/main/made: %v, want it refused saying %s", c.other, err, c.refused)

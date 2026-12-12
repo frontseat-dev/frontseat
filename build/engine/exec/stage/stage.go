@@ -47,8 +47,8 @@ import (
 // ends it 0 and says so at confine.IdleMark, asked of the grid as one more
 // output, so that the grid keeps what it left as it keeps a run that
 // passed (Ended).
-func Of(ctx context.Context, snapshot *source.Snapshot, action plan.Action, provisioner *tools.Provisioner, downloads download.Fetcher, left map[string]exec.Held) (staged exec.Action, err error) {
-	staged, err = of(ctx, snapshot, action, provisioner, downloads, left, false, nil)
+func Of(ctx context.Context, snapshot *source.Snapshot, excerpts plan.Excerpter, action plan.Action, provisioner *tools.Provisioner, downloads download.Fetcher, left map[string]exec.Held) (staged exec.Action, err error) {
+	staged, err = of(ctx, snapshot, excerpts, action, provisioner, downloads, left, false, nil)
 	sources := pluginhost.ResultSources(action.Declared)
 	if err != nil || len(sources) == 0 {
 		return staged, err
@@ -153,8 +153,8 @@ func idleAsked(action plan.Action) string {
 
 // Program prepares a service's complete input root and pinned tool environment,
 // without executing the program. Bindings are set only inside confinement.
-func Program(ctx context.Context, snapshot *source.Snapshot, action plan.Action, provisioner *tools.Provisioner, downloads download.Fetcher, left map[string]exec.Held, bindings map[string]string) (exec.Action, error) {
-	staged, err := of(ctx, snapshot, action, provisioner, downloads, left, true, bindings)
+func Program(ctx context.Context, snapshot *source.Snapshot, excerpts plan.Excerpter, action plan.Action, provisioner *tools.Provisioner, downloads download.Fetcher, left map[string]exec.Held, bindings map[string]string) (exec.Action, error) {
+	staged, err := of(ctx, snapshot, excerpts, action, provisioner, downloads, left, true, bindings)
 	if err != nil {
 		return exec.Action{}, err
 	}
@@ -162,7 +162,7 @@ func Program(ctx context.Context, snapshot *source.Snapshot, action plan.Action,
 	return staged, err
 }
 
-func of(ctx context.Context, snapshot *source.Snapshot, action plan.Action, provisioner *tools.Provisioner, downloads download.Fetcher, left map[string]exec.Held, program bool, exported map[string]string) (staged exec.Action, err error) {
+func of(ctx context.Context, snapshot *source.Snapshot, excerpts plan.Excerpter, action plan.Action, provisioner *tools.Provisioner, downloads download.Fetcher, left map[string]exec.Held, program bool, exported map[string]string) (staged exec.Action, err error) {
 	ctx, span := telemetry.Start(ctx, "stage")
 	defer func() {
 		span.SetAttributes(attribute.Int("inputs", len(staged.Inputs)))
@@ -230,6 +230,9 @@ func of(ctx context.Context, snapshot *source.Snapshot, action plan.Action, prov
 	// What the action is given of its own repository, once it is handed
 	// some where it is: each file once.
 	var given map[string]bool
+	// What it is handed of its own repository where it is, which is
+	// given whole whatever else gives it.
+	var whole map[string]bool
 	for _, handed := range action.Handed {
 		if len(handed.Patterns) == 0 {
 			continue
@@ -252,9 +255,12 @@ func of(ctx context.Context, snapshot *source.Snapshot, action plan.Action, prov
 				}
 			}
 			for _, file := range files {
-				if at := path.Join(own, file); action.AcceptsSnapshot(handed.Repository, file) && !given[at] {
-					given[at] = true
-					inputs = append(inputs, at)
+				if at := path.Join(own, file); action.AcceptsSnapshot(handed.Repository, file) {
+					whole = put(whole, at, true)
+					if !given[at] {
+						given[at] = true
+						inputs = append(inputs, at)
+					}
 				}
 			}
 			continue
@@ -283,7 +289,12 @@ func of(ctx context.Context, snapshot *source.Snapshot, action plan.Action, prov
 			Files: within,
 		})
 	}
-	var written map[string]exec.Written
+	// What it is given of a file as its excerpt is written in the
+	// file's place, as its plugin says its tool reads it (Excerpt).
+	inputs, written, err := excerpted(ctx, snapshot, excerpts, action, folder, inputs, whole)
+	if err != nil {
+		return exec.Action{}, err
+	}
 	for _, file := range action.Arranged {
 		// Above the project, a file is written for the workspace, and
 		// never in place of a workspace file the action reads: nothing

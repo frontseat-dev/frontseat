@@ -169,6 +169,24 @@ service PluginService {
   // host keeps it.
   rpc Service(ServiceRequest) returns (ServiceResponse);
 
+  // Excerpt says what of each file its tool reads, for an action given
+  // the file as an excerpt (InputSet.excerpted, WholeRepository.excerpted):
+  // the bytes of it that tool reads, as the go command reads a Go file
+  // only up to the end of its imports where it lists packages. It is
+  // told each file's path, relative to the repository, and its content,
+  // and reads nothing through the host: an excerpt is of the path and the
+  // content alone, so the host keeps it by the plugin, the path and the
+  // content's digest, and asks again only for content it has not
+  // excerpted. The action is given the excerpt at the file's place, in
+  // place of the file, and is kept by what of it its tool reads, so a
+  // change to the file that leaves its excerpt as it was leaves the
+  // action as it was. That its tool reads no more of the file than the
+  // excerpt is the plugin's to hold: the host cannot. A plugin that
+  // excerpts nothing answers UNIMPLEMENTED for the reason
+  // EXCERPT_NOT_SERVED, and one that declares an excerpt and does not
+  // serve it fails the build, naming the plugin.
+  rpc Excerpt(ExcerptRequest) returns (ExcerptResponse);
+
   // Branch says what a branch releases of a unit, for a plugin that is
   // a branching strategy (release.proto). It reads nothing through the
   // host.
@@ -306,6 +324,22 @@ message ServiceResponse {
   // readiness and endpoints that name ports it serves, and what was
   // written, kept.
   frontseat.type.v1alpha1.Service service = 1;
+}
+
+// ExcerptRequest is the files to excerpt.
+message ExcerptRequest {
+  // Files are the files, each by its path relative to the repository
+  // and its content, whole; executable is not set. Each path is named
+  // once.
+  repeated File files = 1;
+}
+
+// ExcerptResponse is the excerpt of each file asked about.
+message ExcerptResponse {
+  // Files are the excerpts, one for each file asked about, in the same
+  // order and by the same path: its content is what the action is given
+  // of the file. A file the tool reads whole is answered whole.
+  repeated File files = 1;
 }
 
 // CatalogRequest asks for the descriptors in one directory of the repository.
@@ -1334,7 +1368,12 @@ message Input {
 // version where its command names it (Action.versioned). An action is
 // kept only by what its tool reads of it, but a test given services,
 // which is kept by all of it (Action).
-message WholeRepository {}
+message WholeRepository {
+  // Excerpted are patterns, relative to the repository and in the
+  // pattern language host.proto says, of the files of it given as their
+  // excerpt (Excerpt) and not whole, as for InputSet.excerpted.
+  repeated string excerpted = 1;
+}
 
 // DependencyInput selects project requirements and places their workspace
 // handoffs. Transitive requirements are included. Requirements without a
@@ -1645,6 +1684,17 @@ message InputSet {
   // final action or provider selection still apply. Snapshot-only inputs do
   // not acquire generated content merely by sharing an action with this set.
   bool accepts_generated = 3;
+  // Excerpted are patterns, relative to the project and in the pattern
+  // language host.proto says, of the files of this set that are given as
+  // their excerpt, which its plugin says (Excerpt), and not whole: a Go
+  // file as far as its imports, to the go command's listing. A file is
+  // given as its excerpt only where every selection of the action that
+  // takes it excerpts it; one that another selection takes whole is
+  // given whole. Only an evaluation and a build are given excerpts; an
+  // action of another kind that takes a set that excerpts is refused by
+  // name. A generated source, a file handed and a file an action left are
+  // never excerpted: each is given as it is.
+  repeated string excerpted = 4;
 }
 
 // File is a file with its content.
