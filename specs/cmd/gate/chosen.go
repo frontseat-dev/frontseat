@@ -17,7 +17,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
+	"time"
 
 	"github.com/frontseat-dev/frontseat/specs/internal/reach"
 	"github.com/frontseat-dev/frontseat/stack/local"
@@ -91,9 +93,28 @@ func runIn(dir string, environment []string, out io.Writer, program string, argu
 	if both, ok := out.(combined); ok {
 		command.Stderr = both
 	}
-	err := command.Run()
+	clock, timed := out.(*passes)
+	timed = timed && clock.limit > 0
+	if timed {
+		// What the program started may keep what it prints open after it
+		// was killed: it is waited for no longer than that.
+		command.WaitDelay = grace
+	}
+	err := command.Start()
+	if err == nil {
+		if timed {
+			stop := watch(command.Process, clock)
+			err = command.Wait()
+			stop()
+		} else {
+			err = command.Wait()
+		}
+	}
 	var exit *exec.ExitError
 	switch {
+	case err == nil && timed && clock.quit != "":
+		// Quit for running over, it ended as though it had not.
+		return 1
 	case err == nil:
 		return 0
 	case errors.As(err, &exit) && exit.ExitCode() > 0:
@@ -110,36 +131,88 @@ func runIn(dir string, environment []string, out io.Writer, program string, argu
 	}
 }
 
+// look is how often the gate looks at how long what a program runs has
+// run, and grace how long a program it quit is given to say what each
+// goroutine was doing and end before it is killed.
+const look, grace = time.Second, time.Minute
+
+// watch holds a test program to its limit (passes.over): one that runs
+// a spec, or nothing, for longer is quit (SIGQUIT), on which the Go
+// runtime prints every goroutine's stack and exits, as the testing
+// package's own limit has it panic; and killed where it has not ended a
+// minute after. Once quit it has failed, however it ends (passes.quit).
+// It returns what stops watching, once the program ended.
+func watch(process *os.Process, clock *passes) (stop func()) {
+	clock.begun(time.Now())
+	done := make(chan struct{})
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		ticker := time.NewTicker(look)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case now := <-ticker.C:
+				said := clock.over(now)
+				if said == "" {
+					continue
+				}
+				clock.quitFor("gate: " + said + ": the program is quit, and says what each goroutine was doing")
+				_ = process.Signal(syscall.SIGQUIT)
+				select {
+				case <-done:
+				case <-time.After(grace):
+					_ = process.Kill()
+				}
+				return
+			}
+		}
+	}()
+	return func() { close(done); <-ended }
+}
+
 // builds are the flags of go test that say how the test program is
 // built, each a boolean; every other flag the gate may be given is the
-// test program's own (-count, -v, -timeout, -parallel), as go test hands
-// it on. -run, -list and -json are the gate's own here.
+// test program's own (-count, -v, -parallel), as go test hands it on.
+// -run, -list and -json are the gate's own here, and so is -timeout,
+// which the gate holds each spec to (passes.over).
 var builds = []string{"-race"}
 
-// split reads what go test is told into what builds the test program
-// and what the program itself is told.
-func split(given []string) (build, told []string, err error) {
+// split reads what go test is told into what builds the test program,
+// what the program itself is told and how long each spec may run
+// (-timeout; none where it is not given, or is 0).
+func split(given []string) (build, told []string, limit time.Duration, err error) {
 	for f := 0; f < len(given); f++ {
 		field := given[f]
 		name, value, valued := strings.Cut(strings.TrimPrefix(field, "-"), "=")
 		if !strings.HasPrefix(field, "-") || name == "" {
-			return nil, nil, fmt.Errorf("gate chosen takes flags of go test alone, not %s", field)
+			return nil, nil, 0, fmt.Errorf("gate chosen takes flags of go test alone, not %s", field)
 		}
 		name = strings.TrimPrefix(name, "-")
 		switch {
 		case slices.Contains(builds, "-"+name):
 			build = append(build, "-"+name)
 		case name == "run" || name == "list" || name == "json" || name == "skip":
-			return nil, nil, fmt.Errorf("gate chosen chooses what runs itself, and is not told -%s", name)
+			return nil, nil, 0, fmt.Errorf("gate chosen chooses what runs itself, and is not told -%s", name)
 		case name == "v":
 			// The program is told -test.v=test2json, which is -v.
 		case name == "count" || name == "timeout" || name == "parallel" || name == "failfast" || name == "short" || name == "cpu":
 			if !valued && name != "failfast" && name != "short" {
 				if f+1 >= len(given) {
-					return nil, nil, fmt.Errorf("-%s names no value", name)
+					return nil, nil, 0, fmt.Errorf("-%s names no value", name)
 				}
 				f++
 				value, valued = given[f], true
+			}
+			if name == "timeout" {
+				// The program is told none: its own counts from when it
+				// starts, the time each spec waits for its turn among it.
+				if limit, err = time.ParseDuration(value); err != nil || limit < 0 {
+					return nil, nil, 0, fmt.Errorf("-timeout %s is no length of time", value)
+				}
+				continue
 			}
 			if valued {
 				told = append(told, "-test."+name+"="+value)
@@ -147,10 +220,10 @@ func split(given []string) (build, told []string, err error) {
 				told = append(told, "-test."+name)
 			}
 		default:
-			return nil, nil, fmt.Errorf("gate chosen does not know what -%s does to what runs, so it cannot key it", name)
+			return nil, nil, 0, fmt.Errorf("gate chosen does not know what -%s does to what runs, so it cannot key it", name)
 		}
 	}
-	return build, told, nil
+	return build, told, limit, nil
 }
 
 // frame begins each line a test program told -test.v=test2json says of
@@ -164,7 +237,8 @@ const frame, reported, unreported = "\x16", "\x0f", "\x0e"
 // ever ended otherwise (failed, or skipped), and whether any failed; and
 // how the program ended: its summary (PASS or FAIL) and whether it said
 // anything after it. What the program says on its standard error is
-// read with the rest (combined).
+// read with the rest (combined). It times what runs too (over), under
+// its lock, since the gate looks at it while the program writes.
 type passes struct {
 	line      []byte
 	passed    map[string]int
@@ -172,6 +246,18 @@ type passes struct {
 	failed    bool
 	summary   string
 	after     bool
+
+	// limit is how long a spec may run, none where it is 0; running is
+	// when each test that runs now was last let run, parents each that
+	// has had a subtest and has not ended, and moved when a
+	// test last began, paused or ended, or the program started; quit is
+	// what ran over, once the program was quit for it.
+	limit   time.Duration
+	mu      sync.Mutex
+	running map[string]time.Time
+	parents map[string]bool
+	moved   time.Time
+	quit    string
 }
 
 // combined is a writer a program's standard output and error both go to.
@@ -185,17 +271,49 @@ func (p *passes) combined() {}
 func (p *passes) Write(written []byte) (int, error) {
 	p.line = append(p.line, written...)
 	for {
-		end := bytes.IndexByte(p.line, '\n')
+		end, width := endOfLine(p.line)
 		if end < 0 {
 			return len(written), nil
 		}
 		p.read(string(p.line[:end]))
-		p.line = p.line[end+1:]
+		p.line = p.line[end+width:]
 	}
 }
 
+// escape is the mark the testing package puts before a byte of what a
+// test prints that would be read as one of its own marks.
+const escape = '\x1b'
+
+// endOfLine is where the first line of what a program said ends, and the
+// width of what ends it, as go tool test2json reads it (lineBuffer's
+// indexEOL, Go 1.27): a newline, or a frame (^V) begun after the line's
+// start, unless escaped, as where a test printed text that did not end
+// in a newline and the testing package framed a line after it; -1 where
+// no line has ended.
+func endOfLine(said []byte) (int, int) {
+	escaped := false
+	for i, b := range said {
+		switch {
+		case b == '\n':
+			return i, 1
+		case escaped:
+			escaped = false
+		case b == escape:
+			escaped = true
+		case b == frame[0] && i > 0:
+			return i, 0
+		}
+	}
+	return -1, 0
+}
+
 func (p *passes) read(line string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	framed, isFramed := strings.CutPrefix(line, frame)
+	if isFramed {
+		p.timed(framed, time.Now())
+	}
 	if !strings.HasPrefix(framed, "=== NAME") || !isFramed {
 		fmt.Fprintln(said, strings.NewReplacer(reported, "", unreported, "").Replace(framed))
 	}
@@ -231,6 +349,104 @@ func (p *passes) read(line string) {
 	}
 }
 
+// timed follows what runs by what the program says of its own: a test
+// runs from === RUN, and from === CONT, when one that waited for its
+// turn beside the others (t.Parallel) is let run, as the testing package
+// counts its time from then; and not from === PAUSE, nor once it has
+// ended. Every test is timed by its whole name, a subtest too, but one
+// that has had a subtest: what it does from then and what it waits for,
+// its subtests' turn among it, the program does not say apart, and it
+// is held by the program's moving (over).
+func (p *passes) timed(framed string, now time.Time) {
+	if p.running == nil {
+		p.running, p.parents = map[string]time.Time{}, map[string]bool{}
+	}
+	for _, starts := range []string{"=== RUN   ", "=== CONT  "} {
+		if name, ok := strings.CutPrefix(framed, starts); ok {
+			p.running[name] = now
+			p.moved = now
+			for parent := name; strings.Contains(parent, "/"); {
+				parent = parent[:strings.LastIndex(parent, "/")]
+				p.parents[parent] = true
+			}
+		}
+	}
+	if name, ok := strings.CutPrefix(framed, "=== PAUSE "); ok {
+		delete(p.running, name)
+		p.moved = now
+	}
+	for _, ends := range []string{"--- PASS: ", "--- FAIL: ", "--- SKIP: "} {
+		if named, ok := strings.CutPrefix(framed, ends); ok {
+			name, _, _ := strings.Cut(named, " ")
+			delete(p.running, name)
+			delete(p.parents, name)
+			p.moved = now
+		}
+	}
+}
+
+// quitFor has the program held to have run over, whatever it does
+// after, and says so where the gate complains, under the lock held while
+// what the program says is printed, which may be the same writer.
+func (p *passes) quitFor(said string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.quit = said
+	fmt.Fprintln(complained, said)
+}
+
+// begun has the program's moving start with it.
+func (p *passes) begun(now time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.moved.IsZero() {
+		p.moved = now
+	}
+}
+
+// over says, where a spec has run longer than the limit, or the program
+// has begun, paused or ended no test for that long, what it is and what
+// runs, as the testing package says what runs when its own limit ends;
+// empty where nothing has. The program's moving holds what no test's
+// own time does: it setting up and ending, and a test that has had
+// subtests, which ran over is found once nothing else moves; it never
+// runs out while each test that runs is within the limit, since one
+// begins or ends within it. The program is not told the limit: its own
+// counts from when it starts, so that a spec that waited its turn behind
+// the others (-parallel) or for a place of the machine's would run out
+// of it. Bazel counts a test's time from when it is let
+// run, after it waited for its resources (LocalSpawnRunner, bazel
+// 94776af184).
+func (p *passes) over(now time.Time) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.limit <= 0 {
+		return ""
+	}
+	var ran []string
+	for _, name := range slices.Sorted(maps.Keys(p.running)) {
+		if took := now.Sub(p.running[name]); took > p.limit && !p.parents[name] {
+			ran = append(ran, fmt.Sprintf("%s has run %s", name, took.Round(time.Second)))
+		}
+	}
+	if len(ran) == 0 && (p.moved.IsZero() || now.Sub(p.moved) <= p.limit) {
+		return ""
+	}
+	said := fmt.Sprintf("no test has begun or ended for %s", now.Sub(p.moved).Round(time.Second))
+	if len(ran) > 0 {
+		said = strings.Join(ran, ", ")
+	}
+	said = fmt.Sprintf("%s, longer than -timeout %s lets a spec run", said, p.limit)
+	var beside []string
+	for _, name := range slices.Sorted(maps.Keys(p.running)) {
+		beside = append(beside, fmt.Sprintf("%s (%s)", name, now.Sub(p.running[name]).Round(time.Second)))
+	}
+	if len(beside) > 0 {
+		said += "; running: " + strings.Join(beside, ", ")
+	}
+	return said
+}
+
 // passedWhole is whether a spec passed every time it was asked to run,
 // in a run that ended as its specs said (endedAsSaid).
 func (p *passes) passedWhole(name string, times, code int) bool {
@@ -244,7 +460,7 @@ func (p *passes) passedWhole(name string, times, code int) bool {
 // says so after it; a race outside any spec, or a signal, ends it
 // otherwise than 1 (runIn).
 func (p *passes) endedAsSaid(code int) bool {
-	if p.summary == "" || p.after {
+	if p.summary == "" || p.after || p.quit != "" {
 		return false
 	}
 	return (p.summary == "PASS" && code == 0) || (p.summary == "FAIL" && code == 1 && p.failed)
@@ -313,7 +529,7 @@ func allow(environment []string) []string {
 // chosen runs, of the specs of each package given ("./dir"), those whose
 // key has no recorded pass, and says how many it ran.
 func (by means) chosen(root string, packages, given, told []string) int {
-	build, flags, err := split(given)
+	build, flags, limit, err := split(given)
 	if err != nil {
 		return failed(err)
 	}
@@ -330,7 +546,7 @@ func (by means) chosen(root string, packages, given, told []string) int {
 	}
 	told = allow(told)
 	for _, pkg := range packages {
-		if code := by.chooseIn(root, pkg, build, flags, given, told, before, keep); code != 0 {
+		if code := by.chooseIn(root, pkg, build, flags, given, told, before, keep, limit); code != 0 {
 			return code
 		}
 	}
@@ -399,7 +615,7 @@ func (by means) keeping() (string, string) {
 // chooseIn builds the test program of one package, keys each of its
 // specs, runs those with no recorded pass and records those that passed,
 // where what they were keyed by is as it was when they started.
-func (by means) chooseIn(root, pkg string, build, flags, given, told []string, stack, keep string) int {
+func (by means) chooseIn(root, pkg string, build, flags, given, told []string, stack, keep string, limit time.Duration) int {
 	dir := filepath.Join(root, filepath.FromSlash(strings.TrimPrefix(pkg, "./")))
 	made, err := os.MkdirTemp("", "frontseat-gate-")
 	if err != nil {
@@ -443,7 +659,7 @@ func (by means) chooseIn(root, pkg string, build, flags, given, told []string, s
 	}
 	ran, keep := passedBefore(specs, keys, keep)
 	code := 0
-	result := &passes{passed: map[string]int{}, otherwise: map[string]bool{}}
+	result := &passes{passed: map[string]int{}, otherwise: map[string]bool{}, limit: limit}
 	if len(ran) > 0 {
 		quoted := make([]string, len(ran))
 		for i, name := range ran {
