@@ -96,7 +96,7 @@ func TestAnActionWithNothingToDoIsSaidAndCounted(t *testing.T) {
 	printer.Event(&buildv1.BuildEvent{Event: &buildv1.BuildEvent_Finished_{Finished: &buildv1.BuildEvent_Finished{Build: &buildv1.Build{
 		ExitCode: buildv1.ExitCode_EXIT_CODE_SUCCESS, Counts: &buildv1.Counts{Total: 2, Passed: 1, Idle: 1},
 	}}}})
-	for _, said := range []string{"idle    //hello:go.test/tagged  not run: //hello:go.compile-tests left no _tests/0/tagged.test", "passed 1, failed 0, errored 0, skipped 0, idle 1"} {
+	for _, said := range []string{"idle    //hello:go.test/tagged  not run: //hello:go.compile-tests left no _tests/0/tagged.test", "passed 1, failed 0, errored 0, built 0, skipped 0, idle 1"} {
 		if !strings.Contains(out.String(), said) {
 			t.Errorf("printed %q, which does not say %q", out.String(), said)
 		}
@@ -244,5 +244,22 @@ func TestAMistakeInTheSourceIsSaidOnce(t *testing.T) {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("printed:\n%s\nwant a line holding %q", out.String(), want)
 		}
+	}
+}
+
+// A build ends saying how many of its actions a worker built, as the
+// daemon counted them.
+func TestABuildSaysHowManyActionsWereBuilt(t *testing.T) {
+	var out strings.Builder
+	p := plain.Printer{Out: &out}
+
+	p.Event(&buildv1.BuildEvent{Event: &buildv1.BuildEvent_Finished_{Finished: &buildv1.BuildEvent_Finished{Build: &buildv1.Build{
+		Id: "build_1", ExitCode: buildv1.ExitCode_EXIT_CODE_SUCCESS, Counts: &buildv1.Counts{Passed: 3},
+		Cost: &buildv1.Cost{ActionsExecuted: 1},
+	}}}})
+
+	want := "build_1  SUCCESS  passed 3, failed 0, errored 0, built 1, skipped 0  in 0s\n"
+	if got := out.String(); got != want {
+		t.Errorf("ended %q, want %q", got, want)
 	}
 }

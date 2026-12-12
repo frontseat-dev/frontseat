@@ -130,8 +130,8 @@ func (p Printer) finished(build *buildv1.Build) {
 			more += fmt.Sprintf(", %s %d", count.name, count.n)
 		}
 	}
-	fmt.Fprintf(p.Out, "%s  %s  passed %d, failed %d, errored %d, skipped %d%s  in %s\n",
-		shown(build.GetId()), Ended(build.GetExitCode()), c.GetPassed(), c.GetFailed(), c.GetErrored(), c.GetSkipped(), more,
+	fmt.Fprintf(p.Out, "%s  %s  passed %d, failed %d, errored %d, built %d, skipped %d%s  in %s\n",
+		shown(build.GetId()), Ended(build.GetExitCode()), c.GetPassed(), c.GetFailed(), c.GetErrored(), build.GetCost().GetActionsExecuted(), c.GetSkipped(), more,
 		build.GetCost().GetWallTime().AsDuration().Round(time.Millisecond))
 	if build.GetFailure() != "" {
 		fmt.Fprintln(p.Out, shown(build.GetFailure()))
