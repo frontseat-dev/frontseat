@@ -31,11 +31,11 @@ func heldAt(t *testing.T, action plan.Action, root string) (string, map[string]s
 	provisioner := &tools.Provisioner{Executor: installed().Executor, Platform: installed().Platform, Root: root}
 	stage := Of
 	if action.Declared.GetProgram() != nil {
-		stage = func(ctx context.Context, snapshot *source.Snapshot, action plan.Action, provisioner *tools.Provisioner, downloads download.Fetcher, left map[string]exec.Held) (exec.Action, error) {
-			return Program(ctx, snapshot, action, provisioner, downloads, left, nil)
+		stage = func(ctx context.Context, snapshot *source.Snapshot, _ plan.Excerpter, action plan.Action, provisioner *tools.Provisioner, downloads download.Fetcher, left map[string]exec.Held) (exec.Action, error) {
+			return Program(ctx, snapshot, nil, action, provisioner, downloads, left, nil)
 		}
 	}
-	got, err := stage(t.Context(), snapshot, action, provisioner, &fetched{}, nil)
+	got, err := stage(t.Context(), snapshot, nil, action, provisioner, &fetched{}, nil)
 	if err != nil {
 		return "", nil, "", err
 	}
@@ -122,7 +122,7 @@ func TestATestGivenServicesIsKeptByAllItIsGiven(t *testing.T) {
 	served := greetTest("")
 	served.Beside = &plan.Beside{Environment: map[string]string{"DATABASE_URL": "postgres://db"}}
 	served.Declared.Inputs = append(served.Declared.Inputs, &pluginv1.Input{Kind: &pluginv1.Input_Repository{Repository: &pluginv1.WholeRepository{}}})
-	staged, err := Of(t.Context(), snapshot, served, rooted(), nil, nil)
+	staged, err := Of(t.Context(), snapshot, nil, served, rooted(), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestATestGivenServicesIsKeptByAllItIsGiven(t *testing.T) {
 	}
 	alone := greetTest("")
 	alone.Declared.Inputs = served.Declared.Inputs
-	staged, err = Of(t.Context(), snapshot, alone, rooted(), nil, nil)
+	staged, err = Of(t.Context(), snapshot, nil, alone, rooted(), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,14 +148,14 @@ func TestATestGivenServicesIsKeptByAllItIsGiven(t *testing.T) {
 func TestAGridWithNoObservingWorkerRefusesEveryOfflineActionByName(t *testing.T) {
 	snapshot := workspace(t, map[string]string{"": "."}, map[string]map[string]string{".": greeting("hello")})
 	refused := fmt.Errorf("Execute: %w", exec.ErrNoWorkers)
-	staged, err := Of(t.Context(), snapshot, greetTest(""), rooted(), nil, nil)
+	staged, err := Of(t.Context(), snapshot, nil, greetTest(""), rooted(), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if said := exec.Observable(staged, refused).Error(); !strings.Contains(said, staged.Label) || !strings.Contains(said, "no worker that sees what an action touches") {
 		t.Errorf("an action that reaches no network refused for want of a worker: %q, want it named, and why", said)
 	}
-	fetch, err := Of(t.Context(), snapshot, modulesFetch(), rooted(), nil, nil)
+	fetch, err := Of(t.Context(), snapshot, nil, modulesFetch(), rooted(), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +177,7 @@ func rooted() *tools.Provisioner {
 // grid of no root, each staged unobserved.
 func TestEveryActionThatReachesNoNetworkAtTheRootIsObserved(t *testing.T) {
 	snapshot := workspace(t, map[string]string{"": "."}, map[string]map[string]string{".": greeting("hello")})
-	got, err := Of(t.Context(), snapshot, greetTest(""), rooted(), nil, nil)
+	got, err := Of(t.Context(), snapshot, nil, greetTest(""), rooted(), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +191,7 @@ func TestEveryActionThatReachesNoNetworkAtTheRootIsObserved(t *testing.T) {
 		"a fetch at the root":         {modulesFetch(), rooted()},
 		"an action on a grid of none": {greetTest(""), installed()},
 	} {
-		got, err := Of(t.Context(), snapshot, c.action, c.provisioner, nil, nil)
+		got, err := Of(t.Context(), snapshot, nil, c.action, c.provisioner, nil, nil)
 		if err != nil {
 			t.Fatalf("the control, %s: %v", name, err)
 		}

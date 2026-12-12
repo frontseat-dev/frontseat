@@ -30,7 +30,7 @@ func TestWorkspaceFilesAndArrangedFilesAboveTheProject(t *testing.T) {
 		}
 		return a
 	}
-	staged, err := Of(t.Context(), snapshot, action([]string{"Cargo.lock"}, "Cargo.toml"), provisioner, nil, nil)
+	staged, err := Of(t.Context(), snapshot, nil, action([]string{"Cargo.lock"}, "Cargo.toml"), provisioner, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,10 +40,10 @@ func TestWorkspaceFilesAndArrangedFilesAboveTheProject(t *testing.T) {
 	if _, written := staged.Written["Cargo.toml"]; !written {
 		t.Errorf("the workspace manifest was not written above the project: %v", staged.Written)
 	}
-	if _, err := Of(t.Context(), snapshot, action([]string{"Cargo.lock", "rust-toolchain.toml"}), provisioner, nil, nil); err == nil || !strings.Contains(err.Error(), "rust-toolchain.toml") {
+	if _, err := Of(t.Context(), snapshot, nil, action([]string{"Cargo.lock", "rust-toolchain.toml"}), provisioner, nil, nil); err == nil || !strings.Contains(err.Error(), "rust-toolchain.toml") {
 		t.Errorf("a workspace file the repository lacks was not refused by name: %v", err)
 	}
-	if _, err := Of(t.Context(), snapshot, action([]string{"Cargo.lock"}, "Cargo.lock"), provisioner, nil, nil); err == nil || !strings.Contains(err.Error(), "Cargo.lock") {
+	if _, err := Of(t.Context(), snapshot, nil, action([]string{"Cargo.lock"}, "Cargo.lock"), provisioner, nil, nil); err == nil || !strings.Contains(err.Error(), "Cargo.lock") {
 		t.Errorf("an arranged file in place of a workspace file the action reads was not refused by name: %v", err)
 	}
 }

@@ -33,12 +33,10 @@ func GeneratedInputs(inputs []*pluginv1.Input, sets map[string]*pluginv1.InputSe
 				continue
 			}
 			set := sets[name]
-			resolved, err := ResolveInputs(set.GetInputs(), raw)
+			scopes, err := within(set, raw, enclosing)
 			if err != nil {
 				return err
 			}
-			patterns, _ := SplitInputs(resolved)
-			scopes := append(slices.Clone(enclosing), patterns)
 			if set.GetAcceptsGenerated() {
 				selections = append(selections, scopes)
 			} else if err := visit(set.GetInputs(), scopes); err != nil {
@@ -49,6 +47,16 @@ func GeneratedInputs(inputs []*pluginv1.Input, sets map[string]*pluginv1.InputSe
 	}
 	err := visit(inputs, nil)
 	return selections, err
+}
+
+// within is what a set selects, within the selections that enclose it.
+func within(set *pluginv1.InputSet, raw map[string][]*pluginv1.Input, enclosing pattern.Selection) (pattern.Selection, error) {
+	resolved, err := ResolveInputs(set.GetInputs(), raw)
+	if err != nil {
+		return nil, err
+	}
+	patterns, _ := SplitInputs(resolved)
+	return append(slices.Clone(enclosing), patterns), nil
 }
 
 // resolve replaces input-set selections with their contents, preserving the
@@ -87,4 +95,71 @@ func Dependencies(inputs []*pluginv1.Input) []*pluginv1.DependencyInput {
 		}
 	}
 	return dependencies
+}
+
+// Takings is how an action's inputs take the files they select: each
+// selection, within the sets that enclose it, and what of it a set says
+// it takes as the file's excerpt (InputSet.excerpted), where a set does.
+// It is nothing where no set the inputs read excerpts, so that what
+// takes nothing as an excerpt costs nothing more. The inputs are ones
+// that resolve over the sets (ResolveInputs, given the sets' inputs as
+// raw), which refuses sets that read each other.
+func Takings(inputs []*pluginv1.Input, sets map[string]*pluginv1.InputSet, raw map[string][]*pluginv1.Input) ([]pattern.Taking, error) {
+	// Whether a set, or one it reads, excerpts: asked no deeper than
+	// there are sets, so that it ends whatever the sets are.
+	var excerpts func(name string, depth int) bool
+	excerpts = func(name string, depth int) bool {
+		set := sets[name]
+		if len(set.GetExcerpted()) > 0 {
+			return true
+		}
+		for _, input := range set.GetInputs() {
+			if nested := input.GetInputSet(); nested != "" && depth < len(sets) && excerpts(nested, depth+1) {
+				return true
+			}
+		}
+		return false
+	}
+	some := false
+	for _, input := range inputs {
+		if name := input.GetInputSet(); name != "" && excerpts(name, 0) {
+			some = true
+		}
+	}
+	if !some {
+		return nil, nil
+	}
+	var takings []pattern.Taking
+	var visit func([]*pluginv1.Input, pattern.Selection) error
+	visit = func(inputs []*pluginv1.Input, enclosing pattern.Selection) error {
+		var bare []*pluginv1.Input
+		for _, input := range inputs {
+			name := input.GetInputSet()
+			if name == "" {
+				bare = append(bare, input)
+				continue
+			}
+			set := sets[name]
+			scopes, err := within(set, raw, enclosing)
+			if err != nil {
+				return err
+			}
+			switch {
+			case len(set.GetExcerpted()) > 0:
+				takings = append(takings, pattern.Taking{Within: scopes, Excerpted: set.GetExcerpted()})
+			case excerpts(name, 0):
+				if err := visit(set.GetInputs(), scopes); err != nil {
+					return err
+				}
+			default:
+				takings = append(takings, pattern.Taking{Within: scopes})
+			}
+		}
+		if patterns, _ := SplitInputs(bare); len(patterns) > 0 {
+			takings = append(takings, pattern.Taking{Within: append(slices.Clone(enclosing), patterns)})
+		}
+		return nil
+	}
+	err := visit(inputs, nil)
+	return takings, err
 }

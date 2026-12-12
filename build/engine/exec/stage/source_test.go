@@ -92,7 +92,7 @@ func TestATestsRepositoryIsSaidByNothingElse(t *testing.T) {
 		} {
 			action := plan.Action{Declared: &pluginv1.Action{Kind: &pluginv1.Action_Test{Test: &pluginv1.Test{}}, Command: &pluginv1.Command{Arguments: []string{"true"}}}}
 			exported := given(&action)
-			_, err := of(t.Context(), snapshot, action, installed(), nil, nil, false, exported)
+			_, err := of(t.Context(), snapshot, nil, action, installed(), nil, nil, false, exported)
 			switch {
 			case name == SourceVariable && (err == nil || !strings.Contains(err.Error(), "sets "+SourceVariable+" itself")):
 				t.Errorf("a test given %s by %s was not refused as what its runner sets: %v", name, way, err)
@@ -120,7 +120,7 @@ func toldOf(t *testing.T, snapshot *source.Snapshot, action plan.Action) (string
 // and the action staged.
 func confinedOf(t *testing.T, snapshot *source.Snapshot, action plan.Action) (confine.Spec, exec.Action) {
 	t.Helper()
-	staged, err := Of(t.Context(), snapshot, action, installed(), nil, nil)
+	staged, err := Of(t.Context(), snapshot, nil, action, installed(), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

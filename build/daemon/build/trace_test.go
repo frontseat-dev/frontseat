@@ -55,10 +55,32 @@ func TestARunIsOneTraceOfWhatItDid(t *testing.T) {
 	if pipeline == nil {
 		t.Fatal("no pipeline span")
 	}
-	var spans []sdktrace.ReadOnlySpan
+	var spans, excerpted []sdktrace.ReadOnlySpan
 	for _, span := range all {
-		if span.SpanContext().TraceID() == pipeline.SpanContext().TraceID() {
-			spans = append(spans, span)
+		if span.SpanContext().TraceID() != pipeline.SpanContext().TraceID() {
+			continue
+		}
+		// The plugin is asked what of the module's files what lists reads
+		// as each such action is staged, and once more where two were
+		// staged at once before either was answered.
+		if asked(span) == "Excerpt" {
+			excerpted = append(excerpted, span)
+			continue
+		}
+		spans = append(spans, span)
+	}
+	if len(excerpted) == 0 {
+		t.Error("the plugin was never asked what of its files what lists the module reads")
+	}
+	stages := map[string]bool{}
+	for _, span := range spans {
+		if span.Name() == "stage" {
+			stages[span.SpanContext().SpanID().String()] = true
+		}
+	}
+	for _, span := range excerpted {
+		if !stages[span.Parent().SpanID().String()] {
+			t.Errorf("the plugin was asked for excerpts beneath %s, want beneath what stages an action", span.Parent().SpanID())
 		}
 	}
 	// One module: its files are listed once, the plugin is asked to find
@@ -127,23 +149,28 @@ func TestAPluginIsAskedAboutEachModuleOfARepository(t *testing.T) {
 
 	wait(t, c.builds, create(t, c.builds).GetId())
 
-	var asked []string
+	var methods []string
+	excerpts := 0
 	for _, span := range recorder.Ended() {
-		if span.Name() != "plugin" {
-			continue
-		}
-		for _, attribute := range span.Attributes() {
-			if attribute.Key == "method" {
-				asked = append(asked, attribute.Value.AsString())
-			}
+		switch method := asked(span); method {
+		case "":
+		case "Excerpt":
+			excerpts++
+		default:
+			methods = append(methods, method)
 		}
 	}
-	sort.Strings(asked)
+	sort.Strings(methods)
+	// What lists each module is given its files as their excerpts, which
+	// the plugin is asked for as it is staged, at least once.
+	if excerpts == 0 {
+		t.Error("the plugin was never asked for an excerpt")
+	}
 	// services holds two modules, and hello requires greet: each is
 	// found by a call of its own and planned by one, from what the go
 	// command listed of it, hello's actions are told of greet by one,
 	// and each module's two checks are asked what they found.
-	if got := strings.Join(asked, " "); got != "Analyze Analyze Arrange Plan Plan Report Report Report Report" {
+	if got := strings.Join(methods, " "); got != "Analyze Analyze Arrange Plan Plan Report Report Report Report" {
 		t.Errorf("the plugin was asked %q, want an Analyze and a Plan for each of the two modules, one Arrange for the module that was handed one, and a Report for each of the four checks", got)
 	}
 }
@@ -155,4 +182,18 @@ func traceSignals(t testing.TB, provider *sdktrace.TracerProvider) *telemetry.Si
 		t.Fatal(err)
 	}
 	return signals
+}
+
+// asked is the method a span of a call of a plugin asked, and nothing of
+// another span.
+func asked(span sdktrace.ReadOnlySpan) string {
+	if span.Name() != "plugin" {
+		return ""
+	}
+	for _, attribute := range span.Attributes() {
+		if attribute.Key == "method" {
+			return attribute.Value.AsString()
+		}
+	}
+	return ""
 }

@@ -198,12 +198,72 @@ type Selection [][]string
 // Committed is whether what it selects is read as the repository holds it
 // at its commit, generated source included as committed, in place of
 // what the build generates: what a catalog file names from the
-// repository's root, as the repository's own rules read it.
+// repository's root, as the repository's own rules read it. Takings say
+// how each selection the group was made of takes what it selects, where
+// one takes some of it as its plugin's excerpt (Excerpts); none, where
+// none does, and the group takes everything whole.
 type Group struct {
 	Directory string
 	Patterns  []string
 	Generated []Selection
 	Committed bool
+	Takings   []Taking
+}
+
+// Taking is one selection of an action's, and how it takes the files it
+// selects: those Excerpted selects as their plugin's excerpt, and every
+// other whole. Within holds the selection's scopes and Excerpted its
+// patterns, each relative to its group's directory.
+type Taking struct {
+	Within    Selection
+	Excerpted []string
+}
+
+// Excerpts reports whether the groups give a repository-relative file
+// as its excerpt: some selection that takes it takes it so, and none
+// takes it whole. A group that selects it and says no Taking takes it
+// whole, and so does one none of whose Takings selects it.
+func Excerpts(groups []Group, file string) bool {
+	excerpted := false
+	for _, group := range groups {
+		if !group.Accepts(file) {
+			continue
+		}
+		if len(group.Takings) == 0 {
+			return false
+		}
+		rel := file
+		if directory := path.Clean(group.Directory); directory != "." && len(file) > len(directory) && file[len(directory)] == '/' {
+			rel = file[len(directory)+1:]
+		}
+		took := false
+		for _, taking := range group.Takings {
+			if !taking.Within.Accepts(rel) {
+				continue
+			}
+			took = true
+			if len(taking.Excerpted) == 0 || !Select(taking.Excerpted, rel) {
+				return false
+			}
+			excerpted = true
+		}
+		if !took {
+			return false
+		}
+	}
+	return excerpted
+}
+
+// AnyExcerpted reports whether any group takes anything as an excerpt.
+func AnyExcerpted(groups []Group) bool {
+	for _, group := range groups {
+		for _, taking := range group.Takings {
+			if len(taking.Excerpted) > 0 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Accepts reports whether this group selects a repository-relative file.

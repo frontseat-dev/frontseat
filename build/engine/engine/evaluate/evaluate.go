@@ -1547,7 +1547,11 @@ func admit(found graph.Project, project *pluginv1.Project, generatesSources bool
 				})
 			}
 		}
-		sources := []pattern.Group{{Directory: project.GetRoot(), Patterns: patterns, Generated: generatedInputs}}
+		takings, err := pluginhost.Takings(declared.GetInputs(), declaredSets, sets)
+		if err != nil {
+			return err
+		}
+		sources := []pattern.Group{{Directory: project.GetRoot(), Patterns: patterns, Generated: generatedInputs, Takings: takings}}
 		// What a Plan's action reads above its project is a group of
 		// where it leads (pluginhost.Above), as CheckPlan held it.
 		for i := 0; i < len(sources[0].Patterns); i++ {

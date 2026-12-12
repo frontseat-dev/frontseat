@@ -281,7 +281,7 @@ func distinctGroups(groups []pattern.Group) []pattern.Group {
 // alike says whether two groups select the same, read as distinctGroups
 // reads them.
 func alike(a, b pattern.Group) bool {
-	return a.Directory == b.Directory && a.Committed == b.Committed && reflect.DeepEqual(a.Generated, b.Generated) && slices.Equal(canonical(a.Patterns), canonical(b.Patterns))
+	return a.Directory == b.Directory && a.Committed == b.Committed && reflect.DeepEqual(a.Generated, b.Generated) && reflect.DeepEqual(a.Takings, b.Takings) && slices.Equal(canonical(a.Patterns), canonical(b.Patterns))
 }
 
 // canonical is patterns with the places they leave out at their end, after

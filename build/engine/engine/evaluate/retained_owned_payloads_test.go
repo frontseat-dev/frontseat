@@ -39,7 +39,7 @@ func ownedFixture(t *testing.T) Evaluation {
 	action := plan.Action{
 		Label: label, Also: []model.Label{label}, Repository: "", ProjectRoot: "pkg",
 		Declared: &pluginv1.Action{Name: "build", Command: &pluginv1.Command{Arguments: []string{"tool"}, Environment: map[string]string{"A": "original"}}, Files: []*pluginv1.File{{Path: "config", Content: []byte("payload")}}, Kind: &pluginv1.Action_SharedFetch{SharedFetch: &pluginv1.SharedFetch{}}}, Context: ctx,
-		Sources: []pattern.Group{{Directory: "pkg", Patterns: []string{"*.go"}, Generated: selection}}, IdleWithout: []plan.Read{{From: label, Output: "out"}}, Environment: map[string]string{"GIVEN": "original"}, References: []plan.Reference{{Reference: model.Reference{Path: "pkg", Rest: "build", Written: ":build"}}}, Reads: []plan.Read{{From: label, Output: "out"}},
+		Sources: []pattern.Group{{Directory: "pkg", Patterns: []string{"*.go"}, Generated: selection, Takings: []pattern.Taking{{Within: pattern.Selection{{"*.go"}}, Excerpted: []string{"*.go"}}}}}, IdleWithout: []plan.Read{{From: label, Output: "out"}}, Environment: map[string]string{"GIVEN": "original"}, References: []plan.Reference{{Reference: model.Reference{Path: "pkg", Rest: "build", Written: ":build"}}}, Reads: []plan.Read{{From: label, Output: "out"}},
 		Needs: []model.Label{label}, ArtifactOnly: []model.Label{label}, WholeOnly: []model.Label{label}, Artifacts: []plan.ArtifactInput{{Source: generated, Patterns: []string{"*.go"}, Generated: selection}},
 		GeneratedSources: []plan.GeneratedSource{generated}, WorkspaceFiles: []string{"go.work"}, Handed: []plan.Handed{{Patterns: []string{"*.go"}, Generated: selection, Artifacts: []plan.Read{{From: label, Output: "install", Optional: true}}}}, Arranged: []plan.Arranged{{Path: "go.work", Content: []byte("workspace")}},
 		InStep: &plan.InStep{File: "catalog-info.yaml", Fixed: []byte("rewrite"), Entities: []plan.Described{{Entity: ref, Says: []entity.Ref{other}, Should: []entity.Ref{ref}}}},
@@ -104,6 +104,8 @@ func TestRetainedOwnedNestedPayloadsDoNotAlias(t *testing.T) {
 		"reads":                      func(e *Evaluation) { e.Actions[0].Reads[0].Output = "changed" },
 		"source patterns":            func(e *Evaluation) { e.Actions[0].Sources[0].Patterns[0] = "changed" },
 		"nested generated input":     func(e *Evaluation) { e.Actions[0].Sources[0].Generated[0][1][0] = "changed" },
+		"taking selection":           func(e *Evaluation) { e.Actions[0].Sources[0].Takings[0].Within[0][0] = "changed" },
+		"taking excerpts":            func(e *Evaluation) { e.Actions[0].Sources[0].Takings[0].Excerpted[0] = "changed" },
 		"idle selection":             func(e *Evaluation) { e.Actions[0].IdleWithout[0].Output = "changed" },
 		"runtime environment":        func(e *Evaluation) { e.Actions[0].Environment["GIVEN"] = "changed" },
 		"artifact source":            func(e *Evaluation) { e.Actions[0].Artifacts[0].Source.Patterns[0] = "changed" },
@@ -194,7 +196,8 @@ func TestRetainedOwnedMutableFieldInventory(t *testing.T) {
 	}{
 		{Evaluation{}, []string{"Actions", "Evaluations", "Unplanned", "reaching", "reaches", "servicesUnplanned", "Projects", "Generated", "producerReads", "Entities", "missingParents", "Catalog", "descriptors", "Graph", "Releases", "Listed", "DependsOn", "shared", "sharing", "planning"}},
 		{plan.Action{}, []string{"Also", "Declared", "Context", "Sources", "References", "Reads", "IdleWithout", "Needs", "ArtifactOnly", "WholeOnly", "Artifacts", "GeneratedSources", "WorkspaceFiles", "Handed", "Arranged", "Environment", "InStep", "Beside"}},
-		{pattern.Group{}, []string{"Patterns", "Generated"}},
+		{pattern.Group{}, []string{"Patterns", "Generated", "Takings"}},
+		{pattern.Taking{}, []string{"Within", "Excerpted"}},
 		{graph.Project{}, []string{"Options", "Platforms", "Provides", "Requires"}},
 		{graph.Graph{}, []string{"projects", "provider", "elsewhere"}},
 		{graph.Provide{}, []string{"Sources", "Generated", "Artifacts"}},

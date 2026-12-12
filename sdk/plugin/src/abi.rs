@@ -69,6 +69,7 @@ fn dispatched(
         "Branch" => Some(branch(plugin, &described, request)),
         "Version" => Some(version(plugin, &described, request)),
         "Service" => Some(service(plugin, &described, request)),
+        "Excerpt" => Some(excerpt(plugin, request)),
         _ => None,
     }
 }
@@ -277,6 +278,23 @@ fn service(plugin: &dyn Plugin, described: &Description, request: &[u8]) -> Resu
         service: Some(service),
     }
     .encode_to_vec())
+}
+
+/// Excerpt is told each file whole and answers what of it its tool
+/// reads, one for each, in the same order and by the same path. It reads
+/// nothing of a repository: what it is told is all it knows.
+fn excerpt(plugin: &dyn Plugin, request: &[u8]) -> Result<Vec<u8>, Error> {
+    let req = wire::ExcerptRequest::decode(request).map_err(invalid_request)?;
+    let mut files = Vec::with_capacity(req.files.len());
+    for file in req.files {
+        let content = plugin.excerpt(&file.path, &file.content)?;
+        files.push(wire::File {
+            path: file.path,
+            content,
+            executable: false,
+        });
+    }
+    Ok(wire::ExcerptResponse { files }.encode_to_vec())
 }
 
 /// Answers a serialized `Call` with a serialized `Reply`, as a module

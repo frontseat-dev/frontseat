@@ -354,17 +354,18 @@ func TestWhatARememberedActionLeftIsMadeAgainWhenALaterActionNeedsIt(t *testing.
 		t.Fatalf("the first run passed %v, having asked %v; want fetch, the standard library's two compiles and the module's six actions", first.GetCounts(), asked)
 	}
 
-	// The control: nothing let go, a file changed: no start over. This
-	// grid names what an action left after the action, so what lists
-	// again leaves another name, and what compiles it is asked about.
-	write(t, workspace, "hello/main.go", "package main\n\nfunc main() { println(1) }\n")
+	// The control: nothing let go, a file's imports changed, so what
+	// lists lists again: no start over. This grid names what an action
+	// left after the action, so what lists again leaves another name,
+	// and what compiles it is asked about.
+	write(t, workspace, "hello/main.go", "package main\n\nimport \"os\"\n\nfunc main() { println(len(os.Args)) }\n")
 	second, asked := built()
 	if over, _ := startedOver(t, c, second.GetId()); len(over) != 0 || fmt.Sprint(asked) != "[//hello:go.compile //hello:go.compile-dependencies //hello:go.compile-dependencies-unoptimized //hello:go.evaluate/graph/linux-amd64 //hello:go.evaluate/linux-arm64 //hello:go.format //hello:go.lint //hello:go.list-dependencies]" {
 		t.Fatalf("the control: started over %d times and asked %v", len(over), asked)
 	}
 
 	grid.lose()
-	write(t, workspace, "hello/main.go", "package main\n\nfunc main() { println(2) }\n")
+	write(t, workspace, "hello/main.go", "package main\n\nimport \"fmt\"\n\nfunc main() { fmt.Println(2) }\n")
 	third, asked := built()
 	over, _ := startedOver(t, c, third.GetId())
 	// What the module is built of, whole, is evaluated over what fetch

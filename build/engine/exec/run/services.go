@@ -54,7 +54,7 @@ func (runner Runner) serviceInputs(ctx context.Context, snapshot *source.Snapsho
 		if clash != "" {
 			return exec.Action{}, fmt.Errorf("%s runtime inputs: %s", program.Label, clash)
 		}
-		prepared, err := stage.Program(ctx, snapshot, program, tools, runner.Downloads, left, service.GetService().GetEnvironment())
+		prepared, err := stage.Program(ctx, snapshot, runner.Excerpts, program, tools, runner.Downloads, left, service.GetService().GetEnvironment())
 		if err != nil {
 			return exec.Action{}, err
 		}

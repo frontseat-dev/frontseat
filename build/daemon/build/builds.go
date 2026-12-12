@@ -96,8 +96,11 @@ type builds struct {
 	// run to the next, and answers what its plugins answered: a build reads
 	// only what looks different, and asks a plugin only where what it
 	// read has changed.
-	files      *source.Keeper
-	answers    *evaluate.Answers
+	files   *source.Keeper
+	answers *evaluate.Answers
+	// excerpts says what of a file an action is given as its excerpt its
+	// tool reads, as its plugin said it, kept from one build to the next.
+	excerpts   *evaluate.Excerpts
 	evaluation *evaluate.Session
 	// made is what the daemon is made of, its settings, what they load
 	// and its program, as it looked before the daemon read it: what a
@@ -180,7 +183,7 @@ func newBuilds(held *directory.Directory, plugins []*pluginhost.Plugin, executor
 		keptHistory.Release()
 		return nil, err
 	}
-	rs := &builds{workspace: held, plugins: plugins, executor: executor, downloads: downloads, answered: &exec.Remembering{Executor: executor}, platform: platform, telemetry: signals, history: keptHistory, files: &source.Keeper{}, answers: &evaluate.Answers{}, byID: map[string]*build{}, tools: tools, now: now, every: lookEvery}
+	rs := &builds{workspace: held, plugins: plugins, executor: executor, downloads: downloads, answered: &exec.Remembering{Executor: executor}, platform: platform, telemetry: signals, history: keptHistory, files: &source.Keeper{}, answers: &evaluate.Answers{}, excerpts: &evaluate.Excerpts{Plugins: plugins}, byID: map[string]*build{}, tools: tools, now: now, every: lookEvery}
 	before, err := keptHistory.All()
 	if err != nil {
 		keptHistory.Release()
@@ -599,7 +602,7 @@ func (bs *builds) work(ctx context.Context, r *build) (code buildv1.ExitCode, fa
 		}
 		telemetry.End(execution, failed)
 	}()
-	runner := runexec.Runner{Executor: bs.executor, Answers: bs.answered, Downloads: bs.downloads, Platform: bs.platform, Fix: r.fix, Kept: bs.tools, Tools: held}
+	runner := runexec.Runner{Executor: bs.executor, Answers: bs.answered, Downloads: bs.downloads, Platform: bs.platform, Fix: r.fix, Kept: bs.tools, Tools: held, Excerpts: bs.excerpts}
 	// What a release's build packages is what the release ships.
 	if r.released != nil {
 		runner.Packaged = func(action plan.Action, left map[string]exec.Held) { r.packaged(action, left) }
