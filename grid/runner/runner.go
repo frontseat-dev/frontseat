@@ -114,9 +114,13 @@ type runner struct {
 }
 
 // Makings is how many sandboxes a runner asks its gateway for, or to
-// remove, at once, where it is told no other number: what the local
-// stack's gateway was measured to sustain before the time a sandbox
-// takes to be made climbs.
+// remove, at once, where it is told no other number. Measured on the
+// local stack's gateway (OpenShell 0.1.10, Podman), busybox sandboxes
+// made at once and each removed once it ran: 1, 4, 8 and 16 at once
+// were made in 1.3, 2.6, 8.3 and 7.8 seconds each (the median) and all
+// of them ran; 32 at once took three minutes and 29 failed, the gateway
+// timing its makings out, and one was held ending after. Eight is
+// twice where the time climbs and half the most that ran.
 const Makings = 8
 
 // ask waits for the runner's turn to ask its gateway for one thing, and
