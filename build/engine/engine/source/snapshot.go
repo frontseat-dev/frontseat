@@ -588,6 +588,33 @@ func (s *Snapshot) FileIn(directory, name string) (hash string, size int64, exec
 	return was.hash, was.size, was.executable, nil
 }
 
+// Known returns what the run already holds of a file it listed and has
+// asked about, as FileIn returns it, without looking at the file again:
+// what an action's definition is made of (exec.Knowing). It holds
+// nothing where the run has not asked about the file, where what it read
+// had not settled, where the run wrote the file, or where FileIn would
+// not find it. A file asked for by FileIn is looked at again, so that an
+// action sent is held to the files as they were when the run began.
+func (s *Snapshot) Known(directory, name string) (hash string, size int64, executable bool, known bool) {
+	repository, own := s.own(directory, name)
+	if !own {
+		return "", 0, false, false
+	}
+	t := s.repositories[repository]
+	key := path.Clean(filepath.ToSlash(name))
+	if t == nil || t.ignores.ignored(key, false) || pattern.Closed(key) {
+		return "", 0, false, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	found, asked := t.held[key]
+	was, listed := t.listed[key]
+	if !asked || !listed || t.absent[key] || !found.settled || found.looked != was {
+		return "", 0, false, false
+	}
+	return found.held.hash, found.held.size, found.held.executable, true
+}
+
 // own returns the repository whose directory, as the workspace names it
 // or with its links followed, is the directory given, where the path
 // within it is beneath no repository deeper: the repository beneath
