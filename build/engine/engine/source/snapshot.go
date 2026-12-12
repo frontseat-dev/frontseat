@@ -392,9 +392,10 @@ func (s *Snapshot) Glob(ctx context.Context, repository string, patterns []strin
 	}
 	var out []string
 	from := 0
+	selector := pattern.NewSelector(patterns)
 	for _, span := range spans {
 		for i := max(span[0], from); i < span[1]; i++ {
-			if pattern.Select(patterns, names[i]) {
+			if selector.Select(names[i]) {
 				out = append(out, names[i])
 			}
 		}
@@ -451,8 +452,9 @@ func (s *Snapshot) Within(ctx context.Context, repository, directory string, pat
 // returns once.
 func selected(names []string, cut int, patterns []string) []string {
 	var out []string
+	selector := pattern.NewSelector(patterns)
 	for _, name := range names {
-		if pattern.Select(patterns, name[cut:]) {
+		if selector.Select(name[cut:]) {
 			out = append(out, name)
 		}
 	}
