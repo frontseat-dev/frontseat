@@ -93,6 +93,23 @@ type Driver struct {
 	// changes counts, by sandbox id, each change to either, so that
 	// what is said of a sandbox is of one moment (Observe).
 	changes map[string]uint64
+	// endingSince is when this driver first saw each sandbox held
+	// ending by the gateway, by its id, beside the gateway's id of it
+	// (Delete); forgotten once the gateway holds it otherwise, or no
+	// more. forGood is how long one is held so before Delete stops
+	// asking it to end, zero for forGoodDefault; idleForGood how long
+	// Delete then waits before it looks again, zero for
+	// idleForGoodDefault.
+	endingSince map[string]ending
+	forGood     time.Duration
+	idleForGood time.Duration
+}
+
+// ending is when the driver first saw a sandbox the gateway holds by an
+// id of its own held ending.
+type ending struct {
+	gateway string
+	since   time.Time
 }
 
 // New returns a driver that asks the gateway at an address.
@@ -373,12 +390,14 @@ func stopped(phase client.SandboxPhase) bool {
 func (d *Driver) find(ctx context.Context, id string) (*client.Sandbox, error) {
 	held, err := d.gateway.Sandboxes().Get(ctx, d.config.Workspace, named(id))
 	if client.IsNotFound(err) {
+		d.gone(id)
 		return nil, driver.ErrNotFound
 	}
 	if err != nil {
 		return nil, fmt.Errorf("openshell: asking after %s: %w", id, err)
 	}
 	if held.Labels[identity] != id {
+		d.gone(id)
 		return nil, driver.ErrNotFound
 	}
 	return held, nil
@@ -569,6 +588,72 @@ const (
 	askedMost  = 2 * time.Second
 )
 
+// forGoodDefault is how long the gateway holds a sandbox ending before
+// Delete stops asking it to end it. OpenShell 0.1.10 can hold one ending
+// for long where its compute driver's delete failed (as it does while
+// the gateway's database is failing): every delete asked again is taken
+// at once and asks its compute driver nothing
+// (BeginDelete::AlreadyDeleting, crates/openshell-server/src/compute
+// /mod.rs), so asking again ends it no sooner, and the driver asked
+// after it for a minute each time. What ends it is the gateway's own
+// recovery or reconcile, or its starting again. A minute of the
+// driver's own waiting, five more of asking, and a sandbox the gateway
+// is ending in its own time has long ended.
+const forGoodDefault = 6 * time.Minute
+
+// idleForGoodDefault is how long Delete waits, asking nothing, before it
+// looks again at a sandbox it no longer asks to end: whoever deletes it
+// is answered no sooner than this each time, so that one that asks again
+// at once (a control plane's pass) asks the gateway once a minute.
+const idleForGoodDefault = time.Minute
+
+// heldEnding says how long the gateway has held a sandbox ending, as
+// this driver has seen it, from the first time it did; and forgets it
+// once the gateway holds it otherwise, or holds another in its place.
+func (d *Driver) heldEnding(id string, held *client.Sandbox) time.Duration {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	seen, was := d.endingSince[id]
+	switch {
+	case held.Status.Phase != client.SandboxDeleting:
+		delete(d.endingSince, id)
+		return 0
+	case !was || seen.gateway != held.ID:
+		if d.endingSince == nil {
+			d.endingSince = map[string]ending{}
+		}
+		d.endingSince[id] = ending{gateway: held.ID, since: time.Now()}
+		return 0
+	}
+	return time.Since(seen.since)
+}
+
+// gone forgets what this driver saw of a sandbox the gateway no longer
+// holds.
+func (d *Driver) gone(id string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	delete(d.endingSince, id)
+}
+
+// idleForGoodOr is how long Delete waits before it looks again at a
+// sandbox it no longer asks to end.
+func (d *Driver) idleForGoodOr() time.Duration {
+	if d.idleForGood > 0 {
+		return d.idleForGood
+	}
+	return idleForGoodDefault
+}
+
+// forGoodOr is how long a sandbox is held ending before Delete stops
+// asking it to end.
+func (d *Driver) forGoodOr() time.Duration {
+	if d.forGood > 0 {
+		return d.forGood
+	}
+	return forGoodDefault
+}
+
 func (d *Driver) Delete(ctx context.Context, id string) error {
 	d.forget(id)
 	name := named(id)
@@ -589,14 +674,35 @@ func (d *Driver) Delete(ctx context.Context, id string) error {
 		held, err := d.gateway.Sandboxes().Get(ctx, d.config.Workspace, name)
 		switch {
 		case client.IsNotFound(err):
+			d.gone(id)
 			return true, nil
 		case err != nil:
 			return false, fmt.Errorf("openshell: asking after %s: %w", id, err)
 		case held.Labels[identity] != id || (first != "" && held.ID != first):
+			d.gone(id)
 			return true, nil
 		}
 		if first == "" {
 			first = held.ID
+		}
+		// One the gateway has held ending this long is not asked to end
+		// again, which it takes at once and ends no sooner for: Delete
+		// waits a while asking nothing, looks once more, and says it
+		// ending where it is held so still, for whoever deletes it to ask
+		// again as they do.
+		if long := d.heldEnding(id, held); long >= d.forGoodOr() {
+			idle := time.NewTimer(d.idleForGoodOr())
+			defer idle.Stop()
+			select {
+			case <-ctx.Done():
+				return false, ctx.Err()
+			case <-idle.C:
+			}
+			if now, err := d.find(ctx, id); errors.Is(err, driver.ErrNotFound) || (err == nil && now.ID != first) {
+				d.gone(id)
+				return true, nil
+			}
+			return false, fmt.Errorf("openshell: %s: the gateway has held it ending for %s, and was not asked to end it again: %w", id, long.Round(time.Second), driver.ErrEnding)
 		}
 		_, err = d.gateway.Sandboxes().Delete(ctx, d.config.Workspace, name)
 		switch {
@@ -604,6 +710,7 @@ func (d *Driver) Delete(ctx context.Context, id string) error {
 			taken = true
 			return true, nil
 		case client.IsNotFound(err):
+			d.gone(id)
 			return true, nil
 		case client.IsConflict(err) && time.Now().Before(deadline):
 			refused = err
@@ -623,7 +730,11 @@ func (d *Driver) Delete(ctx context.Context, id string) error {
 	return poll.Backing(ctx, askedFirst, askedMost, func() (bool, error) {
 		held, err := d.gateway.Sandboxes().Get(ctx, d.config.Workspace, name)
 		if client.IsNotFound(err) || (err == nil && (held.Labels[identity] != id || held.ID != first)) {
+			d.gone(id)
 			return true, nil
+		}
+		if err == nil {
+			d.heldEnding(id, held)
 		}
 		if time.Now().After(deadline) {
 			return false, fmt.Errorf("openshell: %s was not gone a minute after it was first asked to end", id)
