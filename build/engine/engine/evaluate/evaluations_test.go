@@ -686,24 +686,9 @@ func TestOneEvaluationCoversTheProjectsOfAReactor(t *testing.T) {
 // repository's root, which covers the app, comes before the app's own.
 // The control is the reactor's Plan, given its own alone.
 func TestAPlanIsGivenWhatCoversItsProjectByLabel(t *testing.T) {
-	root := &pluginv1.Project{Root: "", Kind: "maven-reactor", Name: "reactor", Manifest: "pom.xml", Actions: []*pluginv1.Action{
-		{Name: "evaluate", Command: &pluginv1.Command{Arguments: []string{"mvn", "-o", "io.mojo:graph"}}, Inputs: []*pluginv1.Input{whole()}, Outputs: []*pluginv1.Output{{Path: "target/app.json"}}, Kind: &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Result: resultIn("target/evaluation.json"), Covers: []*pluginv1.Coverage{{Root: "app", Output: "target/app.json"}}}}},
-	}}
-	out, fake, asked := evaluated(t, func(request *pluginv1.PlanRequest) *pluginv1.PlanResponse {
-		answer := compiles(request)
-		if request.GetRoot() == "" {
-			// The reactor's root has no fetch of its own.
-			answer.Actions[0].Inputs = answer.Actions[0].Inputs[:1]
-		}
-		return answer
-	}, dotnet("app", "App", true), root)
-	reactor := evaluatedOf(`{"reactor":{}}`)
-	reactor.Shards = map[string]Evaluated{"app": evaluatedOf(`{"app":{}}`)}
-	if _, err := plansBuild(t, fake, &out, map[model.Label]Evaluated{label("", "evaluate"): reactor, label("app", "evaluate"): evaluatedOf("{}")}); err != nil {
-		t.Fatalf("not planned: %v", err)
-	}
+	asked := plansAReactor(t, "", nil)
 	given := map[string][]string{}
-	for _, request := range *asked {
+	for _, request := range asked {
 		for _, each := range request.GetEvaluations() {
 			given[request.GetRoot()] = append(given[request.GetRoot()], each.GetRoot())
 		}
@@ -1145,4 +1130,58 @@ func replaced(answer *pluginv1.PlanResponse) *pluginv1.ProjectInterface {
 // replacing is a Plan's interface in place of Analyze's: what it requires.
 func replacing(requires []*pluginv1.Requirement) *pluginv1.PlannedInterface {
 	return &pluginv1.PlannedInterface{Choice: &pluginv1.PlannedInterface_Replace{Replace: &pluginv1.ProjectInterface{Requires: requires}}}
+}
+
+// What an evaluation's tool left beneath its directory
+// (Evaluate.directory) comes to its own project's Plan after its result,
+// each file by its path, sorted; a project it covers is given what it
+// left for that project alone. The controls are the reactor's Plan,
+// given its result and its files, and the app's, given the reactor's
+// file for it and its own result alone.
+func TestAPlanIsGivenTheFilesItsEvaluationLeftBeneathItsDirectory(t *testing.T) {
+	asked := plansAReactor(t, "_evaluated", []EvaluatedFile{
+		{Path: "_evaluated/1a/main-d", Content: []byte("package main\n"), SHA256: "1a"},
+		{Path: "_evaluated/2b/main-d", Content: []byte("package main // 2\n"), SHA256: "2b"},
+	})
+	given := map[string][]string{}
+	for _, request := range asked {
+		for _, each := range request.GetEvaluations() {
+			given[request.GetRoot()] = append(given[request.GetRoot()], each.GetRoot()+":"+each.GetPath()+":"+string(each.GetContent()))
+		}
+	}
+	if want := []string{`::{"reactor":{}}`, ":_evaluated/1a/main-d:package main\n", ":_evaluated/2b/main-d:package main // 2\n"}; !slices.Equal(given[""], want) {
+		t.Errorf("the reactor's Plan was given %q, want its result and then its files by path, %q", given[""], want)
+	}
+	if want := []string{`::{"app":{}}`, "app::{}"}; !slices.Equal(given["app"], want) {
+		t.Errorf("the app's Plan was given %q, want what was left for it alone, %q", given["app"], want)
+	}
+}
+
+// plansAReactor plans a Maven reactor at the repository's root, whose
+// evaluation covers a .NET app beneath it and fills directory with
+// files, and the app; it answers what each Plan was asked.
+func plansAReactor(t *testing.T, directory string, files []EvaluatedFile) []*pluginv1.PlanRequest {
+	t.Helper()
+	var selecting []string
+	if directory != "" {
+		selecting = []string{"**"}
+	}
+	root := &pluginv1.Project{Root: "", Kind: "maven-reactor", Name: "reactor", Manifest: "pom.xml", Actions: []*pluginv1.Action{
+		{Name: "evaluate", Command: &pluginv1.Command{Arguments: []string{"mvn", "-o", "io.mojo:graph"}}, Inputs: []*pluginv1.Input{whole()}, Outputs: []*pluginv1.Output{{Path: "target/app.json"}}, Kind: &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Result: resultIn("target/evaluation.json"), Directory: directory, Files: selecting, Covers: []*pluginv1.Coverage{{Root: "app", Output: "target/app.json"}}}}},
+	}}
+	out, fake, asked := evaluated(t, func(request *pluginv1.PlanRequest) *pluginv1.PlanResponse {
+		answer := compiles(request)
+		if request.GetRoot() == "" {
+			// The reactor's root has no fetch of its own.
+			answer.Actions[0].Inputs = answer.Actions[0].Inputs[:1]
+		}
+		return answer
+	}, dotnet("app", "App", true), root)
+	reactor := evaluatedOf(`{"reactor":{}}`)
+	reactor.Shards = map[string]Evaluated{"app": evaluatedOf(`{"app":{}}`)}
+	reactor.Files = files
+	if _, err := plansBuild(t, fake, &out, map[model.Label]Evaluated{label("", "evaluate"): reactor, label("app", "evaluate"): evaluatedOf("{}")}); err != nil {
+		t.Fatalf("not planned: %v", err)
+	}
+	return *asked
 }

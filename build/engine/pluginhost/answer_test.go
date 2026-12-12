@@ -150,7 +150,7 @@ func shared() *pluginv1.AnalyzeResponse {
 	a := sound()
 	p := a.GetAnalyses()[0].GetProjects()[0]
 	p.Actions = append(p.Actions, &pluginv1.Action{
-		Name: "fetch/github.com/spf13/cobra@v1.8.1", Kind: &pluginv1.Action_SharedFetch{SharedFetch: &pluginv1.SharedFetch{Files: []*pluginv1.File{{Path: "go.mod", Content: []byte("module fetch.invalid\n")}, {Path: "go.sum", Content: []byte("github.com/spf13/cobra v1.8.1 h1:x=\n")}}}}, Tools: []string{"go"},
+		Name: "fetch/github.com/spf13/cobra@v1.8.1", Files: []*pluginv1.File{{Path: "go.mod", Content: []byte("module fetch.invalid\n")}, {Path: "go.sum", Content: []byte("github.com/spf13/cobra v1.8.1 h1:x=\n")}}, Kind: &pluginv1.Action_SharedFetch{SharedFetch: &pluginv1.SharedFetch{}}, Tools: []string{"go"},
 		Command: &pluginv1.Command{Arguments: []string{"go", "mod", "download", "github.com/spf13/cobra@v1.8.1"}},
 		Outputs: []*pluginv1.Output{{Path: "~/go/pkg/mod/"}},
 	})
@@ -216,18 +216,18 @@ func TestASharedActionIsHeldToWhatNoProjectGivesIt(t *testing.T) {
 		"a shared name with a space":             func(a *pluginv1.AnalyzeResponse) { rename(a, "fetch/a b") },
 		"a shared name with a colon":             func(a *pluginv1.AnalyzeResponse) { rename(a, "fetch/a:b") },
 		"a shared name of an upper-case kind":    func(a *pluginv1.AnalyzeResponse) { rename(a, "Fetch/a") },
-		"a file out of its directory":            func(a *pluginv1.AnalyzeResponse) { fetch(a).GetSharedFetch().Files[0].Path = "../go.mod" },
-		"a file by its full path":                func(a *pluginv1.AnalyzeResponse) { fetch(a).GetSharedFetch().Files[0].Path = "/go.mod" },
-		"a file with no name":                    func(a *pluginv1.AnalyzeResponse) { fetch(a).GetSharedFetch().Files[0].Path = "" },
-		"one file twice":                         func(a *pluginv1.AnalyzeResponse) { fetch(a).GetSharedFetch().Files[1].Path = "./go.mod" },
-		"a file in its home":                     func(a *pluginv1.AnalyzeResponse) { fetch(a).GetSharedFetch().Files[0].Path = ".frontseat/home/x" },
-		"a file that is a directory":             func(a *pluginv1.AnalyzeResponse) { fetch(a).GetSharedFetch().Files[1].Path = "go.mod/x" },
+		"a file out of its directory":            func(a *pluginv1.AnalyzeResponse) { fetch(a).Files[0].Path = "../go.mod" },
+		"a file by its full path":                func(a *pluginv1.AnalyzeResponse) { fetch(a).Files[0].Path = "/go.mod" },
+		"a file with no name":                    func(a *pluginv1.AnalyzeResponse) { fetch(a).Files[0].Path = "" },
+		"one file twice":                         func(a *pluginv1.AnalyzeResponse) { fetch(a).Files[1].Path = "./go.mod" },
+		"a file in its home":                     func(a *pluginv1.AnalyzeResponse) { fetch(a).Files[0].Path = ".frontseat/home/x" },
+		"a file that is a directory":             func(a *pluginv1.AnalyzeResponse) { fetch(a).Files[1].Path = "go.mod/x" },
 		"an output of its whole home":            func(a *pluginv1.AnalyzeResponse) { fetch(a).Outputs[0].Path = "~/." },
 		"a name longer than the contract": func(a *pluginv1.AnalyzeResponse) {
 			rename(a, "fetch/"+strings.Repeat("a", pluginhost.SharedNameAtMost))
 		},
 		"files larger than the contract": func(a *pluginv1.AnalyzeResponse) {
-			fetch(a).GetSharedFetch().Files[0].Content = make([]byte, pluginhost.SharedFilesAtMost+1)
+			fetch(a).Files[0].Content = make([]byte, pluginhost.FilesAtMost+1)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -240,13 +240,13 @@ func TestASharedActionIsHeldToWhatNoProjectGivesIt(t *testing.T) {
 	}
 	// The control for the size: exactly as much as the contract allows.
 	a := shared()
-	fetch(a).GetSharedFetch().Files = []*pluginv1.File{{Path: "go.sum", Content: make([]byte, pluginhost.SharedFilesAtMost)}}
+	fetch(a).Files = []*pluginv1.File{{Path: "go.sum", Content: make([]byte, pluginhost.FilesAtMost)}}
 	if err := pluginhost.CheckAnalysis("go", roots, a); err != nil {
 		t.Errorf("files exactly as large as allowed were refused: %v", err)
 	}
 	// The control for a directory: files in a directory of their own.
 	a = shared()
-	fetch(a).GetSharedFetch().Files = []*pluginv1.File{{Path: "sub/go.sum"}, {Path: "sub/go.mod"}}
+	fetch(a).Files = []*pluginv1.File{{Path: "sub/go.sum"}, {Path: "sub/go.mod"}}
 	if err := pluginhost.CheckAnalysis("go", roots, a); err != nil {
 		t.Errorf("files in a directory were refused: %v", err)
 	}
@@ -273,7 +273,7 @@ func downloading() *pluginv1.AnalyzeResponse {
 	a := sound()
 	p := a.GetAnalyses()[0].GetProjects()[0]
 	p.Actions = append(p.Actions, &pluginv1.Action{
-		Name: "fetch/itoa@1.0.18", Kind: &pluginv1.Action_SharedFetch{SharedFetch: &pluginv1.SharedFetch{Files: []*pluginv1.File{{Path: "~/.cargo/vendor/itoa-1.0.18/.cargo-checksum.json", Content: []byte(`{"files":{}}`)}}, Downloads: []*pluginv1.Download{{Url: "https://static.crates.io/crates/itoa/1.0.18/download", Sha256: strings.Repeat("8f", 32), Into: "~/.cargo/vendor/"}}}}, Outputs: []*pluginv1.Output{{Path: "~/.cargo/vendor/itoa-1.0.18/"}},
+		Name: "fetch/itoa@1.0.18", Files: []*pluginv1.File{{Path: "~/.cargo/vendor/itoa-1.0.18/.cargo-checksum.json", Content: []byte(`{"files":{}}`)}}, Kind: &pluginv1.Action_SharedFetch{SharedFetch: &pluginv1.SharedFetch{Downloads: []*pluginv1.Download{{Url: "https://static.crates.io/crates/itoa/1.0.18/download", Sha256: strings.Repeat("8f", 32), Into: "~/.cargo/vendor/"}}}}, Outputs: []*pluginv1.Output{{Path: "~/.cargo/vendor/itoa-1.0.18/"}},
 	})
 	p.Actions[1].Inputs = append(p.Actions[1].Inputs, pluginhosttest.OutputInput("fetch/itoa@1.0.18"))
 	return a
@@ -338,10 +338,10 @@ func TestASharedDownloadIsHeldToTheContract(t *testing.T) {
 		"the same address twice": func(a *pluginv1.AnalyzeResponse) {
 			fetch(a).GetSharedFetch().Downloads = append(fetch(a).GetSharedFetch().Downloads, fetch(a).GetSharedFetch().Downloads[0])
 		},
-		"a file of its home that leaves it": func(a *pluginv1.AnalyzeResponse) { fetch(a).GetSharedFetch().Files[0].Path = "~/../.cargo/config.toml" },
-		"a file that is its home":           func(a *pluginv1.AnalyzeResponse) { fetch(a).GetSharedFetch().Files[0].Path = "~/" },
+		"a file of its home that leaves it": func(a *pluginv1.AnalyzeResponse) { fetch(a).Files[0].Path = "~/../.cargo/config.toml" },
+		"a file that is its home":           func(a *pluginv1.AnalyzeResponse) { fetch(a).Files[0].Path = "~/" },
 		"a file of its home given twice": func(a *pluginv1.AnalyzeResponse) {
-			fetch(a).GetSharedFetch().Files = append(fetch(a).GetSharedFetch().Files, &pluginv1.File{Path: "~/.cargo/vendor/itoa-1.0.18/./.cargo-checksum.json"})
+			fetch(a).Files = append(fetch(a).Files, &pluginv1.File{Path: "~/.cargo/vendor/itoa-1.0.18/./.cargo-checksum.json"})
 		},
 		"a download that reads source": func(a *pluginv1.AnalyzeResponse) {
 			fetch(a).Inputs = []*pluginv1.Input{pluginhost.SourceInput("Cargo.lock")}
@@ -416,7 +416,7 @@ func cutting() *pluginv1.AnalyzeResponse {
 	a := sound()
 	p := a.GetAnalyses()[0].GetProjects()[0]
 	p.Actions = append(p.Actions, &pluginv1.Action{
-		Name: "fetch/packages.wolfi.dev/os/aarch64/busybox-1.37.0-r50", Kind: &pluginv1.Action_SharedFetch{SharedFetch: &pluginv1.SharedFetch{Files: []*pluginv1.File{{Path: "~/.cache/apk/keys/wolfi.rsa.pub", Content: []byte("key")}}, Downloads: []*pluginv1.Download{{Url: "https://packages.wolfi.dev/os/aarch64/busybox-1.37.0-r50.apk", Parts: []*pluginv1.Part{
+		Name: "fetch/packages.wolfi.dev/os/aarch64/busybox-1.37.0-r50", Files: []*pluginv1.File{{Path: "~/.cache/apk/keys/wolfi.rsa.pub", Content: []byte("key")}}, Kind: &pluginv1.Action_SharedFetch{SharedFetch: &pluginv1.SharedFetch{Downloads: []*pluginv1.Download{{Url: "https://packages.wolfi.dev/os/aarch64/busybox-1.37.0-r50.apk", Parts: []*pluginv1.Part{
 			{Offset: 0, Length: 982, Sha1: strings.Repeat("1a", 20), Path: "~/.cache/apk/busybox/control.tar.gz"},
 			{Offset: 982, Length: 1301, Sha256: strings.Repeat("2b", 32), Path: "~/.cache/apk/busybox/data.tar.gz"},
 		}}}}}, Outputs: []*pluginv1.Output{{Path: "~/.cache/apk/"}},

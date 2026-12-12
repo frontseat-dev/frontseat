@@ -33,7 +33,7 @@ func helmChecks(inputs ...*pluginv1.Input) []*pluginv1.Action {
 func helmFixture(t *testing.T) conformance.Fixture {
 	context := helmContext()
 	return arrangingNothing(context, conformance.Fixture{
-		Name: "helm", ABI: 36, Description: &pluginv1.DescribeResponse{Name: "helm", Interests: []string{"**/Chart.yaml", "!**/testdata/**"}, Options: []*pluginv1.OptionDeclaration{{Name: "repository", Default: &typev1.OptionValue{Value: &typev1.OptionValue_StringValue{}}, EntitySettable: true}, {Name: "release-app-version", Default: &typev1.OptionValue{Value: &typev1.OptionValue_BoolValue{}}, EntitySettable: true}}},
+		Name: "helm", ABI: 37, Description: &pluginv1.DescribeResponse{Name: "helm", Interests: []string{"**/Chart.yaml", "!**/testdata/**"}, Options: []*pluginv1.OptionDeclaration{{Name: "repository", Default: &typev1.OptionValue{Value: &typev1.OptionValue_StringValue{}}, EntitySettable: true}, {Name: "release-app-version", Default: &typev1.OptionValue{Value: &typev1.OptionValue_BoolValue{}}, EntitySettable: true}}},
 		Source: fixtureSource(t, "helm", "valid"), Absent: files{}, Malformed: fixtureSource(t, "helm", "malformed"), ErrorCode: "INVALID_MANIFEST",
 		Analyze: &pluginv1.AnalyzeRequest{Context: context, Roots: []string{"app"}},
 		Projects: []*pluginv1.Project{{Root: "app", Name: "web", Kind: "helm-chart", Manifest: "app/Chart.yaml",

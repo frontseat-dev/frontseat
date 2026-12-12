@@ -277,6 +277,7 @@ fn left(root: &str, action: &str, content: Vec<u8>) -> Evaluation {
         sha256: "0".repeat(64),
         size: content.len() as u64,
         content,
+        path: String::new(),
     }
 }
 
