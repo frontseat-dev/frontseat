@@ -92,6 +92,9 @@ func (b *busySandboxes) Get(ctx context.Context, workspace, name string) (*clien
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	held.ID = fmt.Sprintf("generation-%d", b.generation)
+	if b.lingers && b.deletes > 0 {
+		held.Status.Phase = client.SandboxDeleting
+	}
 	if b.stopped && len(b.afterStop) > 0 {
 		held.Status.Phase = b.afterStop[min(b.looks, len(b.afterStop)-1)]
 		b.looks++
@@ -269,5 +272,79 @@ func TestASandboxTheGatewayKeepsEndingIsAskedAfterLessAndLessOften(t *testing.T)
 	}
 	if got := control.looked() - before; got != 2 {
 		t.Errorf("a sandbox the gateway ended at once was asked after %d times, want twice: before its delete and once after", got)
+	}
+}
+
+// A sandbox the gateway has held ending for longer than it takes to end
+// one, as OpenShell can hold one whose compute driver's delete failed, is
+// not asked to end again, which the gateway takes at once and ends it no
+// sooner for: Delete waits a while asking nothing, looks once more, and
+// says it ending, so that whoever deletes it, asking again at once, asks
+// the gateway twice a while and not for a minute each time. The control
+// is a sandbox held ending for less, asked to end again and waited for.
+// Once the gateway holds it no more, the driver keeps nothing of it.
+func TestASandboxTheGatewayHasHeldEndingLongIsNotAskedToEndAgain(t *testing.T) {
+	for _, forGood := range []time.Duration{time.Millisecond, time.Hour} {
+		sandboxes := &busySandboxes{lingers: true}
+		d, record, held := madeAtBusy(t, sandboxes)
+		d.forGood, d.idleForGood = forGood, 200*time.Millisecond
+		// The first Delete is taken and then held: given up on after a
+		// moment, as whoever deletes it gives up.
+		ctx, stop := context.WithTimeout(t.Context(), 300*time.Millisecond)
+		if err := d.Delete(ctx, record.ID); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("the first Delete of a sandbox the gateway kept: %v, want it given up on", err)
+		}
+		stop()
+		time.Sleep(5 * time.Millisecond)
+		looked, asked, began := sandboxes.looked(), sandboxes.asked(), time.Now()
+		ctx, stop = context.WithTimeout(t.Context(), time.Second)
+		err := d.Delete(ctx, record.ID)
+		stop()
+		took := time.Since(began)
+		switch {
+		case forGood == time.Millisecond && (!errors.Is(err, driver.ErrEnding) || sandboxes.looked()-looked != 2 || sandboxes.asked() != asked || took < d.idleForGood):
+			t.Errorf("held ending long, Delete said %v after %s, asking after it %d times and to end it %d times, want it ending after %s, twice and none", err, took, sandboxes.looked()-looked, sandboxes.asked()-asked, d.idleForGood)
+		case forGood == time.Hour && (!errors.Is(err, context.DeadlineExceeded) || sandboxes.asked() != asked+1):
+			t.Errorf("held ending for a moment, Delete said %v, asking to end it %d times, want it waited for and asked once", err, sandboxes.asked()-asked)
+		}
+		// The gateway ends it at last.
+		if _, err := held.Sandboxes().Delete(t.Context(), "default", named(record.ID)); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.Delete(t.Context(), record.ID); err != nil {
+			t.Fatalf("Delete of a sandbox the gateway ended: %v", err)
+		}
+		d.mu.Lock()
+		kept := len(d.endingSince)
+		d.mu.Unlock()
+		if kept != 0 {
+			t.Errorf("the driver kept %d sandboxes it saw ending after the gateway held them no more", kept)
+		}
+	}
+}
+
+// A sandbox the gateway held ending long and replaced by another of its
+// id while Delete waited is gone, and the driver keeps nothing of it.
+func TestASandboxHeldEndingLongThatIsReplacedWhileDeleteWaitsIsGone(t *testing.T) {
+	sandboxes := &busySandboxes{lingers: true}
+	d, record, _ := madeAtBusy(t, sandboxes)
+	d.forGood, d.idleForGood = time.Millisecond, 200*time.Millisecond
+	ctx, stop := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	_ = d.Delete(ctx, record.ID)
+	stop()
+	time.Sleep(5 * time.Millisecond)
+	time.AfterFunc(50*time.Millisecond, func() {
+		sandboxes.mu.Lock()
+		sandboxes.generation++
+		sandboxes.mu.Unlock()
+	})
+	if err := d.Delete(t.Context(), record.ID); err != nil {
+		t.Fatalf("Delete of a sandbox replaced while it waited: %v", err)
+	}
+	d.mu.Lock()
+	kept := len(d.endingSince)
+	d.mu.Unlock()
+	if kept != 0 {
+		t.Errorf("the driver kept %d sandboxes it saw ending after the gateway replaced them", kept)
 	}
 }
