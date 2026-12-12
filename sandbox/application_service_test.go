@@ -38,7 +38,7 @@ import (
 // and the real grid; only its exact executable is retrieved through REAPI and
 // given to SandboxService as an immutable artifact (never a source checkout).
 func TestABuiltApplicationServiceHasPrivateDependencies(t *testing.T) {
-	t.Parallel()
+	places.Beside(t)
 	testrequired.Stack(t)
 	artifact, identity := buildApplication(t)
 	p := newServiceRoutes(t)
@@ -95,7 +95,7 @@ func TestABuiltApplicationServiceHasPrivateDependencies(t *testing.T) {
 // This fast lifecycle control uses the locally cross-compiled probe fixture;
 // the test above independently requires a real Component build on the grid.
 func TestAnApplicationServiceIsNotReadyWithAnInvalidDependency(t *testing.T) {
-	t.Parallel()
+	places.Beside(t)
 	testrequired.Stack(t)
 	p := newServiceRoutes(t)
 	pg := newPostgres(p)

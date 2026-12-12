@@ -27,6 +27,7 @@ import (
 	"github.com/frontseat-dev/frontseat/stack/testsupport/testbox"
 	"github.com/frontseat-dev/frontseat/testsupport/testlisten"
 	"github.com/frontseat-dev/frontseat/testsupport/testrequired"
+	"github.com/frontseat-dev/frontseat/testsupport/testrun"
 	"google.golang.org/protobuf/types/known/durationpb"
 )
 
@@ -36,7 +37,7 @@ import (
 // SQL allocation, framework adapters and a production forwarding API are not
 // established by this test.
 func TestSeparateBlockedConsumersReachOneServiceByItsRoute(t *testing.T) {
-	t.Parallel()
+	places.Beside(t)
 	testrequired.Stack(t)
 	p := newServiceRoutes(t)
 	route := p.route()
@@ -100,7 +101,7 @@ func TestSeparateBlockedConsumersReachOneServiceByItsRoute(t *testing.T) {
 }
 
 func TestAServiceRouteCarriesARequestSentAfterTheServerHalfClosed(t *testing.T) {
-	t.Parallel()
+	places.Beside(t)
 	testrequired.Stack(t)
 	p := newServiceRoutes(t)
 	for _, throughProxy := range []bool{false, true} {
@@ -125,7 +126,7 @@ func TestAServiceRouteCarriesARequestSentAfterTheServerHalfClosed(t *testing.T) 
 }
 
 func TestASandboxWhoseCreationReplyWasLostIsCleanedUp(t *testing.T) {
-	t.Parallel()
+	places.Beside(t)
 	p := newServiceRoutes(t)
 	p.dropCreate.Store(true)
 	_, err := p.client.CreateSandbox(context.Background(), &sandboxv1.CreateSandboxRequest{
@@ -152,6 +153,12 @@ func TestASandboxWhoseCreationReplyWasLostIsCleanedUp(t *testing.T) {
 		t.Fatal("cleanup left the sandbox whose creation reply was lost")
 	}
 }
+
+// places bounds the tests that make sandboxes in the container runtime
+// or workspaces at the gateway to three beside each other, within the
+// machine's places of the local stack (testrun.Places): the gate runs
+// the other packages that use the stack meanwhile.
+var places = testrun.AtOnce(3)
 
 // The image and proxy are the already-used PostgreSQL plugin's pinned image.
 // Here it supplies gosu; no database or credentials are created by the route

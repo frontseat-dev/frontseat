@@ -83,7 +83,7 @@ func overTheContainerRuntime(t *testing.T) sandboxv1alpha1connect.SandboxService
 // Over a driver of the container runtime (testcontainer): a command run
 // in a sandbox's further container, by the service, as it is asked.
 func TestACommandIsRunInASandboxsContainer(t *testing.T) {
-	t.Parallel()
+	places.Beside(t)
 	testrequired.Stack(t)
 	image := testbox.Plain(t)
 	client := overTheContainerRuntime(t)
@@ -128,7 +128,7 @@ func TestACommandIsRunInASandboxsContainer(t *testing.T) {
 // attaches one. The gateway's takes both
 // (TestASandboxReachesWhatItsRulesSayAndNoMore).
 func TestOverTheContainerRuntimeNoCredentialIsKept(t *testing.T) {
-	t.Parallel()
+	places.Beside(t)
 	testrequired.Stack(t)
 	client := overTheContainerRuntime(t)
 	ctx := context.Background()

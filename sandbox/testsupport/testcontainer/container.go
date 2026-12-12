@@ -90,7 +90,22 @@ func (d Driver) Apply(ctx context.Context, record driver.Sandbox) (driver.Sandbo
 		if made != nil {
 			return driver.Sandbox{}, made
 		}
-		if _, err := docker(ctx, args...); err != nil {
+		// The runtime goes on making a container after the command that
+		// asked for it was stopped, which leaves it made and never started
+		// where nothing ends it: the command is waited for, within its own
+		// time, whoever asked has gone. A making whoever asked gave up
+		// meanwhile ends what it made itself, since the Delete that gave it
+		// up may have ended before it; one that failed may have made the
+		// container all the same, and ends it too, unless the name was
+		// another's already, which is not this making's to end.
+		if _, err := docker(context.WithoutCancel(ctx), args...); err != nil {
+			if !strings.Contains(err.Error(), "is already in use") {
+				d.ended(ctx, record.ID)
+			}
+			return driver.Sandbox{}, err
+		}
+		if err := ctx.Err(); err != nil {
+			d.ended(ctx, record.ID)
 			return driver.Sandbox{}, err
 		}
 		if gate := record.BeforeContainers; gate != nil {
