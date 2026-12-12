@@ -65,18 +65,20 @@ func TestWhatACheckFindsIsReportedAsDiagnosticsEachARuleAFileAndALineAndACheckTh
 
 	workspace := spec.embeddedModule("app")
 	workspace.write("app/main.go", "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Printf(\"%d\\n\", \"not a number\")\n}\n")
+	// With no file embedded, the module is linted one package at a
+	// time: its one package's lint finds it.
 	build := workspace.build(of("./app"), only("lint"))
-	spec.Expect(build.outcomeOf("//app:go.lint")).To(Equal("failed"))
-	found := build.diagnosticsOf("//app:go.lint")
-	spec.Expect(found).To(HaveLen(1), build.printed("//app:go.lint"))
+	spec.Expect(build.outcomeOf("//app:go.lint/.")).To(Equal("failed"))
+	found := build.diagnosticsOf("//app:go.lint/.")
+	spec.Expect(found).To(HaveLen(1), build.printed("//app:go.lint/."))
 	spec.Expect(found[0].GetRuleId()).To(Equal("go/vet"))
 	spec.Expect(found[0].GetSourceLocation().GetPath()).To(Equal("app/main.go"))
 	spec.Expect(found[0].GetSourceLocation().GetLine()).To(Equal(int32(6)))
 	spec.Expect(found[0].GetMessage()).To(ContainSubstring("Printf"))
 	workspace.write("app/main.go", "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Printf(\"%d\\n\", 1)\n}\n")
 	clean := workspace.build(of("./app"), only("lint"))
-	spec.Expect(clean.outcomeOf("//app:go.lint")).To(Equal("passed"))
-	spec.Expect(clean.diagnosticsOf("//app:go.lint")).To(BeEmpty())
+	spec.Expect(clean.outcomeOf("//app:go.lint/.")).To(Equal("passed"))
+	spec.Expect(clean.diagnosticsOf("//app:go.lint/.")).To(BeEmpty())
 }
 
 // Checks, their findings and what they would rewrite / An entity's own check may have a fix that deletes a file and makes one executable, and a run asked to fix does as it says.

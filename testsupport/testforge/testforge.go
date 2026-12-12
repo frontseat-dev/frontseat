@@ -291,9 +291,10 @@ func MakeAt(t testing.TB, dir, base string) Forge {
 		action("write", "[go, run, ./write]", writes),
 		action("copy", "[go, run, ./write]", writes),
 		action("read", "[go, run, ./read]", reads("\":made/\"")))
-	// idle: read reads the Go plugin's lint, which leaves nothing.
+	// idle: read reads the Go plugin's lint of its package read, which
+	// leaves nothing.
 	own("idle", "made/word.txt",
-		action("read", "[go, run, ./read]", reads("\":go.lint\"")))
+		action("read", "[go, run, ./read]", reads("\":go.lint/read\"")))
 	// shadow: the repository holds made/word.txt, and read reads both
 	// that and what write leaves at made/.
 	own("shadow", "made/word.txt",

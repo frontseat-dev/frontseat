@@ -115,11 +115,12 @@ func TestOnlyOneKindOfActionIsKept(t *testing.T) {
 
 	build := spec.workspaceOf("gateway").build(only("lint"))
 
-	// Each lint, and what each reads: what its module is built with,
+	// Each lint, and what each reads: gateway's, what it is built with,
 	// listed and compiled over the standard library of its repository,
-	// and for gateway what it is built with of greet, compiled over
-	// that.
-	spec.Expect(build.actions()).To(Equal([]string{builtWithOf("//platform/gateway"), workspacedOf("//platform/gateway"), "//platform/gateway:go.lint", listedOf("//platform/gateway"), standardOf("platform"), builtWithOf("//services/greet"), "//services/greet:go.lint", listedOf("//services/greet"), standardOf("services")}))
+	// and what it is built with of greet, compiled over that; and greet,
+	// linted one package at a time, the lint of its one package, which
+	// imports nothing and so reads nothing compiled.
+	spec.Expect(build.actions()).To(Equal([]string{builtWithOf("//platform/gateway"), workspacedOf("//platform/gateway"), "//platform/gateway:go.lint", listedOf("//platform/gateway"), standardOf("platform"), "//services/greet:go.lint/."}))
 }
 
 // Saying what to build / One kind of action, of one thing.
