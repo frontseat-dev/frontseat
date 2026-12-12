@@ -181,9 +181,17 @@ func (d *defining) action(action Action, depth int) (Action, bool) {
 func (d *defining) file(into *fixed, directory, name string) bool {
 	each := read{directory: directory, name: name}
 	var err error
-	if in, can := into.live.(FilesIn); can && joinsPlainly(directory, name) {
+	plain := joinsPlainly(directory, name)
+	known := false
+	if knowing, can := into.live.(Knowing); can && plain {
+		each.hash, each.size, each.executable, known = knowing.Known(directory, name)
+	}
+	in, can := into.live.(FilesIn)
+	switch {
+	case known:
+	case can && plain:
 		each.hash, each.size, each.executable, err = in.FileIn(directory, name)
-	} else {
+	default:
 		each.directory, each.name = "", filepath.Join(directory, name)
 		each.hash, each.size, each.executable, err = into.live.File(each.name)
 	}
@@ -339,6 +347,16 @@ func compareParts(x, y [3]string) int {
 // every file of every action.
 type FilesIn interface {
 	FileIn(directory, name string) (hash string, size int64, executable bool, err error)
+}
+
+// Knowing is files that can say, as FileIn does, what the run already
+// holds of a file it has asked about, without looking at the file again:
+// what an action's definition is made of. Where it holds nothing settled
+// of the file, known is false, and the file is asked about. Only a file
+// asked for again once its action is made ready is looked at again,
+// so that one changed since is found where the action is sent.
+type Knowing interface {
+	Known(directory, name string) (hash string, size int64, executable bool, known bool)
 }
 
 // fixed is an action's files as its definition read them: what it is
