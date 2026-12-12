@@ -277,7 +277,7 @@ fn a_program_built_apart_is_the_program_the_go_command_builds() {
         "link-dependencies/linux-arm64",
         "compile/lib",
         "compile/.@linux-arm64",
-        "vet/.",
+        "lint/.",
     ] {
         assert!(names.contains(&expected), "no {expected} among {names:?}");
     }

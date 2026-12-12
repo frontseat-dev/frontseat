@@ -306,22 +306,26 @@ func TestWhatAGoModuleIsBuiltWithIsOneCacheWhicheverInstanceCompiledIt(t *testin
 }
 
 // helloActions are the actions a build of helloModule runs that read
-// its source, what lists what it is built with among them, and
-// helloBuiltWith those that compile what it is built with, for its
-// lint and for its compile, which read what was listed and none of its
-// source: a commit that changes the source alone finds them as
-// whatever run made them first left them.
+// its source, what lists what it is built with among them, and the lint
+// of its one package, which the module, vetted one package at a time,
+// has in its lint's place; and helloBuiltWith those that compile what
+// it is built with, for its compile, as it is debugged, and for the
+// platform vet is for, and what vet learns of what it imports from
+// outside, which read what was listed, and of the module its go.mod,
+// and none of its source: a commit that changes the source alone finds
+// them as whatever run made them first left them.
 var (
-	helloActions   = []string{"//hello:go.compile", "//hello:go.format", "//hello:go.lint", "//hello:go.list-dependencies"}
-	helloBuiltWith = []string{"//hello:go.compile-dependencies", "//hello:go.compile-dependencies-unoptimized"}
+	helloActions   = []string{"//hello:go.compile", "//hello:go.format", "//hello:go.lint/.", "//hello:go.list-dependencies"}
+	helloBuiltWith = []string{"//hello:go.compile-dependencies", "//hello:go.compile-dependencies-linux-amd64", "//hello:go.compile-dependencies-unoptimized", "//hello:go.vet-dependencies"}
 )
 
 // builtWith is whether an action compiles what a module is built with.
 func builtWith(label string) bool { return slices.Contains(helloBuiltWith, label) }
 
 // ofTheCommit are the actions among those given that read a commit's
-// source: neither what compiles what its module is built with nor the
-// standard library every module built alike shares, which reads nothing.
+// source: neither what compiles what its module is built with, nor what
+// vet learns of what it imports, nor the standard library every module
+// built alike shares, which reads nothing.
 func ofTheCommit(labels []string) []string {
 	return slices.DeleteFunc(slices.Clone(labels), func(label string) bool {
 		return builtWith(label) || strings.HasPrefix(label, "//:go.compile/std")

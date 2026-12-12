@@ -52,19 +52,23 @@ func Greets(word string) string {
 // change to what greet says reaches: greet's own, and those of hello,
 // which reads greet, that read it, what lists what each is built with
 // among them, and what compiles what hello is built with of the
-// workspace, which is greet. Unchanged are the rest: those of aside and
-// of web, hello's format, which is given hello's own Go files alone, and
-// what compiles what each Go module is built with from outside, for its
-// lint and its tests and for its compile, which reads what was listed,
-// the same as it was, and none of a module's source.
+// workspace, which is greet. greet and aside, built on a grid that
+// evaluates their graphs, are linted one package at a time (lint/.);
+// hello, built with greet of the workspace, keeps its lint. Unchanged are
+// the rest: those of aside and of web, hello's format, which is given
+// hello's own Go files alone, and what compiles what each Go module is
+// built with from outside, for its lint and its tests and for its
+// compile, and for the platform vet is for, and what vet learns of what
+// a module imports from outside, which read what was listed, the same
+// as it was, and of a module its go.mod, and none of its source.
 var GreetingActions = struct{ Changed, Unchanged []string }{
 	Changed: []string{
-		"//greet:go.compile", "//greet:go.compile-tests", "//greet:go.format", "//greet:go.lint", "//greet:go.list-dependencies", "//greet:go.test/.",
+		"//greet:go.compile", "//greet:go.compile-tests", "//greet:go.format", "//greet:go.lint/.", "//greet:go.list-dependencies", "//greet:go.test/.",
 		"//hello:go.compile", "//hello:go.compile-workspace", "//hello:go.compile-workspace-unoptimized", "//hello:go.lint", "//hello:go.list-dependencies",
 	},
 	Unchanged: []string{
-		"//aside:go.compile", "//aside:go.compile-dependencies", "//aside:go.compile-dependencies-unoptimized", "//aside:go.compile-tests", "//aside:go.format", "//aside:go.lint", "//aside:go.list-dependencies", "//aside:go.test/.",
-		"//greet:go.compile-dependencies", "//greet:go.compile-dependencies-unoptimized",
+		"//aside:go.compile", "//aside:go.compile-dependencies", "//aside:go.compile-dependencies-linux-amd64", "//aside:go.compile-dependencies-unoptimized", "//aside:go.compile-tests", "//aside:go.format", "//aside:go.lint/.", "//aside:go.list-dependencies", "//aside:go.test/.", "//aside:go.vet-dependencies",
+		"//greet:go.compile-dependencies", "//greet:go.compile-dependencies-linux-amd64", "//greet:go.compile-dependencies-unoptimized", "//greet:go.vet-dependencies",
 		"//hello:go.compile-dependencies", "//hello:go.compile-dependencies-unoptimized", "//hello:go.format",
 		"//web:npm.fetch", "//web:npm.install",
 	},
