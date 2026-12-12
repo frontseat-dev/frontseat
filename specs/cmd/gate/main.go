@@ -14,7 +14,8 @@
 //	gate budget                         the budgets (TestBudget…), without the race detector
 //	gate bench                          the benchmarks of the packages that hold a budget
 //	gate chosen -only DIR... [-- go test flags]
-//	                                    as test against the stack, but only the specs whose key has no recorded pass (chosen.go)
+//	                                    as test against the stack, but only the specs whose key has no recorded pass (chosen.go),
+//	                                    each held to -timeout from when it is let run
 //	gate go-test [go test arguments]    go test as it is given
 //
 // What runs tests is told the wasm modules prepared for it from this
