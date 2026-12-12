@@ -21,6 +21,7 @@ func TestASelectorSelectsWhatSelectSelects(t *testing.T) {
 		{"a", "a/**", "!a/b", "**/*.go", "!a/b/**"},
 		{"**", "!a\\*b", "!a\\*b/**", "!c[d]", "!e/./f", "!g/../h", "!./i", "!j//k", "!l/", "!/m"},
 		{"!a/**", "a/b"},
+		{"\uFFFD", "!a/\uFFFD/**", "a/\uFFFD"},
 		{"**", "!a[", "a/b[c", "!z/{w"},
 		{"*.go", "!x.go", "!y.go", "z/**", "!z/w/**", "!z/w"},
 		{"/all:**", "!/all:a/**", "/all:a/b/**"},
@@ -29,7 +30,7 @@ func TestASelectorSelectsWhatSelectSelects(t *testing.T) {
 	paths := []string{"", "a", "a/", "a/b", "a/b/", "a/b/c", "a/bc", "ab", "a//b", "x.go", "y.go", "w.go", "z", "z/w", "z/w/v", "z/v",
 		".frontseat", ".frontseat/home/f", ".frontseatx", "cli", "cli/_compiled", "cli/_compiled/keep.go", "cli/_compiled/x/y", "cli/_compiledx",
 		"cli/a/b", "cli/a/b/c_test.go", "cli/a/c_test.go", "cli/a/b2", "cli/x", "a*b", "a*b/c", "aXb", "cd", "c[d]", "e/./f", "e/f", "g/../h", "h",
-		"./i", "i", "j//k", "j/k", "l", "l/", "m", "/m", "é/ü"}
+		"./i", "i", "j//k", "j/k", "l", "l/", "m", "/m", "é/ü", "\xff", "a/\xff", "\uFFFD"}
 	// Each list as it is, and with as many places named beside it as make
 	// the selector look paths up, before it and after it.
 	var named []string
@@ -62,8 +63,10 @@ func TestASelectorSelectsWhatSelectSelects(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i, c := range cases {
-		if got, want := NewSelector(c.Patterns).Select(c.Path), Select(c.Patterns, c.Path); got != want {
-			t.Errorf("case %d, %q of %q: the selector selects %v, Select %v", i, c.Path, c.Patterns, got, want)
+		for _, list := range [][]string{c.Patterns, append(append([]string{}, named...), c.Patterns...), append(append([]string{}, c.Patterns...), named...)} {
+			if got, want := NewSelector(list).Select(c.Path), Select(list, c.Path); got != want {
+				t.Errorf("case %d, %q of %q: the selector selects %v, Select %v", i, c.Path, list, got, want)
+			}
 		}
 	}
 	if len(cases) == 0 {

@@ -2,6 +2,8 @@ package build
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"reflect"
@@ -99,9 +101,10 @@ func (g *graphGrid) Prepare(_ context.Context, action exec.Action) (exec.Prepare
 func (g *graphGrid) Execute(_ context.Context, action exec.Action) (exec.Result, error) {
 	g.ran[action.Label]++
 	printed := g.files["stdout"]
+	sum := sha256.Sum256(printed)
 	return exec.Result{
 		Stdout:      printed,
-		StdoutHeld:  exec.Digest{Hash: "of-stdout", Size: int64(len(printed))},
+		StdoutHeld:  exec.Digest{Hash: hex.EncodeToString(sum[:]), Size: int64(len(printed))},
 		Outputs:     map[string]exec.Held{"_evaluated": {Directory: true, Digest: exec.Digest{Hash: "tree", Size: 10}}},
 		Observation: &exec.Observation{},
 	}, nil
@@ -118,7 +121,10 @@ func (g *graphGrid) List(context.Context, exec.Held) (map[string]exec.Held, erro
 }
 
 func (g *graphGrid) Materialize(_ context.Context, held exec.Held, into string) error {
-	name := strings.TrimPrefix(held.Digest.Hash, "of-")
+	name, named := strings.CutPrefix(held.Digest.Hash, "of-")
+	if !named {
+		name = "stdout"
+	}
 	g.handed[name]++
 	content, there := g.files[name]
 	if !there {

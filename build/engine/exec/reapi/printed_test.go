@@ -46,3 +46,30 @@ func TestWhatAnActionPrintedBeyondWhatItMayBeGivenIsNotBrought(t *testing.T) {
 		}
 	}
 }
+
+// The digest the grid holds what an action printed by is said with the
+// answer (StdoutHeld), so that the daemon can keep an answer that
+// printed much by it; the control, an answer whose output came inline
+// with no digest, says none.
+func TestTheDigestTheGridHoldsWhatAnActionPrintedByIsSaid(t *testing.T) {
+	grid := &reapitest.Keeping{}
+	dial := served(t, grid)
+	kept := executed(t, dial("frontseat/b"), anAction(t))
+	printed := bytes.Repeat([]byte("x"), 10)
+	at := grid.Holds(printed)
+	grid.Keep("frontseat/b", kept.Action.Hash, &repb.ActionResult{StdoutDigest: at})
+	got, err := dial("frontseat/b").Execute(t.Context(), anAction(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.StdoutHeld.Hash != at.GetHash() || got.StdoutHeld.Size != at.GetSizeBytes() || !bytes.Equal(got.Stdout, printed) {
+		t.Errorf("said %+v, with %q; want %v, with what it printed", got.StdoutHeld, got.Stdout, at)
+	}
+	grid.Keep("frontseat/b", kept.Action.Hash, &repb.ActionResult{StdoutRaw: printed})
+	if got, err = dial("frontseat/b").Execute(t.Context(), anAction(t)); err != nil {
+		t.Fatal(err)
+	}
+	if got.StdoutHeld.Hash != "" || !bytes.Equal(got.Stdout, printed) {
+		t.Errorf("an output given inline said %+v; want no digest", got.StdoutHeld)
+	}
+}

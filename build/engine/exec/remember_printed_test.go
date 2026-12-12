@@ -21,6 +21,7 @@ type holding struct {
 	prints   int
 	unsaid   bool
 	gone     bool
+	lies     bool
 	ran      map[string]int
 	handed   map[exec.Digest]int
 	contents map[exec.Digest][]byte
@@ -37,6 +38,10 @@ func (h *holding) Execute(_ context.Context, action exec.Action) (exec.Result, e
 	h.ran[action.Label]++
 	printed := bytes.Repeat([]byte(action.Label), h.prints/len(action.Label)+1)[:h.prints]
 	held := h.hold(printed)
+	if h.lies {
+		// The digest of other bytes as long.
+		held = h.hold(bytes.Repeat([]byte("?"), h.prints))
+	}
 	result := exec.Result{Stdout: printed}
 	if !h.unsaid {
 		result.StdoutHeld = held
@@ -96,13 +101,15 @@ func TestAnAnswerThatPrintedMuchIsGivenAgainWithWhatItPrintedBroughtByItsDigest(
 }
 
 // One whose grid said no digest for what it printed is asked each time,
-// as before; and one whose grid let what it printed go is asked again,
-// and never answered without it.
+// as before, and so is one whose grid said the digest of other bytes;
+// and one whose grid let what it printed go is asked again, and never
+// answered without it.
 func TestAnAnswerThatPrintedMuchIsAskedAgainWhereWhatItPrintedCannotBeBrought(t *testing.T) {
 	for name, grid := range map[string]*holding{
-		"no digest said":         {prints: 1 << 20, unsaid: true},
-		"what it printed let go": {prints: 1 << 20},
-		"the control, a little":  {prints: 1 << 10, gone: true},
+		"no digest said":            {prints: 1 << 20, unsaid: true},
+		"the digest of other bytes": {prints: 1 << 20, lies: true},
+		"what it printed let go":    {prints: 1 << 20},
+		"the control, a little":     {prints: 1 << 10, gone: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			kept := &exec.Remembering{Executor: grid}
@@ -118,8 +125,8 @@ func TestAnAnswerThatPrintedMuchIsAskedAgainWhereWhatItPrintedCannotBeBrought(t 
 			if grid.ran["//a:go.evaluate/graph/worker"] != want {
 				t.Errorf("the grid was asked to run it %d times; want %d", grid.ran["//a:go.evaluate/graph/worker"], want)
 			}
-			if len(again.Stdout) != grid.prints {
-				t.Errorf("answered with %d bytes; want the %d it printed", len(again.Stdout), grid.prints)
+			if want := bytes.Repeat([]byte("//a:go.evaluate/graph/worker"), grid.prints)[:grid.prints]; !bytes.Equal(again.Stdout, want) {
+				t.Errorf("answered with %d bytes other than it printed; want the %d it printed", len(again.Stdout), grid.prints)
 			}
 		})
 	}
