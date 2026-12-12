@@ -43,12 +43,16 @@ type busySandboxes struct {
 	// and in the last from then on. None, it is held as it was.
 	stopTimesOut bool
 	afterStop    []client.SandboxPhase
+	// lingers has every delete taken and the sandbox held all the same,
+	// as OpenShell 0.1.10 holds one ending for good whose compute
+	// driver's delete failed while its database was failing.
+	lingers bool
 
 	mu sync.Mutex
 	// generation counts the sandboxes made under the name: the id the
 	// gateway gives each.
-	generation, deletes, looks int
-	stopped                    bool
+	generation, deletes, looks, gets int
+	stopped                          bool
 }
 
 func (b *busySandboxes) Delete(ctx context.Context, workspace, name string, options ...client.DeleteOptions) (*client.DeletionResult, error) {
@@ -71,10 +75,16 @@ func (b *busySandboxes) Delete(ctx context.Context, workspace, name string, opti
 	if refused {
 		return nil, b.refusal
 	}
+	if b.lingers {
+		return &client.DeletionResult{}, nil
+	}
 	return b.SandboxInterface.Delete(ctx, workspace, name, options...)
 }
 
 func (b *busySandboxes) Get(ctx context.Context, workspace, name string) (*client.Sandbox, error) {
+	b.mu.Lock()
+	b.gets++
+	b.mu.Unlock()
 	held, err := b.SandboxInterface.Get(ctx, workspace, name)
 	if err != nil {
 		return held, err
@@ -87,6 +97,13 @@ func (b *busySandboxes) Get(ctx context.Context, workspace, name string) (*clien
 		b.looks++
 	}
 	return held, nil
+}
+
+// looked is how many times the sandbox was asked after.
+func (b *busySandboxes) looked() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.gets
 }
 
 func (b *busySandboxes) asked() int {
@@ -218,5 +235,39 @@ func TestAPauseTheGatewayStoppedThoughItAnsweredOtherwiseIsPaused(t *testing.T) 
 				t.Errorf("a pause the gateway did not stop was answered %v and no error", now.State)
 			}
 		})
+	}
+}
+
+// A sandbox the gateway took the delete of and holds all the same, as
+// OpenShell holds one ending for good, is asked after less and less
+// often while Delete waits for it to go: over three seconds, a handful
+// of times, where asking every tenth of a second would be thirty, and a
+// control plane that ends it again every minute would keep the gateway
+// answering ten times a second for ever. The control is a sandbox the
+// gateway ends at once, which Delete asks after twice, before its delete
+// and once after, and finds gone.
+func TestASandboxTheGatewayKeepsEndingIsAskedAfterLessAndLessOften(t *testing.T) {
+	sandboxes := &busySandboxes{lingers: true}
+	d, record, _ := madeAtBusy(t, sandboxes)
+	// Given up on after three seconds, and not by a deadline, near which
+	// Delete asks as often as at first.
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	time.AfterFunc(3*time.Second, stop)
+	if err := d.Delete(ctx, record.ID); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Delete of a sandbox the gateway kept: %v, want it given up on", err)
+	}
+	if got := sandboxes.looked(); got > 10 {
+		t.Errorf("a sandbox the gateway kept ending was asked after %d times in three seconds, want ten at most", got)
+	}
+
+	control := &busySandboxes{}
+	d, record, _ = madeAtBusy(t, control)
+	before := control.looked()
+	if err := d.Delete(t.Context(), record.ID); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	if got := control.looked() - before; got != 2 {
+		t.Errorf("a sandbox the gateway ended at once was asked after %d times, want twice: before its delete and once after", got)
 	}
 }
