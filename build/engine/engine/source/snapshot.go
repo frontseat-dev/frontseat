@@ -53,6 +53,11 @@ type Snapshot struct {
 
 	mu           sync.Mutex
 	repositories map[string]*taken
+	// wrote is whether the run has written, or begun to write, any file
+	// (Apply): a file written through a link is the file the link leads
+	// to as well, by another name, and from then on nothing is known of
+	// any file without looking at it again (Known).
+	wrote bool
 }
 
 // taken is one repository of a snapshot. What is listed, what is held
@@ -592,8 +597,9 @@ func (s *Snapshot) FileIn(directory, name string) (hash string, size int64, exec
 // asked about, as FileIn returns it, without looking at the file again:
 // what an action's definition is made of (exec.Knowing). It holds
 // nothing where the run has not asked about the file, where what it read
-// had not settled, where the run wrote the file, or where FileIn would
-// not find it. A file asked for by FileIn is looked at again, so that an
+// had not settled, or where FileIn would not find it; and nothing of any
+// file once the run has written one, which may be another's name for it
+// through a link. A file asked for by FileIn is looked at again, so that an
 // action sent is held to the files as they were when the run began.
 func (s *Snapshot) Known(directory, name string) (hash string, size int64, executable bool, known bool) {
 	repository, own := s.own(directory, name)
@@ -609,7 +615,7 @@ func (s *Snapshot) Known(directory, name string) (hash string, size int64, execu
 	defer s.mu.Unlock()
 	found, asked := t.held[key]
 	was, listed := t.listed[key]
-	if !asked || !listed || t.absent[key] || !found.settled || found.looked != was {
+	if s.wrote || !asked || !listed || t.absent[key] || !found.settled || found.looked != was {
 		return "", 0, false, false
 	}
 	return found.held.hash, found.held.size, found.held.executable, true
@@ -725,6 +731,7 @@ func (s *Snapshot) Apply(repository string, change Change) error {
 	// the change left it.
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.wrote = true
 	switch change.Kind {
 	case Replace, Delete:
 		known, read := t.held[key]
