@@ -964,6 +964,9 @@ func checkShared(action *pluginv1.Action) error {
 		return err
 	}
 	// A part of a download is kept where nothing the action is given is.
+	if seen == nil && len(shared.GetDownloads()) > 0 {
+		seen = map[string]bool{}
+	}
 	for _, download := range shared.GetDownloads() {
 		for _, part := range download.GetParts() {
 			if rest, _ := strings.CutPrefix(part.GetPath(), "~/"); !seen["~/"+path.Clean(rest)] {
@@ -996,11 +999,12 @@ func who(action *pluginv1.Action) string {
 // of its home, never above it nor where the host places what it hands
 // (.frontseat), named once however it is spelled, and all of them hold
 // at most FilesAtMost bytes. It answers each place, cleaned, a file of
-// its home written "~/…".
+// its home written "~/…": none, where it is given none.
 func checkFiles(action *pluginv1.Action) (map[string]bool, error) {
 	files := action.GetFiles()
 	if len(files) == 0 {
-		return map[string]bool{}, nil
+		// None, which most actions are given: nothing to answer.
+		return nil, nil
 	}
 	named := who(action)
 	switch action.GetKind().(type) {
