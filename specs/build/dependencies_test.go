@@ -233,7 +233,9 @@ func TestAChangeToOneModuleOfTheLockFetchesThatModuleAgainAndNoOther(t *testing.
 	before := workspace.build()
 
 	workspace.locksPflagWrongly()
-	after := workspace.build()
+	// The fetches alone: a module's graph is evaluated with what its
+	// fetches left, so a build of the module is refused once one fails.
+	after := workspace.build(of(pflagFetch, cobraFetch, mousetrapFetch))
 
 	spec.Expect(after.action(pflagFetch)).NotTo(Equal(before.action(pflagFetch)))
 	spec.Expect(after.action(cobraFetch)).To(Equal(before.action(cobraFetch)))
@@ -248,9 +250,13 @@ func TestAModuleThatIsNotWhatTheLockSaysFailsTheFetch(t *testing.T) {
 	workspace := spec.workspaceOf("tool")
 	workspace.locksPflagWrongly()
 
-	build := workspace.build()
+	fetched := workspace.build(of(pflagFetch))
 
-	spec.Expect(build.printed(pflagFetch)).To(ContainSubstring("verifying github.com/spf13/pflag@v1.0.5: checksum mismatch"))
+	spec.Expect(fetched.outcomeOf(pflagFetch)).To(Equal("failed"))
+	spec.Expect(fetched.printed(pflagFetch)).To(ContainSubstring("verifying github.com/spf13/pflag@v1.0.5: checksum mismatch"))
+	// And a build of the module says so, naming the fetch.
+	built := workspace.build()
+	spec.Expect(built.says()).To(And(ContainSubstring(pflagFetch), ContainSubstring("verifying github.com/spf13/pflag@v1.0.5: checksum mismatch")))
 }
 
 // What a project requires from outside / Nothing is built with a module that is not what the lock says.
@@ -259,11 +265,19 @@ func TestNothingIsBuiltWithAModuleThatIsNotWhatTheLockSays(t *testing.T) {
 	spec := newScenario(t)
 
 	workspace := spec.workspaceOf("tool")
+	// The control: as the lock says, the module is built.
+	control := workspace.build()
+	spec.Expect(control.outcomeOf("//lab/tool:go.compile")).To(Equal("passed"), control.diagnostics())
 	workspace.locksPflagWrongly()
 
 	build := workspace.build()
 
-	spec.Expect(build.outcomeOf("//lab/tool:go.compile")).To(Equal("skipped"))
+	// The module's graph is evaluated with what its fetches left: the
+	// fetch that fails refuses its plan, naming the fetch, and nothing
+	// of the module runs.
+	spec.Expect(build.outcome()).To(Equal("BUILD_FAILURE"))
+	spec.Expect(build.says()).To(And(ContainSubstring("cannot be planned"), ContainSubstring(pflagFetch)))
+	spec.Expect(build.actions()).NotTo(ContainElement(HavePrefix("//lab/tool:")))
 }
 
 // What a project requires from outside / Locked module metadata is checked before compilation.
@@ -277,8 +291,11 @@ func TestLockedModuleMetadataIsCheckedBeforeCompilation(t *testing.T) {
 	checkV1 := metadataOf("gopkg.in/check.v1@v0.0.0-20161208181325-20d25e280405")
 	workspace.write("lab/tool/go.sum", spec.wrongChecksum(testforge.ToolLock, "gopkg.in/check.v1", true))
 	failed := workspace.build()
-	spec.Expect(failed.printed(checkV1)).To(ContainSubstring("checksum mismatch"))
-	spec.Expect(failed.outcomeOf("//lab/tool:go.compile")).To(Equal("skipped"))
+	// What fetches the metadata fails, and refuses the module's plan,
+	// naming it: nothing of the module is compiled.
+	spec.Expect(failed.outcome()).To(Equal("BUILD_FAILURE"))
+	spec.Expect(failed.says()).To(And(ContainSubstring(checkV1), ContainSubstring("checksum mismatch")))
+	spec.Expect(failed.actions()).NotTo(ContainElement(HavePrefix("//lab/tool:")))
 }
 
 // The fetches of the modules tool locks.
