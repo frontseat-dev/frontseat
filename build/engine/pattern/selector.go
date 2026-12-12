@@ -92,7 +92,9 @@ func names(pattern string) (at string, beneath, named bool) {
 
 // Select reports whether the patterns select a path, as Select does.
 func (s Selector) Select(p string) bool {
-	if s.steps == nil {
+	// A path that is no UTF-8 is matched as doublestar reads it, a rune
+	// at a time, and never looked up by its bytes.
+	if s.steps == nil || !utf8.ValidString(p) {
 		return Select(s.patterns, p)
 	}
 	keep := false
