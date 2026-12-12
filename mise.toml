@@ -262,7 +262,10 @@ run = "go run ./specs/cmd/gate go-test -count=1 -timeout 120m -run TestPerf -v .
 [tasks.test]
 description = "Every test that can ask for the local stack, against it, but the build specs whose key has a recorded pass: start it first (mise start); mise run check runs the rest"
 # The build specs take tens of minutes, the self-build among them the
-# most; their deadline leaves room for all of it.
+# most; their deadline leaves room for all of it. gate chosen holds each
+# spec to -timeout from when it is let run, and not the program from when
+# it starts: of hundreds of specs, twelve at once, the last waits its
+# turn for most of the run (chosen.go, passes.over).
 #
 # The build specs run last, on their own: their self-build holds the
 # grid's slots with actions of a minute or more, and a test run beside it

@@ -354,7 +354,7 @@ func (g *Grid) execute(ctx context.Context, action exec.Action, made description
 	var found known
 	exact, observed := exec.Lookups(action)
 	if exact {
-		if done, found.instance, err = g.kept(ctx, actionEntry.Digest); err != nil {
+		if done, found.instance, err = g.kept(ctx, actionEntry.Digest, action.Observed); err != nil {
 			return exec.Result{}, fmt.Errorf("reapi: %s: %w", action.Label, err)
 		}
 		found.key = actionEntry.Digest
@@ -473,14 +473,26 @@ func when(stamp *timestamppb.Timestamp) time.Time {
 // and so is a result that names a file the grid does not hold under the
 // daemon's own instance (held). The daemon's own instance failing fails
 // the action, as it did before any other was read.
-func (g *Grid) kept(ctx context.Context, action digest.Digest) (*repb.ActionResult, string, error) {
+//
+// Of an observed action, a result is kept only where the record of what
+// it touched can be read (observation): the grid's cache holds a result
+// whole where it holds the files the action left, which the record is
+// none of, so a record the grid's storage let go of leaves a result that
+// cannot be used, of the daemon's own instance as of one it reads. The
+// next instance is then asked, as where nothing was kept: what main kept
+// long ago, whose record no build has read since, is no reason to run
+// what a branch built just now.
+func (g *Grid) kept(ctx context.Context, action digest.Digest, observed bool) (*repb.ActionResult, string, error) {
+	usable := func(done *repb.ActionResult) bool { return !observed || g.observation(ctx, done) != nil }
 	done, err := g.client.GetActionResult(ctx, &repb.GetActionResultRequest{
 		InstanceName: g.client.InstanceName,
 		ActionDigest: action.ToProto(),
 	})
 	switch {
 	case err == nil:
-		return done, g.client.InstanceName, nil
+		if usable(done) {
+			return done, g.client.InstanceName, nil
+		}
 	case status.Code(err) != codes.NotFound:
 		return nil, "", fmt.Errorf("asking the cache: %w", err)
 	}
@@ -494,7 +506,7 @@ func (g *Grid) kept(ctx context.Context, action digest.Digest) (*repb.ActionResu
 		if err != nil {
 			return nil, "", fmt.Errorf("asking the grid for what grid.reads' entry %d kept of it: %w", i+1, err)
 		}
-		if whole {
+		if whole && usable(done) {
 			return done, instance, nil
 		}
 	}

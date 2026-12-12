@@ -803,3 +803,57 @@ func TestAnObservedActionsAnswerSaysWhatItTouched(t *testing.T) {
 		})
 	}
 }
+
+// An observed action whose result the daemon's own instance kept, by its
+// exact key, with a record the grid's storage let go of, is answered
+// from an instance the daemon reads that kept it with a record it holds,
+// and nothing is run: what main kept long ago is no reason to run what a
+// branch built just now. A grid lets go of the record and not of the
+// result, its action cache holding a result whole where it holds the
+// files the action left (Buildbarn's completeness checking), which the
+// record is none of. The controls: the same daemon told to read nothing
+// else runs the action, as nothing it can use is kept; and where its own
+// instance's record is held, it is answered from its own instance.
+func TestAnObservedActionWhoseOwnRecordWasLetGoOfIsAnsweredFromAnInstanceItReads(t *testing.T) {
+	// answered is how a daemon of frontseat/p that reads the instances
+	// given answers the action, on a grid where frontseat/b ran it and
+	// frontseat/p kept it with its record held or let go of, and how many
+	// times the grid ran it for that daemon.
+	answered := func(held bool, reads ...string) (exec.Result, int) {
+		t.Helper()
+		grid, dial, branch := recordingDaemon(t)
+		action := compiling(t, map[string]string{"read.txt": "read", "other.txt": "was"})
+		exact := executed(t, branch, action).Action
+		encoded, err := proto.Marshal(readAs("read"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		record := digest.NewFromBlob(encoded).ToProto()
+		if held {
+			record = grid.Holds(encoded)
+		}
+		weak, err := exec.WeakDigest(action, "frontseat/p", exec.ObserveVersion)
+		if err != nil {
+			t.Fatal(err)
+		}
+		grid.Keep("frontseat/p", exact.Hash, &repb.ActionResult{ExecutionMetadata: &repb.ExecutedActionMetadata{AuxiliaryMetadata: []*anypb.Any{
+			anyOf(t, &inputrootaccess.RecordReference{RecordDigest: record, WeakKeyDigest: &repb.Digest{Hash: weak.Hash, SizeBytes: weak.Size}})}}})
+		daemon := dial("frontseat/p", reads...)
+		_, before, _ := grid.Asked()
+		got := executed(t, daemon, action)
+		_, after, _ := grid.Asked()
+		return got, len(after) - len(before)
+	}
+
+	if got, ran := answered(false, "frontseat/b"); ran != 0 || !got.Cached || got.Kept == nil || got.Kept.Instance != "frontseat/b" {
+		t.Errorf("a daemon of frontseat/p that reads frontseat/b, its own record let go of: ran %d times, cached %v, kept %v; want it answered from frontseat/b with nothing run", ran, got.Cached, got.Kept)
+	}
+
+	// The controls.
+	if _, ran := answered(false); ran != 1 {
+		t.Errorf("a daemon of frontseat/p that reads nothing else, its own record let go of: ran %d times, want once", ran)
+	}
+	if got, ran := answered(true, "frontseat/b"); ran != 0 || got.Kept == nil || got.Kept.Instance != "frontseat/p" {
+		t.Errorf("a daemon of frontseat/p whose own record is held: ran %d times, kept %v; want it answered from frontseat/p", ran, got.Kept)
+	}
+}
