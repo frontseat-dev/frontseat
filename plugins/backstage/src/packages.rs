@@ -278,7 +278,8 @@ pub(super) fn projects(repo: &Repository, root: &str) -> Result<Vec<Project>, Er
     let repository = repository_of(repo, &install.root, workspace)?;
     loadable_swc(repo, &install.root)?;
     let mut project = package_project(root, &repository, &package, &role, &text);
-    if role == "backend" && repo.profile()? == Profile::Production {
+    // In either profile, as an image of the backend is built in either.
+    if role == "backend" {
         production_installs(repo, &repository, &package, &mut project)?;
     }
     Ok(vec![project])
@@ -668,6 +669,29 @@ fn package_project(
             requires.push(requirement(built(linked), &manifest, line));
         }
     }
+    // What an image of a backend copies of its package, its bundle, is
+    // provided by its path, as a file a project leaves.
+    let mut provides = vec![Provision {
+        coordinate: Some(built(&name)),
+        artifacts: built_files
+            .iter()
+            .map(|output| OutputRef {
+                action: built_by.into(),
+                output: (*output).into(),
+            })
+            .collect(),
+        ..Default::default()
+    }];
+    if backend {
+        provides.push(Provision {
+            coordinate: Some(Coordinate::file(join(root, BUNDLES[0]))),
+            artifacts: vec![OutputRef {
+                action: built_by.into(),
+                output: BUNDLES[0].into(),
+            }],
+            ..Default::default()
+        });
+    }
     Project {
         root: root.into(),
         kind: "backstage-package".into(),
@@ -682,24 +706,14 @@ fn package_project(
             excerpted: Vec::new(),
         }],
         requires,
-        provides: vec![Provision {
-            coordinate: Some(built(&name)),
-            artifacts: built_files
-                .iter()
-                .map(|output| OutputRef {
-                    action: built_by.into(),
-                    output: (*output).into(),
-                })
-                .collect(),
-            ..Default::default()
-        }],
+        provides,
         actions: vec![compile, lint, test],
         ..Default::default()
     }
 }
 
 /// A backend's production install, for each platform its entity ships
-/// for, in a production build: the workspace its build packs, with its
+/// for, in either profile, as an image of it is built in either: the workspace its build packs, with its
 /// production dependencies installed as Backstage's own image recipe
 /// installs them, the root's and the backend's with what it links
 /// (`yarn workspaces focus --production`), on a worker of that platform,
@@ -722,8 +736,9 @@ fn package_project(
 ///   module built from its source against the pinned Node's headers,
 ///   leaving `node_modules`.
 ///
-/// A development build declares none: what a production build makes for
-/// a release, a development build does not pay for.
+/// Declared in a development build too, they run only where something
+/// asks for them: an image of the backend, which copies the directory the
+/// install leaves, provided by its path (`file:`), as its bundle is.
 fn production_installs(
     repo: &Repository,
     repository: &Repo,
@@ -833,6 +848,21 @@ fn production_installs(
         for workspace in &workspaces {
             action = action.output(Output::optional(format!("{app}/{workspace}/node_modules/")));
         }
+        // What an image of the backend copies for the platform, the
+        // directory the install leaves, is provided by its path, as a file
+        // a project leaves: every directory the install may leave there.
+        project.provides.push(Provision {
+            coordinate: Some(Coordinate::file(join(&root, &app))),
+            artifacts: action
+                .outputs
+                .iter()
+                .map(|output| OutputRef {
+                    action: install.clone(),
+                    output: output.path.clone(),
+                })
+                .collect(),
+            ..Default::default()
+        });
         project.actions.push(action);
     }
     project
@@ -1512,13 +1542,13 @@ mod tests {
         assert_eq!(compile.outputs[0].path, "dist/");
     }
 
-    /// A production build of a backend installs its production
-    /// dependencies for each platform its entity ships for, on a worker of
-    /// that platform: a fetch with a network and its build step skipped,
-    /// and an install handed the same in `dist-app/<os>_<arch>`, offline
-    /// from what that fetch kept, leaving `node_modules`. The controls: a
-    /// development build declares none, nor does a backend shipped for no
-    /// platform, nor a library.
+    /// A backend installs its production dependencies for each platform
+    /// its entity ships for, on a worker of that platform, in a production
+    /// build and a development one alike, as an image of it is built in
+    /// either: a fetch with a network and its build step skipped, and an
+    /// install handed the same in `dist-app/<os>_<arch>`, offline from what
+    /// that fetch kept, leaving `node_modules`. The controls: a backend
+    /// shipped for no platform declares none, nor does a library.
     #[test]
     fn a_backends_production_install_is_made_on_each_platform_it_ships_for() {
         let plugin = TestPlugin::new(crate::served());
@@ -1653,7 +1683,10 @@ mod tests {
                 .collect()
         };
         assert_eq!(pieces(&backend).len(), 4);
-        assert!(pieces(&shipped(Profile::Development, &both, "packages/backend")).is_empty());
+        assert_eq!(
+            pieces(&shipped(Profile::Development, &both, "packages/backend")),
+            pieces(&backend)
+        );
         assert!(pieces(&shipped(Profile::Production, &[], "packages/backend")).is_empty());
         assert!(pieces(&shipped(Profile::Production, &both, "plugins/hello")).is_empty());
     }
@@ -1700,5 +1733,73 @@ mod tests {
             !outputs.contains(&"dist-app/linux_arm64/packages/tools/node_modules/"),
             "{outputs:?}"
         );
+    }
+
+    /// A backend provides what an image of it copies, each by its path
+    /// from the repository's root, as a file a project leaves: the bundle
+    /// its package writes, and, for each platform it ships for, the
+    /// directory its install leaves, of the install's `node_modules` and
+    /// each workspace's it may leave. The controls: a backend shipped for
+    /// no platform provides no such directory, and a library provides no
+    /// file at all.
+    #[test]
+    fn a_backend_provides_its_bundle_and_each_platforms_app() {
+        let plugin = TestPlugin::new(crate::served());
+        let analyzed = |platforms: &[&str], root: &str| -> Project {
+            let context = platforms
+                .iter()
+                .fold(plugin.context(Profile::Development), |context, platform| {
+                    context.platform(platform)
+                });
+            plugin
+                .analyze(&TestHost::new(repository()), &context, &[root])
+                .projects()
+                .into_iter()
+                .next()
+                .expect("a project")
+        };
+        let files = |project: &Project| -> Vec<(String, Vec<(String, String)>)> {
+            project
+                .provides
+                .iter()
+                .filter_map(|provision| {
+                    let coordinate = provision.coordinate.as_ref()?;
+                    (coordinate.ecosystem == "file").then(|| {
+                        (
+                            coordinate.name.clone(),
+                            provision
+                                .artifacts
+                                .iter()
+                                .map(|artifact| (artifact.action.clone(), artifact.output.clone()))
+                                .collect(),
+                        )
+                    })
+                })
+                .collect()
+        };
+        let backend = analyzed(&["linux/arm64"], "packages/backend");
+        let provided = files(&backend);
+        assert_eq!(
+            provided[0],
+            (
+                "packages/backend/dist/bundle.tar.gz".to_string(),
+                vec![("package".to_string(), "dist/bundle.tar.gz".to_string())]
+            )
+        );
+        let (app, artifacts) = &provided[1];
+        assert_eq!(app, "packages/backend/dist-app/linux_arm64");
+        let install = named(&backend.actions, "install/production-linux-arm64");
+        let left: Vec<(String, String)> = install
+            .outputs
+            .iter()
+            .map(|output| (install.name.clone(), output.path.clone()))
+            .collect();
+        assert_eq!(artifacts, &left, "every directory the install may leave");
+        assert_eq!(provided.len(), 2);
+        assert_eq!(
+            files(&analyzed(&[], "packages/backend")),
+            provided[..1].to_vec()
+        );
+        assert!(files(&analyzed(&["linux/arm64"], "plugins/hello")).is_empty());
     }
 }
