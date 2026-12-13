@@ -49,8 +49,19 @@ struct Entry {
 #[derive(Deserialize)]
 struct Copy {
     src: Option<Spanned<String>>,
-    extract: Option<Spanned<bool>>,
-    preserve: Option<Spanned<bool>>,
+    // gib's own keys, said whatever their value, null and false too: a
+    // gib that does not read them refuses the key itself.
+    #[serde(default, deserialize_with = "said")]
+    extract: Option<Spanned<Option<bool>>>,
+    #[serde(default, deserialize_with = "said")]
+    preserve: Option<Spanned<Option<bool>>>,
+}
+
+/// A key that is written, whatever its value.
+fn said<'de, D: serde::Deserializer<'de>>(
+    written: D,
+) -> Result<Option<Spanned<Option<bool>>>, D::Error> {
+    Spanned::<Option<bool>>::deserialize(written).map(Some)
 }
 
 /// A path the build file names, as gib reads it: from the repository's
@@ -94,7 +105,8 @@ pub(crate) struct BuildFile {
     pub(crate) base: Base,
     pub(crate) sources: Vec<Read>,
     /// The first copy that says `extract` or `preserve`, gib's own keys,
-    /// which Jib does not read: the key and the line it is set on.
+    /// which Jib does not read, whatever their value: the key and the
+    /// line it is written on.
     pub(crate) beyond_jib: Option<(&'static str, i32)>,
 }
 
@@ -239,7 +251,7 @@ pub(crate) fn read(text: &str, root: &str, target: Option<&str>) -> Result<Build
             sources.push(at(SRC, &src)?);
         }
         for (key, set) in [("extract", &copy.extract), ("preserve", &copy.preserve)] {
-            if let Some(set) = set.as_ref().filter(|set| set.value) {
+            if let Some(set) = set.as_ref() {
                 beyond_jib.get_or_insert((key, filled.line(set.referenced.line())));
             }
         }
