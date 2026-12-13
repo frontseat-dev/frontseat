@@ -79,16 +79,23 @@ func releaseOf(names ...string) *buildv1.PlanReleaseRequest {
 // begun plans and begins a release, and returns it as it was made.
 func releaseBegun(t *testing.T, s *releaseService, names ...string) *buildv1.Release {
 	t.Helper()
-	ctx := context.Background()
-	planned, err := s.PlanRelease(ctx, releaseOf(names...))
-	if err != nil {
-		t.Fatal(err)
-	}
-	created, err := s.CreateRelease(ctx, &buildv1.CreateReleaseRequest{Entities: releaseOf(names...).GetEntities(), Etag: planned.GetPlan().GetEtag()})
+	_, created, err := releaseAsked(t, s, names...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return created.GetRelease()
+}
+
+// releaseAsked plans a release of the entities named and asks for it,
+// answering the plan and what asking for it answered.
+func releaseAsked(t *testing.T, s *releaseService, names ...string) (*buildv1.ReleasePlan, *buildv1.CreateReleaseResponse, error) {
+	t.Helper()
+	planned, err := s.PlanRelease(context.Background(), releaseOf(names...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := s.CreateRelease(context.Background(), &buildv1.CreateReleaseRequest{Entities: releaseOf(names...).GetEntities(), Etag: planned.GetPlan().GetEtag()})
+	return planned.GetPlan(), created, err
 }
 
 func releaseEnded(t *testing.T, s *releaseService, id string) *buildv1.Release {

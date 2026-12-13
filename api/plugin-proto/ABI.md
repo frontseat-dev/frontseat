@@ -590,6 +590,12 @@ version, with `{frontseat.version}`, `{frontseat.tag}`,
 | `{frontseat.prerelease}` | `true` or `false` |
 | `{frontseat.files}` | the directory of its own files (`Action.files`, ABI 42), beside its artifacts and never among them; named where it is given files, and only then |
 
+A prerelease its unit tags (`prerelease-tag`) is published only by an
+action that names `{frontseat.prerelease}`: one that names nothing of it
+would publish the prerelease as a release, so the host refuses that
+release by name, `PUBLISH_NOT_SERVED`, before anything is built or
+tagged.
+
 It may be given files of its own (`Action.files`), each at its path from
 `{frontseat.files}`, a directory made for it that holds them and nothing
 else, and none in a home, which it has none of: where its tool reads its
