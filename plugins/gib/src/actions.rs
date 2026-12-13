@@ -126,6 +126,7 @@ pub(crate) fn image(
     }
     let mut inputs = vec![FILE.to_string()];
     let mut dependencies: Vec<Input> = Vec::new();
+    let mut reads: Vec<String> = Vec::new();
     let mut requires: Vec<Requirement> = Vec::new();
     let mut actions = Vec::new();
     if let Base::Registry {
@@ -188,8 +189,11 @@ pub(crate) fn image(
             continue;
         }
         // A path of the checkout beside the directory is read of the
-        // repository, given whole.
+        // repository, given whole, and said to be read there, so that a
+        // copy where another action leaves what it makes is refused.
         if !read.within {
+            reads.push(literal(&read.path));
+            reads.push(format!("{}/**", literal(&read.path)));
             continue;
         }
         // A path is a file or a directory, and the build file does not
@@ -211,7 +215,8 @@ pub(crate) fn image(
     let mut seen = std::collections::BTreeSet::new();
     inputs.retain(|pattern| seen.insert(pattern.clone()));
     if beside {
-        dependencies.push(Input::whole_repository());
+        reads.dedup();
+        dependencies.push(Input::whole_repository_reading(reads));
     }
     actions.push(
         Action::new(&package, Command::new(arguments))

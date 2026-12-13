@@ -378,8 +378,9 @@ impl Action {
     /// It is what the plugin computed for its tool to read, as the
     /// import configuration a compiler is given for one package, or
     /// what a shared fetch is told of the lock entry it fetches. Only a
-    /// build, a package, a check with no fix and a shared fetch are
-    /// given files:
+    /// build, a package, a check with no fix, a shared fetch and what
+    /// publishes are given files; what publishes finds its own in
+    /// [`crate::placeholders::FILES`]:
     ///
     /// ```
     /// # use frontseat_plugin::prelude::*;

@@ -146,7 +146,8 @@ func TestAnEvaluationIsHeldToWhatAnEvaluationIs(t *testing.T) {
 // it read, and reads only files there: a fetch and a shared fetch reach
 // the network, and a program and what publishes run where the daemon
 // is; each given the whole repository is refused by name, and so is an
-// action given it twice. The control is a compile given it.
+// action given it twice, or saying it reads of it what is no pattern of
+// its files. The control is a compile given it, saying what it reads.
 func TestOnlyAnActionThatReadsFilesOnAWorkerIsGivenTheWholeRepository(t *testing.T) {
 	t.Parallel()
 	given := func(name string, kind func(*pluginv1.Action)) *pluginv1.Action {
@@ -175,10 +176,17 @@ func TestOnlyAnActionThatReadsFilesOnAWorkerIsGivenTheWholeRepository(t *testing
 			a.Kind = &pluginv1.Action_Build{Build: &pluginv1.Build{}}
 			a.Inputs = append(a.Inputs, wholeRepository())
 		}), `the action compile is given the whole repository twice`},
+		"what it reads is no pattern": {given("compile", func(a *pluginv1.Action) {
+			a.Kind = &pluginv1.Action_Build{Build: &pluginv1.Build{}}
+			a.Inputs[0].GetRepository().Reads = []string{"../shared/**"}
+		}), `the action compile, of what it reads of the whole repository, holds "../shared/**", which is not a pattern of files beneath the project`},
 	} {
 		refusedAs(t, name, CheckAnalysis("dotnet", []string{"app"}, analysis(c.action)), c.says)
 	}
-	if err := CheckAnalysis("dotnet", []string{"app"}, analysis(given("compile", func(a *pluginv1.Action) { a.Kind = &pluginv1.Action_Build{Build: &pluginv1.Build{}} }))); err != nil {
+	if err := CheckAnalysis("dotnet", []string{"app"}, analysis(given("compile", func(a *pluginv1.Action) {
+		a.Kind = &pluginv1.Action_Build{Build: &pluginv1.Build{}}
+		a.Inputs[0].GetRepository().Reads = []string{"shared/**"}
+	}))); err != nil {
 		t.Errorf("the control: a compile given the whole repository was refused: %v", err)
 	}
 }

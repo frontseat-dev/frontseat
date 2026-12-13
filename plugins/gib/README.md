@@ -94,9 +94,11 @@ which the build is then given whole, as gib reads it in the checkout: the
 build is kept by what gib touched of it, so a change to another file of the
 repository builds nothing again. Such a build is given nothing of the checkout
 where another action leaves what it makes, nor of generated source not
-handed to it: a file the checkout holds there that a layer of its own
-directory copies is refused before the image is built, naming the file and
-that action or generator, and never left out of the image. One that nothing
+handed to it: a file the checkout holds there that a layer copies, of its
+own directory or of one beside it (`../shared`, which the image says it
+reads of the repository, `WholeRepository.reads`), is refused before the
+image is built, naming the file and that action or generator, and never
+left out of the image. One that nothing
 leaves is not
 there when gib runs, and the build fails as gib fails it. A path written
 through `..` back into the directory (`../app/static` in `app`) is read as
@@ -187,14 +189,6 @@ never what is written there.
 
 ## Not held
 
-- That a file of a directory beside the image's own that a layer copies
-  (`src: ../shared`) is in the image where another action leaves files there
-  or generates source there: the build is given the repository whole, which
-  leaves those places out, and no source pattern can name a path beside the
-  directory, so the host does not refuse it as it refuses such a file of the
-  image's own directory. Until the whole repository carries the patterns an
-  action reads from the repository's root, such a file drops out of the image
-  without a word.
 - That the registries the local stack's egress slots reach still serve from
   the hosts it lists: a registry may move its storage, and only Docker Hub is
   pulled from by a spec. The others' hosts are held to the list alone

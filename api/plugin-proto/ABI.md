@@ -21,7 +21,7 @@ or host imports of its own.
 
 | Function | Signature | What it does |
 |---|---|---|
-| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 41. |
+| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 42. |
 | `frontseat_alloc` | `(size: i32) -> i32` | Returns the address of `size` bytes the host may write to. |
 | `frontseat_free` | `(ptr: i32, size: i32)` | Gives back what `frontseat_alloc` returned. |
 | `frontseat_call` | `(ptr: i32, size: i32) -> i64` | Takes a serialized `Call`, returns a serialized `Reply`. |
@@ -588,6 +588,14 @@ version, with `{frontseat.version}`, `{frontseat.tag}`,
 | `{frontseat.notes}` | a file that holds the unit's release notes |
 | `{frontseat.remote}` | where the unit's repository was brought from |
 | `{frontseat.prerelease}` | `true` or `false` |
+| `{frontseat.files}` | the directory of its own files (`Action.files`, ABI 42), beside its artifacts and never among them; named where it is given files, and only then |
+
+It may be given files of its own (`Action.files`), each at its path from
+`{frontseat.files}`, a directory made for it that holds them and nothing
+else, and none in a home, which it has none of: where its tool reads its
+settings, as `mvn -s {frontseat.files}/settings.xml`. What it is given is
+removed once it has run, and what is said of it never holds what one of
+its files holds.
 
 `Publish.environment` names the variables of where the daemon runs that
 its tool reads a token from, as `GH_TOKEN`. It is given one only where
@@ -603,8 +611,9 @@ pushed.
 Refused: one that runs nothing or names its program by something to be
 filled, leaves or reads something, or says
 where it runs; one said to be versioned; a variable that is no
-name a tool reads one by, or one the host sets; and
-`{frontseat.artifacts}` anywhere but as an argument by itself.
+name a tool reads one by, or one the host sets;
+`{frontseat.artifacts}` anywhere but as an argument by itself; files
+named nowhere, or `{frontseat.files}` named where it is given none.
 
 ## A release's version
 
@@ -777,6 +786,14 @@ a stale copy there is never read or handed as the export. Every other
 action reads the checkout there as it is, as its tool would on its own
 (a program that embeds what the repository commits there), and an
 action given the whole repository is given no place an action leaves.
+What it reads of the whole repository as its own source, which no
+pattern of its project names (an image's layer of a directory beside its
+own), it says (`WholeRepository.reads`, ABI 42): a file of the checkout
+one selects where another action leaves what it makes, or in a generated
+region not bound into it, is refused by name before it runs, as one its
+own source selects there is. An evaluation given the whole repository is
+held so too, its own source among it, at each place an action `Analyze`
+declared leaves and in each generated region not bound into it.
 
 ## Artifacts
 

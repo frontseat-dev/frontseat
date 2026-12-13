@@ -45,3 +45,7 @@ pub const REMOTE: &str = "{frontseat.remote}";
 /// What publishes is given: "true" where the release is a prerelease,
 /// "false" where it is not.
 pub const PRERELEASE: &str = "{frontseat.prerelease}";
+/// What publishes is given where it is given files of its own
+/// ([`crate::Action::file`]): the directory they are written in, beside
+/// its artifacts and never among them, as `{frontseat.files}/settings.xml`.
+pub const FILES: &str = "{frontseat.files}";

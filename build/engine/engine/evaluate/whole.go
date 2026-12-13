@@ -86,8 +86,26 @@ func givenWhole(repository string, out *Evaluation) {
 				out.planningState().wholes[repository] = whole
 			}
 			action.Sources = append(action.Sources, wholeFor(whole.group(), action.Declared))
+			if action.Declared.GetEvaluate() != nil {
+				whole.hold(action, out)
+			}
 		}
 	}
+}
+
+// hold holds an evaluation given the whole repository as an action given
+// it is held (leftOut), where what it is given leaves the checkout out:
+// what its own source and what it says it reads of the repository select
+// (WholeRepository.reads) is refused before it runs at each place an
+// action Analyze declared leaves, and in each generated region not bound
+// into it (stage). It is given the checkout at a place only a Plan's
+// action leaves, as it was before that Plan.
+func (w *wholeRepository) hold(evaluation *plan.Action, out *Evaluation) {
+	own := ownGroups(evaluation.Sources, w.group(), evaluation.Declared)
+	evaluation.Unexcluded = own
+	evaluation.Shadowed = slices.DeleteFunc(shadowed(*evaluation, own, guarded(*evaluation, exportersOf(evaluation.Repository, out.Actions)), out.Actions, out.Evaluations), func(shadow plan.Shadow) bool {
+		return !slices.Contains(w.left, shadow.Place)
+	})
 }
 
 // leftBy is places, with each place an action leaves, but in its home,
@@ -151,7 +169,7 @@ func leftOut(repository string, out *Evaluation, whole *wholeRepository) {
 		// either (a package's own files, read to accept what is generated
 		// into it), so that no copy there poses as what a run left.
 		if whole != nil && pluginhost.WholeRepositoryOf(action.Declared) != nil {
-			own := ownGroups(action.Sources, plain)
+			own := ownGroups(action.Sources, plain, action.Declared)
 			action.Unexcluded = own
 			action.Shadowed = shadowed(*action, own, places, out.Actions, out.Evaluations)
 			places = slices.Concat(places, whole.left, more)
@@ -412,6 +430,10 @@ func withoutFailedProducers(due []plan.Action, left map[model.Label]Evaluated) [
 			stripped.Needs = slices.DeleteFunc(stripped.Needs, failed)
 			stripped.ArtifactOnly = slices.DeleteFunc(stripped.ArtifactOnly, failed)
 			stripped.WholeOnly = slices.DeleteFunc(stripped.WholeOnly, failed)
+			// It goes without those regions, and is held to nothing of the
+			// checkout there (hold): the build fails already, by the
+			// producer that failed.
+			stripped.Unexcluded, stripped.Shadowed = nil, nil
 			again = append(again, stripped)
 		}
 	}
@@ -421,7 +443,7 @@ func withoutFailedProducers(due []plan.Action, left map[model.Label]Evaluated) [
 // ownGroups are an action's own source groups, as it declared them and
 // before anything is left out of them, without the group of the whole
 // repository.
-func ownGroups(sources []pattern.Group, whole pattern.Group) []pattern.Group {
+func ownGroups(sources []pattern.Group, whole pattern.Group, declared *pluginv1.Action) []pattern.Group {
 	var out []pattern.Group
 	for _, group := range sources {
 		if path.Clean(group.Directory) == "." && slices.Equal(group.Patterns, whole.Patterns) {
@@ -429,7 +451,13 @@ func ownGroups(sources []pattern.Group, whole pattern.Group) []pattern.Group {
 		}
 		out = append(out, group)
 	}
-	return pattern.CloneGroups(out)
+	out = pattern.CloneGroups(out)
+	// What it says it reads of the whole repository, which no pattern of
+	// its project names (WholeRepository.reads), is held as its own.
+	if reads := pluginhost.WholeRepositoryOf(declared).GetReads(); len(reads) > 0 {
+		out = append(out, pattern.Group{Directory: ".", Patterns: slices.Clone(reads)})
+	}
+	return out
 }
 
 // shadowed are the places another action of the repository leaves, and by
