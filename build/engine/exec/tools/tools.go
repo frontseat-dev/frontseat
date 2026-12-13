@@ -446,7 +446,7 @@ func (p *Provisioner) Use(ctx context.Context, action exec.Action, repository st
 	if err := Within(action.Label, within, nil, action.Environment); err != nil {
 		return exec.Action{}, err
 	}
-	tools, err := p.needed(action.Root, action.Files, repository, tools)
+	tools, err := p.Needed(action.Root, action.Files, repository, tools)
 	if err != nil {
 		return exec.Action{}, err
 	}
@@ -831,7 +831,7 @@ func ended(rest string) bool {
 // asked in is beneath the layout's own. A variable the repository unsets
 // is its name alone. A fix so runs with what its check ran with.
 func (p *Provisioner) Environment(ctx context.Context, root string, files exec.Files, repository string, tools []string, variables map[string]string, layout Layout) ([]string, error) {
-	tools, err := p.needed(root, files, repository, tools)
+	tools, err := p.Needed(root, files, repository, tools)
 	if err != nil {
 		return nil, err
 	}
@@ -1099,12 +1099,12 @@ func (given pinned) key(named string) string {
 	return named + " " + hex.EncodeToString(sum.Sum(nil))
 }
 
-// needed returns the tools an action of a repository that names some
+// Needed returns the tools an action of a repository that names some
 // tools runs with: those, and each its repository's environment reads
 // (pins.Needed), read once for the run (reads). An action that names
 // every tool its environment reads is answered with its own tools, as
 // they are.
-func (p *Provisioner) needed(root string, files exec.Files, repository string, tools []string) ([]string, error) {
+func (p *Provisioner) Needed(root string, files exec.Files, repository string, tools []string) ([]string, error) {
 	read, err := p.reads(root, files, repository)
 	if err != nil {
 		return nil, err

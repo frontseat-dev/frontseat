@@ -76,7 +76,12 @@ func (r Runner) Ready(ctx context.Context, snapshot *source.Snapshot, asked Aske
 			return nil, "", err
 		}
 	}
-	named := asked.Tools
+	// Its tools, and each its repository's environment reads, as an
+	// action of the grid is given them.
+	named, err := r.Tools.Needed(read, snapshot, ".", asked.Tools)
+	if err != nil {
+		return nil, "", fmt.Errorf("%s: %w", asked.What, err)
+	}
 	installs := map[string]string{}
 	if len(named) > 0 {
 		if err := tools.RunsHere(asked.What+" runs with "+strings.Join(named, " and ")+", the workers'", r.Tools.Platform); err != nil {
