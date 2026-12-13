@@ -61,6 +61,45 @@ mise:
   One that is in no example is said of `crossplane.yaml`. There is no check
   where the Configuration has no example, or no definition.
 
+## Crossplane projects
+
+A directory that holds `crossplane-project.yaml`, a project's file
+(`apiVersion: dev.crossplane.io/v1alpha1`, `kind: Project`), is a project of
+kind `crossplane-project`, named as its `metadata.name` says. A file of that
+name of another tool's is no project. It has two actions:
+
+- `package`, which runs `crossplane project build -f crossplane-project.yaml
+  -o .` over every YAML file of the project, and leaves `<name>.xpkg` at its
+  root: the package of its APIs, its examples and its operations, and of each
+  of its functions, by the runtime image Crossplane loads for each of its
+  architectures, `<pathPrefix>-<arch>.tar` (else `.tar.gz`) beneath the
+  project. An image the checkout holds is read of it; one it does not is
+  required by its path (`file:`), of what another project's package leaves,
+  as gib leaves an image for each platform its Component ships for
+  (`<directory>-<os>-<arch>.tar`, so a project's `pathPrefix` names gib's
+  `<directory>-linux`). It is what the project ships.
+- `publish/crossplane`, which a release runs where the daemon is once its
+  tags are pushed: `crossplane project push` of the package the release
+  shipped, at the release's version (`--tag {frontseat.version}`), to the
+  project's `spec.repository`, which a file of its own written for it says
+  (`{frontseat.files}/crossplane-project.yaml`, its name and repository
+  alone). It is given the registry's credentials by the directory of their
+  `config.json`, `DOCKER_CONFIG`, which the daemon must be told it may give a
+  publish.
+
+Refused as not served, before anything runs, what its build would reach a
+registry or a container runtime for: `spec.dependencies`
+(`project-dependencies-not-served`), which Crossplane resolves from their
+registries; a schema language Crossplane generates in a container, or every
+language where `spec.schemas.languages` says none
+(`schema-languages-not-served`); and a function built from its source,
+whether `spec.functions` says one of the source Directory or says none and
+the functions' directory holds one (`function-sources-not-served`). A project
+beside a package's metadata, of a name its package file cannot be named for,
+of a repository that is none, of architectures that are none or of a
+`pathPrefix` that is no path beneath it is refused as a manifest that is
+wrong (`invalid-manifest`).
+
 ## Options
 
 None. The plugin is listed with nothing set, and an option written for

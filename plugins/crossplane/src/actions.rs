@@ -31,8 +31,10 @@ pub(crate) fn excluded(repo: &Repository, root: &str) -> Result<Vec<String>, Err
     if root.is_empty() {
         excluded.push(format!("!{LISTED}"));
     }
-    for directory in repo.nested(root, FILE, &[])? {
-        excluded.push(format!("!{}/**", literal(&directory)));
+    for manifest in [FILE, crate::project::FILE] {
+        for directory in repo.nested(root, manifest, &[])? {
+            excluded.push(format!("!{}/**", literal(&directory)));
+        }
     }
     Ok(excluded)
 }
