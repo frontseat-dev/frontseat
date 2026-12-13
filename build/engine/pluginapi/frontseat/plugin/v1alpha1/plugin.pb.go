@@ -2272,9 +2272,12 @@ type Action struct {
 	// before anything runs (PLATFORM_NOT_SERVED), and the action is never
 	// run on the grid's own workers in its place.
 	//
-	// A build, a test, a check, a fetch and a package say one; a shared
-	// fetch, a shared build, an evaluation, a program and what publishes
-	// never do, and the host refuses one that does.
+	// A build, a test, a check without a fix, a fetch and a package say
+	// one; a shared fetch, a shared build, an evaluation, a program, what
+	// publishes and a check with a fix, which run where the daemon is or
+	// for every project alike, never do, and the host refuses one that
+	// does. A test given services runs beside them on the grid's own
+	// workers, and one that says a platform is refused when it is run.
 	Platform      string `protobuf:"bytes,20,opt,name=platform,proto3" json:"platform,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

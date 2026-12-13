@@ -96,6 +96,10 @@ type Runner struct {
 	// that downloads fails, saying so.
 	Downloads download.Fetcher
 	Platform  map[string]string
+	// Platforms are the properties of the workers of each platform an
+	// action may say it runs on, by its name (Action.platform), for a run
+	// that holds its own tools (Tools nil).
+	Platforms map[string]map[string]string
 	// Fix says the run fixes: each check's fix runs where the checkout
 	// is, and what it changes is written; the catalog is kept in step.
 	Fix bool
@@ -152,7 +156,7 @@ func (runner Runner) Run(ctx context.Context, snapshot *source.Snapshot, needed 
 		own := runner.Tools == nil
 		switch {
 		case own:
-			held = &tools.Provisioner{Executor: runner.Executor, Answers: runner.Answers, Platform: runner.Platform, Root: exec.HeldRoot}
+			held = &tools.Provisioner{Executor: runner.Executor, Answers: runner.Answers, Platform: runner.Platform, Platforms: runner.Platforms, Root: exec.HeldRoot}
 		case again:
 			held = runner.Tools.Renew(stale)
 		default:

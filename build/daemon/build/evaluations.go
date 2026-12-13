@@ -77,7 +77,7 @@ func (bs *builds) evaluations(ctx context.Context, src evaluate.Source, actions,
 	finished := map[string]*buildv1.ActionResult{}
 	printed := map[string][]byte{}
 	runner := runexec.Runner{
-		Executor: bs.executor, Answers: bs.answered, Downloads: bs.downloads, Platform: bs.platform, Kept: bs.tools,
+		Executor: bs.executor, Answers: bs.answered, Downloads: bs.downloads, Platform: bs.platform, Platforms: bs.platforms, Kept: bs.tools,
 		Tools: toolsOf(ctx), Excerpts: bs.excerpts,
 		Evaluated: func(action plan.Action, result *buildv1.ActionResult, done exec.Result, left map[string]exec.Held) {
 			mu.Lock()

@@ -398,8 +398,8 @@ impl Action {
     /// with its tools installed for it: for a tool that makes what it
     /// ships for the machine it runs on alone, as a package manager
     /// builds a native module for its own. An action that says none runs
-    /// on the grid's own workers. A build, a test, a check, a fetch and a
-    /// package say one.
+    /// on the grid's own workers. A build, a test, a check without a fix,
+    /// a fetch and a package say one.
     ///
     /// ```
     /// # use frontseat_plugin::prelude::*;
