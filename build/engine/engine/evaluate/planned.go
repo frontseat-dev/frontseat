@@ -806,7 +806,37 @@ func (p *planner) finish(ctx context.Context) error {
 	}
 	e.Root, e.Asked, e.Again, e.planning = p.out.Root, p.out.Asked, p.out.Again, p.out.planning
 	e.reaching, e.reaches = reachingUnplanned(p.st.analyzed, e)
+	if err := provided(e); err != nil {
+		return err
+	}
 	*p.out = *e
+	return nil
+}
+
+// provided refuses by name a file of its repository that a project
+// requires (the ecosystem "file": what another project's action leaves,
+// an image's layer of a jar or of a program) and no project of the
+// workspace provides, where it was said, before anything runs: the
+// action that reads it would be handed nothing and fail for want of the
+// file. Where a project could not be planned, what its Plan would have
+// provided is not known, and nothing is refused for want of it.
+func provided(e *Evaluation) error {
+	if len(e.Unplanned) > 0 {
+		return nil
+	}
+	for _, project := range e.Projects {
+		for _, requirement := range project.Requires {
+			if requirement.Outside || requirement.Coordinate.Ecosystem != "file" {
+				continue
+			}
+			if _, held := e.Graph.ProvidedBy(project.Repository, requirement.Coordinate); held {
+				continue
+			}
+			return &model.Mistake{Repository: project.Repository, File: requirement.File, Line: int(requirement.Line), Rule: "graph/file-provided-by-nothing",
+				Message: fmt.Sprintf("%s reads %s, which the checkout does not hold and no project of the workspace provides", project.Path(), requirement.Coordinate.Name),
+				Help:    "Name a file the checkout holds, or one a project's action leaves (a Go program's package, a Maven project's main artifact)."}
+		}
+	}
 	return nil
 }
 
