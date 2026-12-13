@@ -13,8 +13,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -233,6 +235,27 @@ func Write(path string, said File) error {
 // refuses an instance named by one (bb-storage's digest.NewInstanceName,
 // reservedInstanceNameKeywords, at ae61334).
 var reserved = []string{"blobs", "uploads", "actions", "actionResults", "operations", "capabilities", "compressed-blobs"}
+
+// CheckPlatforms holds what the settings say of the workers of each
+// platform an action may say it runs on: each named an operating system
+// and an architecture, and saying at least one property. A build daemon
+// is held to it when it reads its settings, and a box's supervisor when
+// it writes them.
+func (f File) CheckPlatforms() error {
+	for _, name := range slices.Sorted(maps.Keys(f.Platforms)) {
+		if !platformName.MatchString(name) {
+			return fmt.Errorf("platforms names %q, which is no platform: a platform is an operating system and an architecture, as linux/amd64", name)
+		}
+		if len(f.Platforms[name]) == 0 {
+			return fmt.Errorf("platforms says nothing of %s: it is the properties the grid's workers of that platform are asked for by", name)
+		}
+	}
+	return nil
+}
+
+// platformName is a platform's name, as an action says the one it runs
+// on: an operating system and an architecture, "linux/amd64".
+var platformName = regexp.MustCompile(`^[a-z0-9]+/[a-z0-9_]+$`)
 
 // CheckInstances says what is wrong with how the grid's instances are
 // named, as a daemon would be refused them: its own (grid.instance),

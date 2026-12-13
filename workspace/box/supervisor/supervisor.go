@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -49,6 +50,12 @@ type Config struct {
 	// (ports.Settings where empty); with none, what is there is removed.
 	Build    buildfile.File
 	Settings string
+	// On is the platform of the grid's workers, <os>/<arch>, as the
+	// control plane said it: an action that says it runs on it is served
+	// by them (the build's platforms, with the workers' properties); one
+	// that says another is refused. Empty, it names no platform, and an
+	// action that says one is refused.
+	On string
 }
 
 // Supervisor is a box's supervisor, holding its sandbox's lock and
@@ -146,6 +153,12 @@ func (config Config) tell() error {
 	if len(config.Build.Platform) == 0 {
 		return errors.New("the supervisor was told a grid and nothing of what its workers are: it is given --platform, as the control plane that made its sandbox says them")
 	}
+	if config.On != "" {
+		config.Build.Platforms = map[string]map[string]string{config.On: maps.Clone(config.Build.Platform)}
+		if err := config.Build.CheckPlatforms(); err != nil {
+			return fmt.Errorf("what a build in the workspace is told (--on): %w", err)
+		}
+	}
 	if err := buildfile.Write(path, config.Build); err != nil {
 		return fmt.Errorf("what a build in the workspace is told, in %s: %w", path, err)
 	}
@@ -228,6 +241,7 @@ func asked(args []string) (*Config, error) {
 		return nil
 	})
 	flags.StringVar(&config.Build.Plugins, "plugins", "", "the directory of the box's plugins: every <name>.wasm in it is loaded by a build")
+	flags.StringVar(&config.On, "on", "", "the platform of the grid's workers, as <os>/<arch>: an action that says it runs on it is run by them, with the properties --platform gives; with none, an action that says a platform is refused")
 	flags.Func("platform", "a property of the grid's workers, as name=value; give it once for each", func(property string) error {
 		name, value, found := strings.Cut(property, "=")
 		if !found || name == "" {

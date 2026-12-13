@@ -101,6 +101,9 @@ type Grid struct {
 	Assets string
 	// Platform is what an action asks of the grid's workers.
 	Platform map[string]string
+	// On is the platform of the grid's workers, <os>/<arch>: the one an
+	// action may say it runs on, which they serve.
+	On string
 }
 
 // Grid returns what a box's supervisor is told of the grid at an
@@ -116,14 +119,14 @@ func (f Files) Grid(address string) (Grid, error) {
 	if err != nil {
 		return Grid{}, fmt.Errorf("the grid's address %q: %w", address, err)
 	}
-	return Grid{Address: address, Assets: net.JoinHostPort(host, strconv.Itoa(ports.Assets)), Platform: platform}, nil
+	return Grid{Address: address, Assets: net.JoinHostPort(host, strconv.Itoa(ports.Assets)), Platform: platform, On: "linux/" + runtime.GOARCH}, nil
 }
 
 // Arguments are the flags that tell a box's supervisor of the grid a
 // build in its workspace runs on (frontseat-box --help), which it writes
 // where a build there reads its settings: --grid and --assets, where
-// each is known, and a --platform for each property, as name=value, in
-// order. Each is one argument, written with its "=", so that no value is
+// each is known, a --platform for each property, as name=value, in
+// order, and --on, the platform of the workers, where it is known. Each is one argument, written with its "=", so that no value is
 // read as a flag.
 func (g Grid) Arguments() []string {
 	var arguments []string
@@ -135,6 +138,9 @@ func (g Grid) Arguments() []string {
 	}
 	for _, name := range sorted(g.Platform) {
 		arguments = append(arguments, "--platform="+name+"="+g.Platform[name])
+	}
+	if g.On != "" {
+		arguments = append(arguments, "--on="+g.On)
 	}
 	return arguments
 }
