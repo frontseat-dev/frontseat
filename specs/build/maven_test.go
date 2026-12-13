@@ -443,3 +443,24 @@ func TestAReleaseFromAWorkspaceOfADeployedMavenProjectIsRefusedBeforeItBuilds(t 
 	// The control, a project its POM deploys nowhere, is released
 	// (TestAReleaseShipsAMavenProjectsJarAndPomAtTheReleasesVersion).
 }
+
+// Maven projects / A release of a Maven project that inherits from a POM project of its reactor, and is deployed, is refused before it tags, the POM project being published by nothing; every other build of it builds.
+func TestAReleaseOfADeployedMavenProjectThatInheritsAPomProjectIsRefusedBeforeItTags(t *testing.T) {
+	spec := newScenario(t)
+	deployed := "  <distributionManagement>\n    <repository>\n      <id>github</id>\n      <url>https://maven.pkg.github.com/example/services</url>\n    </repository>\n  </distributionManagement>\n"
+	source := spec.releasable().holdsMavenProject("keycloak", "1.0.0", "  <packaging>pom</packaging>\n  <modules>\n    <module>app</module>\n  </modules>\n"+deployed)
+	source.says("services", "keycloak/app/pom.xml", "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n  <parent>\n    <groupId>com.example.services</groupId>\n    <artifactId>keycloak</artifactId>\n    <version>1.0.0</version>\n  </parent>\n  <artifactId>keycloak-app</artifactId>\n</project>\n")
+	source.says("services", "keycloak/app/src/main/java/com/example/services/Greeting.java", "package com.example.services;\n\npublic final class Greeting {\n    public static String hello() {\n        return \"hello\";\n    }\n}\n")
+	source.Remove(spec.TB, "services", "keycloak/src/main/java/com/example/services/Greeting.java")
+	checkout := source.checkoutOn("services", "release/1.0")
+
+	// The control: a production build, its versioned actions told
+	// 0.0.0-dev, packages it.
+	checkout.build(production()).succeeded()
+
+	refused := checkout.release(spec.releaseOf("keycloak"))
+	spec.Expect(refused.state()).To(Equal("failed"))
+	spec.Expect(refused.built().diagnostics()).To(ContainSubstring("[mojo-io] REFUSED release-not-served"))
+	spec.Expect(refused.built().diagnostics()).To(ContainSubstring("com.example.services:keycloak"))
+	spec.Expect(checkout.tagsAtHead("")).To(BeEmpty())
+}
