@@ -100,11 +100,22 @@ func givenWhole(repository string, out *Evaluation) {
 // action Analyze declared leaves, and in each generated region not bound
 // into it (stage). It is given the checkout at a place only a Plan's
 // action leaves, as it was before that Plan.
+// Its own source groups are given nothing of the checkout at those
+// places either, as the whole repository is not, so that what they
+// select there is refused and not read as it is.
 func (w *wholeRepository) hold(evaluation *plan.Action, out *Evaluation) {
-	own := ownGroups(evaluation.Sources, w.group(), evaluation.Declared)
+	plain := w.group()
+	own := ownGroups(evaluation.Sources, plain, evaluation.Declared)
 	evaluation.Unexcluded = own
 	evaluation.Shadowed = slices.DeleteFunc(shadowed(*evaluation, own, guarded(*evaluation, exportersOf(evaluation.Repository, out.Actions)), out.Actions, out.Evaluations), func(shadow plan.Shadow) bool {
 		return !slices.Contains(w.left, shadow.Place)
+	})
+	var places []string
+	for _, shadow := range evaluation.Shadowed {
+		places = append(places, shadow.Place)
+	}
+	filter(evaluation, places, func(group pattern.Group) (pattern.Group, bool) {
+		return group, path.Clean(group.Directory) == "." && slices.Equal(group.Patterns, plain.Patterns)
 	})
 }
 
@@ -431,9 +442,19 @@ func withoutFailedProducers(due []plan.Action, left map[model.Label]Evaluated) [
 			stripped.ArtifactOnly = slices.DeleteFunc(stripped.ArtifactOnly, failed)
 			stripped.WholeOnly = slices.DeleteFunc(stripped.WholeOnly, failed)
 			// It goes without those regions, and is held to nothing of the
-			// checkout there (hold): the build fails already, by the
-			// producer that failed.
-			stripped.Unexcluded, stripped.Shadowed = nil, nil
+			// checkout there, nor where a producer that failed leaves
+			// (hold): what it would have made is not there. Everywhere
+			// else it is held as it was.
+			var regions []string
+			for _, claim := range stripped.GeneratedSources {
+				if failed(claim.Producer) && claim.Repository == stripped.Repository {
+					regions = append(regions, path.Clean(claim.Directory))
+				}
+			}
+			stripped.Shadowed = slices.DeleteFunc(stripped.Shadowed, func(shadow plan.Shadow) bool { return failed(shadow.By) })
+			for i := range stripped.Unexcluded {
+				stripped.Unexcluded[i].Patterns = withoutPlaces(stripped.Unexcluded[i], regions)
+			}
 			again = append(again, stripped)
 		}
 	}

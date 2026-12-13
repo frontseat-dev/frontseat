@@ -179,7 +179,7 @@ func TestOnlyAnActionThatReadsFilesOnAWorkerIsGivenTheWholeRepository(t *testing
 		"what it reads is no pattern": {given("compile", func(a *pluginv1.Action) {
 			a.Kind = &pluginv1.Action_Build{Build: &pluginv1.Build{}}
 			a.Inputs[0].GetRepository().Reads = []string{"../shared/**"}
-		}), `the action compile, of what it reads of the whole repository, holds "../shared/**", which is not a pattern of files beneath the project`},
+		}), `the action compile says it reads of the whole repository what is no pattern of its files (entry 1 of its reads)`},
 	} {
 		refusedAs(t, name, CheckAnalysis("dotnet", []string{"app"}, analysis(c.action)), c.says)
 	}
