@@ -85,8 +85,12 @@ service ReleaseService {
   //   daemon holds a workspace, whose sandbox reaches no forge or
   //   registry: a release from a workspace publishes nothing, and is
   //   refused before anything is built or tagged; a release from a
-  //   checkout the daemon was given, as a job's, publishes. The message
-  //   names what publishes (PUBLISH_NOT_SERVED). Or as for PlanRelease.
+  //   checkout the daemon was given, as a job's, publishes. Or something
+  //   publishes a prerelease the plan tags and names nothing of a
+  //   prerelease ({frontseat.prerelease}), so would publish it as a
+  //   release: that release is refused before anything is built or
+  //   tagged. The message names what publishes (PUBLISH_NOT_SERVED). Or
+  //   as for PlanRelease.
   // - NOT_FOUND, UNAVAILABLE: as for PlanRelease.
   rpc CreateRelease(CreateReleaseRequest) returns (CreateReleaseResponse);
 
