@@ -2,7 +2,7 @@ package pins
 
 import (
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
@@ -16,19 +16,17 @@ import (
 // alone (For), so one the environment reads is given it too, or mise
 // could not say the environment there.
 //
-// Only a reading that cannot be reached without the tool is left out:
-// one inside {% if tools['x'] %}, or {% if tools['x'] is defined %}, of
-// that same tool, where mise renders nothing of it for an action that
-// does not name it. Whatever else is read of the template, it is read
-// carefully, and what is not read with certainty gives the tool: a tool
-// named by what is no literal (tools[name]), an {% if %} or an {% elif %}
-// that tests anything else, an {% else %}, a template that is not
-// closed, or tags that do not balance, give every tool the reading could
-// name, and every tool the repository pins where the name is unknown.
-//
 // mise reads its templates with Tera, which nothing Frontseat is written
-// in reads as it does; so this reads only the forms above, and takes
-// every other for one that needs the tool.
+// in reads as it does. So a tool is given wherever a value names it, in
+// any form and anywhere in it, and is left out in one case alone, which
+// is read with certainty: a value of nothing but text, {{ }} and {% if
+// %} ... {% endif %} tags that balance, every reading of the tool inside
+// an {% if tools['x'] %} (or tools["x"], tools.x, and "is defined" after
+// any) of that same tool. Anything else in the value (a comment, raw
+// text, an elif or an else, any other tag, a quote that holds a brace or
+// a percent sign, a spread, a tag not closed) and the value guards
+// nothing. A value that names a tool by what is no literal (tools[name]),
+// or by a name the repository pins no tool by, gives every tool it pins.
 func Needed(config []byte, tools []string) ([]string, error) {
 	read, err := Reads(config)
 	if err != nil {
@@ -46,8 +44,8 @@ func Needed(config []byte, tools []string) ([]string, error) {
 
 // Reads returns, by their own names and in their order, the tools the
 // repository pins that a template of its environment reads where nothing
-// guards the reading, or every tool it pins where a reading names one it
-// does not say or cannot be read with certainty (Needed).
+// certainly guards the reading, or every tool it pins where a reading
+// names one it cannot tell (Needed).
 func Reads(config []byte) ([]string, error) {
 	var whole map[string]any
 	if err := toml.Unmarshal(config, &whole); err != nil {
@@ -57,54 +55,92 @@ func Reads(config []byte) ([]string, error) {
 	if len(pinned) == 0 {
 		return nil, nil
 	}
+	aliases := map[string]any{}
+	for _, table := range []string{"tool_alias", "alias"} {
+		each, _ := whole[table].(map[string]any)
+		for alias, target := range each {
+			aliases[alias] = target
+		}
+	}
+	// The pinned tools a name read in a template may be of: the tool
+	// pinned by it or by its own name, or pinned by an alias whose
+	// target is it, or by a target an alias of that name has.
+	of := func(name string) []string {
+		var out []string
+		for written := range pinned {
+			match := written == name || plain(written) == name
+			if to, _ := aliases[written].(string); to == name || plain(to) == name {
+				match = true
+			}
+			if to, _ := aliases[name].(string); to == written || plain(to) == plain(written) {
+				match = true
+			}
+			if match {
+				out = append(out, plain(written))
+			}
+		}
+		return out
+	}
 	needs := map[string]bool{}
 	every := false
-	read := func(value string) {
-		names, all := readings(raw.ReplaceAllString(value, ""))
+	walkEnv := func(value string) {
+		names, all := readings(value)
 		every = every || all
 		for _, name := range names {
-			needs[name] = true
+			found := of(name)
+			if len(found) == 0 {
+				every = true
+			}
+			for _, tool := range found {
+				needs[tool] = true
+			}
 		}
 	}
 	for _, section := range []string{"env", "vars"} {
-		walk(whole[section], read)
+		walk(whole[section], walkEnv)
 	}
 	var out []string
 	for written := range pinned {
-		if every || needs[written] || needs[plain(written)] {
+		if every || needs[plain(written)] {
 			out = append(out, plain(written))
 		}
 	}
-	sort.Strings(out)
-	return out, nil
+	slices.Sort(out)
+	return slices.Compact(out), nil
 }
 
-// readings returns the tools a template reads where no {% if %} of the
-// same tool guards the reading, by the names it reads them by, and
-// whether it reads one by a name it does not say, or cannot be read with
-// certainty, which needs every tool.
-func readings(text string) (names []string, every bool) {
-	// The tools each open {% if %} guards, one entry for each: "" where
-	// it guards none.
-	var guards []string
-	guarded := func(name string) bool {
-		for _, guard := range guards {
-			if guard == name {
-				return true
-			}
-		}
-		return false
+// readings returns the tools a value reads by a literal name where the
+// reading is not certainly guarded (Needed), and whether it names one by
+// what is no literal, which needs every tool.
+func readings(value string) (names []string, every bool) {
+	all, every := named(value)
+	if len(all) == 0 || every {
+		return all, every
 	}
-	use := func(span string) {
-		read, all := named(span)
-		every = every || all
+	guarded, ok := unguarded(value)
+	if !ok {
+		return all, false
+	}
+	return guarded, false
+}
+
+// unguarded reads a value of nothing but text, {{ }} and balanced {% if
+// %} ... {% endif %} tags, and returns the tools it reads outside an {%
+// if %} of the same tool; ok is false for a value of anything else.
+func unguarded(value string) (names []string, ok bool) {
+	if strings.Contains(value, "{#") || strings.Contains(value, "...") {
+		return nil, false
+	}
+	var guards []string
+	use := func(text string) {
+		read, _ := named(text)
 		for _, name := range read {
-			if !guarded(name) {
+			if !slices.Contains(guards, name) {
 				names = append(names, name)
 			}
 		}
 	}
-	rest := text
+	rest := value
 	for {
 		at := strings.IndexByte(rest, '{')
 		if at < 0 || at+1 >= len(rest) {
@@ -116,74 +152,81 @@ func readings(text string) (names []string, every bool) {
 			closing = "}}"
 		case '%':
 			closing = "%}"
-		case '#':
-			closing = "#}"
 		default:
 			rest = rest[at+1:]
 			continue
 		}
 		end := strings.Index(rest[at+2:], closing)
 		if end < 0 {
-			// Not closed: Tera refuses it, and this reads nothing of it
-			// with certainty.
-			return names, every || strings.Contains(rest[at:], "tools")
+			return nil, false
 		}
 		span := rest[at+2 : at+2+end]
-		kind := rest[at+1]
+		block := rest[at+1] == '%'
 		rest = rest[at+2+end+2:]
-		if kind == '#' {
-			continue
+		// A quote that holds a brace or a percent sign may hold where the
+		// span really ends: such a value is not read.
+		if quotedDelimiter(span) {
+			return nil, false
 		}
 		inner := strings.TrimSpace(strings.Trim(span, "-"))
-		if kind == '{' {
+		if !block {
 			use(inner)
 			continue
 		}
-		word, condition, _ := strings.Cut(inner, " ")
-		condition = strings.TrimSpace(condition)
-		switch word {
+		fields := strings.Fields(inner)
+		if len(fields) == 0 {
+			return nil, false
+		}
+		switch fields[0] {
 		case "if":
-			guard := guardOf(condition)
+			guard := guardOf(strings.TrimSpace(inner[len("if"):]))
 			if guard == "" {
-				use(condition)
+				use(inner)
 			}
 			guards = append(guards, guard)
-		case "elif":
-			if len(guards) == 0 {
-				return names, every || strings.Contains(text, "tools")
-			}
-			guard := guardOf(condition)
-			if guard == "" {
-				use(condition)
-			}
-			guards[len(guards)-1] = guard
-		case "else":
-			if len(guards) == 0 {
-				return names, every || strings.Contains(text, "tools")
-			}
-			guards[len(guards)-1] = ""
 		case "endif":
-			if len(guards) == 0 {
-				return names, every || strings.Contains(text, "tools")
+			if len(fields) != 1 || len(guards) == 0 {
+				return nil, false
 			}
 			guards = guards[:len(guards)-1]
 		default:
-			use(inner)
+			return nil, false
 		}
 	}
 	if len(guards) > 0 {
-		// An {% if %} not ended guards nothing with certainty.
-		read, all := named(text)
-		return append(names, read...), every || all
+		return nil, false
 	}
-	return names, every
+	return names, true
+}
+
+// quotedDelimiter reports whether a quoted string in a span holds a
+// brace, a percent sign or a backslash, or a quote is not closed.
+func quotedDelimiter(span string) bool {
+	for i := 0; i < len(span); i++ {
+		quote := span[i]
+		if quote != '\'' && quote != '"' && quote != '`' {
+			continue
+		}
+		end := strings.IndexByte(span[i+1:], quote)
+		if end < 0 {
+			return true
+		}
+		if strings.ContainsAny(span[i+1:i+1+end], "{}%\\") {
+			return true
+		}
+		i += end + 1
+	}
+	return false
 }
 
 // guardOf returns the tool an {% if %}'s condition tests is there, where
 // it is exactly tools['x'], tools["x"] or tools.x, or that and "is
 // defined"; "" where it is anything else.
 func guardOf(condition string) string {
-	condition = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(condition), "is defined"))
+	if fields := strings.Fields(condition); len(fields) >= 3 && fields[len(fields)-2] == "is" && fields[len(fields)-1] == "defined" {
+		condition = strings.Join(fields[:len(fields)-2], " ")
+	}
+	condition = strings.TrimSpace(condition)
 	if !strings.HasPrefix(condition, "tools") {
 		return ""
 	}
@@ -194,21 +237,21 @@ func guardOf(condition string) string {
 	return name
 }
 
-// named returns the tools a span of a template reads by a literal name,
-// and whether it reads one otherwise: "tools" that is a word of its own
-// and is followed by no literal name.
-func named(span string) (names []string, every bool) {
+// named returns the tools a text names by a literal name, anywhere in
+// it, and whether it names one otherwise: "tools" that no letter, digit
+// or underscore is beside and that no literal name follows.
+func named(text string) (names []string, every bool) {
 	for i := 0; ; {
-		at := strings.Index(span[i:], "tools")
+		at := strings.Index(text[i:], "tools")
 		if at < 0 {
 			return names, every
 		}
 		at += i
 		i = at + len("tools")
-		if at > 0 && word(span[at-1]) || i < len(span) && word(span[i]) && span[i] != '.' {
+		if at > 0 && letter(text[at-1]) || i < len(text) && letter(text[i]) {
 			continue
 		}
-		name, _, ok := reference(span, i)
+		name, _, ok := reference(text, i)
 		if !ok {
 			every = true
 			continue
@@ -227,14 +270,15 @@ func reference(text string, at int) (name string, end int, ok bool) {
 	}
 	switch text[i] {
 	case '.':
-		j := i + 1
-		for j < len(text) && word(text[j]) && text[j] != '.' {
-			j++
+		j := skip(text, i+1)
+		k := j
+		for k < len(text) && letter(text[k]) {
+			k++
 		}
-		if j == i+1 {
+		if k == j {
 			return "", 0, false
 		}
-		return text[i+1 : j], j, true
+		return text[j:k], k, true
 	case '[':
 		j := skip(text, i+1)
 		if j >= len(text) || (text[j] != '\'' && text[j] != '"') {
@@ -247,7 +291,7 @@ func reference(text string, at int) (name string, end int, ok bool) {
 		}
 		name = text[j+1 : j+1+closing]
 		k := skip(text, j+1+closing+1)
-		if k >= len(text) || text[k] != ']' || name == "" || strings.ContainsAny(name, "\\") {
+		if k >= len(text) || text[k] != ']' || name == "" || strings.ContainsRune(name, '\\') {
 			return "", 0, false
 		}
 		return name, k + 1, true
@@ -264,8 +308,8 @@ func skip(text string, at int) int {
 	return at
 }
 
-// word reports whether a byte is part of a name: a letter, a digit, an
-// underscore or a dot.
-func word(b byte) bool {
-	return b == '_' || b == '.' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
+// letter reports whether a byte may be part of a name: a letter, a digit
+// or an underscore.
+func letter(b byte) bool {
+	return b == '_' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
 }
