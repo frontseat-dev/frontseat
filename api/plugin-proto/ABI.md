@@ -546,7 +546,9 @@ action's on another. A build whose settings name no workers of it is
 refused before anything runs, `PLATFORM_NOT_SERVED`, and the action is
 never run on the grid's own workers in its place. Refused by the host: a
 platform the project is not shipped for, and one said by a shared fetch,
-a shared build, an evaluation, a program or what publishes.
+a shared build, an evaluation, a program, what publishes or a check with
+a fix; and, when it is run, one said by a test given services, which runs
+beside them on the grid's own workers.
 
 A package is an ordinary step of the build it is declared for, read by
 whatever names what it leaves. What a release builds is what a

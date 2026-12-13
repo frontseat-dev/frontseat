@@ -12,7 +12,7 @@ import (
 // plugin was told (Context.platforms), and is of a kind that may say
 // one: refused by name, a platform the project is not shipped for, one
 // said of a project shipped for none, and one said by a program, a
-// shared fetch or a shared build. The controls: a build, a test, a
+// shared fetch, a shared build or a check with a fix. The controls: a build, a test, a
 // check, a fetch and a package on a platform the project ships for,
 // and an action that says none, are taken.
 func TestAnActionRunsOnAPlatformItsProjectIsShippedFor(t *testing.T) {
@@ -46,6 +46,9 @@ func TestAnActionRunsOnAPlatformItsProjectIsShippedFor(t *testing.T) {
 		"a shared build": {shipped, action("linux/amd64", func(a *pluginv1.Action) {
 			a.Name, a.Kind = "compile/std", &pluginv1.Action_SharedBuild{SharedBuild: &pluginv1.SharedBuild{}}
 		}), "is a shared build: only"},
+		"a check with a fix": {shipped, action("linux/amd64", func(a *pluginv1.Action) {
+			a.Kind = &pluginv1.Action_Check{Check: &pluginv1.Check{Fix: &pluginv1.Command{Arguments: []string{"tool", "-w"}}}}
+		}), "is a check with a fix"},
 		"the control: a build":   {shipped, action("linux/arm64", nil), ""},
 		"the control: a test":    {shipped, action("linux/amd64", func(a *pluginv1.Action) { a.Kind = &pluginv1.Action_Test{Test: &pluginv1.Test{}} }), ""},
 		"the control: a check":   {shipped, action("linux/amd64", func(a *pluginv1.Action) { a.Kind = &pluginv1.Action_Check{Check: &pluginv1.Check{}} }), ""},
