@@ -75,10 +75,10 @@ func (a ArtifactInput) Accepts(file string) bool {
 // that includes its workspace's packages is bound with each package.
 // Overlapping authoritative
 // directories are refused before any action runs. A claim no action
-// holds is refused, unless awaiting says the project that holds it is
-// still to be planned: its Plan declares what reads it, and it is bound
-// then.
-func BindGenerated(actions []Action, generated []GeneratedSource, awaiting func(GeneratedSource) bool) error {
+// holds binds nothing: its producer still holds the checkout's copy of
+// it to what it generated, which a run asked to fix writes (ABI.md,
+// Generated source).
+func BindGenerated(actions []Action, generated []GeneratedSource) error {
 	if len(generated) == 0 {
 		return nil
 	}
@@ -88,12 +88,8 @@ func BindGenerated(actions []Action, generated []GeneratedSource, awaiting func(
 				return &model.Mistake{Message: fmt.Sprintf("%s and %s claim overlapping generated source directories %s and %s", before.Producer, claim.Producer, before.Directory, claim.Directory)}
 			}
 		}
-		bound, err := bindClaim(actions, claim)
-		if err != nil {
+		if _, err := bindClaim(actions, claim); err != nil {
 			return err
-		}
-		if !bound && (awaiting == nil || !awaiting(claim)) {
-			return &model.Mistake{Message: fmt.Sprintf("%s contributes generated source at %s, which has no accepting project", claim.Producer, claim.Directory)}
 		}
 	}
 	for i := range actions {
