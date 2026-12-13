@@ -1566,3 +1566,230 @@ fn a_main_artifact_no_action_writes_is_provided_by_nothing() {
         }]
     );
 }
+
+/// The plan of a project in the production profile, the context changed
+/// as `change` says.
+fn produced(
+    files: Files,
+    root: &str,
+    graph: Vec<u8>,
+    change: impl FnOnce(TestContext) -> TestContext,
+) -> frontseat_plugin_test::Answer<frontseat_plugin::PlanResponse> {
+    let plugin = TestPlugin::new(crate::served());
+    let context = change(
+        plugin
+            .context(Profile::Production)
+            .tool("java", "21.0.9+10")
+            .tool("maven", "3.9.11")
+            .root(ROOT),
+    );
+    plugin.plan(&TestHost::new(files), &context, root, &[left(graph)])
+}
+
+/// A graph in which `app` deploys to `url`, by the id `github`, and
+/// inherits from no POM of the reactor where `alone`.
+fn deploying(url: &str, alone: bool) -> Vec<u8> {
+    graph(|graph| {
+        let app = project(graph, "app");
+        app["distributionManagement"] = serde_json::json!({"repository": {"id": "github", "url": url}, "snapshotRepository": null});
+        if alone {
+            app["poms"] = serde_json::json!(["{projectRoot}/pom.xml"]);
+        }
+    })
+}
+
+const PACKAGES: &str = "https://maven.pkg.github.com/example/app";
+
+/// In the production profile, a project whose packaging leaves a file
+/// packages what a release ships of it: its main artifact and its POM,
+/// by names of their own, which mojo-io leaves over what its compile
+/// left, told the release's version, which it refuses a POM of another
+/// version at. The control: a development build packages nothing, and a
+/// project that names no repository publishes nothing.
+#[test]
+fn a_release_ships_a_projects_main_artifact_and_its_pom_told_the_releases_version() {
+    let planned = produced(repository(), "services/app", graph(|_| {}), |c| c).answered();
+    let package = named(&planned.actions, "package");
+    assert!(package.versioned);
+    assert!(package.is_package());
+    assert_eq!(
+        package.outputs,
+        [
+            Output::required(".frontseat-maven/release/app.jar"),
+            Output::required(".frontseat-maven/release/app.pom"),
+        ]
+    );
+    let words = arguments(package);
+    for word in [
+        "-Dmojoio.only=com.example.frontseat:app",
+        "-Dmojoio.release.version={frontseat.version}",
+        "-Dmojoio.release.artifact=/slot/build/action/root/services/app/.frontseat-maven/release/app.jar",
+        "-Dmojoio.release.pom=/slot/build/action/root/services/app/.frontseat-maven/release/app.pom",
+    ] {
+        assert!(words.contains(&word), "{word} not in {words:?}");
+    }
+    assert!(
+        !words.iter().any(|w| w.starts_with("-Drevision")),
+        "{words:?}"
+    );
+    assert!(!words.iter().any(|w| w.contains("unserved")), "{words:?}");
+    assert!(package.inputs.contains(&Input::output("compile")));
+    assert!(!planned
+        .actions
+        .iter()
+        .any(|a| a.name.starts_with("publish")));
+
+    let development = planned_in(repository(), "services/app", graph(|_| {})).answered();
+    assert!(!development.actions.iter().any(|a| a.name == "package"));
+    let parent = produced(repository(), "services", graph(|_| {}), |c| c).answered();
+    assert!(!parent.actions.iter().any(|a| a.name == "package"));
+}
+
+/// A project whose distributionManagement names a repository is
+/// published as `mvn deploy` publishes it: Maven's deploy plugin run on
+/// what the release shipped, at its version, to that repository, with
+/// settings that read the user and password from the variables the
+/// options name, and a prerelease skipped. Where it inherits from a POM
+/// project of its reactor, which nothing publishes, a release is refused
+/// by mojo-io (`mojoio.release.unserved`). The controls: a project that
+/// inherits from none is refused nothing, and the options name other
+/// variables.
+#[test]
+fn a_project_that_names_a_repository_is_published_there_by_mavens_deploy() {
+    let planned = produced(
+        repository(),
+        "services/app",
+        deploying(PACKAGES, true),
+        |c| c,
+    )
+    .answered();
+    let publish = named(&planned.actions, "publish/maven");
+    assert_eq!(
+        publish.as_publish().map(|p| p.environment.clone()),
+        Some(vec![
+            "MAVEN_USERNAME".to_string(),
+            "MAVEN_PASSWORD".to_string()
+        ])
+    );
+    let words = arguments(publish);
+    for word in [
+        "-s",
+        "{frontseat.files}/settings.xml",
+        "org.apache.maven.plugins:maven-deploy-plugin:3.1.4:deploy-file",
+        "-Dfile=app.jar",
+        "-DpomFile=app.pom",
+        "-DgroupId=com.example.frontseat",
+        "-DartifactId=app",
+        "-Dversion={frontseat.version}",
+        "-Dpackaging=jar",
+        "-DrepositoryId=github",
+        "-Durl=https://maven.pkg.github.com/example/app",
+        "-Dmaven.deploy.file.skip={frontseat.prerelease}",
+    ] {
+        assert!(words.contains(&word), "{word} not in {words:?}");
+    }
+    let settings = String::from_utf8(publish.files[0].content.clone()).unwrap();
+    assert_eq!(publish.files[0].path, "settings.xml");
+    assert!(settings.contains("<id>github</id>"), "{settings}");
+    assert!(
+        settings.contains("<username>${env.MAVEN_USERNAME}</username>"),
+        "{settings}"
+    );
+    assert!(
+        settings.contains("<password>${env.MAVEN_PASSWORD}</password>"),
+        "{settings}"
+    );
+    assert!(!arguments(named(&planned.actions, "package"))
+        .iter()
+        .any(|w| w.contains("unserved")));
+
+    let inheriting = produced(
+        repository(),
+        "services/app",
+        deploying(PACKAGES, false),
+        |c| c,
+    )
+    .answered();
+    assert!(arguments(named(&inheriting.actions, "package"))
+        .contains(&"-Dmojoio.release.unserved=com.example.frontseat:parent"));
+
+    let named_otherwise = produced(
+        repository(),
+        "services/app",
+        deploying(PACKAGES, true),
+        |c| {
+            c.option("publish-username", "GITHUB_ACTOR")
+                .option("publish-password", "GITHUB_TOKEN")
+        },
+    )
+    .answered();
+    let publish = named(&named_otherwise.actions, "publish/maven");
+    let settings = String::from_utf8(publish.files[0].content.clone()).unwrap();
+    assert!(
+        settings.contains("${env.GITHUB_ACTOR}") && settings.contains("${env.GITHUB_TOKEN}"),
+        "{settings}"
+    );
+    assert_eq!(
+        publish.as_publish().map(|p| p.environment.clone()),
+        Some(vec!["GITHUB_ACTOR".to_string(), "GITHUB_TOKEN".to_string()])
+    );
+}
+
+/// A repository a publish does not reach, one not over https or with a
+/// user or password in its address, is published to by nothing, and a
+/// release of the project is refused by mojo-io; the address is said
+/// nowhere. An option that names no variable is refused by name. The
+/// control: an address over https is published to
+/// (a_project_that_names_a_repository_is_published_there_by_mavens_deploy).
+#[test]
+fn a_repository_a_publish_does_not_reach_is_refused_in_a_release() {
+    for url in [
+        "file:///tmp/repository",
+        "http://repo.example.com/maven",
+        "https://user:secret@repo.example.com/maven",
+        "https://repo.example.com/maven two",
+    ] {
+        let planned =
+            produced(repository(), "services/app", deploying(url, true), |c| c).answered();
+        assert!(
+            !planned
+                .actions
+                .iter()
+                .any(|a| a.name.starts_with("publish")),
+            "{url}"
+        );
+        let package = named(&planned.actions, "package");
+        assert!(
+            arguments(package).contains(&"-Dmojoio.release.unserved=com.example.frontseat:app"),
+            "{url}"
+        );
+        assert!(
+            !format!("{:?}", planned.actions).contains("example.com"),
+            "{url}"
+        );
+    }
+    let refused = produced(
+        repository(),
+        "services/app",
+        deploying(PACKAGES, true),
+        |c| c.option("publish-password", "$(id)"),
+    )
+    .refused("invalid-publish-variable");
+    assert!(!refused.message.contains("$(id)"), "{}", refused.message);
+}
+
+/// A POM versioned by Maven's CI-friendly `${revision}` is told the
+/// release's version as it packages (`-Drevision`), so that what it
+/// ships is at that version. The control: a version written plainly is
+/// told nothing (a_release_ships_a_projects_main_artifact_and_its_pom_told_the_releases_version).
+#[test]
+fn a_pom_versioned_by_revision_is_told_the_releases_version() {
+    let files = repository().with(
+        "services/app/pom.xml",
+        "<project>\n  <groupId>com.example.frontseat</groupId>\n  <artifactId>app</artifactId>\n  <version>${revision}</version>\n  <properties><revision>0.1.0</revision></properties>\n</project>\n",
+    );
+    let planned = produced(files, "services/app", graph(|_| {}), |c| c).answered();
+    assert!(
+        arguments(named(&planned.actions, "package")).contains(&"-Drevision={frontseat.version}")
+    );
+}
