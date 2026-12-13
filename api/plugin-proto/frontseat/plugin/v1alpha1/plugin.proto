@@ -889,8 +889,8 @@ message Action {
   // place of its workers' own, its tools are installed for it, and its
   // result is kept apart from that of the same action on another
   // platform. A build whose settings name no workers of it is refused
-  // before anything runs (PLATFORM_NOT_SERVED), and the action is never
-  // run on the grid's own workers in its place.
+  // before any action it builds runs (PLATFORM_NOT_SERVED), and the
+  // action is never run on the grid's own workers in its place.
   //
   // A build, a test, a check without a fix, a fetch and a package say
   // one; a shared fetch, a shared build, an evaluation, a program, what
