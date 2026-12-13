@@ -441,29 +441,7 @@ func assemble(ctx context.Context, src Source, plugins []*pluginhost.Plugin, ans
 	if err := bindProvided(out); err != nil {
 		return err
 	}
-	// Until each project is planned, a claim in a project an evaluation
-	// covers waits for its Plan too: what reads the claim is declared
-	// there, and bound when the evaluation is assembled again. A claim in
-	// a project a query lists as unplanned, its evaluation having failed,
-	// waits for a Plan that was not made, as a reference into it does.
-	var awaiting func(plan.GeneratedSource) bool
-	if len(out.Evaluations) > 0 {
-		awaiting = func(claim plan.GeneratedSource) bool {
-			holds := func(root string) bool {
-				root = path.Clean(root)
-				return root == "." || strings.HasPrefix(path.Clean(claim.Directory)+"/", root+"/")
-			}
-			if slices.ContainsFunc(out.Projects, func(project graph.Project) bool {
-				return project.Failure != "" && project.Repository == claim.Repository && holds(project.Root)
-			}) {
-				return true
-			}
-			return a.analyzed == nil && slices.ContainsFunc(out.Evaluations, func(evaluation plan.Action) bool {
-				return evaluation.Repository == claim.Repository && (holds(evaluation.ProjectRoot) || slices.ContainsFunc(evaluation.Declared.GetEvaluate().GetCovers(), func(cover *pluginv1.Coverage) bool { return holds(cover.GetRoot()) }))
-			})
-		}
-	}
-	if err := plan.BindGenerated(out.Actions, out.Generated, awaiting); err != nil {
+	if err := plan.BindGenerated(out.Actions, out.Generated); err != nil {
 		return err
 	}
 	if err := handedBeforePlanning(out); err != nil {

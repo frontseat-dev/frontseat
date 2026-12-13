@@ -302,9 +302,11 @@ cached observations. A contribution names a required directory output of its
 action and where that output goes in the source: `directory`, relative to the
 producing project and beneath it, or `destination`, relative to the repository,
 for a place outside it and not holding it, never both. Either is written
-plainly, with no `..` and no `.frontseat` part, and must be at or beneath the
-root of a project that accepts generated source; the nearest such root receives
-it. The action itself still writes only beneath its own project; the host
+plainly, with no `..` and no `.frontseat` part. Where it is at or beneath the
+root of a project that accepts generated source, the nearest such root receives
+it; where none does, no project is given it, and it is held to the checkout's
+copy alone, which a run asked to fix writes, as every contribution is (ABI
+NEXT). The action itself still writes only beneath its own project; the host
 places what it left. Where the place belongs to the producing project's own
 Component (or the workspace has no Components), nothing more is asked. Where it
 belongs to another Component, that Component must say, in its catalog file,
