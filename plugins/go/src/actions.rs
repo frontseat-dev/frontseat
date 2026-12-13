@@ -822,8 +822,9 @@ const GO_MOD: &[u8] = b"module fetch.invalid\n\ngo 1.21\n";
 /// the go command that reads it from the cache, in an action of the
 /// project (Go 1.27.3, `src/cmd/go/internal/modfetch/cache.go`,
 /// `readDiskGoMod`), as it is where the go command fetched it itself: so a lock that holds the go.mod's line
-/// and one that holds the archive's alone, which the go command takes,
-/// tell the fetch alike, and share it.
+/// and one that holds the archive's alone tell the fetch alike, and
+/// share it; the go command of the project whose lock lacks the go.mod's
+/// line refuses it then, as it does itself.
 fn told(entry: &Entry) -> Vec<File> {
     let lines: String = if entry.archive {
         entry
@@ -1672,7 +1673,7 @@ mod tests {
 
     /// What fetches a module's archive is told its archive's line alone,
     /// so that a lock that holds the go.mod's line too and one that does
-    /// not, which the go command takes, tell it alike; what fetches a
+    /// not tell it alike; what fetches a
     /// go.mod alone is told its line. The control: an archive's hash that
     /// differs tells it otherwise.
     #[test]
