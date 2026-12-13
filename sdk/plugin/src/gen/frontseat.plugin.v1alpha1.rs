@@ -572,9 +572,10 @@ pub struct Project {
     /// name them.
     #[prost(message, repeated, tag = "8")]
     pub input_sets: ::prost::alloc::vec::Vec<InputSet>,
-    /// Generated_sources contributes declared action outputs to the source of
-    /// existing projects: each to a directory at or beneath a project's root.
-    /// It does not claim that project's coordinate.
+    /// Generated_sources contributes declared action outputs to the source:
+    /// each to a directory, given to the project whose root holds it, where
+    /// one accepts generated source, and held to the checkout's copy
+    /// wherever it is. It does not claim a project's coordinate.
     #[prost(message, repeated, tag = "9")]
     pub generated_sources: ::prost::alloc::vec::Vec<GeneratedSource>,
     /// Workspace_files are files above the project, relative to the
