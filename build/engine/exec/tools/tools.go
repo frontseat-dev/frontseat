@@ -319,8 +319,10 @@ type Provisioner struct {
 	// is kept apart by it.
 	named string
 	// on are the provisioners of the run for the actions that say they
-	// run on a platform (On), by its name, guarded by mu.
-	on map[string]*Provisioner
+	// run on a platform (On), by its name, guarded by mu; joined says the
+	// provisioner was joined, and makes no more.
+	on     map[string]*Provisioner
+	joined bool
 
 	// mu guards asked and on, and is held across nothing that waits.
 	mu sync.Mutex
@@ -371,6 +373,11 @@ func (p *Provisioner) On(platform string) (*Provisioner, error) {
 	if other, held := p.on[platform]; held {
 		return other, nil
 	}
+	// A provisioner that was joined makes none: what it would make would
+	// be joined by no one.
+	if p.joined {
+		return nil, ErrEnded
+	}
 	if p.on == nil {
 		p.on = make(map[string]*Provisioner, 1)
 	}
@@ -414,6 +421,7 @@ func (p *Provisioner) Join() {
 	p.installs.join()
 	p.environs.join()
 	p.mu.Lock()
+	p.joined = true
 	on := make([]*Provisioner, 0, len(p.on))
 	for _, other := range p.on {
 		on = append(on, other)
