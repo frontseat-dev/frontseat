@@ -320,6 +320,10 @@ type Provisioner struct {
 	// given are the pins each repository gives an action of some tools,
 	// made once for the run: the run's files do not change under it.
 	given onceEach[pinned]
+	// What each repository's environment reads of its tools, by its
+	// root and repository (reads).
+	readMu sync.Mutex
+	read   map[[2]string]envReads
 }
 
 // Recorded is the platform of every action that reaches no network,
@@ -440,6 +444,10 @@ type asked struct {
 // it is in its command, so in its key.
 func (p *Provisioner) Use(ctx context.Context, action exec.Action, repository string, tools []string, fetch bool, within map[string]string) (exec.Action, error) {
 	if err := Within(action.Label, within, nil, action.Environment); err != nil {
+		return exec.Action{}, err
+	}
+	tools, err := p.needed(action.Root, action.Files, repository, tools)
+	if err != nil {
 		return exec.Action{}, err
 	}
 	held := make(map[string]exec.Held, len(action.Held)+len(tools))
@@ -823,6 +831,10 @@ func ended(rest string) bool {
 // asked in is beneath the layout's own. A variable the repository unsets
 // is its name alone. A fix so runs with what its check ran with.
 func (p *Provisioner) Environment(ctx context.Context, root string, files exec.Files, repository string, tools []string, variables map[string]string, layout Layout) ([]string, error) {
+	tools, err := p.needed(root, files, repository, tools)
+	if err != nil {
+		return nil, err
+	}
 	held := make(map[string]exec.Held, len(tools))
 	for _, tool := range tools {
 		tree, installed, err := p.Installed(ctx, root, files, repository, tool)
@@ -1085,6 +1097,60 @@ func (given pinned) key(named string) string {
 		sum.Write(written[each].Content)
 	}
 	return named + " " + hex.EncodeToString(sum.Sum(nil))
+}
+
+// needed returns the tools an action of a repository that names some
+// tools runs with: those, and each its repository's environment reads
+// (pins.Needed), read once for the run (reads). An action that names
+// every tool its environment reads is answered with its own tools, as
+// they are.
+func (p *Provisioner) needed(root string, files exec.Files, repository string, tools []string) ([]string, error) {
+	read, err := p.reads(root, files, repository)
+	if err != nil {
+		return nil, err
+	}
+	out := tools
+	for _, tool := range read {
+		if !slices.Contains(tools, tool) {
+			if len(out) == len(tools) {
+				out = slices.Clone(tools)
+			}
+			out = append(out, tool)
+		}
+	}
+	return out, nil
+}
+
+// reads returns the tools a repository's environment reads (pins.Reads),
+// asked once for the run: none where it has no mise.toml.
+func (p *Provisioner) reads(root string, files exec.Files, repository string) ([]string, error) {
+	key := [2]string{root, repository}
+	p.readMu.Lock()
+	defer p.readMu.Unlock()
+	if known, is := p.read[key]; is {
+		return known.tools, known.err
+	}
+	var known envReads
+	config, err := reader(root, files, repository)(pins.Files[0])
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		known.err = fmt.Errorf("the repository's tool pins: %w", err)
+	default:
+		known.tools, known.err = pins.Reads(config)
+	}
+	if p.read == nil {
+		p.read = map[[2]string]envReads{}
+	}
+	p.read[key] = known
+	return known.tools, known.err
+}
+
+// envReads is what a repository's environment reads of its tools, or why
+// that could not be said.
+type envReads struct {
+	tools []string
+	err   error
 }
 
 // pinsOf returns the pins an action of a repository that runs with some

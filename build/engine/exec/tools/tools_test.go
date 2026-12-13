@@ -132,6 +132,56 @@ func TestAnActionRunsWithTheToolItsRepositoryPins(t *testing.T) {
 	t.Logf("ran in %s: %s", result.Duration.Round(time.Millisecond), strings.Join(lines, " "))
 }
 
+// A tool the repository's environment reads where nothing guards the
+// reading is given an action that names another tool, as mise finds every
+// tool in a checkout, and its environment says where that tool is; the
+// action's pins change with that tool's and with no other's. The control:
+// a reading guarded by an {% if %} of the tool gives no tool, and the
+// value is empty.
+func TestAToolTheEnvironmentReadsIsGivenAnActionThatNamesAnother(t *testing.T) {
+	p := provisioner(t)
+	ran := func(env string) (exec.Action, string) {
+		t.Helper()
+		root := t.TempDir()
+		testpins.Go(t, filepath.Join(root, "repo"))
+		testpins.Caddy(t, filepath.Join(root, "repo"))
+		appended(t, filepath.Join(root, "repo", "mise.toml"), "\n[env]\nCADDY_AT = { value = \""+env+"\", tools = true }\nNONCE = \""+time.Now().Format(time.RFC3339Nano)+"\"\n")
+		action, err := p.Use(context.Background(), exec.Action{
+			Label: "//repo:caddy", Root: root, WorkingDirectory: "repo", Platform: p.Recorded(),
+			Arguments: []string{"/bin/sh", "-c", "echo \"$CADDY_AT\"; if [ -n \"$CADDY_AT\" ]; then ls \"$CADDY_AT\"; fi"},
+		}, "repo", []string{"go"}, false, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := executed(t, context.Background(), p, action)
+		if done.ExitCode != 0 {
+			t.Fatalf("exit %d: %s", done.ExitCode, done.Stderr)
+		}
+		return action, string(done.Stdout)
+	}
+	unguarded, printed := ran("{{ tools['http:caddy'].path }}")
+	if !strings.Contains(printed, "/.frontseat/mise/installs/") || !strings.Contains(printed, "caddy\n") {
+		t.Errorf("the environment said %q; want where caddy is, and caddy there", printed)
+	}
+	if !held(unguarded, "caddy") {
+		t.Errorf("an action of go whose environment reads caddy was not given caddy: %v", unguarded.Held)
+	}
+	guarded, printed := ran("{% if tools['http:caddy'] %}{{ tools['http:caddy'].path }}{% endif %}")
+	if strings.TrimSpace(printed) != "" || held(guarded, "caddy") {
+		t.Errorf("a guarded reading gave caddy: %q, %v", printed, guarded.Held)
+	}
+}
+
+// held reports whether an action is given a tool's tree.
+func held(action exec.Action, tool string) bool {
+	for at := range action.Held {
+		if strings.Contains(at, "/"+tool) {
+			return true
+		}
+	}
+	return false
+}
+
 // Rust is a compiler in one tree and, beside it, the library it links a
 // wasm module against. Both are tools an action names, and cargo is told
 // where the second is by the repository's own mise.toml.
