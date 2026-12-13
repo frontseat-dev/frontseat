@@ -2,9 +2,11 @@ package build_test
 
 import (
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/frontseat-dev/frontseat/stack/testsupport/testgrid"
+	"github.com/frontseat-dev/frontseat/testsupport/testpins"
 	. "github.com/onsi/gomega"
 )
 
@@ -136,4 +138,106 @@ spec:
 	built := shipped(native).build(of(install(native)), production())
 	spec.Expect(built.outcome()).To(Equal("SUCCESS"), built.diagnostics())
 	spec.Expect(built.outcomeOf(install(native))).To(Equal("passed"), built.printed(install(native)))
+}
+
+// Backstage / An image of a backend holds its app as Backstage's own
+// recipe lays it out: the production dependencies the backend's install
+// leaves for the image's platform below, Yarn's links of workspaces kept
+// as links (gib's preserve), and the bundle its package writes unpacked
+// over them (gib's extract), owned by the base image's user. What the
+// image holds is unpacked layer over layer, in the manifest's order, and
+// run with Node: the backend resolves, the workspace plugin it links
+// loads through its link and says what it exports, and the native module
+// the install built for the platform loads. It is built so in a
+// development build as in a production one, as Go's images are. The
+// controls: the bundle copied packed into the same directory, which
+// leaves the link leading nowhere and the plugin unloaded; and the
+// dependencies copied as Jib copies, following the link, which gib
+// refuses, the link leading nowhere it can read.
+func TestABackstageBackendsImageHoldsItsAppAsBackstageLaysItOut(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	arch := runtime.GOARCH
+	served := map[string]map[string]string{"linux/" + arch: testgrid.Platform()}
+	workspace := spec.yarnWorkspaceOn("yarn: {}, backstage: {}, gib: {}", "backstage", "", served)
+	testpins.Gib(spec.TB, workspace.directory)
+	image := "packages-backend-linux-" + arch + ".tar"
+	workspace.write("packages/backend/catalog-info.yaml", `apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: backend
+spec:
+  type: service
+  lifecycle: experimental
+  owner: team
+  subcomponentOf: backstage-hello
+  frontseat:
+    platforms: [linux/`+arch+`]
+    actions:
+      inspect:
+        inputs: [":gib.package/linux-`+arch+`"]
+        tools: [node]
+        command:
+          - sh
+          - -ec
+          - |
+            layers=$(tar -xOf `+image+` manifest.json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s)[0].Layers.join("\n")))')
+            mkdir -p root
+            for layer in $layers; do
+              tar -xOf `+image+` "$layer" | tar -tvz | grep -E ' app/(package.json)?$' || true
+              tar -xOf `+image+` "$layer" | tar -xz -C root
+            done
+            cd root/app
+            echo "link $(readlink node_modules/@hello/backend)"
+            node -e 'require.resolve("./packages/backend"); const p = require("@hello/backend"); if (!p.helloPlugin) process.exit(3); require("better-sqlite3"); console.log("loaded")'
+`)
+	layers := func(bundle string) string {
+		return `apiVersion: jib/v1alpha1
+kind: BuildFile
+from:
+  image: scratch
+layers:
+  properties:
+    user: "65532"
+    group: "65532"
+  entries:
+    - name: dependencies
+      files:
+        - src: dist-app/${os}_${arch}
+          dest: /app
+          preserve: true
+    - name: app
+      files:
+        - src: dist/bundle.tar.gz
+` + bundle
+	}
+	unpacked := layers("          dest: /app\n          extract: true\n")
+	workspace.write("packages/backend/jib.yaml", unpacked)
+	inspect := "//packages/backend:custom.inspect"
+	packaged := "//packages/backend:gib.package/linux-" + arch
+	install := "//packages/backend:backstage.install/production-linux-" + arch
+	for _, request := range [][]asking{{of(inspect)}, {of(inspect), production()}} {
+		built := workspace.build(request...)
+		spec.Expect(built.outcome()).To(Equal("SUCCESS"), "%s\n%s", built.diagnostics(), built.printed(inspect))
+		spec.Expect(built.needsOf(packaged)).To(ContainElements(install, "//packages/backend:backstage.package"))
+		printed := built.printed(inspect)
+		spec.Expect(printed).To(ContainSubstring("link ../../plugins/hello-backend"))
+		spec.Expect(printed).To(ContainSubstring("loaded"))
+		spec.Expect(printed).To(ContainSubstring("65532"))
+		spec.Expect(printed).NotTo(ContainSubstring("0/0"))
+	}
+
+	// The control: the bundle copied packed, into the same directory.
+	workspace.write("packages/backend/jib.yaml", layers("          dest: /app/bundle.tar.gz\n"))
+	packed := workspace.build(of(inspect))
+	spec.Expect(packed.outcome()).NotTo(Equal("SUCCESS"))
+	spec.Expect(packed.cameFrom(packaged)).To(Equal("executed"))
+	spec.Expect(packed.printed(inspect)).NotTo(ContainSubstring("loaded"))
+
+	// The control: the dependencies copied as Jib copies them.
+	workspace.write("packages/backend/jib.yaml", strings.Replace(unpacked, "          preserve: true\n", "", 1))
+	followed := workspace.build(of(packaged))
+	spec.Expect(followed.outcome()).NotTo(Equal("SUCCESS"))
+	spec.Expect(followed.printed(packaged)).To(ContainSubstring("non-file, non-directory"))
 }

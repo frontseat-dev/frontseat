@@ -80,8 +80,8 @@ and `yarn.lock`, and no `node_modules`, so the same bytes for every
 platform. Its image installs from them as Backstage's own recipe does:
 unpack the skeleton, `yarn workspaces focus --all --production`, unpack the
 bundle over it, and start it with `node packages/<backend> --config
-<the deployment's app-config.yaml>`. A production build makes
-that install too, for each platform the backend's entity ships for
+<the deployment's app-config.yaml>`. A build makes
+that install too, in either profile, for each platform the backend's entity ships for
 (`spec.frontseat.platforms`), on a worker of that platform
 (`Action.platform`), so the native modules it builds are that platform's:
 
@@ -90,10 +90,50 @@ that install too, for each platform the backend's entity ships for
 | `fetch/production-<os>-<arch>` | `yarn install --immutable --mode=skip-build` from the backend's directory, handed what the Yarn install reads at the root, its `package.json`, `yarn.lock`, `.yarnrc.yml`, patches and every workspace's manifest (`javascript-manifests:`): every package the lock names, into Yarn's cache in the action's home, with nothing a dependency says run |
 | `install/production-<os>-<arch>` | `yarn workspaces focus --production <root> <backend>`, offline from that cache, in `dist-app/<os>_<arch>/`, where it is handed the same, as the repository lays it out, and nothing of a workspace's sources or of the install; it leaves `node_modules` |
 
-A development build declares neither. A build whose daemon's settings
+Both are declared in a development build too, since an image of the
+backend is built in either; they run only where something asks for
+them. A build whose daemon's settings
 name no workers of a platform (`platforms`, `docs/build-settings.md`) is
 refused `PLATFORM_NOT_SERVED`. Two backends of one
 repository leave artifacts of one name, which a release refuses.
+
+### An image of a backend
+
+A backend provides what an image of it copies, each by its path from the
+repository's root, as a file a project leaves (`file:`): its bundle,
+`<backend>/dist/bundle.tar.gz`, from its `package`, and, for each
+platform, `<backend>/dist-app/<os>_<arch>`, from that platform's install:
+its `node_modules` and each workspace's it may leave. An image built by
+gib (`plugins/gib`, gib 0.6.0 or later) lays them as Backstage's own
+recipe does, the dependencies below and the bundle unpacked over them:
+
+```yaml
+# <backend>/jib.yaml
+layers:
+  properties:
+    user: "65532"   # the base image's user, which the backend rewrites
+    group: "65532"  # its frontend's configuration as
+  entries:
+    - name: dependencies
+      files:
+        - src: dist-app/${os}_${arch}
+          dest: /app
+          preserve: true   # Yarn's links of workspaces and launchers
+    - name: app
+      files:
+        - src: dist/bundle.tar.gz
+          dest: /app
+          extract: true
+```
+
+What the install leaves is a superset of what Backstage's recipe installs
+from the skeleton: it focuses the root and the backend on the
+repository's manifests, where the recipe installs the skeleton's, which
+Backstage's packing rewrote. So a workspace only the root depends on is
+linked in `node_modules` though the bundle does not hold it, a link that
+leads nowhere in the image, and a package Backstage marks `bundled` has
+its dependencies installed though its own are bundled. Whatever the
+backend requires is installed; what is more is unused.
 
 A package links a workspace by its name, as Yarn links one by any range
 its version meets, and each link is required at the line of its
@@ -121,7 +161,11 @@ CLI writes the time it ran and `git describe` into its bundle
 library's build is handed the whole repository's declarations, so a change
 to any package's source builds every library again, though nothing it
 bundles changed; Jest sizes its workers by the machine's processors, not
-the action's; and nothing yet builds a backend's image.
+the action's; an image of a backend re-lays its whole `node_modules`
+layer whenever its bundle changes, since one image action makes both
+layers (an image of the dependencies alone, which the backend's image
+starts from, would not); and that an image of a backend starts and
+serves is held by a spec of the local stack alone, on its platform.
 
 ## Options
 
