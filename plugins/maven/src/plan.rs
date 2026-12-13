@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use frontseat_plugin::prelude::*;
-use frontseat_plugin::repository::{beneath, join};
+use frontseat_plugin::repository::{beneath, join, literal};
 use serde::Deserialize;
 
 use crate::actions::{self, Task};
@@ -56,6 +56,8 @@ struct GraphProject {
     #[serde(default)]
     build_directory: Option<String>,
     #[serde(default)]
+    main_artifact: Option<MainArtifact>,
+    #[serde(default)]
     reactor_references: Vec<String>,
     #[serde(default)]
     depends_on: Vec<String>,
@@ -67,6 +69,20 @@ struct GraphProject {
     tasks: Vec<GraphTask>,
     #[serde(default)]
     resolved: Vec<Resolved>,
+}
+
+/// What a project's packaging leaves as its main artifact, as mojo-io
+/// says it: the one output of the execution Maven binds to the package
+/// phase for the packaging, resolved as that execution is configured, a
+/// file or a directory; or no path, and why.
+#[derive(Debug, Deserialize)]
+struct MainArtifact {
+    #[serde(default)]
+    execution: Option<String>,
+    #[serde(default)]
+    path: Option<String>,
+    #[serde(default)]
+    kind: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -172,6 +188,18 @@ fn unread(manifest: &str, why: &str) -> Error {
     )
     .at(manifest)
     .help("Run the evaluation's command in the reactor's root to see what Maven says.")
+}
+
+/// Whether the host takes a path as an output an action leaves: a plain
+/// path beneath the project, one spelling of one place, of nothing the
+/// host keeps there (`.frontseat`), as the host holds an output
+/// (`plainOutput`, build/engine/pluginhost/check.go).
+fn plain_output(path: &str) -> bool {
+    frontseat_plugin::repository::plain(path)
+        && path.split('/').all(|part| part != ".")
+        && !path.contains(['\\', '\0'])
+        && path != ".frontseat"
+        && !path.starts_with(".frontseat/")
 }
 
 /// The tasks a project's compile runs: those before its tests, as the
@@ -486,11 +514,18 @@ pub(crate) fn plan(
         own_fetch: root == reactor,
     };
     let mut actions = Vec::new();
+    // Which tasks each action's Maven runs, in the order the actions are
+    // declared: an execution's output is left by the first that runs it.
+    let mut ran: Vec<(String, Vec<&str>)> = Vec::new();
     let compiled = invocations(&BEFORE_TESTS, true);
     let mut outputs = BTreeMap::new();
     let has_compile = !compiled.is_empty();
     if has_compile {
         actions.push(actions::compile(&task(compiled, &BEFORE_TESTS), build));
+        ran.push((
+            frontseat_plugin::kinds::COMPILE.into(),
+            BEFORE_TESTS.to_vec(),
+        ));
         outputs.insert(Stage::Compile, frontseat_plugin::kinds::COMPILE);
         if needed_packaged && tasks.contains_key("package") {
             let stages = [TESTS, "package"];
@@ -498,6 +533,7 @@ pub(crate) fn plan(
                 &task(invocations(&stages, false), &stages),
                 build,
             ));
+            ran.push((actions::PACKAGED.into(), stages.to_vec()));
             outputs.insert(Stage::Package, actions::PACKAGED);
         }
     }
@@ -548,6 +584,7 @@ pub(crate) fn plan(
                 outputs.insert(Stage::Package, frontseat_plugin::kinds::TEST);
             }
         }
+        ran.push((action.name.clone(), stages.to_vec()));
         actions.push(action);
     } else if !runs {
         // No test runs: all `mvn verify` runs after the compile, in one
@@ -570,6 +607,7 @@ pub(crate) fn plan(
                     .inputs
                     .retain(|i| *i != Input::output(frontseat_plugin::kinds::COMPILE));
             }
+            ran.push((action.name.clone(), tail.to_vec()));
             actions.push(action);
         }
     } else {
@@ -594,6 +632,7 @@ pub(crate) fn plan(
                 if needed_packaged {
                     outputs.insert(Stage::Package, actions::PACKAGED);
                 }
+                ran.push((action.name.clone(), built.to_vec()));
                 actions.push(action);
             }
         }
@@ -613,7 +652,46 @@ pub(crate) fn plan(
                 .inputs
                 .retain(|i| *i != Input::output(frontseat_plugin::kinds::COMPILE));
         }
+        ran.push((action.name.clone(), tail.to_vec()));
         actions.push(action);
+    }
+
+    // The file Maven's packaging leaves as the main artifact, which
+    // another plugin's project reads by its path (an image of the jar),
+    // left by the first action whose Maven runs the execution that writes
+    // it: the build's package, which packages with the goals that run
+    // tests left out, or, where no build packages, the test. Where
+    // mojo-io cannot say the file, or the checkout holds a copy of it,
+    // which a reader would be given beside what Maven built, it is
+    // provided by nothing, and the project is planned all the same.
+    let mut main_artifact = None;
+    if let Some((file, packager)) = own
+        .main_artifact
+        .as_ref()
+        .filter(|a| a.kind.as_deref() == Some("file"))
+        .and_then(|a| {
+            let file = a.path.as_deref()?.strip_prefix("{projectRoot}/")?;
+            let execution = a.execution.as_deref()?;
+            let task = own
+                .tasks
+                .iter()
+                .find(|t| t.executions.iter().any(|e| e == execution))?;
+            let (action, _) = ran
+                .iter()
+                .find(|(_, stages)| stages.contains(&task.name.as_str()))?;
+            Some((file.to_string(), action.clone()))
+        })
+        .filter(|(file, _)| plain_output(file))
+    {
+        let copied = !repo
+            .glob(root, &[&literal(&file), &format!("{}/**", literal(&file))])?
+            .is_empty();
+        if !copied {
+            if let Some(action) = actions.iter_mut().find(|a| a.name == packager) {
+                action.outputs.push(Output::required(&file));
+            }
+            main_artifact = Some((file, packager));
+        }
     }
 
     let mut requires = Vec::new();
@@ -737,6 +815,16 @@ pub(crate) fn plan(
         if let Some(action) = outputs.get(&stage) {
             provides.push(provision(stage.coordinate(&own.id), Some(action)));
         }
+    }
+    if let Some((file, packager)) = main_artifact {
+        provides.push(Provision {
+            coordinate: Some(Coordinate::file(join(root, &file))),
+            artifacts: vec![OutputRef {
+                action: packager,
+                output: file,
+            }],
+            ..Default::default()
+        });
     }
     if root == reactor {
         provides.push(Provision {

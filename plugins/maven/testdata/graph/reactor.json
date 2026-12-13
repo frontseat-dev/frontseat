@@ -13,6 +13,7 @@
    "path": "",
    "packaging": "pom",
    "buildDirectory": "{projectRoot}/target",
+   "mainArtifact": null,
    "configurationReferences": [],
    "dependsOn": [],
    "dependencies": [],
@@ -32,6 +33,12 @@
    "path": "lib",
    "packaging": "jar",
    "buildDirectory": "{projectRoot}/target",
+   "mainArtifact": {
+    "execution": "org.apache.maven.plugins:maven-jar-plugin:3.4.1:jar@default-jar",
+    "path": "{projectRoot}/target/lib-1.0.0.jar",
+    "kind": "file",
+    "reason": null
+   },
    "configurationReferences": [],
    "dependsOn": [
     "com.example.frontseat:parent"
@@ -100,6 +107,7 @@
       {
        "name": "outputDirectory",
        "path": "{projectRoot}/target/classes",
+       "kind": "directory",
        "includes": [
         "**/*.class"
        ],
@@ -108,6 +116,7 @@
       {
        "name": "generatedSourcesDirectory",
        "path": "{projectRoot}/target/generated-sources/annotations",
+       "kind": "directory",
        "includes": [
         "**"
        ],
@@ -177,6 +186,7 @@
       {
        "name": "outputDirectory",
        "path": "{projectRoot}/target/test-classes",
+       "kind": "directory",
        "includes": [
         "**/*.class"
        ],
@@ -185,6 +195,7 @@
       {
        "name": "generatedTestSourcesDirectory",
        "path": "{projectRoot}/target/generated-test-sources/test-annotations",
+       "kind": "directory",
        "includes": [
         "**"
        ],
@@ -236,6 +247,7 @@
       {
        "name": "reportsDirectory",
        "path": "{projectRoot}/target/surefire-reports",
+       "kind": "directory",
        "includes": [
         "**"
        ],
@@ -244,6 +256,7 @@
       {
        "name": "observed",
        "path": "{projectRoot}/target",
+       "kind": "directory",
        "includes": [
         "**"
        ],
@@ -279,6 +292,7 @@
       {
        "name": "outputDirectory",
        "path": "{projectRoot}/target/lib-1.0.0.jar",
+       "kind": "file",
        "includes": [],
        "excludes": []
       }
@@ -456,6 +470,12 @@
    "path": "app",
    "packaging": "jar",
    "buildDirectory": "{projectRoot}/target",
+   "mainArtifact": {
+    "execution": "org.apache.maven.plugins:maven-jar-plugin:3.4.1:jar@default-jar",
+    "path": "{projectRoot}/target/app-1.0.0.jar",
+    "kind": "file",
+    "reason": null
+   },
    "configurationReferences": [],
    "dependsOn": [
     "com.example.frontseat:parent",
@@ -532,6 +552,7 @@
       {
        "name": "outputDirectory",
        "path": "{projectRoot}/target/classes",
+       "kind": "directory",
        "includes": [
         "**/*.class"
        ],
@@ -540,6 +561,7 @@
       {
        "name": "generatedSourcesDirectory",
        "path": "{projectRoot}/target/generated-sources/annotations",
+       "kind": "directory",
        "includes": [
         "**"
        ],
@@ -609,6 +631,7 @@
       {
        "name": "outputDirectory",
        "path": "{projectRoot}/target/test-classes",
+       "kind": "directory",
        "includes": [
         "**/*.class"
        ],
@@ -617,6 +640,7 @@
       {
        "name": "generatedTestSourcesDirectory",
        "path": "{projectRoot}/target/generated-test-sources/test-annotations",
+       "kind": "directory",
        "includes": [
         "**"
        ],
@@ -668,6 +692,7 @@
       {
        "name": "reportsDirectory",
        "path": "{projectRoot}/target/surefire-reports",
+       "kind": "directory",
        "includes": [
         "**"
        ],
@@ -676,6 +701,7 @@
       {
        "name": "observed",
        "path": "{projectRoot}/target",
+       "kind": "directory",
        "includes": [
         "**"
        ],
@@ -711,6 +737,7 @@
       {
        "name": "outputDirectory",
        "path": "{projectRoot}/target/app-1.0.0.jar",
+       "kind": "file",
        "includes": [],
        "excludes": []
       }
