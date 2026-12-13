@@ -7,6 +7,11 @@ use crate::reactor::{self, POM};
 
 pub(crate) struct MavenPlugin;
 
+/// The option that names the variable holding a repository's user.
+pub(crate) const PUBLISH_USERNAME: &str = "publish-username";
+/// The option that names the variable holding a repository's password.
+pub(crate) const PUBLISH_PASSWORD: &str = "publish-password";
+
 /// The actions a project is handed what the projects it needs left.
 const HANDED: [&str; 4] = ["compile", "compile/package", "compile/verify", "test"];
 
@@ -17,6 +22,16 @@ impl Plugin for MavenPlugin {
             // Eclipse's classpath of a bundle, which is read only where it
             // is there (reactor::no_junit_container).
             interests: vec![format!("**/{POM}"), "**/.classpath".into()],
+            options: vec![
+                // The variables of where a release runs that hold the
+                // user and the password of the repository a project's
+                // distributionManagement deploys to, which Maven reads
+                // from the environment as it publishes.
+                PluginOption::new(PUBLISH_USERNAME, Value::String("MAVEN_USERNAME".into()))
+                    .entity_settable(),
+                PluginOption::new(PUBLISH_PASSWORD, Value::String("MAVEN_PASSWORD".into()))
+                    .entity_settable(),
+            ],
             ..Default::default()
         }
     }

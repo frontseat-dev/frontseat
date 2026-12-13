@@ -376,6 +376,22 @@ pub(crate) fn artifact_id(repo: &Repository, pom: &str) -> Result<Option<String>
     Ok(id)
 }
 
+/// The version a POM writes for its project, as it writes it
+/// (`${revision}`), where it writes one.
+pub(crate) fn version(repo: &Repository, pom: &str) -> Result<Option<String>, Error> {
+    let Some(text) = repo.text(pom)? else {
+        return Ok(None);
+    };
+    let Ok(document) = roxmltree::Document::parse(&text) else {
+        return Ok(None);
+    };
+    let version = children(document.root_element(), "version")
+        .next()
+        .and_then(|node| node.text())
+        .map(|version| version.trim().to_string());
+    Ok(version)
+}
+
 /// Eclipse's JUnit classpath container (`.classpath`), with which Tycho's
 /// compiler resolves JUnit's bundles from p2 only when it compiles the
 /// tests: what it resolves then is no part of what the reactor's POMs
