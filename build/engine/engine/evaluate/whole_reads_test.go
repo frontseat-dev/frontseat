@@ -32,7 +32,12 @@ func TestWhatAnActionSaysItReadsOfTheWholeRepositoryIsHeldAsItsOwnSource(t *test
 		Declared: &pluginv1.Action{Name: "evaluate", Kind: &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{}}, Inputs: []*pluginv1.Input{whole("shared/**")}}}
 	unsaid := plan.Action{Label: model.Label{Path: "lib", Plugin: "gib", Name: "package"}, ProjectRoot: "lib",
 		Declared: &pluginv1.Action{Name: "package", Inputs: []*pluginv1.Input{whole()}}}
-	out := Evaluation{Actions: []plan.Action{stamp, other, image, unsaid}, Evaluations: []plan.Action{evaluation}}
+	// An evaluation whose own source selects where an action leaves is
+	// given nothing of the checkout there by it either.
+	sourced := plan.Action{Label: model.Label{Path: "shared", Plugin: "go", Name: "evaluate"}, ProjectRoot: "shared",
+		Sources:  []pattern.Group{{Directory: "shared", Patterns: []string{"**"}}},
+		Declared: &pluginv1.Action{Name: "evaluate", Kind: &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{}}, Inputs: []*pluginv1.Input{whole()}}}
+	out := Evaluation{Actions: []plan.Action{stamp, other, image, unsaid}, Evaluations: []plan.Action{evaluation, sourced}}
 	givenWhole("", &out)
 	leftOut("", &out, out.planningState().wholes[""])
 
@@ -48,6 +53,13 @@ func TestWhatAnActionSaysItReadsOfTheWholeRepositoryIsHeldAsItsOwnSource(t *test
 	}
 	if want := []plan.Shadow{{Place: "shared/made/stamp.txt", By: stamp.Label}}; !slices.Equal(out.Evaluations[0].Shadowed, want) {
 		t.Errorf("the evaluation is held at %v, want %v", out.Evaluations[0].Shadowed, want)
+	}
+	own := out.Evaluations[1].Sources[0]
+	if pattern.Within(own.Directory, "shared/made/stamp.txt", own.Patterns) || !pattern.Within(own.Directory, "shared/main.go", own.Patterns) {
+		t.Errorf("the evaluation's own source selects %v, want all of its project but where the stamp leaves", own.Patterns)
+	}
+	if len(out.Evaluations[1].Unexcluded) == 0 || !pattern.Within("shared", "shared/made/stamp.txt", out.Evaluations[1].Unexcluded[0].Patterns) {
+		t.Errorf("the evaluation is held to its own source as %v, want it as it declared it", out.Evaluations[1].Unexcluded)
 	}
 	if len(out.Actions[3].Unexcluded) != 0 || len(out.Actions[3].Shadowed) != 0 {
 		t.Errorf("the control: an image that says it reads nothing beside its project is held to %v at %v", out.Actions[3].Unexcluded, out.Actions[3].Shadowed)

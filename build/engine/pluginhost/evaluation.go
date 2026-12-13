@@ -67,9 +67,9 @@ func checkWholeRepository(action *pluginv1.Action) error {
 		}
 		// What it says it reads of it is a pattern of the repository's
 		// files, as a source is of the project's.
-		for _, read := range input.GetRepository().GetReads() {
-			if err := checkSourcePattern(what()+", of what it reads of the whole repository,", read); err != nil {
-				return err
+		for i, read := range input.GetRepository().GetReads() {
+			if !pattern.Valid(read) {
+				return fmt.Errorf("%s says it reads of the whole repository what is no pattern of its files (entry %d of its reads)", what(), i+1)
 			}
 		}
 	}
