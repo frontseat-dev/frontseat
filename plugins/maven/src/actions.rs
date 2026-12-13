@@ -413,6 +413,9 @@ pub(crate) struct Release {
     pub(crate) artifact: Option<String>,
     pub(crate) pom: String,
     pub(crate) unserved: Vec<String>,
+    /// Whether the project compiles, and its package runs over what its
+    /// compile left: a POM project's runs over nothing.
+    pub(crate) compiled: bool,
 }
 
 /// A project's package: what a release ships of the project, its main
@@ -443,9 +446,10 @@ pub(crate) fn released(task: &Task, root: &str, release: &Release) -> Action {
         ));
     }
     let properties: Vec<&str> = properties.iter().map(String::as_str).collect();
-    let mut action = task
-        .told(kinds::PACKAGE, &properties)
-        .inputs([Input::output(kinds::COMPILE)]);
+    let mut action = task.told(kinds::PACKAGE, &properties);
+    if release.compiled {
+        action = action.inputs([Input::output(kinds::COMPILE)]);
+    }
     if let Some(artifact) = &release.artifact {
         action = action.output(Output::required(join(RELEASED, artifact)));
     }

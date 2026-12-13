@@ -124,11 +124,10 @@ fn deployment(project: &GraphProject) -> Result<Option<(&str, &str)>, ()> {
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
-    let authority = url
-        .strip_prefix("https://")
-        .map(|rest| rest.split(['/', '?', '#']).next().unwrap_or(""));
-    let plain_url =
-        authority.is_some_and(authority_plain) && url.bytes().all(|b| b.is_ascii_graphic());
+    let plain_url = url.strip_prefix("https://").is_some_and(|after| {
+        let end = after.find(['/', '?', '#']).unwrap_or(after.len());
+        authority_plain(&after[..end]) && rest_plain(&after[end..])
+    });
     if plain_id && plain_url {
         Ok(Some((id, url)))
     } else {
@@ -136,31 +135,84 @@ fn deployment(project: &GraphProject) -> Result<Option<(&str, &str)>, ()> {
     }
 }
 
-/// Whether an address's authority is a host by its name, and a port where
-/// it says one: labels of letters, digits and hyphens apart by dots, and
-/// a port of 1 to 65535; no user, and no address of the host by number in
-/// brackets.
+/// Whether an address's authority is a host and a port where it says
+/// one, as a URI writes them: a name of labels of letters, digits and
+/// hyphens apart by dots (a last dot among them), or an address in
+/// brackets of hex digits, colons and dots; and a port of digits that is
+/// 1 to 65535, or none written after its colon. No user: it would be a credential in the address.
 fn authority_plain(authority: &str) -> bool {
-    let (host, port) = match authority.split_once(':') {
-        Some((host, port)) => (host, Some(port)),
-        None => (authority, None),
-    };
-    let label = |label: &str| {
-        !label.is_empty()
-            && label.len() <= 63
-            && !label.starts_with('-')
-            && !label.ends_with('-')
-            && label
+    let (host, port) = if let Some(rest) = authority.strip_prefix('[') {
+        let Some((inside, after)) = rest.split_once(']') else {
+            return false;
+        };
+        let bracketed = inside.contains(':')
+            && inside
                 .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                .all(|b| b.is_ascii_hexdigit() || b == b':' || b == b'.');
+        let port = match after {
+            "" => None,
+            _ => match after.strip_prefix(':') {
+                Some(port) => Some(port),
+                None => return false,
+            },
+        };
+        if !bracketed {
+            return false;
+        }
+        (inside, port)
+    } else {
+        let (host, port) = match authority.split_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (authority, None),
+        };
+        let name = host.strip_suffix('.').unwrap_or(host);
+        let label = |label: &str| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        };
+        if name.is_empty() || name.len() > 253 || !name.split('.').all(label) {
+            return false;
+        }
+        (host, port)
     };
-    let port_plain = port.is_none_or(|port| {
-        !port.is_empty()
-            && port.len() <= 5
-            && port.bytes().all(|b| b.is_ascii_digit())
-            && port.parse::<u32>().is_ok_and(|n| (1..=65535).contains(&n))
-    });
-    !host.is_empty() && host.len() <= 253 && host.split('.').all(label) && port_plain
+    !host.is_empty()
+        && port.is_none_or(|port| {
+            port.is_empty()
+                || port.bytes().all(|b| b.is_ascii_digit())
+                    && port
+                        .trim_start_matches('0')
+                        .parse::<u32>()
+                        .is_ok_and(|n| (1..=65535).contains(&n))
+        })
+}
+
+/// Whether what follows an address's authority is a path, a query and a
+/// fragment as a URI writes them: each character unreserved or a
+/// delimiter, or a percent and two hex digits.
+fn rest_plain(rest: &str) -> bool {
+    let bytes = rest.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let encoded = bytes.get(i + 1).is_some_and(u8::is_ascii_hexdigit)
+                && bytes.get(i + 2).is_some_and(u8::is_ascii_hexdigit);
+            if !encoded {
+                return false;
+            }
+            i += 3;
+            continue;
+        }
+        if !(bytes[i].is_ascii_alphanumeric() || b"-._~!$&'()*+,;=:@/?#".contains(&bytes[i])) {
+            return false;
+        }
+        i += 1;
+    }
+    true
 }
 
 /// Whether a variable's name is one a publish may be given, as the host
@@ -810,6 +862,27 @@ pub(crate) fn plan(
     // mojo-io before anything runs (`Release.unserved`): a POM project of
     // the reactor the project inherits from, which nothing publishes
     // beside it, and a repository a publish does not reach.
+    // A POM project its POM says is deployed is not served (above): it is
+    // packaged by its POM alone, by its validate phase, and listed
+    // unserved, so that a release of it is refused by name and does not
+    // tag what publishes nothing.
+    if repo.profile()? == Profile::Production
+        && own.packaging == "pom"
+        && deployment(own) != Ok(None)
+    {
+        let artifact = own.id.split_once(':').map_or(own.id.as_str(), |(_, a)| a);
+        let release = actions::Release {
+            artifact: None,
+            pom: format!("{artifact}.pom"),
+            unserved: vec![own.id.clone()],
+            compiled: false,
+        };
+        actions.push(actions::released(
+            &task(vec!["validate".into()], &["validate"]),
+            root,
+            &release,
+        ));
+    }
     if repo.profile()? == Profile::Production
         && own.packaging != "pom"
         && has_compile
@@ -826,6 +899,7 @@ pub(crate) fn plan(
                 artifact: None,
                 pom: format!("{artifact}.pom"),
                 unserved: vec![own.id.clone()],
+                compiled: true,
             };
             let stages = [TESTS, "package"];
             actions.push(actions::released(
@@ -841,6 +915,7 @@ pub(crate) fn plan(
                 artifact: Some(file.clone()),
                 pom: format!("{artifact}.pom"),
                 unserved: Vec::new(),
+                compiled: true,
             };
             if deploy.is_err() {
                 release.unserved.push(own.id.clone());
