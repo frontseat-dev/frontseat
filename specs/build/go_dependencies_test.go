@@ -14,9 +14,10 @@ import (
 // the packages by name, and compiled by another
 // (go.compile-dependencies), which reads what was listed and nothing of
 // the module's source and leaves the go command's build cache; the
-// actions that compile the module are given that cache. So a change to
-// the module's source lists again, the same, and compiles the module
-// again and nothing it is built with.
+// actions that compile the module are given that cache. What lists reads
+// the module's Go files only as far as their imports. So a change to the
+// module's source that keeps its imports lists nothing again, and
+// compiles the module again and nothing it is built with.
 
 // listedOf is what lists what a module is built with; builtWithOf what
 // compiles it, as its lint and its tests' compile have it;
@@ -64,7 +65,11 @@ func TestWhatAGoModuleIsBuiltWithIsNotCompiledAgainWhenItsSourceChanges(t *testi
 
 	spec.Expect(second.cameFrom("//lab/fixtures:go.compile")).To(Equal("executed"))
 	spec.Expect(second.cameFrom("//lab/fixtures:go.compile-tests")).To(Equal("executed"))
-	spec.Expect(second.cameFrom(listedOf("//lab/fixtures"))).To(Equal("executed"))
+	// The change keeps the file's imports, so what lists is the same
+	// action, and nothing is listed again.
+	listed := first.result(listedOf("//lab/fixtures")).GetActionDigest().GetHash()
+	spec.Expect(second.cameFrom(listedOf("//lab/fixtures"))).NotTo(Equal("executed"))
+	spec.Expect(second.result(listedOf("//lab/fixtures")).GetActionDigest().GetHash()).To(Equal(listed))
 	spec.Expect(second.cameFrom(builtWithOf("//lab/fixtures"))).NotTo(Equal("executed"))
 	spec.Expect(second.result(builtWithOf("//lab/fixtures")).GetActionDigest().GetHash()).To(Equal(was))
 
@@ -73,5 +78,6 @@ func TestWhatAGoModuleIsBuiltWithIsNotCompiledAgainWhenItsSourceChanges(t *testi
 	// them is another action.
 	third := workspace.write("lab/fixtures/orders/orders.go", "package orders\n\nimport \"net/http\"\n\nfunc Count() int { return len(http.MethodGet) - 3 }").build().succeeded()
 
+	spec.Expect(third.result(listedOf("//lab/fixtures")).GetActionDigest().GetHash()).NotTo(Equal(listed))
 	spec.Expect(third.result(builtWithOf("//lab/fixtures")).GetActionDigest().GetHash()).NotTo(Equal(was))
 }
