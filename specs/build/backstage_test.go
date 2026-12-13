@@ -1,8 +1,11 @@
 package build_test
 
 import (
+	"runtime"
 	"testing"
 
+	"github.com/frontseat-dev/frontseat/specs/buildtest"
+	"github.com/frontseat-dev/frontseat/stack/testsupport/testgrid"
 	. "github.com/onsi/gomega"
 )
 
@@ -83,4 +86,55 @@ func TestTheBackstageCLIBuildsLintsAndTestsEachPackageAsItsRoleSays(t *testing.T
 	spec.Expect(none.cameFrom(common)).To(Equal("executed"), none.diagnostics())
 	spec.Expect(none.outcomeOf(common)).To(Equal("idle"), "%s\n%s", none.diagnostics(), none.printed(common))
 	spec.Expect(none.outcome()).To(Equal("NO_TESTS_FOUND"), none.diagnostics())
+}
+
+// Backstage / A production build installs a backend's production
+// dependencies on a worker of each platform its entity ships for, and is
+// refused by name, PLATFORM_NOT_SERVED, before anything runs, for a
+// platform whose workers the daemon's settings do not name: the local
+// stack's grid has workers of its own architecture alone, so a backend
+// shipped for the other is refused there, never built on the wrong
+// workers. The control: shipped for the grid's own architecture, which
+// the settings name, the install runs and leaves the backend's
+// node_modules.
+func TestABackendsProductionInstallIsRefusedAPlatformTheSettingsDoNotName(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	native, other := "arm64", "amd64"
+	if runtime.GOARCH == "amd64" {
+		native, other = other, native
+	}
+	served := buildtest.Options{Platforms: map[string]map[string]string{"linux/" + native: testgrid.Platform()}}
+	shipped := func(arch string) *Workspace {
+		workspace := spec.yarnWorkspaceWith("yarn: {}, backstage: {}", "backstage", "", served)
+		workspace.write("packages/backend/catalog-info.yaml", `apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: backend
+spec:
+  type: service
+  lifecycle: experimental
+  owner: team
+  subcomponentOf: backstage-hello
+  frontseat:
+    platforms: [linux/`+arch+`]
+`)
+		return workspace
+	}
+	install := func(arch string) string { return "//packages/backend:backstage.install/production-linux-" + arch }
+
+	refused := shipped(other).build(of(install(other)), production())
+	spec.Expect(refused.outcome()).To(Equal("BUILD_FAILURE"), refused.diagnostics())
+	spec.Expect(refused.ranOnAWorker()).To(BeZero())
+	rules := []string{}
+	for _, diagnostic := range refused.run.GetDiagnostics() {
+		rules = append(rules, diagnostic.GetRuleId())
+	}
+	spec.Expect(rules).To(ContainElement("settings/platform-not-served"), refused.says())
+	spec.Expect(refused.says()).To(ContainSubstring("linux/" + other))
+
+	built := shipped(native).build(of(install(native)), production())
+	spec.Expect(built.outcome()).To(Equal("SUCCESS"), built.diagnostics())
+	spec.Expect(built.outcomeOf(install(native))).To(Equal("passed"), built.printed(install(native)))
 }

@@ -105,7 +105,7 @@ func Observe(t testing.TB, endpoint string) {
 
 // Start serves the build API over an empty workspace directory and
 // returns its address. It skips the test where no grid answers.
-func Start(t testing.TB, workspace string) string { return start(t, workspace, false, nil) }
+func Start(t testing.TB, workspace string) string { return start(t, workspace, false, Options{}) }
 
 // Mounted serves the API over a directory of the test's, one repository,
 // which the daemon is given and does not bring. Additional
@@ -121,14 +121,19 @@ type Options struct {
 	// Rewrites send a download's address elsewhere (the settings'
 	// grid.rewrites): a regular expression over it to what replaces it.
 	Rewrites map[string]string
+	// Platforms are the workers it is told of for an action that says
+	// the platform it runs on (the settings' platforms): an <os>/<arch>
+	// to the properties of the workers that run it.
+	Platforms map[string]map[string]string
 }
 
 // MountedWith is Mounted, the daemon given what options say.
 func MountedWith(t testing.TB, checkout string, options Options) string {
-	return start(t, checkout, true, options.Rewrites, options.Plugins...)
+	return start(t, checkout, true, options)
 }
 
-func start(t testing.TB, workspace string, mounted bool, rewrites map[string]string, additionalPlugins ...[]byte) string {
+func start(t testing.TB, workspace string, mounted bool, options Options) string {
+	rewrites := options.Rewrites
 	t.Helper()
 	ctx := context.Background()
 	signals, stop, err := telemetry.Setup(ctx, "frontseat")
@@ -172,9 +177,9 @@ func start(t testing.TB, workspace string, mounted bool, rewrites map[string]str
 	t.Cleanup(held.Close)
 	daemon, err := build.New(ctx, build.Config{
 		Workspace: workspace, Mounted: mounted, System: chosen.System(),
-		Plugins:  append(append([][]byte(nil), modules...), additionalPlugins...),
+		Plugins:  append(append([][]byte(nil), modules...), options.Plugins...),
 		Grid:     build.Grid{Address: testgrid.Address(t), Assets: testgrid.Assets(t), Rewrites: ordered},
-		Platform: testgrid.Platform(), Builds: t.TempDir(), Telemetry: signals,
+		Platform: testgrid.Platform(), Platforms: options.Platforms, Builds: t.TempDir(), Telemetry: signals,
 	})
 	if err != nil {
 		t.Fatal(err)

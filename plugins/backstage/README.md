@@ -80,10 +80,19 @@ and `yarn.lock`, and no `node_modules`, so the same bytes for every
 platform. Its image installs from them as Backstage's own recipe does:
 unpack the skeleton, `yarn workspaces focus --all --production`, unpack the
 bundle over it, and start it with `node packages/<backend> --config
-<the deployment's app-config.yaml>`. That install runs where the image is
-built, on a machine of the image's platform, so the native modules it
-builds are that platform's; a build on the grid is of the worker's
-platform alone, and no action can ask for another's. Two backends of one
+<the deployment's app-config.yaml>`. A production build makes
+that install too, for each platform the backend's entity ships for
+(`spec.frontseat.platforms`), on a worker of that platform
+(`Action.platform`), so the native modules it builds are that platform's:
+
+| Action | What it does |
+|---|---|
+| `fetch/production-<os>-<arch>` | `yarn install --immutable --mode=skip-build` from the backend's directory, handed the root's `package.json`, `yarn.lock`, `.yarnrc.yml` and patches (`backstage-yarn:`) and every workspace's manifest (`backstage-manifests:`): every package the lock names, into Yarn's cache in the action's home, with nothing a dependency says run |
+| `install/production-<os>-<arch>` | `yarn workspaces focus --all --production`, offline from that cache, in `dist-app/<os>_<arch>/`, where it is handed the root's files and the sources of the backend, of what it links and of what the root depends on in production, as the repository lays them out; it leaves `node_modules` |
+
+A development build declares neither. A build whose daemon's settings
+name no workers of a platform (`platforms`, `docs/build-settings.md`) is
+refused `PLATFORM_NOT_SERVED`. Two backends of one
 repository leave artifacts of one name, which a release refuses.
 
 A package links a workspace by its name, as Yarn links one by any range
