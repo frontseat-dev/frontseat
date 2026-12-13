@@ -165,8 +165,12 @@ type ReleaseServiceClient interface {
 	//   daemon holds a workspace, whose sandbox reaches no forge or
 	//   registry: a release from a workspace publishes nothing, and is
 	//   refused before anything is built or tagged; a release from a
-	//   checkout the daemon was given, as a job's, publishes. The message
-	//   names what publishes (PUBLISH_NOT_SERVED). Or as for PlanRelease.
+	//   checkout the daemon was given, as a job's, publishes. Or something
+	//   publishes a prerelease the plan tags and names nothing of a
+	//   prerelease ({frontseat.prerelease}), so would publish it as a
+	//   release: that release is refused before anything is built or
+	//   tagged. The message names what publishes (PUBLISH_NOT_SERVED). Or
+	//   as for PlanRelease.
 	// - NOT_FOUND, UNAVAILABLE: as for PlanRelease.
 	CreateRelease(context.Context, *v1alpha1.CreateReleaseRequest) (*v1alpha1.CreateReleaseResponse, error)
 	// DescribeRelease returns one release, as it is now.
@@ -256,8 +260,12 @@ type ReleaseServiceHandler interface {
 	//   daemon holds a workspace, whose sandbox reaches no forge or
 	//   registry: a release from a workspace publishes nothing, and is
 	//   refused before anything is built or tagged; a release from a
-	//   checkout the daemon was given, as a job's, publishes. The message
-	//   names what publishes (PUBLISH_NOT_SERVED). Or as for PlanRelease.
+	//   checkout the daemon was given, as a job's, publishes. Or something
+	//   publishes a prerelease the plan tags and names nothing of a
+	//   prerelease ({frontseat.prerelease}), so would publish it as a
+	//   release: that release is refused before anything is built or
+	//   tagged. The message names what publishes (PUBLISH_NOT_SERVED). Or
+	//   as for PlanRelease.
 	// - NOT_FOUND, UNAVAILABLE: as for PlanRelease.
 	CreateRelease(context.Context, *v1alpha1.CreateReleaseRequest) (*v1alpha1.CreateReleaseResponse, error)
 	// DescribeRelease returns one release, as it is now.

@@ -261,11 +261,7 @@ func TestAReleaseFromAWorkspaceThatWouldPublishIsRefusedBeforeItBuilds(t *testin
 	c, clone := releasingClients(t, bringing{}, "release/1.0", publishingSource(t, into, false, false))
 	s := &releaseService{graph: c.daemon.releases.graph, releases: c.daemon.releases}
 	ctx := context.Background()
-	planned, err := s.PlanRelease(ctx, releaseOf("greet"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = s.CreateRelease(ctx, &buildv1.CreateReleaseRequest{Entities: releaseOf("greet").GetEntities(), Etag: planned.GetPlan().GetEtag()})
+	_, _, err := releaseAsked(t, s, "greet")
 	if reason, domain := frontseat.Reason(err); connect.CodeOf(err) != connect.CodeUnimplemented || reason != "PUBLISH_NOT_SERVED" || domain != refusal.Build || !strings.Contains(err.Error(), "//services/greet:custom.release publishes") {
 		t.Errorf("a release from a workspace that would publish: %v (%s, %s), want UNIMPLEMENTED, PUBLISH_NOT_SERVED, naming what publishes", err, reason, domain)
 	}
@@ -281,5 +277,58 @@ func TestAReleaseFromAWorkspaceThatWouldPublishIsRefusedBeforeItBuilds(t *testin
 	given, _, _ := givenACheckoutWith(t, bringing{}, "release/1.0", publishingSource(t, into, false, false), 3)
 	if _, published := releasedAlone(t, given, "greet"); len(published.GetUnits()[0].GetPublishes()) != 1 || readAt(t, into, "greet_v1.0.0") == "" {
 		t.Errorf("a release from a checkout given the daemon was published as %v", published.GetUnits()[0].GetPublishes())
+	}
+}
+
+// A prerelease its unit tags is published only by what says what a
+// prerelease is: an action that publishes it and names nothing of
+// {frontseat.prerelease} would publish it as a release, so that release
+// is refused by name, UNIMPLEMENTED with PUBLISH_NOT_SERVED, before
+// anything is built or tagged. The control is the same prerelease
+// published by an action that names it: it is tagged, pushed and
+// published, told it is a prerelease.
+func TestATaggedPrereleaseIsPublishedOnlyByWhatNamesAPrerelease(t *testing.T) {
+	t.Parallel()
+	for _, names := range []bool{false, true} {
+		into := t.TempDir()
+		written := func(remote string) {
+			publishingSource(t, into, false, false)(remote)
+			catalog := readAt(t, remote, "greet/catalog-info.yaml")
+			catalog = strings.Replace(catalog, "  frontseat:\n", "  frontseat:\n    release:\n      prerelease-tag: true\n", 1)
+			if !names {
+				catalog = strings.Replace(catalog, ", 'prerelease={frontseat.prerelease}'", "", 1)
+			}
+			write(t, remote, "greet/catalog-info.yaml", catalog)
+		}
+		c, checkout, remote := givenACheckoutWith(t, bringing{}, "main", written, 3)
+		s := &releaseService{graph: c.daemon.releases.graph, releases: c.daemon.releases}
+		ctx := context.Background()
+		planned, created, err := releaseAsked(t, s, "greet")
+		if unit := planned.GetUnits()[0]; !unit.GetPrerelease() || unit.GetTag() == "" {
+			t.Fatalf("greet was planned as %v; want a prerelease it tags", unit)
+		}
+		if !names {
+			if reason, domain := frontseat.Reason(err); connect.CodeOf(err) != connect.CodeUnimplemented || reason != "PUBLISH_NOT_SERVED" || domain != refusal.Build || !strings.Contains(err.Error(), "//greet:custom.release publishes") {
+				t.Errorf("a tagged prerelease published by what names no prerelease: %v (%s, %s), want UNIMPLEMENTED, PUBLISH_NOT_SERVED, naming what publishes", err, reason, domain)
+			}
+			if listed, err := c.builds.ListBuilds(ctx, &buildv1.ListBuildsRequest{}); err != nil || len(listed.GetBuilds()) != 0 {
+				t.Errorf("the refused prerelease built %v (%v)", listed.GetBuilds(), err)
+			}
+			if tagsOf(t, checkout) != "" || tagsOf(t, remote) != "" {
+				t.Errorf("the refused prerelease left the tags %q, and the remote %q", tagsOf(t, checkout), tagsOf(t, remote))
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("a tagged prerelease published by what names a prerelease was refused: %v", err)
+		}
+		release := releaseEnded(t, s, created.GetRelease().GetId())
+		if release.GetState() != buildv1.Release_STATE_SUCCEEDED || len(release.GetUnits()) != 1 || len(release.GetUnits()[0].GetTags()) != 1 {
+			t.Fatalf("the prerelease ended %v (%s) with %v", release.GetState(), release.GetFailure(), release.GetUnits())
+		}
+		tag := release.GetUnits()[0].GetTags()[0].GetName()
+		if tagsOf(t, remote) != tag || !strings.Contains(readAt(t, into, strings.ReplaceAll(tag, "/", "_")), "\nprerelease=true\n") {
+			t.Errorf("the remote has the tags %q, want %q, and it was published as\n%s", tagsOf(t, remote), tag, readAt(t, into, strings.ReplaceAll(tag, "/", "_")))
+		}
 	}
 }
