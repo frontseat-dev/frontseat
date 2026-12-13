@@ -21,7 +21,9 @@
 // to (Spec.Network, stage's network property). Within it, the program
 // confines the action by Landlock before running it (confineTo), since
 // one sandbox runs one action after another: an action writes its own
-// root, the output files beside it and the devices that keep nothing,
+// root, the output files beside it, the devices that keep nothing and
+// its TMPDIR, or all of the directory of temporary directories where its
+// runner says that directory is its slot's alone (PrivateTemporaries),
 // and nothing else of the slot. OpenShell refuses a sandbox made in one
 // of its own; Landlock makes none. The program stays the command's
 // parent, a subreaper, and kills whatever the command left running once

@@ -668,7 +668,12 @@ the change that fixes it.
   instead the worker's one, `/tmp/frontseat-confine-root`
   (`confine.RootTemporary`), emptied before and after each action and
   refused where it cannot be, so that a value naming it is the same on
-  every slot), and nothing else of
+  every slot), or, where its runner was started told that `/tmp` is its
+  alone (`frontseat-runner serve --private-temporaries`, as the pool
+  starts a slot's and a test with services its own), all of `/tmp`,
+  which the runner tells the confiner before the spec, never a request,
+  and empties whole before and after each run, a link removed and never
+  followed; and nothing else of
   the slot, and is not run where the kernel has no Landlock. It reads the rest of the system,
   the slot too. What runs in each runner sandbox is Frontseat's runner
   (`frontseat-runner serve`), in bb_runner's place, over Buildbarn's
@@ -692,6 +697,8 @@ the change that fixes it.
   alone so that its form is what it does, sets the action up, confines
   it and runs it. Held by: `TestTheConfinerIsConfineAlone`,
   `TestAnActionWritesItsOwnRootAndNothingAboveIt`,
+  `TestAnActionWritesAllOfItsTemporariesWhereTheyAreItsSlotsAlone`,
+  `TestARunnerWhoseTemporariesAreItsOwnTellsTheConfinerAndEmptiesThemWhole`,
   `TestNothingAnActionStartedOutlivesIt`,
   `TestAnActionReachesNoSocketAboveItsRoot`,
   `TestAnActionIsNotRunUnconfined`, `TestOnlyAConfinedCommandIsRun`,
@@ -709,7 +716,10 @@ the change that fixes it.
   its slot's runner (one stopped is continued, one killed is made anew,
   each within a round of the pool, though one that stops it again and
   again stalls its slot), and actions that run one after another in a
-  slot share its loopback. The runner runs any form of the confiner
+  slot share its loopback. A runner that is not Frontseat's, as
+  Buildbarn's own bb_runner, passes a request's command as it is, so a
+  request may tell the confiner `/tmp` is its slot's alone: such a
+  runner runs any command unconfined that it is sent. The runner runs any form of the confiner
   installed beside it, and every checkout that tested against the stack
   installed its own. The confiner stays dumpable, since OpenShell reads
   a connection's ancestors through /proc and refuses what it cannot

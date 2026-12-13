@@ -54,7 +54,8 @@ func TestOnlyAConfinedCommandIsRun(t *testing.T) {
 // runningOn is a runner over a build directory of the test's, whose
 // confiners are a program of the test's that runs what it is told after
 // the spec and the way up as its child, as a confiner does once it has
-// confined it.
+// confined it, with TOLD set to private where it was told its
+// temporaries are its slot's alone (confine.PrivateTemporaries).
 func runningOn(t *testing.T) (*Confined, string) {
 	t.Helper()
 	if runtime.GOOS != "linux" {
@@ -68,7 +69,7 @@ func runningOn(t *testing.T) (*Confined, string) {
 		t.Fatal(err)
 	}
 	confiners := filepath.Join(t.TempDir(), "frontseat-confine-")
-	if err := os.WriteFile(confiners+aForm, []byte("#!/bin/sh\nshift 2\n\"$@\"\n"), 0o755); err != nil {
+	if err := os.WriteFile(confiners+aForm, []byte("#!/bin/sh\nif [ \"$1\" = "+confine.PrivateTemporaries+" ]; then TOLD=private; shift; fi\nexport TOLD\nshift 2\n\"$@\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return &Confined{Build: build, Confiners: confiners, Temporaries: t.TempDir()}, confiners + aForm
@@ -120,6 +121,47 @@ func TestATemporaryDirectoryAnActionLeftIsGoneBeforeTheNextRuns(t *testing.T) {
 	if err != nil || done.GetExitCode() != 0 {
 		said, _ := os.ReadFile(filepath.Join(r.Build, "x", "out"))
 		t.Fatalf("the next action found what the killed one left, or the control gone: %q %v %v", said, done, err)
+	}
+}
+
+// A runner whose temporaries are its own tells the confiner so, before
+// the spec, and empties them whole before an action runs and after: what
+// another left, whatever its name, and a link, which is removed and not
+// followed. The control is a runner not told so: the confiner is told
+// nothing, and what is not named as an action's stays.
+func TestARunnerWhoseTemporariesAreItsOwnTellsTheConfinerAndEmptiesThemWhole(t *testing.T) {
+	for _, private := range []bool{true, false} {
+		r, confiner := runningOn(t)
+		r.PrivateTemporaries = private
+		kept := filepath.Join(t.TempDir(), "kept")
+		if err := os.WriteFile(kept, []byte("not the runner's"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(r.Temporaries, "somebody-else"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(kept, filepath.Join(r.Temporaries, "link")); err != nil {
+			t.Fatal(err)
+		}
+		done, err := r.Run(context.Background(), &bbrunner.RunRequest{
+			Arguments:            []string{confiner, "{}", ".", "/bin/sh", "-c", `echo "told=$TOLD found=$(ls -A "$AT" | tr '\n' ' ')"; echo x > "$AT/written"`},
+			EnvironmentVariables: map[string]string{"AT": r.Temporaries}, InputRootDirectory: "x/root", StdoutPath: "x/out", StderrPath: "x/err",
+		})
+		said, _ := os.ReadFile(filepath.Join(r.Build, "x", "out"))
+		if err != nil || done.GetExitCode() != 0 {
+			t.Fatalf("private %v: the action ended %v %v: %q", private, done, err, said)
+		}
+		left, _ := os.ReadDir(r.Temporaries)
+		want, wantLeft := "told=private found=", 0
+		if !private {
+			want, wantLeft = "told= found=link somebody-else ", 3
+		}
+		if got := strings.TrimSpace(string(said)); got != strings.TrimSpace(want) || len(left) != wantLeft {
+			t.Errorf("private %v: the action said %q, want %q, and %d were left after it, want %d", private, got, want, len(left), wantLeft)
+		}
+		if content, err := os.ReadFile(kept); err != nil || string(content) != "not the runner's" {
+			t.Errorf("private %v: what a link led to is %q (%v)", private, content, err)
+		}
 	}
 }
 

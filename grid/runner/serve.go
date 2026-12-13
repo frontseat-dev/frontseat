@@ -43,6 +43,13 @@ type Confined struct {
 	// Temporaries is where a confiner makes an action's own temporary
 	// directory (confine.Temporaries where it is empty).
 	Temporaries string
+	// PrivateTemporaries is whether Temporaries is this runner's alone,
+	// no other runner's or program's, as a runner sandbox's /tmp is its
+	// slot's: the confiner is then told so (confine.PrivateTemporaries),
+	// and lets an action write all of it, and the runner empties it whole
+	// between two actions. What starts the runner says it, never a
+	// request.
+	PrivateTemporaries bool
 
 	// one runs one action at a time.
 	one sync.Mutex
@@ -143,7 +150,11 @@ func (r *Confined) Run(ctx context.Context, request *bbrunner.RunRequest) (*bbru
 		return nil, err
 	}
 	defer stderr.Close()
-	command := exec.CommandContext(ctx, request.GetArguments()[0], request.GetArguments()[1:]...)
+	arguments := request.GetArguments()
+	if r.PrivateTemporaries {
+		arguments = append([]string{arguments[0], confine.PrivateTemporaries}, arguments[1:]...)
+	}
+	command := exec.CommandContext(ctx, arguments[0], arguments[1:]...)
 	command.Dir = dir
 	command.Env = make([]string, 0, len(request.GetEnvironmentVariables()))
 	for name, value := range request.GetEnvironmentVariables() {
@@ -167,16 +178,18 @@ func (r *Confined) Run(ctx context.Context, request *bbrunner.RunRequest) (*bbru
 }
 
 // clear ends every process an action left, and then removes every
-// action's temporary directory: one action runs at a time, so none is a
-// running action's, and one a killed action could not empty is not read
-// by the next. What it could not remove it says, by the directory.
+// action's temporary directory, and everything else in their directory
+// where it is this runner's alone (PrivateTemporaries), whose actions
+// write all of it: one action runs at a time, so none is a running
+// action's, and what a killed action left is not read by the next. What
+// it could not remove it says, by the directory.
 func (r *Confined) clear() error {
 	end()
 	temporaries := r.Temporaries
 	if temporaries == "" {
 		temporaries = confine.Temporaries
 	}
-	return confine.Clear(temporaries)
+	return confine.Clear(temporaries, r.PrivateTemporaries)
 }
 
 // confined returns why a command is not one the runner runs: one that
