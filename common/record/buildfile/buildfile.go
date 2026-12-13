@@ -34,7 +34,11 @@ type File struct {
 	Grid    Grid   `yaml:"grid"`
 	// Platform is the properties of the grid's workers.
 	Platform map[string]string `yaml:"platform,omitempty"`
-	Publish  Publish           `yaml:"publish,omitempty"`
+	// Platforms are the properties of the grid's workers of each
+	// platform an action may say it runs on, by its name, <os>/<arch>:
+	// such an action asks for these in place of Platform.
+	Platforms map[string]map[string]string `yaml:"platforms,omitempty"`
+	Publish   Publish                      `yaml:"publish,omitempty"`
 }
 
 // Grid is the grid a build's actions run on, and how it is asked.

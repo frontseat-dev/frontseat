@@ -11,6 +11,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -86,6 +87,11 @@ type builds struct {
 	answered *exec.Remembering
 	// platform is what an action asks of the workers that run it.
 	platform map[string]string
+	// platforms are what an action that says the platform it runs on
+	// (Action.platform) asks of the workers that run it, by that
+	// platform's name; a build that would run one of a platform not named
+	// here is refused before anything runs (plan.Served).
+	platforms map[string]map[string]string
 	// telemetry connects each build to its originating command.
 	telemetry *telemetry.Signals
 	// history is where the builds outlive the daemon.
@@ -448,6 +454,11 @@ func (bs *builds) execute(ctx context.Context, r *build) {
 	if code == exitBuildFailure || code == exitNoTests {
 		fallback = codes.FailedPrecondition
 	}
+	// What the daemon does not serve is refused as not served, whatever
+	// else the build's failure is said as.
+	if mistake := (*model.Mistake)(nil); errors.As(err, &mistake) && strings.HasSuffix(mistake.Reason, "_NOT_SERVED") {
+		fallback = codes.Unimplemented
+	}
 	failure := failureOf(err, fallback)
 	result := semconv.CICDPipelineResultSuccess
 	errorType := ""
@@ -529,7 +540,7 @@ func (bs *builds) work(ctx context.Context, r *build) (code buildv1.ExitCode, fa
 	// rest of the build, and kept for the builds after it with what the
 	// daemon keeps of the grid's answers (answered), until the grid is
 	// found to have let something go.
-	held := &tools.Shared{Executor: bs.executor, Answers: bs.answered, Platform: bs.platform, Root: exec.HeldRoot}
+	held := &tools.Shared{Executor: bs.executor, Answers: bs.answered, Platform: bs.platform, Platforms: bs.platforms, Root: exec.HeldRoot}
 	defer held.Join()
 	evaluating := withTools(ctx, held)
 	if r.running == nil {
@@ -592,6 +603,9 @@ func (bs *builds) work(ctx context.Context, r *build) (code buildv1.ExitCode, fa
 		return exitInternal, err, ctx.Err() != nil
 	}
 	needed = versioned(needed, entities, r.released)
+	if err := plan.Served(needed, bs.platforms); err != nil {
+		return exitBuildFailure, err, false
+	}
 	r.stage(buildv1.Build_STAGE_EXECUTING)
 	executing, execution := telemetry.Start(ctx, "execute", attribute.Int("actions", len(needed)))
 	defer func() {

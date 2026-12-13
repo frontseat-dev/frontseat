@@ -150,6 +150,11 @@ type BuildServiceClient interface {
 	// A mistake in what the source says, a target that points at nothing
 	// and a name no action has are not errors of this call: the build is
 	// made, and ends at once as a build that failed, saying what is wrong.
+	// So is an action that runs on a platform (an <os>/<arch> its plugin
+	// says) whose workers the daemon's settings do not name: the build ends
+	// before anything runs, refused UNIMPLEMENTED (PLATFORM_NOT_SERVED), its
+	// diagnostic's rule settings/platform-not-served, and the action is never
+	// run on the grid's other workers in its place.
 	//
 	// ### Errors
 	// - INVALID_ARGUMENT: the profile is a number that is no profile
@@ -342,6 +347,11 @@ type BuildServiceHandler interface {
 	// A mistake in what the source says, a target that points at nothing
 	// and a name no action has are not errors of this call: the build is
 	// made, and ends at once as a build that failed, saying what is wrong.
+	// So is an action that runs on a platform (an <os>/<arch> its plugin
+	// says) whose workers the daemon's settings do not name: the build ends
+	// before anything runs, refused UNIMPLEMENTED (PLATFORM_NOT_SERVED), its
+	// diagnostic's rule settings/platform-not-served, and the action is never
+	// run on the grid's other workers in its place.
 	//
 	// ### Errors
 	// - INVALID_ARGUMENT: the profile is a number that is no profile

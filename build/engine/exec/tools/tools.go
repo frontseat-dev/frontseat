@@ -286,6 +286,11 @@ type Provisioner struct {
 	Answers *exec.Remembering
 	// Platform is the platform of the workers the tools are for.
 	Platform map[string]string
+	// Platforms are the properties of the workers of each platform an
+	// action may say it runs on (Action.platform), by its name,
+	// "linux/amd64", as the daemon's settings name them: such an action
+	// is staged by the provisioner of that platform (On).
+	Platforms map[string]map[string]string
 	// Root is the one absolute root every action that reaches no network
 	// runs at on the grid (exec.HeldRoot), recorded (exec.Recorded): a
 	// step of a build (stage) and the ask of mise's environment alike.
@@ -308,7 +313,16 @@ type Provisioner struct {
 	// once for the run where the daemon did not keep them (Answers).
 	environs shared[commands]
 
-	// mu guards asked, and is held across nothing that waits.
+	// named is the platform this provisioner is of, "linux/amd64", where
+	// it is one an action said it runs on (On); empty for the workers'
+	// own. What the daemon keeps of the grid's answers for it (Answers)
+	// is kept apart by it.
+	named string
+	// on are the provisioners of the run for the actions that say they
+	// run on a platform (On), by its name, guarded by mu.
+	on map[string]*Provisioner
+
+	// mu guards asked and on, and is held across nothing that waits.
 	mu sync.Mutex
 	// asked is what the run was answered for each tool of each
 	// repository: its pins are read once, as the run's files are.
@@ -334,6 +348,61 @@ func (p *Provisioner) Recorded() map[string]string {
 	return p.recorded
 }
 
+// ErrPlatformNotServed is an action that says it runs on a platform
+// (Action.platform) whose workers the daemon's settings do not name
+// (Provisioner.Platforms): it is never run on the grid's own workers in
+// its place.
+var ErrPlatformNotServed = errors.New("the daemon's settings name no workers of the platform")
+
+// On is the provisioner of the run for an action that says it runs on a
+// worker of platform ("linux/amd64"): one beside this one, made once
+// for the run, sent with the properties the settings name for that
+// platform (Platforms) in place of the workers' own, whose tools are
+// installed for it, what the daemon keeps of whose answers is kept apart,
+// and which is joined with this one. A platform the settings do not name
+// is refused (ErrPlatformNotServed).
+func (p *Provisioner) On(platform string) (*Provisioner, error) {
+	properties, served := p.Platforms[platform]
+	if !served {
+		return nil, fmt.Errorf("%w (%s): name it under platforms in the build's settings", ErrPlatformNotServed, platform)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if other, held := p.on[platform]; held {
+		return other, nil
+	}
+	if p.on == nil {
+		p.on = make(map[string]*Provisioner, 1)
+	}
+	other := &Provisioner{Executor: p.Executor, Answers: p.Answers, Platform: properties, Root: p.Root, named: platform}
+	p.on[platform] = other
+	return other, nil
+}
+
+// platformName is the platform the tools are installed for, as mise
+// names one in its lock (pins.Locked): the one an action said it runs on,
+// or the workers' own.
+func (p *Provisioner) platformName() string {
+	if p.named == "" {
+		return PlatformName(p.Platform)
+	}
+	os, arch, _ := strings.Cut(p.named, "/")
+	if named, is := map[string]string{"amd64": "x64"}[arch]; is {
+		arch = named
+	}
+	return os + "-" + arch
+}
+
+// kept is a key of what the daemon keeps of the grid's answers
+// (Answers), kept apart for the provisioner of a platform an action said
+// it runs on.
+func (p *Provisioner) kept(key string) string {
+	if p.named == "" || key == "" {
+		return key
+	}
+	return "on " + p.named + "\x00" + key
+}
+
 // Join stops whatever the provisioner still has the grid doing and
 // returns once it has stopped: an install or an ask of mise that none
 // waits for any more is told to stop when the last gives up, and goes on
@@ -344,6 +413,15 @@ func (p *Provisioner) Recorded() map[string]string {
 func (p *Provisioner) Join() {
 	p.installs.join()
 	p.environs.join()
+	p.mu.Lock()
+	on := make([]*Provisioner, 0, len(p.on))
+	for _, other := range p.on {
+		on = append(on, other)
+	}
+	p.mu.Unlock()
+	for _, other := range on {
+		other.Join()
+	}
 }
 
 // Shared is where a build's tools are, for each of its runs (its
@@ -353,11 +431,13 @@ func (p *Provisioner) Join() {
 // of what the daemon kept, and every run after it holds the new answer. Join ends every provisioner it held,
 // once the build's runs have ended.
 type Shared struct {
-	// Executor, Answers, Platform and Root are each provisioner's.
-	Executor exec.Executor
-	Answers  *exec.Remembering
-	Platform map[string]string
-	Root     string
+	// Executor, Answers, Platform, Platforms and Root are each
+	// provisioner's.
+	Executor  exec.Executor
+	Answers   *exec.Remembering
+	Platform  map[string]string
+	Platforms map[string]map[string]string
+	Root      string
 
 	mu      sync.Mutex
 	current *Provisioner
@@ -393,7 +473,7 @@ func (s *Shared) Renew(stale *Provisioner) *Provisioner {
 }
 
 func (s *Shared) renew() {
-	s.current = &Provisioner{Executor: s.Executor, Answers: s.Answers, Platform: s.Platform, Root: s.Root}
+	s.current = &Provisioner{Executor: s.Executor, Answers: s.Answers, Platform: s.Platform, Platforms: s.Platforms, Root: s.Root}
 	s.held = append(s.held, s.current)
 }
 
@@ -579,7 +659,7 @@ func (p *Provisioner) environ(ctx context.Context, root string, files exec.Files
 			// fails as the asking does.
 			return p.ask(asking, root, files, repository, tools, held, variables)
 		}
-		return remembered(asking, p.Answers, kept, func(asking context.Context) (commands, error) {
+		return remembered(asking, p.Answers, p.kept(kept), func(asking context.Context) (commands, error) {
 			return p.ask(asking, root, files, repository, tools, held, variables)
 		})
 	})
@@ -980,7 +1060,7 @@ func (p *Provisioner) pinned(ctx context.Context, root string, files exec.Files,
 		if err != nil {
 			return toolPin{}, fmt.Errorf("the tool %s: %w", tool, err)
 		}
-		if err := pins.Locked(given.lock, tool, PlatformName(p.Platform)); err != nil {
+		if err := pins.Locked(given.lock, tool, p.platformName()); err != nil {
 			return toolPin{}, fmt.Errorf("the tool %s: %w", tool, err)
 		}
 		// mise names a tool's directory after what it is pinned as, with
@@ -994,7 +1074,7 @@ func (p *Provisioner) pinned(ctx context.Context, root string, files exec.Files,
 	tree, err = p.installs.do(ctx, pin.key, func(fetching context.Context) (exec.Digest, error) {
 		// Kept from one run to the next by the action that installs it:
 		// pins changed are another install.
-		return remembered(fetching, p.Answers, "mise install\x00"+pin.key, func(fetching context.Context) (exec.Digest, error) {
+		return remembered(fetching, p.Answers, p.kept("mise install\x00"+pin.key), func(fetching context.Context) (exec.Digest, error) {
 			return p.install(fetching, root, repository, tool, pin.named, pin.installed, pin.given)
 		})
 	})
