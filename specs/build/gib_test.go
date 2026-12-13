@@ -155,7 +155,7 @@ func TestABaseImageNamedByATagIsRefusedByName(t *testing.T) {
 	workspace.build(of(gibPackage)).succeeded()
 }
 
-// Images built by gib / An image reads the tarball another image leaves beside it, built first and again where that changes, and fails where nothing leaves it.
+// Images built by gib / An image reads the tarball another image leaves beside it, built first and again where that changes, and is refused by name where nothing leaves it.
 func TestAnImageReadsTheTarballAnotherImageLeaves(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
@@ -176,12 +176,20 @@ func TestAnImageReadsTheTarballAnotherImageLeaves(t *testing.T) {
 	spec.Expect(again.cameFrom(gibPackage)).To(Equal("executed"))
 	spec.Expect(tarballDigest(again.printed(gibDigest))).NotTo(Equal(tarballDigest(built.printed(gibDigest))))
 
-	// The control: where no image leaves it, gib finds no base.
+	// The control: where no image leaves it, the base is refused by
+	// name, before anything runs.
 	workspace.remove("base/jib.yaml")
 	failed := workspace.build(of(gibPackage))
-	spec.Expect(failed.outcomeOf(gibPackage)).To(Equal("failed"))
-	spec.Expect(failed.printed(gibPackage)).To(ContainSubstring("base.tar"))
+	spec.Expect(failed.outcome()).To(Equal("BUILD_FAILURE"), failed.diagnostics())
+	spec.Expect(failed.rules()).To(ContainElement(fileProvidedByNothing), failed.diagnostics())
+	spec.Expect(failed.diagnostics()).To(ContainSubstring("base/base.tar"))
+	spec.Expect(failed.actions()).NotTo(ContainElement(gibPackage))
 }
+
+// fileProvidedByNothing is the rule a build is refused by where a
+// project reads a file that the checkout does not hold and no project of
+// the workspace provides.
+const fileProvidedByNothing = "graph/file-provided-by-nothing"
 
 // Images built by gib / A layer that copies what is not there fails the image, as gib fails it.
 func TestALayerThatCopiesWhatIsNotThereFailsTheImage(t *testing.T) {
@@ -386,6 +394,14 @@ spec:
 		spec.Expect(collision.diagnostics() + collision.says()).To(ContainSubstring("the checkout holds " + shadow))
 		workspace.remove(at)
 	}
+	// A program the module does not build is provided by nothing, and an
+	// image of it is refused by name, before anything runs; the program
+	// it builds, above, is the control.
+	workspace.write("app/jib.yaml", strings.Replace(workspace.file("app/jib.yaml"), "_package/hello-", "_package/goodbye-", 1))
+	unprovided := workspace.build(of("//app:gib.package/linux-amd64"))
+	spec.Expect(unprovided.outcome()).To(Equal("BUILD_FAILURE"), unprovided.diagnostics())
+	spec.Expect(unprovided.rules()).To(ContainElement(fileProvidedByNothing), unprovided.diagnostics())
+	spec.Expect(unprovided.diagnostics()).To(ContainSubstring("app/_package/goodbye-linux-amd64"))
 }
 
 // gibWorkspace is the gib plugin's fixture workspace, pinned to gib alone:

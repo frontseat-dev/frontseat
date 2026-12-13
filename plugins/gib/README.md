@@ -84,7 +84,9 @@ which its own deployment says (kubernetes/k8s.io,
 A path beside the directory (`../base/base.tar`) that the checkout does not
 hold is what another project's action leaves there. The image requires it by
 its path from the repository's root (`file:base/base.tar`), at the line the
-build file names it on, and is handed it where it is, built after it. Each
+build file names it on, and is handed it where it is, built after it. One
+that no project of the workspace provides is refused by name before anything
+runs (`graph/file-provided-by-nothing`), at that line. Each
 image provides its tarball so, and one image is built from another, or
 copies it into a layer, by naming its tarball. A path beside the directory
 that the checkout holds (`../shared/config.yaml`) is read of the repository,
