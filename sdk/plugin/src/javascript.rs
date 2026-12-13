@@ -296,6 +296,33 @@ pub fn install_action(
     })
 }
 
+/// Yarn's settings, as every action that runs Yarn gives them: the Yarn
+/// `mise.toml` pins, never a release `.yarnrc.yml` vendors (`yarnPath`);
+/// its cache where the action says (`YARN_CACHE_FOLDER`), not the
+/// user's global one; telemetry sent nowhere; and every archive checked
+/// against the lock's checksum and every certificate verified, whatever
+/// `.yarnrc.yml` or `.env.yarn` say, a variable of Yarn's own taking the
+/// place of both. The registry is the one the worker names, as it names
+/// its mirror, since an action's own variable would be set over the
+/// worker's (else what `.yarnrc.yml` names).
+pub const YARN_SETTINGS: [(&str, &str); 5] = [
+    ("YARN_IGNORE_PATH", "1"),
+    ("YARN_ENABLE_GLOBAL_CACHE", "false"),
+    ("YARN_ENABLE_TELEMETRY", "false"),
+    ("YARN_CHECKSUM_BEHAVIOR", "throw"),
+    ("YARN_ENABLE_STRICT_SSL", "true"),
+];
+
+/// Yarn, run with `arguments`, its settings ([`YARN_SETTINGS`]) and its
+/// cache at `cache`.
+pub fn yarn(arguments: &[&str], cache: &str) -> crate::Command {
+    YARN_SETTINGS.into_iter().fold(
+        crate::Command::new(["yarn"].into_iter().chain(arguments.iter().copied()))
+            .env("YARN_CACHE_FOLDER", cache),
+        |command, (name, value)| command.env(name, value),
+    )
+}
+
 /// The lockfile of a Yarn install, beside the root's `package.json`.
 pub const YARN_LOCK: &str = "yarn.lock";
 /// The lockfile of a pnpm install, beside the root's `package.json`.
