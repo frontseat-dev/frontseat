@@ -359,37 +359,31 @@ pub(crate) fn packaging(repo: &Repository, pom: &str) -> Result<String, Error> {
     Ok(packaging)
 }
 
-/// The artifactId a POM names its project by, where it writes one plainly.
-pub(crate) fn artifact_id(repo: &Repository, pom: &str) -> Result<Option<String>, Error> {
+/// What a POM writes in the element of its project of a name, trimmed,
+/// where it is XML and writes one.
+fn project_element(repo: &Repository, pom: &str, name: &str) -> Result<Option<String>, Error> {
     let Some(text) = repo.text(pom)? else {
         return Ok(None);
     };
     let Ok(document) = roxmltree::Document::parse(&text) else {
         return Ok(None);
     };
-    let id = children(document.root_element(), "artifactId")
+    let written = children(document.root_element(), name)
         .next()
         .and_then(|node| node.text())
-        .map(str::trim)
-        .filter(|id| !id.is_empty() && !id.contains("${"))
-        .map(String::from);
-    Ok(id)
+        .map(|value| value.trim().to_string());
+    Ok(written)
+}
+
+/// The artifactId a POM names its project by, where it writes one plainly.
+pub(crate) fn artifact_id(repo: &Repository, pom: &str) -> Result<Option<String>, Error> {
+    Ok(project_element(repo, pom, "artifactId")?.filter(|id| !id.is_empty() && !id.contains("${")))
 }
 
 /// The version a POM writes for its project, as it writes it
 /// (`${revision}`), where it writes one.
 pub(crate) fn version(repo: &Repository, pom: &str) -> Result<Option<String>, Error> {
-    let Some(text) = repo.text(pom)? else {
-        return Ok(None);
-    };
-    let Ok(document) = roxmltree::Document::parse(&text) else {
-        return Ok(None);
-    };
-    let version = children(document.root_element(), "version")
-        .next()
-        .and_then(|node| node.text())
-        .map(|version| version.trim().to_string());
-    Ok(version)
+    project_element(repo, pom, "version")
 }
 
 /// Eclipse's JUnit classpath container (`.classpath`), with which Tycho's
