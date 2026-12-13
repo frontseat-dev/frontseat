@@ -142,7 +142,7 @@ func digestIn(spec *scenario, printed string) string {
 	return fields[0]
 }
 
-// Crossplane projects / A Crossplane project packages its function of the runtime images another project leaves, the same package each time; one whose image nothing leaves is refused naming it, and one that depends on a package is refused as not served.
+// Crossplane projects / A Crossplane project packages its function of the runtime images another project leaves, of the same images each time; one whose image nothing leaves is refused naming it, and one that depends on a package is refused as not served.
 func TestACrossplaneProjectPackagesItsFunctionFromItsRuntimeImages(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
@@ -161,7 +161,9 @@ func TestACrossplaneProjectPackagesItsFunctionFromItsRuntimeImages(t *testing.T)
 	spec.Expect(first.cameFrom(project)).To(Equal("executed"))
 	spec.Expect(first.needsOf(project)).To(ContainElements("//fn/runtime:gib.package/linux-amd64", "//fn/runtime:gib.package/linux-arm64"))
 	// Built again of a comment no build has had: run again, and the same
-	// package.
+	// images. The archive's entries are in no fixed order (Crossplane
+	// writes them as a map of Go's ranges), so what is held the same is
+	// what the package holds, each entry named by its digest.
 	workspace.write("fn/apis/xrd.yaml", written("built again"))
 	again := workspace.build(of(digest)).succeeded()
 	spec.Expect(again.cameFrom(project)).To(Equal("executed"))
@@ -198,5 +200,5 @@ func (spec *scenario) crossplaneProjectWorkspace() *Workspace {
 	workspace.write("fn/apis/xrd.yaml", "apiVersion: apiextensions.crossplane.io/v2\nkind: CompositeResourceDefinition\nmetadata:\n  name: xnetworks.example.org\nspec:\n  group: example.org\n  names:\n    kind: XNetwork\n    plural: xnetworks\n  scope: Namespaced\n  versions:\n    - name: v1\n      served: true\n      referenceable: true\n      schema:\n        openAPIV3Schema:\n          type: object\n          properties:\n            spec:\n              type: object\n              properties:\n                region:\n                  type: string\n")
 	workspace.write("fn/runtime/jib.yaml", "apiVersion: jib/v1alpha1\nkind: BuildFile\nfrom:\n  image: scratch\nentrypoint: [\"/function\"]\nlayers:\n  entries:\n    - name: program\n      files:\n        - src: static\n          dest: /\n")
 	workspace.write("fn/runtime/static/function", "a function\n")
-	return workspace.write("fn/catalog-info.yaml", "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata:\n  name: fn\nspec:\n  type: service\n  lifecycle: production\n  owner: team\n  frontseat:\n    platforms: [linux/amd64, linux/arm64]\n    actions:\n      digest:\n        command: [sha256sum, fleet.xpkg]\n        inputs: [\":crossplane.package\"]\n")
+	return workspace.write("fn/catalog-info.yaml", "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata:\n  name: fn\nspec:\n  type: service\n  lifecycle: production\n  owner: team\n  frontseat:\n    platforms: [linux/amd64, linux/arm64]\n    actions:\n      digest:\n        command: [sh, -ec, 'tar -tf fleet.xpkg | sort | sha256sum']\n        inputs: [\":crossplane.package\"]\n")
 }

@@ -96,9 +96,22 @@ language where `spec.schemas.languages` says none
 whether `spec.functions` says one of the source Directory or says none and
 the functions' directory holds one (`function-sources-not-served`). A project
 beside a package's metadata, of a name its package file cannot be named for,
-of a repository that is none, of architectures that are none or of a
-`pathPrefix` that is no path beneath it is refused as a manifest that is
-wrong (`invalid-manifest`).
+of a repository that is none, of architectures that are none, of a
+`pathPrefix` or a path of `spec.paths` that is no path beneath it, or that
+writes a field Crossplane reads in another case than its own
+(`Dependencies`), which Crossplane would read and the plugin would not, is
+refused as a manifest that is wrong (`invalid-manifest`). A directory
+`spec.paths` names for its APIs, its examples or its operations is read
+whole, a hidden one among them; where `spec.functions` says none (or `[]`),
+a directory beneath the functions' path is a function built from its
+source, as Crossplane finds one, and a file there is none.
+
+A project's package holds the same images for the same objects and runtime
+images, each named by its digest, and is not byte for byte the same file:
+Crossplane writes the images into the archive in the order a Go map ranges
+over them (`tarball.MultiWrite`, go-containerregistry v0.21.9), so an action
+that reads the package is run again where the package is built again. What
+the publish pushes is the images, by their digests.
 
 ## Options
 

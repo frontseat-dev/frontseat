@@ -35,15 +35,15 @@ pub(crate) struct CrossplaneProject {
     pub(crate) name: String,
     pub(crate) repository: String,
     pub(crate) runtimes: Vec<(String, i32)>,
+    /// The directories it reads its objects of besides its own root, as
+    /// its paths name them, relative to its root: each read whole, a
+    /// hidden one among them.
+    pub(crate) read: Vec<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Written {
-    #[serde(default)]
-    api_version: String,
-    #[serde(default)]
-    kind: String,
     #[serde(default)]
     metadata: Named,
     #[serde(default)]
@@ -72,7 +72,12 @@ struct Spec {
 
 #[derive(Default, Deserialize)]
 struct Paths {
+    apis: Option<String>,
     functions: Option<String>,
+    examples: Option<String>,
+    operations: Option<String>,
+    schemas: Option<String>,
+    tests: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -103,15 +108,22 @@ const HELP: &str = "Write the project as `crossplane project init` does: apiVers
 /// as not served.
 pub(crate) fn read(repo: &Repository, root: &str) -> Result<Option<CrossplaneProject>, Error> {
     let path = join(root, FILE);
-    let Some(document) = repo.yaml::<Written>(&path)? else {
+    let Some(document) = repo.yaml::<serde_json::Value>(&path)? else {
         return Ok(None);
     };
     let text = document.text;
-    let written = document.value;
-    if written.api_version != API_VERSION || written.kind != "Project" {
+    let invalid = |message: &str| Error::invalid("invalid-manifest", &path, message, HELP);
+    if document.value["apiVersion"] != API_VERSION || document.value["kind"] != "Project" {
         return Ok(None);
     }
-    let invalid = |message: &str| Error::invalid("invalid-manifest", &path, message, HELP);
+    let written = serde_json::from_value::<Written>(document.value.clone())
+        .map_err(|error| invalid(&format!("the project's file is not a project's: {error}")))?;
+    // Crossplane reads the file as Go's JSON does, a field by its name in
+    // any case: one written in another case than its own is read by it and
+    // by nothing here, so it is refused.
+    if let Some(field) = cased_otherwise(&document.value) {
+        return Err(invalid(&format!("the project writes the field {field} in another case than Crossplane names it, which Crossplane reads as it and this plugin does not")));
+    }
     let not_served = |what: &str, message: &str| Error::not_served(what, message).at(&path);
     if repo
         .yaml::<serde_json::Value>(&join(root, crate::manifest::FILE))?
@@ -156,26 +168,44 @@ pub(crate) fn read(repo: &Repository, root: &str) -> Result<Option<CrossplanePro
     {
         return Err(invalid("the project's spec.architectures are not architectures: each lower-case letters and digits, as amd64"));
     }
-    let functions = match written.spec.functions {
-        Some(functions) => functions,
-        None => {
-            // Crossplane builds each directory of its functions' path as a
-            // function of its own, from source.
-            let directory = written
-                .spec
-                .paths
-                .functions
-                .unwrap_or_else(|| "functions".into());
-            let pattern = format!("{}/**", literal(&directory));
-            if plain(&directory) && !repo.glob(root, &[&pattern])?.is_empty() {
-                return Err(not_served(
-                    "function-sources",
-                    "the project's functions are built from their sources, which nothing of the build does yet: say each in spec.functions, of the source Tarball",
-                ));
-            }
-            Vec::new()
+    let paths = &written.spec.paths;
+    let mut read = Vec::new();
+    for (field, written, default) in [
+        ("apis", &paths.apis, "apis"),
+        ("functions", &paths.functions, "functions"),
+        ("examples", &paths.examples, "examples"),
+        ("operations", &paths.operations, "operations"),
+        ("schemas", &paths.schemas, "schemas"),
+        ("tests", &paths.tests, "tests"),
+    ] {
+        let directory = written.as_deref().unwrap_or(default);
+        // The APIs may be the project's root itself, "/".
+        if field == "apis" && directory == "/" {
+            continue;
         }
-    };
+        if !plain(directory) || directory.split('/').any(|part| part == ".") {
+            return Err(invalid(&format!(
+                "the project's spec.paths.{field} is not a path beneath the project"
+            )));
+        }
+        if matches!(field, "apis" | "examples" | "operations") {
+            read.push(directory.to_string());
+        }
+    }
+    // Crossplane builds each directory beneath its functions' path as a
+    // function of its own, from source, where spec.functions says none.
+    let functions = written.spec.functions.unwrap_or_default();
+    if functions.is_empty() {
+        let directory = paths.functions.as_deref().unwrap_or("functions");
+        let directly = format!("{}/*/*", literal(directory));
+        let beneath = format!("{}/*/*/**", literal(directory));
+        if !repo.glob(root, &[&directly])?.is_empty() || !repo.glob(root, &[&beneath])?.is_empty() {
+            return Err(not_served(
+                "function-sources",
+                "the project's functions are built from their sources, which nothing of the build does yet: say each in spec.functions, of the source Tarball",
+            ));
+        }
+    }
     let mut runtimes = Vec::new();
     for function in functions {
         let prefix = match (function.source.as_str(), function.tarball) {
@@ -206,7 +236,63 @@ pub(crate) fn read(repo: &Repository, root: &str) -> Result<Option<CrossplanePro
         name,
         repository,
         runtimes,
+        read,
     }))
+}
+
+/// A field of the project's file, of those Crossplane reads, written in
+/// another case than its own (`Dependencies`), by where it is.
+fn cased_otherwise(value: &serde_json::Value) -> Option<String> {
+    const TOP: &[&str] = &["apiVersion", "kind", "metadata", "spec"];
+    const METADATA: &[&str] = &["name"];
+    const SPEC: &[&str] = &[
+        "repository",
+        "crossplane",
+        "dependencies",
+        "functions",
+        "paths",
+        "architectures",
+        "schemas",
+        "imageConfigs",
+        "maintainer",
+        "source",
+        "license",
+        "description",
+        "readme",
+    ];
+    const PATHS: &[&str] = &[
+        "apis",
+        "functions",
+        "examples",
+        "tests",
+        "operations",
+        "schemas",
+    ];
+    const SCHEMAS: &[&str] = &["languages"];
+    const FUNCTION: &[&str] = &["source", "directory", "tarball"];
+    const TARBALL: &[&str] = &["name", "pathPrefix"];
+    fn otherwise(value: &serde_json::Value, at: &str, known: &[&str]) -> Option<String> {
+        let map = value.as_object()?;
+        map.keys().find_map(|key| {
+            known
+                .iter()
+                .any(|k| k.eq_ignore_ascii_case(key) && k != key)
+                .then(|| format!("{at}{key}"))
+        })
+    }
+    let spec = &value["spec"];
+    otherwise(value, "", TOP)
+        .or_else(|| otherwise(&value["metadata"], "metadata.", METADATA))
+        .or_else(|| otherwise(spec, "spec.", SPEC))
+        .or_else(|| otherwise(&spec["paths"], "spec.paths.", PATHS))
+        .or_else(|| otherwise(&spec["schemas"], "spec.schemas.", SCHEMAS))
+        .or_else(|| {
+            spec["functions"].as_array()?.iter().find_map(|function| {
+                otherwise(function, "spec.functions[].", FUNCTION).or_else(|| {
+                    otherwise(&function["tarball"], "spec.functions[].tarball.", TARBALL)
+                })
+            })
+        })
 }
 
 /// Whether a repository is one of a registry, as an image's reference
@@ -231,8 +317,15 @@ pub(crate) fn actions(
 ) -> Result<(Vec<Action>, Vec<Requirement>), Error> {
     let manifest = join(root, FILE);
     let excluded = excluded(repo, root)?;
-    let mut inputs: Vec<Input> = ["**/*.yaml", "**/*.yml"]
-        .into_iter()
+    let mut patterns: Vec<String> = vec!["**/*.yaml".into(), "**/*.yml".into()];
+    for directory in &project.read {
+        // A directory its paths name is read whole, a hidden one among
+        // them, which no pattern of the root's reaches.
+        patterns.push(format!("{}/**", literal(directory)));
+    }
+    let mut inputs: Vec<Input> = patterns
+        .iter()
+        .map(String::as_str)
         .chain(excluded.iter().map(String::as_str))
         .map(Input::source)
         .collect();
@@ -275,9 +368,13 @@ pub(crate) fn actions(
     // What the push reads of the project is its name and its repository,
     // written for it beside what it is given: the package the release
     // shipped, pushed at the release's version.
+    // Each value quoted, so that YAML reads it as the string it is: a
+    // name "null" is that name.
+    let quoted = |value: &str| serde_json::Value::String(value.into()).to_string();
     let written = format!(
         "apiVersion: {API_VERSION}\nkind: Project\nmetadata:\n  name: {}\nspec:\n  repository: {}\n",
-        project.name, project.repository
+        quoted(&project.name),
+        quoted(&project.repository)
     );
     let publish = Action::new(
         format!("{}/crossplane", kinds::PUBLISH),
@@ -444,7 +541,7 @@ mod tests {
         );
         assert_eq!(
             String::from_utf8(publish.files[0].content.clone()).unwrap(),
-            "apiVersion: dev.crossplane.io/v1alpha1\nkind: Project\nmetadata:\n  name: fleet\nspec:\n  repository: ghcr.io/example/fleet\n"
+            "apiVersion: dev.crossplane.io/v1alpha1\nkind: Project\nmetadata:\n  name: \"fleet\"\nspec:\n  repository: \"ghcr.io/example/fleet\"\n"
         );
         match publish.kind.as_ref().unwrap() {
             frontseat_plugin::ActionKind::Publish(publish) => {
@@ -480,6 +577,70 @@ mod tests {
             .refused("function-sources-not-served");
         // The control: none said, and none there.
         assert!(project(files(&unsaid)).requires.is_empty());
+    }
+
+    /// A field Crossplane reads in any case, written in another than its
+    /// own, is refused, since only Crossplane would read it; and so is a
+    /// path that leads out of the project.
+    #[test]
+    fn what_only_crossplane_would_read_is_refused() {
+        for written in [
+            PROJECT.replace(
+                "  functions:",
+                "  Dependencies:\n    - type: http\n  functions:",
+            ),
+            PROJECT.replace("pathPrefix:", "PathPrefix:"),
+            PROJECT.replace(
+                "  functions:",
+                "  paths:\n    schemas: ../fn-cache\n  functions:",
+            ),
+            PROJECT.replace("  architectures: [amd64, arm64]", "  architectures: amd64"),
+        ] {
+            analyzed(files(&written)).refused("invalid-manifest");
+        }
+    }
+
+    /// A directory its paths name is read whole, a hidden one among them.
+    #[test]
+    fn a_directory_its_paths_name_is_read_whole() {
+        let written = PROJECT.replace(
+            "  functions:",
+            "  paths:\n    examples: .examples\n  functions:",
+        );
+        let package = project(files(&written)).actions.remove(0);
+        assert!(package.inputs.contains(&Input::source(".examples/**")));
+        assert!(package.inputs.contains(&Input::source("apis/**")));
+    }
+
+    /// Functions are found as Crossplane finds them where it says none:
+    /// each directory beneath their path, and not a file there; `[]` says
+    /// none, as no list does.
+    #[test]
+    fn functions_said_by_none_are_found_as_crossplane_finds_them() {
+        let unsaid = PROJECT.split("  functions:").next().unwrap().to_string();
+        assert!(
+            project(files(&unsaid).with("fn/functions/README.md", "# none\n"))
+                .requires
+                .is_empty()
+        );
+        let empty = format!("{unsaid}  functions: []\n");
+        analyzed(files(&empty).with("fn/functions/f/fn.yaml", "a: 1\n"))
+            .refused("function-sources-not-served");
+    }
+
+    /// The file a publish is given says the name and the repository as the
+    /// strings they are.
+    #[test]
+    fn the_file_a_publish_is_given_says_its_values_as_strings() {
+        let written = PROJECT.replace("name: fleet", "name: \"null\"");
+        let project = project(files(&written));
+        let publish = project
+            .actions
+            .iter()
+            .find(|a| a.name == "publish/crossplane")
+            .unwrap();
+        let said = String::from_utf8(publish.files[0].content.clone()).unwrap();
+        assert!(said.contains("  name: \"null\"\n"), "{said}");
     }
 
     /// A project beside a package's metadata, a name that cannot be
