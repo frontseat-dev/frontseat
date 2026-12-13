@@ -19,7 +19,6 @@ import (
 	"github.com/frontseat-dev/frontseat/build/engine/exec"
 	"github.com/frontseat-dev/frontseat/build/engine/exec/download"
 	"github.com/frontseat-dev/frontseat/build/engine/exec/tools"
-	"github.com/frontseat-dev/frontseat/build/engine/model"
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
 	"github.com/frontseat-dev/frontseat/common/confine"
@@ -850,7 +849,7 @@ func unread(ctx context.Context, snapshot *source.Snapshot, action plan.Action, 
 			given[file] = true
 		}
 	}
-	refuse := func(file string, by model.Label, made string) error {
+	refuse := func(file string, by fmt.Stringer, made string) error {
 		return fmt.Errorf("%s reads %s of the checkout, where %s %s: it would be given nothing there, and the file is not read as it is; remove it from the checkout, or read what %s leaves", action.Label, file, by, made, by)
 	}
 	for _, file := range wanted {
