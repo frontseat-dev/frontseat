@@ -837,6 +837,13 @@ func put[V any](m map[string]V, at string, value V) map[string]V {
 // action leaves (plan.Action.Shadowed), naming the file and that action.
 func unread(ctx context.Context, snapshot *source.Snapshot, action plan.Action) error {
 	for _, shadow := range action.Shadowed {
+		// A generated region bound into the action is given it as its
+		// producer left it, and drops nothing out.
+		if shadow.Generated && slices.ContainsFunc(action.Artifacts, func(bound plan.ArtifactInput) bool {
+			return bound.Source.Producer == shadow.By && path.Clean(bound.Source.Directory) == shadow.Place
+		}) {
+			continue
+		}
 		escaped := pattern.Escaped(shadow.Place)
 		held, err := snapshot.Within(ctx, action.Repository, ".", []string{escaped, escaped + "/**"})
 		if err != nil {
@@ -849,7 +856,11 @@ func unread(ctx context.Context, snapshot *source.Snapshot, action plan.Action) 
 				within = strings.TrimPrefix(file, root+"/")
 			}
 			if pattern.Select(shadow.Patterns, within) {
-				return fmt.Errorf("%s reads %s of the checkout, where %s leaves what it makes: it would be given nothing there, and the file is not read as it is; remove it from the checkout, or read what %s leaves", action.Label, file, shadow.By, shadow.By)
+				made := "leaves what it makes"
+				if shadow.Generated {
+					made = "generates source"
+				}
+				return fmt.Errorf("%s reads %s of the checkout, where %s %s: it would be given nothing there, and the file is not read as it is; remove it from the checkout, or read what %s leaves", action.Label, file, shadow.By, made, shadow.By)
 			}
 		}
 	}

@@ -152,7 +152,7 @@ func leftOut(repository string, out *Evaluation, whole *wholeRepository) {
 		// into it), so that no copy there poses as what a run left.
 		if whole != nil && pluginhost.WholeRepositoryOf(action.Declared) != nil {
 			places = slices.Concat(places, whole.left, more)
-			action.Shadowed = shadowed(*action, out.Actions, out.Evaluations)
+			action.Shadowed = shadowed(*action, out.Generated, out.Actions, out.Evaluations)
 		}
 		if len(places) == 0 && len(more) == 0 {
 			continue
@@ -416,11 +416,12 @@ func withoutFailedProducers(due []plan.Action, left map[model.Label]Evaluated) [
 	return again
 }
 
-// shadowed are the places another project's action leaves that an action
+// shadowed are the places another project's action leaves, and the
+// generated regions another action is the authority of, that an action
 // given the whole repository is given nothing of the checkout at, and that
 // its own source patterns select (plan.Action.Shadowed): what the checkout
 // holds there would drop out of what it reads without a word.
-func shadowed(action plan.Action, groups ...[]plan.Action) []plan.Shadow {
+func shadowed(action plan.Action, generated []plan.GeneratedSource, groups ...[]plan.Action) []plan.Shadow {
 	var own []string
 	for _, input := range action.Declared.GetInputs() {
 		switch {
@@ -435,18 +436,23 @@ func shadowed(action plan.Action, groups ...[]plan.Action) []plan.Shadow {
 	}
 	root := path.Clean(action.ProjectRoot)
 	var out []plan.Shadow
+	selects := func(place string) bool {
+		within, beneath := holds(root, place)
+		return beneath && within != "" && (pattern.Select(own, within) || !pattern.Excludes(own, within))
+	}
+	for _, claim := range generated {
+		place := path.Clean(claim.Directory)
+		if claim.Repository == action.Repository && claim.Producer != action.Label && selects(place) {
+			out = append(out, plan.Shadow{Place: place, By: claim.Producer, Patterns: own, Generated: true})
+		}
+	}
 	for _, actions := range groups {
 		for _, other := range actions {
 			if other.Repository != action.Repository || other.Label == action.Label || (path.Clean(other.ProjectRoot) == root && other.Label.Plugin == action.Label.Plugin) {
 				continue
 			}
 			for _, place := range leftBy(nil, other) {
-				place = path.Clean(place)
-				within, beneath := holds(root, place)
-				if !beneath || within == "" {
-					continue
-				}
-				if pattern.Select(own, within) || !pattern.Excludes(own, within) {
+				if place = path.Clean(place); selects(place) {
 					out = append(out, plan.Shadow{Place: place, By: other.Label, Patterns: own})
 				}
 			}
