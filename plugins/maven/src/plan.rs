@@ -124,16 +124,43 @@ fn deployment(project: &GraphProject) -> Result<Option<(&str, &str)>, ()> {
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
-    let host = url
+    let authority = url
         .strip_prefix("https://")
         .map(|rest| rest.split(['/', '?', '#']).next().unwrap_or(""));
-    let plain_url = host.is_some_and(|host| !host.is_empty() && !host.contains('@'))
-        && url.bytes().all(|b| b.is_ascii_graphic());
+    let plain_url =
+        authority.is_some_and(authority_plain) && url.bytes().all(|b| b.is_ascii_graphic());
     if plain_id && plain_url {
         Ok(Some((id, url)))
     } else {
         Err(())
     }
+}
+
+/// Whether an address's authority is a host by its name, and a port where
+/// it says one: labels of letters, digits and hyphens apart by dots, and
+/// a port of 1 to 65535; no user, and no address of the host by number in
+/// brackets.
+fn authority_plain(authority: &str) -> bool {
+    let (host, port) = match authority.split_once(':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (authority, None),
+    };
+    let label = |label: &str| {
+        !label.is_empty()
+            && label.len() <= 63
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    };
+    let port_plain = port.is_none_or(|port| {
+        !port.is_empty()
+            && port.len() <= 5
+            && port.bytes().all(|b| b.is_ascii_digit())
+            && port.parse::<u32>().is_ok_and(|n| (1..=65535).contains(&n))
+    });
+    !host.is_empty() && host.len() <= 253 && host.split('.').all(label) && port_plain
 }
 
 /// Whether a variable's name is one a publish may be given, as the host
@@ -569,6 +596,23 @@ pub(crate) fn plan(
         as_parent == Some(Stage::Verify) || needed_after("verify") || needed_after("test");
     let needed_packaged = as_parent == Some(Stage::Package) || needed_after("package");
 
+    // A reactor versioned by `${revision}` is told the build's version in
+    // the production profile: every task of it, so that nothing a release
+    // ships was built at another.
+    let mut revision = false;
+    if repo.profile()? == Profile::Production {
+        for project in &graph.projects {
+            let at = if project.path.is_empty() {
+                reactor.to_string()
+            } else {
+                join(reactor, &project.path)
+            };
+            if reactor::revisioned(repo, &join(&at, POM))? {
+                revision = true;
+                break;
+            }
+        }
+    }
     let mut selected = BTreeSet::new();
     let mut task = |invocations: Vec<String>, stages: &[&str]| Task {
         dependencies: stage_inputs(own, stages, parents.clone())
@@ -584,6 +628,7 @@ pub(crate) fn plan(
         references: own.reactor_references.clone(),
         invocations,
         own_fetch: root == reactor,
+        revision,
     };
     let mut actions = Vec::new();
     // Which tasks each action's Maven runs, in the order the actions are
@@ -770,16 +815,33 @@ pub(crate) fn plan(
         && has_compile
         && tasks.contains_key("package")
     {
+        let (group, artifact) = own.id.split_once(':').unwrap_or(("", own.id.as_str()));
+        let deploy = deployment(own);
+        if main_artifact.is_none() && deploy != Ok(None) {
+            // Deployed, and of no main artifact mojo-io can say (one of a
+            // classifier): what a release would publish is not served, so a
+            // release of it is refused by name, by a package of its POM
+            // alone; every other build packages that.
+            let release = actions::Release {
+                artifact: None,
+                pom: format!("{artifact}.pom"),
+                unserved: vec![own.id.clone()],
+            };
+            let stages = [TESTS, "package"];
+            actions.push(actions::released(
+                &task(invocations(&stages, false), &stages),
+                root,
+                &release,
+            ));
+        }
         if let Some((file, _)) = &main_artifact {
-            let (group, artifact) = own.id.split_once(':').unwrap_or(("", own.id.as_str()));
             let extension = file.rsplit_once('.').map_or("jar", |(_, e)| e);
+            let file = format!("{artifact}.{extension}");
             let mut release = actions::Release {
-                artifact: format!("{artifact}.{extension}"),
+                artifact: Some(file.clone()),
                 pom: format!("{artifact}.pom"),
                 unserved: Vec::new(),
-                revision: reactor::version(repo, &manifest)?.as_deref() == Some("${revision}"),
             };
-            let deploy = deployment(own);
             if deploy.is_err() {
                 release.unserved.push(own.id.clone());
             }
@@ -836,6 +898,7 @@ pub(crate) fn plan(
                     artifact,
                     packaging: &own.packaging,
                     release: &release,
+                    file: &file,
                     repository: id,
                     url,
                     username,

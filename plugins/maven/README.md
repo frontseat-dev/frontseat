@@ -108,9 +108,7 @@ packaging leaves a file (its main artifact, above) also declares:
   runs them, told the release's version
   (`-Dmojoio.release.version={frontseat.version}`). mojo-io refuses by
   name, before anything runs, a project whose POM says another version
-  (`release-version`); a POM whose version is Maven's CI-friendly
-  `${revision}` is told the release's version (`-Drevision`), and is at
-  it. It leaves what the release ships of the project, by names that are
+  (`release-version`). It leaves what the release ships of the project, by names that are
   the same at every version, in `.frontseat-maven/release/`: its main
   artifact, `<artifactId>.<extension>`, and its POM, `<artifactId>.pom`,
   as its file says it but with a CI-friendly version said as Maven built
@@ -128,13 +126,23 @@ packaging leaves a file (its main artifact, above) also declares:
   credential is written anywhere. A prerelease is published nowhere: the
   deploy skips it (`-Dmaven.deploy.file.skip={frontseat.prerelease}`).
 
+A reactor a POM of which is versioned by Maven's CI-friendly
+`${revision}` (its version, or, where it writes none, its parent's) is
+told the build's version (`-Drevision={frontseat.version}`) by every
+task of each of its projects in the production profile, each versioned:
+a release builds all of it at its version, a filtered resource among it,
+and every other production build builds it once at `0.0.0-dev`. The
+fetch is told nothing.
+
 A release of what is not served here is refused by mojo-io as the
 `package` runs, before anything is tagged
 (`[mojo-io] REFUSED release-not-served`): a project that inherits from a
 POM project of its reactor, whose POM nothing publishes beside it; and a
 project whose repository a publish does not reach: one not over https,
-or with a user or a password in its address. The address is said
-nowhere.
+or with a user or a password in its address, or of a host or a port
+that is no plain name or number; and a project of no main artifact
+mojo-io can say (one of a classifier) whose POM says it is deployed,
+whose `package` leaves its POM alone. The address is said nowhere.
 
 ## Tycho
 
