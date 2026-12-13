@@ -139,10 +139,11 @@ A release of what is not served here is refused by mojo-io as the
 (`[mojo-io] REFUSED release-not-served`): a project that inherits from a
 POM project of its reactor, whose POM nothing publishes beside it; and a
 project whose repository a publish does not reach: one not over https,
-or with a user or a password in its address, or of a host or a port
-that is no plain name or number; and a project of no main artifact
+or with a user or a password in its address, or that is no URI; a project of no main artifact
 mojo-io can say (one of a classifier) whose POM says it is deployed,
-whose `package` leaves its POM alone. The address is said nowhere.
+whose `package` leaves its POM alone; and a POM project whose POM says it
+is deployed, whose `package` runs its validate phase and leaves its POM
+alone. The address is said nowhere.
 
 ## Tycho
 
