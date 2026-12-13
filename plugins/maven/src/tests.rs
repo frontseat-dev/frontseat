@@ -640,7 +640,7 @@ fn a_module_is_compiled_and_tested_as_mojo_io_runs_a_task() {
     assert!(test.inputs.contains(&Input::output("compile")));
     assert!(!test.inputs.contains(&Input::output("compile/package")));
     assert_eq!(
-        planned.replaced().unwrap().provides,
+        planned.replaced().unwrap().provides[..1],
         [Provision {
             coordinate: Some(Coordinate {
                 ecosystem: "maven".into(),
@@ -849,7 +849,13 @@ fn a_project_another_needs_packaged_hands_its_package() {
     assert!(arguments(package)
         .ends_with(&["org.apache.maven.plugins:maven-jar-plugin:3.4.1:jar@default-jar"]));
     assert!(package.inputs.contains(&Input::output("compile")));
-    assert_eq!(package.outputs, [Output::required("target/")]);
+    assert_eq!(
+        package.outputs,
+        [
+            Output::required("target/"),
+            Output::required("target/lib-1.0.0.jar")
+        ]
+    );
     // What it is required by, as p2 knows it, hands its package too.
     assert_eq!(
         lib.replaced().unwrap().provides[1],
@@ -1273,7 +1279,13 @@ fn the_final_jar_is_kept_and_a_package_only_project_hands_its_artifact_to_consum
     let packaged = &lib.replaced().unwrap().provides[0].artifacts;
     assert_eq!(packaged.len(), 1);
     let action = named(&lib.actions, &packaged[0].action);
-    assert_eq!(action.outputs, [Output::required("target/")]);
+    assert_eq!(
+        action.outputs,
+        [
+            Output::required("target/"),
+            Output::required("target/lib-1.0.0.jar")
+        ]
+    );
     assert!(!action.inputs.contains(&Input::output("compile")));
 }
 
@@ -1370,4 +1382,198 @@ fn an_action_replays_what_its_reactor_parent_produced_without_a_task_edge() {
     assert!(!named(&model_only.actions, "compile")
         .inputs
         .contains(&state));
+}
+
+/// The file a project's packaging leaves as its main artifact, where
+/// mojo-io says the execution that writes it does, is provided by its
+/// path, a required output of the first action whose Maven runs that
+/// execution: the build's package, which runs no test. The controls: a project whose artifact is its POM, and one whose
+/// artifact mojo-io cannot say, is a directory, or is no path the host
+/// takes as an output, provide no file, and the project is planned all
+/// the same.
+#[test]
+fn a_projects_main_artifact_is_provided_from_the_action_that_packages_it() {
+    let jar = |plan: &frontseat_plugin::PlanResponse, path: &str| {
+        plan.replaced()
+            .unwrap()
+            .provides
+            .iter()
+            .find(|p| p.coordinate == Some(Coordinate::file(path)))
+            .cloned()
+    };
+    let app = planned("services/app", graph(|_| {})).answered();
+    assert_eq!(
+        jar(&app, "services/app/target/app-1.0.0.jar"),
+        Some(Provision {
+            coordinate: Some(Coordinate::file("services/app/target/app-1.0.0.jar")),
+            artifacts: vec![OutputRef {
+                action: "compile/package".into(),
+                output: "target/app-1.0.0.jar".into()
+            }],
+            ..Default::default()
+        })
+    );
+    // An action that passed leaves it, or whatever reads it would be
+    // handed nothing.
+    assert!(named(&app.actions, "compile/package")
+        .outputs
+        .contains(&Output::required("target/app-1.0.0.jar")));
+    assert!(!named(&app.actions, "test")
+        .outputs
+        .iter()
+        .any(|o| o.path.ends_with(".jar")));
+
+    // Where mojo-io says the execution writes it, moved,
+    // from the package another task needs.
+    let needed = graph(|graph| {
+        project(graph, "app")["tasks"][0]["dependsOn"] =
+            serde_json::json!(["com.example.frontseat:lib:package"]);
+        project(graph, "lib")["mainArtifact"]["path"] = "{projectRoot}/dist/lib-1.0.0.jar".into();
+    });
+    let lib = planned("services/lib", needed).answered();
+    assert_eq!(
+        jar(&lib, "services/lib/dist/lib-1.0.0.jar")
+            .unwrap()
+            .artifacts,
+        [OutputRef {
+            action: "compile/package".into(),
+            output: "dist/lib-1.0.0.jar".into()
+        }]
+    );
+    assert!(named(&lib.actions, "compile/package")
+        .outputs
+        .contains(&Output::required("dist/lib-1.0.0.jar")));
+    assert!(!named(&lib.actions, "test")
+        .outputs
+        .iter()
+        .any(|o| o.path.ends_with(".jar")));
+
+    // The controls.
+    let files = |plan: &frontseat_plugin::PlanResponse| {
+        plan.replaced()
+            .unwrap()
+            .provides
+            .iter()
+            .filter(|p| p.coordinate.as_ref().unwrap().ecosystem == "file")
+            .count()
+    };
+    assert_eq!(files(&planned("services", graph(|_| {})).answered()), 0);
+    for main in [
+        serde_json::json!({"execution": "org.apache.maven.plugins:maven-war-plugin:3.4.0:war@default-war", "path": null, "kind": null, "reason": "no plugin-io declaration"}),
+        serde_json::json!({"execution": "org.apache.maven.plugins:maven-jar-plugin:3.4.1:jar@default-jar", "path": "{projectRoot}/target/exploded", "kind": "directory", "reason": null}),
+        serde_json::json!({"execution": "org.apache.maven.plugins:maven-jar-plugin:3.4.1:jar@default-jar", "path": "{projectRoot}/target/a\\b.jar", "kind": "file", "reason": null}),
+        serde_json::json!({"execution": "org.apache.maven.plugins:maven-jar-plugin:3.4.1:jar@default-jar", "path": "{projectRoot}/target/./app.jar", "kind": "file", "reason": null}),
+        serde_json::json!({"execution": "org.apache.maven.plugins:maven-jar-plugin:3.4.1:jar@default-jar", "path": "{workspaceRoot}/dist/app.jar", "kind": "file", "reason": null}),
+        serde_json::json!({"execution": "org.apache.maven.plugins:maven-jar-plugin:3.4.1:jar@default-jar", "path": "{projectRoot}/.frontseat/app.jar", "kind": "file", "reason": null}),
+        serde_json::json!(null),
+    ] {
+        let unsaid = graph(|graph| project(graph, "app")["mainArtifact"] = main.clone());
+        let plan = planned("services/app", unsaid).answered();
+        assert_eq!(files(&plan), 0, "{main}");
+        assert!(named(&plan.actions, "compile/package")
+            .outputs
+            .iter()
+            .all(|o| !o.path.contains("app")));
+    }
+}
+
+/// A copy of the main artifact in the checkout is provided by nothing, as
+/// what reads the file would be given the copy beside what Maven built,
+/// and the project is planned all the same: a reader is refused by name,
+/// for want of what provides it. The control: a checkout that holds none
+/// provides it (a_projects_main_artifact_is_provided_from_the_action_that_packages_it).
+#[test]
+fn a_copy_of_the_main_artifact_in_the_checkout_is_provided_by_nothing() {
+    for copy in [
+        "services/app/target/app-1.0.0.jar",
+        "services/app/target/app-1.0.0.jar/inside",
+    ] {
+        let held = repository().with(copy, "a jar built by hand");
+        let plan = planned_in(held, "services/app", graph(|_| {})).answered();
+        assert!(
+            plan.replaced().unwrap().provides.iter().all(|p| p
+                .coordinate
+                .as_ref()
+                .unwrap()
+                .ecosystem
+                != "file"),
+            "{copy}"
+        );
+        assert!(!named(&plan.actions, "compile/package")
+            .outputs
+            .contains(&Output::required("target/app-1.0.0.jar")));
+    }
+    let plan = planned("services/app", graph(|_| {})).answered();
+    assert!(named(&plan.actions, "compile/package")
+        .outputs
+        .contains(&Output::required("target/app-1.0.0.jar")));
+}
+
+/// The main artifact is provided only from an action whose Maven runs the
+/// execution that writes it: an execution in no task, or in a task no
+/// action runs, provides nothing. The control: where no runner runs, what
+/// verifies the project without one leaves it, a required output.
+#[test]
+fn a_main_artifact_no_action_writes_is_provided_by_nothing() {
+    let files = |plan: &frontseat_plugin::PlanResponse| {
+        plan.replaced()
+            .unwrap()
+            .provides
+            .iter()
+            .filter(|p| p.coordinate.as_ref().unwrap().ecosystem == "file")
+            .count()
+    };
+    let in_no_task = graph(|graph| {
+        project(graph, "app")["mainArtifact"]["execution"] =
+            "org.apache.maven.plugins:maven-jar-plugin:3.4.1:jar@elsewhere".into();
+    });
+    let plan = planned("services/app", in_no_task).answered();
+    assert_eq!(files(&plan), 0);
+    assert!(plan
+        .actions
+        .iter()
+        .all(|a| a.outputs.iter().all(|o| !o.path.ends_with(".jar"))));
+
+    let unrun = graph(|graph| {
+        let app = project(graph, "app");
+        let jar = "org.apache.maven.plugins:maven-jar-plugin:3.4.1:jar@default-jar";
+        for task in app["tasks"].as_array_mut().unwrap() {
+            if task["name"] == "package" {
+                task["name"] = "deploy".into();
+            }
+        }
+        assert!(app["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["executions"].as_array().unwrap().iter().any(|e| e == jar)));
+    });
+    let plan = planned("services/app", unrun).answered();
+    assert_eq!(files(&plan), 0);
+
+    let untested = graph(|graph| {
+        for execution in project(graph, "app")["executions"].as_array_mut().unwrap() {
+            if execution["id"].as_str().unwrap().contains("surefire") {
+                execution["skip"] = true.into();
+            }
+        }
+    });
+    let plan = planned("services/app", untested).answered();
+    assert!(plan.actions.iter().all(|a| a.name != "test"));
+    assert!(named(&plan.actions, "compile/verify")
+        .outputs
+        .contains(&Output::required("target/app-1.0.0.jar")));
+    assert_eq!(
+        plan.replaced()
+            .unwrap()
+            .provides
+            .iter()
+            .find(|p| p.coordinate == Some(Coordinate::file("services/app/target/app-1.0.0.jar")))
+            .unwrap()
+            .artifacts,
+        [OutputRef {
+            action: "compile/verify".into(),
+            output: "target/app-1.0.0.jar".into()
+        }]
+    );
 }

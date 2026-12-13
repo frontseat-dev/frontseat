@@ -1,12 +1,18 @@
 package build_test
 
 import (
+	"archive/tar"
+	"archive/zip"
+	"bytes"
+	"compress/gzip"
+	"io"
 	"strings"
 	"testing"
 
 	. "github.com/onsi/gomega"
 
 	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
+	"github.com/frontseat-dev/frontseat/testsupport/testpins"
 )
 
 // A directory that holds a pom.xml is a Maven project, planned from what
@@ -310,4 +316,75 @@ func TestAMavenProjectsTestsAreCompiledByABuildAndRunByATest(t *testing.T) {
 	spec.Expect(built.actions()).NotTo(Or(ContainElement(mavenLibTest), ContainElement(mavenAppTest)))
 	tested := workspace.tested(mavenAppTest).succeeded()
 	spec.Expect(tested.printed(mavenAppTest)).To(ContainSubstring("Tests run: 1, Failures: 0"))
+}
+
+// Maven projects / An image layers the jar a Maven module packages, which the module provides by its path from the build's package.
+func TestAnImageLayersTheJarAMavenModulePackages(t *testing.T) {
+	spec := newScenario(t)
+	workspace := spec.mavenWorkspace("maven", "gib")
+	testpins.Gib(spec.TB, workspace.directory)
+	workspace.write("frontseat.yaml", "plugins:\n  maven: {}\n  gib: {}\n")
+	image := func(jar string) string {
+		return "apiVersion: jib/v1alpha1\nkind: BuildFile\nfrom:\n  image: scratch\nlayers:\n  entries:\n    - name: jar\n      files:\n        - src: " + jar + "\n          dest: /app.jar\n"
+	}
+	// The jar Maven names by the module's final name, which Maven's
+	// packaging leaves in its build directory.
+	workspace.write("app/jib.yaml", image("target/app-1.0.0.jar"))
+	const packaged = "//app:gib.package"
+	built := workspace.build(of(packaged)).ended()
+	// Handed the jar by the build's package, which runs no test.
+	spec.Expect(built.needsOf(packaged)).To(ContainElement("//app:maven.compile/package"))
+	spec.Expect(built.outcome()).To(Equal("SUCCESS"), built.diagnostics())
+	jar := layered(spec, built.left(packaged, "app.tar"), "app.jar")
+	classes, err := zip.NewReader(bytes.NewReader(jar), int64(len(jar)))
+	spec.Expect(err).NotTo(HaveOccurred())
+	_, err = classes.Open("com/example/app/App.class")
+	spec.Expect(err).NotTo(HaveOccurred(), "the layer holds the module's jar")
+
+	// The control: a jar the module's packaging does not leave is
+	// provided by nothing, and gib, handed nothing, finds no such file.
+	workspace.write("app/jib.yaml", image("target/other.jar"))
+	failed := workspace.build(of(packaged)).ended()
+	spec.Expect(failed.needsOf(packaged)).NotTo(ContainElement("//app:maven.compile/package"))
+	spec.Expect(failed.outcomeOf(packaged)).To(Equal("failed"))
+	spec.Expect(failed.printed(packaged)).To(ContainSubstring("target/other.jar"))
+}
+
+// layered is a file an image's layer holds, by its name, of the image's
+// tarball as gib writes it: each layer a gzipped tar beside the
+// manifest.
+func layered(spec *scenario, tarball []byte, name string) []byte {
+	spec.Helper()
+	entries := func(archive io.Reader, each func(*tar.Header, io.Reader) bool) {
+		reader := tar.NewReader(archive)
+		for {
+			header, err := reader.Next()
+			if err == io.EOF {
+				return
+			}
+			spec.Expect(err).NotTo(HaveOccurred())
+			if each(header, reader) {
+				return
+			}
+		}
+	}
+	var found []byte
+	entries(bytes.NewReader(tarball), func(layer *tar.Header, content io.Reader) bool {
+		if !strings.HasSuffix(layer.Name, ".tar.gz") {
+			return false
+		}
+		unzipped, err := gzip.NewReader(content)
+		spec.Expect(err).NotTo(HaveOccurred())
+		entries(unzipped, func(file *tar.Header, content io.Reader) bool {
+			if strings.TrimPrefix(file.Name, "/") != name {
+				return false
+			}
+			found, err = io.ReadAll(content)
+			spec.Expect(err).NotTo(HaveOccurred())
+			return true
+		})
+		return found != nil
+	})
+	spec.Expect(found).NotTo(BeNil(), "no layer of the image holds %s", name)
+	return found
 }
