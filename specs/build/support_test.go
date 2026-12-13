@@ -434,6 +434,14 @@ func (spec *scenario) npmFixture(plugins, fixture string, names ...string) *Work
 	return &Workspace{scenario: spec, directory: root, at: buildtest.MountedWith(spec.TB, root, buildtest.Options{Plugins: modules})}
 }
 
+// loading is a workspace of a directory whose daemon loads the plugins
+// named, beside those every daemon of a test loads, and is told the
+// scenario's rewrites.
+func (spec *scenario) loading(directory string, names ...string) *Workspace {
+	spec.Helper()
+	return &Workspace{scenario: spec, directory: directory, at: buildtest.MountedWith(spec.TB, directory, buildtest.Options{Plugins: spec.plugins(names...), Rewrites: spec.rewrites})}
+}
+
 // plugins are the modules of the plugins named, as this checkout built them.
 func (spec *scenario) plugins(names ...string) [][]byte {
 	spec.Helper()

@@ -14,9 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/frontseat-dev/frontseat/specs/buildtest"
 	"github.com/frontseat-dev/frontseat/testsupport/testforge"
-	"github.com/frontseat-dev/frontseat/testsupport/testmodule"
 	"github.com/frontseat-dev/frontseat/testsupport/testpins"
 	. "github.com/onsi/gomega"
 )
@@ -274,12 +272,8 @@ func TestAnImageIsRefusedAFileOfTheCheckoutWhereSourceIsGenerated(t *testing.T) 
 	dir := spec.TempDir()
 	testforge.GeneratedElsewhere(spec.TB, dir)
 	testpins.Gib(spec.TB, dir)
-	buf, err := testmodule.Plugin("buf")
-	spec.Expect(err).NotTo(HaveOccurred())
-	gib, err := testmodule.Plugin("gib")
-	spec.Expect(err).NotTo(HaveOccurred())
 	spec.Expect(os.WriteFile(filepath.Join(dir, "frontseat.yaml"), []byte("plugins: {go: {}, buf: {}, gib: {}, backstage: {}}\n"), 0o644)).To(Succeed())
-	workspace := &Workspace{scenario: spec, directory: dir, at: buildtest.MountedWith(spec.TB, dir, buildtest.Options{Plugins: [][]byte{buf, gib}, Rewrites: spec.rewrites})}
+	workspace := spec.loading(dir, "buf", "gib")
 	// The image reads a file beside its directory, so it is given the
 	// repository whole, and a layer of its own directory's generated
 	// source.
