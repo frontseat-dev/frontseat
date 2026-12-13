@@ -41,7 +41,7 @@ func compileOf(plugin string, arguments []string, input string, outputs ...strin
 // and leaving what either leaves, a place beneath another kept by that
 // one and required where either is, and still a place of its own; what
 // was handed of the other is the one's. Refused by name, naming both:
-// the same command with another environment or directory, versioned or
+// the same command with another environment or directory, versioned, run on a platform or
 // exported by one alone, a file each arranges otherwise, and a place one
 // leaves as a file and the other as a directory. The controls: two other
 // commands stay two actions, and so do one command of two projects, and
@@ -89,6 +89,8 @@ func TestOneCommandThatPluginsDeclareOfAProjectIsOneAction(t *testing.T) {
 	beneath.Declared.Command.Directory = "app"
 	versioned := compileOf("vite", build, "src/**", "dist/")
 	versioned.Declared.Versioned = true
+	elsewhereRun := compileOf("vite", build, "src/**", "dist/")
+	elsewhereRun.Declared.Platform = "linux/amd64"
 	exporting := compileOf("vite", build, "src/**", "dist/")
 	exporting.Declared.Exports = []*pluginv1.Export{{Name: "site", Contents: &pluginv1.Export_Path{Path: "site/"}}}
 	arranged := compileOf("vite", build, "src/**", "dist/")
@@ -124,6 +126,7 @@ func TestOneCommandThatPluginsDeclareOfAProjectIsOneAction(t *testing.T) {
 		"a file where a directory is":        {[]plan.Action{file, compileOf("typescript", build, "x", "dist/")}, "dist left as a file by one and as a directory by the other"},
 		"another directory":                  {[]plan.Action{beneath, compileOf("typescript", build, "x", "dist/")}, "with another directory"},
 		"one versioned":                      {[]plan.Action{versioned, compileOf("typescript", build, "x", "dist/")}, "with one versioned and the other not"},
+		"another platform":                   {[]plan.Action{elsewhereRun, compileOf("typescript", build, "x", "dist/")}, "with another platform to run on"},
 		"one exporting":                      {[]plan.Action{exporting, compileOf("typescript", build, "x", "dist/")}, "with other exports"},
 		"a file arranged otherwise":          {[]plan.Action{arranged, arrangedOtherwise}, "with web/.npmrc arranged otherwise for each"},
 		"a file told otherwise":              {[]plan.Action{told, toldOtherwise}, "with ~/cfg given otherwise to each"},

@@ -1470,6 +1470,11 @@ func admit(found graph.Project, project *pluginv1.Project, generatesSources bool
 	}
 	out.Projects = append(out.Projects, found)
 	for _, declared := range project.GetActions() {
+		// A platform an action runs on is one its project is shipped for,
+		// as its plugin was told; a shared action says none.
+		if err := pluginhost.CheckPlatform("the action "+declared.GetName(), declared, context.GetPlatforms()); err != nil {
+			return fmt.Errorf("plugin %s: %s: %w", name, project.GetRoot(), err)
+		}
 		if pluginhost.IsShared(declared) {
 			if planned {
 				continue

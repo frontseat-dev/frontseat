@@ -21,7 +21,7 @@ or host imports of its own.
 
 | Function | Signature | What it does |
 |---|---|---|
-| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 40. |
+| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 41. |
 | `frontseat_alloc` | `(size: i32) -> i32` | Returns the address of `size` bytes the host may write to. |
 | `frontseat_free` | `(ptr: i32, size: i32)` | Gives back what `frontseat_alloc` returned. |
 | `frontseat_call` | `(ptr: i32, size: i32) -> i64` | Takes a serialized `Call`, returns a serialized `Reply`. |
@@ -534,6 +534,19 @@ tool write what that tool's users expect, `greet-1.4.0.tgz` or
 each `<os>/<arch>`. A plugin whose tool makes one thing a platform makes
 a package for each; one whose tool makes the same on every platform
 makes nothing of them.
+
+Where a tool makes what it ships only for the machine it runs on, as a
+package manager builds a native module for its own, the action that runs
+it says the platform it runs on (`Action.platform`, ABI 41): one of
+`Context.platforms`, as `linux/amd64`. It is sent with the properties the
+build daemon's settings name for that platform (`platforms`,
+`docs/build-settings.md`) in place of its workers' own, its tools are
+installed for that platform, and its result is kept apart from the same
+action's on another. A build whose settings name no workers of it is
+refused before anything runs, `PLATFORM_NOT_SERVED`, and the action is
+never run on the grid's own workers in its place. Refused by the host: a
+platform the project is not shipped for, and one said by a shared fetch,
+a shared build, an evaluation, a program or what publishes.
 
 A package is an ordinary step of the build it is declared for, read by
 whatever names what it leaves. What a release builds is what a

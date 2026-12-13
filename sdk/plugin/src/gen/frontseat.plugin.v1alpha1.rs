@@ -996,6 +996,27 @@ pub struct Action {
     /// given one path otherwise.
     #[prost(message, repeated, tag = "19")]
     pub files: ::prost::alloc::vec::Vec<File>,
+    /// Platform is the platform of the worker the action runs on, an
+    /// operating system and an architecture as "linux/amd64": for a tool
+    /// that makes what it ships only for the machine it runs on, as a
+    /// package manager builds a native module for its own. It is one of the
+    /// platforms its project is shipped for (Context.platforms); any other
+    /// is refused. Empty, the action runs on the grid's workers, as every
+    /// other does.
+    ///
+    /// It is part of what the action is: the action is sent with the
+    /// properties the build daemon's settings name for that platform in
+    /// place of its workers' own, its tools are installed for it, and its
+    /// result is kept apart from that of the same action on another
+    /// platform. A build whose settings name no workers of it is refused
+    /// before anything runs (PLATFORM_NOT_SERVED), and the action is never
+    /// run on the grid's own workers in its place.
+    ///
+    /// A build, a test, a check, a fetch and a package say one; a shared
+    /// fetch, a shared build, an evaluation, a program and what publishes
+    /// never do, and the host refuses one that does.
+    #[prost(string, tag = "20")]
+    pub platform: ::prost::alloc::string::String,
     /// Kind is what the action is to a build, and is required: the host
     /// refuses an action that says none. What only one kind of action says,
     /// it says in its kind.

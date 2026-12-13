@@ -201,6 +201,8 @@ func merge(one *plan.Action, other plan.Action) error {
 		return refused("another directory")
 	case ours.GetVersioned() != theirs.GetVersioned():
 		return refused("one versioned and the other not")
+	case ours.GetPlatform() != theirs.GetPlatform():
+		return refused("another platform to run on")
 	case len(ours.GetExports())+len(theirs.GetExports()) > 0 && !exportsEqual(ours.GetExports(), theirs.GetExports()):
 		return refused("other exports")
 	}
