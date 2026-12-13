@@ -146,9 +146,9 @@ spec:
 // as links (gib's preserve), and the bundle its package writes unpacked
 // over them (gib's extract), owned by the base image's user. What the
 // image holds is unpacked layer over layer, in the manifest's order, and
-// run with Node: the backend resolves, the workspace plugin it links
-// loads through its link and says what it exports, and the native module
-// the install built for the platform loads. It is built so in a
+// run with the worker's Node: the backend resolves, the workspace plugin
+// it links loads through its link and says what it exports, and the
+// native module the install built for the platform opens a database. It is built so in a
 // development build as in a production one, as Go's images are. The
 // controls: the bundle copied packed into the same directory, which
 // leaves the link leading nowhere and the plugin unloaded; and the
@@ -190,7 +190,7 @@ spec:
             done
             cd root/app
             echo "link $(readlink node_modules/@hello/backend)"
-            node -e 'require.resolve("./packages/backend"); const p = require("@hello/backend"); if (!p.helloPlugin) process.exit(3); require("better-sqlite3"); console.log("loaded")'
+            node -e 'require.resolve("./packages/backend"); const p = require("@hello/backend"); if (!p.helloPlugin) process.exit(3); new (require("better-sqlite3"))(":memory:").prepare("select 1").get(); console.log("loaded")'
 `)
 	layers := func(bundle string) string {
 		return `apiVersion: jib/v1alpha1
@@ -228,11 +228,14 @@ layers:
 		spec.Expect(printed).NotTo(ContainSubstring("0/0"))
 	}
 
-	// The control: the bundle copied packed, into the same directory.
+	// The control: the bundle copied packed, into the same directory. The
+	// image is built, and the plugin is not found through its link.
 	workspace.write("packages/backend/jib.yaml", layers("          dest: /app/bundle.tar.gz\n"))
 	packed := workspace.build(of(inspect))
 	spec.Expect(packed.outcome()).NotTo(Equal("SUCCESS"))
-	spec.Expect(packed.cameFrom(packaged)).To(Equal("executed"))
+	spec.Expect(packed.outcomeOf(packaged)).To(Equal("passed"), packed.diagnostics())
+	spec.Expect(packed.printed(inspect)).To(ContainSubstring("link ../../plugins/hello-backend"))
+	spec.Expect(packed.printed(inspect)).To(ContainSubstring("Cannot find module"))
 	spec.Expect(packed.printed(inspect)).NotTo(ContainSubstring("loaded"))
 
 	// The control: the dependencies copied as Jib copies them.

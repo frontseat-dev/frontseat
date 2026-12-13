@@ -931,8 +931,9 @@ fn an_image_requires_a_missing_layer_by_its_file_coordinate_within_the_project()
 
 /// A copy that says `extract` or `preserve`, which gib reads from 0.6.0
 /// on and Jib not at all, is refused where the repository pins an older
-/// gib, at the line that says it. The controls: the same build file with
-/// 0.6.0, and a copy that sets either to false with the older gib.
+/// gib, at the line that says it, whatever its value, false and null
+/// too, since an older gib refuses the key itself. The controls: the same
+/// build file with 0.6.0, and one that says neither with the older gib.
 #[test]
 fn a_copy_beyond_jib_requires_a_gib_that_reads_it() {
     let (plugin, _) = plugin();
@@ -951,10 +952,14 @@ fn a_copy_beyond_jib_requires_a_gib_that_reads_it() {
         let content = format!(
             "apiVersion: jib/v1alpha1\nkind: BuildFile\nlayers:\n  entries:\n    - name: all\n      files:\n        - src: bundle.tar.gz\n          dest: /app\n          {key}: true\n"
         );
-        let refused = run("0.5.0", &content).refused("unsupported-copy-version");
-        assert_eq!(refused.line, 9, "{key}");
-        run("0.6.0", &content).answered();
-        run("0.5.0", &content.replace("true", "false")).answered();
+        for value in ["true", "false", "null", "~"] {
+            let written = content.replace("true", value);
+            let refused = run("0.5.0", &written).refused("unsupported-copy-version");
+            assert_eq!(refused.line, 9, "{key}: {value}");
+            run("0.6.0", &written).answered();
+        }
+        let neither = content.replace(&format!("\n          {key}: true"), "");
+        run("0.5.0", &neither).answered();
     }
 }
 
