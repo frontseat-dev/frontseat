@@ -65,7 +65,8 @@ type Action struct {
 	GeneratedSources []GeneratedSource
 	// Shadowed are the places an action given the whole repository is
 	// given nothing of the checkout at, because another project's action
-	// leaves them, that its own source patterns select: a file the
+	// leaves them or another action generates source there, that its own
+	// source patterns select: a file the
 	// checkout holds there would be left out of what it reads without a
 	// word, and is refused before it runs (stage).
 	Shadowed []Shadow
@@ -279,10 +280,12 @@ func Opened(actions []Action) map[string][]string {
 }
 
 // Shadow is a place, relative to the repository, that another project's
-// action leaves (By), and what of it the reading action's own source
-// patterns select, written from its project's root.
+// action leaves, or a generated region another action is the authority of
+// (Generated), either by By, and what of it the reading action's own
+// source patterns select, written from its project's root.
 type Shadow struct {
-	Place    string
-	By       model.Label
-	Patterns []string
+	Place     string
+	By        model.Label
+	Patterns  []string
+	Generated bool
 }
