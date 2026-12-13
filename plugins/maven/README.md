@@ -46,7 +46,7 @@ A project is of the reactor whose POMs reach it: the nearest POM above
 that lists it, or an aggregator beside it (`<module>../core</module>`)
 that a POM above lists.
 
-Every project declares `fetch/mojo-io@0.4.0`, a shared fetch of mojo-io's
+Every project declares `fetch/mojo-io@0.5.0`, a shared fetch of mojo-io's
 release archive by its URL and sha256, through the grid's asset service.
 
 Planned, a project declares:
