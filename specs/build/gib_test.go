@@ -265,7 +265,8 @@ func TestAnImageLayersAFileOfTheCheckoutBesideItsDirectory(t *testing.T) {
 // refused before the image is built, naming the file and the generator:
 // given the repository whole, the build is given nothing of the checkout
 // there, and the file would drop out of the image. Without the copy, the
-// image is built.
+// image is built, a file written by hand beside the generated source in
+// it.
 func TestAnImageIsRefusedAFileOfTheCheckoutWhereSourceIsGenerated(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
@@ -284,17 +285,26 @@ func TestAnImageIsRefusedAFileOfTheCheckoutWhereSourceIsGenerated(t *testing.T) 
 	// source.
 	const layers = "apiVersion: jib/v1alpha1\nkind: BuildFile\nfrom:\n  image: scratch\nlayers:\n  entries:\n    - name: own\n      files:\n        - src: lib.go\n          dest: /lib/lib.go\n    - name: proto\n      files:\n        - src: ../api/buf.yaml\n          dest: /api/buf.yaml\n"
 	workspace.write("lib/jib.yaml", layers+"    - name: generated\n      files:\n        - src: gen\n          dest: /lib/gen\n")
+	// A file written by hand beside the generated source, which the
+	// image is given as the checkout holds it, and a copy of generated
+	// source, which it is not.
+	workspace.write("lib/gen/README.md", "written by hand\n")
 	workspace.write("lib/gen/hello/v1/hello.pb.go", "package hello\n")
 	const image = "//lib:gib.package"
 	refused := workspace.build(of(image))
 	spec.Expect(refused.outcome()).NotTo(Equal("SUCCESS"))
-	spec.Expect(refused.says() + refused.diagnostics()).To(SatisfyAll(ContainSubstring("lib/gen/hello/v1/hello.pb.go"), ContainSubstring("//api:buf.generate")))
+	spec.Expect(refused.says() + refused.diagnostics()).To(SatisfyAll(ContainSubstring("lib/gen/hello/v1/hello.pb.go"), ContainSubstring("//api:buf.generate/lib")))
 
-	// The control: without the copy and the layer of it, the image is
-	// built, the repository given whole all the same.
+	// The control: the same layer, without the copy, is built, the file
+	// written by hand beside the generated source in it.
 	workspace.remove("lib/gen/hello/v1/hello.pb.go")
-	workspace.write("lib/jib.yaml", layers)
-	workspace.build(of(image)).succeeded()
+	workspace.write("lib/catalog-info.yaml", workspace.file("lib/catalog-info.yaml")+`    actions:
+      inspect:
+        inputs: [":gib.package"]
+        command: [sh, -ec, 'for layer in $(tar -tf lib.tar | grep -E "\\.tar\\.gz$"); do tar -xOf lib.tar "$layer" | tar -xzO lib/gen/README.md 2>/dev/null || true; done']
+`)
+	built := workspace.build(of(image, "//lib:custom.inspect")).succeeded()
+	spec.Expect(built.printed("//lib:custom.inspect")).To(ContainSubstring("written by hand"))
 }
 
 // Images built by gib / Each image ships the binary Go built for its platform.
