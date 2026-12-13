@@ -188,3 +188,9 @@ never what is written there.
   `directory-base` refuses a directory the checkout lists files beneath, and
   one that holds only hidden or ignored files, or nothing, is taken for a
   tarball and fails on the worker, where gib finds none.
+- That an image given the repository whole, for a path of the checkout beside
+  its directory, copies every file of a layer of its own directory: such a
+  build is given nothing of the checkout where any action of the repository
+  leaves a file (its outputs, a generated region), so a file the checkout holds
+  there is left out of the layer, without a word, where an image that reads
+  nothing beside would copy it.
