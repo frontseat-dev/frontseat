@@ -66,6 +66,19 @@ func CheckPublish(what string, action *pluginv1.Action) error {
 			return fmt.Errorf("%s names %s in the value of %s: it is an argument by itself, each artifact one", what, Artifacts, name)
 		}
 	}
+	// Its own files are in a directory of their own, which its command
+	// names where it is given any, and only then: a file named nowhere
+	// would be told to no one, and the directory of none is empty.
+	names := slices.ContainsFunc(action.GetCommand().GetArguments(), func(argument string) bool { return strings.Contains(argument, Files) })
+	for _, value := range action.GetCommand().GetEnvironment() {
+		names = names || strings.Contains(value, Files)
+	}
+	switch given := len(action.GetFiles()) > 0; {
+	case given && !names:
+		return fmt.Errorf("%s publishes and is given files, and names %s nowhere: its command reads them there", what, Files)
+	case !given && names:
+		return fmt.Errorf("%s publishes and names %s, and is given no files", what, Files)
+	}
 	return nil
 }
 
@@ -80,6 +93,9 @@ type Published struct {
 	Remote string
 	// Prerelease is whether the release is a prerelease.
 	Prerelease bool
+	// Files is the directory of its own files (Action.files), beside the
+	// artifacts' and never among them.
+	Files string
 }
 
 // FillPublish is an action that publishes given a release: the action
@@ -101,7 +117,7 @@ func FillPublish(action *pluginv1.Action, version Version, of Published) *plugin
 		}
 		spread.Command.Arguments = arguments
 	}
-	out := given(spread, version, Notes, of.Notes, Remote, of.Remote, Prerelease, strconv.FormatBool(of.Prerelease))
+	out := given(spread, version, Notes, of.Notes, Remote, of.Remote, Prerelease, strconv.FormatBool(of.Prerelease), Files, of.Files)
 	at := 0
 	for _, argument := range action.GetCommand().GetArguments() {
 		if argument == Artifacts {

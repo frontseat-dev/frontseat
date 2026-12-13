@@ -2246,10 +2246,11 @@ type Action struct {
 	// one, is another action, and an observed action is kept by what of
 	// them its tool read, as by any file it is given.
 	//
-	// Only a build, a package, a check that has no fix and a shared fetch
-	// are given files; any other that is, and a check with a fix, which
-	// runs where the checkout is and not where its files are written, is
-	// refused. A file is never written where a file the action is given
+	// Only a build, a package, a check that has no fix, a shared fetch and
+	// what publishes are given files; any other that is, and a check with
+	// a fix, which runs where the checkout is and not where its files are
+	// written, is refused. What publishes is given its files in a directory
+	// of their own, {frontseat.files} (Publish), and has no home. A file is never written where a file the action is given
 	// is, or where another file of its own or one Arrange writes for it
 	// is, and none names what the host fills of a version: each is
 	// refused. Builds that plugins declare as one action (above) are given
@@ -3198,7 +3199,16 @@ func (*Package) Descriptor() ([]byte, []int) {
 //   - {frontseat.remote}: where the unit's repository was brought
 //     from, as its version control system names it;
 //   - {frontseat.prerelease}: "true" where the release is a
-//     prerelease, "false" where it is not.
+//     prerelease, "false" where it is not;
+//   - {frontseat.files}: the directory of its own files (Action.files),
+//     made for it beside the artifacts' and never among them, holding
+//     those files and nothing else, each at its path from there: where a
+//     tool reads its settings, as Maven its settings.xml. It is named
+//     where the action is given files, and only then.
+//
+// It runs in the directory of its artifacts. What it is given is removed
+// once it has run, its own files too, and what is said of it never
+// holds what one of them holds.
 //
 // It passes or fails by its exit code, and the release says which, with
 // what it printed; one that fails does not stop another. It reads
@@ -3860,7 +3870,22 @@ type WholeRepository struct {
 	// Excerpted are patterns, relative to the repository and in the
 	// pattern language host.proto says, of the files of it given as their
 	// excerpt (Excerpt) and not whole, as for InputSet.excerpted.
-	Excerpted     []string `protobuf:"bytes,1,rep,name=excerpted,proto3" json:"excerpted,omitempty"`
+	Excerpted []string `protobuf:"bytes,1,rep,name=excerpted,proto3" json:"excerpted,omitempty"`
+	// Reads are patterns, relative to the repository and in the pattern
+	// language host.proto says, of the files of it the action reads as its
+	// own source, which no pattern of its project can name: an image's
+	// layer of a directory beside the image's own ("shared/**"). Each is
+	// held as the action's own source is: a file of the checkout one
+	// selects, where another action of the repository leaves what it makes
+	// or a generated region not bound into the action covers it, is
+	// refused by name before the action runs, naming the file and that
+	// action, since the action would be given nothing there. An
+	// evaluation is held so too, its own source among it, at each place an
+	// action Analyze declared leaves and in each generated region not
+	// bound into it: it is given the checkout at a place only a Plan's
+	// action leaves, as it was before that Plan. They select nothing
+	// more: the action is given the whole repository all the same.
+	Reads         []string `protobuf:"bytes,2,rep,name=reads,proto3" json:"reads,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3898,6 +3923,13 @@ func (*WholeRepository) Descriptor() ([]byte, []int) {
 func (x *WholeRepository) GetExcerpted() []string {
 	if x != nil {
 		return x.Excerpted
+	}
+	return nil
+}
+
+func (x *WholeRepository) GetReads() []string {
+	if x != nil {
+		return x.Reads
 	}
 	return nil
 }
@@ -5942,9 +5974,10 @@ const file_frontseat_plugin_v1alpha1_plugin_proto_rawDesc = "" +
 	"\x06export\x18\x06 \x01(\v2$.frontseat.plugin.v1alpha1.ExportRefH\x00R\x06export\x12\x1f\n" +
 	"\n" +
 	"source_all\x18\a \x01(\tH\x00R\tsourceAllB\x06\n" +
-	"\x04kind\"/\n" +
+	"\x04kind\"E\n" +
 	"\x0fWholeRepository\x12\x1c\n" +
-	"\texcerpted\x18\x01 \x03(\tR\texcerpted\"\xbb\x01\n" +
+	"\texcerpted\x18\x01 \x03(\tR\texcerpted\x12\x14\n" +
+	"\x05reads\x18\x02 \x03(\tR\x05reads\"\xbb\x01\n" +
 	"\x0fDependencyInput\x12>\n" +
 	"\x03all\x18\x01 \x01(\v2*.frontseat.plugin.v1alpha1.AllRequirementsH\x00R\x03all\x12G\n" +
 	"\n" +

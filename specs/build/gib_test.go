@@ -209,7 +209,7 @@ func TestALayerThatCopiesWhatIsNotThereFailsTheImage(t *testing.T) {
 	workspace.build(of(gibPackage)).succeeded()
 }
 
-// Images built by gib / An image layers a file of the checkout beside its directory, and is built again when that file changes and not when another does.
+// Images built by gib / An image layers a file of the checkout beside its directory, and is built again when that file changes and not when another does; a copy the checkout holds where another action leaves what it makes, in its directory or beside it, is refused by name.
 func TestAnImageLayersAFileOfTheCheckoutBesideItsDirectory(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
@@ -263,6 +263,21 @@ func TestAnImageLayersAFileOfTheCheckoutBesideItsDirectory(t *testing.T) {
 	spec.Expect(refused.says() + refused.diagnostics()).To(SatisfyAll(ContainSubstring("app/static/stamp.txt"), ContainSubstring("//app:custom.stamp")))
 	// The control: without the copy, the image is built.
 	workspace.remove("app/static/stamp.txt")
+	workspace.build(of(gibPackage)).succeeded()
+
+	// So is a file of a directory beside its own that a layer copies,
+	// where another action leaves what it makes: the image says what it
+	// reads of the repository (WholeRepository.reads). The control:
+	// without the copy, the image is built of the file written by hand
+	// beside it.
+	workspace.write("shared/catalog-info.yaml", "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata:\n  name: shared\nspec:\n  type: library\n  lifecycle: production\n  owner: team\n  frontseat:\n    actions:\n      stamp:\n        outputs: [made/stamp.txt]\n        command: [sh, -c, 'mkdir -p made && date +%s > made/stamp.txt']\n")
+	workspace.write("app/jib.yaml", workspace.file("app/jib.yaml")+"    - name: made\n      files:\n        - src: ../shared/made\n          dest: /etc/app/made\n")
+	workspace.write("shared/made/kept.txt", "written by hand\n")
+	workspace.write("shared/made/stamp.txt", "a copy the checkout holds\n")
+	beside := workspace.build(of(gibPackage))
+	spec.Expect(beside.outcome()).NotTo(Equal("SUCCESS"))
+	spec.Expect(beside.says() + beside.diagnostics()).To(SatisfyAll(ContainSubstring("shared/made/stamp.txt"), ContainSubstring("//shared:custom.stamp")))
+	workspace.remove("shared/made/stamp.txt")
 	workspace.build(of(gibPackage)).succeeded()
 }
 
