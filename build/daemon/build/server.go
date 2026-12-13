@@ -38,6 +38,9 @@ type configuration struct {
 	Downloads download.Fetcher
 	// Platform is what an action asks of the workers that run it.
 	Platform map[string]string
+	// Platforms are what an action that says the platform it runs on
+	// asks of the workers that run it, by that platform's name.
+	Platforms map[string]map[string]string
 	// Given are the variables of where the daemon runs that what
 	// publishes a release may be given.
 	Given []string
@@ -119,7 +122,7 @@ func newDaemon(config configuration) (*Daemon, error) {
 	if err != nil {
 		return nil, err
 	}
-	builds.given, builds.said, builds.made = config.Given, config.Log, config.Made
+	builds.given, builds.said, builds.made, builds.platforms = config.Given, config.Log, config.Made, config.Platforms
 	if config.Files != "" {
 		// What the daemon before this one knew of the directory's files,
 		// where it ended as a daemon ends. No build has begun yet.

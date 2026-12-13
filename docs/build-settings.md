@@ -42,6 +42,13 @@ platform:
   OSFamily: linux
   ISA: x86-64
   container-image: docker://frontseat.dev/workers/v1
+# What the grid's workers of each platform an action may say it runs on
+# are: such an action asks for these in place of `platform`.
+platforms:
+  linux/arm64:
+    OSFamily: linux
+    ISA: aarch64
+    container-image: docker://frontseat.dev/workers/v1
 publish:
   # Variables of where the daemon runs that what publishes a release
   # may be given, by name.
@@ -52,6 +59,20 @@ Only `version`, `plugins` and `grid.address` must be said. Told no
 platform, the daemon asks for Linux on its machine's architecture; told
 nothing of TLS, it asks the grid in the clear, as the local stack's is
 asked.
+
+An action whose tool makes what it ships only for the machine it runs
+on, as a package manager builds a native module for its own, says the
+platform it runs on, one its project is shipped for
+(`spec.frontseat.platforms`), as `linux/amd64`. It asks the grid for the
+properties `platforms` names for that platform, in place of `platform`'s,
+with its tools installed for it, and its result is kept apart from the
+same action's on another platform. The names of the properties are
+the grid's: the settings say them, as they say `platform`'s. A build
+that would run an action of a platform `platforms` does not name is
+refused before anything runs (`PLATFORM_NOT_SERVED`), and never runs it
+on the workers of `platform` in its place. Each name under `platforms`
+is an operating system and an architecture, and says at least one
+property.
 
 The file is read strictly, by every command and when the daemon starts:
 a key that is not listed here, another version, a rewrite that is no
