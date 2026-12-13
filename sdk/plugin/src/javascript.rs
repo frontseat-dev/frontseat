@@ -1042,6 +1042,19 @@ pub fn installation(name: &str) -> Coordinate {
     }
 }
 
+/// What a package manager reads at a workspace's root to install it,
+/// named for its install: the root's manifest, its lock, its settings,
+/// the patches it applies and every workspace's manifest, and nothing of
+/// any workspace's sources. Its ecosystem, `javascript-manifests`, is the
+/// one these plugins agree on; its provider requires nothing, so what is
+/// handed it is handed nothing else.
+pub fn manifests(name: &str) -> Coordinate {
+    Coordinate {
+        ecosystem: "javascript-manifests".into(),
+        name: name.into(),
+    }
+}
+
 impl Package {
     /// What the install of this package, at `root`, is named: its name,
     /// or, for a package that says none, its directory as no package can

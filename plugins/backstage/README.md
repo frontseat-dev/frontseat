@@ -87,8 +87,8 @@ that install too, for each platform the backend's entity ships for
 
 | Action | What it does |
 |---|---|
-| `fetch/production-<os>-<arch>` | `yarn install --immutable --mode=skip-build` from the backend's directory, handed the root's `package.json`, `yarn.lock`, `.yarnrc.yml` and patches (`backstage-yarn:`) and every workspace's manifest (`backstage-manifests:`): every package the lock names, into Yarn's cache in the action's home, with nothing a dependency says run |
-| `install/production-<os>-<arch>` | `yarn workspaces focus --all --production`, offline from that cache, in `dist-app/<os>_<arch>/`, where it is handed the root's files and the sources of the backend, of what it links and of what the root depends on in production, as the repository lays them out; it leaves `node_modules` |
+| `fetch/production-<os>-<arch>` | `yarn install --immutable --mode=skip-build` from the backend's directory, handed what the Yarn install reads at the root, its `package.json`, `yarn.lock`, `.yarnrc.yml`, patches and every workspace's manifest (`javascript-manifests:`): every package the lock names, into Yarn's cache in the action's home, with nothing a dependency says run |
+| `install/production-<os>-<arch>` | `yarn workspaces focus --production <root> <backend>`, offline from that cache, in `dist-app/<os>_<arch>/`, where it is handed the same, as the repository lays it out, and nothing of a workspace's sources or of the install; it leaves `node_modules` |
 
 A development build declares neither. A build whose daemon's settings
 name no workers of a platform (`platforms`, `docs/build-settings.md`) is

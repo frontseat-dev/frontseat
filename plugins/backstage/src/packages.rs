@@ -140,14 +140,13 @@ struct Member {
 }
 
 /// The repository a package is of: its root, its name, its workspaces
-/// by name, what its root depends on in production, and the patterns of
-/// its workspaces' manifests and each manifest they match, named or not.
+/// by name, what its root depends on in production, and each manifest of
+/// its workspaces, named or not.
 struct Repo {
     root: String,
     name: String,
     members: BTreeMap<String, Member>,
     production: Vec<String>,
-    patterns: Vec<String>,
     manifests: Vec<String>,
 }
 
@@ -172,12 +171,6 @@ fn sources(name: &str) -> Coordinate {
 }
 fn built(name: &str) -> Coordinate {
     coordinate("backstage-built", name)
-}
-fn yarn_settings(name: &str) -> Coordinate {
-    coordinate("backstage-yarn", name)
-}
-fn manifests(name: &str) -> Coordinate {
-    coordinate("backstage-manifests", name)
 }
 /// The line of a manifest's text that names `name` as a key of its
 /// dependencies, from 1: where a requirement is said; the first line
@@ -343,7 +336,6 @@ fn repository_of(repo: &Repository, root: &str, package: Manifest) -> Result<Rep
         name,
         members,
         production,
-        patterns,
         manifests,
     })
 }
@@ -450,49 +442,11 @@ fn repository_project(repository: &Repo) -> Project {
             .to_vec(),
             ..Default::default()
         },
-        // What Yarn reads at the repository's root where it installs a
-        // backend for production: its manifest, its lock, its settings
-        // and the patches a patch: resolution applies.
-        InputSet {
-            name: "yarn".into(),
-            inputs: [
-                "package.json",
-                "yarn.lock",
-                ".yarnrc.yml",
-                ".yarn/patches/**",
-            ]
-            .map(Input::source)
-            .to_vec(),
-            ..Default::default()
-        },
     ];
-    // Each workspace's manifest, which is what a backend's production
-    // fetch reads of them.
-    input_sets.push(InputSet {
-        name: "manifests".into(),
-        inputs: repository
-            .patterns
-            .iter()
-            .map(String::as_str)
-            .chain(["!**/node_modules/**"])
-            .map(Input::source)
-            .collect(),
-        ..Default::default()
-    });
     let mut provides = vec![
-        Provision {
-            coordinate: Some(manifests(&repository.name)),
-            sources: "manifests".into(),
-            ..Default::default()
-        },
         Provision {
             coordinate: Some(configuration(&repository.name)),
             sources: "configuration".into(),
-            ..Default::default()
-        },
-        Provision {
-            coordinate: Some(yarn_settings(&repository.name)),
-            sources: "yarn".into(),
             ..Default::default()
         },
         Provision {
@@ -707,22 +661,26 @@ fn package_project(
 /// A backend's production install, for each platform its entity ships
 /// for, in a production build: the workspace its build packs, with its
 /// production dependencies installed as Backstage's own image recipe
-/// installs them (`yarn workspaces focus --all --production`), on a
-/// worker of that platform, so that every native module it builds is
-/// that platform's. Each is two actions on a worker of the platform:
+/// installs them, the root's and the backend's with what it links
+/// (`yarn workspaces focus --production`), on a worker of that platform,
+/// so that every native module it builds is that platform's. Each is two
+/// actions on a worker of the platform, each handed what Yarn reads at
+/// the root, the root's manifest, lock, settings and patches and every
+/// workspace's manifest (`javascript-manifests:`, the Yarn install's), and
+/// nothing of any workspace's sources or of the install:
 ///
 /// - `fetch/production-<os>-<arch>` brings every package the lock names
 ///   into Yarn's cache, as the Yarn install's fetch does, with a network
 ///   and its build step skipped (`--mode=skip-build`), so that nothing a
 ///   dependency says runs there, whatever `dependenciesMeta` lets build,
 ///   and the lock held as it is (`--immutable`): from the backend's own
-///   directory, where Yarn finds the repository's root above it, handed
-///   the root's manifest, lock and settings and every workspace's
-///   manifest, and so fetched again only where one of those changed;
-/// - `install/production-<os>-<arch>` is handed the same, placed in
-///   `dist-app/<os>_<arch>/` as the repository is laid out, and installs
-///   there offline, from that cache, each native module built from its
-///   source against the pinned Node's headers, leaving `node_modules`.
+///   directory, where Yarn finds the repository's root above it, and so
+///   fetched again only where one of those changed;
+/// - `install/production-<os>-<arch>` is handed the same in
+///   `dist-app/<os>_<arch>/`, as the repository lays it out, and installs
+///   the root and the backend there offline, from that cache, each native
+///   module built from its source against the pinned Node's headers,
+///   leaving `node_modules`.
 ///
 /// A development build declares none: what a production build makes for
 /// a release, a development build does not pay for.
@@ -738,8 +696,7 @@ fn production_installs(
     let root = project.root.clone();
     let own = package.name.clone().unwrap_or_default();
     // What is installed besides the backend: what it links, and what the
-    // root depends on in production, which `focus --all` installs too,
-    // with what they link in turn.
+    // root depends on in production, with what they link in turn.
     let linked: Vec<String> = repository
         .linked(package)
         .into_keys()
@@ -770,12 +727,7 @@ fn production_installs(
                 .map(|manifest| format!("{up}{manifest}")),
         )
         .collect();
-    let handed = |into: &str| -> Vec<Input> {
-        std::iter::once(yarn_settings(&repository.name))
-            .chain(linked.iter().map(|name| sources(name)))
-            .map(|coordinate| Input::dependency(coordinate, into))
-            .collect()
-    };
+    let manifests = frontseat_plugin::javascript::manifests(&repository.name);
     // Yarn reads its cache's folder from where it is started: the
     // fetch's from the backend's directory, the install's from its own.
     let home = |directory: &str| -> Result<String, Error> {
@@ -803,21 +755,24 @@ fn production_installs(
             )
             .tool("node")
             .tool("yarn")
-            .inputs(
-                [yarn_settings(&repository.name), manifests(&repository.name)]
-                    .map(|coordinate| Input::dependency(coordinate, "{root}")),
-            )
+            .inputs([Input::dependency(manifests.clone(), "{root}")])
             // A backend of no dependency leaves no cache.
             .output(Output::optional(format!("~/{APP_CACHE}/")))
             .fetch()
             .on(platform.as_str()),
         );
         // Offline, from that cache, with the linker that leaves
-        // node_modules, as the image runs it; the backend's own
-        // workspace is handed as the others are.
+        // node_modules, as the image runs it: the root, and the backend
+        // with the workspaces it depends on in production.
         let offline = frontseat_plugin::javascript::with_node_headers(
             frontseat_plugin::javascript::yarn(
-                &["workspaces", "focus", "--all", "--production"],
+                &[
+                    "workspaces",
+                    "focus",
+                    "--production",
+                    repository.name.as_str(),
+                    own.as_str(),
+                ],
                 &cache,
             )
             .env("YARN_ENABLE_NETWORK", "false")
@@ -827,11 +782,10 @@ fn production_installs(
         let mut action = Action::new(&install, offline)
             .tool("node")
             .tool("yarn")
-            .inputs(
-                std::iter::once(Input::output(&fetch))
-                    .chain(handed(&app))
-                    .chain([Input::dependency(sources(&own), &app)]),
-            )
+            .inputs([
+                Input::output(&fetch),
+                Input::dependency(manifests.clone(), &app),
+            ])
             .output(Output::required(format!("{app}/node_modules/")))
             .on(platform.as_str());
         // A workspace keeps what Yarn could not hoist in a node_modules of
@@ -841,11 +795,9 @@ fn production_installs(
         }
         project.actions.push(action);
     }
-    project.requires.extend([
-        requirement(yarn_settings(&repository.name), &project.manifest, 1),
-        requirement(sources(&own), &project.manifest, 1),
-        requirement(manifests(&repository.name), &project.manifest, 1),
-    ]);
+    project
+        .requires
+        .push(requirement(manifests, &project.manifest, 1));
     Ok(())
 }
 
@@ -1120,9 +1072,7 @@ mod tests {
         assert_eq!(
             provided,
             [
-                "backstage-manifests:root",
                 "backstage-configuration:root",
-                "backstage-yarn:root",
                 "backstage-types:root",
                 "backstage-sources:@hello/backend",
                 "backstage-sources:@hello/common",
@@ -1565,13 +1515,7 @@ mod tests {
                 Some("../../.frontseat/home/yarn-cache")
             );
             assert_eq!(fetch.outputs, [Output::optional("~/yarn-cache/")]);
-            assert_eq!(
-                placed(fetch),
-                [
-                    "backstage-yarn:root@{root}",
-                    "backstage-manifests:root@{root}"
-                ]
-            );
+            assert_eq!(placed(fetch), ["javascript-manifests:root@{root}"]);
             let install = named(&backend.actions, &format!("install/production-{piece}"));
             assert!(!install.is_fetch());
             assert_eq!(install.platform, platform);
@@ -1579,12 +1523,14 @@ mod tests {
             let app = format!("dist-app/{}", platform.replace('/', "_"));
             let command = install.command.as_ref().unwrap();
             assert_eq!(command.directory, app);
+            // The root, and the backend with what it depends on.
             assert!(command.arguments.ends_with(&[
                 "yarn".to_string(),
                 "workspaces".into(),
                 "focus".into(),
-                "--all".into(),
-                "--production".into()
+                "--production".into(),
+                "root".into(),
+                "backend".into()
             ]));
             for (variable, value) in [
                 ("YARN_ENABLE_NETWORK", "false"),
@@ -1600,10 +1546,7 @@ mod tests {
                 placed(install),
                 [
                     format!("output fetch/production-{piece}"),
-                    format!("backstage-yarn:root@{app}"),
-                    format!("backstage-sources:@hello/backend@{app}"),
-                    format!("backstage-sources:@hello/common@{app}"),
-                    format!("backstage-sources:backend@{app}"),
+                    format!("javascript-manifests:root@{app}"),
                 ]
             );
             assert_eq!(
@@ -1612,15 +1555,19 @@ mod tests {
             );
         }
         let required = required(&backend);
-        for coordinate in [
-            "backstage-yarn:root",
-            "backstage-manifests:root",
-            "backstage-sources:backend",
+        assert!(required
+            .iter()
+            .any(|(each, _)| each == "javascript-manifests:root"));
+        // Handed nothing of a workspace's sources, nor of the install.
+        for action in [
+            "fetch/production-linux-amd64",
+            "install/production-linux-amd64",
         ] {
-            assert!(
-                required.iter().any(|(each, _)| each == coordinate),
-                "{coordinate}"
-            );
+            assert!(!placed(named(&backend.actions, action))
+                .iter()
+                .any(
+                    |handed| handed.contains("backstage-") || handed.contains("javascript-install")
+                ));
         }
         let pieces = |project: &Project| -> Vec<String> {
             project
@@ -1636,13 +1583,12 @@ mod tests {
         assert!(pieces(&shipped(Profile::Production, &both, "plugins/hello")).is_empty());
     }
 
-    /// What Yarn holds of a repository is fetched and installed whole: a
-    /// workspace that names no package is still one whose manifest the
-    /// fetch is handed and makes writable, and a workspace the root
-    /// depends on in production, which `focus --all` installs too, is
-    /// handed to the install though the backend links none of it. The
-    /// control: a workspace the root depends on only in development is
-    /// not handed to the install.
+    /// What Yarn holds of a repository is fetched whole: a workspace that
+    /// names no package is still one whose manifest the fetch makes
+    /// writable; and a workspace the root depends on in production, which
+    /// focusing the root installs, is one the install may leave a
+    /// node_modules in, though the backend links none of it. The control:
+    /// a workspace the root depends on only in development is not.
     #[test]
     fn a_backends_production_install_holds_what_the_root_installs() {
         let root = r#"{"name":"root","private":true,"workspaces":["packages/*","plugins/*"],
@@ -1670,20 +1616,18 @@ mod tests {
             "{arguments:?}"
         );
         let install = named(&backend.actions, "install/production-linux-arm64");
-        let handed: Vec<String> = install
-            .inputs
+        let outputs: Vec<&str> = install
+            .outputs
             .iter()
-            .filter_map(|input| match input.kind.as_ref() {
-                Some(Kind::Dependency(dependency)) => match dependency.selection.as_ref() {
-                    Some(frontseat_plugin::wire::dependency_input::Selection::Coordinate(
-                        coordinate,
-                    )) => Some(coordinate.name.clone()),
-                    _ => None,
-                },
-                _ => None,
-            })
+            .map(|output| output.path.as_str())
             .collect();
-        assert!(handed.contains(&"@hello/react".to_string()), "{handed:?}");
-        assert!(!handed.contains(&"tools".to_string()), "{handed:?}");
+        assert!(
+            outputs.contains(&"dist-app/linux_arm64/plugins/hello-react/node_modules/"),
+            "{outputs:?}"
+        );
+        assert!(
+            !outputs.contains(&"dist-app/linux_arm64/packages/tools/node_modules/"),
+            "{outputs:?}"
+        );
     }
 }
