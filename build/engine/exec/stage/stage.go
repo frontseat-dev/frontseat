@@ -19,6 +19,7 @@ import (
 	"github.com/frontseat-dev/frontseat/build/engine/exec"
 	"github.com/frontseat-dev/frontseat/build/engine/exec/download"
 	"github.com/frontseat-dev/frontseat/build/engine/exec/tools"
+	"github.com/frontseat-dev/frontseat/build/engine/pattern"
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
 	"github.com/frontseat-dev/frontseat/common/confine"
@@ -190,6 +191,13 @@ func of(ctx context.Context, snapshot *source.Snapshot, excerpts plan.Excerpter,
 		if files, err = snapshot.Select(ctx, action.Repository, action.Sources); err != nil {
 			return exec.Action{}, err
 		}
+	}
+	// What its own patterns select of the checkout where another
+	// project's action leaves files, which it is given nothing of, is
+	// refused, naming both: it would drop out of what it reads without
+	// a word.
+	if err := unread(ctx, snapshot, action); err != nil {
+		return exec.Action{}, err
 	}
 	// What a group reads as committed is given as committed, generated
 	// source included: nothing generates it for the action.
@@ -822,4 +830,28 @@ func put[V any](m map[string]V, at string, value V) map[string]V {
 	}
 	m[at] = value
 	return m
+}
+
+// unread refuses an action given the whole repository whose own source
+// patterns select a file the checkout holds at a place another project's
+// action leaves (plan.Action.Shadowed), naming the file and that action.
+func unread(ctx context.Context, snapshot *source.Snapshot, action plan.Action) error {
+	for _, shadow := range action.Shadowed {
+		escaped := pattern.Escaped(shadow.Place)
+		held, err := snapshot.Within(ctx, action.Repository, ".", []string{escaped, escaped + "/**"})
+		if err != nil {
+			return err
+		}
+		root := path.Clean(action.ProjectRoot)
+		for _, file := range held {
+			within := file
+			if root != "." {
+				within = strings.TrimPrefix(file, root+"/")
+			}
+			if pattern.Select(shadow.Patterns, within) {
+				return fmt.Errorf("%s reads %s of the checkout, where %s leaves what it makes: it would be given nothing there, and the file is not read as it is; remove it from the checkout, or read what %s leaves", action.Label, file, shadow.By, shadow.By)
+			}
+		}
+	}
+	return nil
 }

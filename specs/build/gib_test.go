@@ -239,6 +239,22 @@ func TestAnImageLayersAFileOfTheCheckoutBesideItsDirectory(t *testing.T) {
 	spec.Expect(again.cameFrom(gibPackage)).To(Equal("executed"))
 	spec.Expect(again.printed(inspect)).To(ContainSubstring(changed))
 	spec.Expect(tarballDigest(again.printed(gibDigest))).NotTo(Equal(tarballDigest(first.printed(gibDigest))))
+
+	// A file of a layer of its own directory where another action leaves
+	// what it makes is refused before the image is built, naming both:
+	// given the repository whole, the build is given nothing of the
+	// checkout there, and the file would drop out of the image.
+	workspace.write("app/catalog-info.yaml", workspace.file("app/catalog-info.yaml")+`      stamp:
+        outputs: [static/stamp.txt]
+        command: [sh, -c, 'mkdir -p static && date +%s > static/stamp.txt']
+`)
+	workspace.write("app/static/stamp.txt", "a copy the checkout holds\n")
+	refused := workspace.build(of(gibPackage))
+	spec.Expect(refused.outcome()).NotTo(Equal("SUCCESS"))
+	spec.Expect(refused.says() + refused.diagnostics()).To(SatisfyAll(ContainSubstring("app/static/stamp.txt"), ContainSubstring("//app:custom.stamp")))
+	// The control: without the copy, the image is built.
+	workspace.remove("app/static/stamp.txt")
+	workspace.build(of(gibPackage)).succeeded()
 }
 
 // Images built by gib / Each image ships the binary Go built for its platform.
