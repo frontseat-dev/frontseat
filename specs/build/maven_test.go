@@ -405,7 +405,7 @@ func TestAReleaseShipsAMavenProjectsJarAndPomAtTheReleasesVersion(t *testing.T) 
 		}
 		return names
 	}
-	shipped := spec.releasable().holdsMavenProject("keycloak", "1.0.0", "").releaseWorkspace().
+	shipped := spec.releasable().holdsMavenProject("keycloak", "1.0.0", "", "").releaseWorkspace().
 		onBranch("services", "release/1.0").release(spec.releaseOf("keycloak"))
 	spec.Expect(shipped.state()).To(Equal("succeeded"), shipped.release.GetFailure())
 	spec.Expect(shipped.tagsOf("keycloak")).To(Equal([]string{"services:keycloak/v1.0.0"}))
@@ -413,7 +413,7 @@ func TestAReleaseShipsAMavenProjectsJarAndPomAtTheReleasesVersion(t *testing.T) 
 
 	// Its POM at another version than the release's: refused by name as
 	// the release's build packages it, and nothing is tagged.
-	other := spec.releasable().holdsMavenProject("keycloak", "2.0.0", "").releaseWorkspace().
+	other := spec.releasable().holdsMavenProject("keycloak", "2.0.0", "", "").releaseWorkspace().
 		onBranch("services", "release/1.0")
 	refused := other.release(spec.releaseOf("keycloak"))
 	spec.Expect(refused.state()).To(Equal("failed"))
@@ -421,21 +421,55 @@ func TestAReleaseShipsAMavenProjectsJarAndPomAtTheReleasesVersion(t *testing.T) 
 	spec.Expect(other.tagsAtHead("services")).To(BeEmpty())
 }
 
-// Maven projects / A Maven project whose POM is versioned by ${revision} is released at the release's version, its POM saying that version.
-func TestAMavenProjectVersionedByRevisionIsReleasedAtTheReleasesVersion(t *testing.T) {
+// Maven projects / A Maven project whose POM is versioned by ${revision} is built at the release's version by a release, a filtered resource of its jar saying it, and at 0.0.0-dev by every other production build.
+func TestAMavenProjectVersionedByRevisionIsBuiltAtTheReleasesVersion(t *testing.T) {
 	spec := newScenario(t)
-	revision := "  <properties><revision>0.1.0</revision></properties>\n"
-	shipped := spec.releasable().holdsMavenProject("keycloak", "${revision}", revision).releaseWorkspace().
-		onBranch("services", "release/1.0").release(spec.releaseOf("keycloak"))
+	filtered := "  <build>\n    <resources>\n      <resource>\n        <directory>src/main/resources</directory>\n        <filtering>true</filtering>\n      </resource>\n    </resources>\n  </build>\n"
+	source := spec.releasable().holdsMavenProject("keycloak", "${revision}", "    <revision>0.1.0</revision>\n", filtered)
+	source.says("services", "keycloak/src/main/resources/version.properties", "version=${project.version}\n")
+	w := source.releaseWorkspace().onBranch("services", "release/1.0")
+	said := func(jar []byte) string {
+		read, err := zip.NewReader(bytes.NewReader(jar), int64(len(jar)))
+		spec.Expect(err).NotTo(HaveOccurred())
+		file, err := read.Open("version.properties")
+		spec.Expect(err).NotTo(HaveOccurred())
+		defer file.Close()
+		content, err := io.ReadAll(file)
+		spec.Expect(err).NotTo(HaveOccurred())
+		return strings.TrimSpace(string(content))
+	}
+
+	// The control: a production build that is no release is told
+	// 0.0.0-dev, which its jar says.
+	built := w.build(production()).succeeded()
+	spec.Expect(said(built.left("//services/keycloak:maven.package", "keycloak.jar"))).To(Equal("version=0.0.0-dev"))
+
+	shipped := w.release(spec.releaseOf("keycloak"))
 	spec.Expect(shipped.state()).To(Equal("succeeded"), shipped.release.GetFailure())
 	spec.Expect(shipped.tagsOf("keycloak")).To(Equal([]string{"services:keycloak/v1.0.0"}))
+	spec.Expect(said(shipped.built().left("//services/keycloak:maven.package", "keycloak.jar"))).To(Equal("version=1.0.0"))
+}
+
+// Maven projects / A release of a Maven project its POM says is deployed, of no main artifact that can be said (one of a classifier), is refused before it tags; every other build of it builds.
+func TestAReleaseOfADeployedMavenProjectOfNoMainArtifactIsRefusedBeforeItTags(t *testing.T) {
+	spec := newScenario(t)
+	classified := mavenDeployed + "  <build>\n    <plugins>\n      <plugin>\n        <artifactId>maven-jar-plugin</artifactId>\n        <executions>\n          <execution>\n            <id>default-jar</id>\n            <configuration><classifier>runtime</classifier></configuration>\n          </execution>\n        </executions>\n      </plugin>\n    </plugins>\n  </build>\n"
+	checkout := spec.releasable().holdsMavenProject("keycloak", "1.0.0", "", classified).checkoutOn("services", "release/1.0")
+
+	// The control: a production build, its versioned actions told
+	// 0.0.0-dev, packages its POM.
+	checkout.build(production()).succeeded()
+
+	refused := checkout.release(spec.releaseOf("keycloak"))
+	spec.Expect(refused.state()).To(Equal("failed"))
+	spec.Expect(refused.built().diagnostics()).To(ContainSubstring("[mojo-io] REFUSED release-not-served"))
+	spec.Expect(checkout.tagsAtHead("")).To(BeEmpty())
 }
 
 // Maven projects / A release from a workspace of a Maven project its POM says is deployed is refused before it builds, naming what would publish it; one its POM deploys nowhere is released.
 func TestAReleaseFromAWorkspaceOfADeployedMavenProjectIsRefusedBeforeItBuilds(t *testing.T) {
 	spec := newScenario(t)
-	deployed := "  <distributionManagement>\n    <repository>\n      <id>github</id>\n      <url>https://maven.pkg.github.com/example/services</url>\n    </repository>\n  </distributionManagement>\n"
-	w := spec.releasable().holdsMavenProject("keycloak", "1.0.0", deployed).releaseWorkspace().onBranch("services", "release/1.0")
+	w := spec.releasable().holdsMavenProject("keycloak", "1.0.0", "", mavenDeployed).releaseWorkspace().onBranch("services", "release/1.0")
 	_, err := w.plan(spec.releaseOf("keycloak")).releasing()
 	spec.Expect(spec.refusedAs(err)).To(Equal("unimplemented"))
 	spec.Expect(err.Error()).To(ContainSubstring("//services/keycloak:maven.publish/maven publishes"))
@@ -447,8 +481,7 @@ func TestAReleaseFromAWorkspaceOfADeployedMavenProjectIsRefusedBeforeItBuilds(t 
 // Maven projects / A release of a Maven project that inherits from a POM project of its reactor, and is deployed, is refused before it tags, the POM project being published by nothing; every other build of it builds.
 func TestAReleaseOfADeployedMavenProjectThatInheritsAPomProjectIsRefusedBeforeItTags(t *testing.T) {
 	spec := newScenario(t)
-	deployed := "  <distributionManagement>\n    <repository>\n      <id>github</id>\n      <url>https://maven.pkg.github.com/example/services</url>\n    </repository>\n  </distributionManagement>\n"
-	source := spec.releasable().holdsMavenProject("keycloak", "1.0.0", "  <packaging>pom</packaging>\n  <modules>\n    <module>app</module>\n  </modules>\n"+deployed)
+	source := spec.releasable().holdsMavenProject("keycloak", "1.0.0", "", "  <packaging>pom</packaging>\n  <modules>\n    <module>app</module>\n  </modules>\n"+mavenDeployed)
 	source.says("services", "keycloak/app/pom.xml", "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n  <parent>\n    <groupId>com.example.services</groupId>\n    <artifactId>keycloak</artifactId>\n    <version>1.0.0</version>\n  </parent>\n  <artifactId>keycloak-app</artifactId>\n</project>\n")
 	source.says("services", "keycloak/app/src/main/java/com/example/services/Greeting.java", "package com.example.services;\n\npublic final class Greeting {\n    public static String hello() {\n        return \"hello\";\n    }\n}\n")
 	source.Remove(spec.TB, "services", "keycloak/src/main/java/com/example/services/Greeting.java")
@@ -464,3 +497,7 @@ func TestAReleaseOfADeployedMavenProjectThatInheritsAPomProjectIsRefusedBeforeIt
 	spec.Expect(refused.built().diagnostics()).To(ContainSubstring("com.example.services:keycloak"))
 	spec.Expect(checkout.tagsAtHead("")).To(BeEmpty())
 }
+
+// mavenDeployed is what a POM says in its <project> of the repository
+// its releases are deployed to: GitHub's packages, over https.
+const mavenDeployed = "  <distributionManagement>\n    <repository>\n      <id>github</id>\n      <url>https://maven.pkg.github.com/example/services</url>\n    </repository>\n  </distributionManagement>\n"
