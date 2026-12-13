@@ -830,7 +830,9 @@ func (p *planner) finish(ctx context.Context) error {
 // an image's layer of a jar or of a program) and no project of the
 // workspace provides, where it was said, before anything runs: the
 // action that reads it would be handed nothing and fail for want of the
-// file. Where a project could not be planned, what its Plan would have
+// file. It is asked where planning ends (finish) and, of a workspace with
+// no evaluation, where nothing is planned, of what Analyze said. Where a
+// project could not be planned, what its Plan would have
 // provided is not known, and nothing is refused for want of it.
 func provided(e *Evaluation) error {
 	if len(e.Unplanned) > 0 {
@@ -915,8 +917,13 @@ func Planned(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answ
 // plannedWhole is Planned, of whatever answers.
 func plannedWhole(ctx context.Context, src Source, plugins []*pluginhost.Plugin, answers asking, profile typev1.Profile, entities []record.Located, root string, grid Grid) (Evaluation, error) {
 	out, err := evaluate(ctx, src, plugins, answers, profile, entities, root)
-	if err != nil || len(out.Evaluations) == 0 {
+	if err != nil {
 		return out, err
+	}
+	if len(out.Evaluations) == 0 {
+		// Nothing is planned anew, so what Analyze said is held to what
+		// the workspace provides here, as finish holds a Plan's.
+		return out, provided(&out)
 	}
 	if grid == nil {
 		return out, errNoGrid
