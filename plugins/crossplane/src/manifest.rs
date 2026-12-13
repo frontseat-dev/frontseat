@@ -93,7 +93,7 @@ pub(crate) fn read(repo: &Repository, root: &str) -> Result<Option<Configuration
 /// and no hidden file does, and of at most 250 bytes so that the file's
 /// name is one every file system takes. Crossplane holds the name to
 /// nothing more when it builds the package.
-fn is_name(name: &str) -> bool {
+pub(crate) fn is_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 250
         && !name.starts_with(['-', '.'])
