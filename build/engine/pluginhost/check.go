@@ -1027,12 +1027,12 @@ func checkFiles(action *pluginv1.Action) (map[string]bool, error) {
 	}
 	seen := make(map[string]bool, len(files))
 	size := 0
-	for _, file := range files {
+	for i, file := range files {
 		at := path.Clean(file.GetPath())
 		// A file of its own directory, or of its home.
 		if rest, home := strings.CutPrefix(file.GetPath(), "~/"); home {
 			if action.GetPublish() != nil {
-				return nil, fmt.Errorf("%s publishes and is given %q in its home, which it has none of: its files are in its own directory, %s", named, file.GetPath(), Files)
+				return nil, fmt.Errorf("%s publishes and is given a file of its home (entry %d of its files), which it has none of: its files are in its own directory, %s", named, i+1, Files)
 			}
 			if !pattern.Local(rest) || path.Clean(rest) == "." {
 				return nil, fmt.Errorf("%s is given %q, which is not a file of its home", named, file.GetPath())
