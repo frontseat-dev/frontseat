@@ -928,3 +928,62 @@ fn an_image_requires_a_missing_layer_by_its_file_coordinate_within_the_project()
         .inputs
         .contains(&Input::dependency(coordinate, "{root}")));
 }
+
+/// A copy that says `extract` or `preserve`, which gib reads from 0.6.0
+/// on and Jib not at all, is refused where the repository pins an older
+/// gib, at the line that says it. The controls: the same build file with
+/// 0.6.0, and a copy that sets either to false with the older gib.
+#[test]
+fn a_copy_beyond_jib_requires_a_gib_that_reads_it() {
+    let (plugin, _) = plugin();
+    let run = |pin: &str, content: &str| {
+        let context = plugin
+            .context(Profile::Development)
+            .tool("gib", pin)
+            .tool("crane", "0.22.1");
+        plugin.analyze(
+            &TestHost::new(with_build_file(content).with("app/bundle.tar.gz", "held")),
+            &context,
+            &["app"],
+        )
+    };
+    for key in ["extract", "preserve"] {
+        let content = format!(
+            "apiVersion: jib/v1alpha1\nkind: BuildFile\nlayers:\n  entries:\n    - name: all\n      files:\n        - src: bundle.tar.gz\n          dest: /app\n          {key}: true\n"
+        );
+        let refused = run("0.5.0", &content).refused("unsupported-copy-version");
+        assert_eq!(refused.line, 9, "{key}");
+        run("0.6.0", &content).answered();
+        run("0.5.0", &content.replace("true", "false")).answered();
+    }
+}
+
+/// What a copy unpacks, a tarball another action leaves, is required by
+/// its file coordinate as anything a layer copies is; the control: a
+/// tarball the checkout holds is read of it.
+#[test]
+fn an_archive_copy_requires_what_another_action_leaves() {
+    let content = "apiVersion: jib/v1alpha1\nkind: BuildFile\nlayers:\n  entries:\n    - name: all\n      files:\n        - src: dist/bundle.tar.gz\n          dest: /app\n          extract: true\n";
+    let (plugin, _) = plugin();
+    let context = plugin
+        .context(Profile::Development)
+        .tool("gib", "0.6.0")
+        .tool("crane", "0.22.1");
+    let built = |files: Files| -> Project {
+        plugin
+            .analyze(&TestHost::new(files), &context, &["app"])
+            .projects()
+            .into_iter()
+            .next()
+            .expect("a project")
+    };
+    let coordinate = file("app/dist/bundle.tar.gz");
+    let left = built(with_build_file(content));
+    assert!(left.actions[0]
+        .inputs
+        .contains(&Input::dependency(coordinate.clone(), "{root}")));
+    let held = built(with_build_file(content).with("app/dist/bundle.tar.gz", "held"));
+    assert!(!held.actions[0]
+        .inputs
+        .contains(&Input::dependency(coordinate, "{root}")));
+}
