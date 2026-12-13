@@ -58,6 +58,8 @@ struct GraphProject {
     #[serde(default)]
     main_artifact: Option<MainArtifact>,
     #[serde(default)]
+    distribution_management: Option<Distribution>,
+    #[serde(default)]
     reactor_references: Vec<String>,
     #[serde(default)]
     depends_on: Vec<String>,
@@ -83,6 +85,65 @@ struct MainArtifact {
     path: Option<String>,
     #[serde(default)]
     kind: Option<String>,
+}
+
+/// Where a deploy of a project publishes, as its effective model says
+/// (mojo-io's `distributionManagement`): the repository of its releases.
+#[derive(Debug, Deserialize)]
+struct Distribution {
+    #[serde(default)]
+    repository: Option<Deployment>,
+}
+
+/// A repository a deploy publishes to, by the id a settings file's
+/// server is matched by and its address.
+#[derive(Debug, Deserialize)]
+struct Deployment {
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    url: Option<String>,
+}
+
+/// The repository of a project's releases, where it is one a publish
+/// reaches: over https, with no user or password in its address, by an
+/// id that is a word of a settings file. None where the project names
+/// none, and `Err` where it names one that is not served.
+fn deployment(project: &GraphProject) -> Result<Option<(&str, &str)>, ()> {
+    let Some(repository) = project
+        .distribution_management
+        .as_ref()
+        .and_then(|d| d.repository.as_ref())
+    else {
+        return Ok(None);
+    };
+    let (Some(id), Some(url)) = (repository.id.as_deref(), repository.url.as_deref()) else {
+        return Err(());
+    };
+    let plain_id = !id.is_empty()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
+    let host = url
+        .strip_prefix("https://")
+        .map(|rest| rest.split(['/', '?', '#']).next().unwrap_or(""));
+    let plain_url = host.is_some_and(|host| !host.is_empty() && !host.contains('@'))
+        && url.bytes().all(|b| b.is_ascii_graphic());
+    if plain_id && plain_url {
+        Ok(Some((id, url)))
+    } else {
+        Err(())
+    }
+}
+
+/// Whether a variable's name is one an environment holds and Maven's
+/// `${env.…}` reads.
+fn variable(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    bytes
+        .next()
+        .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+        && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
 #[derive(Debug, Deserialize)]
@@ -690,6 +751,84 @@ pub(crate) fn plan(
                 action.outputs.push(Output::required(&file));
             }
             main_artifact = Some((file, packager));
+        }
+    }
+
+    // What a release ships of the project, in the production profile,
+    // where its packaging leaves a file: its main artifact and its POM,
+    // and its publish, where its distributionManagement names a
+    // repository. A release of what is not served here is refused by
+    // mojo-io before anything runs (`Release.unserved`): a POM project of
+    // the reactor the project inherits from, which nothing publishes
+    // beside it, and a repository a publish does not reach.
+    if repo.profile()? == Profile::Production
+        && own.packaging != "pom"
+        && has_compile
+        && tasks.contains_key("package")
+    {
+        if let Some((file, _)) = &main_artifact {
+            let (group, artifact) = own.id.split_once(':').unwrap_or(("", own.id.as_str()));
+            let extension = file.rsplit_once('.').map_or("jar", |(_, e)| e);
+            let mut release = actions::Release {
+                artifact: format!("{artifact}.{extension}"),
+                pom: format!("{artifact}.pom"),
+                unserved: Vec::new(),
+                revision: reactor::version(repo, &manifest)?.as_deref() == Some("${revision}"),
+            };
+            let deploy = deployment(own);
+            if deploy.is_err() {
+                release.unserved.push(own.id.clone());
+            }
+            if let Ok(Some(_)) = deploy {
+                let poms: BTreeMap<String, &GraphProject> = graph
+                    .projects
+                    .iter()
+                    .map(|p| (join(&p.path, POM), p))
+                    .collect();
+                for pom in own.poms.iter().skip(1) {
+                    let path = if let Some(path) = pom.strip_prefix("{workspaceRoot}/") {
+                        path.to_owned()
+                    } else if let Some(path) = pom.strip_prefix("{projectRoot}/") {
+                        join(&own.path, path)
+                    } else {
+                        continue;
+                    };
+                    if let Some(parent) = poms.get(&path).filter(|p| p.packaging == "pom") {
+                        release.unserved.push(parent.id.clone());
+                    }
+                }
+            }
+            let stages = [TESTS, "package"];
+            let package =
+                actions::released(&task(invocations(&stages, false), &stages), root, &release);
+            actions.push(package);
+            if let Ok(Some((id, url))) = deploy {
+                let username = repo.option_str(crate::plugin::PUBLISH_USERNAME)?;
+                let password = repo.option_str(crate::plugin::PUBLISH_PASSWORD)?;
+                if let Some(wrong) = [username, password].into_iter().find(|v| !variable(v)) {
+                    let option = if wrong == username {
+                        crate::plugin::PUBLISH_USERNAME
+                    } else {
+                        crate::plugin::PUBLISH_PASSWORD
+                    };
+                    return Err(Error::invalid(
+                        "invalid-publish-variable",
+                        &manifest,
+                        format!("the option {option} names what is no variable of an environment"),
+                        "Name a variable by letters, digits and underscores, as MAVEN_USERNAME.",
+                    ));
+                }
+                actions.push(actions::publish(&actions::Deploy {
+                    group,
+                    artifact,
+                    packaging: &own.packaging,
+                    release: &release,
+                    repository: id,
+                    url,
+                    username,
+                    password,
+                }));
+            }
         }
     }
 

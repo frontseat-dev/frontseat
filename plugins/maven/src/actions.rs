@@ -10,7 +10,7 @@
 //! repository, which an offline build reads and does not write, and
 //! where Tycho finds the p2 repositories it cached (`.cache/tycho`).
 use frontseat_plugin::prelude::*;
-use frontseat_plugin::{kinds, repository::join};
+use frontseat_plugin::{kinds, placeholders, repository::join};
 
 /// The JDK every action runs Maven on, as the repository pins it in mise.
 pub(crate) const JAVA: &str = "java";
@@ -386,4 +386,123 @@ pub(crate) fn verify(task: &Task, build: &str) -> Action {
             "{}/",
             build.trim_end_matches('/')
         )))
+}
+
+/// Where a project's package leaves what a release ships of it, beneath
+/// the project: its main artifact and its POM, by the project's
+/// artifactId, the same at every version.
+pub(crate) const RELEASED: &str = ".frontseat-maven/release";
+
+/// What a project's release is: its main artifact's file name and its
+/// POM's, as its package leaves them (`RELEASED`), and the projects of
+/// the reactor that are not released with it, which a release refuses.
+pub(crate) struct Release {
+    pub(crate) artifact: String,
+    pub(crate) pom: String,
+    pub(crate) unserved: Vec<String>,
+    /// Whether its POM's version is Maven's CI-friendly `${revision}`,
+    /// which a release tells its version.
+    pub(crate) revision: bool,
+}
+
+/// A project's package: what a release ships of the project, its main
+/// artifact and its POM, as its package task leaves them over what its
+/// compile left, with the goals that run tests left out, copied and
+/// written by mojo-io to names of their own (`mojoio.release.artifact`,
+/// `mojoio.release.pom`). It is versioned: mojo-io refuses by name a
+/// project whose version is not the release's, and a release of a
+/// project that is not served (`mojoio.release.unserved`), before
+/// anything runs; a POM versioned `${revision}` is told the release's
+/// version, which its POM is then written at. Every build but a
+/// release's is given "0.0.0-dev", for which mojo-io refuses nothing.
+pub(crate) fn released(task: &Task, root: &str, release: &Release) -> Action {
+    let at = |file: &str| join(task.top, &join(root, &join(RELEASED, file)));
+    let mut properties = vec![
+        format!("-Dmojoio.release.version={}", placeholders::VERSION),
+        format!("-Dmojoio.release.artifact={}", at(&release.artifact)),
+        format!("-Dmojoio.release.pom={}", at(&release.pom)),
+    ];
+    if release.revision {
+        properties.push(format!("-Drevision={}", placeholders::VERSION));
+    }
+    if !release.unserved.is_empty() {
+        properties.push(format!(
+            "-Dmojoio.release.unserved={}",
+            release.unserved.join(",")
+        ));
+    }
+    let properties: Vec<&str> = properties.iter().map(String::as_str).collect();
+    task.told(kinds::PACKAGE, &properties)
+        .inputs([Input::output(kinds::COMPILE)])
+        .output(Output::required(join(RELEASED, &release.artifact)))
+        .output(Output::required(join(RELEASED, &release.pom)))
+        .package()
+        .versioned()
+}
+
+/// The deploy plugin a publish runs, by its version, so that what
+/// publishes is the same each time: Maven's own, which `mvn deploy`
+/// runs.
+const DEPLOY_FILE: &str = "org.apache.maven.plugins:maven-deploy-plugin:3.1.4:deploy-file";
+
+/// Where a project is published to and how: its coordinate as Maven
+/// names it, its packaging, what its package leaves (`Release`), the
+/// repository its distributionManagement names, and the variables of
+/// where the release runs that hold the repository's user and password.
+pub(crate) struct Deploy<'a> {
+    pub(crate) group: &'a str,
+    pub(crate) artifact: &'a str,
+    pub(crate) packaging: &'a str,
+    pub(crate) release: &'a Release,
+    pub(crate) repository: &'a str,
+    pub(crate) url: &'a str,
+    pub(crate) username: &'a str,
+    pub(crate) password: &'a str,
+}
+
+/// What a publish is given beside the artifacts: Maven's settings, whose
+/// one server, the repository's, reads its user and password from the
+/// environment when Maven runs (`${env.…}`), so that no credential is
+/// written anywhere.
+const SETTINGS: &str = "settings.xml";
+
+/// The publish of a project, as `mvn deploy` deploys it: Maven's deploy
+/// plugin run on the main artifact and the POM the release shipped, in
+/// the directory of the release's artifacts, at the release's version,
+/// to the repository its distributionManagement names. A prerelease is
+/// published nowhere: the deploy skips it (`maven.deploy.file.skip`).
+/// Its local repository is in the directory of its own files, which
+/// goes once it has run.
+pub(crate) fn publish(deploy: &Deploy) -> Action {
+    let settings = format!(
+        "<settings xmlns=\"http://maven.apache.org/SETTINGS/1.0.0\">\n  <servers>\n    <server>\n      <id>{}</id>\n      <username>${{env.{}}}</username>\n      <password>${{env.{}}}</password>\n    </server>\n  </servers>\n</settings>\n",
+        deploy.repository, deploy.username, deploy.password
+    );
+    let artifact = &deploy.release.artifact;
+    let extension = artifact.rsplit_once('.').map_or("jar", |(_, e)| e);
+    let command = mvn([
+        "-s".into(),
+        format!("{}/{SETTINGS}", placeholders::FILES),
+        format!("-Dmaven.repo.local={}/repository", placeholders::FILES),
+        DEPLOY_FILE.into(),
+        format!("-Dfile={artifact}"),
+        format!("-DpomFile={}", deploy.release.pom),
+        format!("-DgroupId={}", deploy.group),
+        format!("-DartifactId={}", deploy.artifact),
+        format!("-Dversion={}", placeholders::VERSION),
+        format!("-Dpackaging={}", deploy.packaging),
+        format!("-Dextension={extension}"),
+        format!("-DrepositoryId={}", deploy.repository),
+        format!("-Durl={}", deploy.url),
+        format!("-Dmaven.deploy.file.skip={}", placeholders::PRERELEASE),
+    ]);
+    Action::new(format!("{}/maven", kinds::PUBLISH), command)
+        .tool(JAVA)
+        .tool(MAVEN)
+        .file(File {
+            path: SETTINGS.into(),
+            content: settings.into_bytes(),
+            ..Default::default()
+        })
+        .publishes([deploy.username, deploy.password])
 }
