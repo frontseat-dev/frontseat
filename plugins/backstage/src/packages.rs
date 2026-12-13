@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use frontseat_plugin::diagnostics::{Finding, Located};
 use frontseat_plugin::javascript::{install_of, Manager, Workspaces};
 use frontseat_plugin::prelude::*;
-use frontseat_plugin::repository::{beneath, join};
+use frontseat_plugin::repository::{beneath, home_from, join};
 use serde::de::IgnoredAny;
 use serde::Deserialize;
 
@@ -33,11 +33,36 @@ const BUILT: &str = "dist/";
 /// What a backend's build writes, which it ships: the workspace it packed
 /// and its manifests alone (`backstage-cli package build`).
 const BUNDLES: [&str; 2] = ["dist/bundle.tar.gz", "dist/skeleton.tar.gz"];
+/// Where a backend's production install is made for each platform its
+/// entity ships for, `<os>_<arch>` beneath it: its workspace's manifests,
+/// with its production dependencies installed, as Backstage's own image
+/// recipe lays them out before it unpacks the bundle over them.
+const APPS: &str = "dist-app";
+/// What a backend's production install for a platform is made by, each a
+/// piece of its kind: `install/production-<os>-<arch>`, and the fetch of
+/// what it installs, `fetch/production-<os>-<arch>`.
+const INSTALL: &str = "install";
+/// Where the fetch of a production install keeps Yarn's cache, in its
+/// home, which the install reads in its own.
+const APP_CACHE: &str = "yarn-cache";
 /// The action that compiles the repository.
 const COMPILE_TYPES: &str = "compile/types";
-/// The actions this plugin declares, each of which is handed what it
-/// reads where its tool reads it, and so arranged with nothing written.
-pub(super) const ARRANGED: [&str; 5] = [
+/// Whether `action` is one this plugin declares, each of which is handed
+/// what it reads where its tool reads it, and so arranged with nothing
+/// written: one of its kinds, or a backend's production fetch or install
+/// for a platform.
+pub(super) fn arranged(action: &str) -> bool {
+    ARRANGED.contains(&action)
+        || [frontseat_plugin::kinds::FETCH, INSTALL]
+            .iter()
+            .any(|kind| {
+                action
+                    .strip_prefix(kind)
+                    .and_then(|piece| piece.strip_prefix("/production-"))
+                    .is_some_and(|platform| !platform.is_empty())
+            })
+}
+const ARRANGED: [&str; 5] = [
     frontseat_plugin::kinds::COMPILE,
     frontseat_plugin::kinds::PACKAGE,
     frontseat_plugin::kinds::LINT,
@@ -144,6 +169,9 @@ fn sources(name: &str) -> Coordinate {
 fn built(name: &str) -> Coordinate {
     coordinate("backstage-built", name)
 }
+fn yarn_settings(name: &str) -> Coordinate {
+    coordinate("backstage-yarn", name)
+}
 /// The line of a manifest's text that names `name` as a key of its
 /// dependencies, from 1: where a requirement is said; the first line
 /// where none does.
@@ -248,13 +276,11 @@ pub(super) fn projects(repo: &Repository, root: &str) -> Result<Vec<Project>, Er
         ));
     };
     let repository = repository_of(repo, &install.root, workspace)?;
-    Ok(vec![package_project(
-        root,
-        &repository,
-        &package,
-        &role,
-        &text,
-    )])
+    let mut project = package_project(root, &repository, &package, &role, &text);
+    if role == "backend" && repo.profile()? == Profile::Production {
+        production_installs(repo, &repository, &package, &mut project)?;
+    }
+    Ok(vec![project])
 }
 
 /// The repository whose root is `root`, read with each of its workspaces.
@@ -370,6 +396,7 @@ fn repository_project(repository: &Repo) -> Project {
                 "**",
                 "!**/node_modules/**",
                 "!**/dist/**",
+                &format!("!**/{APPS}/**"),
                 "!dist-types/**",
                 "!.yarn/**",
             ]
@@ -396,11 +423,26 @@ fn repository_project(repository: &Repo) -> Project {
             .to_vec(),
             ..Default::default()
         },
+        // What Yarn reads of the repository beyond its manifest and lock
+        // where it installs a backend for production: its settings, and
+        // the patches a patch: resolution applies.
+        InputSet {
+            name: "yarn".into(),
+            inputs: [".yarnrc.yml", ".yarn/patches/**"]
+                .map(Input::source)
+                .to_vec(),
+            ..Default::default()
+        },
     ];
     let mut provides = vec![
         Provision {
             coordinate: Some(configuration(&repository.name)),
             sources: "configuration".into(),
+            ..Default::default()
+        },
+        Provision {
+            coordinate: Some(yarn_settings(&repository.name)),
+            sources: "yarn".into(),
             ..Default::default()
         },
         Provision {
@@ -420,6 +462,7 @@ fn repository_project(repository: &Repo) -> Project {
                 format!("{}/**", member.directory),
                 format!("!{}/node_modules/**", member.directory),
                 format!("!{}/dist/**", member.directory),
+                format!("!{}/{APPS}/**", member.directory),
             ]
             .map(Input::source)
             .to_vec(),
@@ -588,7 +631,7 @@ fn package_project(
         manifest,
         input_sets: vec![InputSet {
             name: "package".into(),
-            inputs: ["**", "!node_modules/**", "!dist/**"]
+            inputs: ["**", "!node_modules/**", "!dist/**", "!dist-app/**"]
                 .map(Input::source)
                 .to_vec(),
             accepts_generated: true,
@@ -609,6 +652,156 @@ fn package_project(
         actions: vec![compile, lint, test],
         ..Default::default()
     }
+}
+
+/// A backend's production install, for each platform its entity ships
+/// for, in a production build: the workspace its build packs, its
+/// manifests alone, with its production dependencies installed as
+/// Backstage's own image recipe installs them (`yarn workspaces focus
+/// --all --production`), on a worker of that platform, so that every
+/// native module it builds is that platform's. Each is two actions on a
+/// worker of the platform:
+///
+/// - `fetch/production-<os>-<arch>` brings what those dependencies are
+///   into Yarn's cache, with a network, running nothing a dependency
+///   says (`enableScripts` false): from the backend's own directory,
+///   where Yarn finds the repository's root above it, handed the root's
+///   manifest, lock and settings and the manifest of each workspace the
+///   backend links;
+/// - `install/production-<os>-<arch>` is told those manifests, laid out
+///   in `dist-app/<os>_<arch>/` as the skeleton of its build lays them
+///   out, and installs there offline, from that cache, each native module
+///   built from its source against the pinned Node's headers, leaving
+///   `node_modules`.
+///
+/// A development build declares none: what a production build makes for
+/// a release, a development build does not pay for.
+fn production_installs(
+    repo: &Repository,
+    repository: &Repo,
+    package: &Manifest,
+    project: &mut Project,
+) -> Result<(), Error> {
+    if repo.platforms().is_empty() {
+        return Ok(());
+    }
+    let root = project.root.clone();
+    // The skeleton: the root's manifest, lock and settings, the patches its
+    // resolutions apply, and the manifest of the backend and of each
+    // workspace it links, each where it is beneath the repository's root.
+    let mut skeleton: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut at_root = vec![
+        "package.json".to_string(),
+        "yarn.lock".to_string(),
+        ".yarnrc.yml".to_string(),
+    ];
+    at_root.extend(
+        repo.glob(&repository.root, &[".yarn/patches/**"])?
+            .iter()
+            .filter_map(|path| beneath(&repository.root, path).map(String::from)),
+    );
+    let mut workspaces: Vec<String> = repository
+        .linked(package)
+        .keys()
+        .filter_map(|name| repository.members.get(name))
+        .map(|member| member.directory.clone())
+        .collect();
+    if let Some(own) = beneath(&repository.root, &root) {
+        workspaces.push(own.to_string());
+    }
+    workspaces.sort();
+    workspaces.dedup();
+    for file in at_root.into_iter().chain(
+        workspaces
+            .iter()
+            .map(|workspace| join(workspace, "package.json")),
+    ) {
+        if let Some(content) = repo.read(&join(&repository.root, &file))? {
+            skeleton.push((file, content));
+        }
+    }
+    let placed = |coordinate: Coordinate| Input::dependency(coordinate, "{root}");
+    let handed: Vec<Input> = [
+        Input::set("package"),
+        placed(configuration(&repository.name)),
+        placed(yarn_settings(&repository.name)),
+    ]
+    .into_iter()
+    .chain(
+        repository
+            .linked(package)
+            .keys()
+            .map(|name| placed(sources(name))),
+    )
+    .collect();
+    // Yarn reads its cache's folder from where it is started: the
+    // fetch's from the backend's directory, the install's from its own.
+    let home = |directory: &str| -> Result<String, Error> {
+        Ok(format!("{}/{APP_CACHE}", home_from(directory)?))
+    };
+    for platform in repo.platforms() {
+        let Some((os, arch)) = platform.split_once('/') else {
+            continue;
+        };
+        let app = format!("{APPS}/{os}_{arch}");
+        let fetch = format!("{}/production-{os}-{arch}", frontseat_plugin::kinds::FETCH);
+        let install = format!("{INSTALL}/production-{os}-{arch}");
+        let fetched = home(&root)?;
+        let cache = home(&join(&root, &app))?;
+        // What the backend's production dependencies are, each checked
+        // against the lock, and nothing of a dependency's own run.
+        project.actions.push(
+            Action::new(
+                &fetch,
+                frontseat_plugin::javascript::yarn(
+                    &["workspaces", "focus", "--all", "--production"],
+                    &fetched,
+                )
+                .env("YARN_ENABLE_SCRIPTS", "false"),
+            )
+            .tool("node")
+            .tool("yarn")
+            .inputs(handed.clone())
+            // A backend of no production dependency leaves no cache.
+            .output(Output::optional(format!("~/{APP_CACHE}/")))
+            .fetch()
+            .on(platform.as_str()),
+        );
+        // Offline, from that cache, into the skeleton it is told, with
+        // the linker that leaves node_modules, as the image runs it.
+        let offline = frontseat_plugin::javascript::with_node_headers(
+            frontseat_plugin::javascript::yarn(
+                &["workspaces", "focus", "--all", "--production"],
+                &cache,
+            )
+            .env("YARN_ENABLE_NETWORK", "false")
+            .env("YARN_NODE_LINKER", "node-modules")
+            .directory(&app),
+        );
+        let mut action = Action::new(&install, offline)
+            .tool("node")
+            .tool("yarn")
+            .inputs([Input::output(&fetch)])
+            .files(skeleton.iter().map(|(path, content)| File {
+                path: join(&app, path),
+                content: content.clone(),
+                ..Default::default()
+            }))
+            .output(Output::required(format!("{app}/node_modules/")))
+            .on(platform.as_str());
+        // A workspace keeps what Yarn could not hoist in a node_modules of
+        // its own.
+        for workspace in &workspaces {
+            action = action.output(Output::optional(format!("{app}/{workspace}/node_modules/")));
+        }
+        project.actions.push(action);
+    }
+    project.requires.push(requirement(
+        yarn_settings(&repository.name),
+        &project.manifest,
+        1,
+    ));
+    Ok(())
 }
 
 /// What a package's lint found, each finding as ESLint's `unix` format
@@ -883,6 +1076,7 @@ mod tests {
             provided,
             [
                 "backstage-configuration:root",
+                "backstage-yarn:root",
                 "backstage-types:root",
                 "backstage-sources:@hello/backend",
                 "backstage-sources:@hello/common",
@@ -1245,5 +1439,138 @@ mod tests {
         let compile = named(&library.actions, "compile");
         assert!(!compile.is_package());
         assert_eq!(compile.outputs[0].path, "dist/");
+    }
+
+    /// A production build of a backend installs its production
+    /// dependencies for each platform its entity ships for, on a worker of
+    /// that platform: a fetch with a network, which runs nothing a
+    /// dependency says, and an install told the skeleton, offline from
+    /// what that fetch kept, leaving `node_modules`. The controls: a
+    /// development build declares none, nor does a backend shipped for no
+    /// platform, nor a library.
+    #[test]
+    fn a_backends_production_install_is_made_on_each_platform_it_ships_for() {
+        let plugin = TestPlugin::new(crate::served());
+        let host = TestHost::new(repository());
+        let shipped = |profile: Profile, platforms: &[&str], root: &str| -> Project {
+            let context = platforms
+                .iter()
+                .fold(plugin.context(profile), |context, platform| {
+                    context.platform(platform)
+                });
+            plugin
+                .analyze(&host, &context, &[root])
+                .projects()
+                .into_iter()
+                .next()
+                .expect("a project")
+        };
+        let both = ["linux/amd64", "linux/arm64"];
+        let backend = shipped(Profile::Production, &both, "packages/backend");
+        for (platform, piece) in [
+            ("linux/amd64", "linux-amd64"),
+            ("linux/arm64", "linux-arm64"),
+        ] {
+            let fetch = named(&backend.actions, &format!("fetch/production-{piece}"));
+            assert!(fetch.is_fetch());
+            assert_eq!(fetch.platform, platform);
+            let command = fetch.command.as_ref().unwrap();
+            assert_eq!(
+                command.arguments,
+                ["yarn", "workspaces", "focus", "--all", "--production"]
+            );
+            assert_eq!(
+                command
+                    .environment
+                    .get("YARN_ENABLE_SCRIPTS")
+                    .map(String::as_str),
+                Some("false")
+            );
+            assert_eq!(
+                command
+                    .environment
+                    .get("YARN_CACHE_FOLDER")
+                    .map(String::as_str),
+                Some("../../.frontseat/home/yarn-cache")
+            );
+            assert_eq!(fetch.outputs, [Output::optional("~/yarn-cache/")]);
+            assert_eq!(
+                handed(&backend, &format!("fetch/production-{piece}")),
+                [
+                    "set package",
+                    "backstage-configuration:root",
+                    "backstage-yarn:root",
+                    "backstage-sources:@hello/backend",
+                    "backstage-sources:@hello/common"
+                ]
+            );
+            let name = format!("install/production-{piece}");
+            let install = named(&backend.actions, &name);
+            assert!(!install.is_fetch());
+            assert_eq!(install.platform, platform);
+            let app = format!("dist-app/{}", platform.replace('/', "_"));
+            let command = install.command.as_ref().unwrap();
+            assert_eq!(command.directory, app);
+            assert!(command.arguments.ends_with(&[
+                "yarn".to_string(),
+                "workspaces".into(),
+                "focus".into(),
+                "--all".into(),
+                "--production".into()
+            ]));
+            for (variable, value) in [
+                ("YARN_ENABLE_NETWORK", "false"),
+                ("YARN_NODE_LINKER", "node-modules"),
+                (
+                    "YARN_CACHE_FOLDER",
+                    "../../../../.frontseat/home/yarn-cache",
+                ),
+            ] {
+                assert_eq!(
+                    command.environment.get(variable).map(String::as_str),
+                    Some(value),
+                    "{variable}"
+                );
+            }
+            let told: Vec<&str> = install
+                .files
+                .iter()
+                .map(|file| file.path.as_str())
+                .collect();
+            assert_eq!(
+                told,
+                [
+                    format!("{app}/package.json"),
+                    format!("{app}/yarn.lock"),
+                    format!("{app}/.yarnrc.yml"),
+                    format!("{app}/packages/backend/package.json"),
+                    format!("{app}/plugins/hello/package.json"),
+                    format!("{app}/plugins/hello-backend/package.json"),
+                ]
+            );
+            assert_eq!(
+                install.inputs,
+                [Input::output(format!("fetch/production-{piece}"))]
+            );
+            assert_eq!(
+                install.outputs[0],
+                Output::required(format!("{app}/node_modules/"))
+            );
+        }
+        assert!(required(&backend)
+            .iter()
+            .any(|(coordinate, _)| coordinate == "backstage-yarn:root"));
+        let pieces = |project: &Project| -> Vec<String> {
+            project
+                .actions
+                .iter()
+                .filter(|action| action.name.contains("/production-"))
+                .map(|action| action.name.clone())
+                .collect()
+        };
+        assert_eq!(pieces(&backend).len(), 4);
+        assert!(pieces(&shipped(Profile::Development, &both, "packages/backend")).is_empty());
+        assert!(pieces(&shipped(Profile::Production, &[], "packages/backend")).is_empty());
+        assert!(pieces(&shipped(Profile::Production, &both, "plugins/hello")).is_empty());
     }
 }
