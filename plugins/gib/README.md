@@ -185,6 +185,14 @@ never what is written there.
 
 ## Not held
 
+- That a file of a directory beside the image's own that a layer copies
+  (`src: ../shared`) is in the image where another action leaves files there
+  or generates source there: the build is given the repository whole, which
+  leaves those places out, and no source pattern can name a path beside the
+  directory, so the host does not refuse it as it refuses such a file of the
+  image's own directory. Until the whole repository carries the patterns an
+  action reads from the repository's root, such a file drops out of the image
+  without a word.
 - That the registries the local stack's egress slots reach still serve from
   the hosts it lists: a registry may move its storage, and only Docker Hub is
   pulled from by a spec. The others' hosts are held to the list alone
