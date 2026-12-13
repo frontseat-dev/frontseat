@@ -63,13 +63,15 @@ type Action struct {
 	Artifacts []ArtifactInput
 	// GeneratedSources excludes authoritative generated paths from the snapshot.
 	GeneratedSources []GeneratedSource
-	// Shadowed are the places an action given the whole repository is
-	// given nothing of the checkout at, because another project's action
-	// leaves them or another action generates source there, that its own
-	// source patterns select: a file the
-	// checkout holds there would be left out of what it reads without a
-	// word, and is refused before it runs (stage).
-	Shadowed []Shadow
+	// Unexcluded are the source groups of an action given the whole
+	// repository as it declared them, before the places it is given
+	// nothing of the checkout at are left out; Shadowed those places
+	// that another action leaves, which they may select. What they select
+	// that it is not given is refused before it runs (stage), naming
+	// what leaves it or generates it there: it would drop out of what it
+	// reads without a word.
+	Unexcluded []pattern.Group
+	Shadowed   []Shadow
 	// WorkspaceFiles are files above the project, relative to its
 	// repository, that its tool reads for the whole workspace: staged
 	// where they are, and inputs of the action.
@@ -279,13 +281,9 @@ func Opened(actions []Action) map[string][]string {
 	return out
 }
 
-// Shadow is a place, relative to the repository, that another project's
-// action leaves, or a generated region another action is the authority of
-// (Generated), either by By, and what of it the reading action's own
-// source patterns select, written from its project's root.
+// Shadow is a place, relative to the repository, that another action
+// leaves (By).
 type Shadow struct {
-	Place     string
-	By        model.Label
-	Patterns  []string
-	Generated bool
+	Place string
+	By    model.Label
 }

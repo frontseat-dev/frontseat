@@ -91,10 +91,11 @@ that the checkout holds (`../shared/config.yaml`) is read of the repository,
 which the build is then given whole, as gib reads it in the checkout: the
 build is kept by what gib touched of it, so a change to another file of the
 repository builds nothing again. Such a build is given nothing of the checkout
-where another project's action leaves what it makes, nor where another
-Component generates source: a file the checkout holds there that a layer of its own directory copies is refused before the image is
-built, naming the file and that action or generator, and never left out of
-the image. One that nothing leaves is not
+where another action leaves what it makes, nor of generated source not
+handed to it: a file the checkout holds there that a layer of its own
+directory copies is refused before the image is built, naming the file and
+that action or generator, and never left out of the image. One that nothing
+leaves is not
 there when gib runs, and the build fails as gib fails it. A path written
 through `..` back into the directory (`../app/static` in `app`) is read as
 the directory's own.
