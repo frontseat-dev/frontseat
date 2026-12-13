@@ -381,8 +381,14 @@ func (spec *scenario) misspeltOptionBuild() *Build {
 func (s *Source) emptyWorkspace() *Workspace {
 	s.scenario.Helper()
 	directory := s.scenario.TB.TempDir()
-	// A source a repository of which lists the Maven plugin is built by
-	// a daemon that loads it, its downloads from this spec's origin.
+	return &Workspace{scenario: s.scenario, source: s, directory: directory, at: buildtest.StartWith(s.scenario.TB, directory, s.daemonOptions())}
+}
+
+// daemonOptions are what a daemon of the source is given beside the
+// grid: where a repository of it lists the Maven plugin, that plugin,
+// its downloads from this spec's origin.
+func (s *Source) daemonOptions() buildtest.Options {
+	s.scenario.Helper()
 	var options buildtest.Options
 	for _, plugins := range s.plugins {
 		if _, listed := plugins["maven"]; listed {
@@ -395,7 +401,20 @@ func (s *Source) emptyWorkspace() *Workspace {
 			options.Rewrites = s.scenario.rewrites
 		}
 	}
-	return &Workspace{scenario: s.scenario, source: s, directory: directory, at: buildtest.StartWith(s.scenario.TB, directory, options)}
+	return options
+}
+
+// checkoutOn is a checkout of one of the source's repositories on a
+// branch the forge's repository is given where it stands, as a job
+// checks out what it releases, built by a daemon given it: its tags are
+// pushed to the forge. Its repository is of no name ("").
+func (s *Source) checkoutOn(repository, branch string) *Workspace {
+	s.scenario.Helper()
+	s.scenario.git(filepath.Join(s.Dir, repository), "branch", branch)
+	directory := filepath.Join(s.scenario.TB.TempDir(), "checkout")
+	s.scenario.git(filepath.Dir(directory), "clone", "--quiet", "--branch", branch, s.Repository(repository), directory)
+	options := s.daemonOptions()
+	return &Workspace{scenario: s.scenario, source: s, directory: directory, at: buildtest.MountedWith(s.scenario.TB, directory, options)}
 }
 
 // holdsMavenProject has the source's services hold a Maven project, the
