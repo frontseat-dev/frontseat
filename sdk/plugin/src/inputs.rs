@@ -88,6 +88,28 @@ impl Input {
         Self {
             kind: Some(wire::input::Kind::Repository(WholeRepository {
                 excerpted: excerpted.into_iter().map(Into::into).collect(),
+                ..Default::default()
+            })),
+        }
+    }
+
+    /// Select the whole of the repository, as [`Input::whole_repository`]
+    /// does, saying which files of it the action reads as its own
+    /// source where no pattern of its project can name them: `reads`,
+    /// patterns relative to the repository ("shared/**"). A file of the
+    /// checkout one selects, where another action leaves what it makes
+    /// or a generated region not bound into the action covers it, is
+    /// refused by name before the action runs, as one its own source
+    /// selects there is. They select nothing more.
+    pub fn whole_repository_reading<I, S>(reads: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        Self {
+            kind: Some(wire::input::Kind::Repository(WholeRepository {
+                reads: reads.into_iter().map(Into::into).collect(),
+                ..Default::default()
             })),
         }
     }

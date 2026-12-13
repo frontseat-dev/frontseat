@@ -165,11 +165,17 @@ func (r Runner) Run(ctx context.Context, snapshot *source.Snapshot, action plan.
 		files = append(files, filepath.Join(given, Checksums))
 		slices.Sort(files)
 	}
+	// Its own files, in a directory of their own beside the artifacts'
+	// and never among them, which goes with everything else of the run.
+	told, err := own(work, action)
+	if err != nil {
+		return fmt.Errorf("%s: %w", what, err)
+	}
 	notes := filepath.Join(work, "notes.md")
 	if err := os.WriteFile(notes, []byte(of.Notes), 0o644); err != nil {
 		return err
 	}
-	filled := pluginhost.FillPublish(action.Declared, of.Version, pluginhost.Published{Artifacts: files, Notes: notes, Remote: of.Remote, Prerelease: of.Prerelease})
+	filled := pluginhost.FillPublish(action.Declared, of.Version, pluginhost.Published{Artifacts: files, Notes: notes, Remote: of.Remote, Prerelease: of.Prerelease, Files: told})
 	command := filled.GetCommand()
 	asked := here.Asked{
 		What: what, Label: action.Label.String(), Repository: snapshot.Paths[action.Repository], Tools: action.Declared.GetTools(),
@@ -232,5 +238,44 @@ func (r Runner) Run(ctx context.Context, snapshot *source.Snapshot, action plan.
 	if ctx.Err() == context.DeadlineExceeded {
 		failed = fmt.Errorf("it took longer than %s and was ended", Within)
 	}
-	return fmt.Errorf("%s: %w\n%s%s", what, failed, cut, strings.TrimSpace(without(strings.ToValidUTF8(string(end[:n]), ""), secrets)))
+	// What its own files hold is never said of it, as a tool that prints
+	// its settings would: each is left out whole.
+	shown := without(strings.ToValidUTF8(string(end[:n]), ""), secrets)
+	for _, file := range action.Declared.GetFiles() {
+		if content := strings.TrimSpace(string(file.GetContent())); content != "" {
+			shown = strings.ReplaceAll(shown, content, "…")
+		}
+	}
+	return fmt.Errorf("%s: %w\n%s%s", what, failed, cut, strings.TrimSpace(shown))
+}
+
+// own writes the files an action that publishes is given (Action.files)
+// into a directory of their own in work, beside the artifacts', and
+// answers it: empty, where it is given none, which its command then
+// names nowhere (CheckPublish). A file is named as the contract holds it
+// (checkFiles), and is held to the directory all the same; what it holds
+// is never said.
+func own(work string, action plan.Action) (string, error) {
+	dir := filepath.Join(work, "files")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		return "", err
+	}
+	for _, file := range action.Declared.GetFiles() {
+		name := filepath.FromSlash(file.GetPath())
+		if !filepath.IsLocal(name) {
+			return "", fmt.Errorf("its file %q is no file of its own directory", file.GetPath())
+		}
+		at := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(at), 0o700); err != nil {
+			return "", err
+		}
+		mode := os.FileMode(0o600)
+		if file.GetExecutable() {
+			mode = 0o700
+		}
+		if err := os.WriteFile(at, file.GetContent(), mode); err != nil {
+			return "", fmt.Errorf("its file %s could not be written: %w", file.GetPath(), err)
+		}
+	}
+	return dir, nil
 }
