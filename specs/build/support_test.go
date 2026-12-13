@@ -381,7 +381,41 @@ func (spec *scenario) misspeltOptionBuild() *Build {
 func (s *Source) emptyWorkspace() *Workspace {
 	s.scenario.Helper()
 	directory := s.scenario.TB.TempDir()
-	return &Workspace{scenario: s.scenario, source: s, directory: directory, at: buildtest.Start(s.scenario.TB, directory)}
+	// A source a repository of which lists the Maven plugin is built by
+	// a daemon that loads it, its downloads from this spec's origin.
+	var options buildtest.Options
+	for _, plugins := range s.plugins {
+		if _, listed := plugins["maven"]; listed {
+			module, err := testmodule.Plugin("maven")
+			s.scenario.Expect(err).NotTo(HaveOccurred())
+			options.Plugins = [][]byte{module}
+			if s.scenario.rewrites == nil {
+				s.scenario.rewrites = testorigin.Releases(s.scenario.TB).Rewrites()
+			}
+			options.Rewrites = s.scenario.rewrites
+		}
+	}
+	return &Workspace{scenario: s.scenario, source: s, directory: directory, at: buildtest.StartWith(s.scenario.TB, directory, options)}
+}
+
+// holdsMavenProject has the source's services hold a Maven project, the
+// Component of its name, at its directory of that name: a jar of one
+// class at the version given, with what its POM says besides in its
+// <project> (extra); services lists the Maven plugin and pins its JDK
+// and its Maven.
+func (s *Source) holdsMavenProject(name, version, extra string) *Source {
+	s.scenario.Helper()
+	pinned := s.scenario.TB.TempDir()
+	testpins.Maven(s.scenario.TB, pinned)
+	for _, file := range []string{"mise.toml", "mise.lock"} {
+		content, err := os.ReadFile(filepath.Join(pinned, file))
+		s.scenario.Expect(err).NotTo(HaveOccurred())
+		s.says("services", file, string(content))
+	}
+	s.says("services", name+"/pom.xml", "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n  <groupId>com.example.services</groupId>\n  <artifactId>"+name+"</artifactId>\n  <version>"+version+"</version>\n  <properties>\n    <maven.compiler.release>21</maven.compiler.release>\n    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>\n    <project.build.outputTimestamp>1980-01-01T00:00:02Z</project.build.outputTimestamp>\n  </properties>\n"+extra+"</project>\n")
+	s.says("services", name+"/src/main/java/com/example/services/Greeting.java", "package com.example.services;\n\npublic final class Greeting {\n    public static String hello() {\n        return \"hello\";\n    }\n}\n")
+	s.says("services", name+"/catalog-info.yaml", "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata:\n  name: "+name+"\nspec:\n  type: library\n  lifecycle: production\n  owner: team\n")
+	return s.lists("services", "maven")
 }
 
 func (spec *scenario) emptyWorkspace() *Workspace {

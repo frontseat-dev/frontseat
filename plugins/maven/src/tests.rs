@@ -1768,14 +1768,22 @@ fn a_repository_a_publish_does_not_reach_is_refused_in_a_release() {
             "{url}"
         );
     }
-    let refused = produced(
-        repository(),
-        "services/app",
-        deploying(PACKAGES, true),
-        |c| c.option("publish-password", "$(id)"),
-    )
-    .refused("invalid-publish-variable");
-    assert!(!refused.message.contains("$(id)"), "{}", refused.message);
+    for (option, value) in [
+        ("publish-password", "$(id)"),
+        ("publish-username", "maven_user"),
+        ("publish-password", "PATH"),
+        ("publish-password", "FRONTSEAT_TOKEN"),
+        ("publish-password", "MAVEN_USERNAME"),
+    ] {
+        let refused = produced(
+            repository(),
+            "services/app",
+            deploying(PACKAGES, true),
+            |c| c.option(option, value),
+        )
+        .refused("invalid-publish-variable");
+        assert!(!refused.message.contains(value), "{}", refused.message);
+    }
 }
 
 /// A POM versioned by Maven's CI-friendly `${revision}` is told the

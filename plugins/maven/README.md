@@ -183,7 +183,7 @@ What the plugin keeps beneath a project is in `.frontseat-maven/` and
 
 | Option | Kind | Default | Set by | What it does |
 |---|---|---|---|---|
-| `publish-username` | string | `MAVEN_USERNAME` | the repository or an entity | The variable of where a release runs that holds the user of the repository a project's distributionManagement deploys to (`publish/maven`). What is no variable's name is refused (`invalid-publish-variable`). |
+| `publish-username` | string | `MAVEN_USERNAME` | the repository or an entity | The variable of where a release runs that holds the user of the repository a project's distributionManagement deploys to (`publish/maven`). What no publish may be given is refused (`invalid-publish-variable`). |
 | `publish-password` | string | `MAVEN_PASSWORD` | the repository or an entity | The variable that holds that repository's password or token, as above. |
 
 ```yaml
@@ -223,7 +223,9 @@ None: nothing a catalog file says reaches the plugin.
   it compiles the tests, so no fetch brings them. JUnit named as a test
   dependency of the POM, Tycho's Maven layout, is fetched.
 - `invalid-publish-variable`: `publish-username` or `publish-password`
-  names what is no variable of an environment.
+  names no variable a publish may be given (upper-case letters, digits
+  and underscores, and none the host sets or keeps: `PATH`, `HOME`,
+  `TMPDIR`, `MISE_…`, `FRONTSEAT_…`), or both name one.
 - `unreadable-evaluation`: what the evaluation left is not mojo-io's
   graph by stage, or names a project by no `groupId:artifactId`, or a
   mojo by no invocation (`groupId:artifactId:version:goal@id`), which
