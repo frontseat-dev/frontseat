@@ -1750,8 +1750,10 @@ fn a_repository_a_publish_does_not_reach_is_refused_in_a_release() {
         "https://repo.example.com/maven two",
         "https://repo.example.com:bad/maven",
         "https://repo.example.com:70000/maven",
-        "https://repo.example.com:/maven",
-        "https://[::1]/maven",
+        "https://[::1/maven",
+        "https://[repo]/maven",
+        "https://repo.example.com/maven%zz",
+        "https://repo.example.com/maven|repo",
         "https://-repo.example.com/maven",
         "https://repo..example.com/maven",
     ] {
@@ -1774,15 +1776,23 @@ fn a_repository_a_publish_does_not_reach_is_refused_in_a_release() {
             "{url}"
         );
     }
-    // The control: a host by its name, with a port.
-    let planned = produced(
-        repository(),
-        "services/app",
-        deploying("https://repo.example.com:8443/maven", true),
-        |c| c,
-    )
-    .answered();
-    assert!(planned.actions.iter().any(|a| a.name == "publish/maven"));
+    // The control: hosts and ports as a URI writes them.
+    for url in [
+        "https://repo.example.com:8443/maven",
+        "https://[2001:db8::1]/maven",
+        "https://[2001:db8::1]:8443/maven",
+        "https://repo.example./maven",
+        "https://repo.example.com:000443/maven",
+        "https://repo.example.com:/maven",
+        "https://repo.example.com/maven%20repo?x=1",
+    ] {
+        let planned =
+            produced(repository(), "services/app", deploying(url, true), |c| c).answered();
+        assert!(
+            planned.actions.iter().any(|a| a.name == "publish/maven"),
+            "{url}"
+        );
+    }
     for (option, value) in [
         ("publish-password", "$(id)"),
         ("publish-username", "maven_user"),
@@ -1845,6 +1855,35 @@ fn a_pom_versioned_by_revision_is_told_the_releases_version() {
             action.name
         );
     }
+}
+
+/// A POM project its POM says is deployed is packaged by its POM alone,
+/// by its validate phase, and is not served: a release of it is refused
+/// by mojo-io. The control: one deployed nowhere has no package.
+#[test]
+fn a_deployed_pom_project_is_refused_in_a_release() {
+    let parent = |deployed: bool| {
+        graph(|graph| {
+            if deployed {
+                project(graph, "")["distributionManagement"] = serde_json::json!({"repository": {"id": "github", "url": PACKAGES}, "snapshotRepository": null});
+            }
+        })
+    };
+    let planned = produced(repository(), "services", parent(true), |c| c).answered();
+    let package = named(&planned.actions, "package");
+    assert!(package.versioned && package.is_package());
+    let said = arguments(package);
+    assert!(said.contains(&"-Dmojoio.release.unserved=com.example.frontseat:parent"));
+    assert!(said.contains(&"validate"));
+    let left: Vec<&str> = package.outputs.iter().map(|o| o.path.as_str()).collect();
+    assert_eq!(left, [".frontseat-maven/release/parent.pom"]);
+    assert!(!planned
+        .actions
+        .iter()
+        .any(|a| a.name.starts_with("publish")));
+
+    let control = produced(repository(), "services", parent(false), |c| c).answered();
+    assert!(!control.actions.iter().any(|a| a.name == "package"));
 }
 
 /// A project its POM says is deployed, of no main artifact mojo-io can
