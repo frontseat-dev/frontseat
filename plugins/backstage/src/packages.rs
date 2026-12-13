@@ -139,12 +139,16 @@ struct Member {
     links: BTreeSet<String>,
 }
 
-/// The repository a package is of: its root, its name, and its
-/// workspaces by name.
+/// The repository a package is of: its root, its name, its workspaces
+/// by name, what its root depends on in production, and the patterns of
+/// its workspaces' manifests and each manifest they match, named or not.
 struct Repo {
     root: String,
     name: String,
     members: BTreeMap<String, Member>,
+    production: Vec<String>,
+    patterns: Vec<String>,
+    manifests: Vec<String>,
 }
 
 fn coordinate(ecosystem: &str, name: &str) -> Coordinate {
@@ -298,6 +302,8 @@ fn repository_of(repo: &Repository, root: &str, package: Manifest) -> Result<Rep
         ));
     };
     let mut members = BTreeMap::new();
+    let mut manifests = Vec::new();
+    let production: Vec<String> = package.dependencies.keys().cloned().collect();
     let patterns = package
         .workspaces
         .as_ref()
@@ -315,6 +321,7 @@ fn repository_of(repo: &Repository, root: &str, package: Manifest) -> Result<Rep
             else {
                 continue;
             };
+            manifests.push(join(directory, "package.json"));
             let Some((member, _)) = read(repo, &path)? else {
                 continue;
             };
@@ -335,10 +342,27 @@ fn repository_of(repo: &Repository, root: &str, package: Manifest) -> Result<Rep
         root: root.into(),
         name,
         members,
+        production,
+        patterns,
+        manifests,
     })
 }
 
 impl Repo {
+    /// The workspaces `names` name, and those they link in turn.
+    fn closure<'a>(&self, names: impl IntoIterator<Item = &'a String>) -> BTreeSet<String> {
+        let mut reached = BTreeSet::new();
+        let mut next: Vec<&String> = names.into_iter().collect();
+        while let Some(name) = next.pop() {
+            if let Some(member) = self.members.get(name) {
+                if reached.insert(name.clone()) {
+                    next.extend(member.links.iter());
+                }
+            }
+        }
+        reached
+    }
+
     /// The workspaces a package links, and those they link in turn, each
     /// with the one it links directly through it: Yarn links a workspace
     /// by any range its version meets, so a link is by name.
@@ -447,9 +471,11 @@ fn repository_project(repository: &Repo) -> Project {
     input_sets.push(InputSet {
         name: "manifests".into(),
         inputs: repository
-            .members
-            .values()
-            .map(|member| Input::source(join(&member.directory, "package.json")))
+            .patterns
+            .iter()
+            .map(String::as_str)
+            .chain(["!**/node_modules/**"])
+            .map(Input::source)
             .collect(),
         ..Default::default()
     });
@@ -711,9 +737,19 @@ fn production_installs(
     }
     let root = project.root.clone();
     let own = package.name.clone().unwrap_or_default();
-    let linked: Vec<String> = repository.linked(package).into_keys().collect();
-    // Each workspace installed: the backend and what it links, by where it
-    // is beneath the repository's root.
+    // What is installed besides the backend: what it links, and what the
+    // root depends on in production, which `focus --all` installs too,
+    // with what they link in turn.
+    let linked: Vec<String> = repository
+        .linked(package)
+        .into_keys()
+        .chain(repository.closure(&repository.production))
+        .filter(|name| *name != own)
+        .collect::<BTreeSet<String>>()
+        .into_iter()
+        .collect();
+    // Each workspace installed, by where it is beneath the repository's
+    // root.
     let mut workspaces: Vec<String> = linked
         .iter()
         .chain([&own])
@@ -729,9 +765,9 @@ fn production_installs(
     let writable: Vec<String> = std::iter::once(format!("{up}package.json"))
         .chain(
             repository
-                .members
-                .values()
-                .map(|member| format!("{up}{}/package.json", member.directory)),
+                .manifests
+                .iter()
+                .map(|manifest| format!("{up}{manifest}")),
         )
         .collect();
     let handed = |into: &str| -> Vec<Input> {
@@ -1598,5 +1634,56 @@ mod tests {
         assert!(pieces(&shipped(Profile::Development, &both, "packages/backend")).is_empty());
         assert!(pieces(&shipped(Profile::Production, &[], "packages/backend")).is_empty());
         assert!(pieces(&shipped(Profile::Production, &both, "plugins/hello")).is_empty());
+    }
+
+    /// What Yarn holds of a repository is fetched and installed whole: a
+    /// workspace that names no package is still one whose manifest the
+    /// fetch is handed and makes writable, and a workspace the root
+    /// depends on in production, which `focus --all` installs too, is
+    /// handed to the install though the backend links none of it. The
+    /// control: a workspace the root depends on only in development is
+    /// not handed to the install.
+    #[test]
+    fn a_backends_production_install_holds_what_the_root_installs() {
+        let root = r#"{"name":"root","private":true,"workspaces":["packages/*","plugins/*"],
+            "dependencies":{"@hello/react":"workspace:^"},
+            "devDependencies":{"@backstage/cli":"^0.36.5","tools":"workspace:^"}}"#;
+        let files = repository()
+            .with("package.json", root)
+            .with("packages/unnamed/package.json", r#"{"private":true}"#)
+            .with(
+                "packages/tools/package.json",
+                r#"{"name":"tools","private":true}"#,
+            );
+        let plugin = TestPlugin::new(crate::served());
+        let context = plugin.context(Profile::Production).platform("linux/arm64");
+        let backend = plugin
+            .analyze(&TestHost::new(files), &context, &["packages/backend"])
+            .projects()
+            .into_iter()
+            .next()
+            .expect("a project");
+        let fetch = named(&backend.actions, "fetch/production-linux-arm64");
+        let arguments = &fetch.command.as_ref().unwrap().arguments;
+        assert!(
+            arguments.contains(&"../../packages/unnamed/package.json".to_string()),
+            "{arguments:?}"
+        );
+        let install = named(&backend.actions, "install/production-linux-arm64");
+        let handed: Vec<String> = install
+            .inputs
+            .iter()
+            .filter_map(|input| match input.kind.as_ref() {
+                Some(Kind::Dependency(dependency)) => match dependency.selection.as_ref() {
+                    Some(frontseat_plugin::wire::dependency_input::Selection::Coordinate(
+                        coordinate,
+                    )) => Some(coordinate.name.clone()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        assert!(handed.contains(&"@hello/react".to_string()), "{handed:?}");
+        assert!(!handed.contains(&"tools".to_string()), "{handed:?}");
     }
 }
