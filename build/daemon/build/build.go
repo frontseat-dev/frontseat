@@ -79,10 +79,13 @@ type Config struct {
 	// Compiled is the directory compiled plugins are kept in, shared by
 	// every daemon of the user who starts them (pluginhost.Compiled);
 	// none, each daemon compiles its plugins as it starts.
-	Compiled  string
-	Plugins   [][]byte
-	Grid      Grid
-	Platform  map[string]string
+	Compiled string
+	Plugins  [][]byte
+	Grid     Grid
+	Platform map[string]string
+	// Platforms are the properties of the workers of each platform an
+	// action may say it runs on, by its name (Action.platform).
+	Platforms map[string]map[string]string
 	Telemetry *telemetry.Signals
 	// Files is the file what the daemon knows of the directory's files
 	// is saved in when it ends and read from when it starts, in its
@@ -149,7 +152,7 @@ func New(ctx context.Context, config Config) (*Daemon, error) {
 	}
 	daemon, err := newDaemon(configuration{
 		Workspace: config.Workspace, Mounted: config.Mounted, System: config.System, Builds: config.Builds, Files: config.Files, Program: config.Program,
-		Plugins: loaded, Executor: grid, Downloads: downloads, Platform: config.Platform, Telemetry: config.Telemetry, Given: config.Given, Log: config.Log, Made: config.Made,
+		Plugins: loaded, Executor: grid, Downloads: downloads, Platform: config.Platform, Platforms: config.Platforms, Telemetry: config.Telemetry, Given: config.Given, Log: config.Log, Made: config.Made,
 	})
 	if err != nil {
 		release()

@@ -34,6 +34,11 @@ platform:
   OSFamily: linux
   ISA: x86-64
   container-image: docker://frontseat.dev/workers/v1
+platforms:
+  linux/amd64:
+    OSFamily: linux
+    ISA: x86-64
+    pool: emulated
 publish:
   environment: [GH_TOKEN, NPM_TOKEN]
 `
@@ -83,8 +88,9 @@ func TestABuildDaemonsSettingsAreReadFromOneFile(t *testing.T) {
 		Plugins: []string{filepath.Join(dir, "plugins", "cargo.wasm"), filepath.Join(dir, "plugins", "go.wasm")}, PluginDirectory: filepath.Join(dir, "plugins"),
 		Grid: build.Grid{Address: "grid.example:8980", Instance: "frontseat/b", Reads: []string{"frontseat/p", "frontseat/q"}, Assets: "assets.example:8983", TLS: true, Authorities: filepath.Join(dir, "ca.pem"), Token: filepath.Join(dir, "token"),
 			Rewrites: []build.Rewrite{{From: `^https://static\.crates\.io/crates/([^/]+)/([^/]+)/download$`, To: "http://mirror:8080/cargo/$1/$2/download"}, {From: `^https://b c/(.*)$`, To: "http://other/$1"}}},
-		Platform: map[string]string{"OSFamily": "linux", "ISA": "x86-64", "container-image": "docker://frontseat.dev/workers/v1"},
-		Given:    []string{"GH_TOKEN", "NPM_TOKEN"},
+		Platform:  map[string]string{"OSFamily": "linux", "ISA": "x86-64", "container-image": "docker://frontseat.dev/workers/v1"},
+		Platforms: map[string]map[string]string{"linux/amd64": {"OSFamily": "linux", "ISA": "x86-64", "pool": "emulated"}},
+		Given:     []string{"GH_TOKEN", "NPM_TOKEN"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("read\n%+v\nwant\n%+v", got, want)
@@ -154,58 +160,61 @@ func TestTheGridIsAskedOverTLSWhereTheSettingsSaySoOrNameAuthorities(t *testing.
 // TestABuildDaemonsSettingsAreReadFromOneFile reads.
 func TestSettingsThatAreWrongAreRefusedWhenTheyAreRead(t *testing.T) {
 	for name, change := range map[string][3]string{
-		"a key that is none":                    {"version: 1\n", "version: 1\nlisten: 0.0.0.0:7600\n", "field listen not found"},
-		"a key of the grid's that is none":      {"  instance: frontseat/b\n", "  instance: frontseat/b\n  proxy: http://proxy\n", "field proxy not found"},
-		"another version":                       {"version: 1\n", "version: 2\n", "version is 2"},
-		"no version":                            {"version: 1\n", "", "version is 0"},
-		"a version written as a fraction":       {"version: 1\n", "version: 1.0\n", "version is an integer"},
-		"a version written in sixteens":         {"version: 1\n", "version: 0x1\n", "version is an integer"},
-		"a second document":                     {"publish:\n", "---\npublish:\n", "hold another"},
-		"the mark that ends a document":         {"  environment: [GH_TOKEN, NPM_TOKEN]\n", "  environment: [GH_TOKEN, NPM_TOKEN]\n...\n", "ends a document"},
-		"an anchor":                             {"  instance: frontseat/b\n", "  instance: &named frontseat/b\n", "an anchor or an alias"},
-		"an alias":                              {"  assets: assets.example:8983\n", "  assets: *named\n", "unknown anchor"},
-		"a merge key":                           {"  OSFamily: linux\n", "  <<: {OSFamily: linux}\n", "a merge key"},
-		"a tag":                                 {"  instance: frontseat/b\n", "  instance: !!binary ZnJvbnRzZWF0\n", "a tag is not read"},
-		"no grid":                               {"  address: grid.example:8980\n  instance: frontseat/b\n  reads: [frontseat/p, frontseat/q]\n", "", "grid.address is not said"},
-		"instances and no grid":                 {"  address: grid.example:8980\n", "", "grid.address names none"},
-		"an address that is a truth":            {"  address: grid.example:8980\n", "  address: true\n", "grid.address is written as what is read as bool"},
-		"an address with a space":               {"  address: grid.example:8980\n", "  address: 'grid example:8980'\n", "grid.address is no address"},
-		"an address with a line":                {"  address: grid.example:8980\n", "  address: \"grid.example:8980\\nx\"\n", "grid.address holds a control character"},
-		"an address of no port":                 {"  address: grid.example:8980\n", "  address: grid.example\n", "grid.address is no address"},
-		"an address that is a socket":           {"  address: grid.example:8980\n", "  address: unix:///run/grid\n", "grid.address is no address"},
-		"an asset service of no port":           {"  assets: assets.example:8983\n", "  assets: assets.example\n", "grid.assets is no address"},
-		"an instance with a space":              {"  instance: frontseat/b\n", "  instance: frontseat p\n", "grid.instance holds a space"},
-		"an instance read with a space":         {"[frontseat/p, frontseat/q]", "[frontseat/p, 'frontseat q']", "grid.reads' entry 2 holds a space"},
-		"an instance read of no name":           {"[frontseat/p, frontseat/q]", "[frontseat/p, '']", "grid.reads' entry 2 names no instance"},
-		"an instance read of a word kept":       {"[frontseat/p, frontseat/q]", "[frontseat/p, frontseat/blobs]", "grid.reads' entry 2 has a part that is a word the Remote Execution API keeps"},
-		"an instance of a word kept":            {"  instance: frontseat/b\n", "  instance: frontseat/uploads\n", "grid.instance has a part that is a word the Remote Execution API keeps"},
-		"an instance of two slashes":            {"  instance: frontseat/b\n", "  instance: frontseat//b\n", "grid.instance is parted by one slash"},
-		"an instance read that is nothing":      {"[frontseat/p, frontseat/q]", "[frontseat/p, ~]", "grid.reads is written as what is read as null"},
-		"an instance read twice":                {"[frontseat/p, frontseat/q]", "[frontseat/p, frontseat/p]", "grid.reads' entry 2 is its entry 1 again"},
-		"its own instance read":                 {"[frontseat/p, frontseat/q]", "[frontseat/p, frontseat/b]", "grid.reads' entry 2 is the daemon's own instance"},
-		"instances read that are one word":      {"[frontseat/p, frontseat/q]", "frontseat/p", "into []string"},
-		"no plugins":                            {"plugins: plugins\n", "", "plugins names no directory"},
-		"a directory of plugins not there":      {"plugins: plugins\n", "plugins: elsewhere\n", "the directory of plugins"},
-		"a rewrite that is no expression":       {`from: '^https://b c/(.*)$'`, `from: '^(https://b c/(.*)$'`, "error parsing regexp"},
-		"a rewrite given twice":                 {`from: '^https://b c/(.*)$'`, `from: '^https://static\.crates\.io/crates/([^/]+)/([^/]+)/download$'`, "a rewrite is given twice"},
-		"a rewrite to nowhere":                  {"      to: 'http://other/$1'\n", "", "one of them is not said"},
-		"a rewrite of nothing":                  {"    - from: '^https://b c/(.*)$'\n      to:", "    - to:", "one of them is not said"},
-		"a property given twice":                {"  ISA: x86-64\n", "  ISA: x86-64\n  ISA: aarch64\n", "already defined"},
-		"a property of no name":                 {"  ISA: x86-64\n", "  '': x86-64\n", "a key of no name"},
-		"a property that is nothing":            {"  ISA: x86-64\n", "  ISA: ~\n", "platform.ISA is written as what is read as null"},
-		"a property that is a number":           {"  ISA: x86-64\n", "  ISA: 64\n", "platform.ISA is written as what is read as int"},
-		"a token in the clear":                  {"  authorities: ca.pem\n", "", "never sent in the clear"},
-		"a token, and the system's authorities": {"  authorities: ca.pem\n", "  tls: true\n", "known by authorities the daemon was named"},
-		"tls that is no truth":                  {"  authorities: ca.pem\n", "  authorities: ca.pem\n  tls: 1\n", "grid.tls is true or false"},
-		"a token's file that is not there":      {"  token: token\n", "  token: missing\n", "the grid token"},
-		"authorities that are not there":        {"  authorities: ca.pem\n  token: token\n", "  authorities: missing\n", "the grid's authorities"},
-		"authorities that hold none":            {"  authorities: ca.pem\n  token: token\n", "  authorities: plugins/README\n", "holds no certificate"},
-		"a token where authorities fail":        {"  authorities: ca.pem\n", "  authorities: plugins/README\n", "holds no certificate"},
-		"a variable that is no name":            {"[GH_TOKEN, NPM_TOKEN]", "[GH_TOKEN, 'NPM TOKEN']", "is no variable's name"},
-		"a variable given twice":                {"[GH_TOKEN, NPM_TOKEN]", "[GH_TOKEN, GH_TOKEN]", "names GH_TOKEN twice"},
-		"a variable that is nothing":            {"[GH_TOKEN, NPM_TOKEN]", "[~, NPM_TOKEN]", "publish.environment is written as what is read as null"},
-		"a platform that is no properties":      {"platform:\n  OSFamily: linux\n  ISA: x86-64\n  container-image: docker://frontseat.dev/workers/v1\n", "platform: linux\n", "cannot construct !!str `linux` into map"},
-		"plugins that are a list, not a path":   {"plugins: plugins\n", "plugins: [plugins]\n", "cannot construct !!seq into string"},
+		"a key that is none":                     {"version: 1\n", "version: 1\nlisten: 0.0.0.0:7600\n", "field listen not found"},
+		"a key of the grid's that is none":       {"  instance: frontseat/b\n", "  instance: frontseat/b\n  proxy: http://proxy\n", "field proxy not found"},
+		"another version":                        {"version: 1\n", "version: 2\n", "version is 2"},
+		"no version":                             {"version: 1\n", "", "version is 0"},
+		"a version written as a fraction":        {"version: 1\n", "version: 1.0\n", "version is an integer"},
+		"a version written in sixteens":          {"version: 1\n", "version: 0x1\n", "version is an integer"},
+		"a second document":                      {"publish:\n", "---\npublish:\n", "hold another"},
+		"the mark that ends a document":          {"  environment: [GH_TOKEN, NPM_TOKEN]\n", "  environment: [GH_TOKEN, NPM_TOKEN]\n...\n", "ends a document"},
+		"an anchor":                              {"  instance: frontseat/b\n", "  instance: &named frontseat/b\n", "an anchor or an alias"},
+		"an alias":                               {"  assets: assets.example:8983\n", "  assets: *named\n", "unknown anchor"},
+		"a merge key":                            {"  OSFamily: linux\n", "  <<: {OSFamily: linux}\n", "a merge key"},
+		"a tag":                                  {"  instance: frontseat/b\n", "  instance: !!binary ZnJvbnRzZWF0\n", "a tag is not read"},
+		"no grid":                                {"  address: grid.example:8980\n  instance: frontseat/b\n  reads: [frontseat/p, frontseat/q]\n", "", "grid.address is not said"},
+		"instances and no grid":                  {"  address: grid.example:8980\n", "", "grid.address names none"},
+		"an address that is a truth":             {"  address: grid.example:8980\n", "  address: true\n", "grid.address is written as what is read as bool"},
+		"an address with a space":                {"  address: grid.example:8980\n", "  address: 'grid example:8980'\n", "grid.address is no address"},
+		"an address with a line":                 {"  address: grid.example:8980\n", "  address: \"grid.example:8980\\nx\"\n", "grid.address holds a control character"},
+		"an address of no port":                  {"  address: grid.example:8980\n", "  address: grid.example\n", "grid.address is no address"},
+		"an address that is a socket":            {"  address: grid.example:8980\n", "  address: unix:///run/grid\n", "grid.address is no address"},
+		"an asset service of no port":            {"  assets: assets.example:8983\n", "  assets: assets.example\n", "grid.assets is no address"},
+		"an instance with a space":               {"  instance: frontseat/b\n", "  instance: frontseat p\n", "grid.instance holds a space"},
+		"an instance read with a space":          {"[frontseat/p, frontseat/q]", "[frontseat/p, 'frontseat q']", "grid.reads' entry 2 holds a space"},
+		"an instance read of no name":            {"[frontseat/p, frontseat/q]", "[frontseat/p, '']", "grid.reads' entry 2 names no instance"},
+		"an instance read of a word kept":        {"[frontseat/p, frontseat/q]", "[frontseat/p, frontseat/blobs]", "grid.reads' entry 2 has a part that is a word the Remote Execution API keeps"},
+		"an instance of a word kept":             {"  instance: frontseat/b\n", "  instance: frontseat/uploads\n", "grid.instance has a part that is a word the Remote Execution API keeps"},
+		"an instance of two slashes":             {"  instance: frontseat/b\n", "  instance: frontseat//b\n", "grid.instance is parted by one slash"},
+		"an instance read that is nothing":       {"[frontseat/p, frontseat/q]", "[frontseat/p, ~]", "grid.reads is written as what is read as null"},
+		"an instance read twice":                 {"[frontseat/p, frontseat/q]", "[frontseat/p, frontseat/p]", "grid.reads' entry 2 is its entry 1 again"},
+		"its own instance read":                  {"[frontseat/p, frontseat/q]", "[frontseat/p, frontseat/b]", "grid.reads' entry 2 is the daemon's own instance"},
+		"instances read that are one word":       {"[frontseat/p, frontseat/q]", "frontseat/p", "into []string"},
+		"no plugins":                             {"plugins: plugins\n", "", "plugins names no directory"},
+		"a directory of plugins not there":       {"plugins: plugins\n", "plugins: elsewhere\n", "the directory of plugins"},
+		"a rewrite that is no expression":        {`from: '^https://b c/(.*)$'`, `from: '^(https://b c/(.*)$'`, "error parsing regexp"},
+		"a rewrite given twice":                  {`from: '^https://b c/(.*)$'`, `from: '^https://static\.crates\.io/crates/([^/]+)/([^/]+)/download$'`, "a rewrite is given twice"},
+		"a rewrite to nowhere":                   {"      to: 'http://other/$1'\n", "", "one of them is not said"},
+		"a rewrite of nothing":                   {"    - from: '^https://b c/(.*)$'\n      to:", "    - to:", "one of them is not said"},
+		"a property given twice":                 {"  ISA: x86-64\n", "  ISA: x86-64\n  ISA: aarch64\n", "already defined"},
+		"a property of no name":                  {"  ISA: x86-64\n", "  '': x86-64\n", "a key of no name"},
+		"a property that is nothing":             {"  ISA: x86-64\n", "  ISA: ~\n", "platform.ISA is written as what is read as null"},
+		"a property that is a number":            {"  ISA: x86-64\n", "  ISA: 64\n", "platform.ISA is written as what is read as int"},
+		"a token in the clear":                   {"  authorities: ca.pem\n", "", "never sent in the clear"},
+		"a token, and the system's authorities":  {"  authorities: ca.pem\n", "  tls: true\n", "known by authorities the daemon was named"},
+		"tls that is no truth":                   {"  authorities: ca.pem\n", "  authorities: ca.pem\n  tls: 1\n", "grid.tls is true or false"},
+		"a token's file that is not there":       {"  token: token\n", "  token: missing\n", "the grid token"},
+		"authorities that are not there":         {"  authorities: ca.pem\n  token: token\n", "  authorities: missing\n", "the grid's authorities"},
+		"authorities that hold none":             {"  authorities: ca.pem\n  token: token\n", "  authorities: plugins/README\n", "holds no certificate"},
+		"a token where authorities fail":         {"  authorities: ca.pem\n", "  authorities: plugins/README\n", "holds no certificate"},
+		"a variable that is no name":             {"[GH_TOKEN, NPM_TOKEN]", "[GH_TOKEN, 'NPM TOKEN']", "is no variable's name"},
+		"a variable given twice":                 {"[GH_TOKEN, NPM_TOKEN]", "[GH_TOKEN, GH_TOKEN]", "names GH_TOKEN twice"},
+		"a variable that is nothing":             {"[GH_TOKEN, NPM_TOKEN]", "[~, NPM_TOKEN]", "publish.environment is written as what is read as null"},
+		"a platform that is no properties":       {"platform:\n  OSFamily: linux\n  ISA: x86-64\n  container-image: docker://frontseat.dev/workers/v1\n", "platform: linux\n", "cannot construct !!str `linux` into map"},
+		"a platform that is none":                {"  linux/amd64:\n", "  linux:\n", "platforms names \"linux\", which is no platform"},
+		"a platform of no properties":            {"  linux/amd64:\n    OSFamily: linux\n    ISA: x86-64\n    pool: emulated\n", "  linux/amd64: {}\n", "platforms says nothing of linux/amd64"},
+		"a platform's property that is a number": {"    pool: emulated\n", "    pool: 2\n", "platforms.linux/amd64.pool is written as what is read as int"},
+		"plugins that are a list, not a path":    {"plugins: plugins\n", "plugins: [plugins]\n", "cannot construct !!seq into string"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if !strings.Contains(sound, change[0]) {
@@ -234,7 +243,7 @@ func TestSettingsThatAreWrongAreRefusedWhenTheyAreRead(t *testing.T) {
 		t.Error("settings that are not there were read")
 	}
 	// A file of more than a mebibyte is not read, and one of just that is.
-	padding := strings.Repeat("# said for nothing\n", (buildfile.Limit-len(sound))/19)
+	padding := strings.Repeat("# said for nothing\n", (buildfile.Limit-len(sound)-1)/19)
 	padding += strings.Repeat("#", buildfile.Limit-len(sound)-len(padding)-1) + "\n"
 	if _, err := read(t, laid(t), sound+padding); err != nil {
 		t.Errorf("the control: settings of a mebibyte: %v", err)
