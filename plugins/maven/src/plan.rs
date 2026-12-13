@@ -648,23 +648,6 @@ pub(crate) fn plan(
         as_parent == Some(Stage::Verify) || needed_after("verify") || needed_after("test");
     let needed_packaged = as_parent == Some(Stage::Package) || needed_after("package");
 
-    // A reactor versioned by `${revision}` is told the build's version in
-    // the production profile: every task of it, so that nothing a release
-    // ships was built at another.
-    let mut revision = false;
-    if repo.profile()? == Profile::Production {
-        for project in &graph.projects {
-            let at = if project.path.is_empty() {
-                reactor.to_string()
-            } else {
-                join(reactor, &project.path)
-            };
-            if reactor::revisioned(repo, &join(&at, POM))? {
-                revision = true;
-                break;
-            }
-        }
-    }
     let mut selected = BTreeSet::new();
     let mut task = |invocations: Vec<String>, stages: &[&str]| Task {
         dependencies: stage_inputs(own, stages, parents.clone())
@@ -680,7 +663,6 @@ pub(crate) fn plan(
         references: own.reactor_references.clone(),
         invocations,
         own_fetch: root == reactor,
-        revision,
     };
     let mut actions = Vec::new();
     // Which tasks each action's Maven runs, in the order the actions are
