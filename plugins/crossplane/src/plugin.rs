@@ -1,7 +1,7 @@
 use frontseat_plugin::prelude::*;
 use frontseat_plugin::repository::join;
 
-use crate::{actions, manifest, validated};
+use crate::{actions, manifest, project, validated};
 
 pub(crate) struct CrossplanePlugin;
 
@@ -11,12 +11,32 @@ impl Plugin for CrossplanePlugin {
             name: "crossplane".into(),
             // A package is found by its metadata, as `crossplane xpkg
             // build` finds it at its package root.
-            interests: vec![format!("**/{}", manifest::FILE)],
+            interests: vec![
+                format!("**/{}", manifest::FILE),
+                format!("**/{}", project::FILE),
+            ],
             ..Default::default()
         }
     }
 
     fn analyze(&self, repo: &Repository, root: &str) -> Result<Analysis, Error> {
+        if let Some(found) = project::read(repo, root)? {
+            let manifest = join(root, project::FILE);
+            repo.pinned(actions::TOOL, &manifest)?;
+            let (actions, requires) = project::actions(repo, root, &found)?;
+            return Ok(Analysis {
+                projects: vec![Project {
+                    root: root.into(),
+                    kind: "crossplane-project".into(),
+                    name: found.name.clone(),
+                    manifest,
+                    actions,
+                    requires,
+                    ..Default::default()
+                }],
+                ..Default::default()
+            });
+        }
         let Some(configuration) = manifest::read(repo, root)? else {
             return Ok(Analysis::default());
         };
@@ -115,6 +135,9 @@ mod tests {
         let described = crate::served().describe();
         assert_eq!(described.name, "crossplane");
         assert!(described.options.is_empty());
-        assert_eq!(described.interests[0], "**/crossplane.yaml");
+        assert_eq!(
+            described.interests,
+            ["**/crossplane.yaml", "**/crossplane-project.yaml"]
+        );
     }
 }
