@@ -4421,8 +4421,8 @@ type PlanResponse struct {
 	// name the project's input sets and its other actions, as Analyze's
 	// may. Each that reaches no network is observed (Action), so one whose
 	// tool reads what only it knows is given the whole repository. One of a
-	// name the project has already, a shared fetch, a shared build and
-	// what publishes are refused. A further evaluation is run, and Plan asked again (see Plan).
+	// name the project has already, a shared fetch and a shared build are
+	// refused; what publishes is held as Analyze's is (Publish). A further evaluation is run, and Plan asked again (see Plan).
 	//
 	// An input or an output is a path relative to the project, as for any
 	// action: one that is absolute, as a path of the root an evaluation
