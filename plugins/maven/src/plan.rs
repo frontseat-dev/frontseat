@@ -136,14 +136,18 @@ fn deployment(project: &GraphProject) -> Result<Option<(&str, &str)>, ()> {
     }
 }
 
-/// Whether a variable's name is one an environment holds and Maven's
-/// `${env.…}` reads.
+/// Whether a variable's name is one a publish may be given, as the host
+/// holds it to: upper-case letters, digits and underscores, and none the
+/// host sets or keeps (`PATH`, `HOME`, `TMPDIR`, `MISE_…`, `FRONTSEAT_…`).
 fn variable(name: &str) -> bool {
     let mut bytes = name.bytes();
     bytes
         .next()
-        .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
-        && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        .is_some_and(|b| b.is_ascii_uppercase() || b == b'_')
+        && bytes.all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+        && !matches!(name, "PATH" | "HOME" | "TMPDIR")
+        && !name.starts_with("MISE_")
+        && !name.starts_with("FRONTSEAT_")
 }
 
 #[derive(Debug, Deserialize)]
@@ -805,17 +809,26 @@ pub(crate) fn plan(
             if let Ok(Some((id, url))) = deploy {
                 let username = repo.option_str(crate::plugin::PUBLISH_USERNAME)?;
                 let password = repo.option_str(crate::plugin::PUBLISH_PASSWORD)?;
-                if let Some(wrong) = [username, password].into_iter().find(|v| !variable(v)) {
-                    let option = if wrong == username {
-                        crate::plugin::PUBLISH_USERNAME
-                    } else {
-                        crate::plugin::PUBLISH_PASSWORD
-                    };
-                    return Err(Error::invalid(
+                let refused = |option: &str, why: &str| {
+                    Error::invalid(
                         "invalid-publish-variable",
                         &manifest,
-                        format!("the option {option} names what is no variable of an environment"),
-                        "Name a variable by letters, digits and underscores, as MAVEN_USERNAME.",
+                        format!("the option {option} {why}"),
+                        "Name a variable of its own by upper-case letters, digits and underscores, as MAVEN_USERNAME, and not one the host sets or keeps (PATH, HOME, TMPDIR, MISE_…, FRONTSEAT_…).",
+                    )
+                };
+                for (option, value) in [
+                    (crate::plugin::PUBLISH_USERNAME, username),
+                    (crate::plugin::PUBLISH_PASSWORD, password),
+                ] {
+                    if !variable(value) {
+                        return Err(refused(option, "names no variable a publish may be given"));
+                    }
+                }
+                if username == password {
+                    return Err(refused(
+                        crate::plugin::PUBLISH_PASSWORD,
+                        "names the variable publish-username names",
                     ));
                 }
                 actions.push(actions::publish(&actions::Deploy {

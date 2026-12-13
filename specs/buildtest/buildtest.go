@@ -107,6 +107,11 @@ func Observe(t testing.TB, endpoint string) {
 // returns its address. It skips the test where no grid answers.
 func Start(t testing.TB, workspace string) string { return start(t, workspace, false, Options{}) }
 
+// StartWith is Start, the daemon given what options say beside the grid.
+func StartWith(t testing.TB, workspace string, options Options) string {
+	return start(t, workspace, false, options)
+}
+
 // Mounted serves the API over a directory of the test's, one repository,
 // which the daemon is given and does not bring. Additional
 // Wasm modules let contract specs exercise SDK fixtures beside the real plugins.
