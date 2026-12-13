@@ -128,13 +128,8 @@ func told(f buildfile.File, dir string, known func(file string) ([]byte, error))
 			return Settings{}, fmt.Errorf("publish.environment names %s twice", name)
 		}
 	}
-	for name, properties := range f.Platforms {
-		if !platformName.MatchString(name) {
-			return Settings{}, fmt.Errorf("platforms names %q, which is no platform: a platform is an operating system and an architecture, as linux/amd64", name)
-		}
-		if len(properties) == 0 {
-			return Settings{}, fmt.Errorf("platforms says nothing of %s: it is the properties the grid's workers of that platform are asked for by", name)
-		}
+	if err := f.CheckPlatforms(); err != nil {
+		return Settings{}, err
 	}
 	grid := build.Grid{Address: f.Grid.Address, Instance: f.Grid.Instance, Reads: f.Grid.Reads, Assets: f.Grid.Assets, Rewrites: rewrites,
 		TLS: f.Grid.TLS || f.Grid.Authorities != "", Authorities: from(f.Grid.Authorities), Token: from(f.Grid.Token)}
@@ -148,10 +143,6 @@ func told(f buildfile.File, dir string, known func(file string) ([]byte, error))
 	}
 	return Settings{Plugins: plugins, PluginDirectory: directory, Grid: grid, Platform: Platform(f.Platform), Platforms: f.Platforms, Given: f.Publish.Environment}, nil
 }
-
-// platformName is a platform's name, as an action says the one it runs
-// on: an operating system and an architecture, "linux/amd64".
-var platformName = regexp.MustCompile(`^[a-z0-9]+/[a-z0-9_]+$`)
 
 // variable is a variable's name.
 var variable = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
