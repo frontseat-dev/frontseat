@@ -61,6 +61,42 @@ func TestASupervisorToldItsInstanceAndWhatItReadsWritesThem(t *testing.T) {
 	}
 }
 
+// A supervisor told the platform of the grid's workers (--on) writes it
+// as the one platform an action may say it runs on, with the workers'
+// properties, so that an action of its native platform is served by
+// them; one that names no platform is refused, by the check a build
+// daemon makes, and writes nothing. The control is the same supervisor
+// told none, which writes no platforms.
+func TestASupervisorToldThePlatformOfItsWorkersWritesIt(t *testing.T) {
+	written := func(args ...string) string {
+		t.Helper()
+		settings, err := begun(t, append([]string{"--grid", "grid:8980"}, args...)...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		said, err := os.ReadFile(settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(said)
+	}
+	const on = "version: 1\nplugins: /opt/frontseat/plugins\ngrid:\n    address: grid:8980\nplatform:\n    OSFamily: linux\nplatforms:\n    linux/arm64:\n        OSFamily: linux\n"
+	if got := written("--on", "linux/arm64"); got != on {
+		t.Errorf("a build is told\n%s\nwant\n%s", got, on)
+	}
+	const none = "version: 1\nplugins: /opt/frontseat/plugins\ngrid:\n    address: grid:8980\nplatform:\n    OSFamily: linux\n"
+	if got := written(); got != none {
+		t.Errorf("the control: told no platform, a build is told\n%s\nwant\n%s", got, none)
+	}
+	settings, err := begun(t, "--grid", "grid:8980", "--on", "linux")
+	if err == nil || !strings.Contains(err.Error(), "which is no platform") {
+		t.Errorf("told a platform that is none, %v; want it refused", err)
+	}
+	if _, there := os.Stat(settings); there == nil {
+		t.Error("a supervisor refused its platform wrote what a build is told")
+	}
+}
+
 // A supervisor is refused at its start the instances its build daemon
 // would refuse when it reads what the supervisor wrote, by the one check
 // of them both make (buildfile.Grid.CheckInstances), and writes nothing;
