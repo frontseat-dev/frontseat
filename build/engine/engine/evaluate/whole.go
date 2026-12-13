@@ -151,8 +151,10 @@ func leftOut(repository string, out *Evaluation, whole *wholeRepository) {
 		// either (a package's own files, read to accept what is generated
 		// into it), so that no copy there poses as what a run left.
 		if whole != nil && pluginhost.WholeRepositoryOf(action.Declared) != nil {
+			own := ownGroups(action.Sources, plain)
+			action.Unexcluded = own
+			action.Shadowed = shadowed(*action, own, places, out.Actions, out.Evaluations)
 			places = slices.Concat(places, whole.left, more)
-			action.Shadowed = shadowed(*action, out.Generated, out.Actions, out.Evaluations)
 		}
 		if len(places) == 0 && len(more) == 0 {
 			continue
@@ -416,44 +418,51 @@ func withoutFailedProducers(due []plan.Action, left map[model.Label]Evaluated) [
 	return again
 }
 
-// shadowed are the places another project's action leaves, and the
-// generated regions another action is the authority of, that an action
-// given the whole repository is given nothing of the checkout at, and that
-// its own source patterns select (plan.Action.Shadowed): what the checkout
-// holds there would drop out of what it reads without a word.
-func shadowed(action plan.Action, generated []plan.GeneratedSource, groups ...[]plan.Action) []plan.Shadow {
-	var own []string
-	for _, input := range action.Declared.GetInputs() {
-		switch {
-		case input.GetSource() != "":
-			own = append(own, input.GetSource())
-		case input.GetSourceAll() != "":
-			own = append(own, pattern.All(input.GetSourceAll()))
+// ownGroups are an action's own source groups, as it declared them and
+// before anything is left out of them, without the group of the whole
+// repository.
+func ownGroups(sources []pattern.Group, whole pattern.Group) []pattern.Group {
+	var out []pattern.Group
+	for _, group := range sources {
+		if path.Clean(group.Directory) == "." && slices.Equal(group.Patterns, whole.Patterns) {
+			continue
 		}
+		out = append(out, group)
 	}
+	return pattern.CloneGroups(out)
+}
+
+// shadowed are the places another action of the repository leaves, and by
+// which action, that an action given the whole repository is given
+// nothing of the checkout at and that its own source groups may select
+// (plan.Action.Shadowed), but those where what it is handed or exports
+// sits (guarded), which it is given otherwise. What its own groups do
+// select there is refused before it runs (stage).
+func shadowed(action plan.Action, own []pattern.Group, guarded []string, groups ...[]plan.Action) []plan.Shadow {
 	if len(own) == 0 {
 		return nil
 	}
-	root := path.Clean(action.ProjectRoot)
-	var out []plan.Shadow
-	selects := func(place string) bool {
-		within, beneath := holds(root, place)
-		return beneath && within != "" && (pattern.Select(own, within) || !pattern.Excludes(own, within))
-	}
-	for _, claim := range generated {
-		place := path.Clean(claim.Directory)
-		if claim.Repository == action.Repository && claim.Producer != action.Label && selects(place) {
-			out = append(out, plan.Shadow{Place: place, By: claim.Producer, Patterns: own, Generated: true})
+	reaches := func(place string) bool {
+		for _, group := range own {
+			if within, beneath := holds(path.Clean(group.Directory), place); beneath && (within == "" || !pattern.Excludes(group.Patterns, within)) {
+				return true
+			}
+			// A group beneath the place may select something of it.
+			if _, beneath := holds(place, path.Clean(group.Directory)); beneath {
+				return true
+			}
 		}
+		return false
 	}
+	var out []plan.Shadow
 	for _, actions := range groups {
 		for _, other := range actions {
-			if other.Repository != action.Repository || other.Label == action.Label || (path.Clean(other.ProjectRoot) == root && other.Label.Plugin == action.Label.Plugin) {
+			if other.Repository != action.Repository || other.Label == action.Label {
 				continue
 			}
 			for _, place := range leftBy(nil, other) {
-				if place = path.Clean(place); selects(place) {
-					out = append(out, plan.Shadow{Place: place, By: other.Label, Patterns: own})
+				if place = path.Clean(place); !slices.Contains(guarded, place) && reaches(place) {
+					out = append(out, plan.Shadow{Place: place, By: other.Label})
 				}
 			}
 		}
@@ -461,8 +470,8 @@ func shadowed(action plan.Action, generated []plan.GeneratedSource, groups ...[]
 	return out
 }
 
-// holds reports whether a root holds a place beneath it, and where the
-// place is from the root. A root of "." holds every place.
+// holds reports whether a root holds a place, at it or beneath it, and
+// where the place is from the root. A root of "." holds every place.
 func holds(root, place string) (string, bool) {
 	switch {
 	case root == place:

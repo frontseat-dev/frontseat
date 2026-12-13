@@ -19,7 +19,7 @@ import (
 	"github.com/frontseat-dev/frontseat/build/engine/exec"
 	"github.com/frontseat-dev/frontseat/build/engine/exec/download"
 	"github.com/frontseat-dev/frontseat/build/engine/exec/tools"
-	"github.com/frontseat-dev/frontseat/build/engine/pattern"
+	"github.com/frontseat-dev/frontseat/build/engine/model"
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
 	"github.com/frontseat-dev/frontseat/common/confine"
@@ -192,13 +192,6 @@ func of(ctx context.Context, snapshot *source.Snapshot, excerpts plan.Excerpter,
 			return exec.Action{}, err
 		}
 	}
-	// What its own patterns select of the checkout where another
-	// project's action leaves files, which it is given nothing of, is
-	// refused, naming both: it would drop out of what it reads without
-	// a word.
-	if err := unread(ctx, snapshot, action); err != nil {
-		return exec.Action{}, err
-	}
 	// What a group reads as committed is given as committed, generated
 	// source included: nothing generates it for the action.
 	var committed map[string]bool
@@ -223,6 +216,12 @@ func of(ctx context.Context, snapshot *source.Snapshot, excerpts plan.Excerpter,
 			continue
 		}
 		inputs = append(inputs, path.Join(own, file))
+	}
+	// What its own groups select of the checkout that it is not given,
+	// where another action leaves files or generates source, is refused,
+	// naming both: it would drop out of what it reads without a word.
+	if err := unread(ctx, snapshot, action, files, committed); err != nil {
+		return exec.Action{}, err
 	}
 	// What its tool reads above it, for the whole workspace, where it is.
 	for _, file := range action.WorkspaceFiles {
@@ -832,37 +831,79 @@ func put[V any](m map[string]V, at string, value V) map[string]V {
 	return m
 }
 
-// unread refuses an action given the whole repository whose own source
-// patterns select a file the checkout holds at a place another project's
-// action leaves (plan.Action.Shadowed), naming the file and that action.
-func unread(ctx context.Context, snapshot *source.Snapshot, action plan.Action) error {
-	for _, shadow := range action.Shadowed {
-		// A generated region bound into the action is given it as its
-		// producer left it, and drops nothing out.
-		if shadow.Generated && slices.ContainsFunc(action.Artifacts, func(bound plan.ArtifactInput) bool {
-			return bound.Source.Producer == shadow.By && path.Clean(bound.Source.Directory) == shadow.Place
-		}) {
+// unread refuses an action given the whole repository a file of the
+// checkout its own source groups select (plan.Action.Unexcluded) that it
+// is not given (files, committed): one where another action leaves files
+// (plan.Action.Shadowed), or one of a generated region not bound into it
+// at its place. It names the file and that action.
+func unread(ctx context.Context, snapshot *source.Snapshot, action plan.Action, files []string, committed map[string]bool) error {
+	if len(action.Unexcluded) == 0 || action.IsShared() {
+		return nil
+	}
+	wanted, err := snapshot.Select(ctx, action.Repository, action.Unexcluded)
+	if err != nil {
+		return err
+	}
+	given := make(map[string]bool, len(files))
+	for _, file := range files {
+		if committed[file] || action.AcceptsSnapshot(action.Repository, file) {
+			given[file] = true
+		}
+	}
+	refuse := func(file string, by model.Label, made string) error {
+		return fmt.Errorf("%s reads %s of the checkout, where %s %s: it would be given nothing there, and the file is not read as it is; remove it from the checkout, or read what %s leaves", action.Label, file, by, made, by)
+	}
+	for _, file := range wanted {
+		if given[file] {
 			continue
 		}
-		escaped := pattern.Escaped(shadow.Place)
-		held, err := snapshot.Within(ctx, action.Repository, ".", []string{escaped, escaped + "/**"})
-		if err != nil {
-			return err
-		}
-		root := path.Clean(action.ProjectRoot)
-		for _, file := range held {
-			within := file
-			if root != "." {
-				within = strings.TrimPrefix(file, root+"/")
+		if claim, covered := coveringClaim(action, file); covered {
+			if !boundAt(action, claim, file) {
+				return refuse(file, claim.Producer, "generates source")
 			}
-			if pattern.Select(shadow.Patterns, within) {
-				made := "leaves what it makes"
-				if shadow.Generated {
-					made = "generates source"
-				}
-				return fmt.Errorf("%s reads %s of the checkout, where %s %s: it would be given nothing there, and the file is not read as it is; remove it from the checkout, or read what %s leaves", action.Label, file, shadow.By, made, shadow.By)
+			continue
+		}
+		for _, shadow := range action.Shadowed {
+			if file == shadow.Place || strings.HasPrefix(file, shadow.Place+"/") {
+				return refuse(file, shadow.By, "leaves what it makes")
 			}
 		}
 	}
 	return nil
+}
+
+// coveringClaim is the generated region a file of the action's repository
+// is in, if any.
+func coveringClaim(action plan.Action, file string) (plan.GeneratedSource, bool) {
+	for _, claim := range action.GeneratedSources {
+		if claim.Covers(action.Repository, file) {
+			return claim, true
+		}
+	}
+	return plan.GeneratedSource{}, false
+}
+
+// boundAt reports whether a generated region is bound into an action so
+// that the file is given it at its own place, as its producer left it.
+func boundAt(action plan.Action, claim plan.GeneratedSource, file string) bool {
+	for _, bound := range action.Artifacts {
+		if bound.Source.Producer != claim.Producer || path.Clean(bound.Source.Directory) != path.Clean(claim.Directory) {
+			continue
+		}
+		base := path.Join(action.ProjectRoot, bound.Into)
+		rel := file
+		if base != "." {
+			if !strings.HasPrefix(file, base+"/") {
+				continue
+			}
+			rel = file[len(base)+1:]
+		}
+		if bound.Within != "" && !strings.HasPrefix(rel, bound.Within+"/") {
+			continue
+		}
+		if bound.Accepts(rel) {
+			return true
+		}
+	}
+	return false
 }
