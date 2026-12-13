@@ -864,7 +864,7 @@ pub(super) fn linted(root: &str, printed: &Printed) -> Vec<Diagnostic> {
 mod tests {
     use frontseat_plugin::prelude::*;
     use frontseat_plugin::wire::input::Kind;
-    use frontseat_plugin_test::{named, Files, Read, TestHost, TestPlugin};
+    use frontseat_plugin_test::{named, outputs, Files, Read, TestHost, TestPlugin};
 
     /// A repository as `backstage-cli new` lays one out: the manifests of
     /// the archive's `backstage-hello`, whose lock Yarn 4 wrote.
@@ -1691,11 +1691,7 @@ mod tests {
             "{arguments:?}"
         );
         let install = named(&backend.actions, "install/production-linux-arm64");
-        let outputs: Vec<&str> = install
-            .outputs
-            .iter()
-            .map(|output| output.path.as_str())
-            .collect();
+        let outputs = outputs(install);
         assert!(
             outputs.contains(&"dist-app/linux_arm64/plugins/hello-react/node_modules/"),
             "{outputs:?}"

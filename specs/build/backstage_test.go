@@ -4,7 +4,6 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/frontseat-dev/frontseat/specs/buildtest"
 	"github.com/frontseat-dev/frontseat/stack/testsupport/testgrid"
 	. "github.com/onsi/gomega"
 )
@@ -105,9 +104,9 @@ func TestABackendsProductionInstallIsRefusedAPlatformTheSettingsDoNotName(t *tes
 	if runtime.GOARCH == "amd64" {
 		native, other = other, native
 	}
-	served := buildtest.Options{Platforms: map[string]map[string]string{"linux/" + native: testgrid.Platform()}}
+	served := map[string]map[string]string{"linux/" + native: testgrid.Platform()}
 	shipped := func(arch string) *Workspace {
-		workspace := spec.yarnWorkspaceWith("yarn: {}, backstage: {}", "backstage", "", served)
+		workspace := spec.yarnWorkspaceOn("yarn: {}, backstage: {}", "backstage", "", served)
 		workspace.write("packages/backend/catalog-info.yaml", `apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:

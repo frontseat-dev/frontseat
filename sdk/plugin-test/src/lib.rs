@@ -129,6 +129,16 @@ pub fn sources(action: &frontseat_plugin::Action) -> Vec<&str> {
         .collect()
 }
 
+/// The paths an action leaves (its outputs), in the order it declares
+/// them.
+pub fn outputs(action: &frontseat_plugin::Action) -> Vec<&str> {
+    action
+        .outputs
+        .iter()
+        .map(|output| output.path.as_str())
+        .collect()
+}
+
 /// A repository held in memory: each file's bytes by its path relative
 /// to the root, with slashes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

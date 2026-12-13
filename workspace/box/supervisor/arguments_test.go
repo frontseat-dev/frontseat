@@ -33,30 +33,33 @@ func TestWhatASupervisorIsToldOfABuildByItsArguments(t *testing.T) {
 	}
 }
 
+// written is what a supervisor told the grid grid:8980 and args writes
+// for a build in its workspace.
+func written(t *testing.T, args ...string) string {
+	t.Helper()
+	settings, err := begun(t, append([]string{"--grid", "grid:8980"}, args...)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	said, err := os.ReadFile(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(said)
+}
+
 // A supervisor told the grid's instance its builds run under, and the
 // other instances they read, writes them into what a build in its
 // workspace is told (grid.instance, grid.reads), the instances read in
 // the order given, whole. The control is the same supervisor told
 // neither, which writes neither.
 func TestASupervisorToldItsInstanceAndWhatItReadsWritesThem(t *testing.T) {
-	written := func(args ...string) string {
-		t.Helper()
-		settings, err := begun(t, append([]string{"--grid", "grid:8980"}, args...)...)
-		if err != nil {
-			t.Fatal(err)
-		}
-		said, err := os.ReadFile(settings)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(said)
-	}
 	const told = "version: 1\nplugins: /opt/frontseat/plugins\ngrid:\n    address: grid:8980\n    instance: frontseat/p\n    reads:\n        - frontseat/b\n        - frontseat/c\nplatform:\n    OSFamily: linux\n"
-	if got := written("--instance", "frontseat/p", "--reads", "frontseat/b", "--reads", "frontseat/c"); got != told {
+	if got := written(t, "--instance", "frontseat/p", "--reads", "frontseat/b", "--reads", "frontseat/c"); got != told {
 		t.Errorf("a build is told\n%s\nwant\n%s", got, told)
 	}
 	const none = "version: 1\nplugins: /opt/frontseat/plugins\ngrid:\n    address: grid:8980\nplatform:\n    OSFamily: linux\n"
-	if got := written(); got != none {
+	if got := written(t); got != none {
 		t.Errorf("the control: told no instance, a build is told\n%s\nwant\n%s", got, none)
 	}
 }
@@ -68,24 +71,12 @@ func TestASupervisorToldItsInstanceAndWhatItReadsWritesThem(t *testing.T) {
 // daemon makes, and writes nothing. The control is the same supervisor
 // told none, which writes no platforms.
 func TestASupervisorToldThePlatformOfItsWorkersWritesIt(t *testing.T) {
-	written := func(args ...string) string {
-		t.Helper()
-		settings, err := begun(t, append([]string{"--grid", "grid:8980"}, args...)...)
-		if err != nil {
-			t.Fatal(err)
-		}
-		said, err := os.ReadFile(settings)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(said)
-	}
 	const on = "version: 1\nplugins: /opt/frontseat/plugins\ngrid:\n    address: grid:8980\nplatform:\n    OSFamily: linux\nplatforms:\n    linux/arm64:\n        OSFamily: linux\n"
-	if got := written("--on", "linux/arm64"); got != on {
+	if got := written(t, "--on", "linux/arm64"); got != on {
 		t.Errorf("a build is told\n%s\nwant\n%s", got, on)
 	}
 	const none = "version: 1\nplugins: /opt/frontseat/plugins\ngrid:\n    address: grid:8980\nplatform:\n    OSFamily: linux\n"
-	if got := written(); got != none {
+	if got := written(t); got != none {
 		t.Errorf("the control: told no platform, a build is told\n%s\nwant\n%s", got, none)
 	}
 	settings, err := begun(t, "--grid", "grid:8980", "--on", "linux")

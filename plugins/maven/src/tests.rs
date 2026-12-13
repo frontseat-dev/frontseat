@@ -1449,15 +1449,10 @@ fn a_projects_main_artifact_is_provided_from_the_action_that_packages_it() {
         .any(|o| o.path.ends_with(".jar")));
 
     // The controls.
-    let files = |plan: &frontseat_plugin::PlanResponse| {
-        plan.replaced()
-            .unwrap()
-            .provides
-            .iter()
-            .filter(|p| p.coordinate.as_ref().unwrap().ecosystem == "file")
-            .count()
-    };
-    assert_eq!(files(&planned("services", graph(|_| {})).answered()), 0);
+    assert_eq!(
+        provided_files(&planned("services", graph(|_| {})).answered()),
+        0
+    );
     for main in [
         serde_json::json!({"execution": "org.apache.maven.plugins:maven-war-plugin:3.4.0:war@default-war", "path": null, "kind": null, "reason": "no plugin-io declaration"}),
         serde_json::json!({"execution": "org.apache.maven.plugins:maven-jar-plugin:3.4.1:jar@default-jar", "path": "{projectRoot}/target/exploded", "kind": "directory", "reason": null}),
@@ -1469,12 +1464,22 @@ fn a_projects_main_artifact_is_provided_from_the_action_that_packages_it() {
     ] {
         let unsaid = graph(|graph| project(graph, "app")["mainArtifact"] = main.clone());
         let plan = planned("services/app", unsaid).answered();
-        assert_eq!(files(&plan), 0, "{main}");
+        assert_eq!(provided_files(&plan), 0, "{main}");
         assert!(named(&plan.actions, "compile/package")
             .outputs
             .iter()
             .all(|o| !o.path.contains("app")));
     }
+}
+
+/// How many files a plan's project provides.
+fn provided_files(plan: &frontseat_plugin::PlanResponse) -> usize {
+    plan.replaced()
+        .unwrap()
+        .provides
+        .iter()
+        .filter(|p| p.coordinate.as_ref().unwrap().ecosystem == "file")
+        .count()
 }
 
 /// A copy of the main artifact in the checkout is provided by nothing, as
@@ -1490,15 +1495,7 @@ fn a_copy_of_the_main_artifact_in_the_checkout_is_provided_by_nothing() {
     ] {
         let held = repository().with(copy, "a jar built by hand");
         let plan = planned_in(held, "services/app", graph(|_| {})).answered();
-        assert!(
-            plan.replaced().unwrap().provides.iter().all(|p| p
-                .coordinate
-                .as_ref()
-                .unwrap()
-                .ecosystem
-                != "file"),
-            "{copy}"
-        );
+        assert_eq!(provided_files(&plan), 0, "{copy}");
         assert!(!named(&plan.actions, "compile/package")
             .outputs
             .contains(&Output::required("target/app-1.0.0.jar")));
@@ -1515,20 +1512,12 @@ fn a_copy_of_the_main_artifact_in_the_checkout_is_provided_by_nothing() {
 /// verifies the project without one leaves it, a required output.
 #[test]
 fn a_main_artifact_no_action_writes_is_provided_by_nothing() {
-    let files = |plan: &frontseat_plugin::PlanResponse| {
-        plan.replaced()
-            .unwrap()
-            .provides
-            .iter()
-            .filter(|p| p.coordinate.as_ref().unwrap().ecosystem == "file")
-            .count()
-    };
     let in_no_task = graph(|graph| {
         project(graph, "app")["mainArtifact"]["execution"] =
             "org.apache.maven.plugins:maven-jar-plugin:3.4.1:jar@elsewhere".into();
     });
     let plan = planned("services/app", in_no_task).answered();
-    assert_eq!(files(&plan), 0);
+    assert_eq!(provided_files(&plan), 0);
     assert!(plan
         .actions
         .iter()
@@ -1549,7 +1538,7 @@ fn a_main_artifact_no_action_writes_is_provided_by_nothing() {
             .any(|t| t["executions"].as_array().unwrap().iter().any(|e| e == jar)));
     });
     let plan = planned("services/app", unrun).answered();
-    assert_eq!(files(&plan), 0);
+    assert_eq!(provided_files(&plan), 0);
 
     let untested = graph(|graph| {
         for execution in project(graph, "app")["executions"].as_array_mut().unwrap() {
