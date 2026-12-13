@@ -276,11 +276,50 @@ pub(super) fn projects(repo: &Repository, root: &str) -> Result<Vec<Project>, Er
         ));
     };
     let repository = repository_of(repo, &install.root, workspace)?;
+    loadable_swc(repo, &install.root)?;
     let mut project = package_project(root, &repository, &package, &role, &text);
     if role == "backend" && repo.profile()? == Profile::Production {
         production_installs(repo, &repository, &package, &mut project)?;
     }
     Ok(vec![project])
+}
+
+/// Refuses an install whose lock resolves `@swc/core` to a release that
+/// cannot load its native addon on a worker: 1.16.12 to 1.16.16 write the
+/// addon into a cache only beneath directories each of which is root's or
+/// the user's own, and a worker's sandbox shows its build directory and
+/// its `/tmp` as another's, a mapped nobody. 1.16.17 and later are told
+/// to pass over that check (`SWC_NATIVE_BINDING_CACHE_SKIP_SECURITY_CHECK`,
+/// below), and 1.15 and earlier ship the addon as it is. Every compile,
+/// lint and test of a Backstage package loads it, through the CLI.
+fn loadable_swc(repo: &Repository, root: &str) -> Result<(), Error> {
+    let lock = join(root, "yarn.lock");
+    let Some(bytes) = repo.read(&lock)? else {
+        return Ok(());
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    for (index, line) in text.lines().enumerate() {
+        let Some(version) = line
+            .trim()
+            .strip_prefix("resolution: \"@swc/core@npm:")
+            .and_then(|rest| rest.strip_suffix('"'))
+        else {
+            continue;
+        };
+        let Some(release) = frontseat_plugin::tool_version::Release::exact(version) else {
+            continue;
+        };
+        if release.at_least(1, 16, 12) && !release.at_least(1, 16, 17) {
+            return Err(Error::invalid(
+                "swc-addon-not-loaded",
+                &lock,
+                format!("@swc/core {version} cannot load its native addon on a worker: it caches the addon only beneath directories each of which is root's or the user's own, and a worker's are not"),
+                "Upgrade @swc/core to 1.16.17 or later (`yarn up -R @swc/core`).",
+            )
+            .at_line(&lock, i32::try_from(index + 1).unwrap_or(i32::MAX)));
+        }
+    }
+    Ok(())
 }
 
 /// The repository whose root is `root`, read with each of its workspaces.
@@ -522,11 +561,12 @@ fn package_project(
         .chain([CLI])
         .collect::<Vec<_>>()
         .join("/");
-    // SWC (1.16 and later) places its native addon in a cache, in the
+    // SWC (1.16.12 and later) places its native addon in a cache, in the
     // action's home or else its TMPDIR, and refuses one with an ancestor
     // it cannot tell is root's or the user's own: a worker's /tmp is the
     // host's root's, which a rootless sandbox shows as a mapped nobody, so
-    // no cache passes, and SWC does not load. SWC's own opt-out skips that
+    // no cache passes, and SWC does not load. SWC's own opt-out (1.16.17
+    // and later; an earlier 1.16 is refused, loadable_swc) skips that
     // ancestor check alone; its paths, its cache entries' own ownership and
     // an executable mount are still checked. Both places are the action's
     // own, made anew for it, in a sandbox that runs one action at a time.
@@ -1318,6 +1358,41 @@ mod tests {
             .analyze(&TestHost::new(unknown), &context, &["plugins/hello"])
             .refused("invalid-role");
         assert_eq!(refused.line, 4);
+    }
+
+    /// A lock that resolves @swc/core to a release that cannot load its
+    /// native addon on a worker (1.16.12 to 1.16.16) is refused by name,
+    /// at its line, with the upgrade; the controls are the release before
+    /// and the first after, each a project.
+    #[test]
+    fn a_lock_of_an_swc_that_cannot_load_on_a_worker_is_refused() {
+        let plugin = TestPlugin::new(crate::served());
+        let context = plugin.context(Profile::Development);
+        let lock = |version: &str| {
+            let fixture = std::fs::read_to_string(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/testdata/packages/yarn.lock"
+            ))
+            .expect("the fixture's lock is read");
+            repository().with(
+                "yarn.lock",
+                format!("{fixture}\n\"@swc/core@npm:^1.15.6\":\n  version: {version}\n  resolution: \"@swc/core@npm:{version}\"\n  languageName: node\n  linkType: hard\n"),
+            )
+        };
+        for version in ["1.16.12", "1.16.13", "1.16.16"] {
+            let refused = plugin
+                .analyze(&TestHost::new(lock(version)), &context, &["plugins/hello"])
+                .refused("swc-addon-not-loaded");
+            assert_eq!(refused.path, "yarn.lock", "{version}");
+            assert!(refused.help.contains("1.16.17"), "{version}");
+        }
+        for version in ["1.15.41", "1.16.17", "1.16.22"] {
+            assert_eq!(
+                projects(lock(version), &["plugins/hello"]).len(),
+                1,
+                "{version}"
+            );
+        }
     }
 
     /// What the CLI cannot build is refused by name: a package no Yarn
