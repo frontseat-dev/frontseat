@@ -251,13 +251,22 @@ func Resolved(lock []byte) (map[string]string, error) {
 	return out, nil
 }
 
+// tables is a mise.toml read whole, as TOML, each table by its name.
+func tables(config []byte) (map[string]any, error) {
+	var whole map[string]any
+	if err := toml.Unmarshal(config, &whole); err != nil {
+		return nil, fmt.Errorf("mise.toml: %w", err)
+	}
+	return whole, nil
+}
+
 // Unset returns the variables a mise.toml's [env] unsets, by setting
 // them to false: mise x removes each from the environment of what it
 // runs, and its environment, as mise env says it, does not name them.
 func Unset(config []byte) ([]string, error) {
-	var whole map[string]any
-	if err := toml.Unmarshal(config, &whole); err != nil {
-		return nil, fmt.Errorf("mise.toml: %w", err)
+	whole, err := tables(config)
+	if err != nil {
+		return nil, err
 	}
 	var names []string
 	var each func(env any)
@@ -394,9 +403,9 @@ func For(config, lock []byte, tools []string) ([]byte, []byte, error) {
 	named := of(tools)
 	// What is cut is read as mise reads it first, strictly: a mise.toml
 	// that is no TOML is not made one by what is left out of it.
-	var whole map[string]any
-	if err := toml.Unmarshal(config, &whole); err != nil {
-		return nil, nil, fmt.Errorf("mise.toml: %w", err)
+	whole, err := tables(config)
+	if err != nil {
+		return nil, nil, err
 	}
 	if err := sayable(whole); err != nil {
 		return nil, nil, fmt.Errorf("mise.toml: %w", err)

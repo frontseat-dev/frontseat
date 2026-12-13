@@ -72,11 +72,19 @@ func ranWith(t *testing.T, p *tools.Provisioner, action exec.Action, repository 
 	start := time.Now()
 	given := used(t, context.Background(), p, action, repository, named, false, nil)
 	t.Logf("%v were on the grid after %s", named, time.Since(start).Round(time.Millisecond))
-	result := executed(t, context.Background(), p, given)
+	result := succeeded(t, p, given)
+	return result, strings.Split(strings.TrimSpace(string(result.Stdout)), "\n")
+}
+
+// succeeded is what the grid answers for the action; it fails the test
+// where the action did not exit 0.
+func succeeded(t *testing.T, p *tools.Provisioner, action exec.Action) exec.Result {
+	t.Helper()
+	result := executed(t, context.Background(), p, action)
 	if result.ExitCode != 0 {
 		t.Fatalf("exit %d: %s", result.ExitCode, result.Stderr)
 	}
-	return result, strings.Split(strings.TrimSpace(string(result.Stdout)), "\n")
+	return result
 }
 
 // executed is what the provisioner's grid answers for the action.
@@ -146,18 +154,11 @@ func TestAToolTheEnvironmentReadsIsGivenAnActionThatNamesAnother(t *testing.T) {
 		testpins.Go(t, filepath.Join(root, "repo"))
 		testpins.Caddy(t, filepath.Join(root, "repo"))
 		appended(t, filepath.Join(root, "repo", "mise.toml"), "\n[env]\nCADDY_AT = { value = \""+env+"\", tools = true }\nNONCE = \""+time.Now().Format(time.RFC3339Nano)+"\"\n")
-		action, err := p.Use(context.Background(), exec.Action{
-			Label: "//repo:caddy", Root: root, WorkingDirectory: "repo", Platform: p.Recorded(),
+		action := used(t, context.Background(), p, exec.Action{
+			Label: "//repo:caddy", Root: root, WorkingDirectory: "repo",
 			Arguments: []string{"/bin/sh", "-c", "echo \"$CADDY_AT\"; if [ -n \"$CADDY_AT\" ]; then ls \"$CADDY_AT\"; fi"},
 		}, "repo", []string{"go"}, false, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		done := executed(t, context.Background(), p, action)
-		if done.ExitCode != 0 {
-			t.Fatalf("exit %d: %s", done.ExitCode, done.Stderr)
-		}
-		return action, string(done.Stdout)
+		return action, string(succeeded(t, p, action).Stdout)
 	}
 	unguarded, printed := ran("{{ tools['http:caddy'].path }}")
 	if !strings.Contains(printed, "/.frontseat/mise/installs/") || !strings.Contains(printed, "caddy\n") {
@@ -349,14 +350,7 @@ func environments(t *testing.T, p *tools.Provisioner, repository string, tools [
 		Arguments:   []string{"/bin/sh", "-c", "env; echo -----; mise x -- env"},
 		Environment: map[string]string{"GIVEN_BY_THE_ACTION": "given", "UNSET_BY_THE_REPOSITORY": "given by the action"},
 	}
-	action, err = p.Use(context.Background(), action, repository, tools, false, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	done := executed(t, context.Background(), p, action)
-	if done.ExitCode != 0 {
-		t.Fatalf("exit %d: %s", done.ExitCode, done.Stderr)
-	}
+	done := succeeded(t, p, used(t, context.Background(), p, action, repository, tools, false, nil))
 	before, after, found := strings.Cut(string(done.Stdout), "-----\n")
 	if !found {
 		t.Fatalf("stdout = %q", done.Stdout)

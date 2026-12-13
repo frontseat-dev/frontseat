@@ -529,6 +529,21 @@ fn project<'a>(graph: &'a mut serde_json::Value, path: &str) -> &'a mut serde_js
         .unwrap()
 }
 
+/// without_surefire takes Surefire out of a project of the graph: its
+/// executions, and each of its tasks' invocations of it.
+fn without_surefire(project: &mut serde_json::Value) {
+    project["executions"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|e| e["plugin"] != "org.apache.maven.plugins:maven-surefire-plugin");
+    for task in project["tasks"].as_array_mut().unwrap() {
+        task["executions"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|i| !i.as_str().unwrap().contains("maven-surefire-plugin"));
+    }
+}
+
 fn planned(
     root: &str,
     graph: Vec<u8>,
@@ -809,19 +824,7 @@ fn a_project_whose_runner_is_not_skipped_is_tested_and_its_run_says_whether_it_r
     ));
     assert!(none.actions.iter().all(|a| a.name != "compile/verify"));
 
-    let runnerless = graph(|graph| {
-        let app = project(graph, "app");
-        app["executions"]
-            .as_array_mut()
-            .unwrap()
-            .retain(|e| e["plugin"] != "org.apache.maven.plugins:maven-surefire-plugin");
-        for task in app["tasks"].as_array_mut().unwrap() {
-            task["executions"]
-                .as_array_mut()
-                .unwrap()
-                .retain(|i| !i.as_str().unwrap().contains("maven-surefire-plugin"));
-        }
-    });
+    let runnerless = graph(|graph| without_surefire(project(graph, "app")));
     let unrun = planned_in(without(), "services/app", runnerless).answered();
     assert!(unrun.actions.iter().all(|a| a.as_test().is_none()));
     let verified = named(&unrun.actions, "compile/verify");
@@ -963,19 +966,8 @@ fn an_integration_test_runs_between_its_setup_and_its_teardown_in_the_test() {
     let invocation = |(plugin, goal): (&str, &str)| format!("{plugin}:1:{goal}@{goal}");
     let integrated = graph(move |graph| {
         let app = project(graph, "app");
-        let surefire =
-            |i: &serde_json::Value| i.as_str().unwrap().contains("maven-surefire-plugin");
         let template = app["executions"][0].clone();
-        app["executions"]
-            .as_array_mut()
-            .unwrap()
-            .retain(|e| e["plugin"] != "org.apache.maven.plugins:maven-surefire-plugin");
-        for task in app["tasks"].as_array_mut().unwrap() {
-            task["executions"]
-                .as_array_mut()
-                .unwrap()
-                .retain(|i| !surefire(i));
-        }
+        without_surefire(app);
         let mut names = Vec::new();
         for (plugin, goal) in goals {
             let mut execution = template.clone();

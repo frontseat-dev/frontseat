@@ -199,8 +199,7 @@ func TestAGoModWhoseHashTheLockGivesOtherwiseFailsTheModulesPlan(t *testing.T) {
 	spec := newScenario(t)
 
 	workspace := spec.workspaceOf("tool")
-	control := workspace.build()
-	spec.Expect(control.outcome()).To(Equal("SUCCESS"), control.diagnostics())
+	workspace.build().succeeded()
 	// pflag's archive is as the lock says, its go.mod is not: the go
 	// command that reads the go.mod checks it against the module's own
 	// lock, and nothing of the module is compiled.
@@ -335,8 +334,7 @@ func TestLockedModuleMetadataIsCheckedBeforeCompilation(t *testing.T) {
 	spec := newScenario(t)
 
 	workspace := spec.workspaceOf("tool")
-	control := workspace.build()
-	spec.Expect(control.outcome()).To(Equal("SUCCESS"), control.diagnostics())
+	workspace.build().succeeded()
 	checkV1 := metadataOf("gopkg.in/check.v1@v0.0.0-20161208181325-20d25e280405")
 	workspace.write("lab/tool/go.sum", spec.wrongChecksum(testforge.ToolLock, "gopkg.in/check.v1", true))
 	failed := workspace.build()
