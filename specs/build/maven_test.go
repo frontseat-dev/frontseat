@@ -342,12 +342,14 @@ func TestAnImageLayersTheJarAMavenModulePackages(t *testing.T) {
 	spec.Expect(err).NotTo(HaveOccurred(), "the layer holds the module's jar")
 
 	// The control: a jar the module's packaging does not leave is
-	// provided by nothing, and gib, handed nothing, finds no such file.
+	// provided by nothing, and the image is refused by name before
+	// anything runs.
 	workspace.write("app/jib.yaml", image("target/other.jar"))
 	failed := workspace.build(of(packaged)).ended()
-	spec.Expect(failed.needsOf(packaged)).NotTo(ContainElement("//app:maven.compile/package"))
-	spec.Expect(failed.outcomeOf(packaged)).To(Equal("failed"))
-	spec.Expect(failed.printed(packaged)).To(ContainSubstring("target/other.jar"))
+	spec.Expect(failed.outcome()).To(Equal("BUILD_FAILURE"), failed.diagnostics())
+	spec.Expect(failed.rules()).To(ContainElement(fileProvidedByNothing), failed.diagnostics())
+	spec.Expect(failed.diagnostics()).To(ContainSubstring("app/target/other.jar"))
+	spec.Expect(failed.actions()).NotTo(ContainElement(packaged))
 }
 
 // layered is a file an image's layer holds, by its name, of the image's
