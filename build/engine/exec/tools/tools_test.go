@@ -164,19 +164,21 @@ func TestAToolTheEnvironmentReadsIsGivenAnActionThatNamesAnother(t *testing.T) {
 	if !strings.Contains(printed, "/.frontseat/mise/installs/") || !strings.Contains(printed, "caddy\n") {
 		t.Errorf("the environment said %q; want where caddy is, and caddy there", printed)
 	}
-	if !held(unguarded, "caddy") {
+	if !held(unguarded, "http-caddy") {
 		t.Errorf("an action of go whose environment reads caddy was not given caddy: %v", unguarded.Held)
 	}
 	guarded, printed := ran("{% if tools['http:caddy'] %}{{ tools['http:caddy'].path }}{% endif %}")
-	if strings.TrimSpace(printed) != "" || held(guarded, "caddy") {
+	if strings.TrimSpace(printed) != "" || held(guarded, "http-caddy") {
 		t.Errorf("a guarded reading gave caddy: %q, %v", printed, guarded.Held)
 	}
 }
 
-// held reports whether an action is given a tool's tree.
-func held(action exec.Action, tool string) bool {
+// held reports whether an action is given a tool's tree, by the
+// directory mise installs it in: what it is pinned as, with what would
+// not be a file name made one (http:caddy is installs/http-caddy).
+func held(action exec.Action, installed string) bool {
 	for at := range action.Held {
-		if strings.Contains(at, "/"+tool) {
+		if path.Base(at) == installed {
 			return true
 		}
 	}
