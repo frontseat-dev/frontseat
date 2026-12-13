@@ -49,6 +49,11 @@ func TestAnActionIsGivenTheToolsItsEnvironmentReads(t *testing.T) {
 		{"an endif not closed", `P = { value = "{% if tools.helm %}{{ tools.helm.path }}{% endif", tools = true }`, []string{"go", "helm"}},
 		{"by a name no tool is pinned by", `P = { value = "{{ tools.golang.path }}", tools = true }`, []string{"go", "helm", "helm-diff", "rust-std-wasm32-wasip1"}},
 		{"by an alias", "P = { value = \"{{ tools.hd.path }}\", tools = true }\n[tool_alias]\nhd = \"helm-diff\"", []string{"go", "helm-diff"}},
+		{"by an alias written as a table", "P = { value = \"{{ tools.hd.path }}\", tools = true }\n[tool_alias.hd]\nbackend = \"helm-diff\"", []string{"go", "helm-diff"}},
+		{"by an alias written otherwise", "P = { value = \"{{ tools.go.path }}\", tools = true }\n[tool_alias.hd]\nversion = \"3\"", []string{"go", "helm", "helm-diff", "rust-std-wasm32-wasip1"}},
+		{"plain text that says tools", `CACHE_DIR = "tools"` + "\n_.path = [\"./tools/bin\"]", []string{"go"}},
+		{"an expression not read with certainty", `P = { value = "{% if tools.helm %}{{ tools.helm.path }}{% endif %}{{ 1 + }}", tools = true }`, []string{"go", "helm"}},
+		{"an index by number", `P = { value = "{% if tools.helm %}{{ tools.helm[0].path }}{% endif %}", tools = true }`, []string{"go"}},
 		{"no template", `HELM_PLUGINS = "tools['helm-diff']"`, []string{"go"}},
 		{"of a tool named", `HELM_PLUGINS = { value = "{{ tools['go'].path }}", tools = true }`, []string{"go"}},
 		{"in vars", "\n[vars]\nP = \"{{ tools['helm'].path }}\"", []string{"go", "helm"}},
@@ -65,5 +70,18 @@ func TestAnActionIsGivenTheToolsItsEnvironmentReads(t *testing.T) {
 				t.Errorf("%s gave %v; want %v", each.env, got, each.want)
 			}
 		})
+	}
+}
+
+// A tool an action names by what provides it is not given again by its
+// own name where its environment reads it.
+func TestAToolNamedByWhatProvidesItIsGivenOnce(t *testing.T) {
+	env := `P = { value = "{{ tools['http:rust-std-wasm32-wasip1'].path }}", tools = true }`
+	got, err := pins.Needed([]byte(neededPins+env+"\n"), []string{"http:rust-std-wasm32-wasip1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"http:rust-std-wasm32-wasip1"}; !slices.Equal(got, want) {
+		t.Errorf("gave %v; want %v", got, want)
 	}
 }
