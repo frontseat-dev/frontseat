@@ -31,7 +31,9 @@ impl Plugin for PnpmPlugin {
 #[cfg(test)]
 mod tests {
     use frontseat_plugin::prelude::*;
-    use frontseat_plugin_test::{fetch_and_install, said, sources, Files, TestHost, TestPlugin};
+    use frontseat_plugin_test::{
+        fetch_and_install, outputs, said, sources, Files, TestHost, TestPlugin,
+    };
 
     const ROOT: &str = r#"{"name":"portal","private":true}"#;
 
@@ -106,11 +108,7 @@ mod tests {
                 .map(String::as_str),
             Some("true")
         );
-        let outputs: Vec<&str> = install
-            .outputs
-            .iter()
-            .map(|output| output.path.as_str())
-            .collect();
+        let outputs = outputs(install);
         assert_eq!(
             outputs,
             [

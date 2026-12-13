@@ -404,16 +404,17 @@ func (spec *scenario) jestWorkspace() *Workspace {
 // directory (the workspace's root where it is empty).
 func (spec *scenario) yarnWorkspace(plugins, fixture, directory string) *Workspace {
 	spec.Helper()
-	return spec.yarnWorkspaceWith(plugins, fixture, directory, buildtest.Options{})
+	return spec.yarnWorkspaceOn(plugins, fixture, directory, nil)
 }
 
-// yarnWorkspaceWith is yarnWorkspace, its daemon given what options say.
-func (spec *scenario) yarnWorkspaceWith(plugins, fixture, directory string, options buildtest.Options) *Workspace {
+// yarnWorkspaceOn is yarnWorkspace, its daemon told the workers of each
+// platform of platforms, by their properties.
+func (spec *scenario) yarnWorkspaceOn(plugins, fixture, directory string, platforms map[string]map[string]string) *Workspace {
 	spec.Helper()
 	root := spec.TB.TempDir()
 	testpins.Node(spec.TB, root)
 	testpins.Yarn(spec.TB, root)
-	w := &Workspace{scenario: spec, directory: root, at: buildtest.MountedWith(spec.TB, root, options)}
+	w := &Workspace{scenario: spec, directory: root, at: buildtest.MountedWith(spec.TB, root, buildtest.Options{Platforms: platforms})}
 	w.write("frontseat.yaml", "plugins: {"+plugins+"}\n")
 	spec.copied(filepath.Join("testdata", fixture), filepath.Join(w.directory, directory))
 	return w

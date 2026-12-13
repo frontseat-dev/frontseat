@@ -268,6 +268,13 @@ fn stage_inputs<'a>(
 
 /// The plugins that run tests, by the goal that does: Surefire's unit
 /// tests, failsafe's integration tests and Tycho's tests of a bundle.
+/// An action of a project with no compile of its own reads none.
+fn reads_no_compile(action: &mut Action) {
+    action
+        .inputs
+        .retain(|i| *i != Input::output(frontseat_plugin::kinds::COMPILE));
+}
+
 fn runs_tests(execution: &Execution) -> bool {
     matches!(
         (execution.plugin.as_str(), execution.goal.as_str()),
@@ -572,9 +579,7 @@ pub(crate) fn plan(
         // what `mvn verify` runs here.
         let stages = ["validate", "compile", "test", "package", "verify"];
         let mut action = actions::test(&task(vec!["verify".into()], &stages), root);
-        action
-            .inputs
-            .retain(|i| *i != Input::output(frontseat_plugin::kinds::COMPILE));
+        reads_no_compile(&mut action);
         if leaves {
             action = action.output(left());
             if needed_verified {
@@ -603,9 +608,7 @@ pub(crate) fn plan(
                 }
             }
             if !has_compile {
-                action
-                    .inputs
-                    .retain(|i| *i != Input::output(frontseat_plugin::kinds::COMPILE));
+                reads_no_compile(&mut action);
             }
             ran.push((action.name.clone(), tail.to_vec()));
             actions.push(action);
@@ -623,9 +626,7 @@ pub(crate) fn plan(
             if !skipping.is_empty() {
                 let mut action = actions::package(&task(skipping, &built), build);
                 if !has_compile {
-                    action
-                        .inputs
-                        .retain(|i| *i != Input::output(frontseat_plugin::kinds::COMPILE));
+                    reads_no_compile(&mut action);
                 }
                 action.outputs.retain(|o| o.path != target);
                 action = action.output(left());
@@ -648,9 +649,7 @@ pub(crate) fn plan(
             }
         }
         if !has_compile {
-            action
-                .inputs
-                .retain(|i| *i != Input::output(frontseat_plugin::kinds::COMPILE));
+            reads_no_compile(&mut action);
         }
         ran.push((action.name.clone(), tail.to_vec()));
         actions.push(action);
