@@ -288,7 +288,9 @@ fn a_base_of_a_registry_is_pulled_by_its_digest_and_built_from_offline() {
 /// A path beside the image's directory that the checkout does not hold is
 /// what another project's action leaves there: the image requires it by
 /// its path, at the line it is written on, and is handed it where it is.
-/// One the checkout holds is refused by name.
+/// One the checkout holds is read of the repository, which the build is
+/// given whole, and is required of no project; the control, an image
+/// that reads nothing beside, is given no more than its directory.
 #[test]
 fn what_another_action_leaves_beside_the_image_is_required_by_its_path() {
     let content = "from:\n  image: tar://../base/base.tar\nlayers:\n  entries:\n    - name: a\n      files:\n        - src: ../program/greeter\n          dest: /greeter\n";
@@ -314,15 +316,27 @@ fn what_another_action_leaves_beside_the_image_is_required_by_its_path() {
             Input::dependency(file("program/greeter"), "{root}")
         ]
     );
-    let (plugin, context) = plugin();
-    let refused = plugin
-        .analyze(
-            &TestHost::new(with_build_file(content).with("program/greeter", "#!/bin/sh\n")),
-            &context,
-            &["app"],
-        )
-        .refused("path-outside-project-not-served");
-    assert_eq!((refused.code, refused.line), (Code::Unimplemented, 7));
+    let held = projects(
+        with_build_file(content).with("program/greeter", "#!/bin/sh\n"),
+        &["app"],
+    );
+    assert_eq!(held[0].requires, [required("base/base.tar", 2)]);
+    assert_eq!(
+        held[0].actions[0].inputs,
+        [
+            Input::source("jib.yaml"),
+            Input::dependency(file("base/base.tar"), "{root}"),
+            Input::whole_repository()
+        ]
+    );
+    let within = projects(
+        with_build_file("from:\n  image: scratch\nlayers:\n  entries:\n    - name: a\n      files:\n        - src: static\n          dest: /static\n")
+            .with("app/static/a.txt", "a"),
+        &["app"],
+    );
+    assert!(!within[0].actions[0]
+        .inputs
+        .contains(&Input::whole_repository()));
 }
 
 /// What a build file names that no action is given is refused by name,
@@ -496,12 +510,6 @@ fn a_refusal_names_the_field_and_line_and_not_what_is_written_there() {
         (
             layer("../.frontseat/t0ken"),
             "repository-root-layer-not-served",
-            "src",
-            5,
-        ),
-        (
-            layer("../t0ken/greeter"),
-            "path-outside-project-not-served",
             "src",
             5,
         ),

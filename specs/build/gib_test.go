@@ -200,6 +200,47 @@ func TestALayerThatCopiesWhatIsNotThereFailsTheImage(t *testing.T) {
 	workspace.build(of(gibPackage)).succeeded()
 }
 
+// Images built by gib / An image layers a file of the checkout beside its directory, and is built again when that file changes and not when another does.
+func TestAnImageLayersAFileOfTheCheckoutBesideItsDirectory(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	workspace := spec.gibWorkspace()
+	config := fmt.Sprintf("config, at %d\n", time.Now().UnixNano())
+	workspace.write("shared/config.yaml", config)
+	workspace.write("shared/unread.txt", "unread\n")
+	written := workspace.file("app/jib.yaml")
+	workspace.write("app/jib.yaml", written+"    - name: shared\n      files:\n        - src: ../shared/config.yaml\n          dest: /etc/app/config.yaml\n")
+	// What the image's layers hold at the file's destination.
+	const inspect = "//app:custom.inspect"
+	workspace.write("app/catalog-info.yaml", workspace.file("app/catalog-info.yaml")+`      inspect:
+        inputs: [":gib.package"]
+        command:
+          - sh
+          - -ec
+          - |
+            for layer in $(tar -tf app.tar | grep -E '\.tar\.gz$'); do
+              tar -xOf app.tar "$layer" | tar -xzO etc/app/config.yaml 2>/dev/null || true
+            done
+`)
+	first := workspace.build(of(gibDigest, inspect)).succeeded()
+	spec.Expect(first.cameFrom(gibPackage)).To(Equal("executed"))
+	spec.Expect(first.printed(inspect)).To(ContainSubstring(config))
+
+	// A file of the repository no layer copies is no part of the image.
+	workspace.write("shared/unread.txt", fmt.Sprintf("unread, at %d\n", time.Now().UnixNano()))
+	unchanged := workspace.build(of(gibPackage)).succeeded()
+	spec.Expect(unchanged.cameFrom(gibPackage)).NotTo(Equal("executed"))
+
+	// The control: the file the layer copies, changed, is another image.
+	changed := fmt.Sprintf("config, at %d\n", time.Now().UnixNano())
+	workspace.write("shared/config.yaml", changed)
+	again := workspace.build(of(gibDigest, inspect)).succeeded()
+	spec.Expect(again.cameFrom(gibPackage)).To(Equal("executed"))
+	spec.Expect(again.printed(inspect)).To(ContainSubstring(changed))
+	spec.Expect(tarballDigest(again.printed(gibDigest))).NotTo(Equal(tarballDigest(first.printed(gibDigest))))
+}
+
 // Images built by gib / Each image ships the binary Go built for its platform.
 func TestAnImageShipsTheGoBinaryOfItsPlatform(t *testing.T) {
 	t.Parallel()
