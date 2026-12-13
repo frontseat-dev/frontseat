@@ -131,3 +131,28 @@ func TestAnActionThatPublishesIsGivenFilesOfItsOwnDirectoryAlone(t *testing.T) {
 	test := &pluginv1.Action{Name: "t", Kind: &pluginv1.Action_Test{Test: &pluginv1.Test{}}, Files: settings}
 	refusedAs(t, "a test given files", CheckFiles(test), "only a build, a package, a check with no fix, a shared fetch and what publishes are given files")
 }
+
+// An action that publishes names a prerelease where an argument, or a
+// value of its environment, holds {frontseat.prerelease}; the control
+// is one that names it nowhere, or only in a name of its environment,
+// which is never filled.
+func TestAnActionThatPublishesNamesAPrereleaseInAnArgumentOrAValue(t *testing.T) {
+	t.Parallel()
+	unaware := func(a *pluginv1.Action) { a.Command.Arguments = a.Command.Arguments[:len(a.Command.Arguments)-1] }
+	for action, want := range map[*pluginv1.Action]bool{
+		publishing(func(*pluginv1.Action) {}): true,
+		publishing(func(a *pluginv1.Action) {
+			unaware(a)
+			a.Command.Environment = map[string]string{"PRERELEASE": "{frontseat.prerelease}"}
+		}): true,
+		publishing(unaware): false,
+		publishing(func(a *pluginv1.Action) {
+			unaware(a)
+			a.Command.Environment = map[string]string{"{frontseat.prerelease}": "x"}
+		}): false,
+	} {
+		if got := NamesPrerelease(action); got != want {
+			t.Errorf("%v names a prerelease: %v, want %v", action.GetCommand(), got, want)
+		}
+	}
+}
