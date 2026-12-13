@@ -13,7 +13,11 @@ import (
 )
 
 func mavenContext() *pluginv1.Context {
-	return &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT, Tools: map[string]string{"java": "21.0.9+10", "maven": "3.9.11"}, Root: "/slot/build/action/root"}
+	named := func(variable string) *typev1.OptionValue {
+		return &typev1.OptionValue{Value: &typev1.OptionValue_StringValue{StringValue: variable}}
+	}
+	return &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT, Tools: map[string]string{"java": "21.0.9+10", "maven": "3.9.11"}, Root: "/slot/build/action/root",
+		Options: map[string]*typev1.OptionValue{"publish-username": named("MAVEN_USERNAME"), "publish-password": named("MAVEN_PASSWORD")}}
 }
 
 // mavenExtensions is where every action of the Maven plugin finds
@@ -37,7 +41,10 @@ func mavenFixture(t *testing.T) conformance.Fixture {
 		Arrange: &pluginv1.ArrangeRequest{Context: context, Root: "app", Actions: []string{"compile"}, Handed: []*pluginv1.Handoff{{Coordinate: &pluginv1.Coordinate{Ecosystem: "maven", Name: "com.example:lib"}, Into: "lib"}}},
 		Files:   []*pluginv1.File{}, InvalidArrange: &pluginv1.ArrangeRequest{Context: context, Root: "app", Actions: []string{"invented"}},
 		ArrangeErrorCode: "UNSUPPORTED_ARRANGEMENT", ArrangeErrorPath: "app/pom.xml",
-		Name: "maven", ABI: 42, Description: &pluginv1.DescribeResponse{Name: "maven", Interests: []string{"**/pom.xml", "**/.classpath", "!**/testdata/**"}},
+		Name: "maven", ABI: 42, Description: &pluginv1.DescribeResponse{Name: "maven", Interests: []string{"**/pom.xml", "**/.classpath", "!**/testdata/**"}, Options: []*pluginv1.OptionDeclaration{
+			{Name: "publish-username", Default: &typev1.OptionValue{Value: &typev1.OptionValue_StringValue{StringValue: "MAVEN_USERNAME"}}, EntitySettable: true},
+			{Name: "publish-password", Default: &typev1.OptionValue{Value: &typev1.OptionValue_StringValue{StringValue: "MAVEN_PASSWORD"}}, EntitySettable: true},
+		}},
 		Source: fixtureSource(t, "maven", "valid"), Absent: files{}, Malformed: fixtureSource(t, "maven", "malformed"), ErrorCode: "INVALID_MANIFEST",
 		Analyze: &pluginv1.AnalyzeRequest{Context: context, Roots: []string{"app"}},
 		Projects: []*pluginv1.Project{{Root: "app", Name: "app", Kind: "maven-project", Manifest: "app/pom.xml",
