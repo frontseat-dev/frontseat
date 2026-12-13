@@ -456,14 +456,7 @@ func TestAReleaseOfADeployedMavenProjectOfNoMainArtifactIsRefusedBeforeItTags(t 
 	classified := mavenDeployed + "  <build>\n    <plugins>\n      <plugin>\n        <artifactId>maven-jar-plugin</artifactId>\n        <executions>\n          <execution>\n            <id>default-jar</id>\n            <configuration><classifier>runtime</classifier></configuration>\n          </execution>\n        </executions>\n      </plugin>\n    </plugins>\n  </build>\n"
 	checkout := spec.releasable().holdsMavenProject("keycloak", "1.0.0", "", classified).checkoutOn("services", "release/1.0")
 
-	// The control: a production build, its versioned actions told
-	// 0.0.0-dev, packages its POM.
-	checkout.build(production()).succeeded()
-
-	refused := checkout.release(spec.releaseOf("keycloak"))
-	spec.Expect(refused.state()).To(Equal("failed"))
-	spec.Expect(refused.built().diagnostics()).To(ContainSubstring("[mojo-io] REFUSED release-not-served"))
-	spec.Expect(checkout.tagsAtHead("")).To(BeEmpty())
+	spec.expectReleaseNotServed(checkout, "com.example.services:keycloak")
 }
 
 // Maven projects / A release from a workspace of a Maven project its POM says is deployed is refused before it builds, naming what would publish it; one its POM deploys nowhere is released.
@@ -487,17 +480,24 @@ func TestAReleaseOfADeployedMavenProjectThatInheritsAPomProjectIsRefusedBeforeIt
 	source.Remove(spec.TB, "services", "keycloak/src/main/java/com/example/services/Greeting.java")
 	checkout := source.checkoutOn("services", "release/1.0")
 
-	// The control: a production build, its versioned actions told
-	// 0.0.0-dev, packages it.
-	checkout.build(production()).succeeded()
-
-	refused := checkout.release(spec.releaseOf("keycloak"))
-	spec.Expect(refused.state()).To(Equal("failed"))
-	spec.Expect(refused.built().diagnostics()).To(ContainSubstring("[mojo-io] REFUSED release-not-served"))
-	spec.Expect(refused.built().diagnostics()).To(ContainSubstring("com.example.services:keycloak"))
-	spec.Expect(checkout.tagsAtHead("")).To(BeEmpty())
+	spec.expectReleaseNotServed(checkout, "com.example.services:keycloak")
 }
 
 // mavenDeployed is what a POM says in its <project> of the repository
 // its releases are deployed to: GitHub's packages, over https.
 const mavenDeployed = "  <distributionManagement>\n    <repository>\n      <id>github</id>\n      <url>https://maven.pkg.github.com/example/services</url>\n    </repository>\n  </distributionManagement>\n"
+
+// expectReleaseNotServed holds that a checkout of keycloak builds for
+// production, its versioned actions told 0.0.0-dev, which is the
+// control, and that its release is refused by mojo-io as not served,
+// naming the project, before anything is tagged.
+func (spec *scenario) expectReleaseNotServed(checkout *Workspace, project string) {
+	spec.Helper()
+	checkout.build(production()).succeeded()
+	refused := checkout.release(spec.releaseOf("keycloak"))
+	spec.Expect(refused.state()).To(Equal("failed"))
+	diagnostics := refused.built().diagnostics()
+	spec.Expect(diagnostics).To(ContainSubstring("[mojo-io] REFUSED release-not-served"))
+	spec.Expect(diagnostics).To(ContainSubstring(project))
+	spec.Expect(checkout.tagsAtHead("")).To(BeEmpty())
+}
