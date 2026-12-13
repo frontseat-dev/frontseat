@@ -1,4 +1,5 @@
 use crate::manifest::Install;
+use frontseat_plugin::javascript::writable_manifests;
 use frontseat_plugin::prelude::*;
 use frontseat_plugin::repository::join;
 
@@ -14,21 +15,6 @@ const CACHE: &str = ".yarn/cache/";
 /// the install.
 fn yarn(arguments: &[&str]) -> Command {
     frontseat_plugin::javascript::yarn(arguments, CACHE.trim_end_matches('/'))
-}
-
-/// Yarn can normalize each manifest even during an immutable install
-/// with its build step skipped. Replace the read-only CAS entries with
-/// writable files in this action's directory, without changing the
-/// package paths that Yarn and its dependencies see.
-fn writable_manifests(mut command: Command, manifests: &[String]) -> Command {
-    command.arguments = ["node", "-e", include_str!("writable-manifests.cjs")]
-        .into_iter()
-        .map(String::from)
-        .chain([manifests.len().to_string()])
-        .chain(manifests.iter().cloned())
-        .chain(command.arguments)
-        .collect();
-    command
 }
 
 /// What the install leaves: the root's `node_modules` and each

@@ -323,6 +323,27 @@ pub fn yarn(arguments: &[&str], cache: &str) -> crate::Command {
     )
 }
 
+/// `command`, run once each of `manifests` is a writable file of the
+/// action's own: Yarn can normalize a manifest even during an immutable
+/// install with its build step skipped, and what an action is handed is
+/// read-only. Each is replaced, at its own path, by a copy, so the paths
+/// Yarn and its dependencies see are unchanged. Each is relative to where
+/// the command runs.
+pub fn writable_manifests(mut command: crate::Command, manifests: &[String]) -> crate::Command {
+    command.arguments = [
+        "node",
+        "-e",
+        include_str!("javascript/writable-manifests.cjs"),
+    ]
+    .into_iter()
+    .map(String::from)
+    .chain([manifests.len().to_string()])
+    .chain(manifests.iter().cloned())
+    .chain(command.arguments)
+    .collect();
+    command
+}
+
 /// The lockfile of a Yarn install, beside the root's `package.json`.
 pub const YARN_LOCK: &str = "yarn.lock";
 /// The lockfile of a pnpm install, beside the root's `package.json`.
