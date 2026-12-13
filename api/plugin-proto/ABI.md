@@ -597,6 +597,10 @@ settings, as `mvn -s {frontseat.files}/settings.xml`. What it is given is
 removed once it has run, and what is said of it never holds what one of
 its files holds.
 
+Analyze or Plan declares it: a Plan where only what an evaluation left
+says where a project is published to (ABI 42), as a Maven repository a
+project's POMs inherit.
+
 `Publish.environment` names the variables of where the daemon runs that
 its tool reads a token from, as `GH_TOKEN`. It is given one only where
 whoever runs the daemon said it may be (`publish.environment`, in the
