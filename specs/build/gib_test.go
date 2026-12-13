@@ -191,7 +191,7 @@ func TestAnImageReadsTheTarballAnotherImageLeaves(t *testing.T) {
 // the workspace provides.
 const fileProvidedByNothing = "graph/file-provided-by-nothing"
 
-// Images built by gib / A layer that copies what is not there fails the image, as gib fails it.
+// Images built by gib / A layer that copies what is not there, and that no project leaves, fails the image: it is refused by name before anything runs.
 func TestALayerThatCopiesWhatIsNotThereFailsTheImage(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
@@ -200,9 +200,10 @@ func TestALayerThatCopiesWhatIsNotThereFailsTheImage(t *testing.T) {
 	written := workspace.file("app/jib.yaml")
 	workspace.write("app/jib.yaml", strings.Replace(written, "src: static", "src: missing", 1))
 	failed := workspace.build(of(gibPackage))
-	spec.Expect(failed.outcomeOf(gibPackage)).To(Equal("failed"))
-	// gib's own refusal, and not the host's.
-	spec.Expect(failed.printed(gibPackage)).To(ContainSubstring("cannot create FileLayers from non-file, non-directory"))
+	spec.Expect(failed.outcome()).To(Equal("BUILD_FAILURE"), failed.diagnostics())
+	spec.Expect(failed.rules()).To(ContainElement(fileProvidedByNothing), failed.diagnostics())
+	spec.Expect(failed.diagnostics()).To(ContainSubstring("app/missing"))
+	spec.Expect(failed.actions()).NotTo(ContainElement(gibPackage))
 
 	// The control: the layer that copies what is there is built.
 	workspace.write("app/jib.yaml", written)

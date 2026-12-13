@@ -41,8 +41,9 @@ its ignore files ignore and no empty directory, and the build is given
 none of them. Jib's defaults make the image the same for the same files:
 every file dated one second after the epoch, the image created at the epoch.
 Whatever else the build file says is gib's to read, and gib fails the build
-where it would fail: a layer that names a path that is not there, an archive
-layer, a property it refuses.
+where it would fail: an archive layer, a property it refuses. A layer that
+names a path the checkout does not hold is what another project's action
+leaves there, as below, and is refused by name where no project leaves it.
 
 The build file is read as gib reads it: its parameters filled first, as gib
 fills them (a port of gib's own `gib/buildfile/template.go`, held to gib's
