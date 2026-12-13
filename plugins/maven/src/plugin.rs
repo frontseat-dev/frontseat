@@ -13,7 +13,13 @@ pub(crate) const PUBLISH_USERNAME: &str = "publish-username";
 pub(crate) const PUBLISH_PASSWORD: &str = "publish-password";
 
 /// The actions a project is handed what the projects it needs left.
-const HANDED: [&str; 4] = ["compile", "compile/package", "compile/verify", "test"];
+const HANDED: [&str; 5] = [
+    "compile",
+    "compile/package",
+    "compile/verify",
+    "package",
+    "test",
+];
 
 impl Plugin for MavenPlugin {
     fn describe(&self) -> Description {
@@ -130,7 +136,7 @@ impl Plugin for MavenPlugin {
                 "unsupported-arrangement",
                 &join(root, POM),
                 format!("the Maven plugin hands nothing to an action {other}"),
-                "Arrange only a project's compile, its package, its verify and its test.",
+                "Arrange only a project's compile, its package, its verify, what a release ships of it and its test.",
             ));
         }
         Ok(Vec::new())

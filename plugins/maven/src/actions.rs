@@ -284,6 +284,12 @@ pub(crate) struct Task<'a> {
     /// Whether the reactor's root is this project, which reads what the
     /// fetch left as its own output.
     pub(crate) own_fetch: bool,
+    /// Whether Maven is told the version as `${revision}`: in the
+    /// production profile, of a reactor a POM of which is versioned by it,
+    /// so that whatever is built of it, by every task, is of the version
+    /// the build is given (`0.0.0-dev`, or a release's), and a release
+    /// builds it all at its own.
+    pub(crate) revision: bool,
 }
 
 impl Task<'_> {
@@ -307,6 +313,9 @@ impl Task<'_> {
             "-am".into(),
             format!("-Dmojoio.only={}", self.id),
         ]);
+        if self.revision {
+            arguments.push(format!("-Drevision={}", placeholders::VERSION));
+        }
         arguments.extend(properties.iter().map(|p| (*p).to_string()));
         arguments.extend(self.invocations.iter().cloned());
         let mut action = Action::new(name, offline_maven(arguments, self.top))
@@ -322,6 +331,9 @@ impl Task<'_> {
                     .cloned()
                     .map(|c| Input::dependency(c, "{root}")),
             );
+        if self.revision {
+            action = action.versioned();
+        }
         if self.own_fetch {
             action = action.inputs([Input::output(FETCH)]);
         } else {
@@ -393,16 +405,14 @@ pub(crate) fn verify(task: &Task, build: &str) -> Action {
 /// artifactId, the same at every version.
 pub(crate) const RELEASED: &str = ".frontseat-maven/release";
 
-/// What a project's release is: its main artifact's file name and its
-/// POM's, as its package leaves them (`RELEASED`), and the projects of
-/// the reactor that are not released with it, which a release refuses.
+/// What a project's release is: its main artifact's file name, where
+/// mojo-io says its main artifact, and its POM's, as its package leaves
+/// them (`RELEASED`), and the projects of the reactor that are not
+/// released with it, which a release refuses.
 pub(crate) struct Release {
-    pub(crate) artifact: String,
+    pub(crate) artifact: Option<String>,
     pub(crate) pom: String,
     pub(crate) unserved: Vec<String>,
-    /// Whether its POM's version is Maven's CI-friendly `${revision}`,
-    /// which a release tells its version.
-    pub(crate) revision: bool,
 }
 
 /// A project's package: what a release ships of the project, its main
@@ -412,19 +422,20 @@ pub(crate) struct Release {
 /// `mojoio.release.pom`). It is versioned: mojo-io refuses by name a
 /// project whose version is not the release's, and a release of a
 /// project that is not served (`mojoio.release.unserved`), before
-/// anything runs; a POM versioned `${revision}` is told the release's
-/// version, which its POM is then written at. Every build but a
-/// release's is given "0.0.0-dev", for which mojo-io refuses nothing.
+/// anything runs. A project mojo-io says no main artifact of ships its
+/// POM alone, and is not served: a release of it is refused. Every build
+/// but a release's is given "0.0.0-dev", for which mojo-io refuses
+/// nothing.
 pub(crate) fn released(task: &Task, root: &str, release: &Release) -> Action {
     let at = |file: &str| join(task.top, &join(root, &join(RELEASED, file)));
-    let mut properties = vec![
-        format!("-Dmojoio.release.version={}", placeholders::VERSION),
-        format!("-Dmojoio.release.artifact={}", at(&release.artifact)),
-        format!("-Dmojoio.release.pom={}", at(&release.pom)),
-    ];
-    if release.revision {
-        properties.push(format!("-Drevision={}", placeholders::VERSION));
+    let mut properties = vec![format!(
+        "-Dmojoio.release.version={}",
+        placeholders::VERSION
+    )];
+    if let Some(artifact) = &release.artifact {
+        properties.push(format!("-Dmojoio.release.artifact={}", at(artifact)));
     }
+    properties.push(format!("-Dmojoio.release.pom={}", at(&release.pom)));
     if !release.unserved.is_empty() {
         properties.push(format!(
             "-Dmojoio.release.unserved={}",
@@ -432,9 +443,13 @@ pub(crate) fn released(task: &Task, root: &str, release: &Release) -> Action {
         ));
     }
     let properties: Vec<&str> = properties.iter().map(String::as_str).collect();
-    task.told(kinds::PACKAGE, &properties)
-        .inputs([Input::output(kinds::COMPILE)])
-        .output(Output::required(join(RELEASED, &release.artifact)))
+    let mut action = task
+        .told(kinds::PACKAGE, &properties)
+        .inputs([Input::output(kinds::COMPILE)]);
+    if let Some(artifact) = &release.artifact {
+        action = action.output(Output::required(join(RELEASED, artifact)));
+    }
+    action
         .output(Output::required(join(RELEASED, &release.pom)))
         .package()
         .versioned()
@@ -454,6 +469,8 @@ pub(crate) struct Deploy<'a> {
     pub(crate) artifact: &'a str,
     pub(crate) packaging: &'a str,
     pub(crate) release: &'a Release,
+    /// The main artifact's file, as its package leaves it.
+    pub(crate) file: &'a str,
     pub(crate) repository: &'a str,
     pub(crate) url: &'a str,
     pub(crate) username: &'a str,
@@ -478,7 +495,7 @@ pub(crate) fn publish(deploy: &Deploy) -> Action {
         "<settings xmlns=\"http://maven.apache.org/SETTINGS/1.0.0\">\n  <servers>\n    <server>\n      <id>{}</id>\n      <username>${{env.{}}}</username>\n      <password>${{env.{}}}</password>\n    </server>\n  </servers>\n</settings>\n",
         deploy.repository, deploy.username, deploy.password
     );
-    let artifact = &deploy.release.artifact;
+    let artifact = deploy.file;
     let extension = artifact.rsplit_once('.').map_or("jar", |(_, e)| e);
     let command = mvn([
         "-s".into(),
