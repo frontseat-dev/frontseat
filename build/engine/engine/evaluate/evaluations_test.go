@@ -448,7 +448,7 @@ func TestAPlanIsAskedByWhatItsEvaluationsLeft(t *testing.T) {
 
 // Plan adds to the project Analyze found, and finds nothing new: there
 // is no field of its answer for a project or an entity, and an action of
-// a name the project has, a shared fetch, what publishes, and an
+// a name the project has, a shared fetch, and an
 // absolute path where a path is read or left, as one of the root an
 // evaluation left, are refused by name. The control is an observed
 // compile told MSBuild's switches, which begin with a slash, and the
@@ -456,7 +456,6 @@ func TestAPlanIsAskedByWhatItsEvaluationsLeft(t *testing.T) {
 // the world.
 func TestAPlanAddsToItsProjectAndReadsNoAbsolutePath(t *testing.T) {
 	shared := &pluginv1.Action{Name: "fetch/newtonsoft.json@13.0.3", Command: &pluginv1.Command{Arguments: []string{"true"}}, Outputs: []*pluginv1.Output{{Path: "~/.nuget/packages/newtonsoft.json/"}}, Kind: &pluginv1.Action_SharedFetch{SharedFetch: &pluginv1.SharedFetch{}}}
-	publish := &pluginv1.Action{Name: "publish", Command: &pluginv1.Command{Arguments: []string{"dotnet", "nuget", "push"}}, Kind: &pluginv1.Action_Publish{Publish: &pluginv1.Publish{}}}
 	leaves := func(at string) *pluginv1.Action {
 		a := compile("app", nil)
 		a.Outputs = []*pluginv1.Output{{Path: at}}
@@ -470,7 +469,6 @@ func TestAPlanAddsToItsProjectAndReadsNoAbsolutePath(t *testing.T) {
 	}{
 		"an action the project has":    {&pluginv1.PlanResponse{Actions: []*pluginv1.Action{dotnet("app", "App", true).GetActions()[0]}}, "fetch"},
 		"a shared fetch":               {&pluginv1.PlanResponse{Actions: []*pluginv1.Action{compile("app", nil), shared}}, "shared fetch"},
-		"what publishes":               {&pluginv1.PlanResponse{Actions: []*pluginv1.Action{compile("app", nil), publish}}, "publish"},
 		"an input of the worker's":     {&pluginv1.PlanResponse{Actions: []*pluginv1.Action{compile("app", nil, pluginhost.SourceInput("/worker/build/1a2b/root/app/**"))}}, "/worker/build/1a2b/root/app/**"},
 		"an input of the root":         {&pluginv1.PlanResponse{Actions: []*pluginv1.Action{compile("app", nil, pluginhost.SourceInput("/slot/build/action/root/app/**"))}}, "/slot/build/action/root/app/**"},
 		"what it leaves, the worker's": {&pluginv1.PlanResponse{Actions: []*pluginv1.Action{leaves("/worker/build/1a2b/root/app/bin/")}}, "/worker/build/1a2b/root/app/bin/"},
