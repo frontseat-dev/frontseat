@@ -2,6 +2,7 @@ package pins
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -32,10 +33,13 @@ func Needed(config []byte, tools []string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	given := of(tools)
+	given := map[string]bool{}
+	for _, tool := range tools {
+		given[plain(tool)] = true
+	}
 	out := append([]string(nil), tools...)
 	for _, tool := range read {
-		if !given(tool) {
+		if !given[tool] {
 			out = append(out, tool)
 		}
 	}
@@ -55,11 +59,26 @@ func Reads(config []byte) ([]string, error) {
 	if len(pinned) == 0 {
 		return nil, nil
 	}
+	// What each alias is of: written as the tool's name, or as a table
+	// that says its backend. An alias written otherwise is not known,
+	// and every tool is given.
 	aliases := map[string]any{}
+	every := false
 	for _, table := range []string{"tool_alias", "alias"} {
 		each, _ := whole[table].(map[string]any)
 		for alias, target := range each {
-			aliases[alias] = target
+			switch target := target.(type) {
+			case string:
+				aliases[alias] = target
+			case map[string]any:
+				backend, ok := target["backend"].(string)
+				if !ok {
+					every = true
+				}
+				aliases[alias] = backend
+			default:
+				every = true
+			}
 		}
 	}
 	// The pinned tools a name read in a template may be of: the tool
@@ -82,7 +101,6 @@ func Reads(config []byte) ([]string, error) {
 		return out
 	}
 	needs := map[string]bool{}
-	every := false
 	walkEnv := func(value string) {
 		names, all := readings(value)
 		every = every || all
@@ -113,6 +131,10 @@ func Reads(config []byte) ([]string, error) {
 // reading is not certainly guarded (Needed), and whether it names one by
 // what is no literal, which needs every tool.
 func readings(value string) (names []string, every bool) {
+	// Text that opens no tag is no template, and reads no tool.
+	if !strings.Contains(value, "{{") && !strings.Contains(value, "{%") && !strings.Contains(value, "{#") {
+		return nil, false
+	}
 	all, every := named(value)
 	if len(all) == 0 || every {
 		return all, every
@@ -170,6 +192,11 @@ func unguarded(value string) (names []string, ok bool) {
 		}
 		inner := strings.TrimSpace(strings.Trim(span, "-"))
 		if !block {
+			// Only an expression read with certainty: a name, what is
+			// reached of it, and filters by their names alone.
+			if !simple.MatchString(inner) {
+				return nil, false
+			}
 			use(inner)
 			continue
 		}
@@ -179,9 +206,10 @@ func unguarded(value string) (names []string, ok bool) {
 		}
 		switch fields[0] {
 		case "if":
+			// Only a guard is a condition read with certainty.
 			guard := guardOf(strings.TrimSpace(inner[len("if"):]))
 			if guard == "" {
-				use(inner)
+				return nil, false
 			}
 			guards = append(guards, guard)
 		case "endif":
@@ -198,6 +226,11 @@ func unguarded(value string) (names []string, ok bool) {
 	}
 	return names, true
 }
+
+// simple is an expression read with certainty: a name, each attribute,
+// index by a literal or number reached of it, and filters by their names
+// alone.
+var simple = regexp.MustCompile(`^[A-Za-z_]\w*(\s*(\.\s*\w+|\[\s*('[^'\\{}%]*'|"[^"\\{}%]*"|\d+)\s*\]))*(\s*\|\s*[A-Za-z_]\w*)*$`)
 
 // quotedDelimiter reports whether a quoted string in a span holds a
 // brace, a percent sign or a backslash, or a quote is not closed.

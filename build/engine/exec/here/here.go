@@ -137,7 +137,10 @@ func (r Runner) Ready(ctx context.Context, snapshot *source.Snapshot, asked Aske
 	if len(command.GetArguments()) == 0 {
 		return nil, "", fmt.Errorf("%s runs nothing", asked.What)
 	}
-	program, err = found(command.GetArguments()[0], env, data, len(named) > 0)
+	// A program is looked for among the tools it names, as it is where
+	// it names none: a tool its environment reads is installed for that
+	// alone.
+	program, err = found(command.GetArguments()[0], env, data, len(asked.Tools) > 0)
 	if err != nil {
 		return nil, "", fmt.Errorf("%s: %w", asked.What, err)
 	}
