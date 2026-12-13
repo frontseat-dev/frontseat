@@ -306,7 +306,7 @@ pub(crate) fn actions(
 #[cfg(test)]
 mod tests {
     use frontseat_plugin::prelude::*;
-    use frontseat_plugin_test::{Files, TestHost, TestPlugin};
+    use frontseat_plugin_test::Files;
 
     const PROJECT: &str = "apiVersion: dev.crossplane.io/v1alpha1\nkind: Project\nmetadata:\n  name: fleet\nspec:\n  repository: ghcr.io/example/fleet\n  architectures: [amd64, arm64]\n  schemas:\n    languages: [go, json]\n  functions:\n    - source: Tarball\n      tarball:\n        name: function\n        pathPrefix: runtime/function\n";
     const XRD: &str = "apiVersion: apiextensions.crossplane.io/v2\nkind: CompositeResourceDefinition\nmetadata:\n  name: xnets.example.org\n";
@@ -318,11 +318,7 @@ mod tests {
     }
 
     fn analyzed(files: Files) -> frontseat_plugin_test::Answer<frontseat_plugin::AnalyzeResponse> {
-        let plugin = TestPlugin::new(crate::served());
-        let context = plugin
-            .context(Profile::Development)
-            .tool("crossplane", "2.5.0");
-        plugin.analyze(&TestHost::new(files), &context, &["fn"])
+        crate::analyzed(files, "fn")
     }
 
     fn project(files: Files) -> Project {
