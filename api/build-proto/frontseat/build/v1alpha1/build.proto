@@ -41,7 +41,8 @@ service BuildService {
   // made, and ends at once as a build that failed, saying what is wrong.
   // So is an action that runs on a platform (an <os>/<arch> its plugin
   // says) whose workers the daemon's settings do not name: the build ends
-  // before anything runs, refused UNIMPLEMENTED (PLATFORM_NOT_SERVED), its
+  // before any action it builds runs, though what plans the workspace may
+  // have run, refused UNIMPLEMENTED (PLATFORM_NOT_SERVED), its
   // diagnostic's rule settings/platform-not-served, and the action is never
   // run on the grid's other workers in its place.
   //

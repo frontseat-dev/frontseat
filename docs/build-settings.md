@@ -69,7 +69,8 @@ with its tools installed for it, and its result is kept apart from the
 same action's on another platform. The names of the properties are
 the grid's: the settings say them, as they say `platform`'s. A build
 that would run an action of a platform `platforms` does not name is
-refused before anything runs (`PLATFORM_NOT_SERVED`), and never runs it
+refused before any action it builds runs (`PLATFORM_NOT_SERVED`), though
+an evaluation that plans the workspace may have run, and never runs it
 on the workers of `platform` in its place. Each name under `platforms`
 is an operating system and an architecture, and says at least one
 property. Settings that name no `platforms` serve no such action, even
