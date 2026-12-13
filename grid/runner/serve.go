@@ -184,16 +184,19 @@ func (r *Confined) Run(ctx context.Context, request *bbrunner.RunRequest) (*bbru
 // knows is whether the confiner at a path knows private temporaries: a
 // form from before them is told nothing of them, and runs its action as
 // it ever did, refusing to be asked as a form from before them refuses
-// anything but a spec. Each form is asked once, and its answer kept; one
-// that did not answer in time is told nothing, and asked again by the
-// next action. The runner runs one action at a time, so nothing else
-// reads or writes what is kept.
+// anything but a spec. Each form is asked once, and its answer kept: an
+// answer is what a form that ran said, yes and ending well, or ending
+// otherwise. One that could not be run, as one not installed yet, or did
+// not answer in time is told nothing, and asked again by the next
+// action. The runner runs one action at a time, so nothing else reads or
+// writes what is kept.
 func (r *Confined) knows(confiner string) bool {
 	if knows, asked := r.knowing[confiner]; asked {
 		return knows
 	}
 	said, err := confine.Ask(confiner, "knows", confine.PrivateTemporaries)
-	if errors.Is(err, confine.ErrUnanswered) {
+	var ended *exec.ExitError
+	if err != nil && !errors.As(err, &ended) {
 		return false
 	}
 	if r.knowing == nil {

@@ -823,9 +823,9 @@ func TestTheConfinerSaysItKnowsPrivateTemporaries(t *testing.T) {
 	for knows, want := range map[string]string{PrivateTemporaries: "yes", "anything-else": ""} {
 		said := exec.Command(os.Args[0], "knows", knows)
 		said.Env = []string{"FRONTSEAT_ACTION_TEST=1"}
-		got, _ := said.Output()
-		if strings.TrimSpace(string(got)) != want {
-			t.Errorf("asked whether it knows %s, it said %q, want %q", knows, got, want)
+		got, err := said.Output()
+		if err != nil || strings.TrimSpace(string(got)) != want {
+			t.Errorf("asked whether it knows %s, it said %q (%v), want %q", knows, got, err, want)
 		}
 	}
 }

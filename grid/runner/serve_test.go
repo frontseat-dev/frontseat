@@ -178,7 +178,8 @@ func TestARunnerWhoseTemporariesAreItsOwnTellsTheConfinerAndEmptiesThemWhole(t *
 // A runner whose temporaries are its own asks each form of the confiner
 // once whether it knows them, and tells only one that does: a form from
 // before them, which says no, runs its action as it ever did, and one
-// that knows is told, asked once however many actions it runs.
+// that knows is told, asked once however many actions it runs. One that
+// could not be asked, not installed yet, is asked again once it is.
 func TestARunnerTellsOnlyAConfinerThatKnowsPrivateTemporaries(t *testing.T) {
 	r, knows := runningOn(t)
 	r.PrivateTemporaries = true
@@ -211,6 +212,16 @@ func TestARunnerTellsOnlyAConfinerThatKnowsPrivateTemporaries(t *testing.T) {
 		if noted, _ := os.ReadFile(form + ".asked"); strings.Count(string(noted), "asked") != 1 {
 			t.Errorf("%s was asked %d times, want once", filepath.Base(form), strings.Count(string(noted), "asked"))
 		}
+	}
+	later := filepath.Join(filepath.Dir(knows), "frontseat-confine-"+strings.Repeat("ef", 32))
+	if r.knows(later) {
+		t.Error("a form not installed was taken to know private temporaries")
+	}
+	if err := os.WriteFile(later, []byte(knowing), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := run(later, "later"); got != "told=private" {
+		t.Errorf("a form that knows, installed after it was asked, said %q, want told", got)
 	}
 }
 
