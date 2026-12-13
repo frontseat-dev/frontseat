@@ -116,7 +116,7 @@ fn a_reactors_root_fetches_and_evaluates_the_reactor_and_covers_its_modules() {
     // The POM above is no parent of the reactor's, and Maven reads none of
     // it; the nearest `.mvn` above is the one Maven reads.
     assert_eq!(root.workspace_files, [".mvn/maven.config"]);
-    let mojo_io = named(&root.actions, "fetch/mojo-io@0.5.0");
+    let mojo_io = named(&root.actions, "fetch/mojo-io@0.6.0");
     let shared = mojo_io.as_shared_fetch().unwrap();
     assert_eq!(
         (
@@ -125,8 +125,8 @@ fn a_reactors_root_fetches_and_evaluates_the_reactor_and_covers_its_modules() {
             shared.downloads[0].into.as_str()
         ),
         (
-            "https://github.com/frontseat-dev/frontseat-maven/releases/download/v0.5.0/mojo-io-0.5.0.tar.gz",
-            "1739f3ce999bec74fadbc34eb3dc73ca65d19f6a5f935def6b81964bc195bece",
+            "https://github.com/frontseat-dev/frontseat-maven/releases/download/v0.6.0/mojo-io-0.6.0.tar.gz",
+            "908fc94cdbf4fa1a70cc82c877e6d55a14c15494b544c8389a477974a7ca818e",
             "~/mojo-io/"
         )
     );
@@ -165,7 +165,7 @@ fn a_reactors_root_fetches_and_evaluates_the_reactor_and_covers_its_modules() {
     }
     read.extend([
         Input::source(".mvn/**"),
-        Input::output("fetch/mojo-io@0.5.0"),
+        Input::output("fetch/mojo-io@0.6.0"),
     ]);
     assert_eq!(fetch.inputs, read);
     assert_eq!(
@@ -203,7 +203,7 @@ fn a_reactors_root_fetches_and_evaluates_the_reactor_and_covers_its_modules() {
         [
             Input::whole_repository(),
             Input::output("fetch/maven"),
-            Input::output("fetch/mojo-io@0.5.0")
+            Input::output("fetch/mojo-io@0.6.0")
         ]
     );
     let covers = &evaluate.as_evaluation().unwrap().covers;
@@ -224,7 +224,7 @@ fn a_reactors_root_fetches_and_evaluates_the_reactor_and_covers_its_modules() {
             .iter()
             .map(|a| a.name.as_str())
             .collect::<Vec<_>>(),
-        ["fetch/mojo-io@0.5.0"]
+        ["fetch/mojo-io@0.6.0"]
     );
     assert!(lib.workspace_files.is_empty());
 }
@@ -468,7 +468,7 @@ fn a_module_an_aggregator_beside_it_lists_is_of_its_reactor() {
         .iter()
         .map(|a| a.name.as_str())
         .collect();
-    assert_eq!(lib, ["fetch/mojo-io@0.5.0"]);
+    assert_eq!(lib, ["fetch/mojo-io@0.6.0"]);
 }
 
 /// A module whose directory holds no pom.xml, whose POM Maven is made to
@@ -601,7 +601,7 @@ fn a_module_is_compiled_and_tested_as_mojo_io_runs_a_task() {
         compile.inputs,
         [
             Input::whole_repository(),
-            Input::output("fetch/mojo-io@0.5.0"),
+            Input::output("fetch/mojo-io@0.6.0"),
             Input::dependency(
                 crate::plan::coordinate("com.example.frontseat:lib"),
                 "{root}"
