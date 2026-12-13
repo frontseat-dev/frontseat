@@ -33,7 +33,8 @@ func (s *sentEach) Execute(ctx context.Context, action exec.Action) (exec.Result
 // what the daemon keeps of the grid's answers is kept apart, so the same
 // tool of the same pins is installed again for it, and once for each
 // run's platform however often it is asked. Refused by name: a platform
-// the settings name no workers of. The control: the workers' own
+// the settings name no workers of, and one not yet made, of a provisioner
+// that was joined. The control: the workers' own
 // provisioner sends what it installs with their own properties.
 func TestAnActionsToolsAreInstalledForThePlatformItRunsOn(t *testing.T) {
 	grid := &sentEach{}
@@ -83,6 +84,14 @@ func TestAnActionsToolsAreInstalledForThePlatformItRunsOn(t *testing.T) {
 	}
 	if installs["linux/amd64"] != 1 || installs["own"] != 1 || installs["asked on linux/amd64"] != 1 {
 		t.Errorf("sent = %v, want Go installed once for the workers and once for linux/amd64, and its environment asked once on linux/amd64", installs)
+	}
+	p.Platforms["linux/arm64"] = map[string]string{"OSFamily": "linux", "ISA": "aarch64"}
+	p.Join()
+	if again, err := p.On("linux/amd64"); err != nil || again != on {
+		t.Errorf("the provisioner of linux/amd64, asked again once joined: %p, %v; want the one made, which was joined with it", again, err)
+	}
+	if _, err := p.On("linux/arm64"); !errors.Is(err, tools.ErrEnded) {
+		t.Errorf("a provisioner of a platform asked of one joined: %v; want none made, as it would be joined by no one", err)
 	}
 	if _, err := p.On("linux/riscv64"); !errors.Is(err, tools.ErrPlatformNotServed) || !strings.Contains(err.Error(), "linux/riscv64") {
 		t.Errorf("a platform the settings do not name: %v; want it refused by name", err)

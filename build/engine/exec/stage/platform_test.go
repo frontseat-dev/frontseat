@@ -3,6 +3,7 @@ package stage
 import (
 	"errors"
 	"maps"
+	"strings"
 	"testing"
 
 	"github.com/frontseat-dev/frontseat/build/engine/engine/plan"
@@ -16,7 +17,8 @@ import (
 // properties the settings name for that platform in place of the
 // workers' own, a fetch among them reaching the network there; one the
 // settings name no workers of is refused by name, and never sent to the
-// workers' own. The control: an action that says none is sent with the
+// workers' own; and a test given services, which runs beside them on
+// the workers' own, is refused a platform. The control: an action that says none is sent with the
 // workers' own properties.
 func TestAnActionIsSentWithThePropertiesOfThePlatformItRunsOn(t *testing.T) {
 	snapshot := sourcetest.Taken(t, nil)
@@ -45,6 +47,12 @@ func TestAnActionIsSentWithThePropertiesOfThePlatformItRunsOn(t *testing.T) {
 	}
 	if _, err := Of(t.Context(), snapshot, nil, build("linux/riscv64"), provisioner(), nil, nil); !errors.Is(err, tools.ErrPlatformNotServed) {
 		t.Errorf("an action on a platform the settings name no workers of: %v; want it refused by name", err)
+	}
+	served := build("linux/amd64")
+	served.Declared.Kind = &pluginv1.Action_Test{Test: &pluginv1.Test{}}
+	served.Beside = &plan.Beside{Environment: map[string]string{"DATABASE_URL": "postgres://db"}}
+	if _, err := Of(t.Context(), snapshot, nil, served, provisioner(), nil, nil); err == nil || !strings.Contains(err.Error(), "a test given services says no platform") {
+		t.Errorf("a test given services on linux/amd64: %v; want it refused, as it runs beside them on the workers' own", err)
 	}
 	staged, err = Of(t.Context(), snapshot, nil, build(""), provisioner(), nil, nil)
 	if err != nil {

@@ -451,6 +451,11 @@ func of(ctx context.Context, snapshot *source.Snapshot, excerpts plan.Excerpter,
 	network := fetch || program
 	runner := ""
 	if beside := action.Beside; beside != nil {
+		// What runs beside it, its services, runs on the grid's own
+		// workers, where their programs were made: so does it.
+		if action.Declared.GetPlatform() != "" {
+			return exec.Action{}, fmt.Errorf("%s runs on %s, and is a test given services, which runs beside them on the grid's own workers: a test given services says no platform", action.Label, action.Declared.GetPlatform())
+		}
 		network = true
 		// A test with services: what to start beside it is in its root, so
 		// in its key; it is told what they export; and it is sent to the
