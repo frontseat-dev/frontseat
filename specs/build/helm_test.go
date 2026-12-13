@@ -166,8 +166,9 @@ func TestAChartIsCheckedWithEachValuesFileOfItsCI(t *testing.T) {
 	spec.Expect(broken.diagnostics()).To(ContainSubstring("web/templates/a.yaml"))
 	workspace.remove("web/ci/broken-values.yaml")
 
-	// Each reads the values file it is given and no other: a change to
-	// another's checks again with that one alone.
+	// Each reads the whole chart as Helm loads it, ci/ with it, which a
+	// template may read: a change to another values file checks every
+	// one again.
 	workspace.write("web/ci/other-values.yaml", "owner:\n  name: other\n")
 	both := workspace.build(of("web/"))
 	spec.Expect(both.outcome()).To(Equal("SUCCESS"), both.diagnostics())
@@ -175,8 +176,19 @@ func TestAChartIsCheckedWithEachValuesFileOfItsCI(t *testing.T) {
 	workspace.write("web/ci/other-values.yaml", "owner:\n  name: "+owner+"\n")
 	changed := workspace.build(of("web/"))
 	spec.Expect(changed.outcome()).To(Equal("SUCCESS"), changed.diagnostics())
-	spec.Expect(changed.ranOnAWorker()).To(Equal(2), changed.ranSince(both))
+	spec.Expect(changed.ranOnAWorker()).To(Equal(4), changed.ranSince(both))
 	spec.Expect(changed.printed("//web:helm.template/other")).To(ContainSubstring(owner))
+
+	// Where the chart's .helmignore leaves ci/ out, Helm reads only the
+	// file it is given of it: a change to another's checks that one
+	// again alone.
+	workspace.write("web/.helmignore", "ci/\n")
+	ignoring := workspace.build(of("web/"))
+	spec.Expect(ignoring.outcome()).To(Equal("SUCCESS"), ignoring.diagnostics())
+	workspace.write("web/ci/other-values.yaml", "owner:\n  name: "+nonce(spec)+"\n")
+	alone := workspace.build(of("web/"))
+	spec.Expect(alone.outcome()).To(Equal("SUCCESS"), alone.diagnostics())
+	spec.Expect(alone.ranOnAWorker()).To(Equal(2), alone.ranSince(ignoring))
 }
 
 // podinfo is a chart that depends on podinfo twice, from an OCI registry

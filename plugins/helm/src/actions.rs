@@ -1,7 +1,7 @@
 use frontseat_plugin::prelude::*;
 use frontseat_plugin::repository::{beneath, join, literal, plain, NOT_FIXTURES};
 
-use crate::chart::{coordinate_of, Chart, Fetched, Local, CI_VALUES};
+use crate::chart::{coordinate_of, Chart, Fetched, Local};
 
 /// The checks of a chart, by the names their findings are asked by.
 pub(crate) const LINT: &str = frontseat_plugin::kinds::LINT;
@@ -139,13 +139,10 @@ pub(crate) fn of(chart: &Chart, destination: &str, stamp_app: bool) -> Result<Ve
             } else {
                 format!("{kind}/{name}")
             };
-            // Each check reads the values file it is given of ci/ and no
-            // other, so that a change to one checks again with it alone.
-            let mut read = inputs.clone();
-            if let Some(file) = values.get(1) {
-                read.push(Input::source(format!("!{CI_VALUES}")));
-                read.push(Input::source(*file));
-            }
+            // Each check reads the whole chart, ci/ with it, as Helm
+            // loads it: a template may read any file Helm does not
+            // ignore (`.Files.Get`).
+            let read = inputs.clone();
             Action::new(named, Command::new(argv))
                 .tool("helm")
                 .inputs(read)
@@ -155,9 +152,8 @@ pub(crate) fn of(chart: &Chart, destination: &str, stamp_app: bool) -> Result<Ve
     if chart.ci.is_empty() {
         actions.extend(checks("", &[]));
     }
-    for name in &chart.ci {
-        let file = format!("ci/{name}-values.yaml");
-        actions.extend(checks(name, &["--values", &file]));
+    for values in &chart.ci {
+        actions.extend(checks(&values.piece, &["--values", &values.file]));
     }
     if !destination.is_empty() {
         let name = &chart.name;

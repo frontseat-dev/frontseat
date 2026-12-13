@@ -904,14 +904,8 @@ mod analysis_tests {
                 ),
             ]
         );
-        // Each reads the one values file of ci/ it is given, and no other.
-        assert_eq!(
-            projects[0].actions[0].inputs[1..],
-            [
-                Input::source("!ci/*-values.yaml"),
-                Input::source("ci/cilium-values.yaml")
-            ]
-        );
+        // Each reads the whole chart, as Helm loads it.
+        assert_eq!(projects[0].actions[0].inputs.len(), 1);
         // The control: without ci/, the chart's own lint and template.
         let bare = plugin
             .analyze(
@@ -924,28 +918,35 @@ mod analysis_tests {
         assert_eq!(names, ["lint", "template"]);
     }
 
-    /// A values file that chart-testing would use, whose name before
-    /// -values.yaml can be no piece of an action's name, is refused by
-    /// name, saying how to name it, beside a name that can.
+    /// Every values file chart-testing would use names checks of its own,
+    /// and no two alike: a name before -values.yaml that could be no
+    /// piece of an action's name is written with each byte it may not
+    /// hold as ~ and its hex, and one that can is written as it is.
     #[test]
-    fn a_ci_values_file_whose_name_is_no_piece_is_refused_by_name() {
+    fn every_ci_values_file_names_checks_of_its_own() {
         let plugin = TestPlugin::new(crate::served());
         let context = pinned(&plugin);
-        for name in ["", "a b", "é", ".", ".."] {
+        for (name, piece) in [
+            ("", "~"),
+            ("a b", "a~20b"),
+            ("é", "~c3~a9"),
+            (".", "~2e"),
+            ("..", "~2e~2e"),
+            ("a~20b", "a~7e20b"),
+            ("A.b_c+e@f", "A.b_c+e@f"),
+        ] {
             let files = Files::new()
                 .with("web/Chart.yaml", WEB)
                 .with(&format!("web/ci/{name}-values.yaml"), "a: 1\n");
-            plugin
+            let projects = plugin
                 .analyze(&TestHost::new(files), &context, &["web"])
-                .refused("invalid-ci-values-name");
+                .projects();
+            assert_eq!(projects[0].actions[0].name, format!("lint/{piece}"));
+            assert_eq!(
+                projects[0].actions[0].command.as_ref().unwrap().arguments[4],
+                format!("ci/{name}-values.yaml")
+            );
         }
-        let files = Files::new()
-            .with("web/Chart.yaml", WEB)
-            .with("web/ci/A.b_c~d+e@f-values.yaml", "a: 1\n");
-        let projects = plugin
-            .analyze(&TestHost::new(files), &context, &["web"])
-            .projects();
-        assert_eq!(projects[0].actions[0].name, "lint/A.b_c~d+e@f");
     }
 
     /// What a ci values file's lint and template found is reported as the
