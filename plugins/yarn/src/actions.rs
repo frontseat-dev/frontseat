@@ -10,29 +10,10 @@ pub(super) const INSTALLED: &str = "node_modules/";
 /// Yarn's cache, in the install's own directory rather than the user's.
 const CACHE: &str = ".yarn/cache/";
 
-/// Yarn, as every action runs it: the Yarn mise.toml pins, never a
-/// release `.yarnrc.yml` vendors (`yarnPath`); its cache beside the
-/// install; the registry the worker names, as it names its mirror, since
-/// an action's own variable would be set over the worker's (else what
-/// `.yarnrc.yml` names, which is npm's registry or Yarn's name for it);
-/// every archive checked against the lock's checksum and every
-/// certificate verified, whatever `.yarnrc.yml` or `.env.yarn` say, a
-/// variable of Yarn's own taking the place of both; and nothing sent
-/// anywhere else.
+/// Yarn, as every action runs it (`javascript::yarn`), its cache beside
+/// the install.
 fn yarn(arguments: &[&str]) -> Command {
-    [
-        ("YARN_IGNORE_PATH", "1"),
-        ("YARN_ENABLE_GLOBAL_CACHE", "false"),
-        ("YARN_CACHE_FOLDER", CACHE.trim_end_matches('/')),
-        ("YARN_ENABLE_TELEMETRY", "false"),
-        ("YARN_CHECKSUM_BEHAVIOR", "throw"),
-        ("YARN_ENABLE_STRICT_SSL", "true"),
-    ]
-    .into_iter()
-    .fold(
-        Command::new(["yarn"].into_iter().chain(arguments.iter().copied())),
-        |command, (name, value)| command.env(name, value),
-    )
+    frontseat_plugin::javascript::yarn(arguments, CACHE.trim_end_matches('/'))
 }
 
 /// Yarn can normalize each manifest even during an immutable install
