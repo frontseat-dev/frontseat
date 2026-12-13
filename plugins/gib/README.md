@@ -90,7 +90,10 @@ copies it into a layer, by naming its tarball. A path beside the directory
 that the checkout holds (`../shared/config.yaml`) is read of the repository,
 which the build is then given whole, as gib reads it in the checkout: the
 build is kept by what gib touched of it, so a change to another file of the
-repository builds nothing again. One that nothing leaves is not
+repository builds nothing again. Such a build is given nothing of the checkout
+where another project's action leaves what it makes: a file the checkout holds
+there that a layer of its own directory copies is refused before the image is
+built, naming the file and that action, and never left out of the image. One that nothing leaves is not
 there when gib runs, and the build fails as gib fails it. A path written
 through `..` back into the directory (`../app/static` in `app`) is read as
 the directory's own.
@@ -188,9 +191,3 @@ never what is written there.
   `directory-base` refuses a directory the checkout lists files beneath, and
   one that holds only hidden or ignored files, or nothing, is taken for a
   tarball and fails on the worker, where gib finds none.
-- That an image given the repository whole, for a path of the checkout beside
-  its directory, copies every file of a layer of its own directory: such a
-  build is given nothing of the checkout where any action of the repository
-  leaves a file (its outputs, a generated region), so a file the checkout holds
-  there is left out of the layer, without a word, where an image that reads
-  nothing beside would copy it.
