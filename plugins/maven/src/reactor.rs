@@ -359,31 +359,39 @@ pub(crate) fn packaging(repo: &Repository, pom: &str) -> Result<String, Error> {
     Ok(packaging)
 }
 
-/// What a POM writes in the element of its project of a name, trimmed,
-/// where it is XML and writes one.
-fn project_element(repo: &Repository, pom: &str, name: &str) -> Result<Option<String>, Error> {
+/// What a POM writes in the element of its project at a path of names
+/// (`["parent", "version"]`), trimmed, where it is XML and writes one.
+fn project_element(repo: &Repository, pom: &str, path: &[&str]) -> Result<Option<String>, Error> {
     let Some(text) = repo.text(pom)? else {
         return Ok(None);
     };
     let Ok(document) = roxmltree::Document::parse(&text) else {
         return Ok(None);
     };
-    let written = children(document.root_element(), name)
-        .next()
+    let mut node = Some(document.root_element());
+    for name in path {
+        node = node.and_then(|node| children(node, name).next());
+    }
+    Ok(node
         .and_then(|node| node.text())
-        .map(|value| value.trim().to_string());
-    Ok(written)
+        .map(|value| value.trim().to_string()))
 }
 
 /// The artifactId a POM names its project by, where it writes one plainly.
 pub(crate) fn artifact_id(repo: &Repository, pom: &str) -> Result<Option<String>, Error> {
-    Ok(project_element(repo, pom, "artifactId")?.filter(|id| !id.is_empty() && !id.contains("${")))
+    Ok(project_element(repo, pom, &["artifactId"])?
+        .filter(|id| !id.is_empty() && !id.contains("${")))
 }
 
-/// The version a POM writes for its project, as it writes it
-/// (`${revision}`), where it writes one.
-pub(crate) fn version(repo: &Repository, pom: &str) -> Result<Option<String>, Error> {
-    project_element(repo, pom, "version")
+/// Whether a POM versions its project by `${revision}`, Maven's
+/// CI-friendly version: its version is exactly that, or it writes none
+/// and its parent's is.
+pub(crate) fn revisioned(repo: &Repository, pom: &str) -> Result<bool, Error> {
+    let written = match project_element(repo, pom, &["version"])? {
+        Some(version) => Some(version),
+        None => project_element(repo, pom, &["parent", "version"])?,
+    };
+    Ok(written.as_deref() == Some("${revision}"))
 }
 
 /// Eclipse's JUnit classpath container (`.classpath`), with which Tycho's

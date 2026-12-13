@@ -1179,7 +1179,7 @@ fn what_a_project_is_handed_is_arranged_with_nothing_written() {
             &host,
             &context(&plugin),
             "services/app",
-            &["compile"],
+            &["compile", "package"],
             &[handed],
         )
         .answered();
@@ -1748,6 +1748,12 @@ fn a_repository_a_publish_does_not_reach_is_refused_in_a_release() {
         "http://repo.example.com/maven",
         "https://user:secret@repo.example.com/maven",
         "https://repo.example.com/maven two",
+        "https://repo.example.com:bad/maven",
+        "https://repo.example.com:70000/maven",
+        "https://repo.example.com:/maven",
+        "https://[::1]/maven",
+        "https://-repo.example.com/maven",
+        "https://repo..example.com/maven",
     ] {
         let planned =
             produced(repository(), "services/app", deploying(url, true), |c| c).answered();
@@ -1768,6 +1774,15 @@ fn a_repository_a_publish_does_not_reach_is_refused_in_a_release() {
             "{url}"
         );
     }
+    // The control: a host by its name, with a port.
+    let planned = produced(
+        repository(),
+        "services/app",
+        deploying("https://repo.example.com:8443/maven", true),
+        |c| c,
+    )
+    .answered();
+    assert!(planned.actions.iter().any(|a| a.name == "publish/maven"));
     for (option, value) in [
         ("publish-password", "$(id)"),
         ("publish-username", "maven_user"),
@@ -1796,8 +1811,72 @@ fn a_pom_versioned_by_revision_is_told_the_releases_version() {
         "services/app/pom.xml",
         "<project>\n  <groupId>com.example.frontseat</groupId>\n  <artifactId>app</artifactId>\n  <version>${revision}</version>\n  <properties><revision>0.1.0</revision></properties>\n</project>\n",
     );
-    let planned = produced(files, "services/app", graph(|_| {}), |c| c).answered();
-    assert!(
-        arguments(named(&planned.actions, "package")).contains(&"-Drevision={frontseat.version}")
-    );
+    let planned = produced(files.clone(), "services/app", graph(|_| {}), |c| c).answered();
+    // Every task of it, so that nothing a release ships was built at
+    // another version: the compile a package replays among them.
+    for name in ["compile", "compile/package", "test", "package"] {
+        let action = named(&planned.actions, name);
+        assert!(
+            arguments(action).contains(&"-Drevision={frontseat.version}"),
+            "{name}"
+        );
+        assert!(action.versioned, "{name}");
+    }
+    // The control: in development nothing is told the version.
+    let plugin = TestPlugin::new(crate::served());
+    let context = plugin
+        .context(Profile::Development)
+        .tool("java", "21.0.9+10")
+        .tool("maven", "3.9.11")
+        .root(ROOT);
+    let developed = plugin
+        .plan(
+            &TestHost::new(files),
+            &context,
+            "services/app",
+            &[left(graph(|_| {}))],
+        )
+        .answered();
+    for action in &developed.actions {
+        assert!(!action.versioned, "{}", action.name);
+        assert!(
+            !arguments(action).contains(&"-Drevision={frontseat.version}"),
+            "{}",
+            action.name
+        );
+    }
+}
+
+/// A project its POM says is deployed, of no main artifact mojo-io can
+/// say (one of a classifier), is packaged by its POM alone and is not
+/// served: a release of it is refused by mojo-io, and nothing publishes
+/// it. The control: one deployed nowhere has no package.
+#[test]
+fn a_deployed_project_of_no_main_artifact_is_refused_in_a_release() {
+    let classified = |deployed: bool| {
+        graph(|graph| {
+            let app = project(graph, "app");
+            app["mainArtifact"] = serde_json::json!({"execution": "org.apache.maven.plugins:maven-jar-plugin:3.4.1:jar@default-jar", "path": null, "kind": null, "reason": "classified"});
+            if deployed {
+                app["distributionManagement"] = serde_json::json!({"repository": {"id": "github", "url": PACKAGES}, "snapshotRepository": null});
+            }
+            app["poms"] = serde_json::json!(["{projectRoot}/pom.xml"]);
+        })
+    };
+    let planned = produced(repository(), "services/app", classified(true), |c| c).answered();
+    let package = named(&planned.actions, "package");
+    assert!(package.versioned && package.is_package());
+    assert!(arguments(package).contains(&"-Dmojoio.release.unserved=com.example.frontseat:app"));
+    assert!(!arguments(package)
+        .iter()
+        .any(|a| a.starts_with("-Dmojoio.release.artifact=")));
+    let left: Vec<&str> = package.outputs.iter().map(|o| o.path.as_str()).collect();
+    assert_eq!(left, [".frontseat-maven/release/app.pom"]);
+    assert!(!planned
+        .actions
+        .iter()
+        .any(|a| a.name.starts_with("publish")));
+
+    let control = produced(repository(), "services/app", classified(false), |c| c).answered();
+    assert!(!control.actions.iter().any(|a| a.name == "package"));
 }

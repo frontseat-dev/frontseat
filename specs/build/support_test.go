@@ -420,9 +420,9 @@ func (s *Source) checkoutOn(repository, branch string) *Workspace {
 // holdsMavenProject has the source's services hold a Maven project, the
 // Component of its name, at its directory of that name: a jar of one
 // class at the version given, with what its POM says besides in its
-// <project> (extra); services lists the Maven plugin and pins its JDK
-// and its Maven.
-func (s *Source) holdsMavenProject(name, version, extra string) *Source {
+// <properties> (properties) and in its <project> (extra); services lists
+// the Maven plugin and pins its JDK and its Maven.
+func (s *Source) holdsMavenProject(name, version, properties, extra string) *Source {
 	s.scenario.Helper()
 	pinned := s.scenario.TB.TempDir()
 	testpins.Maven(s.scenario.TB, pinned)
@@ -431,7 +431,7 @@ func (s *Source) holdsMavenProject(name, version, extra string) *Source {
 		s.scenario.Expect(err).NotTo(HaveOccurred())
 		s.says("services", file, string(content))
 	}
-	s.says("services", name+"/pom.xml", "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n  <groupId>com.example.services</groupId>\n  <artifactId>"+name+"</artifactId>\n  <version>"+version+"</version>\n  <properties>\n    <maven.compiler.release>21</maven.compiler.release>\n    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>\n    <project.build.outputTimestamp>1980-01-01T00:00:02Z</project.build.outputTimestamp>\n  </properties>\n"+extra+"</project>\n")
+	s.says("services", name+"/pom.xml", "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n  <groupId>com.example.services</groupId>\n  <artifactId>"+name+"</artifactId>\n  <version>"+version+"</version>\n  <properties>\n    <maven.compiler.release>21</maven.compiler.release>\n    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>\n    <project.build.outputTimestamp>1980-01-01T00:00:02Z</project.build.outputTimestamp>\n"+properties+"  </properties>\n"+extra+"</project>\n")
 	s.says("services", name+"/src/main/java/com/example/services/Greeting.java", "package com.example.services;\n\npublic final class Greeting {\n    public static String hello() {\n        return \"hello\";\n    }\n}\n")
 	s.says("services", name+"/catalog-info.yaml", "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata:\n  name: "+name+"\nspec:\n  type: library\n  lifecycle: production\n  owner: team\n")
 	return s.lists("services", "maven")
