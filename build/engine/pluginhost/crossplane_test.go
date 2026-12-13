@@ -17,7 +17,7 @@ func crossplaneFixture(t *testing.T) conformance.Fixture {
 	context := &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT, Tools: map[string]string{"crossplane": "2.5.0"}}
 	excluded := []*pluginv1.Input{pluginhost.SourceInput("!**/testdata/**"), pluginhost.SourceInput("!**/catalog-info.yaml")}
 	return arrangingNothing(context, conformance.Fixture{
-		Name: "crossplane", ABI: 42, Description: &pluginv1.DescribeResponse{Name: "crossplane", Interests: []string{"**/crossplane.yaml", "!**/testdata/**"}},
+		Name: "crossplane", ABI: 42, Description: &pluginv1.DescribeResponse{Name: "crossplane", Interests: []string{"**/crossplane.yaml", "**/crossplane-project.yaml", "!**/testdata/**"}},
 		Source: fixtureSource(t, "crossplane", "valid"), Absent: files{}, Malformed: fixtureSource(t, "crossplane", "malformed"), ErrorCode: "INVALID_MANIFEST",
 		Analyze: &pluginv1.AnalyzeRequest{Context: context, Roots: []string{"app"}},
 		Projects: []*pluginv1.Project{{Root: "app", Name: "network", Kind: "crossplane-configuration", Manifest: "app/crossplane.yaml",
@@ -31,8 +31,10 @@ func crossplaneFixture(t *testing.T) conformance.Fixture {
 			},
 		}},
 		Reads: []conformance.Observation{
+			{Import: "read", Argument: "app/crossplane-project.yaml"},
 			{Import: "read", Argument: "app/crossplane.yaml", Found: true},
 			{Import: "glob", Argument: "**/crossplane.yaml\x00!**/testdata/**", Directory: "app", Found: true},
+			{Import: "glob", Argument: "**/crossplane-project.yaml\x00!**/testdata/**", Directory: "app"},
 			{Import: "glob", Argument: "**/*.yaml\x00**/*.yml\x00!crossplane.yaml\x00!examples*\x00!examples*/**\x00!**/testdata/**\x00!**/catalog-info.yaml", Directory: "app", Found: true},
 			{Import: "glob", Argument: "examples/**/*.yaml\x00examples/**/*.yml\x00!**/testdata/**\x00!**/catalog-info.yaml", Directory: "app", Found: true},
 		},
