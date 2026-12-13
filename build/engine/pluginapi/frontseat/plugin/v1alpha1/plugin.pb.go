@@ -2255,7 +2255,27 @@ type Action struct {
 	// refused. Builds that plugins declare as one action (above) are given
 	// what files either is, and are refused, naming both, where each is
 	// given one path otherwise.
-	Files         []*File `protobuf:"bytes,19,rep,name=files,proto3" json:"files,omitempty"`
+	Files []*File `protobuf:"bytes,19,rep,name=files,proto3" json:"files,omitempty"`
+	// Platform is the platform of the worker the action runs on, an
+	// operating system and an architecture as "linux/amd64": for a tool
+	// that makes what it ships only for the machine it runs on, as a
+	// package manager builds a native module for its own. It is one of the
+	// platforms its project is shipped for (Context.platforms); any other
+	// is refused. Empty, the action runs on the grid's workers, as every
+	// other does.
+	//
+	// It is part of what the action is: the action is sent with the
+	// properties the build daemon's settings name for that platform in
+	// place of its workers' own, its tools are installed for it, and its
+	// result is kept apart from that of the same action on another
+	// platform. A build whose settings name no workers of it is refused
+	// before anything runs (PLATFORM_NOT_SERVED), and the action is never
+	// run on the grid's own workers in its place.
+	//
+	// A build, a test, a check, a fetch and a package say one; a shared
+	// fetch, a shared build, an evaluation, a program and what publishes
+	// never do, and the host refuses one that does.
+	Platform      string `protobuf:"bytes,20,opt,name=platform,proto3" json:"platform,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2448,6 +2468,13 @@ func (x *Action) GetFiles() []*File {
 		return x.Files
 	}
 	return nil
+}
+
+func (x *Action) GetPlatform() string {
+	if x != nil {
+		return x.Platform
+	}
+	return ""
 }
 
 type isAction_Kind interface {
@@ -5839,7 +5866,7 @@ const file_frontseat_plugin_v1alpha1_plugin_proto_rawDesc = "" +
 	"\aoutside\x18\x04 \x01(\bR\aoutside\"0\n" +
 	"\x06Origin\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
-	"\x04line\x18\x02 \x01(\x05R\x04line\"\xb1\b\n" +
+	"\x04line\x18\x02 \x01(\x05R\x04line\"\xcd\b\n" +
 	"\x06Action\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12<\n" +
 	"\acommand\x18\x02 \x01(\v2\".frontseat.plugin.v1alpha1.CommandR\acommand\x128\n" +
@@ -5860,7 +5887,8 @@ const file_frontseat_plugin_v1alpha1_plugin_proto_rawDesc = "" +
 	"\fshared_build\x18\x12 \x01(\v2&.frontseat.plugin.v1alpha1.SharedBuildH\x00R\vsharedBuild\x12,\n" +
 	"\arefusal\x18\x10 \x01(\v2\x12.google.rpc.StatusR\arefusal\x12;\n" +
 	"\aexports\x18\x11 \x03(\v2!.frontseat.plugin.v1alpha1.ExportR\aexports\x125\n" +
-	"\x05files\x18\x13 \x03(\v2\x1f.frontseat.plugin.v1alpha1.FileR\x05filesB\x06\n" +
+	"\x05files\x18\x13 \x03(\v2\x1f.frontseat.plugin.v1alpha1.FileR\x05files\x12\x1a\n" +
+	"\bplatform\x18\x14 \x01(\tR\bplatformB\x06\n" +
 	"\x04kind\"\a\n" +
 	"\x05Build\"u\n" +
 	"\x04Test\x12.\n" +
