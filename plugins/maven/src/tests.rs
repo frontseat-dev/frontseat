@@ -45,6 +45,20 @@ fn repository() -> Files {
         )
 }
 
+/// A project with Surefire's executions taken out of it and its tasks.
+fn without_surefire(project: &mut serde_json::Value) {
+    project["executions"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|e| e["plugin"] != "org.apache.maven.plugins:maven-surefire-plugin");
+    for task in project["tasks"].as_array_mut().unwrap() {
+        task["executions"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|i| !i.as_str().unwrap().contains("maven-surefire-plugin"));
+    }
+}
+
 /// What an action runs, word by word.
 fn arguments(action: &Action) -> Vec<&str> {
     let command = action.command.as_ref().expect("the action runs a command");
@@ -527,21 +541,6 @@ fn project<'a>(graph: &'a mut serde_json::Value, path: &str) -> &'a mut serde_js
         .iter_mut()
         .find(|p| p["path"] == path)
         .unwrap()
-}
-
-/// without_surefire takes Surefire out of a project of the graph: its
-/// executions, and each of its tasks' invocations of it.
-fn without_surefire(project: &mut serde_json::Value) {
-    project["executions"]
-        .as_array_mut()
-        .unwrap()
-        .retain(|e| e["plugin"] != "org.apache.maven.plugins:maven-surefire-plugin");
-    for task in project["tasks"].as_array_mut().unwrap() {
-        task["executions"]
-            .as_array_mut()
-            .unwrap()
-            .retain(|i| !i.as_str().unwrap().contains("maven-surefire-plugin"));
-    }
 }
 
 fn planned(
