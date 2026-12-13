@@ -1,6 +1,7 @@
 package local_test
 
 import (
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -59,7 +60,17 @@ func TestASupervisorIsToldTheGridAndItsWorkersPlatformByItsFlags(t *testing.T) {
 	for _, name := range []string{"ISA", "OSFamily", "container-image"} {
 		want = append(want, "--platform="+name+"="+platform[name])
 	}
+	// The platform of the workers, which a build there serves an action
+	// that says it runs on: the architecture their ISA is of.
+	want = append(want, "--on=linux/"+runtime.GOARCH)
 	if told := grid.Arguments(); !slices.Equal(told, want) {
 		t.Errorf("the supervisor is told %q; want %q", told, want)
+	}
+	if platform["ISA"] != local.ISA(runtime.GOARCH) {
+		t.Errorf("the workers' ISA is %q, and their platform linux/%s", platform["ISA"], runtime.GOARCH)
+	}
+	// The control: a grid of no known platform tells no --on.
+	if told := (local.Grid{Address: "grid.example:8980"}).Arguments(); slices.ContainsFunc(told, func(flag string) bool { return strings.HasPrefix(flag, "--on") }) {
+		t.Errorf("a grid of no known platform tells %q", told)
 	}
 }
