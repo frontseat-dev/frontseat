@@ -72,10 +72,10 @@ impl Plugin for GibPlugin {
         let mut push = vec!["gib".to_string(), "push".to_string()];
         for platform in platforms {
             let read = build_file::read(&text, root, platform)?;
-            let given = given(repo, &read, &manifest)?;
+            let (given, beside) = given(repo, &read)?;
             hidden(repo, &read, &manifest)?;
             directory_base(repo, &read, &manifest)?;
-            let image = actions::image(repo, root, &read, &given, platform)?;
+            let image = actions::image(repo, root, &read, &given, beside, platform)?;
             for provision in &image.provides {
                 for artifact in &provision.artifacts {
                     push.push(format!("./{}", artifact.output));
@@ -216,41 +216,33 @@ fn held_at(held: &[String], path: &str) -> Option<Held> {
     })
 }
 
-/// The paths beside the image's directory that it reads: each what
-/// another project's action leaves, since only that is handed to it. One
-/// the checkout holds is refused by name: an action is given no file of
-/// the checkout beside its project. The checkout is asked only where a
-/// path beside the directory is read.
+/// The paths beside the image's directory that it reads, and whether
+/// the checkout holds any of them. One the checkout does not hold is what
+/// another project's action leaves, handed to it by its coordinate. One
+/// it holds is read of the repository, which the build is given whole
+/// (`actions::image`), as gib in the checkout reads it: the build is kept
+/// by what gib touched of it, as every action that reaches no network is.
+/// The checkout is asked only where a path beside the directory is read.
 fn given<'a>(
     repo: &Repository,
     read: &'a build_file::BuildFile,
-    manifest: &str,
-) -> Result<Vec<&'a build_file::Read>, Error> {
+) -> Result<(Vec<&'a build_file::Read>, bool), Error> {
     let candidates: Vec<_> = read
         .reads()
         .filter(|read| !read.relative.is_empty() || !read.within)
         .collect();
     if candidates.is_empty() {
-        return Ok(candidates);
+        return Ok((candidates, false));
     }
     let held = listed(repo, &candidates)?;
     let mut produced = Vec::new();
+    let mut beside = false;
     for read in candidates {
         if held_at(&held, &read.path).is_none() {
             produced.push(read);
-            continue;
+        } else if !read.within {
+            beside = true;
         }
-        if read.within {
-            continue;
-        }
-        return Err(Error::not_served(
-            "path-outside-project",
-            format!(
-                "the build file's {} reads a path of the checkout beside its directory, and an action is given no file of the checkout outside its project",
-                read.field
-            ),
-        )
-        .at_line(manifest, read.line));
     }
-    Ok(produced)
+    Ok((produced, beside))
 }
