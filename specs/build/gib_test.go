@@ -14,6 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/frontseat-dev/frontseat/specs/buildtest"
+	"github.com/frontseat-dev/frontseat/testsupport/testforge"
+	"github.com/frontseat-dev/frontseat/testsupport/testmodule"
 	"github.com/frontseat-dev/frontseat/testsupport/testpins"
 	. "github.com/onsi/gomega"
 )
@@ -255,6 +258,43 @@ func TestAnImageLayersAFileOfTheCheckoutBesideItsDirectory(t *testing.T) {
 	// The control: without the copy, the image is built.
 	workspace.remove("app/static/stamp.txt")
 	workspace.build(of(gibPackage)).succeeded()
+}
+
+// Images built by gib / A layer of an image's own directory that copies a
+// file of the checkout where another Component generates source is
+// refused before the image is built, naming the file and the generator:
+// given the repository whole, the build is given nothing of the checkout
+// there, and the file would drop out of the image. Without the copy, the
+// image is built.
+func TestAnImageIsRefusedAFileOfTheCheckoutWhereSourceIsGenerated(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	dir := spec.TempDir()
+	testforge.GeneratedElsewhere(spec.TB, dir)
+	testpins.Gib(spec.TB, dir)
+	buf, err := testmodule.Plugin("buf")
+	spec.Expect(err).NotTo(HaveOccurred())
+	gib, err := testmodule.Plugin("gib")
+	spec.Expect(err).NotTo(HaveOccurred())
+	spec.Expect(os.WriteFile(filepath.Join(dir, "frontseat.yaml"), []byte("plugins: {go: {}, buf: {}, gib: {}, backstage: {}}\n"), 0o644)).To(Succeed())
+	workspace := &Workspace{scenario: spec, directory: dir, at: buildtest.MountedWith(spec.TB, dir, buildtest.Options{Plugins: [][]byte{buf, gib}, Rewrites: spec.rewrites})}
+	// The image reads a file beside its directory, so it is given the
+	// repository whole, and a layer of its own directory's generated
+	// source.
+	const layers = "apiVersion: jib/v1alpha1\nkind: BuildFile\nfrom:\n  image: scratch\nlayers:\n  entries:\n    - name: own\n      files:\n        - src: lib.go\n          dest: /lib/lib.go\n    - name: proto\n      files:\n        - src: ../api/buf.yaml\n          dest: /api/buf.yaml\n"
+	workspace.write("lib/jib.yaml", layers+"    - name: generated\n      files:\n        - src: gen\n          dest: /lib/gen\n")
+	workspace.write("lib/gen/hello/v1/hello.pb.go", "package hello\n")
+	const image = "//lib:gib.package"
+	refused := workspace.build(of(image))
+	spec.Expect(refused.outcome()).NotTo(Equal("SUCCESS"))
+	spec.Expect(refused.says() + refused.diagnostics()).To(SatisfyAll(ContainSubstring("lib/gen/hello/v1/hello.pb.go"), ContainSubstring("//api:buf.generate")))
+
+	// The control: without the copy and the layer of it, the image is
+	// built, the repository given whole all the same.
+	workspace.remove("lib/gen/hello/v1/hello.pb.go")
+	workspace.write("lib/jib.yaml", layers)
+	workspace.build(of(image)).succeeded()
 }
 
 // Images built by gib / Each image ships the binary Go built for its platform.
