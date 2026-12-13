@@ -87,7 +87,10 @@ its path from the repository's root (`file:base/base.tar`), at the line the
 build file names it on, and is handed it where it is, built after it. Each
 image provides its tarball so, and one image is built from another, or
 copies it into a layer, by naming its tarball. A path beside the directory
-that the checkout holds is refused by name; one that nothing leaves is not
+that the checkout holds (`../shared/config.yaml`) is read of the repository,
+which the build is then given whole, as gib reads it in the checkout: the
+build is kept by what gib touched of it, so a change to another file of the
+repository builds nothing again. One that nothing leaves is not
 there when gib runs, and the build fails as gib fails it. A path written
 through `..` back into the directory (`../app/static` in `app`) is read as
 the directory's own.
@@ -141,9 +144,6 @@ With catalog target platforms, the plugin runs gib for each platform and supplie
   fills from its command line alone, and which the target platform does not define.
 - A path that is absolute, that climbs after it descends (`a/../b`), or that
   leaves the repository (`path-outside-repository-not-served`).
-- A path beside the directory that the checkout holds
-  (`path-outside-project-not-served`): an action is given no file of the
-  checkout outside its project.
 - A layer of the repository's root, or of `.frontseat` there
   (`repository-root-layer-not-served`): an action's root holds Frontseat's
   tools and home there, and no version control, so gib would copy otherwise
