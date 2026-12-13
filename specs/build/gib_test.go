@@ -271,7 +271,7 @@ func TestAnImageLayersAFileOfTheCheckoutBesideItsDirectory(t *testing.T) {
 	// without the copy, the image is built of the file written by hand
 	// beside it.
 	workspace.write("shared/catalog-info.yaml", "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata:\n  name: shared\nspec:\n  type: library\n  lifecycle: production\n  owner: team\n  frontseat:\n    actions:\n      stamp:\n        outputs: [made/stamp.txt]\n        command: [sh, -c, 'mkdir -p made && date +%s > made/stamp.txt']\n")
-	workspace.write("app/jib.yaml", workspace.file("app/jib.yaml")+"    - name: made\n      files:\n        - src: ../shared/made\n          dest: /etc/app/made\n")
+	workspace.write("app/jib.yaml", workspace.file("app/jib.yaml")+"\n    - name: made\n      files:\n        - src: ../shared/made\n          dest: /etc/app/made\n")
 	workspace.write("shared/made/kept.txt", "written by hand\n")
 	workspace.write("shared/made/stamp.txt", "a copy the checkout holds\n")
 	beside := workspace.build(of(gibPackage))
