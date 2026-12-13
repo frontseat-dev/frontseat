@@ -543,7 +543,8 @@ build daemon's settings name for that platform (`platforms`,
 `docs/build-settings.md`) in place of its workers' own, its tools are
 installed for that platform, and its result is kept apart from the same
 action's on another. A build whose settings name no workers of it is
-refused before anything runs, `PLATFORM_NOT_SERVED`, and the action is
+refused before any action it builds runs, `PLATFORM_NOT_SERVED` (what
+plans the workspace may have run), and the action is
 never run on the grid's own workers in its place. Refused by the host: a
 platform the project is not shipped for, and one said by a shared fetch,
 a shared build, an evaluation, a program, what publishes or a check with
