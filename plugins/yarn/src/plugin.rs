@@ -47,7 +47,7 @@ impl Plugin for YarnPlugin {
 #[cfg(test)]
 pub(crate) mod tests {
     use frontseat_plugin::prelude::*;
-    use frontseat_plugin_test::{Files, TestHost, TestPlugin};
+    use frontseat_plugin_test::{named, outputs, Files, TestHost, TestPlugin};
 
     const ROOT: &str = r#"{"name":"portal","private":true,"workspaces":["packages/*"]}"#;
     const APP: &str = r#"{"name":"app","dependencies":{"@scope/is-number":"7.0.0"}}"#;
@@ -116,16 +116,8 @@ pub(crate) mod tests {
             ),
             ("js", "portal", "yarn-install")
         );
-        let install = project
-            .actions
-            .iter()
-            .find(|action| action.name == "install")
-            .expect("an install");
-        let outputs: Vec<&str> = install
-            .outputs
-            .iter()
-            .map(|output| output.path.as_str())
-            .collect();
+        let install = named(&project.actions, "install");
+        let outputs = outputs(install);
         assert_eq!(
             outputs,
             [
