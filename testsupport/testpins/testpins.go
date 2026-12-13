@@ -214,7 +214,7 @@ func add(t testing.TB, dir, tool, marker string) {
 // a [tool_alias] table of its own, so it pins a fixture that pins nothing
 // else: this repository's pins have that table already.
 func Gib(t testing.TB, dir string) {
-	add(t, dir, "gib", "gib =")
+	add(t, dir, "gib", "[tools.gib")
 }
 
 // Crane adds crane, which pulls a base image of a registry for the gib
