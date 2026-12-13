@@ -274,6 +274,23 @@ func TestAnEvaluationOfTheWholeRepositoryRunsWithoutAProducerThatFailed(t *testi
 	if len(given.Artifacts) != 1 || !slices.Contains(given.Needs, producer.Label) {
 		t.Errorf("what was due is changed: %+v", given)
 	}
+	// It is held to nothing of the checkout where the producer that
+	// failed generates or leaves, and everywhere else as it was.
+	stamp := model.Label{Path: "tools", Plugin: "custom", Name: "stamp"}
+	held := given
+	held.GeneratedSources = []plan.GeneratedSource{claim}
+	held.Unexcluded = []pattern.Group{{Directory: ".", Patterns: []string{"**"}}}
+	held.Shadowed = []plan.Shadow{{Place: "api/out", By: producer.Label}, {Place: "tools/made", By: stamp}}
+	again = withoutFailedProducers([]plan.Action{held}, map[model.Label]Evaluated{given.Label: {Blocked: []model.Label{producer.Label}}})
+	if len(again) != 1 {
+		t.Fatalf("with %s failed, the held evaluation runs again as %+v", producer.Label, again)
+	}
+	if want := []plan.Shadow{{Place: "tools/made", By: stamp}}; !slices.Equal(again[0].Shadowed, want) {
+		t.Errorf("run again, it is held at %v, want %v", again[0].Shadowed, want)
+	}
+	if mine := again[0].Unexcluded; len(mine) != 1 || pattern.Within(".", "lib/gen/x.go", mine[0].Patterns) || !pattern.Within(".", "tools/made/x.txt", mine[0].Patterns) {
+		t.Errorf("run again, its own source held is %v; want all but the failed producer's region", mine)
+	}
 	if own := withoutFailedProducers([]plan.Action{given}, map[model.Label]Evaluated{given.Label: {Failed: errors.New("it exited 1")}}); len(own) != 0 {
 		t.Errorf("the control: one that failed of its own runs again as %+v", own)
 	}

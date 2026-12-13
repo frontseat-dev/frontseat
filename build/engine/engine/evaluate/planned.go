@@ -483,6 +483,10 @@ func (p *planner) fresh() (*Evaluation, error) {
 		e.Evaluations = slices.DeleteFunc(e.Evaluations, of)
 	}
 	planned := map[string]bool{}
+	// A further evaluation given the whole repository is held once every
+	// project planned so far is admitted again, so that what each leaves
+	// is known whichever is admitted first.
+	var held []int
 	for _, ref := range replanned {
 		answered, base := p.plans[ref], bases[ref]
 		// What the project generates is admitted again with it, as
@@ -511,15 +515,20 @@ func (p *planner) fresh() (*Evaluation, error) {
 				for i := range added {
 					if pluginhost.WholeRepositoryOf(added[i].Declared) != nil {
 						added[i].Sources = append(added[i].Sources, wholeFor(whole.group(), added[i].Declared))
-						if added[i].Declared.GetEvaluate() != nil {
-							whole.hold(&added[i], &e)
-						}
 					}
+				}
+			}
+			for i := evaluations; i < len(e.Evaluations); i++ {
+				if pluginhost.WholeRepositoryOf(e.Evaluations[i].Declared) != nil && e.Evaluations[i].Declared.GetEvaluate() != nil {
+					held = append(held, i)
 				}
 			}
 		}
 		planned[ref.Repository] = true
 		e.Projects[len(e.Projects)-1].Closed = true
+	}
+	for _, i := range held {
+		p.st.wholes[e.Evaluations[i].Repository].hold(&e.Evaluations[i], &e)
 	}
 	for repository := range planned {
 		leftOut(repository, &e, p.st.wholes[repository])

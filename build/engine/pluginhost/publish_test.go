@@ -124,7 +124,7 @@ func TestAnActionThatPublishesIsGivenFilesOfItsOwnDirectoryAlone(t *testing.T) {
 	}
 	home := publishedWithFiles()
 	home.Files = []*pluginv1.File{{Path: "~/settings.xml", Content: []byte("<settings/>")}}
-	refusedAs(t, "a file of its home", CheckFiles(home), `the action "publish/release" publishes and is given "~/settings.xml" in its home, which it has none of: its files are in its own directory, {frontseat.files}`)
+	refusedAs(t, "a file of its home", CheckFiles(home), `the action "publish/release" publishes and is given a file of its home (entry 1 of its files), which it has none of: its files are in its own directory, {frontseat.files}`)
 	above := publishedWithFiles()
 	above.Files = []*pluginv1.File{{Path: "../settings.xml", Content: []byte("<settings/>")}}
 	refusedAs(t, "a file above its directory", CheckFiles(above), `which is not a file of its own directory`)

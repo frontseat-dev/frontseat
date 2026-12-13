@@ -238,15 +238,24 @@ func (r Runner) Run(ctx context.Context, snapshot *source.Snapshot, action plan.
 	if ctx.Err() == context.DeadlineExceeded {
 		failed = fmt.Errorf("it took longer than %s and was ended", Within)
 	}
-	// What its own files hold is never said of it, as a tool that prints
-	// its settings would: each is left out whole.
-	shown := without(strings.ToValidUTF8(string(end[:n]), ""), secrets)
-	for _, file := range action.Declared.GetFiles() {
-		if content := strings.TrimSpace(string(file.GetContent())); content != "" {
-			shown = strings.ReplaceAll(shown, content, "…")
+	text := strings.ToValidUTF8(string(end[:n]), "")
+	// Where the end was cut, its first line is the end of one: what it
+	// holds of a value left out could not be told for one, and it is
+	// not said.
+	if cut != "" {
+		if _, rest, found := strings.Cut(text, "\n"); found {
+			text = rest
+		} else {
+			text = ""
 		}
 	}
-	return fmt.Errorf("%s: %w\n%s%s", what, failed, cut, strings.TrimSpace(shown))
+	// What its own files hold is never said of it, as a tool that prints
+	// its settings would: each is left out as a value it was given of
+	// where the daemon runs is, whole and line by line.
+	for _, file := range action.Declared.GetFiles() {
+		secrets = append(secrets, string(file.GetContent()))
+	}
+	return fmt.Errorf("%s: %w\n%s%s", what, failed, cut, strings.TrimSpace(without(text, secrets)))
 }
 
 // own writes the files an action that publishes is given (Action.files)
@@ -260,10 +269,10 @@ func own(work string, action plan.Action) (string, error) {
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return "", err
 	}
-	for _, file := range action.Declared.GetFiles() {
+	for i, file := range action.Declared.GetFiles() {
 		name := filepath.FromSlash(file.GetPath())
 		if !filepath.IsLocal(name) {
-			return "", fmt.Errorf("its file %q is no file of its own directory", file.GetPath())
+			return "", fmt.Errorf("its file of entry %d is no file of its own directory", i+1)
 		}
 		at := filepath.Join(dir, name)
 		if err := os.MkdirAll(filepath.Dir(at), 0o700); err != nil {
@@ -273,8 +282,22 @@ func own(work string, action plan.Action) (string, error) {
 		if file.GetExecutable() {
 			mode = 0o700
 		}
-		if err := os.WriteFile(at, file.GetContent(), mode); err != nil {
-			return "", fmt.Errorf("its file %s could not be written: %w", file.GetPath(), err)
+		// Each is made anew, so that two names the file system takes for
+		// one (Settings.xml and settings.xml) are refused, and neither
+		// replaces the other.
+		written, err := os.OpenFile(at, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+		if errors.Is(err, os.ErrExist) {
+			return "", fmt.Errorf("two of its files are one file where it runs (entry %d is another's place)", i+1)
+		}
+		if err != nil {
+			return "", fmt.Errorf("its file of entry %d could not be made: %w", i+1, err)
+		}
+		_, err = written.Write(file.GetContent())
+		if closed := written.Close(); err == nil {
+			err = closed
+		}
+		if err != nil {
+			return "", fmt.Errorf("its file of entry %d could not be written: %w", i+1, err)
 		}
 	}
 	return dir, nil
