@@ -77,9 +77,11 @@ encoding do not belong in a plugin.
 The host resolves project requirements. Users never write their own dependency
 graph. Each module the `go.sum` locks is fetched by a shared
 action of its own (`fetch/<module>@<version>`, or `fetch/<module>@<version>/go.mod`
-where only its `go.mod` is locked), told that module's lines of the lock and
-nothing of the project; Go fetches it through the proxy and verifies it
-against those lines. A malformed `go.sum` line is refused where it is. Lint, format,
+where only its `go.mod` is locked), told the line of the lock that locks what
+it fetches and nothing of the project; Go fetches it through the proxy and
+verifies it against that line. The `go.mod` an archive's fetch leaves beside
+it is verified against the project's own lock by the go command that reads
+it, so a lock without that `go.mod`'s line, which Go takes, shares the fetch. A malformed `go.sum` line is refused where it is. Lint, format,
 compile and test run offline. Lint and format are checks: `go vet -trimpath` and
 `gofmt -l` write nothing and fail on what they find, which `report` turns
 into `go/vet` and `go/format` findings with their files and lines; format's

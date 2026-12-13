@@ -327,8 +327,9 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
             fetch.command.as_ref().unwrap().arguments,
             ["go", "mod", "download", "-x", "example.com/dep@v1.0.0"]
         );
-        // It is told the module's own lines of the lock, and nothing of
-        // the project.
+        // It is told the line of the lock that locks the archive it
+        // fetches, and nothing of the project: the go.mod's line is
+        // checked by the project's own go command, which reads it.
         let told: Vec<_> = fetch
             .files
             .iter()
@@ -343,11 +344,7 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
             told,
             [
                 ("go.mod", "module fetch.invalid\n\ngo 1.21\n".to_string()),
-                (
-                    "go.sum",
-                    "example.com/dep v1.0.0 h1:archive\nexample.com/dep v1.0.0/go.mod h1:metadata\n"
-                        .to_string()
-                ),
+                ("go.sum", "example.com/dep v1.0.0 h1:archive\n".to_string()),
             ]
         );
         let kept: Vec<_> = fetch.outputs.iter().map(|o| o.path.as_str()).collect();

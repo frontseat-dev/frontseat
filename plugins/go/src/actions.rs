@@ -810,13 +810,31 @@ fn escaped(name: &str) -> String {
 const GO_MOD: &[u8] = b"module fetch.invalid\n\ngo 1.21\n";
 
 /// What a fetch is told of the module it fetches: a module of its own
-/// that is nothing, and the lines of the project's go.sum that lock the
-/// module, so that the go command checks what it fetched against them,
-/// and is told nothing else. The module says which go it is for, or the
-/// go command writes that into it, and what an action is given cannot
+/// that is nothing, and the lines of the project's go.sum that lock what
+/// it fetches, so that the go command checks what it fetched against
+/// them, and is told nothing else. The module says which go it is for, or
+/// the go command writes that into it, and what an action is given cannot
 /// be written: any version since modules' graphs were pruned (1.17) will
 /// do, and it is one for every fetch, so that it is no part of a project.
+///
+/// A fetch of a module's archive is told the archive's line alone. The
+/// go.mod it fetches beside is checked against the project's own lock by
+/// the go command that reads it from the cache, in an action of the
+/// project (cmd/go/internal/modfetch readDiskGoMod), as it is where the
+/// go command fetched it itself: so a lock that holds the go.mod's line
+/// and one that holds the archive's alone, which the go command takes,
+/// tell the fetch alike, and share it.
 fn told(entry: &Entry) -> Vec<File> {
+    let lines: String = if entry.archive {
+        entry
+            .lines
+            .lines()
+            .filter(|line| !line.contains("/go.mod "))
+            .map(|line| format!("{line}\n"))
+            .collect()
+    } else {
+        entry.lines.clone()
+    };
     vec![
         File {
             path: "go.mod".into(),
@@ -825,7 +843,7 @@ fn told(entry: &Entry) -> Vec<File> {
         },
         File {
             path: "go.sum".into(),
-            content: entry.lines.clone().into_bytes(),
+            content: lines.into_bytes(),
             ..Default::default()
         },
     ]
@@ -844,8 +862,10 @@ pub(super) fn fetched(entry: &Entry) -> String {
 
 /// Fetches one module a go.sum locks into the go command's module cache,
 /// which is in the action's home. The go command checks it against the
-/// lines of the go.sum it is told, and that is the only check there is:
-/// an action that builds takes what is in the cache as it is. So the
+/// line of the go.sum it is told (`told`), and that is the archive's only
+/// check: an action that builds takes the archive in the cache as it is.
+/// The go.mod beside it is checked by every go command of the
+/// project that reads it, against the project's own go.sum. So the
 /// module is fetched alone, from its lock alone: nothing is asked of a
 /// checksum database, and the cache is left writable, as a directory
 /// that is handed on has to be. It prints each address it gets from, so
@@ -1642,8 +1662,33 @@ fn vet(root: &str, line: &str) -> Option<Diagnostic> {
 
 #[cfg(test)]
 mod tests {
-    use super::{actions, compile, escaped, Action, Locked, Tested};
+    use super::{actions, compile, escaped, told, Action, Locked, Tested};
     use frontseat_plugin::Input;
+
+    /// What fetches a module's archive is told its archive's line alone,
+    /// so that a lock that holds the go.mod's line too and one that does
+    /// not, which the go command takes, tell it alike; what fetches a
+    /// go.mod alone is told its line. The control: an archive's hash that
+    /// differs tells it otherwise.
+    #[test]
+    fn a_fetch_of_an_archive_is_told_the_archives_line_alone() {
+        let go_sum = |archive: bool, lines: &str| {
+            let entry = crate::manifest::Entry {
+                module: "a.com/x@v1.0.0".into(),
+                path: "a.com/x".into(),
+                version: "v1.0.0".into(),
+                archive,
+                lines: lines.into(),
+            };
+            String::from_utf8(told(&entry)[1].content.clone()).unwrap()
+        };
+        let archive = "a.com/x v1.0.0 h1:A=\n";
+        let go_mod = "a.com/x v1.0.0/go.mod h1:C=\n";
+        assert_eq!(go_sum(true, &format!("{archive}{go_mod}")), archive);
+        assert_eq!(go_sum(true, archive), archive);
+        assert_eq!(go_sum(false, go_mod), go_mod);
+        assert_ne!(go_sum(true, "a.com/x v1.0.0 h1:B=\n"), archive);
+    }
 
     #[test]
     fn a_name_is_escaped_as_the_go_command_escapes_it_in_its_cache() {

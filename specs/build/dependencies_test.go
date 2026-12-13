@@ -173,6 +173,55 @@ func TestTwoProjectsThatLockOneVersionDifferentlyAreRefusedNamingBoth(t *testing
 	spec.Expect(build.says()).To(SatisfyAll(ContainSubstring("github.com/spf13/pflag@v1.0.5"), ContainSubstring(`"lab/tool"`), ContainSubstring(`"lab/tool/kit"`)))
 }
 
+// What a project requires from outside / A module one project locks without its go.mod's hash is fetched once, for both, and built.
+func TestAModuleOneProjectLocksWithoutItsGoModsHashIsFetchedOnceForBoth(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	// kit locks pflag's archive and not its go.mod, which the go command
+	// takes: what fetches the archive is told the archive's hash alone,
+	// so both locks give it alike. (The control: two locks whose archive
+	// hashes differ are refused, naming both, as the spec above says.)
+	source := spec.changedSource()
+	spec.kit(source, withoutLine(testforge.ToolLock, "github.com/spf13/pflag v1.0.5/go.mod "))
+
+	build := source.workspaceOf("tool").build()
+
+	spec.Expect(build.outcome()).To(Equal("SUCCESS"), build.diagnostics())
+	spec.Expect(spec.labelled(build, pflagFetch)).To(Equal(1))
+	spec.Expect(build.needsOf("//lab/tool/kit:go.compile")).To(ContainElement(pflagFetch))
+	spec.Expect(build.needsOf("//lab/tool:go.compile")).To(ContainElement(pflagFetch))
+}
+
+// What a project requires from outside / A go.mod whose hash the lock gives otherwise fails the module's plan, as its archive's does.
+func TestAGoModWhoseHashTheLockGivesOtherwiseFailsTheModulesPlan(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	workspace := spec.workspaceOf("tool")
+	control := workspace.build()
+	spec.Expect(control.outcome()).To(Equal("SUCCESS"), control.diagnostics())
+	// pflag's archive is as the lock says, its go.mod is not: the go
+	// command that reads the go.mod checks it against the module's own
+	// lock, and nothing of the module is compiled.
+	workspace.write("lab/tool/go.sum", spec.wrongChecksum(testforge.ToolLock, "github.com/spf13/pflag", true))
+	failed := workspace.build()
+	spec.Expect(failed.outcome()).To(Equal("BUILD_FAILURE"))
+	spec.Expect(failed.says()).To(And(ContainSubstring("github.com/spf13/pflag@v1.0.5"), ContainSubstring("checksum mismatch")))
+	spec.Expect(failed.actions()).NotTo(ContainElement("//lab/tool:go.compile"))
+}
+
+// withoutLine is a lock without the line that begins so.
+func withoutLine(lock, prefix string) string {
+	var out []string
+	for _, line := range strings.SplitAfter(lock, "\n") {
+		if !strings.HasPrefix(line, prefix) {
+			out = append(out, line)
+		}
+	}
+	return strings.Join(out, "")
+}
+
 // What a project requires from outside / A change to the source fetches nothing again.
 func TestWhatAProjectRequiresFromOutsideAChangeToTheSourceFetchesNothingAgain(t *testing.T) {
 	t.Parallel()
