@@ -1,12 +1,9 @@
 package pins
 
 import (
-	"fmt"
 	"regexp"
 	"slices"
 	"strings"
-
-	"github.com/pelletier/go-toml/v2"
 )
 
 // Needed returns the tools an action that names some tools runs with:
@@ -51,9 +48,9 @@ func Needed(config []byte, tools []string) ([]string, error) {
 // certainly guards the reading, or every tool it pins where a reading
 // names one it cannot tell (Needed).
 func Reads(config []byte) ([]string, error) {
-	var whole map[string]any
-	if err := toml.Unmarshal(config, &whole); err != nil {
-		return nil, fmt.Errorf("mise.toml: %w", err)
+	whole, err := tables(config)
+	if err != nil {
+		return nil, err
 	}
 	pinned, _ := whole["tools"].(map[string]any)
 	if len(pinned) == 0 {
