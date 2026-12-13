@@ -33,11 +33,13 @@ nothing beneath `ci/`'s own directories, is linted and rendered with
 that file alone, by `lint/<name>` and `template/<name>`, named for what
 comes before `-values.yaml`. A chart that has one is not checked bare,
 as chart-testing does not; one that has none is checked bare, by `lint`
-and `template`. A file whose name before `-values.yaml` is empty, `.`
-or `..`, or holds anything but letters, digits and `. _ ~ + @ -`,
-could name no action and is refused (`invalid-ci-values-name`), where
-chart-testing would take it. Each check reads the one values file of
-`ci/` it is given, so a change to one checks again with that file alone.
+and `template`. A name before `-values.yaml` that could be no piece of an
+action's name (empty, `.` or `..`, or holding anything but letters, digits and
+`. _ + @ -`) names its checks with each byte it may not hold written `~` and
+its two hex digits (`ci/a b-values.yaml` is `lint/a~20b`), and an empty one
+`~`, so that every file chart-testing takes is checked, and no two alike. Each
+check reads the whole chart, `ci/` with it, as Helm loads it: a template may
+read any file Helm does not ignore.
 
 `helm lint` is a check: each error and warning it prints (`--strict`
 fails on a warning) is a finding (`helm/lint`). Helm names a template by

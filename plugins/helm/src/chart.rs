@@ -118,48 +118,61 @@ pub(crate) struct Chart {
     /// What Helm fetches for it from its lock, where it depends on a
     /// chart fetched from outside and holds a lock.
     pub fetched: Option<Fetched>,
-    /// The name of each values file of its `ci/` it is checked with,
-    /// `ci/<name>-values.yaml`, in the order of their paths.
-    pub ci: Vec<String>,
+    /// Each values file of its `ci/` it is checked with, by the piece
+    /// of the name of its checks (`lint/<piece>`) and its path from the
+    /// chart's directory, in the order of their paths.
+    pub ci: Vec<CiValues>,
+}
+
+/// A values file of a chart's `ci/`: the piece of its checks' names, and
+/// its path from the chart's directory.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct CiValues {
+    pub piece: String,
+    pub file: String,
 }
 
 /// What chart-testing names a chart's values files for CI by
 /// (`filepath.Glob(<chart>/ci/*-values.yaml)`, helm/chart-testing
 /// `pkg/chart/chart.go`), and what is left of a file's name once its end
 /// is taken off.
-pub(crate) const CI_VALUES: &str = "ci/*-values.yaml";
+const CI_VALUES: &str = "ci/*-values.yaml";
 const CI_SUFFIX: &str = "-values.yaml";
 
 /// The values files of a chart's `ci/`, as chart-testing finds them, each
-/// by the name before `-values.yaml`, which names its lint and template
-/// (`lint/<name>`): one that could name no piece of an action is refused,
-/// by its file.
-fn ci(repo: &Repository, root: &str) -> Result<Vec<String>, Error> {
+/// with the piece its lint and template are named by (`piece`).
+fn ci(repo: &Repository, root: &str) -> Result<Vec<CiValues>, Error> {
     let mut files = repo.glob(root, &[CI_VALUES])?;
     files.sort();
-    files
+    Ok(files
         .into_iter()
         .map(|file| {
-            let name = file
-                .rsplit('/')
-                .next()
-                .and_then(|base| base.strip_suffix(CI_SUFFIX))
-                .unwrap_or_default();
-            if name.is_empty()
-                || name == "."
-                || name == ".."
-                || !name
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"._~+@-".contains(&b))
-            {
-                return Err(Error::invalid(
-                    "invalid-ci-values-name",
-                    &file,
-                    "the values file's name before -values.yaml can name no action",
-                    "Name it ci/<name>-values.yaml, the name of letters, digits and . _ ~ + -, neither . nor ..",
-                ));
+            let base = file.rsplit('/').next().unwrap_or_default();
+            CiValues {
+                piece: piece(base.strip_suffix(CI_SUFFIX).unwrap_or_default()),
+                file: format!("ci/{base}"),
             }
-            Ok(name.to_string())
+        })
+        .collect())
+}
+
+/// The piece of a check's name a values file's name before `-values.yaml`
+/// gives: the name itself where it is letters, digits and `. _ + @ -`, and
+/// neither `.` nor `..`; otherwise each other byte, `.` of those two and
+/// `~` written `~` and its two hex digits, and an empty name `~`. So every
+/// file chart-testing takes names checks of its own, and no two alike.
+pub(crate) fn piece(name: &str) -> String {
+    if name.is_empty() {
+        return "~".into();
+    }
+    let dots = name == "." || name == "..";
+    name.bytes()
+        .map(|b| {
+            if (b.is_ascii_alphanumeric() || b"_+@-".contains(&b)) || (b == b'.' && !dots) {
+                (b as char).to_string()
+            } else {
+                format!("~{b:02x}")
+            }
         })
         .collect()
 }
