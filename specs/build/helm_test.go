@@ -155,6 +155,17 @@ func TestAChartIsCheckedWithEachValuesFileOfItsCI(t *testing.T) {
 	spec.Expect(named.actions()).To(ConsistOf("//web:helm.lint/named", "//web:helm.template/named"))
 	spec.Expect(named.printed("//web:helm.template/named")).To(ContainSubstring(`owner: "frontseat"`))
 
+	// A values file that does not give what the chart requires fails its
+	// own render, its finding at the template that requires it, and
+	// fails no check of another file.
+	workspace.write("web/ci/broken-values.yaml", "owner:\n  team: none\n")
+	broken := workspace.build(of("web/"))
+	spec.Expect(broken.failed()).To(ContainElement("//web:helm.template/broken"), broken.diagnostics())
+	spec.Expect(broken.failed()).NotTo(ContainElement("//web:helm.lint/named"))
+	spec.Expect(broken.failed()).NotTo(ContainElement("//web:helm.template/named"))
+	spec.Expect(broken.diagnostics()).To(ContainSubstring("web/templates/a.yaml"))
+	workspace.remove("web/ci/broken-values.yaml")
+
 	// Each reads the values file it is given and no other: a change to
 	// another's checks again with that one alone.
 	workspace.write("web/ci/other-values.yaml", "owner:\n  name: other\n")
