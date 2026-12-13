@@ -105,6 +105,17 @@ there when gib runs, and the build fails as gib fails it. A path written
 through `..` back into the directory (`../app/static` in `app`) is read as
 the directory's own.
 
+### What gib reads and Jib does not
+
+A copy may say `extract: true`, which unpacks the tarball its `src` names
+at its `dest`, as Docker's `ADD` does, or `preserve: true`, which copies a
+directory as Docker's `COPY` does, its symbolic links kept as links and
+its executables runnable (gib's README says each whole). They are gib's,
+read from gib 0.6.0 on; a build file that says either is no longer read
+by Jib. What a copy unpacks is read as any `src` is: a tarball the
+checkout does not hold, as a Backstage backend's `dist/bundle.tar.gz`,
+is what another project's action leaves, required by its path.
+
 ### Pins
 
 Pin gib by its own release archives, held to the checksums of
@@ -114,7 +125,7 @@ pulled, as mise names it:
 ```toml
 # mise.toml
 [tools]
-gib = "0.5.0"
+gib = "0.6.0"
 crane = "0.22.1"
 
 [tool_alias]
@@ -167,6 +178,9 @@ With catalog target platforms, the plugin runs gib for each platform and supplie
   or beside it: the checkout lists no hidden directory, so an action is
   given none, and nothing provides one beside. A hidden file the checkout
   lists is read.
+- A copy that says `extract` or `preserve` where the repository pins a
+  gib older than 0.6.0 (`unsupported-copy-version`), at the line that
+  says it.
 - A build file that is not YAML of the form gib reads (`invalid-yaml`),
   said in the plugin's words and not the YAML reader's.
 - Without a catalog platform override, several `from.platforms` (`platforms-not-served`): gib writes no tarball of

@@ -49,6 +49,8 @@ struct Entry {
 #[derive(Deserialize)]
 struct Copy {
     src: Option<Spanned<String>>,
+    extract: Option<Spanned<bool>>,
+    preserve: Option<Spanned<bool>>,
 }
 
 /// A path the build file names, as gib reads it: from the repository's
@@ -91,6 +93,9 @@ pub(crate) enum Base {
 pub(crate) struct BuildFile {
     pub(crate) base: Base,
     pub(crate) sources: Vec<Read>,
+    /// The first copy that says `extract` or `preserve`, gib's own keys,
+    /// which Jib does not read: the key and the line it is set on.
+    pub(crate) beyond_jib: Option<(&'static str, i32)>,
 }
 
 impl BuildFile {
@@ -221,6 +226,7 @@ pub(crate) fn read(text: &str, root: &str, target: Option<&str>) -> Result<Build
         })?,
     };
     let mut sources = Vec::new();
+    let mut beyond_jib = None;
     for copy in document
         .value
         .layers
@@ -232,8 +238,17 @@ pub(crate) fn read(text: &str, root: &str, target: Option<&str>) -> Result<Build
         if let Some(src) = copy.src {
             sources.push(at(SRC, &src)?);
         }
+        for (key, set) in [("extract", &copy.extract), ("preserve", &copy.preserve)] {
+            if let Some(set) = set.as_ref().filter(|set| set.value) {
+                beyond_jib.get_or_insert((key, filled.line(set.referenced.line())));
+            }
+        }
     }
-    Ok(BuildFile { base, sources })
+    Ok(BuildFile {
+        base,
+        sources,
+        beyond_jib,
+    })
 }
 
 /// What an image starts from; a base that is not the same bytes every

@@ -72,6 +72,17 @@ impl Plugin for GibPlugin {
         let mut push = vec!["gib".to_string(), "push".to_string()];
         for platform in platforms {
             let read = build_file::read(&text, root, platform)?;
+            if let Some((key, line)) = read.beyond_jib {
+                if !version.is_some_and(|v| v.at_least(0, 6, 0)) {
+                    return Err(Error::invalid(
+                        "unsupported-copy-version",
+                        &manifest,
+                        format!("the build file's layers.entries[].files[].{key} is read by gib 0.6.0 or later"),
+                        "Pin gib 0.6.0 or later in mise.toml.",
+                    )
+                    .at_line(&manifest, line));
+                }
+            }
             let (given, beside) = given(repo, &read)?;
             hidden(repo, &read, &manifest)?;
             directory_base(repo, &read, &manifest)?;
