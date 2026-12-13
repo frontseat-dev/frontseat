@@ -211,10 +211,10 @@ func TestAnImageLayersAFileOfTheCheckoutBesideItsDirectory(t *testing.T) {
 	workspace.write("shared/config.yaml", config)
 	workspace.write("shared/unread.txt", "unread\n")
 	written := workspace.file("app/jib.yaml")
-	workspace.write("app/jib.yaml", written+"    - name: shared\n      files:\n        - src: ../shared/config.yaml\n          dest: /etc/app/config.yaml\n")
+	workspace.write("app/jib.yaml", written+"\n    - name: shared\n      files:\n        - src: ../shared/config.yaml\n          dest: /etc/app/config.yaml\n")
 	// What the image's layers hold at the file's destination.
 	const inspect = "//app:custom.inspect"
-	workspace.write("app/catalog-info.yaml", workspace.file("app/catalog-info.yaml")+`      inspect:
+	workspace.write("app/catalog-info.yaml", workspace.file("app/catalog-info.yaml")+"\n"+`      inspect:
         inputs: [":gib.package"]
         command:
           - sh
@@ -245,7 +245,7 @@ func TestAnImageLayersAFileOfTheCheckoutBesideItsDirectory(t *testing.T) {
 	// what it makes is refused before the image is built, naming both:
 	// given the repository whole, the build is given nothing of the
 	// checkout there, and the file would drop out of the image.
-	workspace.write("app/catalog-info.yaml", workspace.file("app/catalog-info.yaml")+`      stamp:
+	workspace.write("app/catalog-info.yaml", workspace.file("app/catalog-info.yaml")+"\n"+`      stamp:
         outputs: [static/stamp.txt]
         command: [sh, -c, 'mkdir -p static && date +%s > static/stamp.txt']
 `)
@@ -292,7 +292,7 @@ func TestAnImageIsRefusedAFileOfTheCheckoutWhereSourceIsGenerated(t *testing.T) 
 	// The control: the same layer, without the copy, is built, the file
 	// written by hand beside the generated source in it.
 	workspace.remove("lib/gen/hello/v1/hello.pb.go")
-	workspace.write("lib/catalog-info.yaml", workspace.file("lib/catalog-info.yaml")+`    actions:
+	workspace.write("lib/catalog-info.yaml", workspace.file("lib/catalog-info.yaml")+"\n"+`    actions:
       inspect:
         inputs: [":gib.package"]
         command: [sh, -ec, 'for layer in $(tar -tf lib.tar | grep -E "\\.tar\\.gz$"); do tar -xOf lib.tar "$layer" | tar -xzO lib/gen/README.md 2>/dev/null || true; done']
@@ -396,8 +396,7 @@ spec:
 func (spec *scenario) gibWorkspace() *Workspace {
 	spec.Helper()
 	workspace := spec.fixtureWorkspace("gib", "plugins:\n  gib: {}\n  backstage: {}\n")
-	// gib's pins name where it comes from in a table this repository's
-	// pins have already, and it needs none of them.
+	// gib needs none of this repository's pins.
 	workspace.remove("mise.toml").remove("mise.lock")
 	testpins.Gib(spec.TB, workspace.directory)
 	testpins.Crane(spec.TB, workspace.directory)
