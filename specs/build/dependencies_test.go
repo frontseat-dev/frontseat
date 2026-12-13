@@ -173,21 +173,27 @@ func TestTwoProjectsThatLockOneVersionDifferentlyAreRefusedNamingBoth(t *testing
 	spec.Expect(build.says()).To(SatisfyAll(ContainSubstring("github.com/spf13/pflag@v1.0.5"), ContainSubstring(`"lab/tool"`), ContainSubstring(`"lab/tool/kit"`)))
 }
 
-// What a project requires from outside / A module one project locks without its go.mod's hash is fetched once, for both, and built.
+// What a project requires from outside / A module one project locks without its go.mod's hash is fetched once, for both; the project whose lock lacks the go.mod's line fails as the go command fails it, and the other is built.
 func TestAModuleOneProjectLocksWithoutItsGoModsHashIsFetchedOnceForBoth(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
 
-	// kit locks pflag's archive and not its go.mod, which the go command
-	// takes: what fetches the archive is told the archive's hash alone,
-	// so both locks give it alike. (The control: two locks whose archive
-	// hashes differ are refused, naming both, as the spec above says.)
+	// kit locks pflag's archive and not its go.mod: what fetches the
+	// archive is told the archive's hash alone, so both locks give it
+	// alike, and it is fetched once. The go command that reads pflag's
+	// go.mod for kit checks it against kit's lock and refuses it, as it
+	// does itself (GOPROXY=off go build, with pflag in the module cache,
+	// says the same), and tool, whose lock holds the line, is built.
+	// (The control: two locks whose archive hashes differ are refused,
+	// naming both, as the spec above says.)
 	source := spec.changedSource()
 	spec.kit(source, withoutLine(testforge.ToolLock, "github.com/spf13/pflag v1.0.5/go.mod "))
 
 	build := source.workspaceOf("tool").build()
 
-	spec.Expect(build.outcome()).To(Equal("SUCCESS"), build.diagnostics())
+	spec.Expect(build.outcome()).To(Equal("BUILD_FAILURE"), build.diagnostics())
+	spec.Expect(build.diagnostics()).To(ContainSubstring("github.com/spf13/pflag@v1.0.5: missing go.sum entry for go.mod file"))
+	spec.Expect(build.outcomeOf("//lab/tool:go.compile")).To(Equal("passed"), build.diagnostics())
 	spec.Expect(spec.labelled(build, pflagFetch)).To(Equal(1))
 	spec.Expect(build.needsOf("//lab/tool/kit:go.compile")).To(ContainElement(pflagFetch))
 	spec.Expect(build.needsOf("//lab/tool:go.compile")).To(ContainElement(pflagFetch))
