@@ -829,7 +829,12 @@ fn told(entry: &Entry) -> Vec<File> {
         entry
             .lines
             .lines()
-            .filter(|line| !line.contains("/go.mod "))
+            .filter(|line| {
+                !line
+                    .split(' ')
+                    .nth(1)
+                    .is_some_and(|version| version.ends_with("/go.mod"))
+            })
             .map(|line| format!("{line}\n"))
             .collect()
     } else {
@@ -1688,6 +1693,15 @@ mod tests {
         assert_eq!(go_sum(true, archive), archive);
         assert_eq!(go_sum(false, go_mod), go_mod);
         assert_ne!(go_sum(true, "a.com/x v1.0.0 h1:B=\n"), archive);
+        // A module whose path ends go.mod is told its archive's line.
+        let named = "example.com/go.mod v1.0.0 h1:A=\n";
+        assert_eq!(
+            go_sum(
+                true,
+                &format!("{named}example.com/go.mod v1.0.0/go.mod h1:C=\n")
+            ),
+            named
+        );
     }
 
     #[test]
