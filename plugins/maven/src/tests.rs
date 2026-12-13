@@ -1811,50 +1811,33 @@ fn a_repository_a_publish_does_not_reach_is_refused_in_a_release() {
     }
 }
 
-/// A POM versioned by Maven's CI-friendly `${revision}` is told the
-/// release's version as it packages (`-Drevision`), so that what it
-/// ships is at that version. The control: a version written plainly is
-/// told nothing (a_release_ships_a_projects_main_artifact_and_its_pom_told_the_releases_version).
+/// A POM versioned by Maven's CI-friendly `${revision}` is told nothing
+/// of it: it is built at the version it says, by every build, and a
+/// release of another version is refused by mojo-io's own check
+/// (`mojoio.release.version`), as one written plainly is
+/// (a_release_ships_a_projects_main_artifact_and_its_pom_told_the_releases_version).
 #[test]
-fn a_pom_versioned_by_revision_is_told_the_releases_version() {
+fn a_pom_versioned_by_revision_is_told_nothing_of_it() {
     let files = repository().with(
         "services/app/pom.xml",
         "<project>\n  <groupId>com.example.frontseat</groupId>\n  <artifactId>app</artifactId>\n  <version>${revision}</version>\n  <properties><revision>0.1.0</revision></properties>\n</project>\n",
     );
-    let planned = produced(files.clone(), "services/app", graph(|_| {}), |c| c).answered();
-    // Every task of it, so that nothing a release ships was built at
-    // another version: the compile a package replays among them.
-    for name in ["compile", "compile/package", "test", "package"] {
-        let action = named(&planned.actions, name);
+    let planned = produced(files, "services/app", graph(|_| {}), |c| c).answered();
+    for action in &planned.actions {
         assert!(
-            arguments(action).contains(&"-Drevision={frontseat.version}"),
-            "{name}"
-        );
-        assert!(action.versioned, "{name}");
-    }
-    // The control: in development nothing is told the version.
-    let plugin = TestPlugin::new(crate::served());
-    let context = plugin
-        .context(Profile::Development)
-        .tool("java", "21.0.9+10")
-        .tool("maven", "3.9.11")
-        .root(ROOT);
-    let developed = plugin
-        .plan(
-            &TestHost::new(files),
-            &context,
-            "services/app",
-            &[left(graph(|_| {}))],
-        )
-        .answered();
-    for action in &developed.actions {
-        assert!(!action.versioned, "{}", action.name);
-        assert!(
-            !arguments(action).contains(&"-Drevision={frontseat.version}"),
+            !arguments(action)
+                .iter()
+                .any(|w| w.starts_with("-Drevision")),
             "{}",
             action.name
         );
     }
+    for name in ["compile", "compile/package", "test"] {
+        assert!(!named(&planned.actions, name).versioned, "{name}");
+    }
+    let package = named(&planned.actions, "package");
+    assert!(package.versioned);
+    assert!(arguments(package).contains(&"-Dmojoio.release.version={frontseat.version}"));
 }
 
 /// A POM project its POM says is deployed is packaged by its POM alone,

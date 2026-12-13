@@ -126,13 +126,10 @@ packaging leaves a file (its main artifact, above) also declares:
   credential is written anywhere. A prerelease is published nowhere: the
   deploy skips it (`-Dmaven.deploy.file.skip={frontseat.prerelease}`).
 
-A reactor a POM of which is versioned by Maven's CI-friendly
-`${revision}` (its version, or, where it writes none, its parent's) is
-told the build's version (`-Drevision={frontseat.version}`) by every
-task of each of its projects in the production profile, each versioned:
-a release builds all of it at its version, a filtered resource among it,
-and every other production build builds it once at `0.0.0-dev`. The
-fetch is told nothing.
+A POM versioned by Maven's CI-friendly `${revision}` is told nothing of
+it: it is built at the version it says, by every build, and a release at
+another version is refused by mojo-io's `release-version`, as a version
+written plainly is. Whoever releases it sets its `<revision>` first.
 
 A release of what is not served here is refused by mojo-io as the
 `package` runs, before anything is tagged
