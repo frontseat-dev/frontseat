@@ -34,7 +34,7 @@ func crossplaneFixture(t *testing.T) conformance.Fixture {
 			{Import: "read", Argument: "app/crossplane-project.yaml"},
 			{Import: "read", Argument: "app/crossplane.yaml", Found: true},
 			{Import: "glob", Argument: "**/crossplane.yaml\x00!**/testdata/**", Directory: "app", Found: true},
-			{Import: "glob", Argument: "**/crossplane-project.yaml\x00!**/testdata/**", Directory: "app"},
+			{Import: "glob", Argument: "**/crossplane-project.yaml\x00!**/testdata/**", Directory: "app", Found: true},
 			{Import: "glob", Argument: "**/*.yaml\x00**/*.yml\x00!crossplane.yaml\x00!examples*\x00!examples*/**\x00!**/testdata/**\x00!**/catalog-info.yaml", Directory: "app", Found: true},
 			{Import: "glob", Argument: "examples/**/*.yaml\x00examples/**/*.yml\x00!**/testdata/**\x00!**/catalog-info.yaml", Directory: "app", Found: true},
 		},
