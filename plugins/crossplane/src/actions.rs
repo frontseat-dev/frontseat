@@ -182,12 +182,7 @@ mod tests {
     }
 
     fn actions(files: Files) -> Vec<Action> {
-        let plugin = TestPlugin::new(crate::served());
-        let context = plugin
-            .context(Profile::Development)
-            .tool("crossplane", "2.5.0");
-        plugin
-            .analyze(&TestHost::new(files), &context, &["app"])
+        crate::analyzed(files, "app")
             .answered()
             .analyses
             .into_iter()
