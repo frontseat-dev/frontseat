@@ -202,6 +202,11 @@ func (p *retainedEngine) projected(ctx context.Context, src Source, profile type
 		own(kept, asked, &out)
 		return out, ctx.Err()
 	}
+	// Nothing is planned anew, so what Analyze said is held to what the
+	// workspace provides, as finish holds a Plan's.
+	if err := provided(&result.evaluation); err != nil {
+		return out, err
+	}
 	if planned {
 		endEvaluation(nil)
 		_, planning = telemetry.Start(parent, "plan")
