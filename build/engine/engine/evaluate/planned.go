@@ -511,6 +511,9 @@ func (p *planner) fresh() (*Evaluation, error) {
 				for i := range added {
 					if pluginhost.WholeRepositoryOf(added[i].Declared) != nil {
 						added[i].Sources = append(added[i].Sources, wholeFor(whole.group(), added[i].Declared))
+						if added[i].Declared.GetEvaluate() != nil {
+							whole.hold(&added[i], &e)
+						}
 					}
 				}
 			}

@@ -326,7 +326,10 @@ fn what_another_action_leaves_beside_the_image_is_required_by_its_path() {
         [
             Input::source("jib.yaml"),
             Input::dependency(file("base/base.tar"), "{root}"),
-            Input::whole_repository()
+            // The path beside the directory it reads of the repository
+            // is said, so that a copy where an action leaves what it
+            // makes is refused.
+            Input::whole_repository_reading(["program/greeter", "program/greeter/**"])
         ]
     );
     let within = projects(
@@ -334,9 +337,10 @@ fn what_another_action_leaves_beside_the_image_is_required_by_its_path() {
             .with("app/static/a.txt", "a"),
         &["app"],
     );
-    assert!(!within[0].actions[0]
-        .inputs
-        .contains(&Input::whole_repository()));
+    assert!(!within[0].actions[0].inputs.iter().any(|input| matches!(
+        input.kind,
+        Some(frontseat_plugin::wire::input::Kind::Repository(_))
+    )));
 }
 
 /// What a build file names that no action is given is refused by name,

@@ -69,9 +69,9 @@ func named(rest string) (written string, known bool) {
 
 // published is what the host fills beside the version for an action
 // that publishes, and for no other: the artifacts it is given, the file
-// of its unit's notes, where its repository was brought from, and
-// whether the release is a prerelease.
-var published = []string{"artifacts", "notes", "remote", "prerelease"}
+// of its unit's notes, where its repository was brought from, whether
+// the release is a prerelease, and the directory of its own files.
+var published = []string{"artifacts", "notes", "remote", "prerelease", "files"}
 
 // The names an action that publishes is filled with, as it writes them.
 const (
@@ -79,12 +79,13 @@ const (
 	Notes      = begins + "notes}"
 	Remote     = begins + "remote}"
 	Prerelease = begins + "prerelease}"
+	Files      = begins + "files}"
 )
 
 // publishes is whether something written to be filled is filled for an
 // action that publishes alone.
 func publishes(written string) bool {
-	return slices.Contains([]string{Artifacts, Notes, Remote, Prerelease}, written)
+	return slices.Contains([]string{Artifacts, Notes, Remote, Prerelease, Files}, written)
 }
 
 // each calls yield with everything text writes to be filled, in order,

@@ -1002,11 +1002,12 @@ func who(action *pluginv1.Action) string {
 }
 
 // checkFiles holds an action's own files (Action.files) to the
-// contract: only a build, a package, a check with no fix and a shared
-// fetch are given any; each is a file of the action's own directory or
-// of its home, never above it nor where the host places what it hands
-// (.frontseat), named once however it is spelled, and all of them hold
-// at most FilesAtMost bytes. It answers each place, cleaned, a file of
+// contract: only a build, a package, a check with no fix, a shared fetch
+// and what publishes are given any; each is a file of the action's own
+// directory or of its home (what publishes has none: its own directory
+// is {frontseat.files}), never above it nor where the host places what
+// it hands (.frontseat), named once however it is spelled, and all of
+// them hold at most FilesAtMost bytes. It answers each place, cleaned, a file of
 // its home written "~/…": none, where it is given none.
 func checkFiles(action *pluginv1.Action) (map[string]bool, error) {
 	files := action.GetFiles()
@@ -1016,13 +1017,13 @@ func checkFiles(action *pluginv1.Action) (map[string]bool, error) {
 	}
 	named := who(action)
 	switch action.GetKind().(type) {
-	case *pluginv1.Action_Build, *pluginv1.Action_Package, *pluginv1.Action_SharedFetch:
+	case *pluginv1.Action_Build, *pluginv1.Action_Package, *pluginv1.Action_SharedFetch, *pluginv1.Action_Publish:
 	case *pluginv1.Action_Check:
 		if action.GetCheck().GetFix() != nil {
 			return nil, fmt.Errorf("%s is given files and has a fix, which runs where the checkout is, where none of them is written: only a check with no fix is given files", named)
 		}
 	default:
-		return nil, fmt.Errorf("%s is given files, and is %s: only a build, a package, a check with no fix and a shared fetch are given files", named, kindOf(action))
+		return nil, fmt.Errorf("%s is given files, and is %s: only a build, a package, a check with no fix, a shared fetch and what publishes are given files", named, kindOf(action))
 	}
 	seen := make(map[string]bool, len(files))
 	size := 0
@@ -1030,6 +1031,9 @@ func checkFiles(action *pluginv1.Action) (map[string]bool, error) {
 		at := path.Clean(file.GetPath())
 		// A file of its own directory, or of its home.
 		if rest, home := strings.CutPrefix(file.GetPath(), "~/"); home {
+			if action.GetPublish() != nil {
+				return nil, fmt.Errorf("%s publishes and is given %q in its home, which it has none of: its files are in its own directory, %s", named, file.GetPath(), Files)
+			}
 			if !pattern.Local(rest) || path.Clean(rest) == "." {
 				return nil, fmt.Errorf("%s is given %q, which is not a file of its home", named, file.GetPath())
 			}
