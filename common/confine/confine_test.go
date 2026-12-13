@@ -816,6 +816,20 @@ func TestTheConfinerIsNamedByItsForm(t *testing.T) {
 	}
 }
 
+// Asked whether it knows private temporaries, the confiner says it does,
+// as a runner asks before telling it; asked of anything else it knows
+// nothing.
+func TestTheConfinerSaysItKnowsPrivateTemporaries(t *testing.T) {
+	for knows, want := range map[string]string{PrivateTemporaries: "yes", "anything-else": ""} {
+		said := exec.Command(os.Args[0], "knows", knows)
+		said.Env = []string{"FRONTSEAT_ACTION_TEST=1"}
+		got, _ := said.Output()
+		if strings.TrimSpace(string(got)) != want {
+			t.Errorf("asked whether it knows %s, it said %q, want %q", knows, got, want)
+		}
+	}
+}
+
 // thisProgram returns the bytes of the program the test runs in, which is
 // what the confiner installs.
 func thisProgram(t *testing.T) []byte {
@@ -928,9 +942,9 @@ func TestAConfinerOfThisFormOfAnotherBuildIsLeftAsItIs(t *testing.T) {
 // confiner an action, which runs as a user of no account, can start, and
 // is replaced too.
 func TestWhatDoesNotAnswerInTimeOrCannotBeRunByAnyoneIsReplaced(t *testing.T) {
-	was := asking
-	asking = 500 * time.Millisecond
-	defer func() { asking = was }()
+	was := patience
+	patience = 500 * time.Millisecond
+	defer func() { patience = was }()
 	// Each process a planted file starts writes its number down, so that
 	// what is still running is asked of those processes and no other; and
 	// the file itself writes its own first, which is the number of the

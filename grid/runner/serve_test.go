@@ -51,6 +51,16 @@ func TestOnlyAConfinedCommandIsRun(t *testing.T) {
 	}
 }
 
+// knowing is a confiner of the test's that knows private temporaries:
+// asked, it says so, noting that it was asked in a file beside it; told,
+// it sets TOLD to private.
+const knowing = "#!/bin/sh\nif [ \"$1\" = knows ]; then echo asked >> \"$0.asked\"; [ \"$2\" = " + confine.PrivateTemporaries + " ] && echo yes; exit 0; fi\nif [ \"$1\" = " + confine.PrivateTemporaries + " ]; then TOLD=private; shift; fi\nexport TOLD\nshift 2\n\"$@\"\n"
+
+// older is a confiner of a form from before private temporaries: told
+// anything but a spec, the way up and a command, it fails, as one did,
+// noting that it was in a file beside it.
+const older = "#!/bin/sh\ncase \"$1\" in {*) ;; *) echo asked >> \"$0.asked\"; echo not a spec >&2; exit 127;; esac\nshift 2\n\"$@\"\n"
+
 // runningOn is a runner over a build directory of the test's, whose
 // confiners are a program of the test's that runs what it is told after
 // the spec and the way up as its child, as a confiner does once it has
@@ -69,7 +79,7 @@ func runningOn(t *testing.T) (*Confined, string) {
 		t.Fatal(err)
 	}
 	confiners := filepath.Join(t.TempDir(), "frontseat-confine-")
-	if err := os.WriteFile(confiners+aForm, []byte("#!/bin/sh\nif [ \"$1\" = "+confine.PrivateTemporaries+" ]; then TOLD=private; shift; fi\nexport TOLD\nshift 2\n\"$@\"\n"), 0o755); err != nil {
+	if err := os.WriteFile(confiners+aForm, []byte(knowing), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return &Confined{Build: build, Confiners: confiners, Temporaries: t.TempDir()}, confiners + aForm
@@ -161,6 +171,45 @@ func TestARunnerWhoseTemporariesAreItsOwnTellsTheConfinerAndEmptiesThemWhole(t *
 		}
 		if content, err := os.ReadFile(kept); err != nil || string(content) != "not the runner's" {
 			t.Errorf("private %v: what a link led to is %q (%v)", private, content, err)
+		}
+	}
+}
+
+// A runner whose temporaries are its own asks each form of the confiner
+// once whether it knows them, and tells only one that does: a form from
+// before them, which says no, runs its action as it ever did, and one
+// that knows is told, asked once however many actions it runs.
+func TestARunnerTellsOnlyAConfinerThatKnowsPrivateTemporaries(t *testing.T) {
+	r, knows := runningOn(t)
+	r.PrivateTemporaries = true
+	before := filepath.Join(filepath.Dir(knows), "frontseat-confine-"+strings.Repeat("cd", 32))
+	if err := os.WriteFile(before, []byte(older), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run := func(confiner, output string) string {
+		t.Helper()
+		done, err := r.Run(context.Background(), &bbrunner.RunRequest{
+			Arguments:          []string{confiner, "{}", ".", "/bin/sh", "-c", `echo "told=$TOLD"`},
+			InputRootDirectory: "x/root", StdoutPath: "x/" + output + ".out", StderrPath: "x/" + output + ".err",
+		})
+		said, _ := os.ReadFile(filepath.Join(r.Build, "x", output+".out"))
+		failed, _ := os.ReadFile(filepath.Join(r.Build, "x", output+".err"))
+		if err != nil || done.GetExitCode() != 0 {
+			t.Fatalf("the action ended %v %v: %q %q", done, err, said, failed)
+		}
+		return strings.TrimSpace(string(said))
+	}
+	for _, output := range []string{"first", "second"} {
+		if got := run(before, "before-"+output); got != "told=" {
+			t.Errorf("a form from before private temporaries said %q, want told nothing", got)
+		}
+		if got := run(knows, output); got != "told=private" {
+			t.Errorf("a form that knows private temporaries said %q, want told", got)
+		}
+	}
+	for _, form := range []string{before, knows} {
+		if noted, _ := os.ReadFile(form + ".asked"); strings.Count(string(noted), "asked") != 1 {
+			t.Errorf("%s was asked %d times, want once", filepath.Base(form), strings.Count(string(noted), "asked"))
 		}
 	}
 }

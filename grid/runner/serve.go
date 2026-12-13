@@ -53,6 +53,10 @@ type Confined struct {
 
 	// one runs one action at a time.
 	one sync.Mutex
+	// knowing is, by its path, whether each form of the confiner asked
+	// knows private temporaries (confine.PrivateTemporaries); one is
+	// asked once, and a form from before them says no.
+	knowing map[string]bool
 }
 
 // ServeConfined serves the runner on a unix socket at listen until ctx
@@ -151,7 +155,7 @@ func (r *Confined) Run(ctx context.Context, request *bbrunner.RunRequest) (*bbru
 	}
 	defer stderr.Close()
 	arguments := request.GetArguments()
-	if r.PrivateTemporaries {
+	if r.PrivateTemporaries && r.knows(arguments[0]) {
 		arguments = append([]string{arguments[0], confine.PrivateTemporaries}, arguments[1:]...)
 	}
 	command := exec.CommandContext(ctx, arguments[0], arguments[1:]...)
@@ -175,6 +179,28 @@ func (r *Confined) Run(ctx context.Context, request *bbrunner.RunRequest) (*bbru
 		}
 	}
 	return &bbrunner.RunResponse{ExitCode: int64(command.ProcessState.ExitCode())}, nil
+}
+
+// knows is whether the confiner at a path knows private temporaries: a
+// form from before them is told nothing of them, and runs its action as
+// it ever did, refusing to be asked as a form from before them refuses
+// anything but a spec. Each form is asked once, and its answer kept; one
+// that did not answer in time is told nothing, and asked again by the
+// next action. The runner runs one action at a time, so nothing else
+// reads or writes what is kept.
+func (r *Confined) knows(confiner string) bool {
+	if knows, asked := r.knowing[confiner]; asked {
+		return knows
+	}
+	said, err := confine.Ask(confiner, "knows", confine.PrivateTemporaries)
+	if errors.Is(err, confine.ErrUnanswered) {
+		return false
+	}
+	if r.knowing == nil {
+		r.knowing = map[string]bool{}
+	}
+	r.knowing[confiner] = err == nil && said == "yes"
+	return r.knowing[confiner]
 }
 
 // clear ends every process an action left, and then removes every

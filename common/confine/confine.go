@@ -187,10 +187,17 @@ func ProgramLayout(arguments []string) (Spec, error) {
 // Run is frontseat-confine: it runs the command it is told, or says why it
 // could not and exits 127, as a shell does for a command it cannot run.
 // Told "form" alone, it prints its form; told "install" and a directory,
-// it installs itself there (Install).
+// it installs itself there (Install); asked whether it "knows"
+// PrivateTemporaries, it says yes, which a form from before them does not.
 func Run() {
 	if len(os.Args) == 2 && os.Args[1] == "form" {
 		fmt.Println(Form)
+		os.Exit(0)
+	}
+	if len(os.Args) == 3 && os.Args[1] == "knows" {
+		if os.Args[2] == PrivateTemporaries {
+			fmt.Println("yes")
+		}
 		os.Exit(0)
 	}
 	if len(os.Args) == 3 && os.Args[1] == "install" {
@@ -272,29 +279,36 @@ func Install(dir string) (string, error) {
 // installed says whether what is at a path is a confiner of this form: a
 // file of its own, not a link, that anyone may read and run (an action
 // runs it as a user of no account, not as the one installing), and that
-// says it is of this form when asked, with nothing in its environment,
-// within asking. What it starts is in a process group of its own, which
-// is ended whenever it is done with, answered or not: what it left behind
-// neither keeps the install waiting nor goes on running. What leaves the
-// group (a new session) is not ended, and keeps nothing waiting either.
+// says it is of this form when asked (Ask).
 func installed(at string) bool {
 	info, err := os.Lstat(at)
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o005 != 0o005 {
 		return false
 	}
+	said, err := Ask(at, "form")
+	return err == nil && said == Form
+}
+
+// Ask is what the program at a path says, told what is asked, with
+// nothing in its environment, within patience, and why it did not end
+// well: ErrUnanswered where it said nothing in time. What it starts is in a process group of its own, which is
+// ended whenever it is done with, answered or not: what it left behind
+// neither keeps the asker waiting nor goes on running. What leaves the
+// group (a new session) is not ended, and keeps nothing waiting either.
+func Ask(at string, asking ...string) (string, error) {
 	reading, writing, err := os.Pipe()
 	if err != nil {
-		return false
+		return "", err
 	}
 	defer reading.Close()
-	asked := exec.Command(at, "form")
+	asked := exec.Command(at, asking...)
 	asked.Env = []string{}
 	asked.Stdout = writing
 	asked.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	err = asked.Start()
 	writing.Close()
 	if err != nil {
-		return false
+		return "", err
 	}
 	// Its answer, until all that holds its output lets go, or until it
 	// is given up on.
@@ -304,21 +318,30 @@ func installed(at string) bool {
 		answered <- said
 	}()
 	var said []byte
+	unanswered := false
 	select {
 	case said = <-answered:
-	case <-time.After(asking):
+	case <-time.After(patience):
+		unanswered = true
 	}
 	// The group is ended before its leader is reaped: until then the
 	// leader's number, which is the group's, is no other process's.
 	_ = SignalGroup(asked.Process.Pid, syscall.SIGKILL)
 	reading.Close()
 	err = asked.Wait()
-	return err == nil && strings.TrimSpace(string(said)) == Form
+	if unanswered {
+		return "", ErrUnanswered
+	}
+	return strings.TrimSpace(string(said)), err
 }
 
-// asking is how long what is under a confiner's name is given to say its
-// form.
-var asking = 10 * time.Second
+// ErrUnanswered is what Ask says of a program that said nothing within
+// patience.
+var ErrUnanswered = errors.New("it did not answer in time")
+
+// patience is how long what is under a confiner's name is given to
+// answer what it is asked (Ask).
+var patience = 10 * time.Second
 
 // Main runs frontseat-confine with its arguments, the program's name left
 // out. It returns when a finite control command finishes or execution fails.
