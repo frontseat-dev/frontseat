@@ -333,16 +333,33 @@ func Main(args []string) error {
 		if err := os.Chdir(args[1]); err != nil {
 			return err
 		}
-		return start(args[2:])
+		return start(args[2:], false)
 	}
-	return start(args)
+	// Told by the runner, and never by the request, that the temporary
+	// directories' directory is its slot's alone (PrivateTemporaries).
+	if len(args) > 0 && args[0] == PrivateTemporaries {
+		return start(args[1:], true)
+	}
+	return start(args, false)
 }
+
+// PrivateTemporaries is what a runner tells the confiner, before the
+// action's spec, where the directory it makes temporary directories in
+// (Temporaries) is the runner's slot's alone, and the runner empties it
+// whole between two actions (Clear): the action then writes all of it,
+// as a tool that writes /tmp itself, and not its TMPDIR, does. A runner
+// runs no command whose spec does not follow its confiner, so a request
+// cannot say it; and where nothing says it, the action writes its own
+// temporary directory alone.
+const PrivateTemporaries = "private-temporaries"
 
 // start finds the action's root, makes what the action keeps in it, sets
 // the action's environment, confines it to its root (confineTo) and runs
 // the command in its place. Around it is the runner sandbox it runs in,
 // which holds its slot of the worker and nothing of another slot's.
-func start(args []string) error {
+// Where its temporary directories' directory is private to the slot
+// (PrivateTemporaries), the action writes all of it.
+func start(args []string, private bool) error {
 	a, err := prepare(args)
 	if err != nil {
 		return err
@@ -361,7 +378,11 @@ func start(args []string) error {
 		return err
 	}
 	a.environment = append(slices.DeleteFunc(a.environment, func(each string) bool { return strings.HasPrefix(each, "TMPDIR=") }), "TMPDIR="+a.temporary)
-	if err := confineTo(a.root, a.temporary); err != nil {
+	writes := a.temporary
+	if private {
+		writes = temporaries
+	}
+	if err := confineTo(a.root, writes); err != nil {
 		a.leave()
 		return err
 	}
@@ -880,7 +901,8 @@ func confineTo(root, temporary string) error {
 		}
 	}
 	// Its own temporary directory, beside the root, is written as the
-	// root is.
+	// root is: or the directory of them all, where that is its slot's
+	// alone (PrivateTemporaries).
 	if err := allow(ruleset, temporary, handled); err != nil {
 		return err
 	}
@@ -1145,15 +1167,19 @@ func sweep(dir string, now time.Time) {
 }
 
 // Clear removes every action's temporary directory in dir, whatever its
-// age and whether or not it is held: what runs actions one at a time
+// age and whether or not it is held, and, where whole, everything else in
+// dir too, the directory itself left: what runs actions one at a time
 // clears them between two (the runner), so that nothing one action left,
 // killed before it could empty its own, is read by the next. They are
 // its caller's to delete: each is named as a confiner names an action's
-// own, in the directory the caller's actions alone are given theirs in.
-// What it could not remove is an error that names the directory: the
-// next action would read it, the fixed one of an action held to a root
-// (RootTemporary) above all, and is not to be run.
-func Clear(dir string) error {
+// own, in the directory the caller's actions alone are given theirs in;
+// and where that directory is the caller's slot's alone, whose actions
+// write all of it (PrivateTemporaries), whatever is in it is an action's.
+// A link is removed, never followed. What it could not remove is an
+// error that names the directory: the next action would read it, the
+// fixed one of an action held to a root (RootTemporary) above all, and is
+// not to be run.
+func Clear(dir string, whole bool) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -1163,7 +1189,7 @@ func Clear(dir string) error {
 	}
 	var kept error
 	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), TemporaryPrefix) {
+		if whole || strings.HasPrefix(entry.Name(), TemporaryPrefix) {
 			if err := os.RemoveAll(filepath.Join(dir, entry.Name())); err != nil && kept == nil {
 				kept = fmt.Errorf("%s holds what an action left, which could not be removed: %w", dir, cause(err))
 			}
