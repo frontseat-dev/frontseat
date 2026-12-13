@@ -172,6 +172,9 @@ fn built(name: &str) -> Coordinate {
 fn yarn_settings(name: &str) -> Coordinate {
     coordinate("backstage-yarn", name)
 }
+fn manifests(name: &str) -> Coordinate {
+    coordinate("backstage-manifests", name)
+}
 /// The line of a manifest's text that names `name` as a key of its
 /// dependencies, from 1: where a requirement is said; the first line
 /// where none does.
@@ -439,7 +442,23 @@ fn repository_project(repository: &Repo) -> Project {
             ..Default::default()
         },
     ];
+    // Each workspace's manifest, which is what a backend's production
+    // fetch reads of them.
+    input_sets.push(InputSet {
+        name: "manifests".into(),
+        inputs: repository
+            .members
+            .values()
+            .map(|member| Input::source(join(&member.directory, "package.json")))
+            .collect(),
+        ..Default::default()
+    });
     let mut provides = vec![
+        Provision {
+            coordinate: Some(manifests(&repository.name)),
+            sources: "manifests".into(),
+            ..Default::default()
+        },
         Provision {
             coordinate: Some(configuration(&repository.name)),
             sources: "configuration".into(),
@@ -666,13 +685,14 @@ fn package_project(
 /// worker of that platform, so that every native module it builds is
 /// that platform's. Each is two actions on a worker of the platform:
 ///
-/// - `fetch/production-<os>-<arch>` brings what the backend and the
-///   workspaces it links depend on into Yarn's cache, with a network and
-///   its build step skipped (`--mode=skip-build`), so that nothing a
-///   dependency says runs there, whatever `dependenciesMeta` lets build:
-///   from the backend's own directory, where Yarn finds the repository's
-///   root above it, handed the root's manifest, lock and settings and
-///   the workspaces the backend links;
+/// - `fetch/production-<os>-<arch>` brings every package the lock names
+///   into Yarn's cache, as the Yarn install's fetch does, with a network
+///   and its build step skipped (`--mode=skip-build`), so that nothing a
+///   dependency says runs there, whatever `dependenciesMeta` lets build,
+///   and the lock held as it is (`--immutable`): from the backend's own
+///   directory, where Yarn finds the repository's root above it, handed
+///   the root's manifest, lock and settings and every workspace's
+///   manifest, and so fetched again only where one of those changed;
 /// - `install/production-<os>-<arch>` is handed the same, placed in
 ///   `dist-app/<os>_<arch>/` as the repository is laid out, and installs
 ///   there offline, from that cache, each native module built from its
@@ -702,15 +722,16 @@ fn production_installs(
         .collect();
     workspaces.sort();
     workspaces.dedup();
-    // The root's manifest and each workspace's, from the backend's
+    // The root's manifest and every workspace's, from the backend's
     // directory, which the fetch's Yarn may write.
     let up = beneath(&repository.root, &root).map_or(0, |below| below.split('/').count());
     let up = "../".repeat(up);
-    let manifests: Vec<String> = std::iter::once(format!("{up}package.json"))
+    let writable: Vec<String> = std::iter::once(format!("{up}package.json"))
         .chain(
-            workspaces
-                .iter()
-                .map(|workspace| format!("{up}{workspace}/package.json")),
+            repository
+                .members
+                .values()
+                .map(|member| format!("{up}{}/package.json", member.directory)),
         )
         .collect();
     let handed = |into: &str| -> Vec<Input> {
@@ -737,13 +758,19 @@ fn production_installs(
             Action::new(
                 &fetch,
                 frontseat_plugin::javascript::writable_manifests(
-                    frontseat_plugin::javascript::yarn(&["install", "--mode=skip-build"], &fetched),
-                    &manifests,
+                    frontseat_plugin::javascript::yarn(
+                        &["install", "--immutable", "--mode=skip-build"],
+                        &fetched,
+                    ),
+                    &writable,
                 ),
             )
             .tool("node")
             .tool("yarn")
-            .inputs(std::iter::once(Input::set("package")).chain(handed("{root}")))
+            .inputs(
+                [yarn_settings(&repository.name), manifests(&repository.name)]
+                    .map(|coordinate| Input::dependency(coordinate, "{root}")),
+            )
             // A backend of no dependency leaves no cache.
             .output(Output::optional(format!("~/{APP_CACHE}/")))
             .fetch()
@@ -781,6 +808,7 @@ fn production_installs(
     project.requires.extend([
         requirement(yarn_settings(&repository.name), &project.manifest, 1),
         requirement(sources(&own), &project.manifest, 1),
+        requirement(manifests(&repository.name), &project.manifest, 1),
     ]);
     Ok(())
 }
@@ -1056,6 +1084,7 @@ mod tests {
         assert_eq!(
             provided,
             [
+                "backstage-manifests:root",
                 "backstage-configuration:root",
                 "backstage-yarn:root",
                 "backstage-types:root",
@@ -1487,17 +1516,14 @@ mod tests {
             assert_eq!(fetch.platform, platform);
             let arguments = &fetch.command.as_ref().unwrap().arguments;
             // Each manifest made writable, from the backend's directory.
+            let writable: Vec<&str> = arguments[4..9].iter().map(String::as_str).collect();
+            assert_eq!(arguments[3], "5");
+            assert!(writable.contains(&"../../package.json"));
+            assert!(writable.contains(&"../../plugins/hello-react/package.json"));
             assert_eq!(
-                arguments[3..8],
-                [
-                    "4",
-                    "../../package.json",
-                    "../../packages/backend/package.json",
-                    "../../plugins/hello/package.json",
-                    "../../plugins/hello-backend/package.json"
-                ]
+                arguments[9..],
+                ["yarn", "install", "--immutable", "--mode=skip-build"]
             );
-            assert_eq!(arguments[8..], ["yarn", "install", "--mode=skip-build"]);
             assert_eq!(
                 env(fetch, "YARN_CACHE_FOLDER").as_deref(),
                 Some("../../.frontseat/home/yarn-cache")
@@ -1506,10 +1532,8 @@ mod tests {
             assert_eq!(
                 placed(fetch),
                 [
-                    "set package",
                     "backstage-yarn:root@{root}",
-                    "backstage-sources:@hello/backend@{root}",
-                    "backstage-sources:@hello/common@{root}"
+                    "backstage-manifests:root@{root}"
                 ]
             );
             let install = named(&backend.actions, &format!("install/production-{piece}"));
@@ -1552,7 +1576,11 @@ mod tests {
             );
         }
         let required = required(&backend);
-        for coordinate in ["backstage-yarn:root", "backstage-sources:backend"] {
+        for coordinate in [
+            "backstage-yarn:root",
+            "backstage-manifests:root",
+            "backstage-sources:backend",
+        ] {
             assert!(
                 required.iter().any(|(each, _)| each == coordinate),
                 "{coordinate}"
