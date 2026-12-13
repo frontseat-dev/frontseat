@@ -98,6 +98,44 @@ Where the checkout holds a copy of the file, nothing provides it, and the projec
 supplies its fetched repository through `maven-reactor:<its POM>`. Frontseat records external dependencies at the
 versions Maven resolved and records where the reactor requirements came from.
 
+## Releases
+
+In the production profile, which a release builds, a project whose
+packaging leaves a file (its main artifact, above) also declares:
+
+- `package`, a package, versioned: its test task but what runs tests and
+  its package task, over what its compile left, as `compile/package`
+  runs them, told the release's version
+  (`-Dmojoio.release.version={frontseat.version}`). mojo-io refuses by
+  name, before anything runs, a project whose POM says another version
+  (`release-version`); a POM whose version is Maven's CI-friendly
+  `${revision}` is told the release's version (`-Drevision`), and is at
+  it. It leaves what the release ships of the project, by names that are
+  the same at every version, in `.frontseat-maven/release/`: its main
+  artifact, `<artifactId>.<extension>`, and its POM, `<artifactId>.pom`,
+  as its file says it but with a CI-friendly version said as Maven built
+  it (`mojoio.release.artifact`, `mojoio.release.pom`). Every build but a
+  release's is told `0.0.0-dev`, for which mojo-io refuses nothing.
+- `publish/maven`, where its distributionManagement names a repository
+  of its releases: Maven's deploy plugin
+  (`maven-deploy-plugin:3.1.4:deploy-file`), run by a release where the
+  daemon is, once its tags are pushed, on the main artifact and the POM
+  the release shipped, at the release's version, to that repository, as
+  `mvn deploy` publishes them. It is given Maven's settings, whose one
+  server, the repository's, reads its user and password from the
+  variables the options `publish-username` and `publish-password` name
+  (`${env.…}`), which the daemon must be told it may give a publish; no
+  credential is written anywhere. A prerelease is published nowhere: the
+  deploy skips it (`-Dmaven.deploy.file.skip={frontseat.prerelease}`).
+
+A release of what is not served here is refused by mojo-io as the
+`package` runs, before anything is tagged
+(`[mojo-io] REFUSED release-not-served`): a project that inherits from a
+POM project of its reactor, whose POM nothing publishes beside it; and a
+project whose repository a publish does not reach: one not over https,
+or with a user or a password in its address. The address is said
+nowhere.
+
 ## Tycho
 
 Tycho runs a bundle’s OSGi tests in one native Maven lifecycle so its
@@ -143,13 +181,17 @@ What the plugin keeps beneath a project is in `.frontseat-maven/` and
 
 ## Options
 
-None. The plugin is listed with nothing set, and an option written for
-it is refused by name.
+| Option | Kind | Default | Set by | What it does |
+|---|---|---|---|---|
+| `publish-username` | string | `MAVEN_USERNAME` | the repository or an entity | The variable of where a release runs that holds the user of the repository a project's distributionManagement deploys to (`publish/maven`). What is no variable's name is refused (`invalid-publish-variable`). |
+| `publish-password` | string | `MAVEN_PASSWORD` | the repository or an entity | The variable that holds that repository's password or token, as above. |
 
 ```yaml
 # frontseat.yaml
 plugins:
-  maven: {}
+  maven:
+    publish-username: GITHUB_ACTOR
+    publish-password: GITHUB_TOKEN
 ```
 
 ## Catalog keys
@@ -180,6 +222,8 @@ None: nothing a catalog file says reaches the plugin.
   Eclipse's JUnit container, whose bundles Tycho resolves from p2 only as
   it compiles the tests, so no fetch brings them. JUnit named as a test
   dependency of the POM, Tycho's Maven layout, is fetched.
+- `invalid-publish-variable`: `publish-username` or `publish-password`
+  names what is no variable of an environment.
 - `unreadable-evaluation`: what the evaluation left is not mojo-io's
   graph by stage, or names a project by no `groupId:artifactId`, or a
   mojo by no invocation (`groupId:artifactId:version:goal@id`), which
@@ -219,7 +263,14 @@ nothing.
   it.
 - What a mojo resolves when it runs, beyond the test providers and the
   annotation processors: it fails offline, naming it.
-- Publishing Maven coordinates with `install` or `deploy`, and assembling a Tycho product.
+- Publishing a POM project, a reactor's parent among them, and a
+  release of a project that inherits from one, which mojo-io refuses
+  (above). The way forward: a POM project's own versioned package,
+  which leaves its POM as mojo-io writes it (`mojoio.release.pom`), and a
+  publish of it as of a main artifact.
+- Publishing what a project attaches besides its main artifact (its
+  sources, its javadoc, a classified jar), and a repository of
+  snapshots; and assembling a Tycho product.
 - A Tycho reactor of pomless bundles (above, `module-without-a-pom`).
 - Each reactor's fetch downloads what its build reads: two reactors that
   read one artifact fetch it twice.
