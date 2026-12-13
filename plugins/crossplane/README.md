@@ -167,9 +167,6 @@ None: nothing a catalog file says reaches the plugin.
   push each package's to the others' repositories.
 - Dependencies between Configurations of the workspace (`spec.dependsOn`) are
   not edges of the build: a Configuration is built from its own files alone.
-- `crossplane-project.yaml` (`crossplane project build`), which reaches a
-  registry for every dependency and a container runtime for most schema
-  languages, is not read.
 - The `crossplane` a repository pins is fetched from cli.crossplane.io (the
   aqua registry's address of it, answered there with no redirect), which
   publishes no checksum: the lock holds the one mise computed when it locked
