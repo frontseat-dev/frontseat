@@ -31,16 +31,20 @@ pub(super) fn installed(install: &Install) -> Vec<String> {
         .collect()
 }
 
-pub(super) fn of(install: &Install) -> Vec<Action> {
-    // What Yarn reads to install: the manifests, the lock, its settings
-    // and the patches a patch: resolution applies.
-    let read: Vec<Input> = ["package.json", "yarn.lock", ".yarn/patches/**"]
+/// What Yarn reads to install: the manifests, the lock, its settings and
+/// the patches a patch: resolution applies.
+pub(super) fn read(install: &Install) -> Vec<Input> {
+    ["package.json", "yarn.lock", ".yarn/patches/**"]
         .into_iter()
         .map(String::from)
         .chain(install.configured.then(|| ".yarnrc.yml".to_string()))
         .chain(install.manifests.iter().cloned())
         .map(Input::source)
-        .collect();
+        .collect()
+}
+
+pub(super) fn of(install: &Install) -> Vec<Action> {
+    let read = read(install);
     let manifests: Vec<String> = std::iter::once("package.json".into())
         .chain(
             install

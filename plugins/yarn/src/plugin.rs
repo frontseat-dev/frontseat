@@ -12,13 +12,27 @@ impl Plugin for YarnPlugin {
         let Some(install) = crate::manifest::read(repo, root)? else {
             return Ok(Analysis::default());
         };
-        let analysis = javascript::installs_workspace(
+        let mut analysis = javascript::installs_workspace(
             root,
             &install.package,
             "yarn-install",
             &crate::actions::installed(&install),
             crate::actions::of(&install),
         );
+        // What the install reads, for another plugin's action that runs
+        // Yarn over the workspace's manifests alone.
+        for project in &mut analysis.projects {
+            project.input_sets.push(InputSet {
+                name: "manifests".into(),
+                inputs: crate::actions::read(&install),
+                ..Default::default()
+            });
+            project.provides.push(Provision {
+                coordinate: Some(javascript::manifests(&project.name)),
+                sources: "manifests".into(),
+                ..Default::default()
+            });
+        }
         Ok(javascript::with_install_manifests(
             analysis,
             &install.hooked,
@@ -156,6 +170,20 @@ pub(crate) mod tests {
             .map(|artifact| artifact.output.as_str())
             .collect();
         assert_eq!(provided, outputs);
+        // What the install reads, provided for another plugin that runs
+        // Yarn over the manifests alone.
+        let manifests = project
+            .provides
+            .iter()
+            .find(|provision| {
+                provision
+                    .coordinate
+                    .as_ref()
+                    .map(|c| (c.ecosystem.as_str(), c.name.as_str()))
+                    == Some(("javascript-manifests", "portal"))
+            })
+            .expect("the install's manifests are provided");
+        assert_eq!(manifests.sources, "manifests");
         assert_eq!(install.tools, ["node", "yarn"]);
         let fetch = project
             .actions
