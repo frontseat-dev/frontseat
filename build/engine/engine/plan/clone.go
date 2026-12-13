@@ -65,6 +65,7 @@ func cloneAction(a *Action, contexts map[*pluginv1.Context]*pluginv1.Context) {
 		v.Generated = pattern.CloneSelections(v.Generated)
 	}
 	a.GeneratedSources = CloneGenerated(a.GeneratedSources)
+	a.Shadowed = slices.Clone(a.Shadowed)
 	a.WorkspaceFiles = slices.Clone(a.WorkspaceFiles)
 	a.Handed = slices.Clone(a.Handed)
 	for j := range a.Handed {
