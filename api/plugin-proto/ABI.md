@@ -21,7 +21,7 @@ or host imports of its own.
 
 | Function | Signature | What it does |
 |---|---|---|
-| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 39. |
+| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 40. |
 | `frontseat_alloc` | `(size: i32) -> i32` | Returns the address of `size` bytes the host may write to. |
 | `frontseat_free` | `(ptr: i32, size: i32)` | Gives back what `frontseat_alloc` returned. |
 | `frontseat_call` | `(ptr: i32, size: i32) -> i64` | Takes a serialized `Call`, returns a serialized `Reply`. |
@@ -306,7 +306,7 @@ plainly, with no `..` and no `.frontseat` part. Where it is at or beneath the
 root of a project that accepts generated source, the nearest such root receives
 it; where none does, no project is given it, and it is held to the checkout's
 copy alone, which a run asked to fix writes, as every contribution is (ABI
-NEXT). The action itself still writes only beneath its own project; the host
+40). The action itself still writes only beneath its own project; the host
 places what it left. Where the place belongs to the producing project's own
 Component (or the workspace has no Components), nothing more is asked. Where it
 belongs to another Component, that Component must say, in its catalog file,
