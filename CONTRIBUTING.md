@@ -190,7 +190,9 @@ its role, so the build above builds it too. Its Backstage release is
 root's `resolutions`, as `backstage-cli versions:bump --release 1.55.0`
 pins them; raise them together. Its backend ships what its build packed,
 `dist/bundle.tar.gz` and `dist/skeleton.tar.gz`, the same for every
-platform; an image installs it from them, as Backstage's own recipe does.
+platform; an image installs it from them, as Backstage's own recipe does,
+and a production build makes that install for each platform its entity
+ships for, on a worker of it (`plugins/backstage/README.md`).
 The local stack's image is one: it builds the portal from this checkout's
 `portal/` as Backstage's recipe builds a backend's image, and the stack
 serves it, the app with its backend, at http://127.0.0.1:7007, to
