@@ -17,7 +17,7 @@ func subreaper() error {
 
 // end ends everything this process started, and all they started: each
 // is killed, again and again until a pass finds no thread of any of them
-// alive, and reaped as it ends. A process a fatal signal is pending for
+// alive as it reads them (pass), and reaped as it ends. A process a fatal signal is pending for
 // starts nothing, so what forks as fast as it can ends with all it forked;
 // and none is waited on to stop, so what cannot stop (a vfork parent, in
 // uninterruptible sleep) is killed as well. Where they have not all ended
@@ -27,13 +27,7 @@ func end() {
 	self := os.Getpid()
 	deadline := time.Now().Add(endWithin)
 	for {
-		alive := 0
-		for _, pid := range descendants("/proc", self) {
-			_ = unix.Kill(pid, unix.SIGKILL)
-			if living("/proc", pid) {
-				alive++
-			}
-		}
+		alive := pass("/proc", self, func(pid int) { _ = unix.Kill(pid, unix.SIGKILL) })
 		reapEnded()
 		if alive == 0 {
 			return
