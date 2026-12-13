@@ -171,6 +171,16 @@ func of(ctx context.Context, snapshot *source.Snapshot, excerpts plan.Excerpter,
 	if err := plan.CheckHanded(action); err != nil {
 		return exec.Action{}, err
 	}
+	// An action that says the platform it runs on (Action.platform) is
+	// staged by the provisioner of that platform: sent with the
+	// properties the settings name for it in place of the workers' own,
+	// with its tools installed for it. One the settings name no workers
+	// of is refused, and never run on the workers' own in its place.
+	if named := action.Declared.GetPlatform(); named != "" {
+		if provisioner, err = provisioner.On(named); err != nil {
+			return exec.Action{}, fmt.Errorf("%s runs on %s: %w", action.Label, named, err)
+		}
+	}
 	// Its own repository is at the top of its root (own), wherever the
 	// workspace holds it (folder) and whatever it names it: an action of a
 	// repository is one action, by one key, whether the repository is

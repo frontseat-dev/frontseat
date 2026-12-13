@@ -85,6 +85,9 @@ const (
 	// supervisor's source API, which is the control plane's own, or it is
 	// no port.
 	ReasonPortNotServed = "PORT_NOT_SERVED"
+	// ReasonPlatformNotServed: a build would run an action on a
+	// platform whose workers the build daemon's settings do not name.
+	ReasonPlatformNotServed = "PLATFORM_NOT_SERVED"
 	// ReasonPortUnreached: the port asked for of a workspace's sandbox
 	// was not reached: nothing answers there, or the sandbox is not
 	// running.
