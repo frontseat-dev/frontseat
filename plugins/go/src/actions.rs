@@ -820,8 +820,8 @@ const GO_MOD: &[u8] = b"module fetch.invalid\n\ngo 1.21\n";
 /// A fetch of a module's archive is told the archive's line alone. The
 /// go.mod it fetches beside is checked against the project's own lock by
 /// the go command that reads it from the cache, in an action of the
-/// project (cmd/go/internal/modfetch readDiskGoMod), as it is where the
-/// go command fetched it itself: so a lock that holds the go.mod's line
+/// project (Go 1.27.3, `src/cmd/go/internal/modfetch/cache.go`,
+/// `readDiskGoMod`), as it is where the go command fetched it itself: so a lock that holds the go.mod's line
 /// and one that holds the archive's alone, which the go command takes,
 /// tell the fetch alike, and share it.
 fn told(entry: &Entry) -> Vec<File> {
