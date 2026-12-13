@@ -85,8 +85,17 @@ output when available. A reactor task that needs a packaged or verified
 artifact selects that stage through `maven-task:groupId:artifactId:package`
 or `maven-task:groupId:artifactId:verify`. A compile-only consumer can
 therefore reuse its build when another consumer needs verification.
-The reactor root supplies its fetched repository through
-`maven-reactor:<its POM>`. Frontseat records external dependencies at the
+A project whose packaging leaves a file supplies that main artifact by its
+path, `file:<project>/<path>`, where mojo-io's graph says it
+(`mainArtifact`: the output of the execution Maven binds to `package` for
+the packaging, as that execution is configured, its `outputDirectory`
+included). The first action whose Maven runs that execution leaves it, a
+required output: `compile/package`, the build's package, which runs no
+test, else `compile/verify` or, for a Tycho project, `test`. Another
+plugin's project that reads it (an image of the jar) is given that file
+alone, and building an image of it runs none of the module's tests.
+Where the checkout holds a copy of the file, nothing provides it, and the project is planned all the same. The reactor root
+supplies its fetched repository through `maven-reactor:<its POM>`. Frontseat records external dependencies at the
 versions Maven resolved and records where the reactor requirements came from.
 
 ## Tycho
@@ -214,6 +223,13 @@ nothing.
 - A Tycho reactor of pomless bundles (above, `module-without-a-pom`).
 - Each reactor's fetch downloads what its build reads: two reactors that
   read one artifact fetch it twice.
+- A main artifact mojo-io cannot say: one whose packaging's execution no
+  plugin-io declaration describes (`war`, `bundle`, Tycho's packagings);
+  whose name a property makes that nothing defines before the build
+  runs, or what differs each time it runs (`${maven.build.timestamp}`);
+  one that is classified, and so attached; one that may be skipped where
+  there is nothing to package (`skipIfEmpty`); and one written outside
+  the project. Nothing provides it.
 
 ## Prior art
 

@@ -3056,17 +3056,22 @@ func (spec *scenario) pnpmWorkspace(fixture, plugins string, beside ...string) *
 // Tycho's Maven layout. mojo-io's archive, which the
 // plugin fetches by its sha256 from its release, is fetched from an
 // origin of this spec's own (testorigin.Releases), byte for byte as its
-// release serves it.
-func (spec *scenario) mavenWorkspace(fixture string) *Workspace {
+// release serves it. The daemon loads the plugins named beside Maven's
+// too, which the workspace's own frontseat.yaml then lists.
+func (spec *scenario) mavenWorkspace(fixture string, beside ...string) *Workspace {
 	spec.Helper()
 	directory := spec.TB.TempDir()
 	testpins.Maven(spec.TB, directory)
-	module, err := testmodule.Plugin("maven")
-	spec.Expect(err).NotTo(HaveOccurred())
+	var modules [][]byte
+	for _, plugin := range append([]string{"maven"}, beside...) {
+		module, err := testmodule.Plugin(plugin)
+		spec.Expect(err).NotTo(HaveOccurred())
+		modules = append(modules, module)
+	}
 	spec.Expect(os.WriteFile(filepath.Join(directory, "frontseat.yaml"), []byte("plugins:\n  maven: {}\n"), 0o644)).To(Succeed())
 	spec.copied(filepath.Join("testdata", fixture), directory)
 	if spec.rewrites == nil {
 		spec.rewrites = testorigin.Releases(spec.TB).Rewrites()
 	}
-	return &Workspace{scenario: spec, directory: directory, at: buildtest.MountedWith(spec.TB, directory, buildtest.Options{Plugins: [][]byte{module}, Rewrites: spec.rewrites})}
+	return &Workspace{scenario: spec, directory: directory, at: buildtest.MountedWith(spec.TB, directory, buildtest.Options{Plugins: modules, Rewrites: spec.rewrites})}
 }
