@@ -383,17 +383,6 @@ pub(crate) fn artifact_id(repo: &Repository, pom: &str) -> Result<Option<String>
         .filter(|id| !id.is_empty() && !id.contains("${")))
 }
 
-/// Whether a POM versions its project by `${revision}`, Maven's
-/// CI-friendly version: its version is exactly that, or it writes none
-/// and its parent's is.
-pub(crate) fn revisioned(repo: &Repository, pom: &str) -> Result<bool, Error> {
-    let written = match project_element(repo, pom, &["version"])? {
-        Some(version) => Some(version),
-        None => project_element(repo, pom, &["parent", "version"])?,
-    };
-    Ok(written.as_deref() == Some("${revision}"))
-}
-
 /// Eclipse's JUnit classpath container (`.classpath`), with which Tycho's
 /// compiler resolves JUnit's bundles from p2 only when it compiles the
 /// tests: what it resolves then is no part of what the reactor's POMs

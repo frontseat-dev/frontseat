@@ -284,12 +284,6 @@ pub(crate) struct Task<'a> {
     /// Whether the reactor's root is this project, which reads what the
     /// fetch left as its own output.
     pub(crate) own_fetch: bool,
-    /// Whether Maven is told the version as `${revision}`: in the
-    /// production profile, of a reactor a POM of which is versioned by it,
-    /// so that whatever is built of it, by every task, is of the version
-    /// the build is given (`0.0.0-dev`, or a release's), and a release
-    /// builds it all at its own.
-    pub(crate) revision: bool,
 }
 
 impl Task<'_> {
@@ -313,9 +307,6 @@ impl Task<'_> {
             "-am".into(),
             format!("-Dmojoio.only={}", self.id),
         ]);
-        if self.revision {
-            arguments.push(format!("-Drevision={}", placeholders::VERSION));
-        }
         arguments.extend(properties.iter().map(|p| (*p).to_string()));
         arguments.extend(self.invocations.iter().cloned());
         let mut action = Action::new(name, offline_maven(arguments, self.top))
@@ -331,9 +322,6 @@ impl Task<'_> {
                     .cloned()
                     .map(|c| Input::dependency(c, "{root}")),
             );
-        if self.revision {
-            action = action.versioned();
-        }
         if self.own_fetch {
             action = action.inputs([Input::output(FETCH)]);
         } else {

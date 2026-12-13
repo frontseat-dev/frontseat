@@ -413,21 +413,18 @@ func TestAReleaseShipsAMavenProjectsJarAndPomAtTheReleasesVersion(t *testing.T) 
 
 	// Its POM at another version than the release's: refused by name as
 	// the release's build packages it, and nothing is tagged.
-	other := spec.releasable().holdsMavenProject("keycloak", "2.0.0", "", "").releaseWorkspace().
-		onBranch("services", "release/1.0")
-	refused := other.release(spec.releaseOf("keycloak"))
-	spec.Expect(refused.state()).To(Equal("failed"))
-	spec.Expect(refused.built().diagnostics()).To(ContainSubstring("[mojo-io] REFUSED release-version"))
-	spec.Expect(other.tagsAtHead("services")).To(BeEmpty())
+	spec.expectReleaseVersionRefused(spec.releasable().holdsMavenProject("keycloak", "2.0.0", "", ""))
 }
 
-// Maven projects / A Maven project whose POM is versioned by ${revision} is built at the release's version by a release, a filtered resource of its jar saying it, and at 0.0.0-dev by every other production build.
-func TestAMavenProjectVersionedByRevisionIsBuiltAtTheReleasesVersion(t *testing.T) {
+// Maven projects / A Maven project whose POM is versioned by ${revision} is released at the version it says, a filtered resource of its jar saying it; at another version its release is refused by name before it tags.
+func TestAMavenProjectVersionedByRevisionIsReleasedAtTheVersionItSays(t *testing.T) {
 	spec := newScenario(t)
 	filtered := "  <build>\n    <resources>\n      <resource>\n        <directory>src/main/resources</directory>\n        <filtering>true</filtering>\n      </resource>\n    </resources>\n  </build>\n"
-	source := spec.releasable().holdsMavenProject("keycloak", "${revision}", "    <revision>0.1.0</revision>\n", filtered)
-	source.says("services", "keycloak/src/main/resources/version.properties", "version=${project.version}\n")
-	w := source.releaseWorkspace().onBranch("services", "release/1.0")
+	revisioned := func(revision string) *Source {
+		source := spec.releasable().holdsMavenProject("keycloak", "${revision}", "    <revision>"+revision+"</revision>\n", filtered)
+		source.says("services", "keycloak/src/main/resources/version.properties", "version=${project.version}\n")
+		return source
+	}
 	said := func(jar []byte) string {
 		read, err := zip.NewReader(bytes.NewReader(jar), int64(len(jar)))
 		spec.Expect(err).NotTo(HaveOccurred())
@@ -439,15 +436,15 @@ func TestAMavenProjectVersionedByRevisionIsBuiltAtTheReleasesVersion(t *testing.
 		return strings.TrimSpace(string(content))
 	}
 
-	// The control: a production build that is no release is told
-	// 0.0.0-dev, which its jar says.
-	built := w.build(production()).succeeded()
-	spec.Expect(said(built.left("//services/keycloak:maven.package", "keycloak.jar"))).To(Equal("version=0.0.0-dev"))
-
+	w := revisioned("1.0.0").releaseWorkspace().onBranch("services", "release/1.0")
 	shipped := w.release(spec.releaseOf("keycloak"))
 	spec.Expect(shipped.state()).To(Equal("succeeded"), shipped.release.GetFailure())
 	spec.Expect(shipped.tagsOf("keycloak")).To(Equal([]string{"services:keycloak/v1.0.0"}))
 	spec.Expect(said(shipped.built().left("//services/keycloak:maven.package", "keycloak.jar"))).To(Equal("version=1.0.0"))
+
+	// Its revision another version than the release's: refused by name,
+	// and nothing is tagged.
+	spec.expectReleaseVersionRefused(revisioned("0.1.0"))
 }
 
 // Maven projects / A release of a Maven project its POM says is deployed, of no main artifact that can be said (one of a classifier), is refused before it tags; every other build of it builds.
@@ -486,6 +483,19 @@ func TestAReleaseOfADeployedMavenProjectThatInheritsAPomProjectIsRefusedBeforeIt
 // mavenDeployed is what a POM says in its <project> of the repository
 // its releases are deployed to: GitHub's packages, over https.
 const mavenDeployed = "  <distributionManagement>\n    <repository>\n      <id>github</id>\n      <url>https://maven.pkg.github.com/example/services</url>\n    </repository>\n  </distributionManagement>\n"
+
+// expectReleaseVersionRefused holds that a release of keycloak at 1.0.0,
+// from a workspace of source on a release branch, is refused by mojo-io
+// as the release's build packages it, its POM saying another version,
+// and that nothing is tagged.
+func (spec *scenario) expectReleaseVersionRefused(source *Source) {
+	spec.Helper()
+	other := source.releaseWorkspace().onBranch("services", "release/1.0")
+	refused := other.release(spec.releaseOf("keycloak"))
+	spec.Expect(refused.state()).To(Equal("failed"))
+	spec.Expect(refused.built().diagnostics()).To(ContainSubstring("[mojo-io] REFUSED release-version"))
+	spec.Expect(other.tagsAtHead("services")).To(BeEmpty())
+}
 
 // expectReleaseNotServed holds that a checkout of keycloak builds for
 // production, its versioned actions told 0.0.0-dev, which is the
