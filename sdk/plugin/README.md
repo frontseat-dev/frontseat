@@ -131,7 +131,7 @@ The module is `target/wasm32-wasip1/release/<crate>.wasm`.
 
 ## Upgrade a plugin
 
-The host in this checkout loads Wasm plugins built for ABI 40. A plugin
+The host in this checkout loads Wasm plugins built for ABI 41. A plugin
 built for Frontseat 0.2.0 uses ABI 25. Rebuild custom modules with the
 SDK from the same release as the host and replace their Wasm files before
 starting the new daemon. Install the bundled plugins from that same release.
@@ -174,7 +174,7 @@ memory: see its README.
 | `Action`, `Command`, `Output`, `Input` | what an action is, with constructors |
 | `placeholders` | what a versioned action's command writes for the host to fill: a release's version, tag, commit and unit |
 | `tool_version::Release`, `tool_version::major` | which release of a tool a repository pins, exactly, and whether it is at least one a plugin needs; the major of a pin of fewer numbers too |
-| `Action::package`, `Repository::platforms` | what a project ships: the action that makes it, and the platforms its entity ships for |
+| `Action::package`, `Repository::platforms`, `Action::on` | what a project ships: the action that makes it, the platforms its entity ships for, and the platform of the worker an action runs on |
 | `Error` | a refusal, with its reason, file, line and help; a `std::error::Error`, printed as a person reads it |
 | `diagnostics` | findings read from what a check printed |
 | `repository` | paths: `join`, `beneath`, `resolve`, `plain`, `literal` |
