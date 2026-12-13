@@ -697,6 +697,7 @@ the change that fixes it.
   `TestAnActionIsNotRunUnconfined`, `TestOnlyAConfinedCommandIsRun`,
   `TestTheRunnerRunsAConfinedActionAndRefusesAnother`,
   `TestNothingAnActionStartedOutlivesItsRun`,
+  `TestAProcessFoundAliveKeepsTheRunnerEndingThoughItDiesAsItIsKilled`,
   `TestWhereAnActionRunsIsWhatTheRunnerChecked`,
   `TestARunnersSocketIsHandedOverOnceOutsideTheSlot`,
   `TestARunnersSocketIsHandedOverAsWhatWasChecked`,

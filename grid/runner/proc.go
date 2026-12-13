@@ -70,3 +70,21 @@ func living(proc string, pid int) bool {
 	}
 	return false
 }
+
+// pass is one pass of ending what a process started: each process
+// beneath self is killed, and the number that were alive as it was
+// found is returned. One found alive is counted though it dies as it is
+// killed: it may have started another after the table was read, which a
+// pass after finds. Only a pass that finds none alive in a table read
+// after every kill says that nothing is left, since none that is dead
+// starts another.
+func pass(proc string, self int, kill func(pid int)) int {
+	alive := 0
+	for _, pid := range descendants(proc, self) {
+		if living(proc, pid) {
+			alive++
+		}
+		kill(pid)
+	}
+	return alive
+}
