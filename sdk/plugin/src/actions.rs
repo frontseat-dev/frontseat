@@ -393,6 +393,26 @@ impl Action {
         self
     }
 
+    /// The same action, run on a worker of `platform`, `<os>/<arch>` as
+    /// `linux/amd64`, one its project ships for (`Context.platforms`),
+    /// with its tools installed for it: for a tool that makes what it
+    /// ships for the machine it runs on alone, as a package manager
+    /// builds a native module for its own. An action that says none runs
+    /// on the grid's own workers. A build, a test, a check, a fetch and a
+    /// package say one.
+    ///
+    /// ```
+    /// # use frontseat_plugin::prelude::*;
+    /// let install = Action::new("install/production-linux-amd64", Command::new(["yarn", "workspaces", "focus"]))
+    ///     .on("linux/amd64");
+    /// assert_eq!(install.platform, "linux/amd64");
+    /// ```
+    #[must_use]
+    pub fn on(mut self, platform: impl Into<String>) -> Self {
+        self.platform = platform.into();
+        self
+    }
+
     /// The same action, told each of `files` ([`Action::file`]).
     #[must_use]
     pub fn files(mut self, files: impl IntoIterator<Item = File>) -> Self {
