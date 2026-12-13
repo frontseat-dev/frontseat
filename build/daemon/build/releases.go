@@ -227,9 +227,18 @@ func (rs *releases) create(ctx context.Context, request *buildv1.CreateReleaseRe
 	// publish that fails leaves a release that is not finished by making
 	// it again. A daemon given a checkout, as a job's is, publishes.
 	if !workspace.Alone() {
-		if label, found := publishedBy(evaluated.Actions, evaluated.Entities, planned); found {
+		if label, found := publishedBy(evaluated.Actions, evaluated.Entities, planned, nil); found {
 			return nil, &refusedRelease{codes.Unimplemented, "PUBLISH_NOT_SERVED", fmt.Sprintf("%s publishes what this release ships, and a release from a workspace publishes nothing: release from a checkout the daemon was given, a directory with no workspace's manifest, as a job does", label)}
 		}
+	}
+	// A prerelease its unit tags is published only by what tells it is
+	// one: an action that names nothing of a prerelease would publish it
+	// as a release. It is refused before anything is built or tagged.
+	unaware := func(unit *buildv1.ReleaseUnit, action plan.Action) bool {
+		return unit.GetPrerelease() && !pluginhost.NamesPrerelease(action.Declared)
+	}
+	if label, found := publishedBy(evaluated.Actions, evaluated.Entities, planned, unaware); found {
+		return nil, &refusedRelease{codes.Unimplemented, "PUBLISH_NOT_SERVED", fmt.Sprintf("%s publishes, and names nothing of a prerelease (%s), so it would publish this prerelease as a release: a prerelease is published only by what is told it is one", label, pluginhost.Prerelease)}
 	}
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
@@ -652,9 +661,10 @@ func publishes(action plan.Action, owners graph.Owners, members map[string]bool,
 }
 
 // publishedBy is the first action that would publish a unit a plan
-// tags, by its label: a unit found released already, or a prerelease
-// that is not tagged, is published by nothing.
-func publishedBy(actions []plan.Action, entities []record.Located, planned *release.Planned) (string, bool) {
+// tags, by its label, of those which says, or of any where which is nil:
+// a unit found released already, or a prerelease that is not tagged, is
+// published by nothing.
+func publishedBy(actions []plan.Action, entities []record.Located, planned *release.Planned, which func(*buildv1.ReleaseUnit, plan.Action) bool) (string, bool) {
 	owners := graph.Owning(entities)
 	for _, unit := range planned.Plan.GetUnits() {
 		if unit.GetNextVersion() == "" || unit.GetTag() == "" {
@@ -666,7 +676,7 @@ func publishedBy(actions []plan.Action, entities []record.Located, planned *rele
 		}
 		repository := planned.Repositories[entity.FromProto(unit.GetEntity())]
 		for _, action := range actions {
-			if action.IsPublish() && publishes(action, owners, members, repository) {
+			if action.IsPublish() && publishes(action, owners, members, repository) && (which == nil || which(unit, action)) {
 				return action.Label.String(), true
 			}
 		}
