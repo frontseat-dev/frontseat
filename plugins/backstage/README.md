@@ -126,6 +126,11 @@ layers:
           extract: true
 ```
 
+A layer's file copied into `/app`, of a layer that holds no entry of
+`/app` itself, makes `/app` root's again in the image: copy such files,
+the deployment's configuration among them, in the bundle's layer, after
+the bundle.
+
 What the install leaves is a superset of what Backstage's recipe installs
 from the skeleton: it focuses the root and the backend on the
 repository's manifests, where the recipe installs the skeleton's, which
@@ -164,8 +169,11 @@ bundles changed; Jest sizes its workers by the machine's processors, not
 the action's; an image of a backend re-lays its whole `node_modules`
 layer whenever its bundle changes, since one image action makes both
 layers (an image of the dependencies alone, which the backend's image
-starts from, would not); and that an image of a backend starts and
-serves is held by a spec of the local stack alone, on its platform.
+starts from, would not); and a spec of the local stack holds, on its own
+platform alone, that an image's layers unpacked load the backend's
+workspace plugin and native module with the worker's Node, not that the
+image starts as its user and serves, nor what the other platform's
+image holds.
 
 ## Options
 

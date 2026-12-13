@@ -125,7 +125,7 @@ pulled, as mise names it:
 ```toml
 # mise.toml
 [tools]
-gib = "0.6.0"
+gib = "0.6.1"
 crane = "0.22.1"
 
 [tool_alias]
