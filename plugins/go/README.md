@@ -81,7 +81,7 @@ where only its `go.mod` is locked), told the line of the lock that locks what
 it fetches and nothing of the project; Go fetches it through the proxy and
 verifies it against that line. The `go.mod` an archive's fetch leaves beside
 it is verified against the project's own lock by the go command that reads
-it, so a lock without that `go.mod`'s line, which Go takes, shares the fetch. A malformed `go.sum` line is refused where it is. Lint, format,
+it, so a lock without that `go.mod`'s line shares the fetch, and the go command of its project refuses it as it does itself. A malformed `go.sum` line is refused where it is. Lint, format,
 compile and test run offline. Lint and format are checks: `go vet -trimpath` and
 `gofmt -l` write nothing and fail on what they find, which `report` turns
 into `go/vet` and `go/format` findings with their files and lines; format's
