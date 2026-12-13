@@ -311,8 +311,6 @@ func CheckPlan(plugin string, analyzed *pluginv1.Project, answer *pluginv1.PlanR
 			return nil, wrong("the action %s is a shared fetch: a Plan declares none, as the repository's lock says them", action.GetName())
 		case action.GetSharedBuild() != nil:
 			return nil, wrong("the action %s is a shared build: a Plan declares none, as Analyze declares what belongs to no project", action.GetName())
-		case action.GetPublish() != nil:
-			return nil, wrong("the action %s publishes: a Plan's actions may not publish", action.GetName())
 		}
 	}
 	// What a Plan's action reads above its project, as a fetch reads the

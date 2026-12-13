@@ -159,6 +159,33 @@ func TestAnEvaluationAPlanDeclaresReadsNothingAboveItsProject(t *testing.T) {
 	}
 }
 
+// What publishes may be declared by a Plan, where only what an
+// evaluation left says where a project is published to, and is held as
+// Analyze's is: one given files its command names nowhere is refused by
+// name. The control: one that names them is taken, beside the project's
+// other actions.
+func TestAPlanMayDeclareWhatPublishesHeldAsAnalyzesIs(t *testing.T) {
+	t.Parallel()
+	declaring := func(arguments ...string) *pluginv1.PlanResponse {
+		answer := planOf(&pluginv1.PlannedInterface{Choice: &pluginv1.PlannedInterface_Keep{Keep: &pluginv1.KeepInterface{}}})
+		answer.Actions = []*pluginv1.Action{{Name: "publish/maven", Command: &pluginv1.Command{Arguments: arguments}, Tools: []string{"maven"},
+			Files: []*pluginv1.File{{Path: "settings.xml", Content: []byte("<settings/>")}},
+			Kind:  &pluginv1.Action_Publish{Publish: &pluginv1.Publish{Environment: []string{"MAVEN_PASSWORD"}}}}}
+		return answer
+	}
+	merged, err := pluginhost.CheckPlan("evaluating", analyzedRequiring(), declaring("mvn", "-s", "{frontseat.files}/settings.xml", "deploy:deploy-file", "-Dversion={frontseat.version}"))
+	if err != nil {
+		t.Fatalf("a publish a Plan declares was refused: %v", err)
+	}
+	if !slices.ContainsFunc(merged.GetActions(), func(a *pluginv1.Action) bool { return a.GetName() == "publish/maven" && a.GetPublish() != nil }) {
+		t.Errorf("a publish a Plan declares is not among the project's actions: %v", merged.GetActions())
+	}
+	_, err = pluginhost.CheckPlan("evaluating", analyzedRequiring(), declaring("mvn", "deploy:deploy-file"))
+	if err == nil || !strings.Contains(err.Error(), "{frontseat.files}") {
+		t.Errorf("a publish a Plan declares given files its command names nowhere: %v, want it refused as Analyze's is", err)
+	}
+}
+
 func TestAKeptPlanAddsBuiltOutputsAndPreservesAnalyzedRequirements(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
