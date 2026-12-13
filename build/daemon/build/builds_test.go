@@ -587,17 +587,20 @@ func TestABuildExecutesItsActionsOnTheGridAndTheNextIsAnsweredFromWhatItKept(t *
 		actions, _ := client.ListBuildActions(context.Background(), &buildv1.ListBuildActionsRequest{BuildId: first.GetId()})
 		t.Fatalf("the build ended %s (%s): %v", first.GetExitCode(), first.GetFailure(), actions.GetActions())
 	}
-	// Each action that reads the module's source, which no run before
-	// held, is executed; what compiles what the module is built with,
-	// the standard library each module built alike shares, and what vet
-	// learns of what the module imports from outside, which reads of the
-	// module its go.mod alone, read none of it, and may be answered from
-	// what an earlier run of any module built with the same kept: that is
-	// what they are for. The module is vetted apart, so beside its four
-	// that read the source and the two compiles of what it is built with
-	// and of the standard library, each optimized and not, are what it is
-	// built with and the standard library compiled for the platform vet
-	// is for, and what vet learns of what it imports.
+	// Each action that reads the module's source whole, which no run
+	// before held, is executed. What lists what the module is built with
+	// reads its Go files only as far as their imports, the same as any
+	// earlier run's of a module that imports nothing; what compiles what
+	// it is built with, the standard library each module built alike
+	// shares, and what vet learns of what the module imports from
+	// outside, which reads of the module its go.mod alone, read none of
+	// it. Each of those may be answered from what an earlier run kept:
+	// that is what they are for. The module is vetted apart, so beside
+	// its three that read the source and what lists it, the two compiles
+	// of what it is built with and of the standard library, each
+	// optimized and not, are what it is built with and the standard
+	// library compiled for the platform vet is for, and what vet learns
+	// of what it imports.
 	listed, err := client.ListBuildActions(context.Background(), &buildv1.ListBuildActionsRequest{BuildId: first.GetId()})
 	if err != nil {
 		t.Fatal(err)
@@ -606,11 +609,11 @@ func TestABuildExecutesItsActionsOnTheGridAndTheNextIsAnsweredFromWhatItKept(t *
 	for _, action := range listed.GetActions() {
 		if action.GetProvenance() == buildv1.Provenance_PROVENANCE_EXECUTED {
 			executed = append(executed, action.GetLabel())
-		} else if !strings.Contains(action.GetLabel(), ":go.compile-dependencies") && !strings.Contains(action.GetLabel(), ":go.compile/std") && !strings.HasSuffix(action.GetLabel(), ":go.vet-dependencies") {
+		} else if !strings.Contains(action.GetLabel(), ":go.compile-dependencies") && !strings.Contains(action.GetLabel(), ":go.compile/std") && !strings.HasSuffix(action.GetLabel(), ":go.vet-dependencies") && !strings.HasSuffix(action.GetLabel(), ":go.list-dependencies") {
 			t.Errorf("%s was answered from what the grid kept, though no run before read its source", action.GetLabel())
 		}
 	}
-	if len(listed.GetActions()) != 11 || int(first.GetCost().GetActionsExecuted()) != len(executed) || len(executed) < 4 {
+	if len(listed.GetActions()) != 11 || int(first.GetCost().GetActionsExecuted()) != len(executed) || len(executed) < 3 {
 		t.Errorf("of %d actions, %d were executed (%v), as the cost says %d; want 11, of which every one that reads the source", len(listed.GetActions()), len(executed), executed, first.GetCost().GetActionsExecuted())
 	}
 
