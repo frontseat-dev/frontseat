@@ -104,14 +104,14 @@ impl Plugin for BackstagePlugin {
     ) -> Result<Vec<File>, Error> {
         if actions
             .iter()
-            .any(|action| !crate::packages::ARRANGED.contains(&action.as_str()))
+            .any(|action| !crate::packages::arranged(action))
         {
             return Err(Error::new(
                 Code::InvalidArgument,
                 "unsupported-arrangement",
                 "the Backstage plugin arranges only the actions it declares",
             )
-            .help("Arrange compile, package, lint, test or compile/types, which the Backstage plugin declares."));
+            .help("Arrange compile, package, lint, test, compile/types or a backend's fetch/production-<os>-<arch> and install/production-<os>-<arch>, which the Backstage plugin declares."));
         }
         Ok(Vec::new())
     }
