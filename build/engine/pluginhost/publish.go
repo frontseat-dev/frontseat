@@ -98,6 +98,23 @@ type Published struct {
 	Files string
 }
 
+// NamesPrerelease is whether an action that publishes is told whether
+// what it publishes is a prerelease: its arguments or the values of its
+// environment name Prerelease.
+func NamesPrerelease(action *pluginv1.Action) bool {
+	for _, argument := range action.GetCommand().GetArguments() {
+		if strings.Contains(argument, Prerelease) {
+			return true
+		}
+	}
+	for _, value := range action.GetCommand().GetEnvironment() {
+		if strings.Contains(value, Prerelease) {
+			return true
+		}
+	}
+	return false
+}
+
 // FillPublish is an action that publishes given a release: the action
 // as declared, with what its command names of the version and of what
 // it is given filled in, the artifacts an argument each. The action as
