@@ -560,7 +560,20 @@ fn repository_admits(repo: &Repository, root: &str, manifest: &str) -> Result<()
             ));
         }
     }
-    // What vendors is refused before (`crate::work::not_vendored`).
+    // What the module vendors, and a workspace vendors beside its go.work,
+    // which the listing reads.
+    let mut vendored = vec![join(root, "vendor/modules.txt")];
+    if let Some(work) = &work {
+        vendored.push(match work.rsplit_once('/') {
+            Some((at, _)) => join(at, "vendor/modules.txt"),
+            None => "vendor/modules.txt".to_string(),
+        });
+    }
+    for file in vendored {
+        if repo.read(&file).ok().flatten().is_some() {
+            return Err(Fallback::of("vendor", file));
+        }
+    }
     if let Ok(found) = repo.glob(root, &["**/default.pgo"]) {
         if let Some(first) = found.first() {
             return Err(Fallback::of("profile", first.clone()));

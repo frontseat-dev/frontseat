@@ -9,6 +9,8 @@ pub(super) struct Module {
     pub(super) path: String,
     /// The line of its module directive.
     pub(super) line: i32,
+    /// The go version its go directive says, where it says one.
+    pub(super) go: String,
     /// The modules it requires, each with the version its line says and
     /// the line that says so. Under the go command's pruned module graph
     /// (go 1.17 and after) a go.mod requires each module it builds with
@@ -94,6 +96,7 @@ impl Module {
         let mut module = Module {
             path: String::new(),
             line: 0,
+            go: String::new(),
             requires: Vec::new(),
             replacements: Vec::new(),
         };
@@ -106,6 +109,7 @@ impl Module {
         {
             let rest = rest.as_slice();
             match (directive.as_str(), rest) {
+                ("go", [version]) => module.go = (*version).to_string(),
                 ("module", [path]) => {
                     module.path = unquoted(path);
                     module.line = number;
