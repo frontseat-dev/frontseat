@@ -551,19 +551,21 @@ pub(super) fn gathered(narrowed: &Narrowed) -> Action {
             .iter()
             .map(|entry| crate::actions::fetched(entry)),
     );
-    let metadata = narrowed
+    // Each file it gathers is one it leaves, by its own name: the
+    // directory they are in holds the archives an action reads beside
+    // them, which no place held whole may.
+    let metadata: Vec<String> = narrowed
         .metadata
         .iter()
         .flat_map(|entry| crate::actions::kept(entry).into_iter().take(2))
-        .map(Input::output);
-    Action::new(GATHERED, Command::new(arguments))
-        .inputs(metadata)
-        .output(Output::required(METADATA))
+        .collect();
+    let mut action = Action::new(GATHERED, Command::new(arguments))
+        .inputs(metadata.iter().cloned().map(Input::output));
+    for file in metadata {
+        action = action.output(Output::required(file));
+    }
+    action
 }
-
-/// Where the go command keeps what it fetched of each module, in an
-/// action's home.
-const METADATA: &str = "~/go/pkg/mod/cache/download/";
 
 /// A go.work rewritten for a directory `up` from where it is, each
 /// directory it names relative to itself led from there: what the go
