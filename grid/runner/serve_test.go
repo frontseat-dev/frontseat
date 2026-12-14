@@ -420,3 +420,42 @@ func (e entering) Run(ctx context.Context, request *bbrunner.RunRequest) (*bbrun
 	close(e.entered)
 	return e.Confined.Run(ctx, request)
 }
+
+// A runner whose temporaries are its own tells the confiner so, and the
+// action writes all of /tmp; and it empties its temporaries whole before
+// an action runs and after: what another left, whatever its name, and a
+// link, which is removed and not followed. The control is a runner not
+// told so: the action is refused /tmp, and what is not named as an
+// action's stays.
+func TestARunnerWhoseTemporariesAreItsOwnTellsTheConfinerAndEmptiesThemWhole(t *testing.T) {
+	for _, private := range []bool{true, false} {
+		r := runningOn(t)
+		r.PrivateTemporaries = private
+		kept := filepath.Join(t.TempDir(), "kept")
+		if err := os.WriteFile(kept, []byte("not the runner's"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(r.Temporaries, "somebody-else"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(kept, filepath.Join(r.Temporaries, "link")); err != nil {
+			t.Fatal(err)
+		}
+		written := filepath.Join(os.TempDir(), "written-"+strconv.FormatInt(time.Now().UnixNano(), 10))
+		t.Cleanup(func() { os.Remove(written) })
+		done, said, err := ran(t, r, "private", nil, "/bin/sh", "-c", "echo x > "+written)
+		if err != nil {
+			t.Fatalf("private %v: the action ended %v %v: %s", private, done, err, said)
+		}
+		left, _ := os.ReadDir(r.Temporaries)
+		if wrote := done.GetExitCode() == 0; wrote != private {
+			t.Errorf("private %v: the action wrote %s: %v (%s)", private, written, wrote, said)
+		}
+		if want := map[bool]int{true: 0, false: 2}[private]; len(left) != want {
+			t.Errorf("private %v: %d were left in the runner's temporaries after it, want %d", private, len(left), want)
+		}
+		if content, err := os.ReadFile(kept); err != nil || string(content) != "not the runner's" {
+			t.Errorf("private %v: what a link in the temporaries led to was followed: %q %v", private, content, err)
+		}
+	}
+}
