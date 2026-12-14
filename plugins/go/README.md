@@ -561,11 +561,14 @@ Plan, at the line that replaces it.
 
 What is fetched: built alone, what the module's go.sum locks; in a
 workspace, what the go.work.sum and every go.sum of the repository lock.
-In a workspace each action of a module reads them through one action of
-the module (`gather-modules`), which reads each whole: the go command of
-a workspace reads the go.mod of every module each main module requires,
-so each action waits for one action, and not one for each module the
-workspace locks. A module the go
+In a workspace each action of a module is given what the go command
+reads (`src/work.rs`, `narrowed`): the go.mod of each module of the graph
+(`go mod graph`), through one action of the module that gathers them
+(`gather-modules`); and the archive of each module that is a prefix of a
+path its packages are or import, of every platform's graph, which is the
+module that provides the package and each other the go command downloads
+to see whether it holds it. Held to the go command by
+`what_an_action_is_given_of_the_module_cache_is_what_the_go_command_reads`. A module the go
 command needs that nothing locks fails the action, and lint names it and
 the `go mod download` that records its sum. A module the go command builds
 from a vendor directory by default (its own, built alone, `go mod
