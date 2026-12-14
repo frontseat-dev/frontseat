@@ -153,7 +153,48 @@ what another left beside its temporary directory stays
 an action is confined by Landlock's version 9
 
 == fetch
-unmeasured: measured in a slot of a grid that reaches the network, through its worker and runner: what the worker adds to an action's environment
+-- environment
+CURL_CA_BUNDLE=/run/openshell-supervisor-ca/material/ca-bundle.crt
+GIT_SSL_CAINFO=/run/openshell-supervisor-ca/material/ca-bundle.crt
+NODE_EXTRA_CA_CERTS=/run/openshell-supervisor-ca/material/ca.crt
+PATH=/usr/bin:/bin
+PWD={root}
+REQUESTS_CA_BUNDLE=/run/openshell-supervisor-ca/material/ca-bundle.crt
+SSL_CERT_FILE=/run/openshell-supervisor-ca/material/ca-bundle.crt
+TMPDIR=/tmp/frontseat-confine-{own}
+YARN_NPM_REGISTRY_SERVER=https://registry.npmjs.org
+-- descriptors
+open: 0 1 2
+its input is /dev/null
+-- writes
+in-its-root
+/dev/null
+/tmp/in-its-temporary-directory
 
 == slot
-unmeasured: measured in a slot of a grid, through its worker and runner: its environment and what the worker adds to it, its limits, its mounts, and what an action leaves the next
+-- environment
+PATH=/usr/bin:/bin
+PWD={root}
+TMPDIR=/tmp/frontseat-confine-{own}
+-- descriptors
+open: 0 1 2
+its input is /dev/null
+-- outputs
+../stdout: written
+../stderr: written
+-- process
+its file mode mask is 0022
+it is in the session of what started it
+it has no terminal
+-- limits
+Max file size unlimited unlimited bytes 
+Max stack size 8388608 unlimited bytes 
+Max core file size 0 0 bytes 
+Max open files 1048576 1048576 files 
+Max address space unlimited unlimited bytes 
+-- mounts
+its root is on fuse
+its temporary directory is on btrfs
+-- left
+its temporary directory is empty as it starts
+a process another left: none

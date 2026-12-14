@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -79,8 +80,9 @@ func TestAStackThatDidNotSayWhatRunsThereIsNotSaidToBeAnothers(t *testing.T) {
 }
 
 // The stack is asked as its container's root and as the user whose
-// rootless Podman runs its sandboxes, who alone of the two is let read
-// a runner's process; and a stack whose pool has yet to make a runner
+// rootless Podman runs its sandboxes, from within that user's namespace
+// (podman unshare), where alone a runner's open files may be read; and
+// a stack whose pool has yet to make a runner
 // is asked again until one serves, and not refused. The control is a
 // stack asked as root alone, as the container runtime runs a command
 // unless told a user, which reads no runner and is waited for in vain.
@@ -89,9 +91,13 @@ func TestAStackIsAskedAsTheUserWhoseSandboxesItsRunnersAreInAndWaitedForWhileNon
 	answers := func(as map[string]string) tools {
 		return tools{output: func(command *exec.Cmd) ([]byte, error) {
 			for n, argument := range command.Args {
-				if argument == "-u" && command.Args[n+2] == local.Container {
+				if argument == "-u" && slices.Contains(command.Args[n+2:], local.Container) {
 					asks++
-					return []byte(as[command.Args[n+1]]), nil
+					user := command.Args[n+1]
+					if user == local.User && !slices.Contains(command.Args, "unshare") {
+						return nil, errors.New("frontseat asked outside its namespace, where no runner's open files are read")
+					}
+					return []byte(as[user]), nil
 				}
 			}
 			return nil, errors.New("a command that asks the stack as no user: " + strings.Join(command.Args[:3], " "))
