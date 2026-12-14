@@ -195,7 +195,6 @@ func (spec *scenario) crossplaneProjectWorkspace() *Workspace {
 	workspace := spec.fixtureWorkspace("crossplane", "plugins:\n  crossplane: {}\n  gib: {}\n  backstage: {}\n", "gib")
 	testpins.Crossplane(spec.TB, workspace.directory)
 	testpins.Gib(spec.TB, workspace.directory)
-	testpins.Crane(spec.TB, workspace.directory)
 	workspace.write("fn/crossplane-project.yaml", "apiVersion: dev.crossplane.io/v1alpha1\nkind: Project\nmetadata:\n  name: fleet\nspec:\n  repository: ghcr.io/example/fleet\n  architectures: [amd64, arm64]\n  schemas:\n    languages: [go, json]\n  functions:\n    - source: Tarball\n      tarball:\n        name: function\n        pathPrefix: runtime/fn-runtime-linux\n")
 	workspace.write("fn/apis/xrd.yaml", "apiVersion: apiextensions.crossplane.io/v2\nkind: CompositeResourceDefinition\nmetadata:\n  name: xnetworks.example.org\nspec:\n  group: example.org\n  names:\n    kind: XNetwork\n    plural: xnetworks\n  scope: Namespaced\n  versions:\n    - name: v1\n      served: true\n      referenceable: true\n      schema:\n        openAPIV3Schema:\n          type: object\n          properties:\n            spec:\n              type: object\n              properties:\n                region:\n                  type: string\n")
 	workspace.write("fn/runtime/jib.yaml", "apiVersion: jib/v1alpha1\nkind: BuildFile\nfrom:\n  image: scratch\nentrypoint: [\"/function\"]\nlayers:\n  entries:\n    - name: program\n      files:\n        - src: static\n          dest: /\n")

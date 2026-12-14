@@ -25,7 +25,8 @@ import (
 // tarball named for the directory, which is what its project ships. It
 // reads the build file, the tarball it starts from and what its layers
 // copy, and reaches nothing: a base of a registry, named by its digest, is
-// pulled by crane in a fetch, and what another image leaves beside it is
+// pulled by gib in a fetch, through the mirrors the worker's
+// registries.conf names, and what another image leaves beside it is
 // handed to it, built first.
 
 // The fixture's action, and the Component's own action that prints the
@@ -430,8 +431,8 @@ func (spec *scenario) gibWorkspace() *Workspace {
 	workspace := spec.fixtureWorkspace("gib", "plugins:\n  gib: {}\n  backstage: {}\n")
 	// gib needs none of this repository's pins.
 	workspace.remove("mise.toml").remove("mise.lock")
+	// gib pulls a base of a registry itself: no crane is pinned.
 	testpins.Gib(spec.TB, workspace.directory)
-	testpins.Crane(spec.TB, workspace.directory)
 	return workspace.write("app/catalog-info.yaml", "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata:\n  name: app\nspec:\n  type: service\n  lifecycle: production\n  owner: team\n  frontseat:\n    actions:\n      digest:\n        command: [sh, -c, 'sha256sum app.tar && tar -tf app.tar']\n        inputs: [\":gib.package\"]\n")
 }
 
