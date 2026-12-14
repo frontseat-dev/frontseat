@@ -286,13 +286,16 @@ impl Locked {
     /// What two locks lock together: each module at each version once,
     /// with the lines of both, in the order the go command writes them.
     pub(super) fn merge(&mut self, other: Locked) {
+        let mut at: std::collections::HashMap<String, usize> = self
+            .entries
+            .iter()
+            .enumerate()
+            .map(|(i, entry)| (entry.module.clone(), i))
+            .collect();
         for entry in other.entries {
-            match self
-                .entries
-                .iter_mut()
-                .find(|held| held.module == entry.module)
-            {
-                Some(held) => {
+            match at.get(&entry.module) {
+                Some(&i) => {
+                    let held = &mut self.entries[i];
                     held.archive |= entry.archive;
                     let mut lines: Vec<&str> =
                         held.lines.lines().chain(entry.lines.lines()).collect();
@@ -300,7 +303,10 @@ impl Locked {
                     lines.dedup();
                     held.lines = lines.iter().map(|line| format!("{line}\n")).collect();
                 }
-                None => self.entries.push(entry),
+                None => {
+                    at.insert(entry.module.clone(), self.entries.len());
+                    self.entries.push(entry);
+                }
             }
         }
     }
