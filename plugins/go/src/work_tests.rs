@@ -3,8 +3,8 @@
 //! written for what no checkout builds. Each held to what the go command
 //! says, where it is asked.
 
-use crate::manifest::{Locked, Module};
-use crate::work::{fetch_inputs, rebased, up_to, Listed, Of};
+use crate::manifest::Module;
+use crate::work::{rebased, up_to};
 use frontseat_plugin::prelude::*;
 use frontseat_plugin_test::TestPlugin;
 
@@ -132,55 +132,6 @@ fn coordinate(name: &str) -> Coordinate {
         ecosystem: "go".into(),
         name: name.into(),
     }
-}
-
-/// In a workspace, an action reads all of each fetch of a module the go
-/// command builds, and only the go.mod and info of one it reads to
-/// choose versions; built alone, or where the go command named nothing,
-/// all of each.
-#[test]
-fn an_action_reads_all_of_what_it_builds_and_the_go_mod_of_what_it_chooses_by() {
-    let locked = Locked::parse(
-        "go.work.sum",
-        "rsc.io/sampler v1.3.0 h1:A=\nrsc.io/sampler v1.3.0/go.mod h1:B=\nrsc.io/sampler v1.99.99 h1:C=\nx.com/r v1.0.0 h1:D=\n",
-    )
-    .unwrap();
-    let listed = Listed {
-        modules: vec![
-            Of {
-                path: "rsc.io/sampler".into(),
-                version: "v1.99.99".into(),
-                ..Of::default()
-            },
-            Of {
-                path: "x.com/old".into(),
-                version: "v0.1.0".into(),
-                replace: Some(("x.com/r".into(), "v1.0.0".into())),
-                ..Of::default()
-            },
-        ],
-        goflags: String::new(),
-    };
-    let names = |inputs: Vec<Input>| -> Vec<String> {
-        inputs.iter().map(|input| format!("{input:?}")).collect()
-    };
-    let read = names(fetch_inputs(&locked, Some(&listed)));
-    assert!(read
-        .iter()
-        .any(|i| i.contains("fetch/rsc.io/sampler@v1.99.99")));
-    assert!(read.iter().any(|i| i.contains("fetch/x.com/r@v1.0.0")));
-    assert!(read
-        .iter()
-        .any(|i| i.contains("rsc.io/sampler/@v/v1.3.0.mod")));
-    assert!(!read
-        .iter()
-        .any(|i| i.contains("fetch/rsc.io/sampler@v1.3.0")));
-    assert!(!read.iter().any(|i| i.contains("v1.3.0.zip")));
-    // The control: with nothing named, all of each.
-    let whole = names(fetch_inputs(&locked, None));
-    assert!(whole
-        .iter()
-        .any(|i| i.contains("fetch/rsc.io/sampler@v1.3.0")));
 }
 
 /// What a workspace may fetch is what any go.sum of the repository and
@@ -364,4 +315,76 @@ fn goflags_that_change_what_is_built_from_are_refused() {
     }
     crate::work::plain_flags("app/go.mod", "-trimpath -modcacherw").unwrap();
     let _ = Module::parse("app/go.mod", "module a.com/x\n").unwrap();
+}
+
+/// What a build says of its plan grows with how many actions each action
+/// waits for: in a workspace every module is built with what every go.sum
+/// and the go.work.sum lock, so were each action of each module to read
+/// each fetch, a workspace of many modules and a large go.work.sum would
+/// say more than a message holds. Each action reads the fetches of its
+/// workspace as one (`crate::work::GATHERED`), which alone reads each:
+/// what an action waits for is as many whatever the go.work.sum locks.
+#[test]
+fn what_an_action_waits_for_does_not_grow_with_the_go_work_sum() {
+    let fetches_read = |locked: usize| {
+        let mut files: Vec<(String, String)> = Vec::new();
+        let mut uses = String::new();
+        for i in 0..20 {
+            files.push((
+                format!("m{i:02}/go.mod"),
+                format!("module example.org/m{i:02}\n\ngo 1.21\n"),
+            ));
+            files.push((format!("m{i:02}/m.go"), "package m\n".to_string()));
+            uses.push_str(&format!("\t./m{i:02}\n"));
+        }
+        files.push((
+            "app/go.mod".into(),
+            "module example.org/app\n\ngo 1.21\n".into(),
+        ));
+        files.push((
+            "app/main.go".into(),
+            "package main\n\nfunc main() {}\n".into(),
+        ));
+        files.push((
+            "go.work".into(),
+            format!("go 1.21\n\nuse (\n\t./app\n{uses})\n"),
+        ));
+        let sums: String = (0..locked)
+            .map(|i| {
+                format!("example.com/dep{i} v1.0.0 h1:A=\nexample.com/dep{i} v1.0.0/go.mod h1:B=\n")
+            })
+            .collect();
+        files.push(("go.work.sum".into(), sums));
+        let files: Vec<(&str, &str)> = files
+            .iter()
+            .map(|(p, c)| (p.as_str(), c.as_str()))
+            .collect();
+        let written = crate::programs::written(&format!("waits-{locked}"), &files);
+        let answer = asked(&written).answered();
+        let mut most = 0;
+        let mut all = 0;
+        for action in &answer.actions {
+            let read = action
+                .inputs
+                .iter()
+                .filter(|input| {
+                    let named = format!("{input:?}");
+                    named.contains("fetch/") || named.contains("cache/download")
+                })
+                .count();
+            all += read;
+            if action.name != crate::work::GATHERED {
+                most = most.max(read);
+            }
+        }
+        (most, all)
+    };
+    let (few, few_all) = fetches_read(10);
+    let (many, many_all) = fetches_read(1000);
+    // No action but what gathers them reads more of the fetches where the
+    // go.work.sum locks more.
+    assert_eq!(few, many);
+    assert!(many <= 1, "an action reads {many} fetches");
+    // And all of them read each fetch once more, not once more each.
+    assert_eq!(many_all - few_all, 990);
 }

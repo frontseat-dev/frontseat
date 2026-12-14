@@ -165,7 +165,13 @@ impl Plugin for GoPlugin {
         );
         // What its actions read of the fetches, and of the workspace
         // above it, where it is built in one.
-        let fetched = crate::work::fetch_inputs(&locked, workspace.as_ref().and(modules.as_ref()));
+        // In a workspace, through one action that gathers them.
+        let gathered = (workspace.is_some() && !locked.entries.is_empty())
+            .then(|| crate::work::gathered(&locked));
+        let fetched = match &gathered {
+            Some(_) => vec![Input::output(crate::work::GATHERED)],
+            None => crate::work::fetch_inputs(&locked),
+        };
         let mut work = match &workspace {
             Some(workspace) => crate::work::files(repo, root, workspace, modules.as_ref())?,
             None => Vec::new(),
@@ -213,6 +219,7 @@ impl Plugin for GoPlugin {
         )?
         .ok();
         let mut actions = listed.further;
+        actions.extend(gathered);
         actions.extend(crate::actions::actions(
             repo,
             root,
