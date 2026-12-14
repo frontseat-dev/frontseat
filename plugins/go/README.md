@@ -20,7 +20,7 @@ built, enabled and tested is in `sdk/plugin/README.md`.
 | File | Responsibility |
 |---|---|
 | `src/lib.rs` | Private module declarations and SDK `serve!` registration |
-| `src/plugin.rs` | Composition of the plugin methods; `arrange` writes the `go.work` bytes for inferred local dependencies |
+| `src/plugin.rs` | Composition of the plugin methods; `arrange` writes a `go.work` only for what a module requires by its coordinate alone |
 | `src/manifest.rs` | `go.mod`, dependency origins, and archive/metadata entries from `go.sum` |
 | `src/inputs.rs` | Named source sets: what the go command is asked of, what a module is linted, compiled and tested from, and what a module that requires it is given |
 | `src/listed.rs` | The evaluations of a module (`go list`, offline, for each platform) and the reading of what they printed |
@@ -70,7 +70,7 @@ encoding do not belong in a plugin.
 | Describe | Names the plugin, interests, `test-timeout`, `test-shards`, `tags` and `version` options | Shared SDK refuses incompatible ABI; method reads no source |
 | Analyze | Finds a module, provides/requires coordinates with origins and named inputs; declares its fetches, the standard library compiled once for the repository (`compile/std…`, below), its evaluation of what it is built of, whole, for `linux/amd64` (`src/graph.rs`), given the whole repository, its own listed set and its fetches, each Go file but the module's own tests as far as its imports (`Excerpt`), and its evaluations, `go list -e -find` for each worker's platform (`linux/amd64`, `linux/arm64`) and each declared target platform, each given all of the module but what is nested in it, beneath every directory whose name begins with a dot too (`source_all`), and what is generated into it, its producer run first. It reads no Go file | Absent manifest yields no project; a malformed go.mod or go.sum is refused `invalid-manifest`, and a local replacement that names a missing, excluded or differently named provider is refused at its declaring line; version-qualified replacements, remote replacements and unsupported directives are refused `directive-not-served` (`UNIMPLEMENTED`), each with its path, line and help |
 | Plan | Declares what lists and what compiles the packages the module is built with (below), lint (or, for a module the graph admits, a lint of each package, `lint/<dir>`, vetting it apart, `src/vet.rs`), format, compile, the test programs and tests, the packages and the programs to run from what the evaluations printed: what a package embeds is given by name; where a package's tests embed files, a further evaluation (`evaluate/tests/<os>-<arch>`, `go list -e -test`) says which. It keeps what Analyze said the module provides, what it compiles less its tests, and requires, and hands beside it, by name, what its packages embed (`KeepInterface.files`), so a module that requires it is handed those and nothing else of it. | What is printed otherwise than an evaluation writes is refused (`unread-evaluation`); a pattern that matches nothing fails as the go command fails it |
-| Arrange | Writes a workspace using the pinned Go version and replacements for handed modules | Missing tool pin (`unpinned-tool`) or invalid handover is refused; valid calls work afterwards |
+| Arrange | Writes nothing for a module of the repository, which is handed where its directory is (`{root}`). For what a module requires by its coordinate alone, which nothing locks, its go.mod does not replace and no go.work uses, writes a `go.work` replacing each by where it is handed: the repository's own go.work, its paths led from the module, with its go.work.sum beside it, where it has one; else one of the module alone for the pinned Go | Missing tool pin (`unpinned-tool`), where a go.work is written, or invalid handover is refused |
 | Excerpt | Says what of a Go file the go command reads where it lists packages, as go/build's reader stops (`src/excerpt.rs`): as far as its imports, and what comments follow them; the whole file where it imports `embed`, says `//go:debug` anywhere or its header does not read. What lists the module and what it is built with (`listed`, `imported`) are given each Go file but a test so, so an edit that keeps a file's imports lists nothing again | A file that is not Go is answered whole; the differential spec holds the go command's listing of a module given its excerpts to its listing of the module given them whole (`src/excerpt_tests.rs`) |
 | Report | Reads `go vet`'s `path:line[:col]: message` lines (of a `lint/…` check, its path whole, made relative to the module) and `gofmt -l`'s files into findings | A line that names no file beneath the module is no finding |
 
@@ -98,7 +98,7 @@ two actions of a module that has a package.
 
 `list-dependencies` asks the go command, where the module is built: with
 the module's source, its tests too, what each fetch left and the modules
-of the workspace it is handed, under the `go.work` the plugin arranges
+of the workspace it is handed, as its checkout builds it (below)
 (`go list -e -deps -test`, with the module's tags). It leaves
 `~/built-with/`, in the action's home, where no file of a repository is
 (beneath the module it would be where a file of the module's may be,
@@ -203,8 +203,8 @@ cache compiled from outside, `compile-workspace` (and
 compiles those packages with the same flags, and leaves the cache, the
 one it was given with them in it, at the same place: its lint, its
 compile, its `compile-tests` and its packages are given that one in its
-place, and compile the module alone. It runs where the module is, under
-the `go.work` the plugin arranges, as those actions do (the go command
+place, and compile the module alone. It runs where the module is, as
+its checkout builds it, as those actions do (the go command
 keeps a package of a module of the workspace by the version the module
 requires it at, so compiled as a module of its own, it would be found
 by none of them), told `GODEBUG=goindex=0`, and the go command it runs
@@ -538,3 +538,29 @@ on the host while its builds execute on the grid.
 Every other plugin (apko, Backstage, Buf, Cargo, container, Crossplane,
 GitHub, Jest, npm, postgres, release) is held to the same real-wasm conformance harness; each
 README says what it serves.
+
+## Built as its checkout builds it
+
+A module is built as the go command of its checkout builds it. Where its
+repository has a go.work above it, within the repository, the module's
+actions are given that go.work, its go.work.sum and the go.mod and go.sum
+of each main module the go command names, and the go command builds it
+there; where it has none, the go command builds it alone, in module
+mode. Nothing above the repository is followed. Each module of the
+repository the go command builds it with (a main module of the go.work,
+or one replaced by a directory) is handed where its directory is
+(`{root}`), so that a go.mod's `replace` and a go.work's `use` lead
+where they lead in a checkout: the evaluation `evaluate/modules` asks
+the go command for the graph of modules (`go list -m all`), and a module
+that requires one of those only through another is required, by its
+Plan, at the line that replaces it.
+
+What is fetched: built alone, what the module's go.sum locks; in a
+workspace, what the go.work.sum and every go.sum of the repository lock.
+An action reads all of each fetch of a module the go command builds, and
+the go.mod alone of one it reads to choose versions. A module the go
+command needs that nothing locks fails the action, and lint names it and
+the `go mod download` that records its sum. A module, or its workspace,
+that vendors is refused `vendor-not-served`; GOFLAGS holding `-mod=` or
+`-modfile=` are refused `goflags-not-served`.
+

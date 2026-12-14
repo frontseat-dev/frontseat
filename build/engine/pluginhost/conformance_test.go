@@ -56,7 +56,7 @@ func pluginFixtures(t *testing.T) map[string]conformance.Fixture {
 			Reads:          []conformance.Observation{{Import: "read", Argument: "app/go.mod", Found: true}, {Import: "read", Argument: "app/go.sum", Found: false}, {Import: "glob", Argument: "**/go.mod\x00!**/testdata/**", Directory: "app", Found: true}},
 			Files:          []*pluginv1.File{{Path: "app/go.work", Content: []byte("go 1.27.3\n\nuse .\n\nreplace (\n\texample.com/dep => ./.frontseat/go/example.com/dep\n)\n")}},
 			Analyze:        &pluginv1.AnalyzeRequest{Roots: []string{"app"}, Context: &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT, Options: map[string]*typev1.OptionValue{"test-timeout": &typev1.OptionValue{Value: &typev1.OptionValue_StringValue{StringValue: "10m"}}, "test-shards": &typev1.OptionValue{Value: &typev1.OptionValue_IntValue{IntValue: 1}}, "tags": &typev1.OptionValue{Value: &typev1.OptionValue_StringListValue{StringListValue: &typev1.OptionValue_StringList{}}}, "version": &typev1.OptionValue{Value: &typev1.OptionValue_StringListValue{StringListValue: &typev1.OptionValue_StringList{}}}}}},
-			InvalidArrange: &pluginv1.ArrangeRequest{Root: "app", Context: goContext()}, ArrangeErrorCode: "UNPINNED_TOOL", ArrangeErrorPath: "app/go.mod",
+			InvalidArrange: &pluginv1.ArrangeRequest{Root: "app", Context: goContext(), Handed: []*pluginv1.Handoff{{Coordinate: &pluginv1.Coordinate{Ecosystem: "go", Name: "example.com/dep"}, Into: ".frontseat/go/example.com/dep"}}}, ArrangeErrorCode: "UNPINNED_TOOL", ArrangeErrorPath: "app/go.mod",
 			Report:   goReport,
 			Findings: goFindings,
 			Arrange:  &pluginv1.ArrangeRequest{Root: "app", Context: &pluginv1.Context{Profile: typev1.Profile_PROFILE_DEVELOPMENT, Options: goContext().Options, Tools: map[string]string{"go": "1.27.3"}}, Actions: []string{"compile"}, Handed: []*pluginv1.Handoff{{Coordinate: &pluginv1.Coordinate{Ecosystem: "go", Name: "example.com/dep"}, Into: ".frontseat/go/example.com/dep"}}},
@@ -120,6 +120,20 @@ func expectedGoEvaluations() []*pluginv1.Action {
 			Kind:    &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Result: &pluginv1.ResultSource{Source: &pluginv1.ResultSource_Stdout{Stdout: &pluginv1.StandardOutput{}}}}},
 		})
 	}
+	// And the graph of modules it is built with, which the go command
+	// says, given the whole repository as far as its Go files' imports,
+	// built alone where its repository has no go.work.
+	modules := `-f=M{{.Path}}{{"\x00"}}{{with .Version}}V{{.}}{{"\x00"}}{{end}}` +
+		`{{if .Main}}m{{"\x00"}}{{end}}` +
+		`{{with .Replace}}R{{.Path}}{{"\x00"}}{{with .Version}}r{{.}}{{"\x00"}}{{end}}{{end}}` +
+		`{{with .Dir}}D{{.}}{{"\x00"}}{{end}}`
+	evaluations = append(evaluations, &pluginv1.Action{
+		Name:    "evaluate/modules",
+		Command: &pluginv1.Command{Arguments: []string{"sh", "-c", "printf 'F%s\\0' \"$(go env GOFLAGS)\"; exec \"$@\"", "modules", "go", "list", "-m", "-e", modules, "all"}, Environment: map[string]string{"GOOS": "linux", "GOARCH": "amd64", "CGO_ENABLED": "0", "GOPROXY": "off", "GOSUMDB": "off", "GOWORK": "off", "MISE_GO_SET_GOBIN": "false"}},
+		Inputs:  []*pluginv1.Input{{Kind: &pluginv1.Input_Repository{Repository: &pluginv1.WholeRepository{Excerpted: []string{"**/*.go", "!app/**/*_test.go"}}}}},
+		Tools:   []string{"go"},
+		Kind:    &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Result: &pluginv1.ResultSource{Source: &pluginv1.ResultSource_Stdout{Stdout: &pluginv1.StandardOutput{}}}}},
+	})
 	return evaluations
 }
 
@@ -213,7 +227,7 @@ var goExcerpted = []string{"**/*.go", "!**/*_test.go"}
 func expectedGoPlan() []*pluginv1.Action {
 	action := func(name string, args []string) *pluginv1.Action {
 		return &pluginv1.Action{
-			Name: name, Command: &pluginv1.Command{Arguments: args, Environment: map[string]string{"CGO_ENABLED": "0", "GOPROXY": "off", "GOSUMDB": "off", "MISE_GO_SET_GOBIN": "false"}}, Inputs: append([]*pluginv1.Input{pluginhost.SetInput("sources")}, pluginhosttest.AllDependencies(".frontseat/go/{name}")), Tools: []string{"go"}, Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}},
+			Name: name, Command: &pluginv1.Command{Arguments: args, Environment: map[string]string{"CGO_ENABLED": "0", "GOPROXY": "off", "GOSUMDB": "off", "MISE_GO_SET_GOBIN": "false"}}, Inputs: append([]*pluginv1.Input{pluginhost.SetInput("sources")}, goDependency()), Tools: []string{"go"}, Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}},
 		}
 	}
 	// What the module is built with is listed where the module is
@@ -253,7 +267,7 @@ func expectedGoPlan() []*pluginv1.Action {
 		action.Name, action.Command.Arguments[3] = name, name
 		action.Command.Arguments[2] = workspaceAlike
 		delete(action.Command.Environment, "GOWORK")
-		action.Inputs = []*pluginv1.Input{pluginhosttest.OutputInput("~/built-with-workspace"), pluginhosttest.OutputInput(over.Name), pluginhost.SourceInput("go.mod"), pluginhosttest.AllDependencies(".frontseat/go/{name}")}
+		action.Inputs = []*pluginv1.Input{pluginhosttest.OutputInput("~/built-with-workspace"), pluginhosttest.OutputInput(over.Name), pluginhost.SourceInput("go.mod"), goDependency()}
 		return action
 	}
 	plainWorkspace, unoptimizedWorkspace := workspace(plain, "compile-workspace"), workspace(unoptimized, "compile-workspace-unoptimized")
@@ -300,7 +314,7 @@ func expectedGoPlan() []*pluginv1.Action {
 // What the Go plugin has a shell do, and asks the go command of each
 // package a module is built with, as its actions say them.
 const (
-	listing        = "set -e\nat=$HOME/built-with\nmkdir -p \"$at\"\n\"$@\" > \"$at/listed\" || [ $? -eq 1 ]\nsort -u -o \"$at/listed\" \"$at/listed\"\nsed -n 's/^P //p' \"$at/listed\" > \"$at/packages\"\nversion=$(go env GOVERSION)\nprintf 'module frontseat.invalid/built-with\\n\\ngo %s\\n\\n' \"${version#go}\" > \"$at/go.mod\"\nsed -n 's/^M /require /p' \"$at/listed\" >> \"$at/go.mod\"\nsed -n 's/^W //p' \"$at/listed\" > \"$HOME/built-with-workspace\"\nrm \"$at/listed\"\nif [ -f go.sum ]; then cp go.sum \"$at/go.sum\"; fi\n"
+	listing        = "set -e\nat=$HOME/built-with\nmkdir -p \"$at\"\n\"$@\" > \"$at/listed\" || [ $? -eq 1 ]\nsort -u -o \"$at/listed\" \"$at/listed\"\nsed -n 's/^P //p' \"$at/listed\" > \"$at/packages\"\nversion=$(go env GOVERSION)\nprintf 'module frontseat.invalid/built-with\\n\\ngo %s\\n\\n' \"${version#go}\" > \"$at/go.mod\"\nsed -n 's/^M /require /p' \"$at/listed\" >> \"$at/go.mod\"\nsed -n 's/^W //p' \"$at/listed\" > \"$HOME/built-with-workspace\"\nrm \"$at/listed\"\n: > \"$at/sums\"\nif [ -f go.sum ]; then cat go.sum >> \"$at/sums\"; fi\nwork=$(go env GOWORK)\nif [ -n \"$work\" ] && [ \"$work\" != off ]; then\n  if [ -f \"$work.sum\" ]; then cat \"$work.sum\" >> \"$at/sums\"; fi\n  go list -m -f '{{.Dir}}/go.sum' > \"$HOME/sums\"\n  while IFS= read -r sum; do if [ -f \"$sum\" ]; then cat \"$sum\" >> \"$at/sums\"; fi; done < \"$HOME/sums\"\n  rm \"$HOME/sums\"\nfi\nif [ -s \"$at/sums\" ]; then sort -u -o \"$at/go.sum\" \"$at/sums\"; fi\nrm \"$at/sums\"\n"
 	builtWithAsked = "-f={{if not .ForTest}}{{if not .Incomplete}}{{if .Standard}}{{if ne (printf \"%.7s\" .ImportPath) \"vendor/\"}}P {{.ImportPath}}{{end}}{{else}}{{with .Module}}{{if not .Main}}{{if not .Replace}}P {{$.ImportPath}}{{\"\\n\"}}M {{.Path}} {{.Version}}{{else}}W {{$.ImportPath}}{{end}}{{end}}{{end}}{{end}}{{end}}{{end}}"
 	// What compiles what the module is built with, in two parts: what
 	// is between them, in the one lint and the tests' compile are
@@ -532,4 +546,15 @@ func githubFixture() conformance.Fixture {
 	})
 	fixture.Arrange.Root, fixture.InvalidArrange.Root = "", ""
 	return fixture
+}
+
+// goDependency is what an action of the conformance module reads of the
+// module it requires by its coordinate alone, which nothing locks: the
+// workspace's, beneath it, where the go.work its Arrange writes replaces
+// it.
+func goDependency() *pluginv1.Input {
+	return &pluginv1.Input{Kind: &pluginv1.Input_Dependency{Dependency: &pluginv1.DependencyInput{
+		Selection: &pluginv1.DependencyInput_Coordinate{Coordinate: &pluginv1.Coordinate{Ecosystem: "go", Name: "example.com/dep"}},
+		Into:      ".frontseat/go/{name}",
+	}}}
 }

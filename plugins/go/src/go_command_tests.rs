@@ -259,7 +259,8 @@ fn plans_what_the_go_command_builds_and_gives_each_action_what_it_reads() {
         [
             "evaluate/linux-amd64",
             "evaluate/linux-arm64",
-            "evaluate/windows-amd64"
+            "evaluate/windows-amd64",
+            "evaluate/modules"
         ]
     );
     // What the module is built with is listed and compiled on either
@@ -1021,11 +1022,13 @@ fn on_a_worker(work: &Path) -> [(&'static str, &str); 3] {
 /// workspace has none.
 pub(super) fn lock(written: &Written, project: &Project, with: &[(&str, &str)]) {
     compiles(written, project, &["vet"], with);
-    std::fs::copy(
-        written.root.join("app/go.work.sum"),
-        written.repository.join("app/go.sum"),
-    )
-    .unwrap();
+    // Beside the go.work the go command was told.
+    let work = with
+        .iter()
+        .find(|(name, _)| *name == "GOWORK")
+        .map(|(_, work)| std::path::PathBuf::from(format!("{work}.sum")))
+        .unwrap_or_else(|| written.root.join("app/go.work.sum"));
+    std::fs::copy(work, written.repository.join("app/go.sum")).unwrap();
 }
 
 /// What a module is built with is what the go command builds it with
@@ -1599,7 +1602,7 @@ const LONE: &[(&str, &str)] = &[
 /// What is odd of a module fails nothing of what lists and compiles
 /// what it is built with, and is said by the module's own actions as
 /// it is without them: an import of nothing there is, a package that
-/// needs cgo or another system, a tool, a vendor directory. What a
+/// needs cgo or another system, a tool. What a
 /// module reaches through one its go.mod replaces with a directory is
 /// listed, and nothing of that directory. A module built with nothing
 /// lists nothing and compiles nothing; with the tag one of its files
@@ -1615,7 +1618,6 @@ fn what_is_odd_of_a_module_fails_nothing_of_what_is_listed_and_compiled_apart() 
             vec!["net/url", "strings", "testing"],
             vec!["example.com/local", "example.com/absent/x", "C"],
         ),
-        ("vendored", VENDORED, "", vec![], vec![]),
         ("lone", LONE, "", vec![], vec!["encoding/hex"]),
         ("tagged", LONE, "integration", vec!["encoding/hex"], vec![]),
     ] {
@@ -2567,4 +2569,36 @@ fn a_layer_keeps_the_standard_library_it_is_given_and_compiles_none_of_it() {
         given.keys().any(|entry| !trimmed.contains_key(entry)),
         "the go command, not told it trimmed the cache, removed nothing"
     );
+}
+
+/// A module that vendors is refused by name, and one whose workspace
+/// vendors beside its go.work: no action of it is given what it vendors.
+/// The control: the same module without its vendor directory is planned.
+#[test]
+fn a_module_that_vendors_is_refused_by_name() {
+    let plugin = TestPlugin::new(crate::served());
+    let context = plugin.context(Profile::Production);
+    let analyzed = |files: &[(&str, &str)]| {
+        let mut held = frontseat_plugin_test::Files::new();
+        for (path, content) in files {
+            held = held.with(path, *content);
+        }
+        plugin.analyze(
+            &frontseat_plugin_test::TestHost::new(held),
+            &context,
+            &["app"],
+        )
+    };
+    let error = analyzed(VENDORED).refused("vendor-not-served");
+    assert_eq!(error.path, "app/go.mod");
+    let mut beside: Vec<(&str, &str)> = VENDORED
+        .iter()
+        .copied()
+        .filter(|(path, _)| !path.starts_with("app/vendor/"))
+        .collect();
+    beside.push(("go.work", "go 1.24\n\nuse ./app\n"));
+    beside.push(("vendor/modules.txt", "# example.com/dep v1.0.0\n"));
+    analyzed(&beside).refused("vendor-not-served");
+    beside.pop();
+    assert_eq!(analyzed(&beside).answered().analyses[0].projects.len(), 1);
 }

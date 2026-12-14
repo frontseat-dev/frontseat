@@ -1,0 +1,434 @@
+//! The workspace a module's actions are built in, as the go command of a
+//! checkout finds it: the repository's own go.work above the module,
+//! within the repository, with its go.work.sum; or none, and the module
+//! is built alone (module mode), each module its go.mod replaces by a
+//! directory found where the directory is. Nothing above the repository
+//! is followed.
+//!
+//! What the go command builds the module with is the go command's to
+//! say: an evaluation asks it for the module graph (`go list -m all`),
+//! and the module's Plan reads that (`Listed`).
+
+use crate::manifest::{directives, unquoted, Locked, Module};
+use frontseat_plugin::prelude::*;
+use frontseat_plugin::repository::{join, literal, Evaluation, NOT_FIXTURES};
+
+/// The repository's go.work above a module, as a path from the
+/// repository's root, and what it replaces.
+pub(super) struct Workspace {
+    pub(super) work: String,
+    /// The modules its replace lines name.
+    pub(super) replaced: Vec<String>,
+}
+
+impl Workspace {
+    /// The go.work.sum beside it, where the go command keeps its sums.
+    pub(super) fn sum(&self) -> String {
+        format!("{}.sum", self.work)
+    }
+
+    /// The directory it is in, from the repository's root.
+    pub(super) fn directory(&self) -> &str {
+        self.work.rsplit_once('/').map_or("", |(up, _)| up)
+    }
+}
+
+/// The workspace of the module at `root`, where its repository has one.
+pub(super) fn of(repo: &Repository, root: &str) -> Result<Option<Workspace>, Error> {
+    let Some(work) = crate::graph::workspace_of(repo, root)? else {
+        return Ok(None);
+    };
+    let raw = repo.text(&work)?.unwrap_or_default();
+    let replaced = directives(&raw)
+        .into_iter()
+        .filter(|each| each.directive == "replace")
+        .filter_map(|each| each.fields.first().map(|name| unquoted(name)))
+        .collect();
+    Ok(Some(Workspace { work, replaced }))
+}
+
+/// Refuses a module that vendors, or whose workspace vendors: the go
+/// command builds it from its vendor directory, which no action of the
+/// module is given.
+pub(super) fn not_vendored(
+    repo: &Repository,
+    root: &str,
+    workspace: Option<&Workspace>,
+) -> Result<(), Error> {
+    let mut beside = vec![root.to_string()];
+    beside.extend(workspace.map(|w| w.directory().to_string()));
+    for directory in beside {
+        let vendored = join(&join(&directory, "vendor"), "modules.txt");
+        if repo.read(&vendored)?.is_some() {
+            return Err(Error::not_served(
+                "vendor",
+                format!("{vendored} vendors the modules it is built with, and a module that vendors is not built yet"),
+            )
+            .at(join(root, "go.mod"))
+            .help("Build without the vendor directory: the go command then builds from what the go.sum locks."));
+        }
+    }
+    Ok(())
+}
+
+/// What the go command may fetch for a module of a workspace: every line
+/// of the go.work.sum and of every go.sum of the repository, each module
+/// at each version once (`Locked`), but a module of the repository, which
+/// is never fetched. A superset of what the go command checks sums
+/// against there (the go.work.sum and each used module's go.sum), so
+/// that no go.work is read by hand for which modules it uses.
+pub(super) fn locked(
+    repo: &Repository,
+    module: &Module,
+    workspace: &Workspace,
+) -> Result<Locked, Error> {
+    let mut files = vec![workspace.sum()];
+    files.extend(repo.glob("", &["**/go.sum", NOT_FIXTURES])?);
+    let mut all = Locked::default();
+    for file in files {
+        if let Some(raw) = repo.text(&file)? {
+            all.merge(Locked::parse(&file, &raw)?);
+        }
+    }
+    let mut local = Vec::new();
+    for manifest in repo.glob("", &["**/go.mod", NOT_FIXTURES])? {
+        let raw = repo.text(&manifest)?.unwrap_or_default();
+        local.extend(
+            directives(&raw)
+                .into_iter()
+                .filter(|each| each.directive == "module")
+                .filter_map(|each| each.fields.first().map(|path| unquoted(path))),
+        );
+    }
+    all.entries
+        .retain(|entry| !local.contains(&entry.path) && !module.replaces(&entry.path));
+    Ok(all)
+}
+
+/// The name of the evaluation of a module's graph of modules.
+pub(super) const MODULES: &str = "evaluate/modules";
+
+/// What the evaluation asks of each module of the graph, a letter and a
+/// value each ended by a NUL: M its path, which begins it; V its
+/// version; m where it is a main module; R and r the path and version of
+/// what replaces it; D the directory the go command builds it from. F,
+/// before them, what the go command is told in GOFLAGS.
+const ASKED: &str = concat!(
+    r#"-f=M{{.Path}}{{"\x00"}}{{with .Version}}V{{.}}{{"\x00"}}{{end}}"#,
+    r#"{{if .Main}}m{{"\x00"}}{{end}}"#,
+    r#"{{with .Replace}}R{{.Path}}{{"\x00"}}{{with .Version}}r{{.}}{{"\x00"}}{{end}}{{end}}"#,
+    r#"{{with .Dir}}D{{.}}{{"\x00"}}{{end}}"#,
+);
+
+/// The evaluation of the graph of modules the module is built with, run
+/// where the module is, in its workspace or alone, given the whole
+/// repository as far as its Go files' imports and what each fetch left:
+/// the go command reads each go.mod of the graph, of the repository's
+/// modules where they are, and nothing of the network.
+pub(super) fn evaluate(
+    repo: &Repository,
+    root: &str,
+    workspace: Option<&Workspace>,
+    fetched: &[String],
+) -> Action {
+    let at = repo.root().trim_end_matches('/');
+    let work = workspace.map_or_else(|| "off".to_string(), |w| join(at, &w.work));
+    let arguments = [
+        "sh",
+        "-c",
+        "printf 'F%s\\0' \"$(go env GOFLAGS)\"; exec \"$@\"",
+        "modules",
+        "go",
+        "list",
+        "-m",
+        "-e",
+        ASKED,
+        "all",
+    ]
+    .map(str::to_string)
+    .to_vec();
+    let command = crate::listed::listing(arguments, "linux", "amd64").env("GOWORK", work);
+    Action::new(MODULES, command)
+        .tool("go")
+        .evaluate(ResultSource::stdout())
+        .inputs([Input::whole_repository_excerpted(crate::graph::excerpted(
+            root,
+        ))])
+        .inputs(fetched.iter().map(Input::output))
+}
+
+/// One module of the graph, as the go command says it.
+#[derive(Default, Debug, Clone, PartialEq, Eq)]
+pub(super) struct Of {
+    pub(super) path: String,
+    pub(super) version: String,
+    pub(super) main: bool,
+    pub(super) replace: Option<(String, String)>,
+    /// Where it is built from, from the repository's root, where that is
+    /// in the repository.
+    pub(super) dir: Option<String>,
+}
+
+impl Of {
+    /// Whether it is built from a directory of the repository: a main
+    /// module of the workspace, or one replaced by a directory.
+    pub(super) fn local(&self) -> bool {
+        self.dir.is_some()
+            && (self.main || self.replace.as_ref().is_some_and(|(_, v)| v.is_empty()))
+    }
+
+    /// The module and version whose archive is built, where one is: the
+    /// replacement's where it is replaced by a version.
+    pub(super) fn selected(&self) -> Option<(&str, &str)> {
+        match &self.replace {
+            Some((path, version)) if !version.is_empty() => Some((path, version)),
+            Some(_) => None,
+            None if self.version.is_empty() => None,
+            None => Some((&self.path, &self.version)),
+        }
+    }
+}
+
+/// What the evaluation said: the graph, and GOFLAGS.
+pub(super) struct Listed {
+    pub(super) modules: Vec<Of>,
+    pub(super) goflags: String,
+}
+
+/// Reads what the evaluation of the module at `root` printed, where it
+/// ran. What cannot be read says nothing of the graph, as what was not
+/// asked says nothing: the module is then handed what its go.mod says,
+/// and its own actions say what is wrong with it.
+pub(super) fn listed(
+    repo: &Repository,
+    root: &str,
+    manifest: &str,
+    evaluations: &[Evaluation],
+) -> Result<Option<Listed>, Error> {
+    Ok(read_listed(repo, root, manifest, evaluations)
+        .ok()
+        .flatten())
+}
+
+fn read_listed(
+    repo: &Repository,
+    root: &str,
+    manifest: &str,
+    evaluations: &[Evaluation],
+) -> Result<Option<Listed>, Error> {
+    let Some(evaluated) = crate::graph::left(evaluations, root, MODULES) else {
+        return Ok(None);
+    };
+    let at = repo.root().trim_end_matches('/');
+    let mut listed = Listed {
+        modules: Vec::new(),
+        goflags: String::new(),
+    };
+    for (what, value) in crate::listed::letters(manifest, MODULES, &evaluated.content)? {
+        if what == 'F' {
+            listed.goflags = value.to_string();
+            continue;
+        }
+        if what == 'M' {
+            listed.modules.push(Of {
+                path: value.to_string(),
+                ..Of::default()
+            });
+            continue;
+        }
+        let Some(of) = listed.modules.last_mut() else {
+            return Err(crate::listed::unread(
+                manifest,
+                MODULES,
+                "it says something of no module",
+            ));
+        };
+        match what {
+            'V' => of.version = value.to_string(),
+            'm' => of.main = true,
+            'R' => of.replace = Some((value.to_string(), String::new())),
+            'r' => {
+                if let Some((_, version)) = of.replace.as_mut() {
+                    *version = value.to_string();
+                }
+            }
+            'D' => {
+                of.dir = if value == at {
+                    Some(String::new())
+                } else {
+                    value
+                        .strip_prefix(at)
+                        .and_then(|rest| rest.strip_prefix('/'))
+                        .map(str::to_string)
+                };
+            }
+            _ => {
+                return Err(crate::listed::unread(
+                    manifest,
+                    MODULES,
+                    "it says what no evaluation asks",
+                ))
+            }
+        }
+    }
+    Ok(Some(listed))
+}
+
+/// Refuses GOFLAGS that change which go.mod, go.sum or vendor directory
+/// the go command reads: what the module is built with would then be
+/// other than what it is planned from.
+pub(super) fn plain_flags(manifest: &str, goflags: &str) -> Result<(), Error> {
+    for flag in goflags.split_whitespace() {
+        if flag.starts_with("-mod=") || flag.starts_with("-modfile=") {
+            return Err(Error::not_served(
+                "goflags",
+                format!("GOFLAGS holds {flag}, which changes what the go command builds the module from"),
+            )
+            .at(manifest)
+            .help("Leave -mod and -modfile out of GOFLAGS where the repository builds."));
+        }
+    }
+    Ok(())
+}
+
+/// The path from the module at `root` to a file of the repository, as an
+/// input names one above its project.
+pub(super) fn from_module(root: &str, file: &str) -> String {
+    let up = if root.is_empty() {
+        0
+    } else {
+        root.split('/').count()
+    };
+    format!("{}{}", "../".repeat(up), file)
+}
+
+/// Each file of the workspace the go command reads where the module is
+/// built in it, as inputs of an action of the module: the go.work, its
+/// go.work.sum, and each main module's go.mod and go.sum, by the
+/// directories the go command named; every go.mod and go.sum of the
+/// repository where it named none.
+pub(super) fn files(
+    repo: &Repository,
+    root: &str,
+    workspace: &Workspace,
+    listed: Option<&Listed>,
+) -> Result<Vec<Input>, Error> {
+    let mut files = vec![workspace.work.clone(), workspace.sum()];
+    match listed {
+        Some(listed) => {
+            for of in listed.modules.iter().filter(|of| of.main) {
+                if let Some(dir) = &of.dir {
+                    files.push(join(dir, "go.mod"));
+                    files.push(join(dir, "go.sum"));
+                }
+            }
+        }
+        None => files.extend(repo.glob("", &["**/go.mod", "**/go.sum", NOT_FIXTURES])?),
+    }
+    files.sort();
+    files.dedup();
+    let mut inputs = Vec::new();
+    for file in files {
+        // What the module's own set selects of itself it is given there.
+        let own = root.is_empty() || file.starts_with(&format!("{root}/"));
+        if !own && repo.read(&file)?.is_some() {
+            inputs.push(Input::source(literal(&from_module(root, &file))));
+        }
+    }
+    Ok(inputs)
+}
+
+/// What an action of the module reads of the fetches: in a workspace,
+/// all of each module the go command builds, and of every other only
+/// its go.mod and its info, which it reads to choose versions; built
+/// alone, or where the go command named nothing, all of each.
+pub(super) fn fetch_inputs(locked: &Locked, listed: Option<&Listed>) -> Vec<Input> {
+    let selected: Option<Vec<(&str, &str)>> =
+        listed.map(|listed| listed.modules.iter().filter_map(Of::selected).collect());
+    let mut inputs = Vec::new();
+    for entry in &locked.entries {
+        let whole = selected.as_ref().is_none_or(|selected| {
+            selected.contains(&(entry.path.as_str(), entry.version.as_str()))
+        });
+        if whole {
+            inputs.push(Input::output(crate::actions::fetched(entry)));
+        } else {
+            inputs.extend(
+                crate::actions::metadata(entry)
+                    .into_iter()
+                    .map(Input::output),
+            );
+        }
+    }
+    inputs
+}
+
+/// A go.work rewritten for a directory `up` above or below where it is,
+/// each relative directory it names led from there: what the go command
+/// reads of it is the same.
+pub(super) fn rebased(raw: &str, up: &str) -> String {
+    let lead = |path: &str| -> Option<String> {
+        let relative =
+            path == "." || path == ".." || path.starts_with("./") || path.starts_with("../");
+        if !relative {
+            return None;
+        }
+        let rest = path.strip_prefix("./").unwrap_or(path);
+        Some(match (up, rest) {
+            (".", ".") => ".".to_string(),
+            (".", rest) if rest == ".." || rest.starts_with("../") => rest.to_string(),
+            (".", rest) => format!("./{rest}"),
+            (up, ".") => up.to_string(),
+            (up, rest) => format!("{up}/{rest}"),
+        })
+    };
+    let mut changed: Vec<(i32, String, String)> = Vec::new();
+    for each in directives(raw) {
+        let token = match each.directive.as_str() {
+            "use" => each.fields.first(),
+            "replace" => each
+                .fields
+                .iter()
+                .position(|field| *field == "=>")
+                .and_then(|arrow| each.fields.get(arrow + 1)),
+            _ => None,
+        };
+        let Some(token) = token else { continue };
+        let quoted = token.starts_with('"') || token.starts_with('`');
+        if let Some(led) = lead(&unquoted(token)) {
+            let led = if quoted { format!("\"{led}\"") } else { led };
+            changed.push((each.line, token.to_string(), led));
+        }
+    }
+    let mut out = String::new();
+    for (index, line) in raw.lines().enumerate() {
+        let number = i32::try_from(index + 1).unwrap_or(i32::MAX);
+        let mut line = line.to_string();
+        if let Some((_, from, to)) = changed.iter().find(|(at, _, _)| *at == number) {
+            // The last of it, which follows the directive and the arrow.
+            if let Some(i) = line.rfind(from.as_str()) {
+                line.replace_range(i..i + from.len(), to);
+            }
+        }
+        out.push_str(&line);
+        out.push('\n');
+    }
+    out
+}
+
+/// The way up from the module at `root` to the directory `to` above it.
+pub(super) fn up_to(root: &str, to: &str) -> String {
+    let depth = |p: &str| {
+        if p.is_empty() {
+            0
+        } else {
+            p.split('/').count()
+        }
+    };
+    let n = depth(root) - depth(to);
+    if n == 0 {
+        ".".to_string()
+    } else {
+        vec![".."; n].join("/")
+    }
+}
