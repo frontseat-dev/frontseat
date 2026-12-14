@@ -47,28 +47,84 @@ pub(super) fn of(repo: &Repository, root: &str) -> Result<Option<Workspace>, Err
     Ok(Some(Workspace { work, replaced }))
 }
 
-/// Refuses a module that vendors, or whose workspace vendors: the go
-/// command builds it from its vendor directory, which no action of the
-/// module is given.
-pub(super) fn not_vendored(
+/// The vendor directory the go command builds the module from by
+/// default, from the repository's root, where it does: the one beside
+/// the go.work in a workspace, the module's own built alone, where that
+/// directory is there, the go.work or go.mod says go 1.14 or later, and
+/// its modules.txt is for a workspace exactly where the module is built
+/// in one (`go work vendor`, `go mod vendor`). Ported from Go 1.27.3,
+/// `src/cmd/go/internal/modload/init.go`, `setDefaultBuildMod` and
+/// `modulesTextIsForWorkspace`, and held to the go command by
+/// `go_command_tests::which_vendor_directory_the_go_command_builds_from`.
+/// The go command then reads what the module is built with of other
+/// modules from there, and fetches nothing; a module of the workspace it
+/// still reads where it is.
+pub(super) fn vendored(
     repo: &Repository,
     root: &str,
+    module: &Module,
     workspace: Option<&Workspace>,
-) -> Result<(), Error> {
-    let mut beside = vec![root.to_string()];
-    beside.extend(workspace.map(|w| w.directory().to_string()));
-    for directory in beside {
-        let vendored = join(&join(&directory, "vendor"), "modules.txt");
-        if repo.read(&vendored)?.is_some() {
-            return Err(Error::not_served(
-                "vendor",
-                format!("{vendored} vendors the modules it is built with, and a module that vendors is not built yet"),
-            )
-            .at(join(root, "go.mod"))
-            .help("Build without the vendor directory: the go command then builds from what the go.sum locks."));
+) -> Result<Option<String>, Error> {
+    let (directory, go) = match workspace {
+        Some(workspace) => {
+            let raw = repo.text(&workspace.work)?.unwrap_or_default();
+            let go = directives(&raw)
+                .into_iter()
+                .find(|each| each.directive == "go")
+                .and_then(|each| each.fields.first().map(|v| v.to_string()))
+                .unwrap_or_default();
+            (workspace.directory().to_string(), go)
         }
+        None => (root.to_string(), module.go.clone()),
+    };
+    let vendor = join(&directory, "vendor");
+    if repo.glob(&vendor, &["**"])?.is_empty() {
+        return Ok(None);
     }
-    Ok(())
+    let numbers: Vec<u32> = go
+        .split('.')
+        .take(2)
+        .map(|n| {
+            n.chars()
+                .take_while(char::is_ascii_digit)
+                .collect::<String>()
+                .parse()
+                .unwrap_or(0)
+        })
+        .collect();
+    if go.is_empty() || numbers.as_slice() < [1, 14].as_slice() {
+        return Ok(None);
+    }
+    // Whether its modules.txt was written for a workspace: its first
+    // line's annotations say so.
+    let listed = repo
+        .text(&join(&vendor, "modules.txt"))?
+        .unwrap_or_default();
+    let for_workspace = listed
+        .lines()
+        .next()
+        .and_then(|line| line.strip_prefix("## "))
+        .is_some_and(|annotations| {
+            annotations
+                .split(';')
+                .any(|each| each.trim() == "workspace")
+        });
+    Ok((for_workspace == workspace.is_some()).then_some(vendor))
+}
+
+/// What an action of a module that is built from a vendor directory
+/// reads of it, all of it, as an input of the module or one above it.
+pub(super) fn vendor_inputs(root: &str, vendor: &str) -> Vec<Input> {
+    let within = if root.is_empty() {
+        Some(vendor)
+    } else {
+        vendor.strip_prefix(&format!("{root}/"))
+    };
+    let path = match within {
+        Some(own) => literal(own),
+        None => literal(&from_module(root, vendor)),
+    };
+    vec![Input::source(join(&path, "**"))]
 }
 
 /// What the go command may fetch for a module of a workspace: every line
@@ -120,11 +176,12 @@ pub(super) fn evaluate(
     repo: &Repository,
     root: &str,
     workspace: Option<&Workspace>,
+    vendored: bool,
     fetched: &[String],
 ) -> Action {
     let at = repo.root().trim_end_matches('/');
     let work = workspace.map_or_else(|| "off".to_string(), |w| join(at, &w.work));
-    let arguments = [
+    let mut arguments = [
         "sh",
         "-c",
         "printf 'F%s\\0' \"$(go env GOFLAGS)\"; exec \"$@\"",
@@ -134,10 +191,15 @@ pub(super) fn evaluate(
         "-m",
         "-e",
         ASKED,
-        "all",
     ]
     .map(str::to_string)
     .to_vec();
+    // Built from a vendor directory, the go command says no graph (it
+    // has none to say), and the main modules are what is built of the
+    // repository: what it builds with of other modules is vendored.
+    if !vendored {
+        arguments.push("all".to_string());
+    }
     let command = crate::listed::listing(arguments, "linux", "amd64").env("GOWORK", work);
     Action::new(MODULES, command)
         .tool("go")
