@@ -105,7 +105,8 @@ the change that fixes it.
   are given, in the directory a link given as theirs leads to; the
   stack, by its container, when that was made and last started, and its
   image, so that a stack made anew or started again runs every spec, and
-  the confiner installed for its workers; what go test is told; every
+  whose runner and confiner the gate holds to this checkout's by their
+  content (`box.Runs`); what go test is told; every
   value of the environment the specs are given, which is only what the
   gate allows of its own (`allowed`: what finds and runs their tools,
   whose they are, where they keep things, the container runtime and its
@@ -650,9 +651,10 @@ the change that fixes it.
   for now, are the workers this repository's own CI runs its actions on
   (`.github/workflows/frontseat.yml`, on tenant zero): there an action
   is confined by the grid's own runner, in namespaces of its own, and
-  by Landlock within, and not by an OpenShell sandbox; its tests with
-  services are not served. The owner's exception, until the grid there
-  gives each action a sandbox.
+  by Landlock within, and not by an OpenShell sandbox: `build-runner`
+  starts the confiner around every command on frontseat's listener, as
+  the stack's runner does; its tests with services are not served. The
+  owner's exception, until the grid there gives each action a sandbox.
 - **An action is confined twice**: by the runner sandbox it runs in, one
   of a pool `frontseat-runner pool` keeps, one OpenShell sandbox for each
   slot of the worker, running one action at a time, holding that slot's
@@ -672,10 +674,17 @@ the change that fixes it.
   the slot, and is not run where the kernel has no Landlock. It reads the rest of the system,
   the slot too. What runs in each runner sandbox is Frontseat's runner
   (`frontseat-runner serve`), in bb_runner's place, over Buildbarn's
-  runner protocol: it runs a command only where it begins with a
-  confiner installed beside it and is held to the action's own input
-  root, reached through no link, and tells it where it runs itself,
-  refusing any other command, as any client of the grid may send; and,
+  runner protocol: it starts the confiner it was built with, held open
+  from its start (`--confiner`, else `/bb/frontseat-confine`, a file no
+  one but its owner, who is not the runner's user, may write, nor any
+  directory above it), around every command a client of the grid sends,
+  which names none: no command is run otherwise. The confiner is
+  started with no environment of its own, told the action's own input
+  root, reached through no link, where the command runs, and what the
+  request gives, as data; what the daemon tells it is in the action's
+  root (`confine.ActionFile`), read strictly, the daemon's alone to
+  write, and an action whose root says nothing, another client's, is
+  confined all the same; and,
   a subreaper, it kills everything an action started, after it and
   before the next, until nothing of it is alive, whatever became of the
   action's confiner, and ends itself, its sandbox with it, where that
@@ -689,13 +698,29 @@ the change that fixes it.
   action stopped. An action that fetches is sent to the slots whose
   policy lets them reach the hosts named (`network=egress`); every other
   reaches nothing. `frontseat-confine`, built of `common/confine`
-  alone so that its form is what it does, sets the action up, confines
-  it and runs it. Held by: `TestTheConfinerIsConfineAlone`,
+  alone, so that what it does is what the measured record says
+  (`common/runner/given`), sets the action up, confines it and runs it.
+  What a runner gives an action is in its key by one platform property,
+  `given`, the digest of that record with the version of Landlock the
+  runner's kernel confines by, which the runner advertises (`frontseat-runner
+  given`) and a daemon says of every action: the settings' `platform`
+  says it of a grid, else the record the daemon was built with, and a
+  grid with no worker of it is refused by the property's name. Held by:
+  `TestTheConfinerIsConfineAlone`,
   `TestAnActionWritesItsOwnRootAndNothingAboveIt`,
   `TestNothingAnActionStartedOutlivesIt`,
   `TestAnActionReachesNoSocketAboveItsRoot`,
-  `TestAnActionIsNotRunUnconfined`, `TestOnlyAConfinedCommandIsRun`,
-  `TestTheRunnerRunsAConfinedActionAndRefusesAnother`,
+  `TestAnActionIsNotRunUnconfined`,
+  `TestTheRunnersOwnConfinerIsStartedAroundEveryCommand`,
+  `TestACommandThatNamesAConfinerIsConfinedAsAnyOther`,
+  `TestTheConfinerIsStartedWithNothingOfTheRequestsEnvironment`,
+  `TestAConfinerItsRunnerDidNotHoldIsNotRun`,
+  `TestAnActionFileThatCannotBeReadAsOneIsNotRun`,
+  `TestAPluginsInputAtTheActionFileIsRefused`,
+  `TestNoActionsKeyNamesItsConfiner`, `TestAnActionsKeyHoldsWhatItIsGiven`,
+  `TestAGridWithNoWorkerOfWhatTheActionIsGivenIsRefusedByName`,
+  `TestWhatAnActionIsGivenIsWhatTheRecordSays`,
+  `TestAGateMakesNothingForAStackWhoseRunnerIsNotThisCheckouts`,
   `TestNothingAnActionStartedOutlivesItsRun`,
   `TestAProcessFoundAliveKeepsTheRunnerEndingThoughItDiesAsItIsKilled`,
   `TestWhereAnActionRunsIsWhatTheRunnerChecked`,
@@ -710,9 +735,17 @@ the change that fixes it.
   its slot's runner (one stopped is continued, one killed is made anew,
   each within a round of the pool, though one that stops it again and
   again stalls its slot), and actions that run one after another in a
-  slot share its loopback. The runner runs any form of the confiner
-  installed beside it, and every checkout that tested against the stack
-  installed its own. The confiner stays dumpable, since OpenShell reads
+  slot share its loopback. A grid's runner adds the confiner, so an
+  operator who advertises `given` where no runner adds it runs actions
+  unconfined: frontseat cannot see a worker's runner. A change to the
+  confiner that the record's probe does not see changes no key, and is
+  answered from what the grid kept. The record's sections of a fetch
+  and of a slot are measured only against a stack of the checkout, and
+  until they are the record is not whole
+  (`TestTheRecordOfWhatAnActionIsGivenIsWhole` fails there). A daemon
+  told no `given` says the record as it was measured, of one version
+  of Landlock: a grid whose kernel confines by another is refused by
+  name until its settings say the grid's. The confiner stays dumpable, since OpenShell reads
   a connection's ancestors through /proc and refuses what it cannot
   read: what an action could do to its confiner's other threads through
   /proc is held by the kernel's ptrace rules alone.
@@ -721,7 +754,7 @@ the change that fixes it.
   on every slot of every worker, recorded: it is sent on the grid's
   platform with `observe=v1`, which only the runners that run there and
   record serve, so its key says it, and the confiner refuses to run it
-  anywhere else (`confine.Spec.Root`). So a tool that writes where it
+  anywhere else (`confine.Action.Root`). So a tool that writes where it
   ran into what it makes writes the same bytes wherever it ran. Every
   plugin is told the root from Analyze on (`Context.root`). A fetch and
   a program reach the network and run where no root is fixed,
@@ -974,10 +1007,11 @@ the change that fixes it.
 - A program built from source is a dependency no go.mod says: a file
   that has go build, run or install one says what of whose
   (`fromSource`, `specs/architecture/builds_test.go`), and test support
-  never does it. The box image and this checkout's `frontseat-confine`
-  are built by the gate before the tests that need the stack, and the
-  stack's image on that box (`FRONTSEAT_TEST_BOX`,
-  `FRONTSEAT_TEST_CONFINER`, `FRONTSEAT_TEST_LOCAL_IMAGE`).
+  never does it. The box image is built by the gate before the tests
+  that need the stack, and the stack's image on that box
+  (`FRONTSEAT_TEST_BOX`, `FRONTSEAT_TEST_LOCAL_IMAGE`); the stack's
+  runner and confiner are held to this checkout's by content first
+  (`box.Runs`).
 - Components depend on each other without a cycle, tests included; nothing
   depends on `specs`. Held by: the self-build's catalog check, and
   `TestThisRepositorysComponentsDependOnEachOtherWithoutACycle`.

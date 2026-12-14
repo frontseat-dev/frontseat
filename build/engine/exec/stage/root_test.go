@@ -39,8 +39,8 @@ func heldAt(t *testing.T, action plan.Action, root string) (string, map[string]s
 	if err != nil {
 		return "", nil, "", err
 	}
-	var told confine.Spec
-	if err := json.Unmarshal([]byte(got.Arguments[1]), &told); err != nil {
+	var told confine.Action
+	if err := json.Unmarshal(got.Told, &told); err != nil {
 		t.Fatal(err)
 	}
 	return reapitest.Key(t, got), got.Platform, told.Root, nil

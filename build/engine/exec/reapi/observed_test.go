@@ -22,7 +22,7 @@ import (
 	"github.com/frontseat-dev/frontseat/build/engine/exec/reapi"
 	"github.com/frontseat-dev/frontseat/build/engine/exec/reapi/reapitest"
 	"github.com/frontseat-dev/frontseat/build/engine/exec/reapi/recordapi/buildbarn/inputrootaccess"
-	"github.com/frontseat-dev/frontseat/common/confine"
+	"github.com/frontseat-dev/frontseat/common/runner/given"
 )
 
 // compiling is an observed action given two files, of which it reads
@@ -435,21 +435,20 @@ func ranAs(looked ...string) *inputrootaccess.Record {
 // neither, found where the command runs a program its PATH finds or one
 // of the system's, which the root does not hold.
 func TestAnObservationOfNoProgramOrDirectoryIsNotBelieved(t *testing.T) {
-	confined := func(program string) []string { return confine.Arguments("{}", "..", []string{program, "--out", "bin"}) }
+	confined := func(program string) []string { return []string{program, "--out", "bin"} }
 	for name, c := range map[string]struct {
 		arguments []string
 		record    *inputrootaccess.Record
 		found     bool
 	}{
-		"the control: it looked up both":              {confined("tools/compile"), ranAs("app", "app/tools", "app/tools/compile"), true},
-		"the control: both, named from the root":      {confined(exec.HeldRoot + "/app/tools/compile"), ranAs("app", "app/tools", "app/tools/compile"), true},
-		"the control: a program its PATH finds":       {confined("compile"), ranAs("app"), true},
-		"the control: a program of the system's":      {[]string{"/bin/compile"}, ranAs("app"), true},
-		"no directory it ran in":                      {confined("tools/compile"), ranAs("app/tools", "app/tools/compile"), false},
-		"no program it ran":                           {confined("tools/compile"), ranAs("app", "app/tools"), false},
-		"no program it ran, named from the root":      {confined(exec.HeldRoot + "/app/tools/compile"), ranAs("app", "app/tools"), false},
-		"no directory, for a program its PATH finds":  {confined("compile"), ranAs(), false},
-		"no program it ran, named outside a confiner": {[]string{"tools/compile"}, ranAs("app", "app/tools"), false},
+		"the control: it looked up both":             {confined("tools/compile"), ranAs("app", "app/tools", "app/tools/compile"), true},
+		"the control: both, named from the root":     {confined(exec.HeldRoot + "/app/tools/compile"), ranAs("app", "app/tools", "app/tools/compile"), true},
+		"the control: a program its PATH finds":      {confined("compile"), ranAs("app"), true},
+		"the control: a program of the system's":     {[]string{"/bin/compile"}, ranAs("app"), true},
+		"no directory it ran in":                     {confined("tools/compile"), ranAs("app/tools", "app/tools/compile"), false},
+		"no program it ran":                          {confined("tools/compile"), ranAs("app", "app/tools"), false},
+		"no program it ran, named from the root":     {confined(exec.HeldRoot + "/app/tools/compile"), ranAs("app", "app/tools"), false},
+		"no directory, for a program its PATH finds": {confined("compile"), ranAs(), false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			grid := &reapitest.Keeping{}
@@ -939,5 +938,27 @@ func TestAnObservedActionWhoseOwnRecordWasLetGoOfIsAnsweredFromAnInstanceItReads
 	}
 	if got, ran := answered(true, "frontseat/b"); ran != 0 || got.Kept == nil || got.Kept.Instance != "frontseat/p" {
 		t.Errorf("a daemon of frontseat/p whose own record is held: ran %d times, kept %v; want it answered from frontseat/p", ran, got.Kept)
+	}
+}
+
+// An action that says what its runner gives it (given), which the grid
+// has no worker for, is refused by that property's name, and never by
+// its value. The control is an action that says nothing of it, whose
+// refusal is the grid's as it was.
+func TestAGridWithNoWorkerOfWhatTheActionIsGivenIsRefusedByName(t *testing.T) {
+	grid := &reapitest.Keeping{Unworked: true}
+	daemon := served(t, grid)("frontseat/b")
+	action := compiling(t, map[string]string{"read.txt": "read"})
+	action.Observed = false
+	value := strings.Repeat("c", 64)
+	action.Platform = map[string]string{given.Property: value}
+	_, err := daemon.Execute(t.Context(), action)
+	if !errors.Is(err, exec.ErrNoWorkers) || !strings.Contains(err.Error(), "platform property "+given.Property) || strings.Contains(err.Error(), value) {
+		t.Errorf("an action given what no worker gives: %v, want it refused by the property's name and not its value", err)
+	}
+	action.Platform = nil
+	_, err = daemon.Execute(t.Context(), action)
+	if !errors.Is(err, exec.ErrNoWorkers) || strings.Contains(err.Error(), "platform property "+given.Property) {
+		t.Errorf("the control: an action that says nothing of what it is given: %v, want the grid's refusal as it was", err)
 	}
 }

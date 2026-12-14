@@ -2,15 +2,19 @@ package runner
 
 import (
 	"context"
+	"encoding/json"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
 	connect "connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
 
+	"github.com/frontseat-dev/frontseat/common/confine"
+	"github.com/frontseat-dev/frontseat/common/runner/given"
 	runnerv1 "github.com/frontseat-dev/frontseat/common/runner/runnerapi/frontseat/runner/v1alpha1"
 	"github.com/frontseat-dev/frontseat/common/runner/testservice"
 	"github.com/frontseat-dev/frontseat/sandbox"
@@ -22,7 +26,7 @@ import (
 )
 
 func TestAPreparedProgramCannotSetItsConfinerEnvironment(t *testing.T) {
-	r := &runner{image: busybox}
+	r := &runner{image: busybox, given: given.Value()}
 	control := apiDescription(t)
 	if err := r.checkDescription(control); err != nil {
 		t.Fatal(err)
@@ -78,7 +82,28 @@ func preparedHome(t *testing.T, root *os.Root, p *runnerv1.RunnerService) string
 	if err := root.WriteFile(filepath.Join(input, ".frontseat/home/config"), []byte("prepared"), 0644); err != nil {
 		t.Fatal(err)
 	}
+	tellIn(t, root, input, &confine.Action{Home: ".frontseat/home", Temporary: ".frontseat/tmp"})
 	return input
+}
+
+// tellIn writes what a prepared root at input tells its confiner, as
+// JSON, unchecked; nil, it removes it.
+func tellIn(t *testing.T, root *os.Root, input string, action *confine.Action) {
+	t.Helper()
+	at := filepath.Join(input, confine.ActionFile)
+	if action == nil {
+		if err := root.Remove(at); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	told, err := json.Marshal(action)
+	if err == nil {
+		err = root.WriteFile(at, told, 0644)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestPreparedHomeFilesBecomeReadOnlyFileBinds(t *testing.T) {
@@ -164,6 +189,41 @@ func TestPreparedHomeFileBindsWorkInTheRealRuntime(t *testing.T) {
 		answer, err := client.ExecSandbox(ctx, &sandboxv1.ExecSandboxRequest{SandboxId: made.Sandbox.Id, Arguments: c.args})
 		if err != nil || answer.ExitCode == 0 && c.code != 0 || answer.ExitCode != 0 && c.code == 0 || c.output != "" && string(answer.Output) != c.output {
 			t.Fatalf("file-bind command %v: %v %v", c.args, answer, err)
+		}
+	}
+}
+
+// A service's program is told what it is told by its prepared root, as
+// any action is (confine.ActionFile), and started by the confiner its
+// sandbox holds, told it is a program; its readiness commands are run
+// the same way, but as no program. A root that says nothing of it, a
+// home or a temporary directory that overlaps the other or the file
+// itself, and a program held to a root are refused. The control is the
+// root a daemon prepares, which is read.
+func TestAServiceProgramIsToldByItsRootAndRunByTheRunnersConfiner(t *testing.T) {
+	p := apiDescription(t).Services[0]
+	p.Program.Directory = "repo/app"
+	if got, want := programArguments(p.Program), []string{confine.Confiner, "at", "/runtime/root/repo/app", "run", "/runtime/root", "../..", confine.Program, "--", "./binary"}; !slices.Equal(got, want) {
+		t.Errorf("a program is started by %q, want %q", got, want)
+	}
+	if got, want := programReadiness(p.Program, []string{"wget", "-q", "localhost"}), []string{confine.Confiner, "at", "/runtime/root/repo/app", "run", "/runtime/root", "../..", "--", "wget", "-q", "localhost"}; !slices.Equal(got, want) {
+		t.Errorf("a program's readiness is run by %q, want %q", got, want)
+	}
+	root := openRoot(t, t.TempDir())
+	input := preparedHome(t, root, p)
+	if layout, err := programLayout(root, input); err != nil || layout.Home != ".frontseat/home" {
+		t.Fatalf("the control: the root a daemon prepares is read as %+v, %v", layout, err)
+	}
+	for way, action := range map[string]*confine.Action{
+		"no file":                    nil,
+		"a home that is the file's":  {Home: ".frontseat", Temporary: ".frontseat/tmp"},
+		"overlapping directories":    {Home: ".frontseat/home", Temporary: ".frontseat/home/tmp"},
+		"a temporary directory at .": {Home: ".frontseat/home", Temporary: "."},
+		"held to a root":             {Home: ".frontseat/home", Temporary: ".frontseat/tmp", Root: "/slot/build/action/root"},
+	} {
+		tellIn(t, root, input, action)
+		if _, err := programLayout(root, input); err == nil {
+			t.Errorf("a program's root with %s was read", way)
 		}
 	}
 }

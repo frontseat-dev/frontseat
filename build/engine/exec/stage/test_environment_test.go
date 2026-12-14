@@ -14,7 +14,7 @@ func TestRuntimeEnvironmentUsesTheConfinedExactValuePath(t *testing.T) {
 	p := installed()
 	action := plan.Action{Environment: map[string]string{"FIXTURE": "literal value"}, Declared: &pluginv1.Action{Kind: &pluginv1.Action_Test{Test: &pluginv1.Test{}}, Command: &pluginv1.Command{Arguments: []string{"true"}}}}
 	staged, err := Of(t.Context(), snapshot, nil, action, p, nil, nil)
-	if err != nil || len(staged.Environment) != 0 || !strings.Contains(strings.Join(staged.Arguments, " "), "literal value") {
+	if err != nil || len(staged.Environment) != 0 || !strings.Contains(string(staged.Told), "literal value") {
 		t.Fatalf("runtime environment escaped confinement or was lost: %+v, %v", staged, err)
 	}
 	action.Declared.Command.Environment = map[string]string{"FIXTURE": "adapter"}

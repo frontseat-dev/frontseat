@@ -330,7 +330,7 @@ func (a *attempt) specs() ([]*sandboxv1.SandboxSpec, error) {
 			UserId: userID(s.GetService().GetUser()), Writable: s.GetService().GetWritable()}
 		if s.Program != nil {
 			spec.Image = a.r.image
-			spec.Arguments = programArguments(s.Program, s.Program.Arguments)
+			spec.Arguments = programArguments(s.Program)
 			program, err := a.programVolumes(root, s)
 			if err != nil {
 				return nil, err
@@ -356,23 +356,31 @@ func (a *attempt) specs() ([]*sandboxv1.SandboxSpec, error) {
 	return specs, nil
 }
 
-func programArguments(p *runnerv1.RunnerProgram, args []string) []string {
-	return append([]string{confine.Confiner, "at", path.Join("/runtime/root", p.Directory)}, args[1:]...)
+// programRoot is where a program's sandbox holds its prepared root.
+const programRoot = "/runtime/root"
+
+// programArguments is how a service's program is started in its
+// sandbox: by the confiner the sandbox holds, in the directory it was
+// prepared to run in, told its prepared root, which says what it is
+// told (confine.ActionFile), told it is a service's program
+// (confine.Program), and then its command, as the daemon prepared it.
+func programArguments(p *runnerv1.RunnerProgram) []string {
+	return programCommand(p, []string{confine.Program}, p.Arguments)
 }
 
-func programReadiness(p *runnerv1.RunnerProgram, command []string) ([]string, error) {
-	spec, err := confine.ProgramLayout(p.Arguments)
-	if err != nil {
-		return nil, err
-	}
-	// Readiness runs in the same prepared environment; ordinary image tools
-	// may probe it without becoming the long-running service program.
-	spec.Program = false
-	encoded, err := confine.Encode(spec)
-	if err != nil {
-		return nil, err
-	}
-	return programArguments(p, confine.Arguments(encoded, p.Arguments[2], command)), nil
+// programReadiness is how a readiness command of a service's program is
+// run: as the program is, in its prepared environment, but no program
+// itself, so that the image's own tools may probe it.
+func programReadiness(p *runnerv1.RunnerProgram, command []string) []string {
+	return programCommand(p, nil, command)
+}
+
+// programCommand is a command run as a service's program is, the
+// confiner told the options given.
+func programCommand(p *runnerv1.RunnerProgram, options, command []string) []string {
+	up, _ := filepath.Rel("/"+p.Directory, "/")
+	out := append([]string{confine.Confiner, "at", path.Join(programRoot, p.Directory), "run", programRoot, filepath.ToSlash(up)}, options...)
+	return append(append(out, "--"), command...)
 }
 
 // userID is the user a service says it runs as, by number, as a sandbox

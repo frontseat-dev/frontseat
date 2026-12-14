@@ -4,17 +4,20 @@
 package testgrid
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"strconv"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
-	"github.com/frontseat-dev/frontseat/common/confine"
+	"github.com/frontseat-dev/frontseat/common/runner/given"
 	"github.com/frontseat-dev/frontseat/core/ports"
 	"github.com/frontseat-dev/frontseat/stack/local"
-	"github.com/frontseat-dev/frontseat/stack/testsupport/testbox"
 	"github.com/frontseat-dev/frontseat/testsupport/testrequired"
 )
 
@@ -26,14 +29,9 @@ const Variable = "FRONTSEAT_TEST_GRID"
 // Address returns the grid's address, and skips the test where no grid
 // answers there, or fails it where the gate runs against the stack
 // (testrequired.Missing). It is where the local stack serves the Remote
-// Execution API, or FRONTSEAT_TEST_GRID where that is set. Where it is
-// the local stack's, the workers are first given this checkout's
-// confiner, frontseat-confine (Confiner): a build daemon this checkout
-// builds starts every action by it, and a grid that another checkout's
-// stack runs has only what that checkout installed. A grid
-// FRONTSEAT_TEST_GRID names is given nothing: it must hold this
-// checkout's form already, or its actions are not started (reapi says
-// so).
+// Execution API, or FRONTSEAT_TEST_GRID where that is set. The gate
+// holds the local stack's runner and confiner to this checkout's
+// (box.Runs) before the tests run.
 func Address(t testing.TB) string {
 	t.Helper()
 	testrequired.Stack(t)
@@ -47,47 +45,7 @@ func Address(t testing.TB) string {
 		testrequired.Missing(t, "no grid answers at %s; start it with: mise start", address)
 	}
 	conn.Close()
-	if given == "" {
-		Confiner(t)
-	}
 	return address
-}
-
-// ConfinerVariable names where the gate installed this checkout's
-// confiner, frontseat-confine, for the local stack's workers, before the
-// tests it runs: the path they run it by.
-const ConfinerVariable = "FRONTSEAT_TEST_CONFINER"
-
-// Confiner returns the path the local stack's workers run this
-// checkout's confiner by. The gate installs it before the tests run
-// (box.InstallConfiner, beside the forms there, and a confiner of its
-// form already there, of whatever build, is left as it is), never a
-// test: it is built from the source of the server, and a test of the
-// server that built it would depend on itself unseen. A test the gate did not
-// run fails, saying how it is run.
-func Confiner(t testing.TB) string {
-	t.Helper()
-	testbox.Runtime(t)
-	at := os.Getenv(ConfinerVariable)
-	if at == "" {
-		t.Fatalf("%s names no confiner: the gate installs this checkout's frontseat-confine before the tests it runs (`mise run go:test -- ...`)", ConfinerVariable)
-	}
-	return at
-}
-
-// Confined is what a command another tool sends the grid begins with, as
-// frontseat's build daemon begins each action's: this checkout's confiner, its
-// spec and the way up to the action's root, its input root, where an
-// action of Bazel's runs (confine.Arguments). The grid's runner runs no
-// other command.
-func Confined(t testing.TB) []string {
-	t.Helper()
-	confiner := Confiner(t)
-	spec, err := confine.Encode(confine.Spec{Home: ".frontseat/home", Temporary: ".frontseat/tmp"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return []string{confiner, spec, "."}
 }
 
 // beside is the address of the asset service beside the grid at grid:
@@ -151,14 +109,35 @@ func Assets(t testing.TB) string {
 const GoProxy = "https://proxy.golang.org"
 
 // Platform is what an action asks of the grid's workers: the properties
-// the stack's worker advertises.
+// the stack's worker advertises, what its runners give an action among
+// them, as the stack's runner says it on its kernel (frontseat-runner
+// given, asked in its container once); where the stack does not answer,
+// the record as this checkout measured it (local.Given).
 func Platform() map[string]string {
 	platform, err := local.Embedded.Platform()
 	if err != nil {
 		panic(err)
 	}
+	if said := stacks(); said != "" {
+		platform[given.Property] = said
+	}
 	return platform
 }
+
+// stacks is what the local stack's runner says its runners give an
+// action, asked once; empty where it did not answer.
+var stacks = sync.OnceValue(func() string {
+	if testrequired.Stackless() {
+		return ""
+	}
+	ctx, stop := context.WithTimeout(context.Background(), 30*time.Second)
+	defer stop()
+	said, err := exec.CommandContext(ctx, "docker", "exec", local.Container, "/opt/frontseat/bin/frontseat-runner", "given").Output()
+	if value := strings.TrimSpace(string(said)); err == nil && len(value) == 64 && strings.Trim(value, "0123456789abcdef") == "" {
+		return value
+	}
+	return ""
+})
 
 // files are the local stack's files, as package local holds them: built
 // into it, and never looked for (local's own test holds them to the

@@ -337,7 +337,13 @@ func TestFeaturePoliciesHaveAllowedAndForbiddenControls(t *testing.T) {
 		{"stack/testsupport/testbox/testbox.go", "cmd/frontseat-server", false},
 		{"stack/testsupport/testbox/stack.go", "stack", true},
 		{"stack/testsupport/testgrid/testgrid.go", "stack", false},
-		{"stack/testsupport/testgrid/testgrid.go", "common/confine", true},
+		{"stack/testsupport/testgrid/testgrid.go", "common/runner/given", true},
+		{"stack/testsupport/testgrid/testgrid.go", "common/confine", false},
+		// What a runner gives an action is measured through the confiner.
+		{"common/runner/given/given.go", "common/confine", true},
+		{"common/runner/given/given.go", "common/runner/testservice", false},
+		{"build/engine/exec/reapi/reapi.go", "common/runner/given", true},
+		{"build/engine/exec/download/download.go", "common/runner/given", false},
 		{"stack/testsupport/testgrid/testgrid.go", "build/engine/exec/tools", false},
 		// The box is built from what the stack says it is laid on, and
 		// from nothing of what it holds.

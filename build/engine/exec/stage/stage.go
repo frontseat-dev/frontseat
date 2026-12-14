@@ -75,7 +75,10 @@ func Of(ctx context.Context, snapshot *source.Snapshot, excerpts plan.Excerpter,
 			staged.Outputs = append(staged.Outputs, asked)
 		}
 	}
-	if staged.Arguments, err = confine.Told(staged.Arguments, noTests, cleared); err != nil {
+	if staged.Told == nil {
+		return exec.Action{}, fmt.Errorf("%s tells its confiner nothing, so nothing would clear what its tool reports into", action.Label)
+	}
+	if staged.Told, err = confine.Told(staged.Told, noTests, cleared); err != nil {
 		return exec.Action{}, err
 	}
 	if noTests != 0 {
@@ -152,14 +155,11 @@ func idleAsked(action plan.Action) string {
 }
 
 // Program prepares a service's complete input root and pinned tool environment,
-// without executing the program. Bindings are set only inside confinement.
+// without executing the program. Bindings are set only inside confinement:
+// what its root tells the confiner (exec.Action.Told), which the services
+// runner starts it by, told it is a program (confine.Program).
 func Program(ctx context.Context, snapshot *source.Snapshot, excerpts plan.Excerpter, action plan.Action, provisioner *tools.Provisioner, downloads download.Fetcher, left map[string]exec.Held, bindings map[string]string) (exec.Action, error) {
-	staged, err := of(ctx, snapshot, excerpts, action, provisioner, downloads, left, true, bindings)
-	if err != nil {
-		return exec.Action{}, err
-	}
-	staged.Arguments, err = confine.ForProgram(staged.Arguments)
-	return staged, err
+	return of(ctx, snapshot, excerpts, action, provisioner, downloads, left, true, bindings)
 }
 
 func of(ctx context.Context, snapshot *source.Snapshot, excerpts plan.Excerpter, action plan.Action, provisioner *tools.Provisioner, downloads download.Fetcher, left map[string]exec.Held, program bool, exported map[string]string) (staged exec.Action, err error) {

@@ -33,6 +33,12 @@ jobs:
       # text, and no image anyone pulls. The two say the same, or no
       # worker takes an action.
       GRID_WORKERS: docker://frontseat.dev/workers/v1
+      # What those workers' runner gives an action (given,
+      # docs/build-settings.md): the digest of the record its runner and
+      # confiner were measured by, as `frontseat-runner given` prints it
+      # on a worker, set by whoever rolls them out. Unset, the daemon says
+      # the record this checkout was built with.
+      GRID_GIVEN: ${{ vars.GRID_GIVEN }}
       # The tenant's mirror as cargo reaches it: its cargo remote
       # (frontseat-enterprise, the fleet's bundled mirror's cargo-proxy).
       # A runner reaches no registry itself.
@@ -115,6 +121,7 @@ jobs:
             OSFamily: linux
             ISA: x86-64
             container-image: $GRID_WORKERS
+          ${GRID_GIVEN:+  given: $GRID_GIVEN}
           publish:
             environment: [GH_TOKEN]
           EOF

@@ -2,7 +2,6 @@ package confine
 
 import (
 	"bufio"
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,7 +13,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -36,14 +34,11 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	if os.Getenv("FRONTSEAT_ACTION_TEST") == "1" {
-		os.Unsetenv("FRONTSEAT_ACTION_TEST")
+		// What the test's harness tells the program of itself, and not
+		// what a runner tells the confiner: taken out before it runs, as
+		// a runner starts it with nothing.
 		temporaries = os.Getenv("FRONTSEAT_ACTION_TEST_TEMPORARIES")
-		os.Unsetenv("FRONTSEAT_ACTION_TEST_TEMPORARIES")
-		Run()
-	}
-	// Asked its form, as Install asks what it finds, it answers as the
-	// program does: a copy of it installed is a confiner of this form.
-	if len(os.Args) == 2 && os.Args[1] == "form" {
+		os.Clearenv()
 		Run()
 	}
 	// The actions these tests run make their temporary directories in a
@@ -60,37 +55,40 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-func encoded(t *testing.T, spec Spec) string {
+func encoded(t *testing.T, action Action) string {
 	t.Helper()
-	out, err := Encode(spec)
+	out, err := Encode(action)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return out
+	return string(out)
 }
 
-func valid() Spec {
-	return Spec{Home: ".frontseat/home", Temporary: ".frontseat/tmp"}
+func valid() Action {
+	return Action{Home: ".frontseat/home", Temporary: ".frontseat/tmp"}
 }
 
-// What it is told is read before anything confines it, from a command
-// any client of the grid may write: a spec of another form, one that
-// names what it does not read, or one that would make a directory
-// anywhere but beneath the root, is refused. The control is the spec
-// the daemon writes.
-func TestASpecThatIsNotWhatTheDaemonWritesIsRefused(t *testing.T) {
-	if _, err := read(encoded(t, valid())); err != nil {
-		t.Fatalf("the daemon's spec is refused: %v", err)
+// What it is told is read before anything confines it, from a file any
+// client of the grid may write: one that names what it does not read,
+// one that names a name twice or in another case, one with more after
+// it, one larger than a daemon writes, or one that would make a
+// directory anywhere but beneath the root, is refused. The control is
+// the file the daemon writes.
+func TestAnActionFileThatIsNotWhatTheDaemonWritesIsRefused(t *testing.T) {
+	if _, err := ReadAction([]byte(encoded(t, valid()))); err != nil {
+		t.Fatalf("the daemon's file is refused: %v", err)
 	}
-	other := strings.Replace(encoded(t, valid()), Form, strings.Repeat("0", len(Form)), 1)
 	for way, given := range map[string]string{
-		"for another confiner":     other,
 		"naming what it reads not": strings.Replace(encoded(t, valid()), `{`, `{"shell":"rm -rf /",`, 1),
-		"not a spec":               "echo hello",
+		"naming a name twice":      strings.Replace(encoded(t, valid()), `{`, `{"home":"elsewhere",`, 1),
+		"naming a name otherwise":  strings.Replace(encoded(t, valid()), `"home"`, `"Home"`, 1),
+		"with more after it":       encoded(t, valid()) + `{}`,
+		"larger than it may be":    strings.Replace(encoded(t, valid()), `{`, `{"cleared":["`+strings.Repeat("a", actionAtMost)+`"],`, 1),
+		"not an object":            "echo hello",
 		"empty":                    "",
 	} {
-		if _, err := read(given); err == nil {
-			t.Errorf("a spec %s is read: %q", way, given)
+		if _, err := ReadAction([]byte(given)); err == nil {
+			t.Errorf("a file %s is read", way)
 		}
 	}
 	for _, dir := range []string{"", "..", "../x", "/tmp", "a/../../b"} {
@@ -98,40 +96,62 @@ func TestASpecThatIsNotWhatTheDaemonWritesIsRefused(t *testing.T) {
 		home.Home = dir
 		temporary := valid()
 		temporary.Temporary = dir
-		for _, spec := range []Spec{home, temporary} {
-			if _, err := read(encoded(t, spec)); err == nil {
-				t.Errorf("a spec that makes %q is read", dir)
+		for _, action := range []Action{home, temporary} {
+			content, _ := json.Marshal(action)
+			if _, err := ReadAction(content); err == nil {
+				t.Errorf("a file that makes %q is read", dir)
 			}
 		}
 	}
 	for _, root := range []string{"slot/root", "/", "/slot/../root", "/slot/root/"} {
 		held := valid()
 		held.Root = root
-		if _, err := read(encoded(t, held)); err == nil {
-			t.Errorf("a spec held to the root %q is read", root)
+		content, _ := json.Marshal(held)
+		if _, err := ReadAction(content); err == nil {
+			t.Errorf("a file held to the root %q is read", root)
 		}
 	}
 	held := valid()
 	held.Root = "/slot/build/action/root"
-	if _, err := read(encoded(t, held)); err != nil {
-		t.Errorf("the control: a spec held to a plain absolute root is refused: %v", err)
+	if _, err := ReadAction([]byte(encoded(t, held))); err != nil {
+		t.Errorf("the control: a file held to a plain absolute root is refused: %v", err)
 	}
 }
 
-// The way up to the root is up and nothing else: one that goes down,
-// or anywhere at all, is refused before anything is made. The control is
-// a way up, which makes the action's home in the root.
+// What the confiner is told on its command line is the root, a way up
+// to it that is up and nothing else, the request's variables and its own
+// options, and a command after --: a way up that goes down or anywhere
+// at all, a root that is no plain absolute directory, a word that is
+// neither a variable nor an option, and no command are refused before
+// anything is made. The control is a way up, which makes the action's
+// home in the root.
 func TestTheWayUpToTheRootGoesUpAlone(t *testing.T) {
-	spec := encoded(t, valid())
+	file := encoded(t, valid())
 	for _, up := range []string{"", "x", "../x", "..//..", "/", "./x", "../../etc"} {
 		dir := t.TempDir()
 		t.Chdir(dir)
-		err := Main([]string{spec, up, "/bin/true"})
+		err := Main([]string{"run", dir, up, "--", "/bin/true"})
 		if err == nil || !strings.Contains(err.Error(), "the way up") {
 			t.Errorf("the way up %q was taken: %v", up, err)
 		}
 		if made, _ := os.ReadDir(dir); len(made) > 0 {
 			t.Errorf("the way up %q made something before it was refused", up)
+		}
+	}
+	dir := t.TempDir()
+	t.Chdir(dir)
+	for way, told := range map[string][]string{
+		"no run":                    {dir, ".", "--", "/bin/true"},
+		"a root that is relative":   {"run", "slot/root", ".", "--", "/bin/true"},
+		"a root that is unclean":    {"run", dir + "/", ".", "--", "/bin/true"},
+		"a root that is the system": {"run", "/", ".", "--", "/bin/true"},
+		"a word that is neither":    {"run", dir, ".", "--options", "--", "/bin/true"},
+		"a variable of no name":     {"run", dir, ".", "=x", "--", "/bin/true"},
+		"no command":                {"run", dir, ".", "A=1", "--"},
+		"no --":                     {"run", dir, ".", "/bin/true"},
+	} {
+		if err := Main(told); err == nil {
+			t.Errorf("a command line with %s was taken", way)
 		}
 	}
 	for _, up := range []string{".", "..", "../.."} {
@@ -141,7 +161,7 @@ func TestTheWayUpToTheRootGoesUpAlone(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Chdir(here)
-		a, err := prepare([]string{spec, up, "/usr/bin/true"})
+		a, err := preparing(t, file, up, nil, "/usr/bin/true")
 		if err != nil {
 			t.Errorf("the way up %q was refused: %v", up, err)
 		}
@@ -155,12 +175,58 @@ func TestTheWayUpToTheRootGoesUpAlone(t *testing.T) {
 	}
 }
 
-// It runs the command with the environment it is told, in the
-// order it is told it: its home and temporary directory beneath the
-// root, each value joined by the root where it was cut, a name unset
-// where it is told so, a later one replacing an earlier, and the rest of
-// what it was started with kept. What a value holds is never read by a
-// shell.
+// The root the confiner is told is where the way up from where it runs
+// leads, or nothing runs: a runner finds both, and a confiner told a root
+// it is not beneath runs nothing there. The control is the root it is
+// beneath.
+func TestARootTheCommandIsNotBeneathIsRefused(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+	if _, err := prepare(told{root: filepath.Join(root, "elsewhere"), up: ".", command: []string{"/usr/bin/true"}}); err == nil {
+		t.Error("a confiner told a root it is not beneath prepared its action")
+	}
+	if _, err := prepare(told{root: root, up: ".", command: []string{"/usr/bin/true"}}); err != nil {
+		t.Errorf("the control: a confiner told the root it is in refused it: %v", err)
+	}
+}
+
+// preparing prepares an action as the confiner told the root where it
+// runs leads up to, the variables of the request and a command does,
+// with an action file in its root that holds what is given, or none
+// where nothing is.
+func preparing(t *testing.T, file, up string, environment []string, command ...string) (prepared, error) {
+	t.Helper()
+	here, err := syscall.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(here, up)
+	if file != "" {
+		toldIn(t, root, file)
+	}
+	return prepare(told{root: root, up: up, environment: environment, command: command})
+}
+
+// toldIn writes an action's file in its root.
+func toldIn(t *testing.T, root, file string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(root, filepath.Dir(ActionFile)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ActionFile), []byte(file), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// It runs the command with the environment it is told, in the order it
+// is told it: what the request gives, then its home and temporary
+// directory beneath the root, then what its file says, each value
+// joined by the root where it was cut, a name unset where it is told so,
+// a later one replacing an earlier. What the confiner itself was started
+// with is no part of it. What a value holds is never read by a shell.
 func TestTheCommandRunsWithTheEnvironmentItIsTold(t *testing.T) {
 	// The root as the program finds it, from where it runs: a temporary
 	// directory may be reached through a link.
@@ -168,8 +234,8 @@ func TestTheCommandRunsWithTheEnvironmentItIsTold(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	spec := valid()
-	spec.Environment = []Variable{
+	action := valid()
+	action.Environment = []Variable{
 		{Name: "ROOTED", Parts: []string{"", "/a:", "/b"}},
 		{Name: "QUOTED", Parts: []string{`it's "$HOME" $(echo ran)`}},
 		{Name: "LINES", Parts: []string{"one\ntwo"}},
@@ -177,12 +243,11 @@ func TestTheCommandRunsWithTheEnvironmentItIsTold(t *testing.T) {
 		{Name: "GONE"},
 		{Name: "LATER", Parts: []string{"first"}},
 		{Name: "LATER", Parts: []string{"second"}},
+		{Name: "OVER", Parts: []string{"the file's"}},
 	}
-	t.Setenv("GONE", "still here")
-	t.Setenv("KEPT", "the worker's")
-	t.Setenv("PATH", "/usr/bin:/bin")
+	t.Setenv("STARTED", "the confiner's own")
 	t.Chdir(root)
-	a, err := prepare([]string{encoded(t, spec), ".", "/usr/bin/env"})
+	a, err := preparing(t, encoded(t, action), ".", []string{"GONE=still here", "KEPT=the worker's", "OVER=the request's", "PATH=/usr/bin:/bin", "HOME=/the/request's", "VALUE=a=b"}, "/usr/bin/env")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,15 +265,33 @@ func TestTheCommandRunsWithTheEnvironmentItIsTold(t *testing.T) {
 		"EMPTY":  "",
 		"LATER":  "second",
 		"KEPT":   "the worker's",
+		"OVER":   "the file's",
 		"PATH":   "/usr/bin:/bin",
+		"VALUE":  "a=b",
 	}
 	for name, value := range want {
 		if have, set := got[name]; !set || have != value {
 			t.Errorf("%s is %q (set %v), want %q", name, have, set, value)
 		}
 	}
-	if _, set := got["GONE"]; set {
-		t.Errorf("GONE was told to be unset and is %q", got["GONE"])
+	for _, name := range []string{"GONE", "STARTED"} {
+		if _, set := got[name]; set {
+			t.Errorf("%s is %q, and the command is given nothing of it", name, got[name])
+		}
+	}
+	// The control: with no file in its root, it is given what the request
+	// gives and nothing more, and nothing is made.
+	bare, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(bare)
+	a, err = preparing(t, "", ".", []string{"KEPT=the worker's", "HOME=/the/request's", "PATH=/usr/bin:/bin"}, "/usr/bin/env")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := a.environment, []string{"KEPT=the worker's", "HOME=/the/request's", "PATH=/usr/bin:/bin", "PWD=" + bare}; !slices.Equal(got, want) || len(a.made) != 0 || a.heldTo != "" {
+		t.Errorf("an action whose root says nothing is given %q, makes %q and is held to %q; want %q, nothing made and no root", got, a.made, a.heldTo, want)
 	}
 }
 
@@ -238,22 +321,31 @@ func TestTheCommandIsFoundOnThePathItIsGiven(t *testing.T) {
 	}
 }
 
-// The same spec is the same bytes, so an action's key is the same from
-// one run to the next; and the command the grid runs is the program,
-// the spec, the way up and the command, in that order.
-func TestTheSameSpecIsTheSameCommand(t *testing.T) {
-	spec := valid()
-	spec.Environment = []Variable{{Name: "A", Parts: []string{"1"}}}
-	first, second := encoded(t, spec), encoded(t, spec)
+// The same action is the same bytes, so an action's key is the same
+// from one run to the next; and the command a runner starts is the
+// confiner it holds, told the root, the way up, the request's
+// environment in the order of its names, and the command, in that order.
+func TestTheSameActionIsTheSameFileAndTheCommandIsTheRunners(t *testing.T) {
+	action := valid()
+	action.Environment = []Variable{{Name: "A", Parts: []string{"1"}}}
+	first, second := encoded(t, action), encoded(t, action)
 	if first != second {
-		t.Errorf("one spec is two commands: %s, %s", first, second)
+		t.Errorf("one action is two files: %s, %s", first, second)
 	}
-	var back Spec
-	if err := json.Unmarshal([]byte(first), &back); err != nil || back.Form != Form || len(Form) != 64 {
-		t.Errorf("the spec is not of this program's form: %v %q", err, back.Form)
+	told, err := Told([]byte(first), 5, []string{"report.xml"})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := Arguments(first, "..", []string{"go", "test"}); !slices.Equal(got, []string{Confiner, first, "..", "go", "test"}) {
-		t.Errorf("the command is %q", got)
+	if back, err := ReadAction(told); err != nil || back.NoTests != 5 || !slices.Equal(back.Cleared, []string{"report.xml"}) || back.Environment[0].Name != "A" {
+		t.Errorf("an action told of its tests is %+v (%v)", back, err)
+	}
+	if got, want := Command("/bb/c", "/slot/root", "..", map[string]string{"B": "2", "A": "x=1"}, []string{"go", "test"}), []string{"/bb/c", "run", "/slot/root", "..", "A=x=1", "B=2", "--", "go", "test"}; !slices.Equal(got, want) {
+		t.Errorf("the command is %q, want %q", got, want)
+	}
+	for _, word := range []string{Confiner, "frontseat-confine-" + strings.Repeat("0", 64)} {
+		if strings.Contains(first, word) {
+			t.Errorf("an action's file names %q", word)
+		}
 	}
 }
 
@@ -265,11 +357,10 @@ func TestTheCommandIsToldWhereItRuns(t *testing.T) {
 	if err := os.MkdirAll(here, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	spec := valid()
-	spec.Environment = []Variable{{Name: "PWD", Parts: []string{"/elsewhere"}}}
-	t.Setenv("PWD", "/somewhere")
+	action := valid()
+	action.Environment = []Variable{{Name: "PWD", Parts: []string{"/elsewhere"}}}
 	t.Chdir(here)
-	a, err := prepare([]string{encoded(t, spec), "..", "/usr/bin/printenv", "PWD"})
+	a, err := preparing(t, encoded(t, action), "..", []string{"PWD=/somewhere"}, "/usr/bin/printenv", "PWD")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,21 +384,40 @@ func envOf(a prepared, name string) string {
 }
 
 // running runs this test binary as frontseat-confine in a directory, where
-// only Linux runs an action: elsewhere the test is skipped.
+// only Linux runs an action: elsewhere the test is skipped. It is told,
+// first, what the action's root holds at its file (none, where that is
+// empty), and the way up to it.
 func running(t *testing.T, dir string, args ...string) (string, error) {
 	t.Helper()
 	return runningWith(t, dir, nil, args...)
 }
 
-// confiner is this program run as frontseat-confine in a directory, with
-// what the request's environment adds: by its own path, since it runs
-// elsewhere than here, making its actions' temporary directories in this
-// test's own.
+// confiner is this program run as frontseat-confine in a directory, as a
+// runner starts it (Command): with what the action's root holds at its
+// file (args[0], none where empty), the way up to the root (args[1]),
+// the request's environment, a path among it, and the command; by its
+// own path, since it runs elsewhere than here, making its actions'
+// temporary directories in this test's own. Its own environment is
+// what the test harness reads, and nothing it passes on (TestMain).
 func confiner(t *testing.T, dir string, env []string, args ...string) *exec.Cmd {
 	t.Helper()
-	run := exec.Command(self(t), args...)
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(real, args[1])
+	if args[0] != "" {
+		toldIn(t, root, args[0])
+	}
+	request := map[string]string{"PATH": "/usr/bin:/bin"}
+	for _, each := range env {
+		name, value, _ := strings.Cut(each, "=")
+		request[name] = value
+	}
+	command := Command(self(t), root, args[1], request, args[2:])
+	run := exec.Command(command[0], command[1:]...)
 	run.Dir = dir
-	run.Env = append([]string{"FRONTSEAT_ACTION_TEST=1", "FRONTSEAT_ACTION_TEST_TEMPORARIES=" + temporaries, "PATH=/usr/bin:/bin"}, env...)
+	run.Env = []string{"FRONTSEAT_ACTION_TEST=1", "FRONTSEAT_ACTION_TEST_TEMPORARIES=" + temporaries}
 	return run
 }
 
@@ -330,7 +440,6 @@ func runningWith(t *testing.T, dir string, env []string, args ...string) (string
 	out, err := confiner(t, dir, env, args...).CombinedOutput()
 	return strings.TrimSpace(string(out)), err
 }
-
 // A file of commands with no #! line is run by the shell, as a shell runs
 // one, even where its path reads as an option to the shell.
 func TestAScriptWithNoInterpreterLineIsRunByTheShell(t *testing.T) {
@@ -401,7 +510,7 @@ func TestAnActionWritesItsOwnTemporaryDirectoryAndNoOthers(t *testing.T) {
 // beneath it, where the worker's mount keeps no file's mode: it writes
 // there, what it wrote is gone once it has ended, and the directory is
 // swept by an action after. The control is the directory beneath the root
-// its spec names, which is made, and is not its TMPDIR.
+// its file names, which is made, and is not its TMPDIR.
 func TestAnActionsTemporaryDirectoryIsItsOwnAndEmptiedWhenItEnds(t *testing.T) {
 	root := actionRoot(t)
 	got, err := running(t, root, encoded(t, valid()), ".", "/bin/sh", "-c", `echo x > "$TMPDIR/mine" && cat "$TMPDIR/mine" >/dev/null && echo "$TMPDIR"`)
@@ -420,7 +529,7 @@ func TestAnActionsTemporaryDirectoryIsItsOwnAndEmptiedWhenItEnds(t *testing.T) {
 		t.Errorf("the action's temporary directory %s was not swept: %v", got, err)
 	}
 	if _, err := os.Stat(filepath.Join(root, valid().Temporary)); err != nil {
-		t.Errorf("the control: the directory its spec names beneath the root was not made: %v", err)
+		t.Errorf("the control: the directory its file names beneath the root was not made: %v", err)
 	}
 }
 
@@ -549,10 +658,10 @@ func TestATestThatRanNoTestEndsZeroAndSaysSoAndNoOtherIsMarked(t *testing.T) {
 	idle := valid()
 	idle.NoTests = 5
 	said := ""
-	ended := func(t *testing.T, root string, spec Spec, script string) int {
+	ended := func(t *testing.T, root string, action Action, script string) int {
 		t.Helper()
 		var err error
-		said, err = running(t, root, encoded(t, spec), ".", "/bin/sh", "-c", "mkdir -p .frontseat && "+script)
+		said, err = running(t, root, encoded(t, action), ".", "/bin/sh", "-c", "mkdir -p .frontseat && "+script)
 		var exit *exec.ExitError
 		switch {
 		case err == nil:
@@ -777,206 +886,6 @@ func TestAnActionIsNotRunUnconfined(t *testing.T) {
 	}
 }
 
-// The program says its form, by which it is installed, and the path a
-// daemon names it by holds that form: two forms on one grid are two
-// files, and what an action runs by is in its key.
-func TestTheConfinerIsNamedByItsForm(t *testing.T) {
-	said := exec.Command(os.Args[0], "form")
-	said.Env = []string{"FRONTSEAT_ACTION_TEST=1"}
-	got, err := said.Output()
-	if err != nil || strings.TrimSpace(string(got)) != Form {
-		t.Errorf("told form, it said %q (%v), want %q", got, err, Form)
-	}
-	if Confiner != "/bb/frontseat-confine-"+Form || len(Form) != 64 {
-		t.Errorf("the confiner is at %q, of form %q", Confiner, Form)
-	}
-}
-
-// thisProgram returns the bytes of the program the test runs in, which is
-// what the confiner installs.
-func thisProgram(t *testing.T) []byte {
-	t.Helper()
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	want, err := os.ReadFile(self)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return want
-}
-
-// It installs itself under the name of its form: installs at once into a
-// directory with none leave one whole file and nothing beside it, and
-// once it is there it is never replaced, so that an action starting with
-// it keeps the file it was told.
-func TestTheConfinerInstallsItselfOnceUnderItsForm(t *testing.T) {
-	want := thisProgram(t)
-	dir := t.TempDir()
-	var together sync.WaitGroup
-	for range 16 {
-		together.Go(func() {
-			if _, err := Install(dir); err != nil {
-				t.Error(err)
-			}
-		})
-	}
-	together.Wait()
-	at := filepath.Join(dir, "frontseat-confine-"+Form)
-	if entries, _ := os.ReadDir(dir); len(entries) != 1 || entries[0].Name() != filepath.Base(at) {
-		t.Fatalf("installing at once left %v, want the confiner alone", entries)
-	}
-	if got, err := os.ReadFile(at); err != nil || !bytes.Equal(got, want) {
-		t.Fatalf("the installed confiner is not this program whole: %v", err)
-	}
-	first, err := os.Stat(at)
-	if err != nil || first.Mode()&0o111 == 0 {
-		t.Fatalf("the installed confiner is %v, %v", first, err)
-	}
-	if _, err := Install(dir); err != nil {
-		t.Fatal(err)
-	}
-	if again, err := os.Stat(at); err != nil || !os.SameFile(first, again) {
-		t.Errorf("installing again replaced the confiner: %v", err)
-	}
-}
-
-// What is under its name and is no confiner of its form, a link to
-// nowhere, a file cut short, one that may not be run, or a program of
-// another form, is replaced with this program, whole. A confiner of this
-// form of another build, whose bytes are not these, is left as it is.
-func TestWhatIsUnderTheConfinersNameAndIsNotOfItsFormIsReplaced(t *testing.T) {
-	want := thisProgram(t)
-	for way, plant := range map[string]func(at string) error{
-		"a link to nowhere":    func(at string) error { return os.Symlink("/nowhere", at) },
-		"a file cut short":     func(at string) error { return os.WriteFile(at, want[:7], 0o755) },
-		"a file not a program": func(at string) error { return os.WriteFile(at, want, 0o644) },
-		"a program of another form": func(at string) error {
-			return os.WriteFile(at, []byte("#!/bin/sh\necho "+strings.Repeat("0", len(Form))+"\n"), 0o755)
-		},
-	} {
-		dir := t.TempDir()
-		at := filepath.Join(dir, "frontseat-confine-"+Form)
-		if err := plant(at); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := Install(dir); err != nil {
-			t.Errorf("%s: %v", way, err)
-			continue
-		}
-		info, err := os.Lstat(at)
-		got, readErr := os.ReadFile(at)
-		if err != nil || !info.Mode().IsRegular() || info.Mode()&0o111 == 0 || readErr != nil || !bytes.Equal(got, want) {
-			t.Errorf("%s was left in the confiner's place", way)
-		}
-		if entries, _ := os.ReadDir(dir); len(entries) != 1 {
-			t.Errorf("%s: installing left %d files", way, len(entries))
-		}
-	}
-}
-
-// A confiner of this form that another build left is not replaced: a
-// running action may be starting with it, and it is what this one is.
-func TestAConfinerOfThisFormOfAnotherBuildIsLeftAsItIs(t *testing.T) {
-	dir := t.TempDir()
-	at := filepath.Join(dir, "frontseat-confine-"+Form)
-	if err := os.WriteFile(at, []byte("#!/bin/sh\necho "+Form+"\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	before, err := os.Stat(at)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Install(dir); err != nil {
-		t.Fatal(err)
-	}
-	after, err := os.Stat(at)
-	if err != nil || !os.SameFile(before, after) {
-		t.Errorf("a confiner of this form of another build was replaced: %v", err)
-	}
-}
-
-// What is under the confiner's name and does not answer, or answers and
-// leaves a process behind holding its output, keeps an install waiting
-// no longer than it is given to say its form, and is replaced, and what
-// it started is ended with it. One that only its owner may run is no
-// confiner an action, which runs as a user of no account, can start, and
-// is replaced too.
-func TestWhatDoesNotAnswerInTimeOrCannotBeRunByAnyoneIsReplaced(t *testing.T) {
-	was := asking
-	asking = 500 * time.Millisecond
-	defer func() { asking = was }()
-	// Each process a planted file starts writes its number down, so that
-	// what is still running is asked of those processes and no other; and
-	// the file itself writes its own first, which is the number of the
-	// group they are all in, so that what is cleaned up is of that group.
-	started := func(pids string) string {
-		return "sh -c 'echo $$ >> " + pids + "; exec sleep 61' &\n"
-	}
-	leads := func(pids string) string {
-		return "#!/bin/sh\necho $$ > " + pids + ".group\n"
-	}
-	for way, plant := range map[string]struct {
-		text func(pids string) string
-		mode os.FileMode
-	}{
-		"one that never answers": {func(pids string) string {
-			return leads(pids) + "echo $$ >> " + pids + "\nexec sleep 61\n"
-		}, 0o755},
-		"one that leaves a process holding its output": {func(pids string) string {
-			return leads(pids) + started(pids) + "echo $$ >> " + pids + "\nexec sleep 61\n"
-		}, 0o755},
-		"one that answers and leaves a process behind": {func(pids string) string {
-			return leads(pids) + started(pids) + "echo " + Form + "\n"
-		}, 0o755},
-		"one only its owner may run": {func(string) string {
-			return "#!/bin/sh\necho " + Form + "\n"
-		}, 0o700},
-	} {
-		dir, other := t.TempDir(), t.TempDir()
-		pids := filepath.Join(other, "pids")
-		at := filepath.Join(dir, "frontseat-confine-"+Form)
-		text := plant.text(pids)
-		if err := os.WriteFile(at, []byte(text), plant.mode); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Chmod(at, plant.mode); err != nil {
-			t.Fatal(err)
-		}
-		began := time.Now()
-		if _, err := Install(dir); err != nil {
-			t.Errorf("%s: %v", way, err)
-			continue
-		}
-		if took := time.Since(began); took > 5*time.Second {
-			t.Errorf("%s kept the install waiting %s", way, took)
-		}
-		// None answers in time and leaves nothing behind, so each is
-		// replaced.
-		if got, _ := os.ReadFile(at); string(got) == text {
-			t.Errorf("%s was left in the confiner's place", way)
-		}
-		written, _ := os.ReadFile(pids)
-		leader, _ := os.ReadFile(pids + ".group")
-		group, _ := strconv.Atoi(strings.TrimSpace(string(leader)))
-		for _, pid := range strings.Fields(string(written)) {
-			number, err := strconv.Atoi(pid)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !gone(number) {
-				t.Errorf("%s left process %d running", way, number)
-				// Ended only where it is still of the planted file's group:
-				// a number given to another process since is not this one.
-				if in, err := syscall.Getpgid(number); err == nil && group > 0 && in == group {
-					_ = syscall.Kill(number, syscall.SIGKILL)
-				}
-			}
-		}
-	}
-}
-
 // gone says whether a process has ended, waiting a moment for what
 // reaps it: one that is no more, or one that has ended and is only not
 // reaped yet (a zombie), as it stays where nothing reaps orphans, as
@@ -996,6 +905,7 @@ func gone(pid int) bool {
 	}
 	return false
 }
+
 
 // A temporary directory no running action holds is removed when the next
 // action starts; one a running action holds stays however old it is, as
@@ -1135,43 +1045,53 @@ func TestAGroupIsKilledWholeWhereASignalToAGroupIsRefused(t *testing.T) {
 	}
 }
 
-// A refusal says what was refused and why, never the value: the spec
-// and the way up are written by any client of the grid, and a value may
-// hold a token. The controls are the daemon's spec and a way up, which
-// TestASpecThatIsNotWhatTheDaemonWritesIsRefused and
+// A refusal says what was refused and why, never the value: the action's
+// file, the way up and the request's variables are written by any client
+// of the grid, and a value may hold a token. The controls are the
+// daemon's file and a way up, which
+// TestAnActionFileThatIsNotWhatTheDaemonWritesIsRefused and
 // TestTheWayUpToTheRootGoesUpAlone see taken.
 func TestARefusalRepeatsNothingTheConfinerWasTold(t *testing.T) {
 	const marked = "tok3n"
-	if _, err := read(encoded(t, valid())); err != nil {
-		t.Fatalf("the daemon's spec is refused: %v", err)
+	if _, err := ReadAction([]byte(encoded(t, valid()))); err != nil {
+		t.Fatalf("the daemon's file is refused: %v", err)
 	}
-	spec := valid()
-	spec.Home = "../" + marked
-	if _, err := read(encoded(t, spec)); err == nil || strings.Contains(err.Error(), marked) {
-		t.Errorf("a spec that names a directory out of the root: %v", err)
+	for _, file := range []string{
+		strings.Replace(encoded(t, valid()), ".frontseat/home", "../"+marked, 1),
+		strings.Replace(encoded(t, valid()), `{`, `{"`+marked+`":1,`, 1),
+	} {
+		if _, err := ReadAction([]byte(file)); err == nil || strings.Contains(err.Error(), marked) {
+			t.Errorf("a file the daemon does not write: %v", err)
+		}
 	}
-	t.Chdir(t.TempDir())
-	if err := Main([]string{encoded(t, valid()), "../" + marked, "/bin/true"}); err == nil || strings.Contains(err.Error(), marked) {
-		t.Errorf("a way up that is none: %v", err)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	for _, told := range [][]string{
+		{"run", dir, "../" + marked, "--", "/bin/true"},
+		{"run", dir, ".", "-" + marked + "=1", "--", "/bin/true"},
+		{"run", marked, ".", "--", "/bin/true"},
+	} {
+		if err := Main(told); err == nil || strings.Contains(err.Error(), marked) {
+			t.Errorf("a command line that is none: %v", err)
+		}
 	}
 }
 
 // An action held to a root runs only at that root: the confiner, finding
-// its root from where it runs, refuses one whose spec says another, so
+// its root from where it runs, refuses one whose file says another, so
 // the root the action's key says is the root its worker ran it at. The
-// controls are the spec saying the root it is at, and one held to no
+// controls are the file saying the root it is at, and one held to no
 // root, which runs where it is.
 func TestAnActionRunsOnlyAtTheRootItsKeySays(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", "/usr/bin:/bin")
 	t.Chdir(root)
 	at := func(held string) error {
-		spec := valid()
-		spec.Root = held
-		_, err := prepare([]string{encoded(t, spec), ".", "/usr/bin/true"})
+		action := valid()
+		action.Root = held
+		_, err := preparing(t, encoded(t, action), ".", []string{"PATH=/usr/bin:/bin"}, "/usr/bin/true")
 		return err
 	}
 	if err := at("/slot/build/action/root"); err == nil || !strings.Contains(err.Error(), "/slot/build/action/root") {
@@ -1230,5 +1150,129 @@ func TestAnActionHeldToItsRootRunsWithTheFixedTemporaryDirectory(t *testing.T) {
 	}
 	if got, err := running(t, root, encoded(t, valid()), ".", "/bin/sh", "-c", `echo "$TMPDIR"`); err != nil || got == fixed {
 		t.Errorf("the control: an action held to no root ran with %q (%v)", got, err)
+	}
+}
+
+// An action's file that cannot be read as one a daemon writes runs
+// nothing, and the confiner ends 127: a link in its place, even to a
+// file of the root's, a directory of it that is a link, a file larger
+// than a daemon writes, and one that names what this confiner does not
+// read. The controls: the file the daemon writes runs, and a root that
+// holds no file at all runs the command confined, its write above its
+// root refused.
+func TestAnActionFileThatCannotBeReadAsOneIsNotRun(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("an action is confined by Landlock and run on Linux alone")
+	}
+	ran := func(t *testing.T, root string) (int, bool) {
+		t.Helper()
+		run := confiner(t, root, nil, "", ".", "/bin/sh", "-c", "echo ran > ran")
+		_ = run.Run()
+		_, err := os.Stat(filepath.Join(root, "ran"))
+		return run.ProcessState.ExitCode(), err == nil
+	}
+	for way, lay := range map[string]func(t *testing.T, root string){
+		"a link to a file of the root's": func(t *testing.T, root string) {
+			toldIn(t, root, "")
+			if err := os.WriteFile(filepath.Join(root, "told.json"), []byte(encoded(t, valid())), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(filepath.Join(root, ActionFile)); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink("../told.json", filepath.Join(root, ActionFile)); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"its directory a link": func(t *testing.T, root string) {
+			toldIn(t, filepath.Join(root, "elsewhere"), encoded(t, valid()))
+			if err := os.Symlink("elsewhere/.frontseat", filepath.Join(root, ".frontseat")); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"larger than a daemon writes": func(t *testing.T, root string) {
+			toldIn(t, root, strings.Replace(encoded(t, valid()), `{`, `{"cleared":["`+strings.Repeat("a", actionAtMost)+`"],`, 1))
+		},
+		"naming a field it does not read": func(t *testing.T, root string) {
+			toldIn(t, root, strings.Replace(encoded(t, valid()), `{`, `{"network":true,`, 1))
+		},
+		"a directory in its place": func(t *testing.T, root string) {
+			if err := os.MkdirAll(filepath.Join(root, ActionFile), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(way, func(t *testing.T) {
+			root := actionRoot(t)
+			lay(t, root)
+			if code, did := ran(t, root); code != 127 || did {
+				t.Errorf("an action whose file is %s ended %d, and ran: %v", way, code, did)
+			}
+		})
+	}
+	t.Run("the control: the file the daemon writes", func(t *testing.T) {
+		root := actionRoot(t)
+		toldIn(t, root, encoded(t, valid()))
+		if code, did := ran(t, root); code != 0 || !did {
+			t.Errorf("an action whose file the daemon wrote ended %d, and ran: %v", code, did)
+		}
+	})
+	t.Run("the control: no file at all", func(t *testing.T) {
+		root := actionRoot(t)
+		if code, did := ran(t, root); code != 0 || !did {
+			t.Errorf("an action whose root holds no file ended %d, and ran: %v", code, did)
+		}
+		if _, err := running(t, root, "", ".", "/bin/sh", "-c", "echo x > ../above"); err == nil {
+			t.Error("an action whose root holds no file wrote above its root: it ran unconfined")
+		}
+		if _, err := os.Stat(filepath.Join(filepath.Dir(root), "above")); err == nil {
+			t.Error("what an action whose root holds no file wrote above its root is there")
+		}
+	})
+}
+
+// An action is not confined by a Landlock older than restricts
+// truncating a file (the third version), nor where the kernel was
+// started without it: it is not run, saying why. The controls are the
+// third version and every later one, each confining by what it has.
+func TestAnActionIsNotConfinedByALandlockThatDoesNotRestrictTruncating(t *testing.T) {
+	for abi, e := range map[uintptr]syscall.Errno{0: syscall.ENOSYS, 1: 0, 2: 0, 3: syscall.EOPNOTSUPP} {
+		if _, _, err := rulesOf(abi, e); err == nil {
+			t.Errorf("a Landlock of version %d (%v) confines an action", abi, e)
+		}
+	}
+	for abi := uintptr(3); abi <= 10; abi++ {
+		handled, scoped, err := rulesOf(abi, 0)
+		if err != nil || handled&accessTruncate == 0 {
+			t.Errorf("the control: a Landlock of version %d confines by %b, %v", abi, handled, err)
+		}
+		if (abi >= 6) != (scoped != 0) || (abi >= 9) != (handled&accessResolveUnix != 0) {
+			t.Errorf("a Landlock of version %d handles %b and scopes %b", abi, handled, scoped)
+		}
+	}
+}
+
+// The command is started with its input and its two outputs, and no
+// descriptor its confiner was started with or holds: a runner starts
+// the confiner by a file it holds open, and the action is given nothing
+// of it. The control is the confiner itself, which holds that file.
+func TestACommandIsStartedWithNoDescriptorItsConfinerHolds(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("an action is confined by Landlock and run on Linux alone")
+	}
+	root := actionRoot(t)
+	held, err := os.Open(self(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	run := confiner(t, root, nil, encoded(t, valid()), ".", "/bin/sh", "-c", `for n in 3 4 5 6 7 8 9; do if [ -e /proc/self/fd/$n ]; then echo "$n is open"; fi; done; echo "parent holds $(readlink /proc/$PPID/fd/3)"`)
+	run.ExtraFiles = []*os.File{held}
+	out, err := run.CombinedOutput()
+	if err != nil || strings.Contains(string(out), "is open") {
+		t.Errorf("the command was started with more than its input and outputs: %v: %s", err, out)
+	}
+	if !strings.Contains(string(out), "parent holds /") {
+		t.Errorf("the control: the confiner holds nothing at its descriptor 3: %s", out)
 	}
 }

@@ -136,11 +136,11 @@ func (a *attempt) routesReady(ctx context.Context, name string) error {
 
 func (a *attempt) programVolumes(root *os.Root, s *runnerv1.RunnerService) ([]*sandboxv1.Volume, error) {
 	p := s.Program
-	layout, err := confine.ProgramLayout(p.Arguments)
+	input := path.Join(a.paths.root, p.Root)
+	layout, err := programLayout(root, input)
 	if err != nil {
 		return nil, err
 	}
-	input := path.Join(a.paths.root, p.Root)
 	if err := plainDirectory(root, input); err != nil {
 		return nil, err
 	}
@@ -154,9 +154,9 @@ func (a *attempt) programVolumes(root *os.Root, s *runnerv1.RunnerService) ([]*s
 	}
 	volumes := []*sandboxv1.Volume{
 		a.ownVolume("work", path.Join("programs", s.Name, "work"), "/runtime", false),
-		{Name: "inputs", Kind: sandboxv1.Volume_KIND_HOST, Source: path.Join(a.r.host, "build"), Subpath: input, Path: "/runtime/root", ReadOnly: true},
-		a.ownVolume("home", path.Join("programs", s.Name, "home"), path.Join("/runtime/root", layout.Home), false),
-		a.ownVolume("tmp", path.Join("programs", s.Name, "tmp"), path.Join("/runtime/root", layout.Temporary), false),
+		{Name: "inputs", Kind: sandboxv1.Volume_KIND_HOST, Source: path.Join(a.r.host, "build"), Subpath: input, Path: programRoot, ReadOnly: true},
+		a.ownVolume("home", path.Join("programs", s.Name, "home"), path.Join(programRoot, layout.Home), false),
+		a.ownVolume("tmp", path.Join("programs", s.Name, "tmp"), path.Join(programRoot, layout.Temporary), false),
 	}
 	// Preserve prepared HOME artifacts under the writable HOME. Bind each
 	// prepared entry read-only so the service can create its own cache/config
@@ -183,7 +183,7 @@ func (a *attempt) programVolumes(root *os.Root, s *runnerv1.RunnerService) ([]*s
 		if entry.Type()&os.ModeSymlink != 0 || (!entry.IsDir() && !entry.Type().IsRegular()) {
 			return nil, fmt.Errorf("a prepared home entry is neither a plain file nor a directory")
 		}
-		volumes = append(volumes, &sandboxv1.Volume{Name: fmt.Sprintf("prepared-%d", i), Kind: sandboxv1.Volume_KIND_HOST, Source: path.Join(a.r.host, "build"), Subpath: path.Join(home, entry.Name()), Path: path.Join("/runtime/root", layout.Home, entry.Name()), ReadOnly: true})
+		volumes = append(volumes, &sandboxv1.Volume{Name: fmt.Sprintf("prepared-%d", i), Kind: sandboxv1.Volume_KIND_HOST, Source: path.Join(a.r.host, "build"), Subpath: path.Join(home, entry.Name()), Path: path.Join(programRoot, layout.Home, entry.Name()), ReadOnly: true})
 	}
 	return volumes, nil
 }

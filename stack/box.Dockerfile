@@ -8,7 +8,7 @@
 # frontseat-runner (the runner of the workers that run tests with
 # services), frontseat-server (the control plane of the local stack),
 # frontseat-stack (what readies the stack's container as its first
-# process) and frontseat-confine (what a worker runs every action by,
+# process) and frontseat-confine (what a runner starts around every action,
 # which the stack installs where each runner sandbox holds it) built for
 # Linux, and plugins/. Nothing is fetched while the image is built.
 ARG SANDBOX_IMAGE

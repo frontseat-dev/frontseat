@@ -11,12 +11,12 @@ import (
 )
 
 func TestAServiceProgramCanRunAtItsRepositoryRoot(t *testing.T) {
-	encoded, err := confine.Encode(confine.Spec{Home: ".frontseat/home", Temporary: ".frontseat/tmp", Program: true, Network: true})
+	encoded, err := confine.Encode(confine.Action{Home: ".frontseat/home", Temporary: ".frontseat/tmp"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	d := &runnerv1.RunnerSandbox{Services: []*runnerv1.RunnerService{{Name: "service-0", Service: &typev1.Service{}}}}
-	program := exec.Action{Root: t.TempDir(), Platform: map[string]string{"container-image": "docker://docker.io/library/busybox@sha256:" + strings.Repeat("a", 64)}, Arguments: confine.Arguments(encoded, ".", []string{"probe"})}
+	program := exec.Action{Root: t.TempDir(), Platform: map[string]string{"container-image": "docker://docker.io/library/busybox@sha256:" + strings.Repeat("a", 64)}, Arguments: []string{"probe"}, Told: encoded}
 	_, err = Runtimes(exec.Action{Written: map[string]exec.Written{}}, d, map[string]exec.Action{"service-0": program})
 	if err != nil {
 		t.Fatal(err)

@@ -139,8 +139,14 @@ type Action struct {
 	// WorkingDirectory is where the command runs, relative to the
 	// action's root.
 	WorkingDirectory string
-	// Arguments are the program and its arguments.
+	// Arguments are the program and its arguments: a plain command, which
+	// the grid's runner starts its confiner around.
 	Arguments []string
+	// Told is what the action's root tells the confiner its runner starts
+	// it by (confine.ActionFile, at which it is written), the daemon's
+	// alone to write; nil, the root says nothing, and it is confined with
+	// what its request gives alone.
+	Told []byte
 	// Environment is the command's whole environment.
 	Environment map[string]string
 	// Outputs are the files and directories the action leaves, relative

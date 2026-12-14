@@ -150,7 +150,7 @@ func TestTheGateListsPackagesAsItTestsThemWhateverGOFLAGSSays(t *testing.T) {
 // what its task says. A variable that only begins alike is passed, as the
 // control.
 func TestTheGateSaysItsOwnWordOnTheStack(t *testing.T) {
-	given := []string{"HOME=/h", testrequired.Variable + "=" + testrequired.NoStack, "X=1", "GOFLAGS=-run=TestA -short", "GOFLAGSX=1", testbox.Variable + "=frontseat-box-image:another", testgrid.ConfinerVariable + "=/bb/another", testgrid.Variable + "=elsewhere:1", testgrid.Variable + "X=1"}
+	given := []string{"HOME=/h", testrequired.Variable + "=" + testrequired.NoStack, "X=1", "GOFLAGS=-run=TestA -short", "GOFLAGSX=1", testbox.Variable + "=frontseat-box-image:another", testgrid.Variable + "=elsewhere:1", testgrid.Variable + "X=1"}
 	given = append(given, "DOCKER_HOST=unix:///engine.sock", "DOCKER_CONTEXT=orbstack")
 	const kept = "HOME=/h X=1 GOFLAGSX=1 " + testgrid.Variable + "X=1"
 	if got := strings.Join(environment(given, unsaid, "A=b"), " "); got != kept+" DOCKER_HOST=unix:///engine.sock DOCKER_CONTEXT=orbstack "+strings.Join(isolated, " ")+" A=b" {
@@ -246,8 +246,8 @@ func TestAnExportedWordOnTheStackIsNotTheGates(t *testing.T) {
 // unboxed is a gate that makes the wasm modules ready and runs what it
 // runs as a gate does, and makes no box: it tells the tests it runs
 // what it is given here in a box's place. A test of how a gate reads
-// its command and of what it tells its tests runs it, so that the box,
-// its confiner and the stack's image are made ready by the gate that
+// its command and of what it tells its tests runs it, so that the box
+// and the stack's image are made ready by the gate that
 // runs this package, once, and by one test of that
 // (TestAGateAgainstTheStackMakesReadyOnceWhatItsTestsAreGiven).
 func unboxed(told ...string) means {
@@ -587,7 +587,7 @@ func TestAGateTellsItsTestsTheBoxItMadeReady(t *testing.T) {
 	const made = "frontseat-box-image:made"
 	t.Setenv(testbox.Variable, "frontseat-box-image:exported")
 	t.Setenv(probe, "1")
-	t.Setenv(wantReady, ready(made, "", ""))
+	t.Setenv(wantReady, ready(made, ""))
 	if code, printed := quietly(t, func() int {
 		return unboxed(testbox.Variable + "=" + made).gate(withModules(t, "go-test", "-count=1", "-run", "^TestWhatWasMadeReadyAsTheGateGaveIt$", "./specs/cmd/gate/"))
 	}); code != 0 {
@@ -604,30 +604,30 @@ func TestAGateTellsItsTestsTheBoxItMadeReady(t *testing.T) {
 // was made ready, in the runs the tests beside it make (ready).
 const wantReady = "FRONTSEAT_GATE_PROBE_READY"
 
-// ready is a box, its confiner and the stack's image on it, as one word.
-func ready(box, confiner, image string) string { return box + " " + confiner + " " + image }
+// ready is a box and the stack's image on it, as one word.
+func ready(box, image string) string { return box + " " + image }
 
 func TestWhatWasMadeReadyAsTheGateGaveIt(t *testing.T) {
 	if os.Getenv(probe) == "" {
 		return
 	}
-	if got, want := ready(os.Getenv(testbox.Variable), os.Getenv(testgrid.ConfinerVariable), os.Getenv(testbox.StackVariable)), os.Getenv(wantReady); got != want {
+	if got, want := ready(os.Getenv(testbox.Variable), os.Getenv(testbox.StackVariable)), os.Getenv(wantReady); got != want {
 		t.Fatalf("told that %q was made ready, want %q", got, want)
 	}
 }
 
 // A gate against the stack makes ready what its tests are given once.
 // The gate that runs this test built the box of this checkout, handed
-// it to the stack, installed its confiner and built the stack's image a
+// it to the stack and built the stack's image a
 // moment ago. A gate run here as a person runs one, making ready by the
 // programs themselves, with nothing changed, tells its test the same
-// box, confiner and stack's image, has the runtime build none and hands
+// box and stack's image, has the runtime build none and hands
 // the stack no box. It is the one test that makes them ready by the
 // runtime: what a changed source builds is held where the box is built
 // (stack/box, and TestABoxHoldsThePluginsItWasBuiltWithWhateverABuildBeforeItHeld).
 func TestAGateAgainstTheStackMakesReadyOnceWhatItsTestsAreGiven(t *testing.T) {
 	runsTheGate(t)
-	t.Setenv(wantReady, ready(testbox.Image(t), testgrid.Confiner(t), testbox.StackImage(t)))
+	t.Setenv(wantReady, ready(testbox.Image(t), testbox.StackImage(t)))
 	t.Setenv(probe, "1")
 	code, printed := quietly(t, func() int {
 		return gate(withModules(t, "go-test", "-count=1", "-run", "^TestWhatWasMadeReadyAsTheGateGaveIt$", "./specs/cmd/gate/"))
@@ -669,5 +669,31 @@ func TestABudgetIsHeldOnePackageAtATime(t *testing.T) {
 	}
 	if bench := ran("bench"); slices.Contains(bench, "-p=1") || !slices.Contains(bench, "-bench") {
 		t.Errorf("the control: the benchmarks are run by %q", bench)
+	}
+}
+
+// A gate makes nothing for a stack, and tells its tests nothing of one,
+// whose runner or confiner is not what this checkout builds: it ends
+// with why (box.Runs). The control is a stack whose programs are this
+// checkout's, for which the box is made and the tests told of it.
+func TestAGateMakesNothingForAStackWhoseRunnerIsNotThisCheckouts(t *testing.T) {
+	anothers := errors.New("the stack's runner is another build's")
+	for _, c := range []struct {
+		name string
+		runs error
+		made int
+	}{{"this checkout's", nil, 1}, {"another's", anothers, 0}} {
+		made := 0
+		told, err := stackOf{
+			architecture: func(context.Context) (string, error) { return "aarch64", nil },
+			runs:         func(context.Context, string) error { return c.runs },
+			made: func(context.Context, string, string, string) ([]string, error) {
+				made++
+				return []string{"told"}, nil
+			},
+		}.boxed("root", "artifacts")
+		if !errors.Is(err, c.runs) || made != c.made || len(told) != c.made {
+			t.Errorf("a stack that is %s: %v, the box made %d times and the tests told %q", c.name, err, made, told)
+		}
 	}
 }
