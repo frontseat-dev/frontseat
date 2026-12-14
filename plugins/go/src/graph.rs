@@ -503,6 +503,32 @@ impl Admitted {
     }
 }
 
+/// Each path a package of any graph evaluated of the module is or
+/// imports, of what it and its tests are built with, every platform's:
+/// none where no graph was evaluated, or one cannot be read.
+pub(super) fn paths_listed(
+    root: &str,
+    manifest: &str,
+    evaluations: &[Evaluation],
+) -> Option<std::collections::BTreeSet<String>> {
+    let graphs = format!("{}/graph/", frontseat_plugin::kinds::EVALUATE);
+    let mut found = std::collections::BTreeSet::new();
+    let mut any = false;
+    for evaluation in evaluations.iter().filter(|evaluation| {
+        evaluation.root == root
+            && evaluation.path.is_empty()
+            && evaluation.action.starts_with(&graphs)
+    }) {
+        let graph = read(manifest, &evaluation.action, &evaluation.content).ok()?;
+        any = true;
+        for node in &graph.nodes {
+            found.insert(node.path().to_string());
+            found.extend(node.imports.iter().cloned());
+        }
+    }
+    any.then_some(found)
+}
+
 /// The main modules of the workspace, but the module, a package of which
 /// any graph evaluated of the module lists among what it is built with:
 /// none where none was evaluated, or one cannot be read.

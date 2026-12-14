@@ -2775,3 +2775,157 @@ fn which_vendor_directory_the_go_command_builds_from() {
     // Some cases build from a vendor directory and some do not.
     assert_eq!(seen.len(), 2);
 }
+
+/// What an action of a module of a workspace is given of the module
+/// cache (`crate::work::narrowed`) is what the go command reads to build
+/// it, held to the go command itself. app imports x/v2 and y and requires
+/// unused, which it imports nothing of; lib, of the same workspace,
+/// requires x at v2.0.0+incompatible, a module whose path is a prefix of
+/// x/v2, which the go command downloads to see whether it holds x/v2.
+/// The archives app's compile is given are those three and not unused;
+/// built with every go.mod and those archives alone, offline, the go
+/// command builds app; without any one of them, it does not.
+#[test]
+fn what_an_action_is_given_of_the_module_cache_is_what_the_go_command_reads() {
+    let written = crate::programs::written(
+        "narrowed",
+        &[
+            ("go.work", "go 1.24\n\nuse (\n\t./app\n\t./lib\n)\n"),
+            (
+                "lib/go.mod",
+                "module example.org/lib\n\ngo 1.24\n\nrequire example.com/x v2.0.0+incompatible\n",
+            ),
+            ("lib/l.go", "package lib\n"),
+            (
+                "app/go.mod",
+                "module example.org/app\n\ngo 1.24\n\nrequire (\n\texample.com/unused v1.0.0\n\texample.com/x/v2 v2.0.0\n\texample.com/y v1.0.0\n)\n",
+            ),
+            (
+                "app/main.go",
+                "package main\n\nimport (\n\tx \"example.com/x/v2\"\n\t\"example.com/y\"\n)\n\nfunc main() { println(x.V, y.V) }\n",
+            ),
+        ],
+    );
+    fetched(
+        &written,
+        "example.com/x/v2",
+        "v2.0.0",
+        &[("x.go", "package x\n\nconst V = 2\n")],
+    );
+    fetched(
+        &written,
+        "example.com/y",
+        "v1.0.0",
+        &[("y.go", "package y\n\nconst V = 1\n")],
+    );
+    fetched(
+        &written,
+        "example.com/unused",
+        "v1.0.0",
+        &[("u.go", "package unused\n")],
+    );
+    // A module of before modules: no go.mod of its own, and no x/v2 in it.
+    let cache = written.kept.join("path/pkg/mod");
+    let download = cache.join("cache/download/example.com/x/@v");
+    std::fs::create_dir_all(&download).unwrap();
+    std::fs::write(
+        download.join("v2.0.0+incompatible.mod"),
+        "module example.com/x\n",
+    )
+    .unwrap();
+    std::fs::write(
+        download.join("v2.0.0+incompatible.ziphash"),
+        format!("h1:{}=\n", "B".repeat(43)),
+    )
+    .unwrap();
+    let unpacked = cache.join("example.com/x@v2.0.0+incompatible");
+    std::fs::create_dir_all(&unpacked).unwrap();
+    std::fs::write(unpacked.join("x.go"), "package x\n").unwrap();
+    // The go.work.sum, as the go command writes it of the cache.
+    let repository = written.repository.canonicalize().unwrap();
+    let go = |modcache: &Path| {
+        crate::programs::go_command(&written.kept, "go")
+            .args(["build", "-o", "/dev/null", "."])
+            .env("GOWORK", repository.join("go.work"))
+            .env("GOMODCACHE", modcache)
+            .env("GOSUMDB", "off")
+            .env("GOFLAGS", "")
+            .current_dir(repository.join("app"))
+            .output()
+            .unwrap()
+    };
+    let built = go(&cache);
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+
+    let (_, actions) = crate::vet_tests::planned(&written, &[]);
+    let compile = named(&actions, "compile");
+    let mut archives: Vec<String> = compile
+        .inputs
+        .iter()
+        .filter_map(|input| match &input.kind {
+            Some(frontseat_plugin::wire::input::Kind::Output(name)) => name
+                .strip_prefix("~/go/pkg/mod/")
+                .filter(|name| !name.starts_with("cache/") && name.ends_with('/'))
+                .map(|name| name.trim_end_matches('/').to_string()),
+            _ => None,
+        })
+        .collect();
+    archives.sort();
+    assert_eq!(
+        archives,
+        [
+            "example.com/x/v2@v2.0.0",
+            "example.com/x@v2.0.0+incompatible",
+            "example.com/y@v1.0.0"
+        ]
+    );
+    assert!(compile
+        .inputs
+        .contains(&Input::output(crate::work::GATHERED)));
+
+    // Every go.mod, and those archives alone: the go command builds app.
+    let narrowed = |without: Option<&str>| {
+        let at = written.kept.join(format!(
+            "narrowed-{}",
+            without.unwrap_or("none").replace('/', "-")
+        ));
+        let _ = std::fs::remove_dir_all(&at);
+        copy_tree(&cache.join("cache"), &at.join("cache"));
+        for archive in archives
+            .iter()
+            .filter(|archive| Some(archive.as_str()) != without)
+        {
+            copy_tree(&cache.join(archive), &at.join(archive));
+        }
+        at
+    };
+    let built = go(&narrowed(None));
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    // And without any one of them, it does not.
+    for archive in &archives {
+        let built = go(&narrowed(Some(archive)));
+        assert!(!built.status.success(), "built without {archive}");
+    }
+}
+
+/// Copies a directory whole.
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let at = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_tree(&entry.path(), &at);
+        } else {
+            std::fs::copy(entry.path(), at).unwrap();
+        }
+    }
+}

@@ -9,9 +9,10 @@
 //! say: an evaluation asks it for the module graph (`go list -m all`),
 //! and the module's Plan reads that (`Listed`).
 
-use crate::manifest::{directives, unquoted, Locked, Module};
+use crate::manifest::{directives, unquoted, Entry, Locked, Module};
 use frontseat_plugin::prelude::*;
 use frontseat_plugin::repository::{join, literal, resolve, Evaluation, NOT_FIXTURES};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The repository's go.work above a module, as a path from the
 /// repository's root, and what it replaces.
@@ -170,6 +171,24 @@ const ASKED: &str = concat!(
     r#"{{with .Dir}}D{{.}}{{"\x00"}}{{end}}"#,
 );
 
+/// What runs the listing of the modules: GOFLAGS first (F), then the
+/// listing, then each module at each version of the graph the go command
+/// reads a go.mod of (`go mod graph`), a G each, after a g that says the
+/// go command said it: where it could not, nothing narrows what of the
+/// module cache an action is given (`narrowed`).
+const GRAPHED: &str = concat!(
+    "printf 'F%s\\0' \"$(go env GOFLAGS)\"\n",
+    "\"$@\"\n",
+    "listed=$?\n",
+    "if go mod graph > \"$HOME/graph\" 2> /dev/null; then\n",
+    "  printf 'g\\0'\n",
+    "  tr ' ' '\\n' < \"$HOME/graph\" > \"$HOME/nodes\"\n",
+    "  while IFS= read -r node; do printf 'G%s\\0' \"$node\"; done < \"$HOME/nodes\"\n",
+    "fi\n",
+    "rm -f \"$HOME/graph\" \"$HOME/nodes\"\n",
+    "exit $listed\n",
+);
+
 /// The evaluation of the graph of modules the module is built with, run
 /// where the module is, in its workspace or alone, given the whole
 /// repository as far as its Go files' imports and what each fetch left:
@@ -185,15 +204,7 @@ pub(super) fn evaluate(
     let at = repo.root().trim_end_matches('/');
     let work = workspace.map_or_else(|| "off".to_string(), |w| join(at, &w.work));
     let mut arguments = [
-        "sh",
-        "-c",
-        "printf 'F%s\\0' \"$(go env GOFLAGS)\"; exec \"$@\"",
-        "modules",
-        "go",
-        "list",
-        "-m",
-        "-e",
-        ASKED,
+        "sh", "-c", GRAPHED, "modules", "go", "list", "-m", "-e", ASKED,
     ]
     .map(str::to_string)
     .to_vec();
@@ -211,6 +222,17 @@ pub(super) fn evaluate(
             root,
         ))])
         .inputs(fetched.iter().map(Input::output))
+}
+
+/// Each go.mod and info a lock's fetches leave: what the go command reads
+/// of a module it chooses versions by, and what an evaluation of the
+/// graph of modules is given.
+pub(super) fn metadata(locked: &Locked) -> Vec<String> {
+    locked
+        .entries
+        .iter()
+        .flat_map(|entry| crate::actions::kept(entry).into_iter().take(2))
+        .collect()
 }
 
 /// One module of the graph, as the go command says it.
@@ -238,6 +260,9 @@ impl Of {
 pub(super) struct Listed {
     pub(super) modules: Vec<Of>,
     pub(super) goflags: String,
+    /// Each module at each version of the graph the go command reads a
+    /// go.mod of, where it said them.
+    pub(super) graph: Option<std::collections::BTreeSet<String>>,
 }
 
 /// Reads what the evaluation of the module at `root` printed, where it
@@ -268,11 +293,25 @@ fn read_listed(
     let mut listed = Listed {
         modules: Vec::new(),
         goflags: String::new(),
+        graph: None,
     };
     for (what, value) in crate::listed::letters(manifest, MODULES, &evaluated.content)? {
-        if what == 'F' {
-            listed.goflags = value.to_string();
-            continue;
+        match what {
+            'F' => {
+                listed.goflags = value.to_string();
+                continue;
+            }
+            'g' => {
+                listed.graph = Some(Default::default());
+                continue;
+            }
+            'G' => {
+                if let Some(graph) = listed.graph.as_mut() {
+                    graph.insert(value.to_string());
+                }
+                continue;
+            }
+            _ => {}
         }
         if what == 'M' {
             listed.modules.push(Of {
@@ -402,27 +441,129 @@ pub(super) fn fetch_inputs(locked: &Locked) -> Vec<Input> {
         .collect()
 }
 
-/// What gathers, for a module of a workspace, what each fetch of the
-/// workspace left: the go command of a workspace reads the go.mod of
-/// each module every main module requires, whichever is built, so each
-/// action of the module reads all of them. Read through this one action,
-/// what each waits for is one action, and not one for each module the
-/// workspace locks, which a plan of a workspace of many modules would
-/// not hold. It runs nothing, and leaves the module cache it was given.
-/// Its command names each fetch it gathers: an action that reaches no
-/// network is kept by what it is seen to read, and this one reads
-/// nothing, so what it gathers must be said where it is kept by, or one
-/// workspace's would be taken for another's.
-pub(super) fn gathered(locked: &Locked) -> Action {
-    let mut arguments: Vec<String> = ["sh", "-c", ":", GATHERED].map(str::to_string).to_vec();
-    arguments.extend(locked.entries.iter().map(crate::actions::fetched));
-    Action::new(GATHERED, Command::new(arguments))
-        .inputs(fetch_inputs(locked))
-        .output(Output::required(MODULE_CACHE))
+/// What an action of a module of a workspace is given of the module
+/// cache, as the go command reads it (Go 1.27.3, `modload`): the go.mod
+/// of each module at each version of the graph (`readModGraph`), through
+/// one action that gathers them (`gathered`); and the archive of each
+/// module it may fetch for an import (`importFromModules`), which is,
+/// for each path a package of the module's graphs is or imports, each
+/// prefix of it that is a module the graph selects (its replacement where
+/// replaced by a version), a main module or a directory excepted: the
+/// module that provides the package, and each other the go command
+/// downloads to see whether it holds the package too (an `+incompatible`
+/// ancestor of a `/vN` path). Where the go command named no graph, or no
+/// package, every go.mod and archive locked.
+pub(super) struct Narrowed<'a> {
+    /// The entries whose go.mod and info are gathered.
+    pub(super) metadata: Vec<&'a Entry>,
+    /// The entries whose archive each action reads.
+    pub(super) archives: Vec<&'a Entry>,
 }
 
-/// Where the go command keeps the modules it fetched, in an action's home.
-const MODULE_CACHE: &str = "~/go/pkg/mod/";
+/// What `Narrowed` says, of a lock, the graph of modules and the paths a
+/// module's packages are and import.
+pub(super) fn narrowed<'a>(
+    locked: &'a Locked,
+    listed: Option<&Listed>,
+    paths: Option<&BTreeSet<String>>,
+) -> Narrowed<'a> {
+    let all = || Narrowed {
+        metadata: locked.entries.iter().collect(),
+        archives: locked
+            .entries
+            .iter()
+            .filter(|entry| entry.archive)
+            .collect(),
+    };
+    let (Some(listed), Some(paths)) = (listed, paths) else {
+        return all();
+    };
+    let Some(graph) = &listed.graph else {
+        return all();
+    };
+    // What the graph selects of each module path, as what is fetched.
+    let mut selected: BTreeMap<&str, (&str, &str)> = BTreeMap::new();
+    for of in listed.modules.iter().filter(|of| !of.main) {
+        match &of.replace {
+            Some((_, version)) if version.is_empty() => {}
+            Some((path, version)) => {
+                selected.insert(&of.path, (path, version));
+            }
+            None if !of.version.is_empty() => {
+                selected.insert(&of.path, (&of.path, &of.version));
+            }
+            None => {}
+        }
+    }
+    let mut wanted: BTreeSet<(&str, &str)> = BTreeSet::new();
+    for path in paths {
+        let mut prefix = path.as_str();
+        loop {
+            if let Some(chosen) = selected.get(prefix) {
+                wanted.insert(*chosen);
+            }
+            match prefix.rsplit_once('/') {
+                Some((up, _)) => prefix = up,
+                None => break,
+            }
+        }
+    }
+    let replacing: BTreeSet<(&str, &str)> = selected.values().copied().collect();
+    let read = |entry: &&Entry| {
+        graph.contains(&entry.module)
+            || replacing.contains(&(entry.path.as_str(), entry.version.as_str()))
+    };
+    let held = |entry: &&Entry| {
+        entry.archive && wanted.contains(&(entry.path.as_str(), entry.version.as_str()))
+    };
+    Narrowed {
+        metadata: locked.entries.iter().filter(read).collect(),
+        archives: locked.entries.iter().filter(held).collect(),
+    }
+}
+
+/// What an action reads of the archives `narrowed` named: each archive,
+/// its hash and the module unpacked, and not its go.mod, which it reads
+/// through what gathers them.
+pub(super) fn archive_inputs(narrowed: &Narrowed) -> Vec<Input> {
+    narrowed
+        .archives
+        .iter()
+        .flat_map(|entry| crate::actions::kept(entry).into_iter().skip(2))
+        .map(Input::output)
+        .collect()
+}
+
+/// What gathers, for a module of a workspace, the go.mod and info of each
+/// module `narrowed` named, which every action of the module reads: the
+/// go command of a workspace reads the go.mod of each module of the
+/// graph, whichever is built. Read through this one action, what each
+/// waits for of them is one action. It runs nothing, and leaves what it
+/// was given. Its command names each fetch it gathers: an action that
+/// reaches no network is kept by what it is seen to read, and this one
+/// reads nothing, so what it gathers must be said where it is kept by,
+/// or one workspace's would be taken for another's.
+pub(super) fn gathered(narrowed: &Narrowed) -> Action {
+    let mut arguments: Vec<String> = ["sh", "-c", ":", GATHERED].map(str::to_string).to_vec();
+    arguments.extend(
+        narrowed
+            .metadata
+            .iter()
+            .map(|entry| crate::actions::fetched(entry)),
+    );
+    let metadata = narrowed
+        .metadata
+        .iter()
+        .flat_map(|entry| crate::actions::kept(entry).into_iter().take(2))
+        .map(Input::output);
+    Action::new(GATHERED, Command::new(arguments))
+        .inputs(metadata)
+        .output(Output::required(METADATA))
+}
+
+/// Where the go command keeps what it fetched of each module, in an
+/// action's home.
+const METADATA: &str = "~/go/pkg/mod/cache/download/";
 
 /// A go.work rewritten for a directory `up` from where it is, each
 /// directory it names relative to itself led from there: what the go
