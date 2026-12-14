@@ -317,16 +317,16 @@ fn goflags_that_change_what_is_built_from_are_refused() {
     let _ = Module::parse("app/go.mod", "module a.com/x\n").unwrap();
 }
 
-/// What a build says of its plan grows with how many actions each action
-/// waits for: in a workspace every module is built with what every go.sum
-/// and the go.work.sum lock, so were each action of each module to read
-/// each fetch, a workspace of many modules and a large go.work.sum would
-/// say more than a message holds. Each action reads the fetches of its
-/// workspace as one (`crate::work::GATHERED`), which alone reads each:
-/// what an action waits for is as many whatever the go.work.sum locks.
+/// What each action of a module of a workspace is given of the module
+/// cache grows with what the go command builds it with, and not with
+/// what the go.work.sum locks besides: twenty modules of a workspace,
+/// whose go.work.sum locks ten modules none of them requires, or a
+/// thousand, give each action of one the same files, counted through
+/// what gathers them (`crate::work::GATHERED`). Each action waits for
+/// as many actions either way.
 #[test]
-fn what_an_action_waits_for_does_not_grow_with_the_go_work_sum() {
-    let fetches_read = |locked: usize| {
+fn what_an_action_is_given_does_not_grow_with_the_go_work_sum() {
+    let given = |locked: usize| {
         let mut files: Vec<(String, String)> = Vec::new();
         let mut uses = String::new();
         for i in 0..20 {
@@ -359,34 +359,40 @@ fn what_an_action_waits_for_does_not_grow_with_the_go_work_sum() {
             .iter()
             .map(|(p, c)| (p.as_str(), c.as_str()))
             .collect();
-        let written = crate::programs::written(&format!("waits-{locked}"), &files);
+        let written = crate::programs::written(&format!("given-{locked}"), &files);
         let answer = asked(&written).answered();
-        let mut most = 0;
-        let mut all = 0;
-        for action in &answer.actions {
-            let read = action
-                .inputs
-                .iter()
-                .filter(|input| {
-                    let named = format!("{input:?}");
-                    named.contains("fetch/") || named.contains("cache/download")
-                })
-                .count();
-            all += read;
-            if action.name != crate::work::GATHERED {
-                most = most.max(read);
-            }
-        }
-        (most, all)
+        let gathered = answer
+            .actions
+            .iter()
+            .find(|action| action.name == crate::work::GATHERED)
+            .map_or(0, |action| action.inputs.len());
+        answer
+            .actions
+            .iter()
+            .filter(|action| action.name != crate::work::GATHERED)
+            .map(|action| {
+                let files: usize = action
+                    .inputs
+                    .iter()
+                    .map(|input| match &input.kind {
+                        Some(frontseat_plugin::wire::input::Kind::Output(name))
+                            if name == crate::work::GATHERED =>
+                        {
+                            gathered
+                        }
+                        Some(frontseat_plugin::wire::input::Kind::Output(name))
+                            if name.contains("fetch/") || name.contains("go/pkg/mod") =>
+                        {
+                            1
+                        }
+                        _ => 0,
+                    })
+                    .sum();
+                (action.name.clone(), files)
+            })
+            .collect::<Vec<_>>()
     };
-    let (few, few_all) = fetches_read(10);
-    let (many, many_all) = fetches_read(1000);
-    // No action but what gathers them reads more of the fetches where the
-    // go.work.sum locks more.
-    assert_eq!(few, many);
-    assert!(many <= 1, "an action reads {many} fetches");
-    // And all of them read each fetch once more, not once more each.
-    assert_eq!(many_all - few_all, 990);
+    assert_eq!(given(10), given(1000));
 }
 
 /// What gathers the fetches of a workspace reads none of them, and is
@@ -397,7 +403,8 @@ fn what_an_action_waits_for_does_not_grow_with_the_go_work_sum() {
 fn what_gathers_the_fetches_is_kept_by_which_it_gathers() {
     let locked = |raw: &str| crate::manifest::Locked::parse("go.work.sum", raw).unwrap();
     let command = |raw: &str| {
-        crate::work::gathered(&locked(raw))
+        let held = locked(raw);
+        crate::work::gathered(&crate::work::narrowed(&held, None, None))
             .command
             .unwrap()
             .arguments
