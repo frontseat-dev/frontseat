@@ -388,3 +388,23 @@ fn what_an_action_waits_for_does_not_grow_with_the_go_work_sum() {
     // And all of them read each fetch once more, not once more each.
     assert_eq!(many_all - few_all, 990);
 }
+
+/// What gathers the fetches of a workspace reads none of them, and is
+/// kept by what it is seen to read: so its command names each, and two
+/// workspaces that lock other modules gather otherwise. The control: two
+/// that lock the same gather alike.
+#[test]
+fn what_gathers_the_fetches_is_kept_by_which_it_gathers() {
+    let locked = |raw: &str| crate::manifest::Locked::parse("go.work.sum", raw).unwrap();
+    let command = |raw: &str| {
+        crate::work::gathered(&locked(raw))
+            .command
+            .unwrap()
+            .arguments
+    };
+    let one = "a.com/x v1.0.0 h1:A=\n";
+    let two = "a.com/x v1.0.0 h1:A=\nb.com/y v2.0.0+incompatible h1:B=\n";
+    assert_ne!(command(one), command(two));
+    assert_eq!(command(two), command(two));
+    assert!(command(two).contains(&"fetch/b.com/y@v2.0.0+incompatible".to_string()));
+}
