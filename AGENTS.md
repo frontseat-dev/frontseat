@@ -745,7 +745,10 @@ the change that fixes it.
   (`TestTheRecordOfWhatAnActionIsGivenIsWhole` fails there). A daemon
   told no `given` says the record as it was measured, of one version
   of Landlock: a grid whose kernel confines by another is refused by
-  name until its settings say the grid's. The confiner stays dumpable, since OpenShell reads
+  name until its settings say the grid's. What another grid's worker adds to an
+  action's environment after its digest (a mirror, as tenant zero's
+  does) is measured of the local stack's alone, and a grid that changes
+  it keeps its `given` unless its operator changes that too. The confiner stays dumpable, since OpenShell reads
   a connection's ancestors through /proc and refuses what it cannot
   read: what an action could do to its confiner's other threads through
   /proc is held by the kernel's ptrace rules alone.

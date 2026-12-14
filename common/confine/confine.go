@@ -312,9 +312,19 @@ func actionIn(root string) (Action, bool, error) {
 		return Action{}, false, fmt.Errorf("the action's root could not be opened to read %s: %w", ActionFile, cause(err))
 	}
 	defer at.Close()
+	return ActionAt(at, ".")
+}
+
+// ActionAt reads what the root at dir, within at, says the confiner is
+// told of it (ActionFile), as the confiner reads its own (actionIn): a
+// file and no other thing, reached through no link, read to a limit,
+// and whether it says anything. A services runner reads a program's
+// prepared root by it.
+func ActionAt(at *os.Root, dir string) (Action, bool, error) {
+	file := path.Join(dir, ActionFile)
 	// The directory it is in is no link either: a root follows a link
 	// that stays within it, whatever it is asked.
-	if info, err := at.Lstat(path.Dir(ActionFile)); errors.Is(err, fs.ErrNotExist) {
+	if info, err := at.Lstat(path.Dir(file)); errors.Is(err, fs.ErrNotExist) {
 		return Action{}, false, nil
 	} else if err != nil {
 		return Action{}, false, fmt.Errorf("%s: %w", ActionFile, cause(err))
@@ -324,22 +334,22 @@ func actionIn(root string) (Action, bool, error) {
 	// Opened to wait on nothing and through no link: a pipe in its place
 	// would hold a reader until someone wrote it, and is looked at, and
 	// refused, before anything is read.
-	file, err := at.OpenFile(ActionFile, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	opened, err := at.OpenFile(file, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
 	if errors.Is(err, fs.ErrNotExist) {
 		return Action{}, false, nil
 	}
 	if err != nil {
 		return Action{}, false, fmt.Errorf("%s: %w", ActionFile, cause(err))
 	}
-	defer file.Close()
-	info, err := file.Stat()
+	defer opened.Close()
+	info, err := opened.Stat()
 	if err != nil || !info.Mode().IsRegular() {
 		return Action{}, false, fmt.Errorf("%s is no file", ActionFile)
 	}
-	if named, err := at.Lstat(ActionFile); err != nil || !os.SameFile(named, info) {
+	if named, err := at.Lstat(file); err != nil || !os.SameFile(named, info) {
 		return Action{}, false, fmt.Errorf("%s is a link, or was put there as it was read", ActionFile)
 	}
-	content, err := io.ReadAll(io.LimitReader(file, actionAtMost+1))
+	content, err := io.ReadAll(io.LimitReader(opened, actionAtMost+1))
 	if err != nil {
 		return Action{}, false, fmt.Errorf("%s could not be read", ActionFile)
 	}
@@ -754,7 +764,7 @@ func prepare(t told) (prepared, error) {
 	// An action held to a root runs there alone: its key says the root,
 	// and what it was made at is what the key says.
 	if action.Root != "" && root != action.Root {
-		return prepared{}, fmt.Errorf("the action is held to the root %s, and it is not there: it is not run", action.Root)
+		return prepared{}, errors.New("the action is held to a root its key says, and it is not there: it is not run")
 	}
 	if action.SayRoot {
 		if _, err := fmt.Fprintln(os.Stdout, root); err != nil {

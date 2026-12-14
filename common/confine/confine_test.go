@@ -1064,8 +1064,17 @@ func TestARefusalRepeatsNothingTheConfinerWasTold(t *testing.T) {
 			t.Errorf("a file the daemon does not write: %v", err)
 		}
 	}
-	dir := t.TempDir()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Chdir(dir)
+	// A file the daemon would write, held to a root it is not at.
+	held := valid()
+	held.Root = "/" + marked + "/root"
+	if _, err := preparing(t, encoded(t, held), ".", nil, "/usr/bin/true"); err == nil || strings.Contains(err.Error(), marked) {
+		t.Errorf("an action held to a root it is not at: %v", err)
+	}
 	for _, told := range [][]string{
 		{"run", dir, "../" + marked, "--", "/bin/true"},
 		{"run", dir, ".", "-" + marked + "=1", "--", "/bin/true"},
@@ -1094,8 +1103,8 @@ func TestAnActionRunsOnlyAtTheRootItsKeySays(t *testing.T) {
 		_, err := preparing(t, encoded(t, action), ".", []string{"PATH=/usr/bin:/bin"}, "/usr/bin/true")
 		return err
 	}
-	if err := at("/slot/build/action/root"); err == nil || !strings.Contains(err.Error(), "/slot/build/action/root") {
-		t.Errorf("an action held to another root ran at %s: %v, want it refused naming the root it is held to", root, err)
+	if err := at("/slot/build/action/root"); err == nil || !strings.Contains(err.Error(), "held to a root") {
+		t.Errorf("an action held to another root ran at %s: %v, want it refused", root, err)
 	}
 	for name, held := range map[string]string{"the control: its own root": root, "the control: no root": ""} {
 		if err := at(held); err != nil {
