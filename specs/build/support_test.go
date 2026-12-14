@@ -467,13 +467,20 @@ func (spec *scenario) yarnWorkspace(plugins, fixture, directory string) *Workspa
 }
 
 // yarnWorkspaceOn is yarnWorkspace, its daemon told the workers of each
-// platform of platforms, by their properties.
-func (spec *scenario) yarnWorkspaceOn(plugins, fixture, directory string, platforms map[string]map[string]string) *Workspace {
+// platform of platforms, by their properties, and loading the plugins
+// named in also beside those every daemon of a test loads.
+func (spec *scenario) yarnWorkspaceOn(plugins, fixture, directory string, platforms map[string]map[string]string, also ...string) *Workspace {
 	spec.Helper()
 	root := spec.TB.TempDir()
 	testpins.Node(spec.TB, root)
 	testpins.Yarn(spec.TB, root)
-	w := &Workspace{scenario: spec, directory: root, at: buildtest.MountedWith(spec.TB, root, buildtest.Options{Platforms: platforms})}
+	var modules [][]byte
+	for _, name := range also {
+		module, err := testmodule.Plugin(name)
+		spec.Expect(err).NotTo(HaveOccurred())
+		modules = append(modules, module)
+	}
+	w := &Workspace{scenario: spec, directory: root, at: buildtest.MountedWith(spec.TB, root, buildtest.Options{Platforms: platforms, Plugins: modules})}
 	w.write("frontseat.yaml", "plugins: {"+plugins+"}\n")
 	spec.copied(filepath.Join("testdata", fixture), filepath.Join(w.directory, directory))
 	return w

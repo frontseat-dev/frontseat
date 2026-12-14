@@ -149,7 +149,7 @@ func TestABackstageBackendsImageHoldsItsAppAsBackstageLaysItOut(t *testing.T) {
 
 	arch := runtime.GOARCH
 	served := map[string]map[string]string{"linux/" + arch: testgrid.Platform()}
-	workspace := spec.yarnWorkspaceOn("yarn: {}, backstage: {}, gib: {}", "backstage", "", served)
+	workspace := spec.yarnWorkspaceOn("yarn: {}, backstage: {}, gib: {}", "backstage", "", served, "gib")
 	testpins.Gib(spec.TB, workspace.directory)
 	image := "packages-backend-linux-" + arch + ".tar"
 	workspace.write("packages/backend/catalog-info.yaml", backendCatalog(arch, `    actions:
@@ -197,7 +197,7 @@ layers:
 	install := "//packages/backend:backstage.install/production-linux-" + arch
 	for _, request := range [][]asking{{of(inspect)}, {of(inspect), production()}} {
 		built := workspace.build(request...)
-		spec.Expect(built.outcome()).To(Equal("SUCCESS"), "%s\n%s", built.diagnostics(), built.printed(inspect))
+		spec.Expect(built.outcome()).To(Equal("SUCCESS"), built.diagnostics)
 		spec.Expect(built.needsOf(packaged)).To(ContainElements(install, "//packages/backend:backstage.package"))
 		printed := built.printed(inspect)
 		spec.Expect(printed).To(ContainSubstring("link ../../plugins/hello-backend"))
