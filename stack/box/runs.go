@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -122,13 +123,21 @@ func waited(ctx context.Context, tools tools, runner, confiner string, every tim
 // say asks the stack once and judges what it said (own). It is asked as
 // each of the two users whose processes the runners are: the
 // container's root, whose the pool is, and frontseat, whose rootless
-// Podman every sandbox runs in, in a user namespace that is frontseat's:
-// its owner alone, of the two, is let read a process of it, which the
-// container's root, held from tracing, is not.
+// Podman every sandbox runs in, in a user namespace that is frontseat's.
+// A runner there runs as a user of that namespace, whose /proc/<pid>/fd
+// is that user's alone to list: the container's root, held from
+// tracing, may not, nor frontseat as itself, who may name the program
+// but not open the directory of what it holds. So frontseat asks from
+// within its namespace (podman unshare), as its root, which may read
+// what any of the namespace's users holds and nothing outside it.
 func say(ctx context.Context, tools tools, runner, confiner string) error {
 	var said strings.Builder
-	for _, user := range []string{"root", local.User} {
-		answer, err := tools.run(local.As(ctx, user, local.Container, "/bin/sh", "-c", asked))
+	for _, ask := range []*exec.Cmd{
+		local.As(ctx, "root", local.Container, "/bin/sh", "-c", asked),
+		local.Podman(ctx, local.Container, "unshare", "/bin/sh", "-c", asked),
+	} {
+		user := ask.Args[4]
+		answer, err := tools.run(ask)
 		if err != nil {
 			return fmt.Errorf("asking the local stack (%s) as %s what runs there: %w", local.Container, user, err)
 		}

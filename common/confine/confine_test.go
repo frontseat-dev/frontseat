@@ -440,6 +440,7 @@ func runningWith(t *testing.T, dir string, env []string, args ...string) (string
 	out, err := confiner(t, dir, env, args...).CombinedOutput()
 	return strings.TrimSpace(string(out)), err
 }
+
 // A file of commands with no #! line is run by the shell, as a shell runs
 // one, even where its path reads as an option to the shell.
 func TestAScriptWithNoInterpreterLineIsRunByTheShell(t *testing.T) {
@@ -945,7 +946,6 @@ func gone(pid int) bool {
 	}
 	return false
 }
-
 
 // A temporary directory no running action holds is removed when the next
 // action starts; one a running action holds stays however old it is, as
