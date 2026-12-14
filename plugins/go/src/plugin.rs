@@ -261,6 +261,19 @@ impl Plugin for GoPlugin {
             };
             return Ok(Plan::keep_providing(actions, handed, provides));
         }
+        // What it requires by its coordinate alone no evaluation of it
+        // reads, so it cannot be said beside what the go command named:
+        // that the go.mod requires its module of the repository by its
+        // coordinate alone and builds with another it does not require.
+        if let (Some(alone), Some((extra, line))) = (handing.alone.first(), handing.extras.first())
+        {
+            return Err(Error::not_served(
+                "requirement",
+                format!("the module requires {alone} by its coordinate alone, which no checkout builds, and builds with {extra} of the repository, which its go.mod does not require"),
+            )
+            .at_line(&manifest, *line)
+            .help(format!("Require {extra} in the go.mod (`go mod tidy` under the go.work), or replace {alone} by its directory.")));
+        }
         let (mut provided, mut requires) = interface(module, &manifest);
         for requirement in &mut requires {
             let path = &requirement.coordinate.as_ref().expect("a coordinate").name;

@@ -562,5 +562,10 @@ the go.mod alone of one it reads to choose versions. A module the go
 command needs that nothing locks fails the action, and lint names it and
 the `go mod download` that records its sum. A module, or its workspace,
 that vendors is refused `vendor-not-served`; GOFLAGS holding `-mod=` or
-`-modfile=` are refused `goflags-not-served`.
+`-modfile=` are refused `goflags-not-served`; and a module that requires one
+of the repository by its coordinate alone while building with another its
+go.mod does not require is refused `requirement-not-served`. Every action
+finds its go.work as the go command does, and none the environment
+names (`GOWORK` is set empty, so a repository whose environment sets it
+is refused by name where the action runs).
 

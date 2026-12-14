@@ -222,13 +222,13 @@ func TestAModuleThatVendorsIsRefusedByName(t *testing.T) {
 	w.build(of("//app:go.compile")).succeeded()
 }
 
-// buildInfo writes app's test, which reads what its program says it was
-// built with, and holds what it says of middle to what the go command of
-// a checkout says (`want`).
-func buildInfo(w *Workspace, want string) {
+// buildInfo writes app, of the go.mod `goMod` says, and its test, which
+// reads what its program says it was built with, and holds what it says
+// of middle to what the go command of a checkout says (`want`).
+func buildInfo(w *Workspace, goMod, want string) {
 	w.write("middle/go.mod", "module example.org/middle\n\ngo 1.27")
 	w.write("middle/m.go", "package middle\n\nconst M = \"m\"")
-	w.write("app/go.mod", "module example.org/app\n\ngo 1.27\n\nrequire example.org/middle v0.0.0\n\nreplace example.org/middle => ../middle")
+	w.write("app/go.mod", goMod)
 	w.write("app/app_test.go", `package app
 
 import (
@@ -264,13 +264,15 @@ func TestAProgramBuiltInAWorkspaceSaysWhatTheCheckoutsSays(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
 	w := spec.goWorkspace()
-	buildInfo(w, "example.org/middle (devel)")
+	// app replaces nothing, so what is built of each package apart, and
+	// linked by the plugin, is what builds it.
+	buildInfo(w, "module example.org/app\n\ngo 1.27\n\nrequire example.org/middle v0.0.0", "example.org/middle (devel)")
 	w.write("go.work", "go 1.27\n\nuse (\n\t./app\n\t./middle\n)")
 	w.build(of("//app:go.test/."), testsOnly()).succeeded()
 
 	// The control: built alone, the go command says the replacement.
 	alone := spec.goWorkspace()
-	buildInfo(alone, "example.org/middle v0.0.0 => ../middle (devel)")
+	buildInfo(alone, "module example.org/app\n\ngo 1.27\n\nrequire example.org/middle v0.0.0\n\nreplace example.org/middle => ../middle", "example.org/middle v0.0.0 => ../middle (devel)")
 	alone.build(of("//app:go.test/."), testsOnly()).succeeded()
 }
 
