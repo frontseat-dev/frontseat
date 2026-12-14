@@ -124,15 +124,17 @@ func Told(file []byte, noTests int, cleared []string) ([]byte, error) {
 // runner holds (confiner, a path of the runner's choosing), told the
 // action's root, the way up to it from where the command runs, the
 // environment the request gives, as data, and then the command. The
-// confiner is started with no environment of its own.
-func Command(confiner, root, up string, environment map[string]string, command []string) []string {
+// confiner is started with no environment of its own. Options are the
+// runner's own (Program, PrivateTmp), told before the environment, which
+// no request's variable can be: each begins with "-".
+func Command(confiner, root, up string, environment map[string]string, command []string, options ...string) []string {
 	names := make([]string, 0, len(environment))
 	for name := range environment {
 		names = append(names, name)
 	}
 	slices.Sort(names)
-	out := make([]string, 0, 5+len(names)+len(command))
-	out = append(out, confiner, "run", root, up)
+	out := make([]string, 0, 5+len(options)+len(names)+len(command))
+	out = append(append(out, confiner, "run", root, up), options...)
 	for _, name := range names {
 		out = append(out, name+"="+environment[name])
 	}
@@ -144,6 +146,15 @@ func Command(confiner, root, up string, environment map[string]string, command [
 // (its inputs, and its declared tools). No request says it: a runner
 // starts every command it is sent with Command, which never does.
 const Program = "--program"
+
+// PrivateTmp is the option a runner tells the confiner where the
+// directory it makes temporary directories in (Temporaries) is the
+// runner's slot's alone, and the runner empties it whole between two
+// actions (Clear): the action then writes all of it, as a tool that
+// writes /tmp itself, and not its TMPDIR, does. No request says it: a
+// request's variable never begins with "-". Where nothing says it, the
+// action writes its own temporary directory alone.
+const PrivateTmp = "--private-tmp"
 
 // Run is frontseat-confine: it runs the command it is told, or says why it
 // could not and exits 127, as a shell does for a command it cannot run.
@@ -190,6 +201,7 @@ type told struct {
 	root, up    string
 	environment []string
 	program     bool
+	private     bool
 	command     []string
 }
 
@@ -214,6 +226,10 @@ func toldBy(args []string) (told, error) {
 		rest = rest[1:]
 		if each == Program {
 			t.program = true
+			continue
+		}
+		if each == PrivateTmp {
+			t.private = true
 			continue
 		}
 		name, _, is := strings.Cut(each, "=")
@@ -380,7 +396,13 @@ func start(t told) error {
 		return err
 	}
 	a.environment = append(slices.DeleteFunc(a.environment, func(each string) bool { return strings.HasPrefix(each, "TMPDIR=") }), "TMPDIR="+a.temporary)
-	if err := confineTo(a.root, a.temporary); err != nil {
+	// Or all of the directory of them, where that is its slot's alone
+	// (PrivateTmp).
+	writes := a.temporary
+	if t.private {
+		writes = temporaries
+	}
+	if err := confineTo(a.root, writes); err != nil {
 		a.leave()
 		return err
 	}
@@ -1201,15 +1223,19 @@ func sweep(dir string, now time.Time) {
 }
 
 // Clear removes every action's temporary directory in dir, whatever its
-// age and whether or not it is held: what runs actions one at a time
+// age and whether or not it is held, and, where whole, everything else in
+// dir too, the directory itself left: what runs actions one at a time
 // clears them between two (the runner), so that nothing one action left,
 // killed before it could empty its own, is read by the next. They are
 // its caller's to delete: each is named as a confiner names an action's
-// own, in the directory the caller's actions alone are given theirs in.
-// What it could not remove is an error that names the directory: the
-// next action would read it, the fixed one of an action held to a root
-// (RootTemporary) above all, and is not to be run.
-func Clear(dir string) error {
+// own, in the directory the caller's actions alone are given theirs in;
+// and where that directory is the caller's slot's alone, whose actions
+// write all of it (PrivateTmp), whatever is in it is an action's. A link
+// is removed, never followed. What it could not remove is an error that
+// names the directory: the next action would read it, the fixed one of
+// an action held to a root (RootTemporary) above all, and is not to be
+// run.
+func Clear(dir string, whole bool) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -1219,7 +1245,7 @@ func Clear(dir string) error {
 	}
 	var kept error
 	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), TemporaryPrefix) {
+		if whole || strings.HasPrefix(entry.Name(), TemporaryPrefix) {
 			if err := os.RemoveAll(filepath.Join(dir, entry.Name())); err != nil && kept == nil {
 				kept = fmt.Errorf("%s holds what an action left, which could not be removed: %w", dir, cause(err))
 			}
