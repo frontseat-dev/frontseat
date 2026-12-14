@@ -41,11 +41,18 @@ func TestBuildsThisRepositorySModulesAndAPIFromItsCommittedConfiguration(t *test
 	spec.Expect(built.actions()).To(ContainElements(
 		// cli and frontseat-confine are each built one package at a time,
 		// their repository holding a go.work: a package's compile, and the
-		// lint of each package, in the place of the module's.
+		// lint of each package, in the place of the module's. So are core,
+		// workspace/server and frontseat-box, built as the repository's
+		// go.work builds them: what they are linked with of its other
+		// modules is said as the go command says it there, each sum as
+		// its go.work.sum or a go.sum of the workspace locks it.
 		"//cli:go.compile/internal/cmd", "//cli:go.lint/internal/cmd",
 		"//build/engine:go.compile", "//build/engine:go.lint",
-		"//build/daemon:go.compile", "//workspace/server:go.compile", "//core:go.compile",
-		"//cmd/frontseat-box:go.compile", "//cmd/frontseat-confine:go.compile/.@linux-amd64",
+		"//build/daemon:go.compile",
+		"//workspace/server:go.compile/controlplane", "//workspace/server:go.lint/controlplane",
+		"//core:go.compile/plain", "//core:go.lint/plain",
+		"//cmd/frontseat-box:go.compile/.@linux-amd64", "//cmd/frontseat-box:go.lint/.",
+		"//cmd/frontseat-confine:go.compile/.@linux-amd64",
 		"//stack:go.compile",
 		"//sdk/go:go.compile", "//sdk/go:go.lint",
 		"//api:buf.lint", "//api:buf.generate/sdk", "//api:buf.generate/daemon", "//api:buf.generate/runner", "//api:buf.generate/source", "//api:buf.generate/sandbox", "//api:buf.generate/observe",
