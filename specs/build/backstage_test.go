@@ -109,18 +109,7 @@ func TestABackendsProductionInstallIsRefusedAPlatformTheSettingsDoNotName(t *tes
 	served := map[string]map[string]string{"linux/" + native: testgrid.Platform()}
 	shipped := func(arch string) *Workspace {
 		workspace := spec.yarnWorkspaceOn("yarn: {}, backstage: {}", "backstage", "", served)
-		workspace.write("packages/backend/catalog-info.yaml", `apiVersion: backstage.io/v1alpha1
-kind: Component
-metadata:
-  name: backend
-spec:
-  type: service
-  lifecycle: experimental
-  owner: team
-  subcomponentOf: backstage-hello
-  frontseat:
-    platforms: [linux/`+arch+`]
-`)
+		workspace.write("packages/backend/catalog-info.yaml", backendCatalog(arch, ""))
 		return workspace
 	}
 	install := func(arch string) string { return "//packages/backend:backstage.install/production-linux-" + arch }
@@ -163,18 +152,7 @@ func TestABackstageBackendsImageHoldsItsAppAsBackstageLaysItOut(t *testing.T) {
 	workspace := spec.yarnWorkspaceOn("yarn: {}, backstage: {}, gib: {}", "backstage", "", served)
 	testpins.Gib(spec.TB, workspace.directory)
 	image := "packages-backend-linux-" + arch + ".tar"
-	workspace.write("packages/backend/catalog-info.yaml", `apiVersion: backstage.io/v1alpha1
-kind: Component
-metadata:
-  name: backend
-spec:
-  type: service
-  lifecycle: experimental
-  owner: team
-  subcomponentOf: backstage-hello
-  frontseat:
-    platforms: [linux/`+arch+`]
-    actions:
+	workspace.write("packages/backend/catalog-info.yaml", backendCatalog(arch, `    actions:
       inspect:
         inputs: [":gib.package/linux-`+arch+`"]
         tools: [node]
@@ -191,7 +169,7 @@ spec:
             cd root/app
             echo "link $(readlink node_modules/@hello/backend)"
             node -e 'require.resolve("./packages/backend"); const p = require("@hello/backend"); if (!p.helloPlugin) process.exit(3); new (require("better-sqlite3"))(":memory:").prepare("select 1").get(); console.log("loaded")'
-`)
+`))
 	layers := func(bundle string) string {
 		return `apiVersion: jib/v1alpha1
 kind: BuildFile
@@ -243,4 +221,21 @@ layers:
 	followed := workspace.build(of(packaged))
 	spec.Expect(followed.outcome()).NotTo(Equal("SUCCESS"))
 	spec.Expect(followed.printed(packaged)).To(ContainSubstring("non-file, non-directory"))
+}
+
+// backendCatalog is the catalog file of the fixture's backend, shipped for
+// linux/<arch>, its frontseat section ending with more.
+func backendCatalog(arch, more string) string {
+	return `apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: backend
+spec:
+  type: service
+  lifecycle: experimental
+  owner: team
+  subcomponentOf: backstage-hello
+  frontseat:
+    platforms: [linux/` + arch + `]
+` + more
 }

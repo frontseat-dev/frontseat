@@ -919,6 +919,23 @@ mod tests {
             .unwrap_or_else(|| panic!("no project at {root}"))
     }
 
+    /// The project at root of the fixture, analyzed in profile for each
+    /// platform of platforms.
+    fn shipped(profile: Profile, platforms: &[&str], root: &str) -> Project {
+        let plugin = TestPlugin::new(crate::served());
+        let context = platforms
+            .iter()
+            .fold(plugin.context(profile), |context, platform| {
+                context.platform(platform)
+            });
+        plugin
+            .analyze(&TestHost::new(repository()), &context, &[root])
+            .projects()
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| panic!("no project at {root}"))
+    }
+
     fn arguments(project: &Project, name: &str) -> Vec<String> {
         named(&project.actions, name)
             .command
@@ -1551,21 +1568,6 @@ mod tests {
     /// shipped for no platform declares none, nor does a library.
     #[test]
     fn a_backends_production_install_is_made_on_each_platform_it_ships_for() {
-        let plugin = TestPlugin::new(crate::served());
-        let host = TestHost::new(repository());
-        let shipped = |profile: Profile, platforms: &[&str], root: &str| -> Project {
-            let context = platforms
-                .iter()
-                .fold(plugin.context(profile), |context, platform| {
-                    context.platform(platform)
-                });
-            plugin
-                .analyze(&host, &context, &[root])
-                .projects()
-                .into_iter()
-                .next()
-                .expect("a project")
-        };
         // What an action is handed, each `ecosystem:name@into`.
         let placed = |action: &Action| -> Vec<String> {
             action
@@ -1744,20 +1746,8 @@ mod tests {
     /// file at all.
     #[test]
     fn a_backend_provides_its_bundle_and_each_platforms_app() {
-        let plugin = TestPlugin::new(crate::served());
-        let analyzed = |platforms: &[&str], root: &str| -> Project {
-            let context = platforms
-                .iter()
-                .fold(plugin.context(Profile::Development), |context, platform| {
-                    context.platform(platform)
-                });
-            plugin
-                .analyze(&TestHost::new(repository()), &context, &[root])
-                .projects()
-                .into_iter()
-                .next()
-                .expect("a project")
-        };
+        let analyzed =
+            |platforms: &[&str], root: &str| shipped(Profile::Development, platforms, root);
         let files = |project: &Project| -> Vec<(String, Vec<(String, String)>)> {
             project
                 .provides
