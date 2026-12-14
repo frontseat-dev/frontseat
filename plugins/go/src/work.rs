@@ -396,8 +396,14 @@ pub(super) fn fetch_inputs(locked: &Locked) -> Vec<Input> {
 /// what each waits for is one action, and not one for each module the
 /// workspace locks, which a plan of a workspace of many modules would
 /// not hold. It runs nothing, and leaves the module cache it was given.
+/// Its command names each fetch it gathers: an action that reaches no
+/// network is kept by what it is seen to read, and this one reads
+/// nothing, so what it gathers must be said where it is kept by, or one
+/// workspace's would be taken for another's.
 pub(super) fn gathered(locked: &Locked) -> Action {
-    Action::new(GATHERED, Command::new(["sh", "-c", ":"]))
+    let mut arguments: Vec<String> = ["sh", "-c", ":", GATHERED].map(str::to_string).to_vec();
+    arguments.extend(locked.entries.iter().map(crate::actions::fetched));
+    Action::new(GATHERED, Command::new(arguments))
         .inputs(fetch_inputs(locked))
         .output(Output::required(MODULE_CACHE))
 }
