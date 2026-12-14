@@ -219,17 +219,6 @@ impl Of {
         self.dir.is_some()
             && (self.main || self.replace.as_ref().is_some_and(|(_, v)| v.is_empty()))
     }
-
-    /// The module and version whose archive is built, where one is: the
-    /// replacement's where it is replaced by a version.
-    pub(super) fn selected(&self) -> Option<(&str, &str)> {
-        match &self.replace {
-            Some((path, version)) if !version.is_empty() => Some((path, version)),
-            Some(_) => None,
-            None if self.version.is_empty() => None,
-            None => Some((&self.path, &self.version)),
-        }
-    }
 }
 
 /// What the evaluation said: the graph, and GOFLAGS.
@@ -391,30 +380,30 @@ pub(super) fn files(
     Ok(inputs)
 }
 
-/// What an action of the module reads of the fetches: in a workspace,
-/// all of each module the go command builds, and of every other only
-/// its go.mod and its info, which it reads to choose versions; built
-/// alone, or where the go command named nothing, all of each.
-pub(super) fn fetch_inputs(locked: &Locked, listed: Option<&Listed>) -> Vec<Input> {
-    let selected: Option<Vec<(&str, &str)>> =
-        listed.map(|listed| listed.modules.iter().filter_map(Of::selected).collect());
-    let mut inputs = Vec::new();
-    for entry in &locked.entries {
-        let whole = selected.as_ref().is_none_or(|selected| {
-            selected.contains(&(entry.path.as_str(), entry.version.as_str()))
-        });
-        if whole {
-            inputs.push(Input::output(crate::actions::fetched(entry)));
-        } else {
-            inputs.extend(
-                crate::actions::metadata(entry)
-                    .into_iter()
-                    .map(Input::output),
-            );
-        }
-    }
-    inputs
+/// What reads the fetches of a module: each whole.
+pub(super) fn fetch_inputs(locked: &Locked) -> Vec<Input> {
+    locked
+        .entries
+        .iter()
+        .map(|entry| Input::output(crate::actions::fetched(entry)))
+        .collect()
 }
+
+/// What gathers, for a module of a workspace, what each fetch of the
+/// workspace left: the go command of a workspace reads the go.mod of
+/// each module every main module requires, whichever is built, so each
+/// action of the module reads all of them. Read through this one action,
+/// what each waits for is one action, and not one for each module the
+/// workspace locks, which a plan of a workspace of many modules would
+/// not hold. It runs nothing, and leaves the module cache it was given.
+pub(super) fn gathered(locked: &Locked) -> Action {
+    Action::new(GATHERED, Command::new(["sh", "-c", ":"]))
+        .inputs(fetch_inputs(locked))
+        .output(Output::required(MODULE_CACHE))
+}
+
+/// Where the go command keeps the modules it fetched, in an action's home.
+const MODULE_CACHE: &str = "~/go/pkg/mod/";
 
 /// A go.work rewritten for a directory `up` from where it is, each
 /// directory it names relative to itself led from there: what the go
@@ -572,3 +561,7 @@ pub(super) fn up_to(root: &str, to: &str) -> String {
         vec![".."; n].join("/")
     }
 }
+
+/// The action of a module of a workspace that gathers what each fetch of
+/// the workspace left, which each other action of the module reads as one.
+pub(super) const GATHERED: &str = "gather-modules";
