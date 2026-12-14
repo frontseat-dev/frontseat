@@ -3,6 +3,7 @@ package build_test
 import (
 	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
 	statuspb "google.golang.org/genproto/googleapis/rpc/status"
+	"strings"
 	"testing"
 
 	. "github.com/onsi/gomega"
@@ -60,11 +61,16 @@ func TestAPluginFailureRetainsStructuredDetailsThroughTheGraphAPI(t *testing.T) 
 
 // projectRefused is the failure of the graph's projects, which a plugin
 // refused before anything was built, held to be a source's precondition
-// refused for a reason of a domain, and what it found there.
+// refused for a reason of a domain, and what it found there; a reason of
+// what is not served is UNIMPLEMENTED, as every such refusal is.
 func (w *Workspace) projectRefused(reason, domain string) (*statuspb.Status, *typev1.Diagnostic) {
 	w.scenario.Helper()
 	failure := w.projectFailure()
-	w.scenario.Expect(failure.GetCode()).To(Equal(int32(codes.FailedPrecondition)))
+	code := codes.FailedPrecondition
+	if strings.HasSuffix(reason, "_NOT_SERVED") {
+		code = codes.Unimplemented
+	}
+	w.scenario.Expect(failure.GetCode()).To(Equal(int32(code)))
 	w.scenario.Expect(failure.GetDetails()).To(HaveLen(2))
 	info := new(errdetails.ErrorInfo)
 	w.scenario.Expect(failure.GetDetails()[0].UnmarshalTo(info)).To(Succeed())
