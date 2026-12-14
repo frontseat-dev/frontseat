@@ -192,7 +192,7 @@ func TestACrossplaneProjectPackagesItsFunctionFromItsRuntimeImages(t *testing.T)
 // package's digest.
 func (spec *scenario) crossplaneProjectWorkspace() *Workspace {
 	spec.Helper()
-	workspace := spec.fixtureWorkspace("crossplane", "plugins:\n  crossplane: {}\n  gib: {}\n  backstage: {}\n")
+	workspace := spec.fixtureWorkspace("crossplane", "plugins:\n  crossplane: {}\n  gib: {}\n  backstage: {}\n", "gib")
 	testpins.Crossplane(spec.TB, workspace.directory)
 	testpins.Gib(spec.TB, workspace.directory)
 	testpins.Crane(spec.TB, workspace.directory)
