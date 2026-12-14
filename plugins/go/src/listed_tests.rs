@@ -156,7 +156,7 @@ fn both(name: &str, files: &[&[(&str, &str)]], had: Had) -> Both {
     let module = crate::manifest::Module::read(&repo, "app", "app/go.mod", &raw).unwrap();
     let left = |action: &Action, content: Vec<u8>| left_of(&action.name, content);
     let read = |evaluations: &[Evaluation]| {
-        crate::listed::read(&repo, "app", &module.path, evaluations, &[]).unwrap()
+        crate::listed::read(&repo, "app", &module.path, evaluations, &[], None).unwrap()
     };
     // Each evaluation read asks, run, until none asks more.
     let further = |mut evaluations: Vec<Evaluation>, asked: &mut Vec<String>| loop {
@@ -173,7 +173,7 @@ fn both(name: &str, files: &[&[(&str, &str)]], had: Had) -> Both {
     };
     // The module's own evaluation, as it was declared before the graph
     // said all of it, and the further one it asks.
-    let own = crate::listed::evaluate(os, arch, &[]);
+    let own = crate::listed::evaluate(os, arch, &[], None);
     let before = further(
         vec![left(&own, evaluated(&written, &project, &own, &[]))],
         &mut Vec::new(),

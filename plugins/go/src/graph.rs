@@ -160,6 +160,7 @@ pub(super) fn evaluate(
     platform: Option<(&str, &str)>,
     tags: &[String],
     fetched: &[String],
+    replaces: bool,
 ) -> Result<Action, Error> {
     let at = repo.root().trim_end_matches('/');
     let module = if root.is_empty() {
@@ -200,7 +201,15 @@ pub(super) fn evaluate(
         .tool("go")
         .evaluate(ResultSource::stdout())
         .plan_directory(EVALUATED, ["**/*-d"])
-        .inputs(workspace.map(|_| Input::whole_repository_excerpted(excerpted(root))))
+        // The whole repository where the go command may read a module of
+        // it besides this one: under a workspace, or where the go.mod
+        // replaces one by a directory, whose go.mod it reads to load the
+        // graph of modules (all of it, for a go before graphs were
+        // pruned).
+        .inputs(
+            (workspace.is_some() || replaces)
+                .then(|| Input::whole_repository_excerpted(excerpted(root))),
+        )
         .inputs([Input::set(crate::inputs::LISTED)])
         .inputs(fetched.iter().map(Input::output)))
 }
@@ -415,7 +424,7 @@ impl std::fmt::Display for Fallback {
 
 /// A Go version as a go.mod and go.work write one, by its numbers:
 /// 1.17, 1.27.3, 1.21rc1 (read as 1.21).
-fn numbers(version: &str) -> Vec<u32> {
+pub(super) fn numbers(version: &str) -> Vec<u32> {
     version
         .trim_start_matches("go")
         .split('.')
@@ -492,6 +501,33 @@ impl Admitted {
     pub(super) fn node(&self, id: &str) -> Option<&Node> {
         self.graph.nodes.iter().find(|node| node.id == id)
     }
+}
+
+/// The main modules of the workspace, but the module, a package of which
+/// any graph evaluated of the module lists among what it is built with:
+/// none where none was evaluated, or one cannot be read.
+pub(super) fn main_modules_imported(
+    root: &str,
+    manifest: &str,
+    evaluations: &[Evaluation],
+) -> std::collections::BTreeSet<String> {
+    let graphs = format!("{}/graph/", frontseat_plugin::kinds::EVALUATE);
+    let mut found = std::collections::BTreeSet::new();
+    for evaluation in evaluations.iter().filter(|evaluation| {
+        evaluation.root == root
+            && evaluation.path.is_empty()
+            && evaluation.action.starts_with(&graphs)
+    }) {
+        let Ok(graph) = read(manifest, &evaluation.action, &evaluation.content) else {
+            continue;
+        };
+        for node in &graph.nodes {
+            if let Some(of) = node.module.as_ref().filter(|of| of.main) {
+                found.insert(of.path.clone());
+            }
+        }
+    }
+    found
 }
 
 /// Whether a module is admitted to what is built of each package apart,

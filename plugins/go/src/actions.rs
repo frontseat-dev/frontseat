@@ -1685,11 +1685,18 @@ fn unlocked(root: &str, printed: &Printed) -> Vec<Diagnostic> {
         return Vec::new();
     }
     let mut found = Vec::new();
+    // `go: downloading M V`, and `…: M@V: module lookup disabled by
+    // GOPROXY=off`, which the go command says where it says no download.
     for line in text.lines() {
-        let Some(asked) = line.trim().strip_prefix("go: downloading ") else {
-            continue;
+        let line = line.trim();
+        let asked = match line.strip_prefix("go: downloading ") {
+            Some(asked) => asked.split_once(' '),
+            None => line
+                .strip_suffix(": module lookup disabled by GOPROXY=off")
+                .and_then(|before| before.rsplit(": ").next())
+                .and_then(|named| named.split_once('@')),
         };
-        let Some((module, version)) = asked.split_once(' ') else {
+        let Some((module, version)) = asked else {
             continue;
         };
         let message = format!(
