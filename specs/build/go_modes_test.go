@@ -205,21 +205,54 @@ func TestAnUnprunedModuleIsBuiltWithWhatItReachesThroughAnother(t *testing.T) {
 	spec.Expect(built.printed("//app:go.compile")).To(ContainSubstring("updates to go.mod needed"))
 }
 
-// Go modules as a checkout builds them / A module that vendors is refused by name.
-func TestAModuleThatVendorsIsRefusedByName(t *testing.T) {
+// vendored writes app, which requires dep and keeps it in its vendor
+// directory, as `go mod vendor` leaves it, and locks nothing: the go
+// command builds it from there and fetches nothing.
+func vendored(w *Workspace) {
+	w.write("app/go.mod", "module example.org/app\n\ngo 1.27\n\nrequire example.com/dep v1.0.0")
+	w.write("app/main.go", "package main\n\nimport \"example.com/dep\"\n\nfunc main() { println(dep.M) }")
+	w.write("app/vendor/modules.txt", "# example.com/dep v1.0.0\n## explicit\nexample.com/dep")
+	w.write("app/vendor/example.com/dep/d.go", "package dep\n\nconst M = \"dep\"")
+}
+
+// Go modules as a checkout builds them / A module that vendors is built from its vendor directory, and fetches nothing.
+func TestAModuleThatVendorsIsBuiltFromItsVendorDirectory(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
 	w := spec.goWorkspace()
-	w.write("app/go.mod", "module example.org/app\n\ngo 1.27")
-	w.write("app/main.go", "package main\nfunc main() {}")
-	w.write("app/vendor/modules.txt", "")
+	vendored(w)
 	built := w.build(of("//app:go.compile"))
-	spec.Expect(built.outcome()).NotTo(Equal("SUCCESS"))
-	spec.Expect(built.says() + built.diagnostics()).To(ContainSubstring("vendor-not-served"))
+	built.succeeded()
+	spec.Expect(spec.fetches(built)).To(BeEmpty())
 
-	// The control: without its vendor directory it builds.
+	// The control: without its vendor directory the go command would
+	// fetch dep, which nothing locks, and the build fails as an offline
+	// checkout's does.
 	w.remove("app/vendor")
-	w.build(of("//app:go.compile")).succeeded()
+	spec.Expect(w.build(of("//app:go.compile")).outcome()).To(Equal("BUILD_FAILURE"))
+}
+
+// Go modules as a checkout builds them / A workspace that vendors builds its modules from its vendor directory.
+func TestAWorkspaceThatVendorsBuildsItsModulesFromThere(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+	w := spec.goWorkspace()
+	w.write("lib/go.mod", "module example.org/lib\n\ngo 1.27")
+	w.write("lib/l.go", "package lib\n\nconst M = \"lib\"")
+	w.write("app/go.mod", "module example.org/app\n\ngo 1.27\n\nrequire (\n\texample.org/lib v0.0.0\n\texample.com/dep v1.0.0\n)")
+	w.write("app/main.go", "package main\n\nimport (\n\t\"example.com/dep\"\n\t\"example.org/lib\"\n)\n\nfunc main() { println(dep.M, lib.M) }")
+	w.write("go.work", "go 1.27\n\nuse (\n\t./app\n\t./lib\n)\n\nreplace example.org/lib v0.0.0 => ./lib")
+	w.write("vendor/modules.txt", "## workspace\n# example.org/lib v0.0.0 => ./lib\n## explicit; go 1.27\n# example.com/dep v1.0.0\n## explicit\nexample.com/dep")
+	w.write("vendor/example.com/dep/d.go", "package dep\n\nconst M = \"dep\"")
+	built := w.build(of("//app:go.compile"))
+	built.succeeded()
+	spec.Expect(spec.fetches(built)).To(BeEmpty())
+
+	// The control: a vendor directory written for a module alone is none
+	// the go command builds a workspace from, and dep is then fetched,
+	// which nothing locks.
+	w.write("vendor/modules.txt", "# example.com/dep v1.0.0\n## explicit\nexample.com/dep")
+	spec.Expect(w.build(of("//app:go.compile")).outcome()).To(Equal("BUILD_FAILURE"))
 }
 
 // buildInfo writes app, of the go.mod `goMod` says, and its test, which

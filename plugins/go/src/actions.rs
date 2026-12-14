@@ -123,6 +123,11 @@ pub(super) struct Found<'a> {
     /// What it reads of the repository's workspace above it, where it is
     /// built in one (`crate::work::files`).
     pub(super) work: &'a [Input],
+    /// Whether the go command builds what it is built with of other
+    /// modules from a vendor directory: nothing is then compiled of it
+    /// apart, which would be compiled from a module cache it does not
+    /// have, and each action compiles it from there.
+    pub(super) vendored: bool,
     /// How its packages are vetted one at a time, where they are
     /// (`crate::vet`): its lint is then no more.
     pub(super) apart: Option<&'a crate::vet::Planned>,
@@ -996,6 +1001,7 @@ pub(super) fn actions(
         handed,
         fetched,
         work,
+        vendored,
         apart,
         linked,
     } = *found;
@@ -1044,7 +1050,7 @@ pub(super) fn actions(
     let mut apart_cache: Option<Input> = None;
     // Each layer made for a platform, by its name.
     let mut made: std::collections::BTreeMap<String, Input> = Default::default();
-    let listed = !packages.is_empty() || !tested.is_empty();
+    let listed = (!packages.is_empty() || !tested.is_empty()) && !vendored;
     if listed {
         let mut listing: Vec<String> = ["sh", "-c", LISTING, LIST_DEPENDENCIES]
             .map(str::to_string)
@@ -1836,6 +1842,7 @@ mod tests {
                 handed: &[],
                 fetched: &[],
                 work: &[],
+                vendored: false,
                 apart: None,
                 linked: None,
             },

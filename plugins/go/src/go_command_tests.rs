@@ -259,8 +259,7 @@ fn plans_what_the_go_command_builds_and_gives_each_action_what_it_reads() {
         [
             "evaluate/linux-amd64",
             "evaluate/linux-arm64",
-            "evaluate/windows-amd64",
-            "evaluate/modules"
+            "evaluate/windows-amd64"
         ]
     );
     // What the module is built with is listed and compiled on either
@@ -2571,34 +2570,208 @@ fn a_layer_keeps_the_standard_library_it_is_given_and_compiles_none_of_it() {
     );
 }
 
-/// A module that vendors is refused by name, and one whose workspace
-/// vendors beside its go.work: no action of it is given what it vendors.
-/// The control: the same module without its vendor directory is planned.
+/// A module that vendors is built as the go command builds it by
+/// default: from its vendor directory, which each action is given whole,
+/// fetching nothing and compiling nothing of it apart; its compile, run
+/// over what it selects, builds. The control: the same module without its
+/// vendor directory fetches nothing it could build from (its go.sum locks
+/// nothing), and its compile, offline, fails as a checkout's would.
 #[test]
-fn a_module_that_vendors_is_refused_by_name() {
-    let plugin = TestPlugin::new(crate::served());
-    let context = plugin.context(Profile::Production);
-    let analyzed = |files: &[(&str, &str)]| {
-        let mut held = frontseat_plugin_test::Files::new();
-        for (path, content) in files {
-            held = held.with(path, *content);
-        }
-        plugin.analyze(
-            &frontseat_plugin_test::TestHost::new(held),
-            &context,
-            &["app"],
-        )
+fn a_module_that_vendors_is_built_from_its_vendor_directory() {
+    let plan = |files: &[(&str, &str)], name: &str| {
+        let written = crate::programs::written(name, files);
+        let (project, actions) = crate::vet_tests::planned(&written, &[]);
+        let compile = named(&actions, "compile").clone();
+        let (built, printed) = crate::vet_tests::run_under(&written, &project, &compile, &|_| {});
+        (project, actions, compile, built, printed)
     };
-    let error = analyzed(VENDORED).refused("vendor-not-served");
-    assert_eq!(error.path, "app/go.mod");
-    let mut beside: Vec<(&str, &str)> = VENDORED
+    let (project, actions, compile, built, printed) = plan(VENDORED, "vendored-built");
+    assert!(built, "{printed}");
+    assert!(!project.actions.iter().any(|a| a.name.starts_with("fetch/")));
+    assert!(compile.inputs.contains(&Input::source("vendor/**")));
+    assert!(!actions
+        .iter()
+        .any(|a| a.name.starts_with("compile-dependencies")));
+    // Nothing of the repository is built with it but itself: no graph
+    // of modules is asked.
+    assert!(!project
+        .actions
+        .iter()
+        .any(|a| a.name == crate::work::MODULES));
+
+    let unvendored: Vec<(&str, &str)> = VENDORED
         .iter()
         .copied()
         .filter(|(path, _)| !path.starts_with("app/vendor/"))
         .collect();
-    beside.push(("go.work", "go 1.24\n\nuse ./app\n"));
-    beside.push(("vendor/modules.txt", "# example.com/dep v1.0.0\n"));
-    analyzed(&beside).refused("vendor-not-served");
-    beside.pop();
-    assert_eq!(analyzed(&beside).answered().analyses[0].projects.len(), 1);
+    let (_, _, compile, built, printed) = plan(&unvendored, "unvendored");
+    assert!(!built, "{printed}");
+    assert!(!compile.inputs.contains(&Input::source("vendor/**")));
+}
+
+/// A workspace that vendors beside its go.work (`go work vendor`) builds
+/// each of its modules from there: an action is given the vendor
+/// directory and the go.work above the module, and the module of the
+/// workspace where its directory is, and fetches nothing; the go command
+/// of the checkout builds the module from what is there, offline. The
+/// control: a go.work of a go before workspaces vendored is no vendor
+/// directory the go command reads, and nothing of it is given.
+#[test]
+fn a_workspace_that_vendors_builds_its_modules_from_there() {
+    let files = |go: &'static str| {
+        vec![
+            ("go.work", go),
+            ("lib/go.mod", "module example.org/lib\n\ngo 1.21\n"),
+            ("lib/l.go", "package lib\n\nconst M = \"l\"\n"),
+            (
+                "app/go.mod",
+                "module example.org/app\n\ngo 1.21\n\nrequire (\n\texample.org/lib v0.0.0\n\texample.com/dep v1.0.0\n)\n",
+            ),
+            (
+                "app/main.go",
+                "package main\n\nimport (\n\t\"example.org/lib\"\n\t_ \"example.com/dep\"\n)\n\nfunc main() { println(lib.M) }\n",
+            ),
+            (
+                "vendor/modules.txt",
+                "## workspace\n# example.org/lib v0.0.0 => ./lib\n## explicit; go 1.21\n# example.com/dep v1.0.0\n## explicit\nexample.com/dep\n",
+            ),
+            ("vendor/example.com/dep/d.go", "package dep\n"),
+        ]
+    };
+    let vendored =
+        "go 1.22\n\nuse (\n\t./app\n\t./lib\n)\n\nreplace example.org/lib v0.0.0 => ./lib\n";
+    let written = crate::programs::written("workspace-vendored", &files(vendored));
+    let (project, actions) = crate::vet_tests::planned(&written, &[]);
+    let compile = named(&actions, "compile");
+    assert!(!project.actions.iter().any(|a| a.name.starts_with("fetch/")));
+    for input in ["../vendor/**", "../go.work"] {
+        assert!(
+            compile.inputs.contains(&Input::source(input)),
+            "{input}: {:?}",
+            compile.inputs
+        );
+    }
+    assert!(compile.inputs.contains(&Input::dependency(
+        Coordinate {
+            ecosystem: "go".into(),
+            name: "example.org/lib".into(),
+        },
+        "{root}",
+    )));
+    // As the checkout's go command builds it, offline.
+    let built = crate::programs::go_command(&written.kept, "go")
+        .args(["build", "-o", "/dev/null", "."])
+        .env_remove("GOWORK")
+        .current_dir(written.repository.join("app"))
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+}
+
+/// Which vendor directory the go command builds a module from by
+/// default, as `crate::work::vendored` says, is the one it does: told
+/// nothing, the go command refuses to say a graph of modules (`go list
+/// -m all`) exactly where it builds from a vendor directory. Each case
+/// a module at app, alone or in a workspace at the root.
+#[test]
+fn which_vendor_directory_the_go_command_builds_from() {
+    let module =
+        |go: &str| format!("module example.org/app\n\n{go}\nrequire example.com/dep v1.0.0\n");
+    let listed = "# example.com/dep v1.0.0\n## explicit\nexample.com/dep\n";
+    let for_workspace = "## workspace\n# example.com/dep v1.0.0\n## explicit\nexample.com/dep\n";
+    let work = "go 1.22\n\nuse ./app\n";
+    let cases: Vec<(&str, Vec<(&str, String)>)> = vec![
+        (
+            "alone go 1.14",
+            vec![
+                ("app/go.mod", module("go 1.14\n")),
+                ("app/vendor/modules.txt", listed.into()),
+            ],
+        ),
+        (
+            "alone go 1.13",
+            vec![
+                ("app/go.mod", module("go 1.13\n")),
+                ("app/vendor/modules.txt", listed.into()),
+            ],
+        ),
+        (
+            "alone no go",
+            vec![
+                ("app/go.mod", module("")),
+                ("app/vendor/modules.txt", listed.into()),
+            ],
+        ),
+        (
+            "alone no modules.txt",
+            vec![
+                ("app/go.mod", module("go 1.21\n")),
+                ("app/vendor/example.com/dep/d.go", "package dep\n".into()),
+            ],
+        ),
+        (
+            "alone a workspaces",
+            vec![
+                ("app/go.mod", module("go 1.21\n")),
+                ("app/vendor/modules.txt", for_workspace.into()),
+            ],
+        ),
+        (
+            "a workspaces",
+            vec![
+                ("go.work", work.into()),
+                ("app/go.mod", module("go 1.21\n")),
+                ("vendor/modules.txt", for_workspace.into()),
+            ],
+        ),
+        (
+            "a workspace a modules",
+            vec![
+                ("go.work", work.into()),
+                ("app/go.mod", module("go 1.21\n")),
+                ("vendor/modules.txt", listed.into()),
+            ],
+        ),
+        (
+            "a workspace the modules own",
+            vec![
+                ("go.work", work.into()),
+                ("app/go.mod", module("go 1.21\n")),
+                ("app/vendor/modules.txt", listed.into()),
+            ],
+        ),
+    ];
+    let mut seen = std::collections::BTreeSet::new();
+    for (case, files) in cases {
+        let files: Vec<(&str, &str)> = files.iter().map(|(p, c)| (*p, c.as_str())).collect();
+        let written =
+            crate::programs::written(&format!("vendor-{}", case.replace(' ', "-")), &files);
+        let plugin = TestPlugin::new(crate::served());
+        let context = written.context(plugin.context(Profile::Production));
+        let host = written.host();
+        let repo = context.repository(&host);
+        let raw = repo.text("app/go.mod").unwrap().unwrap();
+        let parsed = crate::manifest::Module::read(&repo, "app", "app/go.mod", &raw).unwrap();
+        let workspace = crate::work::of(&repo, "app").unwrap();
+        let said = crate::work::vendored(&repo, "app", &parsed, workspace.as_ref())
+            .unwrap()
+            .is_some();
+        let asked = crate::programs::go_command(&written.kept, "go")
+            .args(["list", "-m", "all"])
+            .env_remove("GOWORK")
+            .current_dir(written.repository.join("app"))
+            .output()
+            .unwrap();
+        let printed = String::from_utf8_lossy(&asked.stderr);
+        let does = printed.contains("using the vendor directory")
+            || printed.contains("inconsistent vendoring");
+        assert_eq!(said, does, "{case}: {printed}");
+        seen.insert(said);
+    }
+    // Some cases build from a vendor directory and some do not.
+    assert_eq!(seen.len(), 2);
 }
