@@ -352,7 +352,8 @@ func (a *attempt) specs() ([]*sandboxv1.SandboxSpec, error) {
 		a.ownVolume("hidden", "hidden", path.Join("/worker/build", a.paths.root, testservice.RuntimeDirectory), true),
 		a.ownVolume("runner", "test", "/runner", false), a.bbVolume())
 	specs = append(specs, &sandboxv1.SandboxSpec{Image: a.r.image, Wrapper: append(routes, "--"), Volumes: volumes, Egress: &sandboxv1.Egress{Mode: sandboxv1.Egress_MODE_BLOCK},
-		Arguments: []string{"/bb/frontseat-runner", "serve", "--listen", "/runner/runner", "--build", "/worker/build"}})
+		// Its /tmp is its sandbox's own, which runs this action alone.
+		Arguments: []string{"/bb/frontseat-runner", "serve", "--listen", "/runner/runner", "--build", "/worker/build", "--private-temporaries"}})
 	return specs, nil
 }
 

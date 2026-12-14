@@ -103,15 +103,18 @@ func probeIn(t *testing.T, bb string, mode given.Mode) []string {
 }
 
 // startedBy is a step's command as a runner starts it: its own confiner
-// around it, told the root, what the request gives and, for a service's
-// program, that it is one.
+// around it, told the root, that its /tmp is the slot's alone, what the
+// request gives and, for a service's program, that it is one.
 func startedBy(mode given.Mode, command []string) []string {
-	started := confine.Command(confine.Confiner, probed, ".", mode.Request, command)
-	if !mode.Program {
-		return started
+	// Every runner of an action is told its /tmp is its slot's alone
+	// (the pool's slots, a test's runner with services, and tenant zero's
+	// build-runner, whose bubblewrap gives each action a /tmp of its own);
+	// a service's program is told it is one, and not that.
+	options := []string{confine.PrivateTmp}
+	if mode.Program {
+		options = []string{confine.Program}
 	}
-	at := 4 + len(mode.Request)
-	return append(append(append([]string(nil), started[:at]...), confine.Program), started[at:]...)
+	return confine.Command(confine.Confiner, probed, ".", mode.Request, command, options...)
 }
 
 // listens is what the probe's directory is given beside its root: a

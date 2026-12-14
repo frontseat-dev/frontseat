@@ -506,6 +506,46 @@ func TestAnActionWritesItsOwnTemporaryDirectoryAndNoOthers(t *testing.T) {
 	}
 }
 
+// An action writes all of the temporary directories' directory where its
+// runner tells the confiner, before the environment, that the directory
+// is its slot's alone (PrivateTmp), as a tool that writes /tmp itself
+// does; nothing above its root is written all the same, and a request's
+// variable that says the option is refused, never taken for it. The
+// control is the same write, the confiner told nothing, which is refused.
+func TestAnActionWritesAllOfItsTemporariesWhereTheyAreItsSlotsAlone(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("an action is confined by Landlock and run on Linux alone")
+	}
+	root := actionRoot(t)
+	written := filepath.Join(temporaries, "written-"+strconv.FormatInt(time.Now().UnixNano(), 10))
+	t.Cleanup(func() { os.Remove(written) })
+	privately := func(options []string, command ...string) (string, error) {
+		toldIn(t, root, encoded(t, valid()))
+		line := Command(self(t), root, ".", map[string]string{"PATH": "/usr/bin:/bin"}, command, options...)
+		run := exec.Command(line[0], line[1:]...)
+		run.Dir = root
+		run.Env = []string{"FRONTSEAT_ACTION_TEST=1", "FRONTSEAT_ACTION_TEST_TEMPORARIES=" + temporaries}
+		out, err := run.CombinedOutput()
+		return strings.TrimSpace(string(out)), err
+	}
+	if got, err := privately([]string{PrivateTmp}, "/bin/sh", "-c", "echo x > "+written+" && cat "+written); err != nil || got != "x" {
+		t.Errorf("an action told its temporaries are its slot's could not write %s: %q %v", written, got, err)
+	}
+	if _, err := privately([]string{PrivateTmp}, "/bin/sh", "-c", "echo x > ../planted"); err == nil {
+		t.Error("an action told its temporaries are its slot's wrote above its root")
+	}
+	os.Remove(written)
+	if _, err := running(t, root, encoded(t, valid()), ".", "/bin/sh", "-c", "echo x > "+written); err == nil {
+		t.Errorf("the control: an action told nothing wrote %s", written)
+	}
+	if _, err := runningWith(t, root, []string{PrivateTmp + "=1"}, encoded(t, valid()), ".", "/bin/sh", "-c", "echo x > "+written); err == nil {
+		t.Errorf("a request's variable named as the option made the action write %s", written)
+	}
+	if _, err := os.Stat(written); err == nil {
+		t.Errorf("what an action told nothing wrote at %s is there", written)
+	}
+}
+
 // An action's temporary directory is its own, beside its root and not
 // beneath it, where the worker's mount keeps no file's mode: it writes
 // there, what it wrote is gone once it has ended, and the directory is

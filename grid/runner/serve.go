@@ -47,6 +47,12 @@ type Confined struct {
 	// Temporaries is where a confiner makes an action's own temporary
 	// directory (confine.Temporaries where it is empty).
 	Temporaries string
+	// PrivateTemporaries is whether Temporaries is this runner's alone,
+	// no other runner's or program's, as a runner sandbox's /tmp is its
+	// slot's: the confiner is then told so (confine.PrivateTmp), and lets
+	// an action write all of it, and the runner empties it whole between
+	// two actions. What starts the runner says it, never a request.
+	PrivateTemporaries bool
 
 	// one runs one action at a time.
 	one sync.Mutex
@@ -306,7 +312,11 @@ func (r *Confined) Run(ctx context.Context, request *bbrunner.RunRequest) (*bbru
 	// started, whatever its path names now. Every command is the
 	// action's own, whatever it is, a confiner's path among it: it runs
 	// inside this one.
-	arguments := confine.Command("/proc/self/fd/3", real, filepath.ToSlash(up), request.GetEnvironmentVariables(), request.GetArguments())
+	var options []string
+	if r.PrivateTemporaries {
+		options = append(options, confine.PrivateTmp)
+	}
+	arguments := confine.Command("/proc/self/fd/3", real, filepath.ToSlash(up), request.GetEnvironmentVariables(), request.GetArguments(), options...)
 	command := exec.CommandContext(ctx, arguments[0], arguments[1:]...)
 	command.Dir = dir
 	// None, and not the runner's: Go starts a command told nil with its
@@ -335,7 +345,7 @@ func (r *Confined) clear() error {
 	if temporaries == "" {
 		temporaries = confine.Temporaries
 	}
-	return confine.Clear(temporaries)
+	return confine.Clear(temporaries, r.PrivateTemporaries)
 }
 
 // unlinked returns a root as the system says it is, or why a directory

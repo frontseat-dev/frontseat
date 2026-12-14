@@ -22,6 +22,7 @@ what another left beside its temporary directory stays
 -- writes
 in-its-root
 /dev/null
+/tmp/in-its-temporary-directory
 exit 0
 an action's temporary directory is left after it
 what another left beside its temporary directory stays
@@ -117,6 +118,7 @@ what another left beside its temporary directory stays
 -- writes
 in-its-root
 /dev/null
+/tmp/in-its-temporary-directory
 exit 0
 an action's temporary directory is left after it
 what another left beside its temporary directory stays
