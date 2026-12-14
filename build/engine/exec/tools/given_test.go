@@ -45,7 +45,8 @@ printed=$("$@" 2>&1); ended=$?
 if [ -n "$printed" ]; then if [ "$order" = sorted ]; then printf '%s\n' "$printed" | sort; else printf '%s\n' "$printed"; fi; fi
 echo "exit $ended"
 for each in /proc/[0-9]*; do if read -r name < "$each/comm" 2>/dev/null && [ "$name" = sleep ]; then echo "a process it left is alive"; fi; done
-if [ -z "$(ls -A /tmp)" ]; then echo "its temporary directory is empty after it"; else echo "its temporary directory holds what was left in it"; fi
+if ls -d /tmp/` + confine.TemporaryPrefix + `* >/dev/null 2>&1; then echo "an action's temporary directory is left after it"; else echo "no action's temporary directory is left after it"; fi
+if [ -f /tmp/another-left ]; then echo "what another left beside its temporary directory stays"; fi
 if [ -f .frontseat/idle ]; then echo "marked a run of no test: $(cat .frontseat/idle)"; fi`
 
 // probeIn is what docker is told so that a step of the probe runs in a
