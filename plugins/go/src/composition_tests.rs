@@ -109,9 +109,15 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
         // Neither what the module is built of, whole, nor the library
         // for the platform its packages are vetted apart for
         // (`crate::graph`) where no go is pinned that lists it.
-        expected.extend(["evaluate/linux-amd64", "evaluate/linux-arm64"]);
+        // And, whatever go is pinned, the graph of modules it is built
+        // with, which the go command says (`crate::work`).
+        expected.extend([
+            "evaluate/linux-amd64",
+            "evaluate/linux-arm64",
+            "evaluate/modules",
+        ]);
         assert_eq!(names, expected);
-        let evaluate = &project.actions[expected.len() - 2];
+        let evaluate = &project.actions[expected.len() - 3];
         assert_eq!(evaluate.inputs, [Input::set("listed")]);
         assert_eq!(
             evaluate.command.as_ref().unwrap().arguments[..4],
@@ -554,15 +560,66 @@ fn served_plugin_arranges_local_dependencies_using_the_pinned_tool() {
         into: ".frontseat/go/example.com/dep".into(),
     };
     let got = plugin
-        .arrange(&host, &pinned, "app", &["compile"], &[handed])
+        .arrange(
+            &host,
+            &pinned,
+            "app",
+            &["compile"],
+            std::slice::from_ref(&handed),
+        )
         .answered()
         .files;
     assert_eq!(got.len(), 1);
     assert_eq!(got[0].path, "app/go.work");
     assert_eq!(got[0].content,b"go 1.27.3\n\nuse .\n\nreplace (\n\texample.com/dep => ./.frontseat/go/example.com/dep\n)\n");
     plugin
-        .arrange(&host, &unpinned, "app", &[], &[])
+        .arrange(&host, &unpinned, "app", &[], std::slice::from_ref(&handed))
         .refused("unpinned-tool");
+    // A module of the repository handed where its directory is needs no
+    // go.work: its go.mod's replacement, or its repository's go.work,
+    // finds it there.
+    let in_place = Handoff {
+        into: "../dep".into(),
+        ..handed.clone()
+    };
+    assert!(plugin
+        .arrange(&host, &unpinned, "app", &["compile"], &[in_place])
+        .answered()
+        .files
+        .is_empty());
+    // Where the repository has a go.work, what is written is that one,
+    // each path led from the module, with its go.work.sum beside it, and
+    // the module required by its coordinate alone replaced.
+    let files = Files::new()
+        .with("app/go.mod", "module example.com/hello\n")
+        .with("go.work", "go 1.27\n\nuse (\n\t./app\n\t\"./lib\" // the library\n)\n\nreplace example.com/x => ./x\ngodebug panicnil=1\n")
+        .with("go.work.sum", "a.com/x v1.0.0 h1:A=\n");
+    let got = plugin
+        .arrange(
+            &TestHost::new(files),
+            &pinned,
+            "app",
+            &["compile"],
+            &[handed],
+        )
+        .answered()
+        .files;
+    let written: Vec<(&str, String)> = got
+        .iter()
+        .map(|file| {
+            (
+                file.path.as_str(),
+                String::from_utf8(file.content.clone()).unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        written,
+        [
+            ("app/go.work.sum", "a.com/x v1.0.0 h1:A=\n".to_string()),
+            ("app/go.work", "go 1.27\n\nuse (\n\t../app\n\t\"../lib\" // the library\n)\n\nreplace example.com/x => ../x\ngodebug panicnil=1\n\nreplace (\n\texample.com/dep => ./.frontseat/go/example.com/dep\n)\n".to_string()),
+        ]
+    );
 }
 
 /// A module's programs are linked with the version where the `version`

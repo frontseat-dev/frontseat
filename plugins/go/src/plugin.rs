@@ -51,11 +51,14 @@ impl Plugin for GoPlugin {
         }
     }
 
-    // Every action of a module that was handed modules is run in the one
-    // workspace of them, so the answer is the same whichever were named: a
-    // Go workspace of the module and the modules it was handed, so that the
-    // go command builds them from where they were placed. It is written for
-    // the Go the repository pins, which is no older than any module needs.
+    // A module is built where its repository's go.work, or none, builds
+    // it, each module of the repository it is handed where its directory
+    // is (`crate::work`). Only what it requires by its coordinate alone,
+    // which no checkout builds, is handed beneath it, and a go.work is
+    // written for it that replaces each by where it is: the repository's
+    // own go.work, its paths led from the module, where it has one, with
+    // its go.work.sum beside it, so that the go command reads the same of
+    // it; else one of the module alone, for the Go the repository pins.
     fn arrange(
         &self,
         repo: &Repository,
@@ -64,31 +67,49 @@ impl Plugin for GoPlugin {
         handed: &[Handoff],
     ) -> Result<Vec<File>, Error> {
         let manifest = join(root, "go.mod");
-        let version = repo.pinned("go", &manifest)?;
-        // Only the action's project is a main module. Every inferred dependency
-        // is a local replacement, including transitive requirements. A use entry
-        // alone may still make Go read an unpublished required version's go.mod.
-        let mut work = format!("go {version}\n\nuse .\n");
-        if !handed.is_empty() {
-            work.push_str("\nreplace (\n");
-            for each in handed {
-                let coordinate = each.coordinate.as_ref().ok_or_else(|| {
-                    Error::invalid(
-                        "invalid-handover",
-                        &manifest,
-                        "a handed Go module has no coordinate",
-                        "Hand a module with its Go coordinate.",
-                    )
-                })?;
-                work.push_str(&format!("\t{} => ./{}\n", coordinate.name, each.into));
-            }
-            work.push_str(")\n");
+        let beneath = format!("{}/", crate::actions::REQUIRED);
+        let alone: Vec<&Handoff> = handed
+            .iter()
+            .filter(|each| each.into.starts_with(&beneath))
+            .collect();
+        if alone.is_empty() {
+            return Ok(Vec::new());
         }
-        Ok(vec![File {
+        let mut files = Vec::new();
+        let mut work = match crate::work::of(repo, root)? {
+            Some(workspace) => {
+                let raw = repo.text(&workspace.work)?.unwrap_or_default();
+                let up = crate::work::up_to(root, workspace.directory());
+                if let Some(sum) = repo.text(&workspace.sum())? {
+                    files.push(File {
+                        path: join(root, "go.work.sum"),
+                        content: sum.into_bytes(),
+                        ..Default::default()
+                    });
+                }
+                crate::work::rebased(&raw, &up)
+            }
+            None => format!("go {}\n\nuse .\n", repo.pinned("go", &manifest)?),
+        };
+        work.push_str("\nreplace (\n");
+        for each in alone {
+            let coordinate = each.coordinate.as_ref().ok_or_else(|| {
+                Error::invalid(
+                    "invalid-handover",
+                    &manifest,
+                    "a handed Go module has no coordinate",
+                    "Hand a module with its Go coordinate.",
+                )
+            })?;
+            work.push_str(&format!("\t{} => ./{}\n", coordinate.name, each.into));
+        }
+        work.push_str(")\n");
+        files.push(File {
             path: join(root, "go.work"),
             content: work.into_bytes(),
             ..Default::default()
-        }])
+        });
+        Ok(files)
     }
 
     // What the go command reads of a Go file where it lists packages: as
@@ -123,9 +144,25 @@ impl Plugin for GoPlugin {
             return Ok(Plan::keep(Vec::new()));
         };
         let module = Module::read(repo, root, &manifest, &raw)?;
-        let locked = locked(repo, root, &module)?;
+        let workspace = crate::work::of(repo, root)?;
+        crate::work::not_vendored(repo, root, workspace.as_ref())?;
+        let locked = fetchable(repo, root, &module, workspace.as_ref())?;
         let options = Options::read(repo, root)?;
         let nested = repo.nested(root, "go.mod", &[])?;
+        // The graph of modules it is built with, as the go command says
+        // it, where the evaluation that asks it ran.
+        let modules = crate::work::listed(repo, root, &manifest, evaluations)?;
+        if let Some(modules) = &modules {
+            crate::work::plain_flags(&manifest, &modules.goflags)?;
+        }
+        let handing = Handing::of(&module, &locked, modules.as_ref());
+        // What its actions read of the fetches, and of the workspace
+        // above it, where it is built in one.
+        let fetched = crate::work::fetch_inputs(&locked, workspace.as_ref().and(modules.as_ref()));
+        let work = match &workspace {
+            Some(workspace) => crate::work::files(repo, root, workspace, modules.as_ref())?,
+            None => Vec::new(),
+        };
         let listed = crate::listed::read(repo, root, &module.path, evaluations, options.tags)?;
         if !listed.complete {
             return Ok(Plan::keep(listed.further));
@@ -159,7 +196,6 @@ impl Plugin for GoPlugin {
         let mut actions = listed.further;
         actions.extend(crate::actions::actions(
             repo,
-            &locked,
             root,
             &module.path,
             &Found {
@@ -169,7 +205,9 @@ impl Plugin for GoPlugin {
                 shipped: &planned.shipped,
                 embeds: &planned.embeds,
                 test_embeds: &listed.test_embeds,
-                handed: module.handed(&locked),
+                handed: &handing.inputs,
+                fetched: &fetched,
+                work: &work,
                 apart: apart.as_ref(),
                 linked: linked.as_ref(),
             },
@@ -205,15 +243,41 @@ impl Plugin for GoPlugin {
         // requires it is handed what its packages embed by name as well,
         // as the go command resolved it: beneath a directory whose name
         // begins with a dot, or in a fixture's, too.
-        let handed = if planned.embeds.is_empty() {
-            Vec::new()
-        } else {
-            vec![HandedFiles {
-                coordinate: Some(coordinate(module.path)),
-                files: planned.embeds,
-            }]
-        };
-        Ok(Plan::keep_providing(actions, handed, provides))
+        //
+        // Where the go command builds it with a module of the repository
+        // its go.mod does not require (one a module it requires requires,
+        // as a go.mod a go.work builds need not say), what Analyze said is
+        // replaced by the same and those beside, and what its go.mod
+        // requires that the go command builds from outside is said to be
+        // from outside.
+        if handing.extras.is_empty() {
+            let handed = if planned.embeds.is_empty() {
+                Vec::new()
+            } else {
+                vec![HandedFiles {
+                    coordinate: Some(coordinate(module.path)),
+                    files: planned.embeds,
+                }]
+            };
+            return Ok(Plan::keep_providing(actions, handed, provides));
+        }
+        let (mut provided, mut requires) = interface(module, &manifest);
+        for requirement in &mut requires {
+            let path = &requirement.coordinate.as_ref().expect("a coordinate").name;
+            requirement.outside = !handing.local.contains(path) && !handing.alone.contains(path);
+        }
+        requires.extend(handing.extras.iter().map(|(path, line)| Requirement {
+            outside: false,
+            coordinate: Some(coordinate(path.clone())),
+            origin: Some(Origin {
+                path: manifest.clone(),
+                line: *line,
+            }),
+            version: String::new(),
+        }));
+        provided[0].files = planned.embeds;
+        provided.extend(provides);
+        Ok(Plan::replace(actions, requires, provided))
     }
 
     fn analyze(&self, repo: &Repository, root: &str) -> Result<Analysis, Error> {
@@ -222,7 +286,9 @@ impl Plugin for GoPlugin {
             return Ok(Analysis::default());
         };
         let module = Module::read(repo, root, &manifest, &raw)?;
-        let locked = locked(repo, root, &module)?;
+        let built_in = crate::work::of(repo, root)?;
+        crate::work::not_vendored(repo, root, built_in.as_ref())?;
+        let locked = fetchable(repo, root, &module, built_in.as_ref())?;
         // What is set for the module is refused where it is read, before
         // anything is asked of the go command.
         let options = Options::read(repo, root)?;
@@ -286,6 +352,14 @@ impl Plugin for GoPlugin {
                 actions.push(crate::listed::evaluate(os, arch, options.tags));
             }
         }
+        // And the graph of modules it is built with, whatever the Go
+        // the repository pins (`crate::work`).
+        actions.push(crate::work::evaluate(
+            repo,
+            root,
+            built_in.as_ref(),
+            &fetched,
+        ));
         for platform in graphs {
             actions.push(crate::graph::evaluate(
                 repo,
@@ -447,5 +521,102 @@ impl Planned {
             shipped,
             embeds,
         })
+    }
+}
+
+/// What may be fetched for a module: what its go.sum locks, built alone;
+/// in a workspace, what any go.sum of the repository or the go.work.sum
+/// locks (`crate::work::locked`).
+fn fetchable(
+    repo: &Repository,
+    root: &str,
+    module: &Module,
+    workspace: Option<&crate::work::Workspace>,
+) -> Result<crate::manifest::Locked, Error> {
+    match workspace {
+        Some(workspace) => crate::work::locked(repo, module, workspace),
+        None => locked(repo, root, module),
+    }
+}
+
+/// What a module is handed of the modules of the workspace, and where.
+struct Handing {
+    /// Of the repository, each where its directory is (`{root}`): a
+    /// main module of its go.work, or one replaced by a directory, that
+    /// the go command builds it with.
+    local: Vec<String>,
+    /// Required by its coordinate alone, which nothing locks, the go.mod
+    /// does not replace and no go.work uses: the workspace's, beneath
+    /// the module, where the go.work its Arrange writes replaces it.
+    alone: Vec<String>,
+    /// Of `local`, what its go.mod does not require, with the line that
+    /// says it: its replace line, or its module line.
+    extras: Vec<(String, i32)>,
+    inputs: Vec<Input>,
+}
+
+impl Handing {
+    fn of(
+        module: &Module,
+        locked: &crate::manifest::Locked,
+        listed: Option<&crate::work::Listed>,
+    ) -> Self {
+        let local: Vec<String> = match listed {
+            Some(listed) => listed
+                .modules
+                .iter()
+                .filter(|of| of.local() && of.path != module.path)
+                .map(|of| of.path.clone())
+                .collect(),
+            None => module
+                .requires
+                .iter()
+                .filter(|required| module.replaces(&required.path))
+                .map(|required| required.path.clone())
+                .collect(),
+        };
+        let alone: Vec<String> = module
+            .requires
+            .iter()
+            .map(|required| required.path.clone())
+            .filter(|path| {
+                !local.contains(path)
+                    && !module.replaces(path)
+                    && !locked.entries.iter().any(|entry| entry.path == *path)
+            })
+            .collect();
+        let extras = local
+            .iter()
+            .filter(|path| {
+                !module
+                    .requires
+                    .iter()
+                    .any(|required| required.path == **path)
+            })
+            .map(|path| {
+                let line = module
+                    .replacements
+                    .iter()
+                    .find(|(name, _, _)| name == path)
+                    .map_or(module.line, |(_, _, line)| *line);
+                (path.clone(), line)
+            })
+            .collect();
+        let inputs = local
+            .iter()
+            .map(|path| Input::dependency(coordinate(path.clone()), "{root}"))
+            .chain(alone.iter().map(|path| {
+                Input::dependency(
+                    coordinate(path.clone()),
+                    format!("{}/{{name}}", crate::actions::REQUIRED),
+                )
+            }))
+            .collect();
+        Self {
+            local,
+            alone,
+            extras,
+            inputs,
+        }
     }
 }

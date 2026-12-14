@@ -518,16 +518,6 @@ fn a_module_keeps_its_lint_by_name_where_it_is_not_vetted_apart() {
             ],
         ),
         (
-            "vendor",
-            vec![
-                (
-                    "app/vendor/modules.txt".into(),
-                    "# example.com/p v1.0.0\n## explicit\nexample.com/p\n".into(),
-                ),
-                ("app/vendor/example.com/p/p.go".into(), WRAPPER[0].1.into()),
-            ],
-        ),
-        (
             "profile",
             vec![("app/default.pgo".into(), "not a profile\n".into())],
         ),
