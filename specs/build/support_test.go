@@ -421,10 +421,16 @@ func (s *Source) checkoutOn(repository, branch string) *Workspace {
 // Component of its name, at its directory of that name: a jar of one
 // class at the version given, with what its POM says besides in its
 // <properties> (properties) and in its <project> (extra); services lists
-// the Maven plugin and pins its JDK and its Maven.
+// the Maven plugin and pins its JDK and its Maven, beside what it pins
+// already (the Go its programs build with).
 func (s *Source) holdsMavenProject(name, version, properties, extra string) *Source {
 	s.scenario.Helper()
 	pinned := s.scenario.TB.TempDir()
+	for _, file := range []string{"mise.toml", "mise.lock"} {
+		held, err := os.ReadFile(filepath.Join(s.Dir, "services", file))
+		s.scenario.Expect(err).NotTo(HaveOccurred())
+		testfiles.Write(s.scenario.TB, filepath.Join(pinned, file), string(held))
+	}
 	testpins.Maven(s.scenario.TB, pinned)
 	for _, file := range []string{"mise.toml", "mise.lock"} {
 		content, err := os.ReadFile(filepath.Join(pinned, file))
@@ -2090,8 +2096,9 @@ func (spec *scenario) apkoWorkspace() *Workspace {
 
 // fixtureWorkspace is a plugin's fixture (plugins/<name>/testdata/valid)
 // as a mounted checkout, pinned as this repository is, with the
-// frontseat.yaml given and a daemon that loads the plugin.
-func (spec *scenario) fixtureWorkspace(plugin, configuration string) *Workspace {
+// frontseat.yaml given and a daemon that loads the plugin, and each
+// other plugin named (also) that is none of the real plugins it loads.
+func (spec *scenario) fixtureWorkspace(plugin, configuration string, also ...string) *Workspace {
 	spec.Helper()
 	directory := spec.TB.TempDir()
 	testpins.Own(spec.TB, directory)
@@ -2116,9 +2123,13 @@ func (spec *scenario) fixtureWorkspace(plugin, configuration string) *Workspace 
 		return os.WriteFile(filepath.Join(directory, rel), content, 0o644)
 	})).To(Succeed())
 	spec.Expect(os.WriteFile(filepath.Join(directory, "frontseat.yaml"), []byte(configuration), 0o644)).To(Succeed())
-	module, err := testmodule.Plugin(plugin)
-	spec.Expect(err).NotTo(HaveOccurred())
-	return &Workspace{scenario: spec, directory: directory, at: buildtest.MountedWith(spec.TB, directory, buildtest.Options{Plugins: [][]byte{module}, Rewrites: spec.rewrites})}
+	var modules [][]byte
+	for _, name := range append([]string{plugin}, also...) {
+		module, err := testmodule.Plugin(name)
+		spec.Expect(err).NotTo(HaveOccurred())
+		modules = append(modules, module)
+	}
+	return &Workspace{scenario: spec, directory: directory, at: buildtest.MountedWith(spec.TB, directory, buildtest.Options{Plugins: modules, Rewrites: spec.rewrites})}
 }
 
 // helmWorkspace is a checkout that pins Helm (testpins.Helm), which lists

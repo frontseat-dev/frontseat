@@ -1,3 +1,4 @@
+use frontseat_plugin::kinds;
 use frontseat_plugin::prelude::*;
 use frontseat_plugin::repository::join;
 
@@ -55,6 +56,29 @@ impl Plugin for CrossplanePlugin {
             }],
             ..Default::default()
         })
+    }
+
+    /// A project's package is handed the runtime images other projects
+    /// leave, where they leave them, which its pathPrefix finds: nothing
+    /// is written beside it. No other action is handed anything.
+    fn arrange(
+        &self,
+        _repo: &Repository,
+        _root: &str,
+        actions: &[String],
+        _handed: &[Handoff],
+    ) -> Result<Vec<File>, Error> {
+        match actions.iter().find(|action| *action != kinds::PACKAGE) {
+            None => Ok(Vec::new()),
+            Some(other) => Err(Error::new(
+                Code::InvalidArgument,
+                "unsupported-arrangement",
+                format!(
+                    "{other} is no action of a Crossplane project that is handed what it reads"
+                ),
+            )
+            .help("Arrange only a Crossplane project's package.")),
+        }
     }
 
     fn report(
@@ -128,6 +152,23 @@ mod tests {
             .analyze(&fixture(), &plugin.context(Profile::Development), &["app"])
             .refused("unpinned-tool");
         assert_eq!(refused.path, "app/crossplane.yaml");
+    }
+
+    /// A package is arranged, handed its runtime images where they are
+    /// left, writing nothing; any other action is refused.
+    #[test]
+    fn only_a_package_is_arranged() {
+        let plugin = TestPlugin::new(crate::served());
+        let context = plugin
+            .context(Profile::Development)
+            .tool("crossplane", "2.5.0");
+        let arranged = plugin
+            .arrange(&fixture(), &context, "app", &["package"], &[])
+            .answered();
+        assert!(arranged.files.is_empty());
+        plugin
+            .arrange(&fixture(), &context, "app", &["validate"], &[])
+            .refused("unsupported-arrangement");
     }
 
     #[test]
