@@ -113,18 +113,12 @@ func (r *runner) checkProgram(s *runnerv1.RunnerService) error {
 // private, neither the other's nor holding the file itself, since each
 // is mounted over the prepared root as a directory the service writes.
 func programLayout(root *os.Root, prepared string) (confine.Action, error) {
-	at := path.Join(prepared, confine.ActionFile)
-	info, err := root.Lstat(at)
-	if err != nil || !info.Mode().IsRegular() {
-		return confine.Action{}, fmt.Errorf("a program's prepared root says nothing of it at %s", confine.ActionFile)
-	}
-	content, err := root.ReadFile(at)
-	if err != nil {
-		return confine.Action{}, fmt.Errorf("a program's prepared root: %w", cause(err))
-	}
-	layout, err := confine.ReadAction(content)
+	layout, said, err := confine.ActionAt(root, prepared)
 	if err != nil {
 		return confine.Action{}, err
+	}
+	if !said {
+		return confine.Action{}, fmt.Errorf("a program's prepared root says nothing of it at %s", confine.ActionFile)
 	}
 	for _, dir := range []string{layout.Home, layout.Temporary} {
 		if dir == "." || path.Clean(dir) != dir || strings.Contains(dir, "\\") {
