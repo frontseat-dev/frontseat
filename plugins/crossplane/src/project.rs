@@ -307,6 +307,14 @@ fn is_repository(repository: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-/:".contains(&b))
 }
 
+/// What a project's package is arranged: it is handed the runtime images
+/// other projects leave, where they leave them, which its functions'
+/// pathPrefix finds, and nothing is written beside it. No other action
+/// of a project is handed anything.
+pub(crate) fn arranged(actions: &[String]) -> Result<Vec<File>, Error> {
+    kinds::handed_as_left(actions, kinds::PACKAGE, "a Crossplane project")
+}
+
 /// The actions of a project at a root, and what it requires of others: the
 /// runtime image of each function for each architecture that the checkout
 /// does not hold, which another project's package leaves.
