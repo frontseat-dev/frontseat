@@ -641,8 +641,11 @@ const wrote = `for at in "$@"; do if (: > "$at") 2>/dev/null; then echo "$at"; f
 
 // A runner sandbox runs one action after another, and what one action
 // left beside its root, in the slot, the next would find. An action, and
-// a fetch, writes its own root and the devices that keep nothing: not
-// beside its root, nor a temporary directory of the system's.
+// a fetch, writes its own root, the devices that keep nothing and, since
+// the stack's pool tells each slot's runner that its /tmp is the slot's
+// alone (--private-temporaries), all of /tmp, which the runner empties
+// whole before and after each run: not beside its root, nor another
+// temporary directory of the system's.
 func TestAnActionWritesItsOwnRootAndNothingOfTheWorkers(t *testing.T) {
 	p := provisioner(t)
 	ctx := context.Background()
@@ -654,8 +657,8 @@ func TestAnActionWritesItsOwnRootAndNothingOfTheWorkers(t *testing.T) {
 		for way, tools := range named {
 			confined := used(t, ctx, p, rooted(t, p, append([]string{"/bin/sh", "-c", wrote, "sh"}, places...)...), "", tools, fetch, nil)
 			result := executed(t, ctx, p, confined)
-			if got := strings.Join(strings.Fields(string(result.Stdout)), " "); got != "made /dev/null" {
-				t.Errorf("%s %s wrote %q, want its own root and the device that keeps nothing (exit %d: %s)", name, way, got, result.ExitCode, result.Stderr)
+			if got := strings.Join(strings.Fields(string(result.Stdout)), " "); got != "made /dev/null /tmp/left" {
+				t.Errorf("%s %s wrote %q, want its own root, the device that keeps nothing and its slot's /tmp (exit %d: %s)", name, way, got, result.ExitCode, result.Stderr)
 			}
 		}
 	}
