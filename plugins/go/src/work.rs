@@ -224,17 +224,6 @@ pub(super) fn evaluate(
         .inputs(fetched.iter().map(Input::output))
 }
 
-/// Each go.mod and info a lock's fetches leave: what the go command reads
-/// of a module it chooses versions by, and what an evaluation of the
-/// graph of modules is given.
-pub(super) fn metadata(locked: &Locked) -> Vec<String> {
-    locked
-        .entries
-        .iter()
-        .flat_map(|entry| crate::actions::kept(entry).into_iter().take(2))
-        .collect()
-}
-
 /// One module of the graph, as the go command says it.
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
 pub(super) struct Of {
@@ -437,7 +426,29 @@ pub(super) fn fetch_inputs(locked: &Locked) -> Vec<Input> {
     locked
         .entries
         .iter()
-        .map(|entry| Input::output(crate::actions::fetched(entry)))
+        .flat_map(crate::actions::fetches_of)
+        .map(Input::output)
+        .collect()
+}
+
+/// What an evaluation of a module of a workspace is given of the fetches:
+/// the go.mod of every module the workspace locks, which loading the
+/// graph of modules reads, and the archives of what its own go.sum
+/// locks, which its packages are built with where its go.mod says all it
+/// requires. Not every archive of the workspace: an evaluation of each
+/// module given each would hold the workspace's module cache once for
+/// each, which a workspace of many modules does not hold in memory.
+pub(super) fn evaluated_with(workspace: &Locked, own: &Locked) -> Vec<String> {
+    workspace
+        .entries
+        .iter()
+        .map(crate::actions::metadata_fetched)
+        .chain(
+            own.entries
+                .iter()
+                .filter(|entry| entry.archive)
+                .map(crate::actions::fetched),
+        )
         .collect()
 }
 
@@ -529,8 +540,7 @@ pub(super) fn archive_inputs(narrowed: &Narrowed) -> Vec<Input> {
     narrowed
         .archives
         .iter()
-        .flat_map(|entry| crate::actions::kept(entry).into_iter().skip(2))
-        .map(Input::output)
+        .map(|entry| Input::output(crate::actions::fetched(entry)))
         .collect()
 }
 
@@ -549,20 +559,24 @@ pub(super) fn gathered(narrowed: &Narrowed) -> Action {
         narrowed
             .metadata
             .iter()
-            .map(|entry| crate::actions::fetched(entry)),
+            .map(|entry| crate::actions::metadata_fetched(entry)),
     );
     // Each file it gathers is one it leaves, by its own name: the
     // directory they are in holds the archives an action reads beside
     // them, which no place held whole may.
-    let metadata: Vec<String> = narrowed
-        .metadata
-        .iter()
-        .flat_map(|entry| crate::actions::kept(entry).into_iter().take(2))
-        .collect();
-    let mut action = Action::new(GATHERED, Command::new(arguments))
-        .inputs(metadata.iter().cloned().map(Input::output));
-    for file in metadata {
-        action = action.output(Output::required(file));
+    // It reads each fetch whole, by its name: the files it leaves are
+    // named as the fetch leaves them, and an input names an action or
+    // what one action alone leaves.
+    let mut action = Action::new(GATHERED, Command::new(arguments)).inputs(
+        narrowed
+            .metadata
+            .iter()
+            .map(|entry| Input::output(crate::actions::metadata_fetched(entry))),
+    );
+    for entry in &narrowed.metadata {
+        for file in crate::actions::metadata_kept(entry) {
+            action = action.output(Output::required(file));
+        }
     }
     action
 }

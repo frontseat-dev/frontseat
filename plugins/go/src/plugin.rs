@@ -340,7 +340,11 @@ impl Plugin for GoPlugin {
         // anything is asked of the go command.
         let options = Options::read(repo, root)?;
         let nested = repo.nested(root, "go.mod", &[])?;
-        let mut actions: Vec<Action> = locked.entries.iter().map(crate::actions::fetch).collect();
+        let mut actions: Vec<Action> = locked
+            .entries
+            .iter()
+            .flat_map(crate::actions::fetch)
+            .collect();
         // The standard library, compiled once for every module of the
         // repository built alike, for each platform the module's entity
         // ships for: the build runs those a layer of it reads.
@@ -372,7 +376,19 @@ impl Plugin for GoPlugin {
         }
         // What it is built of, whole, for the platform what is built of
         // each of its packages apart is built for (`crate::graph`).
-        let fetched: Vec<String> = locked.entries.iter().map(crate::actions::fetched).collect();
+        // What its evaluations are given of the fetches: in a workspace,
+        // every go.mod and the archives its own go.sum locks; built alone,
+        // what its go.sum locks.
+        let fetched: Vec<String> = match &built_in {
+            Some(_) => {
+                crate::work::evaluated_with(&locked, &crate::manifest::locked(repo, root, &module)?)
+            }
+            None => locked
+                .entries
+                .iter()
+                .flat_map(crate::actions::fetches_of)
+                .collect(),
+        };
         // And for each other platform it ships for, and the worker's,
         // which its programs are built apart for (`crate::link`).
         // Those are built apart only where its repository has a
@@ -425,7 +441,7 @@ impl Plugin for GoPlugin {
                 root,
                 built_in.as_ref(),
                 vendor.is_some(),
-                &crate::work::metadata(&locked),
+                &fetched,
             ));
         }
         for platform in graphs {
