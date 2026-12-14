@@ -119,18 +119,7 @@ impl Plugin for GibPlugin {
         actions: &[String],
         _handed: &[Handoff],
     ) -> Result<Vec<File>, Error> {
-        match actions
-            .iter()
-            .find(|action| *action != kinds::PACKAGE && !action.starts_with("package/"))
-        {
-            None => Ok(Vec::new()),
-            Some(other) => Err(Error::new(
-                Code::InvalidArgument,
-                "unsupported-arrangement",
-                format!("{other} is no action of an image that is handed what it reads"),
-            )
-            .help("Arrange only an image's package.")),
-        }
+        kinds::handed_as_left(actions, kinds::PACKAGE, "an image")
     }
 }
 
