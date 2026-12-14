@@ -9,7 +9,7 @@ spec:
   lifecycle: experimental
   owner: jbadeau
   system: grid
-  dependsOn: [component:api, component:confine, component:core, component:go-sdk, component:testsupport]
+  dependsOn: [component:api, component:confine, component:core, component:go-sdk, component:runner-contract, component:testsupport]
   frontseat:
     # On the grid there is no local stack to reach: a test that needs one
     # says so first and is skipped, said why, as `mise run check` skips
