@@ -177,12 +177,15 @@ fn a_workspace_fetches_what_any_of_its_sums_locks() {
         fetches,
         [
             "fetch/a.com/x@v1.0.0",
+            "fetch/a.com/x@v1.0.0/go.mod",
             "fetch/b.com/y@v1.0.0/go.mod",
             // What a go.sum locks of a module of the repository too: the
             // checkout fetches the version it locks where the workspace
             // does not use the module.
             "fetch/example.org/lib@v0.0.0",
+            "fetch/example.org/lib@v0.0.0/go.mod",
             "fetch/github.com/evanphx/json-patch@v5.9.11+incompatible",
+            "fetch/github.com/evanphx/json-patch@v5.9.11+incompatible/go.mod",
         ]
     );
 }
@@ -240,7 +243,10 @@ fn what_a_sum_locks_is_fetched_whatever_the_repository_holds_of_its_path() {
     };
     assert_eq!(
         fetches("go 1.21\n\nuse ./app\n"),
-        ["fetch/example.org/lib@v1.0.0"]
+        [
+            "fetch/example.org/lib@v1.0.0",
+            "fetch/example.org/lib@v1.0.0/go.mod"
+        ]
     );
     assert_eq!(
         fetches(
@@ -248,7 +254,9 @@ fn what_a_sum_locks_is_fetched_whatever_the_repository_holds_of_its_path() {
         ),
         [
             "fetch/example.org/lib@v1.0.0",
-            "fetch/example.org/near@v1.0.0"
+            "fetch/example.org/lib@v1.0.0/go.mod",
+            "fetch/example.org/near@v1.0.0",
+            "fetch/example.org/near@v1.0.0/go.mod"
         ]
     );
 }
@@ -413,7 +421,7 @@ fn what_gathers_the_fetches_is_kept_by_which_it_gathers() {
     let two = "a.com/x v1.0.0 h1:A=\nb.com/y v2.0.0+incompatible h1:B=\n";
     assert_ne!(command(one), command(two));
     assert_eq!(command(two), command(two));
-    assert!(command(two).contains(&"fetch/b.com/y@v2.0.0+incompatible".to_string()));
+    assert!(command(two).contains(&"fetch/b.com/y@v2.0.0+incompatible/go.mod".to_string()));
 }
 
 /// A go.work above a module that does not use it is no workspace of the
@@ -440,5 +448,67 @@ fn only_a_go_work_that_uses_a_module_is_its_workspace() {
             used,
             "{work}"
         );
+    }
+}
+
+/// What each evaluation of a module of a workspace is given of the
+/// archives is what its own go.sum locks, and not what the go.work.sum
+/// and every other go.sum lock: each evaluation of each module given each
+/// would hold the workspace's module cache once for each, which on
+/// enterprise's workspace took the daemon past 13 GiB. Every go.mod
+/// locked it is given, as loading the graph of modules reads them.
+#[test]
+fn an_evaluation_is_given_the_archives_its_own_go_sum_locks() {
+    let plugin = TestPlugin::new(crate::served());
+    let context = plugin.context(Profile::Development).tool("go", "1.27.3");
+    let archives = |locked: usize| {
+        let sums: String = (0..locked)
+            .map(|i| {
+                format!("example.com/dep{i} v1.0.0 h1:A=\nexample.com/dep{i} v1.0.0/go.mod h1:B=\n")
+            })
+            .collect();
+        let files = frontseat_plugin_test::Files::new()
+            .with("go.work", "go 1.27.3\n\nuse ./app\n")
+            .with("go.work.sum", sums)
+            .with(
+                "app/go.mod",
+                "module example.org/app\n\ngo 1.27\n\nrequire a.com/x v1.0.0\n",
+            )
+            .with(
+                "app/go.sum",
+                "a.com/x v1.0.0 h1:X=\na.com/x v1.0.0/go.mod h1:Y=\n",
+            );
+        let answer = plugin
+            .analyze(
+                &frontseat_plugin_test::TestHost::new(files),
+                &context,
+                &["app"],
+            )
+            .answered();
+        answer.analyses[0].projects[0]
+            .actions
+            .iter()
+            .filter(|action| action.as_evaluation().is_some())
+            .map(|action| {
+                let read = |go_mod: bool| {
+                    action
+                        .inputs
+                        .iter()
+                        .filter(|input| {
+                            let named = format!("{input:?}");
+                            named.contains("fetch/") && named.contains("/go.mod") == go_mod
+                        })
+                        .count()
+                };
+                (action.name.clone(), read(false), read(true))
+            })
+            .collect::<Vec<_>>()
+    };
+    let (few, many) = (archives(10), archives(1000));
+    assert!(!few.is_empty());
+    for ((name, few_archives, few_mods), (_, many_archives, many_mods)) in few.iter().zip(&many) {
+        assert_eq!(few_archives, many_archives, "{name}");
+        assert!(*many_archives <= 1, "{name} reads {many_archives} archives");
+        assert!(many_mods > few_mods || *few_mods == 0, "{name}");
     }
 }
