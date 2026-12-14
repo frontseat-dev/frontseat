@@ -115,17 +115,18 @@ func serve(arguments []string) int {
 	options := flag.NewFlagSet("frontseat-runner serve", flag.ContinueOnError)
 	listen := options.String("listen", "", "the socket the worker asks it on")
 	build := options.String("build", "", "the slot's build directory, which the worker's paths are relative to")
+	private := options.Bool("private-temporaries", false, "that /tmp is this runner's alone: an action writes all of it, and it is emptied whole between two")
 	confiner := options.String("confiner", "", "the confiner it starts around every command, which it holds from before it serves; frontseat-confine beside it, at /bb, where it is not given")
 	if err := options.Parse(arguments); err != nil {
 		return 2
 	}
 	if *listen == "" || *build == "" || options.NArg() > 0 {
-		fmt.Fprintln(os.Stderr, "frontseat-runner serve: --listen and --build are given, --confiner may be, and nothing else")
+		fmt.Fprintln(os.Stderr, "frontseat-runner serve: --listen and --build are given, --confiner and --private-temporaries may be, and nothing else")
 		return 2
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := runner.ServeConfined(ctx, *listen, &runner.Confined{Build: *build, Confiner: *confiner}); err != nil {
+	if err := runner.ServeConfined(ctx, *listen, &runner.Confined{Build: *build, Confiner: *confiner, PrivateTemporaries: *private}); err != nil {
 		fmt.Fprintln(os.Stderr, "frontseat-runner serve:", err)
 		return 1
 	}

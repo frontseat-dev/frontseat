@@ -84,7 +84,8 @@ func (p Pool) Record(slot int) driver.Sandbox {
 	record := driver.Sandbox{
 		ID:        idOf(slot),
 		Image:     p.Image,
-		Arguments: []string{"/bb/frontseat-runner", "serve", "--listen", "/slot/listen", "--build", "/slot/build"},
+		// Its /tmp is its slot's alone, which no other sandbox holds.
+		Arguments: []string{"/bb/frontseat-runner", "serve", "--listen", "/slot/listen", "--build", "/slot/build", "--private-temporaries"},
 		Labels:    map[string]string{slotLabel: strconv.Itoa(slot)},
 		Volumes: []driver.Volume{
 			{Name: "bb", Kind: driver.Host, Source: p.BB, Path: "/bb", ReadOnly: true},

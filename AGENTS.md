@@ -670,7 +670,12 @@ the change that fixes it.
   instead the worker's one, `/tmp/frontseat-confine-root`
   (`confine.RootTemporary`), emptied before and after each action and
   refused where it cannot be, so that a value naming it is the same on
-  every slot), and nothing else of
+  every slot), or, where its runner was started told that `/tmp` is its
+  alone (`frontseat-runner serve --private-temporaries`, as the pool
+  starts a slot's and a test with services its own), all of `/tmp`,
+  which the runner tells the confiner before the request's environment
+  (`confine.PrivateTmp`), never a request, and empties whole before and
+  after each run, a link removed and never followed; and nothing else of
   the slot, and is not run where the kernel has no Landlock. It reads the rest of the system,
   the slot too. What runs in each runner sandbox is Frontseat's runner
   (`frontseat-runner serve`), in bb_runner's place, over Buildbarn's
@@ -708,6 +713,8 @@ the change that fixes it.
   grid with no worker of it is refused by the property's name. Held by:
   `TestTheConfinerIsConfineAlone`,
   `TestAnActionWritesItsOwnRootAndNothingAboveIt`,
+  `TestAnActionWritesAllOfItsTemporariesWhereTheyAreItsSlotsAlone`,
+  `TestARunnerWhoseTemporariesAreItsOwnTellsTheConfinerAndEmptiesThemWhole`,
   `TestNothingAnActionStartedOutlivesIt`,
   `TestAnActionReachesNoSocketAboveItsRoot`,
   `TestAnActionIsNotRunUnconfined`,
