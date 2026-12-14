@@ -87,38 +87,44 @@ fn planned(written: &frontseat_plugin_test::Written) -> (Vec<Said>, Vec<Input>) 
 /// replaces it, though its go.mod does not require it: as its
 /// repository's go.work builds it, where its actions are given that
 /// go.work. What it replaces and builds nothing with (unused) is not.
-/// The control: built alone, the go command lists leaf too (and then
-/// refuses the go.mod as untidy, as a checkout's does), so it is handed
-/// alike, and no go.work is given.
+/// The control: built alone, the go command refuses the go.mod as
+/// untidy where it lists it, as a checkout's does, and so does the plan.
 #[test]
 fn a_module_is_handed_what_the_go_command_builds_it_with_where_its_directory_is() {
-    let leaf = || Input::dependency(coordinate("example.org/leaf"), "{root}");
+    let leaf = Input::dependency(coordinate("example.org/leaf"), "{root}");
     let required =
         |path: &str, version: &str, line| (path.to_string(), version.to_string(), line, false);
-    for go_work in [true, false] {
-        let (requires, inputs) = planned(&untidy(go_work));
-        assert_eq!(
-            requires,
-            [
-                required("example.org/middle", "v0.0.0", 5),
-                required("example.org/leaf", "", 9)
-            ],
-            "go.work {go_work}"
-        );
-        assert!(inputs.contains(&leaf()), "go.work {go_work}: {inputs:?}");
-        assert!(inputs.contains(&Input::dependency(
-            coordinate("example.org/middle"),
-            "{root}"
-        )));
-        assert!(!inputs.contains(&Input::dependency(
-            coordinate("example.org/unused"),
-            "{root}"
-        )));
-        assert_eq!(inputs.contains(&Input::source("../go.work")), go_work);
-        assert!(!inputs
-            .iter()
-            .any(|input| format!("{input:?}").contains(".frontseat/go")));
-    }
+    let (requires, inputs) = planned(&untidy(true));
+    assert_eq!(
+        requires,
+        [
+            required("example.org/middle", "v0.0.0", 5),
+            required("example.org/leaf", "", 9)
+        ]
+    );
+    assert!(inputs.contains(&leaf), "{inputs:?}");
+    assert!(inputs.contains(&Input::dependency(
+        coordinate("example.org/middle"),
+        "{root}"
+    )));
+    assert!(!inputs.contains(&Input::dependency(
+        coordinate("example.org/unused"),
+        "{root}"
+    )));
+    assert!(inputs.contains(&Input::source("../go.work")));
+    assert!(!inputs
+        .iter()
+        .any(|input| format!("{input:?}").contains(".frontseat/go")));
+
+    let written = untidy(false);
+    let plugin = TestPlugin::new(crate::served());
+    let context = plugin
+        .context(Profile::Production)
+        .tool("go", &crate::vet_tests::go_version(&written));
+    let Err(refused) = written.asked(&plugin, &context, "app", &[]) else {
+        panic!("planned what the go command refuses");
+    };
+    assert!(refused.contains("updates to go.mod needed"), "{refused}");
 }
 
 fn coordinate(name: &str) -> Coordinate {

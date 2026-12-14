@@ -81,17 +81,7 @@ pub(super) fn vendored(
     if repo.glob(&vendor, &["**"])?.is_empty() {
         return Ok(None);
     }
-    let numbers: Vec<u32> = go
-        .split('.')
-        .take(2)
-        .map(|n| {
-            n.chars()
-                .take_while(char::is_ascii_digit)
-                .collect::<String>()
-                .parse()
-                .unwrap_or(0)
-        })
-        .collect();
+    let numbers = crate::graph::numbers(&go);
     if go.is_empty() || numbers.as_slice() < [1, 14].as_slice() {
         return Ok(None);
     }
