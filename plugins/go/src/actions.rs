@@ -269,16 +269,17 @@ const LISTING: &str = concat!(
     "sed -n 's/^W //p' \"$at/listed\" > \"$HOME/built-with-workspace\"\n",
     "rm \"$at/listed\"\n",
     ": > \"$at/sums\"\n",
-    "if [ -f go.sum ]; then cat go.sum >> \"$at/sums\"; fi\n",
+    "if [ -f go.sum ]; then cat go.sum >> \"$at/sums\"; echo >> \"$at/sums\"; fi\n",
     "work=$(go env GOWORK)\n",
     "if [ -n \"$work\" ] && [ \"$work\" != off ]; then\n",
-    "  if [ -f \"$work.sum\" ]; then cat \"$work.sum\" >> \"$at/sums\"; fi\n",
+    "  if [ -f \"$work.sum\" ]; then cat \"$work.sum\" >> \"$at/sums\"; echo >> \"$at/sums\"; fi\n",
     "  go list -m -f '{{.Dir}}/go.sum' > \"$HOME/sums\"\n",
-    "  while IFS= read -r sum; do if [ -f \"$sum\" ]; then cat \"$sum\" >> \"$at/sums\"; fi; done < \"$HOME/sums\"\n",
+    "  while IFS= read -r sum; do if [ -f \"$sum\" ]; then cat \"$sum\" >> \"$at/sums\"; echo >> \"$at/sums\"; fi; done < \"$HOME/sums\"\n",
     "  rm \"$HOME/sums\"\n",
     "fi\n",
-    "if [ -s \"$at/sums\" ]; then sort -u -o \"$at/go.sum\" \"$at/sums\"; fi\n",
-    "rm \"$at/sums\"\n",
+    "sed '/^$/d' \"$at/sums\" > \"$at/lines\"\n",
+    "if [ -s \"$at/lines\" ]; then sort -u -o \"$at/go.sum\" \"$at/lines\"; fi\n",
+    "rm \"$at/sums\" \"$at/lines\"\n",
 );
 
 /// When every package the cache holds is said to have been compiled:
@@ -748,6 +749,10 @@ fn offline(arguments: Vec<String>) -> Command {
         .env("CGO_ENABLED", "0")
         .env("GOPROXY", "off")
         .env("GOSUMDB", "off")
+        // The go.work the go command finds above the module, as a
+        // checkout's does, and none an environment names: one that names
+        // one is refused by name where the action is run.
+        .env("GOWORK", "")
         // mise points the go command's GOBIN into the directory of
         // the tool itself unless it is told not to. Told so, the go
         // command installs a program where it keeps programs: go/bin
