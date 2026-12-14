@@ -222,8 +222,10 @@ func TestAConfinerItsRunnerDidNotHoldIsNotRun(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(r.Build, "x", "above")); err == nil {
 		t.Error("what was put at the confiner's path once it was held wrote above the root")
 	}
-	if err := (&Confined{Build: t.TempDir()}).hold(ground{from: "/", runner: other.runner, descriptor: descriptor}); err == nil {
-		t.Error("a runner held a confiner at /bb, which this machine has none of")
+	// A ground of the test's own, with nothing at /bb: the system the
+	// test runs on may have a confiner there, as a runner sandbox does.
+	if err := (&Confined{Build: t.TempDir()}).hold(ground{from: t.TempDir(), runner: other.runner, descriptor: descriptor}); err == nil {
+		t.Error("a runner held a confiner at /bb, where the ground it was given has none")
 	}
 	held := &Confined{Confiner: at}
 	if err := held.hold(other); err != nil {
