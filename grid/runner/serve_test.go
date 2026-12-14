@@ -20,42 +20,21 @@ import (
 	"github.com/frontseat-dev/frontseat/common/confine"
 )
 
-// aForm is a confiner's form, as its name holds it.
-var aForm = strings.Repeat("ab", 32)
-
-// A command is run only where it begins with a confiner of a form, then
-// a spec, then the way up to the action's own input root. The control is
-// that command, which is run.
-func TestOnlyAConfinedCommandIsRun(t *testing.T) {
-	const confiners = "/bb/frontseat-confine-"
-	root, dir := "/slot/build/x/root", "/slot/build/x/root/repo/module"
-	control := []string{confiners + aForm, "{}", "../..", "go", "build"}
-	if err := confined(confiners, control, dir, root); err != nil {
-		t.Fatalf("a confined command was refused: %v", err)
+// TestMain is the confiner where the runner starts this program as its
+// confiner, told "run": what it does is what frontseat-confine does,
+// without building it.
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "run" {
+		confine.Run()
 	}
-	for name, arguments := range map[string][]string{
-		"another program":            {"/bin/sh", "-c", "anything", "x"},
-		"a confiner of no form":      {confiners + "x", "{}", "../..", "go"},
-		"a confiner elsewhere":       {"/tmp/frontseat-confine-" + aForm, "{}", "../..", "go"},
-		"a confiner told no spec":    {confiners + aForm, "install", "/bb", "x"},
-		"a confiner told a word":     {confiners + aForm, "at", "/", "x"},
-		"a way up that is no way up": {confiners + aForm, "{}", "../x", "go"},
-		"a way up beyond the root":   {confiners + aForm, "{}", "../../..", "go"},
-		"a way up short of the root": {confiners + aForm, "{}", "..", "go"},
-		"a confiner with no command": {confiners + aForm, "{}", "../.."},
-		"nothing":                    nil,
-	} {
-		if err := confined(confiners, arguments, dir, root); err == nil {
-			t.Errorf("%s was run: %q", name, arguments)
-		}
-	}
+	os.Exit(m.Run())
 }
 
-// runningOn is a runner over a build directory of the test's, whose
-// confiners are a program of the test's that runs what it is told after
-// the spec and the way up as its child, as a confiner does once it has
-// confined it.
-func runningOn(t *testing.T) (*Confined, string) {
+// runningOn is a runner over a build directory of the test's that holds
+// this program as its confiner (TestMain), as it holds frontseat-confine
+// beside it: a copy of it in a directory of the test's own, which the
+// runner is told is not its user's, as a runner sandbox sees the stack's.
+func runningOn(t *testing.T) *Confined {
 	t.Helper()
 	if runtime.GOOS != "linux" {
 		t.Skip("the runner runs on Linux alone")
@@ -67,37 +46,188 @@ func runningOn(t *testing.T) (*Confined, string) {
 	if err := os.MkdirAll(filepath.Join(build, "x", "root"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	confiners := filepath.Join(t.TempDir(), "frontseat-confine-")
-	if err := os.WriteFile(confiners+aForm, []byte("#!/bin/sh\nshift 2\n\"$@\"\n"), 0o755); err != nil {
+	r := &Confined{Build: build, Confiner: confinerOf(t), Temporaries: t.TempDir()}
+	if err := r.hold(ground{from: filepath.Dir(filepath.Dir(r.Confiner)), runner: uint32(os.Geteuid()) + 1, descriptor: descriptor}); err != nil {
 		t.Fatal(err)
 	}
-	return &Confined{Build: build, Confiners: confiners, Temporaries: t.TempDir()}, confiners + aForm
+	t.Cleanup(func() { r.program.Close() })
+	return r
+}
+
+// confinerOf is a copy of this program, in a directory of the test's
+// own that no one else may write.
+func confinerOf(t *testing.T) string {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "bb")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Dir(dir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	at := filepath.Join(dir, "frontseat-confine")
+	if err := os.WriteFile(at, content, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return at
+}
+
+// ran runs a command on a runner as a worker asks it, with the output
+// files named, and says what it printed.
+func ran(t *testing.T, r *Confined, output string, environment map[string]string, arguments ...string) (*bbrunner.RunResponse, string, error) {
+	t.Helper()
+	done, err := r.Run(context.Background(), &bbrunner.RunRequest{
+		Arguments: arguments, EnvironmentVariables: environment,
+		InputRootDirectory: "x/root", StdoutPath: "x/" + output + ".out", StderrPath: "x/" + output + ".err",
+	})
+	said, _ := os.ReadFile(filepath.Join(r.Build, "x", output+".out"))
+	errs, _ := os.ReadFile(filepath.Join(r.Build, "x", output+".err"))
+	return done, strings.TrimSpace(string(said) + string(errs)), err
 }
 
 // The action runs where it is told, with what it is told, its output
-// where the worker reads it and its exit status answered; a command that
-// is not confined is refused and not run.
-func TestTheRunnerRunsAConfinedActionAndRefusesAnother(t *testing.T) {
-	r, confiner := runningOn(t)
-	run := func(output string, arguments ...string) (*bbrunner.RunResponse, error) {
-		return r.Run(context.Background(), &bbrunner.RunRequest{
-			Arguments: arguments, EnvironmentVariables: map[string]string{"SAID": "it"},
-			InputRootDirectory: "x/root", StdoutPath: "x/" + output + ".out", StderrPath: "x/" + output + ".err",
+// where the worker reads it and its exit status answered, inside the
+// confiner its runner holds: a plain command, as its client sent it,
+// is refused a write above its root. The control is the same command
+// writing inside its root, which is made.
+func TestTheRunnersOwnConfinerIsStartedAroundEveryCommand(t *testing.T) {
+	r := runningOn(t)
+	done, said, err := ran(t, r, "control", map[string]string{"SAID": "it"}, "/bin/sh", "-c", `echo "$SAID in $(pwd)"; echo x > mine; exit 3`)
+	if err != nil || done.GetExitCode() != 3 {
+		t.Fatalf("the action ended %v %v, want exit 3: %s", done, err, said)
+	}
+	if want := "it in " + filepath.Join(r.Build, "x", "root"); said != want {
+		t.Errorf("the action said %q, want %q", said, want)
+	}
+	if _, err := os.Stat(filepath.Join(r.Build, "x", "root", "mine")); err != nil {
+		t.Errorf("the control: the action's write in its root was not made: %v", err)
+	}
+	done, said, err = ran(t, r, "above", nil, "/bin/sh", "-c", "echo x > ../above")
+	if err != nil || done.GetExitCode() == 0 {
+		t.Errorf("a plain command's write above its root ended %v %v: %s", done, err, said)
+	}
+	if _, err := os.Stat(filepath.Join(r.Build, "x", "above")); err == nil {
+		t.Error("a plain command wrote above its root: it ran unconfined")
+	}
+}
+
+// A command that names a confiner, as an earlier daemon's did, is an
+// ordinary command: it runs inside the confiner the runner holds, and its
+// write above its root is refused all the same, whatever the program it
+// names does. The control is TestTheRunnersOwnConfinerIsStartedAroundEveryCommand's,
+// a write in the root.
+func TestACommandThatNamesAConfinerIsConfinedAsAnyOther(t *testing.T) {
+	r := runningOn(t)
+	// What an earlier daemon named: a confiner of a form, which here is a
+	// program that runs what follows its spec and its way up, unconfined.
+	named := filepath.Join(t.TempDir(), "frontseat-confine-"+strings.Repeat("ab", 32))
+	if err := os.WriteFile(named, []byte("#!/bin/sh\nshift 2\nexec \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	done, said, err := ran(t, r, "named", nil, named, "{}", ".", "/bin/sh", "-c", "echo x > ../above")
+	if err != nil || done.GetExitCode() == 0 {
+		t.Errorf("a command naming a confiner wrote above its root, ending %v %v: %s", done, err, said)
+	}
+	if _, err := os.Stat(filepath.Join(r.Build, "x", "above")); err == nil {
+		t.Error("a command naming a confiner wrote above its root: it chose what confined it")
+	}
+}
+
+// The confiner is started with no environment of its own: what a request
+// gives, a variable that shapes the Go runtime or the dynamic loader
+// among it, reaches the action as data, and nothing of it, nor of the
+// runner's own, is the confiner's. The control is the action, which is
+// given each.
+func TestTheConfinerIsStartedWithNothingOfTheRequestsEnvironment(t *testing.T) {
+	r := runningOn(t)
+	t.Setenv("RUNNERS", "the runner's own")
+	request := map[string]string{"GODEBUG": "madvdontneed=1", "LD_PRELOAD": "/nowhere.so", "GOMAXPROCS": "1"}
+	done, said, err := ran(t, r, "environment", request, "/bin/sh", "-c", `printf 'action:%s,%s,%s\n' "$GODEBUG" "$LD_PRELOAD" "$GOMAXPROCS"; tr '\0' '\n' < /proc/$PPID/environ | sed 's/^/confiner:/'`)
+	if err != nil || done.GetExitCode() != 0 {
+		t.Fatalf("the action ended %v %v: %s", done, err, said)
+	}
+	if !strings.Contains(said, "action:madvdontneed=1,/nowhere.so,1") {
+		t.Errorf("the control: the action was not given what its request gives: %s", said)
+	}
+	if strings.Contains(said, "confiner:") {
+		t.Errorf("the confiner was started with an environment: %s", said)
+	}
+}
+
+// A runner holds its confiner as it was when it started, and only one
+// whose path no one but its owner may write, which is not the runner's
+// user, who every action runs as: one in a directory others may write,
+// one the runner's user owns, a link, and one that is no file are each
+// refused before it serves; a file put at its path once it holds it is
+// not what it starts. The control is one held, which runs.
+func TestAConfinerItsRunnerDidNotHoldIsNotRun(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the runner runs on Linux alone")
+	}
+	at := confinerOf(t)
+	from := filepath.Dir(filepath.Dir(at))
+	other := ground{from: from, runner: uint32(os.Geteuid()) + 1, descriptor: descriptor}
+	for way, lay := range map[string]func(t *testing.T) (string, ground){
+		"in a directory others may write": func(t *testing.T) (string, ground) {
+			at := confinerOf(t)
+			if err := os.Chmod(filepath.Dir(at), 0o777); err != nil {
+				t.Fatal(err)
+			}
+			return at, ground{from: filepath.Dir(filepath.Dir(at)), runner: other.runner, descriptor: descriptor}
+		},
+		"of the runner's user": func(t *testing.T) (string, ground) {
+			at := confinerOf(t)
+			return at, ground{from: filepath.Dir(filepath.Dir(at)), runner: uint32(os.Geteuid()), descriptor: descriptor}
+		},
+		"a link": func(t *testing.T) (string, ground) {
+			at := confinerOf(t)
+			link := filepath.Join(filepath.Dir(at), "linked")
+			if err := os.Symlink(at, link); err != nil {
+				t.Fatal(err)
+			}
+			return link, ground{from: filepath.Dir(filepath.Dir(at)), runner: other.runner, descriptor: descriptor}
+		},
+		"no file": func(t *testing.T) (string, ground) {
+			at := confinerOf(t)
+			return filepath.Dir(at), ground{from: filepath.Dir(filepath.Dir(at)), runner: other.runner, descriptor: descriptor}
+		},
+	} {
+		t.Run(way, func(t *testing.T) {
+			at, on := lay(t)
+			if err := (&Confined{Confiner: at}).hold(on); err == nil {
+				t.Errorf("a confiner %s was held", way)
+			}
 		})
 	}
-	done, err := run("control", confiner, "{}", ".", "/bin/sh", "-c", `echo "$SAID in $(pwd)"; exit 3`)
-	if err != nil || done.GetExitCode() != 3 {
-		t.Fatalf("the action ended %v %v, want exit 3", done, err)
+	r := runningOn(t)
+	// Put in its place once it is held: what is started is what was held.
+	if err := os.Rename(r.Confiner, r.Confiner+".was"); err != nil {
+		t.Fatal(err)
 	}
-	if said, _ := os.ReadFile(filepath.Join(r.Build, "x", "control.out")); strings.TrimSpace(string(said)) != "it in "+filepath.Join(r.Build, "x", "root") {
-		t.Errorf("the action said %q", said)
+	if err := os.WriteFile(r.Confiner, []byte("#!/bin/sh\nshift 3\nwhile [ \"$1\" != -- ]; do shift; done\nshift\necho put in its place\nexec \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	_, err = run("refused", "/bin/sh", "-c", "echo ran > ran", "x")
-	if status.Code(err) != codes.PermissionDenied {
-		t.Errorf("a command with no confiner was answered %v, want refused", err)
+	done, said, err := ran(t, r, "replaced", nil, "/bin/sh", "-c", "echo x > ../above")
+	if err != nil || done.GetExitCode() == 0 || strings.Contains(said, "put in its place") {
+		t.Errorf("what was put at the confiner's path once it was held was started: %v %v: %s", done, err, said)
 	}
-	if _, err := os.Stat(filepath.Join(r.Build, "x", "root", "ran")); err == nil {
-		t.Error("a command with no confiner ran")
+	if _, err := os.Stat(filepath.Join(r.Build, "x", "above")); err == nil {
+		t.Error("what was put at the confiner's path once it was held wrote above the root")
+	}
+	if err := (&Confined{Build: t.TempDir()}).hold(ground{from: "/", runner: other.runner, descriptor: descriptor}); err == nil {
+		t.Error("a runner held a confiner at /bb, which this machine has none of")
+	}
+	held := &Confined{Confiner: at}
+	if err := held.hold(other); err != nil {
+		t.Errorf("the control: a confiner no one but its owner may write was refused: %v", err)
 	}
 }
 
@@ -106,7 +236,7 @@ func TestTheRunnerRunsAConfinedActionAndRefusesAnother(t *testing.T) {
 // action runs at a time, and the next reads none of it. The control is
 // a directory not named as an action's, which stays.
 func TestATemporaryDirectoryAnActionLeftIsGoneBeforeTheNextRuns(t *testing.T) {
-	r, confiner := runningOn(t)
+	r := runningOn(t)
 	for _, name := range []string{confine.TemporaryPrefix + "killed", "somebody-else"} {
 		if err := os.MkdirAll(filepath.Join(r.Temporaries, name), 0o700); err != nil {
 			t.Fatal(err)
@@ -114,7 +244,7 @@ func TestATemporaryDirectoryAnActionLeftIsGoneBeforeTheNextRuns(t *testing.T) {
 	}
 	check := `test ! -e "$AT/` + confine.TemporaryPrefix + `killed" && test -d "$AT/somebody-else" && echo cleared`
 	done, err := r.Run(context.Background(), &bbrunner.RunRequest{
-		Arguments: []string{confiner, "{}", ".", "/bin/sh", "-c", check}, EnvironmentVariables: map[string]string{"AT": r.Temporaries},
+		Arguments: []string{"/bin/sh", "-c", check}, EnvironmentVariables: map[string]string{"AT": r.Temporaries},
 		InputRootDirectory: "x/root", StdoutPath: "x/out", StderrPath: "x/err",
 	})
 	if err != nil || done.GetExitCode() != 0 {
@@ -128,14 +258,14 @@ func TestATemporaryDirectoryAnActionLeftIsGoneBeforeTheNextRuns(t *testing.T) {
 // outlived the confiner, killed. The control is the action's own word
 // that each was running as it ended.
 func TestNothingAnActionStartedOutlivesItsRun(t *testing.T) {
-	r, confiner := runningOn(t)
+	r := runningOn(t)
 	const left = `sleep 60 >/dev/null 2>&1 & echo $! > left
 sh -c 'while :; do sh -c "sleep 60" >/dev/null 2>&1 & sleep 0.01; done' >/dev/null 2>&1 & echo $! > hopping
 sleep 0.3; kill -0 $(cat left) && kill -0 $(cat hopping) && echo running
 kill -KILL $PPID`
 	started := time.Now()
 	done, err := r.Run(context.Background(), &bbrunner.RunRequest{
-		Arguments: []string{confiner, "{}", ".", "/bin/sh", "-c", left}, InputRootDirectory: "x/root", StdoutPath: "x/out", StderrPath: "x/err",
+		Arguments: []string{"/bin/sh", "-c", left}, InputRootDirectory: "x/root", StdoutPath: "x/out", StderrPath: "x/err",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -165,7 +295,7 @@ kill -KILL $PPID`
 // is a directory of its own, whose action is run. The action is told
 // where it runs as the runner put it there, whatever the request says.
 func TestWhereAnActionRunsIsWhatTheRunnerChecked(t *testing.T) {
-	r, confiner := runningOn(t)
+	r := runningOn(t)
 	root := filepath.Join(r.Build, "x", "root")
 	if err := os.Mkdir(filepath.Join(root, "real"), 0o755); err != nil {
 		t.Fatal(err)
@@ -175,7 +305,7 @@ func TestWhereAnActionRunsIsWhatTheRunnerChecked(t *testing.T) {
 	}
 	run := func(output, dir string) (*bbrunner.RunResponse, error) {
 		return r.Run(context.Background(), &bbrunner.RunRequest{
-			Arguments: []string{confiner, "{}", "..", "/bin/sh", "-c", `echo "$PWD" > ` + filepath.Join(r.Build, "x", output+".said")}, WorkingDirectory: dir,
+			Arguments: []string{"/bin/sh", "-c", `echo "$PWD" > ` + filepath.Join("..", output+".said")}, WorkingDirectory: dir,
 			EnvironmentVariables: map[string]string{"PWD": "/proc/self/cwd"},
 			InputRootDirectory:   "x/root", StdoutPath: "x/" + output + ".out", StderrPath: "x/" + output + ".err",
 		})
@@ -183,13 +313,13 @@ func TestWhereAnActionRunsIsWhatTheRunnerChecked(t *testing.T) {
 	if _, err := run("control", "real"); err != nil {
 		t.Fatalf("a directory of the root's own was refused: %v", err)
 	}
-	if said, _ := os.ReadFile(filepath.Join(r.Build, "x", "control.said")); strings.TrimSpace(string(said)) != filepath.Join(root, "real") {
+	if said, _ := os.ReadFile(filepath.Join(root, "control.said")); strings.TrimSpace(string(said)) != filepath.Join(root, "real") {
 		t.Errorf("the action was told it runs in %q, want where the runner put it", said)
 	}
 	if _, err := run("linked", "link"); status.Code(err) != codes.PermissionDenied {
 		t.Errorf("a directory reached through a link was answered %v, want refused", err)
 	}
-	if _, err := os.Stat(filepath.Join(r.Build, "x", "linked.said")); err == nil {
+	if _, err := os.Stat(filepath.Join(r.Build, "linked.said")); err == nil {
 		t.Error("an action whose directory is reached through a link ran")
 	}
 }
@@ -199,7 +329,7 @@ func TestWhereAnActionRunsIsWhatTheRunnerChecked(t *testing.T) {
 // says so by the directory, so no action reads what another left. The
 // control is a leftover it can remove, after which the action runs.
 func TestTheRunnerRunsNothingWhereItCannotEmptyTheTemporaryDirectory(t *testing.T) {
-	r, confiner := runningOn(t)
+	r := runningOn(t)
 	if os.Geteuid() == 0 {
 		t.Skip("root removes what a mode keeps from others, so nothing here is left")
 	}
@@ -212,7 +342,7 @@ func TestTheRunnerRunsNothingWhereItCannotEmptyTheTemporaryDirectory(t *testing.
 	}
 	run := func() error {
 		_, err := r.Run(context.Background(), &bbrunner.RunRequest{
-			Arguments: []string{confiner, "{}", ".", "/bin/true"}, InputRootDirectory: "x/root", StdoutPath: "x/out", StderrPath: "x/err",
+			Arguments: []string{"/bin/true"}, InputRootDirectory: "x/root", StdoutPath: "x/out", StderrPath: "x/err",
 		})
 		return err
 	}

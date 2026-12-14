@@ -15,14 +15,14 @@ import (
 
 // commanded is what command tells what starts an action, given what it
 // is given.
-func commanded(t *testing.T, own map[string]string, vars []given, within map[string]string, network bool) confine.Spec {
+func commanded(t *testing.T, own map[string]string, vars []given, within map[string]string, network bool) confine.Action {
 	t.Helper()
 	encoded, err := command(own, vars, within, network, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	var spec confine.Spec
-	if err := json.Unmarshal([]byte(encoded), &spec); err != nil {
+	var spec confine.Action
+	if err := json.Unmarshal(encoded, &spec); err != nil {
 		t.Fatal(err)
 	}
 	return spec

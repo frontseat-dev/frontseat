@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/frontseat-dev/frontseat/common/confine"
+	"github.com/frontseat-dev/frontseat/common/runner/given"
 	"github.com/frontseat-dev/frontseat/core/ports"
 	"github.com/frontseat-dev/frontseat/stack/image"
 )
@@ -58,11 +60,11 @@ func Workers() (int, error) {
 // Container is the local stack's one container's name.
 const Container = "frontseat-stack"
 
-// Confiners is the directory of the stack's container each form of the
-// confiner (frontseat-confine) is installed into, which every runner
-// sandbox holds at /bb, where its runner (frontseat-runner serve) runs
-// an action only by one of them.
-const Confiners = "/var/lib/frontseat/bb"
+// Runners is the directory of the stack's container its installer puts
+// the runner (frontseat-runner) and its confiner (frontseat-confine) in,
+// which every runner sandbox holds at /bb, where its runner
+// (frontseat-runner serve) starts that confiner around every action.
+const Runners = "/var/lib/frontseat/bb"
 
 // Image returns the image every runner sandbox of the grid is made of, at
 // its digest: what a worker advertises, and what the box is laid on.
@@ -76,13 +78,28 @@ func (f Files) Image() (string, error) {
 
 // Platform returns what an action asks of the grid's workers: the
 // properties the stack's worker.jsonnet advertises. The image is among them,
-// so an action is of the image it runs in.
+// so an action is of the image it runs in, and so is what its runner
+// gives it (given.Property), as Given says it.
 func (f Files) Platform() (map[string]string, error) {
 	image, err := f.Image()
 	if err != nil {
 		return nil, err
 	}
-	return map[string]string{"OSFamily": "linux", "ISA": ISA(runtime.GOARCH), "container-image": "docker://" + image}, nil
+	return map[string]string{"OSFamily": "linux", "ISA": ISA(runtime.GOARCH), "container-image": "docker://" + image, given.Property: Given()}, nil
+}
+
+// Given is what the stack's runners give an action (given.Property), as
+// a program in the stack's container says it, on the kernel its runner
+// sandboxes run on: the record, with the version of Landlock this kernel
+// confines an action by (given.Of), as the runner advertises it
+// (frontseat-runner given). Where no Landlock is asked, as on a machine
+// beside the stack, it is the record as it was measured (given.Value): a
+// test there asks the stack itself (testgrid.Platform).
+func Given() string {
+	if landlock, err := confine.Landlock(); err == nil {
+		return given.Of(landlock)
+	}
+	return given.Value()
 }
 
 // ISA is the grid's name of a Go architecture: what a worker of it

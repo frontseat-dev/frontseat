@@ -1193,7 +1193,7 @@ func pluginsNotGiven(catalog string, plugins []string) []string {
 
 // stackWords are the variables by which a gate tells a test of the
 // stack: that there is one or none, and what of it the gate made.
-var stackWords = []string{"FRONTSEAT_TEST_STACK", "FRONTSEAT_TEST_BOX", "FRONTSEAT_TEST_LOCAL_IMAGE", "FRONTSEAT_TEST_GRID", "FRONTSEAT_TEST_CONFINER"}
+var stackWords = []string{"FRONTSEAT_TEST_STACK", "FRONTSEAT_TEST_BOX", "FRONTSEAT_TEST_LOCAL_IMAGE", "FRONTSEAT_TEST_GRID"}
 
 // `mise run test` runs only the packages whose test program links
 // testsupport/testrequired (gate test -needs-stack, stacktests.Of), and

@@ -34,7 +34,10 @@ func Runtimes(action exec.Action, description *runnerv1.RunnerSandbox, programs 
 			return exec.Action{}, fmt.Errorf("invalid prepared runtime name")
 		}
 		root := path.Join(RuntimeDirectory, service.GetName())
-		layout, err := confine.ProgramLayout(program.Arguments)
+		if program.Told == nil {
+			return exec.Action{}, fmt.Errorf("a service's program tells its confiner nothing")
+		}
+		layout, err := confine.ReadAction(program.Told)
 		if err != nil {
 			return exec.Action{}, err
 		}
@@ -45,8 +48,8 @@ func Runtimes(action exec.Action, description *runnerv1.RunnerSandbox, programs 
 			return exec.Action{}, fmt.Errorf("the image a program is prepared in %w", err)
 		}
 		service.Program = &runnerv1.RunnerProgram{Root: root, Directory: path.Clean(program.WorkingDirectory), Arguments: program.Arguments, Image: runtimeImage, Platform: maps.Clone(program.Platform)}
-		// Program environment is encoded inside its confinement command,
-		// never passed to the image entrypoint or confiner.
+		// Program environment is in what its root tells its confiner,
+		// never passed to the image entrypoint or the confiner itself.
 		service.Service.Environment = nil
 	}
 	encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(description)

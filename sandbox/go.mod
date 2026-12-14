@@ -24,6 +24,7 @@ require (
 	cloud.google.com/go/longrunning v1.0.0 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/frontseat-dev/frontseat/common/confine v0.0.0 // indirect
+	github.com/frontseat-dev/frontseat/common/runner v0.0.0 // indirect
 	github.com/go-git/gcfg v1.5.1-0.20230307220236-3a3c6141e376 // indirect
 	github.com/go-git/go-billy/v5 v5.9.2 // indirect
 	github.com/go-git/go-git/v5 v5.19.3 // indirect

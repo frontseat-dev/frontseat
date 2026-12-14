@@ -31,6 +31,10 @@ local runner = {
       // The image every runner sandbox is made from (RUNNER_IMAGE, which
       // the image was built with). It is in every action's digest.
       { name: 'container-image', value: 'docker://' + std.extVar('RUNNER_IMAGE') },
+      // What its runner gives an action (GRID_GIVEN, frontseat-runner
+      // given): the record of its runner and the confiner it starts
+      // around every action, which a daemon says of every action it sends.
+      { name: 'given', value: std.extVar('GRID_GIVEN') },
     ],
   },
   // Nothing is told an action of where it runs: there is no proxy, and

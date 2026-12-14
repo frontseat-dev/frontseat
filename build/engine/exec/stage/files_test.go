@@ -127,14 +127,14 @@ func TestTheDirectoryAnEvaluationFillsIsAskedOfTheGridAndClearedBeforeItRuns(t *
 	if !slices.Contains(staged.Outputs, "_evaluated") {
 		t.Errorf("the directory is not asked of the grid: %q", staged.Outputs)
 	}
-	if !slices.ContainsFunc(staged.Arguments, func(argument string) bool { return strings.Contains(argument, "app/_evaluated") }) {
-		t.Errorf("the confiner is not told to clear the directory: %q", staged.Arguments)
+	if !strings.Contains(string(staged.Told), "app/_evaluated") {
+		t.Errorf("the confiner is not told to clear the directory: %s", staged.Told)
 	}
 	plain, err := Of(t.Context(), snapshot, nil, evaluation(""), installed(), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if slices.Contains(plain.Outputs, "_evaluated") || slices.ContainsFunc(plain.Arguments, func(argument string) bool { return strings.Contains(argument, "app/_evaluated") }) {
+	if slices.Contains(plain.Outputs, "_evaluated") || strings.Contains(string(plain.Told), "app/_evaluated") {
 		t.Errorf("an evaluation that fills no directory asks the grid for one: %q", plain.Outputs)
 	}
 	held, there, err := Filled(evaluation("_evaluated"), exec.Result{Outputs: map[string]exec.Held{"_evaluated": {Directory: true}}})

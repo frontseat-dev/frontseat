@@ -31,7 +31,7 @@ func idling(code int32) plan.Action {
 // code is told none and asks for no mark.
 func TestATestThatMayRunNoTestAsksForTheMarkOfIt(t *testing.T) {
 	snapshot := sourcetest.Taken(t, nil)
-	told := func(action plan.Action) (confine.Spec, []string) {
+	told := func(action plan.Action) (confine.Action, []string) {
 		t.Helper()
 		spec, staged := confinedOf(t, snapshot, action)
 		return spec, staged.Outputs

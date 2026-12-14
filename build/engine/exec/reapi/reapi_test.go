@@ -6,7 +6,6 @@ import (
 	"github.com/frontseat-dev/frontseat/core/telemetry"
 	"github.com/frontseat-dev/frontseat/testsupport/testtelemetry"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
-	"path"
 	"strconv"
 	"strings"
 	"testing"
@@ -27,21 +26,18 @@ func dial(t *testing.T) confining {
 }
 
 // confining is the grid, asked to run each action as frontseat's daemon
-// asks it: its command begun by the confiner, its spec and the way up to
-// its root (confine.Arguments). The grid's runner runs no other command.
+// asks it: its root telling the confiner the grid's runner starts around
+// its command a home, a temporary directory and the root it is held to
+// (confine.ActionFile).
 type confining struct{ *reapi.Grid }
 
-// confined is an action's command as the daemon writes it.
+// confined is an action as the daemon tells its confiner of it.
 func confined(action exec.Action) exec.Action {
-	spec, err := confine.Encode(confine.Spec{Home: ".frontseat/home", Temporary: ".frontseat/tmp", Root: exec.HeldRoot})
+	told, err := confine.Encode(confine.Action{Home: ".frontseat/home", Temporary: ".frontseat/tmp", Root: exec.HeldRoot})
 	if err != nil {
 		panic(err)
 	}
-	up := "."
-	if dir := path.Clean(action.WorkingDirectory); action.WorkingDirectory != "" && dir != "." {
-		up = strings.TrimSuffix(strings.Repeat("../", strings.Count(dir, "/")+1), "/")
-	}
-	action.Arguments = confine.Arguments(spec, up, action.Arguments)
+	action.Told = told
 	return action
 }
 

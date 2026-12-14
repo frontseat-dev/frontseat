@@ -60,6 +60,18 @@ platform, the daemon asks for Linux on its machine's architecture; told
 nothing of TLS, it asks the grid in the clear, as the local stack's is
 asked.
 
+Every action also asks for `given`: what the grid's runner gives it,
+the digest of a record measured of the runner and of the confiner it
+starts around every command, and of the version of Landlock its kernel
+confines by. A worker advertises it (`frontseat-runner given` prints
+it), and only a worker of the same value is sent the action, so a
+result kept of what another runner gave is never answered. Where
+`platform` (or a platform under `platforms`) does not say `given`, the
+daemon says the record it was built with; a grid whose runners are of
+another build, or run on a kernel of another Landlock, says its own
+under `platform`. A grid with no worker of the value an action says is
+refused by the property's name.
+
 An action whose tool makes what it ships only for the machine it runs
 on, as a package manager builds a native module for its own, says the
 platform it runs on, one its project is shipped for

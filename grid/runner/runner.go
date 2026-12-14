@@ -55,6 +55,7 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/frontseat-dev/frontseat/common/confine"
+	"github.com/frontseat-dev/frontseat/common/runner/given"
 	runnerv1 "github.com/frontseat-dev/frontseat/common/runner/runnerapi/frontseat/runner/v1alpha1"
 	"github.com/frontseat-dev/frontseat/common/runner/testservice"
 	"github.com/frontseat-dev/frontseat/core/httpserver"
@@ -85,6 +86,10 @@ type runner struct {
 	// zero for two minutes.
 	starts                  time.Duration
 	worker, host, image, bb string
+	// given is what an action this runner starts is given, as workers
+	// advertise it (given.Of): a program prepared on workers that give
+	// otherwise is not its to start.
+	given string
 	// own is the directory, beneath the worker's, that only the worker
 	// may enter: the runner's socket and each sandbox's own are there.
 	own string
@@ -172,7 +177,7 @@ type Config struct {
 // Serve runs the runner until ctx ends, as it is told, and returns once
 // what it answered is removed.
 func Serve(ctx context.Context, config Config) error {
-	r := &runner{worker: config.Worker, host: config.Host, image: config.Image, bb: config.BB, registries: config.Registries, ending: ctx.Done(), makings: config.Makings}
+	r := &runner{worker: config.Worker, host: config.Host, image: config.Image, bb: config.BB, registries: config.Registries, ending: ctx.Done(), makings: config.Makings, given: Given()}
 	socket, state := config.Socket, config.State
 	if config.Makings < 0 {
 		return fmt.Errorf("--makings is how many sandboxes are asked for at once, and is not below zero")
@@ -481,10 +486,7 @@ func (a *attempt) ready(ctx context.Context, sb string, s *runnerv1.RunnerServic
 		case *typev1.ServiceReady_Command:
 			args := c.Command.GetArguments()
 			if s.Program != nil {
-				var err error
-				if args, err = programReadiness(s.Program, args); err != nil {
-					return err
-				}
+				args = programReadiness(s.Program, args)
 			}
 			try = func() error {
 				answer, err := a.r.sandboxes.ExecSandbox(ctx, &sandboxv1.ExecSandboxRequest{SandboxId: sb, Arguments: args, Timeout: durationpb.New(10 * time.Second)})
@@ -645,4 +647,17 @@ func pathsOf(request []byte) (paths, error) {
 		}
 	}
 	return paths{directory: directory, root: found[6]}, nil
+}
+
+// Given is what an action a runner of this machine starts is given, as
+// its workers advertise it (given.Of): the record this runner was built
+// with, saying the version of Landlock this kernel confines an action
+// by; the record's own where the kernel confines none, since no action
+// runs here then.
+func Given() string {
+	landlock, err := confine.Landlock()
+	if err != nil {
+		return given.Value()
+	}
+	return given.Of(landlock)
 }

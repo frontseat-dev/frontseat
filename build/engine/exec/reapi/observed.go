@@ -17,7 +17,6 @@ import (
 
 	"github.com/frontseat-dev/frontseat/build/engine/exec"
 	"github.com/frontseat-dev/frontseat/build/engine/exec/reapi/recordapi/buildbarn/inputrootaccess"
-	"github.com/frontseat-dev/frontseat/common/confine"
 )
 
 // What an observing worker writes, and the daemon reads, for every action
@@ -583,16 +582,13 @@ func leftWithin(dir *repb.Directory, at string, children map[digest.Digest]*repb
 // runs where the command names it by a path beneath the root, each
 // relative to the root: "" where it runs in the root itself, or names
 // its program by no such path (a name its PATH finds, or a path of the
-// system's). The program is the command frontseat-confine is told to
+// system's). The program is the command the confiner its runner starts is told to
 // run, where the confiner runs it: a path with a slash in it is found
 // from where the command runs, and one beneath the root the action is
 // held to is beneath the root.
 func ranBy(action exec.Action) (program, directory string) {
 	directory = path.Clean("/" + action.WorkingDirectory)[1:]
 	command := action.Arguments
-	if len(command) >= 4 && strings.HasPrefix(command[0], confine.Confiners) {
-		command = command[3:]
-	}
 	if len(command) == 0 {
 		return "", directory
 	}

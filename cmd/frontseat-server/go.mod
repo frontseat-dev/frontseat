@@ -20,6 +20,7 @@ require (
 	github.com/distribution/reference v0.6.0 // indirect
 	github.com/felixge/httpsnoop v1.1.0 // indirect
 	github.com/frontseat-dev/frontseat/common/confine v0.0.0 // indirect
+	github.com/frontseat-dev/frontseat/common/runner v0.0.0 // indirect
 	github.com/frontseat-dev/frontseat/common/git v0.0.0 // indirect
 	github.com/frontseat-dev/frontseat/common/record v0.0.0 // indirect
 	github.com/frontseat-dev/frontseat/common/told v0.0.0 // indirect

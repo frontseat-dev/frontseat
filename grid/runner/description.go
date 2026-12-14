@@ -2,12 +2,14 @@ package runner
 
 import (
 	"fmt"
+	"os"
 	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
 
 	"github.com/frontseat-dev/frontseat/common/confine"
+	"github.com/frontseat-dev/frontseat/common/runner/given"
 	runnerv1 "github.com/frontseat-dev/frontseat/common/runner/runnerapi/frontseat/runner/v1alpha1"
 	"github.com/frontseat-dev/frontseat/common/runner/testservice"
 	"github.com/frontseat-dev/frontseat/sdk/go/entity"
@@ -88,31 +90,54 @@ func (r *runner) checkProgram(s *runnerv1.RunnerService) error {
 	for key, value := range p.Platform {
 		// A program is sent where the network is reached, as the daemon
 		// sends one to be run (stage); as a test's service it reaches
-		// nothing all the same, its sandbox's egress being blocked.
-		if key == "network" && value == "egress" {
+		// nothing all the same, its sandbox's egress being blocked. It
+		// was prepared on workers that give what this runner's confiner
+		// gives (given), or it is not this runner's to start.
+		if (key == "network" && value == "egress") || (key == given.Property && value == r.given) {
 			continue
 		}
 		if key != "container-image" && key != "OSFamily" && key != "ISA" {
-			return fmt.Errorf("a program's platform has a property that is not its image, system or architecture")
+			return fmt.Errorf("a program's platform has a property that is not its image, system, architecture, network or what its runner gives")
 		}
 	}
-	layout, err := confine.ProgramLayout(p.Arguments)
-	if err != nil {
-		return err
+	if len(p.Arguments) == 0 || p.Arguments[0] == "" {
+		return fmt.Errorf("a program names no command")
 	}
-	up, err := filepath.Rel("/"+p.Directory, "/")
-	if err != nil || p.Arguments[2] != filepath.ToSlash(up) {
-		return fmt.Errorf("a program's command leaves its prepared root")
+	return nil
+}
+
+// programLayout is what a prepared program's root says its confiner is
+// told of it (confine.ActionFile), read through the worker's build
+// directory as the confiner reads it, and held to what a program's
+// sandbox mounts: a home and a temporary directory, each plain and
+// private, neither the other's nor holding the file itself, since each
+// is mounted over the prepared root as a directory the service writes.
+func programLayout(root *os.Root, prepared string) (confine.Action, error) {
+	at := path.Join(prepared, confine.ActionFile)
+	info, err := root.Lstat(at)
+	if err != nil || !info.Mode().IsRegular() {
+		return confine.Action{}, fmt.Errorf("a program's prepared root says nothing of it at %s", confine.ActionFile)
+	}
+	content, err := root.ReadFile(at)
+	if err != nil {
+		return confine.Action{}, fmt.Errorf("a program's prepared root: %w", cause(err))
+	}
+	layout, err := confine.ReadAction(content)
+	if err != nil {
+		return confine.Action{}, err
 	}
 	for _, dir := range []string{layout.Home, layout.Temporary} {
 		if dir == "." || path.Clean(dir) != dir || strings.Contains(dir, "\\") {
-			return fmt.Errorf("a program's writable directory is not plain and private")
+			return confine.Action{}, fmt.Errorf("a program's writable directory is not plain and private")
 		}
 	}
-	if overlaps(layout.Home, layout.Temporary) {
-		return fmt.Errorf("a program's home and temporary directory overlap")
+	if overlaps(layout.Home, layout.Temporary) || overlaps(layout.Home, confine.ActionFile) || overlaps(layout.Temporary, confine.ActionFile) {
+		return confine.Action{}, fmt.Errorf("a program's home, temporary directory and what its confiner is told overlap")
 	}
-	return nil
+	if layout.Root != "" {
+		return confine.Action{}, fmt.Errorf("a program is held to a root, and it is started at its sandbox's")
+	}
+	return layout, nil
 }
 
 func overlaps(a, b string) bool {
