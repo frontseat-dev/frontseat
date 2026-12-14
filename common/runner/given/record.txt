@@ -10,28 +10,34 @@ PWD={root}
 ROOTED={root}/beneath:{root}
 TMPDIR=/tmp/frontseat-confine-{own}
 exit 0
-its temporary directory holds what was left in it
+an action's temporary directory is left after it
+what another left beside its temporary directory stays
 -- where
 {root}
 its HOME is made
 its TMPDIR is empty
 exit 0
-its temporary directory holds what was left in it
+an action's temporary directory is left after it
+what another left beside its temporary directory stays
 -- writes
 in-its-root
 /dev/null
 exit 0
-its temporary directory holds what was left in it
+an action's temporary directory is left after it
+what another left beside its temporary directory stays
 -- exit
 exit 7
-its temporary directory holds what was left in it
+an action's temporary directory is left after it
+what another left beside its temporary directory stays
 -- signal
 exit 143
-its temporary directory holds what was left in it
+an action's temporary directory is left after it
+what another left beside its temporary directory stays
 -- leaves
-/bin/sh: 1: cannot create /tmp/left: Permission denied
-exit 2
-its temporary directory holds what was left in it
+it left a process and a file
+exit 0
+an action's temporary directory is left after it
+what another left beside its temporary directory stays
 -- limits
 truncating a file beside its root: refused
 connecting to a socket beside its root: refused
@@ -39,25 +45,30 @@ reading a file outside its root: allowed
 listing the directory its root is in: allowed
 1 is what it is told of gaining privileges
 exit 0
-its temporary directory holds what was left in it
+an action's temporary directory is left after it
+what another left beside its temporary directory stays
 -- devices
 /dev/null
 /dev/zero
 /dev/full
 exit 0
-its temporary directory holds what was left in it
+an action's temporary directory is left after it
+what another left beside its temporary directory stays
 -- descriptors
 open: 0 1 2
 exit 0
-its temporary directory holds what was left in it
+an action's temporary directory is left after it
+what another left beside its temporary directory stays
 -- found
 found on its PATH
 exit 0
-its temporary directory holds what was left in it
+an action's temporary directory is left after it
+what another left beside its temporary directory stays
 -- script
 run by sh, told a word
 exit 0
-its temporary directory holds what was left in it
+an action's temporary directory is left after it
+what another left beside its temporary directory stays
 
 == request
 -- environment
@@ -69,20 +80,24 @@ PWD={root}
 ROOTED={root}/beneath:{root}
 TMPDIR=/tmp/frontseat-confine-{own}
 exit 0
-its temporary directory holds what was left in it
+an action's temporary directory is left after it
+what another left beside its temporary directory stays
 
 == test
 -- report
 a report another left is cleared
 exit 0
-its temporary directory holds what was left in it
+an action's temporary directory is left after it
+what another left beside its temporary directory stays
 -- no tests
 exit 0
-its temporary directory holds what was left in it
+an action's temporary directory is left after it
+what another left beside its temporary directory stays
 marked a run of no test: 5
 -- failed
 exit 1
-its temporary directory holds what was left in it
+an action's temporary directory is left after it
+what another left beside its temporary directory stays
 
 == bare
 -- environment
@@ -91,38 +106,46 @@ PATH=/usr/bin:/bin
 PWD={root}
 TMPDIR=/tmp/frontseat-confine-{own}
 exit 0
-its temporary directory holds what was left in it
+an action's temporary directory is left after it
+what another left beside its temporary directory stays
 -- where
 /nowhere/home
 its HOME is not made
 exit 0
-its temporary directory holds what was left in it
+an action's temporary directory is left after it
+what another left beside its temporary directory stays
 -- writes
 in-its-root
 /dev/null
 exit 0
-its temporary directory holds what was left in it
+an action's temporary directory is left after it
+what another left beside its temporary directory stays
 
 == root
 -- said
 {root}
 ran
 exit 0
-its temporary directory holds what was left in it
+an action's temporary directory is left after it
+what another left beside its temporary directory stays
 
 == program
 -- prepared
 the prepared tool ran
 exit 0
-its temporary directory holds what was left in it
+an action's temporary directory is left after it
+what another left beside its temporary directory stays
 -- the image's
 frontseat-confine: a service program is not a prepared input
 exit 127
-its temporary directory holds what was left in it
--- writes
-frontseat-confine: a service program is not a prepared input
-exit 127
-its temporary directory holds what was left in it
+no action's temporary directory is left after it
+what another left beside its temporary directory stays
+-- what it writes
+in-its-root
+/dev/null
+exit 0
+an action's temporary directory is left after it
+what another left beside its temporary directory stays
 
 == landlock
 an action is confined by Landlock's version 9

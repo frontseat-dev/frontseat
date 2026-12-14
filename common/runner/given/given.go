@@ -228,7 +228,7 @@ var Modes = []Mode{
 		Writes,
 		{Name: "exit", Command: []string{"/bin/sh", "-c", "exit 7"}},
 		{Name: "signal", Command: []string{"/bin/sh", "-c", "kill -TERM $$"}},
-		{Name: "leaves", Command: []string{"/bin/sh", "-c", ": > /tmp/left; sleep 600 & echo left"}},
+		{Name: "leaves", Command: []string{"/bin/sh", "-c", `: > "$TMPDIR/left" && sleep 600 & echo "it left a process and a file"`}},
 		Limits,
 		{Name: "devices", Command: []string{"/bin/sh", "-c", wrote, "sh", "/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom", "/dev/tty", "/dev/shm/in-shared-memory"}},
 		{Name: "descriptors", Command: []string{"/bin/sh", "-c", `printf 'open:'; for n in 0 1 2 3 4 5 6 7 8 9; do if [ -e /proc/self/fd/$n ]; then printf ' %s' $n; fi; done; echo`}},
@@ -263,8 +263,11 @@ var Modes = []Mode{
 	{Name: "program", Action: program(), Program: true, Steps: []Step{
 		{Name: "prepared", Command: []string{"probe"}},
 		{Name: "the image's", Command: []string{"/usr/bin/env"}},
-		Writes,
-	}, Scripts: map[string]string{confine.MiseInstalls + "/probe/1/bin/probe": "#!/bin/sh\necho \"the prepared tool ran\"\n"}},
+		{Name: "what it writes", Command: []string{"writes"}},
+	}, Scripts: map[string]string{
+		confine.MiseInstalls + "/probe/1/bin/probe":  "#!/bin/sh\necho \"the prepared tool ran\"\n",
+		confine.MiseInstalls + "/probe/1/bin/writes": "#!/bin/sh\nexec /bin/sh -c '" + wrote + "' sh in-its-root /dev/null /tmp/in-its-temporary-directory ../beside-its-root\n",
+	}},
 }
 
 // where begins what a step run through a grid's runner prints: the root
