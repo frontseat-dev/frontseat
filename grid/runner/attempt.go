@@ -311,10 +311,17 @@ func (a *attempt) specs() ([]*sandboxv1.SandboxSpec, error) {
 	if err := plainDirectory(root, path.Join(a.paths.root, testservice.RuntimeDirectory)); err != nil {
 		return nil, err
 	}
-	for _, dir := range []string{"test", "hidden"} {
+	for _, dir := range []string{"test", "hidden", "temporaries"} {
 		if err := a.directory(dir); err != nil {
 			return nil, err
 		}
+	}
+	// The test's /tmp, as a slot's is: an empty directory of this
+	// attempt's, which the runner empties whole (--private-temporaries),
+	// and not the image's, which holds root's (.X11-unix, mise) that
+	// no runner may remove.
+	if err := os.Chmod(filepath.Join(a.mine, "temporaries"), 0o777|os.ModeSticky); err != nil {
+		return nil, err
 	}
 	var specs []*sandboxv1.SandboxSpec
 	for _, s := range a.description.Services {
@@ -350,9 +357,9 @@ func (a *attempt) specs() ([]*sandboxv1.SandboxSpec, error) {
 	volumes = append(volumes,
 		&sandboxv1.Volume{Name: "action", Kind: sandboxv1.Volume_KIND_HOST, Source: path.Join(a.r.host, "build"), Subpath: a.paths.directory, Path: path.Join("/worker/build", a.paths.directory)},
 		a.ownVolume("hidden", "hidden", path.Join("/worker/build", a.paths.root, testservice.RuntimeDirectory), true),
-		a.ownVolume("runner", "test", "/runner", false), a.bbVolume())
+		a.ownVolume("runner", "test", "/runner", false), a.ownVolume("temporaries", "temporaries", "/tmp", false), a.bbVolume())
 	specs = append(specs, &sandboxv1.SandboxSpec{Image: a.r.image, Wrapper: append(routes, "--"), Volumes: volumes, Egress: &sandboxv1.Egress{Mode: sandboxv1.Egress_MODE_BLOCK},
-		// Its /tmp is its sandbox's own, which runs this action alone.
+		// Its /tmp is this attempt's alone, which runs this action alone.
 		Arguments: []string{"/bb/frontseat-runner", "serve", "--listen", "/runner/runner", "--build", "/worker/build", "--private-temporaries"}})
 	return specs, nil
 }
