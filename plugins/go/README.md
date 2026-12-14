@@ -561,8 +561,11 @@ Plan, at the line that replaces it.
 
 What is fetched: built alone, what the module's go.sum locks; in a
 workspace, what the go.work.sum and every go.sum of the repository lock.
-An action reads all of each fetch of a module the go command builds, and
-the go.mod alone of one it reads to choose versions. A module the go
+In a workspace each action of a module reads them through one action of
+the module (`gather-modules`), which reads each whole: the go command of
+a workspace reads the go.mod of every module each main module requires,
+so each action waits for one action, and not one for each module the
+workspace locks. A module the go
 command needs that nothing locks fails the action, and lint names it and
 the `go mod download` that records its sum. A module the go command builds
 from a vendor directory by default (its own, built alone, `go mod
