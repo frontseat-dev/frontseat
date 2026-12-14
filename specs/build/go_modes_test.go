@@ -48,7 +48,7 @@ func TestAModuleIsBuiltAsItsRepositorysGoWorkBuildsIt(t *testing.T) {
 	untidy(alone)
 	built := alone.build(of("//app:go.compile"))
 	spec.Expect(built.outcome()).To(Equal("BUILD_FAILURE"))
-	spec.Expect(built.printed("//app:go.compile")).To(ContainSubstring("updates to go.mod needed"))
+	spec.Expect(built.diagnostics()).To(ContainSubstring("updates to go.mod needed"))
 }
 
 // incompatible writes app, which imports json-patch/v5 and replaces
@@ -109,9 +109,11 @@ func TestAModuleOfAWorkspaceIsBuiltWithWhatItsGoWorkSumLocks(t *testing.T) {
 	unlocked.write("go.work", "go 1.27\n\nuse (\n\t./app\n\t./middle\n)")
 	built := unlocked.build(of("//app:go.lint"))
 	spec.Expect(built.outcome()).To(Equal("BUILD_FAILURE"))
-	spec.Expect(built.diagnostics()).To(And(
-		ContainSubstring("github.com/evanphx/json-patch v5.9.11+incompatible"),
-		ContainSubstring("go mod download")))
+	var found []string
+	for _, diagnostic := range built.result("//app:go.lint").GetDiagnostics() {
+		found = append(found, diagnostic.GetMessage())
+	}
+	spec.Expect(found).To(ContainElement(ContainSubstring("go mod download github.com/evanphx/json-patch@v5.9.11+incompatible")), built.diagnostics())
 }
 
 // Go modules as a checkout builds them / A go.work that does not use the module is not taken for building it alone.
@@ -140,7 +142,9 @@ func TestAReplacementNoUsedModuleNamesIsHanded(t *testing.T) {
 	leafAndMiddle(w)
 	w.write("app/go.mod", "module example.org/app\n\ngo 1.27\nrequire example.org/middle v0.0.0")
 	w.write("app/main.go", "package main\nimport \"example.org/middle\"\nfunc main() { println(middle.Message) }")
-	w.write("go.work", "go 1.27\n\nuse (\n\t./app\n\t./middle\n)\n\nreplace local/leaf => ./leaf")
+	// A module of the workspace another requires at a version is replaced
+	// at it, as the go command needs it to be.
+	w.write("go.work", "go 1.27\n\nuse (\n\t./app\n\t./middle\n)\n\nreplace (\n\tlocal/leaf => ./leaf\n\texample.org/middle v0.0.0 => ./middle\n)")
 	w.build(of("//app:go.compile")).succeeded()
 
 	// The control: a replacement whose packages nothing imports is still
@@ -194,6 +198,10 @@ func TestAnUnprunedModuleIsBuiltWithWhatItReachesThroughAnother(t *testing.T) {
 	spec := newScenario(t)
 	w := spec.goWorkspace()
 	untidy(w)
+	// Each module of a go before pruned graphs, as a module may not need
+	// a later go than its own.
+	w.write("leaf/go.mod", "module local/leaf\n\ngo 1.16")
+	w.write("middle/go.mod", "module example.org/middle\n\ngo 1.16\nrequire local/leaf v0.0.0\nreplace local/leaf => ../leaf")
 	w.write("app/go.mod", "module example.org/app\n\ngo 1.16\nrequire example.org/middle v0.0.0\nreplace (\nexample.org/middle => ../middle\nlocal/leaf => ../leaf\n)")
 	w.build(of("//app:go.compile")).succeeded()
 
@@ -202,7 +210,7 @@ func TestAnUnprunedModuleIsBuiltWithWhatItReachesThroughAnother(t *testing.T) {
 	untidy(w)
 	built := w.build(of("//app:go.compile"))
 	spec.Expect(built.outcome()).To(Equal("BUILD_FAILURE"))
-	spec.Expect(built.printed("//app:go.compile")).To(ContainSubstring("updates to go.mod needed"))
+	spec.Expect(built.diagnostics()).To(ContainSubstring("updates to go.mod needed"))
 }
 
 // vendored writes app, which requires dep and keeps it in its vendor
@@ -228,8 +236,10 @@ func TestAModuleThatVendorsIsBuiltFromItsVendorDirectory(t *testing.T) {
 	// The control: without its vendor directory the go command would
 	// fetch dep, which nothing locks, and the build fails as an offline
 	// checkout's does.
-	w.remove("app/vendor")
-	spec.Expect(w.build(of("//app:go.compile")).outcome()).To(Equal("BUILD_FAILURE"))
+	without := spec.goWorkspace()
+	vendored(without)
+	without.remove("app/vendor/modules.txt").remove("app/vendor/example.com/dep/d.go")
+	spec.Expect(without.build(of("//app:go.compile")).outcome()).To(Equal("BUILD_FAILURE"))
 }
 
 // Go modules as a checkout builds them / A workspace that vendors builds its modules from its vendor directory.
@@ -322,7 +332,7 @@ func TestAModuleRequiredByItsCoordinateAloneIsBuiltUnderItsRepositorysGoWork(t *
 	w.write("app/main.go", "package main\nimport (\n\t\"example.com/greeting\"\n\t\"local/leaf\"\n)\nfunc main() { println(greeting.Message, leaf.Message) }")
 	// leaf is the go.work's; greeting is no checkout's, and the
 	// workspace's alone.
-	w.write("go.work", "go 1.27\n\nuse (\n\t./app\n\t./leaf\n)")
+	w.write("go.work", "go 1.27\n\nuse (\n\t./app\n\t./leaf\n)\n\nreplace local/leaf v0.0.0 => ./leaf")
 	w.build(of("//app:go.compile")).succeeded()
 
 	// The control: without the go.work, leaf too is required by its

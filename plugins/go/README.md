@@ -551,7 +551,11 @@ repository the go command builds it with (a main module of the go.work,
 or one replaced by a directory) is handed where its directory is
 (`{root}`), so that a go.mod's `replace` and a go.work's `use` lead
 where they lead in a checkout: the evaluation `evaluate/modules` asks
-the go command for the graph of modules (`go list -m all`), and a module
+the go command for the graph of modules (`go list -m all`), in a
+workspace or where the go.mod replaces a module by a directory; the
+graph evaluation is then given the whole repository too, and so are a
+module's own listings where it is of a go before 1.17, whose go command
+reads every go.mod of its graph first, and a module
 that requires one of those only through another is required, by its
 Plan, at the line that replaces it.
 

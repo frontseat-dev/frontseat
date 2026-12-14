@@ -58,8 +58,17 @@ fn of_tests(os: &str, arch: &str) -> String {
 /// An evaluation of a module: the go command asked, offline and without
 /// cgo as every action of the module is, for one platform, given the
 /// module's own directory and nothing of a module nested in it
-/// (`crate::inputs`).
-fn asking(name: String, os: &str, arch: &str, arguments: Vec<String>) -> Action {
+/// (`crate::inputs`); and, where `whole`, the whole repository too, as far
+/// as its Go files' imports: a module of a go before graphs were pruned
+/// that replaces another by a directory, whose go command reads the
+/// go.mod of each module of its graph before it lists anything.
+fn asking(
+    name: String,
+    os: &str,
+    arch: &str,
+    arguments: Vec<String>,
+    whole: Option<&str>,
+) -> Action {
     // The module alone: a workspace's go.work, which an evaluation is not
     // given anyway, would make it list others.
     let command = listing(arguments, os, arch).env("GOWORK", "off");
@@ -67,6 +76,7 @@ fn asking(name: String, os: &str, arch: &str, arguments: Vec<String>) -> Action 
         .tool("go")
         .evaluate(ResultSource::stdout())
         .inputs([Input::set(crate::inputs::LISTED)])
+        .inputs(whole.map(|root| Input::whole_repository_excerpted(crate::graph::excerpted(root))))
 }
 
 /// A go command that lists, offline and without cgo as every action of
@@ -95,9 +105,9 @@ pub(super) fn of_every_package(asked: &[&str], tags: &[String]) -> Vec<String> {
 
 /// The evaluation of a module for a platform: `go list` of every package
 /// of it, with the tags it is built with.
-pub(super) fn evaluate(os: &str, arch: &str, tags: &[String]) -> Action {
+pub(super) fn evaluate(os: &str, arch: &str, tags: &[String], whole: Option<&str>) -> Action {
     let arguments = of_every_package(&["go", "list", "-e", "-find", ASKED], tags);
-    asking(evaluation(os, arch), os, arch, arguments)
+    asking(evaluation(os, arch), os, arch, arguments, whole)
 }
 
 /// One package as an evaluation writes it (`ASKED`).
@@ -327,6 +337,7 @@ pub(super) fn read(
     module: &str,
     evaluations: &[Evaluation],
     tags: &[String],
+    given_whole: Option<&str>,
 ) -> Result<Listed, Error> {
     let manifest = join(root, "go.mod");
     let left = |name: &str| {
@@ -371,7 +382,7 @@ pub(super) fn read(
                 let read = crate::graph::read(&manifest, &evaluation.action, &evaluation.content);
                 graph = read.ok();
                 let Some(printed) = graph.as_ref().and_then(|g| of_graph(g, module)) else {
-                    further.push(self::evaluate(os, arch, tags));
+                    further.push(self::evaluate(os, arch, tags, given_whole));
                     complete = false;
                     continue;
                 };
@@ -425,7 +436,7 @@ pub(super) fn read(
                 // follows is no flag of the go command's.
                 arguments.push("--".into());
                 arguments.extend(embedding);
-                further.push(asking(name.clone(), os, arch, arguments));
+                further.push(asking(name.clone(), os, arch, arguments, given_whole));
                 match left(&name) {
                     Some(evaluated) => {
                         for each in written(&manifest, &name, &evaluated.content)? {

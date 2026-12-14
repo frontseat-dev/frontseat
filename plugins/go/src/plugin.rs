@@ -155,7 +155,14 @@ impl Plugin for GoPlugin {
         if let Some(modules) = &modules {
             crate::work::plain_flags(&manifest, &modules.goflags)?;
         }
-        let handing = Handing::of(&module, &locked, modules.as_ref(), vendor.is_some());
+        let imported = crate::graph::main_modules_imported(root, &manifest, evaluations);
+        let handing = Handing::of(
+            &module,
+            &locked,
+            modules.as_ref(),
+            &imported,
+            vendor.is_some(),
+        );
         // What its actions read of the fetches, and of the workspace
         // above it, where it is built in one.
         let fetched = crate::work::fetch_inputs(&locked, workspace.as_ref().and(modules.as_ref()));
@@ -168,7 +175,14 @@ impl Plugin for GoPlugin {
         if let Some(vendor) = &vendor {
             work.extend(crate::work::vendor_inputs(root, vendor));
         }
-        let listed = crate::listed::read(repo, root, &module.path, evaluations, options.tags)?;
+        let listed = crate::listed::read(
+            repo,
+            root,
+            &module.path,
+            evaluations,
+            options.tags,
+            module.unpruned_replacing(root),
+        )?;
         if !listed.complete {
             return Ok(Plan::keep(listed.further));
         }
@@ -368,7 +382,12 @@ impl Plugin for GoPlugin {
         // for it: a graph says all of it (`crate::listed::read`).
         for (os, arch) in platforms {
             if !graphs.contains(&Some((os, arch))) {
-                actions.push(crate::listed::evaluate(os, arch, options.tags));
+                actions.push(crate::listed::evaluate(
+                    os,
+                    arch,
+                    options.tags,
+                    module.unpruned_replacing(root),
+                ));
             }
         }
         // And the graph of modules it is built with, whatever the Go
@@ -395,6 +414,7 @@ impl Plugin for GoPlugin {
                 platform,
                 options.tags,
                 &fetched,
+                !module.replacements.is_empty(),
             )?);
         }
         let input_sets = input_sets(&nested);
@@ -590,13 +610,27 @@ impl Handing {
         module: &Module,
         locked: &crate::manifest::Locked,
         listed: Option<&crate::work::Listed>,
+        imported: &std::collections::BTreeSet<String>,
         vendored: bool,
     ) -> Self {
+        // A main module of the workspace is handed where the module is
+        // built with it: its go.mod requires it, or a package of it is
+        // among what the go command lists the module built with. Of every
+        // other the go command reads only the go.mod, which the files of
+        // the workspace hold (`crate::work::files`).
         let local: Vec<String> = match listed {
             Some(listed) => listed
                 .modules
                 .iter()
                 .filter(|of| of.local() && of.path != module.path)
+                .filter(|of| {
+                    !of.main
+                        || imported.contains(&of.path)
+                        || module
+                            .requires
+                            .iter()
+                            .any(|required| required.path == of.path)
+                })
                 .map(|of| of.path.clone())
                 .collect(),
             None => module
