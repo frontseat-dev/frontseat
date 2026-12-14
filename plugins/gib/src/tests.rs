@@ -285,6 +285,62 @@ fn a_base_of_a_registry_is_pulled_by_its_digest_and_built_from_offline() {
         .refused("unpinned-tool");
 }
 
+/// A gib that pulls a base itself (`gib pull`, 0.7.0 on) pulls it in the
+/// fetch in crane's place, by the same command, into the same tarball, and
+/// through the mirrors the worker's registries.conf names: the repository
+/// need pin no crane, nor one that reads a digest of sha384 or sha512. The
+/// controls: an older gib pulls with crane, is refused without one, and
+/// is refused a digest of sha384 with an older crane.
+#[test]
+fn a_gib_that_pulls_pulls_the_base_in_cranes_place() {
+    let sha384 = format!("foo/bar@sha384:{}", "ab".repeat(48));
+    let run = |gib: &str, crane: Option<&str>, base: &str| {
+        let plugin = TestPlugin::new(crate::served());
+        let mut context = plugin.context(Profile::Development).tool("gib", gib);
+        if let Some(crane) = crane {
+            context = context.tool("crane", crane);
+        }
+        plugin.analyze(
+            &TestHost::new(with_build_file(&format!("from:\n  image: {base}\n"))),
+            &context,
+            &["app"],
+        )
+    };
+    let fetch = |tool: &str| {
+        Action::new(
+            "fetch/base",
+            Command::new([
+                tool,
+                "pull",
+                "--platform",
+                "linux/amd64",
+                "--",
+                BUSYBOX,
+                "../.frontseat/home/gib-base.tar",
+            ]),
+        )
+        .tool(tool)
+        .output(Output::required("~/gib-base.tar"))
+        .fetch()
+    };
+    for crane in [None, Some("0.22.1")] {
+        let pulled = run("0.7.0", crane, BUSYBOX).projects();
+        assert_eq!(pulled[0].actions[0], fetch("gib"), "{crane:?}");
+        assert_eq!(
+            pulled[0].actions[1].inputs,
+            [Input::source("jib.yaml"), Input::output("fetch/base")]
+        );
+    }
+    run("0.7.0", None, &sha384).answered();
+    run("0.7.0", Some("0.20.7"), &sha384).answered();
+
+    let older = run("0.6.1", Some("0.22.1"), BUSYBOX).projects();
+    assert_eq!(older[0].actions[0], fetch("crane"));
+    run("0.6.1", None, BUSYBOX).refused("unpinned-tool");
+    run("0.6.1", Some("0.20.7"), &sha384).refused("old-crane");
+    run("0.7.0-rc.1", None, BUSYBOX).refused("unpinned-tool");
+}
+
 /// A path beside the image's directory that the checkout does not hold is
 /// what another project's action leaves there: the image requires it by
 /// its path, at the line it is written on, and is handed it where it is.

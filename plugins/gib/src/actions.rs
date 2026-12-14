@@ -1,6 +1,7 @@
-//! The actions of an image: crane pulling the image it starts from, where
-//! that is a registry's, and gib building it from its build file into a
-//! tarball, which is what its project ships.
+//! The actions of an image: gib pulling the image it starts from, where
+//! that is a registry's (crane, where the repository pins a gib older than
+//! `gib pull`), and gib building it from its build file into a tarball,
+//! which is what its project ships.
 
 use frontseat_plugin::kinds;
 use frontseat_plugin::prelude::*;
@@ -11,9 +12,24 @@ use crate::build_file::{Base, BuildFile, Read, FILE, LATER_DIGEST};
 /// The tool every image is built with: the gib the repository pins.
 pub(crate) const TOOL: &str = "gib";
 
-/// The tool a base image of a registry is pulled with: the crane the
-/// repository pins.
+/// The tool a base image of a registry is pulled with where the
+/// repository pins a gib older than `PULLS`: the crane the repository
+/// pins.
 pub(crate) const PULL: &str = "crane";
+
+/// The first gib that pulls a base image itself (`gib pull`), writing the
+/// tarball crane writes, byte for byte, through the mirrors the worker's
+/// registries.conf names.
+const PULLS: (u64, u64, u64) = (0, 7, 0);
+
+/// Whether the gib the repository pins pulls a base image itself: one of
+/// no exact version is taken for one that does not.
+fn gib_pulls(repo: &Repository) -> bool {
+    let (major, minor, patch) = PULLS;
+    repo.exact_version(TOOL)
+        .and_then(frontseat_plugin::tool_version::Release::exact)
+        .is_some_and(|v| v.at_least(major, minor, patch))
+}
 
 /// The name the tarball gives its image, which gib requires of a
 /// tarball: the same for every image, so that nothing of where the
@@ -136,23 +152,30 @@ pub(crate) fn image(
         later,
     } = &build_file.base
     {
-        let crane = repo.pinned(PULL, &manifest)?;
-        if *later && !reads_later_digests(crane) {
-            return Err(Error::invalid(
-                "old-crane",
-                &manifest,
-                format!("the build file's from.image names a digest of sha384 or sha512, which crane reads from {LATER_DIGEST} on, and the repository pins an older crane"),
-                format!("Pin crane {LATER_DIGEST} or later in mise.toml, or name the base by its sha256 digest."),
-            )
-            .at_line(&manifest, *line));
-        }
+        // gib pulls the base where it can, and crane, the same bytes,
+        // where the repository pins an older gib.
+        let pull = if gib_pulls(repo) {
+            TOOL
+        } else {
+            let crane = repo.pinned(PULL, &manifest)?;
+            if *later && !reads_later_digests(crane) {
+                return Err(Error::invalid(
+                    "old-crane",
+                    &manifest,
+                    format!("the build file's from.image names a digest of sha384 or sha512, which crane reads from {LATER_DIGEST} on, and the repository pins an older crane"),
+                    format!("Pin crane {LATER_DIGEST} or later in mise.toml, or name the base by its sha256 digest."),
+                )
+                .at_line(&manifest, *line));
+            }
+            PULL
+        };
         let pulled = format!("{}/{base_archive}", home_from(root)?);
         arguments.extend(["--from".into(), format!("tar://{pulled}")]);
         actions.push(
             Action::new(
                 &fetch,
                 Command::new([
-                    PULL,
+                    pull,
                     "pull",
                     "--platform",
                     platform,
@@ -161,7 +184,7 @@ pub(crate) fn image(
                     &pulled,
                 ]),
             )
-            .tool(PULL)
+            .tool(pull)
             .output(Output::required(format!("~/{base_archive}")))
             .fetch(),
         );
