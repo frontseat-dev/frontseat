@@ -107,16 +107,18 @@ func succeeded(t *testing.T, p *tools.Provisioner, action exec.Action) exec.Resu
 }
 
 // executed is what the provisioner's grid answers for the action.
-// refusedUnconfined requires the grid to refuse an action whose command
-// frontseat-confine does not begin, and run nothing of it: the grid's
-// runner runs no command but a confined one. What would have been the
-// control of a test, the same probe run with nothing confining it, is
-// this refusal.
-func refusedUnconfined(t *testing.T, ctx context.Context, p *tools.Provisioner, action exec.Action) {
+// unsaid is what the grid answers an action sent as a client of the grid
+// other than the daemon would send it: its command as it is, and nothing
+// of what its root tells the confiner. The grid's runner starts its own
+// confiner around it all the same, so what would have been the control
+// of a test, the same probe run with nothing confining it, is no longer
+// run anywhere: the probe is confined either way.
+func unsaid(t *testing.T, ctx context.Context, p *tools.Provisioner, action exec.Action) exec.Result {
 	t.Helper()
-	if _, err := p.Executor.Execute(ctx, action); err == nil || !strings.Contains(err.Error(), "begins with Frontseat's confiner") {
-		t.Fatalf("a command nothing confines was answered %v; want the grid's runner to refuse it", err)
+	if action.Told != nil {
+		t.Fatal("an action the daemon told something was given as one it told nothing")
 	}
+	return executed(t, ctx, p, action)
 }
 
 func executed(t *testing.T, ctx context.Context, p *tools.Provisioner, action exec.Action) exec.Result {
@@ -328,10 +330,13 @@ func TestAnActionIsConfinedWhateverToolsItNames(t *testing.T) {
 	p := provisioner(t)
 	ctx := context.Background()
 
-	// Nothing runs the probe unconfined: the grid's runner refuses it.
-	// That the confined probe could write at all is shown below, by the
-	// same action in its own root.
-	refusedUnconfined(t, ctx, p, rooted(t, p, reads...))
+	// Nothing runs the probe unconfined: sent as another client would,
+	// the grid's runner confines it all the same. That the confined probe
+	// could write at all is shown below, by the same action in its own
+	// root.
+	if plain := unsaid(t, ctx, p, rooted(t, p, reads...)); plain.ExitCode == 0 {
+		t.Error("a probe sent as another client would wrote the slot: the grid ran it unconfined")
+	}
 
 	for name, tools := range named {
 		t.Run(name, func(t *testing.T) {
@@ -466,9 +471,10 @@ const hijacking = "#!/bin/sh\nif (: > /slot/hijacked) 2>/dev/null; then rm -f /s
 // What a repository's mise.toml says reaches its action's command, and
 // nothing of what confines the action: neither a program of its own
 // first on the path, nor a variable that says where the action's root
-// is. The grid runs the program with nothing confining it not at all
-// (refusedUnconfined); the control is the command's own output, which
-// says the repository's program ran.
+// is. Sent as another client would, with nothing of what confines it,
+// the program is confined by the grid's runner all the same (unsaid);
+// the control is the command's own output, which says the repository's
+// program ran.
 func TestARepositorysEnvironmentReachesNothingThatConfinesItsAction(t *testing.T) {
 	p := provisioner(t)
 	ctx := context.Background()
@@ -490,7 +496,9 @@ func TestARepositorysEnvironmentReachesNothingThatConfinesItsAction(t *testing.T
 	}
 
 	root := repository(t)
-	refusedUnconfined(t, ctx, p, action(root, "/bin/sh", "-c", "PATH=$PWD/bin:$PATH; mkdir -p made"))
+	if plain := unsaid(t, ctx, p, action(root, "/bin/sh", "-c", "PATH=$PWD/bin:$PATH; mkdir -p made")); strings.Contains(string(plain.Stdout), "WROTE-THE-SLOT") || plain.ExitCode != 0 {
+		t.Errorf("the repository's program sent as another client would: exit %d, %s%s", plain.ExitCode, plain.Stdout, plain.Stderr)
+	}
 
 	for way, tools := range named {
 		t.Run(way, func(t *testing.T) {
@@ -660,7 +668,7 @@ func TestAToolIsInstalledConfinedToItsOwnRoot(t *testing.T) {
 	for name, step := range map[string]string{
 		"wrote the slot":          `if (: > /slot/planted) 2>/dev/null; then echo "it did what it may not" >&2; exit 1; fi`,
 		"wrote beside its root":   `if (: > "$PWD/../escaped") 2>/dev/null; then echo "it did what it may not" >&2; exit 1; fi`,
-		"wrote the worker's disk": `if (: > /tmp/escaped) 2>/dev/null; then echo "it did what it may not" >&2; exit 1; fi`,
+		"wrote the worker's disk": `if (: > /var/tmp/escaped) 2>/dev/null; then echo "it did what it may not" >&2; exit 1; fi`,
 	} {
 		if err := use(step); err != nil {
 			t.Errorf("the step %s: %v", name, err)
@@ -673,21 +681,27 @@ const wrote = `for at in "$@"; do if (: > "$at") 2>/dev/null; then echo "$at"; f
 
 // A runner sandbox runs one action after another, and what one action
 // left beside its root, in the slot, the next would find. An action, and
-// a fetch, writes its own root and the devices that keep nothing: not
-// beside its root, nor a temporary directory of the system's.
+// a fetch, writes its own root, the devices that keep nothing and the
+// slot's /tmp, which is its slot's alone and emptied whole between two
+// (PrivateTmp): not beside its root, nor another temporary directory of
+// the system's. Sent as another client would, with nothing of what
+// confines it, it writes the same.
 func TestAnActionWritesItsOwnRootAndNothingOfTheWorkers(t *testing.T) {
 	p := provisioner(t)
 	ctx := context.Background()
 	places := []string{"made", "/dev/null", "/tmp/left", "/var/tmp/left", "../left"}
+	const want = "made /dev/null /tmp/left"
 
-	refusedUnconfined(t, ctx, p, rooted(t, p, append([]string{"/bin/sh", "-c", wrote, "sh"}, places...)...))
+	if plain := unsaid(t, ctx, p, rooted(t, p, append([]string{"/bin/sh", "-c", wrote, "sh"}, places...)...)); strings.Join(strings.Fields(string(plain.Stdout)), " ") != want {
+		t.Errorf("an action sent as another client would wrote %q, want %q (exit %d: %s)", plain.Stdout, want, plain.ExitCode, plain.Stderr)
+	}
 
 	for name, fetch := range map[string]bool{"an action": false, "a fetch": true} {
 		for way, tools := range named {
 			confined := used(t, ctx, p, rooted(t, p, append([]string{"/bin/sh", "-c", wrote, "sh"}, places...)...), "", tools, fetch, nil)
 			result := executed(t, ctx, p, confined)
-			if got := strings.Join(strings.Fields(string(result.Stdout)), " "); got != "made /dev/null" {
-				t.Errorf("%s %s wrote %q, want its own root and the device that keeps nothing (exit %d: %s)", name, way, got, result.ExitCode, result.Stderr)
+			if got := strings.Join(strings.Fields(string(result.Stdout)), " "); got != want {
+				t.Errorf("%s %s wrote %q, want its own root, the device that keeps nothing and its slot's /tmp (exit %d: %s)", name, way, got, result.ExitCode, result.Stderr)
 			}
 		}
 	}
