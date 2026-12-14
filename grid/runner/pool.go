@@ -82,8 +82,8 @@ func idOf(slot int) string { return "runner-" + strconv.Itoa(slot) }
 // Record is the sandbox a slot is given.
 func (p Pool) Record(slot int) driver.Sandbox {
 	record := driver.Sandbox{
-		ID:        idOf(slot),
-		Image:     p.Image,
+		ID:    idOf(slot),
+		Image: p.Image,
 		// Its /tmp is its slot's alone, which no other sandbox holds.
 		Arguments: []string{"/bb/frontseat-runner", "serve", "--listen", "/slot/listen", "--build", "/slot/build", "--private-temporaries"},
 		Labels:    map[string]string{slotLabel: strconv.Itoa(slot)},
