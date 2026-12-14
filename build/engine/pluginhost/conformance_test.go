@@ -120,20 +120,6 @@ func expectedGoEvaluations() []*pluginv1.Action {
 			Kind:    &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Result: &pluginv1.ResultSource{Source: &pluginv1.ResultSource_Stdout{Stdout: &pluginv1.StandardOutput{}}}}},
 		})
 	}
-	// And the graph of modules it is built with, which the go command
-	// says, given the whole repository as far as its Go files' imports,
-	// built alone where its repository has no go.work.
-	modules := `-f=M{{.Path}}{{"\x00"}}{{with .Version}}V{{.}}{{"\x00"}}{{end}}` +
-		`{{if .Main}}m{{"\x00"}}{{end}}` +
-		`{{with .Replace}}R{{.Path}}{{"\x00"}}{{with .Version}}r{{.}}{{"\x00"}}{{end}}{{end}}` +
-		`{{with .Dir}}D{{.}}{{"\x00"}}{{end}}`
-	evaluations = append(evaluations, &pluginv1.Action{
-		Name:    "evaluate/modules",
-		Command: &pluginv1.Command{Arguments: []string{"sh", "-c", "printf 'F%s\\0' \"$(go env GOFLAGS)\"; exec \"$@\"", "modules", "go", "list", "-m", "-e", modules, "all"}, Environment: map[string]string{"GOOS": "linux", "GOARCH": "amd64", "CGO_ENABLED": "0", "GOPROXY": "off", "GOSUMDB": "off", "GOWORK": "off", "MISE_GO_SET_GOBIN": "false"}},
-		Inputs:  []*pluginv1.Input{{Kind: &pluginv1.Input_Repository{Repository: &pluginv1.WholeRepository{Excerpted: []string{"**/*.go", "!app/**/*_test.go"}}}}},
-		Tools:   []string{"go"},
-		Kind:    &pluginv1.Action_Evaluate{Evaluate: &pluginv1.Evaluate{Result: &pluginv1.ResultSource{Source: &pluginv1.ResultSource_Stdout{Stdout: &pluginv1.StandardOutput{}}}}},
-	})
 	return evaluations
 }
 

@@ -145,8 +145,8 @@ impl Plugin for GoPlugin {
         };
         let module = Module::read(repo, root, &manifest, &raw)?;
         let workspace = crate::work::of(repo, root)?;
-        crate::work::not_vendored(repo, root, workspace.as_ref())?;
-        let locked = fetchable(repo, root, &module, workspace.as_ref())?;
+        let vendor = crate::work::vendored(repo, root, &module, workspace.as_ref())?;
+        let locked = fetchable(repo, root, &module, workspace.as_ref(), vendor.as_deref())?;
         let options = Options::read(repo, root)?;
         let nested = repo.nested(root, "go.mod", &[])?;
         // The graph of modules it is built with, as the go command says
@@ -155,14 +155,19 @@ impl Plugin for GoPlugin {
         if let Some(modules) = &modules {
             crate::work::plain_flags(&manifest, &modules.goflags)?;
         }
-        let handing = Handing::of(&module, &locked, modules.as_ref());
+        let handing = Handing::of(&module, &locked, modules.as_ref(), vendor.is_some());
         // What its actions read of the fetches, and of the workspace
         // above it, where it is built in one.
         let fetched = crate::work::fetch_inputs(&locked, workspace.as_ref().and(modules.as_ref()));
-        let work = match &workspace {
+        let mut work = match &workspace {
             Some(workspace) => crate::work::files(repo, root, workspace, modules.as_ref())?,
             None => Vec::new(),
         };
+        // And what it is built with of other modules, where the go
+        // command builds that from a vendor directory.
+        if let Some(vendor) = &vendor {
+            work.extend(crate::work::vendor_inputs(root, vendor));
+        }
         let listed = crate::listed::read(repo, root, &module.path, evaluations, options.tags)?;
         if !listed.complete {
             return Ok(Plan::keep(listed.further));
@@ -208,6 +213,7 @@ impl Plugin for GoPlugin {
                 handed: &handing.inputs,
                 fetched: &fetched,
                 work: &work,
+                vendored: vendor.is_some(),
                 apart: apart.as_ref(),
                 linked: linked.as_ref(),
             },
@@ -300,8 +306,8 @@ impl Plugin for GoPlugin {
         };
         let module = Module::read(repo, root, &manifest, &raw)?;
         let built_in = crate::work::of(repo, root)?;
-        crate::work::not_vendored(repo, root, built_in.as_ref())?;
-        let locked = fetchable(repo, root, &module, built_in.as_ref())?;
+        let vendor = crate::work::vendored(repo, root, &module, built_in.as_ref())?;
+        let locked = fetchable(repo, root, &module, built_in.as_ref(), vendor.as_deref())?;
         // What is set for the module is refused where it is read, before
         // anything is asked of the go command.
         let options = Options::read(repo, root)?;
@@ -366,13 +372,21 @@ impl Plugin for GoPlugin {
             }
         }
         // And the graph of modules it is built with, whatever the Go
-        // the repository pins (`crate::work`).
-        actions.push(crate::work::evaluate(
-            repo,
-            root,
-            built_in.as_ref(),
-            &fetched,
-        ));
+        // the repository pins (`crate::work`), where it may be built with
+        // a module of the repository: in a workspace, or where its go.mod
+        // replaces one by a directory and it is not built from a vendor
+        // directory. Asked of the whole repository, it is asked again
+        // whenever any file of it changes: a module built alone of what
+        // it fetches is asked nothing.
+        if built_in.is_some() || (!module.replacements.is_empty() && vendor.is_none()) {
+            actions.push(crate::work::evaluate(
+                repo,
+                root,
+                built_in.as_ref(),
+                vendor.is_some(),
+                &fetched,
+            ));
+        }
         for platform in graphs {
             actions.push(crate::graph::evaluate(
                 repo,
@@ -539,16 +553,19 @@ impl Planned {
 
 /// What may be fetched for a module: what its go.sum locks, built alone;
 /// in a workspace, what any go.sum of the repository or the go.work.sum
-/// locks (`crate::work::locked`).
+/// locks (`crate::work::locked`); nothing, where the go command builds
+/// it from a vendor directory, as it fetches nothing then.
 fn fetchable(
     repo: &Repository,
     root: &str,
     module: &Module,
     workspace: Option<&crate::work::Workspace>,
+    vendor: Option<&str>,
 ) -> Result<crate::manifest::Locked, Error> {
-    match workspace {
-        Some(workspace) => crate::work::locked(repo, module, workspace),
-        None => locked(repo, root, module),
+    match (vendor, workspace) {
+        (Some(_), _) => Ok(crate::manifest::Locked::default()),
+        (None, Some(workspace)) => crate::work::locked(repo, module, workspace),
+        (None, None) => locked(repo, root, module),
     }
 }
 
@@ -559,7 +576,7 @@ struct Handing {
     /// the go command builds it with.
     local: Vec<String>,
     /// Required by its coordinate alone, which nothing locks, the go.mod
-    /// does not replace and no go.work uses: the workspace's, beneath
+    /// does not replace, no go.work uses and nothing vendors: the workspace's, beneath
     /// the module, where the go.work its Arrange writes replaces it.
     alone: Vec<String>,
     /// Of `local`, what its go.mod does not require, with the line that
@@ -573,6 +590,7 @@ impl Handing {
         module: &Module,
         locked: &crate::manifest::Locked,
         listed: Option<&crate::work::Listed>,
+        vendored: bool,
     ) -> Self {
         let local: Vec<String> = match listed {
             Some(listed) => listed
@@ -592,6 +610,8 @@ impl Handing {
             .requires
             .iter()
             .map(|required| required.path.clone())
+            // What is vendored is built from there, whoever provides it.
+            .filter(|_| !vendored)
             .filter(|path| {
                 !local.contains(path)
                     && !module.replaces(path)
