@@ -55,18 +55,26 @@ file's text.
 ### A base of a registry
 
 A base image of a registry is named by its digest
-(`<image>@sha256:<digest>`, or, with crane 0.22.1 or later, `sha384` or
-`sha512`), so that it is the same bytes every time; a repository that pins
-an older crane is refused a base of those (`old-crane`). A fetch,
-`fetch/base`, the one action of the image that reaches the network, runs
+(`<image>@sha256:<digest>`, or `sha384` or `sha512`), so that it is the
+same bytes every time. A fetch, `fetch/base`, the one action of the image
+that reaches the network, runs
 
 ```
-crane pull --platform <platform> -- <image>@sha256:<digest> <tarball>
+gib pull --platform <platform> -- <image>@sha256:<digest> <tarball>
 ```
 
-with the crane the repository pins, for the platform gib builds for: the
+with the gib the repository pins, for the platform gib builds for: the
 first of the build file's `from.platforms`, or Jib's `linux/amd64`. Of an
-index, it is the index's image for that platform. It leaves the base in its
+index, it is the index's image for that platform. gib pulls it through the
+mirrors the worker's registries.conf names
+([containers-registries.conf(5)](https://github.com/containers/image/blob/main/docs/containers-registries.conf.5.md),
+where Podman reads it), each held to the digest, and writes the tarball
+`crane pull` writes, byte for byte, whichever place its bytes came from. A
+repository that pins a gib older than 0.7.0, which has no `pull`, pulls
+the same tarball with the crane it pins, `crane pull` in `gib pull`'s
+place, and with no mirror; there, a base of `sha384` or `sha512` needs
+crane 0.22.1 or later, and an older crane is refused it (`old-crane`). The
+fetch leaves the base in its
 home, and the build reads it there in place of the registry
 (`gib build --from tar://<tarball>`): gib makes the same image of the same
 bytes, whether it pulled them or was given them. Only public images are
@@ -119,21 +127,19 @@ is what another project's action leaves, required by its path.
 ### Pins
 
 Pin gib by its own release archives, held to the checksums of
-`checksums.txt` beside them, under its own name, and crane, where a base is
-pulled, as mise names it:
+`checksums.txt` beside them, under its own name:
 
 ```toml
 # mise.toml
 [tools]
-gib = "0.6.1"
-crane = "0.22.1"
+gib = "0.7.0"
 
 [tool_alias]
 gib = "github:jbadeau/gib"
 ```
 
-A repository that pins no tool named `gib`, or no `crane` where a base is
-pulled, is refused (`unpinned-tool`).
+A repository that pins no tool named `gib`, or, with a gib older than
+0.7.0, no `crane` where a base is pulled, is refused (`unpinned-tool`).
 
 The build file is read by the SDK's strict YAML reader, which refuses, as
 `invalid-yaml`, some YAML gib reads: a flow list closed at its key's
@@ -153,14 +159,14 @@ With catalog target platforms, the plugin runs gib for each platform and supplie
 - A base image of a registry named by a tag (`unpinned-base`): a tag moves.
   The refusal says how to pin it.
 - A base image from a Docker daemon (`docker://`, `docker-base-not-served`).
-- A base whose name is not written as an image's is, or whose digest crane
-  does not read (`invalid-base`), and a platform whose `os` or
+- A base whose name is not written as an image's is, or whose digest gib
+  and crane do not read (`invalid-base`), and a platform whose `os` or
   `architecture` is missing or no word of lowercase letters and digits
-  (`invalid-platform`): each reaches crane's command line only in a form it
-  reads as one.
-- A base of a sha384 or sha512 digest where the repository pins a crane
-  older than 0.22.1, which reads sha256 alone (`old-crane`): the refusal
-  says the version needed.
+  (`invalid-platform`): each reaches the command line of what pulls it
+  only in a form it reads as one.
+- A base of a sha384 or sha512 digest where the repository pins a gib
+  older than 0.7.0 and a crane older than 0.22.1, which reads sha256 alone
+  (`old-crane`): the refusal says the version needed.
 - A parameter of no default (`${name}`, `unfilled-parameter`), which gib
   fills from its command line alone, and which the target platform does not define.
 - A path that is absolute, that climbs after it descends (`a/../b`), or that

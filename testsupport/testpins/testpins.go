@@ -217,12 +217,6 @@ func Gib(t testing.TB, dir string) {
 	add(t, dir, "gib", "[tools.gib")
 }
 
-// Crane adds crane, which pulls a base image of a registry for the gib
-// plugin's specs, beside gib's pins.
-func Crane(t testing.TB, dir string) {
-	add(t, dir, "crane", "[tools.crane")
-}
-
 // OpenAPIGenerator adds openapi-generator's own jar and the Java that
 // runs it, with the variable that puts the jar on Java's class path for
 // an action that names the tool, for the openapi-generator plugin's
