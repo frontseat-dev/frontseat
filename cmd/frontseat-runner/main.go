@@ -10,7 +10,13 @@
 //	frontseat-runner pool --gateway https://127.0.0.1:8090 --identity DIR \
 //	  --image IMAGE --bb /var/lib/frontseat/bb --slots /var/lib/frontseat/worker \
 //	  --count 8 --egress 2 --hosts /etc/frontseat/egress-hosts
-//	frontseat-runner serve --listen /slot/listen --build /slot/build
+//	frontseat-runner serve --listen /slot/listen --build /slot/build [--confiner /bb/frontseat-confine]
+//	frontseat-runner given
+//
+// Told `given`, it prints what an action its runners start is given, as a
+// worker of it advertises it (the platform property given): the record
+// it was built with, saying the version of Landlock this kernel confines
+// an action by.
 package main
 
 import (
@@ -52,6 +58,10 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == "ready" {
 		os.Exit(ready(os.Args[2:]))
+	}
+	if len(os.Args) == 2 && os.Args[1] == "given" {
+		fmt.Println(runner.Given())
+		os.Exit(0)
 	}
 	var config runner.Config
 	given := registries{}
@@ -105,16 +115,17 @@ func serve(arguments []string) int {
 	options := flag.NewFlagSet("frontseat-runner serve", flag.ContinueOnError)
 	listen := options.String("listen", "", "the socket the worker asks it on")
 	build := options.String("build", "", "the slot's build directory, which the worker's paths are relative to")
+	confiner := options.String("confiner", "", "the confiner it starts around every command, which it holds from before it serves; frontseat-confine beside it, at /bb, where it is not given")
 	if err := options.Parse(arguments); err != nil {
 		return 2
 	}
 	if *listen == "" || *build == "" || options.NArg() > 0 {
-		fmt.Fprintln(os.Stderr, "frontseat-runner serve: --listen and --build are given, and nothing else")
+		fmt.Fprintln(os.Stderr, "frontseat-runner serve: --listen and --build are given, --confiner may be, and nothing else")
 		return 2
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := runner.ServeConfined(ctx, *listen, &runner.Confined{Build: *build}); err != nil {
+	if err := runner.ServeConfined(ctx, *listen, &runner.Confined{Build: *build, Confiner: *confiner}); err != nil {
 		fmt.Fprintln(os.Stderr, "frontseat-runner serve:", err)
 		return 1
 	}

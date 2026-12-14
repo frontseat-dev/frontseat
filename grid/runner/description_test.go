@@ -2,13 +2,14 @@ package runner
 
 import (
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 
-	"github.com/frontseat-dev/frontseat/common/confine"
+	"github.com/frontseat-dev/frontseat/common/runner/given"
 	runnerv1 "github.com/frontseat-dev/frontseat/common/runner/runnerapi/frontseat/runner/v1alpha1"
 	"github.com/frontseat-dev/frontseat/common/runner/testservice"
 	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
@@ -16,24 +17,20 @@ import (
 
 func apiDescription(t *testing.T) *runnerv1.RunnerSandbox {
 	t.Helper()
-	encoded, err := confine.Encode(confine.Spec{Home: ".frontseat/home", Temporary: ".frontseat/tmp", Program: true, Network: true})
-	if err != nil {
-		t.Fatal(err)
-	}
 	return &runnerv1.RunnerSandbox{
 		Services: []*runnerv1.RunnerService{{Name: "app", Entity: "component:default/app",
 			Service: &typev1.Service{Timeout: durationpb.New(60 * time.Second), Ports: map[string]int32{"http": 8080, "admin": 9000}, Ready: []*typev1.ServiceReady{{Check: &typev1.ServiceReady_Port{Port: "http"}}}, Apis: map[string]*typev1.ServiceApi{
 				"api:default/public": {Port: "http", Exports: map[string]string{"URL": "{host}:{port.http}"}},
 				"api:default/admin":  {Port: "admin", Exports: map[string]string{"ADMIN": "{host}:{port.admin}"}},
 			}},
-			Program: &runnerv1.RunnerProgram{Root: testservice.RuntimeDirectory + "/app", Directory: ".", Arguments: confine.Arguments(encoded, ".", []string{"./binary"}), Image: busybox, Platform: map[string]string{"container-image": "docker://" + busybox, "OSFamily": "linux", "ISA": map[string]string{"arm64": "aarch64", "amd64": "x86-64"}[runtime.GOARCH]}},
+			Program: &runnerv1.RunnerProgram{Root: testservice.RuntimeDirectory + "/app", Directory: ".", Arguments: []string{"./binary"}, Image: busybox, Platform: map[string]string{"container-image": "docker://" + busybox, "OSFamily": "linux", "ISA": map[string]string{"arm64": "aarch64", "amd64": "x86-64"}[runtime.GOARCH], given.Property: given.Value()}},
 		}},
 		Routes: []*runnerv1.RunnerRoute{{Service: "app", Port: "http", LocalPort: 8080, Api: "api:default/public"}},
 	}
 }
 
 func TestAnAPIRouteGrantsOnlyItsMappedEndpoint(t *testing.T) {
-	r := &runner{image: busybox}
+	r := &runner{image: busybox, given: given.Value()}
 	control := apiDescription(t)
 	if err := r.checkDescription(control); err != nil {
 		t.Fatalf("valid API grant refused: %v", err)
@@ -51,10 +48,13 @@ func TestAnAPIRouteGrantsOnlyItsMappedEndpoint(t *testing.T) {
 		"a Resource pretending to own an API":   func(d *runnerv1.RunnerSandbox) { d.Services[0].Entity = "resource:default/app" },
 		"a program root outside its allocation": func(d *runnerv1.RunnerSandbox) { d.Services[0].Program.Root = "../app" },
 		"a working directory outside its root":  func(d *runnerv1.RunnerSandbox) { d.Services[0].Program.Directory = ".." },
-		"a confiner climbing above its root":    func(d *runnerv1.RunnerSandbox) { d.Services[0].Program.Arguments[2] = ".." },
-		"a different preparation image":         func(d *runnerv1.RunnerSandbox) { d.Services[0].Program.Image = "another" },
-		"an unserved platform property":         func(d *runnerv1.RunnerSandbox) { d.Services[0].Program.Platform["acceleration"] = "gpu" },
-		"a network other than egress":           func(d *runnerv1.RunnerSandbox) { d.Services[0].Program.Platform["network"] = "anywhere" },
+		"no command":                            func(d *runnerv1.RunnerSandbox) { d.Services[0].Program.Arguments = nil },
+		"prepared where actions are given otherwise": func(d *runnerv1.RunnerSandbox) {
+			d.Services[0].Program.Platform[given.Property] = strings.Repeat("0", 64)
+		},
+		"a different preparation image": func(d *runnerv1.RunnerSandbox) { d.Services[0].Program.Image = "another" },
+		"an unserved platform property": func(d *runnerv1.RunnerSandbox) { d.Services[0].Program.Platform["acceleration"] = "gpu" },
+		"a network other than egress":   func(d *runnerv1.RunnerSandbox) { d.Services[0].Program.Platform["network"] = "anywhere" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := apiDescription(t)

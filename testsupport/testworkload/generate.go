@@ -96,11 +96,10 @@ func Frontseat(dir string, shape Shape) error {
 }
 
 // Grid is a grid a Bazel workspace builds on, as frontseat's actions run
-// there: its address, its workers' platform, and what each action's
-// command begins with there (Confined): the confiner, its spec and the
-// way up to the action's root, as frontseat's daemon writes them
-// (confine.Arguments). The grid's runner runs no other command; each
-// action is confined as frontseat's are.
+// there: its address and its workers' platform, which says what their
+// runner gives an action (given). Each action's command is a plain
+// command, as Bazel writes one; the grid's runner starts its confiner
+// around it, as around frontseat's.
 //
 // Held is what the workers that reach no network add to the platform
 // they serve (on the local stack, observe=v1): each action that is no
@@ -110,7 +109,6 @@ type Grid struct {
 	Address  string
 	Platform map[string]string
 	Held     map[string]string
-	Confined []string
 }
 
 // Properties writes properties as a target's exec_properties, to be
@@ -130,17 +128,14 @@ func Properties(properties map[string]string) string {
 	return ", exec_properties = {" + strings.Join(names, ", ") + "}"
 }
 
-// rules are the rules a Bazel workspace on a grid has, each running its
-// command after what the grid says every action's begins with: cat, an
-// action that concatenates its sources, and run, which runs a command
-// and, where it succeeds, writes its output.
-const rules = `CONFINED = %s
-
-def _cat_impl(ctx):
+// rules are the rules a Bazel workspace on a grid has, each a plain
+// command: cat, an action that concatenates its sources, and run, which
+// runs a command and, where it succeeds, writes its output.
+const rules = `def _cat_impl(ctx):
     out = ctx.actions.declare_file(ctx.attr.name + ".out")
     ctx.actions.run(
-        executable = CONFINED[0],
-        arguments = CONFINED[1:] + ["/bin/sh", "-c", 'out="$1"; shift; cat "$@" > "$out"', "sh", out.path] + [f.path for f in ctx.files.srcs],
+        executable = "/bin/sh",
+        arguments = ["-c", 'out="$1"; shift; cat "$@" > "$out"', "sh", out.path] + [f.path for f in ctx.files.srcs],
         inputs = ctx.files.srcs,
         outputs = [out],
         mnemonic = "Cat",
@@ -152,8 +147,8 @@ cat = rule(implementation = _cat_impl, attrs = {"srcs": attr.label_list(allow_fi
 def _run_impl(ctx):
     out = ctx.actions.declare_file(ctx.attr.name + ".out")
     ctx.actions.run(
-        executable = CONFINED[0],
-        arguments = CONFINED[1:] + ["/bin/sh", "-c", ctx.attr.cmd + ' && echo x > "$0"', out.path],
+        executable = "/bin/sh",
+        arguments = ["-c", ctx.attr.cmd + ' && echo x > "$0"', out.path],
         outputs = [out],
         mnemonic = "Run",
         execution_requirements = {"no-cache": "1", "no-remote-cache": "1"},
@@ -198,14 +193,10 @@ func Bazel(dir string, shape Shape, version string, grid *Grid) error {
 		if err := write(filepath.Join(dir, ".bazelrc"), rc); err != nil {
 			return err
 		}
-		confined := make([]string, len(grid.Confined))
-		for n, each := range grid.Confined {
-			confined[n] = strconv.Quote(each)
-		}
 		if err := write(filepath.Join(dir, "BUILD.bazel"), ""); err != nil {
 			return err
 		}
-		if err := write(filepath.Join(dir, "rules.bzl"), fmt.Sprintf(rules, "["+strings.Join(confined, ", ")+"]")); err != nil {
+		if err := write(filepath.Join(dir, "rules.bzl"), rules); err != nil {
 			return err
 		}
 		return shape.modules(dir, "BUILD.bazel", func(_, first int) string {

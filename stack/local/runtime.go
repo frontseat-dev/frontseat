@@ -35,6 +35,19 @@ func GOARCH(said string) (goarch string, known bool) {
 	return "amd64", false
 }
 
+// User is the user of a container of the stack's image whose rootless
+// Podman runs every sandbox there: the owner of the user namespace every
+// process of a sandbox is in, and so, of the container's users, the one
+// the system lets read such a process (its /proc), which the
+// container's root, held from tracing, is not.
+const User = "frontseat"
+
+// As is a command run in a container of the stack's image as one of its
+// users, with what it is given on its standard input passed on.
+func As(ctx context.Context, user, container string, command ...string) *exec.Cmd {
+	return exec.CommandContext(ctx, "docker", append([]string{"exec", "-i", "-u", user, container}, command...)...)
+}
+
 // Podman is a command of the Podman of a container of the stack's image
 // (Container, or a test's stack beside it), run as frontseat, whose
 // Podman it is, with what it is given on its standard input passed on:

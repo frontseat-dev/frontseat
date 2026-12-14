@@ -25,7 +25,7 @@ var fromSource = map[string]string{
 	"stack/box/box.go":                      "the box image: frontseat (cli), and frontseat-box, frontseat-runner, frontseat-server, frontseat-stack and frontseat-confine (server), for Linux; run by mise run build, by the stack (frontseat-stack up) and by the gate, never by a test of the server or of the command line",
 	"sandbox/service_route_test.go":         "its own fixture (testdata/service-route), which links confine, of the server itself",
 	"stack/box/stamp_test.go":               "its own fixture, a program of a module the test writes, built as the box's programs are and plainly beside: nothing of the server or of the command line",
-	"build/engine/exec/tools/tools_test.go": "frontseat-confine, which the daemon's tool staging starts an action by: of the server itself",
+	"build/engine/exec/tools/tools_test.go": "frontseat-confine, which the grid's runner starts an action by, and frontseat-runner, which says what the kernel confines an action by: of the server itself",
 }
 
 // goRuns says, of a file, each way it has the go command build: a call

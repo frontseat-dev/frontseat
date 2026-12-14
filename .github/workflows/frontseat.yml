@@ -5,11 +5,13 @@
 # and branching strategy, and this file is then its output.
 #
 # What the job relies on, outside this repository:
-#   - a pool of the grid's workers that takes frontseat's actions: they hold
-#     the confiner of this checkout's form at /bb, and advertise the
-#     name GRID_WORKERS (frontseat-job.yml; frontseat-enterprise, a
-#     tenant's spec.build.frontseat). A change to the confiner's source
-#     (common/confine) reaches the workers before it reaches main;
+#   - a pool of the grid's workers that takes frontseat's actions: their
+#     runner starts the confiner around every command, and they advertise
+#     the name GRID_WORKERS and what their runner gives an action,
+#     GRID_GIVEN (frontseat-job.yml; frontseat-enterprise, a tenant's
+#     spec.build.frontseat). A change to the confiner reaches main's
+#     actions only once the workers are rolled out with it and GRID_GIVEN
+#     says their record;
 #   - a runner group that admits this repository, which is public.
 #
 # A fork's pull request never runs here: the jobs below run only for this

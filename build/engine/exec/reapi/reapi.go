@@ -13,6 +13,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -42,6 +44,7 @@ import (
 	"github.com/frontseat-dev/frontseat/build/engine/exec"
 	"github.com/frontseat-dev/frontseat/build/engine/exec/access"
 	"github.com/frontseat-dev/frontseat/common/confine"
+	"github.com/frontseat-dev/frontseat/common/runner/given"
 	"github.com/frontseat-dev/frontseat/core/telemetry"
 )
 
@@ -381,7 +384,7 @@ func (g *Grid) execute(ctx context.Context, action exec.Action, made description
 		done, cached, err = g.run(running, action.Label, actionEntry.Digest, action.Fresh)
 		telemetry.End(ran, err)
 		if err != nil {
-			return exec.Result{}, exec.Observable(action, err)
+			return exec.Result{}, exec.Observable(action, ungiven(action, err))
 		}
 		if action.Observed {
 			if seen = g.observation(ctx, done); seen == nil {
@@ -697,9 +700,6 @@ func (g *Grid) run(ctx context.Context, label string, action digest.Digest, fres
 		if gone(said) {
 			return nil, false, fmt.Errorf("reapi: %s: %s: %w", label, said.Message(), exec.ErrNotKept)
 		}
-		if confiner, lacks := lacking(said); lacks {
-			return nil, false, fmt.Errorf("reapi: %s: the worker could not start %s, the frontseat-confine every action of this daemon is started by, for something it did not find: where the worker has no confiner of this form, install it beside the runner (the local stack's installer, or `frontseat-confine install /bb`); where it has, the directory the action runs in was not there: %w", label, confiner, said.Err())
-		}
 		// The call was answered: this is what the grid says became of the
 		// action where it ran, a worker's own refusal among it.
 		return nil, false, fmt.Errorf("reapi: %s: where it ran: %w", label, &ran{said.Err()})
@@ -726,30 +726,6 @@ func executionError(err error) error {
 		return err
 	}
 	return fmt.Errorf("%w: %w", err, cause)
-}
-
-// lacking is the frontseat-confine a worker could not start an action by
-// for something it did not find, where that is what the grid says:
-// Frontseat's runner (frontseat-runner serve) answers an argument that is
-// not so, and names the program it could not start and why, as bb_runner
-// did. That is the confiner missing, or the directory
-// the action runs in, which the process reports as the program's when it
-// cannot change to it; both are said, and neither is taken for the other.
-// Another failure to start a program, or to start this one, is not taken
-// for it.
-func lacking(said *status.Status) (string, bool) {
-	if said.Code() != codes.InvalidArgument {
-		return "", false
-	}
-	_, after, found := strings.Cut(said.Message(), "fork/exec "+confine.Confiners)
-	if !found {
-		return "", false
-	}
-	form, why, found := strings.Cut(after, ": ")
-	if !found || !strings.Contains(why, "no such file or directory") {
-		return "", false
-	}
-	return confine.Confiners + form, true
 }
 
 // gone is whether a grid that did not run an action says it no longer
@@ -788,6 +764,10 @@ func (g *Grid) root(ctx context.Context, action exec.Action) (digest.Digest, []*
 func (g *Grid) rootAt(ctx context.Context, action exec.Action, depth int) (digest.Digest, []*uploadinfo.Entry, error) {
 	if depth > 8 {
 		return digest.Digest{}, nil, fmt.Errorf("reapi: prepared input roots are nested too deeply")
+	}
+	action, err := told(action)
+	if err != nil {
+		return digest.Digest{}, nil, err
 	}
 	inputs := &command.InputSpec{Inputs: action.Inputs}
 	for _, at := range action.Directories {
@@ -870,6 +850,77 @@ func (g *Grid) rootAt(ctx context.Context, action exec.Action, depth int) (diges
 		return digest.Digest{}, nil, err
 	}
 	return entry.Digest, append(append(blobs, made.entries...), entry), nil
+}
+
+// ungiven is the refusal a build gives where the grid has no worker for
+// an action's platform (exec.ErrNoWorkers) and the action says what it
+// is given (given.Property): by that property's name, and never its
+// value, since the likeliest cause is that the grid's runners give an
+// action otherwise than the record this daemon says (common/runner/given),
+// another build's, or this one's on a kernel of another Landlock. Any
+// other refusal is as it was.
+func ungiven(action exec.Action, refused error) error {
+	if _, says := action.Platform[given.Property]; !says || !errors.Is(refused, exec.ErrNoWorkers) {
+		return refused
+	}
+	return fmt.Errorf("%s: no worker of the grid's gives an action what this daemon says its actions are given (the platform property %s): the grid's runners are another build's, or run on a kernel of another Landlock, or the daemon's settings say another grid's (platform: %s): %w", action.Label, given.Property, given.Property, refused)
+}
+
+// told is an action as its root is sent: with what it tells the
+// confiner its runner starts it by (exec.Action.Told) at
+// confine.ActionFile, which is the daemon's alone to write. An action
+// whose root could hold anything else at that path is refused, whatever
+// would bring it, under any spelling of the path: a file it writes or a
+// directory it makes there or above it, an input that is the file, or a
+// directory given whole that holds one, and anything held, copied or
+// prepared there or above it. Each root prepared beneath it is one a
+// service's program is run in, told by its own, and is sent so too
+// (rootAt). The refusal says no path the action named.
+func told(action exec.Action) (exec.Action, error) {
+	mine := errors.New("is where an action's root tells its runner of it, which the daemon alone writes: the action is not sent")
+	for _, at := range keys(action.Written) {
+		if over(at) {
+			return exec.Action{}, fmt.Errorf("reapi: %s: a file it writes %w", action.Label, mine)
+		}
+	}
+	for _, at := range action.Directories {
+		// An empty directory made above it places nothing over it.
+		if path.Clean(filepath.ToSlash(at)) == confine.ActionFile {
+			return exec.Action{}, fmt.Errorf("reapi: %s: a directory it makes %w", action.Label, mine)
+		}
+	}
+	for _, place := range [][]string{keys(action.Held), keys(action.Copies), keys(action.Prepared)} {
+		for _, at := range place {
+			if over(at) {
+				return exec.Action{}, fmt.Errorf("reapi: %s: what it is handed %w", action.Label, mine)
+			}
+		}
+	}
+	for _, input := range action.Inputs {
+		if !over(input) {
+			continue
+		}
+		// A directory given whole brings the file only where it holds one.
+		if _, err := os.Lstat(filepath.Join(action.Root, filepath.FromSlash(confine.ActionFile))); path.Clean(filepath.ToSlash(input)) != confine.ActionFile && errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		return exec.Action{}, fmt.Errorf("reapi: %s: an input %w", action.Label, mine)
+	}
+	if action.Told == nil {
+		return action, nil
+	}
+	written := make(map[string]exec.Written, len(action.Written)+1)
+	maps.Copy(written, action.Written)
+	written[confine.ActionFile] = exec.Written{Content: action.Told}
+	action.Written = written
+	return action, nil
+}
+
+// over says whether a path of an action's root, however it is spelt, is
+// confine.ActionFile or a directory above it.
+func over(at string) bool {
+	at = path.Clean(filepath.ToSlash(at))
+	return at == confine.ActionFile || at == "." || at == "/" || strings.HasPrefix(confine.ActionFile, strings.TrimPrefix(at, "./")+"/")
 }
 
 // beneathPlaced says whether at is, or is beneath, a path where the root

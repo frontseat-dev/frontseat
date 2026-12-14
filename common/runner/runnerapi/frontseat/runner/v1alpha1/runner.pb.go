@@ -276,9 +276,10 @@ type RunnerProgram struct {
 	// Directory is the directory the program is started in, beneath
 	// root.
 	Directory string `protobuf:"bytes,2,opt,name=directory,proto3" json:"directory,omitempty"`
-	// Arguments are the command that starts it. The command is
-	// Frontseat's confiner, which confines itself, sets the environment
-	// the program was prepared with, and then runs the program.
+	// Arguments are the program's own command, which names no confiner:
+	// the runner starts its confiner around it, told it is a program,
+	// which sets the environment the program was prepared with, as its
+	// prepared root says (.frontseat/action.json), and then runs it.
 	Arguments []string `protobuf:"bytes,3,rep,name=arguments,proto3" json:"arguments,omitempty"`
 	// Image is the image the program was prepared with, named so that
 	// what it names cannot change.

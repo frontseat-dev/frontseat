@@ -13,13 +13,13 @@ import (
 	"testing"
 )
 
-// frontseat-confine is confine's and nothing else, so that its form, the
-// digest of confine.go and routes.go, is what the program does
-// (common/confine): its directory holds main.go alone, which
+// frontseat-confine is confine's and nothing else, so that what it does
+// is what the measured record of what an action is given says
+// (common/runner/given), and nothing beside the package: its directory holds main.go alone, which
 // imports confine alone, by its own name, and whose main calls
 // confine.Run and does nothing more, with no directive to the go command;
 // and confine's holds exactly those source files, beside its tests, importing the
-// standard library alone, which the form holds by the Go release. A file
+// standard library alone, which the Go release pins. A file
 // of any other kind in either, assembly or an object to link, is refused
 // too; what git ignores (a desktop's or an editor's own files) is not the
 // repository's, and is passed by.
@@ -33,7 +33,7 @@ func TestTheConfinerIsConfineAlone(t *testing.T) {
 		t.Fatalf("frontseat-confine's directory holds %v, want main.go alone, and its module's and its catalog's files", files)
 	}
 	if files := filesIn(t, filepath.Join(root, "common", "confine")); !slices.Equal(files, []string{"catalog-info.yaml", "confine.go", "confine_test.go", "doc.go", "go.mod", "go.sum", "program_test.go", "routes.go"}) {
-		t.Fatalf("confine's directory holds %v, want only its two hashed sources, their tests, its doc, and its module's and its catalog's files", files)
+		t.Fatalf("confine's directory holds %v, want only its two sources, their tests, its doc, and its module's and its catalog's files", files)
 	}
 	if err := confinerProblem(filepath.Join(program, "main.go")); err != "" {
 		t.Fatal(err)
@@ -55,7 +55,7 @@ func standardAlone(at string) string {
 	for _, imported := range file.Imports {
 		path, _ := strconv.Unquote(imported.Path.Value)
 		if first, _, _ := strings.Cut(path, "/"); strings.Contains(first, ".") {
-			return filepath.Base(at) + " imports " + path + ", which is not of the standard library: the form would not follow it"
+			return filepath.Base(at) + " imports " + path + ", which is not of the standard library: the program would be more than confine"
 		}
 	}
 	return ""
