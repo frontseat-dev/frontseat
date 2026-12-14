@@ -189,7 +189,8 @@ local runner = {
     },
     runners: [runner {
       concurrency: services,
-      platform+: { properties+: [{ name: 'frontseat-runner', value: 'sandbox-v2' }] },
+      // Buildbarn takes a worker's properties in order of name alone.
+      platform+: { properties: std.sort(super.properties + [{ name: 'frontseat-runner', value: 'sandbox-v2' }], keyF=function(property) property.name) },
       endpoint: { address: 'unix:///var/lib/frontseat/worker/services/own/runner' },
       workerId: { host: 'worker', runner: 'services' },
     }],
