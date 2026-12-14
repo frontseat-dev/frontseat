@@ -7,6 +7,8 @@ use frontseat_plugin::repository::{join, resolve, NOT_FIXTURES};
 #[derive(Debug)]
 pub(super) struct Module {
     pub(super) path: String,
+    /// The line of its module directive.
+    pub(super) line: i32,
     /// The modules it requires, each with the version its line says and
     /// the line that says so. Under the go command's pruned module graph
     /// (go 1.17 and after) a go.mod requires each module it builds with
@@ -41,6 +43,47 @@ const LEFT_TO_GO: &[&str] = &[
     "ignore",
 ];
 
+/// One directive of a go.mod or a go.work, as the go command's files
+/// write them: one to a line, or several of one kind between brackets,
+/// with comments after two slashes. `text` is its line without them.
+pub(super) struct Directive<'a> {
+    pub(super) line: i32,
+    pub(super) directive: String,
+    pub(super) fields: Vec<&'a str>,
+    pub(super) text: &'a str,
+}
+
+/// The directives of a go.mod or a go.work, in order.
+pub(super) fn directives(raw: &str) -> Vec<Directive<'_>> {
+    let mut found = Vec::new();
+    let mut block: Option<String> = None;
+    for (index, line) in raw.lines().enumerate() {
+        let number = i32::try_from(index + 1).unwrap_or(i32::MAX);
+        let text = line.split("//").next().unwrap_or("");
+        let fields: Vec<&str> = text.split_whitespace().collect();
+        let (directive, rest) = match (&block, fields.as_slice()) {
+            (_, []) => continue,
+            (Some(_), [")"]) => {
+                block = None;
+                continue;
+            }
+            (Some(directive), rest) => (directive.clone(), rest.to_vec()),
+            (None, [directive, "("]) => {
+                block = Some(directive.to_string());
+                continue;
+            }
+            (None, [directive, rest @ ..]) => (directive.to_string(), rest.to_vec()),
+        };
+        found.push(Directive {
+            line: number,
+            directive,
+            fields: rest,
+            text,
+        });
+    }
+    found
+}
+
 impl Module {
     /// Reads a go.mod: directives one to a line, or several of one kind
     /// between brackets, with comments after two slashes.
@@ -50,29 +93,23 @@ impl Module {
     pub(super) fn parse(file: &str, raw: &str) -> Result<Module, Error> {
         let mut module = Module {
             path: String::new(),
+            line: 0,
             requires: Vec::new(),
             replacements: Vec::new(),
         };
-        let mut block: Option<String> = None;
-        for (index, line) in raw.lines().enumerate() {
-            let number = i32::try_from(index + 1).unwrap_or(i32::MAX);
-            let text = line.split("//").next().unwrap_or("");
-            let fields: Vec<&str> = text.split_whitespace().collect();
-            let (directive, rest) = match (&block, fields.as_slice()) {
-                (_, []) => continue,
-                (Some(_), [")"]) => {
-                    block = None;
-                    continue;
-                }
-                (Some(directive), rest) => (directive.clone(), rest),
-                (None, [directive, "("]) => {
-                    block = Some(directive.to_string());
-                    continue;
-                }
-                (None, [directive, rest @ ..]) => (directive.to_string(), rest),
-            };
+        for Directive {
+            line: number,
+            directive,
+            fields: rest,
+            text,
+        } in directives(raw)
+        {
+            let rest = rest.as_slice();
             match (directive.as_str(), rest) {
-                ("module", [path]) => module.path = unquoted(path),
+                ("module", [path]) => {
+                    module.path = unquoted(path);
+                    module.line = number;
+                }
                 ("require", [path, version, ..]) => module.requires.push(Required {
                     path: unquoted(path),
                     version: unquoted(version),
@@ -134,7 +171,15 @@ impl Module {
         // A readable file can also be ignored, or be a fixture. Only a manifest
         // in Go's discovery set establishes a provider in this repository.
         let manifests = repo.glob("", &["**/go.mod", NOT_FIXTURES])?;
+        // A replacement the repository's go.work replaces again is the
+        // go.work's, and the go command passes by the module's.
+        let overridden = crate::work::of(repo, root)?
+            .map(|w| w.replaced)
+            .unwrap_or_default();
         for (name, relative, line) in &module.replacements {
+            if overridden.contains(name) {
+                continue;
+            }
             let refuse = |why: &str| {
                 replacement_error(
                     file,
@@ -164,20 +209,6 @@ impl Module {
     pub(super) fn replaces(&self, path: &str) -> bool {
         self.replacements.iter().any(|(name, _, _)| name == path)
     }
-
-    /// Whether it requires a module that is the workspace's: one its
-    /// go.mod replaces with a directory, or one its go.sum does not lock,
-    /// which the go command could not fetch, and which the workspace
-    /// hands it where it holds it.
-    pub(super) fn handed(&self, locked: &Locked) -> bool {
-        self.requires.iter().any(|required| {
-            self.replaces(&required.path)
-                || !locked
-                    .entries
-                    .iter()
-                    .any(|entry| entry.path == required.path)
-        })
-    }
 }
 
 fn replacement_error(file: &str, line: i32, why: String) -> Error {
@@ -192,7 +223,7 @@ fn replacement_error(file: &str, line: i32, why: String) -> Error {
 
 /// A path as a go.mod writes one: bare, or as a Go string where it holds
 /// what a bare one may not.
-fn unquoted(path: &str) -> String {
+pub(super) fn unquoted(path: &str) -> String {
     path.trim_matches(|quote| quote == '"' || quote == '`')
         .to_string()
 }
@@ -239,9 +270,31 @@ pub(super) fn locked(repo: &Repository, root: &str, module: &Module) -> Result<L
 }
 
 impl Locked {
+    /// What two locks lock together: each module at each version once,
+    /// with the lines of both, in the order the go command writes them.
+    pub(super) fn merge(&mut self, other: Locked) {
+        for entry in other.entries {
+            match self
+                .entries
+                .iter_mut()
+                .find(|held| held.module == entry.module)
+            {
+                Some(held) => {
+                    held.archive |= entry.archive;
+                    let mut lines: Vec<&str> =
+                        held.lines.lines().chain(entry.lines.lines()).collect();
+                    lines.sort_unstable();
+                    lines.dedup();
+                    held.lines = lines.iter().map(|line| format!("{line}\n")).collect();
+                }
+                None => self.entries.push(entry),
+            }
+        }
+    }
+
     /// Parses the text of a go.sum, refusing a line the go command would
     /// not write with its file and line.
-    fn parse(file: &str, raw: &str) -> Result<Locked, Error> {
+    pub(super) fn parse(file: &str, raw: &str) -> Result<Locked, Error> {
         let refused = |number: i32, line: &str, what: &str| {
             Error::invalid(
                 "invalid-manifest",

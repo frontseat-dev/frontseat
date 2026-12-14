@@ -107,19 +107,36 @@ func TestAnalyzeCrossesTheBoundaryAndTheHostSeesWhatWasRead(t *testing.T) {
 		t.Errorf("the answer breaks the contract: %v", err)
 	}
 	project := got.GetAnalyses()[0].GetProjects()[0]
-	if project.GetName() != "example.com/hello" || len(project.GetActions()) != 4 {
-		t.Errorf("project %q with %d actions, want example.com/hello with 4: the standard library, plain and unoptimized, and the go command asked of it on each worker's platform; what it is built of, whole, and vetted apart, is evaluated of no go that is not pinned", project.GetName(), len(project.GetActions()))
+	if project.GetName() != "example.com/hello" || len(project.GetActions()) != 5 {
+		t.Errorf("project %q with %d actions, want example.com/hello with 5: the standard library, plain and unoptimized, the go command asked of it on each worker's platform, and the graph of modules it is built with; what it is built of, whole, and vetted apart, is evaluated of no go that is not pinned", project.GetName(), len(project.GetActions()))
 	}
-	if len(reads) != 3 || reads[0].Import != "read" || reads[0].Argument != "services/hello/go.mod" || !reads[0].Found || reads[0].Digest == "" {
-		t.Fatalf("reads = %+v, want three, the read of the go.mod first, found, with its digest: no workspace above it is looked for where no go that lists what it is built of is pinned", reads)
+	// The go.mod first, found, with its digest; then the go.work the
+	// go command would find above the module, within the repository,
+	// looked for in each directory up to its root; what it would vendor;
+	// its go.sum; and the modules nested in it. That a file was not there
+	// is something the answer depended on too.
+	want := []struct {
+		argument string
+		found    bool
+	}{
+		{"services/hello/go.mod", true},
+		{"services/hello/go.work", false},
+		{"services/go.work", false},
+		{"go.work", false},
+		{"services/hello/vendor/modules.txt", false},
+		{"services/hello/go.sum", false},
 	}
-	// That a file was not there is something the answer depended on too.
-	if reads[1].Argument != "services/hello/go.sum" || reads[1].Found {
-		t.Errorf("reads = %+v, want the read of the go.sum second, not found", reads)
+	if len(reads) != len(want)+1 || reads[0].Digest == "" {
+		t.Fatalf("reads = %+v, want %d reads and a glob, the go.mod's with its digest", reads, len(want))
+	}
+	for i, read := range want {
+		if reads[i].Import != "read" || reads[i].Argument != read.argument || reads[i].Found != read.found {
+			t.Errorf("read %d = %+v, want %s found %t", i, reads[i], read.argument, read.found)
+		}
 	}
 	// Which modules are nested in this one decides what the module is
 	// evaluated over; which of its files are built is the go command's.
-	if reads[2].Import != "glob" {
+	if reads[len(want)].Import != "glob" {
 		t.Errorf("reads = %+v, want the nested modules asked for, and no Go file read", reads)
 	}
 	planned, err := planGo(t, plugin, source, goContext(), "services/hello")
