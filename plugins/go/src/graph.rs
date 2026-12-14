@@ -579,7 +579,10 @@ fn repository_admits(repo: &Repository, root: &str, manifest: &str) -> Result<()
     // What the repository's workspace says, which its listing was made
     // under, is what the workspace arranged for the module's actions says.
     let pinned = repo.pinned("go", manifest).ok().map(str::to_string);
-    let work = workspace_of(repo, root).ok().flatten();
+    let work = crate::work::of(repo, root)
+        .ok()
+        .flatten()
+        .map(|workspace| workspace.work);
     if let Some(work) = &work {
         let raw = repo.text(work).ok().flatten().unwrap_or_default();
         let (go, otherwise) = workspace_says(&raw);

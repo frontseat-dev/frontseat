@@ -116,20 +116,23 @@ func TestAModuleOfAWorkspaceIsBuiltWithWhatItsGoWorkSumLocks(t *testing.T) {
 	spec.Expect(found).To(ContainElement(ContainSubstring("go mod download github.com/evanphx/json-patch@v5.9.11+incompatible")), built.diagnostics())
 }
 
-// Go modules as a checkout builds them / A go.work that does not use the module is not taken for building it alone.
-func TestAGoWorkThatDoesNotUseTheModuleIsNotTakenForModuleMode(t *testing.T) {
+// Go modules as a checkout builds them / A module a go.work above it does not use is built alone.
+func TestAModuleAGoWorkDoesNotUseIsBuiltAlone(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
 	w := spec.goWorkspace()
-	w.write("app/go.mod", "module example.org/app\n\ngo 1.27")
-	w.write("app/main.go", "package main\nfunc main() {}")
+	// app stands on its own go.mod, which replaces leaf by its directory;
+	// the go.work above it claims other alone, and replaces leaf by none.
+	w.write("leaf/go.mod", "module local/leaf\n\ngo 1.27")
+	w.write("leaf/leaf.go", "package leaf\nconst Message = \"hello\"")
+	w.write("app/go.mod", "module example.org/app\n\ngo 1.27\nrequire local/leaf v0.0.0\nreplace local/leaf => ../leaf")
+	w.write("app/main.go", "package main\nimport \"local/leaf\"\nfunc main() { println(leaf.Message) }")
 	w.write("other/go.mod", "module example.org/other\n\ngo 1.27")
+	w.write("other/o.go", "package other")
 	w.write("go.work", "go 1.27\n\nuse ./other")
-	built := w.build(of("//app:go.compile"))
-	spec.Expect(built.outcome()).To(Equal("BUILD_FAILURE"))
-	spec.Expect(built.printed("//app:go.compile")).To(ContainSubstring("go.work"))
+	w.build(of("//app:go.compile")).succeeded()
 
-	// The control: a go.work that uses it builds it.
+	// The control: a go.work that uses it builds it in the workspace.
 	w.write("go.work", "go 1.27\n\nuse (\n\t./app\n\t./other\n)")
 	w.build(of("//app:go.compile")).succeeded()
 }

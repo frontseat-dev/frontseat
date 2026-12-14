@@ -345,7 +345,7 @@ pub(super) fn plan(
     if asked.vetted.is_none() {
         return Ok(Err(Fallback::of("unvetted", manifest)));
     }
-    if crate::graph::workspace_of(repo, root)?.is_none() {
+    if crate::work::of(repo, root)?.is_none() {
         return Ok(Err(Fallback::of("unworked", manifest)));
     }
     let unoptimized = repo.profile()? != Profile::Production;

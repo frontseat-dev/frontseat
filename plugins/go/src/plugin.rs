@@ -372,7 +372,7 @@ impl Plugin for GoPlugin {
         // workspace (`crate::link`), which is read once, where any is
         // evaluated.
         let workspace = match listable {
-            true => crate::graph::workspace_of(repo, root)?,
+            true => crate::work::of(repo, root)?.map(|workspace| workspace.work),
             false => None,
         };
         let mut graphs: Vec<Option<(&str, &str)>> = Vec::new();
