@@ -408,3 +408,30 @@ fn what_gathers_the_fetches_is_kept_by_which_it_gathers() {
     assert_eq!(command(two), command(two));
     assert!(command(two).contains(&"fetch/b.com/y@v2.0.0+incompatible".to_string()));
 }
+
+/// A go.work above a module that does not use it is no workspace of the
+/// module, which is built alone; one that uses it, however the use is
+/// written, is.
+#[test]
+fn only_a_go_work_that_uses_a_module_is_its_workspace() {
+    let plugin = TestPlugin::new(crate::served());
+    let context = plugin.context(Profile::Development);
+    for (work, used) in [
+        ("go 1.21\n\nuse ./other\n", false),
+        ("go 1.21\n\nuse (\n\t./other\n\t./a/app\n)\n", true),
+        ("go 1.21\n\nuse a/app // bare\n", true),
+        ("go 1.21\n\nuse \"./a/app/\"\n", true),
+        ("go 1.21\n\nuse ./a\n", false),
+    ] {
+        let files = frontseat_plugin_test::Files::new()
+            .with("go.work", work)
+            .with("a/app/go.mod", "module example.org/app\n");
+        let host = frontseat_plugin_test::TestHost::new(files);
+        let repo = context.repository(&host);
+        assert_eq!(
+            crate::work::of(&repo, "a/app").unwrap().is_some(),
+            used,
+            "{work}"
+        );
+    }
+}

@@ -268,17 +268,17 @@ fn a_module_that_embeds_is_listed_by_its_own_evaluations() {
     assert_eq!(both.after, both.before);
 }
 
-/// A workspace that does not use the module lists none of it in its
-/// graph: the module's own evaluation of the platform is asked, and
-/// says it.
+/// A workspace that does not use the module is none of the module's,
+/// which is built alone: its graph is listed of the module alone, and
+/// says all of it, so no evaluation of its own is asked.
 #[test]
-fn a_module_its_workspace_does_not_use_is_listed_by_its_own_evaluation() {
+fn a_module_its_workspace_does_not_use_is_listed_alone() {
     let had = Had {
         uses: Some("\t./app/nested\n"),
         ..Had::default()
     };
     let both = both("listed-unused", &[MODULE], had);
-    assert_eq!(both.asked, ["evaluate/linux-amd64"]);
+    assert_eq!(both.asked, [""; 0]);
     assert!(!both.after.0.is_empty());
     assert_eq!(both.after, both.before);
 }
