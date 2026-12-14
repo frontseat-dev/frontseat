@@ -758,9 +758,9 @@ fn tests(
 
 /// What a program says it was built with, as the go command writes it
 /// (`setBuildInfo`, and `runtime/debug`'s `BuildInfo.String`), of the
-/// module built under the workspace arranged for it: each module of the
-/// workspace it is built with replaced by where it is handed, and each
-/// fetched one with the sum the module's go.sum locks it by.
+/// module built as its checkout builds it: each main module of the
+/// repository's workspace it is built with as it is, `(devel)`, and each
+/// fetched one with the sum its lock locks it by.
 fn modinfo(
     asked: &Asked,
     admitted: &Admitted,
@@ -788,20 +788,10 @@ fn modinfo(
         if of.path == admitted.module || modules.contains_key(&of.path) {
             continue;
         }
+        // A main module of the repository's workspace, which the go
+        // command of a checkout says it built as it was.
         let line = if of.main {
-            let version = asked
-                .module
-                .requires
-                .iter()
-                .find(|required| required.path == of.path)
-                .map(|required| required.version.clone())
-                .ok_or_else(|| Fallback::of("unrequired", of.path.clone()))?;
-            format!(
-                "dep\t{}\t{version}\n=>\t./{}/{}\t(devel)\t\n\n",
-                of.path,
-                crate::actions::HANDED_AT,
-                of.path
-            )
+            format!("dep\t{}\t(devel)\t\n", of.path)
         } else {
             let sum = asked
                 .locked

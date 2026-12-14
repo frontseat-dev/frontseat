@@ -46,19 +46,16 @@ const LINKED: &[(&str, &str)] = &[
     ("b/b.go", "package b\n\nconst V = \"b\"\n"),
 ];
 
-/// Where the module of the workspace is handed.
-const HANDED: &str = ".frontseat/go/example.com/b";
-
 /// The module written, in a workspace of the repository for the Go the
 /// test is given, its fetched module fetched; planned as a development
 /// build that ships for linux/amd64, linux/arm64 and darwin/arm64, its version linked
-/// in; the workspace arranged for its actions; its go.sum written as the
-/// go command writes it.
+/// in; built in the repository's workspace, as its checkout is, the
+/// module of the workspace handed where its directory is; its go.sum
+/// written as the go command writes it.
 struct Module {
     written: Written,
     project: Project,
     actions: Vec<Action>,
-    arranged: Vec<u8>,
 }
 
 impl Module {
@@ -91,24 +88,27 @@ impl Module {
                 Value::StringList(vec!["main.version=version".to_string()]),
             );
         let (project, _) = written.planned(&plugin, &context, "app");
-        let handed = crate::go_command_tests::handed_b();
-        let arranged = plugin
+        // b is the workspace's, handed where its directory is: nothing is
+        // arranged for it.
+        let handed = Handoff {
+            into: "../b".into(),
+            ..crate::go_command_tests::handed_b()
+        };
+        assert!(plugin
             .arrange(&written.host(), &context, "app", &[], &[handed])
             .answered()
-            .files[0]
-            .content
-            .clone();
+            .files
+            .is_empty());
         let mut module = Self {
             written,
             project,
             actions: Vec::new(),
-            arranged,
         };
         module
             .written
             .stage(&whole(&module.written, &module.project));
         module.arrange(&module.module());
-        let work = module.module().join("go.work");
+        let work = module.work();
         lock(
             &module.written,
             &module.project,
@@ -124,15 +124,26 @@ impl Module {
         self.written.root.join("app")
     }
 
-    /// The workspace arranged for the module's actions, and the module
-    /// of the workspace where it is handed, beside what is staged.
+    /// The repository's go.work, which an action of the module is
+    /// given, and the module of the workspace where its directory is,
+    /// beside what is staged.
     fn arrange(&self, module: &Path) {
+        let root = module.parent().unwrap();
         for file in ["go.mod", "b.go"] {
-            let at = module.join(HANDED).join(file);
+            let at = root.join("b").join(file);
             std::fs::create_dir_all(at.parent().unwrap()).unwrap();
             std::fs::copy(self.written.repository.join("b").join(file), at).unwrap();
         }
-        std::fs::write(module.join("go.work"), &self.arranged).unwrap();
+        std::fs::copy(
+            self.written.repository.join("go.work"),
+            root.join("go.work"),
+        )
+        .unwrap();
+    }
+
+    /// The repository's go.work where the module is staged.
+    fn work(&self) -> PathBuf {
+        self.written.root.join("go.work")
     }
 
     /// Runs, in order, what compiles and links its programs, and its
@@ -167,7 +178,7 @@ impl Module {
             .env("GOOS", platform.0)
             .env("GOARCH", platform.1)
             .env("CGO_ENABLED", "0")
-            .env("GOWORK", self.module().join("go.work"))
+            .env("GOWORK", self.work())
             .current_dir(self.module())
             .output()
             .unwrap()

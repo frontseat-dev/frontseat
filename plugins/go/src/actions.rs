@@ -1,4 +1,4 @@
-use crate::manifest::{Entry, Locked};
+use crate::manifest::Entry;
 use crate::plugin;
 use frontseat_plugin::prelude::*;
 use frontseat_plugin::repository::{join, literal, up_from};
@@ -115,8 +115,14 @@ pub(super) struct Found<'a> {
     pub(super) embeds: &'a [String],
     /// The files its packages' tests embed, within it.
     pub(super) test_embeds: &'a [String],
-    /// Whether it requires a module of the workspace, which it is handed.
-    pub(super) handed: bool,
+    /// What it is handed of the modules of the workspace it is built
+    /// with, each where its go command looks for it (`crate::plugin`).
+    pub(super) handed: &'a [Input],
+    /// What it reads of each fetch.
+    pub(super) fetched: &'a [Input],
+    /// What it reads of the repository's workspace above it, where it is
+    /// built in one (`crate::work::files`).
+    pub(super) work: &'a [Input],
     /// How its packages are vetted one at a time, where they are
     /// (`crate::vet`): its lint is then no more.
     pub(super) apart: Option<&'a crate::vet::Planned>,
@@ -245,8 +251,11 @@ const BUILT_WITH_ASKED: &str = concat!(
 /// 9. and each module required, as a go.mod writes one;
 /// 10. the packages of the workspace, beside it (`BUILT_IN_WORKSPACE`);
 /// 11. the listing is no part of what is left;
-/// 12. the go command checks what it reads of a module against the
-///     go.sum beside the go.mod, where there is one.
+/// 12. and on, the go command checks what it reads of a module against
+///     the go.sum beside the go.mod: the sums the module is built with,
+///     each once, its go.sum's and, in a workspace, its go.work.sum's and
+///     each main module's go.sum's, as the go command says those are
+///     (`go list -m`), where there are any.
 const LISTING: &str = concat!(
     "set -e\n",
     "at=$HOME/built-with\n",
@@ -259,7 +268,17 @@ const LISTING: &str = concat!(
     "sed -n 's/^M /require /p' \"$at/listed\" >> \"$at/go.mod\"\n",
     "sed -n 's/^W //p' \"$at/listed\" > \"$HOME/built-with-workspace\"\n",
     "rm \"$at/listed\"\n",
-    "if [ -f go.sum ]; then cp go.sum \"$at/go.sum\"; fi\n",
+    ": > \"$at/sums\"\n",
+    "if [ -f go.sum ]; then cat go.sum >> \"$at/sums\"; fi\n",
+    "work=$(go env GOWORK)\n",
+    "if [ -n \"$work\" ] && [ \"$work\" != off ]; then\n",
+    "  if [ -f \"$work.sum\" ]; then cat \"$work.sum\" >> \"$at/sums\"; fi\n",
+    "  go list -m -f '{{.Dir}}/go.sum' > \"$HOME/sums\"\n",
+    "  while IFS= read -r sum; do if [ -f \"$sum\" ]; then cat \"$sum\" >> \"$at/sums\"; fi; done < \"$HOME/sums\"\n",
+    "  rm \"$HOME/sums\"\n",
+    "fi\n",
+    "if [ -s \"$at/sums\" ]; then sort -u -o \"$at/go.sum\" \"$at/sums\"; fi\n",
+    "rm \"$at/sums\"\n",
 );
 
 /// When every package the cache holds is said to have been compiled:
@@ -519,14 +538,14 @@ fn compile_dependencies(
     name: &str,
     flags: &[&str],
     tags: &[String],
-    fetched: &[String],
+    fetched: &[Input],
     vetted: bool,
     std: Option<String>,
 ) -> Action {
     let mut action = compiling_apart(name, FROM_OUTSIDE, flags, tags, vetted)
         .inputs([Input::output(BUILT_WITH)])
         .inputs(std.map(Input::output))
-        .inputs(fetched.iter().map(Input::output));
+        .inputs(fetched.iter().cloned());
     if let Some(command) = action.command.as_mut() {
         command.environment.insert("GOWORK".into(), "off".into());
     }
@@ -560,15 +579,14 @@ fn compile_workspace(
     over: &str,
     flags: &[&str],
     tags: &[String],
-    fetched: &[String],
+    given: &[&[Input]],
     locked: bool,
 ) -> Action {
     let manifests: &[String] = &["go.mod".into(), "go.sum".into()];
     compiling_apart(name, IN_WORKSPACE, flags, tags, false)
         .inputs([Input::output(BUILT_IN_WORKSPACE), Input::output(over)])
         .inputs(named(&manifests[..if locked { 2 } else { 1 }]))
-        .inputs(fetched.iter().map(Input::output))
-        .inputs([Input::dependencies(format!("{REQUIRED}/{{name}}"))])
+        .inputs(given.iter().flat_map(|inputs| inputs.iter().cloned()))
 }
 
 /// What compiles a cache apart: the go build of the flags given, of
@@ -753,11 +771,7 @@ const TESTS: &str = "_tests";
 
 /// Where the modules a module requires of the workspace are placed, each
 /// in a directory of its own path, relative to the module.
-const REQUIRED: &str = ".frontseat/go";
-
-/// Where a module of the workspace a module requires is handed, beneath
-/// the module, as the workspace arranged for it replaces it there.
-pub(super) const HANDED_AT: &str = REQUIRED;
+pub(super) const REQUIRED: &str = ".frontseat/go";
 
 /// A go command over the whole module, with the build tags the module is
 /// built with.
@@ -777,6 +791,12 @@ fn over_module(command: &[&str], tags: &[String]) -> Vec<String> {
 /// its locks), which another fetch of another version of it also writes.
 /// A fetch of an archive leaves the archive, its hash and the module
 /// unpacked; a fetch of a go.mod alone leaves that.
+/// What of a fetch the go command reads of a module whose archive it
+/// does not build: its go.mod, to choose versions, and its info.
+pub(super) fn metadata(entry: &Entry) -> Vec<String> {
+    kept(entry).into_iter().take(2).collect()
+}
+
 fn kept(entry: &Entry) -> Vec<String> {
     let (module, version) = (escaped(&entry.path), escaped(&entry.version));
     let at = format!("~/go/pkg/mod/cache/download/{module}/@v/{version}");
@@ -957,7 +977,6 @@ impl<'a> Options<'a> {
 
 pub(super) fn actions(
     repo: &Repository,
-    locked: &Locked,
     root: &str,
     module: &str,
     found: &Found,
@@ -970,9 +989,13 @@ pub(super) fn actions(
         embeds,
         test_embeds,
         handed,
+        fetched,
+        work,
         apart,
         linked,
     } = *found;
+    // What every action that builds reads beside its own module.
+    let beside: [&[Input]; 3] = [fetched, work, handed];
     // Whether the module has a go.sum, which what compiles the
     // workspace's packages reads where it has one.
     let locked_whole = repo.read(&join(root, "go.sum"))?.is_some();
@@ -982,7 +1005,6 @@ pub(super) fn actions(
         shards,
         version,
     } = Options::read(repo, root)?;
-    let fetched: Vec<String> = locked.entries.iter().map(fetched).collect();
     // Each is named as every plugin names its like, reads the modules
     // this one requires of the workspace, and waits for the ones it
     // requires from outside. It reaches nothing, and is told so, so that
@@ -999,8 +1021,7 @@ pub(super) fn actions(
             .tool("go")
             .inputs([Input::set(set)])
             .inputs(given.iter().flat_map(|files| named(files)))
-            .inputs(fetched.iter().map(Input::output))
-            .inputs([Input::dependencies(format!("{REQUIRED}/{{name}}"))])
+            .inputs(beside.iter().flat_map(|inputs| inputs.iter().cloned()))
     };
     // What the module is built with, listed by the go command where the
     // module is built, as its lint and its tests' compile are given it,
@@ -1048,9 +1069,9 @@ pub(super) fn actions(
                 };
                 let std = std_named(platform, flags.contains(&UNOPTIMIZED), tags);
                 layers.push(made(compile_dependencies(
-                    name, flags, tags, &fetched, vetted, std,
+                    name, flags, tags, fetched, vetted, std,
                 )));
-                if !handed {
+                if handed.is_empty() {
                     return Input::output(name);
                 }
                 let over = name.replacen(COMPILE_DEPENDENCIES, COMPILE_WORKSPACE, 1);
@@ -1059,7 +1080,7 @@ pub(super) fn actions(
                     name,
                     flags,
                     tags,
-                    &fetched,
+                    &beside,
                     locked_whole,
                 )));
                 Input::output(over)
@@ -1129,7 +1150,7 @@ pub(super) fn actions(
         nested,
         tested,
         compiled: plain.as_ref(),
-        fetched: &fetched,
+        fetched,
         given: &[embeds, test_embeds],
         shards,
         timeout,
@@ -1231,8 +1252,7 @@ pub(super) fn actions(
     let given = |action: Action| {
         action
             .inputs(named(&manifests[..if locked_whole { 2 } else { 1 }]))
-            .inputs(fetched.iter().map(Input::output))
-            .inputs([Input::dependencies(format!("{REQUIRED}/{{name}}"))])
+            .inputs(beside.iter().flat_map(|inputs| inputs.iter().cloned()))
     };
     match (apart, apart_cache) {
         (Some(planned), Some(cache)) => {
@@ -1285,7 +1305,7 @@ struct Testing<'a> {
     // What the module is built with, compiled, where it was.
     compiled: Option<&'a Input>,
     // The modules its module's compile is given.
-    fetched: &'a [String],
+    fetched: &'a [Input],
     // What the go command says its packages and their tests embed.
     given: &'a [&'a [String]],
     shards: usize,
@@ -1549,7 +1569,7 @@ fn tests(
                 .into_iter()
                 .chain(beneath_it)
                 .chain([Input::source(join(&literal(directory), "testdata/**"))])
-                .chain(fetched.iter().map(Input::output))
+                .chain(fetched.iter().cloned())
                 .collect();
                 // A program the build is sure to leave is always there.
                 pieces.push(if everywhere {
@@ -1635,6 +1655,40 @@ pub(super) fn report(
         FORMAT => unformatted(root, printed),
         _ => Vec::new(),
     }
+    .into_iter()
+    .chain(unlocked(root, printed))
+    .collect()
+}
+
+/// What the go command could not fetch because nothing locks it: it says
+/// it is downloading a module, and that it may not look it up. A module
+/// of a workspace's graph that no go.sum and no go.work.sum locks, which
+/// a checkout's go command would fetch and record.
+fn unlocked(root: &str, printed: &Printed) -> Vec<Diagnostic> {
+    const UNLOCKED: Finding = Finding {
+        rule_id: "go/unlocked",
+        help: "Record its sum where the module is built: `go mod download` of it, which writes it into the go.sum or the go.work.sum.",
+    };
+    let text = String::from_utf8_lossy(&printed.stderr);
+    if !text.contains("module lookup disabled by GOPROXY=off") {
+        return Vec::new();
+    }
+    let mut found = Vec::new();
+    for line in text.lines() {
+        let Some(asked) = line.trim().strip_prefix("go: downloading ") else {
+            continue;
+        };
+        let Some((module, version)) = asked.split_once(' ') else {
+            continue;
+        };
+        let message = format!(
+            "the go command needs {module} {version}, which no go.sum and no go.work.sum lock: run `go mod download {module}@{version}`"
+        );
+        found.extend(UNLOCKED.at(root, "go.mod", 1, message));
+    }
+    found.sort_by(|a, b| a.message.cmp(&b.message));
+    found.dedup_by(|a, b| a.message == b.message);
+    found
 }
 
 /// The files gofmt -l names: each is not as gofmt would have it.
@@ -1668,7 +1722,7 @@ fn vet(root: &str, line: &str) -> Option<Diagnostic> {
 
 #[cfg(test)]
 mod tests {
-    use super::{actions, compile, escaped, told, Action, Locked, Tested};
+    use super::{actions, compile, escaped, told, Action, Tested};
     use frontseat_plugin::Input;
 
     /// What fetches a module's archive is told its archive's line alone,
@@ -1765,7 +1819,6 @@ mod tests {
             |names: &[&str]| -> Vec<String> { names.iter().map(|name| name.to_string()).collect() };
         actions(
             repo,
-            &Locked::default(),
             "app",
             "example.com/m",
             &super::Found {
@@ -1775,7 +1828,9 @@ mod tests {
                 shipped,
                 embeds: &[],
                 test_embeds: &[],
-                handed: false,
+                handed: &[],
+                fetched: &[],
+                work: &[],
                 apart: None,
                 linked: None,
             },
@@ -1842,9 +1897,6 @@ mod tests {
             ]
         );
         assert!(apart[0].inputs.contains(&Input::set(super::IMPORTED)));
-        assert!(apart[0]
-            .inputs
-            .contains(&Input::dependencies(".frontseat/go/{name}")));
         assert_eq!(
             apart[0].outputs,
             [
