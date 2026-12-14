@@ -28,10 +28,11 @@
 // testrequired): a test that finds what it needs of the stack not
 // answering fails, so neither ends green with a test of the stack
 // skipped. Where a gate runs with the stack and a container runtime
-// answers, it first builds the box image of this checkout and installs
-// its frontseat-confine for the stack's workers (stack/box, the one build
-// of the box), and tells the tests both (FRONTSEAT_TEST_BOX, the box's
-// tag of its content, and FRONTSEAT_TEST_CONFINER): they are built from
+// answers, it first holds the stack's runner and confiner to what this
+// checkout builds, by their content, and refuses a stack that is another
+// checkout's (box.Runs); then it builds the box image of this checkout
+// (stack/box, the one build of the box) and tells the tests of it
+// (FRONTSEAT_TEST_BOX, the box's tag of its content): it is built from
 // the source of the server and the command line, which no test builds
 // itself. What is there already, made of the same, is not made again
 // (boxed). With -no-stack the tests are told that the gate runs with no
@@ -94,7 +95,7 @@ func gate(arguments []string) int {
 
 // means is how a gate makes ready what the tests are given and runs
 // what it runs: modules prepares the wasm modules (prepared), box the
-// box, its confiner and the stack's image (boxed), and run runs a
+// box and the stack's image (boxed), and run runs a
 // program (run); runIn runs one in a directory, printing where it is
 // told, stackIs says what the stack is (stackImage), and records where
 // passes are recorded (recorded), for gate chosen. A test of how a gate
@@ -454,31 +455,56 @@ func prepared(root, given string) (string, error) {
 	return testmodule.Artifacts + "=" + strings.TrimSpace(string(printed)), nil
 }
 
-// boxed builds the box image of this checkout, with the plugins
-// prepared for the tests, hands it to the local stack's Podman, which
-// runs the sandboxes the tests make of it, and installs its confiner,
-// frontseat-confine, for the stack's workers, and returns the environment
-// that tells a test both. Each is asked for every time, and made only
-// where it is not there: the go command says whether a program's source
-// is as it was, the runtime whether it holds an image a build recorded
-// that it made of the same (box.Made), the stack's Podman whether it
-// holds the box, and the stack, by the confiner's own install, whether
-// it holds one of this form. So each gate of a task runs against this
-// checkout's own, and only the first builds an image or hands one over;
-// the programs are linked and the confiner carried in each time.
-// Where no container runtime answers it does
-// neither, and a test that needs either fails as one that needs the
-// runtime does, told that the gate runs against the stack: only go-test,
-// run by hand, gets so far, since test, with the stack, asks first that
-// the stack answers (stackAnswers).
+// boxed holds the local stack's runner and confiner to what this
+// checkout builds (box.Runs), then builds the box image of this
+// checkout, with the plugins prepared for the tests, hands it to the
+// local stack's Podman, which runs the sandboxes the tests make of it,
+// and returns the environment that tells a test of it. Each is asked for
+// every time, and made only where it is not there: the go command says
+// whether a program's source is as it was, the runtime whether it holds
+// an image a build recorded that it made of the same (box.Made), and the
+// stack's Podman whether it holds the box. So each gate of a task runs
+// against this checkout's own, and only the first builds an image or
+// hands one over. Where no container runtime answers it does neither,
+// and a test that needs either fails as one that needs the runtime does,
+// told that the gate runs against the stack: only go-test, run by hand,
+// gets so far, since test, with the stack, asks first that the stack
+// answers (stackAnswers).
 func boxed(root, artifacts string) ([]string, error) {
+	return stackOf{architecture: local.Architecture, runs: box.Runs, made: made}.boxed(root, artifacts)
+}
+
+// stackOf is how a gate comes to a stack's box: architecture asks the
+// container runtime its own (local.Architecture), runs says why the
+// stack's runner and confiner are not this checkout's (box.Runs), and
+// made builds the box and the stack's image and hands the box over
+// (made). A test of their order gives it others.
+type stackOf struct {
+	architecture func(context.Context) (string, error)
+	runs         func(ctx context.Context, root string) error
+	made         func(ctx context.Context, root, architecture, artifacts string) ([]string, error)
+}
+
+func (of stackOf) boxed(root, artifacts string) ([]string, error) {
 	ctx := context.Background()
 	// The runtime is asked its architecture once, for the box and the
 	// stack's image alike; one that does not answer says none.
-	architecture, err := local.Architecture(ctx)
+	architecture, err := of.architecture(ctx)
 	if err != nil {
 		return nil, nil
 	}
+	// The stack's runner and confiner are what this checkout builds, or
+	// nothing is tested against it, and nothing made for it: its actions
+	// would be run by another build's programs.
+	if err := of.runs(ctx, root); err != nil {
+		return nil, err
+	}
+	return of.made(ctx, root, architecture, artifacts)
+}
+
+// made builds the box of this checkout and the stack's image on it,
+// and hands the box to the local stack's Podman (boxed).
+func made(ctx context.Context, root, architecture, artifacts string) ([]string, error) {
 	_, dir, _ := strings.Cut(artifacts, "=")
 	plugins, err := testmodule.PluginsIn(dir)
 	if err != nil {
@@ -488,20 +514,16 @@ func boxed(root, artifacts string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("building the box image: %w", err)
 	}
-	installing, stop := context.WithTimeout(ctx, 5*time.Minute)
+	handing, stop := context.WithTimeout(ctx, 5*time.Minute)
 	defer stop()
-	confiner, err := box.InstallConfiner(installing, root)
-	if err != nil {
-		return nil, fmt.Errorf("installing the confiner, frontseat-confine: %w", err)
-	}
-	handed, err := box.Give(installing, tag)
+	handed, err := box.Give(handing, tag)
 	if err != nil {
 		return nil, fmt.Errorf("handing the box to the stack: %w", err)
 	}
 	if !handed {
 		fmt.Fprintln(complained, "the stack holds the box already:", tag)
 	}
-	told := []string{testbox.Variable + "=" + tag, testgrid.ConfinerVariable + "=" + confiner}
+	told := []string{testbox.Variable + "=" + tag}
 	// The stack as one container, on the box just built. Building it
 	// reaches the network: where it fails, the gate says why and runs
 	// on, and the tests that need it fail saying it was not built
@@ -549,7 +571,7 @@ func environment(base []string, word stack, given ...string) []string {
 			continue
 		}
 		switch name {
-		case testrequired.Variable, "GOFLAGS", testbox.Variable, testbox.StackVariable, testgrid.Variable, testgrid.ConfinerVariable, testbudget.Variable, testmodule.SourceVariable,
+		case testrequired.Variable, "GOFLAGS", testbox.Variable, testbox.StackVariable, testgrid.Variable, testbudget.Variable, testmodule.SourceVariable,
 			"GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_COUNT":
 			continue
 		case "DOCKER_HOST", "DOCKER_CONTEXT":

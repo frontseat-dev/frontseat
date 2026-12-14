@@ -218,7 +218,7 @@ func TestADownloadingFetchIsGivenWhatWasFetchedAndUnpacksItOffline(t *testing.T)
 		t.Errorf("the command does not unpack: %q", staged.Arguments)
 	case !strings.Contains(script, " "+archive+" .frontseat/home/.cargo/vendor"):
 		t.Errorf("the command does not name the archive and its directory: %q", staged.Arguments)
-	case networked(staged.Arguments):
+	case networked(staged):
 		t.Errorf("the command has the network, and needs none: %q", staged.Arguments)
 	}
 	if len(staged.Outputs) != 1 || staged.Outputs[0] != ".frontseat/home/.cargo/vendor/itoa-1.0.18" {
@@ -279,7 +279,7 @@ func TestAFetchThatCutsPartsIsGivenTheWholeUncheckedAndChecksEachPartOffline(t *
 	if strings.Contains(script, "tar -xzkf") {
 		t.Errorf("the command unpacks, and nothing is to be unpacked: %q", staged.Arguments)
 	}
-	if networked(staged.Arguments) {
+	if networked(staged) {
 		t.Errorf("the command has the network, and needs none: %q", staged.Arguments)
 	}
 }
@@ -311,7 +311,7 @@ func TestAFetchOfWhatItsLockHoldsWholeLeavesItsFilesAndReachesNothing(t *testing
 		if len(staged.Outputs) != 1 || staged.Outputs[0] != home {
 			t.Errorf("outputs %v", staged.Outputs)
 		}
-		if networked(staged.Arguments) {
+		if networked(staged) {
 			t.Errorf("the command has the network, and needs none: %q", staged.Arguments)
 		}
 		if last := staged.Arguments[len(staged.Arguments)-1]; last != "sh" {
@@ -323,8 +323,8 @@ func TestAFetchOfWhatItsLockHoldsWholeLeavesItsFilesAndReachesNothing(t *testing
 	}
 }
 
-// networked says whether a staged command reaches the network: what
-// frontseat-confine is told, its second word, says so.
-func networked(arguments []string) bool {
-	return len(arguments) < 2 || strings.Contains(arguments[1], `"network":true`)
+// networked says whether a staged command reaches the network: it is
+// sent to the runner sandboxes that reach it (network=egress).
+func networked(staged exec.Action) bool {
+	return staged.Platform[exec.NetworkProperty] == exec.Egress
 }

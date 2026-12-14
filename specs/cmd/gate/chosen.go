@@ -33,8 +33,7 @@ import (
 // the stack, by its container and image (stackFormat); what go test is
 // told; each program run by its name (ranByName), by what it holds;
 // every value of the environment the specs are given, which is only what
-// allowed names of the gate's (the confiner, FRONTSEAT_TEST_CONFINER,
-// among it); what of the repository every spec reads beside its program
+// allowed names of the gate's; what of the repository every spec reads beside its program
 // (everyRead); and, for a spec that reaches the function that copies the
 // repository whole (reach.WholeTree), every file a clone of it holds. A
 // spec whose key has a recorded pass is not run; the rest are, the test

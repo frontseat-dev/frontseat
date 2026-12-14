@@ -532,49 +532,6 @@ func linux(ctx context.Context, tools tools, root, goarch, into string, binaries
 	return nil
 }
 
-// InstallConfiner installs the confiner, frontseat-confine, as this
-// repository builds it, where the local stack's runner sandboxes find it
-// (local.Confiners, in the stack's container), beside the forms already
-// there and never over one (confine.Install), as the stack's installer
-// does with its box's. It copies the program into the stack's container
-// and runs its own install there, and returns the path a worker runs it
-// by.
-func InstallConfiner(ctx context.Context, root string) (string, error) {
-	goarch, err := goarchOf(ctx, "")
-	if err != nil {
-		return "", err
-	}
-	dir, err := os.MkdirTemp("", "frontseat-confine-")
-	if err != nil {
-		return "", err
-	}
-	// The directory is this call's own, made just above.
-	defer os.RemoveAll(dir)
-	if err := linux(ctx, tools{}, root, goarch, dir, "frontseat-confine"); err != nil {
-		return "", err
-	}
-	// Into a place of the container's that is this call's own, named by
-	// this process; it is installed from there and removed after.
-	carried := fmt.Sprintf("/tmp/frontseat-confine-%d-%d", os.Getpid(), time.Now().UnixNano())
-	if out, err := exec.CommandContext(ctx, "docker", "cp", filepath.Join(dir, "frontseat-confine"), local.Container+":"+carried).CombinedOutput(); err != nil {
-		return "", fmt.Errorf("carrying frontseat-confine into the stack (%s): %w: %s", local.Container, err, strings.TrimSpace(string(out)))
-	}
-	// What it carried in is its own, under the name made above.
-	defer func() {
-		_ = exec.CommandContext(context.WithoutCancel(ctx), "docker", "exec", local.Container, "rm", "-f", "--", carried).Run()
-	}()
-	var said strings.Builder
-	install := exec.CommandContext(ctx, "docker", "exec", local.Container, carried, "install", local.Confiners)
-	install.Stderr = &said
-	out, err := install.Output()
-	if err != nil {
-		return "", fmt.Errorf("installing frontseat-confine in %s: %w: %s", local.Confiners, err, strings.TrimSpace(said.String()))
-	}
-	// Where a runner sandbox runs it: each holds local.Confiners at /bb
-	// (runner.Pool), and its runner runs nothing else.
-	return path.Join("/bb", path.Base(strings.TrimSpace(string(out)))), nil
-}
-
 // Give hands an image to the stack's Podman (local.Container's), as
 // frontseat, whose Podman it is: the box, which each workspace's sandbox
 // runs. It says whether it handed it over: an image that Podman holds

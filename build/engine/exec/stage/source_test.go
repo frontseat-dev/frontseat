@@ -118,14 +118,14 @@ func toldOf(t *testing.T, snapshot *source.Snapshot, action plan.Action) (string
 
 // confinedOf is what an action staged is told by its confiner's spec,
 // and the action staged.
-func confinedOf(t *testing.T, snapshot *source.Snapshot, action plan.Action) (confine.Spec, exec.Action) {
+func confinedOf(t *testing.T, snapshot *source.Snapshot, action plan.Action) (confine.Action, exec.Action) {
 	t.Helper()
 	staged, err := Of(t.Context(), snapshot, nil, action, installed(), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var spec confine.Spec
-	if err := json.Unmarshal([]byte(staged.Arguments[1]), &spec); err != nil {
+	var spec confine.Action
+	if err := json.Unmarshal(staged.Told, &spec); err != nil {
 		t.Fatal(err)
 	}
 	return spec, staged

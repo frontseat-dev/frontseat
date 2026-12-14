@@ -2,16 +2,13 @@ package confine
 
 import (
 	"bytes"
-	"crypto/sha256"
-	_ "embed"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path"
 	"path/filepath"
@@ -24,72 +21,50 @@ import (
 	"unsafe"
 )
 
-// Confiner is where this form of the confiner, frontseat-confine, is on a
-// worker: in the directory the runner is installed into, which the runner
-// and every runner sandbox of a test with services hold at /bb, under a
-// name of its form, so that it is in every action's key.
-var Confiner = Confiners + Form
-
-// Confiners is what every form's path begins with.
-const Confiners = "/bb/frontseat-confine-"
+// Confiner is where the confiner, frontseat-confine, is on a worker: in
+// the directory the runner is installed into, which the runner and every
+// runner sandbox of a test with services hold at /bb. It is one file, of
+// the runner's build, and no action's command names it: the runner
+// starts it around every command (Command).
+const Confiner = "/bb/frontseat-confine"
 
 // MiseInstalls is the prepared tool directory, shared with action staging.
 // Bare service executables must resolve beneath it, never in the image PATH.
 const MiseInstalls = ".frontseat/mise/installs"
 
-// Form is what this program is: the digest of confine.go and routes.go,
-// which hold all it does, and of the Go release that built it. The
-// package's doc says why, and what is not in it; it says so in doc.go,
-// which is not in the digest, so that prose about where things are
-// changes no action's key.
-var Form = func() string {
-	digest := sha256.New()
-	digest.Write(source)
-	digest.Write(routeSource)
-	digest.Write([]byte("\x00" + runtime.Version()))
-	return hex.EncodeToString(digest.Sum(nil))
-}()
+// ActionFile is where, relative to an action's root, the daemon says what
+// the confiner is told of the action: a file of the action's input root,
+// so in its key, which the grid carries to the runner as it carries every
+// other file. An action whose root holds none (another client's, as
+// Bazel's) is confined all the same, with the environment its request
+// gives and nothing else.
+const ActionFile = ".frontseat/action.json"
 
-//go:embed confine.go
-var source []byte
-
-//go:embed routes.go
-var routeSource []byte
-
-// Spec is what the daemon tells frontseat-confine of an action. Paths are
-// relative to the action's root, and a value is cut where it names the
-// root, which is known only on the worker.
-type Spec struct {
-	// Form is the form of frontseat-confine the spec is for (Form).
-	Form string `json:"form"`
+// Action is what ActionFile holds: what the daemon tells frontseat-confine
+// of an action. Paths are relative to the action's root, and a value is
+// cut where it names the root, which is known only on the worker.
+type Action struct {
 	// Home and Temporary are made beneath the root: Home is the command's
 	// HOME. The command's TMPDIR is a directory of its own on the
 	// runner's filesystem, beside the root, since the root is the worker's
 	// mount, which keeps no file's mode or owner.
 	Home      string `json:"home"`
 	Temporary string `json:"temporary"`
-	// Network is whether the action reaches the network: a fetch, or the
-	// install of a tool. The program does nothing with it: the daemon
-	// sends such an action to the runners whose sandboxes reach the
-	// network (stage, NetworkProperty), and every other to those whose
-	// sandboxes reach nothing. It is said here so that it is in the key.
-	Network bool `json:"network,omitempty"`
-	// Program restricts a service executable to prepared inputs; a bare
-	// executable must come from its declared mise installations.
-	Program bool `json:"program,omitempty"`
-	// SayRoot is whether the root is printed, on a line of its own,
-	// before the command runs: what asks mise for an environment reads
-	// where the root was, to cut it out of mise's answer.
-	SayRoot bool `json:"say_root,omitempty"`
 	// Root is the absolute root the action is held to, where it is held to
 	// one: it runs nowhere else, and its temporary directory is the one
 	// fixed directory of its worker's (RootTemporary), so that what names
 	// either names the same place wherever it runs. Empty, it runs where
 	// its worker puts it, with a temporary directory of its own.
 	Root string `json:"root,omitempty"`
-	// Environment is set, in order, after HOME and TMPDIR: a later one of
-	// a name replaces an earlier.
+	// Environment is set, in order, after what the request gives and
+	// after HOME and TMPDIR: a later one of a name replaces an earlier.
 	Environment []Variable `json:"environment,omitempty"`
+	// Cleared are the files, relative to the action's root, that the
+	// program removes before the command runs, whatever is there, a link
+	// and not where it leads: where a tool writes what its plugin reads
+	// (a test's report, an evaluation's result), so that only what this
+	// run wrote is read. What cannot be removed runs nothing.
+	Cleared []string `json:"cleared,omitempty"`
 	// NoTests is the code by which a test's runner ends a run in which it
 	// ran no test, whatever it is told, as pytest ends 5; 0 where it says
 	// none. The command ending by it, the program writes the code at
@@ -98,16 +73,20 @@ type Spec struct {
 	// whatever is at IdleMark, so that the mark is its own alone. It is
 	// not the word that no test ran: the runner's report is.
 	NoTests int `json:"no_tests,omitempty"`
-	// Cleared are the files, relative to the action's root, that the
-	// program removes before the command runs, whatever is there, a link
-	// and not where it leads: where a tool writes what its plugin reads
-	// (a test's report, an evaluation's result), so that only what this
-	// run wrote is read. What cannot be removed runs nothing.
-	Cleared []string `json:"cleared,omitempty"`
+	// SayRoot is whether the root is printed, on a line of its own,
+	// before the command runs: what asks mise for an environment reads
+	// where the root was, to cut it out of mise's answer.
+	SayRoot bool `json:"say_root,omitempty"`
 }
 
+// actionNames is every name an action's file says, as Action writes each.
+var actionNames = []string{"home", "temporary", "root", "environment", "cleared", "no_tests", "say_root"}
+
+// actionAtMost is the most of an action's file that is read.
+const actionAtMost = 1 << 20
+
 // IdleMark is where, relative to the action's root, the program says
-// that the command ended by the spec's NoTests code.
+// that the command ended by the action's NoTests code.
 const IdleMark = ".frontseat/idle"
 
 // Variable is one variable of an action's environment: its value cut
@@ -118,90 +97,57 @@ type Variable struct {
 	Parts []string `json:"parts,omitempty"`
 }
 
-// Arguments is an action's command as the worker runs it: frontseat-confine
-// told the spec and the way up from the directory the command runs in to
-// the action's root ("." where it runs in the root), then the command.
-func Arguments(spec, up string, command []string) []string {
-	out := make([]string, 0, 3+len(command))
-	return append(append(out, Confiner, spec, up), command...)
-}
-
-// Encode is a spec as Arguments takes it: the same spec is always the
-// same text, so an action's key does not change between runs.
-func Encode(spec Spec) (string, error) {
-	spec.Form = Form
-	encoded, err := json.Marshal(spec)
-	return string(encoded), err
-}
-
-// ForProgram marks a prepared command as a service program. Its inputs and
-// tool environment are otherwise the ordinary action preparation contract.
-func ForProgram(arguments []string) ([]string, error) {
-	return respecified(arguments, "a program has no confiner", func(spec *Spec) { spec.Program, spec.Network = true, true })
-}
-
-// Told tells a prepared command's confiner the code by which its test's
-// runner ends a run of no tests (Spec.NoTests), and the files it clears
-// before the command runs (Spec.Cleared).
-func Told(arguments []string, noTests int, cleared []string) ([]string, error) {
-	return respecified(arguments, "the action has no confiner", func(spec *Spec) { spec.NoTests, spec.Cleared = noTests, cleared })
-}
-
-// respecified returns a prepared command's arguments, its confiner's spec
-// changed as change says; a command that has no confiner is refused, as
-// unconfined says.
-func respecified(arguments []string, unconfined string, change func(*Spec)) ([]string, error) {
-	if len(arguments) < 4 || arguments[0] != Confiner {
-		return nil, errors.New(unconfined)
+// Encode is an action's file as the daemon writes it: the same action is
+// always the same bytes, so an action's key does not change between runs.
+func Encode(action Action) ([]byte, error) {
+	if err := action.held(); err != nil {
+		return nil, err
 	}
-	spec, err := read(arguments[1])
+	return json.Marshal(action)
+}
+
+// Told is an action's file (Encode) that also tells the confiner the
+// code by which its test's runner ends a run of no tests
+// (Action.NoTests), and the files it clears before the command runs
+// (Action.Cleared).
+func Told(file []byte, noTests int, cleared []string) ([]byte, error) {
+	action, err := ReadAction(file)
 	if err != nil {
 		return nil, err
 	}
-	change(&spec)
-	encoded, err := Encode(spec)
-	if err != nil {
-		return nil, err
-	}
-	out := append([]string(nil), arguments...)
-	out[1] = encoded
-	return out, nil
+	action.NoTests, action.Cleared = noTests, cleared
+	return Encode(action)
 }
 
-// ProgramLayout validates a prepared program and returns its private writable
-// directories. The worker preserves any prepared files beneath Home.
-func ProgramLayout(arguments []string) (Spec, error) {
-	if len(arguments) < 4 || arguments[0] != Confiner {
-		return Spec{}, errors.New("a program has no confiner")
+// Command is the command a runner starts for an action, around the
+// command its client sent, which names no confiner: the confiner the
+// runner holds (confiner, a path of the runner's choosing), told the
+// action's root, the way up to it from where the command runs, the
+// environment the request gives, as data, and then the command. The
+// confiner is started with no environment of its own.
+func Command(confiner, root, up string, environment map[string]string, command []string) []string {
+	names := make([]string, 0, len(environment))
+	for name := range environment {
+		names = append(names, name)
 	}
-	spec, err := read(arguments[1])
-	if err != nil {
-		return Spec{}, err
+	slices.Sort(names)
+	out := make([]string, 0, 5+len(names)+len(command))
+	out = append(out, confiner, "run", root, up)
+	for _, name := range names {
+		out = append(out, name+"="+environment[name])
 	}
-	if !spec.Program || !spec.Network {
-		return Spec{}, errors.New("a service program is not confined as a program with private networking")
-	}
-	return spec, nil
+	return append(append(out, "--"), command...)
 }
+
+// Program is the option a services runner tells the confiner a service's
+// program by: its command is restricted to what was prepared for it
+// (its inputs, and its declared tools). No request says it: a runner
+// starts every command it is sent with Command, which never does.
+const Program = "--program"
 
 // Run is frontseat-confine: it runs the command it is told, or says why it
 // could not and exits 127, as a shell does for a command it cannot run.
-// Told "form" alone, it prints its form; told "install" and a directory,
-// it installs itself there (Install).
 func Run() {
-	if len(os.Args) == 2 && os.Args[1] == "form" {
-		fmt.Println(Form)
-		os.Exit(0)
-	}
-	if len(os.Args) == 3 && os.Args[1] == "install" {
-		at, err := Install(os.Args[2])
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "frontseat-confine:", err)
-			os.Exit(1)
-		}
-		fmt.Println(at)
-		os.Exit(0)
-	}
 	if err := Main(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "frontseat-confine:", err)
 		os.Exit(127)
@@ -209,141 +155,204 @@ func Run() {
 	os.Exit(0)
 }
 
-// Install puts this program in a directory under the name of its form,
-// where a worker finds it (Confiner), and returns where. A confiner of
-// this form already there, whatever build of it, that answers in time is
-// left as it is: an action that is starting holds it by what it is. One too
-// slow to answer is replaced by this one, of the same form. It is known by
-// what it says it is when asked (form), as actions and the grid's cache
-// know it, and not by its bytes, which differ between two builds of one
-// form (the go command stamps each with its commit). It is written beside
-// and linked into place, which fails rather than replace, so that two
-// installs at once each leave one whole file and a runner never runs half
-// of one. What else is there under its name, a link, a file that cannot
-// be run or cannot say, one that says another form, is no confiner of
-// this form, and is replaced whole.
-func Install(dir string) (string, error) {
-	at := filepath.Join(dir, filepath.Base(Confiner))
-	if installed(at) {
-		return at, nil
-	}
-	self, err := os.Executable()
-	if err != nil {
-		return "", err
-	}
-	content, err := os.ReadFile(self)
-	if err != nil {
-		return "", err
-	}
-	beside, err := os.CreateTemp(dir, ".frontseat-confine-*")
-	if err != nil {
-		return "", err
-	}
-	defer os.Remove(beside.Name())
-	if _, err := beside.Write(content); err != nil {
-		beside.Close()
-		return "", err
-	}
-	if err := beside.Chmod(0o755); err != nil {
-		beside.Close()
-		return "", err
-	}
-	if err := beside.Sync(); err != nil {
-		beside.Close()
-		return "", err
-	}
-	if err := beside.Close(); err != nil {
-		return "", err
-	}
-	err = os.Link(beside.Name(), at)
-	if errors.Is(err, fs.ErrExist) {
-		if installed(at) {
-			// Another install put it there first.
-			return at, nil
-		}
-		err = os.Rename(beside.Name(), at)
-	}
-	if err != nil {
-		return "", err
-	}
-	return at, nil
-}
-
-// installed says whether what is at a path is a confiner of this form: a
-// file of its own, not a link, that anyone may read and run (an action
-// runs it as a user of no account, not as the one installing), and that
-// says it is of this form when asked, with nothing in its environment,
-// within asking. What it starts is in a process group of its own, which
-// is ended whenever it is done with, answered or not: what it left behind
-// neither keeps the install waiting nor goes on running. What leaves the
-// group (a new session) is not ended, and keeps nothing waiting either.
-func installed(at string) bool {
-	info, err := os.Lstat(at)
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o005 != 0o005 {
-		return false
-	}
-	reading, writing, err := os.Pipe()
-	if err != nil {
-		return false
-	}
-	defer reading.Close()
-	asked := exec.Command(at, "form")
-	asked.Env = []string{}
-	asked.Stdout = writing
-	asked.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	err = asked.Start()
-	writing.Close()
-	if err != nil {
-		return false
-	}
-	// Its answer, until all that holds its output lets go, or until it
-	// is given up on.
-	answered := make(chan []byte, 1)
-	go func() {
-		said, _ := io.ReadAll(io.LimitReader(reading, 4096))
-		answered <- said
-	}()
-	var said []byte
-	select {
-	case said = <-answered:
-	case <-time.After(asking):
-	}
-	// The group is ended before its leader is reaped: until then the
-	// leader's number, which is the group's, is no other process's.
-	_ = SignalGroup(asked.Process.Pid, syscall.SIGKILL)
-	reading.Close()
-	err = asked.Wait()
-	return err == nil && strings.TrimSpace(string(said)) == Form
-}
-
-// asking is how long what is under a confiner's name is given to say its
-// form.
-var asking = 10 * time.Second
-
 // Main runs frontseat-confine with its arguments, the program's name left
-// out. It returns when a finite control command finishes or execution fails.
+// out: "run" and what Command says, "at" a directory and then "run", or
+// "routes". It returns when a finite control command finishes or
+// execution fails.
 func Main(args []string) error {
 	if len(args) > 0 && args[0] == "routes" {
 		return runRoutes(args[1:])
 	}
 	if len(args) > 0 && args[0] == "at" {
-		if len(args) < 5 || !filepath.IsAbs(args[1]) || filepath.Clean(args[1]) != args[1] {
+		if len(args) < 3 || !filepath.IsAbs(args[1]) || filepath.Clean(args[1]) != args[1] {
 			return errors.New("a program starts in a plain absolute directory")
 		}
 		if err := os.Chdir(args[1]); err != nil {
 			return err
 		}
-		return start(args[2:])
+		args = args[2:]
 	}
-	return start(args)
+	if len(args) == 0 || args[0] != "run" {
+		return errors.New("frontseat-confine is told: run ROOT UP [NAME=VALUE]... -- COMMAND")
+	}
+	t, err := toldBy(args[1:])
+	if err != nil {
+		return err
+	}
+	return start(t)
+}
+
+// told is what frontseat-confine is told on its command line: the
+// action's root, as the runner found it, the way up to it from where the
+// command runs, the request's environment, as data, whether the command
+// is a service's program, and the command.
+type told struct {
+	root, up    string
+	environment []string
+	program     bool
+	command     []string
+}
+
+// toldBy reads what frontseat-confine is told after "run". Nothing it
+// refuses is repeated: what a request holds may be a secret.
+func toldBy(args []string) (told, error) {
+	if len(args) < 4 {
+		return told{}, errors.New("frontseat-confine is told the action's root, the way up to it, and a command after --")
+	}
+	t := told{root: args[0], up: args[1]}
+	if !filepath.IsAbs(t.root) || filepath.Clean(t.root) != t.root || t.root == "/" {
+		return told{}, errors.New("the action's root is no plain absolute directory")
+	}
+	for _, step := range strings.Split(t.up, "/") {
+		if step != ".." && step != "." {
+			return told{}, errors.New("the way up to the root is not .. or . alone")
+		}
+	}
+	rest := args[2:]
+	for len(rest) > 0 && rest[0] != "--" {
+		each := rest[0]
+		rest = rest[1:]
+		if each == Program {
+			t.program = true
+			continue
+		}
+		name, _, is := strings.Cut(each, "=")
+		if !is || name == "" || strings.HasPrefix(name, "-") || strings.ContainsRune(name, 0) {
+			return told{}, errors.New("what the confiner is told before -- is neither an option it reads nor a variable of the request's")
+		}
+		t.environment = append(t.environment, each)
+	}
+	if len(rest) < 2 {
+		return told{}, errors.New("frontseat-confine is told a command after --")
+	}
+	t.command = rest[1:]
+	return t, nil
+}
+
+// ReadAction reads an action's file strictly, as the confiner reads it:
+// no more than the limit, one object and nothing after it, each name
+// once and as it is written, in no other case, and no name this program
+// does not read; and holds what it names to the root. What it refuses it
+// does not repeat: the file is any client's of the grid to write, and
+// what it holds may be a secret.
+func ReadAction(content []byte) (Action, error) {
+	if len(content) > actionAtMost {
+		return Action{}, fmt.Errorf("%s holds more than a daemon writes", ActionFile)
+	}
+	unread := errors.New(ActionFile + " names what this runner's confiner does not read, or is not what a daemon writes: the runner is not the daemon's")
+	// Each name once: the decoder below takes the last of a name said
+	// twice, and what read it before would have taken another.
+	names := json.NewDecoder(bytes.NewReader(content))
+	if opened, err := names.Token(); err != nil || opened != json.Delim('{') {
+		return Action{}, unread
+	}
+	seen := map[string]bool{}
+	for names.More() {
+		name, err := names.Token()
+		if err != nil {
+			return Action{}, unread
+		}
+		// By its exact name alone: the decoder below takes a name in any
+		// case for a field's, and another reader takes it for none.
+		said, is := name.(string)
+		if !is || seen[said] || !slices.Contains(actionNames, said) {
+			return Action{}, unread
+		}
+		seen[said] = true
+		var value json.RawMessage
+		if err := names.Decode(&value); err != nil {
+			return Action{}, unread
+		}
+	}
+	var action Action
+	decoder := json.NewDecoder(bytes.NewReader(content))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&action); err != nil {
+		return Action{}, unread
+	}
+	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
+		return Action{}, fmt.Errorf("%s holds more than a daemon writes", ActionFile)
+	}
+	return action, action.held()
+}
+
+// held returns why what an action's file names is not held to its root:
+// what is made is made beneath it, what is cleared is beneath it, the
+// root it is held to is a plain absolute directory, and a run of no
+// tests ends by what a process can exit with.
+func (a Action) held() error {
+	for _, dir := range []string{a.Home, a.Temporary} {
+		if !filepath.IsLocal(dir) {
+			return fmt.Errorf("%s names its home or its temporary directory by what is not a directory beneath the root", ActionFile)
+		}
+	}
+	if a.Root != "" && (!filepath.IsAbs(a.Root) || filepath.Clean(a.Root) != a.Root || a.Root == "/") {
+		return fmt.Errorf("%s holds the action to a root that is no plain absolute directory", ActionFile)
+	}
+	for _, file := range a.Cleared {
+		if !filepath.IsLocal(file) || filepath.Clean(file) != file || file == "." {
+			return fmt.Errorf("%s clears what is not a file beneath the root", ActionFile)
+		}
+	}
+	if a.NoTests < 0 || a.NoTests > 255 {
+		return fmt.Errorf("%s says a run of no tests ends by what no process exits with", ActionFile)
+	}
+	return nil
+}
+
+// actionIn reads what an action's root says the confiner is told of it
+// (ActionFile), and whether it says anything. It is a file any client of
+// the grid may write, read before anything confines the action: it is
+// opened through the root (os.OpenRoot), so that no link in it leads out
+// of the root, is a file and no other thing, reached through no link, and
+// is read to a limit.
+func actionIn(root string) (Action, bool, error) {
+	at, err := os.OpenRoot(root)
+	if err != nil {
+		return Action{}, false, fmt.Errorf("the action's root could not be opened to read %s: %w", ActionFile, cause(err))
+	}
+	defer at.Close()
+	// The directory it is in is no link either: a root follows a link
+	// that stays within it, whatever it is asked.
+	if info, err := at.Lstat(path.Dir(ActionFile)); errors.Is(err, fs.ErrNotExist) {
+		return Action{}, false, nil
+	} else if err != nil {
+		return Action{}, false, fmt.Errorf("%s: %w", ActionFile, cause(err))
+	} else if !info.IsDir() {
+		return Action{}, false, fmt.Errorf("%s is reached through a link, or through what is no directory", ActionFile)
+	}
+	// Opened to wait on nothing and through no link: a pipe in its place
+	// would hold a reader until someone wrote it, and is looked at, and
+	// refused, before anything is read.
+	file, err := at.OpenFile(ActionFile, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		return Action{}, false, nil
+	}
+	if err != nil {
+		return Action{}, false, fmt.Errorf("%s: %w", ActionFile, cause(err))
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return Action{}, false, fmt.Errorf("%s is no file", ActionFile)
+	}
+	if named, err := at.Lstat(ActionFile); err != nil || !os.SameFile(named, info) {
+		return Action{}, false, fmt.Errorf("%s is a link, or was put there as it was read", ActionFile)
+	}
+	content, err := io.ReadAll(io.LimitReader(file, actionAtMost+1))
+	if err != nil {
+		return Action{}, false, fmt.Errorf("%s could not be read", ActionFile)
+	}
+	action, err := ReadAction(content)
+	return action, true, err
 }
 
 // start finds the action's root, makes what the action keeps in it, sets
 // the action's environment, confines it to its root (confineTo) and runs
 // the command in its place. Around it is the runner sandbox it runs in,
 // which holds its slot of the worker and nothing of another slot's.
-func start(args []string) error {
-	a, err := prepare(args)
+func start(t told) error {
+	a, err := prepare(t)
 	if err != nil {
 		return err
 	}
@@ -383,8 +392,8 @@ func start(args []string) error {
 
 // supervise runs the action's command, confined as this thread is, as
 // its child, and ends with it: its exit status, or 128 and the number of
-// the signal that ended it, and 0 for an exit status its spec says is a
-// run of no test (Spec.NoTests, marked). It is a subreaper (PR_SET_CHILD_SUBREAPER): whatever the command
+// the signal that ended it, and 0 for an exit status its action says is a
+// run of no test (Action.NoTests, marked). It is a subreaper (PR_SET_CHILD_SUBREAPER): whatever the command
 // starts stays beneath it, whatever its parent does, and once the
 // command has ended every process it left is killed, until none is.
 // A runner sandbox runs one action after another: nothing of one is
@@ -401,6 +410,15 @@ func supervise(a prepared) error {
 	// for before the command starts, so that none is missed meanwhile.
 	asked := make(chan os.Signal, 8)
 	signal.Notify(asked, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP, syscall.SIGQUIT)
+	// The command is started with its input and its two outputs, and
+	// no other descriptor: whatever else this program was started with,
+	// as the file a runner starts it by, or opened since, is closed as
+	// the command is started (close_range, marking each close-on-exec:
+	// Linux 5.11), and where that cannot be asked nothing is run.
+	if _, _, e := syscall.Syscall(closeRange, 3, math.MaxUint32, closeRangeCloexec); e != 0 {
+		a.leave()
+		return fmt.Errorf("keeping from the action the descriptors this program holds: %w", e)
+	}
 	attr := &syscall.ProcAttr{Env: a.environment, Files: []uintptr{0, 1, 2}}
 	child, err := syscall.ForkExec(a.program, a.command, attr)
 	if errors.Is(err, syscall.ENOEXEC) {
@@ -510,7 +528,7 @@ func cleared(at *os.Root) error {
 }
 
 // clearedBefore removes, beneath the root, whatever is at each of the
-// files the spec names (Spec.Cleared) before the command runs: a file, a
+// files its action names (Action.Cleared) before the command runs: a file, a
 // directory whole, or a link, which is not followed. It goes through the
 // root (os.OpenRoot), so a link in place of a directory above the file is
 // not followed out of it, and is said. What cannot be removed is said.
@@ -707,22 +725,14 @@ func (a prepared) leave() {
 	}
 }
 
-// prepare finds the action's root, makes what the action keeps in it, and
-// works out the action's environment and its program.
-func prepare(args []string) (prepared, error) {
-	if len(args) < 3 {
-		return prepared{}, errors.New("frontseat-confine is given a spec, the way up to the action's root, and a command")
-	}
-	spec, err := read(args[0])
-	if err != nil {
-		return prepared{}, err
-	}
-	up := args[1]
-	for _, step := range strings.Split(up, "/") {
-		if step != ".." && step != "." {
-			return prepared{}, errors.New("the way up to the root is not .. or . alone")
-		}
-	}
+// prepare finds the action's root, as the runner told it and as where
+// the command runs leads to it, reads what its root says of it
+// (ActionFile), and works out the action's environment and its
+// program. Its environment is the request's, as the confiner is told it,
+// and then, where the root says, its home, its temporary directory and
+// what the file says: the confiner's own, which the runner starts it
+// with none of, is no part of it.
+func prepare(t told) (prepared, error) {
 	// Where it runs, as the system says, never as the environment does:
 	// os.Getwd takes $PWD where it names the same directory, by whatever
 	// way, and the way up is taken from it.
@@ -730,40 +740,58 @@ func prepare(args []string) (prepared, error) {
 	if err != nil {
 		return prepared{}, err
 	}
-	root := filepath.Join(here, up)
+	root := filepath.Join(here, t.up)
+	if root != t.root {
+		return prepared{}, errors.New("the way up from where the command runs leads elsewhere than the root the confiner is told: it is not run")
+	}
+	action, said, err := actionIn(root)
+	if err != nil {
+		return prepared{}, err
+	}
+	if t.program && !said {
+		return prepared{}, fmt.Errorf("a service's program is prepared, and its root says nothing of it at %s: it is not run", ActionFile)
+	}
 	// An action held to a root runs there alone: its key says the root,
 	// and what it was made at is what the key says.
-	if spec.Root != "" && root != spec.Root {
-		return prepared{}, fmt.Errorf("the action is held to the root %s, and it is not there: it is not run", spec.Root)
+	if action.Root != "" && root != action.Root {
+		return prepared{}, fmt.Errorf("the action is held to the root %s, and it is not there: it is not run", action.Root)
 	}
-	if spec.SayRoot {
+	if action.SayRoot {
 		if _, err := fmt.Fprintln(os.Stdout, root); err != nil {
 			return prepared{}, err
 		}
 	}
-	env := environ()
-	env.set("HOME", filepath.Join(root, spec.Home))
-	env.set("TMPDIR", filepath.Join(root, spec.Temporary))
-	for _, each := range spec.Environment {
-		if each.Parts == nil {
-			env.unset(each.Name)
-			continue
+	env := environment{}
+	for _, each := range t.environment {
+		name, value, _ := strings.Cut(each, "=")
+		env.set(name, value)
+	}
+	var made []string
+	if said {
+		env.set("HOME", filepath.Join(root, action.Home))
+		env.set("TMPDIR", filepath.Join(root, action.Temporary))
+		for _, each := range action.Environment {
+			if each.Parts == nil {
+				env.unset(each.Name)
+				continue
+			}
+			env.set(each.Name, strings.Join(each.Parts, root))
 		}
-		env.set(each.Name, strings.Join(each.Parts, root))
+		made = []string{filepath.Join(root, action.Home), filepath.Join(root, action.Temporary)}
 	}
 	// Where the command runs, as the shell that ran it said: whatever the
 	// environment said of it before.
 	env.set("PWD", here)
-	command := args[2:]
+	command := t.command
 	word := command[0]
-	if spec.Program && strings.HasPrefix(word, "~/") {
+	if t.program && strings.HasPrefix(word, "~/") {
 		word = filepath.Join(env.get("HOME"), strings.TrimPrefix(word, "~/"))
 	}
 	program, err := find(word, env.get("PATH"))
 	if err != nil {
 		return prepared{}, err
 	}
-	if spec.Program {
+	if t.program {
 		plain, err := filepath.EvalSymlinks(program)
 		if err != nil {
 			return prepared{}, err
@@ -786,8 +814,76 @@ func prepare(args []string) (prepared, error) {
 		}
 		program = plain
 	}
-	return prepared{root: root, heldTo: spec.Root, program: program, command: command, environment: env.list(),
-		made: []string{filepath.Join(root, spec.Home), filepath.Join(root, spec.Temporary)}, noTests: spec.NoTests, cleared: spec.Cleared}, nil
+	return prepared{root: root, heldTo: action.Root, program: program, command: command, environment: env.list(),
+		made: made, noTests: action.NoTests, cleared: action.Cleared}, nil
+}
+
+// landlockLeast is the least version of Landlock an action is confined
+// by, the third, of Linux 6.2: the first that restricts truncating a
+// file. Beneath it (5.13 to 6.1) an action could empty any file outside
+// its root that the system's permissions let its user write, though it
+// could not open it to write: a write outside its root.
+const landlockLeast = 3
+
+// landlockAsked are the versions of Landlock whose rules the confiner
+// asks for where the kernel has them: the third (truncating), the fifth
+// (an ioctl on a device), the sixth (scoping signals and abstract
+// sockets) and the ninth (a socket reached by its path). Two kernels
+// whose versions reach the same of these confine an action alike.
+var landlockAsked = []int{landlockLeast, 5, 6, 9}
+
+// rulesOf is what an action's Landlock rules handle and scope, for the
+// version the kernel said it has (and the error it said it with); or why
+// the action is not run there: a kernel of no Landlock, one started
+// with Landlock left out of its security modules (lsm=), and one older
+// than landlockLeast, each by name.
+func rulesOf(abi uintptr, e syscall.Errno) (handled, scoped uint64, err error) {
+	if e == syscall.EOPNOTSUPP {
+		return 0, 0, fmt.Errorf("the kernel has Landlock, which confines an action, and was started without it (%v): it is not among the security modules its command line names (lsm=), and the action is not run", e)
+	}
+	if e != 0 || abi < 1 {
+		return 0, 0, fmt.Errorf("the kernel has no Landlock (%v), which confines an action: it is not run", e)
+	}
+	if abi < landlockLeast {
+		return 0, 0, fmt.Errorf("the kernel's Landlock is older than Frontseat confines an action with (version %d, where truncating a file outside the action's root is not restricted; the least is version %d, of Linux 6.2): it is not run", abi, landlockLeast)
+	}
+	// Version 1, execute to make a symbolic link; 2, to refer; 3, to
+	// truncate.
+	handled = uint64(1<<13-1) | accessRefer | accessTruncate
+	if abi >= 5 {
+		handled |= accessIoctlDev
+	}
+	if abi >= 9 {
+		// A socket is reached by its path in the root alone: not the
+		// runner's, in the slot, which runs what it is sent unconfined.
+		handled |= accessResolveUnix
+	}
+	if abi >= 6 {
+		scoped = scopeAbstractUnixSocket | scopeSignal
+	}
+	return handled, scoped, nil
+}
+
+// Landlock is the version of Landlock an action is confined by on this
+// kernel: of the versions whose rules the confiner asks for
+// (landlockAsked), the highest the kernel has; or why an action is not
+// run here. What an action is given says it (common/runner/given), so
+// that two kernels that confine an action otherwise give it otherwise.
+func Landlock() (int, error) {
+	if _, known := prctl[runtime.GOARCH]; runtime.GOOS != "linux" || !known {
+		return 0, errors.New("an action is confined by Landlock, which is Linux's on arm64 and amd64: it is run there alone")
+	}
+	abi, _, e := syscall.Syscall(landlockCreateRuleset, 0, 0, landlockVersion)
+	if _, _, err := rulesOf(abi, e); err != nil {
+		return 0, err
+	}
+	version := 0
+	for _, each := range landlockAsked {
+		if uintptr(each) <= abi {
+			version = each
+		}
+	}
+	return version, nil
 }
 
 // confineTo confines what this thread runs from now on, and what it
@@ -821,29 +917,13 @@ func confineTo(root, temporary string) error {
 	}
 	runtime.LockOSThread()
 	abi, _, e := syscall.Syscall(landlockCreateRuleset, 0, 0, landlockVersion)
-	if e != 0 || abi < 1 {
-		return fmt.Errorf("the kernel has no Landlock (%v), which confines an action: it is not run", e)
+	handled, scoped, err := rulesOf(abi, e)
+	if err != nil {
+		return err
 	}
-	handled := uint64(1<<13 - 1) // ABI 1: execute to make a symbolic link
-	if abi >= 2 {
-		handled |= accessRefer
-	}
-	if abi >= 3 {
-		handled |= accessTruncate
-	}
-	if abi >= 5 {
-		handled |= accessIoctlDev
-	}
-	if abi >= 9 {
-		// A socket is reached by its path in the root alone: not the
-		// runner's, in the slot, which runs what it is sent unconfined.
-		handled |= accessResolveUnix
-	}
-	attr := rulesetAttr{handledFS: handled}
+	attr := rulesetAttr{handledFS: handled, scoped: scoped}
 	size := unsafe.Sizeof(attr)
-	if abi >= 6 {
-		attr.scoped = scopeAbstractUnixSocket | scopeSignal
-	} else {
+	if scoped == 0 {
 		// The kernel reads as much of the attribute as it knows of.
 		size = unsafe.Offsetof(attr.scoped)
 	}
@@ -923,6 +1003,8 @@ const (
 	ruleBeneath           = 1
 	prSetNoNewPrivs       = 38
 	prSetChildSubreaper   = 36
+	closeRange            = 436
+	closeRangeCloexec     = 1 << 2
 
 	accessExecute   = 1 << 0
 	accessWriteFile = 1 << 1
@@ -952,37 +1034,6 @@ type pathBeneath struct {
 	_       [4]byte
 }
 
-// read reads a spec, of this program's form alone, and holds what it
-// names to the root: what is made is made beneath it.
-func read(given string) (Spec, error) {
-	var spec Spec
-	decoder := json.NewDecoder(strings.NewReader(given))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&spec); err != nil {
-		return Spec{}, fmt.Errorf("the spec: %w", err)
-	}
-	if spec.Form != Form {
-		return Spec{}, fmt.Errorf("the spec is for frontseat-confine %.12s, and this is %.12s: the worker's is not the daemon's", spec.Form, Form)
-	}
-	for _, dir := range []string{spec.Home, spec.Temporary} {
-		if !filepath.IsLocal(dir) {
-			return Spec{}, errors.New("the spec names its home or its temporary directory by what is not a directory beneath the root")
-		}
-	}
-	if spec.Root != "" && (!filepath.IsAbs(spec.Root) || filepath.Clean(spec.Root) != spec.Root || spec.Root == "/") {
-		return Spec{}, errors.New("the spec holds the action to a root that is no plain absolute directory")
-	}
-	for _, file := range spec.Cleared {
-		if !filepath.IsLocal(file) || filepath.Clean(file) != file || file == "." {
-			return Spec{}, errors.New("the spec clears what is not a file beneath the root")
-		}
-	}
-	if spec.NoTests < 0 || spec.NoTests > 255 {
-		return Spec{}, errors.New("the spec says a run of no tests ends by what no process exits with")
-	}
-	return spec, nil
-}
-
 // find is the program a command's first word names, as a shell finds
 // it: a word with a slash in it is a path, and any other is looked for
 // in each directory of the path, an empty one being where it runs.
@@ -1007,11 +1058,6 @@ func find(word, path string) (string, error) {
 
 // environment is an environment as name=value, in the order it was set.
 type environment []string
-
-func environ() *environment {
-	env := environment(os.Environ())
-	return &env
-}
 
 func (e *environment) at(name string) int {
 	for i, each := range *e {
@@ -1048,8 +1094,8 @@ func (e *environment) list() []string { return *e }
 
 // Temporaries is where an action's own temporary directory is made: the
 // runner sandbox's own filesystem, at a place fixed here, never one an
-// environment names, since the environment the confiner starts with is
-// the request's, which any client of the grid may write.
+// environment names, since what the action is given is the request's,
+// which any client of the grid may write.
 const Temporaries = "/tmp"
 
 // temporaries is where this program makes them: Temporaries, but where
@@ -1063,7 +1109,7 @@ var temporaries = Temporaries
 const TemporaryPrefix = "frontseat-confine-"
 
 // RootTemporary is the temporary directory of every action held to a
-// root (Spec.Root): one fixed directory of each worker, so that a value
+// root (Action.Root): one fixed directory of each worker, so that a value
 // that names it is the same wherever the action runs. It is named as
 // every action's temporary directory is, so what clears those between two
 // actions (Clear) empties it too; a runner runs one action at a time.

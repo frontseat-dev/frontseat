@@ -29,17 +29,36 @@ import (
 // as a worker holds it beside the runner.
 func confiner(t *testing.T) string {
 	t.Helper()
+	return linux(t, "frontseat-confine")
+}
+
+// linux is a program of this checkout's, cmd/<program>, built for the
+// grid's workers' architecture, in a directory of its own.
+func linux(t *testing.T, program string) string {
+	t.Helper()
 	dir := t.TempDir()
-	build := osexec.Command("go", "build", "-o", filepath.Join(dir, path.Base(confine.Confiner)), "github.com/frontseat-dev/frontseat/cmd/frontseat-confine")
+	build := osexec.Command("go", "build", "-o", filepath.Join(dir, program), "github.com/frontseat-dev/frontseat/cmd/"+program)
 	goarch := map[string]string{"aarch64": "arm64", "x86-64": "amd64"}[testgrid.Platform()["ISA"]]
 	if goarch == "" {
 		t.Fatalf("the grid's workers are of an architecture this test builds nothing for: %v", testgrid.Platform())
 	}
 	build.Env = append(os.Environ(), "GOOS=linux", "GOARCH="+goarch, "CGO_ENABLED=0")
 	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("building frontseat-confine: %v\n%s", err, out)
+		t.Fatalf("building %s: %v\n%s", program, err, out)
 	}
 	return dir
+}
+
+// inTheWorkersImage runs a command in the workers' image, as a worker
+// runs one, with what docker is told beside it: in a /tmp of its own,
+// made empty for it, as each runner sandbox of the pool is given one.
+func inTheWorkersImage(t *testing.T, told []string, command ...string) ([]byte, error) {
+	t.Helper()
+	testrequired.Stack(t)
+	workers := strings.TrimPrefix(testgrid.Platform()["container-image"], "docker://")
+	args := append([]string{"run", "--rm", "--tmpfs", confine.Temporaries + ":rw,exec,mode=1777"}, told...)
+	args = append(append(args, "--entrypoint", command[0], workers), command[1:]...)
+	return osexec.Command("docker", args...).CombinedOutput()
 }
 
 func provisioner(t *testing.T) *tools.Provisioner {
@@ -231,7 +250,7 @@ func rooted(t *testing.T, p *tools.Provisioner, arguments ...string) exec.Action
 var named = map[string][]string{"naming no tool": nil, "naming a tool": {"go"}}
 
 // What confines an action is the worker's own frontseat-confine, and
-// nothing the action is handed: run as a worker runs it, in the workers'
+// nothing the action is handed: run as a worker's runner starts it, in the workers'
 // image as the runner's user, the action's root mounted where it is, it
 // writes its root and not the worker's disk. The control is the same
 // command run as the action's own, with nothing confining it, which
@@ -265,7 +284,20 @@ func TestAnActionIsConfinedInTheWorkersImage(t *testing.T) {
 	if got := run("/bin/sh", "-c", script); got != "escaped" {
 		t.Fatalf("the command, with nothing confining it, said %q: it could not write the worker's disk, so this test proves nothing", got)
 	}
-	if got := run(action.Arguments...); got != "held" {
+	// As a runner starts it: its own confiner around its command, told
+	// by its root what the daemon told it.
+	if err := os.MkdirAll(filepath.Join(action.Root, filepath.Dir(confine.ActionFile)), 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(action.Root, confine.ActionFile), action.Told, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{action.Root, filepath.Join(action.Root, filepath.Dir(confine.ActionFile))} {
+		if err := os.Chmod(dir, 0o777); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := run(confine.Command(confine.Confiner, exec.HeldRoot, ".", nil, action.Arguments)...); got != "held" {
 		t.Errorf("the action, as the worker runs it, said %q, want held", got)
 	}
 }
@@ -872,19 +904,14 @@ func TestNothingAnActionIsGivenReachesWhatStartsOrConfinesIt(t *testing.T) {
 	})
 }
 
-// A confiner built for the workers is of the form the daemon writes its
-// specs for: the form is reckoned alike on the daemon's platform and the
-// workers'. And confined there, a file of commands with no #! line whose
-// path reads as an option is run as a file by the workers' own shell.
-func TestTheWorkersConfinerIsOfTheDaemonsFormAndRunsAScriptAsAFile(t *testing.T) {
+// Confined by a confiner built for the workers, in their image, a file
+// of commands with no #! line whose path reads as an option is run as a
+// file by the workers' own shell.
+func TestTheWorkersConfinerRunsAScriptAsAFile(t *testing.T) {
 	testrequired.Stack(t)
 	testbox.Runtime(t)
 	bb := confiner(t)
 	workers := strings.TrimPrefix(testgrid.Platform()["container-image"], "docker://")
-	out, err := osexec.Command("docker", "run", "--rm", "-v", bb+":/bb:ro", "--entrypoint", confine.Confiner, workers, "form").CombinedOutput()
-	if err != nil || strings.TrimSpace(string(out)) != confine.Form {
-		t.Fatalf("the workers' confiner says it is of form %q (%v); the daemon writes for %q", out, err, confine.Form)
-	}
 
 	root := t.TempDir()
 	here := filepath.Join(root, "repo")
@@ -899,12 +926,21 @@ func TestTheWorkersConfinerIsOfTheDaemonsFormAndRunsAScriptAsAFile(t *testing.T)
 	if err := os.WriteFile(filepath.Join(here, "-c", "said"), []byte("echo \"said $1 in $PWD\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	spec, err := confine.Encode(confine.Spec{Home: ".frontseat/home", Temporary: ".frontseat/tmp"})
+	told, err := confine.Encode(confine.Action{Home: ".frontseat/home", Temporary: ".frontseat/tmp"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err = osexec.Command("docker", "run", "--rm", "--user", "65534", "-v", root+":"+root, "-v", bb+":/bb:ro", "-w", here,
-		"--entrypoint", confine.Confiner, workers, spec, "..", "-c/said", "it").CombinedOutput()
+	if err := os.MkdirAll(filepath.Join(root, filepath.Dir(confine.ActionFile)), 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(root, filepath.Dir(confine.ActionFile)), 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, confine.ActionFile), told, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := osexec.Command("docker", "run", "--rm", "--user", "65534", "-v", root+":"+root, "-v", bb+":/bb:ro", "-w", here,
+		"--entrypoint", confine.Confiner, workers, "run", root, "..", "--", "-c/said", "it").CombinedOutput()
 	if got := strings.TrimSpace(string(out)); err != nil || got != "said it in "+here {
 		t.Errorf("the workers' shell ran -c/said as %q (%v), want it run as a file", got, err)
 	}

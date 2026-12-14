@@ -79,10 +79,10 @@ func TestAnActionGivenThePinsWholeIsGivenWhatMiseReadsBesideTheLock(t *testing.T
 // the digest mise.lock names, and refuse one that was edited, which it
 // otherwise takes for what it says.
 func TestAToolIsInstalledWithMiseHeldToItsLock(t *testing.T) {
-	for _, variable := range installingSpec.Environment {
+	for _, variable := range installingAction.Environment {
 		if variable.Name == "MISE_LOCKED" && len(variable.Parts) == 1 && variable.Parts[0] == "1" {
 			return
 		}
 	}
-	t.Errorf("an install is told %v, which does not hold mise to its lock", installingSpec.Environment)
+	t.Errorf("an install is told %v, which does not hold mise to its lock", installingAction.Environment)
 }

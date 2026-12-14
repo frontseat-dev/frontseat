@@ -163,6 +163,8 @@ func (d *defining) action(action Action, depth int) (Action, bool) {
 	}
 	d.text(action.WorkingDirectory)
 	d.texts(action.Arguments)
+	d.flag(action.Told != nil)
+	d.bytes(action.Told)
 	d.pairs(action.Environment)
 	d.texts(action.Outputs)
 	d.pairs(action.Platform)

@@ -96,7 +96,7 @@ func bazelOnGrid(t *testing.T, shape testworkload.Shape, log *string) tool {
 	version := strings.TrimPrefix(strings.TrimSpace(output(t, t.TempDir(), nil, path, "--version")), "bazel ")
 	platform := testgrid.Platform()
 	dir := t.TempDir()
-	if err := testworkload.Bazel(dir, shape, version, &testworkload.Grid{Address: testgrid.Address(t), Platform: platform, Held: offline, Confined: testgrid.Confined(t)}); err != nil {
+	if err := testworkload.Bazel(dir, shape, version, &testworkload.Grid{Address: testgrid.Address(t), Platform: platform, Held: offline}); err != nil {
 		t.Fatal(err)
 	}
 	output(t, dir, nil, path, "mod", "deps")

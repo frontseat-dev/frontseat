@@ -91,7 +91,7 @@ var policies = []policy{
 	{"stack/testsupport/testbox", []string{"testsupport/**", "stack/local", "stack"}},
 	// The grid's runner runs only a confined command: what another tool
 	// sends it begins as the daemon's do, which the confiner says.
-	{"stack/testsupport/testgrid", []string{"testsupport/**", "stack/local", "stack/testsupport/**", "core/ports", "common/confine", "core/poll"}},
+	{"stack/testsupport/testgrid", []string{"testsupport/**", "stack/local", "stack/testsupport/**", "core/ports", "common/runner/given", "core/poll"}},
 	// A test logs in to a workspace's shell with its own key, through the
 	// SDK's tunnel, presenting the token its control plane knows it by.
 	{"testsupport/testidentity", []string{"sdk/go"}},
@@ -112,7 +112,7 @@ var policies = []policy{
 	// What the local stack is, read from its files: one reader, for the
 	// stack's control plane, the box and the test support, which links
 	// nothing of the server.
-	{"stack/local", []string{"core/ports", "stack/image"}},
+	{"stack/local", []string{"core/ports", "stack/image", "common/confine", "common/runner/given"}},
 	// The stack's image, beside what it is built of: the files of it a
 	// program carries.
 	{"stack/image", []string{}},
@@ -128,6 +128,7 @@ var policies = []policy{
 	{"core/httpserver", []string{}},
 	{"core/image", []string{}},
 	{"common/confine", []string{}},
+	{"common/runner/given", []string{"common/confine"}},
 	// Asking again until what is asked is done: one loop, for the
 	// build daemon's dial, the control plane, the sandbox service and its
 	// gateway's driver, the runner, the stack's program, the box's build
@@ -210,9 +211,9 @@ var policies = []policy{
 	// How a grid that asks who a daemon is, is asked: one answer, for the
 	// grid's dial and its asset service's, and for nothing else.
 	{"build/engine/exec/access", []string{}},
-	{"build/engine/exec/reapi", []string{"core/telemetry", "build/engine/exec", "build/engine/exec/access", "build/engine/exec/reapi/recordapi/**", "common/confine"}},
+	{"build/engine/exec/reapi", []string{"core/telemetry", "build/engine/exec", "build/engine/exec/access", "build/engine/exec/reapi/recordapi/**", "common/confine", "common/runner/given"}},
 	{"build/engine/exec/download", []string{"core/telemetry", "build/engine/exec", "build/engine/exec/access"}},
-	{"build/engine/exec/tools", []string{"core/telemetry", "build/engine/exec", "build/engine/pins", "common/runner/testservice", "common/confine"}},
+	{"build/engine/exec/tools", []string{"core/telemetry", "build/engine/exec", "build/engine/pins", "common/runner/testservice", "common/confine", "common/runner/given"}},
 	{"build/engine/exec/tools/toolstest", []string{"build/engine/exec"}},
 	// It tells the host where a test program keeps what it compiles
 	// (KeepCompiled), and knows nothing else of the build.
@@ -286,7 +287,7 @@ var policies = []policy{
 	{"workspace/box/supervisor", []string{"workspace/box/source", "core/httpserver", "core/telemetry", "core/ports", "common/told/sourceapi/**", "common/record/buildfile"}},
 	// What a build daemon is told, read from one file: the build's own
 	// types, and nothing of a workspace, a sandbox or a control plane.
-	{"build/daemon/settings", []string{"build/daemon/build", "common/record/buildfile"}},
+	{"build/daemon/settings", []string{"build/daemon/build", "common/record/buildfile", "common/runner/given"}},
 	// A build daemon's life, for a directory: the build it serves, what
 	// it is told, and where a workspace's manifest is. Nothing of a box,
 	// a sandbox or a control plane, so that the command line may link it.
@@ -308,7 +309,7 @@ var policies = []policy{
 	// The runner keeps the grid's pool of runner sandboxes with the
 	// OpenShell driver itself: their bound directories and private policy
 	// are the driver's to say, and no client's of the sandbox API.
-	{"grid/runner", []string{"sandbox/api/**", "core/page", "sandbox", "sandbox/driver", "sandbox/driver/openshell", "sandbox/testsupport/drivertest", "core/httpserver", "core/image", "sdk/go/api/**", "sdk/go/entity", "common/runner/testservice", "common/confine", "sdk/go", "common/runner/runnerapi/**", "core/poll"}},
+	{"grid/runner", []string{"sandbox/api/**", "core/page", "sandbox", "sandbox/driver", "sandbox/driver/openshell", "sandbox/testsupport/drivertest", "core/httpserver", "core/image", "sdk/go/api/**", "sdk/go/entity", "common/runner/testservice", "common/confine", "common/runner/given", "sdk/go", "common/runner/runnerapi/**", "core/poll"}},
 	// The box's one build, asked by the spec that holds a box to what it
 	// was built with; no other spec builds one. That spec asks the
 	// stack's Podman as the stack does (local.Podman).

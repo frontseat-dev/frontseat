@@ -9,7 +9,8 @@
 // the action's root is, and not at every action. An action so sees its
 // tools as it sees its sources: as inputs, the same on every worker.
 //
-// A worker therefore needs frontseat-confine (common/confine),
+// A worker therefore needs a runner that starts frontseat-confine
+// (common/confine) around every command, as its platform says (given),
 // mise, and what a fetch's command runs to place what the asset service
 // fetched for a download (exec/download): the shell, tar, and the
 // programs that cut and check a part of one.
@@ -19,8 +20,8 @@
 // runner sandbox it runs in, one action at a time, which holds its root
 // and the system's programs and libraries. An action that is not a fetch
 // is sent to sandboxes that reach nothing; a fetch and an install are
-// sent to those that reach the network (Spec.Network, stage's network
-// property), as the sandbox's policy says.
+// sent to those that reach the network (stage's network property), as
+// the sandbox's policy says.
 package tools
 
 import (
@@ -112,13 +113,12 @@ func beneath(at string) []string { return []string{"", "/" + at} }
 // keeps of a tool from npm beside mise.lock (pins.Sidecars) is held to
 // the digest mise.lock names only where mise is locked: otherwise mise
 // takes one that was edited for what it says.
-var installing = mustEncode(installingSpec)
+var installing = mustEncode(installingAction)
 
-// installingSpec is installing as the confiner is told it.
-var installingSpec = confine.Spec{
+// installingAction is installing as the confiner is told it.
+var installingAction = confine.Action{
 	Home:      ".home",
 	Temporary: ".tmp",
-	Network:   true,
 	Environment: append([]confine.Variable{
 		{Name: "MISE_DATA_DIR", Parts: beneath(".mise")},
 		{Name: "MISE_LOCKED", Parts: []string{"1"}},
@@ -196,7 +196,7 @@ func Within(label string, within map[string]string, mise []string, own ...map[st
 // found. An action that reaches no network is held to the grid's root
 // (root), which the confiner is told, to run it nowhere else; one that
 // reaches it is held to none.
-func command(own map[string]string, given []given, within map[string]string, network bool, root string) (string, error) {
+func command(own map[string]string, given []given, within map[string]string, network bool, root string) ([]byte, error) {
 	env := owned(own, len(given)+len(within))
 	for _, each := range given {
 		env = append(env, confine.Variable{Name: each.name, Parts: each.parts})
@@ -207,7 +207,7 @@ func command(own map[string]string, given []given, within map[string]string, net
 	if network {
 		root = ""
 	}
-	return confine.Encode(confine.Spec{Home: Home, Temporary: temporary, Network: network, Root: root, Environment: env})
+	return confine.Encode(confine.Action{Home: Home, Temporary: temporary, Root: root, Environment: env})
 }
 
 // asking is how mise is asked for the environment of some tools and of
@@ -217,8 +217,8 @@ func command(own map[string]string, given []given, within map[string]string, net
 // build on: the root it ran in, on its first line, then mise's answer.
 // It reaches no network, so it is held to the grid's root (root) as
 // every such action is.
-func asking(own map[string]string, root string) (string, error) {
-	return confine.Encode(confine.Spec{Home: Home, Temporary: temporary, SayRoot: true, Root: root, Environment: owned(own, 0)})
+func asking(own map[string]string, root string) ([]byte, error) {
+	return confine.Encode(confine.Action{Home: Home, Temporary: temporary, SayRoot: true, Root: root, Environment: owned(own, 0)})
 }
 
 // owned is what every command an action runs by is first given: the
@@ -232,10 +232,11 @@ func owned(own map[string]string, more int) []confine.Variable {
 	return append(env, base...)
 }
 
-// commands are the two an action of an environment runs by, as
-// frontseat-confine is told: with no network, and as a fetch.
+// commands are the two an action of an environment runs by, as its
+// root tells frontseat-confine (confine.ActionFile): with no network,
+// and as a fetch.
 type commands struct {
-	run, fetch string
+	run, fetch []byte
 	// given is what they set, as mise gave it.
 	given []given
 }
@@ -259,9 +260,9 @@ func sortedNames(variables map[string]string) []string {
 	return names
 }
 
-// mustEncode is a spec made once, of values this package holds.
-func mustEncode(spec confine.Spec) string {
-	encoded, err := confine.Encode(spec)
+// mustEncode is an action's file made once, of values this package holds.
+func mustEncode(told confine.Action) []byte {
+	encoded, err := confine.Encode(told)
 	if err != nil {
 		panic(err)
 	}
@@ -529,7 +530,8 @@ type asked struct {
 // word. All of it is set by frontseat-confine just before it runs the
 // action, and none of it is in the environment of what starts and
 // confines it: the action is returned with no environment, and all of
-// it is in its command, so in its key.
+// it is in what its root tells the confiner (exec.Action.Told), so in
+// its key.
 func (p *Provisioner) Use(ctx context.Context, action exec.Action, repository string, tools []string, fetch bool, within map[string]string) (exec.Action, error) {
 	if err := Within(action.Label, within, nil, action.Environment); err != nil {
 		return exec.Action{}, err
@@ -620,22 +622,18 @@ func (p *Provisioner) Use(ctx context.Context, action exec.Action, repository st
 			action.Written = written
 		}
 	}
-	up, err := filepath.Rel(filepath.FromSlash("/"+action.WorkingDirectory), "/")
-	if err != nil {
-		return exec.Action{}, err
-	}
-	spec := given.run
+	told := given.run
 	if fetch {
-		spec = given.fetch
+		told = given.fetch
 	}
 	if len(within) > 0 {
-		if spec, err = command(action.Environment, given.given, within, fetch, p.Root); err != nil {
+		if told, err = command(action.Environment, given.given, within, fetch, p.Root); err != nil {
 			return exec.Action{}, err
 		}
 	}
-	// What the action is given is in what frontseat-confine is told, and
-	// nothing of it in the environment of what starts and confines it.
-	action.Arguments = confine.Arguments(spec, filepath.ToSlash(up), action.Arguments)
+	// What the action is given is in what its root tells frontseat-confine,
+	// and nothing of it in the environment of what starts and confines it.
+	action.Told = told
 	action.Environment = nil
 	return action, nil
 }
@@ -789,11 +787,7 @@ func (p *Provisioner) ask(ctx context.Context, root string, files exec.Files, re
 	}
 	var vars []given
 	if config != nil {
-		up, err := filepath.Rel(filepath.FromSlash("/"+repository), "/")
-		if err != nil {
-			return commands{}, err
-		}
-		spec, err := asking(variables, p.Root)
+		told, err := asking(variables, p.Root)
 		if err != nil {
 			return commands{}, err
 		}
@@ -803,7 +797,8 @@ func (p *Provisioner) ask(ctx context.Context, root string, files exec.Files, re
 			Written:          maps.Clone(pinsGiven.inRepository),
 			Held:             map[string]exec.Held{},
 			WorkingDirectory: repository,
-			Arguments:        confine.Arguments(spec, filepath.ToSlash(up), []string{"mise", "env", "--json"}),
+			Arguments:        []string{"mise", "env", "--json"},
+			Told:             told,
 			Platform:         p.Platform,
 		}
 		// It reaches no network, so it runs where every such action does:
@@ -1110,7 +1105,8 @@ func (p *Provisioner) install(ctx context.Context, root, repository, tool, named
 		Label:     "mise install " + named,
 		Root:      filepath.Join(root, filepath.FromSlash(repository)),
 		Written:   given.written("."),
-		Arguments: confine.Arguments(installing, ".", []string{"mise", "install", named}),
+		Arguments: []string{"mise", "install", named},
+		Told:      installing,
 		Outputs:   []string{output},
 		// It fetches the tool, so it is sent where the network is reached.
 		Platform: exec.Reaching(p.Platform),

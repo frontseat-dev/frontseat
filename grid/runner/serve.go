@@ -3,12 +3,13 @@ package runner
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -24,33 +25,185 @@ import (
 
 // Confined is the runner of a runner sandbox: what the worker asks to run
 // each action, over Buildbarn's runner protocol, in place of bb_runner.
-// It runs a command only where it begins with Frontseat's confiner, as
-// the daemon writes every action's (frontseat-confine, of a form installed
-// at /bb), held to the action's own input root: any other command, as
-// any client of the grid may send, is refused, never run as it is. It
-// runs one action at a time, and keeps whatever an action starts beneath
-// it (a subreaper), so that it ends all of it before the next, whatever
-// the action's confiner did or had done to it.
+// It runs every command confined: around the command its client sent,
+// which names no confiner, it starts its own (frontseat-confine,
+// installed with it at /bb, of its build), held open from before it
+// served, told the action's own input root, so that no command, as any
+// client of the grid may send, runs as it is, and no request says what
+// confines its action, nor skips it. It runs one action at a time, and
+// keeps whatever an action starts beneath it (a subreaper), so that it
+// ends all of it before the next, whatever the action's confiner did or
+// had done to it.
 type Confined struct {
 	bbrunner.UnimplementedRunnerServer
 
 	// Build is the slot's build directory, what the worker's paths are
 	// relative to (/slot/build).
 	Build string
-	// Confiners is what a confiner's path begins with, its form after it
-	// (confine.Confiners where it is empty).
-	Confiners string
+	// Confiner is the confiner the runner starts around every command
+	// (confine.Confiner where it is empty), taken by Hold before the
+	// runner serves and run as it was then.
+	Confiner string
 	// Temporaries is where a confiner makes an action's own temporary
 	// directory (confine.Temporaries where it is empty).
 	Temporaries string
 
 	// one runs one action at a time.
 	one sync.Mutex
+	// program is the confiner as Hold opened it; nil until it has.
+	program *os.File
+}
+
+// Hold takes the confiner the runner starts around every command, once,
+// before the runner serves, and returns why it is not one a runner
+// takes. What confines every action is the runner's own, of its build,
+// at one path beside it: the operator's, by where the runner is
+// installed, and never a client's of the grid, whose request names none.
+// So it is held to what only whoever installed it could have put there,
+// and to what was there when the runner started.
+//
+// It is held whole: its path is absolute and clean, leads through no
+// link and is none, and neither it nor any directory on the way to it,
+// from the system's root down, may be written by its group or by
+// others; and it is a file the runner's user does not own, since every
+// action runs as that user, and an action that could change it would
+// choose what confines the next. Seen in a sandbox of rootless Podman,
+// the file the stack's root owns is owned by no user the sandbox maps,
+// which is no user of its. A sticky directory others write does not
+// do: whoever owns an entry of it may put another in its place.
+//
+// It is opened here and started by what was opened (/proc/self/fd/3 of
+// the process started, which is this file whatever is at its path by
+// then: a rename or another file put there changes nothing), so the
+// runner needs a /proc that names its own descriptors, and a file the
+// system lets it execute: where either is not so, it says so here, by
+// name, and not at its first action. A refusal repeats no path.
+func (r *Confined) Hold() error {
+	return r.hold(ground{from: "/", runner: uint32(os.Geteuid()), descriptor: descriptor})
+}
+
+// ground is what a runner holds its confiner against: the directory its
+// path is held from down (the system's root), the user the runner runs
+// as, which every action it runs is too, and how the system names a
+// file the runner holds open. A test says others: its directories are
+// beneath one others write, and it owns what it makes.
+type ground struct {
+	from       string
+	runner     uint32
+	descriptor func(*os.File) string
+}
+
+// descriptor is the system's name for a file the runner holds open, by
+// which it starts one (Run) whatever is at the file's path by then.
+func descriptor(file *os.File) string {
+	return "/proc/self/fd/" + strconv.Itoa(int(file.Fd()))
+}
+
+// hold is Hold, on the ground it is told.
+func (r *Confined) hold(on ground) error {
+	at := r.Confiner
+	if at == "" {
+		at = confine.Confiner
+	}
+	file, info, err := whole(on, at)
+	if err != nil {
+		return fmt.Errorf("the runner's confiner %w", err)
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
+		file.Close()
+		return errors.New("the runner's confiner is no executable file")
+	}
+	if owner, known := ownerOf(info); !known || owner == on.runner {
+		file.Close()
+		return errors.New("the runner's confiner is the runner's user's, which every action runs as: an action could change what confines the next")
+	}
+	if err := runnable(on.descriptor(file), info); err != nil {
+		file.Close()
+		return err
+	}
+	r.program = file
+	return nil
+}
+
+// whole opens what is at a path a runner holds, and says what it is,
+// where the path is whole: absolute and clean beneath from, itself no
+// link and leading through none, and it and every directory on the way
+// to it, from from down, not its group's or others' to write. Otherwise
+// why not, without the path. What it opened is what it looked at: the
+// path is not followed again.
+func whole(by ground, at string) (*os.File, fs.FileInfo, error) {
+	beneath, err := filepath.Rel(by.from, at)
+	if !filepath.IsAbs(at) || filepath.Clean(at) != at || err != nil || !filepath.IsLocal(beneath) || beneath == "." {
+		return nil, nil, errors.New("is at no plain absolute path")
+	}
+	file, err := os.OpenFile(at, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, nil, fmt.Errorf("could not be opened, or is a link: %w", cause(err))
+	}
+	info, err := file.Stat()
+	if err != nil {
+		file.Close()
+		return nil, nil, fmt.Errorf("could not be looked at: %w", cause(err))
+	}
+	on := by.from
+	for _, step := range append([]string{""}, strings.Split(beneath, string(filepath.Separator))...) {
+		on = filepath.Join(on, step)
+		each, err := os.Lstat(on)
+		if err != nil {
+			file.Close()
+			return nil, nil, fmt.Errorf("could not be reached: %w", cause(err))
+		}
+		if on == at {
+			// The path leads to what was opened, and through no link:
+			// each directory before it was looked at as one.
+			if !os.SameFile(each, info) {
+				file.Close()
+				return nil, nil, errors.New("is a link, or was put there as it was looked at")
+			}
+		} else if !each.IsDir() {
+			file.Close()
+			return nil, nil, errors.New("is reached through a link, or through what is no directory")
+		}
+		if each.Mode().Perm()&0o022 != 0 {
+			file.Close()
+			return nil, nil, errors.New("may be written by others than its owner, or is in a directory that may: whoever may write there would choose it")
+		}
+	}
+	return file, info, nil
+}
+
+// runnable returns why the runner cannot start a program by the file it
+// opened (Run): the system does not name the runner's descriptors
+// where a runner's are named (/proc/self/fd), as that file, or does not
+// let the runner execute it, as where it is on a filesystem nothing is
+// executed from.
+func runnable(by string, info fs.FileInfo) error {
+	if named, err := os.Stat(by); err != nil || !os.SameFile(named, info) {
+		return errors.New("the runner cannot start its confiner by the file it opened: /proc/self/fd does not name the runner's own descriptors here, and a runner is served where it does")
+	}
+	if err := syscall.Access(by, 1); err != nil {
+		return fmt.Errorf("the runner's confiner is not the runner's to execute, by the file it opened: %w", err)
+	}
+	return nil
+}
+
+// ownerOf is the user that owns what was looked at, where the system
+// says.
+func ownerOf(info fs.FileInfo) (uint32, bool) {
+	stat, is := info.Sys().(*syscall.Stat_t)
+	if !is {
+		return 0, false
+	}
+	return stat.Uid, true
 }
 
 // ServeConfined serves the runner on a unix socket at listen until ctx
-// ends. The runner is a subreaper from its start.
+// ends. The runner is a subreaper from its start, and holds its
+// confiner (Hold) before it serves.
 func ServeConfined(ctx context.Context, listen string, r *Confined) error {
+	if err := r.Hold(); err != nil {
+		return err
+	}
 	if err := subreaper(); err != nil {
 		return err
 	}
@@ -96,13 +249,16 @@ func (r *Confined) CheckReadiness(_ context.Context, request *bbrunner.CheckRead
 	return &emptypb.Empty{}, nil
 }
 
-// Run runs an action's command, where it is one the runner runs (confined),
-// with the environment the request gives and nothing else, writing its
-// output where the request says, and ends everything it left before it
-// answers.
+// Run runs an action's command, as its client sent it, inside the
+// confiner the runner holds, told the request's environment as data and
+// started with none of its own, writing its output where the request
+// says, and ends everything it left before it answers.
 func (r *Confined) Run(ctx context.Context, request *bbrunner.RunRequest) (*bbrunner.RunResponse, error) {
 	r.one.Lock()
 	defer r.one.Unlock()
+	if r.program == nil {
+		return nil, status.Error(codes.Internal, "the runner did not take its confiner before it served (Hold): nothing is run")
+	}
 	// What an action before it left, were the runner ever to have been
 	// left anything, is ended before it starts, and so is what it leaves.
 	// Where what it left in the temporary directories cannot be removed,
@@ -120,18 +276,20 @@ func (r *Confined) Run(ctx context.Context, request *bbrunner.RunRequest) (*bbru
 	if err != nil {
 		return nil, err
 	}
-	confiners := r.Confiners
-	if confiners == "" {
-		confiners = confine.Confiners
-	}
-	if err := confined(confiners, request.GetArguments(), dir, root); err != nil {
-		return nil, status.Error(codes.PermissionDenied, err.Error())
+	if len(request.GetArguments()) == 0 {
+		return nil, status.Error(codes.InvalidArgument, "the action names no command")
 	}
 	// The confiner finds its root from where it runs, as the system says
 	// it is: a link in the input tree that the working directory leads
-	// through would take it elsewhere than the root checked above.
-	if err := unlinked(root, dir); err != nil {
+	// through would take it elsewhere than the root checked here, and the
+	// root it is told is the root as the system says it is.
+	real, err := unlinked(root, dir)
+	if err != nil {
 		return nil, status.Error(codes.PermissionDenied, err.Error())
+	}
+	up, err := filepath.Rel(dir, root)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, "where the action runs is not beneath its input root")
 	}
 	stdout, err := r.output(request.GetStdoutPath())
 	if err != nil {
@@ -143,17 +301,18 @@ func (r *Confined) Run(ctx context.Context, request *bbrunner.RunRequest) (*bbru
 		return nil, err
 	}
 	defer stderr.Close()
-	command := exec.CommandContext(ctx, request.GetArguments()[0], request.GetArguments()[1:]...)
+	// The confiner the runner holds, as Hold opened it: the first file
+	// the process is started with beyond its output, by which it is
+	// started, whatever its path names now. Every command is the
+	// action's own, whatever it is, a confiner's path among it: it runs
+	// inside this one.
+	arguments := confine.Command("/proc/self/fd/3", real, filepath.ToSlash(up), request.GetEnvironmentVariables(), request.GetArguments())
+	command := exec.CommandContext(ctx, arguments[0], arguments[1:]...)
 	command.Dir = dir
-	command.Env = make([]string, 0, len(request.GetEnvironmentVariables()))
-	for name, value := range request.GetEnvironmentVariables() {
-		if name != "PWD" {
-			command.Env = append(command.Env, name+"="+value)
-		}
-	}
-	// Where it runs, as the runner put it there, never as the request says.
-	command.Env = append(command.Env, "PWD="+dir)
-	command.Stdout, command.Stderr = stdout, stderr
+	// None, and not the runner's: Go starts a command told nil with its
+	// parent's environment.
+	command.Env = []string{}
+	command.Stdout, command.Stderr, command.ExtraFiles = stdout, stderr, []*os.File{r.program}
 	if err := command.Start(); err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "starting the action: %v", err)
 	}
@@ -179,51 +338,23 @@ func (r *Confined) clear() error {
 	return confine.Clear(temporaries)
 }
 
-// confined returns why a command is not one the runner runs: one that
-// begins with a confiner installed with the runner, of a form (its 64
-// hexadecimal digits) at the confiners' path, and no other program; then
-// a spec; then the way up from where it runs to its root, which is the
-// action's input root. What the confiner is told is its own to check;
-// what reaches it is a command the confiner confines, to the root it was
-// given.
-func confined(confiners string, arguments []string, dir, root string) error {
-	if len(arguments) < 4 || !strings.HasPrefix(arguments[0], confiners) || !form.MatchString(strings.TrimPrefix(arguments[0], confiners)) {
-		return errors.New("an action's command begins with Frontseat's confiner, and this one does not: it is not run")
-	}
-	if !strings.HasPrefix(arguments[1], "{") {
-		return errors.New("an action's confiner is given a spec, and this one is not: it is not run")
-	}
-	up := arguments[2]
-	for _, step := range strings.Split(up, "/") {
-		if step != ".." && step != "." {
-			return errors.New("the way up to the action's root is not .. or . alone: it is not run")
-		}
-	}
-	if filepath.Join(dir, up) != root {
-		return errors.New("the way up from where the action runs leads elsewhere than its input root: it is not run")
-	}
-	return nil
-}
-
-// form is a confiner's form as its name holds it.
-var form = regexp.MustCompile("^[0-9a-f]{64}$")
-
-// unlinked returns why a directory beneath a root is not reached from it
-// as it is written: a link on the way leads elsewhere.
-func unlinked(root, dir string) error {
+// unlinked returns a root as the system says it is, or why a directory
+// beneath it is not reached from it as it is written: a link on the way
+// leads elsewhere.
+func unlinked(root, dir string) (string, error) {
 	real, err := filepath.EvalSymlinks(root)
 	if err != nil {
-		return status.Errorf(codes.InvalidArgument, "the action's input root: %v", cause(err))
+		return "", status.Errorf(codes.InvalidArgument, "the action's input root: %v", cause(err))
 	}
 	reached, err := filepath.EvalSymlinks(dir)
 	if err != nil {
-		return status.Errorf(codes.InvalidArgument, "where the action runs: %v", cause(err))
+		return "", status.Errorf(codes.InvalidArgument, "where the action runs: %v", cause(err))
 	}
 	rel, err := filepath.Rel(root, dir)
 	if err != nil || reached != filepath.Join(real, rel) {
-		return errors.New("where the action runs is reached through a link, which leads elsewhere than its input root: it is not run")
+		return "", errors.New("where the action runs is reached through a link, which leads elsewhere than its input root: it is not run")
 	}
-	return nil
+	return real, nil
 }
 
 // within is a path the worker gives, beneath the build directory.

@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -24,6 +25,7 @@ import (
 
 	"github.com/frontseat-dev/frontseat/build/daemon/build"
 	"github.com/frontseat-dev/frontseat/common/record/buildfile"
+	"github.com/frontseat-dev/frontseat/common/runner/given"
 )
 
 // Settings are what a build daemon is told.
@@ -141,7 +143,7 @@ func told(f buildfile.File, dir string, known func(file string) ([]byte, error))
 	if err := grid.Check(); err != nil {
 		return Settings{}, err
 	}
-	return Settings{Plugins: plugins, PluginDirectory: directory, Grid: grid, Platform: Platform(f.Platform), Platforms: f.Platforms, Given: f.Publish.Environment}, nil
+	return Settings{Plugins: plugins, PluginDirectory: directory, Grid: grid, Platform: Platform(f.Platform), Platforms: platforms(f.Platforms), Given: f.Publish.Environment}, nil
 }
 
 // variable is a variable's name.
@@ -217,11 +219,34 @@ func Rewrites(rewrites []build.Rewrite) error {
 }
 
 // Platform is the platform of the grid's workers as a daemon was told
-// it, or, told none, Linux on this machine's architecture.
+// it, or, told none, Linux on this machine's architecture; with what
+// their runner gives an action (given.Property), as the settings say it
+// of the grid's, or, where they say nothing of it, as the record this
+// daemon was built with says (given.Value). A grid none of whose
+// workers advertise it is answered by none, and the daemon says so by
+// that property's name.
 func Platform(told map[string]string) map[string]string {
-	if len(told) > 0 {
-		return told
+	platform := maps.Clone(told)
+	if len(platform) == 0 {
+		isa := map[string]string{"arm64": "aarch64", "amd64": "x86-64"}[runtime.GOARCH]
+		platform = map[string]string{"OSFamily": "linux", "ISA": isa}
 	}
-	isa := map[string]string{"arm64": "aarch64", "amd64": "x86-64"}[runtime.GOARCH]
-	return map[string]string{"OSFamily": "linux", "ISA": isa}
+	if platform[given.Property] == "" {
+		platform[given.Property] = given.Value()
+	}
+	return platform
+}
+
+// platforms are the platforms of the grid's workers by name, as a daemon
+// was told them, each saying what their runner gives an action as
+// Platform does.
+func platforms(told map[string]map[string]string) map[string]map[string]string {
+	if told == nil {
+		return nil
+	}
+	out := make(map[string]map[string]string, len(told))
+	for name, each := range told {
+		out[name] = Platform(each)
+	}
+	return out
 }

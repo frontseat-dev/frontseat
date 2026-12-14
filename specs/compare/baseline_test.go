@@ -13,9 +13,8 @@ import (
 
 // The baseline does what frontseat's actions do, as they do it: each of
 // its actions runs on the grid in the runner sandboxes frontseat's run
-// in, one action at a time each, each command begun by frontseat's
-// confiner as frontseat's daemon begins one, since the grid's runner runs
-// no other. So a write beside an action's root is refused, and the
+// in, one action at a time each, each a plain command that the grid's
+// runner starts its confiner around, as around frontseat's. So a write beside an action's root is refused, and the
 // network is not reached; the control of the first is a write in the
 // action's own directory, which is made, and of the second the same
 // reach sent to the sandboxes that may reach the network (network=egress,

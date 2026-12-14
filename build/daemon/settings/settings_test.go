@@ -10,6 +10,7 @@ import (
 	"github.com/frontseat-dev/frontseat/build/daemon/build"
 	"github.com/frontseat-dev/frontseat/build/daemon/settings"
 	"github.com/frontseat-dev/frontseat/common/record/buildfile"
+	"github.com/frontseat-dev/frontseat/common/runner/given"
 	"github.com/frontseat-dev/frontseat/testsupport/testauthority"
 	"github.com/frontseat-dev/frontseat/testsupport/testmodule"
 )
@@ -88,8 +89,8 @@ func TestABuildDaemonsSettingsAreReadFromOneFile(t *testing.T) {
 		Plugins: []string{filepath.Join(dir, "plugins", "cargo.wasm"), filepath.Join(dir, "plugins", "go.wasm")}, PluginDirectory: filepath.Join(dir, "plugins"),
 		Grid: build.Grid{Address: "grid.example:8980", Instance: "frontseat/b", Reads: []string{"frontseat/p", "frontseat/q"}, Assets: "assets.example:8983", TLS: true, Authorities: filepath.Join(dir, "ca.pem"), Token: filepath.Join(dir, "token"),
 			Rewrites: []build.Rewrite{{From: `^https://static\.crates\.io/crates/([^/]+)/([^/]+)/download$`, To: "http://mirror:8080/cargo/$1/$2/download"}, {From: `^https://b c/(.*)$`, To: "http://other/$1"}}},
-		Platform:  map[string]string{"OSFamily": "linux", "ISA": "x86-64", "container-image": "docker://frontseat.dev/workers/v1"},
-		Platforms: map[string]map[string]string{"linux/amd64": {"OSFamily": "linux", "ISA": "x86-64", "pool": "emulated"}},
+		Platform:  map[string]string{"OSFamily": "linux", "ISA": "x86-64", "container-image": "docker://frontseat.dev/workers/v1", given.Property: given.Value()},
+		Platforms: map[string]map[string]string{"linux/amd64": {"OSFamily": "linux", "ISA": "x86-64", "pool": "emulated", given.Property: given.Value()}},
 		Given:     []string{"GH_TOKEN", "NPM_TOKEN"},
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -109,8 +110,31 @@ func TestSettingsThatSayOnlyWhatTheyMustAskTheGridPlainly(t *testing.T) {
 	if got.Grid.TLS || got.Grid.Token != "" || got.Grid.Assets != "" || len(got.Given) != 0 {
 		t.Errorf("told nothing more, the grid is asked as %+v and a publish given %v", got.Grid, got.Given)
 	}
-	if got.Platform["OSFamily"] != "linux" || got.Platform["ISA"] == "" || len(got.Platform) != 2 {
-		t.Errorf("told no platform: %v; want Linux on this machine's architecture", got.Platform)
+	if got.Platform["OSFamily"] != "linux" || got.Platform["ISA"] == "" || got.Platform[given.Property] != given.Value() || len(got.Platform) != 3 {
+		t.Errorf("told no platform: %v; want Linux on this machine's architecture, given what this daemon's record says", got.Platform)
+	}
+}
+
+// What the grid's runners give an action (given) is what the settings
+// say of the grid's platform, where they say it, for its workers of each
+// platform too: a grid whose runners were measured otherwise says its
+// own record's. The control is settings that say nothing of it, whose
+// daemon says the record it was built with.
+func TestWhatTheGridsRunnersGiveAnActionIsWhatTheSettingsSay(t *testing.T) {
+	theirs := strings.Repeat("d", 64)
+	got, err := read(t, laid(t), "version: 1\nplugins: plugins\ngrid:\n  address: localhost:8980\nplatform:\n  OSFamily: linux\n  given: "+theirs+"\nplatforms:\n  linux/amd64:\n    OSFamily: linux\n    given: "+theirs+"\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Platform[given.Property] != theirs || got.Platforms["linux/amd64"][given.Property] != theirs {
+		t.Errorf("the settings say the grid's runners give %s, and the daemon says %v and %v", theirs, got.Platform, got.Platforms)
+	}
+	got, err = read(t, laid(t), "version: 1\nplugins: plugins\ngrid:\n  address: localhost:8980\nplatform:\n  OSFamily: linux\nplatforms:\n  linux/amd64:\n    OSFamily: linux\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Platform[given.Property] != given.Value() || got.Platforms["linux/amd64"][given.Property] != given.Value() {
+		t.Errorf("the control: settings that say nothing of it have the daemon say %v and %v", got.Platform, got.Platforms)
 	}
 }
 

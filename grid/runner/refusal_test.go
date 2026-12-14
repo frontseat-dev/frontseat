@@ -9,6 +9,8 @@ import (
 
 	bbrunner "github.com/buildbarn/bb-remote-execution/pkg/proto/runner"
 	"google.golang.org/protobuf/encoding/protowire"
+
+	"github.com/frontseat-dev/frontseat/common/runner/given"
 )
 
 // marked is in every value these refusals are given: any client of the
@@ -43,13 +45,6 @@ func TestARefusalRepeatsNothingAClientOfTheGridWrote(t *testing.T) {
 	_, err = pathsOf(request(map[protowire.Number]string{4: marked + "/../stdout", 5: marked + "/stderr", 6: marked + "/root", 7: marked + "/tmp", 8: marked + "/server_logs"}))
 	unrepeated(t, "a path that climbs in a directory of the client's naming", err)
 
-	const confiners = "/bb/frontseat-confine-"
-	root, dir := "/slot/build/x/root", "/slot/build/x/root/repo/module"
-	if err := confined(confiners, []string{confiners + aForm, "{}", "../..", "go"}, dir, root); err != nil {
-		t.Fatalf("a confined command: %v", err)
-	}
-	unrepeated(t, "a way up that is no way up", confined(confiners, []string{confiners + aForm, "{}", "../" + marked, "go"}, dir, root))
-
 	if _, err := within("/build", "x/root"); err != nil {
 		t.Fatalf("a path beneath its directory: %v", err)
 	}
@@ -69,11 +64,25 @@ func TestARefusalRepeatsNothingAClientOfTheGridWrote(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(slot, "root", "repo"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := unlinked(filepath.Join(slot, "root"), filepath.Join(slot, "root", "repo")); err != nil {
+	if _, err := unlinked(filepath.Join(slot, "root"), filepath.Join(slot, "root", "repo")); err != nil {
 		t.Fatalf("where an action runs, beneath its input root: %v", err)
 	}
-	unrepeated(t, "an input root that is not there", unlinked(filepath.Join(slot, marked), filepath.Join(slot, marked, "repo")))
-	unrepeated(t, "where an action runs, not there", unlinked(filepath.Join(slot, "root"), filepath.Join(slot, "root", marked)))
+	_, err = unlinked(filepath.Join(slot, marked), filepath.Join(slot, marked, "repo"))
+	unrepeated(t, "an input root that is not there", err)
+	_, err = unlinked(filepath.Join(slot, "root"), filepath.Join(slot, "root", marked))
+	unrepeated(t, "where an action runs, not there", err)
+
+	held := filepath.Join(t.TempDir(), marked, "frontseat-confine")
+	if err := os.MkdirAll(filepath.Dir(held), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Dir(held), 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(held, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	unrepeated(t, "a confiner in a directory others may write", (&Confined{Confiner: held}).hold(ground{from: filepath.Dir(filepath.Dir(held)), runner: uint32(os.Geteuid()) + 1, descriptor: descriptor}))
 
 	proxy := &runner{registries: map[string]string{"docker.io": "localhost:8081/dockerhub"}}
 	if _, err := proxy.proxied(busybox); err != nil {
@@ -84,7 +93,7 @@ func TestARefusalRepeatsNothingAClientOfTheGridWrote(t *testing.T) {
 	_, err = proxy.proxied("docker.io/library/" + marked + ":1")
 	unrepeated(t, "an image not named by its digest", err)
 
-	r := &runner{image: busybox}
+	r := &runner{image: busybox, given: given.Value()}
 	if err := r.checkDescription(apiDescription(t)); err != nil {
 		t.Fatalf("a program the daemon would write: %v", err)
 	}
