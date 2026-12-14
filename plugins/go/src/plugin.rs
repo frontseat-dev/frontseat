@@ -165,11 +165,18 @@ impl Plugin for GoPlugin {
         );
         // What its actions read of the fetches, and of the workspace
         // above it, where it is built in one.
-        // In a workspace, through one action that gathers them.
-        let gathered = (workspace.is_some() && !locked.entries.is_empty())
-            .then(|| crate::work::gathered(&locked));
-        let fetched = match &gathered {
-            Some(_) => vec![Input::output(crate::work::GATHERED)],
+        // In a workspace, each go.mod of the graph through one action that
+        // gathers them, and the archives of what the module's packages may
+        // be built with, as the go command says them (`crate::work`).
+        let paths = crate::graph::paths_listed(root, &manifest, evaluations);
+        let narrowed = crate::work::narrowed(&locked, modules.as_ref(), paths.as_ref());
+        let gathered = (workspace.is_some() && !narrowed.metadata.is_empty())
+            .then(|| crate::work::gathered(&narrowed));
+        let fetched: Vec<Input> = match &gathered {
+            Some(_) => std::iter::once(Input::output(crate::work::GATHERED))
+                .chain(crate::work::archive_inputs(&narrowed))
+                .collect(),
+            None if workspace.is_some() => crate::work::archive_inputs(&narrowed),
             None => crate::work::fetch_inputs(&locked),
         };
         let mut work = match &workspace {
@@ -384,6 +391,14 @@ impl Plugin for GoPlugin {
             for platform in shipped.iter().filter(|p| **p != crate::graph::APART) {
                 graphs.push(Some(*platform));
             }
+            // And each worker's, which what an action of the module is
+            // given of the module cache is narrowed by: what a package
+            // imports on one platform alone is fetched for it there too.
+            for worker in WORKERS {
+                if !graphs.contains(&Some(worker)) {
+                    graphs.push(Some(worker));
+                }
+            }
         }
         // Each platform's own evaluation, where no graph is evaluated
         // for it: a graph says all of it (`crate::listed::read`).
@@ -410,7 +425,7 @@ impl Plugin for GoPlugin {
                 root,
                 built_in.as_ref(),
                 vendor.is_some(),
-                &fetched,
+                &crate::work::metadata(&locked),
             ));
         }
         for platform in graphs {

@@ -801,7 +801,7 @@ fn over_module(command: &[&str], tags: &[String]) -> Vec<String> {
 /// its locks), which another fetch of another version of it also writes.
 /// A fetch of an archive leaves the archive, its hash and the module
 /// unpacked; a fetch of a go.mod alone leaves that.
-fn kept(entry: &Entry) -> Vec<String> {
+pub(super) fn kept(entry: &Entry) -> Vec<String> {
     let (module, version) = (escaped(&entry.path), escaped(&entry.version));
     let at = format!("~/go/pkg/mod/cache/download/{module}/@v/{version}");
     let mut kept = vec![format!("{at}.info"), format!("{at}.mod")];
