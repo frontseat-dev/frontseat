@@ -227,7 +227,7 @@ var goExcerpted = []string{"**/*.go", "!**/*_test.go"}
 func expectedGoPlan() []*pluginv1.Action {
 	action := func(name string, args []string) *pluginv1.Action {
 		return &pluginv1.Action{
-			Name: name, Command: &pluginv1.Command{Arguments: args, Environment: map[string]string{"CGO_ENABLED": "0", "GOPROXY": "off", "GOSUMDB": "off", "MISE_GO_SET_GOBIN": "false"}}, Inputs: append([]*pluginv1.Input{pluginhost.SetInput("sources")}, goDependency()), Tools: []string{"go"}, Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}},
+			Name: name, Command: &pluginv1.Command{Arguments: args, Environment: map[string]string{"CGO_ENABLED": "0", "GOPROXY": "off", "GOSUMDB": "off", "GOWORK": "", "MISE_GO_SET_GOBIN": "false"}}, Inputs: append([]*pluginv1.Input{pluginhost.SetInput("sources")}, goDependency()), Tools: []string{"go"}, Kind: &pluginv1.Action_Build{Build: &pluginv1.Build{}},
 		}
 	}
 	// What the module is built with is listed where the module is
@@ -266,7 +266,9 @@ func expectedGoPlan() []*pluginv1.Action {
 		action := proto.Clone(over).(*pluginv1.Action)
 		action.Name, action.Command.Arguments[3] = name, name
 		action.Command.Arguments[2] = workspaceAlike
-		delete(action.Command.Environment, "GOWORK")
+		// The go.work the go command finds above it, and none an
+		// environment names.
+		action.Command.Environment["GOWORK"] = ""
 		action.Inputs = []*pluginv1.Input{pluginhosttest.OutputInput("~/built-with-workspace"), pluginhosttest.OutputInput(over.Name), pluginhost.SourceInput("go.mod"), goDependency()}
 		return action
 	}
@@ -314,7 +316,7 @@ func expectedGoPlan() []*pluginv1.Action {
 // What the Go plugin has a shell do, and asks the go command of each
 // package a module is built with, as its actions say them.
 const (
-	listing        = "set -e\nat=$HOME/built-with\nmkdir -p \"$at\"\n\"$@\" > \"$at/listed\" || [ $? -eq 1 ]\nsort -u -o \"$at/listed\" \"$at/listed\"\nsed -n 's/^P //p' \"$at/listed\" > \"$at/packages\"\nversion=$(go env GOVERSION)\nprintf 'module frontseat.invalid/built-with\\n\\ngo %s\\n\\n' \"${version#go}\" > \"$at/go.mod\"\nsed -n 's/^M /require /p' \"$at/listed\" >> \"$at/go.mod\"\nsed -n 's/^W //p' \"$at/listed\" > \"$HOME/built-with-workspace\"\nrm \"$at/listed\"\n: > \"$at/sums\"\nif [ -f go.sum ]; then cat go.sum >> \"$at/sums\"; fi\nwork=$(go env GOWORK)\nif [ -n \"$work\" ] && [ \"$work\" != off ]; then\n  if [ -f \"$work.sum\" ]; then cat \"$work.sum\" >> \"$at/sums\"; fi\n  go list -m -f '{{.Dir}}/go.sum' > \"$HOME/sums\"\n  while IFS= read -r sum; do if [ -f \"$sum\" ]; then cat \"$sum\" >> \"$at/sums\"; fi; done < \"$HOME/sums\"\n  rm \"$HOME/sums\"\nfi\nif [ -s \"$at/sums\" ]; then sort -u -o \"$at/go.sum\" \"$at/sums\"; fi\nrm \"$at/sums\"\n"
+	listing        = "set -e\nat=$HOME/built-with\nmkdir -p \"$at\"\n\"$@\" > \"$at/listed\" || [ $? -eq 1 ]\nsort -u -o \"$at/listed\" \"$at/listed\"\nsed -n 's/^P //p' \"$at/listed\" > \"$at/packages\"\nversion=$(go env GOVERSION)\nprintf 'module frontseat.invalid/built-with\\n\\ngo %s\\n\\n' \"${version#go}\" > \"$at/go.mod\"\nsed -n 's/^M /require /p' \"$at/listed\" >> \"$at/go.mod\"\nsed -n 's/^W //p' \"$at/listed\" > \"$HOME/built-with-workspace\"\nrm \"$at/listed\"\n: > \"$at/sums\"\nif [ -f go.sum ]; then cat go.sum >> \"$at/sums\"; echo >> \"$at/sums\"; fi\nwork=$(go env GOWORK)\nif [ -n \"$work\" ] && [ \"$work\" != off ]; then\n  if [ -f \"$work.sum\" ]; then cat \"$work.sum\" >> \"$at/sums\"; echo >> \"$at/sums\"; fi\n  go list -m -f '{{.Dir}}/go.sum' > \"$HOME/sums\"\n  while IFS= read -r sum; do if [ -f \"$sum\" ]; then cat \"$sum\" >> \"$at/sums\"; echo >> \"$at/sums\"; fi; done < \"$HOME/sums\"\n  rm \"$HOME/sums\"\nfi\nsed '/^$/d' \"$at/sums\" > \"$at/lines\"\nif [ -s \"$at/lines\" ]; then sort -u -o \"$at/go.sum\" \"$at/lines\"; fi\nrm \"$at/sums\" \"$at/lines\"\n"
 	builtWithAsked = "-f={{if not .ForTest}}{{if not .Incomplete}}{{if .Standard}}{{if ne (printf \"%.7s\" .ImportPath) \"vendor/\"}}P {{.ImportPath}}{{end}}{{else}}{{with .Module}}{{if not .Main}}{{if not .Replace}}P {{$.ImportPath}}{{\"\\n\"}}M {{.Path}} {{.Version}}{{else}}W {{$.ImportPath}}{{end}}{{end}}{{end}}{{end}}{{end}}{{end}}"
 	// What compiles what the module is built with, in two parts: what
 	// is between them, in the one lint and the tests' compile are

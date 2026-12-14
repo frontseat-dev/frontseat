@@ -73,8 +73,7 @@ pub(super) fn not_vendored(
 
 /// What the go command may fetch for a module of a workspace: every line
 /// of the go.work.sum and of every go.sum of the repository, each module
-/// at each version once (`Locked`), but a module of the repository, which
-/// is never fetched. A superset of what the go command checks sums
+/// at each version once (`Locked`). A superset of what the go command checks sums
 /// against there (the go.work.sum and each used module's go.sum), so
 /// that no go.work is read by hand for which modules it uses.
 pub(super) fn locked(
@@ -90,18 +89,10 @@ pub(super) fn locked(
             all.merge(Locked::parse(&file, &raw)?);
         }
     }
-    let mut local = Vec::new();
-    for manifest in repo.glob("", &["**/go.mod", NOT_FIXTURES])? {
-        let raw = repo.text(&manifest)?.unwrap_or_default();
-        local.extend(
-            directives(&raw)
-                .into_iter()
-                .filter(|each| each.directive == "module")
-                .filter_map(|each| each.fields.first().map(|path| unquoted(path))),
-        );
-    }
+    // But what the module's go.mod replaces by a directory, which is
+    // never fetched, unless the go.work replaces it again.
     all.entries
-        .retain(|entry| !local.contains(&entry.path) && !module.replaces(&entry.path));
+        .retain(|entry| !module.replaces(&entry.path) || workspace.replaced.contains(&entry.path));
     Ok(all)
 }
 
@@ -329,10 +320,20 @@ pub(super) fn files(
     files.dedup();
     let mut inputs = Vec::new();
     for file in files {
-        // What the module's own set selects of itself it is given there.
-        let own = root.is_empty() || file.starts_with(&format!("{root}/"));
-        if !own && repo.read(&file)?.is_some() {
-            inputs.push(Input::source(literal(&from_module(root, &file))));
+        if repo.read(&file)?.is_none() {
+            continue;
+        }
+        // Its own go.mod and go.sum its sets select; a go.work beside
+        // them they do not.
+        let within = if root.is_empty() {
+            Some(file.as_str())
+        } else {
+            file.strip_prefix(&format!("{root}/"))
+        };
+        match within {
+            Some("go.mod" | "go.sum") => {}
+            Some(own) => inputs.push(Input::source(literal(own))),
+            None => inputs.push(Input::source(literal(&from_module(root, &file)))),
         }
     }
     Ok(inputs)
@@ -363,57 +364,144 @@ pub(super) fn fetch_inputs(locked: &Locked, listed: Option<&Listed>) -> Vec<Inpu
     inputs
 }
 
-/// A go.work rewritten for a directory `up` above or below where it is,
-/// each relative directory it names led from there: what the go command
-/// reads of it is the same.
+/// A go.work rewritten for a directory `up` from where it is, each
+/// directory it names relative to itself led from there: what the go
+/// command reads of it is the same. A `use` names a directory, relative
+/// unless absolute; a `replace` names one where its target begins with
+/// `./` or `../`, or is absolute. A line rewritten keeps its comment.
 pub(super) fn rebased(raw: &str, up: &str) -> String {
-    let lead = |path: &str| -> Option<String> {
-        let relative =
-            path == "." || path == ".." || path.starts_with("./") || path.starts_with("../");
-        if !relative {
-            return None;
-        }
+    let lead = |path: &str| -> String {
         let rest = path.strip_prefix("./").unwrap_or(path);
-        Some(match (up, rest) {
+        match (up, rest) {
             (".", ".") => ".".to_string(),
             (".", rest) if rest == ".." || rest.starts_with("../") => rest.to_string(),
             (".", rest) => format!("./{rest}"),
             (up, ".") => up.to_string(),
             (up, rest) => format!("{up}/{rest}"),
-        })
+        }
     };
-    let mut changed: Vec<(i32, String, String)> = Vec::new();
-    for each in directives(raw) {
-        let token = match each.directive.as_str() {
-            "use" => each.fields.first(),
-            "replace" => each
-                .fields
-                .iter()
-                .position(|field| *field == "=>")
-                .and_then(|arrow| each.fields.get(arrow + 1)),
+    let mut out = String::new();
+    let mut block: Option<String> = None;
+    for line in raw.lines() {
+        let (code, comment) = split_comment(line);
+        let mut tokens = tokens(code);
+        let directive = match (&block, tokens.as_slice()) {
+            (Some(_), [only]) if only == ")" => {
+                block = None;
+                None
+            }
+            (Some(directive), _) => Some(directive.clone()),
+            (None, [directive, open]) if open == "(" => {
+                block = Some(directive.clone());
+                None
+            }
+            (None, [_, ..]) => Some(tokens.remove(0)),
+            (None, []) => None,
+        };
+        let at = match directive.as_deref() {
+            Some("use") => tokens.first().map(|_| 0),
+            Some("replace") => tokens.iter().position(|t| t == "=>").map(|arrow| arrow + 1),
             _ => None,
         };
-        let Some(token) = token else { continue };
-        let quoted = token.starts_with('"') || token.starts_with('`');
-        if let Some(led) = lead(&unquoted(token)) {
-            let led = if quoted { format!("\"{led}\"") } else { led };
-            changed.push((each.line, token.to_string(), led));
-        }
-    }
-    let mut out = String::new();
-    for (index, line) in raw.lines().enumerate() {
-        let number = i32::try_from(index + 1).unwrap_or(i32::MAX);
-        let mut line = line.to_string();
-        if let Some((_, from, to)) = changed.iter().find(|(at, _, _)| *at == number) {
-            // The last of it, which follows the directive and the arrow.
-            if let Some(i) = line.rfind(from.as_str()) {
-                line.replace_range(i..i + from.len(), to);
-            }
-        }
-        out.push_str(&line);
-        out.push('\n');
+        let changed = at.and_then(|at| {
+            let token = tokens.get(at)?;
+            let path = unquoted(token);
+            let absolute = path.starts_with('/');
+            let relative =
+                path.starts_with("./") || path.starts_with("../") || path == "." || path == "..";
+            let directory = match directive.as_deref() {
+                Some("use") => !absolute,
+                _ => relative,
+            };
+            let was_quoted = token.starts_with('"') || token.starts_with('`');
+            directory.then(|| (at, quoted(&lead(&path), was_quoted)))
+        });
+        let Some((at, led)) = changed else {
+            out.push_str(line);
+            out.push('\n');
+            continue;
+        };
+        tokens[at] = led;
+        let indent: String = line.chars().take_while(|c| c.is_whitespace()).collect();
+        let head = match (&block, directive.as_deref()) {
+            (None, Some(directive)) => format!("{directive} "),
+            _ => String::new(),
+        };
+        out.push_str(&format!("{indent}{head}{}{comment}\n", tokens.join(" ")));
     }
     out
+}
+
+/// A line of a go.work and its comment, a comment beginning outside a
+/// quoted string, with the space before it.
+fn split_comment(line: &str) -> (&str, &str) {
+    let mut quote: Option<char> = None;
+    let bytes: Vec<char> = line.chars().collect();
+    let mut offset = 0;
+    for (i, c) in bytes.iter().enumerate() {
+        match (quote, c) {
+            (Some(q), c) if *c == q && (q == '`' || i == 0 || bytes[i - 1] != '\\') => quote = None,
+            (None, '"' | '`') => quote = Some(*c),
+            (None, '/') if bytes.get(i + 1) == Some(&'/') => {
+                let code = &line[..offset];
+                let trimmed = code.trim_end();
+                return (trimmed, &line[trimmed.len()..]);
+            }
+            _ => {}
+        }
+        offset += c.len_utf8();
+    }
+    (line, "")
+}
+
+/// The tokens of a line of a go.work, a quoted string one token with
+/// its quotes.
+fn tokens(code: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut chars = code.chars().peekable();
+    while let Some(&c) = chars.peek() {
+        if c.is_whitespace() {
+            chars.next();
+            continue;
+        }
+        let mut token = String::new();
+        if c == '"' || c == '`' {
+            token.push(c);
+            chars.next();
+            let mut escaped = false;
+            for next in chars.by_ref() {
+                token.push(next);
+                if next == c && !escaped {
+                    break;
+                }
+                escaped = c == '"' && next == '\\' && !escaped;
+            }
+        } else {
+            while let Some(&next) = chars.peek() {
+                if next.is_whitespace() {
+                    break;
+                }
+                token.push(next);
+                chars.next();
+            }
+        }
+        found.push(token);
+    }
+    found
+}
+
+/// A path as a go.work writes it: quoted where it was, or where it holds
+/// what a bare one may not.
+fn quoted(path: &str, was: bool) -> String {
+    if was
+        || path.is_empty()
+        || path.contains(|c: char| c.is_whitespace() || c == '"' || c == '`' || c == '\\')
+        || path.contains("//")
+    {
+        format!("{path:?}")
+    } else {
+        path.to_string()
+    }
 }
 
 /// The way up from the module at `root` to the directory `to` above it.

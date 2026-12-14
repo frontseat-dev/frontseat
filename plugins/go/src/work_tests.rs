@@ -45,14 +45,22 @@ fn untidy(go_work: bool) -> frontseat_plugin_test::Written {
 /// A requirement as a Plan says it: path, version, line, from outside.
 type Said = (String, String, i32, bool);
 
-/// What app's Plan says it requires, by path, version, line and whether
-/// it is from outside; and the inputs of its compile.
-fn planned(written: &frontseat_plugin_test::Written) -> (Vec<Said>, Vec<Input>) {
+/// What the plugin answers when the module at app is planned from what
+/// the go command says of it, in a production build of the Go it pins.
+fn asked(
+    written: &frontseat_plugin_test::Written,
+) -> frontseat_plugin_test::Answer<frontseat_plugin::wire::PlanResponse> {
     let plugin = TestPlugin::new(crate::served());
     let context = plugin
         .context(Profile::Production)
         .tool("go", &crate::vet_tests::go_version(written));
-    let (_, answer) = written.answered_with(&plugin, &context, "app", &[]);
+    written.asked(&plugin, &context, "app", &[]).unwrap().1
+}
+
+/// What app's Plan says it requires, by path, version, line and whether
+/// it is from outside; and the inputs of its compile.
+fn planned(written: &frontseat_plugin_test::Written) -> (Vec<Said>, Vec<Input>) {
+    let answer = asked(written).answered();
     let requires = answer
         .replaced()
         .map(|replaced| {
@@ -170,7 +178,7 @@ fn an_action_reads_all_of_what_it_builds_and_the_go_mod_of_what_it_chooses_by() 
 }
 
 /// What a workspace may fetch is what any go.sum of the repository and
-/// its go.work.sum lock, each once, and no module of the repository.
+/// its go.work.sum lock, each once.
 #[test]
 fn a_workspace_fetches_what_any_of_its_sums_locks() {
     let plugin = TestPlugin::new(crate::served());
@@ -213,23 +221,131 @@ fn a_workspace_fetches_what_any_of_its_sums_locks() {
         [
             "fetch/a.com/x@v1.0.0",
             "fetch/b.com/y@v1.0.0/go.mod",
+            // What a go.sum locks of a module of the repository too: the
+            // checkout fetches the version it locks where the workspace
+            // does not use the module.
+            "fetch/example.org/lib@v0.0.0",
             "fetch/github.com/evanphx/json-patch@v5.9.11+incompatible",
         ]
     );
 }
 
-/// A go.work led from a module beneath it names what it named.
+/// A go.work led from a module beneath it names what it named: a `use`
+/// relative however it is written, a `replace` by a directory, a quoted
+/// path with a space, and a path a comment repeats left in its comment.
 #[test]
 fn a_go_work_led_from_a_module_names_what_it_named() {
     assert_eq!(up_to("a/b", ""), "../..");
     assert_eq!(up_to("a/b", "a"), "..");
     assert_eq!(up_to("a", "a"), ".");
-    let raw = "go 1.21\n\nuse (\n\t.\n\t./x\n\t/abs/y\n)\nreplace a.com/m => ../m\nreplace a.com/n v1.0.0 => b.com/n v1.0.0\n";
+    let raw = "go 1.21\n\nuse (\n\t.\n\t./x\n\tapp // app, not ./x\n\t\"./with space\"\n\t/abs/y\n)\nuse ./z\nreplace a.com/m => ../m\nreplace a.com/n v1.0.0 => b.com/n v1.0.0\n";
     assert_eq!(
         rebased(raw, ".."),
-        "go 1.21\n\nuse (\n\t..\n\t../x\n\t/abs/y\n)\nreplace a.com/m => ../../m\nreplace a.com/n v1.0.0 => b.com/n v1.0.0\n"
+        "go 1.21\n\nuse (\n\t..\n\t../x\n\t../app // app, not ./x\n\t\"../with space\"\n\t/abs/y\n)\nuse ../z\nreplace a.com/m => ../../m\nreplace a.com/n v1.0.0 => b.com/n v1.0.0\n"
     );
-    assert_eq!(rebased(raw, "."), raw);
+    // Where it is, it names the same; `use app` is `./app` there.
+    assert_eq!(rebased(raw, "."), raw.replace("\tapp //", "\t./app //"));
+}
+
+/// A module of the repository that the workspace does not use is no
+/// reason not to fetch what a go.sum locks of its path: the checkout
+/// fetches the version published. What the module's go.mod replaces by
+/// a directory is not fetched, unless the go.work replaces it again.
+#[test]
+fn what_a_sum_locks_is_fetched_whatever_the_repository_holds_of_its_path() {
+    let plugin = TestPlugin::new(crate::served());
+    let context = plugin.context(Profile::Development);
+    let fetches = |work: &str| {
+        let files = frontseat_plugin_test::Files::new()
+            .with("go.work", work)
+            .with(
+                "app/go.mod",
+                "module example.org/app\n\nrequire (\n\texample.org/lib v1.0.0\n\texample.org/near v1.0.0\n)\n\nreplace example.org/near => ../near\n",
+            )
+            .with("app/go.sum", "example.org/lib v1.0.0 h1:L=\nexample.org/near v1.0.0 h1:N=\n")
+            .with("lib/go.mod", "module example.org/lib\n")
+            .with("near/go.mod", "module example.org/near\n");
+        let answer = plugin
+            .analyze(
+                &frontseat_plugin_test::TestHost::new(files),
+                &context,
+                &["app"],
+            )
+            .answered();
+        let mut names: Vec<String> = answer.analyses[0].projects[0]
+            .actions
+            .iter()
+            .map(|a| a.name.clone())
+            .filter(|name| name.starts_with("fetch/"))
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(
+        fetches("go 1.21\n\nuse ./app\n"),
+        ["fetch/example.org/lib@v1.0.0"]
+    );
+    assert_eq!(
+        fetches(
+            "go 1.21\n\nuse ./app\n\nreplace example.org/near v1.0.0 => example.org/near v1.0.0\n"
+        ),
+        [
+            "fetch/example.org/lib@v1.0.0",
+            "fetch/example.org/near@v1.0.0"
+        ]
+    );
+}
+
+/// A go.work beside the module's go.mod is given to its actions: their
+/// sets do not select it.
+#[test]
+fn a_go_work_beside_the_module_is_given_to_its_actions() {
+    let written = crate::programs::written(
+        "work-beside",
+        &[
+            ("app/go.work", "go 1.21\n\nuse .\n"),
+            ("app/go.mod", "module example.org/app\n\ngo 1.21\n"),
+            ("app/main.go", "package main\n\nfunc main() {}\n"),
+        ],
+    );
+    let answer = asked(&written).answered();
+    let compile = crate::go_command_tests::named(&answer.actions, "compile");
+    assert!(
+        compile.inputs.contains(&Input::source("go.work")),
+        "{:?}",
+        compile.inputs
+    );
+    assert!(!compile.inputs.contains(&Input::source("go.mod")));
+}
+
+/// What a module requires by its coordinate alone cannot be said beside
+/// what the go command named it is built with: refused by name, at the
+/// line that replaces what it builds with. The control is the same
+/// module requiring what it builds with (`a_module_is_handed_...`).
+#[test]
+fn a_coordinate_alone_beside_what_the_go_mod_does_not_require_is_refused() {
+    let mut files: Vec<(&str, &str)> = vec![
+        ("leaf/go.mod", "module example.org/leaf\n\ngo 1.21\n"),
+        ("leaf/leaf.go", "package leaf\n\nconst Message = \"hello\"\n"),
+        ("greeting/go.mod", "module example.com/greeting\n\ngo 1.21\n"),
+        (
+            "middle/go.mod",
+            "module example.org/middle\n\ngo 1.21\n\nrequire example.org/leaf v0.0.0\n\nreplace example.org/leaf => ../leaf\n",
+        ),
+        ("middle/middle.go", "package middle\n\nimport \"example.org/leaf\"\n\nconst Message = leaf.Message\n"),
+        (
+            "app/go.mod",
+            "module example.org/app\n\ngo 1.21\n\nrequire (\n\texample.org/middle v0.0.0\n\texample.com/greeting v0.0.0\n)\n\nreplace (\n\texample.org/middle => ../middle\n\texample.org/leaf => ../leaf\n)\n",
+        ),
+        ("app/main.go", "package main\n\nimport \"example.org/middle\"\n\nfunc main() { println(middle.Message) }\n"),
+    ];
+    files.push((
+        "go.work",
+        "go 1.21\n\nuse (\n\t./app\n\t./middle\n\t./leaf\n)\n",
+    ));
+    let written = crate::programs::written("alone-untidy", &files);
+    let error = asked(&written).refused("requirement-not-served");
+    assert_eq!((error.path.as_str(), error.line), ("app/go.mod", 12));
 }
 
 /// GOFLAGS that change what the go command builds from are refused by
