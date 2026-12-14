@@ -1,4 +1,3 @@
-use frontseat_plugin::kinds;
 use frontseat_plugin::prelude::*;
 use frontseat_plugin::repository::join;
 
@@ -58,9 +57,8 @@ impl Plugin for CrossplanePlugin {
         })
     }
 
-    /// A project's package is handed the runtime images other projects
-    /// leave, where they leave them, which its pathPrefix finds: nothing
-    /// is written beside it. No other action is handed anything.
+    /// A project's package is handed what it reads where it was left
+    /// (project::arranged).
     fn arrange(
         &self,
         _repo: &Repository,
@@ -68,17 +66,7 @@ impl Plugin for CrossplanePlugin {
         actions: &[String],
         _handed: &[Handoff],
     ) -> Result<Vec<File>, Error> {
-        match actions.iter().find(|action| *action != kinds::PACKAGE) {
-            None => Ok(Vec::new()),
-            Some(other) => Err(Error::new(
-                Code::InvalidArgument,
-                "unsupported-arrangement",
-                format!(
-                    "{other} is no action of a Crossplane project that is handed what it reads"
-                ),
-            )
-            .help("Arrange only a Crossplane project's package.")),
-        }
+        project::arranged(actions)
     }
 
     fn report(
