@@ -795,22 +795,38 @@ fn over_module(command: &[&str], tags: &[String]) -> Vec<String> {
     arguments
 }
 
-/// What a fetch leaves of the go command's module cache: the files of its
-/// own module at its own version, by the cache's own names, and nothing
-/// the cache keeps of a module at every version (its list of versions,
-/// its locks), which another fetch of another version of it also writes.
-/// A fetch of an archive leaves the archive, its hash and the module
-/// unpacked; a fetch of a go.mod alone leaves that.
-pub(super) fn kept(entry: &Entry) -> Vec<String> {
-    let (module, version) = (escaped(&entry.path), escaped(&entry.version));
-    let at = format!("~/go/pkg/mod/cache/download/{module}/@v/{version}");
-    let mut kept = vec![format!("{at}.info"), format!("{at}.mod")];
-    if entry.archive {
-        kept.push(format!("{at}.zip"));
-        kept.push(format!("{at}.ziphash"));
-        kept.push(format!("~/go/pkg/mod/{module}@{version}/"));
+/// What a fetch leaves of the go command's module cache is the files of
+/// its own module at its own version, by the cache's own names, and
+/// nothing the cache keeps of a module at every version (its list of
+/// versions, its locks), which another fetch of another version of it
+/// also writes.
+///
+/// What a module's go.mod fetch leaves: its go.mod and its info, which
+/// the go command reads of a module it chooses versions by.
+pub(super) fn metadata_kept(entry: &Entry) -> Vec<String> {
+    let at = cached_at(entry);
+    vec![format!("{at}.info"), format!("{at}.mod")]
+}
+
+/// What a module's archive fetch leaves: the archive, its hash and the
+/// module unpacked; none where the lock locks its go.mod alone.
+pub(super) fn archive_kept(entry: &Entry) -> Vec<String> {
+    if !entry.archive {
+        return Vec::new();
     }
-    kept
+    let at = cached_at(entry);
+    let (module, version) = (escaped(&entry.path), escaped(&entry.version));
+    vec![
+        format!("{at}.zip"),
+        format!("{at}.ziphash"),
+        format!("~/go/pkg/mod/{module}@{version}/"),
+    ]
+}
+
+/// Where the go command keeps what it downloads of a module at a version.
+fn cached_at(entry: &Entry) -> String {
+    let (module, version) = (escaped(&entry.path), escaped(&entry.version));
+    format!("~/go/pkg/mod/cache/download/{module}/@v/{version}")
 }
 
 /// A module's path or version as the go command names it in its cache:
@@ -849,17 +865,24 @@ const GO_MOD: &[u8] = b"module fetch.invalid\n\ngo 1.21\n";
 /// and one that holds the archive's alone tell the fetch alike, and
 /// share it; the go command of the project whose lock lacks the go.mod's
 /// line refuses it then, as it does itself.
-fn told(entry: &Entry) -> Vec<File> {
-    let lines: String = if entry.archive {
+fn told(entry: &Entry, archive: bool) -> Vec<File> {
+    let of_go_mod = |line: &&str| {
+        line.split(' ')
+            .nth(1)
+            .is_some_and(|version| version.ends_with("/go.mod"))
+    };
+    let lines: String = if archive {
         entry
             .lines
             .lines()
-            .filter(|line| {
-                !line
-                    .split(' ')
-                    .nth(1)
-                    .is_some_and(|version| version.ends_with("/go.mod"))
-            })
+            .filter(|line| !of_go_mod(line))
+            .map(|line| format!("{line}\n"))
+            .collect()
+    } else if entry.lines.lines().any(|line| of_go_mod(&line)) {
+        entry
+            .lines
+            .lines()
+            .filter(of_go_mod)
             .map(|line| format!("{line}\n"))
             .collect()
     } else {
@@ -886,8 +909,24 @@ pub(super) fn fetched(entry: &Entry) -> String {
     if entry.archive {
         format!("{}/{}", kinds::FETCH, entry.module)
     } else {
-        format!("{}/{}/go.mod", kinds::FETCH, entry.module)
+        metadata_fetched(entry)
     }
+}
+
+/// The name of the fetch of a module's go.mod alone, which every module
+/// a lock locks has, its archive locked or not.
+pub(super) fn metadata_fetched(entry: &Entry) -> String {
+    format!("{}/{}/go.mod", kinds::FETCH, entry.module)
+}
+
+/// The fetches of a module a lock locks: of its go.mod, and of its
+/// archive where the lock locks that.
+pub(super) fn fetches_of(entry: &Entry) -> Vec<String> {
+    let mut names = vec![metadata_fetched(entry)];
+    if entry.archive {
+        names.push(fetched(entry));
+    }
+    names
 }
 
 /// Fetches one module a go.sum locks into the go command's module cache,
@@ -907,25 +946,38 @@ pub(super) fn fetched(entry: &Entry) -> String {
 ///
 /// The fetch is shared: it reads nothing of the project, and is the same
 /// whichever module of the repository locks the module alike.
-pub(super) fn fetch(entry: &Entry) -> Action {
-    let arguments = if entry.archive {
-        vec!["go", "mod", "download", "-x"]
-    } else {
-        vec!["go", "list", "-x", "-m", "-json"]
+pub(super) fn fetch(entry: &Entry) -> Vec<Action> {
+    let one = |arguments: Vec<&str>, name: String, kept: Vec<String>, archive: bool| {
+        let command = Command::new(arguments.into_iter().chain([entry.module.as_str()]))
+            .env("GOFLAGS", "-modcacherw")
+            .env("GOSUMDB", "off")
+            .env("GOWORK", "off");
+        told(entry, archive).into_iter().fold(
+            Action {
+                command: Some(command),
+                tools: vec!["go".into()],
+                ..Action::shared_fetch(name, kept)
+            },
+            Action::file,
+        )
     };
-    let name = fetched(entry);
-    let command = Command::new(arguments.into_iter().chain([entry.module.as_str()]))
-        .env("GOFLAGS", "-modcacherw")
-        .env("GOSUMDB", "off")
-        .env("GOWORK", "off");
-    told(entry).into_iter().fold(
-        Action {
-            command: Some(command),
-            tools: vec!["go".into()],
-            ..Action::shared_fetch(name, kept(entry))
-        },
-        Action::file,
-    )
+    // Its go.mod, which every module that reads the lock reads, apart
+    // from its archive, which only one that builds a package of it does.
+    let mut fetches = vec![one(
+        vec!["go", "list", "-x", "-m", "-json"],
+        metadata_fetched(entry),
+        metadata_kept(entry),
+        false,
+    )];
+    if entry.archive {
+        fetches.push(one(
+            vec!["go", "mod", "download", "-x"],
+            fetched(entry),
+            archive_kept(entry),
+            true,
+        ));
+    }
+    fetches
 }
 
 /// What a repository or an entity sets for a module, read as the go
@@ -1752,7 +1804,7 @@ mod tests {
                 archive,
                 lines: lines.into(),
             };
-            String::from_utf8(told(&entry)[1].content.clone()).unwrap()
+            String::from_utf8(told(&entry, archive)[1].content.clone()).unwrap()
         };
         let archive = "a.com/x v1.0.0 h1:A=\n";
         let go_mod = "a.com/x v1.0.0/go.mod h1:C=\n";
@@ -1760,6 +1812,19 @@ mod tests {
         assert_eq!(go_sum(true, archive), archive);
         assert_eq!(go_sum(false, go_mod), go_mod);
         assert_ne!(go_sum(true, "a.com/x v1.0.0 h1:B=\n"), archive);
+        // What fetches the go.mod of a module whose archive is locked too
+        // is told the go.mod's line alone.
+        let entry = crate::manifest::Entry {
+            module: "a.com/x@v1.0.0".into(),
+            path: "a.com/x".into(),
+            version: "v1.0.0".into(),
+            archive: true,
+            lines: format!("{archive}{go_mod}"),
+        };
+        assert_eq!(
+            String::from_utf8(told(&entry, false)[1].content.clone()).unwrap(),
+            go_mod
+        );
         // A module whose path ends go.mod is told its archive's line.
         let named = "example.com/go.mod v1.0.0 h1:A=\n";
         assert_eq!(

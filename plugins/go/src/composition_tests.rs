@@ -102,7 +102,13 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
         // And it declares the standard library compiled as its layers
         // are compiled, which belongs to no module.
         // A production build compiles nothing unoptimized.
-        let mut expected = vec!["fetch/example.com/dep@v1.0.0", "compile/std"];
+        // Its go.mod apart from its archive, which only what builds a package
+        // of it reads.
+        let mut expected = vec![
+            "fetch/example.com/dep@v1.0.0/go.mod",
+            "fetch/example.com/dep@v1.0.0",
+            "compile/std",
+        ];
         if profile == Profile::Development {
             expected.push("compile/std-unoptimized");
         }
@@ -135,7 +141,6 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
             read,
             Read::File { path, .. } if path.ends_with(".go") || path.contains("testdata")
         )));
-        let fetch = &project.actions[0];
         let (_, planned) = written.planned(&plugin, &plugin.context(profile), "app");
         // What the module is built with is listed by an action that
         // reads what its lint reads, and compiled by an action of its
@@ -217,6 +222,7 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
                 [
                     Input::output("~/built-with/"),
                     Input::output(std),
+                    Input::output("fetch/example.com/dep@v1.0.0/go.mod"),
                     Input::output("fetch/example.com/dep@v1.0.0")
                 ],
                 "{}",
@@ -299,7 +305,7 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
                 package.name
             );
         }
-        let mut actions = vec![fetch.clone()];
+        let mut actions = project.actions[..2].to_vec();
         actions.extend(planned);
         let project = &Project {
             actions,
@@ -309,6 +315,7 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
         assert_eq!(
             names,
             [
+                "fetch/example.com/dep@v1.0.0/go.mod",
                 "fetch/example.com/dep@v1.0.0",
                 "lint",
                 "format",
@@ -323,7 +330,21 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
                 "run/hello",
             ]
         );
-        let fetch = &project.actions[0];
+        // Its go.mod is fetched apart, and its archive.
+        let go_mod = &project.actions[0];
+        assert_eq!(
+            go_mod.command.as_ref().unwrap().arguments,
+            ["go", "list", "-x", "-m", "-json", "example.com/dep@v1.0.0"]
+        );
+        let kept: Vec<_> = go_mod.outputs.iter().map(|o| o.path.as_str()).collect();
+        assert_eq!(
+            kept,
+            [
+                "~/go/pkg/mod/cache/download/example.com/dep/@v/v1.0.0.info",
+                "~/go/pkg/mod/cache/download/example.com/dep/@v/v1.0.0.mod",
+            ]
+        );
+        let fetch = &project.actions[1];
         assert!(fetch.as_shared_fetch().is_some() && fetch.inputs.is_empty());
         assert_eq!(
             fetch.command.as_ref().unwrap().arguments,
@@ -353,8 +374,6 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
         assert_eq!(
             kept,
             [
-                "~/go/pkg/mod/cache/download/example.com/dep/@v/v1.0.0.info",
-                "~/go/pkg/mod/cache/download/example.com/dep/@v/v1.0.0.mod",
                 "~/go/pkg/mod/cache/download/example.com/dep/@v/v1.0.0.zip",
                 "~/go/pkg/mod/cache/download/example.com/dep/@v/v1.0.0.ziphash",
                 "~/go/pkg/mod/example.com/dep@v1.0.0/",
@@ -364,7 +383,7 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
         let program = project.actions.last().unwrap();
         assert_eq!(program.inputs, [Input::output("compile")]);
         assert!(program.is_program());
-        for built in &project.actions[1..5] {
+        for built in &project.actions[2..6] {
             // gofmt reads the module's Go files and nothing else: no
             // module that was fetched, and none it is handed.
             assert_eq!(
@@ -378,7 +397,7 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
             );
             assert!(built.as_shared_fetch().is_none(), "{}", built.name);
         }
-        assert_eq!(project.actions[2].inputs, [Input::set("formatted")]);
+        assert_eq!(project.actions[3].inputs, [Input::set("formatted")]);
         assert_eq!(
             set("formatted"),
             &[
@@ -389,7 +408,7 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
         );
         // The compile is given no test file, which it builds nothing
         // of; the checks and the tests' compile are given them.
-        for (action, given) in [(1, "sources"), (3, "module"), (4, "sources")] {
+        for (action, given) in [(2, "sources"), (4, "module"), (5, "sources")] {
             assert_eq!(
                 project.actions[action].inputs[0],
                 Input::set(given),
@@ -398,7 +417,7 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
             );
         }
         assert_eq!(
-            project.actions[3]
+            project.actions[4]
                 .command
                 .as_ref()
                 .unwrap()
@@ -406,7 +425,7 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
                 .contains(&"-gcflags=all=-N -l".to_string()),
             profile == Profile::Development
         );
-        let build = &project.actions[4];
+        let build = &project.actions[5];
         assert!(build.as_test().is_none());
         assert_eq!(
             build.command.as_ref().unwrap().arguments,
@@ -437,7 +456,7 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
         // A test runs its own program in its package's directory, and
         // reads that program, what stands beside its package and its
         // fixtures: nothing of a fetch, and nothing of another package.
-        let (own, ledger) = (&project.actions[5], &project.actions[6]);
+        let (own, ledger) = (&project.actions[6], &project.actions[7]);
         assert!(own.as_test().is_some() && ledger.as_test().is_some());
         // Each program is left, and each test always run.
         assert!(
@@ -473,6 +492,7 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
                 Input::source("testdata/**"),
                 // What the compile is given of the module's lock, for a
                 // test that runs the go command.
+                Input::output("fetch/example.com/dep@v1.0.0/go.mod"),
                 Input::output("fetch/example.com/dep@v1.0.0")
             ]
         );
@@ -499,6 +519,7 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
                 Input::source("internal/ledger/testdata/**"),
                 // What the compile is given of the module's lock, for a
                 // test that runs the go command.
+                Input::output("fetch/example.com/dep@v1.0.0/go.mod"),
                 Input::output("fetch/example.com/dep@v1.0.0")
             ]
         );
@@ -508,14 +529,14 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
                 Some(frontseat_plugin::wire::input::Kind::Dependency(_))
             )) && ledger.outputs.is_empty()
         );
-        assert!(project.actions[1].as_check().is_some() && project.actions[2].as_check().is_some());
-        assert_eq!(project.actions[2].as_check().unwrap().rewrites, ["**/*.go"]);
+        assert!(project.actions[2].as_check().is_some() && project.actions[3].as_check().is_some());
+        assert_eq!(project.actions[3].as_check().unwrap().rewrites, ["**/*.go"]);
         assert_eq!(
-            project.actions[2].command.as_ref().unwrap().arguments,
+            project.actions[3].command.as_ref().unwrap().arguments,
             ["gofmt", "-l", "."]
         );
         assert_eq!(
-            project.actions[2]
+            project.actions[3]
                 .as_check()
                 .unwrap()
                 .fix

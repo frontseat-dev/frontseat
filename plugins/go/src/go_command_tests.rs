@@ -2868,9 +2868,9 @@ fn what_an_action_is_given_of_the_module_cache_is_what_the_go_command_reads() {
         .iter()
         .filter_map(|input| match &input.kind {
             Some(frontseat_plugin::wire::input::Kind::Output(name)) => name
-                .strip_prefix("~/go/pkg/mod/")
-                .filter(|name| !name.starts_with("cache/") && name.ends_with('/'))
-                .map(|name| name.trim_end_matches('/').to_string()),
+                .strip_prefix("fetch/")
+                .filter(|name| !name.ends_with("/go.mod"))
+                .map(str::to_string),
             _ => None,
         })
         .collect();
