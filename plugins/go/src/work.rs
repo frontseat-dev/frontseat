@@ -11,7 +11,7 @@
 
 use crate::manifest::{directives, unquoted, Locked, Module};
 use frontseat_plugin::prelude::*;
-use frontseat_plugin::repository::{join, literal, Evaluation, NOT_FIXTURES};
+use frontseat_plugin::repository::{join, literal, resolve, Evaluation, NOT_FIXTURES};
 
 /// The repository's go.work above a module, as a path from the
 /// repository's root, and what it replaces.
@@ -33,12 +33,25 @@ impl Workspace {
     }
 }
 
-/// The workspace of the module at `root`, where its repository has one.
+/// The workspace of the module at `root`, where its repository has one
+/// that uses it. A module a go.work above it does not use stands on its
+/// own go.mod and is built alone, as it builds where its directory is
+/// told no workspace (GOWORK=off): the go.work does not claim it.
 pub(super) fn of(repo: &Repository, root: &str) -> Result<Option<Workspace>, Error> {
     let Some(work) = crate::graph::workspace_of(repo, root)? else {
         return Ok(None);
     };
     let raw = repo.text(&work)?.unwrap_or_default();
+    let directory = work.rsplit_once('/').map_or("", |(up, _)| up);
+    let uses = directives(&raw)
+        .into_iter()
+        .filter(|each| each.directive == "use")
+        .filter_map(|each| each.fields.first().map(|path| unquoted(path)))
+        .filter_map(|path| resolve(directory, &path))
+        .any(|used| used.trim_end_matches('/') == root);
+    if !uses {
+        return Ok(None);
+    }
     let replaced = directives(&raw)
         .into_iter()
         .filter(|each| each.directive == "replace")
