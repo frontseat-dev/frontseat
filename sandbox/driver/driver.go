@@ -291,7 +291,8 @@ type VolumeKind int
 const (
 	// Ephemeral goes with the sandbox.
 	Ephemeral VolumeKind = iota + 1
-	// Host is a directory of the provider's host.
+	// Host is a directory of the provider's host, or the node-local
+	// claim's.
 	Host
 )
 

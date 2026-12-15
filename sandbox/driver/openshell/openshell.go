@@ -55,8 +55,15 @@ type Config struct {
 	// its configuration names it (podman, docker): where it is one that
 	// binds a directory of its host, a sandbox may be given one (a host
 	// volume), which the gateway must be let bind (enable_bind_mounts).
+	// Over kubernetes, a host volume is taken only where Claim is given.
 	// Empty, or any other, no host volume is taken.
 	Compute string
+	// Claim is, where Compute is kubernetes, the node-local claim a
+	// sandbox is given its host volumes from: each one's directory, which
+	// lies beneath the claim's root, is the claim's sub_path, and the
+	// sandbox is made on the node the claim's volume is local to. The
+	// zero Claim is none.
+	Claim Claim
 	// ReadAll is whether a sandbox may read all its image holds, not only
 	// the system's directories: a service's image keeps what it runs where
 	// it likes (/docker-entrypoint-initdb.d, /usr/local, /var).
@@ -66,6 +73,37 @@ type Config struct {
 	// that runs one action after another, as a runner sandbox of the grid
 	// does, then keeps nothing of one for the next.
 	Private bool
+}
+
+// Claim is a persistent volume claim of the gateway's Kubernetes
+// namespace whose volume is local to one node, as a directory of the
+// node is, which a sandbox made there is given a directory of.
+type Claim struct {
+	// Node is the node the claim's volume is local to, as its label
+	// kubernetes.io/hostname names it.
+	Node string
+	// Name is the claim's.
+	Name string
+	// Root is the claim's root as the driver's caller sees it, where
+	// the claim is mounted where it runs: a host volume is named by its
+	// directory there.
+	Root string
+}
+
+// check says whether a claim is given whole, over Kubernetes, at a plain
+// absolute root; the zero Claim is none, and is.
+func (c Claim) check(compute string) error {
+	switch {
+	case c == Claim{}:
+		return nil
+	case compute != kubernetes:
+		return fmt.Errorf("openshell: a node-local claim is given over the compute driver %q, where only kubernetes gives one", compute)
+	case c.Node == "" || c.Name == "" || c.Root == "":
+		return errors.New("openshell: a node-local claim is given its node, its name and its root, each")
+	case !filepath.IsAbs(c.Root) || filepath.Clean(c.Root) != c.Root:
+		return errors.New("openshell: a node-local claim's root is no plain absolute path")
+	}
+	return nil
 }
 
 // Started is what an image is started with.
@@ -114,6 +152,9 @@ type ending struct {
 
 // New returns a driver that asks the gateway at an address.
 func New(config Config) (*Driver, error) {
+	if err := config.Claim.check(config.Compute); err != nil {
+		return nil, err
+	}
 	asked := client.Config{Address: config.Address}
 	if config.Identity != "" {
 		asked.TLS = &client.TLSConfig{
@@ -165,9 +206,9 @@ func (d *Driver) Capabilities() driver.Capabilities {
 		// whoever proves its certificate: one that answers anyone would
 		// hand what it keeps to anyone.
 		Credentials: d.config.Identity != "",
-		Volumes:     volumesOf(d.config.Compute),
+		Volumes:     volumesOf(d.config),
 		// A subpath is bound as the directory it names, checked here.
-		VolumeSubpaths: len(volumesOf(d.config.Compute)) > 0,
+		VolumeSubpaths: len(volumesOf(d.config)) > 0,
 		// What a sandbox prints goes to its container, which the compute
 		// driver under the gateway holds: the gateway hands back its
 		// supervisor's account of it and none of its own output.
@@ -263,7 +304,7 @@ func (d *Driver) Apply(ctx context.Context, record driver.Sandbox) (driver.Sandb
 		}
 		labels[identity] = record.ID
 		template := &client.SandboxTemplate{Image: record.Image}
-		bound, err := mounts(d.config.Compute, record.Volumes)
+		bound, err := mounts(d.config, record.Volumes)
 		if err != nil {
 			return driver.Sandbox{}, err
 		}
@@ -338,7 +379,7 @@ func (d *Driver) Check(ctx context.Context, record driver.Sandbox) error {
 	if _, err := d.policy(record, fetching); err != nil {
 		return err
 	}
-	_, err = mounts(d.config.Compute, record.Volumes)
+	_, err = mounts(d.config, record.Volumes)
 	return err
 }
 

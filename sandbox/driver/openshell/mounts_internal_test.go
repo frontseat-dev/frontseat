@@ -14,7 +14,7 @@ import (
 )
 
 func TestAHostVolumeIsBoundAsItSays(t *testing.T) {
-	got, err := mounts("podman", []driver.Volume{
+	got, err := mounts(Config{Compute: "podman"}, []driver.Volume{
 		{Name: "bb", Kind: driver.Host, Source: "/var/lib/frontseat/bb", Path: "/bb", ReadOnly: true},
 		{Name: "slot", Kind: driver.Host, Source: "/var/lib/frontseat/worker/3", Path: "/worker"},
 	})
@@ -35,7 +35,7 @@ func TestAHostVolumeIsBoundAsItSays(t *testing.T) {
 }
 
 func TestNoVolumeIsNoDriverConfiguration(t *testing.T) {
-	if got, err := mounts("podman", nil); got != nil || err != nil {
+	if got, err := mounts(Config{Compute: "podman"}, nil); got != nil || err != nil {
 		t.Errorf("no volume gave %v, %v", got, err)
 	}
 }
@@ -60,7 +60,7 @@ func TestAVolumeTheGatewayCannotBindIsRefusedByName(t *testing.T) {
 		// Refused by name, as the one kind it is: a capability the
 		// gateway does not serve, or what is not well formed.
 		var unsupported *driver.Unsupported
-		_, err := mounts(c.compute, []driver.Volume{c.volume})
+		_, err := mounts(Config{Compute: c.compute}, []driver.Volume{c.volume})
 		if err == nil || !strings.Contains(err.Error(), "openshell") {
 			t.Errorf("%s: bound, want refused by name (%v)", name, err)
 		} else if c.unsupported && (!errors.As(err, &unsupported) || errors.Is(err, driver.ErrInvalid)) {
@@ -70,16 +70,16 @@ func TestAVolumeTheGatewayCannotBindIsRefusedByName(t *testing.T) {
 		}
 	}
 	// The control: the same volume, plain, on a binding driver, is bound.
-	if _, err := mounts("docker", []driver.Volume{plain}); err != nil {
+	if _, err := mounts(Config{Compute: "docker"}, []driver.Volume{plain}); err != nil {
 		t.Errorf("a plain host volume on docker was refused: %v", err)
 	}
 }
 
 func TestAGatewayThatBindsSaysItTakesHostVolumes(t *testing.T) {
-	if got := volumesOf("podman"); !reflect.DeepEqual(got, []driver.VolumeKind{driver.Host}) {
+	if got := volumesOf(Config{Compute: "podman"}); !reflect.DeepEqual(got, []driver.VolumeKind{driver.Host}) {
 		t.Errorf("podman takes %v, want host volumes", got)
 	}
-	if got := volumesOf("kubernetes"); got != nil {
+	if got := volumesOf(Config{Compute: "kubernetes"}); got != nil {
 		t.Errorf("kubernetes takes %v, want none", got)
 	}
 }
@@ -167,7 +167,7 @@ func TestASubpathIsBoundAsTheDirectoryBeneathItsVolume(t *testing.T) {
 	volume := func(subpath string) []driver.Volume {
 		return []driver.Volume{{Name: "v", Kind: driver.Host, Source: source, Path: "/b", Subpath: subpath}}
 	}
-	bound, err := mounts("podman", volume("a/b"))
+	bound, err := mounts(Config{Compute: "podman"}, volume("a/b"))
 	if err != nil {
 		t.Fatalf("a directory beneath the volume was refused: %v", err)
 	}
@@ -182,7 +182,7 @@ func TestASubpathIsBoundAsTheDirectoryBeneathItsVolume(t *testing.T) {
 		"one that is no directory":   "a/file",
 		"one that is not there":      "a/none",
 	} {
-		if _, err := mounts("podman", volume(subpath)); err == nil {
+		if _, err := mounts(Config{Compute: "podman"}, volume(subpath)); err == nil {
 			t.Errorf("%s (%s) was bound", name, subpath)
 		}
 	}
@@ -215,5 +215,123 @@ func TestASandboxRunsAsItsUserAndWritesWhatItNames(t *testing.T) {
 	}
 	if plain.Process != nil || slices.Contains(plain.Filesystem.ReadWrite, "/var/lib/postgresql") || slices.Contains(plain.Filesystem.ReadOnly, "/") {
 		t.Errorf("a sandbox that names nothing is held to %+v %+v", plain.Process, plain.Filesystem)
+	}
+}
+
+// Over Kubernetes with a node-local claim, a host volume is the
+// directory of the claim it names beneath the claim's root, mounted as
+// the claim's sub_path, read or written as it says, and the sandbox is
+// pinned to the claim's node: the shape OpenShell 0.1.10's Kubernetes
+// driver reads (KubernetesSandboxDriverConfig). The claim itself is
+// written where any of its mounts is, and only read where none is.
+func TestAHostVolumeOverKubernetesIsADirectoryOfTheNodeLocalClaim(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "worker", "build", "a1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	claim := Config{Compute: "kubernetes", Claim: Claim{Node: "node-1", Name: "frontseat-runner", Root: root}}
+	got, err := mounts(claim, []driver.Volume{
+		{Name: "bb", Kind: driver.Host, Source: filepath.Join(root, "bb"), Path: "/bb", ReadOnly: true},
+		{Name: "action", Kind: driver.Host, Source: filepath.Join(root, "worker", "build"), Subpath: "a1", Path: "/worker/build/a1"},
+		{Name: "all", Kind: driver.Host, Source: root, Path: "/claim", ReadOnly: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"kubernetes": map[string]any{
+		"pod":     map[string]any{"node_selector": map[string]any{"kubernetes.io/hostname": "node-1"}},
+		"volumes": []any{map[string]any{"name": "frontseat-claim", "persistent_volume_claim": map[string]any{"claim_name": "frontseat-runner", "read_only": false}}},
+		"containers": map[string]any{"agent": map[string]any{"volume_mounts": []any{
+			map[string]any{"name": "frontseat-claim", "mount_path": "/bb", "sub_path": "bb", "read_only": true},
+			map[string]any{"name": "frontseat-claim", "mount_path": "/worker/build/a1", "sub_path": "worker/build/a1", "read_only": false},
+			map[string]any{"name": "frontseat-claim", "mount_path": "/claim", "read_only": true},
+		}}},
+	}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("bound %v, want %v", got, want)
+	}
+	if _, err := structpb.NewStruct(got); err != nil {
+		t.Errorf("the driver's configuration is no Struct: %v", err)
+	}
+	// Every mount read alone: the claim is read alone.
+	read, err := mounts(claim, []driver.Volume{{Name: "bb", Kind: driver.Host, Source: filepath.Join(root, "bb"), Path: "/bb", ReadOnly: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	volume := read["kubernetes"].(map[string]any)["volumes"].([]any)[0].(map[string]any)["persistent_volume_claim"].(map[string]any)
+	if volume["read_only"] != true {
+		t.Errorf("a claim only read from is %v", volume)
+	}
+	if got := volumesOf(claim); !reflect.DeepEqual(got, []driver.VolumeKind{driver.Host}) {
+		t.Errorf("kubernetes with a claim takes %v, want host volumes", got)
+	}
+}
+
+// A directory outside the claim's root is no directory of the claim, and
+// is refused as a capability the gateway does not serve, as one of a
+// gateway over Kubernetes with no claim is; so is a subpath that leaves
+// it, as not well formed. The control is the same volume beneath the
+// root, which is mounted.
+func TestAHostVolumeOutsideTheNodeLocalClaimIsRefused(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "claim")
+	if err := os.MkdirAll(filepath.Join(root, "worker"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	claim := Config{Compute: "kubernetes", Claim: Claim{Node: "node-1", Name: "frontseat-runner", Root: root}}
+	for name, source := range map[string]string{
+		"a directory beside the root":      filepath.Dir(root),
+		"a directory whose name starts so": root + "-other",
+		"the system's":                     "/etc",
+	} {
+		var unsupported *driver.Unsupported
+		_, err := mounts(claim, []driver.Volume{{Name: "v", Kind: driver.Host, Source: source, Path: "/v"}})
+		if !errors.As(err, &unsupported) || errors.Is(err, driver.ErrInvalid) {
+			t.Errorf("%s: %v, want it refused as a capability not served", name, err)
+		}
+	}
+	if _, err := mounts(claim, []driver.Volume{{Name: "v", Kind: driver.Host, Source: root, Subpath: "../x", Path: "/v"}}); !errors.Is(err, driver.ErrInvalid) {
+		t.Errorf("a subpath that leaves the claim: %v, want it refused as not well formed", err)
+	}
+	if _, err := mounts(claim, []driver.Volume{{Name: "v", Kind: driver.Host, Source: filepath.Join(root, "worker"), Path: "/v"}}); err != nil {
+		t.Errorf("the control, a directory beneath the root: %v", err)
+	}
+}
+
+// The claim changes nothing over a gateway that binds: podman and
+// docker bind the host's directory as before, whatever claim the driver
+// were given. And a claim is given whole, over Kubernetes alone.
+func TestAPodmanOrDockerGatewayBindsAsBeforeAndAClaimIsGivenWholeOverKubernetes(t *testing.T) {
+	volume := []driver.Volume{{Name: "bb", Kind: driver.Host, Source: "/var/lib/frontseat/bb", Path: "/bb", ReadOnly: true}}
+	for _, compute := range []string{"podman", "docker"} {
+		got, err := mounts(Config{Compute: compute, Claim: Claim{Node: "n", Name: "c", Root: "/var/lib/frontseat"}}, volume)
+		want := map[string]any{compute: map[string]any{"mounts": []any{map[string]any{"type": "bind", "source": "/var/lib/frontseat/bb", "target": "/bb", "read_only": true}}}}
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: bound %v (%v), want %v", compute, got, err, want)
+		}
+	}
+	whole := Claim{Node: "node-1", Name: "frontseat-runner", Root: "/claim"}
+	if err := whole.check("kubernetes"); err != nil {
+		t.Errorf("the control, a whole claim over kubernetes: %v", err)
+	}
+	if err := (Claim{}).check("podman"); err != nil {
+		t.Errorf("no claim over podman: %v", err)
+	}
+	for name, c := range map[string]struct {
+		claim   Claim
+		compute string
+	}{
+		"over podman":        {whole, "podman"},
+		"with no node":       {Claim{Name: "c", Root: "/claim"}, "kubernetes"},
+		"with no name":       {Claim{Node: "n", Root: "/claim"}, "kubernetes"},
+		"with no root":       {Claim{Node: "n", Name: "c"}, "kubernetes"},
+		"a relative root":    {Claim{Node: "n", Name: "c", Root: "claim"}, "kubernetes"},
+		"a root that climbs": {Claim{Node: "n", Name: "c", Root: "/a/../claim"}, "kubernetes"},
+	} {
+		if err := c.claim.check(c.compute); err == nil {
+			t.Errorf("a claim %s was taken", name)
+		}
+	}
+	if _, err := New(Config{Address: "127.0.0.1:1", Compute: "podman", Claim: whole}); err == nil {
+		t.Error("a driver over podman was made with a claim")
 	}
 }
