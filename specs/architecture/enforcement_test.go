@@ -309,9 +309,11 @@ func TestFeaturePoliciesHaveAllowedAndForbiddenControls(t *testing.T) {
 		// The container driver is the sandbox service's to name, and its
 		// own tests' and the gateway's driver's tests'; nothing else's.
 		{"sandbox/sandbox.go", "core/image", true},
-		// A registry is read by the sandbox service, and by no client.
-		{"sandbox/sandbox.go", "core/image/registry", true},
-		{"build/engine/exec/stage/runtime.go", "core/image/registry", false},
+		// A registry is read by the sandbox service and the services
+		// runner, and by no client nor the build.
+		{"sandbox/sandbox.go", "sandbox/registry", true},
+		{"grid/runner/attempt.go", "sandbox/registry", true},
+		{"build/engine/exec/stage/runtime.go", "sandbox/registry", false},
 		{"sandbox/sandbox.go", "sandbox/testsupport/testcontainer", false},
 		{"sandbox/driver/openshell/openshell.go", "core/image", false},
 		{"sandbox/driver/openshell/openshell_test.go", "core/image", true},
