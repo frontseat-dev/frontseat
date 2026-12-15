@@ -218,6 +218,20 @@ const (
 // Limits is the step that says what an action is held from.
 var Limits = Step{Name: "limits", Command: []string{"python3", "-c", limits}}
 
+// reaped says whether a process that fell to what runs the action, its
+// parent having ended, is gone once it ends, while the action runs, or
+// stays a zombie of it until the action ends: a command that waits until
+// a process or its group is gone sees the one or waits on the other.
+// It waits five seconds at most for the process to end, and then a
+// second for it to be gone.
+const reaped = `p=$(sh -c 'sleep 0.2 >/dev/null 2>&1 & echo $!')
+i=0; while [ $i -lt 100 ]; do state=gone; if [ -e /proc/$p/stat ]; then read -r _ _ state _ 2>/dev/null < /proc/$p/stat; fi; if [ "$state" = gone ] || [ "$state" = Z ]; then break; fi; sleep 0.05; i=$((i+1)); done
+i=0; while [ -e /proc/$p ] && [ $i -lt 20 ]; do sleep 0.05; i=$((i+1)); done
+if [ -e /proc/$p ]; then echo "an orphan stays until the action ends"; else echo "an orphan is reaped as it ends"; fi`
+
+// Reaped is the step that says whether an orphan is reaped as it ends.
+var Reaped = Step{Name: "reaped", Command: []string{"/bin/sh", "-c", reaped}}
+
 // Modes are the ways an action is run that the record holds, in the
 // record's order: each run through the runner's confiner, as a runner
 // starts it, in the workers' image.
@@ -229,6 +243,7 @@ var Modes = []Mode{
 		{Name: "exit", Command: []string{"/bin/sh", "-c", "exit 7"}},
 		{Name: "signal", Command: []string{"/bin/sh", "-c", "kill -TERM $$"}},
 		{Name: "leaves", Command: []string{"/bin/sh", "-c", `: > "$TMPDIR/left" && sleep 600 & echo "it left a process and a file"`}},
+		Reaped,
 		Limits,
 		{Name: "devices", Command: []string{"/bin/sh", "-c", wrote, "sh", "/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom", "/dev/tty", "/dev/shm/in-shared-memory"}},
 		{Name: "descriptors", Command: []string{"/bin/sh", "-c", `printf 'open:'; for n in 0 1 2 3 4 5 6 7 8 9; do if [ -e /proc/self/fd/$n ]; then printf ' %s' $n; fi; done; echo`}},
