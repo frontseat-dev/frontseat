@@ -65,6 +65,7 @@ import (
 	"github.com/frontseat-dev/frontseat/sandbox"
 	sandboxv1 "github.com/frontseat-dev/frontseat/sandbox/api/frontseat/sandbox/v1alpha1"
 	"github.com/frontseat-dev/frontseat/sandbox/api/frontseat/sandbox/v1alpha1/sandboxv1alpha1connect"
+	"github.com/frontseat-dev/frontseat/sandbox/driver/openshell"
 	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
 )
 
@@ -96,6 +97,11 @@ type runner struct {
 	// registries maps a registry an image may come from to where the
 	// proxy serves it.
 	registries map[string]string
+	// claimed is whether every directory a sandbox is given is of a
+	// node-local claim, over Kubernetes: a service then runs as the
+	// sandbox's own user, which is no root, and writes what it names in
+	// directories of the claim (writable).
+	claimed bool
 	// removing are the removals of sandboxes that answered, which the
 	// runner waits for before it ends.
 	removing sync.WaitGroup
@@ -172,17 +178,89 @@ type Config struct {
 	// State is the directory the runner keeps what is its own in: the
 	// sandbox service's records and the socket it is asked on.
 	State string
+	// Compute is the gateway's compute driver: empty for its container
+	// runtime's (Runtime), or kubernetes, whose sandboxes are given
+	// their directories from a node-local claim (Claim) and whose images
+	// are read from their registries (Mirrors), where no Runtime is
+	// asked.
+	Compute string
+	// Claim is, over kubernetes, the node-local claim every directory a
+	// sandbox is given is of: its name, its node, and its root as the
+	// runner sees it, beneath which the worker's directory and BB are.
+	Claim, Node, ClaimRoot string
+	// Mirrors are, by registry (docker.io), where an image's
+	// configuration is read in its registry's place, over kubernetes.
+	Mirrors map[string]string
+}
+
+// kubernetes is the compute driver whose sandboxes are given the
+// directories of a node-local claim.
+const kubernetes = "kubernetes"
+
+// told checks what a runner over Kubernetes is told: a node-local claim,
+// whole, beneath whose root, as the runner sees it, are the worker's
+// directory (and so the runner's own, the attempts', and the action's of
+// the build directory) and BB, every directory a sandbox is given; the
+// worker's directory as the runtime sees it is the runner's (the claim
+// is one place, seen where the runner runs), and no runtime is asked.
+// Over the gateway's runtime, none of it is told.
+func (c *Config) told() error {
+	switch c.Compute {
+	case "":
+		for name, given := range map[string]string{"--claim": c.Claim, "--node": c.Node, "--claim-root": c.ClaimRoot} {
+			if given != "" {
+				return fmt.Errorf("%s is told with --compute kubernetes alone", name)
+			}
+		}
+		if len(c.Mirrors) > 0 {
+			return errors.New("--registry-mirror is told with --compute kubernetes alone, where no runtime is asked what an image is started with")
+		}
+		if c.Runtime == "" {
+			return errors.New("--runtime is not given")
+		}
+		return nil
+	case kubernetes:
+	default:
+		return errors.New("--compute is kubernetes, or not given for the gateway's container runtime")
+	}
+	if c.Runtime != "" {
+		return errors.New("--runtime is not told with --compute kubernetes: an image's configuration is read from its registry")
+	}
+	for name, given := range map[string]string{"--claim": c.Claim, "--node": c.Node, "--claim-root": c.ClaimRoot} {
+		if given == "" {
+			return fmt.Errorf("%s is not given, and --compute kubernetes gives every directory from a node-local claim", name)
+		}
+	}
+	if c.Host == "" {
+		c.Host = c.Worker
+	}
+	if c.Host != c.Worker {
+		return errors.New("--worker-host is --worker, or not given, with --compute kubernetes: the claim's directories are named where the runner sees them")
+	}
+	if !filepath.IsAbs(c.ClaimRoot) || filepath.Clean(c.ClaimRoot) != c.ClaimRoot {
+		return errors.New("--claim-root is no plain absolute path")
+	}
+	for name, dir := range map[string]string{"--worker": c.Worker, "--bb": c.BB} {
+		within, err := filepath.Rel(c.ClaimRoot, dir)
+		if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || err != nil || !filepath.IsLocal(within) || within == "." {
+			return fmt.Errorf("%s is not beneath --claim-root: every directory a sandbox is given is of the node-local claim, the worker's (the runner's own, each attempt's, the action's) and the runner's and the confiners'", name)
+		}
+	}
+	return nil
 }
 
 // Serve runs the runner until ctx ends, as it is told, and returns once
 // what it answered is removed.
 func Serve(ctx context.Context, config Config) error {
-	r := &runner{worker: config.Worker, host: config.Host, image: config.Image, bb: config.BB, registries: config.Registries, ending: ctx.Done(), makings: config.Makings, given: Given()}
+	if err := config.told(); err != nil {
+		return err
+	}
+	r := &runner{worker: config.Worker, host: config.Host, image: config.Image, bb: config.BB, registries: config.Registries, ending: ctx.Done(), makings: config.Makings, given: Given(), claimed: config.Compute == kubernetes}
 	socket, state := config.Socket, config.State
 	if config.Makings < 0 {
 		return fmt.Errorf("--makings is how many sandboxes are asked for at once, and is not below zero")
 	}
-	for name, given := range map[string]string{"--socket": socket, "--worker": r.worker, "--worker-host": r.host, "--image": r.image, "--bb": r.bb, "--state": state, "--gateway": config.Gateway, "--identity": config.Identity, "--runtime": config.Runtime} {
+	for name, given := range map[string]string{"--socket": socket, "--worker": r.worker, "--worker-host": r.host, "--image": r.image, "--bb": r.bb, "--state": state, "--gateway": config.Gateway, "--identity": config.Identity} {
 		if given == "" {
 			return fmt.Errorf("%s is not given", name)
 		}
@@ -220,6 +298,7 @@ func Serve(ctx context.Context, config Config) error {
 	}
 	sandboxes, err := sandbox.New(sandbox.Options{PublicURL: "http://frontseat-runner", State: state, Gateway: &sandbox.Gateway{
 		Address: config.Gateway, Identity: config.Identity, Runtime: config.Runtime, ReadAll: true, HostVolumes: true,
+		Compute: config.Compute, Claim: claimOf(config), Mirrors: config.Mirrors,
 	}})
 	if err != nil {
 		return err
@@ -268,6 +347,15 @@ func Serve(ctx context.Context, config Config) error {
 	// What answered is removed before the runner ends.
 	r.removing.Wait()
 	return err
+}
+
+// claimOf is the node-local claim the gateway's driver gives every
+// directory from, over kubernetes; none otherwise.
+func claimOf(config Config) openshell.Claim {
+	if config.Compute != kubernetes {
+		return openshell.Claim{}
+	}
+	return openshell.Claim{Node: config.Node, Name: config.Claim, Root: config.ClaimRoot}
 }
 
 // labelled are the sandboxes that carry a label of a value, every page
