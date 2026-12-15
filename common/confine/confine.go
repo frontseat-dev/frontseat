@@ -463,16 +463,37 @@ func supervise(a prepared) error {
 		a.leave()
 		return fmt.Errorf("%s: %w", a.program, err)
 	}
+	// The command is signalled by a descriptor of its own (pidfd, Linux
+	// 5.3), and not by its number alone: once it is reaped its number
+	// may be another process's, and a signal asked for then reaches
+	// none. Where the descriptor cannot be had, or is refused a signal,
+	// its number is signalled, as before.
+	pidfd, _, opened := syscall.Syscall(pidfdOpen, uintptr(child), 0, 0)
+	forwarded := make(chan struct{})
 	go func() {
+		defer close(forwarded)
 		for sig := range asked {
+			if opened == 0 {
+				_, _, e := syscall.Syscall6(pidfdSendSignal, pidfd, uintptr(sig.(syscall.Signal)), 0, 0, 0, 0)
+				if e == 0 || e == syscall.ESRCH {
+					continue
+				}
+			}
 			_ = syscall.Kill(child, sig.(syscall.Signal))
 		}
 	}()
 	status, err := awaited(child)
+	// Nothing is forwarded once it has ended: no more is asked once
+	// Stop returns, and what was asked before is forwarded first.
+	signal.Stop(asked)
+	close(asked)
+	<-forwarded
+	if opened == 0 {
+		_ = syscall.Close(int(pidfd))
+	}
 	if err != nil {
 		return err
 	}
-	signal.Stop(asked)
 	reap()
 	// Nothing it started is left to use its temporary directory.
 	a.leave()
@@ -492,9 +513,10 @@ func supervise(a prepared) error {
 // one (Bazel's linux-sandbox-pid1.cc, WaitForChild): it is then gone,
 // and not a zombie of this program's that a command waiting until a
 // process or a group is gone (kill, 0, until ESRCH) waits on for ever.
-// The status is the command's alone, whichever ends first. Nothing else
-// of this program starts a process while the command runs, whose end
-// this would take from it.
+// The status is the command's alone, whichever ends first, and only
+// once it has ended: a status that says it stopped is not its end.
+// Nothing else of this program starts a process while the command runs,
+// whose end this would take from it.
 func awaited(command int) (syscall.WaitStatus, error) {
 	for {
 		var status syscall.WaitStatus
@@ -505,7 +527,7 @@ func awaited(command int) (syscall.WaitStatus, error) {
 		if err != nil {
 			return 0, err
 		}
-		if pid == command {
+		if pid == command && (status.Exited() || status.Signaled()) {
 			return status, nil
 		}
 	}
@@ -1057,6 +1079,8 @@ const (
 	prSetChildSubreaper   = 36
 	closeRange            = 436
 	closeRangeCloexec     = 1 << 2
+	pidfdOpen             = 434
+	pidfdSendSignal       = 424
 
 	accessExecute   = 1 << 0
 	accessWriteFile = 1 << 1
