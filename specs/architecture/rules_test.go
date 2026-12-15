@@ -127,6 +127,11 @@ var policies = []policy{
 	{"stack", []string{"stack/local", "stack/box", "core/ports", "core/poll"}},
 	{"core/httpserver", []string{}},
 	{"core/image", []string{}},
+	// What an image is started with, read from its registry, for the
+	// sandbox service over a gateway with no runtime to ask: a package of
+	// its own, so that what reads a registry is linked by the servers
+	// that read one, and by no client.
+	{"core/image/registry", []string{}},
 	{"common/confine", []string{}},
 	{"common/runner/given", []string{"common/confine"}},
 	// Asking again until what is asked is done: one loop, for the
@@ -248,7 +253,7 @@ var policies = []policy{
 	// A sandbox is the isolation and knows nothing of what lives in one.
 	// A driver's tests, and the service's, are held to the conformance
 	// and run over the driver held in memory (drivertest).
-	{"sandbox/**", []string{"sdk/go/api/**", "sandbox/**", "core/image", "sandbox/testsupport/drivertest", "core/page", "core/refusal", "core/plain", "common/record/records", "core/poll"}},
+	{"sandbox/**", []string{"sdk/go/api/**", "sandbox/**", "core/image", "core/image/registry", "sandbox/testsupport/drivertest", "core/page", "core/refusal", "core/plain", "common/record/records", "core/poll"}},
 	{"sandbox/driver/openshell", []string{"sdk/go/api/**", "sandbox/**", "sandbox/testsupport/drivertest", "core/plain", "core/poll", "core/ports"}},
 	// A driver of the container runtime, for tests alone: what an image
 	// starts is asked through the image package, as the gateway's way
