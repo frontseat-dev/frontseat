@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -32,6 +33,9 @@ func TestMain(m *testing.M) {
 		c.Close()
 		fmt.Println("connected")
 		os.Exit(0)
+	}
+	if role := os.Getenv("FRONTSEAT_ACTION_GROUP"); role != "" && os.Getenv("FRONTSEAT_ACTION_TEST") == "" {
+		grouped(role, os.Getenv("FRONTSEAT_ACTION_GRANDCHILD"))
 	}
 	if os.Getenv("FRONTSEAT_ACTION_TEST") == "1" {
 		// What the test's harness tells the program of itself, and not
@@ -674,6 +678,95 @@ func TestNothingAnActionStartedOutlivesIt(t *testing.T) {
 			t.Errorf("what the action %s runs on after it: %s", name, stat)
 		}
 	}
+}
+
+// A process that fell to the confiner, its parent having ended, is
+// reaped as soon as it ends, while the action runs, as an init reaps
+// one: a command that waits until a process group is empty (kill of the
+// group, 0, until ESRCH) sees it empty. Left a zombie of the confiner's
+// until the action ended, it is a member still, and the command waits
+// for ever. The action's command starts a child that leads a group of
+// its own, which starts a grandchild in it and ends; the grandchild
+// ends once it has fallen to the confiner; and the command waits a
+// second for the group to be empty. The control is a grandchild that
+// runs on, which the command still sees, and which the confiner kills
+// once the command has ended.
+func TestAGroupWhoseProcessesHaveEndedIsEmptyWhileTheActionRuns(t *testing.T) {
+	root := actionRoot(t)
+	for grandchild, want := range map[string]string{"ends": "empty", "runs": "there"} {
+		env := []string{"FRONTSEAT_ACTION_GROUP=command", "FRONTSEAT_ACTION_GRANDCHILD=" + grandchild}
+		if got, err := runningWith(t, root, env, encoded(t, valid()), ".", self(t)); err != nil || got != want {
+			t.Errorf("a group whose grandchild %s, its leader ended, was %q, want %q: %v", grandchild, got, want, err)
+		}
+	}
+}
+
+// grouped is this test binary run as a process of
+// TestAGroupWhoseProcessesHaveEndedIsEmptyWhileTheActionRuns, by its
+// role: the action's command, its child that leads a group, or the
+// grandchild that runs on or ends once its parent has. The grandchild
+// says, on a pipe the command made, that it has fallen to the
+// confiner, and the pipe's end is read once it has ended: the second
+// the command waits is counted from then, however long each took to
+// start.
+func grouped(role, grandchild string) {
+	again := func(role string, group bool, pipe *os.File) *exec.Cmd {
+		run := exec.Command(os.Args[0])
+		run.Env = append(os.Environ(), "FRONTSEAT_ACTION_GROUP="+role)
+		run.SysProcAttr = &syscall.SysProcAttr{Setpgid: group}
+		run.ExtraFiles = []*os.File{pipe}
+		return run
+	}
+	failed := func(err error) {
+		fmt.Println(err)
+		os.Exit(1)
+	}
+	switch role {
+	case "command":
+		said, pipe, err := os.Pipe()
+		if err != nil {
+			failed(err)
+		}
+		child := again("child", true, pipe)
+		if err := child.Run(); err != nil {
+			failed(err)
+		}
+		pipe.Close()
+		if _, err := said.Read(make([]byte, 1)); err != nil {
+			failed(fmt.Errorf("the grandchild did not say it fell to the confiner: %w", err))
+		}
+		if grandchild == "ends" {
+			if _, err := io.Copy(io.Discard, said); err != nil {
+				failed(err)
+			}
+		}
+		group := child.Process.Pid
+		for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if err := syscall.Kill(-group, 0); errors.Is(err, syscall.ESRCH) {
+				fmt.Println("empty")
+				os.Exit(0)
+			}
+		}
+		fmt.Println("there")
+	case "child":
+		run := again("grandchild", false, os.NewFile(3, "pipe"))
+		run.Env = append(run.Env, "FRONTSEAT_ACTION_PARENT="+strconv.Itoa(os.Getpid()))
+		if err := run.Start(); err != nil {
+			failed(err)
+		}
+	case "grandchild":
+		// Fallen to the confiner once its parent has ended.
+		for strconv.Itoa(os.Getppid()) == os.Getenv("FRONTSEAT_ACTION_PARENT") {
+			time.Sleep(5 * time.Millisecond)
+		}
+		if _, err := os.NewFile(3, "pipe").Write([]byte{1}); err != nil {
+			failed(err)
+		}
+		if grandchild == "runs" {
+			time.Sleep(time.Minute)
+		}
+	}
+	os.Exit(0)
 }
 
 // The action ends as its command does: its exit status, or, as a shell

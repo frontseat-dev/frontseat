@@ -426,8 +426,9 @@ func start(t told) error {
 // its child, and ends with it: its exit status, or 128 and the number of
 // the signal that ended it, and 0 for an exit status its action says is a
 // run of no test (Action.NoTests, marked). It is a subreaper (PR_SET_CHILD_SUBREAPER): whatever the command
-// starts stays beneath it, whatever its parent does, and once the
-// command has ended every process it left is killed, until none is.
+// starts stays beneath it, whatever its parent does, is reaped as it
+// ends while the command runs (awaited), and once the command has ended
+// every process it left is killed, until none is.
 // A runner sandbox runs one action after another: nothing of one is
 // left running into the next.
 func supervise(a prepared) error {
@@ -467,15 +468,9 @@ func supervise(a prepared) error {
 			_ = syscall.Kill(child, sig.(syscall.Signal))
 		}
 	}()
-	var status syscall.WaitStatus
-	for {
-		_, err := syscall.Wait4(child, &status, 0, nil)
-		if err == nil {
-			break
-		}
-		if !errors.Is(err, syscall.EINTR) {
-			return err
-		}
+	status, err := awaited(child)
+	if err != nil {
+		return err
 	}
 	signal.Stop(asked)
 	reap()
@@ -489,6 +484,31 @@ func supervise(a prepared) error {
 	}
 	os.Exit(marked(a.root, a.noTests, status.ExitStatus()))
 	return nil
+}
+
+// awaited waits until the command has ended, and is its status. Every
+// other process that ends beneath this program meanwhile, one that fell
+// to it when its parent ended, is reaped as it ends, as an init reaps
+// one (Bazel's linux-sandbox-pid1.cc, WaitForChild): it is then gone,
+// and not a zombie of this program's that a command waiting until a
+// process or a group is gone (kill, 0, until ESRCH) waits on for ever.
+// The status is the command's alone, whichever ends first. Nothing else
+// of this program starts a process while the command runs, whose end
+// this would take from it.
+func awaited(command int) (syscall.WaitStatus, error) {
+	for {
+		var status syscall.WaitStatus
+		pid, err := syscall.Wait4(-1, &status, 0, nil)
+		if errors.Is(err, syscall.EINTR) {
+			continue
+		}
+		if err != nil {
+			return 0, err
+		}
+		if pid == command {
+			return status, nil
+		}
+	}
 }
 
 // marked says, at IdleMark beneath the root, that the command ended by the
