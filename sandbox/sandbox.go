@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/frontseat-dev/frontseat/core/image"
+	"github.com/frontseat-dev/frontseat/core/image/registry"
 	"github.com/frontseat-dev/frontseat/sandbox/driver"
 	"github.com/frontseat-dev/frontseat/sandbox/driver/openshell"
 )
@@ -43,8 +44,21 @@ type Gateway struct {
 	Identity string
 	// Runtime is the command line of the container runtime the gateway
 	// makes its sandboxes with (docker, podman), which is asked what an
-	// image is started with.
+	// image is started with. Empty, as over Kubernetes, where there is no
+	// runtime to ask, an image's configuration is read from its registry,
+	// through Mirrors.
 	Runtime string
+	// Mirrors are, by the registry an image is named by (docker.io),
+	// where its configuration is read in that registry's place, as a URL
+	// (https://mirror.example/dockerhub), where Runtime is not given.
+	Mirrors map[string]string
+	// Compute is the compute driver the gateway makes its sandboxes
+	// with, where it is not Runtime: kubernetes, which gives a host
+	// volume from Claim alone.
+	Compute string
+	// Claim is, over kubernetes, the node-local claim a sandbox is given
+	// its host volumes from (openshell.Claim).
+	Claim openshell.Claim
 	// Writable are the directories what runs in a sandbox may write,
 	// beside its temporary directory, and nowhere else.
 	Writable []string
@@ -53,8 +67,9 @@ type Gateway struct {
 	// keeps what it runs where it likes.
 	ReadAll bool
 	// HostVolumes is whether a sandbox may be given a directory of the
-	// gateway's host (a host volume), bound by Runtime: the gateway must
-	// then be let bind them (enable_bind_mounts).
+	// gateway's host (a host volume), bound by Runtime, or of Claim over
+	// kubernetes: the gateway must then be let bind them
+	// (enable_bind_mounts).
 	HostVolumes bool
 }
 
@@ -122,16 +137,34 @@ func made(d driver.Driver, options Options) (*Server, error) {
 // container runtime the gateway makes its sandboxes with what an image
 // is started with.
 func overGateway(gateway Gateway) (*openshell.Driver, error) {
-	config := openshell.Config{Address: gateway.Address, Identity: gateway.Identity, Writable: gateway.Writable, ReadAll: gateway.ReadAll}
+	config := openshell.Config{Address: gateway.Address, Identity: gateway.Identity, Writable: gateway.Writable, ReadAll: gateway.ReadAll, Claim: gateway.Claim}
 	if gateway.HostVolumes {
 		config.Compute = gateway.Runtime
+		if gateway.Compute != "" {
+			config.Compute = gateway.Compute
+		}
+	}
+	started := func(ctx context.Context, ref string) (openshell.Started, error) {
+		entrypoint, command, environment, err := image.Started(ctx, gateway.Runtime, ref)
+		return openshell.Started{Entrypoint: entrypoint, Command: command, Environment: environment}, err
+	}
+	if gateway.Runtime == "" {
+		read, err := registry.New(gateway.Mirrors)
+		if err != nil {
+			return nil, err
+		}
+		started = func(ctx context.Context, ref string) (openshell.Started, error) {
+			told, err := read.Started(ctx, ref)
+			return openshell.Started{Entrypoint: told.Entrypoint, Command: told.Command, Environment: told.Environment}, err
+		}
+	} else if len(gateway.Mirrors) > 0 {
+		return nil, errors.New("sandbox: mirrors are read where no runtime is asked what an image is started with, and this gateway is given both")
 	}
 	config.Image = func(ctx context.Context, ref string) (openshell.Started, error) {
 		if err := imageOf(ref); err != nil {
 			return openshell.Started{}, err
 		}
-		entrypoint, command, environment, err := image.Started(ctx, gateway.Runtime, ref)
-		return openshell.Started{Entrypoint: entrypoint, Command: command, Environment: environment}, err
+		return started(ctx, ref)
 	}
 	return openshell.New(config)
 }
