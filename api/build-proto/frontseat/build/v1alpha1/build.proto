@@ -498,7 +498,9 @@ message StreamBuildEventsRequest {
 
 // StreamBuildEventsResponse is the next events.
 message StreamBuildEventsResponse {
-  // Events are the next events, in order.
+  // Events are the next events, in order: at least one, and no more
+  // than keep the response under a bound the daemon sets, about a
+  // megabyte, unless the one event is larger.
   repeated BuildEvent events = 1;
 }
 
@@ -575,7 +577,7 @@ message BuildEvent {
   oneof event {
     // `stage_changed`: the build moved to another stage.
     StageChanged stage_changed = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
-    // Planned: the build knows its actions.
+    // Planned: the build knows its actions, or a part of them.
     Planned planned = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
     // `action_started`: an action began.
     ActionStarted action_started = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
@@ -595,13 +597,24 @@ message BuildEvent {
     Build.Stage stage = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
   }
 
-  // Planned lists every action the build will run or answer for, so
-  // that a reader knows from the start how many are still to end.
+  // Planned is a part of the build's plan: the actions it will run or
+  // answer for. A plan is said by one or more Planned events, one after
+  // another with no other event between them, each holding whole
+  // actions and kept under a bound the daemon sets, about a megabyte of
+  // encoded actions; an action larger than that is a part alone. Each
+  // part says how many actions the whole plan has, so that a reader
+  // knows from the first how many are still to end; a reader that needs
+  // the whole plan gathers parts until it holds that many actions. A
+  // plan of no action is one part.
   message Planned {
-    // Actions are the build's actions, in dependency order.
+    // Actions are this part's actions, in dependency order: an action
+    // comes after every action it needs, in this part or one before.
     repeated PlannedAction actions = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
-    // Roots are the labels the targets named.
+    // Roots are the labels the targets named. Only the first part says
+    // them.
     repeated string roots = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+    // Total is how many actions the whole plan has, in every part.
+    int32 total = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
   }
 
   // PlannedAction is one action of a build's plan.

@@ -119,11 +119,13 @@ func (s *buildService) StreamBuildEvents(ctx context.Context, req *buildv1.Strea
 	}
 	for {
 		events, ended, changed := r.since(next)
-		if len(events) > 0 {
-			if err := stream.Send(&buildv1.StreamBuildEventsResponse{Events: events}); err != nil {
+		for rest := events; len(rest) > 0; {
+			sent := rest[:bounded(rest)]
+			if err := stream.Send(&buildv1.StreamBuildEventsResponse{Events: sent}); err != nil {
 				return err
 			}
-			next += int64(len(events))
+			next += int64(len(sent))
+			rest = rest[len(sent):]
 		}
 		if ended && len(events) == 0 {
 			return nil
@@ -137,6 +139,25 @@ func (s *buildService) StreamBuildEvents(ctx context.Context, req *buildv1.Strea
 			return ctx.Err()
 		}
 	}
+}
+
+// eventsAtMost is about how many bytes of events one response of a
+// stream holds: a client reads a message of at most 4 MiB by Connect's
+// default, and a build that replays from its start has more than that.
+const eventsAtMost = 1 << 20
+
+// bounded is how many of the events, from the first, one response holds:
+// the first whatever its size, and those after it while they keep the
+// response under eventsAtMost.
+func bounded(events []*buildv1.BuildEvent) int {
+	size := 0
+	for i, e := range events {
+		size += inList(e)
+		if i > 0 && size > eventsAtMost {
+			return i
+		}
+	}
+	return len(events)
 }
 
 func (s *buildService) ListBuildActions(_ context.Context, req *buildv1.ListBuildActionsRequest) (*buildv1.ListBuildActionsResponse, error) {

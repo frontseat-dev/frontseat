@@ -135,7 +135,9 @@ func (b *Build) Cancel(ctx context.Context) (*buildv1.Build, error) {
 
 // Events are the build's events from a sequence number on, in order,
 // each as it happens, to the build's end; the last is the one that says
-// how it ended. Where the stream breaks, the error comes last.
+// how it ended. Where the stream breaks, the error comes last. A plan is
+// told by one or more Planned events in a row, each saying how many
+// actions the whole has (Total): its actions are those of every part.
 func (b *Build) Events(ctx context.Context, from int64) iter.Seq2[*buildv1.BuildEvent, error] {
 	return flattened(func() (stream[*buildv1.StreamBuildEventsResponse], error) {
 		api, err := b.w.builds(ctx)

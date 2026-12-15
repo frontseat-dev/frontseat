@@ -35,7 +35,7 @@ func printedBy(t *testing.T, stdout, stderr string, kept ...string) (*buildServi
 	last.GetFinished().GetBuild().LastSequence = 3
 	result := &buildv1.ActionResult{Label: "//a:b", Stdout: digestOf(stdout), Stderr: digestOf(stderr)}
 	crafted(t, dir, id, made,
-		&buildv1.BuildEvent{Sequence: 1, Event: &buildv1.BuildEvent_Planned_{Planned: &buildv1.BuildEvent_Planned{Actions: []*buildv1.BuildEvent_PlannedAction{{Label: "//a:b"}}}}},
+		&buildv1.BuildEvent{Sequence: 1, Event: &buildv1.BuildEvent_Planned_{Planned: &buildv1.BuildEvent_Planned{Total: 1, Actions: []*buildv1.BuildEvent_PlannedAction{{Label: "//a:b"}}}}},
 		&buildv1.BuildEvent{Sequence: 2, Event: &buildv1.BuildEvent_ActionFinished_{ActionFinished: &buildv1.BuildEvent_ActionFinished{Result: result}}},
 		last)
 	for _, content := range kept {

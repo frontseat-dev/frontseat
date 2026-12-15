@@ -263,3 +263,35 @@ func TestABuildSaysHowManyActionsWereBuilt(t *testing.T) {
 		t.Errorf("ended %q, want %q", got, want)
 	}
 }
+
+// A plan said in parts is said once, by how many actions the whole has;
+// a plan made again after the build started over is said again. The
+// control: a plan of one part.
+func TestAPlanSaidInPartsIsSaidOnceByItsTotal(t *testing.T) {
+	part := func(total int32, labels ...string) *buildv1.BuildEvent {
+		planned := &buildv1.BuildEvent_Planned{Total: total}
+		for _, label := range labels {
+			planned.Actions = append(planned.Actions, &buildv1.BuildEvent_PlannedAction{Label: label})
+		}
+		return &buildv1.BuildEvent{Event: &buildv1.BuildEvent_Planned_{Planned: planned}}
+	}
+	startedOver := &buildv1.BuildEvent{Event: &buildv1.BuildEvent_StartedOver_{StartedOver: &buildv1.BuildEvent_StartedOver{Label: "//a:b"}}}
+	for name, c := range map[string]struct {
+		events []*buildv1.BuildEvent
+		want   string
+	}{
+		"in parts":                  {[]*buildv1.BuildEvent{part(3, "//a:b"), part(3, "//a:c"), part(3, "//a:d")}, "3 actions\n"},
+		"the control: one part":     {[]*buildv1.BuildEvent{part(2, "//a:b", "//a:c")}, "2 actions\n"},
+		"in parts, and made again":  {[]*buildv1.BuildEvent{part(2, "//a:b"), part(2, "//a:c"), startedOver, part(2, "//a:b"), part(2, "//a:c")}, "2 actions\nstarting over"},
+		"started over within parts": {[]*buildv1.BuildEvent{part(2, "//a:b"), startedOver, part(2, "//a:b", "//a:c")}, "2 actions\nstarting over"},
+	} {
+		var out strings.Builder
+		printer := plain.Printer{Out: &out}
+		for _, e := range c.events {
+			printer.Event(e)
+		}
+		if got := out.String(); !strings.HasPrefix(got, c.want) || strings.Count(got, "actions\n") != 1+strings.Count(got, "starting over") {
+			t.Errorf("%s: printed %q", name, got)
+		}
+	}
+}
