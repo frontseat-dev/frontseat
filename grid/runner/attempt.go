@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"io/fs"
 	"log"
 	"net"
 	"os"
@@ -89,8 +90,11 @@ func (r *runner) run(ctx context.Context, request []byte) ([]byte, error) {
 		}()
 	}()
 	// Build and validate every mount before creating the first sandbox.
-	specs, err := a.specs()
+	specs, err := a.specs(ctx)
 	if err != nil {
+		if code := status.Code(err); code != codes.Unknown {
+			return nil, err
+		}
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 	for i, spec := range specs {
@@ -291,15 +295,23 @@ func (a *attempt) bbVolume() *sandboxv1.Volume {
 	return &sandboxv1.Volume{Name: "bb", Kind: sandboxv1.Volume_KIND_HOST, Source: a.r.bb, Path: "/bb", ReadOnly: true}
 }
 
+// directory makes a directory of the attempt's for its sandboxes, any
+// user's to write, and over Kubernetes the sandbox user's own.
 func (a *attempt) directory(name string) error {
 	p := filepath.Join(a.mine, filepath.FromSlash(name))
 	if err := os.MkdirAll(p, 0755); err != nil {
 		return err
 	}
-	return os.Chmod(p, 0777)
+	if err := os.Chmod(p, 0777); err != nil {
+		return err
+	}
+	if a.r.claimed {
+		return a.r.handTo(p)
+	}
+	return nil
 }
 
-func (a *attempt) specs() ([]*sandboxv1.SandboxSpec, error) {
+func (a *attempt) specs(ctx context.Context) ([]*sandboxv1.SandboxSpec, error) {
 	root, err := os.OpenRoot(filepath.Join(a.r.worker, "build"))
 	if err != nil {
 		return nil, err
@@ -335,21 +347,6 @@ func (a *attempt) specs() ([]*sandboxv1.SandboxSpec, error) {
 		// As the user it says it runs as, writing what it says it writes.
 		spec := &sandboxv1.SandboxSpec{Image: s.Service.Image, Wrapper: append(routes, "--"), Arguments: s.Service.Arguments, Environment: s.Service.Environment, Egress: &sandboxv1.Egress{Mode: sandboxv1.Egress_MODE_BLOCK},
 			UserId: userID(s.GetService().GetUser()), Writable: s.GetService().GetWritable()}
-		if a.r.claimed {
-			// Over Kubernetes a sandbox's workload runs as the sandbox's
-			// own user (10001), every capability dropped, and that it
-			// becomes another is not proven: a service is asked for as
-			// no user, and runs as that one, whatever its image or it
-			// says. What it writes is a directory of the claim each,
-			// which any user writes, where its image's would be root's
-			// or its own user's.
-			written, err := a.writable(s.Name, spec.Writable)
-			if err != nil {
-				return nil, err
-			}
-			volumes = append(volumes, written...)
-			spec.UserId, spec.Writable = 0, nil
-		}
 		if s.Program != nil {
 			spec.Image = a.r.image
 			spec.Arguments = programArguments(s.Program)
@@ -359,8 +356,20 @@ func (a *attempt) specs() ([]*sandboxv1.SandboxSpec, error) {
 			}
 			volumes = append(volumes, program...)
 		}
+		if a.r.claimed {
+			written, err := a.claimed(ctx, s, spec)
+			if err != nil {
+				return nil, err
+			}
+			volumes = append(volumes, written...)
+		}
 		spec.Volumes = volumes
 		specs = append(specs, spec)
+	}
+	if a.r.claimed {
+		if err := a.handOver(root); err != nil {
+			return nil, err
+		}
 	}
 	// The test's: Frontseat's runner, through the test's routes, over the
 	// action's directory of the worker's build directory alone, which runs
@@ -379,21 +388,57 @@ func (a *attempt) specs() ([]*sandboxv1.SandboxSpec, error) {
 	return specs, nil
 }
 
-// writable are the directories of the claim a service writes in its
-// image's place, over Kubernetes: one of this attempt's for each it
-// names, empty and written by any user, as kubelet makes a sub_path the
-// claim does not hold yet (0777, measured drwxrwsrwx). What the image
-// holds there is not seen.
-func (a *attempt) writable(service string, paths []string) ([]*sandboxv1.Volume, error) {
+// claimed is what a service is given over Kubernetes, where its
+// sandbox's workload runs as the sandbox's own user, every capability
+// dropped, and that OpenShell makes it another is not proven: it is
+// asked for as no user, and runs as the sandbox's whatever it says,
+// which is logged; and each directory it says it writes is one of the
+// claim's, the sandbox user's, mounted at that path in its image's
+// place. One its image holds anything beneath is refused by name, since
+// a directory of the claim starts empty and the service would not find
+// what it ships there, as it does over a runtime.
+func (a *attempt) claimed(ctx context.Context, s *runnerv1.RunnerService, spec *sandboxv1.SandboxSpec) ([]*sandboxv1.Volume, error) {
+	if user := s.GetService().GetUser(); user != "" {
+		log.Printf("frontseat-runner: service %s says it runs as user %s; over Kubernetes it runs as the sandbox's user, %d", s.GetName(), user, a.r.sandboxUser)
+	}
+	written := spec.Writable
+	spec.UserId, spec.Writable = 0, nil
+	if len(written) == 0 {
+		return nil, nil
+	}
+	holding, err := a.r.images.Holding(ctx, spec.Image, written)
+	if err != nil {
+		return nil, status.Errorf(codes.Unavailable, "service %s: what its image holds where it writes: %v", s.GetName(), err)
+	}
+	if holding >= 0 {
+		return nil, status.Errorf(codes.FailedPrecondition, "service %s: entry %d of what it writes (writable) holds content in its image; over Kubernetes a directory it writes starts empty, and is not given in place of one its image fills", s.GetName(), holding)
+	}
 	var volumes []*sandboxv1.Volume
-	for i, at := range paths {
-		dir := path.Join("writable", service, strconv.Itoa(i))
+	for i, at := range written {
+		dir := path.Join("writable", s.GetName(), strconv.Itoa(i))
 		if err := a.directory(dir); err != nil {
 			return nil, err
 		}
 		volumes = append(volumes, a.ownVolume(fmt.Sprintf("writable-%d", i), dir, at, false))
 	}
 	return volumes, nil
+}
+
+// handOver makes the action's directory of the build directory the
+// sandbox user's to write, over Kubernetes, as the worker's mount is any
+// user's to write on the local stack, where it keeps no mode: each
+// directory of it, reached through no link, and no file, which the
+// worker may have linked from what it keeps for every action.
+func (a *attempt) handOver(root *os.Root) error {
+	return fs.WalkDir(root.FS(), a.paths.directory, func(at string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !entry.IsDir() {
+			return nil
+		}
+		return a.r.handTo(filepath.Join(a.r.worker, "build", filepath.FromSlash(at)))
+	})
 }
 
 // programRoot is where a program's sandbox holds its prepared root.
