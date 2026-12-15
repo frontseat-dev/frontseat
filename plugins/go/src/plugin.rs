@@ -376,19 +376,17 @@ impl Plugin for GoPlugin {
         }
         // What it is built of, whole, for the platform what is built of
         // each of its packages apart is built for (`crate::graph`).
-        // What its evaluations are given of the fetches: in a workspace,
-        // every go.mod and the archives its own go.sum locks; built alone,
-        // what its go.sum locks.
-        let fetched: Vec<String> = match &built_in {
-            Some(_) => {
-                crate::work::evaluated_with(&locked, &crate::manifest::locked(repo, root, &module)?)
-            }
-            None => locked
-                .entries
-                .iter()
-                .flat_map(crate::actions::fetches_of)
-                .collect(),
-        };
+        // What its evaluations are given of the fetches: every go.mod and
+        // archive locked, in a workspace by its go.work.sum and each go.sum
+        // of it, any of which the go command takes a module by. The
+        // packages they list are what its actions are narrowed by
+        // (`crate::work::narrowed`): what an evaluation is not given, an
+        // action is not either.
+        let fetched: Vec<String> = locked
+            .entries
+            .iter()
+            .flat_map(crate::actions::fetches_of)
+            .collect();
         // And for each other platform it ships for, and the worker's,
         // which its programs are built apart for (`crate::link`).
         // Those are built apart only where its repository has a
