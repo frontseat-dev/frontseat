@@ -824,32 +824,165 @@ func (g *Grid) rootAt(ctx context.Context, action exec.Action, depth int) (diges
 		blobs = append(blobs, more...)
 		held[at] = exec.Held{Digest: exec.Digest{Hash: prepared.Hash, Size: prepared.Size}, Directory: true}
 	}
-	// The directories of the inputs, by digest: what is held is placed
-	// among them, and each directory on the way to it is made again.
-	made := &directories{label: action.Label, byDigest: map[digest.Digest]*repb.Directory{}}
+	return placed(action.Label, root, blobs, held)
+}
+
+// placed is the root of an action whose inputs are blobs, with root at
+// their top, once what the grid holds is placed among them, and the
+// blobs that root is sent with: those of the inputs and each directory
+// made to hold something.
+//
+// Every directory on the way to something held is made once, whatever
+// number of things is placed beneath it: each is changed where it is,
+// and only once everything is placed is it said by its digest, from the
+// deepest up. What is placed, where it is refused and the root it makes
+// are what placing each thing on its own, in the order of its path, made
+// (placed_internal_test.go), but where that relied on a directory it
+// made on the way and then made again: something held beneath a
+// directory held whole whose digest is one of those is refused, as it is
+// beneath any directory held whole that is no input's; and a name that
+// is not UTF-8, which no path an action is told over the wire holds, is
+// refused once every other is placed rather than at once.
+func placed(label string, root digest.Digest, blobs []*uploadinfo.Entry, held map[string]exec.Held) (digest.Digest, []*uploadinfo.Entry, error) {
+	made := &placing{label: label, inputs: make(map[digest.Digest]*uploadinfo.Entry, len(blobs))}
 	for _, blob := range blobs {
-		if !blob.IsBlob() {
-			continue
-		}
-		directory := &repb.Directory{}
-		if proto.Unmarshal(blob.Contents, directory) == nil {
-			made.byDigest[blob.Digest] = directory
+		if blob.IsBlob() {
+			made.inputs[blob.Digest] = blob
 		}
 	}
-	top := made.byDigest[root]
+	top := made.input(root)
 	if top == nil {
 		top = &repb.Directory{}
 	}
+	if len(held) == 0 {
+		entry, err := uploadinfo.EntryFromProto(top)
+		if err != nil {
+			return digest.Digest{}, nil, err
+		}
+		return entry.Digest, append(blobs, entry), nil
+	}
+	changed := changedOf(top)
 	for _, at := range keys(held) {
-		if top, err = made.place(top, at, strings.Split(path.Clean(at), "/"), held[at]); err != nil {
+		if err := made.place(changed, at, held[at]); err != nil {
 			return digest.Digest{}, nil, err
 		}
 	}
-	entry, err := uploadinfo.EntryFromProto(top)
+	var entries []*uploadinfo.Entry
+	said, err := changed.said(&entries)
 	if err != nil {
 		return digest.Digest{}, nil, err
 	}
-	return entry.Digest, append(append(blobs, made.entries...), entry), nil
+	return said, append(blobs, entries...), nil
+}
+
+// placing is an action's root while what the grid holds is placed in it:
+// the directories of its inputs, each read when something is placed in
+// it.
+type placing struct {
+	label  string
+	inputs map[digest.Digest]*uploadinfo.Entry
+}
+
+// input is a copy of the directory of the inputs that has a digest, or
+// nil where none has.
+func (p *placing) input(at digest.Digest) *repb.Directory {
+	blob := p.inputs[at]
+	if blob == nil {
+		return nil
+	}
+	directory := &repb.Directory{}
+	if proto.Unmarshal(blob.Contents, directory) != nil {
+		return nil
+	}
+	return directory
+}
+
+// changed is a directory of the root that something is placed in or
+// beneath: what it holds, its names, and the directories beneath it that
+// something is placed in too.
+type changed struct {
+	directory   *repb.Directory
+	files       map[string]bool
+	directories map[string]int
+	below       map[string]*changed
+}
+
+func changedOf(directory *repb.Directory) *changed {
+	c := &changed{directory: directory, files: make(map[string]bool, len(directory.Files)), directories: make(map[string]int, len(directory.Directories))}
+	for _, file := range directory.Files {
+		c.files[file.Name] = true
+	}
+	for i, below := range directory.Directories {
+		c.directories[below.Name] = i
+	}
+	return c
+}
+
+// place puts what is held at a path beneath top. The directories on the
+// way are those there are, or new ones where there are none.
+func (p *placing) place(top *changed, at string, held exec.Held) error {
+	segments := strings.Split(path.Clean(at), "/")
+	here := top
+	for _, name := range segments[:len(segments)-1] {
+		if here.files[name] {
+			return fmt.Errorf("reapi: %s: what is held at %s sits where an input does", p.label, at)
+		}
+		next := here.below[name]
+		if next == nil {
+			directory := &repb.Directory{}
+			if i, there := here.directories[name]; there {
+				was, err := digest.NewFromProto(here.directory.Directories[i].Digest)
+				if err != nil {
+					return err
+				}
+				if directory = p.input(was); directory == nil {
+					return fmt.Errorf("reapi: %s: what is held at %s sits inside something else that is held", p.label, at)
+				}
+			} else {
+				here.directories[name] = len(here.directory.Directories)
+				here.directory.Directories = append(here.directory.Directories, &repb.DirectoryNode{Name: name})
+			}
+			next = changedOf(directory)
+			if here.below == nil {
+				here.below = map[string]*changed{}
+			}
+			here.below[name] = next
+		}
+		here = next
+	}
+	name := segments[len(segments)-1]
+	if _, there := here.directories[name]; there || here.files[name] {
+		return fmt.Errorf("reapi: %s: what is held at %s sits where an input does", p.label, at)
+	}
+	dg := &repb.Digest{Hash: held.Digest.Hash, SizeBytes: held.Digest.Size}
+	if held.Directory {
+		here.directories[name] = len(here.directory.Directories)
+		here.directory.Directories = append(here.directory.Directories, &repb.DirectoryNode{Name: name, Digest: dg})
+	} else {
+		here.files[name] = true
+		here.directory.Files = append(here.directory.Files, &repb.FileNode{Name: name, Digest: dg, IsExecutable: held.Executable})
+	}
+	return nil
+}
+
+// said is the digest of a directory something was placed in, once each
+// beneath it is said by its own, and adds the blob of each to entries.
+func (c *changed) said(entries *[]*uploadinfo.Entry) (digest.Digest, error) {
+	for _, name := range keys(c.below) {
+		below, err := c.below[name].said(entries)
+		if err != nil {
+			return digest.Digest{}, err
+		}
+		c.directory.Directories[c.directories[name]] = &repb.DirectoryNode{Name: name, Digest: below.ToProto()}
+	}
+	sort.Slice(c.directory.Directories, func(i, j int) bool { return c.directory.Directories[i].Name < c.directory.Directories[j].Name })
+	sort.Slice(c.directory.Files, func(i, j int) bool { return c.directory.Files[i].Name < c.directory.Files[j].Name })
+	entry, err := uploadinfo.EntryFromProto(c.directory)
+	if err != nil {
+		return digest.Digest{}, err
+	}
+	*entries = append(*entries, entry)
+	return entry.Digest, nil
 }
 
 // ungiven is the refusal a build gives where the grid has no worker for
@@ -975,69 +1108,6 @@ func said(err error) error {
 		return carried.Err
 	}
 	return err
-}
-
-// directories are the directories of an action's root while what the
-// grid holds is placed in it.
-type directories struct {
-	label    string
-	byDigest map[digest.Digest]*repb.Directory
-	// entries are the directories made on the way.
-	entries []*uploadinfo.Entry
-}
-
-// place returns a directory with something the grid holds at a path
-// beneath it. The directories on the way are those there are, made again
-// to hold it, or new ones where there are none.
-func (d *directories) place(in *repb.Directory, at string, segments []string, held exec.Held) (*repb.Directory, error) {
-	out := proto.Clone(in).(*repb.Directory)
-	name := segments[0]
-	for _, file := range out.Files {
-		if file.Name == name {
-			return nil, fmt.Errorf("reapi: %s: what is held at %s sits where an input does", d.label, at)
-		}
-	}
-	child := -1
-	for i, directory := range out.Directories {
-		if directory.Name == name {
-			child = i
-		}
-	}
-	dg := &repb.Digest{Hash: held.Digest.Hash, SizeBytes: held.Digest.Size}
-	switch {
-	case len(segments) > 1:
-		below := &repb.Directory{}
-		if child >= 0 {
-			there, err := digest.NewFromProto(out.Directories[child].Digest)
-			if err != nil {
-				return nil, err
-			}
-			if below = d.byDigest[there]; below == nil {
-				return nil, fmt.Errorf("reapi: %s: what is held at %s sits inside something else that is held", d.label, at)
-			}
-			out.Directories = append(out.Directories[:child], out.Directories[child+1:]...)
-		}
-		placed, err := d.place(below, at, segments[1:], held)
-		if err != nil {
-			return nil, err
-		}
-		entry, err := uploadinfo.EntryFromProto(placed)
-		if err != nil {
-			return nil, err
-		}
-		d.entries = append(d.entries, entry)
-		d.byDigest[entry.Digest] = placed
-		out.Directories = append(out.Directories, &repb.DirectoryNode{Name: name, Digest: entry.Digest.ToProto()})
-	case child >= 0:
-		return nil, fmt.Errorf("reapi: %s: what is held at %s sits where an input does", d.label, at)
-	case held.Directory:
-		out.Directories = append(out.Directories, &repb.DirectoryNode{Name: name, Digest: dg})
-	default:
-		out.Files = append(out.Files, &repb.FileNode{Name: name, Digest: dg, IsExecutable: held.Executable})
-	}
-	sort.Slice(out.Directories, func(i, j int) bool { return out.Directories[i].Name < out.Directories[j].Name })
-	sort.Slice(out.Files, func(i, j int) bool { return out.Files[i].Name < out.Files[j].Name })
-	return out, nil
 }
 
 // Materialize implements exec.Materializing: the directory is written
