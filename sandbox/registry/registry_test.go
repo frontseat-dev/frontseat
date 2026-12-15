@@ -3,11 +3,16 @@ package registry
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -90,22 +95,151 @@ func TestAnImageIsReadFromTheMirrorOfItsRegistryAlone(t *testing.T) {
 	}
 }
 
-// A mirror given over https is never asked in the clear, though the
-// registry's client falls back to it for a host of a private network:
-// the control is the same mirror given over http, which is read.
-func TestAMirrorGivenOverHTTPSIsNeverAskedInTheClear(t *testing.T) {
-	mirror := testregistry.Serve(t)
-	digest := testregistry.Push(t, mirror.Host()+"/library/postgres", configured(t, "postgres", runtime.GOARCH, 0))
-	asked := len(mirror.Asked())
-	_, err := reader(t, map[string]string{"docker.io": "https://" + mirror.Host()}).Started(context.Background(), "docker.io/library/postgres@"+digest)
-	if err == nil {
-		t.Fatal("a mirror given over https was read in the clear")
+// A mirror is asked over the scheme it is given: over https at a host
+// the registry's client takes to be asked in the clear (localhost, an
+// address of a private network), and never in the clear where it was
+// given over https and its server speaks no TLS, though the client falls
+// back to http then. The control is a mirror given over http, which
+// stays in the clear: a server that speaks no TLS answers it.
+func TestAMirrorIsAskedOverTheSchemeItIsGiven(t *testing.T) {
+	handler := served.New(served.Logger(log.New(io.Discard, "", 0)))
+	plain := testregistry.ServeWith(t, handler)
+	secure := httptest.NewTLSServer(handler)
+	t.Cleanup(secure.Close)
+	digest := testregistry.Push(t, plain.Host()+"/library/postgres", configured(t, "postgres", runtime.GOARCH, 0))
+	_, port, err := net.SplitHostPort(strings.TrimPrefix(secure.URL, "https://"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if now := len(mirror.Asked()); now != asked {
+	r := reader(t, map[string]string{"docker.io": "https://localhost:" + port})
+	trusting := secure.Client().Transport.(*http.Transport).Clone()
+	// The test server's certificate names 127.0.0.1, which localhost is.
+	trusting.TLSClientConfig.ServerName = "127.0.0.1"
+	r.base = trusting
+	if got, err := r.Started(context.Background(), "docker.io/library/postgres@"+digest); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("a mirror given over https at localhost: %+v %v", got, err)
+	}
+	// Given over https where its server speaks no TLS, it is never asked
+	// in the clear, though the registry's client falls back to it.
+	asked := len(plain.Asked())
+	if _, err := reader(t, map[string]string{"docker.io": "https://" + plain.Host()}).Started(context.Background(), "docker.io/library/postgres@"+digest); err == nil {
+		t.Error("a mirror given over https was read in the clear")
+	}
+	if now := len(plain.Asked()); now != asked {
 		t.Errorf("a mirror given over https was asked %d times in the clear", now-asked)
 	}
-	if _, err := reader(t, map[string]string{"docker.io": mirror.URL}).Started(context.Background(), "docker.io/library/postgres@"+digest); err != nil {
-		t.Errorf("the control, the mirror given over http: %v", err)
+	if _, err := reader(t, map[string]string{"docker.io": plain.URL}).Started(context.Background(), "docker.io/library/postgres@"+digest); err != nil {
+		t.Errorf("the control, a mirror given over http: %v", err)
+	}
+}
+
+// foreign is a listener of another host than the mirror's, and how many
+// connections reached it.
+func foreign(t *testing.T) (string, *atomic.Int32) {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { listener.Close() })
+	var reached atomic.Int32
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			reached.Add(1)
+			conn.Close()
+		}
+	}()
+	// Named localhost: the registry's client refuses a foreign layer's
+	// and a realm's address of 127.0.0.1 itself, and not this name.
+	return "localhost:" + strconv.Itoa(listener.Addr().(*net.TCPAddr).Port), &reached
+}
+
+// No request reaches another host than the mirror's, whatever names it:
+// a layer's urls in a manifest, where the mirror does not hold the layer;
+// a redirect of the mirror's; or the realm of a token it asks for. The
+// control is the mirror itself, read.
+func TestNothingButTheMirrorIsAsked(t *testing.T) {
+	handler := served.New(served.Logger(log.New(io.Discard, "", 0)))
+	img := testregistry.Layered(t, []testregistry.Entry{{Name: "data/file"}})
+	layers, err := img.Layers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	layer, err := layers[0].Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, mirrored := range map[string]func(elsewhere string) (v1.Image, http.Handler){
+		"a layer's urls": func(elsewhere string) (v1.Image, http.Handler) {
+			listed, err := mutate.Append(empty.Image, mutate.Addendum{Layer: layers[0], URLs: []string{"https://" + elsewhere + "/layer"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return listed, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/blobs/"+layer.String()) {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				handler.ServeHTTP(w, r)
+			})
+		},
+		"a redirect": func(elsewhere string) (v1.Image, http.Handler) {
+			return img, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.Contains(r.URL.Path, "/blobs/") {
+					http.Redirect(w, r, "http://"+elsewhere+r.URL.Path, http.StatusTemporaryRedirect)
+					return
+				}
+				handler.ServeHTTP(w, r)
+			})
+		},
+		"a token's realm": func(elsewhere string) (v1.Image, http.Handler) {
+			return img, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("Authorization") == "" {
+					w.Header().Set("WWW-Authenticate", `Bearer realm="http://`+elsewhere+`/token",service="mirror"`)
+					w.WriteHeader(http.StatusUnauthorized)
+					return
+				}
+				handler.ServeHTTP(w, r)
+			})
+		},
+	} {
+		elsewhere, reached := foreign(t)
+		image, mirror := mirrored(elsewhere)
+		pushed := testregistry.ServeWith(t, handler)
+		digest := testregistry.Push(t, pushed.Host()+"/library/postgres", image)
+		asked := testregistry.ServeWith(t, mirror)
+		_, err := reader(t, map[string]string{"docker.io": asked.URL}).Holding(context.Background(), "docker.io/library/postgres@"+digest, []string{"/data"})
+		if err == nil {
+			t.Errorf("%s: read", name)
+		}
+		if n := reached.Load(); n != 0 {
+			t.Errorf("%s: %d connections reached another host than the mirror's", name, n)
+		}
+	}
+	mirror := testregistry.ServeWith(t, handler)
+	digest := testregistry.Push(t, mirror.Host()+"/library/postgres", img)
+	if at, err := reader(t, map[string]string{"docker.io": mirror.URL}).Holding(context.Background(), "docker.io/library/postgres@"+digest, []string{"/data"}); err != nil || at != 0 {
+		t.Errorf("the control, the mirror itself: %d %v", at, err)
+	}
+}
+
+// A blob is named by a registry's path whose last but one segment is
+// blobs, and by no other that holds the word.
+func TestABlobIsNamedByItsPathsSegments(t *testing.T) {
+	for at, want := range map[string]bool{
+		"/v2/library/postgres/blobs/sha256:00":    true,
+		"/v2/blobs/manifests/sha256:00":           false,
+		"/v2/library/blobs-cache/manifests/17":    false,
+		"/v2/library/postgres/manifests/blobs":    false,
+		"/v2/team/blobs/postgres/blobs/sha256:00": true,
+	} {
+		if blob(at) != want {
+			t.Errorf("%s is a blob: %v, want %v", at, !want, want)
+		}
 	}
 }
 
@@ -314,5 +448,142 @@ func TestWhatAnImageHoldsBeneathADirectoryIsWhatAContainerSees(t *testing.T) {
 		if strings.Contains(p, "/blobs/") {
 			t.Errorf("what was found was read again: %s", p)
 		}
+	}
+}
+
+// Whiteouts of a lower layer's entries are laid in time proportional to
+// what they remove, and in the time given (the shape of a probe that
+// took 15 seconds: 40000 files, then a layer that whites each out). The
+// control is the same files with no layer over them, which are there.
+func TestManyWhiteoutsAreLaidInTheTimeGiven(t *testing.T) {
+	mirror := testregistry.Serve(t)
+	var files, whiteouts []testregistry.Entry
+	for i := range 40000 {
+		files = append(files, testregistry.Entry{Name: fmt.Sprintf("d/f%d", i)})
+		whiteouts = append(whiteouts, testregistry.Entry{Name: fmt.Sprintf("d/.wh.f%d", i)})
+	}
+	gone := testregistry.Push(t, mirror.Host()+"/library/gone", testregistry.Layered(t, files, whiteouts))
+	there := testregistry.Push(t, mirror.Host()+"/library/there", testregistry.Layered(t, files))
+	r := reader(t, map[string]string{"docker.io": mirror.URL})
+	r.within = 5 * time.Second
+	began := time.Now()
+	if at, err := r.Holding(context.Background(), "docker.io/library/gone@"+gone, []string{"/d"}); err != nil || at != -1 {
+		t.Errorf("40000 files whited out: %d %v, want none held", at, err)
+	}
+	if took := time.Since(began); took > 3*time.Second {
+		t.Errorf("40000 whiteouts were laid in %s", took)
+	}
+	if at, err := r.Holding(context.Background(), "docker.io/library/there@"+there, []string{"/d"}); err != nil || at != 0 {
+		t.Errorf("the control, the files left there: %d %v", at, err)
+	}
+}
+
+// An image whose layers hold more entries than are read is refused, as
+// what asking again would not mend; the control is one that holds as
+// many as are read.
+func TestLayersOfMoreEntriesThanAreReadAreRefused(t *testing.T) {
+	mirror := testregistry.Serve(t)
+	var files []testregistry.Entry
+	for i := range 200 {
+		files = append(files, testregistry.Entry{Name: fmt.Sprintf("d/f%d", i)})
+	}
+	digest := testregistry.Push(t, mirror.Host()+"/library/many", testregistry.Layered(t, files))
+	r := reader(t, map[string]string{"docker.io": mirror.URL})
+	r.entries = 100
+	if _, err := r.Holding(context.Background(), "docker.io/library/many@"+digest, []string{"/d"}); !errors.Is(err, ErrRefused) {
+		t.Errorf("200 entries where 100 are read: %v, want it refused", err)
+	}
+	r.entries = 200
+	if _, err := r.Holding(context.Background(), "docker.io/library/many@"+digest, []string{"/d"}); err != nil {
+		t.Errorf("the control, 200 entries where 200 are read: %v", err)
+	}
+}
+
+// A layer is read whole, so that its digest is checked: a mirror that
+// answers other bytes for it is not believed. The control is the mirror
+// answering its bytes.
+func TestALayerOfOtherBytesThanItsDigestIsRefused(t *testing.T) {
+	handler := served.New(served.Logger(log.New(io.Discard, "", 0)))
+	img := testregistry.Layered(t, []testregistry.Entry{{Name: "data/file"}})
+	other := testregistry.Layered(t, []testregistry.Entry{{Name: "elsewhere/file"}})
+	layers, err := img.Layers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest, err := layers[0].Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	others, err := other.Layers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lying atomic.Bool
+	mirror := testregistry.ServeWith(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if lying.Load() && strings.HasSuffix(r.URL.Path, "/blobs/"+digest.String()) && r.Method == http.MethodGet {
+			stored, err := others[0].Compressed()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer stored.Close()
+			io.Copy(w, stored)
+			return
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	at := testregistry.Push(t, mirror.Host()+"/library/postgres", img)
+	lying.Store(true)
+	if _, err := reader(t, map[string]string{"docker.io": mirror.URL}).Holding(context.Background(), "docker.io/library/postgres@"+at, []string{"/data"}); err == nil {
+		t.Error("a layer of other bytes than its digest was believed")
+	}
+	lying.Store(false)
+	if held, err := reader(t, map[string]string{"docker.io": mirror.URL}).Holding(context.Background(), "docker.io/library/postgres@"+at, []string{"/data"}); err != nil || held != 0 {
+		t.Errorf("the control, the layer's own bytes: %d %v", held, err)
+	}
+}
+
+// What a later layer writes through a link of a lower one is where the
+// link leads: var/run/x, var/run leading to ../run, is /run/x, and so
+// seen at either. The control is the same write where var/run is a
+// directory, which /run does not hold.
+func TestAWriteThroughALinkOfALowerLayerIsWhereTheLinkLeads(t *testing.T) {
+	mirror := testregistry.Serve(t)
+	linked := testregistry.Push(t, mirror.Host()+"/library/linked", testregistry.Layered(t,
+		[]testregistry.Entry{{Name: "run/", Directory: true}, {Name: "var/run", Link: "../run"}},
+		[]testregistry.Entry{{Name: "var/run/x"}}))
+	plain := testregistry.Push(t, mirror.Host()+"/library/plain", testregistry.Layered(t,
+		[]testregistry.Entry{{Name: "run/", Directory: true}, {Name: "var/run/", Directory: true}},
+		[]testregistry.Entry{{Name: "var/run/x"}}))
+	r := reader(t, map[string]string{"docker.io": mirror.URL})
+	if at, err := r.Holding(context.Background(), "docker.io/library/linked@"+linked, []string{"/run", "/var/run"}); err != nil || at != 0 {
+		t.Errorf("a write through a link: %d %v, want /run to hold it", at, err)
+	}
+	if at, err := r.Holding(context.Background(), "docker.io/library/plain@"+plain, []string{"/run"}); err != nil || at != -1 {
+		t.Errorf("the control, var/run a directory: %d %v, want /run empty", at, err)
+	}
+}
+
+// What Holding found is kept for so many images, the one asked after
+// longest ago forgotten first.
+func TestWhatWasFoundIsKeptForTheImagesLastAskedAfter(t *testing.T) {
+	r := reader(t, nil)
+	for i := range remembered + 1 {
+		r.remember(fmt.Sprint(i), map[string]bool{"/d": true})
+		if i == 1 {
+			// The first is asked after again, and kept.
+			if _, ok := r.known("0", []string{"/d"}); !ok {
+				t.Fatal("what was just found is not known")
+			}
+		}
+	}
+	if _, ok := r.known("1", []string{"/d"}); ok {
+		t.Error("the image asked after longest ago is still kept")
+	}
+	if _, ok := r.known("0", []string{"/d"}); !ok {
+		t.Error("an image asked after again was forgotten")
+	}
+	if len(r.held) != remembered {
+		t.Errorf("%d images are kept, want %d", len(r.held), remembered)
 	}
 }
