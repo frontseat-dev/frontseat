@@ -97,16 +97,11 @@ func runRoutes(args []string) error {
 		if lnet == dnet {
 			return errors.New("a service route connects TCP to a Unix socket")
 		}
-		listener, err := net.Listen(lnet, at)
+		listener, err := listen(lnet, at)
 		if err != nil {
 			return err
 		}
 		listeners = append(listeners, listener)
-		if lnet == "unix" {
-			if err := os.Chmod(at, 0666); err != nil {
-				return err
-			}
-		}
 		workers.Go(func() {
 			for {
 				conn, err := listener.Accept()
@@ -149,6 +144,27 @@ func runRoutes(args []string) error {
 		}
 	}
 	return runBeside(ctx, command, errorsOut)
+}
+
+// listen listens where a route is told to. A Unix socket is one any user
+// may connect to (0666): what reaches it is the sandbox of another user,
+// a service's or the test's, which may run as a user of its own; over
+// Kubernetes each pod of a node-local claim runs as another user (10001
+// or the service's), and the socket is shared through the claim. Who
+// reaches it at all is held by the directory it is in, which is bound
+// into the sandboxes granted the route alone.
+func listen(network, at string) (net.Listener, error) {
+	listener, err := net.Listen(network, at)
+	if err != nil {
+		return nil, err
+	}
+	if network == "unix" {
+		if err := os.Chmod(at, 0o666); err != nil {
+			listener.Close()
+			return nil, err
+		}
+	}
+	return listener, nil
 }
 
 // runBeside runs what the sandbox runs beside its routes, as this
