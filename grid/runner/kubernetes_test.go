@@ -1,12 +1,7 @@
 package runner
 
 import (
-	"archive/tar"
-	"bytes"
 	"context"
-	"io"
-	"log"
-	"net/http/httptest"
 	"os"
 	"path"
 	"path/filepath"
@@ -15,12 +10,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/google/go-containerregistry/pkg/name"
-	served "github.com/google/go-containerregistry/pkg/registry"
-	"github.com/google/go-containerregistry/pkg/v1/empty"
-	"github.com/google/go-containerregistry/pkg/v1/mutate"
-	"github.com/google/go-containerregistry/pkg/v1/remote"
-	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -29,6 +18,7 @@ import (
 	"github.com/frontseat-dev/frontseat/common/runner/testservice"
 	sandboxv1 "github.com/frontseat-dev/frontseat/sandbox/api/frontseat/sandbox/v1alpha1"
 	"github.com/frontseat-dev/frontseat/sandbox/registry"
+	"github.com/frontseat-dev/frontseat/sandbox/testsupport/testregistry"
 )
 
 // overKubernetes is what a runner over Kubernetes is told, its claim's
@@ -111,72 +101,31 @@ func TestARunnerOverKubernetesIsToldAClaimBeneathWhichIsEveryDirectoryItGives(t 
 	}
 }
 
-// node is a file, a directory or a link of a layer.
-type node struct {
-	name, link string
-	dir        bool
-}
-
-// pushed is an image of one layer of nodes, put in a registry served in
-// this process, as a service of docker.io names it.
-func pushed(t *testing.T, mirror string, nodes ...node) string {
+// pushed is an image of one layer of entries, put in a registry served
+// in this process, as a service of docker.io names it.
+func pushed(t *testing.T, mirror string, entries ...testregistry.Entry) string {
 	t.Helper()
-	var b bytes.Buffer
-	w := tar.NewWriter(&b)
-	for _, n := range nodes {
-		h := &tar.Header{Name: n.name, Mode: 0o644, Typeflag: tar.TypeReg}
-		switch {
-		case n.dir:
-			h.Typeflag, h.Mode = tar.TypeDir, 0o755
-		case n.link != "":
-			h.Typeflag, h.Linkname = tar.TypeSymlink, n.link
-		}
-		if err := w.WriteHeader(h); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := w.Close(); err != nil {
-		t.Fatal(err)
-	}
-	l, err := tarball.LayerFromOpener(func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(b.Bytes())), nil })
-	if err != nil {
-		t.Fatal(err)
-	}
-	img, err := mutate.AppendLayers(empty.Image, l)
-	if err != nil {
-		t.Fatal(err)
-	}
-	digest, err := img.Digest()
-	if err != nil {
-		t.Fatal(err)
-	}
-	ref, err := name.ParseReference(mirror + "/library/postgres@" + digest.String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := remote.Write(ref, img); err != nil {
-		t.Fatal(err)
-	}
-	return "docker.io/library/postgres@" + digest.String()
+	img := testregistry.Layered(t, entries)
+	return "docker.io/library/postgres@" + testregistry.Push(t, mirror+"/library/postgres", img)
 }
 
 // mirrored is a registry served in this process, given as docker.io's
 // mirror to a reader, and its host.
 func mirrored(t *testing.T) (*registry.Reader, string) {
 	t.Helper()
-	server := httptest.NewServer(served.New(served.Logger(log.New(io.Discard, "", 0))))
-	t.Cleanup(server.Close)
-	images, err := registry.New(map[string]string{"docker.io": server.URL})
+	mirror := testregistry.Serve(t)
+	images, err := registry.New(map[string]string{"docker.io": mirror.URL})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return images, strings.TrimPrefix(server.URL, "http://")
+	return images, mirror.Host()
 }
 
 // postgresImage is an image as postgres's is where it writes: an empty
 // data directory, and its socket's directory reached through a link.
 func postgresImage(t *testing.T, mirror string) string {
-	return pushed(t, mirror, node{name: "var/lib/postgresql/data/", dir: true}, node{name: "run/postgresql/", dir: true}, node{name: "var/run", link: "../run"}, node{name: "usr/bin/postgres"})
+	return pushed(t, mirror, testregistry.Entry{Name: "var/lib/postgresql/data/", Directory: true}, testregistry.Entry{Name: "run/postgresql/", Directory: true},
+		testregistry.Entry{Name: "var/run", Link: "../run"}, testregistry.Entry{Name: "usr/bin/postgres"})
 }
 
 // handed are the paths a runner made the sandbox user's.
@@ -308,7 +257,8 @@ func TestAServiceOverKubernetesRunsAsTheSandboxsUserAndWritesDirectoriesOfTheCla
 // image whose directories are empty.
 func TestAServiceWhoseImageShipsWhatItWritesIsRefusedOverKubernetes(t *testing.T) {
 	images, mirror := mirrored(t)
-	shipped := pushed(t, mirror, node{name: "var/lib/postgresql/data/", dir: true}, node{name: "var/run/postgresql/", dir: true}, node{name: "var/run/postgresql/ship.conf"})
+	shipped := pushed(t, mirror, testregistry.Entry{Name: "var/lib/postgresql/data/", Directory: true}, testregistry.Entry{Name: "var/run/postgresql/", Directory: true},
+		testregistry.Entry{Name: "var/run/postgresql/ship.conf"})
 	_, a, _ := attemptOf(t, true, images, postgres(shipped))
 	_, err := a.specs(context.Background())
 	if status.Code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), "entry 1") || strings.Contains(err.Error(), "/var/run") {

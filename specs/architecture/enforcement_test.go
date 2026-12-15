@@ -314,6 +314,10 @@ func TestFeaturePoliciesHaveAllowedAndForbiddenControls(t *testing.T) {
 		{"sandbox/sandbox.go", "sandbox/registry", true},
 		{"grid/runner/attempt.go", "sandbox/registry", true},
 		{"build/engine/exec/stage/runtime.go", "sandbox/registry", false},
+		// The runner's tests read images from a registry served in their
+		// own process; the runner never does.
+		{"grid/runner/kubernetes_test.go", "sandbox/testsupport/testregistry", true},
+		{"grid/runner/attempt.go", "sandbox/testsupport/testregistry", false},
 		{"sandbox/sandbox.go", "sandbox/testsupport/testcontainer", false},
 		{"sandbox/driver/openshell/openshell.go", "core/image", false},
 		{"sandbox/driver/openshell/openshell_test.go", "core/image", true},

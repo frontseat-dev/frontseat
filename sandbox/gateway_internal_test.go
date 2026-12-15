@@ -2,21 +2,14 @@ package sandbox
 
 import (
 	"context"
-	"io"
-	"log"
-	"net/http/httptest"
 	"reflect"
-	"strings"
 	"testing"
 
-	"github.com/google/go-containerregistry/pkg/name"
-	served "github.com/google/go-containerregistry/pkg/registry"
-	"github.com/google/go-containerregistry/pkg/v1/mutate"
-	"github.com/google/go-containerregistry/pkg/v1/random"
-	"github.com/google/go-containerregistry/pkg/v1/remote"
+	v1 "github.com/google/go-containerregistry/pkg/v1"
 
 	"github.com/frontseat-dev/frontseat/sandbox/driver"
 	"github.com/frontseat-dev/frontseat/sandbox/driver/openshell"
+	"github.com/frontseat-dev/frontseat/sandbox/testsupport/testregistry"
 )
 
 // A gateway with no runtime to ask, as one over Kubernetes, reads what an
@@ -25,29 +18,10 @@ import (
 // control is the same gateway given a runtime of no such program, which
 // it asks, and fails.
 func TestAGatewayWithMirrorsReadsWhatAnImageIsStartedWithFromItsMirror(t *testing.T) {
-	mirror := httptest.NewServer(served.New(served.Logger(log.New(io.Discard, "", 0))))
-	defer mirror.Close()
-	host := strings.TrimPrefix(mirror.URL, "http://")
-	img, err := random.Image(64, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	file, err := img.ConfigFile()
-	if err != nil {
-		t.Fatal(err)
-	}
-	file = file.DeepCopy()
-	file.Config.Entrypoint, file.Config.Cmd, file.Config.Env = []string{"/entry"}, []string{"serve"}, []string{"A=1"}
-	if img, err = mutate.ConfigFile(img, file); err != nil {
-		t.Fatal(err)
-	}
-	ref, err := name.ParseReference(host + "/library/service:1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := remote.Write(ref, img); err != nil {
-		t.Fatal(err)
-	}
+	mirror := testregistry.Serve(t)
+	testregistry.Push(t, mirror.Host()+"/library/service:1", testregistry.Configured(t, func(file *v1.ConfigFile) {
+		file.Config.Entrypoint, file.Config.Cmd, file.Config.Env = []string{"/entry"}, []string{"serve"}, []string{"A=1"}
+	}))
 	started, err := startedOf(Gateway{Mirrors: map[string]string{"docker.io": mirror.URL}})
 	if err != nil {
 		t.Fatal(err)
