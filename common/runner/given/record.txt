@@ -39,6 +39,11 @@ it left a process and a file
 exit 0
 an action's temporary directory is left after it
 what another left beside its temporary directory stays
+-- reaped
+an orphan is reaped as it ends
+exit 0
+an action's temporary directory is left after it
+what another left beside its temporary directory stays
 -- limits
 truncating a file beside its root: refused
 connecting to a socket beside its root: refused
