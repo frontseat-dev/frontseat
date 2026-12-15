@@ -224,9 +224,15 @@ func TestAModuleWithALockFetchesEachModuleTheLockHoldsOnItsOwn(t *testing.T) {
 		t.Errorf("the answer breaks the contract: %v", err)
 	}
 	actions := got.GetAnalyses()[0].GetProjects()[0].GetActions()
+	// A module whose archive the lock holds is fetched twice: its go.mod,
+	// which every module that reads the lock reads, and its archive, which
+	// only one that builds a package of it does. Neither leaves what the
+	// other does, so an action given both is given each file once.
 	want := []struct{ name, command, sum, kept string }{
+		{"fetch/example.com/dep@v1.2.3/go.mod", "go list -x -m -json example.com/dep@v1.2.3", "example.com/dep v1.2.3/go.mod h1:BBBB=\n",
+			"~/go/pkg/mod/cache/download/example.com/dep/@v/v1.2.3.info ~/go/pkg/mod/cache/download/example.com/dep/@v/v1.2.3.mod"},
 		{"fetch/example.com/dep@v1.2.3", "go mod download -x example.com/dep@v1.2.3", "example.com/dep v1.2.3 h1:AAAA=\n",
-			"~/go/pkg/mod/cache/download/example.com/dep/@v/v1.2.3.info ~/go/pkg/mod/cache/download/example.com/dep/@v/v1.2.3.mod ~/go/pkg/mod/cache/download/example.com/dep/@v/v1.2.3.zip ~/go/pkg/mod/cache/download/example.com/dep/@v/v1.2.3.ziphash ~/go/pkg/mod/example.com/dep@v1.2.3/"},
+			"~/go/pkg/mod/cache/download/example.com/dep/@v/v1.2.3.zip ~/go/pkg/mod/cache/download/example.com/dep/@v/v1.2.3.ziphash ~/go/pkg/mod/example.com/dep@v1.2.3/"},
 		{"fetch/example.com/other@v0.9.0/go.mod", "go list -x -m -json example.com/other@v0.9.0", "example.com/other v0.9.0/go.mod h1:CCCC=\n",
 			"~/go/pkg/mod/cache/download/example.com/other/@v/v0.9.0.info ~/go/pkg/mod/cache/download/example.com/other/@v/v0.9.0.mod"},
 	}
