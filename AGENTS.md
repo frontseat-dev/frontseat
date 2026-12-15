@@ -649,12 +649,14 @@ the change that fixes it.
   *Target*: the workspaces, the runner pool and the services a test is
   given are OpenShell sandboxes now; the CI runners are not yet. Nor,
   for now, are the workers this repository's own CI runs its actions on
-  (`.github/workflows/frontseat.yml`, on tenant zero): there an action
-  is confined by the grid's own runner, in namespaces of its own, and
-  by Landlock within, and not by an OpenShell sandbox: `build-runner`
-  starts the confiner around every command on frontseat's listener, as
-  the stack's runner does; its tests with services are not served. The
-  owner's exception, until the grid there gives each action a sandbox.
+  (`.github/workflows/frontseat.yml`, on tenant zero): there a plain
+  action is confined by the grid's own runner, in namespaces of its
+  own, and by Landlock within, and not by an OpenShell sandbox:
+  `build-runner` starts the confiner around every command on
+  frontseat's listener, as the stack's runner does. Its tests with
+  services run in OpenShell sandboxes, through its Kubernetes driver
+  (`frontseat-runner --compute kubernetes`). The owner's exception,
+  until the grid there gives each action a sandbox.
 - **An action is confined twice**: by the runner sandbox it runs in, one
   of a pool `frontseat-runner pool` keeps, one OpenShell sandbox for each
   slot of the worker, running one action at a time, holding that slot's
