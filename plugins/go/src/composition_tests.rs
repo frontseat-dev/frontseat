@@ -326,6 +326,8 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
                 "compile-tests",
                 "test/.",
                 "test/internal/ledger",
+                // What the tests read of the fetches, gathered.
+                "gather-modules/whole",
                 // The module's own directory says package main: a program.
                 "run/hello",
             ]
@@ -455,7 +457,8 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
         );
         // A test runs its own program in its package's directory, and
         // reads that program, what stands beside its package and its
-        // fixtures: nothing of a fetch, and nothing of another package.
+        // fixtures, and nothing of another package; of the fetches, what
+        // gathers every one of them.
         let (own, ledger) = (&project.actions[6], &project.actions[7]);
         assert!(own.as_test().is_some() && ledger.as_test().is_some());
         // Each program is left, and each test always run.
@@ -490,10 +493,9 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
                 Input::source("!internal/ledger/**"),
                 Input::source("!tools/**"),
                 Input::source("testdata/**"),
-                // What the compile is given of the module's lock, for a
-                // test that runs the go command.
-                Input::output("fetch/example.com/dep@v1.0.0/go.mod"),
-                Input::output("fetch/example.com/dep@v1.0.0")
+                // Every fetch of the module's lock, for a test that runs
+                // the go command, through what gathers them.
+                Input::output("gather-modules/whole")
             ]
         );
         let command = ledger.command.as_ref().unwrap();
@@ -517,10 +519,7 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
                 Input::source("!internal/ledger/**/vendor/**"),
                 Input::source("!internal/ledger/**/node_modules/**"),
                 Input::source("internal/ledger/testdata/**"),
-                // What the compile is given of the module's lock, for a
-                // test that runs the go command.
-                Input::output("fetch/example.com/dep@v1.0.0/go.mod"),
-                Input::output("fetch/example.com/dep@v1.0.0")
+                Input::output("gather-modules/whole")
             ]
         );
         assert!(
