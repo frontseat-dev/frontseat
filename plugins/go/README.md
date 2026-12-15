@@ -75,13 +75,18 @@ encoding do not belong in a plugin.
 | Report | Reads `go vet`'s `path:line[:col]: message` lines (of a `lint/…` check, its path whole, made relative to the module) and `gofmt -l`'s files into findings | A line that names no file beneath the module is no finding |
 
 The host resolves project requirements. Users never write their own dependency
-graph. Each module the `go.sum` locks is fetched by a shared
-action of its own (`fetch/<module>@<version>`, or `fetch/<module>@<version>/go.mod`
-where only its `go.mod` is locked), told the line of the lock that locks what
-it fetches and nothing of the project; Go fetches it through the proxy and
-verifies it against that line. The `go.mod` an archive's fetch leaves beside
-it is verified against the project's own lock by the go command that reads
-it, so a lock without that `go.mod`'s line shares the fetch, and the go command of its project refuses it as it does itself. A malformed `go.sum` line is refused where it is. Lint, format,
+graph. Each module the `go.sum` locks is fetched by shared actions of its
+own, which read nothing of the project and are told the line of the lock
+that locks what each fetches: its archive where the lock locks it
+(`fetch/<module>@<version>`), told the archive's line alone, and its
+`go.mod` (`fetch/<module>@<version>/go.mod`), where the lock locks that,
+or in a workspace, whose go command reads the `go.mod` of each module of
+its graph. Go fetches each through the proxy and verifies it against that
+line. Every `go.mod` is verified against the project's own lock by the go
+command that reads it, so a lock without a `go.mod`'s line shares the
+archive's fetch with one that has it; built alone, its project is given
+no `go.mod` of the module, and its go command refuses it before reading
+one, as it does itself. A malformed `go.sum` line is refused where it is. Lint, format,
 compile and test run offline. Lint and format are checks: `go vet -trimpath` and
 `gofmt -l` write nothing and fail on what they find, which `report` turns
 into `go/vet` and `go/format` findings with their files and lines; format's

@@ -262,6 +262,14 @@ pub(super) struct Entry {
     /// Whether the go.sum locks the module's archive, and not its go.mod
     /// alone.
     pub(super) archive: bool,
+    /// Whether its go.mod is fetched: where the go.sum locks the go.mod
+    /// too, or the module is built in a workspace (`crate::work::locked`).
+    /// Built alone, the go command refuses a module whose go.mod the
+    /// go.sum does not lock before it reads that go.mod (Go 1.27.3,
+    /// `src/cmd/go/internal/modload/modfile.go`, `goModSummary`,
+    /// `mustHaveSums`), so nothing of it is fetched for it; in a workspace
+    /// it reads the go.mod from the cache, as a checkout's fetches it.
+    pub(super) go_mod: bool,
     /// The go.sum's lines of it, in the order the go command writes them
     /// and each once, ending in a newline: all the go command is told of
     /// it when it fetches it. Two go.sums that lock it alike give it alike.
@@ -301,6 +309,7 @@ impl Locked {
                 Some(&i) => {
                     let held = &mut self.entries[i];
                     held.archive |= entry.archive;
+                    held.go_mod |= entry.go_mod;
                     let mut lines: Vec<&str> =
                         held.lines.lines().chain(entry.lines.lines()).collect();
                     lines.sort_unstable();
@@ -375,12 +384,14 @@ impl Locked {
                     path: module.to_string(),
                     version: version.to_string(),
                     archive: false,
+                    go_mod: false,
                     lines: String::new(),
                 });
                 locked.entries.len() - 1
             });
             let entry = &mut locked.entries[i];
             entry.archive |= archive;
+            entry.go_mod |= !archive;
             entry.lines.push_str(&fields.join(" "));
             entry.lines.push('\n');
         }

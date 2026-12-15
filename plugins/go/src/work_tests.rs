@@ -409,7 +409,15 @@ fn what_an_action_is_given_does_not_grow_with_the_go_work_sum() {
 /// that lock the same gather alike.
 #[test]
 fn what_gathers_the_fetches_is_kept_by_which_it_gathers() {
-    let locked = |raw: &str| crate::manifest::Locked::parse("go.work.sum", raw).unwrap();
+    // As a workspace locks them: the go.mod of each is fetched, its
+    // line locked or not (`crate::work::locked`).
+    let locked = |raw: &str| {
+        let mut locked = crate::manifest::Locked::parse("go.work.sum", raw).unwrap();
+        for entry in &mut locked.entries {
+            entry.go_mod = true;
+        }
+        locked
+    };
     let command = |raw: &str| {
         let held = locked(raw);
         crate::work::gathered(&crate::work::narrowed(&held, None, None))
