@@ -6,15 +6,21 @@
 //
 // It reads from the mirror given for an image's registry and from
 // nowhere else: an image of any other registry is refused by name before
-// anything is asked, so that what a client of the grid names is no
-// address the runner asks. Nothing is asked in the clear but a mirror
-// given so. What it reads is bounded, and given a time. A failure says
-// what failed, and never what a server answered, nor the image or the
-// mirror's address: either may hold a credential.
+// anything is asked, and no request reaches another host than the
+// mirror's, whatever a manifest (a layer's urls), a redirect or a token's
+// realm names, so that what a client of the grid names is no address the
+// runner asks. The mirror is asked as it was given, over https or in the
+// clear. What it reads is bounded, and given a time; a layer is read
+// whole, so that its digest is checked. A failure says what failed, and
+// never what a server answered, nor the image or the mirror's address:
+// either may hold a credential.
 package registry
 
 import (
 	"archive/tar"
+	"bufio"
+	"compress/gzip"
+	"container/list"
 	"context"
 	"errors"
 	"fmt"
@@ -34,6 +40,7 @@ import (
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
+	"github.com/klauspost/compress/zstd"
 )
 
 const (
@@ -41,12 +48,16 @@ const (
 	// is read to.
 	most = 4 << 20
 	// mostLayers is the most bytes an image's layers are, as stored, for
-	// Holding to read them, and mostUnpacked the most they unpack to.
+	// Holding to read them, mostUnpacked the most they unpack to, and
+	// mostEntries the most entries they hold.
 	mostLayers   = 2 << 30
 	mostUnpacked = 8 << 30
+	mostEntries  = 1 << 20
 	// within is how long one reading is given, as the container
 	// runtime is given for one answer (image.Started).
 	within = 3 * time.Minute
+	// remembered is how many images Holding keeps what it found of.
+	remembered = 64
 )
 
 // dockerHub are the names Docker Hub is reached by besides the one an
@@ -57,9 +68,18 @@ var dockerHub = map[string]bool{"index.docker.io": true, "registry-1.docker.io":
 // beneath: components as a repository's are written.
 var repositoryPath = regexp.MustCompile(`^(/[a-z0-9]+(([._]|__|-+)[a-z0-9]+)*)*/?$`)
 
+// ErrRefused is what a reading is refused with that asking again would
+// not mend: an image of a registry no mirror is given for, one that
+// cannot be named so, one larger than is read or holding more entries, a
+// request to another host than the mirror's, or what the mirror refused.
+// A failure that is not it, as a mirror not reached or a reading out of
+// time, may be mended.
+var ErrRefused = errors.New("refused")
+
 var (
-	errLarge = errors.New("its answer is larger than is read")
-	errClear = errors.New("a request in the clear to another than a mirror given in the clear is not sent")
+	errLarge   = fmt.Errorf("its answer is larger than is read: %w", ErrRefused)
+	errForeign = fmt.Errorf("a request to another host than the mirror's is not sent: %w", ErrRefused)
+	errEntries = fmt.Errorf("the image's layers hold more entries than are read: %w", ErrRefused)
 )
 
 // Configuration is what an image's own configuration says it is started
@@ -81,10 +101,21 @@ type Reader struct {
 	// long one reading is given; zero for within.
 	base   http.RoundTripper
 	within time.Duration
+	// entries is the most entries an image's layers are read to hold;
+	// zero for mostEntries.
+	entries int64
 
 	mu sync.Mutex
-	// held is what Holding found, by an image's digest and a directory.
-	held map[[2]string]bool
+	// held is what Holding found of each directory of an image, by its
+	// digest, for the images last asked after (order, the latest first).
+	held  map[string]*list.Element
+	order *list.List
+}
+
+// found is what Holding found of an image's directories.
+type found struct {
+	digest string
+	dirs   map[string]bool
 }
 
 // New is a reader of an image of each registry mirrors names from its
@@ -94,7 +125,7 @@ type Reader struct {
 // whichever of its names it is given by. A mirror refused is not
 // repeated.
 func New(mirrors map[string]string) (*Reader, error) {
-	r := &Reader{mirrors: map[string]*url.URL{}, held: map[[2]string]bool{}}
+	r := &Reader{mirrors: map[string]*url.URL{}, held: map[string]*list.Element{}, order: list.New()}
 	for registry, mirror := range mirrors {
 		if _, err := name.NewRegistry(registry, name.StrictValidation); err != nil || registry != strings.ToLower(registry) {
 			return nil, errors.New("registry: a mirror is given for what is no registry's name, as an image names it (docker.io)")
@@ -131,7 +162,7 @@ func (r *Reader) Started(ctx context.Context, image string) (Configuration, erro
 		return Configuration{}, said("reading the image's manifest", err)
 	}
 	if manifest.Config.Size > most {
-		return Configuration{}, fmt.Errorf("registry: the image's configuration is said to be larger than the %d bytes that are read", most)
+		return Configuration{}, fmt.Errorf("registry: the image's configuration is said to be larger than the %d bytes that are read: %w", most, ErrRefused)
 	}
 	file, err := img.ConfigFile()
 	if err != nil {
@@ -148,9 +179,9 @@ func (r *Reader) Started(ctx context.Context, image string) (Configuration, erro
 // Holding says which of directories, absolute paths, the image holds
 // anything beneath, as a container of it sees them: each layer laid over
 // those before it, what a later one whites out gone, and a link on the
-// way to the directory followed within the image. It is the index of the
-// first that does, or -1 where none does. What it found is kept by the
-// image's digest for the next asking.
+// way to a path followed within the image. It is the index of the first
+// that does, or -1 where none does. What it found is kept by the image's
+// digest, for the images last asked after.
 func (r *Reader) Holding(ctx context.Context, image string, dirs []string) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, r.time())
 	defer cancel()
@@ -174,30 +205,32 @@ func (r *Reader) Holding(ctx context.Context, image string, dirs []string) (int,
 		stored += layer.Size
 	}
 	if stored > mostLayers {
-		return 0, fmt.Errorf("registry: the image's layers are said to be larger than the %d bytes that are read", int64(mostLayers))
+		return 0, fmt.Errorf("registry: the image's layers are said to be larger than the %d bytes that are read: %w", int64(mostLayers), ErrRefused)
 	}
 	layers, err := img.Layers()
 	if err != nil {
 		return 0, said("reading the image's layers", err)
 	}
-	t := tree{files: map[string]bool{}, links: map[string]string{}}
-	left := int64(mostUnpacked)
+	entries := r.entries
+	if entries <= 0 {
+		entries = mostEntries
+	}
+	t := &tree{root: &node{children: map[string]*node{}}, unpacked: mostUnpacked, entries: entries}
 	for _, layer := range layers {
-		if err := t.lay(layer, &left); err != nil {
+		if err := t.lay(ctx, layer); err != nil {
 			return 0, err
 		}
 	}
-	found := -1
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	holds := map[string]bool{}
+	at := -1
 	for i, dir := range dirs {
-		holds := t.holds(dir)
-		r.held[[2]string{digest.String(), dir}] = holds
-		if holds && found < 0 {
-			found = i
+		holds[dir] = t.holds(dir)
+		if holds[dir] && at < 0 {
+			at = i
 		}
 	}
-	return found, nil
+	r.remember(digest.String(), holds)
+	return at, nil
 }
 
 // known is what Holding found of each directory of an image before,
@@ -205,17 +238,43 @@ func (r *Reader) Holding(ctx context.Context, image string, dirs []string) (int,
 func (r *Reader) known(digest string, dirs []string) (int, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	found := -1
+	element, ok := r.held[digest]
+	if !ok {
+		return 0, false
+	}
+	r.order.MoveToFront(element)
+	held := element.Value.(*found).dirs
+	at := -1
 	for i, dir := range dirs {
-		holds, ok := r.held[[2]string{digest, dir}]
+		holds, ok := held[dir]
 		if !ok {
 			return 0, false
 		}
-		if holds && found < 0 {
-			found = i
+		if holds && at < 0 {
+			at = i
 		}
 	}
-	return found, true
+	return at, true
+}
+
+// remember keeps what Holding found of an image, forgetting the image
+// asked after longest ago beyond so many.
+func (r *Reader) remember(digest string, holds map[string]bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if element, ok := r.held[digest]; ok {
+		for dir, held := range holds {
+			element.Value.(*found).dirs[dir] = held
+		}
+		r.order.MoveToFront(element)
+		return
+	}
+	r.held[digest] = r.order.PushFront(&found{digest: digest, dirs: holds})
+	for r.order.Len() > remembered {
+		oldest := r.order.Back()
+		r.order.Remove(oldest)
+		delete(r.held, oldest.Value.(*found).digest)
+	}
 }
 
 func (r *Reader) time() time.Duration {
@@ -251,7 +310,7 @@ func (r *Reader) image(ctx context.Context, image string, limit int64) (v1.Image
 func (r *Reader) located(image string) (name.Reference, *url.URL, error) {
 	named, err := reference.ParseNormalizedNamed(image)
 	if err != nil {
-		return nil, nil, errors.New("registry: what is to be read is not an image's reference, as Docker reads one")
+		return nil, nil, fmt.Errorf("registry: what is to be read is not an image's reference, as Docker reads one: %w", ErrRefused)
 	}
 	named = reference.TagNameOnly(named)
 	registry, repository := reference.Domain(named), reference.Path(named)
@@ -260,7 +319,7 @@ func (r *Reader) located(image string) (name.Reference, *url.URL, error) {
 	}
 	mirror, ok := r.mirrors[registry]
 	if !ok {
-		return nil, nil, fmt.Errorf("registry: an image of %s is not read: an image is read from a mirror alone, and none is given for that registry", registry)
+		return nil, nil, fmt.Errorf("registry: an image of %s is not read: an image is read from a mirror alone, and none is given for that registry: %w", registry, ErrRefused)
 	}
 	if prefix := strings.Trim(mirror.Path, "/"); prefix != "" {
 		repository = prefix + "/" + repository
@@ -277,15 +336,17 @@ func (r *Reader) located(image string) (name.Reference, *url.URL, error) {
 		ref, err = name.NewTag(at+":"+named.(reference.Tagged).Tag(), options...)
 	}
 	if err != nil {
-		return nil, nil, errors.New("registry: the image is not named as its mirror holds one")
+		return nil, nil, fmt.Errorf("registry: the image is not named as its mirror holds one: %w", ErrRefused)
 	}
 	return ref, mirror, nil
 }
 
-// guarded asks what it is asked through base, nothing in the clear but
-// the mirror given in the clear, and reads each answer to its bound: a
-// blob's to blobs, anything else's to most, refusing one that says it is
-// larger before reading it.
+// guarded asks the mirror alone, as it was given: a request to another
+// host is refused, whatever named it, and one to the mirror's host is
+// sent over the mirror's scheme, which the registry's client takes to be
+// http for a host of a private network given over https. Each answer is
+// read to its bound: a blob's to blobs, anything else's to most, one that
+// says it is larger refused before it is read.
 type guarded struct {
 	base   http.RoundTripper
 	mirror *url.URL
@@ -293,15 +354,19 @@ type guarded struct {
 }
 
 func (g guarded) RoundTrip(request *http.Request) (*http.Response, error) {
-	if request.URL.Scheme != "https" && (request.URL.Scheme != g.mirror.Scheme || request.URL.Host != g.mirror.Host) {
-		return nil, errClear
+	if request.URL.Host != g.mirror.Host {
+		return nil, errForeign
+	}
+	if request.URL.Scheme != g.mirror.Scheme {
+		request = request.Clone(request.Context())
+		request.URL.Scheme = g.mirror.Scheme
 	}
 	response, err := g.base.RoundTrip(request)
 	if err != nil {
 		return nil, err
 	}
 	limit := int64(most)
-	if strings.Contains(request.URL.Path, "/blobs/") && g.blobs > most {
+	if blob(request.URL.Path) && g.blobs > most {
 		limit = g.blobs
 	}
 	if response.ContentLength > limit {
@@ -310,6 +375,12 @@ func (g guarded) RoundTrip(request *http.Request) (*http.Response, error) {
 	}
 	response.Body = &bounded{ReadCloser: response.Body, left: limit}
 	return response, nil
+}
+
+// blob is whether a registry's path names a blob: …/blobs/<digest>.
+func blob(at string) bool {
+	segments := strings.Split(strings.TrimSuffix(at, "/"), "/")
+	return len(segments) >= 2 && segments[len(segments)-2] == "blobs"
 }
 
 // bounded is a body read to at most left bytes: a byte more is errLarge.
@@ -331,17 +402,18 @@ func (b *bounded) Read(p []byte) (int, error) {
 }
 
 // said is what failed, as this package says it: what a server answered
-// is not repeated, nor where it was asked.
+// is not repeated, nor where it was asked. What asking again would not
+// mend is ErrRefused.
 func said(what string, err error) error {
 	var answered *transport.Error
 	var reached *net.OpError
 	switch {
+	case errors.Is(err, ErrRefused):
+		return fmt.Errorf("registry: %s: %w", what, refusal(err))
 	case errors.Is(err, context.DeadlineExceeded):
 		return fmt.Errorf("registry: %s: it took longer than it is given", what)
-	case errors.Is(err, errLarge):
-		return fmt.Errorf("registry: %s: %w", what, errLarge)
-	case errors.Is(err, errClear):
-		return fmt.Errorf("registry: %s: %w", what, errClear)
+	case errors.As(err, &answered) && answered.StatusCode >= 400 && answered.StatusCode < 500 && answered.StatusCode != http.StatusTooManyRequests:
+		return fmt.Errorf("registry: %s: the mirror answered %d: %w", what, answered.StatusCode, ErrRefused)
 	case errors.As(err, &answered):
 		return fmt.Errorf("registry: %s: the mirror answered %d", what, answered.StatusCode)
 	case errors.As(err, &reached):
@@ -350,31 +422,73 @@ func said(what string, err error) error {
 	return fmt.Errorf("registry: %s failed", what)
 }
 
-// tree is what an image's layers hold, laid one over another: every
-// path, and where each link leads.
+// refusal is which of this package's refusals an error is.
+func refusal(err error) error {
+	for _, each := range []error{errLarge, errForeign, errEntries} {
+		if errors.Is(err, each) {
+			return each
+		}
+	}
+	return ErrRefused
+}
+
+// node is a path of an image's tree: a directory and what it holds, or a
+// link and where it leads, or a file.
+type node struct {
+	children map[string]*node
+	link     string
+	isLink   bool
+}
+
+// tree is what an image's layers hold, laid one over another, and what
+// is left to read of them.
 type tree struct {
-	files map[string]bool
-	links map[string]string
+	root              *node
+	unpacked, entries int64
+}
+
+// added is an entry a layer adds: where, and whether it is a directory or
+// a link and where that leads.
+type added struct {
+	at        string
+	directory bool
+	link      string
+	isLink    bool
 }
 
 // lay lays a layer over the tree: what it whites out goes, then what it
-// holds is added, unpacking no more than left bytes.
-func (t *tree) lay(layer v1.Layer, left *int64) error {
-	unpacked, err := layer.Uncompressed()
+// holds is added, each where its directory is once the links on the way
+// are followed. The layer is read whole, as it is stored, so that the
+// registry's client checks its digest; between two of its entries the
+// time given is looked at.
+func (t *tree) lay(ctx context.Context, layer v1.Layer) error {
+	stored, err := layer.Compressed()
+	if err != nil {
+		return said("reading the image's layers", err)
+	}
+	defer stored.Close()
+	buffered := bufio.NewReader(stored)
+	unpacked, err := unpack(buffered)
 	if err != nil {
 		return said("reading the image's layers", err)
 	}
 	defer unpacked.Close()
-	read := tar.NewReader(&counted{r: unpacked, left: left})
-	added := map[string]*tar.Header{}
+	read := tar.NewReader(&counted{r: unpacked, left: &t.unpacked})
+	var adds []added
 	var gone, emptied []string
 	for {
+		if err := ctx.Err(); err != nil {
+			return said("reading the image's layers", err)
+		}
 		header, err := read.Next()
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
 			return said("reading the image's layers", err)
+		}
+		if t.entries--; t.entries < 0 {
+			return said("reading the image's layers", errEntries)
 		}
 		at := path.Clean("/" + header.Name)
 		dir, base := path.Split(at)
@@ -384,80 +498,127 @@ func (t *tree) lay(layer v1.Layer, left *int64) error {
 		case strings.HasPrefix(base, ".wh."):
 			gone = append(gone, path.Join(dir, strings.TrimPrefix(base, ".wh.")))
 		default:
-			added[at] = header
+			adds = append(adds, added{at: at, directory: header.Typeflag == tar.TypeDir, isLink: header.Typeflag == tar.TypeSymlink, link: header.Linkname})
 		}
+	}
+	// What follows the archive is read to the end of what is stored,
+	// whose digest is checked there.
+	if _, err := io.Copy(io.Discard, unpacked); err != nil {
+		return said("reading the image's layers", err)
+	}
+	if _, err := io.Copy(io.Discard, buffered); err != nil {
+		return said("reading the image's layers", err)
 	}
 	for _, dir := range emptied {
-		t.drop(dir, false)
+		if n := t.find(dir); n != nil && n.children != nil {
+			clear(n.children)
+		}
 	}
 	for _, at := range gone {
-		t.drop(at, true)
-	}
-	for at, header := range added {
-		t.files[at] = true
-		delete(t.links, at)
-		if header.Typeflag == tar.TypeSymlink {
-			t.links[at] = header.Linkname
+		if parent := t.find(path.Dir(at)); parent != nil && parent.children != nil {
+			delete(parent.children, path.Base(at))
 		}
+	}
+	for _, each := range adds {
+		t.add(each)
 	}
 	return nil
 }
 
-// drop removes what is beneath a path, and the path itself where self.
-func (t *tree) drop(at string, self bool) {
-	for each := range t.files {
-		if (self && each == at) || beneath(each, at) {
-			delete(t.files, each)
-			delete(t.links, each)
+// unpack is what a layer stored gzipped, zstd-compressed or as it is
+// holds, to be closed once read.
+func unpack(stored *bufio.Reader) (io.ReadCloser, error) {
+	magic, _ := stored.Peek(4)
+	switch {
+	case len(magic) >= 2 && magic[0] == 0x1f && magic[1] == 0x8b:
+		return gzip.NewReader(stored)
+	case len(magic) == 4 && magic[0] == 0x28 && magic[1] == 0xb5 && magic[2] == 0x2f && magic[3] == 0xfd:
+		decoder, err := zstd.NewReader(stored, zstd.WithDecoderConcurrency(1))
+		if err != nil {
+			return nil, err
 		}
+		return decoder.IOReadCloser(), nil
 	}
+	return io.NopCloser(stored), nil
+}
+
+// walk is the node of a directory of the tree, the links on the way to it
+// followed, made where it is not there where make; nil where it is not
+// there, or is no directory, and is not made, or where more than 40
+// links are followed.
+func (t *tree) walk(at string, make bool) *node {
+	parts := components(at)
+	n, walked := t.root, []string(nil)
+	for hops := 0; len(parts) > 0; {
+		part := parts[0]
+		parts = parts[1:]
+		next, ok := n.children[part]
+		if ok && next.isLink {
+			if hops++; hops > 40 {
+				return nil
+			}
+			// A link's target is read from the directory it is in: the
+			// walk starts again from the root, along it.
+			target := next.link
+			if !path.IsAbs(target) {
+				target = path.Join("/"+path.Join(walked...), target)
+			}
+			parts = append(components(target), parts...)
+			n, walked = t.root, nil
+			continue
+		}
+		if !ok || next.children == nil {
+			if !make {
+				return nil
+			}
+			next = &node{children: map[string]*node{}}
+			n.children[part] = next
+		}
+		n, walked = next, append(walked, part)
+	}
+	return n
+}
+
+// components are the names of a path from the root, none of them . or ..
+// once it is cleaned from the root.
+func components(at string) []string {
+	cleaned := strings.Trim(path.Clean("/"+at), "/")
+	if cleaned == "" {
+		return nil
+	}
+	return strings.Split(cleaned, "/")
+}
+
+// find is the node of a directory, the links on the way followed, or nil.
+func (t *tree) find(at string) *node { return t.walk(at, false) }
+
+// add puts an entry where its directory is, the links on the way to it
+// followed, in place of what was there: a directory laid over one keeps
+// what that held.
+func (t *tree) add(each added) {
+	if each.at == "/" {
+		return
+	}
+	parent := t.walk(path.Dir(each.at), true)
+	if parent == nil {
+		return
+	}
+	base := path.Base(each.at)
+	if each.directory {
+		if old, ok := parent.children[base]; ok && old.children != nil {
+			return
+		}
+		parent.children[base] = &node{children: map[string]*node{}}
+		return
+	}
+	parent.children[base] = &node{isLink: each.isLink, link: each.link}
 }
 
 // holds is whether anything is beneath a directory, the links on the way
 // to it followed.
 func (t *tree) holds(dir string) bool {
-	resolved := t.resolve(path.Clean(dir))
-	for each := range t.files {
-		if beneath(each, resolved) {
-			return true
-		}
-	}
-	return false
-}
-
-// resolve follows the links on the way to a path within the tree, as a
-// container's are: a link's target is read from the directory it is in,
-// and at most 40 are followed.
-func (t *tree) resolve(at string) string {
-	for range 40 {
-		parts := strings.Split(strings.TrimPrefix(at, "/"), "/")
-		followed := false
-		for i := range parts {
-			prefix := "/" + path.Join(parts[:i+1]...)
-			target, ok := t.links[prefix]
-			if !ok {
-				continue
-			}
-			if !path.IsAbs(target) {
-				target = path.Join(path.Dir(prefix), target)
-			}
-			at = path.Clean("/" + path.Join(append([]string{target}, parts[i+1:]...)...))
-			followed = true
-			break
-		}
-		if !followed {
-			break
-		}
-	}
-	return at
-}
-
-// beneath is whether a path is strictly beneath a directory.
-func beneath(at, dir string) bool {
-	if dir == "/" {
-		return at != "/"
-	}
-	return strings.HasPrefix(at, dir+"/")
+	n := t.find(path.Clean(dir))
+	return n != nil && len(n.children) > 0
 }
 
 // counted is what is unpacked, read to at most left bytes over every
