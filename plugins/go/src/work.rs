@@ -532,35 +532,73 @@ pub(super) fn archive_inputs(narrowed: &Narrowed) -> Vec<Input> {
 /// module `narrowed` named, which every action of the module reads: the
 /// go command of a workspace reads the go.mod of each module of the
 /// graph, whichever is built. Read through this one action, what each
-/// waits for of them is one action. It runs nothing, and leaves what it
-/// was given. Its command names each fetch it gathers: an action that
-/// reaches no network is kept by what it is seen to read, and this one
-/// reads nothing, so what it gathers must be said where it is kept by,
-/// or one workspace's would be taken for another's.
+/// waits for of them is one action.
 pub(super) fn gathered(narrowed: &Narrowed) -> Action {
-    let mut arguments: Vec<String> = ["sh", "-c", ":", GATHERED].map(str::to_string).to_vec();
-    arguments.extend(
-        narrowed
-            .metadata
-            .iter()
-            .map(|entry| crate::actions::metadata_fetched(entry)),
-    );
+    gather(
+        GATHERED,
+        narrowed.metadata.iter().map(|entry| {
+            (
+                crate::actions::metadata_fetched(entry),
+                crate::actions::metadata_kept(entry),
+            )
+        }),
+    )
+}
+
+/// What gathers, for a module that has tests, every go.mod and every
+/// archive what it is built with locks (its go.sum, or in a workspace
+/// its go.work.sum and every go.sum), which each of its tests reads: a
+/// test may run the go command over its module or the workspace, which
+/// reads modules none of its packages imports. Read through this one
+/// action, what each test waits for of them is one action, however many
+/// the lock holds and however many tests the module has; its compiles
+/// stay given what they are. None where nothing is fetched.
+pub(super) fn gathered_whole(locked: &Locked) -> Option<Action> {
+    let fetches: Vec<(String, Vec<String>)> = locked
+        .entries
+        .iter()
+        .flat_map(|entry| {
+            let metadata = entry.go_mod.then(|| {
+                (
+                    crate::actions::metadata_fetched(entry),
+                    crate::actions::metadata_kept(entry),
+                )
+            });
+            let archive = entry.archive.then(|| {
+                (
+                    crate::actions::fetched(entry),
+                    crate::actions::archive_kept(entry),
+                )
+            });
+            metadata.into_iter().chain(archive)
+        })
+        .collect();
+    (!fetches.is_empty()).then(|| gather(GATHERED_WHOLE, fetches))
+}
+
+/// An action, `name`, that gathers what each of `fetches` left (each
+/// fetch by its name, with what it leaves). It runs nothing, and leaves
+/// what it was given. Its command names itself and each fetch it
+/// gathers: an action that reaches no network is kept by what it is
+/// seen to read, and this one reads nothing, so what it gathers must be
+/// said where it is kept by, or one workspace's would be taken for
+/// another's, and one gather for another that gathers the same fetches.
+fn gather(name: &str, fetches: impl IntoIterator<Item = (String, Vec<String>)>) -> Action {
+    // Each fetch once, in one order, whichever of a workspace's locks
+    // named it.
+    let fetches: BTreeMap<String, Vec<String>> = fetches.into_iter().collect();
+    let mut arguments: Vec<String> = ["sh", "-c", ":", name].map(str::to_string).to_vec();
+    arguments.extend(fetches.keys().cloned());
     // Each file it gathers is one it leaves, by its own name: the
     // directory they are in holds the archives an action reads beside
     // them, which no place held whole may.
     // It reads each fetch whole, by its name: the files it leaves are
     // named as the fetch leaves them, and an input names an action or
     // what one action alone leaves.
-    let mut action = Action::new(GATHERED, Command::new(arguments)).inputs(
-        narrowed
-            .metadata
-            .iter()
-            .map(|entry| Input::output(crate::actions::metadata_fetched(entry))),
-    );
-    for entry in &narrowed.metadata {
-        for file in crate::actions::metadata_kept(entry) {
-            action = action.output(Output::required(file));
-        }
+    let mut action = Action::new(name, Command::new(arguments))
+        .inputs(fetches.keys().map(|fetch| Input::output(fetch.clone())));
+    for file in fetches.into_values().flatten() {
+        action = action.output(Output::required(file));
     }
     action
 }
@@ -725,3 +763,8 @@ pub(super) fn up_to(root: &str, to: &str) -> String {
 /// The action of a module of a workspace that gathers what each fetch of
 /// the workspace left, which each other action of the module reads as one.
 pub(super) const GATHERED: &str = "gather-modules";
+
+/// The action of a module that gathers everything each fetch of what it
+/// is locked with left, every go.mod and every archive, narrowed by
+/// nothing, which each of its tests reads as one (`gathered_whole`).
+pub(super) const GATHERED_WHOLE: &str = "gather-modules/whole";

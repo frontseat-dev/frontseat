@@ -169,8 +169,9 @@ impl Plugin for GoPlugin {
         // gathers them, and the archives of what the module's packages may
         // be built with, as the go command says them (`crate::work`). A
         // test is given every go.mod and archive locked, narrowed by
-        // nothing: it may run the go command over its module or the
-        // workspace (`Found::fetched_whole`).
+        // nothing, through one action that gathers them, built in a
+        // workspace or alone: it may run the go command over its module
+        // or the workspace (`Found::fetched_whole`).
         let paths = crate::graph::paths_listed(root, &manifest, evaluations);
         let narrowed = crate::work::narrowed(&locked, modules.as_ref(), paths.as_ref());
         let gathered = (workspace.is_some() && !narrowed.metadata.is_empty())
@@ -228,6 +229,13 @@ impl Plugin for GoPlugin {
             },
         )?
         .ok();
+        let whole = (!planned.tested.is_empty())
+            .then(|| crate::work::gathered_whole(&locked))
+            .flatten();
+        let fetched_whole: Vec<Input> = whole
+            .iter()
+            .map(|_| Input::output(crate::work::GATHERED_WHOLE))
+            .collect();
         let mut actions = listed.further;
         actions.extend(gathered);
         actions.extend(crate::actions::actions(
@@ -243,13 +251,14 @@ impl Plugin for GoPlugin {
                 test_embeds: &listed.test_embeds,
                 handed: &handing.inputs,
                 fetched: &fetched,
-                fetched_whole: &crate::work::fetch_inputs(&locked),
+                fetched_whole: &fetched_whole,
                 work: &work,
                 vendored: vendor.is_some(),
                 apart: apart.as_ref(),
                 linked: linked.as_ref(),
             },
         )?);
+        actions.extend(whole);
         actions.extend(match &linked {
             Some(linked) => crate::programs::linked(&planned.programs, linked),
             None => programs(&planned.programs),
