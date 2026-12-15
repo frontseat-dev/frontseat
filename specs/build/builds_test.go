@@ -156,6 +156,32 @@ func TestABuildTellsItsStoryInEventsNumberedFromOneWithoutAGap(t *testing.T) {
 	spec.Expect(numbers).To(Equal(counting(len(numbers))))
 }
 
+// Builds / A plan larger than a message is told in parts, each saying how many actions the whole has.
+func TestAPlanLargerThanAMessageIsToldInParts(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	// A hundred actions with names of two hundred characters, each read
+	// by every one of two hundred and thirty others: some five megabytes
+	// of what those wait for, more than a client reads of one message.
+	build := spec.chainWithActions(wideActions(100, 230)).succeeded()
+
+	parts := build.planParts()
+	spec.Expect(len(parts)).To(BeNumerically(">", 1))
+	// Beside chain's own actions, what the Go plugin builds of it.
+	total := len(gathered(parts))
+	spec.Expect(total).To(BeNumerically(">", 330))
+	for _, part := range parts {
+		spec.Expect(part.GetTotal()).To(BeEquivalentTo(total))
+		spec.Expect(part.GetRoots() == nil).To(Equal(part != parts[0]))
+	}
+	spec.Expect(build.actions()).To(HaveLen(total))
+	// The control: a plan of a few actions is told in one part.
+	small := spec.workspaceOf("chain").build().planParts()
+	spec.Expect(small).To(HaveLen(1))
+	spec.Expect(small[0].GetTotal()).To(BeEquivalentTo(len(gathered(small))))
+}
+
 // Builds / The last event is the end of the build.
 func TestTheLastEventIsTheEndOfTheBuild(t *testing.T) {
 	t.Parallel()

@@ -1577,7 +1577,9 @@ func (x *StreamBuildEventsRequest) GetFromSequence() int64 {
 // StreamBuildEventsResponse is the next events.
 type StreamBuildEventsResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Events are the next events, in order.
+	// Events are the next events, in order: at least one, and no more
+	// than keep the response under a bound the daemon sets, about a
+	// megabyte, unless the one event is larger.
 	Events        []*BuildEvent `protobuf:"bytes,1,rep,name=events,proto3" json:"events,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2145,7 +2147,7 @@ type BuildEvent_StageChanged_ struct {
 }
 
 type BuildEvent_Planned_ struct {
-	// Planned: the build knows its actions.
+	// Planned: the build knows its actions, or a part of them.
 	Planned *BuildEvent_Planned `protobuf:"bytes,4,opt,name=planned,proto3,oneof"`
 }
 
@@ -2234,14 +2236,25 @@ func (x *BuildEvent_StageChanged) GetStage() Build_Stage {
 	return Build_STAGE_UNSPECIFIED
 }
 
-// Planned lists every action the build will run or answer for, so
-// that a reader knows from the start how many are still to end.
+// Planned is a part of the build's plan: the actions it will run or
+// answer for. A plan is said by one or more Planned events, one after
+// another with no other event between them, each holding whole
+// actions and kept under a bound the daemon sets, about a megabyte of
+// encoded actions; an action larger than that is a part alone. Each
+// part says how many actions the whole plan has, so that a reader
+// knows from the first how many are still to end; a reader that needs
+// the whole plan gathers parts until it holds that many actions. A
+// plan of no action is one part.
 type BuildEvent_Planned struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Actions are the build's actions, in dependency order.
+	// Actions are this part's actions, in dependency order: an action
+	// comes after every action it needs, in this part or one before.
 	Actions []*BuildEvent_PlannedAction `protobuf:"bytes,1,rep,name=actions,proto3" json:"actions,omitempty"`
-	// Roots are the labels the targets named.
-	Roots         []string `protobuf:"bytes,2,rep,name=roots,proto3" json:"roots,omitempty"`
+	// Roots are the labels the targets named. Only the first part says
+	// them.
+	Roots []string `protobuf:"bytes,2,rep,name=roots,proto3" json:"roots,omitempty"`
+	// Total is how many actions the whole plan has, in every part.
+	Total         int32 `protobuf:"varint,3,opt,name=total,proto3" json:"total,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2288,6 +2301,13 @@ func (x *BuildEvent_Planned) GetRoots() []string {
 		return x.Roots
 	}
 	return nil
+}
+
+func (x *BuildEvent_Planned) GetTotal() int32 {
+	if x != nil {
+		return x.Total
+	}
+	return 0
 }
 
 // PlannedAction is one action of a build's plan.
@@ -2756,7 +2776,7 @@ const file_frontseat_build_v1alpha1_build_proto_rawDesc = "" +
 	"\x18WaitSourceChangedRequest\x12\x1f\n" +
 	"\bbuild_id\x18\x01 \x01(\tB\x04\xe2A\x01\x02R\abuildId\"k\n" +
 	"\x19WaitSourceChangedResponse\x12N\n" +
-	"\x0esource_changed\x18\x01 \x01(\v2'.frontseat.build.v1alpha1.SourceChangedR\rsourceChanged\"\xbe\v\n" +
+	"\x0esource_changed\x18\x01 \x01(\v2'.frontseat.build.v1alpha1.SourceChangedR\rsourceChanged\"\xdb\v\n" +
 	"\n" +
 	"BuildEvent\x12 \n" +
 	"\bsequence\x18\x01 \x01(\x03B\x04\xe2A\x01\x03R\bsequence\x124\n" +
@@ -2769,10 +2789,11 @@ const file_frontseat_build_v1alpha1_build_proto_rawDesc = "" +
 	"\bfinished\x18\b \x01(\v2-.frontseat.build.v1alpha1.BuildEvent.FinishedB\x04\xe2A\x01\x03H\x00R\bfinished\x12[\n" +
 	"\fstarted_over\x18\t \x01(\v20.frontseat.build.v1alpha1.BuildEvent.StartedOverB\x04\xe2A\x01\x03H\x00R\vstartedOver\x1aQ\n" +
 	"\fStageChanged\x12A\n" +
-	"\x05stage\x18\x01 \x01(\x0e2%.frontseat.build.v1alpha1.Build.StageB\x04\xe2A\x01\x03R\x05stage\x1ay\n" +
+	"\x05stage\x18\x01 \x01(\x0e2%.frontseat.build.v1alpha1.Build.StageB\x04\xe2A\x01\x03R\x05stage\x1a\x95\x01\n" +
 	"\aPlanned\x12R\n" +
 	"\aactions\x18\x01 \x03(\v22.frontseat.build.v1alpha1.BuildEvent.PlannedActionB\x04\xe2A\x01\x03R\aactions\x12\x1a\n" +
-	"\x05roots\x18\x02 \x03(\tB\x04\xe2A\x01\x03R\x05roots\x1a\xa3\x01\n" +
+	"\x05roots\x18\x02 \x03(\tB\x04\xe2A\x01\x03R\x05roots\x12\x1a\n" +
+	"\x05total\x18\x03 \x01(\x05B\x04\xe2A\x01\x03R\x05total\x1a\xa3\x01\n" +
 	"\rPlannedAction\x12\x1a\n" +
 	"\x05label\x18\x01 \x01(\tB\x04\xe2A\x01\x03R\x05label\x12@\n" +
 	"\x06entity\x18\x02 \x01(\v2\".frontseat.type.v1alpha1.EntityRefB\x04\xe2A\x01\x03R\x06entity\x12\x18\n" +

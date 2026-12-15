@@ -53,16 +53,27 @@ func hidden(r rune) bool {
 type Printer struct {
 	// Out is where the lines go.
 	Out io.Writer
+	// gathered is how many actions of a plan the parts read so far
+	// hold, until they hold the whole plan; none between plans.
+	gathered int
 }
 
-// Event writes one event.
-func (p Printer) Event(e *buildv1.BuildEvent) {
+// Event writes one event. A plan, said in parts, is said once, by how
+// many actions its first part says the whole has.
+func (p *Printer) Event(e *buildv1.BuildEvent) {
 	switch event := e.GetEvent().(type) {
 	case *buildv1.BuildEvent_Planned_:
-		fmt.Fprintf(p.Out, "%d actions\n", len(event.Planned.GetActions()))
+		if p.gathered == 0 {
+			fmt.Fprintf(p.Out, "%d actions\n", event.Planned.GetTotal())
+		}
+		p.gathered += len(event.Planned.GetActions())
+		if p.gathered >= int(event.Planned.GetTotal()) {
+			p.gathered = 0
+		}
 	case *buildv1.BuildEvent_ActionFinished_:
 		p.Action(event.ActionFinished.GetResult())
 	case *buildv1.BuildEvent_StartedOver_:
+		p.gathered = 0
 		fmt.Fprintf(p.Out, "starting over: the grid no longer held what %s was handed (%s)\n", shown(event.StartedOver.GetLabel()), shown(event.StartedOver.GetReason()))
 	case *buildv1.BuildEvent_Finished_:
 		p.finished(event.Finished.GetBuild())

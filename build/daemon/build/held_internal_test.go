@@ -67,7 +67,7 @@ func endedRuns(t *testing.T, dir string, first, last int) {
 // plannedOf is the event that says a run has so many actions, each
 // needing three others, named as a repository of some depth names them.
 func plannedOf(actions int) *buildv1.BuildEvent {
-	planned := &buildv1.BuildEvent_Planned{}
+	planned := &buildv1.BuildEvent_Planned{Total: int32(actions)}
 	for i := range actions {
 		label := fmt.Sprintf("//platform/services/billing/internal/module%05d:go.compile", i)
 		planned.Actions = append(planned.Actions, &buildv1.BuildEvent_PlannedAction{
@@ -348,7 +348,7 @@ func TestWhatARecordNamesAsPrintedIsADigestOrNothing(t *testing.T) {
 	result := func(sequence int64, label, hash string) *buildv1.BuildEvent {
 		return &buildv1.BuildEvent{Sequence: sequence, Event: &buildv1.BuildEvent_ActionFinished_{ActionFinished: &buildv1.BuildEvent_ActionFinished{Result: &buildv1.ActionResult{Label: label, Stdout: &buildv1.Digest{Hash: hash, SizeBytes: 10}}}}}
 	}
-	planned := &buildv1.BuildEvent{Sequence: 1, Event: &buildv1.BuildEvent_Planned_{Planned: &buildv1.BuildEvent_Planned{Actions: []*buildv1.BuildEvent_PlannedAction{{Label: "//a:path"}, {Label: "//a:never"}}}}}
+	planned := &buildv1.BuildEvent{Sequence: 1, Event: &buildv1.BuildEvent_Planned_{Planned: &buildv1.BuildEvent_Planned{Total: 2, Actions: []*buildv1.BuildEvent_PlannedAction{{Label: "//a:path"}, {Label: "//a:never"}}}}}
 	crafted(t, dir, id, made, planned, result(2, "//a:path", "../../../secret"), result(3, "//a:never", never), last)
 	rs := readBuilds(t, dir)
 	service := &buildService{builds: rs}

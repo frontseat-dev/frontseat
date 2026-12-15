@@ -333,6 +333,28 @@ func (spec *scenario) chainWithActions(actions string) *Build {
 	return source.workspaceOf("chain").build()
 }
 
+// wideActions are the lines of a catalog file's actions: some that each
+// leave a file, under names two hundred characters long, and others that
+// each read all of those. Its plan is as wide as both multiplied.
+func wideActions(leaving, reading int) string {
+	var out strings.Builder
+	name := func(i int) string { return fmt.Sprintf("leaves-%03d-%s", i, strings.Repeat("x", 189)) }
+	for i := range leaving {
+		fmt.Fprintf(&out, "      %s:\n        command: [go, tool, cover, -mode=set, -o, left-%d.txt, write/main.go]\n        tools: [go]\n        inputs: [go.mod, write/main.go]\n        outputs: [left-%d.txt]\n", name(i), i, i)
+	}
+	for j := range reading {
+		fmt.Fprintf(&out, "      reads-%d:\n        command: [go, version]\n        tools: [go]\n        inputs: [", j)
+		for i := range leaving {
+			if i > 0 {
+				out.WriteString(", ")
+			}
+			fmt.Fprintf(&out, "\":custom.%s\"", name(i))
+		}
+		out.WriteString("]\n")
+	}
+	return out.String()
+}
+
 // firstRetainedToolRun is the first build of tool's compile, in a
 // workspace of tool whose builds are observed, after main.go was given
 // words no build has seen. It holds that the compile was executed, that
@@ -1613,6 +1635,30 @@ func (b *Build) covers() []string {
 	}
 	sort.Strings(projects)
 	return projects
+}
+
+// planParts are the parts of the build's plan, in the order it told
+// them.
+func (b *Build) planParts() []*buildv1.BuildEvent_Planned {
+	b.scenario.Helper()
+	var out []*buildv1.BuildEvent_Planned
+	for _, event := range b.events(0) {
+		if planned := event.GetPlanned(); planned != nil {
+			out = append(out, planned)
+		}
+	}
+	return out
+}
+
+// gathered are the labels of the actions of a plan's parts, in order.
+func gathered(parts []*buildv1.BuildEvent_Planned) []string {
+	var out []string
+	for _, part := range parts {
+		for _, action := range part.GetActions() {
+			out = append(out, action.GetLabel())
+		}
+	}
+	return out
 }
 
 // eventNumbers are the numbers of the build's events, in the order it
