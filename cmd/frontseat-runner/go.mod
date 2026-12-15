@@ -10,14 +10,20 @@ require (
 	github.com/buildbarn/bb-remote-execution v0.0.0-20261008101024-582d07ff2acc // indirect
 	github.com/coder/websocket v1.8.15 // indirect
 	github.com/distribution/reference v0.6.0 // indirect
+	github.com/docker/cli v29.7.2+incompatible // indirect
+	github.com/docker/docker-credential-helpers v0.9.3 // indirect
 	github.com/frontseat-dev/frontseat/common/confine v0.0.0 // indirect
 	github.com/frontseat-dev/frontseat/common/record v0.0.0 // indirect
 	github.com/frontseat-dev/frontseat/common/runner v0.0.0 // indirect
 	github.com/frontseat-dev/frontseat/core v0.0.0 // indirect
 	github.com/frontseat-dev/frontseat/sandbox v0.0.0 // indirect
 	github.com/frontseat-dev/frontseat/sdk/go v0.0.0 // indirect
+	github.com/google/go-containerregistry v0.22.1 // indirect
 	github.com/google/renameio/v2 v2.0.2 // indirect
+	github.com/klauspost/compress v1.19.2 // indirect
 	github.com/opencontainers/go-digest v1.0.0 // indirect
+	github.com/opencontainers/image-spec v1.1.1 // indirect
+	github.com/sirupsen/logrus v1.9.4 // indirect
 	golang.org/x/net v0.60.0 // indirect
 	golang.org/x/oauth2 v0.38.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect

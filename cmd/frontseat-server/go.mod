@@ -18,20 +18,26 @@ require (
 	github.com/chainguard-dev/git-urls v1.0.2 // indirect
 	github.com/coder/websocket v1.8.15 // indirect
 	github.com/distribution/reference v0.6.0 // indirect
+	github.com/docker/cli v29.7.2+incompatible // indirect
+	github.com/docker/docker-credential-helpers v0.9.3 // indirect
 	github.com/felixge/httpsnoop v1.1.0 // indirect
 	github.com/frontseat-dev/frontseat/common/confine v0.0.0 // indirect
-	github.com/frontseat-dev/frontseat/common/runner v0.0.0 // indirect
 	github.com/frontseat-dev/frontseat/common/git v0.0.0 // indirect
 	github.com/frontseat-dev/frontseat/common/record v0.0.0 // indirect
+	github.com/frontseat-dev/frontseat/common/runner v0.0.0 // indirect
 	github.com/frontseat-dev/frontseat/common/told v0.0.0 // indirect
 	github.com/frontseat-dev/frontseat/sandbox v0.0.0 // indirect
 	github.com/frontseat-dev/frontseat/sdk/go v0.0.0 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
+	github.com/google/go-containerregistry v0.22.1 // indirect
 	github.com/google/renameio/v2 v2.0.2 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/grpc-ecosystem/grpc-gateway/v2 v2.31.0 // indirect
+	github.com/klauspost/compress v1.19.2 // indirect
 	github.com/opencontainers/go-digest v1.0.0 // indirect
+	github.com/opencontainers/image-spec v1.1.1 // indirect
+	github.com/sirupsen/logrus v1.9.4 // indirect
 	go.opentelemetry.io/auto/sdk v1.2.1 // indirect
 	go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc v0.72.0 // indirect
 	go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.72.0 // indirect
