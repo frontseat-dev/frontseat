@@ -452,63 +452,64 @@ fn only_a_go_work_that_uses_a_module_is_its_workspace() {
 }
 
 /// What each evaluation of a module of a workspace is given of the
-/// archives is what its own go.sum locks, and not what the go.work.sum
-/// and every other go.sum lock: each evaluation of each module given each
-/// would hold the workspace's module cache once for each, which on
-/// enterprise's workspace took the daemon past 13 GiB. Every go.mod
-/// locked it is given, as loading the graph of modules reads them.
+/// fetches is every go.mod and every archive the workspace locks, its
+/// go.work.sum and each go.sum of it: the go command of a workspace takes
+/// a module whichever of them locks it, and an evaluation lists the
+/// packages a module's actions are then narrowed by
+/// (`crate::work::narrowed`), so what it is not given they are not
+/// either. A module locked by the go.work.sum alone is among them.
 #[test]
-fn an_evaluation_is_given_the_archives_its_own_go_sum_locks() {
-    let plugin = TestPlugin::new(crate::served());
-    let context = plugin.context(Profile::Development).tool("go", "1.27.3");
-    let archives = |locked: usize| {
-        let sums: String = (0..locked)
-            .map(|i| {
-                format!("example.com/dep{i} v1.0.0 h1:A=\nexample.com/dep{i} v1.0.0/go.mod h1:B=\n")
-            })
-            .collect();
-        let files = frontseat_plugin_test::Files::new()
-            .with("go.work", "go 1.27.3\n\nuse ./app\n")
-            .with("go.work.sum", sums)
-            .with(
-                "app/go.mod",
-                "module example.org/app\n\ngo 1.27\n\nrequire a.com/x v1.0.0\n",
-            )
-            .with(
-                "app/go.sum",
-                "a.com/x v1.0.0 h1:X=\na.com/x v1.0.0/go.mod h1:Y=\n",
-            );
-        let answer = plugin
-            .analyze(
-                &frontseat_plugin_test::TestHost::new(files),
-                &context,
-                &["app"],
-            )
-            .answered();
-        answer.analyses[0].projects[0]
-            .actions
-            .iter()
-            .filter(|action| action.as_evaluation().is_some())
-            .map(|action| {
-                let read = |go_mod: bool| {
-                    action
-                        .inputs
-                        .iter()
-                        .filter(|input| {
-                            let named = format!("{input:?}");
-                            named.contains("fetch/") && named.contains("/go.mod") == go_mod
-                        })
-                        .count()
-                };
-                (action.name.clone(), read(false), read(true))
-            })
-            .collect::<Vec<_>>()
-    };
-    let (few, many) = (archives(10), archives(1000));
-    assert!(!few.is_empty());
-    for ((name, few_archives, few_mods), (_, many_archives, many_mods)) in few.iter().zip(&many) {
-        assert_eq!(few_archives, many_archives, "{name}");
-        assert!(*many_archives <= 1, "{name} reads {many_archives} archives");
-        assert!(many_mods > few_mods || *few_mods == 0, "{name}");
+fn an_evaluation_is_given_every_archive_its_workspace_locks() {
+    let sums: String = (0..10)
+        .map(|i| {
+            format!("example.com/dep{i} v1.0.0 h1:A=\nexample.com/dep{i} v1.0.0/go.mod h1:B=\n")
+        })
+        .collect();
+    let files = frontseat_plugin_test::Files::new()
+        .with("go.work", "go 1.27.3\n\nuse ./app\n")
+        .with("go.work.sum", sums)
+        .with(
+            "app/go.mod",
+            "module example.org/app\n\ngo 1.27\n\nrequire a.com/x v1.0.0\n",
+        )
+        .with(
+            "app/go.sum",
+            "a.com/x v1.0.0 h1:X=\na.com/x v1.0.0/go.mod h1:Y=\n",
+        );
+    for evaluation in evaluations_of(files, "1.27.3") {
+        for module in (0..10)
+            .map(|i| format!("example.com/dep{i}@v1.0.0"))
+            .chain(["a.com/x@v1.0.0".to_string()])
+        {
+            for fetch in [format!("fetch/{module}"), format!("fetch/{module}/go.mod")] {
+                assert!(
+                    evaluation.inputs.contains(&Input::output(fetch.clone())),
+                    "{} is not given {fetch}",
+                    evaluation.name
+                );
+            }
+        }
     }
+}
+
+/// The evaluations Analyze declares for the module at app of a
+/// repository of files, with the Go it pins: at least one.
+pub(super) fn evaluations_of(files: frontseat_plugin_test::Files, go: &str) -> Vec<Action> {
+    let plugin = TestPlugin::new(crate::served());
+    let context = plugin.context(Profile::Development).tool("go", go);
+    let answer = plugin
+        .analyze(
+            &frontseat_plugin_test::TestHost::new(files),
+            &context,
+            &["app"],
+        )
+        .answered();
+    let evaluations: Vec<Action> = answer.analyses[0].projects[0]
+        .actions
+        .iter()
+        .filter(|action| action.as_evaluation().is_some())
+        .cloned()
+        .collect();
+    assert!(!evaluations.is_empty());
+    evaluations
 }
