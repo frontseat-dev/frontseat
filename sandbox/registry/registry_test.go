@@ -451,30 +451,74 @@ func TestWhatAnImageHoldsBeneathADirectoryIsWhatAContainerSees(t *testing.T) {
 	}
 }
 
-// Whiteouts of a lower layer's entries are laid in time proportional to
-// what they remove, and in the time given (the shape of a probe that
-// took 15 seconds: 40000 files, then a layer that whites each out). The
-// control is the same files with no layer over them, which are there.
-func TestManyWhiteoutsAreLaidInTheTimeGiven(t *testing.T) {
-	mirror := testregistry.Serve(t)
-	var files, whiteouts []testregistry.Entry
+// Whiteouts of a lower layer's entries are laid in time of what they
+// remove, and not of everything the tree holds: the shape of a probe that
+// took 15 seconds, 40000 files then a layer that whites each out, laid
+// in memory, where the time a mirror takes to serve them is none of it.
+// The control is the same files with nothing over them, which are there;
+// and the same shape read through a mirror is laid as it is in memory.
+func TestManyWhiteoutsAreLaidInTimeOfWhatTheyRemove(t *testing.T) {
+	var files []added
+	var whiteouts []string
 	for i := range 40000 {
-		files = append(files, testregistry.Entry{Name: fmt.Sprintf("d/f%d", i)})
-		whiteouts = append(whiteouts, testregistry.Entry{Name: fmt.Sprintf("d/.wh.f%d", i)})
+		files = append(files, added{at: fmt.Sprintf("/d/f%d", i)})
+		whiteouts = append(whiteouts, fmt.Sprintf("/d/f%d", i))
 	}
-	gone := testregistry.Push(t, mirror.Host()+"/library/gone", testregistry.Layered(t, files, whiteouts))
-	there := testregistry.Push(t, mirror.Host()+"/library/there", testregistry.Layered(t, files))
-	r := reader(t, map[string]string{"docker.io": mirror.URL})
-	r.within = 5 * time.Second
+	laid := &tree{root: &node{children: map[string]*node{}}}
+	laid.apply(nil, nil, files)
+	if !laid.holds("/d") {
+		t.Fatal("the control: 40000 files laid are not there")
+	}
 	began := time.Now()
-	if at, err := r.Holding(context.Background(), "docker.io/library/gone@"+gone, []string{"/d"}); err != nil || at != -1 {
-		t.Errorf("40000 files whited out: %d %v, want none held", at, err)
-	}
-	if took := time.Since(began); took > 3*time.Second {
+	laid.apply(nil, whiteouts, nil)
+	if took := time.Since(began); took > 2*time.Second {
 		t.Errorf("40000 whiteouts were laid in %s", took)
+	}
+	if laid.holds("/d") {
+		t.Error("40000 files whited out are still there")
+	}
+
+	mirror := testregistry.Serve(t)
+	var entries, wh []testregistry.Entry
+	for i := range 2000 {
+		entries = append(entries, testregistry.Entry{Name: fmt.Sprintf("d/f%d", i)})
+		wh = append(wh, testregistry.Entry{Name: fmt.Sprintf("d/.wh.f%d", i)})
+	}
+	gone := testregistry.Push(t, mirror.Host()+"/library/gone", testregistry.Layered(t, entries, wh))
+	there := testregistry.Push(t, mirror.Host()+"/library/there", testregistry.Layered(t, entries))
+	r := reader(t, map[string]string{"docker.io": mirror.URL})
+	if at, err := r.Holding(context.Background(), "docker.io/library/gone@"+gone, []string{"/d"}); err != nil || at != -1 {
+		t.Errorf("files whited out through a mirror: %d %v, want none held", at, err)
 	}
 	if at, err := r.Holding(context.Background(), "docker.io/library/there@"+there, []string{"/d"}); err != nil || at != 0 {
 		t.Errorf("the control, the files left there: %d %v", at, err)
+	}
+}
+
+// A reading looks at the time it is given between two entries of a
+// layer, and ends once it is out: the control is the same reading given
+// the time.
+func TestALayerIsReadInTheTimeGiven(t *testing.T) {
+	var entries []testregistry.Entry
+	for i := range 2000 {
+		entries = append(entries, testregistry.Entry{Name: fmt.Sprintf("d/f%d", i)})
+	}
+	layers, err := testregistry.Layered(t, entries).Layers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	laid := &tree{root: &node{children: map[string]*node{}}, unpacked: mostUnpacked, entries: mostEntries}
+	if err := laid.lay(ended, layers[0]); err == nil {
+		t.Error("a layer was read out of its time")
+	}
+	if laid.holds("/d") {
+		t.Error("what a layer read out of its time holds was laid")
+	}
+	control := &tree{root: &node{children: map[string]*node{}}, unpacked: mostUnpacked, entries: mostEntries}
+	if err := control.lay(context.Background(), layers[0]); err != nil || !control.holds("/d") {
+		t.Errorf("the control, in its time: %v", err)
 	}
 }
 

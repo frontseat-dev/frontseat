@@ -509,6 +509,14 @@ func (t *tree) lay(ctx context.Context, layer v1.Layer) error {
 	if _, err := io.Copy(io.Discard, buffered); err != nil {
 		return said("reading the image's layers", err)
 	}
+	t.apply(emptied, gone, adds)
+	return nil
+}
+
+// apply lays what one layer holds over the tree: the directories it
+// empties, then what it whites out, then what it adds. Each removal is of
+// the one node it names, in time of the path to it.
+func (t *tree) apply(emptied, gone []string, adds []added) {
 	for _, dir := range emptied {
 		if n := t.find(dir); n != nil && n.children != nil {
 			clear(n.children)
@@ -522,7 +530,6 @@ func (t *tree) lay(ctx context.Context, layer v1.Layer) error {
 	for _, each := range adds {
 		t.add(each)
 	}
-	return nil
 }
 
 // unpack is what a layer stored gzipped, zstd-compressed or as it is
