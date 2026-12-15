@@ -310,10 +310,15 @@ func TestAPodmanOrDockerGatewayBindsAsBeforeAndAClaimIsGivenWholeOverKubernetes(
 		}
 	}
 	whole := Claim{Node: "node-1", Name: "frontseat-runner", Root: "/claim"}
-	if err := whole.check("kubernetes"); err != nil {
+	if err := whole.Check("kubernetes"); err != nil {
 		t.Errorf("the control, a whole claim over kubernetes: %v", err)
 	}
-	if err := (Claim{}).check("podman"); err != nil {
+	for dir, beneath := range map[string]bool{"/claim": true, "/claim/worker": true, "/claim-other": false, "/claim/../etc": false, "claim/worker": false, "/": false} {
+		if whole.Beneath(dir) != beneath {
+			t.Errorf("%s is beneath the claim's root: %v, want %v", dir, !beneath, beneath)
+		}
+	}
+	if err := (Claim{}).Check("podman"); err != nil {
 		t.Errorf("no claim over podman: %v", err)
 	}
 	for name, c := range map[string]struct {
@@ -327,7 +332,7 @@ func TestAPodmanOrDockerGatewayBindsAsBeforeAndAClaimIsGivenWholeOverKubernetes(
 		"a relative root":    {Claim{Node: "n", Name: "c", Root: "claim"}, "kubernetes"},
 		"a root that climbs": {Claim{Node: "n", Name: "c", Root: "/a/../claim"}, "kubernetes"},
 	} {
-		if err := c.claim.check(c.compute); err == nil {
+		if err := c.claim.Check(c.compute); err == nil {
 			t.Errorf("a claim %s was taken", name)
 		}
 	}

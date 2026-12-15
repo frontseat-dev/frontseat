@@ -90,13 +90,13 @@ type Claim struct {
 	Root string
 }
 
-// check says whether a claim is given whole, over Kubernetes, at a plain
+// Check says whether a claim is given whole, over Kubernetes, at a plain
 // absolute root; the zero Claim is none, and is.
-func (c Claim) check(compute string) error {
+func (c Claim) Check(compute string) error {
 	switch {
 	case c == Claim{}:
 		return nil
-	case compute != kubernetes:
+	case compute != Kubernetes:
 		return fmt.Errorf("openshell: a node-local claim is given over the compute driver %q, where only kubernetes gives one", compute)
 	case c.Node == "" || c.Name == "" || c.Root == "":
 		return errors.New("openshell: a node-local claim is given its node, its name and its root, each")
@@ -104,6 +104,16 @@ func (c Claim) check(compute string) error {
 		return errors.New("openshell: a node-local claim's root is no plain absolute path")
 	}
 	return nil
+}
+
+// Beneath is whether a directory, a plain absolute path, is the claim's
+// root or beneath it, as written: what a host volume may be given from.
+func (c Claim) Beneath(dir string) bool {
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
+		return false
+	}
+	within, err := filepath.Rel(c.Root, dir)
+	return err == nil && filepath.IsLocal(within)
 }
 
 // Started is what an image is started with.
@@ -152,7 +162,7 @@ type ending struct {
 
 // New returns a driver that asks the gateway at an address.
 func New(config Config) (*Driver, error) {
-	if err := config.Claim.check(config.Compute); err != nil {
+	if err := config.Claim.Check(config.Compute); err != nil {
 		return nil, err
 	}
 	asked := client.Config{Address: config.Address}

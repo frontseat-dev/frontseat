@@ -15,9 +15,9 @@ import (
 // their host into a sandbox, each told a mount as Docker's engine is.
 var binding = map[string]bool{"podman": true, "docker": true}
 
-// kubernetes is the compute driver that gives a sandbox a directory of a
+// Kubernetes is the compute driver that gives a sandbox a directory of a
 // node-local claim (Claim) where it is given one.
-const kubernetes = "kubernetes"
+const Kubernetes = "kubernetes"
 
 // claimVolume is what the claim is called among a pod's volumes: a
 // DNS-1123 label none of OpenShell's own volumes is called.
@@ -30,7 +30,7 @@ const hostname = "kubernetes.io/hostname"
 // claimed is whether the gateway gives a sandbox its host volumes from a
 // node-local claim.
 func (c Config) claimed() bool {
-	return c.Compute == kubernetes && c.Claim.Name != ""
+	return c.Compute == Kubernetes && c.Claim.Name != ""
 }
 
 // volumesOf is what volumes a gateway of a compute driver takes: a host
@@ -92,7 +92,7 @@ func mounts(c Config, volumes []driver.Volume) (map[string]any, error) {
 	// One volume of the claim, written where any of its mounts is, and
 	// each mount the directory of it a volume is; the pod on the node the
 	// claim's volume is local to.
-	return map[string]any{kubernetes: map[string]any{
+	return map[string]any{Kubernetes: map[string]any{
 		"pod":        map[string]any{"node_selector": map[string]any{hostname: c.Claim.Node}},
 		"volumes":    []any{map[string]any{"name": claimVolume, "persistent_volume_claim": map[string]any{"claim_name": c.Claim.Name, "read_only": readOnly}}},
 		"containers": map[string]any{"agent": map[string]any{"volume_mounts": bound}},
@@ -106,8 +106,7 @@ func mounts(c Config, volumes []driver.Volume) (map[string]any, error) {
 // directory from. Its subpath is checked as a bound one's is, where the
 // driver sees the claim.
 func (c Config) claimMount(v driver.Volume) (map[string]any, error) {
-	within, err := filepath.Rel(c.Claim.Root, v.Source)
-	if err != nil || !filepath.IsLocal(within) {
+	if !c.Claim.Beneath(v.Source) {
 		return nil, &driver.Unsupported{Driver: "openshell", Capability: "a directory outside the node-local claim's root, the one place a sandbox over Kubernetes is given a directory from"}
 	}
 	source, err := beneath(v.Source, v.Subpath)
