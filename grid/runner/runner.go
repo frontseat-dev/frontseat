@@ -66,6 +66,7 @@ import (
 	sandboxv1 "github.com/frontseat-dev/frontseat/sandbox/api/frontseat/sandbox/v1alpha1"
 	"github.com/frontseat-dev/frontseat/sandbox/api/frontseat/sandbox/v1alpha1/sandboxv1alpha1connect"
 	"github.com/frontseat-dev/frontseat/sandbox/driver/openshell"
+	"github.com/frontseat-dev/frontseat/sandbox/registry"
 	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
 )
 
@@ -102,6 +103,15 @@ type runner struct {
 	// sandbox's own user, which is no root, and writes what it names in
 	// directories of the claim (writable).
 	claimed bool
+	// sandboxUser is, over Kubernetes, the user every sandbox runs as,
+	// whose what the runner makes for a sandbox is (chown, os.Lchown
+	// where it is nil); images reads a service's image from its mirror.
+	sandboxUser int
+	chown       func(path string, user int) error
+	images      *registry.Reader
+	// advertised is the container-image a program is prepared under,
+	// where it is a name its workers advertise and not Image's.
+	advertised string
 	// removing are the removals of sandboxes that answered, which the
 	// runner waits for before it ends.
 	removing sync.WaitGroup
@@ -181,30 +191,44 @@ type Config struct {
 	// Compute is the gateway's compute driver: empty for its container
 	// runtime's (Runtime), or kubernetes, whose sandboxes are given
 	// their directories from a node-local claim (Claim) and whose images
-	// are read from their registries (Mirrors), where no Runtime is
-	// asked.
+	// are read from the mirrors of their registries (Mirrors), where no
+	// Runtime is asked.
 	Compute string
 	// Claim is, over kubernetes, the node-local claim every directory a
 	// sandbox is given is of: its name, its node, and its root as the
 	// runner sees it, beneath which the worker's directory and BB are.
 	Claim, Node, ClaimRoot string
-	// Mirrors are, by registry (docker.io), where an image's
-	// configuration is read in its registry's place, over kubernetes.
+	// Mirrors are, by registry (docker.io), where an image is read, over
+	// kubernetes: an image of a registry none is given for is not read.
 	Mirrors map[string]string
+	// SandboxUser is, over kubernetes, the user every sandbox's
+	// workload runs as (OpenShell's 10001): what the runner makes for a
+	// sandbox to write is that user's.
+	SandboxUser int
+	// Advertised is the container-image its workers advertise, where it
+	// is a name compared as text and no image (docker://frontseat.dev/
+	// workers/v1): a program prepared under that name is run in Image.
+	// Empty, a program is prepared under Image's own name.
+	Advertised string
 }
 
-// kubernetes is the compute driver whose sandboxes are given the
-// directories of a node-local claim.
-const kubernetes = "kubernetes"
-
-// told checks what a runner over Kubernetes is told: a node-local claim,
-// whole, beneath whose root, as the runner sees it, are the worker's
-// directory (and so the runner's own, the attempts', and the action's of
-// the build directory) and BB, every directory a sandbox is given; the
-// worker's directory as the runtime sees it is the runner's (the claim
-// is one place, seen where the runner runs), and no runtime is asked.
-// Over the gateway's runtime, none of it is told.
+// told checks what the runner is told. Over Kubernetes: a node-local
+// claim, whole, beneath whose root, as the runner sees it, are the
+// worker's directory (and so the runner's own, the attempts', and the
+// action's of the build directory) and BB, every directory a sandbox is
+// given; the worker's directory as the runtime sees it is the runner's
+// (the claim is one place, seen where the runner runs); the user its
+// sandboxes run as; and mirrors to read images from, where no runtime is
+// asked. Over the gateway's runtime, none of it is told. A proxy an
+// image is pulled through (--registry) is not told beside mirrors, which
+// would read another image than the one pulled.
 func (c *Config) told() error {
+	if c.Advertised != "" && (!strings.HasPrefix(c.Advertised, "docker://") || c.Advertised == "docker://") {
+		return errors.New("--advertised-image is a container-image as workers advertise one, docker://NAME")
+	}
+	if len(c.Registries) > 0 && len(c.Mirrors) > 0 {
+		return errors.New("--registry and --registry-mirror are not told together: what is pulled through the proxy would not be what is read from the mirror")
+	}
 	switch c.Compute {
 	case "":
 		for name, given := range map[string]string{"--claim": c.Claim, "--node": c.Node, "--claim-root": c.ClaimRoot} {
@@ -215,21 +239,30 @@ func (c *Config) told() error {
 		if len(c.Mirrors) > 0 {
 			return errors.New("--registry-mirror is told with --compute kubernetes alone, where no runtime is asked what an image is started with")
 		}
+		if c.SandboxUser != 0 {
+			return errors.New("--sandbox-user is told with --compute kubernetes alone")
+		}
 		if c.Runtime == "" {
 			return errors.New("--runtime is not given")
 		}
 		return nil
-	case kubernetes:
+	case openshell.Kubernetes:
 	default:
 		return errors.New("--compute is kubernetes, or not given for the gateway's container runtime")
 	}
 	if c.Runtime != "" {
-		return errors.New("--runtime is not told with --compute kubernetes: an image's configuration is read from its registry")
+		return errors.New("--runtime is not told with --compute kubernetes: an image is read from the mirror of its registry")
 	}
 	for name, given := range map[string]string{"--claim": c.Claim, "--node": c.Node, "--claim-root": c.ClaimRoot} {
 		if given == "" {
 			return fmt.Errorf("%s is not given, and --compute kubernetes gives every directory from a node-local claim", name)
 		}
+	}
+	if len(c.Mirrors) == 0 {
+		return errors.New("--registry-mirror is not given, and --compute kubernetes reads an image from the mirror of its registry alone")
+	}
+	if c.SandboxUser <= 0 {
+		return errors.New("--sandbox-user is not given, and --compute kubernetes makes what a sandbox writes that user's (OpenShell's 10001)")
 	}
 	if c.Host == "" {
 		c.Host = c.Worker
@@ -237,12 +270,12 @@ func (c *Config) told() error {
 	if c.Host != c.Worker {
 		return errors.New("--worker-host is --worker, or not given, with --compute kubernetes: the claim's directories are named where the runner sees them")
 	}
-	if !filepath.IsAbs(c.ClaimRoot) || filepath.Clean(c.ClaimRoot) != c.ClaimRoot {
-		return errors.New("--claim-root is no plain absolute path")
+	claim := claimOf(*c)
+	if err := claim.Check(c.Compute); err != nil {
+		return fmt.Errorf("--claim, --node and --claim-root: %w", err)
 	}
 	for name, dir := range map[string]string{"--worker": c.Worker, "--bb": c.BB} {
-		within, err := filepath.Rel(c.ClaimRoot, dir)
-		if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || err != nil || !filepath.IsLocal(within) || within == "." {
+		if dir == c.ClaimRoot || !claim.Beneath(dir) {
 			return fmt.Errorf("%s is not beneath --claim-root: every directory a sandbox is given is of the node-local claim, the worker's (the runner's own, each attempt's, the action's) and the runner's and the confiners'", name)
 		}
 	}
@@ -255,8 +288,15 @@ func Serve(ctx context.Context, config Config) error {
 	if err := config.told(); err != nil {
 		return err
 	}
-	r := &runner{worker: config.Worker, host: config.Host, image: config.Image, bb: config.BB, registries: config.Registries, ending: ctx.Done(), makings: config.Makings, given: Given(), claimed: config.Compute == kubernetes}
+	r := &runner{worker: config.Worker, host: config.Host, image: config.Image, bb: config.BB, registries: config.Registries, ending: ctx.Done(), makings: config.Makings, given: Given(), claimed: config.Compute == openshell.Kubernetes, sandboxUser: config.SandboxUser, advertised: config.Advertised}
 	socket, state := config.Socket, config.State
+	if r.claimed {
+		images, err := registry.New(config.Mirrors)
+		if err != nil {
+			return err
+		}
+		r.images = images
+	}
 	if config.Makings < 0 {
 		return fmt.Errorf("--makings is how many sandboxes are asked for at once, and is not below zero")
 	}
@@ -349,10 +389,18 @@ func Serve(ctx context.Context, config Config) error {
 	return err
 }
 
+// handTo makes a path the sandbox user's, reached through no link.
+func (r *runner) handTo(at string) error {
+	if r.chown != nil {
+		return r.chown(at, r.sandboxUser)
+	}
+	return os.Lchown(at, r.sandboxUser, r.sandboxUser)
+}
+
 // claimOf is the node-local claim the gateway's driver gives every
 // directory from, over kubernetes; none otherwise.
 func claimOf(config Config) openshell.Claim {
-	if config.Compute != kubernetes {
+	if config.Compute != openshell.Kubernetes {
 		return openshell.Claim{}
 	}
 	return openshell.Claim{Node: config.Node, Name: config.Claim, Root: config.ClaimRoot}

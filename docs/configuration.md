@@ -341,8 +341,8 @@ one of the two is written.
 | `exports` | Resource | map of name to text | the plugin's | Variables each test given the service is told, with `{host}` and `{port.<name>}` filled in. |
 | `apis` | Component | map of API to `{port, exports}` | | For each API the Component provides, written as a reference is (`orders-api`, `api:orders-api` or `api:<namespace>/orders-api`; the kind is `api` where none is written): the port it is served on, and the variables a test that consumes that API is told. |
 | `endpoints` | both | map of name to text | `{}` | Addresses a test reads from `FRONTSEAT_ENDPOINTS`, each `{host}` with one `{port.<name>}`. That variable is a JSON object of each service the test is given, by its entity reference, holding its endpoints filled in: `{"resource:default/cache": {"redis": "127.0.0.1:41001"}}`. |
-| `user` | both | text | the sandbox's own | The user it runs as, by number and quoted, never `"0"`. |
-| `writable` | both | list of text | `[]` | The directories of its image it writes, each an absolute path, at most 32. |
+| `user` | both | text | the sandbox's own | The user it runs as, by number and quoted, never `"0"`. Where the grid makes its sandboxes over Kubernetes (`frontseat-runner --compute kubernetes`), a sandbox runs as one user, the runner's `--sandbox-user`, whatever this says, and the runner logs that it does. |
+| `writable` | both | list of text | `[]` | The directories of its image it writes, each an absolute path, at most 32. Over Kubernetes each is a directory of its own that starts empty, the sandbox's user's; a service whose image holds anything beneath one is refused, by the entry's place in this list. |
 
 A key is written with a value or left out: an empty value and a null
 are refused. The image below is named as an image must be, by its

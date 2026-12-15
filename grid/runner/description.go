@@ -84,7 +84,14 @@ func (r *runner) checkProgram(s *runnerv1.RunnerService) error {
 	if !filepath.IsLocal(p.Directory) || path.Clean(p.Directory) != p.Directory || strings.Contains(p.Directory, "\\") {
 		return fmt.Errorf("a program's working directory is not plain and local")
 	}
-	if p.Image != r.image || p.Platform["container-image"] != "docker://"+p.Image || p.Platform["OSFamily"] != "linux" || p.Platform["ISA"] != map[string]string{"arm64": "aarch64", "amd64": "x86-64"}[runtime.GOARCH] {
+	// A program is prepared under the image it runs in, or under the
+	// name its workers advertise in that image's place, and runs in the
+	// image all the same.
+	prepared := "docker://" + r.image
+	if r.advertised != "" {
+		prepared = r.advertised
+	}
+	if "docker://"+p.Image != prepared || p.Platform["container-image"] != prepared || p.Platform["OSFamily"] != "linux" || p.Platform["ISA"] != map[string]string{"arm64": "aarch64", "amd64": "x86-64"}[runtime.GOARCH] {
 		return fmt.Errorf("a program requires its preparation image and platform")
 	}
 	for key, value := range p.Platform {
