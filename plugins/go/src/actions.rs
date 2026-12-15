@@ -920,17 +920,44 @@ pub(super) fn metadata_fetched(entry: &Entry) -> String {
     format!("{}/{}/go.mod", kinds::FETCH, entry.module)
 }
 
-/// The fetches of a module a lock locks: of its go.mod where that is
-/// fetched (`Entry::go_mod`), and of its archive where the lock locks that.
-pub(super) fn fetches_of(entry: &Entry) -> Vec<String> {
-    let mut names = Vec::new();
-    if entry.go_mod {
-        names.push(metadata_fetched(entry));
+/// A fetch of one module a lock locks: of its go.mod, or of its archive.
+#[derive(Clone, Copy)]
+pub(super) enum Fetch {
+    GoMod,
+    Archive,
+}
+
+impl Fetch {
+    /// The fetches of a module a lock locks, the one rule of which it
+    /// has: of its go.mod where that is fetched (`Entry::go_mod`), and of
+    /// its archive where the lock locks that, in that order.
+    pub(super) fn of(entry: &Entry) -> impl Iterator<Item = Fetch> {
+        let go_mod = entry.go_mod.then_some(Fetch::GoMod);
+        let archive = entry.archive.then_some(Fetch::Archive);
+        go_mod.into_iter().chain(archive)
     }
-    if entry.archive {
-        names.push(fetched(entry));
+
+    /// Its name, as every action that reads it names it.
+    pub(super) fn name(self, entry: &Entry) -> String {
+        match self {
+            Fetch::GoMod => metadata_fetched(entry),
+            Fetch::Archive => fetched(entry),
+        }
     }
-    names
+
+    /// Its name, and what it leaves.
+    pub(super) fn named(self, entry: &Entry) -> (String, Vec<String>) {
+        let kept = match self {
+            Fetch::GoMod => metadata_kept(entry),
+            Fetch::Archive => archive_kept(entry),
+        };
+        (self.name(entry), kept)
+    }
+}
+
+/// The names of the fetches of a module a lock locks (`Fetch::of`).
+pub(super) fn fetches_of(entry: &Entry) -> impl Iterator<Item = String> + '_ {
+    Fetch::of(entry).map(|fetch| fetch.name(entry))
 }
 
 /// Fetches one module a go.sum locks into the go command's module cache,
@@ -951,40 +978,29 @@ pub(super) fn fetches_of(entry: &Entry) -> Vec<String> {
 /// The fetch is shared: it reads nothing of the project, and is the same
 /// whichever module of the repository locks the module alike.
 pub(super) fn fetch(entry: &Entry) -> Vec<Action> {
-    let one = |arguments: Vec<&str>, name: String, kept: Vec<String>, archive: bool| {
-        let command = Command::new(arguments.into_iter().chain([entry.module.as_str()]))
-            .env("GOFLAGS", "-modcacherw")
-            .env("GOSUMDB", "off")
-            .env("GOWORK", "off");
-        told(entry, archive).into_iter().fold(
-            Action {
-                command: Some(command),
-                tools: vec!["go".into()],
-                ..Action::shared_fetch(name, kept)
-            },
-            Action::file,
-        )
-    };
     // Its go.mod, which every module that reads the lock reads, apart
     // from its archive, which only one that builds a package of it does.
-    let mut fetches = Vec::new();
-    if entry.go_mod {
-        fetches.push(one(
-            vec!["go", "list", "-x", "-m", "-json"],
-            metadata_fetched(entry),
-            metadata_kept(entry),
-            false,
-        ));
-    }
-    if entry.archive {
-        fetches.push(one(
-            vec!["go", "mod", "download", "-x"],
-            fetched(entry),
-            archive_kept(entry),
-            true,
-        ));
-    }
-    fetches
+    Fetch::of(entry)
+        .map(|fetch| {
+            let (arguments, archive) = match fetch {
+                Fetch::GoMod => (["go", "list", "-x", "-m", "-json"].as_slice(), false),
+                Fetch::Archive => (["go", "mod", "download", "-x"].as_slice(), true),
+            };
+            let command = Command::new(arguments.iter().copied().chain([entry.module.as_str()]))
+                .env("GOFLAGS", "-modcacherw")
+                .env("GOSUMDB", "off")
+                .env("GOWORK", "off");
+            let (name, kept) = fetch.named(entry);
+            told(entry, archive).into_iter().fold(
+                Action {
+                    command: Some(command),
+                    tools: vec!["go".into()],
+                    ..Action::shared_fetch(name, kept)
+                },
+                Action::file,
+            )
+        })
+        .collect()
 }
 
 /// What a repository or an entity sets for a module, read as the go
