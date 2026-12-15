@@ -331,7 +331,8 @@ fn goflags_that_change_what_is_built_from_are_refused() {
 /// whose go.work.sum locks ten modules none of them requires, or a
 /// thousand, give each action of one the same files, counted through
 /// what gathers them (`crate::work::GATHERED`). Each action waits for
-/// as many actions either way.
+/// as many actions either way. (A test is given every module locked,
+/// as the spec after this says; this module has none.)
 #[test]
 fn what_an_action_is_given_does_not_grow_with_the_go_work_sum() {
     let given = |locked: usize| {
@@ -401,6 +402,50 @@ fn what_an_action_is_given_does_not_grow_with_the_go_work_sum() {
             .collect::<Vec<_>>()
     };
     assert_eq!(given(10), given(1000));
+}
+
+/// What a test of a module of a workspace is given of the module cache
+/// is every go.mod and every archive the workspace locks, its go.work.sum
+/// and each go.sum of it: a test may run the go command over its module
+/// or the workspace (`go mod tidy`, `go list -deps -test`), which reads
+/// modules no package of the module imports. The control: the compile of
+/// the same module is given none of those archives, narrowed to what its
+/// packages may be built with.
+#[test]
+fn a_test_is_given_every_go_mod_and_archive_its_workspace_locks() {
+    let sums: String = (0..3)
+        .map(|i| {
+            format!("example.com/dep{i} v1.0.0 h1:A=\nexample.com/dep{i} v1.0.0/go.mod h1:B=\n")
+        })
+        .collect();
+    let written = crate::programs::written(
+        "tested-whole",
+        &[
+            ("go.work", "go 1.21\n\nuse ./app\n"),
+            ("go.work.sum", &sums),
+            ("app/go.mod", "module example.org/app\n\ngo 1.21\n"),
+            ("app/main.go", "package main\n\nfunc main() {}\n"),
+            (
+                "app/main_test.go",
+                "package main\n\nimport \"testing\"\n\nfunc TestMain(t *testing.T) {}\n",
+            ),
+        ],
+    );
+    let answer = asked(&written).answered();
+    let test = crate::go_command_tests::named(&answer.actions, "test/.");
+    let compile = crate::go_command_tests::named(&answer.actions, "compile");
+    for i in 0..3 {
+        let module = format!("example.com/dep{i}@v1.0.0");
+        for fetch in [format!("fetch/{module}"), format!("fetch/{module}/go.mod")] {
+            assert!(
+                test.inputs.contains(&Input::output(fetch.clone())),
+                "the test is not given {fetch}: {:?}",
+                test.inputs
+            );
+        }
+        let archive = Input::output(format!("fetch/{module}"));
+        assert!(!compile.inputs.contains(&archive), "{:?}", compile.inputs);
+    }
 }
 
 /// What gathers the fetches of a workspace reads none of them, and is
