@@ -167,7 +167,10 @@ impl Plugin for GoPlugin {
         // above it, where it is built in one.
         // In a workspace, each go.mod of the graph through one action that
         // gathers them, and the archives of what the module's packages may
-        // be built with, as the go command says them (`crate::work`).
+        // be built with, as the go command says them (`crate::work`). A
+        // test is given every go.mod and archive locked, narrowed by
+        // nothing: it may run the go command over its module or the
+        // workspace (`Found::fetched_whole`).
         let paths = crate::graph::paths_listed(root, &manifest, evaluations);
         let narrowed = crate::work::narrowed(&locked, modules.as_ref(), paths.as_ref());
         let gathered = (workspace.is_some() && !narrowed.metadata.is_empty())
@@ -240,6 +243,7 @@ impl Plugin for GoPlugin {
                 test_embeds: &listed.test_embeds,
                 handed: &handing.inputs,
                 fetched: &fetched,
+                fetched_whole: &crate::work::fetch_inputs(&locked),
                 work: &work,
                 vendored: vendor.is_some(),
                 apart: apart.as_ref(),
