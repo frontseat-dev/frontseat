@@ -51,12 +51,12 @@ func wide(actions, needs, huge int) []plan.Action {
 // streamed are the events of a run a daemon kept, read back by the
 // daemon after it and asked for by a client as Connect makes one, which
 // reads no message over 4 MiB; and the size of each response.
-func streamed(t *testing.T, actions []plan.Action) ([]*buildv1.BuildEvent, []int, *buildService, string) {
+func streamed(t *testing.T, actions []plan.Action, roots int) ([]*buildv1.BuildEvent, []int, *buildService, string) {
 	t.Helper()
 	dir, id := filepath.Join(t.TempDir(), "runs"), "build_0123456789ab"
 	kept := opened(t, dir)
 	r := begun(t, kept, id)
-	r.planned(actions, actions[:2])
+	r.planned(actions, actions[:roots])
 	r.finish(time.Now(), exitSuccess, nil, false)
 	if r.lost != nil {
 		t.Fatal(r.lost)
@@ -91,33 +91,38 @@ func streamed(t *testing.T, actions []plan.Action) ([]*buildv1.BuildEvent, []int
 	return events, sizes, served, id
 }
 
-// A plan of some six megabytes is said in parts, each of whole actions
-// and under the bound, but for the one action larger than it, which is
-// alone in its part; every part says how many actions the whole has,
-// the first alone what was asked for, and all of them together are the
-// plan, in its order. Each response of the stream is under the bound
+// A plan of some six megabytes is said in parts, each of whole roots and
+// actions and under the bound, but for the one action larger than it,
+// which is alone in its part; every part says how many actions the whole
+// has, and all of them together are the plan, its roots before its
+// actions, in its order. Each response of the stream is under the bound
 // too, and the daemon after reads the parts back as one plan. The
 // control: a plan of three actions is one part.
 func TestAPlanLargerThanAClientReadsIsSaidInParts(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
-		actions, needs, huge int
-		parts                int
+		actions, needs, huge, roots int
+		parts                       int
 	}{
-		"the control: three actions":           {3, 3, -1, 1},
-		"six megabytes, one action of three":   {400, 250, 200, 0},
-		"six megabytes of actions of one size": {400, 250, -1, 0},
+		"the control: three actions":                      {3, 3, -1, 2, 1},
+		"six megabytes, one action of three":              {400, 250, 200, 2, 0},
+		"six megabytes of actions of one size":            {400, 250, -1, 2, 0},
+		"eighty thousand actions, each of them asked for": {80000, 0, -1, 80000, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			actions := wide(c.actions, c.needs, c.huge)
-			events, sizes, served, id := streamed(t, actions)
+			events, sizes, served, id := streamed(t, actions, c.roots)
 
 			var parts []*buildv1.BuildEvent_Planned
-			var labels []string
+			var labels, roots []string
 			for _, e := range events {
 				if planned := e.GetPlanned(); planned != nil {
 					parts = append(parts, planned)
+					if len(planned.GetRoots()) > 0 && len(labels) > 0 {
+						t.Errorf("part %d says roots after the plan's first action", len(parts)-1)
+					}
+					roots = append(roots, planned.GetRoots()...)
 					for _, action := range planned.GetActions() {
 						labels = append(labels, action.GetLabel())
 					}
@@ -136,22 +141,19 @@ func TestAPlanLargerThanAClientReadsIsSaidInParts(t *testing.T) {
 			if !slices.Equal(labels, want) {
 				t.Errorf("the parts hold %d actions, want the %d of the plan in its order", len(labels), len(want))
 			}
+			if !slices.Equal(roots, want[:c.roots]) {
+				t.Errorf("the parts hold %d roots, want the %d asked for in their order", len(roots), c.roots)
+			}
 			for i, part := range parts {
 				if part.GetTotal() != int32(len(actions)) {
 					t.Errorf("part %d says the plan has %d actions, want %d", i, part.GetTotal(), len(actions))
 				}
-				roots := 0
-				if i == 0 {
-					roots = 2
+				held := len(part.GetActions()) + len(part.GetRoots())
+				if c.huge >= 0 && slices.ContainsFunc(part.GetActions(), func(a *buildv1.BuildEvent_PlannedAction) bool { return a.GetLabel() == want[c.huge] }) && held != 1 {
+					t.Errorf("the action larger than a part is in part %d with %d others", i, held-1)
 				}
-				if got := len(part.GetRoots()); got != roots {
-					t.Errorf("part %d says %d roots, want %d", i, got, roots)
-				}
-				if c.huge >= 0 && slices.ContainsFunc(part.GetActions(), func(a *buildv1.BuildEvent_PlannedAction) bool { return a.GetLabel() == want[c.huge] }) && len(part.GetActions()) != 1 {
-					t.Errorf("the action larger than a part is in part %d with %d others", i, len(part.GetActions())-1)
-				}
-				if size := proto.Size(part); size > planPartAtMost+1024 && len(part.GetActions()) > 1 {
-					t.Errorf("part %d is %d bytes of %d actions, over the bound", i, size, len(part.GetActions()))
+				if size := proto.Size(part); size > partAtMost && held > 1 {
+					t.Errorf("part %d is %d bytes of %d roots and actions, over the bound", i, size, held)
 				}
 			}
 			for i, size := range sizes {
@@ -170,8 +172,46 @@ func TestAPlanLargerThanAClientReadsIsSaidInParts(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := len(listed.GetActions()); got != len(actions) {
-				t.Errorf("the daemon after lists %d actions, want %d", got, len(actions))
+			if got := len(listed.GetActions()); got != min(len(actions), 1000) {
+				t.Errorf("the daemon after lists %d actions, want %d", got, min(len(actions), 1000))
+			}
+		})
+	}
+}
+
+// A record cut among the parts of a plan is a build of the actions it
+// lists: what it counts is what it lists. The control: the record of the
+// whole plan counts every action.
+func TestARecordCutAmongThePartsOfAPlanCountsWhatItLists(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct{ parts, want int }{
+		"cut after the first of two parts": {1, 2},
+		"the control: both parts":          {2, 4},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir, id := filepath.Join(t.TempDir(), "runs"), "build_0123456789ab"
+			messages := whole(id, 0, id)
+			part := func(sequence int64, labels ...string) *buildv1.BuildEvent {
+				planned := &buildv1.BuildEvent_Planned{Total: 4}
+				for _, label := range labels {
+					planned.Actions = append(planned.Actions, &buildv1.BuildEvent_PlannedAction{Label: label})
+				}
+				return &buildv1.BuildEvent{Sequence: sequence, Event: &buildv1.BuildEvent_Planned_{Planned: planned}}
+			}
+			parts := []proto.Message{messages[0], part(1, "//a:b", "//a:c"), part(2, "//a:d", "//a:e")}
+			crafted(t, dir, id, parts[:1+c.parts]...)
+			served := &buildService{builds: readBuilds(t, dir)}
+			read, err := served.DescribeBuild(context.Background(), &buildv1.DescribeBuildRequest{BuildId: id})
+			if err != nil {
+				t.Fatal(err)
+			}
+			listed, err := served.ListBuildActions(context.Background(), &buildv1.ListBuildActionsRequest{BuildId: id})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if total, got := read.GetBuild().GetCounts().GetTotal(), len(listed.GetActions()); total != int32(c.want) || got != c.want {
+				t.Errorf("the build counts %d actions and lists %d, want %d", total, got, c.want)
 			}
 		})
 	}

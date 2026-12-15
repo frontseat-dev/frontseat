@@ -171,9 +171,9 @@ func TestAPlanLargerThanAMessageIsToldInParts(t *testing.T) {
 	// Beside chain's own actions, what the Go plugin builds of it.
 	total := len(gathered(parts))
 	spec.Expect(total).To(BeNumerically(">", 330))
+	spec.Expect(parts[0].GetRoots()).NotTo(BeEmpty())
 	for _, part := range parts {
 		spec.Expect(part.GetTotal()).To(BeEquivalentTo(total))
-		spec.Expect(part.GetRoots() == nil).To(Equal(part != parts[0]))
 	}
 	spec.Expect(build.actions()).To(HaveLen(total))
 	// The control: a plan of a few actions is told in one part.

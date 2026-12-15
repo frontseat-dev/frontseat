@@ -2237,21 +2237,24 @@ func (x *BuildEvent_StageChanged) GetStage() Build_Stage {
 }
 
 // Planned is a part of the build's plan: the actions it will run or
-// answer for. A plan is said by one or more Planned events, one after
-// another with no other event between them, each holding whole
-// actions and kept under a bound the daemon sets, about a megabyte of
-// encoded actions; an action larger than that is a part alone. Each
-// part says how many actions the whole plan has, so that a reader
-// knows from the first how many are still to end; a reader that needs
-// the whole plan gathers parts until it holds that many actions. A
-// plan of no action is one part.
+// answer for, and the roots the targets named. A plan is said by one
+// or more Planned events, one after another with no other event
+// between them: its roots first, then its actions, each part taking
+// up where the one before left off. A part holds whole roots and
+// whole actions and is kept under a bound the daemon sets, about a
+// megabyte encoded; a root or an action larger than that is a part
+// alone. Each part says how many actions the whole plan has, so that a
+// reader knows from the first how many are still to end; a reader
+// that needs the whole plan gathers parts until it holds that many
+// actions, and holds every root by then. A plan of no action is one
+// part.
 type BuildEvent_Planned struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Actions are this part's actions, in dependency order: an action
 	// comes after every action it needs, in this part or one before.
 	Actions []*BuildEvent_PlannedAction `protobuf:"bytes,1,rep,name=actions,proto3" json:"actions,omitempty"`
-	// Roots are the labels the targets named. Only the first part says
-	// them.
+	// Roots are labels the targets named: the plan's are those of its
+	// parts, in order, every one before the plan's first action.
 	Roots []string `protobuf:"bytes,2,rep,name=roots,proto3" json:"roots,omitempty"`
 	// Total is how many actions the whole plan has, in every part.
 	Total         int32 `protobuf:"varint,3,opt,name=total,proto3" json:"total,omitempty"`
