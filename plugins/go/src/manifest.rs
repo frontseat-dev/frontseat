@@ -285,8 +285,12 @@ pub(super) fn locked(repo: &Repository, root: &str, module: &Module) -> Result<L
 impl Locked {
     /// What two locks lock together: each module at each version once,
     /// with the lines of both, in the order the go command writes them.
+    /// Each module is found by an ordered map: a hashed one is seeded by
+    /// the system's randomness, which a plugin has no use for and whose
+    /// failure std says with formatting each instance of the plugin pays
+    /// for as it starts.
     pub(super) fn merge(&mut self, other: Locked) {
-        let mut at: std::collections::HashMap<String, usize> = self
+        let mut at: std::collections::BTreeMap<String, usize> = self
             .entries
             .iter()
             .enumerate()
