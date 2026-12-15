@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log"
@@ -28,6 +29,7 @@ import (
 	"github.com/frontseat-dev/frontseat/common/runner/testservice"
 	"github.com/frontseat-dev/frontseat/core/httpserver"
 	sandboxv1 "github.com/frontseat-dev/frontseat/sandbox/api/frontseat/sandbox/v1alpha1"
+	"github.com/frontseat-dev/frontseat/sandbox/registry"
 )
 
 const attemptLabel = "dev.frontseat.runner-attempt"
@@ -305,10 +307,15 @@ func (a *attempt) directory(name string) error {
 	if err := os.Chmod(p, 0777); err != nil {
 		return err
 	}
-	if a.r.claimed {
-		return a.r.handTo(p)
+	if !a.r.claimed {
+		return nil
 	}
-	return nil
+	mine, err := os.OpenRoot(a.mine)
+	if err != nil {
+		return err
+	}
+	defer mine.Close()
+	return a.r.handTo(mine, filepath.FromSlash(name))
 }
 
 func (a *attempt) specs(ctx context.Context) ([]*sandboxv1.SandboxSpec, error) {
@@ -408,7 +415,13 @@ func (a *attempt) claimed(ctx context.Context, s *runnerv1.RunnerService, spec *
 	}
 	holding, err := a.r.images.Holding(ctx, spec.Image, written)
 	if err != nil {
-		return nil, status.Errorf(codes.Unavailable, "service %s: what its image holds where it writes: %v", s.GetName(), err)
+		// What asking again would not mend is no failure of the
+		// grid's.
+		code := codes.Unavailable
+		if errors.Is(err, registry.ErrRefused) {
+			code = codes.FailedPrecondition
+		}
+		return nil, status.Errorf(code, "service %s: what its image holds where it writes: %v", s.GetName(), err)
 	}
 	if holding >= 0 {
 		return nil, status.Errorf(codes.FailedPrecondition, "service %s: entry %d of what it writes (writable) holds content in its image; over Kubernetes a directory it writes starts empty, and is not given in place of one its image fills", s.GetName(), holding)
@@ -437,7 +450,7 @@ func (a *attempt) handOver(root *os.Root) error {
 		if !entry.IsDir() {
 			return nil
 		}
-		return a.r.handTo(filepath.Join(a.r.worker, "build", filepath.FromSlash(at)))
+		return a.r.handTo(root, filepath.FromSlash(at))
 	})
 }
 

@@ -9,7 +9,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"golang.org/x/sys/unix"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -134,13 +136,13 @@ type handed struct {
 	paths []string
 }
 
-func (h *handed) chown(at string, user int) error {
+func (h *handed) chown(root *os.Root, name string, user, group int) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if user != 10001 {
+	if user != 10001 || group != 10001 {
 		return os.ErrPermission
 	}
-	h.paths = append(h.paths, at)
+	h.paths = append(h.paths, filepath.Join(root.Name(), name))
 	return nil
 }
 
@@ -164,7 +166,7 @@ func attemptOf(t *testing.T, claimed bool, images *registry.Reader, s *runnerv1.
 	h := &handed{}
 	r := &runner{worker: worker, host: worker, bb: filepath.Join(root, "bb"), image: busybox, own: own, claimed: claimed, images: images, chown: h.chown}
 	if claimed {
-		r.sandboxUser = 10001
+		r.sandboxUser, r.sandboxGroup = 10001, 10001
 	}
 	a := &attempt{r: r, id: "0123", mine: filepath.Join(own, "0123"), hostPath: path.Join("runner", "0123"), paths: paths{directory: "a1", root: action},
 		description: &runnerv1.RunnerSandbox{Services: []*runnerv1.RunnerService{s}, Routes: []*runnerv1.RunnerRoute{{Service: s.Name, Port: "sql", LocalPort: 5432}}}}
@@ -297,5 +299,92 @@ func TestAProgramPreparedUnderTheAdvertisedNameIsTaken(t *testing.T) {
 	}
 	if err := plain.checkDescription(under(advertised)); err == nil {
 		t.Error("the control, told no advertised name, took a program prepared under one")
+	}
+}
+
+// changed is when a path's status last changed, a link's own: a chown
+// changes it, whatever it sets.
+func changed(t *testing.T, at string) unix.Timespec {
+	t.Helper()
+	var st unix.Stat_t
+	if err := unix.Lstat(at, &st); err != nil {
+		t.Fatal(err)
+	}
+	return st.Ctim
+}
+
+// The action's directories are handed over through the build
+// directory's root, as the root has them: each directory of the action's
+// is chowned (its status changes, chowned to this test's own user), and
+// neither a file, nor a link to a directory, nor what is reached through
+// one, inside the build directory or outside the action's. A failure to
+// hand one over is the runner's, Internal. The control is a plain
+// directory of the action's, which is chowned.
+func TestTheActionsDirectoriesAreHandedOverThroughNoLink(t *testing.T) {
+	build := t.TempDir()
+	for _, dir := range []string{"a1/root/pkg", "outside/sub"} {
+		if err := os.MkdirAll(filepath.Join(build, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(build, "a1", "root", "file"), nil, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	for link, to := range map[string]string{"a1/out": "../outside", "a1/root/via": "pkg", "a1/root/far": "../../outside/sub"} {
+		if err := os.Symlink(to, filepath.Join(build, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all := []string{"a1", "a1/root", "a1/root/pkg", "a1/root/file", "a1/out", "a1/root/via", "a1/root/far", "outside", "outside/sub"}
+	before := map[string]unix.Timespec{}
+	for _, at := range all {
+		before[at] = changed(t, filepath.Join(build, at))
+	}
+	time.Sleep(20 * time.Millisecond)
+	root, err := os.OpenRoot(build)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	a := &attempt{r: &runner{claimed: true, sandboxUser: os.Getuid(), sandboxGroup: os.Getgid()}, paths: paths{directory: "a1", root: "a1/root"}}
+	if err := a.handOver(root); err != nil {
+		t.Fatal(err)
+	}
+	for _, at := range all {
+		handed := before[at] != changed(t, filepath.Join(build, at))
+		want := at == "a1" || at == "a1/root" || at == "a1/root/pkg"
+		if handed != want {
+			t.Errorf("%s handed over: %v, want %v", at, handed, want)
+		}
+	}
+	a.r.sandboxUser = os.Getuid() + 1
+	if os.Getuid() != 0 {
+		if err := a.handOver(root); status.Code(err) != codes.Internal {
+			t.Errorf("handing over to another user, unprivileged: %v, want Internal", err)
+		}
+	}
+}
+
+// What the runner could not read of a service's image is refused as what
+// asking again would not mend where the reader refused it (an image of a
+// registry no mirror is given for), FAILED_PRECONDITION, and as what may
+// be mended otherwise (a mirror not reached), UNAVAILABLE.
+func TestWhatCannotBeReadOfAServicesImageIsRefusedAsWhatItIs(t *testing.T) {
+	images, mirror := mirrored(t)
+	image := postgresImage(t, mirror)
+	unmirrored := "quay.io/" + strings.TrimPrefix(image, "docker.io/")
+	_, a, _ := attemptOf(t, true, images, postgres(unmirrored))
+	if _, err := a.specs(context.Background()); status.Code(err) != codes.FailedPrecondition {
+		t.Errorf("an image of a registry no mirror is given for: %v, want FAILED_PRECONDITION", err)
+	}
+	gone := testregistry.Serve(t)
+	gone.Close()
+	unreached, err := registry.New(map[string]string{"docker.io": gone.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, b, _ := attemptOf(t, true, unreached, postgres(image))
+	if _, err := b.specs(context.Background()); status.Code(err) != codes.Unavailable {
+		t.Errorf("a mirror not reached: %v, want UNAVAILABLE", err)
 	}
 }
