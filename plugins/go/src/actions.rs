@@ -1818,11 +1818,11 @@ mod tests {
     use frontseat_plugin::Input;
 
     /// What fetches a module's archive is told its archive's line alone,
-    /// so that a lock that holds the go.mod's line too and one that does
-    /// not tell it alike; what fetches a go.mod is told its line. The
-    /// controls: a hash that differs tells either otherwise.
+    /// and what fetches its go.mod the go.mod's line alone, so that a lock
+    /// that holds the other line too and one that does not tell either
+    /// alike. The controls: a hash that differs tells either otherwise.
     #[test]
-    fn a_fetch_of_an_archive_is_told_the_archives_line_alone() {
+    fn a_fetch_is_told_the_line_of_what_it_fetches_alone() {
         // What the fetch of the archive (`true`) or of the go.mod
         // (`false`) of a module is told, by these lines of its lock.
         let told_of = |fetch: bool, lines: &str| {
