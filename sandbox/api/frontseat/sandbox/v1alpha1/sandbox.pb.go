@@ -198,8 +198,8 @@ const (
 	Volume_KIND_UNSPECIFIED Volume_Kind = 0
 	// KIND_EPHEMERAL: it goes with the sandbox.
 	Volume_KIND_EPHEMERAL Volume_Kind = 1
-	// KIND_HOST: a directory of the provider's host, such as a
-	// developer's checkout on their own machine.
+	// KIND_HOST: a directory of the provider's host, or the node-local
+	// claim's, such as a developer's checkout on their own machine.
 	Volume_KIND_HOST Volume_Kind = 2
 )
 
