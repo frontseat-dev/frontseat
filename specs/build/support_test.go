@@ -333,26 +333,37 @@ func (spec *scenario) chainWithActions(actions string) *Build {
 	return source.workspaceOf("chain").build()
 }
 
-// wideActions are the lines of a catalog file's actions: some that each
-// leave a file, under names two hundred characters long, and others that
-// each read all of those. Its plan is as wide as both multiplied.
-func wideActions(leaving, reading int) string {
-	var out strings.Builder
-	name := func(i int) string { return fmt.Sprintf("leaves-%03d-%s", i, strings.Repeat("x", 189)) }
-	for i := range leaving {
-		fmt.Fprintf(&out, "      %s:\n        command: [go, tool, cover, -mode=set, -o, left-%d.txt, write/main.go]\n        tools: [go]\n        inputs: [go.mod, write/main.go]\n        outputs: [left-%d.txt]\n", name(i), i, i)
-	}
-	for j := range reading {
-		fmt.Fprintf(&out, "      reads-%d:\n        command: [go, version]\n        tools: [go]\n        inputs: [", j)
+// wideChain is a build of chain beside so many components of its own
+// directory, part-0 on, each a catalog file of actions of its own: some
+// that each leave a file, under names two hundred and forty characters
+// long, and others that each read all of those. Its plan is as wide as
+// the three multiplied, and each catalog file a fraction of it, under
+// what a catalog file may be.
+func (spec *scenario) wideChain(parts, leaving, reading int) *Build {
+	spec.Helper()
+	source := spec.changedSource()
+	name := func(i int) string { return fmt.Sprintf("leaves-%03d-%s", i, strings.Repeat("x", 229)) }
+	for p := range parts {
+		var out strings.Builder
+		fmt.Fprintf(&out, "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata:\n  name: chain-part-%d\nspec:\n  type: service\n  lifecycle: production\n  owner: team\n  subcomponentOf: chain\n  frontseat:\n    actions:\n", p)
 		for i := range leaving {
-			if i > 0 {
-				out.WriteString(", ")
-			}
-			fmt.Fprintf(&out, "\":custom.%s\"", name(i))
+			fmt.Fprintf(&out, "      %s:\n        command: [go, tool, cover, -mode=set, -o, left-%d.txt, seed.txt]\n        tools: [go]\n        inputs: [seed.txt]\n        outputs: [left-%d.txt]\n", name(i), i, i)
 		}
-		out.WriteString("]\n")
+		for j := range reading {
+			fmt.Fprintf(&out, "      reads-%d:\n        command: [go, version]\n        tools: [go]\n        inputs: [", j)
+			for i := range leaving {
+				if i > 0 {
+					out.WriteString(", ")
+				}
+				fmt.Fprintf(&out, "\":custom.%s\"", name(i))
+			}
+			out.WriteString("]\n")
+		}
+		directory := fmt.Sprintf("chain/part-%d/", p)
+		source.Write(spec.TB, "lab", directory+"seed.txt", "package seed\n")
+		source.Write(spec.TB, "lab", directory+"catalog-info.yaml", out.String())
 	}
-	return out.String()
+	return source.workspaceOf("chain").buildFor(15 * time.Minute)
 }
 
 // firstRetainedToolRun is the first build of tool's compile, in a
