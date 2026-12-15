@@ -2863,17 +2863,7 @@ fn what_an_action_is_given_of_the_module_cache_is_what_the_go_command_reads() {
 
     let (_, actions) = crate::vet_tests::planned(&written, &[]);
     let compile = named(&actions, "compile");
-    let mut archives: Vec<String> = compile
-        .inputs
-        .iter()
-        .filter_map(|input| match &input.kind {
-            Some(frontseat_plugin::wire::input::Kind::Output(name)) => name
-                .strip_prefix("fetch/")
-                .filter(|name| !name.ends_with("/go.mod"))
-                .map(str::to_string),
-            _ => None,
-        })
-        .collect();
+    let mut archives = archives_read(compile);
     archives.sort();
     assert_eq!(
         archives,
@@ -2914,6 +2904,156 @@ fn what_an_action_is_given_of_the_module_cache_is_what_the_go_command_reads() {
         let built = go(&narrowed(Some(archive)));
         assert!(!built.status.success(), "built without {archive}");
     }
+}
+
+/// What an evaluation of a module of a workspace is given of the module
+/// cache is what the go command reads to list its packages, held to the
+/// go command itself, where a module it imports is locked by the
+/// go.work.sum alone: app imports p, which app's go.sum does not lock and
+/// the workspace's go.work.sum does, as `go work sync` leaves it. Its
+/// evaluations are each given p's archive; the go command, given every
+/// go.mod and the archives an evaluation is, offline, lists p's package;
+/// without p's archive, it does not.
+#[test]
+fn what_an_evaluation_is_given_of_the_module_cache_is_what_the_go_command_reads() {
+    let mut files = vec![
+        ("go.work", "go 1.24\n\nuse ./app\n".to_string()),
+        (
+            "app/go.mod",
+            "module example.org/app\n\ngo 1.24\n\nrequire example.com/p v1.0.0\n".to_string(),
+        ),
+        ("app/go.sum", String::new()),
+        (
+            "app/main.go",
+            "package main\n\nimport \"example.com/p\"\n\nfunc main() { println(p.V) }\n"
+                .to_string(),
+        ),
+    ];
+    let borrowed: Vec<(&str, &str)> = files.iter().map(|(p, c)| (*p, c.as_str())).collect();
+    let written = crate::programs::written("evaluated", &borrowed);
+    fetched(
+        &written,
+        "example.com/p",
+        "v1.0.0",
+        &[("p.go", "package p\n\nconst V = 1\n")],
+    );
+    let cache = written.kept.join("path/pkg/mod");
+    std::fs::write(
+        cache.join("cache/download/example.com/p/@v/v1.0.0.info"),
+        "{\"Version\":\"v1.0.0\"}\n",
+    )
+    .unwrap();
+    // The go.work.sum, as the go command says the module's go.mod in the
+    // cache.
+    let said = crate::programs::go_command(&written.kept, "go")
+        .args(["mod", "download", "-json", "example.com/p@v1.0.0"])
+        .env("GOWORK", "off")
+        .env("GOMODCACHE", &cache)
+        .env("GOPROXY", "off")
+        .env("GOSUMDB", "off")
+        .env("GOFLAGS", "")
+        .current_dir(&written.kept)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&said.stdout).into_owned();
+    let field = |name: &str| {
+        said.lines()
+            .find_map(|line| line.trim().strip_prefix(&format!("\"{name}\": \"")))
+            .map(|rest| rest.trim_end_matches(',').trim_end_matches('"'))
+            .unwrap_or_else(|| panic!("no {name} in {said}"))
+            .to_string()
+    };
+    // Of the archive, what the cache says it was: no archive is there to
+    // say it again.
+    let archive =
+        std::fs::read_to_string(cache.join("cache/download/example.com/p/@v/v1.0.0.ziphash"))
+            .unwrap();
+    let work_sum = format!(
+        "example.com/p v1.0.0 {}\nexample.com/p v1.0.0/go.mod {}\n",
+        archive.trim(),
+        field("GoModSum")
+    );
+    std::fs::write(written.repository.join("go.work.sum"), &work_sum).unwrap();
+    files.push(("go.work.sum", work_sum));
+    let repository = written.repository.canonicalize().unwrap();
+    let list = |modcache: &Path| {
+        crate::programs::go_command(&written.kept, "go")
+            .args([
+                "list",
+                "-deps",
+                "-e",
+                "-f",
+                "{{.ImportPath}} {{with .Error}}{{.Err}}{{end}}",
+                ".",
+            ])
+            .env("GOWORK", repository.join("go.work"))
+            .env("GOMODCACHE", modcache)
+            .env("GOPROXY", "off")
+            .env("GOSUMDB", "off")
+            .env("GOFLAGS", "")
+            .current_dir(repository.join("app"))
+            .output()
+            .unwrap()
+    };
+    let lists_p = |modcache: &Path| {
+        let listed = list(modcache);
+        let printed = String::from_utf8_lossy(&listed.stdout).into_owned()
+            + &String::from_utf8_lossy(&listed.stderr);
+        (
+            listed.status.success()
+                && printed
+                    .lines()
+                    .any(|line| line.trim_end() == "example.com/p"),
+            printed,
+        )
+    };
+    let (listed, printed) = lists_p(&cache);
+    assert!(listed, "{printed}");
+
+    let mut host = frontseat_plugin_test::Files::new();
+    for (path, content) in &files {
+        host = host.with(path, content.as_str());
+    }
+    let go = crate::vet_tests::go_version(&written);
+    for evaluation in crate::work_tests::evaluations_of(host, &go) {
+        let archives = archives_read(&evaluation);
+        // Every go.mod, and the archives the evaluation is given.
+        let given = written
+            .kept
+            .join(format!("evaluated-{}", evaluation.name.replace('/', "-")));
+        let _ = std::fs::remove_dir_all(&given);
+        copy_tree(&cache.join("cache"), &given.join("cache"));
+        for archive in &archives {
+            copy_tree(&cache.join(archive), &given.join(archive));
+        }
+        let (listed, printed) = lists_p(&given);
+        assert!(
+            listed,
+            "{} is not given what lists p: {archives:?}\n{printed}",
+            evaluation.name
+        );
+    }
+    // And without p's archive, the go command does not list it.
+    let without = written.kept.join("evaluated-without");
+    let _ = std::fs::remove_dir_all(&without);
+    copy_tree(&cache.join("cache"), &without.join("cache"));
+    let (listed, printed) = lists_p(&without);
+    assert!(!listed, "{printed}");
+}
+
+/// The modules whose archive an action reads, as `module@version`.
+fn archives_read(action: &Action) -> Vec<String> {
+    action
+        .inputs
+        .iter()
+        .filter_map(|input| match &input.kind {
+            Some(frontseat_plugin::wire::input::Kind::Output(name)) => name
+                .strip_prefix("fetch/")
+                .filter(|name| !name.ends_with("/go.mod"))
+                .map(str::to_string),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Copies a directory whole.
