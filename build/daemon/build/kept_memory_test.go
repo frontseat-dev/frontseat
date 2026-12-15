@@ -349,9 +349,11 @@ func TestWhatARememberedActionLeftIsMadeAgainWhenALaterActionNeedsIt(t *testing.
 		t.Helper()
 		return succeeded(t, c, create(t, c.builds)), grid.ran.since()
 	}
+	// The module's one requirement is fetched twice: its go.mod, and its
+	// archive, which the go.sum locks too.
 	first, asked := built()
-	if first.GetCounts().GetPassed() != 9 {
-		t.Fatalf("the first run passed %v, having asked %v; want fetch, the standard library's two compiles and the module's six actions", first.GetCounts(), asked)
+	if first.GetCounts().GetPassed() != 10 {
+		t.Fatalf("the first run passed %v, having asked %v; want the two fetches, the standard library's two compiles and the module's six actions", first.GetCounts(), asked)
 	}
 
 	// The control: nothing let go, a file's imports changed, so what
@@ -371,8 +373,8 @@ func TestWhatARememberedActionLeftIsMadeAgainWhenALaterActionNeedsIt(t *testing.
 	// What the module is built of, whole, is evaluated over what fetch
 	// left, before anything is planned: fetch is made again then, and
 	// the run has nothing to start over for.
-	if len(over) != 0 || third.GetCounts().GetPassed() != 9 || third.GetCounts().GetErrored() != 0 {
-		t.Errorf("with what fetch left let go: started over %d times, %v, asked %v; want fetch made again before planning, no start over and nine passed", len(over), third.GetCounts(), asked)
+	if len(over) != 0 || third.GetCounts().GetPassed() != 10 || third.GetCounts().GetErrored() != 0 {
+		t.Errorf("with what fetch left let go: started over %d times, %v, asked %v; want fetch made again before planning, no start over and ten passed", len(over), third.GetCounts(), asked)
 	}
 	fetched := false
 	for _, label := range asked {
