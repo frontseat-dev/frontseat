@@ -120,6 +120,11 @@ pub(super) struct Found<'a> {
     pub(super) handed: &'a [Input],
     /// What it reads of each fetch.
     pub(super) fetched: &'a [Input],
+    /// What a test it runs reads of each fetch: every go.mod and archive
+    /// the module may be built with, narrowed by nothing, since a test
+    /// may run the go command over its module or its workspace, which
+    /// reads what it reads, whatever the module's packages import.
+    pub(super) fetched_whole: &'a [Input],
     /// What it reads of the repository's workspace above it, where it is
     /// built in one (`crate::work::files`).
     pub(super) work: &'a [Input],
@@ -1047,6 +1052,7 @@ pub(super) fn actions(
         test_embeds,
         handed,
         fetched,
+        fetched_whole,
         work,
         vendored,
         apart,
@@ -1208,7 +1214,7 @@ pub(super) fn actions(
         nested,
         tested,
         compiled: plain.as_ref(),
-        fetched,
+        fetched_whole,
         given: &[embeds, test_embeds],
         shards,
         timeout,
@@ -1362,8 +1368,8 @@ struct Testing<'a> {
     tested: &'a [Tested],
     // What the module is built with, compiled, where it was.
     compiled: Option<&'a Input>,
-    // The modules its module's compile is given.
-    fetched: &'a [Input],
+    // What each test is given of the fetches (`Found::fetched_whole`).
+    fetched_whole: &'a [Input],
     // What the go command says its packages and their tests embed.
     given: &'a [&'a [String]],
     shards: usize,
@@ -1422,7 +1428,7 @@ fn tests(
         nested,
         tested,
         compiled,
-        fetched,
+        fetched_whole,
         given,
         shards,
         timeout,
@@ -1602,9 +1608,11 @@ fn tests(
                 // fixtures and what else it keeps, but a package beneath
                 // it, which is that package's. What its files embed is in
                 // the program. A directory's name is a name, and is
-                // written as one. And the modules its module's compile is
-                // given, where it is given them: a test that runs the go
-                // command finds them as the compile does, and its program
+                // written as one. And every go.mod and archive the module
+                // may be built with, where it fetches them: a test that
+                // runs the go command over its module or its workspace
+                // finds them as that go command would, which reads more
+                // than what the module's packages import, and its program
                 // changes with them all the same.
                 // What a package keeps of other ecosystems' and of its
                 // dependencies' (vendor, node_modules) is none of it, nor
@@ -1627,7 +1635,7 @@ fn tests(
                 .into_iter()
                 .chain(beneath_it)
                 .chain([Input::source(join(&literal(directory), "testdata/**"))])
-                .chain(fetched.iter().cloned())
+                .chain(fetched_whole.iter().cloned())
                 .collect();
                 // A program the build is sure to leave is always there.
                 pieces.push(if everywhere {
@@ -1923,6 +1931,7 @@ mod tests {
                 test_embeds: &[],
                 handed: &[],
                 fetched: &[],
+                fetched_whole: &[],
                 work: &[],
                 vendored: false,
                 apart: None,
