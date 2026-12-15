@@ -161,16 +161,19 @@ func TestAPlanLargerThanAMessageIsToldInParts(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
 
-	// A hundred actions with names of two hundred characters, each read
-	// by every one of two hundred and thirty others: some five megabytes
-	// of what those wait for, more than a client reads of one message.
-	build := spec.chainWithActions(wideActions(100, 230)).succeeded()
+	// Six components, each of fifty-five actions with names of two
+	// hundred and forty characters, each read by every one of fifty-eight
+	// others: 19,140 needs of 269 bytes encoded, some five megabytes of
+	// what those wait for, more than a client reads of one message, and
+	// each catalog file some 800 kilobytes.
+	build := spec.wideChain(6, 55, 58).succeeded()
 
 	parts := build.planParts()
 	spec.Expect(len(parts)).To(BeNumerically(">", 1))
-	// Beside chain's own actions, what the Go plugin builds of it.
+	// Beside the parts' actions, chain's own and what the Go plugin
+	// builds of it.
 	total := len(gathered(parts))
-	spec.Expect(total).To(BeNumerically(">", 330))
+	spec.Expect(total).To(BeNumerically(">", 6*(55+58)))
 	spec.Expect(parts[0].GetRoots()).NotTo(BeEmpty())
 	for _, part := range parts {
 		spec.Expect(part.GetTotal()).To(BeEquivalentTo(total))
