@@ -20,6 +20,7 @@ import (
 	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
 	statuspb "google.golang.org/genproto/googleapis/rpc/status"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -893,11 +894,15 @@ func (r *build) apply(e *buildv1.BuildEvent) {
 	case *buildv1.BuildEvent_StageChanged_:
 		r.state.Stage = event.StageChanged.GetStage()
 	case *buildv1.BuildEvent_Planned_:
-		r.labels = nil
+		// A plan is said in parts, one after another: the first begins
+		// it, and each says how many actions the whole has.
+		if first := len(r.events) < 2 || r.events[len(r.events)-2].GetPlanned() == nil; first {
+			r.labels = nil
+		}
 		for _, action := range event.Planned.GetActions() {
 			r.labels = append(r.labels, action.GetLabel())
 		}
-		r.state.Counts.Total = int32(len(r.labels))
+		r.state.Counts.Total = event.Planned.GetTotal()
 	case *buildv1.BuildEvent_StartedOver_:
 		// What the build cost its workers so far it has cost them, and
 		// stays counted.
@@ -970,12 +975,33 @@ func (r *build) stage(stage buildv1.Build_Stage) {
 	r.append(&buildv1.BuildEvent{Event: &buildv1.BuildEvent_StageChanged_{StageChanged: &buildv1.BuildEvent_StageChanged{Stage: stage}}})
 }
 
+// planPartAtMost is about how many bytes of encoded actions one part of
+// a build's plan holds. A part is an event, and a client reads a message
+// of at most 4 MiB by Connect's default: a plan of a large workspace is
+// larger than that.
+const planPartAtMost = 1 << 20
+
+// inList is how many bytes a message adds to a list of them it is
+// encoded in: its tag, its length and it, where its field's number is
+// below sixteen.
+func inList(m proto.Message) int {
+	return 1 + protowire.SizeBytes(proto.Size(m))
+}
+
 // planned records what a build will do: its actions, each after what it
-// needs, and which of them were asked for and not brought by another.
+// needs, and which of them were asked for and not brought by another. It
+// says them in parts, each of whole actions and under planPartAtMost
+// where its first action is: the first says what was asked for, and each
+// how many actions there are.
 func (r *build) planned(actions, asked []plan.Action) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	planned := &buildv1.BuildEvent_Planned{}
+	total := int32(len(actions))
+	planned := &buildv1.BuildEvent_Planned{Total: total}
+	for _, a := range asked {
+		planned.Roots = append(planned.Roots, a.Label.String())
+	}
+	size := proto.Size(planned)
 	for _, a := range actions {
 		label := a.Label.String()
 		action := &buildv1.BuildEvent_PlannedAction{Label: label, Name: a.Name()}
@@ -985,15 +1011,19 @@ func (r *build) planned(actions, asked []plan.Action) {
 		for _, need := range a.Needs {
 			action.Needs = append(action.Needs, need.String())
 		}
+		grows := inList(action)
+		if len(planned.Actions) > 0 && size+grows > planPartAtMost {
+			r.appendLocked(&buildv1.BuildEvent{Event: &buildv1.BuildEvent_Planned_{Planned: planned}})
+			planned = &buildv1.BuildEvent_Planned{Total: total}
+			size = proto.Size(planned)
+		}
 		planned.Actions = append(planned.Actions, action)
+		size += grows
 		// A test its plugin refuses runs no test: that it failed is a
 		// build that failed.
 		if a.IsTest() && !a.IsRefused() {
 			r.tests[label] = true
 		}
-	}
-	for _, a := range asked {
-		planned.Roots = append(planned.Roots, a.Label.String())
 	}
 	r.appendLocked(&buildv1.BuildEvent{Event: &buildv1.BuildEvent_Planned_{Planned: planned}})
 }
