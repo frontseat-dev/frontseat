@@ -335,6 +335,21 @@ func (a *attempt) specs() ([]*sandboxv1.SandboxSpec, error) {
 		// As the user it says it runs as, writing what it says it writes.
 		spec := &sandboxv1.SandboxSpec{Image: s.Service.Image, Wrapper: append(routes, "--"), Arguments: s.Service.Arguments, Environment: s.Service.Environment, Egress: &sandboxv1.Egress{Mode: sandboxv1.Egress_MODE_BLOCK},
 			UserId: userID(s.GetService().GetUser()), Writable: s.GetService().GetWritable()}
+		if a.r.claimed {
+			// Over Kubernetes a sandbox's workload runs as the sandbox's
+			// own user (10001), every capability dropped, and that it
+			// becomes another is not proven: a service is asked for as
+			// no user, and runs as that one, whatever its image or it
+			// says. What it writes is a directory of the claim each,
+			// which any user writes, where its image's would be root's
+			// or its own user's.
+			written, err := a.writable(s.Name, spec.Writable)
+			if err != nil {
+				return nil, err
+			}
+			volumes = append(volumes, written...)
+			spec.UserId, spec.Writable = 0, nil
+		}
 		if s.Program != nil {
 			spec.Image = a.r.image
 			spec.Arguments = programArguments(s.Program)
@@ -362,6 +377,23 @@ func (a *attempt) specs() ([]*sandboxv1.SandboxSpec, error) {
 		// Its /tmp is this attempt's alone, which runs this action alone.
 		Arguments: []string{"/bb/frontseat-runner", "serve", "--listen", "/runner/runner", "--build", "/worker/build", "--private-temporaries"}})
 	return specs, nil
+}
+
+// writable are the directories of the claim a service writes in its
+// image's place, over Kubernetes: one of this attempt's for each it
+// names, empty and written by any user, as kubelet makes a sub_path the
+// claim does not hold yet (0777, measured drwxrwsrwx). What the image
+// holds there is not seen.
+func (a *attempt) writable(service string, paths []string) ([]*sandboxv1.Volume, error) {
+	var volumes []*sandboxv1.Volume
+	for i, at := range paths {
+		dir := path.Join("writable", service, strconv.Itoa(i))
+		if err := a.directory(dir); err != nil {
+			return nil, err
+		}
+		volumes = append(volumes, a.ownVolume(fmt.Sprintf("writable-%d", i), dir, at, false))
+	}
+	return volumes, nil
 }
 
 // programRoot is where a program's sandbox holds its prepared root.
