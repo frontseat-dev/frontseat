@@ -690,14 +690,45 @@ func TestNothingAnActionStartedOutlivesIt(t *testing.T) {
 // ends once it has fallen to the confiner; and the command waits a
 // second for the group to be empty. The control is a grandchild that
 // runs on, which the command still sees, and which the confiner kills
-// once the command has ended.
+// once the command has ended. Where a signal to a group is refused, as
+// in an OpenShell sandbox, no command asks after its group, and the
+// test is skipped, saying so (groupsAskedAfter); run elsewhere, as by
+// the gate, it is run.
 func TestAGroupWhoseProcessesHaveEndedIsEmptyWhileTheActionRuns(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("an action is confined by Landlock and run on Linux alone")
+	}
+	groupsAskedAfter(t)
 	root := actionRoot(t)
 	for grandchild, want := range map[string]string{"ends": "empty", "runs": "there"} {
 		env := []string{"FRONTSEAT_ACTION_GROUP=command", "FRONTSEAT_ACTION_GRANDCHILD=" + grandchild}
 		if got, err := runningWith(t, root, env, encoded(t, valid()), ".", self(t)); err != nil || got != want {
 			t.Errorf("a group whose grandchild %s, its leader ended, was %q, want %q: %v", grandchild, got, want, err)
 		}
+	}
+}
+
+// groupsAskedAfter skips the test where a process may not signal a group
+// it made: OpenShell's filter of a workload's calls refuses kill with a
+// negative pid (EPERM, as SignalGroup says), in a workspace's sandbox and
+// a runner's alike, so this package's own tests on a grid of OpenShell's
+// runner sandboxes meet it, confined by Landlock or not. Anywhere else
+// the group is asked after, and the test runs.
+func groupsAskedAfter(t *testing.T) {
+	t.Helper()
+	leader := exec.Command("/bin/sleep", "60")
+	leader.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := leader.Start(); err != nil {
+		t.Fatal(err)
+	}
+	asked := syscall.Kill(-leader.Process.Pid, 0)
+	_ = leader.Process.Kill()
+	_ = leader.Wait()
+	switch {
+	case errors.Is(asked, syscall.EPERM):
+		t.Skip("this runs where a signal to a process group is refused, as in an OpenShell sandbox: no command asks after its group there")
+	case asked != nil:
+		t.Fatalf("a group of this test's own could not be asked after: %v", asked)
 	}
 }
 
