@@ -1638,11 +1638,14 @@ func (b *Build) covers() []string {
 }
 
 // planParts are the parts of the build's plan, in the order it told
-// them.
+// them: of its last attempt, after it last started over.
 func (b *Build) planParts() []*buildv1.BuildEvent_Planned {
 	b.scenario.Helper()
 	var out []*buildv1.BuildEvent_Planned
 	for _, event := range b.events(0) {
+		if event.GetStartedOver() != nil {
+			out = nil
+		}
 		if planned := event.GetPlanned(); planned != nil {
 			out = append(out, planned)
 		}

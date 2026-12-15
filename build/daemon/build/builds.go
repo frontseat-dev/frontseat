@@ -895,14 +895,15 @@ func (r *build) apply(e *buildv1.BuildEvent) {
 		r.state.Stage = event.StageChanged.GetStage()
 	case *buildv1.BuildEvent_Planned_:
 		// A plan is said in parts, one after another: the first begins
-		// it, and each says how many actions the whole has.
+		// it. Its total is what its parts list: a daemon sends them all
+		// at once, and a record cut among them lists what it holds.
 		if first := len(r.events) < 2 || r.events[len(r.events)-2].GetPlanned() == nil; first {
 			r.labels = nil
 		}
 		for _, action := range event.Planned.GetActions() {
 			r.labels = append(r.labels, action.GetLabel())
 		}
-		r.state.Counts.Total = event.Planned.GetTotal()
+		r.state.Counts.Total = int32(len(r.labels))
 	case *buildv1.BuildEvent_StartedOver_:
 		// What the build cost its workers so far it has cost them, and
 		// stays counted.
@@ -975,11 +976,12 @@ func (r *build) stage(stage buildv1.Build_Stage) {
 	r.append(&buildv1.BuildEvent{Event: &buildv1.BuildEvent_StageChanged_{StageChanged: &buildv1.BuildEvent_StageChanged{Stage: stage}}})
 }
 
-// planPartAtMost is about how many bytes of encoded actions one part of
-// a build's plan holds. A part is an event, and a client reads a message
-// of at most 4 MiB by Connect's default: a plan of a large workspace is
-// larger than that.
-const planPartAtMost = 1 << 20
+// partAtMost is about how many bytes one part of what the daemon sends
+// at once holds: a part of a build's plan, and a response of a stream of
+// its events. A client reads a message of at most 4 MiB by Connect's
+// default, and a plan of a large workspace, or a build replayed from its
+// start, is larger than that.
+const partAtMost = 1 << 20
 
 // inList is how many bytes a message adds to a list of them it is
 // encoded in: its tag, its length and it, where its field's number is
@@ -990,18 +992,31 @@ func inList(m proto.Message) int {
 
 // planned records what a build will do: its actions, each after what it
 // needs, and which of them were asked for and not brought by another. It
-// says them in parts, each of whole actions and under planPartAtMost
-// where its first action is: the first says what was asked for, and each
-// how many actions there are.
+// says them in parts, each under partAtMost unless it is one root or one
+// action alone: the roots first, then the actions, a part taking what
+// the one before could not, and each saying how many actions there are.
 func (r *build) planned(actions, asked []plan.Action) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	total := int32(len(actions))
 	planned := &buildv1.BuildEvent_Planned{Total: total}
-	for _, a := range asked {
-		planned.Roots = append(planned.Roots, a.Label.String())
+	empty := proto.Size(planned)
+	size := empty
+	// room says whether the part holds so much more, and sends it where
+	// it holds something and would not.
+	room := func(grows int) {
+		if size > empty && size+grows > partAtMost {
+			r.appendLocked(&buildv1.BuildEvent{Event: &buildv1.BuildEvent_Planned_{Planned: planned}})
+			planned = &buildv1.BuildEvent_Planned{Total: total}
+			size = empty
+		}
+		size += grows
 	}
-	size := proto.Size(planned)
+	for _, a := range asked {
+		root := a.Label.String()
+		room(1 + protowire.SizeBytes(len(root)))
+		planned.Roots = append(planned.Roots, root)
+	}
 	for _, a := range actions {
 		label := a.Label.String()
 		action := &buildv1.BuildEvent_PlannedAction{Label: label, Name: a.Name()}
@@ -1011,14 +1026,8 @@ func (r *build) planned(actions, asked []plan.Action) {
 		for _, need := range a.Needs {
 			action.Needs = append(action.Needs, need.String())
 		}
-		grows := inList(action)
-		if len(planned.Actions) > 0 && size+grows > planPartAtMost {
-			r.appendLocked(&buildv1.BuildEvent{Event: &buildv1.BuildEvent_Planned_{Planned: planned}})
-			planned = &buildv1.BuildEvent_Planned{Total: total}
-			size = proto.Size(planned)
-		}
+		room(inList(action))
 		planned.Actions = append(planned.Actions, action)
-		size += grows
 		// A test its plugin refuses runs no test: that it failed is a
 		// build that failed.
 		if a.IsTest() && !a.IsRefused() {
