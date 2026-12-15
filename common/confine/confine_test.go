@@ -704,11 +704,11 @@ func TestAGroupWhoseProcessesHaveEndedIsEmptyWhileTheActionRuns(t *testing.T) {
 // grouped is this test binary run as a process of
 // TestAGroupWhoseProcessesHaveEndedIsEmptyWhileTheActionRuns, by its
 // role: the action's command, its child that leads a group, or the
-// grandchild that runs on or ends once its parent has. The grandchild
-// says, on a pipe the command made, that it has fallen to the
-// confiner, and the pipe's end is read once it has ended: the second
-// the command waits is counted from then, however long each took to
-// start.
+// grandchild that runs on or ends once it has fallen to the confiner,
+// the command's parent, and to no other process. The grandchild says,
+// on a pipe the command made, that it has, and the pipe's end is read
+// once it has ended: the second the command waits is counted from then,
+// however long each took to start.
 func grouped(role, grandchild string) {
 	again := func(role string, group bool, pipe *os.File) *exec.Cmd {
 		run := exec.Command(os.Args[0])
@@ -728,6 +728,7 @@ func grouped(role, grandchild string) {
 			failed(err)
 		}
 		child := again("child", true, pipe)
+		child.Env = append(child.Env, "FRONTSEAT_ACTION_CONFINER="+strconv.Itoa(os.Getppid()))
 		if err := child.Run(); err != nil {
 			failed(err)
 		}
@@ -742,22 +743,26 @@ func grouped(role, grandchild string) {
 		}
 		group := child.Process.Pid
 		for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
-			if err := syscall.Kill(-group, 0); errors.Is(err, syscall.ESRCH) {
+			switch err := syscall.Kill(-group, 0); {
+			case errors.Is(err, syscall.ESRCH):
 				fmt.Println("empty")
 				os.Exit(0)
+			case err != nil:
+				failed(fmt.Errorf("the group could not be asked after: %w", err))
 			}
 		}
 		fmt.Println("there")
 	case "child":
 		run := again("grandchild", false, os.NewFile(3, "pipe"))
-		run.Env = append(run.Env, "FRONTSEAT_ACTION_PARENT="+strconv.Itoa(os.Getpid()))
 		if err := run.Start(); err != nil {
 			failed(err)
 		}
 	case "grandchild":
-		// Fallen to the confiner once its parent has ended.
-		for strconv.Itoa(os.Getppid()) == os.Getenv("FRONTSEAT_ACTION_PARENT") {
-			time.Sleep(5 * time.Millisecond)
+		confiner := os.Getenv("FRONTSEAT_ACTION_CONFINER")
+		for deadline := time.Now().Add(10 * time.Second); strconv.Itoa(os.Getppid()) != confiner; time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				os.Exit(1)
+			}
 		}
 		if _, err := os.NewFile(3, "pipe").Write([]byte{1}); err != nil {
 			failed(err)
@@ -767,6 +772,46 @@ func grouped(role, grandchild string) {
 		}
 	}
 	os.Exit(0)
+}
+
+// What the runner asks of the action, a signal to its confiner, reaches
+// its command, which ends as it chooses to. The control is the command
+// asked nothing, which runs on until it ends of itself.
+func TestASignalToTheConfinerReachesItsCommand(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("an action is confined by Landlock and run on Linux alone")
+	}
+	root := actionRoot(t)
+	const command = `trap 'echo asked; exit 3' TERM; echo ready; i=0; while [ $i -lt 30 ]; do sleep 0.1; i=$((i+1)); done; echo unasked`
+	for _, ask := range []bool{true, false} {
+		run := confiner(t, root, nil, encoded(t, valid()), ".", "/bin/sh", "-c", command)
+		out, err := run.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := run.Start(); err != nil {
+			t.Fatal(err)
+		}
+		lines := bufio.NewScanner(out)
+		if !lines.Scan() || lines.Text() != "ready" {
+			t.Fatalf("the command did not start: %q", lines.Text())
+		}
+		if ask {
+			if err := run.Process.Signal(syscall.SIGTERM); err != nil {
+				t.Fatal(err)
+			}
+		}
+		lines.Scan()
+		said := lines.Text()
+		err = run.Wait()
+		var exit *exec.ExitError
+		switch {
+		case ask && (said != "asked" || !errors.As(err, &exit) || exit.ExitCode() != 3):
+			t.Errorf("a command its confiner was asked to end said %q and ended %v, want asked and exit 3", said, err)
+		case !ask && (said != "unasked" || err != nil):
+			t.Errorf("a command asked nothing said %q and ended %v", said, err)
+		}
+	}
 }
 
 // The action ends as its command does: its exit status, or, as a shell
