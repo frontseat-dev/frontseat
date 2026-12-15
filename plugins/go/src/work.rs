@@ -153,6 +153,11 @@ pub(super) fn locked(
     // never fetched, unless the go.work replaces it again.
     all.entries
         .retain(|entry| !module.replaces(&entry.path) || workspace.replaced.contains(&entry.path));
+    // The go command of a workspace reads the go.mod of each module of its
+    // graph, whether a lock locks it or not (`crate::manifest::Entry`).
+    for entry in &mut all.entries {
+        entry.go_mod = true;
+    }
     Ok(all)
 }
 
@@ -458,7 +463,7 @@ pub(super) fn narrowed<'a>(
     paths: Option<&BTreeSet<String>>,
 ) -> Narrowed<'a> {
     let all = || Narrowed {
-        metadata: locked.entries.iter().collect(),
+        metadata: locked.entries.iter().filter(|entry| entry.go_mod).collect(),
         archives: locked
             .entries
             .iter()
@@ -500,7 +505,7 @@ pub(super) fn narrowed<'a>(
     }
     let replacing: BTreeSet<(&str, &str)> = selected.values().copied().collect();
     let read = |entry: &&Entry| {
-        graph.contains(&entry.module)
+        entry.go_mod && graph.contains(&entry.module)
             || replacing.contains(&(entry.path.as_str(), entry.version.as_str()))
     };
     let held = |entry: &&Entry| {

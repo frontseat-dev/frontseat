@@ -857,37 +857,31 @@ const GO_MOD: &[u8] = b"module fetch.invalid\n\ngo 1.21\n";
 /// be written: any version since modules' graphs were pruned (1.17) will
 /// do, and it is one for every fetch, so that it is no part of a project.
 ///
-/// A fetch of a module's archive is told the archive's line alone. The
-/// go.mod it fetches beside is checked against the project's own lock by
-/// the go command that reads it from the cache, in an action of the
-/// project (Go 1.27.3, `src/cmd/go/internal/modfetch/cache.go`,
-/// `readDiskGoMod`), as it is where the go command fetched it itself: so a lock that holds the go.mod's line
-/// and one that holds the archive's alone tell the fetch alike, and
-/// share it; the go command of the project whose lock lacks the go.mod's
-/// line refuses it then, as it does itself.
+/// A fetch of a module's archive is told the archive's line alone, and
+/// one of its go.mod the go.mod's line. What the archive's fetch leaves of
+/// the go.mod is checked against the project's own lock by the go command
+/// that reads it from the cache, in an action of the project (Go 1.27.3,
+/// `src/cmd/go/internal/modfetch/cache.go`, `readDiskGoMod`), as it is
+/// where the go command fetched it itself: so a lock that holds the
+/// go.mod's line and one that holds the archive's alone tell the
+/// archive's fetch alike, and share it. The go.mod's is that lock's
+/// alone: built alone, a module whose lock lacks the go.mod's line is
+/// given none, and its go command refuses it before it would read it, as
+/// it does itself (`Entry::go_mod`). In a workspace no lock of which
+/// holds the go.mod's line, the go.mod's fetch is told none, and the go
+/// command takes the go.mod from the cache as it does itself.
 fn told(entry: &Entry, archive: bool) -> Vec<File> {
     let of_go_mod = |line: &&str| {
         line.split(' ')
             .nth(1)
             .is_some_and(|version| version.ends_with("/go.mod"))
     };
-    let lines: String = if archive {
-        entry
-            .lines
-            .lines()
-            .filter(|line| !of_go_mod(line))
-            .map(|line| format!("{line}\n"))
-            .collect()
-    } else if entry.lines.lines().any(|line| of_go_mod(&line)) {
-        entry
-            .lines
-            .lines()
-            .filter(of_go_mod)
-            .map(|line| format!("{line}\n"))
-            .collect()
-    } else {
-        entry.lines.clone()
-    };
+    let lines: String = entry
+        .lines
+        .lines()
+        .filter(|line| of_go_mod(line) != archive)
+        .map(|line| format!("{line}\n"))
+        .collect();
     vec![
         File {
             path: "go.mod".into(),
@@ -914,15 +908,19 @@ pub(super) fn fetched(entry: &Entry) -> String {
 }
 
 /// The name of the fetch of a module's go.mod alone, which every module
-/// a lock locks has, its archive locked or not.
+/// whose go.mod is fetched has (`Entry::go_mod`), its archive locked or
+/// not.
 pub(super) fn metadata_fetched(entry: &Entry) -> String {
     format!("{}/{}/go.mod", kinds::FETCH, entry.module)
 }
 
-/// The fetches of a module a lock locks: of its go.mod, and of its
-/// archive where the lock locks that.
+/// The fetches of a module a lock locks: of its go.mod where that is
+/// fetched (`Entry::go_mod`), and of its archive where the lock locks that.
 pub(super) fn fetches_of(entry: &Entry) -> Vec<String> {
-    let mut names = vec![metadata_fetched(entry)];
+    let mut names = Vec::new();
+    if entry.go_mod {
+        names.push(metadata_fetched(entry));
+    }
     if entry.archive {
         names.push(fetched(entry));
     }
@@ -963,12 +961,15 @@ pub(super) fn fetch(entry: &Entry) -> Vec<Action> {
     };
     // Its go.mod, which every module that reads the lock reads, apart
     // from its archive, which only one that builds a package of it does.
-    let mut fetches = vec![one(
-        vec!["go", "list", "-x", "-m", "-json"],
-        metadata_fetched(entry),
-        metadata_kept(entry),
-        false,
-    )];
+    let mut fetches = Vec::new();
+    if entry.go_mod {
+        fetches.push(one(
+            vec!["go", "list", "-x", "-m", "-json"],
+            metadata_fetched(entry),
+            metadata_kept(entry),
+            false,
+        ));
+    }
     if entry.archive {
         fetches.push(one(
             vec!["go", "mod", "download", "-x"],
@@ -1786,53 +1787,68 @@ fn vet(root: &str, line: &str) -> Option<Diagnostic> {
 
 #[cfg(test)]
 mod tests {
-    use super::{actions, compile, escaped, told, Action, Tested};
+    use super::{actions, compile, escaped, fetch, told, Action, Tested};
     use frontseat_plugin::Input;
 
     /// What fetches a module's archive is told its archive's line alone,
     /// so that a lock that holds the go.mod's line too and one that does
-    /// not tell it alike; what fetches a
-    /// go.mod alone is told its line. The control: an archive's hash that
-    /// differs tells it otherwise.
+    /// not tell it alike; what fetches a go.mod is told its line. The
+    /// controls: a hash that differs tells either otherwise.
     #[test]
     fn a_fetch_of_an_archive_is_told_the_archives_line_alone() {
-        let go_sum = |archive: bool, lines: &str| {
+        // What the fetch of the archive (`true`) or of the go.mod
+        // (`false`) of a module is told, by these lines of its lock.
+        let told_of = |fetch: bool, lines: &str| {
             let entry = crate::manifest::Entry {
                 module: "a.com/x@v1.0.0".into(),
                 path: "a.com/x".into(),
                 version: "v1.0.0".into(),
-                archive,
+                archive: fetch,
+                go_mod: true,
                 lines: lines.into(),
             };
-            String::from_utf8(told(&entry, archive)[1].content.clone()).unwrap()
+            String::from_utf8(told(&entry, fetch)[1].content.clone()).unwrap()
         };
         let archive = "a.com/x v1.0.0 h1:A=\n";
         let go_mod = "a.com/x v1.0.0/go.mod h1:C=\n";
-        assert_eq!(go_sum(true, &format!("{archive}{go_mod}")), archive);
-        assert_eq!(go_sum(true, archive), archive);
-        assert_eq!(go_sum(false, go_mod), go_mod);
-        assert_ne!(go_sum(true, "a.com/x v1.0.0 h1:B=\n"), archive);
-        // What fetches the go.mod of a module whose archive is locked too
-        // is told the go.mod's line alone.
-        let entry = crate::manifest::Entry {
-            module: "a.com/x@v1.0.0".into(),
-            path: "a.com/x".into(),
-            version: "v1.0.0".into(),
-            archive: true,
-            lines: format!("{archive}{go_mod}"),
-        };
-        assert_eq!(
-            String::from_utf8(told(&entry, false)[1].content.clone()).unwrap(),
-            go_mod
-        );
+        let both = format!("{archive}{go_mod}");
+        assert_eq!(told_of(true, &both), archive);
+        assert_eq!(told_of(true, archive), archive);
+        assert_ne!(told_of(true, "a.com/x v1.0.0 h1:B=\n"), archive);
+        assert_eq!(told_of(false, go_mod), go_mod);
+        assert_eq!(told_of(false, &both), go_mod);
+        assert_ne!(told_of(false, "a.com/x v1.0.0/go.mod h1:D=\n"), go_mod);
         // A module whose path ends go.mod is told its archive's line.
         let named = "example.com/go.mod v1.0.0 h1:A=\n";
         assert_eq!(
-            go_sum(
+            told_of(
                 true,
                 &format!("{named}example.com/go.mod v1.0.0/go.mod h1:C=\n")
             ),
             named
+        );
+    }
+
+    /// Built alone, a module whose lock holds its archive's line and not
+    /// its go.mod's has its archive fetched and nothing of its go.mod: the
+    /// go command refuses it before it would read the go.mod, so a lock
+    /// that holds the line and one that does not declare its archive's
+    /// fetch alike, and nothing else of it. The control: a lock that holds
+    /// the go.mod's line fetches it too.
+    #[test]
+    fn a_go_mod_its_lock_does_not_hold_is_not_fetched_for_a_module_built_alone() {
+        let names = |raw: &str| -> Vec<String> {
+            let locked = crate::manifest::Locked::parse("go.sum", raw).unwrap();
+            fetch(&locked.entries[0])
+                .iter()
+                .map(|action| action.name.clone())
+                .collect()
+        };
+        let archive = "a.com/x v1.0.0 h1:A=\n";
+        assert_eq!(names(archive), ["fetch/a.com/x@v1.0.0"]);
+        assert_eq!(
+            names(&format!("{archive}a.com/x v1.0.0/go.mod h1:C=\n")),
+            ["fetch/a.com/x@v1.0.0/go.mod", "fetch/a.com/x@v1.0.0"]
         );
     }
 
