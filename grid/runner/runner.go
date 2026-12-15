@@ -104,11 +104,12 @@ type runner struct {
 	// directories of the claim (writable).
 	claimed bool
 	// sandboxUser is, over Kubernetes, the user every sandbox runs as,
-	// whose what the runner makes for a sandbox is (chown, os.Lchown
-	// where it is nil); images reads a service's image from its mirror.
-	sandboxUser int
-	chown       func(path string, user int) error
-	images      *registry.Reader
+	// and sandboxGroup its group (the same, as OpenShell's fsGroup is),
+	// whose what the runner makes for a sandbox is: by chown, a
+	// directory of a root, or the root's own Lchown where it is nil.
+	sandboxUser, sandboxGroup int
+	chown                     func(root *os.Root, name string, user, group int) error
+	images                    *registry.Reader
 	// advertised is the container-image a program is prepared under,
 	// where it is a name its workers advertise and not Image's.
 	advertised string
@@ -288,7 +289,7 @@ func Serve(ctx context.Context, config Config) error {
 	if err := config.told(); err != nil {
 		return err
 	}
-	r := &runner{worker: config.Worker, host: config.Host, image: config.Image, bb: config.BB, registries: config.Registries, ending: ctx.Done(), makings: config.Makings, given: Given(), claimed: config.Compute == openshell.Kubernetes, sandboxUser: config.SandboxUser, advertised: config.Advertised}
+	r := &runner{worker: config.Worker, host: config.Host, image: config.Image, bb: config.BB, registries: config.Registries, ending: ctx.Done(), makings: config.Makings, given: Given(), claimed: config.Compute == openshell.Kubernetes, sandboxUser: config.SandboxUser, sandboxGroup: config.SandboxUser, advertised: config.Advertised}
 	socket, state := config.Socket, config.State
 	if r.claimed {
 		images, err := registry.New(config.Mirrors)
@@ -389,12 +390,18 @@ func Serve(ctx context.Context, config Config) error {
 	return err
 }
 
-// handTo makes a path the sandbox user's, reached through no link.
-func (r *runner) handTo(at string) error {
-	if r.chown != nil {
-		return r.chown(at, r.sandboxUser)
+// handTo makes a directory of a root the sandbox user's, reached through
+// no link the root does not hold, and itself no link followed. What could
+// not be is the runner's failure, and no caller's.
+func (r *runner) handTo(root *os.Root, name string) error {
+	chown := r.chown
+	if chown == nil {
+		chown = func(root *os.Root, name string, user, group int) error { return root.Lchown(name, user, group) }
 	}
-	return os.Lchown(at, r.sandboxUser, r.sandboxUser)
+	if err := chown(root, name, r.sandboxUser, r.sandboxGroup); err != nil {
+		return status.Errorf(codes.Internal, "making what a sandbox writes the sandbox user's: %v", err)
+	}
+	return nil
 }
 
 // claimOf is the node-local claim the gateway's driver gives every
