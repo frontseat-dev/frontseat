@@ -141,19 +141,14 @@ func (s *buildService) StreamBuildEvents(ctx context.Context, req *buildv1.Strea
 	}
 }
 
-// eventsAtMost is about how many bytes of events one response of a
-// stream holds: a client reads a message of at most 4 MiB by Connect's
-// default, and a build that replays from its start has more than that.
-const eventsAtMost = 1 << 20
-
 // bounded is how many of the events, from the first, one response holds:
 // the first whatever its size, and those after it while they keep the
-// response under eventsAtMost.
+// response under partAtMost.
 func bounded(events []*buildv1.BuildEvent) int {
 	size := 0
 	for i, e := range events {
 		size += inList(e)
-		if i > 0 && size > eventsAtMost {
+		if i > 0 && size > partAtMost {
 			return i
 		}
 	}
