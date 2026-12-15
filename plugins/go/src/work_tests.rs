@@ -502,14 +502,15 @@ fn what_a_test_waits_for_of_the_fetches_does_not_grow_with_the_lock() {
 /// What gathers every fetch for the tests and what gathers the go.mods
 /// for the rest are two actions, kept apart: their commands differ where
 /// they gather the very same fetches, a lock of go.mods alone. The
-/// control: each is kept alike for the same lock.
+/// controls: what gathers every fetch of the same fetches is kept alike,
+/// the lock read in a workspace or by a module built alone, and otherwise
+/// where the fetches are others.
 #[test]
 fn what_gathers_every_fetch_is_kept_apart_from_what_gathers_the_go_mods() {
-    let mut held = crate::manifest::Locked::parse(
-        "go.work.sum",
-        "a.com/x v1.0.0/go.mod h1:A=\nb.com/y v1.2.0/go.mod h1:B=\n",
-    )
-    .unwrap();
+    let raw = "a.com/x v1.0.0/go.mod h1:A=\nb.com/y v1.2.0/go.mod h1:B=\n";
+    // As a workspace locks them: the go.mod of each is fetched
+    // (`crate::work::locked`), and no archive.
+    let mut held = crate::manifest::Locked::parse("go.work.sum", raw).unwrap();
     for entry in &mut held.entries {
         entry.go_mod = true;
         entry.archive = false;
@@ -518,8 +519,15 @@ fn what_gathers_every_fetch_is_kept_apart_from_what_gathers_the_go_mods() {
     let whole = crate::work::gathered_whole(&held).unwrap();
     assert_eq!(mods.inputs, whole.inputs);
     assert_ne!(mods.command, whole.command);
+    // As a module built alone locks them, by its go.sum's lines alone.
+    let alone = crate::manifest::Locked::parse("go.sum", raw).unwrap();
     assert_eq!(
-        crate::work::gathered_whole(&held).unwrap().command,
+        crate::work::gathered_whole(&alone).unwrap().command,
+        whole.command
+    );
+    let other = crate::manifest::Locked::parse("go.sum", "a.com/x v1.0.0/go.mod h1:A=\n").unwrap();
+    assert_ne!(
+        crate::work::gathered_whole(&other).unwrap().command,
         whole.command
     );
 }
