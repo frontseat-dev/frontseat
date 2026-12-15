@@ -431,27 +431,6 @@ pub(super) fn fetch_inputs(locked: &Locked) -> Vec<Input> {
         .collect()
 }
 
-/// What an evaluation of a module of a workspace is given of the fetches:
-/// the go.mod of every module the workspace locks, which loading the
-/// graph of modules reads, and the archives of what its own go.sum
-/// locks, which its packages are built with where its go.mod says all it
-/// requires. Not every archive of the workspace: an evaluation of each
-/// module given each would hold the workspace's module cache once for
-/// each, which a workspace of many modules does not hold in memory.
-pub(super) fn evaluated_with(workspace: &Locked, own: &Locked) -> Vec<String> {
-    workspace
-        .entries
-        .iter()
-        .map(crate::actions::metadata_fetched)
-        .chain(
-            own.entries
-                .iter()
-                .filter(|entry| entry.archive)
-                .map(crate::actions::fetched),
-        )
-        .collect()
-}
-
 /// What an action of a module of a workspace is given of the module
 /// cache, as the go command reads it (Go 1.27.3, `modload`): the go.mod
 /// of each module at each version of the graph (`readModGraph`), through
