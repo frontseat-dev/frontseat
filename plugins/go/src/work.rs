@@ -462,6 +462,10 @@ pub(super) fn narrowed<'a>(
     listed: Option<&Listed>,
     paths: Option<&BTreeSet<String>>,
 ) -> Narrowed<'a> {
+    // Only a go.mod that is fetched (`Entry::go_mod`) is gathered, so
+    // that the gather names no fetch no action is: in a workspace, the
+    // one place this is read, that is every go.mod locked
+    // (`crate::work::locked`).
     let all = || Narrowed {
         metadata: locked.entries.iter().filter(|entry| entry.go_mod).collect(),
         archives: locked
@@ -504,9 +508,12 @@ pub(super) fn narrowed<'a>(
         }
     }
     let replacing: BTreeSet<(&str, &str)> = selected.values().copied().collect();
+    // The go.mod of each module of the graph, and of each that replaces
+    // one by a version: each where it is fetched, as above.
     let read = |entry: &&Entry| {
-        entry.go_mod && graph.contains(&entry.module)
-            || replacing.contains(&(entry.path.as_str(), entry.version.as_str()))
+        entry.go_mod
+            && (graph.contains(&entry.module)
+                || replacing.contains(&(entry.path.as_str(), entry.version.as_str())))
     };
     let held = |entry: &&Entry| {
         entry.archive && wanted.contains(&(entry.path.as_str(), entry.version.as_str()))
@@ -536,12 +543,10 @@ pub(super) fn archive_inputs(narrowed: &Narrowed) -> Vec<Input> {
 pub(super) fn gathered(narrowed: &Narrowed) -> Action {
     gather(
         GATHERED,
-        narrowed.metadata.iter().map(|entry| {
-            (
-                crate::actions::metadata_fetched(entry),
-                crate::actions::metadata_kept(entry),
-            )
-        }),
+        narrowed
+            .metadata
+            .iter()
+            .map(|entry| crate::actions::Fetch::GoMod.named(entry)),
     )
 }
 
@@ -557,21 +562,7 @@ pub(super) fn gathered_whole(locked: &Locked) -> Option<Action> {
     let fetches: Vec<(String, Vec<String>)> = locked
         .entries
         .iter()
-        .flat_map(|entry| {
-            let metadata = entry.go_mod.then(|| {
-                (
-                    crate::actions::metadata_fetched(entry),
-                    crate::actions::metadata_kept(entry),
-                )
-            });
-            let archive = entry.archive.then(|| {
-                (
-                    crate::actions::fetched(entry),
-                    crate::actions::archive_kept(entry),
-                )
-            });
-            metadata.into_iter().chain(archive)
-        })
+        .flat_map(|entry| crate::actions::Fetch::of(entry).map(|fetch| fetch.named(entry)))
         .collect();
     (!fetches.is_empty()).then(|| gather(GATHERED_WHOLE, fetches))
 }
