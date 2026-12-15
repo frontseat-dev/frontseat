@@ -123,7 +123,8 @@ pub(super) struct Found<'a> {
     /// What a test it runs reads of each fetch: every go.mod and archive
     /// the module may be built with, narrowed by nothing, since a test
     /// may run the go command over its module or its workspace, which
-    /// reads what it reads, whatever the module's packages import.
+    /// reads what it reads, whatever the module's packages import: the
+    /// one action that gathers them (`crate::work::gathered_whole`).
     pub(super) fetched_whole: &'a [Input],
     /// What it reads of the repository's workspace above it, where it is
     /// built in one (`crate::work::files`).
@@ -1613,7 +1614,9 @@ fn tests(
                 // runs the go command over its module or its workspace
                 // finds them as that go command would, which reads more
                 // than what the module's packages import, and its program
-                // changes with them all the same.
+                // changes with them all the same: through the one action
+                // that gathers them, so that what a test waits for does
+                // not grow with what the lock holds.
                 // What a package keeps of other ecosystems' and of its
                 // dependencies' (vendor, node_modules) is none of it, nor
                 // a package or a module beneath it; its fixtures are all

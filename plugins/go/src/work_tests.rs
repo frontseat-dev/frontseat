@@ -406,46 +406,122 @@ fn what_an_action_is_given_does_not_grow_with_the_go_work_sum() {
 
 /// What a test of a module of a workspace is given of the module cache
 /// is every go.mod and every archive the workspace locks, its go.work.sum
-/// and each go.sum of it: a test may run the go command over its module
-/// or the workspace (`go mod tidy`, `go list -deps -test`), which reads
-/// modules no package of the module imports. The control: the compile of
-/// the same module is given none of those archives, narrowed to what its
-/// packages may be built with.
+/// and each go.sum of it, through the one action that gathers them
+/// (`crate::work::GATHERED_WHOLE`): a test may run the go command over its
+/// module or the workspace (`go mod tidy`, `go list -deps -test`), which
+/// reads modules no package of the module imports. The control: the
+/// compile of the same module is given none of those archives, narrowed
+/// to what its packages may be built with.
 #[test]
 fn a_test_is_given_every_go_mod_and_archive_its_workspace_locks() {
-    let sums: String = (0..3)
-        .map(|i| {
-            format!("example.com/dep{i} v1.0.0 h1:A=\nexample.com/dep{i} v1.0.0/go.mod h1:B=\n")
-        })
-        .collect();
-    let written = crate::programs::written(
-        "tested-whole",
-        &[
-            ("go.work", "go 1.21\n\nuse ./app\n"),
-            ("go.work.sum", &sums),
-            ("app/go.mod", "module example.org/app\n\ngo 1.21\n"),
-            ("app/main.go", "package main\n\nfunc main() {}\n"),
-            (
-                "app/main_test.go",
-                "package main\n\nimport \"testing\"\n\nfunc TestMain(t *testing.T) {}\n",
-            ),
-        ],
-    );
+    let written = tested_module("tested-whole", 3, true);
     let answer = asked(&written).answered();
     let test = crate::go_command_tests::named(&answer.actions, "test/.");
+    let whole = crate::go_command_tests::named(&answer.actions, crate::work::GATHERED_WHOLE);
     let compile = crate::go_command_tests::named(&answer.actions, "compile");
+    assert!(test
+        .inputs
+        .contains(&Input::output(crate::work::GATHERED_WHOLE)));
     for i in 0..3 {
         let module = format!("example.com/dep{i}@v1.0.0");
         for fetch in [format!("fetch/{module}"), format!("fetch/{module}/go.mod")] {
             assert!(
-                test.inputs.contains(&Input::output(fetch.clone())),
+                whole.inputs.contains(&Input::output(fetch.clone())),
                 "the test is not given {fetch}: {:?}",
-                test.inputs
+                whole.inputs
             );
         }
         let archive = Input::output(format!("fetch/{module}"));
         assert!(!compile.inputs.contains(&archive), "{:?}", compile.inputs);
     }
+}
+
+/// A module that has tests, of a workspace or built alone, whose lock
+/// holds `locked` modules, each a go.mod and an archive.
+fn tested_module(name: &str, locked: usize, workspace: bool) -> frontseat_plugin_test::Written {
+    let sums: String = (0..locked)
+        .map(|i| {
+            format!("example.com/dep{i} v1.0.0 h1:A=\nexample.com/dep{i} v1.0.0/go.mod h1:B=\n")
+        })
+        .collect();
+    let mut files = vec![
+        ("app/go.mod", "module example.org/app\n\ngo 1.21\n"),
+        ("app/main.go", "package main\n\nfunc main() {}\n"),
+        (
+            "app/main_test.go",
+            "package main\n\nimport \"testing\"\n\nfunc TestMain(t *testing.T) {}\n",
+        ),
+    ];
+    if workspace {
+        files.push(("go.work", "go 1.21\n\nuse ./app\n"));
+        files.push(("go.work.sum", &sums));
+    } else {
+        files.push(("app/go.sum", &sums));
+    }
+    crate::programs::written(name, &files)
+}
+
+/// What a test waits for of the fetches is one action, whatever the lock
+/// holds and whether its module is built in a workspace or alone: the
+/// action that gathers them all (`crate::work::GATHERED_WHOLE`), which
+/// reads each. So a build's plan, which says what each action waits
+/// for, grows with what is locked once for a module, and not once for
+/// each of its tests. The control: what gathers them reads each fetch,
+/// as many as the lock holds.
+#[test]
+fn what_a_test_waits_for_of_the_fetches_does_not_grow_with_the_lock() {
+    for workspace in [true, false] {
+        let waits = |locked: usize| {
+            let written = tested_module(
+                &format!("tests-wait-{locked}-{workspace}"),
+                locked,
+                workspace,
+            );
+            let answer = asked(&written).answered();
+            let test = crate::go_command_tests::named(&answer.actions, "test/.");
+            let whole =
+                crate::go_command_tests::named(&answer.actions, crate::work::GATHERED_WHOLE);
+            let outputs = |action: &Action| {
+                action
+                    .inputs
+                    .iter()
+                    .filter(|input| {
+                        matches!(&input.kind,
+                            Some(frontseat_plugin::wire::input::Kind::Output(name))
+                                if name.starts_with("fetch/") || name.starts_with("gather-modules"))
+                    })
+                    .count()
+            };
+            (outputs(test), outputs(whole))
+        };
+        assert_eq!(waits(3), (1, 6), "built in a workspace: {workspace}");
+        assert_eq!(waits(300), (1, 600), "built in a workspace: {workspace}");
+    }
+}
+
+/// What gathers every fetch for the tests and what gathers the go.mods
+/// for the rest are two actions, kept apart: their commands differ where
+/// they gather the very same fetches, a lock of go.mods alone. The
+/// control: each is kept alike for the same lock.
+#[test]
+fn what_gathers_every_fetch_is_kept_apart_from_what_gathers_the_go_mods() {
+    let mut held = crate::manifest::Locked::parse(
+        "go.work.sum",
+        "a.com/x v1.0.0/go.mod h1:A=\nb.com/y v1.2.0/go.mod h1:B=\n",
+    )
+    .unwrap();
+    for entry in &mut held.entries {
+        entry.go_mod = true;
+        entry.archive = false;
+    }
+    let mods = crate::work::gathered(&crate::work::narrowed(&held, None, None));
+    let whole = crate::work::gathered_whole(&held).unwrap();
+    assert_eq!(mods.inputs, whole.inputs);
+    assert_ne!(mods.command, whole.command);
+    assert_eq!(
+        crate::work::gathered_whole(&held).unwrap().command,
+        whole.command
+    );
 }
 
 /// What gathers the fetches of a workspace reads none of them, and is

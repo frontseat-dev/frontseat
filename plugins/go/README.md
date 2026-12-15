@@ -577,7 +577,12 @@ to see whether it holds it. Held to the go command by
 A test is given every go.mod and archive locked, narrowed by nothing: it
 may run the go command over its module or the workspace, which reads
 modules none of its packages imports
-(`a_test_is_given_every_go_mod_and_archive_its_workspace_locks`). A module the go
+(`a_test_is_given_every_go_mod_and_archive_its_workspace_locks`). It is
+given them through one action of its module that gathers them all
+(`gather-modules/whole`), in a workspace or built alone, so what a test
+waits for does not grow with the lock, and a build's plan grows with it
+once for a module and not once for each of its tests
+(`what_a_test_waits_for_of_the_fetches_does_not_grow_with_the_lock`). A module the go
 command needs that nothing locks fails the action, and lint names it and
 the `go mod download` that records its sum. A module the go command builds
 from a vendor directory by default (its own, built alone, `go mod
