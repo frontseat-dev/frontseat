@@ -298,24 +298,25 @@ func (a *attempt) bbVolume() *sandboxv1.Volume {
 }
 
 // directory makes a directory of the attempt's for its sandboxes, any
-// user's to write, and over Kubernetes the sandbox user's own.
+// user's to write, and over Kubernetes the sandbox user's own, reached
+// through no link out of the attempt's.
 func (a *attempt) directory(name string) error {
-	p := filepath.Join(a.mine, filepath.FromSlash(name))
-	if err := os.MkdirAll(p, 0755); err != nil {
-		return err
-	}
-	if err := os.Chmod(p, 0777); err != nil {
-		return err
-	}
-	if !a.r.claimed {
-		return nil
-	}
 	mine, err := os.OpenRoot(a.mine)
 	if err != nil {
 		return err
 	}
 	defer mine.Close()
-	return a.r.handTo(mine, filepath.FromSlash(name))
+	at := filepath.FromSlash(name)
+	if err := mine.MkdirAll(at, 0755); err != nil {
+		return err
+	}
+	if err := mine.Chmod(at, 0777); err != nil {
+		return err
+	}
+	if !a.r.claimed {
+		return nil
+	}
+	return a.r.handTo(mine, at)
 }
 
 func (a *attempt) specs(ctx context.Context) ([]*sandboxv1.SandboxSpec, error) {
@@ -401,9 +402,11 @@ func (a *attempt) specs(ctx context.Context) ([]*sandboxv1.SandboxSpec, error) {
 // asked for as no user, and runs as the sandbox's whatever it says,
 // which is logged; and each directory it says it writes is one of the
 // claim's, the sandbox user's, mounted at that path in its image's
-// place. One its image holds anything beneath is refused by name, since
-// a directory of the claim starts empty and the service would not find
-// what it ships there, as it does over a runtime.
+// place, holding each directory its image holds beneath it, made the
+// sandbox user's too. One its image holds content beneath, anything that
+// is no directory, is refused by name, since a directory of the claim
+// starts empty and the service would not find what it ships there, as it
+// does over a runtime.
 func (a *attempt) claimed(ctx context.Context, s *runnerv1.RunnerService, spec *sandboxv1.SandboxSpec) ([]*sandboxv1.Volume, error) {
 	if user := s.GetService().GetUser(); user != "" {
 		log.Printf("frontseat-runner: service %s says it runs as user %s; over Kubernetes it runs as the sandbox's user, %d", s.GetName(), user, a.r.sandboxUser)
@@ -413,7 +416,7 @@ func (a *attempt) claimed(ctx context.Context, s *runnerv1.RunnerService, spec *
 	if len(written) == 0 {
 		return nil, nil
 	}
-	holding, err := a.r.images.Holding(ctx, spec.Image, written)
+	held, err := a.r.images.Holding(ctx, spec.Image, written)
 	if err != nil {
 		// What asking again would not mend is no failure of the
 		// grid's.
@@ -423,14 +426,28 @@ func (a *attempt) claimed(ctx context.Context, s *runnerv1.RunnerService, spec *
 		}
 		return nil, status.Errorf(code, "service %s: what its image holds where it writes: %v", s.GetName(), err)
 	}
-	if holding >= 0 {
-		return nil, status.Errorf(codes.FailedPrecondition, "service %s: entry %d of what it writes (writable) holds content in its image; over Kubernetes a directory it writes starts empty, and is not given in place of one its image fills", s.GetName(), holding)
+	for i, each := range held {
+		if each.Content {
+			return nil, status.Errorf(codes.FailedPrecondition, "service %s: entry %d of what it writes (writable) holds content in its image; over Kubernetes a directory it writes starts empty, and is not given in place of one its image fills", s.GetName(), i)
+		}
+		// What the image names is from outside: each is a clean path
+		// beneath the directory, or nothing is made.
+		for _, beneath := range each.Directories {
+			if !filepath.IsLocal(beneath) || path.Clean(beneath) != beneath {
+				return nil, status.Errorf(codes.FailedPrecondition, "service %s: entry %d of what it writes (writable) holds a directory in its image that is no path beneath it", s.GetName(), i)
+			}
+		}
 	}
 	var volumes []*sandboxv1.Volume
 	for i, at := range written {
 		dir := path.Join("writable", s.GetName(), strconv.Itoa(i))
 		if err := a.directory(dir); err != nil {
 			return nil, err
+		}
+		for _, beneath := range held[i].Directories {
+			if err := a.directory(path.Join(dir, beneath)); err != nil {
+				return nil, err
+			}
 		}
 		volumes = append(volumes, a.ownVolume(fmt.Sprintf("writable-%d", i), dir, at, false))
 	}

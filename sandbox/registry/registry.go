@@ -1,8 +1,8 @@
 // Package registry reads what an image holds from a mirror of the
 // registry it is named by, where no container runtime is there to be
 // asked (image.Started), as under a gateway over Kubernetes: what it is
-// started with (Started), and whether it holds anything beneath a
-// directory (Holding).
+// started with (Started), and what it holds beneath a directory
+// (Holding).
 //
 // It reads from the mirror given for an image's registry and from
 // nowhere else: an image of any other registry is refused by name before
@@ -25,12 +25,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
 	"path"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -115,7 +117,19 @@ type Reader struct {
 // found is what Holding found of an image's directories.
 type found struct {
 	digest string
-	dirs   map[string]bool
+	dirs   map[string]Held
+}
+
+// Held is what an image holds beneath a directory, as a container of it
+// sees it.
+type Held struct {
+	// Content is whether anything beneath it is no directory: a file, a
+	// link or any other entry.
+	Content bool
+	// Directories are, where it holds directories alone, each of them,
+	// as a clean path from it, every directory before those beneath it;
+	// none where it holds content.
+	Directories []string
 }
 
 // New is a reader of an image of each registry mirrors names from its
@@ -176,40 +190,39 @@ func (r *Reader) Started(ctx context.Context, image string) (Configuration, erro
 	return Configuration{Entrypoint: file.Config.Entrypoint, Command: file.Config.Cmd, Environment: environment}, nil
 }
 
-// Holding says which of directories, absolute paths, the image holds
-// anything beneath, as a container of it sees them: each layer laid over
-// those before it, what a later one whites out gone, and a link on the
-// way to a path followed within the image. It is the index of the first
-// that does, or -1 where none does. What it found is kept by the image's
+// Holding says what an image holds beneath each of directories, absolute
+// paths, as a container of it sees them: each layer laid over those
+// before it, what a later one whites out gone, and a link on the way to
+// a path followed within the image. What it found is kept by the image's
 // digest, for the images last asked after.
-func (r *Reader) Holding(ctx context.Context, image string, dirs []string) (int, error) {
+func (r *Reader) Holding(ctx context.Context, image string, dirs []string) ([]Held, error) {
 	ctx, cancel := context.WithTimeout(ctx, r.time())
 	defer cancel()
 	img, err := r.image(ctx, image, mostLayers)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	digest, err := img.Digest()
 	if err != nil {
-		return 0, said("reading the image's manifest", err)
+		return nil, said("reading the image's manifest", err)
 	}
-	if at, known := r.known(digest.String(), dirs); known {
-		return at, nil
+	if held, known := r.known(digest.String(), dirs); known {
+		return held, nil
 	}
 	manifest, err := img.Manifest()
 	if err != nil {
-		return 0, said("reading the image's manifest", err)
+		return nil, said("reading the image's manifest", err)
 	}
 	var stored int64
 	for _, layer := range manifest.Layers {
 		stored += layer.Size
 	}
 	if stored > mostLayers {
-		return 0, fmt.Errorf("registry: the image's layers are said to be larger than the %d bytes that are read: %w", int64(mostLayers), ErrRefused)
+		return nil, fmt.Errorf("registry: the image's layers are said to be larger than the %d bytes that are read: %w", int64(mostLayers), ErrRefused)
 	}
 	layers, err := img.Layers()
 	if err != nil {
-		return 0, said("reading the image's layers", err)
+		return nil, said("reading the image's layers", err)
 	}
 	entries := r.entries
 	if entries <= 0 {
@@ -218,58 +231,56 @@ func (r *Reader) Holding(ctx context.Context, image string, dirs []string) (int,
 	t := &tree{root: &node{children: map[string]*node{}}, unpacked: mostUnpacked, entries: entries}
 	for _, layer := range layers {
 		if err := t.lay(ctx, layer); err != nil {
-			return 0, err
+			return nil, err
 		}
 	}
-	holds := map[string]bool{}
-	at := -1
-	for i, dir := range dirs {
-		holds[dir] = t.holds(dir)
-		if holds[dir] && at < 0 {
-			at = i
-		}
+	beneath := map[string]Held{}
+	for _, dir := range dirs {
+		beneath[dir] = t.beneath(dir)
 	}
-	r.remember(digest.String(), holds)
-	return at, nil
+	r.remember(digest.String(), beneath)
+	held, _ := answer(beneath, dirs)
+	return held, nil
 }
 
 // known is what Holding found of each directory of an image before,
 // where it found each.
-func (r *Reader) known(digest string, dirs []string) (int, bool) {
+func (r *Reader) known(digest string, dirs []string) ([]Held, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	element, ok := r.held[digest]
 	if !ok {
-		return 0, false
+		return nil, false
 	}
 	r.order.MoveToFront(element)
-	held := element.Value.(*found).dirs
-	at := -1
+	return answer(element.Value.(*found).dirs, dirs)
+}
+
+// answer is what was found of each of dirs, each its own copy, where
+// each was found.
+func answer(found map[string]Held, dirs []string) ([]Held, bool) {
+	held := make([]Held, len(dirs))
 	for i, dir := range dirs {
-		holds, ok := held[dir]
+		each, ok := found[dir]
 		if !ok {
-			return 0, false
+			return nil, false
 		}
-		if holds && at < 0 {
-			at = i
-		}
+		held[i] = Held{Content: each.Content, Directories: slices.Clone(each.Directories)}
 	}
-	return at, true
+	return held, true
 }
 
 // remember keeps what Holding found of an image, forgetting the image
 // asked after longest ago beyond so many.
-func (r *Reader) remember(digest string, holds map[string]bool) {
+func (r *Reader) remember(digest string, beneath map[string]Held) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if element, ok := r.held[digest]; ok {
-		for dir, held := range holds {
-			element.Value.(*found).dirs[dir] = held
-		}
+		maps.Copy(element.Value.(*found).dirs, beneath)
 		r.order.MoveToFront(element)
 		return
 	}
-	r.held[digest] = r.order.PushFront(&found{digest: digest, dirs: holds})
+	r.held[digest] = r.order.PushFront(&found{digest: digest, dirs: beneath})
 	for r.order.Len() > remembered {
 		oldest := r.order.Back()
 		r.order.Remove(oldest)
@@ -621,11 +632,30 @@ func (t *tree) add(each added) {
 	parent.children[base] = &node{isLink: each.isLink, link: each.link}
 }
 
-// holds is whether anything is beneath a directory, the links on the way
-// to it followed.
-func (t *tree) holds(dir string) bool {
-	n := t.find(path.Clean(dir))
-	return n != nil && len(n.children) > 0
+// beneath is what is beneath a directory, the links on the way to it
+// followed: content where anything beneath it is no directory, and
+// otherwise every directory beneath it, in order of their names, each
+// before those it holds.
+func (t *tree) beneath(dir string) Held {
+	var held Held
+	var walk func(n *node, at string) bool
+	walk = func(n *node, at string) bool {
+		for _, name := range slices.Sorted(maps.Keys(n.children)) {
+			child := n.children[name]
+			if child.children == nil {
+				return false
+			}
+			held.Directories = append(held.Directories, path.Join(at, name))
+			if !walk(child, path.Join(at, name)) {
+				return false
+			}
+		}
+		return true
+	}
+	if n := t.find(path.Clean(dir)); n != nil && !walk(n, "") {
+		return Held{Content: true}
+	}
+	return held
 }
 
 // counted is what is unpacked, read to at most left bytes over every

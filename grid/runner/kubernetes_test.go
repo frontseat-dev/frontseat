@@ -272,6 +272,50 @@ func TestAServiceWhoseImageShipsWhatItWritesIsRefusedOverKubernetes(t *testing.T
 	}
 }
 
+// A directory a service writes whose image holds directories alone
+// beneath it, as postgres's image holds its empty data directory beneath
+// /var/lib/postgresql, is given over Kubernetes holding those
+// directories, at any depth, each made the sandbox user's: the service
+// finds the tree its image has. The control is the same tree with a file
+// in its deepest directory, which is content, refused by the entry's
+// place.
+func TestAServiceWhoseImageHoldsDirectoriesAloneWhereItWritesIsGivenThemOverKubernetes(t *testing.T) {
+	images, mirror := mirrored(t)
+	tree := []testregistry.Entry{{Name: "var/lib/postgresql/data/", Directory: true}, {Name: "var/lib/postgresql/data/a/b/", Directory: true},
+		{Name: "run/postgresql/", Directory: true}, {Name: "var/run", Link: "../run"}, {Name: "usr/bin/postgres"}}
+	writes := func(image string) *runnerv1.RunnerService {
+		return service(func(s *runnerv1.RunnerService) {
+			s.Service.Image = image
+			s.Service.Writable = []string{"/var/lib/postgresql", "/var/run/postgresql"}
+		})
+	}
+	_, a, h := attemptOf(t, true, images, writes(pushed(t, mirror, tree...)))
+	specs, err := a.specs(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(specs[0].GetVolumes(), func(v *sandboxv1.Volume) bool { return v.GetPath() == "/var/lib/postgresql" })
+	if i < 0 {
+		t.Fatal("/var/lib/postgresql is no directory the service is given")
+	}
+	v := specs[0].GetVolumes()[i]
+	given := filepath.Join(v.GetSource(), v.GetSubpath())
+	for _, beneath := range []string{"data", "data/a", "data/a/b"} {
+		at := filepath.Join(given, beneath)
+		if info, err := os.Lstat(at); err != nil || !info.IsDir() {
+			t.Errorf("%s of the image is not made where the service writes: %v", beneath, err)
+		}
+		if !slices.Contains(h.paths, at) {
+			t.Errorf("%s is not made the sandbox user's: %v", beneath, h.paths)
+		}
+	}
+
+	_, control, _ := attemptOf(t, true, images, writes(pushed(t, mirror, append(tree, testregistry.Entry{Name: "var/lib/postgresql/data/a/b/file"})...)))
+	if _, err := control.specs(context.Background()); status.Code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), "entry 0") {
+		t.Errorf("the control, a file in the deepest directory: %v, want it refused naming entry 0", err)
+	}
+}
+
 // A program is prepared under the container-image its workers advertise,
 // where that is a name and no image (docker://frontseat.dev/workers/v1),
 // and runs in the runner's image all the same (specs). The control is
