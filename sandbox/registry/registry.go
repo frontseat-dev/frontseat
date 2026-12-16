@@ -1,8 +1,8 @@
 // Package registry reads what an image holds from a mirror of the
 // registry it is named by, where no container runtime is there to be
 // asked (image.Started), as under a gateway over Kubernetes: what it is
-// started with (Started), and what it holds beneath a directory
-// (Holding).
+// started with and the volumes it declares (Started), and what it holds
+// beneath a directory (Holding).
 //
 // It reads from the mirror given for an image's registry and from
 // nowhere else: an image of any other registry is refused by name before
@@ -92,6 +92,11 @@ type Configuration struct {
 	Entrypoint, Command []string
 	// Environment is what the image sets.
 	Environment map[string]string
+	// Volumes are the paths the configuration declares a volume at, as
+	// it writes them, in order; none where it declares none. A
+	// container runtime makes a directory of its own at each that no
+	// mount of its sandbox covers.
+	Volumes []string
 }
 
 // Reader reads images from the mirrors of their registries.
@@ -187,7 +192,7 @@ func (r *Reader) Started(ctx context.Context, image string) (Configuration, erro
 		key, value, _ := strings.Cut(each, "=")
 		environment[key] = value
 	}
-	return Configuration{Entrypoint: file.Config.Entrypoint, Command: file.Config.Cmd, Environment: environment}, nil
+	return Configuration{Entrypoint: file.Config.Entrypoint, Command: file.Config.Cmd, Environment: environment, Volumes: slices.Sorted(maps.Keys(file.Config.Volumes))}, nil
 }
 
 // Holding says what an image holds beneath each of directories, absolute

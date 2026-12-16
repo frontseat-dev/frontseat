@@ -72,6 +72,13 @@ func Configured(t testing.TB, change func(*v1.ConfigFile)) v1.Image {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return Reconfigured(t, img, change)
+}
+
+// Reconfigured is an image whose configuration is changed as change
+// says, its layers kept.
+func Reconfigured(t testing.TB, img v1.Image, change func(*v1.ConfigFile)) v1.Image {
+	t.Helper()
 	file, err := img.ConfigFile()
 	if err != nil {
 		t.Fatal(err)
@@ -83,6 +90,18 @@ func Configured(t testing.TB, change func(*v1.ConfigFile)) v1.Image {
 		t.Fatal(err)
 	}
 	return img
+}
+
+// Declaring is an image whose configuration declares a volume at each
+// of volumes, and no other, its layers kept.
+func Declaring(t testing.TB, img v1.Image, volumes ...string) v1.Image {
+	t.Helper()
+	return Reconfigured(t, img, func(file *v1.ConfigFile) {
+		file.Config.Volumes = map[string]struct{}{}
+		for _, volume := range volumes {
+			file.Config.Volumes[volume] = struct{}{}
+		}
+	})
 }
 
 // Entry is a file, a directory or a link of a layer; a whiteout is a
