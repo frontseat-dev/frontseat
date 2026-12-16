@@ -406,7 +406,13 @@ func (a *attempt) specs(ctx context.Context) ([]*sandboxv1.SandboxSpec, error) {
 // sandbox user's too. One its image holds content beneath, anything that
 // is no directory, is refused by name, since a directory of the claim
 // starts empty and the service would not find what it ships there, as it
-// does over a runtime.
+// does over a runtime. A volume its image declares beneath a directory
+// it writes is given a mount of its own too, of the claim's directory
+// for it, after the directory's: where no mount covers a volume, the
+// runtime makes a directory of its own there, the image's owner's, over
+// what the service writes, which the sandbox user may not change. One
+// declared at a directory it writes is that directory's mount already;
+// one declared elsewhere is left to the runtime, as it is over one.
 func (a *attempt) claimed(ctx context.Context, s *runnerv1.RunnerService, spec *sandboxv1.SandboxSpec) ([]*sandboxv1.Volume, error) {
 	if user := s.GetService().GetUser(); user != "" {
 		log.Printf("frontseat-runner: service %s says it runs as user %s; over Kubernetes it runs as the sandbox's user, %d", s.GetName(), user, a.r.sandboxUser)
@@ -416,15 +422,17 @@ func (a *attempt) claimed(ctx context.Context, s *runnerv1.RunnerService, spec *
 	if len(written) == 0 {
 		return nil, nil
 	}
+	configuration, err := a.r.images.Started(ctx, spec.Image)
+	if err != nil {
+		return nil, unread(s, "the volumes its image declares", err)
+	}
+	volumesOf, err := beneathWritten(written, configuration.Volumes)
+	if err != nil {
+		return nil, status.Errorf(codes.FailedPrecondition, "service %s: %v", s.GetName(), err)
+	}
 	held, err := a.r.images.Holding(ctx, spec.Image, written)
 	if err != nil {
-		// What asking again would not mend is no failure of the
-		// grid's.
-		code := codes.Unavailable
-		if errors.Is(err, registry.ErrRefused) {
-			code = codes.FailedPrecondition
-		}
-		return nil, status.Errorf(code, "service %s: what its image holds where it writes: %v", s.GetName(), err)
+		return nil, unread(s, "what its image holds where it writes", err)
 	}
 	for i, each := range held {
 		if each.Content {
@@ -450,8 +458,59 @@ func (a *attempt) claimed(ctx context.Context, s *runnerv1.RunnerService, spec *
 			}
 		}
 		volumes = append(volumes, a.ownVolume(fmt.Sprintf("writable-%d", i), dir, at, false))
+		for j, beneath := range volumesOf[i] {
+			if err := a.directory(path.Join(dir, beneath)); err != nil {
+				return nil, err
+			}
+			volumes = append(volumes, a.ownVolume(fmt.Sprintf("writable-%d-%d", i, j), path.Join(dir, beneath), path.Join(at, beneath), false))
+		}
 	}
 	return volumes, nil
+}
+
+// unread is a service's image that could not be read for what: what
+// asking again would not mend is no failure of the grid's.
+func unread(s *runnerv1.RunnerService, what string, err error) error {
+	code := codes.Unavailable
+	if errors.Is(err, registry.ErrRefused) {
+		code = codes.FailedPrecondition
+	}
+	return status.Errorf(code, "service %s: %s: %v", s.GetName(), what, err)
+}
+
+// beneathWritten is, for each directory of written, the volumes of
+// declared strictly beneath it and beneath no deeper one of written,
+// each a clean path from it, in order, so that a volume is mounted after
+// the volumes it lies within. What an image declares is from outside:
+// each is an absolute path that climbs nowhere, or it is refused,
+// without repeating it.
+func beneathWritten(written, declared []string) ([][]string, error) {
+	of := make([][]string, len(written))
+	for _, volume := range declared {
+		if !path.IsAbs(volume) || slices.Contains(strings.Split(volume, "/"), "..") {
+			return nil, errors.New("its image declares a volume that is no absolute path, or climbs out of one")
+		}
+		volume = path.Clean(volume)
+		owner, rel := -1, ""
+		for i, at := range written {
+			if volume == at {
+				owner = -1
+				break
+			}
+			beneath, ok := strings.CutPrefix(volume, strings.TrimSuffix(at, "/")+"/")
+			if ok && (owner < 0 || len(at) > len(written[owner])) {
+				owner, rel = i, beneath
+			}
+		}
+		if owner >= 0 {
+			of[owner] = append(of[owner], rel)
+		}
+	}
+	for i := range of {
+		slices.Sort(of[i])
+		of[i] = slices.Compact(of[i])
+	}
+	return of, nil
 }
 
 // handOver makes the action's directory of the build directory the

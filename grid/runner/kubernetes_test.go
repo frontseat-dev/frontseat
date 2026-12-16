@@ -186,6 +186,16 @@ func postgres(image string) *runnerv1.RunnerService {
 	})
 }
 
+// postgresWritingItsHome is a service of an image that writes
+// /var/lib/postgresql, as the Postgres plugin's does, and its socket's
+// directory.
+func postgresWritingItsHome(image string) *runnerv1.RunnerService {
+	return service(func(s *runnerv1.RunnerService) {
+		s.Service.Image = image
+		s.Service.Writable = []string{"/var/lib/postgresql", "/var/run/postgresql"}
+	})
+}
+
 // Over Kubernetes, a sandbox's workload runs as the sandbox's own user
 // with every capability dropped, and that OpenShell makes it another is
 // not proven: a service is asked for as no user, and writes what it
@@ -283,13 +293,7 @@ func TestAServiceWhoseImageHoldsDirectoriesAloneWhereItWritesIsGivenThemOverKube
 	images, mirror := mirrored(t)
 	tree := []testregistry.Entry{{Name: "var/lib/postgresql/data/", Directory: true}, {Name: "var/lib/postgresql/data/a/b/", Directory: true},
 		{Name: "run/postgresql/", Directory: true}, {Name: "var/run", Link: "../run"}, {Name: "usr/bin/postgres"}}
-	writes := func(image string) *runnerv1.RunnerService {
-		return service(func(s *runnerv1.RunnerService) {
-			s.Service.Image = image
-			s.Service.Writable = []string{"/var/lib/postgresql", "/var/run/postgresql"}
-		})
-	}
-	_, a, h := attemptOf(t, true, images, writes(pushed(t, mirror, tree...)))
+	_, a, h := attemptOf(t, true, images, postgresWritingItsHome(pushed(t, mirror, tree...)))
 	specs, err := a.specs(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -310,9 +314,81 @@ func TestAServiceWhoseImageHoldsDirectoriesAloneWhereItWritesIsGivenThemOverKube
 		}
 	}
 
-	_, control, _ := attemptOf(t, true, images, writes(pushed(t, mirror, append(tree, testregistry.Entry{Name: "var/lib/postgresql/data/a/b/file"})...)))
+	_, control, _ := attemptOf(t, true, images, postgresWritingItsHome(pushed(t, mirror, append(tree, testregistry.Entry{Name: "var/lib/postgresql/data/a/b/file"})...)))
 	if _, err := control.specs(context.Background()); status.Code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), "entry 0") {
 		t.Errorf("the control, a file in the deepest directory: %v, want it refused naming entry 0", err)
+	}
+}
+
+// declaring is an image of one layer of entries whose configuration
+// declares volumes, put in a registry served in this process, as a
+// service of docker.io names it.
+func declaring(t *testing.T, mirror string, volumes []string, entries ...testregistry.Entry) string {
+	t.Helper()
+	img := testregistry.Declaring(t, testregistry.Layered(t, entries), volumes...)
+	return "docker.io/library/postgres@" + testregistry.Push(t, mirror+"/library/postgres", img)
+}
+
+// A volume a service's image declares beneath a directory it writes, as
+// postgres's declares /var/lib/postgresql/data beneath
+// /var/lib/postgresql, is given over Kubernetes a mount of its own, of
+// the claim's directory for it, the sandbox user's, after the
+// directory's: the runtime makes no directory of its own there, of the
+// image's owner, over what the service writes. The control is a volume
+// it declares outside every directory the service writes, and one at a
+// directory it writes, which are given no mount of their own.
+func TestAVolumeAnImageDeclaresBeneathWhatAServiceWritesIsTheClaimsOverKubernetes(t *testing.T) {
+	images, mirror := mirrored(t)
+	image := declaring(t, mirror, []string{"/var/lib/postgresql/data", "/var/run/postgresql", "/srv/backup"},
+		testregistry.Entry{Name: "var/lib/postgresql/data/", Directory: true}, testregistry.Entry{Name: "usr/bin/postgres"})
+	_, a, h := attemptOf(t, true, images, postgresWritingItsHome(image))
+	specs, err := a.specs(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	volumes := specs[0].GetVolumes()
+	at := func(p string) int {
+		return slices.IndexFunc(volumes, func(v *sandboxv1.Volume) bool { return v.GetPath() == p })
+	}
+	parent, data := at("/var/lib/postgresql"), at("/var/lib/postgresql/data")
+	if parent < 0 || data < 0 {
+		t.Fatalf("/var/lib/postgresql and its volume are not each given: %v", volumes)
+	}
+	if data < parent {
+		t.Errorf("the volume beneath /var/lib/postgresql is mounted before it")
+	}
+	if got, want := volumes[data].GetSubpath(), path.Join(volumes[parent].GetSubpath(), "data"); got != want {
+		t.Errorf("the volume is given from %s, want the claim's directory for it, %s", got, want)
+	}
+	given := filepath.Join(volumes[data].GetSource(), volumes[data].GetSubpath())
+	if info, err := os.Lstat(given); err != nil || !info.IsDir() {
+		t.Errorf("the claim's directory for the volume is not made: %v", err)
+	}
+	if !slices.Contains(h.paths, given) {
+		t.Errorf("the claim's directory for the volume is not made the sandbox user's: %v", h.paths)
+	}
+	for _, control := range []string{"/srv/backup", "/var/run/postgresql"} {
+		if n := len(slices.DeleteFunc(slices.Clone(volumes), func(v *sandboxv1.Volume) bool { return v.GetPath() != control })); n > 1 || (control == "/srv/backup" && n != 0) {
+			t.Errorf("the control, a volume declared at %s, is given %d mounts", control, n)
+		}
+	}
+}
+
+// A volume an image declares that is no absolute path, or climbs out of
+// one, is refused by name over Kubernetes, and nothing of it is
+// repeated: what an image says is from outside. The control is the same
+// volume written clean.
+func TestAVolumeAnImageDeclaresThatIsNoCleanPathIsRefusedOverKubernetes(t *testing.T) {
+	images, mirror := mirrored(t)
+	for _, volume := range []string{"var/lib/postgresql/data", "/var/lib/postgresql/x/../data"} {
+		_, a, _ := attemptOf(t, true, images, postgresWritingItsHome(declaring(t, mirror, []string{volume})))
+		if _, err := a.specs(context.Background()); status.Code(err) != codes.FailedPrecondition || strings.Contains(err.Error(), "postgresql") {
+			t.Errorf("an image declaring a volume at %q: %v, want it refused by name, saying nothing of it", volume, err)
+		}
+	}
+	_, control, _ := attemptOf(t, true, images, postgresWritingItsHome(declaring(t, mirror, []string{"/var/lib/postgresql/data/"})))
+	if _, err := control.specs(context.Background()); err != nil {
+		t.Errorf("the control, a volume at a clean path: %v", err)
 	}
 }
 

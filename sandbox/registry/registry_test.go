@@ -96,6 +96,27 @@ func TestAnImageIsReadFromTheMirrorOfItsRegistryAlone(t *testing.T) {
 	}
 }
 
+// The volumes an image's configuration declares are said, in order,
+// as postgres's declares its data directory. The control is an image
+// that declares none, which is said to declare none.
+func TestTheVolumesAnImageDeclaresAreSaid(t *testing.T) {
+	mirror := testregistry.Serve(t)
+	declaring := testregistry.Push(t, mirror.Host()+"/library/postgres", testregistry.Declaring(t, configured(t, "postgres", runtime.GOARCH, 0), "/var/lib/postgresql/data", "/backup"))
+	r := reader(t, map[string]string{"docker.io": mirror.URL})
+	got, err := r.Started(context.Background(), "docker.io/library/postgres@"+declaring)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"/backup", "/var/lib/postgresql/data"}; !slices.Equal(got.Volumes, want) {
+		t.Errorf("the image declares volumes at %q, want %q", got.Volumes, want)
+	}
+
+	none := testregistry.Push(t, mirror.Host()+"/library/postgres", configured(t, "postgres", runtime.GOARCH, 0))
+	if got, err := r.Started(context.Background(), "docker.io/library/postgres@"+none); err != nil || got.Volumes != nil {
+		t.Errorf("the control, an image that declares none: %q %v", got.Volumes, err)
+	}
+}
+
 // A mirror is asked over the scheme it is given: over https at a host
 // the registry's client takes to be asked in the clear (localhost, an
 // address of a private network), and never in the clear where it was
