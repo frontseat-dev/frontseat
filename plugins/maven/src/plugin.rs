@@ -11,6 +11,9 @@ pub(crate) struct MavenPlugin;
 pub(crate) const PUBLISH_USERNAME: &str = "publish-username";
 /// The option that names the variable holding a repository's password.
 pub(crate) const PUBLISH_PASSWORD: &str = "publish-password";
+/// The option that names the variable holding a mirror of Maven Central
+/// a publish fetches Maven's plugins through, where it is set.
+pub(crate) const PUBLISH_MIRROR: &str = "publish-mirror";
 
 /// The actions a project is handed what the projects it needs left.
 const HANDED: [&str; 5] = [
@@ -36,6 +39,13 @@ impl Plugin for MavenPlugin {
                 PluginOption::new(PUBLISH_USERNAME, Value::String("MAVEN_USERNAME".into()))
                     .entity_settable(),
                 PluginOption::new(PUBLISH_PASSWORD, Value::String("MAVEN_PASSWORD".into()))
+                    .entity_settable(),
+                // The variable of where a release runs that holds the
+                // address of a mirror of Maven Central, through which a
+                // publish fetches Maven's deploy plugin where it is set:
+                // where a release runs may reach Central through nothing
+                // else.
+                PluginOption::new(PUBLISH_MIRROR, Value::String("MAVEN_MIRROR".into()))
                     .entity_settable(),
             ],
             ..Default::default()
