@@ -485,8 +485,9 @@ func TestWhatAnImageHoldsBeneathADirectoryIsWhatAContainerSees(t *testing.T) {
 // container sees them, so that whoever gives the directory empty can
 // make them there. What a later layer whites out, or empties a directory
 // of, is not said. The control is a file, or a link, beneath a directory
-// of the same shape, which is content and says no directory; and what
-// was found is answered again alike, and a copy of its own.
+// of the same shape, which is content, beside the directories said all
+// the same; and what was found is answered again alike, and a copy of
+// its own.
 func TestDirectoriesAloneBeneathADirectoryAreSaidAndAreNoContent(t *testing.T) {
 	mirror := testregistry.Serve(t)
 	img := testregistry.Layered(t,
@@ -503,7 +504,7 @@ func TestDirectoriesAloneBeneathADirectoryAreSaidAndAreNoContent(t *testing.T) {
 		{Directories: []string{"data", "data/a", "data/a/b", "x"}},
 		{Directories: []string{"deep"}},
 		{}, {},
-		{Content: true}, {Content: true},
+		{Content: true, Directories: []string{"d", "e"}}, {Content: true, Directories: []string{"d"}},
 		{},
 	}
 	for range 2 {
@@ -516,6 +517,34 @@ func TestDirectoriesAloneBeneathADirectoryAreSaidAndAreNoContent(t *testing.T) {
 		}
 		if len(held) > 0 && len(held[0].Directories) > 0 {
 			held[0].Directories[0] = "changed"
+		}
+	}
+}
+
+// Every directory beneath a directory is said, at any depth, whether or
+// not content is beside it, and the directory then holds content: as an
+// image holds /tmp/mise, a test's TMPDIR, beside root's files in /tmp,
+// so that whoever gives /tmp empty can make its directories there. The
+// control is the same directories with no file beside them, which are
+// said as no content.
+func TestDirectoriesBesideContentAreSaidAndTheDirectoryHoldsContent(t *testing.T) {
+	mirror := testregistry.Serve(t)
+	r := reader(t, map[string]string{"docker.io": mirror.URL})
+	dirs := []testregistry.Entry{{Name: "tmp/mise/cache/", Directory: true}, {Name: "tmp/x/", Directory: true}}
+	for _, each := range []struct {
+		entries []testregistry.Entry
+		want    Held
+	}{
+		{dirs, Held{Directories: []string{"mise", "mise/cache", "x"}}},
+		{append(slices.Clone(dirs), testregistry.Entry{Name: "tmp/file"}, testregistry.Entry{Name: "tmp/mise/lock"}), Held{Content: true, Directories: []string{"mise", "mise/cache", "x"}}},
+	} {
+		digest := testregistry.Push(t, mirror.Host()+"/library/runner", testregistry.Layered(t, each.entries))
+		held, err := r.Holding(context.Background(), "docker.io/library/runner@"+digest, []string{"/tmp"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(held, []Held{each.want}) {
+			t.Errorf("what is beneath /tmp is %#v, want %#v", held, each.want)
 		}
 	}
 }
