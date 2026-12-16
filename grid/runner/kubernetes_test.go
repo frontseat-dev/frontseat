@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path"
 	"path/filepath"
@@ -107,20 +108,37 @@ func TestARunnerOverKubernetesIsToldAClaimBeneathWhichIsEveryDirectoryItGives(t 
 // in this process, as a service of docker.io names it.
 func pushed(t *testing.T, mirror string, entries ...testregistry.Entry) string {
 	t.Helper()
-	img := testregistry.Layered(t, entries)
-	return "docker.io/library/postgres@" + testregistry.Push(t, mirror+"/library/postgres", img)
+	return pushedAs(t, mirror, "postgres", entries...)
 }
 
-// mirrored is a registry served in this process, given as docker.io's
-// mirror to a reader, and its host.
-func mirrored(t *testing.T) (*registry.Reader, string) {
+// pushedAs is an image of one layer of entries, put in a registry served
+// in this process, as docker.io's library names it.
+func pushedAs(t *testing.T, mirror, name string, entries ...testregistry.Entry) string {
 	t.Helper()
-	mirror := testregistry.Serve(t)
-	images, err := registry.New(map[string]string{"docker.io": mirror.URL})
+	img := testregistry.Layered(t, entries)
+	return "docker.io/library/" + name + "@" + testregistry.Push(t, mirror+"/library/"+name, img)
+}
+
+// mirror is a registry served in this process, given as docker.io's
+// mirror to a reader, its host, and the test's image the runner is
+// given, which the registry holds with an empty /tmp.
+type mirror struct {
+	images *registry.Reader
+	host   string
+	test   string
+}
+
+// mirrored is a mirror served in this process.
+func mirrored(t *testing.T) *mirror {
+	t.Helper()
+	served := testregistry.Serve(t)
+	images, err := registry.New(map[string]string{"docker.io": served.URL})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return images, mirror.Host()
+	m := &mirror{images: images, host: served.Host()}
+	m.test = pushedAs(t, m.host, "test", testregistry.Entry{Name: "tmp/", Directory: true})
+	return m
 }
 
 // postgresImage is an image as postgres's is where it writes: an empty
@@ -149,7 +167,7 @@ func (h *handed) chown(root *os.Root, name string, user, group int) error {
 // attemptOf is an attempt of a runner for an action whose root holds a
 // service, in a worker's directory beneath a claim's root, over
 // Kubernetes where claimed.
-func attemptOf(t *testing.T, claimed bool, images *registry.Reader, s *runnerv1.RunnerService) (string, *attempt, *handed) {
+func attemptOf(t *testing.T, claimed bool, m *mirror, s *runnerv1.RunnerService) (string, *attempt, *handed) {
 	t.Helper()
 	root := t.TempDir()
 	worker := filepath.Join(root, "worker")
@@ -164,7 +182,10 @@ func attemptOf(t *testing.T, claimed bool, images *registry.Reader, s *runnerv1.
 	}
 	own := filepath.Join(worker, "runner")
 	h := &handed{}
-	r := &runner{worker: worker, host: worker, bb: filepath.Join(root, "bb"), image: busybox, own: own, claimed: claimed, images: images, chown: h.chown}
+	r := &runner{worker: worker, host: worker, bb: filepath.Join(root, "bb"), image: busybox, own: own, claimed: claimed, chown: h.chown}
+	if m != nil {
+		r.image, r.images = m.test, m.images
+	}
 	if claimed {
 		r.sandboxUser, r.sandboxGroup = 10001, 10001
 	}
@@ -206,9 +227,9 @@ func postgresWritingItsHome(image string) *runnerv1.RunnerService {
 // asks for the service's own user, lets it write its image's
 // directories, and hands nothing over.
 func TestAServiceOverKubernetesRunsAsTheSandboxsUserAndWritesDirectoriesOfTheClaimItOwns(t *testing.T) {
-	images, mirror := mirrored(t)
-	image := postgresImage(t, mirror)
-	root, a, h := attemptOf(t, true, images, postgres(image))
+	m := mirrored(t)
+	image := postgresImage(t, m.host)
+	root, a, h := attemptOf(t, true, m, postgres(image))
 	specs, err := a.specs(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -268,15 +289,15 @@ func TestAServiceOverKubernetesRunsAsTheSandboxsUserAndWritesDirectoriesOfTheCla
 // named by its place, and not by what was written. The control is an
 // image whose directories are empty.
 func TestAServiceWhoseImageShipsWhatItWritesIsRefusedOverKubernetes(t *testing.T) {
-	images, mirror := mirrored(t)
-	shipped := pushed(t, mirror, testregistry.Entry{Name: "var/lib/postgresql/data/", Directory: true}, testregistry.Entry{Name: "var/run/postgresql/", Directory: true},
+	m := mirrored(t)
+	shipped := pushed(t, m.host, testregistry.Entry{Name: "var/lib/postgresql/data/", Directory: true}, testregistry.Entry{Name: "var/run/postgresql/", Directory: true},
 		testregistry.Entry{Name: "var/run/postgresql/ship.conf"})
-	_, a, _ := attemptOf(t, true, images, postgres(shipped))
+	_, a, _ := attemptOf(t, true, m, postgres(shipped))
 	_, err := a.specs(context.Background())
 	if status.Code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), "entry 1") || strings.Contains(err.Error(), "/var/run") {
 		t.Errorf("a service whose image ships what it writes: %v, want it refused, naming entry 1 alone", err)
 	}
-	_, control, _ := attemptOf(t, true, images, postgres(postgresImage(t, mirror)))
+	_, control, _ := attemptOf(t, true, m, postgres(postgresImage(t, m.host)))
 	if _, err := control.specs(context.Background()); err != nil {
 		t.Errorf("the control, an image whose directories are empty: %v", err)
 	}
@@ -290,10 +311,10 @@ func TestAServiceWhoseImageShipsWhatItWritesIsRefusedOverKubernetes(t *testing.T
 // in its deepest directory, which is content, refused by the entry's
 // place.
 func TestAServiceWhoseImageHoldsDirectoriesAloneWhereItWritesIsGivenThemOverKubernetes(t *testing.T) {
-	images, mirror := mirrored(t)
+	m := mirrored(t)
 	tree := []testregistry.Entry{{Name: "var/lib/postgresql/data/", Directory: true}, {Name: "var/lib/postgresql/data/a/b/", Directory: true},
 		{Name: "run/postgresql/", Directory: true}, {Name: "var/run", Link: "../run"}, {Name: "usr/bin/postgres"}}
-	_, a, h := attemptOf(t, true, images, postgresWritingItsHome(pushed(t, mirror, tree...)))
+	_, a, h := attemptOf(t, true, m, postgresWritingItsHome(pushed(t, m.host, tree...)))
 	specs, err := a.specs(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -314,9 +335,44 @@ func TestAServiceWhoseImageHoldsDirectoriesAloneWhereItWritesIsGivenThemOverKube
 		}
 	}
 
-	_, control, _ := attemptOf(t, true, images, postgresWritingItsHome(pushed(t, mirror, append(tree, testregistry.Entry{Name: "var/lib/postgresql/data/a/b/file"})...)))
+	_, control, _ := attemptOf(t, true, m, postgresWritingItsHome(pushed(t, m.host, append(tree, testregistry.Entry{Name: "var/lib/postgresql/data/a/b/file"})...)))
 	if _, err := control.specs(context.Background()); status.Code(err) != codes.FailedPrecondition || !strings.Contains(err.Error(), "entry 0") {
 		t.Errorf("the control, a file in the deepest directory: %v, want it refused naming entry 0", err)
+	}
+}
+
+// Over Kubernetes, the test's /tmp, an empty directory of the attempt's
+// mounted over its image's, holds each directory its image holds beneath
+// /tmp, the sandbox user's, as the buildbarn-runner image holds
+// /tmp/mise, its TMPDIR, beneath which OpenShell makes its sandbox's
+// first files; a file beside them is not made. The control is an image
+// whose /tmp is empty, which makes nothing there.
+func TestATestsTemporariesHoldTheDirectoriesItsImageHoldsThereOverKubernetes(t *testing.T) {
+	m := mirrored(t)
+	image := postgresImage(t, m.host)
+	_, control, _ := attemptOf(t, true, m, postgres(image))
+	if _, err := control.specs(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if made, err := os.ReadDir(filepath.Join(control.mine, "temporaries")); err != nil || len(made) != 0 {
+		t.Errorf("the control, an image whose /tmp is empty: %v made there, %v", made, err)
+	}
+	_, a, h := attemptOf(t, true, m, postgres(image))
+	a.r.image = pushedAs(t, m.host, "test", testregistry.Entry{Name: "tmp/mise/cache/", Directory: true}, testregistry.Entry{Name: "tmp/file"})
+	if _, err := a.specs(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, beneath := range []string{"mise", "mise/cache"} {
+		at := filepath.Join(a.mine, "temporaries", beneath)
+		if info, err := os.Lstat(at); err != nil || !info.IsDir() {
+			t.Errorf("/tmp/%s of the test's image is not made in its /tmp: %v", beneath, err)
+		}
+		if !slices.Contains(h.paths, at) {
+			t.Errorf("/tmp/%s is not made the sandbox user's: %v", beneath, h.paths)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(a.mine, "temporaries", "file")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a file of the image's /tmp is made: %v", err)
 	}
 }
 
@@ -338,10 +394,10 @@ func declaring(t *testing.T, mirror string, volumes []string, entries ...testreg
 // it declares outside every directory the service writes, and one at a
 // directory it writes, which are given no mount of their own.
 func TestAVolumeAnImageDeclaresBeneathWhatAServiceWritesIsTheClaimsOverKubernetes(t *testing.T) {
-	images, mirror := mirrored(t)
-	image := declaring(t, mirror, []string{"/var/lib/postgresql/data", "/var/run/postgresql", "/srv/backup"},
+	m := mirrored(t)
+	image := declaring(t, m.host, []string{"/var/lib/postgresql/data", "/var/run/postgresql", "/srv/backup"},
 		testregistry.Entry{Name: "var/lib/postgresql/data/", Directory: true}, testregistry.Entry{Name: "usr/bin/postgres"})
-	_, a, h := attemptOf(t, true, images, postgresWritingItsHome(image))
+	_, a, h := attemptOf(t, true, m, postgresWritingItsHome(image))
 	specs, err := a.specs(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -379,14 +435,14 @@ func TestAVolumeAnImageDeclaresBeneathWhatAServiceWritesIsTheClaimsOverKubernete
 // repeated: what an image says is from outside. The control is the same
 // volume written clean.
 func TestAVolumeAnImageDeclaresThatIsNoCleanPathIsRefusedOverKubernetes(t *testing.T) {
-	images, mirror := mirrored(t)
+	m := mirrored(t)
 	for _, volume := range []string{"var/lib/postgresql/data", "/var/lib/postgresql/x/../data"} {
-		_, a, _ := attemptOf(t, true, images, postgresWritingItsHome(declaring(t, mirror, []string{volume})))
+		_, a, _ := attemptOf(t, true, m, postgresWritingItsHome(declaring(t, m.host, []string{volume})))
 		if _, err := a.specs(context.Background()); status.Code(err) != codes.FailedPrecondition || strings.Contains(err.Error(), "postgresql") {
 			t.Errorf("an image declaring a volume at %q: %v, want it refused by name, saying nothing of it", volume, err)
 		}
 	}
-	_, control, _ := attemptOf(t, true, images, postgresWritingItsHome(declaring(t, mirror, []string{"/var/lib/postgresql/data/"})))
+	_, control, _ := attemptOf(t, true, m, postgresWritingItsHome(declaring(t, m.host, []string{"/var/lib/postgresql/data/"})))
 	if _, err := control.specs(context.Background()); err != nil {
 		t.Errorf("the control, a volume at a clean path: %v", err)
 	}
@@ -490,10 +546,10 @@ func TestTheActionsDirectoriesAreHandedOverThroughNoLink(t *testing.T) {
 // registry no mirror is given for), FAILED_PRECONDITION, and as what may
 // be mended otherwise (a mirror not reached), UNAVAILABLE.
 func TestWhatCannotBeReadOfAServicesImageIsRefusedAsWhatItIs(t *testing.T) {
-	images, mirror := mirrored(t)
-	image := postgresImage(t, mirror)
+	m := mirrored(t)
+	image := postgresImage(t, m.host)
 	unmirrored := "quay.io/" + strings.TrimPrefix(image, "docker.io/")
-	_, a, _ := attemptOf(t, true, images, postgres(unmirrored))
+	_, a, _ := attemptOf(t, true, m, postgres(unmirrored))
 	if _, err := a.specs(context.Background()); status.Code(err) != codes.FailedPrecondition {
 		t.Errorf("an image of a registry no mirror is given for: %v, want FAILED_PRECONDITION", err)
 	}
@@ -503,7 +559,7 @@ func TestWhatCannotBeReadOfAServicesImageIsRefusedAsWhatItIs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, b, _ := attemptOf(t, true, unreached, postgres(image))
+	_, b, _ := attemptOf(t, true, &mirror{images: unreached, test: m.test}, postgres(image))
 	if _, err := b.specs(context.Background()); status.Code(err) != codes.Unavailable {
 		t.Errorf("a mirror not reached: %v, want UNAVAILABLE", err)
 	}
