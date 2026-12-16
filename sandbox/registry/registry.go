@@ -131,9 +131,9 @@ type Held struct {
 	// Content is whether anything beneath it is no directory: a file, a
 	// link or any other entry.
 	Content bool
-	// Directories are, where it holds directories alone, each of them,
-	// as a clean path from it, every directory before those beneath it;
-	// none where it holds content.
+	// Directories are each directory beneath it, as a clean path from
+	// it, every directory before those beneath it, whether or not
+	// content is beside them.
 	Directories []string
 }
 
@@ -643,22 +643,20 @@ func (t *tree) add(each added) {
 // before those it holds.
 func (t *tree) beneath(dir string) Held {
 	var held Held
-	var walk func(n *node, at string) bool
-	walk = func(n *node, at string) bool {
+	var walk func(n *node, at string)
+	walk = func(n *node, at string) {
 		for _, name := range slices.Sorted(maps.Keys(n.children)) {
 			child := n.children[name]
 			if child.children == nil {
-				return false
+				held.Content = true
+				continue
 			}
 			held.Directories = append(held.Directories, path.Join(at, name))
-			if !walk(child, path.Join(at, name)) {
-				return false
-			}
+			walk(child, path.Join(at, name))
 		}
-		return true
 	}
-	if n := t.find(path.Clean(dir)); n != nil && !walk(n, "") {
-		return Held{Content: true}
+	if n := t.find(path.Clean(dir)); n != nil {
+		walk(n, "")
 	}
 	return held
 }

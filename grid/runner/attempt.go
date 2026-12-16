@@ -343,6 +343,11 @@ func (a *attempt) specs(ctx context.Context) ([]*sandboxv1.SandboxSpec, error) {
 	if err := os.Chmod(filepath.Join(a.mine, "temporaries"), 0o777|os.ModeSticky); err != nil {
 		return nil, err
 	}
+	if a.r.claimed {
+		if err := a.temporaries(ctx); err != nil {
+			return nil, err
+		}
+	}
 	var specs []*sandboxv1.SandboxSpec
 	for _, s := range a.description.Services {
 		// The service's own image, run as it says, through its routes:
@@ -424,7 +429,7 @@ func (a *attempt) claimed(ctx context.Context, s *runnerv1.RunnerService, spec *
 	}
 	configuration, err := a.r.images.Started(ctx, spec.Image)
 	if err != nil {
-		return nil, unread(s, "the volumes its image declares", err)
+		return nil, unread("service "+s.GetName(), "the volumes its image declares", err)
 	}
 	volumesOf, err := beneathWritten(written, configuration.Volumes)
 	if err != nil {
@@ -432,7 +437,7 @@ func (a *attempt) claimed(ctx context.Context, s *runnerv1.RunnerService, spec *
 	}
 	held, err := a.r.images.Holding(ctx, spec.Image, written)
 	if err != nil {
-		return nil, unread(s, "what its image holds where it writes", err)
+		return nil, unread("service "+s.GetName(), "what its image holds where it writes", err)
 	}
 	for i, each := range held {
 		if each.Content {
@@ -468,14 +473,36 @@ func (a *attempt) claimed(ctx context.Context, s *runnerv1.RunnerService, spec *
 	return volumes, nil
 }
 
-// unread is a service's image that could not be read for what: what
+// temporaries makes, over Kubernetes, the directories the test's image
+// holds beneath /tmp in the test's own /tmp, which is mounted in its
+// place: what the image's environment names there (its TMPDIR) is then
+// there, as OpenShell's sandbox needs it to be when it starts. Nothing
+// else of the image's /tmp is: its files are root's, and the runner
+// empties the test's /tmp between two actions.
+func (a *attempt) temporaries(ctx context.Context) error {
+	held, err := a.r.images.Holding(ctx, a.r.image, []string{"/tmp"})
+	if err != nil {
+		return unread("the test's image", "what it holds beneath /tmp", err)
+	}
+	for _, beneath := range held[0].Directories {
+		if !filepath.IsLocal(beneath) || path.Clean(beneath) != beneath {
+			return status.Errorf(codes.FailedPrecondition, "the test's image holds a directory beneath /tmp that is no path beneath it")
+		}
+		if err := a.directory(path.Join("temporaries", beneath)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// unread is an image, whose, that could not be read for what: what
 // asking again would not mend is no failure of the grid's.
-func unread(s *runnerv1.RunnerService, what string, err error) error {
+func unread(whose, what string, err error) error {
 	code := codes.Unavailable
 	if errors.Is(err, registry.ErrRefused) {
 		code = codes.FailedPrecondition
 	}
-	return status.Errorf(code, "service %s: %s: %v", s.GetName(), what, err)
+	return status.Errorf(code, "%s: %s: %v", whose, what, err)
 }
 
 // beneathWritten is, for each directory of written, the volumes of
