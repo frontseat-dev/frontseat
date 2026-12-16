@@ -123,7 +123,17 @@ packaging leaves a file (its main artifact, above) also declares:
   server, the repository's, reads its user and password from the
   variables the options `publish-username` and `publish-password` name
   (`${env.…}`), which the daemon must be told it may give a publish; no
-  credential is written anywhere. A prerelease is published nowhere: the
+  credential is written anywhere; the repository is known there by an id
+  of the publish's own, `frontseat-deploy`, whatever its
+  distributionManagement calls it. Where the variable `publish-mirror`
+  names is set, what Maven asks of Central (the deploy plugin, what it
+  depends on and their parents' POMs) is asked of the mirror of Maven
+  Central it holds, which may be served over http, and not of Central.
+  Not held: over http that mirror, and whoever is between it and the
+  publish, could hand the publish a deploy plugin of its own, which runs
+  where the repository's token is (Maven checks a checksum the same
+  mirror serves, and only warns); and the mirror's address, being given
+  as a variable is, is left out of what a failed publish says. A prerelease is published nowhere: the
   deploy skips it (`-Dmaven.deploy.file.skip={frontseat.prerelease}`).
 
 A POM versioned by Maven's CI-friendly `${revision}` is told nothing of
@@ -191,6 +201,7 @@ What the plugin keeps beneath a project is in `.frontseat-maven/` and
 |---|---|---|---|---|
 | `publish-username` | string | `MAVEN_USERNAME` | the repository or an entity | The variable of where a release runs that holds the user of the repository a project's distributionManagement deploys to (`publish/maven`). What no publish may be given is refused (`invalid-publish-variable`). |
 | `publish-password` | string | `MAVEN_PASSWORD` | the repository or an entity | The variable that holds that repository's password or token, as above. |
+| `publish-mirror` | string | `MAVEN_MIRROR` | the repository or an entity | The variable that holds the address of a mirror of Maven Central, through which a publish fetches Maven's deploy plugin where it is set, as above. |
 
 ```yaml
 # frontseat.yaml
@@ -228,10 +239,10 @@ None: nothing a catalog file says reaches the plugin.
   Eclipse's JUnit container, whose bundles Tycho resolves from p2 only as
   it compiles the tests, so no fetch brings them. JUnit named as a test
   dependency of the POM, Tycho's Maven layout, is fetched.
-- `invalid-publish-variable`: `publish-username` or `publish-password`
-  names no variable a publish may be given (upper-case letters, digits
-  and underscores, and none the host sets or keeps: `PATH`, `HOME`,
-  `TMPDIR`, `MISE_…`, `FRONTSEAT_…`), or both name one.
+- `invalid-publish-variable`: `publish-username`, `publish-password` or
+  `publish-mirror` names no variable a publish may be given (upper-case
+  letters, digits and underscores, and none the host sets or keeps:
+  `PATH`, `HOME`, `TMPDIR`, `MISE_…`, `FRONTSEAT_…`), or two name one.
 - `unreadable-evaluation`: what the evaluation left is not mojo-io's
   graph by stage, or names a project by no `groupId:artifactId`, or a
   mojo by no invocation (`groupId:artifactId:version:goal@id`), which

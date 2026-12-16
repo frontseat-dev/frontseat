@@ -454,8 +454,9 @@ const DEPLOY_FILE: &str = "org.apache.maven.plugins:maven-deploy-plugin:3.1.4:de
 
 /// Where a project is published to and how: its coordinate as Maven
 /// names it, its packaging, what its package leaves (`Release`), the
-/// repository its distributionManagement names, and the variables of
-/// where the release runs that hold the repository's user and password.
+/// address of the repository its distributionManagement names, and the
+/// variables of where the release runs that hold the repository's user
+/// and password and a mirror of Maven Central.
 pub(crate) struct Deploy<'a> {
     pub(crate) group: &'a str,
     pub(crate) artifact: &'a str,
@@ -463,16 +464,29 @@ pub(crate) struct Deploy<'a> {
     pub(crate) release: &'a Release,
     /// The main artifact's file, as its package leaves it.
     pub(crate) file: &'a str,
-    pub(crate) repository: &'a str,
     pub(crate) url: &'a str,
     pub(crate) username: &'a str,
     pub(crate) password: &'a str,
+    /// The variable that holds a mirror of Maven Central, where it is set.
+    pub(crate) mirror: &'a str,
 }
+
+/// The id a publish's settings know the repository it deploys to by,
+/// whatever its distributionManagement calls it: `deploy-file` is told
+/// the repository's address itself, and a repository called `central`
+/// would hand its user and password to the mirror that takes Central's
+/// place, in the clear.
+const SERVER: &str = "frontseat-deploy";
 
 /// What a publish is given beside the artifacts: Maven's settings, whose
 /// one server, the repository's, reads its user and password from the
 /// environment when Maven runs (`${env.…}`), so that no credential is
-/// written anywhere.
+/// written anywhere. Where the mirror's variable is set, a profile it
+/// turns on puts the mirror in Central's place (a mirror cannot be turned
+/// on by a variable, a profile can), and Maven's blocker of repositories
+/// over plain http (`maven-default-http-blocker`, in Maven's own
+/// settings) spares Central alone, which only that profile makes one: a
+/// tenant's mirror inside its cluster is served over http.
 const SETTINGS: &str = "settings.xml";
 
 /// The publish of a project, as `mvn deploy` deploys it: Maven's deploy
@@ -484,8 +498,11 @@ const SETTINGS: &str = "settings.xml";
 /// goes once it has run.
 pub(crate) fn publish(deploy: &Deploy) -> Action {
     let settings = format!(
-        "<settings xmlns=\"http://maven.apache.org/SETTINGS/1.0.0\">\n  <servers>\n    <server>\n      <id>{}</id>\n      <username>${{env.{}}}</username>\n      <password>${{env.{}}}</password>\n    </server>\n  </servers>\n</settings>\n",
-        deploy.repository, deploy.username, deploy.password
+        "<settings xmlns=\"http://maven.apache.org/SETTINGS/1.0.0\">\n  <servers>\n    <server>\n      <id>{repository}</id>\n      <username>${{env.{username}}}</username>\n      <password>${{env.{password}}}</password>\n    </server>\n  </servers>\n  <mirrors>\n    <mirror>\n      <id>maven-default-http-blocker</id>\n      <mirrorOf>external:http:*,!central</mirrorOf>\n      <url>http://0.0.0.0/</url>\n      <blocked>true</blocked>\n    </mirror>\n  </mirrors>\n  <profiles>\n    <profile>\n      <id>central-mirror</id>\n      <activation><property><name>env.{mirror}</name></property></activation>\n      <repositories><repository><id>central</id><url>${{env.{mirror}}}</url></repository></repositories>\n      <pluginRepositories><pluginRepository><id>central</id><url>${{env.{mirror}}}</url></pluginRepository></pluginRepositories>\n    </profile>\n  </profiles>\n</settings>\n",
+        repository = SERVER,
+        username = deploy.username,
+        password = deploy.password,
+        mirror = deploy.mirror,
     );
     let artifact = deploy.file;
     let extension = artifact.rsplit_once('.').map_or("jar", |(_, e)| e);
@@ -501,7 +518,7 @@ pub(crate) fn publish(deploy: &Deploy) -> Action {
         format!("-Dversion={}", placeholders::VERSION),
         format!("-Dpackaging={}", deploy.packaging),
         format!("-Dextension={extension}"),
-        format!("-DrepositoryId={}", deploy.repository),
+        format!("-DrepositoryId={SERVER}"),
         format!("-Durl={}", deploy.url),
         format!("-Dmaven.deploy.file.skip={}", placeholders::PRERELEASE),
     ]);
@@ -513,5 +530,5 @@ pub(crate) fn publish(deploy: &Deploy) -> Action {
             content: settings.into_bytes(),
             ..Default::default()
         })
-        .publishes([deploy.username, deploy.password])
+        .publishes([deploy.username, deploy.password, deploy.mirror])
 }

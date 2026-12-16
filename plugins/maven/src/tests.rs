@@ -1600,6 +1600,14 @@ fn deploying(url: &str, alone: bool) -> Vec<u8> {
 
 const PACKAGES: &str = "https://maven.pkg.github.com/example/app";
 
+/// The variables a publish may be given, as it names them.
+fn given(publish: &Action) -> Vec<String> {
+    publish
+        .as_publish()
+        .map(|p| p.environment.clone())
+        .unwrap_or_default()
+}
+
 /// In the production profile, a project whose packaging leaves a file
 /// packages what a release ships of it: its main artifact and its POM,
 /// by names of their own, which mojo-io leaves over what its compile
@@ -1665,11 +1673,8 @@ fn a_project_that_names_a_repository_is_published_there_by_mavens_deploy() {
     .answered();
     let publish = named(&planned.actions, "publish/maven");
     assert_eq!(
-        publish.as_publish().map(|p| p.environment.clone()),
-        Some(vec![
-            "MAVEN_USERNAME".to_string(),
-            "MAVEN_PASSWORD".to_string()
-        ])
+        given(publish),
+        ["MAVEN_USERNAME", "MAVEN_PASSWORD", "MAVEN_MIRROR"]
     );
     let words = arguments(publish);
     for word in [
@@ -1682,7 +1687,7 @@ fn a_project_that_names_a_repository_is_published_there_by_mavens_deploy() {
         "-DartifactId=app",
         "-Dversion={frontseat.version}",
         "-Dpackaging=jar",
-        "-DrepositoryId=github",
+        "-DrepositoryId=frontseat-deploy",
         "-Durl=https://maven.pkg.github.com/example/app",
         "-Dmaven.deploy.file.skip={frontseat.prerelease}",
     ] {
@@ -1690,7 +1695,11 @@ fn a_project_that_names_a_repository_is_published_there_by_mavens_deploy() {
     }
     let settings = String::from_utf8(publish.files[0].content.clone()).unwrap();
     assert_eq!(publish.files[0].path, "settings.xml");
-    assert!(settings.contains("<id>github</id>"), "{settings}");
+    assert!(settings.contains("<id>frontseat-deploy</id>"), "{settings}");
+    assert!(
+        settings.contains("<name>env.MAVEN_MIRROR</name>"),
+        "{settings}"
+    );
     assert!(
         settings.contains("<username>${env.MAVEN_USERNAME}</username>"),
         "{settings}"
@@ -1730,9 +1739,87 @@ fn a_project_that_names_a_repository_is_published_there_by_mavens_deploy() {
         "{settings}"
     );
     assert_eq!(
-        publish.as_publish().map(|p| p.environment.clone()),
-        Some(vec!["GITHUB_ACTOR".to_string(), "GITHUB_TOKEN".to_string()])
+        given(publish),
+        ["GITHUB_ACTOR", "GITHUB_TOKEN", "MAVEN_MIRROR"]
     );
+}
+
+/// Where a release runs reaches Maven Central only through a mirror (a
+/// CI runner that reaches its forge and its tenant's mirror alone), the
+/// publish fetches what Maven asks of Central through the mirror the
+/// variable the option `publish-mirror` names holds: a profile of its
+/// settings, on where that variable is set, puts the mirror in Central's
+/// place, and Maven's blocker of repositories over plain http spares
+/// Central alone, which only that profile makes one. The repository it
+/// deploys to is known by an id of the publish's own, so that one its
+/// distributionManagement calls `central` hands its credentials to no
+/// mirror. The control: where the variable is not set, the profile is
+/// off and Central is Central; that, and the mirror asked where it is
+/// set, are held against Maven 3.9.16 by hand alone.
+#[test]
+fn a_publish_fetches_mavens_plugins_through_the_mirror_a_variable_names() {
+    let central = graph(|graph| {
+        let app = project(graph, "app");
+        app["distributionManagement"] = serde_json::json!({"repository": {"id": "central", "url": PACKAGES}, "snapshotRepository": null});
+        app["poms"] = serde_json::json!(["{projectRoot}/pom.xml"]);
+    });
+    let planned = produced(repository(), "services/app", central, |c| {
+        c.option("publish-mirror", "CENTRAL_MIRROR")
+    })
+    .answered();
+    let publish = named(&planned.actions, "publish/maven");
+    assert_eq!(
+        given(publish),
+        ["MAVEN_USERNAME", "MAVEN_PASSWORD", "CENTRAL_MIRROR"]
+    );
+    assert!(arguments(publish).contains(&"-DrepositoryId=frontseat-deploy"));
+    let settings = String::from_utf8(publish.files[0].content.clone()).unwrap();
+    assert_eq!(
+        settings,
+        r#"<settings xmlns="http://maven.apache.org/SETTINGS/1.0.0">
+  <servers>
+    <server>
+      <id>frontseat-deploy</id>
+      <username>${env.MAVEN_USERNAME}</username>
+      <password>${env.MAVEN_PASSWORD}</password>
+    </server>
+  </servers>
+  <mirrors>
+    <mirror>
+      <id>maven-default-http-blocker</id>
+      <mirrorOf>external:http:*,!central</mirrorOf>
+      <url>http://0.0.0.0/</url>
+      <blocked>true</blocked>
+    </mirror>
+  </mirrors>
+  <profiles>
+    <profile>
+      <id>central-mirror</id>
+      <activation><property><name>env.CENTRAL_MIRROR</name></property></activation>
+      <repositories><repository><id>central</id><url>${env.CENTRAL_MIRROR}</url></repository></repositories>
+      <pluginRepositories><pluginRepository><id>central</id><url>${env.CENTRAL_MIRROR}</url></pluginRepository></pluginRepositories>
+    </profile>
+  </profiles>
+</settings>
+"#
+    );
+    for (option, value) in [
+        ("publish-mirror", "MAVEN_USERNAME"),
+        ("publish-mirror", "MAVEN_PASSWORD"),
+    ] {
+        let refused = produced(
+            repository(),
+            "services/app",
+            deploying(PACKAGES, true),
+            |c| c.option(option, value),
+        )
+        .refused("invalid-publish-variable");
+        assert!(
+            refused.message.contains("publish-mirror"),
+            "{}",
+            refused.message
+        );
+    }
 }
 
 /// A repository a publish does not reach, one not over https or with a
@@ -1799,6 +1886,8 @@ fn a_repository_a_publish_does_not_reach_is_refused_in_a_release() {
         ("publish-password", "PATH"),
         ("publish-password", "FRONTSEAT_TOKEN"),
         ("publish-password", "MAVEN_USERNAME"),
+        ("publish-mirror", "HOME"),
+        ("publish-mirror", "central_url"),
     ] {
         let refused = produced(
             repository(),

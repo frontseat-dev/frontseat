@@ -925,9 +925,10 @@ pub(crate) fn plan(
             let package =
                 actions::released(&task(invocations(&stages, false), &stages), root, &release);
             actions.push(package);
-            if let Ok(Some((id, url))) = deploy {
+            if let Ok(Some((_, url))) = deploy {
                 let username = repo.option_str(crate::plugin::PUBLISH_USERNAME)?;
                 let password = repo.option_str(crate::plugin::PUBLISH_PASSWORD)?;
+                let mirror = repo.option_str(crate::plugin::PUBLISH_MIRROR)?;
                 let refused = |option: &str, why: &str| {
                     Error::invalid(
                         "invalid-publish-variable",
@@ -939,6 +940,7 @@ pub(crate) fn plan(
                 for (option, value) in [
                     (crate::plugin::PUBLISH_USERNAME, username),
                     (crate::plugin::PUBLISH_PASSWORD, password),
+                    (crate::plugin::PUBLISH_MIRROR, mirror),
                 ] {
                     if !variable(value) {
                         return Err(refused(option, "names no variable a publish may be given"));
@@ -950,16 +952,22 @@ pub(crate) fn plan(
                         "names the variable publish-username names",
                     ));
                 }
+                if mirror == username || mirror == password {
+                    return Err(refused(
+                        crate::plugin::PUBLISH_MIRROR,
+                        "names a variable publish-username or publish-password names",
+                    ));
+                }
                 actions.push(actions::publish(&actions::Deploy {
                     group,
                     artifact,
                     packaging: &own.packaging,
                     release: &release,
                     file: &file,
-                    repository: id,
                     url,
                     username,
                     password,
+                    mirror,
                 }));
             }
         }
