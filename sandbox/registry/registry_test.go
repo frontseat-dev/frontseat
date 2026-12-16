@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -222,7 +223,8 @@ func TestNothingButTheMirrorIsAsked(t *testing.T) {
 	}
 	mirror := testregistry.ServeWith(t, handler)
 	digest := testregistry.Push(t, mirror.Host()+"/library/postgres", img)
-	if at, err := reader(t, map[string]string{"docker.io": mirror.URL}).Holding(context.Background(), "docker.io/library/postgres@"+digest, []string{"/data"}); err != nil || at != 0 {
+	if held, err := reader(t, map[string]string{"docker.io": mirror.URL}).Holding(context.Background(), "docker.io/library/postgres@"+digest, []string{"/data"}); err != nil || content(held) != 0 {
+		at := content(held)
 		t.Errorf("the control, the mirror itself: %d %v", at, err)
 	}
 }
@@ -410,8 +412,14 @@ func TestAMirrorIsAURLOfARegistrysName(t *testing.T) {
 	}
 }
 
-// Whether an image holds anything beneath a directory is read from its
-// layers as a container sees them: an empty directory holds nothing, a
+// content is the index of the first of what Holding found that holds
+// content, or -1 where none does.
+func content(held []Held) int {
+	return slices.IndexFunc(held, func(each Held) bool { return each.Content })
+}
+
+// Whether an image holds content beneath a directory is read from its
+// layers as a container sees them: an empty directory holds none, a
 // link on the way is followed, what a later layer whites out, or empties
 // a directory of, is gone, and what it adds after is there.
 func TestWhatAnImageHoldsBeneathADirectoryIsWhatAContainerSees(t *testing.T) {
@@ -431,11 +439,11 @@ func TestWhatAnImageHoldsBeneathADirectoryIsWhatAContainerSees(t *testing.T) {
 		"/var/lib/postgresql/data /opt/emptied":        1,
 		"/var":                                         0,
 	} {
-		got, err := r.Holding(context.Background(), "docker.io/library/postgres@"+digest, strings.Fields(dirs))
+		held, err := r.Holding(context.Background(), "docker.io/library/postgres@"+digest, strings.Fields(dirs))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got != want {
+		if got := content(held); got != want {
 			t.Errorf("%s: the first holding something is %d, want %d", dirs, got, want)
 		}
 	}
@@ -447,6 +455,46 @@ func TestWhatAnImageHoldsBeneathADirectoryIsWhatAContainerSees(t *testing.T) {
 	for _, p := range mirror.Asked()[asked:] {
 		if strings.Contains(p, "/blobs/") {
 			t.Errorf("what was found was read again: %s", p)
+		}
+	}
+}
+
+// Directories alone beneath a directory are no content: they are said,
+// each as a path from it, before those beneath it, at any depth, as a
+// container sees them, so that whoever gives the directory empty can
+// make them there. What a later layer whites out, or empties a directory
+// of, is not said. The control is a file, or a link, beneath a directory
+// of the same shape, which is content and says no directory; and what
+// was found is answered again alike, and a copy of its own.
+func TestDirectoriesAloneBeneathADirectoryAreSaidAndAreNoContent(t *testing.T) {
+	mirror := testregistry.Serve(t)
+	img := testregistry.Layered(t,
+		[]testregistry.Entry{{Name: "var/lib/postgresql/data/", Directory: true}, {Name: "var/lib/postgresql/data/a/b/", Directory: true}, {Name: "var/lib/postgresql/x/", Directory: true},
+			{Name: "run/postgresql/deep/", Directory: true}, {Name: "var/run", Link: "../run"},
+			{Name: "srv/gone/sub/", Directory: true}, {Name: "opt/emptied/old/", Directory: true},
+			{Name: "etc/held/d/file"}, {Name: "etc/held/e/", Directory: true}, {Name: "etc/linked/d/", Directory: true}, {Name: "etc/linked/d/l", Link: "../.."}},
+		[]testregistry.Entry{{Name: "srv/gone/.wh.sub"}, {Name: "opt/emptied/.wh..wh..opq"}},
+	)
+	digest := testregistry.Push(t, mirror.Host()+"/library/postgres", img)
+	r := reader(t, map[string]string{"docker.io": mirror.URL})
+	dirs := []string{"/var/lib/postgresql", "/var/run/postgresql", "/srv/gone", "/opt/emptied", "/etc/held", "/etc/linked", "/nowhere"}
+	want := []Held{
+		{Directories: []string{"data", "data/a", "data/a/b", "x"}},
+		{Directories: []string{"deep"}},
+		{}, {},
+		{Content: true}, {Content: true},
+		{},
+	}
+	for range 2 {
+		held, err := r.Holding(context.Background(), "docker.io/library/postgres@"+digest, dirs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(held, want) {
+			t.Errorf("what is beneath %v is %#v, want %#v", dirs, held, want)
+		}
+		if len(held) > 0 && len(held[0].Directories) > 0 {
+			held[0].Directories[0] = "changed"
 		}
 	}
 }
@@ -466,7 +514,7 @@ func TestManyWhiteoutsAreLaidInTimeOfWhatTheyRemove(t *testing.T) {
 	}
 	laid := &tree{root: &node{children: map[string]*node{}}}
 	laid.apply(nil, nil, files)
-	if !laid.holds("/d") {
+	if !laid.beneath("/d").Content {
 		t.Fatal("the control: 40000 files laid are not there")
 	}
 	began := time.Now()
@@ -474,7 +522,7 @@ func TestManyWhiteoutsAreLaidInTimeOfWhatTheyRemove(t *testing.T) {
 	if took := time.Since(began); took > 2*time.Second {
 		t.Errorf("40000 whiteouts were laid in %s", took)
 	}
-	if laid.holds("/d") {
+	if laid.beneath("/d").Content {
 		t.Error("40000 files whited out are still there")
 	}
 
@@ -487,11 +535,11 @@ func TestManyWhiteoutsAreLaidInTimeOfWhatTheyRemove(t *testing.T) {
 	gone := testregistry.Push(t, mirror.Host()+"/library/gone", testregistry.Layered(t, entries, wh))
 	there := testregistry.Push(t, mirror.Host()+"/library/there", testregistry.Layered(t, entries))
 	r := reader(t, map[string]string{"docker.io": mirror.URL})
-	if at, err := r.Holding(context.Background(), "docker.io/library/gone@"+gone, []string{"/d"}); err != nil || at != -1 {
-		t.Errorf("files whited out through a mirror: %d %v, want none held", at, err)
+	if held, err := r.Holding(context.Background(), "docker.io/library/gone@"+gone, []string{"/d"}); err != nil || content(held) != -1 {
+		t.Errorf("files whited out through a mirror: %d %v, want none held", content(held), err)
 	}
-	if at, err := r.Holding(context.Background(), "docker.io/library/there@"+there, []string{"/d"}); err != nil || at != 0 {
-		t.Errorf("the control, the files left there: %d %v", at, err)
+	if held, err := r.Holding(context.Background(), "docker.io/library/there@"+there, []string{"/d"}); err != nil || content(held) != 0 {
+		t.Errorf("the control, the files left there: %d %v", content(held), err)
 	}
 }
 
@@ -513,11 +561,11 @@ func TestALayerIsReadInTheTimeGiven(t *testing.T) {
 	if err := laid.lay(ended, layers[0]); err == nil {
 		t.Error("a layer was read out of its time")
 	}
-	if laid.holds("/d") {
+	if laid.beneath("/d").Content {
 		t.Error("what a layer read out of its time holds was laid")
 	}
 	control := &tree{root: &node{children: map[string]*node{}}, unpacked: mostUnpacked, entries: mostEntries}
-	if err := control.lay(context.Background(), layers[0]); err != nil || !control.holds("/d") {
+	if err := control.lay(context.Background(), layers[0]); err != nil || !control.beneath("/d").Content {
 		t.Errorf("the control, in its time: %v", err)
 	}
 }
@@ -582,8 +630,8 @@ func TestALayerOfOtherBytesThanItsDigestIsRefused(t *testing.T) {
 		t.Error("a layer of other bytes than its digest was believed")
 	}
 	lying.Store(false)
-	if held, err := reader(t, map[string]string{"docker.io": mirror.URL}).Holding(context.Background(), "docker.io/library/postgres@"+at, []string{"/data"}); err != nil || held != 0 {
-		t.Errorf("the control, the layer's own bytes: %d %v", held, err)
+	if held, err := reader(t, map[string]string{"docker.io": mirror.URL}).Holding(context.Background(), "docker.io/library/postgres@"+at, []string{"/data"}); err != nil || content(held) != 0 {
+		t.Errorf("the control, the layer's own bytes: %v %v", held, err)
 	}
 }
 
@@ -600,11 +648,11 @@ func TestAWriteThroughALinkOfALowerLayerIsWhereTheLinkLeads(t *testing.T) {
 		[]testregistry.Entry{{Name: "run/", Directory: true}, {Name: "var/run/", Directory: true}},
 		[]testregistry.Entry{{Name: "var/run/x"}}))
 	r := reader(t, map[string]string{"docker.io": mirror.URL})
-	if at, err := r.Holding(context.Background(), "docker.io/library/linked@"+linked, []string{"/run", "/var/run"}); err != nil || at != 0 {
-		t.Errorf("a write through a link: %d %v, want /run to hold it", at, err)
+	if held, err := r.Holding(context.Background(), "docker.io/library/linked@"+linked, []string{"/run", "/var/run"}); err != nil || content(held) != 0 {
+		t.Errorf("a write through a link: %d %v, want /run to hold it", content(held), err)
 	}
-	if at, err := r.Holding(context.Background(), "docker.io/library/plain@"+plain, []string{"/run"}); err != nil || at != -1 {
-		t.Errorf("the control, var/run a directory: %d %v, want /run empty", at, err)
+	if held, err := r.Holding(context.Background(), "docker.io/library/plain@"+plain, []string{"/run"}); err != nil || content(held) != -1 {
+		t.Errorf("the control, var/run a directory: %d %v, want /run empty", content(held), err)
 	}
 }
 
@@ -613,7 +661,7 @@ func TestAWriteThroughALinkOfALowerLayerIsWhereTheLinkLeads(t *testing.T) {
 func TestWhatWasFoundIsKeptForTheImagesLastAskedAfter(t *testing.T) {
 	r := reader(t, nil)
 	for i := range remembered + 1 {
-		r.remember(fmt.Sprint(i), map[string]bool{"/d": true})
+		r.remember(fmt.Sprint(i), map[string]Held{"/d": {Content: true}})
 		if i == 1 {
 			// The first is asked after again, and kept.
 			if _, ok := r.known("0", []string{"/d"}); !ok {
