@@ -57,8 +57,14 @@ func BenchmarkCompile(b *testing.B) {
 // once by a job on a runner of its own. The allowance for allocations is
 // raised to 79,500 (about a tenth more), on the owner's word
 // (2026-11-28); the time allowance is unchanged.
+//
+// Measured 2026-12-17: 77,908 allocations on an Apple M-series laptop,
+// and 80,526 on a runner of tenant zero (frontseat's CI, run 50076612834),
+// which counts more for the same module. The allowance for allocations is
+// raised to 82,000, about 2% above the runner's count, on the owner's word
+// (2026-12-17); the time allowance is unchanged.
 func TestBudgetOfCompilingAPlugin(t *testing.T) {
-	testbudget.Hold(t, testbudget.Budget{Time: 280 * time.Millisecond, Allocs: 79500}, BenchmarkCompile)
+	testbudget.Hold(t, testbudget.Budget{Time: 280 * time.Millisecond, Allocs: 82000}, BenchmarkCompile)
 }
 
 // hostAndModule is a host, closed as the test ends, and the module of
