@@ -29,83 +29,104 @@ A reactor's root declares:
   root's own, else the nearest above it, as `mvn` finds its base
   directory), and the POMs its projects' parents are read from
   (`<relativePath>`) that are none of its projects', with mojo-io told to
-  resolve (`-Dmojoio.resolve=true`): every artifact the build reads is
-  resolved into the local repository it leaves, the projects'
-  dependencies, each mojo's plugin with its dependencies, the test
-  providers Surefire picks when tests run, asked of Surefire itself, and
-  the compiler's annotation processors. What it fetches follows from the POMs alone.
-- `evaluate`, an evaluation: mojo-io's description of the reactor
-  (`-Dmojoio.graph.output`), offline, from what the fetch left: every
-  project with its executions, its tasks by stage
-  (`-Dmojoio.graph.granularity=stage`), whether a test is skipped and
-  all it resolves, with each artifact's repository and sha256. It covers
-  every module the reactor's POMs list, each given the description in a
-  file of its own.
+  describe the reactor and resolve what its build reads
+  (`-b mojoio-describe -Dmojoio.resolve=build validate`): every artifact
+  an offline build up to `verify` reads is resolved into the local
+  repository it leaves, the projects' dependencies, the plugins outside
+  the reactor its projects bind up to `verify` with their dependencies,
+  what a project adds to a plugin the reactor builds, the test providers
+  Surefire picks when tests run, asked of Surefire itself, and the
+  compiler's annotation processors. What it fetches follows from the POMs
+  alone; a plugin the reactor builds is never read.
+- `evaluate`, an evaluation: mojo-io's model of the reactor
+  (`-b mojoio-describe -Dmojoio.describe=<files>
+  -Dmojoio.resolve=dependencies validate`), offline, from what the fetch
+  left: every project as Maven's effective model says it (Maven
+  calculates no build plan and reads no plugin of the reactor; an
+  execution the model gives no phase is placed by its plugin's descriptor
+  where the plugin is from outside), with the reactor's projects it needs
+  and the phase of each it needs, its executions as written, the main artifact its packaging
+  leaves, as predicted from the model, and what its dependencies resolve
+  to, with each artifact's repository and sha256. It covers every module
+  the reactor's POMs list, each given the model in a file of its own.
 
 A project is of the reactor whose POMs reach it: the nearest POM above
 that lists it, or an aggregator beside it (`<module>../core</module>`)
 that a POM above lists.
 
-Every project declares `fetch/mojo-io@0.6.0`, a shared fetch of mojo-io's
+Every project declares `fetch/mojo-io@0.7.0`, a shared fetch of mojo-io's
 release archive by its URL and sha256, through the grid's asset service.
 
-Planned, a project declares:
+Planned, a project declares, as mojo-io runs one project of a reactor
+(`mvn -o -pl <it and every project it needs> -am
+-Dmojoio.only=<groupId:artifactId>`, Maven putting the projects it needs
+in the reactor, mojo-io running this project's mojos alone):
 
-- `compile`: the tasks before its tests, as mojo-io runs a task: `mvn -o
-  -pl <groupId:artifactId> -am -Dmojoio.only=<groupId:artifactId>` and
-  the mojos, as the description says each is run. Maven puts the
-  projects it needs in the reactor, and mojo-io runs this project's
-  mojos alone. Each upstream supplies the output of the stage Maven
-  requires. A reactor parent that generates files supplies them to
-  its children. The action keeps the project's build directory.
-- `compile/package`, where a task of another project of the reactor
-  needs what its package task leaves, as a bundle of a Tycho reactor
-  needs the bundles it requires, and a module needs another's test-jar:
-  its test task but what runs tests, then its package task, over what its
-  compile left, which leaves the build directory it then hands.
-- `test`: its test task and the tasks `mvn verify` runs after it, its
-  package and its verify (an integration test, a check bound to verify),
-  in one Maven, the same way, over what its compile left, where a
-  Surefire `test` or failsafe `integration-test` runs that Maven is not
-  configured to skip (`skipTests`, `maven.test.skip`; where a mojo
-  nobody declares runs before it and may set the property when the
-  build runs, it is declared, and Maven decides). The extension's
-  `-Dmojoio.testReport=<file>` option counts executed cases in the runner's
-  native XML. A complete report with zero cases is idle. A reactor in
-  which every test is idle ends `NO_TESTS_FOUND`. Incomplete evidence or
-  a failed Maven invocation fails the action. A project with a package
-  task also retains its build directory.
-- `compile/verify`, in its place, where no runner runs: its tests are
-  compiled as Maven compiles them (not under `maven.test.skip`), and
-  what packages and verifies is run. It is no test, and none is said to
-  have passed.
+- `compile`: what its lifecycle binds up to `process-classes`. The
+  action keeps the project's build directory.
+- `compile/package`, where another project of the reactor needs it
+  packaged, as a bundle of a Tycho reactor needs the bundles it
+  requires, a module needs another's test-jar, and a module uses a plugin
+  its reactor builds: what Maven binds after the compile up to `package`,
+  the goals that run tests left out (`-Dmojoio.from=generate-test-sources
+  -Dmojoio.omit=<goals> package`), over what its compile left.
+- `compile/verify`: what `mvn verify` runs after the compile, or after
+  `compile/package` where there is one, with the goals that run tests left
+  out: its tests are compiled as Maven compiles them (not under
+  `maven.test.skip`), and what packages and verifies is run, an
+  integration test's setup and teardown among it. It is no test, and none
+  is said to have passed.
+- `test`, where a Surefire `test`, a failsafe `integration-test` or a
+  Tycho test is bound: what `mvn verify` runs after the compile, its tests
+  among it, in one Maven (`-Dmojoio.from=generate-test-sources verify`),
+  over what its compile left. Whether a test is skipped (`skipTests`) is
+  Maven's to know as it runs. The extension's
+  `-Dmojoio.testReport=<file>` option counts executed cases in the
+  runner's native XML. A complete report with zero cases is idle, as a
+  skipped test's is. A reactor in which every test is idle ends
+  `NO_TESTS_FOUND`. Incomplete evidence or a failed Maven invocation fails
+  the action. A bundle Tycho tests has this alone after its compile, from
+  `validate`, so that its tests see the compiler's bundle model.
 
-The Maven coordinate (`maven:groupId:artifactId`) supplies compiled
-output when available. A reactor task that needs a packaged or verified
-artifact selects that stage through `maven-task:groupId:artifactId:package`
-or `maven-task:groupId:artifactId:verify`. A compile-only consumer can
-therefore reuse its build when another consumer needs verification.
+What is bound to a phase that only a plugin's descriptor says (an
+execution the model gives no phase) is taken to be in every stage.
+
+Every action of a project is handed every project of the reactor it
+needs, however far, at the stage the model says it needs each: the
+Maven coordinate (`maven:groupId:artifactId`) supplies compiled output
+when available, and `maven-task:groupId:artifactId:package` or
+`maven-task:groupId:artifactId:verify` what its package or verification
+left. A reactor parent that generates files supplies them to its
+children. A plugin the reactor builds and uses is handed by the path of
+its package to every action whose Maven loads it
+(`-Dmojoio.artifacts=<groupId:artifactId:version:extension>=<path>`):
+Maven resolves a plugin before the project that is it is packaged.
+
 A project whose packaging leaves a file supplies that main artifact by its
-path, `file:<project>/<path>`, where mojo-io's graph says it
-(`mainArtifact`: the output of the execution Maven binds to `package` for
-the packaging, as that execution is configured, its `outputDirectory`
-included). The first action whose Maven runs that execution leaves it, a
-required output: `compile/package`, the build's package, which runs no
-test, else `compile/verify` or, for a Tycho project, `test`. Another
-plugin's project that reads it (an image of the jar) is given that file
-alone, and building an image of it runs none of the module's tests.
-Where the checkout holds a copy of the file, nothing provides it, and the project is planned all the same. The reactor root
-supplies its fetched repository through `maven-reactor:<its POM>`. Frontseat records external dependencies at the
-versions Maven resolved and records where the reactor requirements came from.
+path, `file:<project>/<path>`, where mojo-io's model predicts it
+(`artifact`: the packaging's extension, and the `outputDirectory`,
+`finalName` and `classifier` its package execution is configured with,
+else the build's), an optional output of the first action whose Maven
+packages: `compile/package`, else `compile/verify` or, for a Tycho
+project, `test`. That action is told where the file is expected
+(`-Dmojoio.artifact.expect`), and mojo-io says by name where Maven made it
+elsewhere: then only what reads it by that path fails, for want of it.
+Another plugin's project that reads it (an image of the jar) is given
+that file alone, and building an image of it runs none of the module's
+tests. Where the checkout holds a copy of the file, nothing provides it,
+and the project is planned all the same. The reactor root supplies its
+fetched repository through `maven-reactor:<its POM>`. Frontseat records
+external dependencies at the versions Maven resolved and records where
+the reactor requirements came from.
 
 ## Releases
 
 In the production profile, which a release builds, a project whose
 packaging leaves a file (its main artifact, above) also declares:
 
-- `package`, a package, versioned: its test task but what runs tests and
-  its package task, over what its compile left, as `compile/package`
-  runs them, told the release's version
+- `package`, a package, versioned: what Maven binds after the compile up
+  to `package`, the goals that run tests left out, over what its compile
+  left, as `compile/package` runs it, told the release's version
   (`-Dmojoio.release.version={frontseat.version}`). mojo-io refuses by
   name, before anything runs, a project whose POM says another version
   (`release-version`). It leaves what the release ships of the project, by names that are
@@ -114,7 +135,8 @@ packaging leaves a file (its main artifact, above) also declares:
   as its file says it but with a CI-friendly version said as Maven built
   it (`mojoio.release.artifact`, `mojoio.release.pom`). Every build but a
   release's is told `0.0.0-dev`, for which mojo-io refuses nothing.
-- `publish/maven`, where its distributionManagement names a repository
+- `publish/maven`, where its model says where a deploy publishes (its
+  distributionManagement's repository)
   of its releases: Maven's deploy plugin
   (`maven-deploy-plugin:3.1.4:deploy-file`), run by a release where the
   daemon is, once its tags are pushed, on the main artifact and the POM
@@ -175,9 +197,9 @@ and p2 repositories, and is built as any other, with what follows:
   `p2:org.eclipse.update.feature/<id>`, by its artifactId, as Tycho holds
   them to be), and a project requires each of the reactor's as p2 does,
   at the line of its manifest that names it.
-- Maven is told the projects of the reactor a task needs that Tycho adds
-  while it loads, which `-am` does not know of (mojo-io's
-  `reactorReferences`, in `-pl`).
+- Maven is told every project of the reactor a project needs, which
+  `-am` does not know of where Tycho adds it while it loads (mojo-io's
+  `upstream`, in `-pl`).
 
 The JVM keeps its temporary files in the action's home
 (`-Djava.io.tmpdir`): a JDK takes them to /tmp, which an action may not
@@ -193,7 +215,7 @@ write. Maven's logger writes to standard error, which is what is said
 where an action fails.
 
 What the plugin keeps beneath a project is in `.frontseat-maven/` and
-`.frontseat-maven.graph.json`.
+`.frontseat-maven.model.json`.
 
 ## Options
 
@@ -244,9 +266,21 @@ None: nothing a catalog file says reaches the plugin.
   letters, digits and underscores, and none the host sets or keeps:
   `PATH`, `HOME`, `TMPDIR`, `MISE_…`, `FRONTSEAT_…`), or two name one.
 - `unreadable-evaluation`: what the evaluation left is not mojo-io's
-  graph by stage, or names a project by no `groupId:artifactId`, or a
-  mojo by no invocation (`groupId:artifactId:version:goal@id`), which
-  mojo-io never writes and which would reach Maven's command line.
+  model, version 1, or names a project by no `groupId:artifactId`, or
+  needs a project it does not describe, or says a plugin the reactor
+  builds by no plain version, extension and path, which mojo-io never
+  writes and which would reach Maven's command line.
+- `extension-built-in-reactor-not-served`: a project's POM uses a project
+  of its reactor, at its version, as a build extension
+  (`<extensions>true</extensions>`, its own or as the plugin management it
+  inherits says, or `<build><extensions>`), in its build or a profile
+  active by default, refused at its line: Maven loads an
+  extension as it reads the reactor's POMs, before any project is built,
+  so the reactor cannot be described before it is built. Build it in a
+  reactor of its own and use it by its version. Used as a plugin, it is
+  served.
+- `core-extension-built-in-reactor-not-served`: the reactor's
+  `.mvn/extensions.xml` names a project of the reactor, as above.
 
 ## What fails the fetch
 
@@ -293,13 +327,17 @@ nothing.
 - A Tycho reactor of pomless bundles (above, `module-without-a-pom`).
 - Each reactor's fetch downloads what its build reads: two reactors that
   read one artifact fetch it twice.
-- A main artifact mojo-io cannot say: one whose packaging's execution no
-  plugin-io declaration describes (`war`, `bundle`, Tycho's packagings);
-  whose name a property makes that nothing defines before the build
-  runs, or what differs each time it runs (`${maven.build.timestamp}`);
-  one that is classified, and so attached; one that may be skipped where
-  there is nothing to package (`skipIfEmpty`); and one written outside
-  the project. Nothing provides it.
+- A main artifact mojo-io cannot say: one that is classified, and so
+  attached; and one written outside the project. Nothing provides it.
+  One whose path the model cannot predict (a name made only from a
+  parameter's default property, or what differs each time the build runs,
+  `${maven.build.timestamp}`), and one skipped where there is nothing to
+  package (`skipIfEmpty`), is absent where it is expected, which mojo-io
+  says by name; what reads it by that path fails.
+- A plugin the reactor builds and uses as a build extension or a core
+  extension (above, refused by name).
+- What only a forked execution names, which the model does not: it is
+  not fetched, and the offline action fails naming it.
 
 ## Prior art
 
@@ -309,7 +347,11 @@ phase from the effective plugin executions, makes a phase whose skip
 property is set a no-op, and runs one project's goals against what its
 upstream projects' runs left (`nx-maven-plugin:record`, `:apply`).
 mojo-io does the same through Maven's own execution strategy
-(`mojoio.only`, state replay). rules_jvm_external downloads each
+(`mojoio.only`, `mojoio.from`, `mojoio.omit`, state replay), and describes
+a reactor from Maven's effective model alone, as `cargo metadata` reads
+manifests and builds nothing: a builder of its own (`-b mojoio-describe`)
+writes the model before Maven calculates any build plan, so no plugin is
+read, and a plugin the reactor builds is described before it is built. rules_jvm_external downloads each
 artifact a lock pins by its sha256 (`http_file`), Pants keeps a sha256
 and a length for each; here no lock is asked for: the fetch resolves by
 Maven from the POMs, and refuses whatever would float. The frontseat

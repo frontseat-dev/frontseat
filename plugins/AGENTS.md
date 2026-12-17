@@ -103,22 +103,30 @@ mistake.
 | pnpm fetch could run a dependency's install lifecycle while it could reach the network. Refusing manifests with install scripts also refused workspaces that could otherwise be installed normally. | Suppress scripts during fetch. For the offline install, omit workspace lifecycle scripts from copies of the affected manifests and let the package manager build permitted dependencies. Held by `TestPackageInstallationDoesNotRunWorkspaceLifecycleScripts`, `TestPnpmKeepsAllowedDependencyLifecycleOutputFromOfflineInstall` and the Backstage fixture's database test. |
 | The Go plugin wrote a go.work of its own for every module handed a module of the workspace, which put the go command in a workspace mode no checkout builds in: it needed modules no go.sum locked (`+incompatible` ones), and took a go.mod's replacement from a directory the action was not given. | A module is built as its checkout builds it, under the repository's go.work or alone, each module of the repository where its directory is (`crate::work`, `work_tests.rs`, `specs/build/go_modes_test.go`); a go.work is written only for what no checkout builds; a module the go command builds from a vendor directory by default is given it and fetches nothing, by the go command's own rule, ported and held to it (`which_vendor_directory_the_go_command_builds_from`). |
 
-A Maven build compiles a project's tests, unless Maven is told to skip
-compiling them, and makes its package, with the goals that run tests left out
-(`compile/package`, read by no test); its test action runs what `mvn
-verify` runs after the compile, in one Maven, so that a goal that reads what
-a test left, wherever it is bound, and an integration test's setup and
-teardown run in order around the tests. Where no test runs, that is one
-action a build runs (`compile/verify`). A
+A Maven build runs what `mvn verify` runs after a project's compile, with
+the goals that run tests left out (`compile/verify`, read by no test): it
+compiles the tests, unless Maven is told to skip compiling them, packages
+and checks. Whether a test is skipped is Maven's to know as it runs, so a
+project with a test runner bound has a test action whatever it is
+configured to skip, which runs what `mvn verify` runs after the compile, in
+one Maven, so that a goal that reads what a test left, wherever it is
+bound, and an integration test's setup and teardown run in order around the
+tests, and whose report says where it ran none. A project another needs
+packaged packages ahead of what verifies it (`compile/package`). A
 Tycho OSGi test runs that lifecycle in one Maven session so the test runner
 sees the compiler's live bundle model. The grid spec
 `TestATychoUpdateSiteAndItsOsgiTestsAreBuiltOnTheGrid` opens the cached
 bundle and feature JARs through the p2 artifact index and runs a warm build.
 
-A Maven action receives each upstream at the stage its own tasks require.
-The reactor parents that produce state are identified by Maven's POM chain.
-Held by `a_compile_consumer_does_not_schedule_verification_another_consumer_needs`
-and `TestAMavenModuleCompilesSourceGeneratedByItsReactorParent`.
+A Maven action receives every project of the reactor it needs, however far,
+at the stage mojo-io's model says it needs each (`upstream[].needs`),
+whichever of the project's actions it is: the model is Maven's effective
+model, and says no mojo's resolution. A plugin the reactor builds and uses
+is handed to the actions that load it by the path of its package
+(`mojoio.artifacts`); one used as a build or core extension is refused by
+name. Held by `TestAMavenModuleCompilesSourceGeneratedByItsReactorParent`,
+`TestAReactorThatBuildsAPluginItUsesIsBuiltOnTheGrid` and
+`TestAPluginTheReactorBuildsUsedAsABuildExtensionIsRefusedByName`.
 
 A checked-in copy of a Go package output once let an image ship stale bytes.
 Go refuses a checkout file at a path its package action builds.

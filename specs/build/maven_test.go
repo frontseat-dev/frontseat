@@ -18,7 +18,7 @@ import (
 // A directory that holds a pom.xml is a Maven project, planned from what
 // Maven says of its reactor on the grid: Maven, run online over the
 // reactor's POMs alone, fetches all the reactor's build reads, then
-// describes the reactor offline (mojo-io's graph), and each module is
+// describes the reactor offline (mojo-io's model), and each module is
 // compiled and tested as mojo-io runs a task, observed and given the
 // whole repository, so that whatever Maven reads is what keeps it. They
 // run one after another: a reactor's fetch is the same action in each, and
@@ -108,7 +108,10 @@ func TestTestsMavenIsConfiguredToSkipAreNotRun(t *testing.T) {
 	workspace := spec.mavenWorkspace("maven")
 	workspace.write("lib/pom.xml", strings.Replace(workspace.file("lib/pom.xml"), "  <artifactId>lib</artifactId>\n", "  <artifactId>lib</artifactId>\n  <properties>\n    <skipTests>true</skipTests>\n  </properties>\n", 1))
 	tested := workspace.build(testsOnly()).succeeded()
-	spec.Expect(tested.actions()).NotTo(ContainElement(mavenLibTest), tested.diagnostics())
+	// Whether a test is skipped is Maven's to know as it runs: the module's
+	// test runs, and its report says it ran none.
+	spec.Expect(tested.outcomeOf(mavenLibTest)).To(Equal("idle"), tested.diagnostics())
+	spec.Expect(tested.printed(mavenLibTest)).NotTo(ContainSubstring("Tests run:"), tested.diagnostics())
 	// The control: the module that does not skip its tests runs them.
 	spec.Expect(tested.outcomeOf(mavenAppTest)).To(Equal("passed"), tested.diagnostics())
 }
@@ -270,7 +273,59 @@ func TestAModuleIsBuiltAgainstTheJarTheShadePluginMadeOfAnother(t *testing.T) {
 	workspace.write("lib/pom.xml", strings.Replace(workspace.file("lib/pom.xml"), "<phase>package</phase>", "<phase>verify</phase>", 1))
 	late := workspace.build(testsOnly()).succeeded()
 	spec.Expect(late.outcomeOf(mavenAppTest)).To(Equal("passed"), late.diagnostics())
-	spec.Expect(late.needsOf("//app:maven.compile")).To(ContainElement(mavenLibTest))
+	spec.Expect(late.needsOf("//app:maven.compile")).To(ContainElement("//lib:maven.compile/verify"))
+}
+
+// greeterPlugin writes into the workspace a module of the reactor that is
+// a Maven plugin, greeter-maven-plugin, whose goal greet writes the words
+// given into greeting.txt among a project's classes, and lists it among
+// the root's modules. It returns the <plugin> that uses it, marked an
+// extension where `extension` says so.
+func greeterPlugin(workspace *Workspace, words string, extension bool) string {
+	workspace.write("pom.xml", strings.Replace(workspace.file("pom.xml"), "    <module>lib</module>\n", "    <module>greeter-maven-plugin</module>\n    <module>lib</module>\n", 1))
+	workspace.write("greeter-maven-plugin/pom.xml", "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n  <parent>\n    <groupId>com.example.frontseat</groupId>\n    <artifactId>parent</artifactId>\n    <version>1.0.0</version>\n  </parent>\n  <artifactId>greeter-maven-plugin</artifactId>\n  <packaging>maven-plugin</packaging>\n  <dependencies>\n    <dependency>\n      <groupId>org.apache.maven</groupId>\n      <artifactId>maven-plugin-api</artifactId>\n      <version>3.9.11</version>\n      <scope>provided</scope>\n    </dependency>\n    <dependency>\n      <groupId>org.apache.maven.plugin-tools</groupId>\n      <artifactId>maven-plugin-annotations</artifactId>\n      <version>3.15.1</version>\n      <scope>provided</scope>\n    </dependency>\n  </dependencies>\n  <build>\n    <plugins>\n      <plugin>\n        <groupId>org.apache.maven.plugins</groupId>\n        <artifactId>maven-plugin-plugin</artifactId>\n        <version>3.15.1</version>\n      </plugin>\n    </plugins>\n  </build>\n</project>\n")
+	workspace.write("greeter-maven-plugin/src/main/java/com/example/greeter/GreetMojo.java", "package com.example.greeter;\n\nimport java.io.File;\nimport java.io.IOException;\nimport java.nio.charset.StandardCharsets;\nimport java.nio.file.Files;\nimport org.apache.maven.plugin.AbstractMojo;\nimport org.apache.maven.plugin.MojoExecutionException;\nimport org.apache.maven.plugins.annotations.LifecyclePhase;\nimport org.apache.maven.plugins.annotations.Mojo;\nimport org.apache.maven.plugins.annotations.Parameter;\n\n@Mojo(name = \"greet\", defaultPhase = LifecyclePhase.GENERATE_RESOURCES, threadSafe = true)\npublic class GreetMojo extends AbstractMojo {\n    @Parameter(defaultValue = \"${project.build.outputDirectory}\", readonly = true)\n    private File classes;\n\n    @Override\n    public void execute() throws MojoExecutionException {\n        try {\n            Files.createDirectories(classes.toPath());\n            Files.writeString(classes.toPath().resolve(\"greeting.txt\"), \""+words+"\", StandardCharsets.UTF_8);\n        } catch (IOException e) {\n            throw new MojoExecutionException(e.getMessage(), e);\n        }\n    }\n}\n")
+	extensions := ""
+	if extension {
+		extensions = "        <extensions>true</extensions>\n"
+	}
+	return "      <plugin>\n        <groupId>com.example.frontseat</groupId>\n        <artifactId>greeter-maven-plugin</artifactId>\n        <version>1.0.0</version>\n" + extensions + "        <executions>\n          <execution>\n            <goals>\n              <goal>greet</goal>\n            </goals>\n          </execution>\n        </executions>\n      </plugin>\n"
+}
+
+// Maven projects / A module uses a plugin its own reactor builds, which is built first and handed to it by path.
+func TestAReactorThatBuildsAPluginItUsesIsBuiltOnTheGrid(t *testing.T) {
+	spec := newScenario(t)
+	workspace := spec.mavenWorkspace("maven")
+	workspace.write("lib/pom.xml", mavenPlugins(workspace.file("lib/pom.xml"), greeterPlugin(workspace, "Hello from the reactor", false)))
+	const test = "lib/src/test/java/com/example/lib/GreetingFileTest.java"
+	workspace.write(test, "package com.example.lib;\n\nimport static org.junit.jupiter.api.Assertions.assertEquals;\n\nimport java.io.IOException;\nimport java.nio.charset.StandardCharsets;\nimport org.junit.jupiter.api.Test;\n\nclass GreetingFileTest {\n    @Test\n    void readsWhatTheReactorsPluginWrote() throws IOException {\n        try (var in = GreetingFileTest.class.getResourceAsStream(\"/greeting.txt\")) {\n            assertEquals(\"Hello from the reactor\", new String(in.readAllBytes(), StandardCharsets.UTF_8));\n        }\n    }\n}\n")
+	tested := workspace.build(testsOnly()).succeeded()
+	spec.Expect(tested.outcomeOf(mavenLibTest)).To(Equal("passed"), tested.diagnostics())
+	spec.Expect(tested.needsOf(mavenLibCompile)).To(ContainElement("//greeter-maven-plugin:maven.compile/package"), tested.diagnostics())
+
+	// The control: the plugin built from this reactor's source is what
+	// runs, so the plugin changed, the module's test fails as Maven fails it.
+	const mojo = "greeter-maven-plugin/src/main/java/com/example/greeter/GreetMojo.java"
+	workspace.write(mojo, strings.Replace(workspace.file(mojo), "Hello from the reactor", "Goodbye from the reactor", 1))
+	failed := workspace.build(testsOnly())
+	spec.Expect(failed.outcomeOf(mavenLibTest)).To(Equal("failed"), failed.diagnostics())
+}
+
+// Maven projects / A plugin its own reactor builds, used as a build extension, is refused by name, and used as a plugin is built.
+func TestAPluginTheReactorBuildsUsedAsABuildExtensionIsRefusedByName(t *testing.T) {
+	spec := newScenario(t)
+	workspace := spec.mavenWorkspace("maven")
+	workspace.write("lib/pom.xml", mavenPlugins(workspace.file("lib/pom.xml"), greeterPlugin(workspace, "Hello from the reactor", true)))
+	refused := workspace.build(testsOnly())
+	spec.Expect(refused.outcome()).NotTo(Equal("SUCCESS"), refused.diagnostics())
+	spec.Expect(refused.rules()).To(ContainElement("maven/extension-built-in-reactor-not-served"), refused.says())
+	spec.Expect(refused.says()).To(ContainSubstring("com.example.frontseat:greeter-maven-plugin"))
+
+	// The control: the same plugin used as a plugin, and not an extension,
+	// is built and used.
+	workspace.write("lib/pom.xml", strings.Replace(workspace.file("lib/pom.xml"), "        <extensions>true</extensions>\n", "", 1))
+	tested := workspace.build(testsOnly()).succeeded()
+	spec.Expect(tested.outcomeOf(mavenLibTest)).To(Equal("passed"), tested.diagnostics())
 }
 
 // Maven projects / A module reads an output produced by its parent's validate phase.
@@ -293,15 +348,16 @@ func TestAMavenModuleCompilesSourceGeneratedByItsReactorParent(t *testing.T) {
 }
 
 // Maven projects / A project's tests are compiled, and its package made, by a build, and run by a test alone.
-// A build compiles a project's tests and makes its package, with the
-// goals that run tests left out, so a test that does not compile fails it,
-// and runs no test; a test runs them, and what `mvn verify` runs after
-// the compile, in one Maven. The control: the test mended, the build
-// passes having run no test, and a test runs it.
+// A build runs what `mvn verify` runs after a project's compile, with the
+// goals that run tests left out: it compiles its tests and makes its
+// package, so a test that does not compile fails it, and runs no test; a
+// test runs them, and what `mvn verify` runs after the compile, in one
+// Maven. The control: the test mended, the build passes having run no
+// test, and a test runs it.
 func TestAMavenProjectsTestsAreCompiledByABuildAndRunByATest(t *testing.T) {
 	spec := newScenario(t)
 	workspace := spec.mavenWorkspace("maven")
-	const packaged = "//app:maven.compile/package"
+	const packaged = "//app:maven.compile/verify"
 	source := "app/src/test/java/com/example/app/AppTest.java"
 	good := workspace.file(source)
 
@@ -332,8 +388,9 @@ func TestAnImageLayersTheJarAMavenModulePackages(t *testing.T) {
 	workspace.write("app/jib.yaml", image("target/app-1.0.0.jar"))
 	const packaged = "//app:gib.package"
 	built := workspace.build(of(packaged)).ended()
-	// Handed the jar by the build's package, which runs no test.
-	spec.Expect(built.needsOf(packaged)).To(ContainElement("//app:maven.compile/package"))
+	// Handed the jar by what the build runs after the compile, which runs
+	// no test.
+	spec.Expect(built.needsOf(packaged)).To(ContainElement("//app:maven.compile/verify"))
 	spec.Expect(built.outcome()).To(Equal("SUCCESS"), built.diagnostics())
 	jar := layered(spec, built.left(packaged, "app.tar"), "app.jar")
 	classes, err := zip.NewReader(bytes.NewReader(jar), int64(len(jar)))

@@ -1,10 +1,12 @@
 //! The actions of a Maven project and the commands they run, each with
 //! the JDK and the Maven the repository pins. Maven is run with mojo-io
 //! (github.com/frontseat-dev/frontseat-maven), a core extension loaded
-//! from a release of its own (`-Dmaven.ext.class.path`): it says what
-//! Maven makes of a reactor without running a mojo, resolves what the
-//! build reads, and runs one project's tasks against what its upstream
-//! projects' tasks left (`mojoio.only`). Every action but the fetch runs
+//! from a release of its own (`-Dmaven.ext.class.path`): it describes a
+//! reactor as Maven's effective model says it, reading no plugin of the
+//! reactor (`-b mojoio-describe`), resolves what the build reads, and runs one
+//! project's executions against what its upstream projects' actions left
+//! (`mojoio.only`), from a phase (`mojoio.from`), leaving goals out
+//! (`mojoio.omit`). Every action but the fetch runs
 //! at the grid's one root, observed and given the whole repository, and
 //! offline (`-o`): the repository the fetch left is Maven's local
 //! repository, which an offline build reads and does not write, and
@@ -20,11 +22,11 @@ pub(crate) const MAVEN: &str = "maven";
 /// mojo-io's release the plugin runs Maven with: its archive of jars, by
 /// its URL and its sha256, kept by the grid's asset service for every
 /// repository.
-pub(crate) const MOJO_IO_VERSION: &str = "0.6.0";
+pub(crate) const MOJO_IO_VERSION: &str = "0.7.0";
 pub(crate) const MOJO_IO_URL: &str =
-    "https://github.com/frontseat-dev/frontseat-maven/releases/download/v0.6.0/mojo-io-0.6.0.tar.gz";
+    "https://github.com/frontseat-dev/frontseat-maven/releases/download/v0.7.0/mojo-io-0.7.0.tar.gz";
 pub(crate) const MOJO_IO_SHA256: &str =
-    "908fc94cdbf4fa1a70cc82c877e6d55a14c15494b544c8389a477974a7ca818e";
+    "ce81a3f01915c0b0a30be47a6bbff956a13a8c7149dd6ed4e020fa70f46f69c9";
 const FETCH_PROGRAM: &str = "Fetch.java";
 
 /// Where the archive is unpacked, in an action's home.
@@ -54,8 +56,8 @@ pub(crate) fn repository() -> String {
 }
 
 /// The file the evaluation leaves for each project it covers, in the
-/// project's own directory.
-pub(crate) const GRAPH: &str = ".frontseat-maven.graph.json";
+/// project's own directory: mojo-io's model of the reactor.
+pub(crate) const MODEL: &str = ".frontseat-maven.model.json";
 
 /// The shared fetch of mojo-io's archive, by its sha256, through the
 /// grid's asset service, unpacked into the action's home.
@@ -140,9 +142,10 @@ const MANIFESTS: [&str; 2] = [
     "src/main/resources/META-INF/MANIFEST.MF",
 ];
 
-/// The goals the reactor is described for: the default lifecycle up to
-/// its tests and packages.
-const LIFECYCLE: &str = "verify";
+/// What Maven is asked when mojo-io describes a reactor: its builder, which
+/// writes the model and builds nothing, and a phase, never a goal, whose
+/// plugin Maven would read.
+const DESCRIBE: [&str; 3] = ["-b", "mojoio-describe", "validate"];
 
 /// The fetch of what a reactor's build reads: Maven run online over the
 /// reactor's POMs alone, which resolves every artifact the build reads
@@ -166,12 +169,12 @@ pub(crate) fn fetch(root: &str, projects: &[(String, String)], parents: &[String
         format!("-Dmaven.repo.local={}", repository().trim_end_matches('/')),
         extensions(&format!("{up}{HOME}")),
         temporaries(&format!("{up}{HOME}")),
-        "-Dmojoio.resolve=true".into(),
-        format!("-Dmojoio.graph.output={KEPT}/fetched.json"),
+        "-Dmojoio.resolve=build".into(),
+        format!("-Dmojoio.describe={KEPT}/fetched.json"),
     ]
     .into_iter()
     .chain(TYCHO.iter().map(|flag| (*flag).to_string()))
-    .chain([LIFECYCLE.to_string()]));
+    .chain(DESCRIBE.iter().map(|word| (*word).to_string())));
     let mut command = command;
     command.arguments.splice(
         0..0,
@@ -233,25 +236,24 @@ impl At<'_> {
     }
 }
 
-/// The evaluation of a reactor: mojo-io's description of it, every
-/// project with its executions, its tasks and all it resolves, written
-/// to the root's file and to each module's (`covers`), offline, from
-/// what the fetch left.
+/// The evaluation of a reactor: mojo-io's model of it, every project as
+/// Maven's effective model says it, with the dependencies each resolves,
+/// written to the root's file and to each module's (`covers`), offline,
+/// from what the fetch left.
 pub(crate) fn evaluate(top: &str, root: &str, modules: &[String]) -> Action {
     let at = At { top, reactor: root };
-    let mut files = vec![at.root(GRAPH)];
-    files.extend(modules.iter().map(|module| join(top, &join(module, GRAPH))));
+    let mut files = vec![at.root(MODEL)];
+    files.extend(modules.iter().map(|module| join(top, &join(module, MODEL))));
     let mut arguments = at.offline();
     arguments.extend([
-        "-Dmojoio.resolve=true".into(),
-        format!("-Dmojoio.graph.output={}", files.join(",")),
-        format!("-Dmojoio.graph.granularity={}", crate::plan::GRANULARITY),
-        LIFECYCLE.into(),
+        "-Dmojoio.resolve=dependencies".into(),
+        format!("-Dmojoio.describe={}", files.join(",")),
     ]);
+    arguments.extend(DESCRIBE.iter().map(|word| (*word).to_string()));
     let mut action = Action::new(EVALUATE, offline_maven(arguments, top))
         .tool(JAVA)
         .tool(MAVEN)
-        .evaluate(ResultSource::file(GRAPH))
+        .evaluate(ResultSource::file(MODEL))
         .inputs([
             Input::whole_repository(),
             Input::output(FETCH),
@@ -259,7 +261,7 @@ pub(crate) fn evaluate(top: &str, root: &str, modules: &[String]) -> Action {
         ]);
     for module in modules {
         let relative = frontseat_plugin::repository::beneath(root, module).unwrap_or(module);
-        let output = join(relative, GRAPH);
+        let output = join(relative, MODEL);
         action = action.covers(module, output);
     }
     action
@@ -268,38 +270,51 @@ pub(crate) fn evaluate(top: &str, root: &str, modules: &[String]) -> Action {
 /// A task of a project, as mojo-io runs one: Maven over the project and
 /// the projects it needs (`-pl … -am`), running this project's mojos
 /// alone (`mojoio.only`), the others' state replayed from what their
-/// tasks left, which it is handed.
+/// actions left, which it is handed.
 pub(crate) struct Task<'a> {
     pub(crate) top: &'a str,
     pub(crate) reactor: &'a str,
     /// The project as Maven names it: `groupId:artifactId`.
     pub(crate) id: &'a str,
-    /// The projects of the reactor its tasks need that Maven's `-am` does
-    /// not know of: what Tycho adds while it loads, and what a plugin's
-    /// configuration names (mojo-io's `reactorReferences`).
-    pub(crate) references: Vec<String>,
+    /// Every project of the reactor it needs, however far (mojo-io's
+    /// `upstream`): what Tycho adds while it loads and what a plugin's
+    /// configuration names among them, which Maven's `-am` does not know.
+    pub(crate) upstream: Vec<String>,
     pub(crate) dependencies: Vec<Coordinate>,
-    /// Its mojos, as mojo-io's graph says each is run.
-    pub(crate) invocations: Vec<String>,
+    /// Artifacts of the reactor Maven is handed by path, where its reactor
+    /// has none (`mojoio.artifacts`): a plugin the reactor builds and uses,
+    /// and what that plugin needs at run time, each
+    /// `groupId:artifactId:version:extension=path`.
+    pub(crate) handed: Vec<String>,
     /// Whether the reactor's root is this project, which reads what the
     /// fetch left as its own output.
     pub(crate) own_fetch: bool,
 }
 
-impl Task<'_> {
-    fn action(&self, name: &str) -> Action {
-        self.told(name, &[])
-    }
+/// What one Maven of a task runs of the project: what its lifecycle binds
+/// up to `phase`, from `from` on where it says (what is bound before is
+/// replayed from what an earlier action left), the goals `omit` names
+/// (`groupId:artifactId:goal`) left out, and where the action expects the
+/// project's main artifact, which mojo-io says by name where Maven made
+/// it elsewhere (`mojoio.artifact.expect`).
+#[derive(Clone, Default)]
+pub(crate) struct Run {
+    pub(crate) phase: &'static str,
+    pub(crate) from: Option<&'static str>,
+    pub(crate) omit: Vec<String>,
+    pub(crate) expect: Option<String>,
+}
 
+impl Task<'_> {
     /// Its action, with Maven told `properties` besides.
-    fn told(&self, name: &str, properties: &[&str]) -> Action {
+    fn told(&self, name: &str, run: &Run, properties: &[&str]) -> Action {
         let at = At {
             top: self.top,
             reactor: self.reactor,
         };
         let mut arguments = at.offline();
         let selected: Vec<&str> = std::iter::once(self.id)
-            .chain(self.references.iter().map(String::as_str))
+            .chain(self.upstream.iter().map(String::as_str))
             .collect();
         arguments.extend([
             "-pl".into(),
@@ -307,8 +322,20 @@ impl Task<'_> {
             "-am".into(),
             format!("-Dmojoio.only={}", self.id),
         ]);
+        if let Some(from) = run.from {
+            arguments.push(format!("-Dmojoio.from={from}"));
+        }
+        if !run.omit.is_empty() {
+            arguments.push(format!("-Dmojoio.omit={}", run.omit.join(",")));
+        }
+        if !self.handed.is_empty() {
+            arguments.push(format!("-Dmojoio.artifacts={}", self.handed.join(",")));
+        }
+        if let Some(expect) = &run.expect {
+            arguments.push(format!("-Dmojoio.artifact.expect={expect}"));
+        }
         arguments.extend(properties.iter().map(|p| (*p).to_string()));
-        arguments.extend(self.invocations.iter().cloned());
+        arguments.push(run.phase.into());
         let mut action = Action::new(name, offline_maven(arguments, self.top))
             .tool(JAVA)
             .tool(MAVEN)
@@ -334,25 +361,26 @@ impl Task<'_> {
     }
 }
 
-/// A project's compile: its tasks before its tests, which leave its
-/// build directory.
-pub(crate) fn compile(task: &Task, build: &str) -> Action {
-    task.action(kinds::COMPILE).output(Output::required(format!(
-        "{}/",
-        build.trim_end_matches('/')
-    )))
+/// A project's compile: what its lifecycle binds before its tests, which
+/// leaves its build directory.
+pub(crate) fn compile(task: &Task, run: &Run, build: &str) -> Action {
+    task.told(kinds::COMPILE, run, &[])
+        .output(Output::required(format!(
+            "{}/",
+            build.trim_end_matches('/')
+        )))
 }
 
-/// What a project's package task leaves, run over what its compile left,
+/// What a project's package leaves, run over what its compile left,
 /// for the projects of the reactor that need it: a bundle's jar and the
 /// p2 metadata Tycho resolves a bundle of the reactor by. It is a piece of
 /// the compile: what others compile against.
 pub(crate) const PACKAGED: &str = "compile/package";
 
-/// A project's package task, run over what its compile left, which leaves
-/// its build directory with what it packaged.
-pub(crate) fn package(task: &Task, build: &str) -> Action {
-    task.action(PACKAGED)
+/// A project's package, run over what its compile left, which leaves its
+/// build directory with what it packaged.
+pub(crate) fn package(task: &Task, run: &Run, build: &str) -> Action {
+    task.told(PACKAGED, run, &[])
         .inputs([Input::output(kinds::COMPILE)])
         .output(Output::required(format!(
             "{}/",
@@ -364,24 +392,28 @@ pub(crate) const TEST_REPORT: &str = ".frontseat-maven-tests.json";
 
 /// Maven runs the whole verification lifecycle. The extension summarizes
 /// the XML each test mojo wrote in its configured report directory.
-pub(crate) fn test(task: &Task, root: &str) -> Action {
+pub(crate) fn test(task: &Task, run: &Run, root: &str) -> Action {
     let report = join(task.top, &join(root, TEST_REPORT));
-    task.told(kinds::TEST, &[&format!("-Dmojoio.testReport={report}")])
-        .inputs([Input::output(kinds::COMPILE)])
-        .test_report(ResultSource::file(TEST_REPORT))
+    task.told(
+        kinds::TEST,
+        run,
+        &[&format!("-Dmojoio.testReport={report}")],
+    )
+    .inputs([Input::output(kinds::COMPILE)])
+    .test_report(ResultSource::file(TEST_REPORT))
 }
 
-/// What `mvn verify` runs after a project's compile where it runs no
-/// test (each is skipped as Maven is configured, or there is none): its
-/// tests compiled, its package and its checks. It is no test, and says
-/// none passed. It leaves its build directory, where it makes one.
+/// What `mvn verify` runs after a project's compile, with the goals that
+/// run tests left out: its tests compiled, its package and its checks. It
+/// is no test, and says none passed. It leaves its build directory, where
+/// it makes one.
 pub(crate) const VERIFIED: &str = "compile/verify";
 
-/// A project's test task and the tasks after it, where none runs a test,
-/// run over what its compile left.
-pub(crate) fn verify(task: &Task, build: &str) -> Action {
-    task.action(VERIFIED)
-        .inputs([Input::output(kinds::COMPILE)])
+/// What `mvn verify` runs of a project after what `over` left (its compile
+/// or its package), the goals that run tests left out.
+pub(crate) fn verify(task: &Task, run: &Run, build: &str, over: &str) -> Action {
+    task.told(VERIFIED, run, &[])
+        .inputs([Input::output(over)])
         .output(Output::optional(format!(
             "{}/",
             build.trim_end_matches('/')
@@ -417,7 +449,7 @@ pub(crate) struct Release {
 /// POM alone, and is not served: a release of it is refused. Every build
 /// but a release's is given "0.0.0-dev", for which mojo-io refuses
 /// nothing.
-pub(crate) fn released(task: &Task, root: &str, release: &Release) -> Action {
+pub(crate) fn released(task: &Task, run: &Run, root: &str, release: &Release) -> Action {
     let at = |file: &str| join(task.top, &join(root, &join(RELEASED, file)));
     let mut properties = vec![format!(
         "-Dmojoio.release.version={}",
@@ -434,7 +466,7 @@ pub(crate) fn released(task: &Task, root: &str, release: &Release) -> Action {
         ));
     }
     let properties: Vec<&str> = properties.iter().map(String::as_str).collect();
-    let mut action = task.told(kinds::PACKAGE, &properties);
+    let mut action = task.told(kinds::PACKAGE, run, &properties);
     if release.compiled {
         action = action.inputs([Input::output(kinds::COMPILE)]);
     }

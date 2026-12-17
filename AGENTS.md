@@ -183,15 +183,16 @@ the change that fixes it.
   does not link still fails it; a release builds so too (held by
   `TestABuildRunsNoTestAndBuildsWhatTheTestsNeedAndATestRunsThem` and
   `TestABuildRunsNoTestAndBuildsWhatEachNeeds`, and for Maven, whose
-  tests a build of the project compiles, packaging with the goals that
-  run tests left out, unless Maven is told to skip compiling them, by
+  tests a build of the project compiles, running what `mvn verify` runs
+  after the compile with the goals that run tests left out, unless Maven
+  is told to skip compiling them, by
   `TestAMavenProjectsTestsAreCompiledByABuildAndRunByATest`; not held: a
   test an action the build keeps reads the result of is needed, and
-  runs, as a Maven project's whose verification another project of its
-  reactor reads, Tycho's among them; a build of a Maven project that
-  runs tests runs nothing Maven binds after its package (a check bound
-  to verify runs in its test), and a goal Maven would skip with its
-  tests (`skipTests`) runs; a build pointed at a Maven test, or `--only
+  runs, as a Tycho bundle's whose verification another project of its
+  reactor reads; a build of a Maven project runs what Maven binds up to
+  verify but the goals that run tests, an integration test's setup and
+  teardown among it, and a goal Maven would skip with its tests
+  (`skipTests`) runs; a build pointed at a Maven test, or `--only
   test`, builds what that test reads, its compile, and not the compile
   of its tests; and where a plugin's tool compiles and runs tests in
   one action, as `cargo test` and Tycho's tests of a bundle, which run
