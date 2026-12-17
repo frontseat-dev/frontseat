@@ -407,3 +407,231 @@ pub(crate) fn no_junit_container(repo: &Repository, root: &str) -> Result<(), Er
     }
     Ok(())
 }
+
+/// A project as a POM names it, `groupId:artifactId`, its group its
+/// parent's where it names none, where both are written plainly, and its
+/// version, its parent's where it names none, where written plainly.
+fn named_project(project: roxmltree::Node<'_, '_>) -> Option<(String, Option<String>)> {
+    let text = |node: Option<roxmltree::Node<'_, '_>>| {
+        node.and_then(|n| n.text())
+            .map(str::trim)
+            .filter(|t| !t.is_empty() && !t.contains("${"))
+            .map(String::from)
+    };
+    let inherited = |name: &str| {
+        text(children(project, name).next()).or_else(|| {
+            text(
+                children(project, "parent")
+                    .next()
+                    .and_then(|p| children(p, name).next()),
+            )
+        })
+    };
+    let artifact = text(children(project, "artifactId").next())?;
+    let group = inherited("groupId")?;
+    Some((format!("{group}:{artifact}"), inherited("version")))
+}
+
+/// The builds Maven reads of a POM whatever it is told: its own, and each
+/// profile's that is active by default; one Maven reads only where it is
+/// activated otherwise may not be read.
+fn builds<'a, 'input>(project: roxmltree::Node<'a, 'input>) -> Vec<roxmltree::Node<'a, 'input>> {
+    let mut builds: Vec<roxmltree::Node<'a, 'input>> = children(project, "build").collect();
+    for profiles in children(project, "profiles") {
+        for profile in children(profiles, "profile") {
+            let by_default = children(profile, "activation")
+                .flat_map(|a| children(a, "activeByDefault"))
+                .any(|n| n.text().is_some_and(|t| t.trim() == "true"));
+            if by_default {
+                builds.extend(children(profile, "build"));
+            }
+        }
+    }
+    builds
+}
+
+/// `groupId:artifactId` as a plugin or an extension writes it, its group
+/// `group` where it writes none.
+fn coordinate_of(node: roxmltree::Node<'_, '_>, group: &str) -> Option<String> {
+    let text = |name: &str| {
+        children(node, name)
+            .next()
+            .and_then(|n| n.text())
+            .map(|t| t.trim().to_string())
+    };
+    let artifact = text("artifactId")?;
+    Some(format!(
+        "{}:{artifact}",
+        text("groupId").unwrap_or_else(|| group.to_string())
+    ))
+}
+
+/// Whether a plugin says it is an extension.
+fn extends(plugin: roxmltree::Node<'_, '_>) -> bool {
+    children(plugin, "extensions")
+        .next()
+        .and_then(|n| n.text())
+        .is_some_and(|t| t.trim() == "true")
+}
+
+/// The plugins a POM's plugin management marks as extensions, by
+/// `groupId:artifactId`: what Maven merges into a plugin of the POM, or
+/// of a POM that inherits it, of the same coordinate.
+fn managed_extensions(project: roxmltree::Node<'_, '_>) -> Vec<String> {
+    let mut out = Vec::new();
+    for build in builds(project) {
+        for management in children(build, "pluginManagement") {
+            for plugins in children(management, "plugins") {
+                for plugin in children(plugins, "plugin").filter(|p| extends(*p)) {
+                    out.extend(coordinate_of(plugin, "org.apache.maven.plugins"));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The extensions a POM's builds name (`builds`): each plugin it marks
+/// `<extensions>true</extensions>`, or that `managed` (the plugin
+/// management it inherits) marks so, and each `<extension>` it lists, by
+/// `groupId:artifactId` as written, with its version where written
+/// plainly, and the node that names it.
+fn build_extensions<'a, 'input>(
+    project: roxmltree::Node<'a, 'input>,
+    managed: &[String],
+) -> Vec<(String, Option<String>, roxmltree::Node<'a, 'input>)> {
+    let version = |node: roxmltree::Node<'a, 'input>| {
+        children(node, "version")
+            .next()
+            .and_then(|n| n.text())
+            .map(str::trim)
+            .filter(|v| !v.is_empty() && !v.contains("${"))
+            .map(String::from)
+    };
+    let mut out = Vec::new();
+    for build in builds(project) {
+        for plugins in children(build, "plugins") {
+            for plugin in children(plugins, "plugin") {
+                if let Some(id) = coordinate_of(plugin, "org.apache.maven.plugins")
+                    .filter(|id| extends(plugin) || managed.contains(id))
+                {
+                    out.push((id, version(plugin), plugin));
+                }
+            }
+        }
+        for extensions in children(build, "extensions") {
+            for extension in children(extensions, "extension") {
+                if let Some(id) = coordinate_of(extension, "") {
+                    out.push((id, version(extension), extension));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The line of a file a node starts at.
+fn line_of(document: &roxmltree::Document<'_>, node: roxmltree::Node<'_, '_>) -> i32 {
+    i32::try_from(document.text_pos_at(node.range().start).row).unwrap_or(1)
+}
+
+/// Refuses by name a build extension, or a core extension, that is a
+/// project of the reactor rooted at `root`: Maven loads an extension
+/// while it reads the reactor's POMs, before any project is built, and it
+/// changes how Maven reads them (participants, lifecycles, packagings),
+/// so the reactor cannot be described before the extension is built, nor
+/// the extension built before the reactor is described. A plugin the
+/// reactor builds and uses as an ordinary plugin is served; an extension
+/// named through a property falls to Maven's own failure to resolve it.
+pub(crate) fn no_extension_built_in(
+    repo: &Repository,
+    root: &str,
+    reactor: &Reactor,
+) -> Result<(), Error> {
+    let mut poms = vec![join(root, POM)];
+    poms.extend(reactor.modules.iter().map(|m| join(&m.directory, POM)));
+    let mut texts = Vec::new();
+    for pom in &poms {
+        if let Some(text) = repo.text(pom)? {
+            texts.push((pom.clone(), text));
+        }
+    }
+    let mut projects = Vec::new();
+    for (pom, text) in &texts {
+        let document = parse(pom, text)?;
+        projects.extend(named_project(document.root_element()));
+    }
+    // A project of the reactor is what an extension names where its
+    // coordinate is the project's and its version, where both are written
+    // plainly, is too: another version of it is from outside.
+    let built = |id: &str, version: Option<&str>| {
+        projects
+            .iter()
+            .any(|(project, own): &(String, Option<String>)| {
+                project == id && (version.is_none() || own.is_none() || version == own.as_deref())
+            })
+    };
+    let help = |id: &str| format!("Build {id} in a reactor of its own, and use it by its version.");
+    for (pom, text) in &texts {
+        let document = parse(pom, text)?;
+        // The plugin management it inherits, as far as the repository holds
+        // its parents, its own first.
+        let mut managed = Vec::new();
+        let mut at = Some(pom.clone());
+        let mut seen = Vec::new();
+        while let Some(current) = at.filter(|p| !seen.contains(p)) {
+            if let Some(text) = repo.text(&current)? {
+                if let Ok(parent) = roxmltree::Document::parse(&text) {
+                    managed.extend(managed_extensions(parent.root_element()));
+                }
+            }
+            at = parent_of(repo, &current)?;
+            seen.push(current);
+        }
+        for (id, version, node) in build_extensions(document.root_element(), &managed) {
+            if built(&id, version.as_deref()) {
+                return Err(Error::not_served(
+                    "extension-built-in-reactor",
+                    format!("{pom} loads {id} as a build extension, which its reactor builds: Maven loads an extension as it reads the reactor, before any project is built"),
+                )
+                .at_line(pom.as_str(), line_of(&document, node))
+                .help(help(&id)));
+            }
+        }
+    }
+    let own = join(&join(root, MVN), "extensions.xml");
+    let core = if repo.read(&own)?.is_some() {
+        Some(own)
+    } else {
+        above(repo, root)?
+            .into_iter()
+            .find(|f| f.ends_with(&format!("{MVN}/extensions.xml")))
+    };
+    if let Some(file) = core {
+        if let Some(text) = repo.text(&file)? {
+            let document = parse(&file, &text)?;
+            for extension in children(document.root_element(), "extension") {
+                let text = |name: &str| {
+                    children(extension, name)
+                        .next()
+                        .and_then(|n| n.text())
+                        .map(|t| t.trim().to_string())
+                };
+                let (Some(group), Some(artifact)) = (text("groupId"), text("artifactId")) else {
+                    continue;
+                };
+                let id = format!("{group}:{artifact}");
+                let version = text("version").filter(|v| !v.is_empty() && !v.contains("${"));
+                if built(&id, version.as_deref()) {
+                    return Err(Error::not_served(
+                        "core-extension-built-in-reactor",
+                        format!("{file} loads {id} as a core extension, which the reactor rooted at {} builds: Maven loads a core extension before it reads any POM", join(root, POM)),
+                    )
+                    .at_line(file.as_str(), line_of(&document, extension))
+                    .help(help(&id)));
+                }
+            }
+        }
+    }
+    Ok(())
+}

@@ -74,6 +74,7 @@ impl Plugin for MavenPlugin {
         let mut workspace_files = Vec::new();
         if reactor == root {
             let reactor = reactor::reactor(repo, root)?;
+            reactor::no_extension_built_in(repo, root, &reactor)?;
             let mut projects = vec![(String::new(), reactor::packaging(repo, &manifest)?)];
             for module in &reactor.modules {
                 if let Some(within) = beneath(root, &module.directory) {

@@ -1,15 +1,16 @@
 //! What Maven said of a reactor, read where each of its projects is
-//! planned: mojo-io's graph (`mojo-io-task-graph`, version 1), which the
-//! reactor's evaluation left for every project it covers. Each names its
-//! projects by their paths beneath the reactor's root, and its files by
-//! `{projectRoot}` and `{workspaceRoot}`.
+//! planned: mojo-io's model (`mojo-io-model`, version 1), which the
+//! reactor's evaluation left for every project it covers: each project as
+//! Maven's effective model and its reactor order say it, and no plugin of
+//! the reactor says. Each names its projects and their files by their paths
+//! beneath the reactor's root.
 use std::collections::{BTreeMap, BTreeSet};
 
 use frontseat_plugin::prelude::*;
 use frontseat_plugin::repository::{beneath, join, literal};
 use serde::Deserialize;
 
-use crate::actions::{self, Task};
+use crate::actions::{self, Run, Task};
 use crate::reactor::{self, POM};
 
 /// The coordinate of a Maven project, of the workspace or from outside:
@@ -31,23 +32,20 @@ pub(crate) fn reactor_coordinate(pom: &str) -> Coordinate {
 }
 
 #[derive(Debug, Deserialize)]
-struct Graph {
+struct Model {
     format: String,
     version: u32,
-    #[serde(default)]
-    granularity: Option<String>,
-    projects: Vec<GraphProject>,
+    projects: Vec<ModelProject>,
 }
 
-/// How the graph groups a project's executions into tasks: by stage,
-/// which the evaluation asks for (`-Dmojoio.graph.granularity`), and
-/// which the plan reads.
-pub(crate) const GRANULARITY: &str = "stage";
-
+/// A project as mojo-io's model says it. Every path is beneath the
+/// reactor's root, `/`-separated, the root itself `""`.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct GraphProject {
+struct ModelProject {
     id: String,
+    #[serde(default)]
+    version: String,
     path: String,
     #[serde(default)]
     poms: Vec<String>,
@@ -56,47 +54,55 @@ struct GraphProject {
     #[serde(default)]
     build_directory: Option<String>,
     #[serde(default)]
-    main_artifact: Option<MainArtifact>,
+    artifact: Option<Artifact>,
     #[serde(default)]
-    distribution_management: Option<Distribution>,
+    deploy: Option<Deployment>,
     #[serde(default)]
-    reactor_references: Vec<String>,
-    #[serde(default)]
-    depends_on: Vec<String>,
-    #[serde(default)]
-    dependencies: Vec<ReactorDependency>,
+    upstream: Vec<Upstream>,
     #[serde(default)]
     executions: Vec<Execution>,
-    #[serde(default)]
-    tasks: Vec<GraphTask>,
     #[serde(default)]
     resolved: Vec<Resolved>,
 }
 
-/// What a project's packaging leaves as its main artifact, as mojo-io
-/// says it: the one output of the execution Maven binds to the package
-/// phase for the packaging, resolved as that execution is configured, a
-/// file or a directory; or no path, and why.
+/// The file the project's packaging leaves as its main artifact, as
+/// mojo-io predicts it from the model, and its extension.
 #[derive(Debug, Deserialize)]
-struct MainArtifact {
+struct Artifact {
+    path: String,
     #[serde(default)]
-    execution: Option<String>,
-    #[serde(default)]
-    path: Option<String>,
-    #[serde(default)]
-    kind: Option<String>,
+    extension: String,
 }
 
-/// Where a deploy of a project publishes, as its effective model says
-/// (mojo-io's `distributionManagement`): the repository of its releases.
+/// A project of the reactor a project needs, however far: why (`as`:
+/// `dependency`, `plugin`, `configuration`, `parent` or `maven`) and the
+/// phase of it that must be done, none for all it binds.
 #[derive(Debug, Deserialize)]
-struct Distribution {
+struct Upstream {
+    id: String,
+    #[serde(rename = "as")]
+    why: String,
+    /// A dependency's scope, where the project names it itself; one it
+    /// brings with another is of compile or runtime scope.
     #[serde(default)]
-    repository: Option<Deployment>,
+    scope: Option<String>,
+    #[serde(default)]
+    needs: Option<String>,
 }
 
-/// A repository a deploy publishes to, by the id a settings file's
-/// server is matched by and its address.
+/// An execution of the effective model, as written: its phase none where
+/// the model says none, which only its plugin's descriptor says.
+#[derive(Debug, Deserialize)]
+struct Execution {
+    plugin: String,
+    goal: String,
+    #[serde(default)]
+    phase: Option<String>,
+}
+
+/// Where a deploy of a project publishes its releases, as its effective
+/// model says (mojo-io's `deploy`): by the id a settings file's server is
+/// matched by and its address.
 #[derive(Debug, Deserialize)]
 struct Deployment {
     #[serde(default)]
@@ -109,12 +115,8 @@ struct Deployment {
 /// reaches: over https, with no user or password in its address, by an
 /// id that is a word of a settings file. None where the project names
 /// none, and `Err` where it names one that is not served.
-fn deployment(project: &GraphProject) -> Result<Option<(&str, &str)>, ()> {
-    let Some(repository) = project
-        .distribution_management
-        .as_ref()
-        .and_then(|d| d.repository.as_ref())
-    else {
+fn deployment(project: &ModelProject) -> Result<Option<(&str, &str)>, ()> {
+    let Some(repository) = project.deploy.as_ref() else {
         return Ok(None);
     };
     let (Some(id), Some(url)) = (repository.id.as_deref(), repository.url.as_deref()) else {
@@ -230,48 +232,6 @@ fn variable(name: &str) -> bool {
 }
 
 #[derive(Debug, Deserialize)]
-struct ReactorDependency {
-    id: String,
-}
-
-fn reachable<'a>(
-    own: &'a GraphProject,
-    projects: &BTreeMap<&str, &'a GraphProject>,
-    edges: impl Fn(&'a GraphProject) -> Vec<&'a str>,
-) -> BTreeSet<&'a str> {
-    let mut reached = BTreeSet::new();
-    let mut next = edges(own);
-    while let Some(id) = next.pop() {
-        if id != own.id && reached.insert(id) {
-            if let Some(project) = projects.get(id) {
-                next.extend(edges(project));
-            }
-        }
-    }
-    reached
-}
-
-#[derive(Debug, Deserialize)]
-struct Execution {
-    id: String,
-    plugin: String,
-    goal: String,
-    invocation: String,
-    #[serde(default)]
-    skip: Option<bool>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct GraphTask {
-    name: String,
-    #[serde(default)]
-    executions: Vec<String>,
-    #[serde(default)]
-    depends_on: Vec<String>,
-}
-
-#[derive(Debug, Deserialize)]
 struct Resolved {
     coordinate: String,
     #[serde(rename = "for")]
@@ -283,7 +243,7 @@ struct Resolved {
 /// The p2 unit a project of a Tycho reactor is: a bundle by its symbolic
 /// name, a feature by its id, each the project's artifactId, as Tycho
 /// holds them to be.
-fn p2_unit(project: &GraphProject) -> Option<Coordinate> {
+fn p2_unit(project: &ModelProject) -> Option<Coordinate> {
     let namespace = match project.packaging.as_str() {
         "eclipse-plugin" | "eclipse-test-plugin" => "osgi.bundle",
         "eclipse-feature" => "org.eclipse.update.feature",
@@ -326,7 +286,7 @@ fn unread(manifest: &str, why: &str) -> Error {
         Code::FailedPrecondition,
         "unreadable-evaluation",
         format!(
-            "what {} left is not mojo-io's graph: {why}",
+            "what {} left is not mojo-io's model: {why}",
             actions::EVALUATE
         ),
     )
@@ -346,94 +306,6 @@ fn plain_output(path: &str) -> bool {
         && !path.starts_with(".frontseat/")
 }
 
-/// The tasks a project's compile runs: those before its tests, as the
-/// graph orders them (`stage`).
-const BEFORE_TESTS: [&str; 2] = ["validate", "compile"];
-/// The task its tests run.
-const TESTS: &str = "test";
-
-/// The tasks after them, which `mvn verify` runs: what a project
-/// packages, and what verifies it (integration tests, checks).
-const AFTER_TESTS: [&str; 2] = ["package", "verify"];
-
-/// A reactor task edge names the producer and the stage Maven needs.
-#[derive(Clone, Copy, Ord, PartialOrd, Eq, PartialEq)]
-enum Stage {
-    Compile,
-    Package,
-    Verify,
-}
-
-impl Stage {
-    fn of(name: &str) -> Option<Self> {
-        match name {
-            "validate" | "compile" => Some(Self::Compile),
-            "package" => Some(Self::Package),
-            "test" | "verify" => Some(Self::Verify),
-            _ => None,
-        }
-    }
-
-    fn coordinate(self, id: &str) -> Coordinate {
-        let stage = match self {
-            Self::Compile => return coordinate(id),
-            Self::Package => "package",
-            Self::Verify => "verify",
-        };
-        Coordinate {
-            ecosystem: "maven-task".into(),
-            name: format!("{id}:{stage}"),
-        }
-    }
-}
-
-/// The latest state each upstream must have for the tasks in one invocation.
-fn stage_inputs<'a>(
-    project: &'a GraphProject,
-    stages: &[&str],
-    mut inputs: BTreeMap<&'a str, Stage>,
-) -> BTreeMap<&'a str, Stage> {
-    for task in project
-        .tasks
-        .iter()
-        .filter(|t| stages.contains(&t.name.as_str()))
-    {
-        for edge in &task.depends_on {
-            if let Some((id, stage)) = edge.rsplit_once(':') {
-                if let Some(stage) = Stage::of(stage).filter(|_| id != project.id) {
-                    let entry = inputs.entry(id).or_insert(stage);
-                    *entry = (*entry).max(stage);
-                }
-            }
-        }
-    }
-    inputs
-}
-
-/// The plugins that run tests, by the goal that does: Surefire's unit
-/// tests, failsafe's integration tests and Tycho's tests of a bundle.
-/// An action of a project with no compile of its own reads none.
-fn reads_no_compile(action: &mut Action) {
-    action
-        .inputs
-        .retain(|i| *i != Input::output(frontseat_plugin::kinds::COMPILE));
-}
-
-fn runs_tests(execution: &Execution) -> bool {
-    matches!(
-        (execution.plugin.as_str(), execution.goal.as_str()),
-        ("org.apache.maven.plugins:maven-surefire-plugin", "test")
-            | (
-                "org.apache.maven.plugins:maven-failsafe-plugin",
-                "integration-test"
-            )
-            | (
-                "org.eclipse.tycho:tycho-surefire-plugin",
-                "test" | "plugin-test" | "bnd-test"
-            )
-    )
-}
-
 /// A name as Maven writes a group, an artifact, a version, a goal or an
 /// execution's id in an invocation: nothing a command line reads as an
 /// option or as two arguments.
@@ -451,20 +323,265 @@ fn project_id(id: &str) -> bool {
         .is_some_and(|(group, artifact)| word(group) && word(artifact))
 }
 
-/// A mojo as mojo-io says it is run: `groupId:artifactId:version:goal`,
-/// with `@executionId`.
-fn invocation(text: &str) -> bool {
-    let (mojo, execution) = text.split_once('@').unwrap_or((text, "x"));
-    let parts: Vec<&str> = mojo.split(':').collect();
-    parts.len() == 4 && parts.iter().all(|part| word(part)) && word(execution)
+/// The phases of Maven's default lifecycle, in order, as Maven 3 names
+/// them.
+const PHASES: [&str; 23] = [
+    "validate",
+    "initialize",
+    "generate-sources",
+    "process-sources",
+    "generate-resources",
+    "process-resources",
+    "compile",
+    "process-classes",
+    "generate-test-sources",
+    "process-test-sources",
+    "generate-test-resources",
+    "process-test-resources",
+    "test-compile",
+    "process-test-classes",
+    "test",
+    "prepare-package",
+    "package",
+    "pre-integration-test",
+    "integration-test",
+    "post-integration-test",
+    "verify",
+    "install",
+    "deploy",
+];
+
+/// The phase a project's compile runs its lifecycle up to.
+const COMPILED: &str = "process-classes";
+/// The first phase after its compile: where what runs after it starts.
+const AFTER_COMPILE: &str = "generate-test-sources";
+/// The phase a project's package runs its lifecycle up to.
+const PACKAGED: &str = "package";
+/// The first phase after its package.
+const AFTER_PACKAGE: &str = "pre-integration-test";
+/// The phase `mvn verify` runs its lifecycle up to.
+const VERIFIED: &str = "verify";
+
+/// A phase as Maven 4 may write it, as a phase: its hooks (`before:`,
+/// `after:`, `at:`) where their phase is, and its priority
+/// (`package[100]`) left out.
+fn named(name: &str) -> &str {
+    let name = name.trim();
+    let name = ["before:", "after:", "at:"]
+        .iter()
+        .find_map(|hook| name.strip_prefix(hook))
+        .unwrap_or(name);
+    match name.split_once('[') {
+        Some((phase, priority)) if priority.ends_with(']') => phase,
+        _ => name,
+    }
 }
 
-/// Plans a project of a reactor from the graph its reactor's evaluation
-/// left: its compile and its tests, what it provides (its coordinate,
-/// with what its compile left; and, for the reactor's root, what its
-/// fetch left) and what it needs: the projects of the reactor Maven puts
-/// before it, the reactor's fetch, and every artifact its dependencies
-/// resolve to, from outside.
+/// Where a phase is in the default lifecycle, by Maven 3's name or Maven
+/// 4's (`named`), each of Maven 4's where the last of Maven 3's it stands
+/// for is. None for a phase of no lifecycle known here.
+fn phase(name: &str) -> Option<usize> {
+    let maven3 = match named(name) {
+        "sources" => "process-sources",
+        "resources" => "process-resources",
+        // Maven 4's compile (`process-classes`, its `after:compile`) leaves
+        // `ready` out, and its package leaves `build` out: each is where
+        // the first phase after it is.
+        "ready" => "generate-test-sources",
+        "test-sources" => "process-test-sources",
+        "test-resources" => "process-test-resources",
+        "unit-test" => "test",
+        "build" => "pre-integration-test",
+        other => other,
+    };
+    PHASES.iter().position(|p| *p == maven3)
+}
+
+/// The index of a phase this plugin names, which is one of `PHASES`.
+fn at(name: &str) -> usize {
+    phase(name).unwrap_or(PHASES.len())
+}
+
+/// Where an execution of the model runs: by the compile; after it, at a
+/// phase up to `verify`; never in a build of the default lifecycle up to
+/// `verify` (bound to `none`, to a phase after `verify` or to another
+/// lifecycle's); or where the model does not say, which only its plugin's
+/// descriptor says.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Bound {
+    Compile,
+    After(usize),
+    Never,
+    Unknown,
+}
+
+fn bound(execution: &Execution) -> Bound {
+    match execution.phase.as_deref().map(named) {
+        None | Some("") => Bound::Unknown,
+        // What another lifecycle binds runs in no build of this one.
+        Some(
+            "none" | "pre-clean" | "clean" | "post-clean" | "pre-site" | "site" | "post-site"
+            | "site-deploy",
+        ) => Bound::Never,
+        Some(name) => match phase(name) {
+            None => Bound::Unknown,
+            Some(i) if i <= at(COMPILED) => Bound::Compile,
+            Some(i) if i <= at(VERIFIED) => Bound::After(i),
+            Some(_) => Bound::Never,
+        },
+    }
+}
+
+/// What the actions of a project are, from its model's executions alone,
+/// so that whoever plans the project, and whoever plans one that needs
+/// it, say the same: whether it compiles, runs anything after its
+/// compile up to `verify`, packages; and the goals that run its tests,
+/// Tycho's among them. An execution the model gives no phase is in every
+/// stage: only its plugin's descriptor says where it is.
+#[derive(Default)]
+struct Shape {
+    compiles: bool,
+    after: bool,
+    packages: bool,
+    runners: Vec<String>,
+    osgi: bool,
+}
+
+fn shape(project: &ModelProject) -> Shape {
+    let mut shape = Shape::default();
+    for execution in &project.executions {
+        let bound = bound(execution);
+        match bound {
+            Bound::Compile => shape.compiles = true,
+            Bound::After(i) => {
+                shape.after = true;
+                shape.packages |= (at("prepare-package")..=at(PACKAGED)).contains(&i);
+            }
+            Bound::Unknown => {
+                shape.compiles = true;
+                shape.after = true;
+                shape.packages = true;
+            }
+            Bound::Never => continue,
+        }
+        if runs_tests(execution) && !matches!(bound, Bound::Compile) {
+            let goal = format!("{}:{}", execution.plugin, execution.goal);
+            if !shape.runners.contains(&goal) {
+                shape.runners.push(goal);
+            }
+            shape.osgi |= execution.plugin == "org.eclipse.tycho:tycho-surefire-plugin";
+        }
+    }
+    shape
+}
+
+/// What a project's action is handed of a project it needs: the latest
+/// state that project must have.
+#[derive(Clone, Copy, Ord, PartialOrd, Eq, PartialEq)]
+enum Stage {
+    Compile,
+    Package,
+    Verify,
+}
+
+impl Stage {
+    /// The stage a phase of a project needed is done by: none, all it
+    /// binds.
+    fn of(needs: Option<&str>) -> Self {
+        match needs.and_then(phase) {
+            Some(i) if i <= at(COMPILED) => Self::Compile,
+            Some(i) if i <= at(PACKAGED) => Self::Package,
+            _ => Self::Verify,
+        }
+    }
+
+    /// The stage of `project` an action is handed where it needs `self`:
+    /// itself where an action of the project runs after its compile, else
+    /// its compile, and nothing where no action of it leaves anything.
+    fn offered(self, project: &ModelProject) -> Option<Self> {
+        let shape = shape(project);
+        if shape.after {
+            Some(self)
+        } else if shape.compiles {
+            Some(Self::Compile)
+        } else {
+            None
+        }
+    }
+
+    /// The stage of `upstream` an action of a project is handed: what the
+    /// model says the project needs of it, and, for an action that runs
+    /// after the compile (`after`), at least its package where it is a
+    /// dependency of compile or runtime scope, which Maven packages
+    /// with the project (a war's, a Spring Boot jar's, an assembly's).
+    fn wanted(upstream: &Upstream, after: bool) -> Self {
+        let needs = Self::of(upstream.needs.as_deref());
+        let runtime = upstream.why == "dependency"
+            && matches!(
+                upstream.scope.as_deref(),
+                None | Some("compile" | "runtime")
+            );
+        if after && runtime {
+            needs.max(Self::Package)
+        } else {
+            needs
+        }
+    }
+
+    fn coordinate(self, id: &str) -> Coordinate {
+        let stage = match self {
+            Self::Compile => return coordinate(id),
+            Self::Package => "package",
+            Self::Verify => "verify",
+        };
+        Coordinate {
+            ecosystem: "maven-task".into(),
+            name: format!("{id}:{stage}"),
+        }
+    }
+}
+
+/// An action of a project with no compile of its own reads none.
+fn reads_no_compile(action: &mut Action) {
+    action
+        .inputs
+        .retain(|i| *i != Input::output(frontseat_plugin::kinds::COMPILE));
+}
+
+/// The goals that run tests: Surefire's unit tests, failsafe's
+/// integration tests and Tycho's tests of a bundle.
+fn runs_tests(execution: &Execution) -> bool {
+    matches!(
+        (execution.plugin.as_str(), execution.goal.as_str()),
+        ("org.apache.maven.plugins:maven-surefire-plugin", "test")
+            | (
+                "org.apache.maven.plugins:maven-failsafe-plugin",
+                "integration-test"
+            )
+            | (
+                "org.eclipse.tycho:tycho-surefire-plugin",
+                "test" | "plugin-test" | "bnd-test"
+            )
+    )
+}
+
+/// A path of the model beneath a project's directory, relative to it,
+/// where it is one plainly.
+fn within<'a>(project: &str, path: &'a str) -> Option<&'a str> {
+    let inside = if project.is_empty() {
+        Some(path)
+    } else {
+        beneath(project, path)
+    };
+    inside.filter(|p| !p.is_empty() && frontseat_plugin::repository::plain(p))
+}
+
+/// Plans a project of a reactor from the model its reactor's evaluation
+/// left: its compile, what runs after it, its tests, what it provides (its
+/// coordinate, with what its compile left; and, for the reactor's root,
+/// what its fetch left) and what it needs: every project of the reactor it
+/// needs, at the stage it needs each, the reactor's fetch, and every
+/// artifact its dependencies resolve to, from outside.
 pub(crate) fn plan(
     repo: &Repository,
     root: &str,
@@ -475,40 +592,36 @@ pub(crate) fn plan(
         return Ok(frontseat_plugin::Plan::keep(Vec::new()));
     };
     let reactor = evaluation.root.as_str();
-    let graph: Graph = serde_json::from_slice(&evaluation.content)
+    let model: Model = serde_json::from_slice(&evaluation.content)
         .map_err(|error| unread(&manifest, &error.to_string()))?;
-    if graph.format != "mojo-io-task-graph" || graph.version != 1 {
+    if model.format != "mojo-io-model" || model.version != 1 {
         return Err(unread(
             &manifest,
-            "its format is not mojo-io-task-graph, version 1",
+            "its format is not mojo-io-model, version 1",
         ));
     }
-    if graph.granularity.as_deref() != Some(GRANULARITY) {
-        return Err(unread(
-            &manifest,
-            &format!("its tasks are not grouped by {GRANULARITY}"),
-        ));
-    }
+    let projects: BTreeMap<&str, &ModelProject> =
+        model.projects.iter().map(|p| (p.id.as_str(), p)).collect();
     // What reaches Maven's command line is what mojo-io writes: projects
-    // by their ids, mojos by their invocations, nothing an option.
-    for project in &graph.projects {
-        let ids = std::iter::once(&project.id)
-            .chain(&project.depends_on)
-            .chain(&project.reactor_references);
-        if ids.into_iter().any(|id| !project_id(id)) {
+    // by their ids, each one the model describes, nothing an option.
+    for project in &model.projects {
+        if !project_id(&project.id) {
             return Err(unread(
                 &manifest,
                 "it names a project by what is no groupId:artifactId",
             ));
         }
-        if project
-            .executions
+        if let Some(upstream) = project
+            .upstream
             .iter()
-            .any(|e| !invocation(&e.invocation))
+            .find(|u| !project_id(&u.id) || !projects.contains_key(u.id.as_str()))
         {
             return Err(unread(
                 &manifest,
-                "it names a mojo by what is no groupId:artifactId:version:goal@id",
+                &format!(
+                    "{} needs {:?}, which is no project it describes",
+                    project.id, upstream.id
+                ),
             ));
         }
     }
@@ -521,7 +634,7 @@ pub(crate) fn plan(
         // Every project of the reactor is one the plugin found, and one the
         // evaluation covers: a module named through a property is not.
         let modules = reactor::modules(repo, reactor)?;
-        for project in &graph.projects {
+        for project in &model.projects {
             let at = if project.path.is_empty() {
                 reactor.to_string()
             } else {
@@ -537,15 +650,14 @@ pub(crate) fn plan(
             }
         }
     }
-    let Some(own) = graph.projects.iter().find(|p| p.path == own_path) else {
+    let Some(own) = model.projects.iter().find(|p| p.path == own_path) else {
         // A module of a profile Maven did not activate: it is not built.
         return Ok(frontseat_plugin::Plan::keep(Vec::new()));
     };
     let build = own
         .build_directory
         .as_deref()
-        .and_then(|d| d.strip_prefix("{projectRoot}/"))
-        .filter(|d| frontseat_plugin::repository::plain(d))
+        .and_then(|d| within(&own.path, d))
         .ok_or_else(|| {
             Error::not_served(
                 "output-outside-the-project",
@@ -558,156 +670,137 @@ pub(crate) fn plan(
             .at(manifest.as_str())
             .help("Keep a project's <build><directory> beneath it, as target is.")
         })?;
+    let shape = shape(own);
 
-    let executions: BTreeMap<&str, &Execution> =
-        own.executions.iter().map(|e| (e.id.as_str(), e)).collect();
-    // A task's mojos, each as the project's executions say it is run; with
-    // `run_tests` false, those that run tests left out.
-    let mut tasks = BTreeMap::new();
-    for task in &own.tasks {
-        let mut members = Vec::new();
-        for id in &task.executions {
-            let Some(execution) = executions.get(id.as_str()) else {
-                return Err(unread(
-                    &manifest,
-                    &format!(
-                        "the task {} runs {id:?}, which is none of its executions",
-                        task.name
-                    ),
-                ));
-            };
-            members.push(*execution);
-        }
-        tasks.insert(task.name.as_str(), members);
-    }
-    let invocations = |names: &[&str], run_tests: bool| -> Vec<String> {
-        names
-            .iter()
-            .filter_map(|name| tasks.get(name))
-            .flatten()
-            .filter(|e| run_tests || !runs_tests(e))
-            .map(|e| e.invocation.clone())
-            .collect()
-    };
-    // What a task of a project of the reactor needs of this one: its
-    // compile, or what its package task leaves too, as a bundle of a Tycho
-    // reactor needs another's.
-    let projects: BTreeMap<&str, &GraphProject> =
-        graph.projects.iter().map(|p| (p.id.as_str(), p)).collect();
-    // Every project of the reactor Maven puts before it, however far: the
-    // host follows no other project's requirements for it.
-    let upstreams = reachable(own, &projects, |p| {
-        p.depends_on.iter().map(String::as_str).collect()
-    });
-    let dependencies = reachable(own, &projects, |p| {
-        p.dependencies.iter().map(|d| d.id.as_str()).collect()
-    });
-    // Maven replays the native state of reactor parents even when no task
-    // edge names them. The evaluation lists the actual POM inheritance chain.
-    let parent_poms: BTreeMap<_, _> = graph
-        .projects
-        .iter()
-        .filter_map(|project| {
-            let stage = Stage::of(&project.tasks.last()?.name)?;
-            Some((join(&project.path, POM), (project.id.as_str(), stage)))
-        })
-        .collect();
-    let mut parents = BTreeMap::new();
-    let mut as_parent = None;
-    for child in &graph.projects {
-        for pom in child.poms.iter().skip(1) {
-            let path = if let Some(path) = pom.strip_prefix("{workspaceRoot}/") {
-                path.to_owned()
-            } else if let Some(path) = pom.strip_prefix("{projectRoot}/") {
-                join(&child.path, path)
-            } else {
-                continue;
-            };
-            if let Some(&(id, stage)) = parent_poms.get(&path) {
-                if id == own.id {
-                    as_parent = Some(stage);
-                } else if (child.id == own.id || upstreams.contains(&child.id.as_str()))
-                    && !dependencies.contains(id)
-                {
-                    parents.insert(id, stage);
-                }
+    // What each action of the project is handed of the projects it needs:
+    // every one, however far, at the stage it needs, since the host
+    // follows no other project's requirements for it; its compile, as the
+    // model says, and what runs after it, its dependencies packaged too.
+    let handed_at = |after: bool| {
+        let mut inputs: BTreeMap<&str, Stage> = BTreeMap::new();
+        for upstream in own.upstream.iter().filter(|u| u.id != own.id) {
+            let project = projects[upstream.id.as_str()];
+            if let Some(stage) = Stage::wanted(upstream, after).offered(project) {
+                let entry = inputs.entry(upstream.id.as_str()).or_insert(stage);
+                *entry = (*entry).max(stage);
             }
         }
-    }
-    let needed_after = |stage: &str| {
-        let dependency = format!("{}:{stage}", own.id);
-        graph.projects.iter().any(|other| {
-            other.id != own.id
-                && other
-                    .tasks
-                    .iter()
-                    .any(|t| t.depends_on.contains(&dependency))
-        })
+        inputs
     };
-    let needed_verified =
-        as_parent == Some(Stage::Verify) || needed_after("verify") || needed_after("test");
-    let needed_packaged = as_parent == Some(Stage::Package) || needed_after("package");
+    let (compile_inputs, after_inputs) = (handed_at(false), handed_at(true));
+    // Whether a project of the reactor needs this one packaged and no
+    // further, which its own package then leaves, ahead of what verifies
+    // it.
+    let needed_packaged = model.projects.iter().any(|other| {
+        let after = self::shape(other).after;
+        other.id != own.id
+            && other.upstream.iter().any(|u| {
+                u.id == own.id
+                    && [false, after]
+                        .into_iter()
+                        .any(|after| Stage::wanted(u, after).offered(own) == Some(Stage::Package))
+            })
+    });
+    // The plugins the reactor builds that the project's Maven loads, and
+    // what each needs at run time, handed by the path of its main artifact:
+    // Maven resolves a plugin before the project that is it is packaged.
+    let mut handed = Vec::new();
+    for upstream in own.upstream.iter().filter(|u| u.why == "plugin") {
+        let project = projects[upstream.id.as_str()];
+        let Some(artifact) = &project.artifact else {
+            continue;
+        };
+        let extension = if artifact.extension.is_empty() {
+            "jar"
+        } else {
+            artifact.extension.as_str()
+        };
+        if !word(&project.version)
+            || !word(extension)
+            || !frontseat_plugin::repository::plain(&artifact.path)
+            || artifact.path.contains(',')
+        {
+            return Err(unread(
+                &manifest,
+                &format!(
+                    "it says {}'s main artifact by what is no plain version, extension and path",
+                    project.id
+                ),
+            ));
+        }
+        handed.push(format!(
+            "{}:{}:{extension}={}",
+            project.id,
+            project.version,
+            join(repo.root(), &join(reactor, &artifact.path))
+        ));
+    }
+
+    // The file Maven's packaging leaves as the main artifact, as mojo-io
+    // predicts it from the model, which another plugin's project reads by
+    // its path (an image of the jar). Where the checkout holds a copy of
+    // it, which a reader would be given beside what Maven built, it is
+    // provided by nothing, and the project is planned all the same.
+    let mut main_artifact = None;
+    if let Some(file) = own
+        .artifact
+        .as_ref()
+        .and_then(|a| within(&own.path, &a.path))
+        .filter(|file| plain_output(file))
+    {
+        let copied = !repo
+            .glob(root, &[&literal(file), &format!("{}/**", literal(file))])?
+            .is_empty();
+        if !copied {
+            main_artifact = Some(file.to_string());
+        }
+    }
+    let packaged = shape.compiles && shape.packages && needed_packaged;
+    // The action whose Maven first packages the project: the build's
+    // package, or what verifies it, or, of a bundle Tycho tests, its test.
+    let packager = if packaged {
+        Some(actions::PACKAGED)
+    } else if shape.osgi {
+        Some(frontseat_plugin::kinds::TEST)
+    } else if shape.after {
+        Some(actions::VERIFIED)
+    } else {
+        None
+    };
+    let expect = |name: &str| {
+        main_artifact
+            .as_ref()
+            .filter(|_| packager == Some(name))
+            .map(|file| join(repo.root(), &join(root, file)))
+    };
 
     let mut selected = BTreeSet::new();
-    let mut task = |invocations: Vec<String>, stages: &[&str]| Task {
-        dependencies: stage_inputs(own, stages, parents.clone())
-            .into_iter()
-            .map(|(id, stage)| {
-                selected.insert((id, stage));
-                stage.coordinate(id)
-            })
-            .collect(),
+    let upstream: Vec<String> = own
+        .upstream
+        .iter()
+        .filter(|u| u.id != own.id)
+        .map(|u| u.id.clone())
+        .collect();
+    let mut task = |after: bool| Task {
+        dependencies: if after {
+            &after_inputs
+        } else {
+            &compile_inputs
+        }
+        .iter()
+        .map(|(id, stage)| {
+            selected.insert((*id, *stage));
+            stage.coordinate(id)
+        })
+        .collect(),
         top: repo.root(),
         reactor,
         id: &own.id,
-        references: own.reactor_references.clone(),
-        invocations,
+        upstream: upstream.clone(),
+        handed: handed.clone(),
         own_fetch: root == reactor,
     };
-    let mut actions = Vec::new();
-    // Which tasks each action's Maven runs, in the order the actions are
-    // declared: an execution's output is left by the first that runs it.
-    let mut ran: Vec<(String, Vec<&str>)> = Vec::new();
-    let compiled = invocations(&BEFORE_TESTS, true);
-    let mut outputs = BTreeMap::new();
-    let has_compile = !compiled.is_empty();
-    if has_compile {
-        actions.push(actions::compile(&task(compiled, &BEFORE_TESTS), build));
-        ran.push((
-            frontseat_plugin::kinds::COMPILE.into(),
-            BEFORE_TESTS.to_vec(),
-        ));
-        outputs.insert(Stage::Compile, frontseat_plugin::kinds::COMPILE);
-        if needed_packaged && tasks.contains_key("package") {
-            let stages = [TESTS, "package"];
-            actions.push(actions::package(
-                &task(invocations(&stages, false), &stages),
-                build,
-            ));
-            ran.push((actions::PACKAGED.into(), stages.to_vec()));
-            outputs.insert(Stage::Package, actions::PACKAGED);
-        }
-    }
-    // What `mvn verify` runs after the compile. A project is tested
-    // where a runner runs that no switch skips as Maven is configured, and
-    // the run says whether it ran a test: whatever gives a runner its test
-    // classes is Maven's to know as it runs. Where no runner runs, no test
-    // is said to have passed, and what the rest does (compiling the tests,
-    // packaging, checking) is run all the same.
-    let tail = [TESTS, AFTER_TESTS[0], AFTER_TESTS[1]];
-    let runs = tail
-        .iter()
-        .filter_map(|name| tasks.get(name))
-        .flatten()
-        .any(|e| runs_tests(e) && e.skip != Some(true));
-    // Tycho resolves the OSGi test class path from the bundle model its
-    // compiler builds in this Maven session. Recreate it in lifecycle order.
-    let osgi = runs
-        && own.executions.iter().any(|e| {
-            e.plugin == "org.eclipse.tycho:tycho-surefire-plugin"
-                && runs_tests(e)
-                && e.skip != Some(true)
-        });
+    let after_compile = || shape.compiles.then_some(AFTER_COMPILE);
     let target = format!("{}/", build.trim_end_matches('/'));
     let left = || {
         if own.packaging == "pom" {
@@ -716,134 +809,110 @@ pub(crate) fn plan(
             Output::required(&target)
         }
     };
-    let leaves = tasks.contains_key("package") || needed_verified;
-    if osgi {
-        // One Maven, its tests among it: what Tycho's tests resolve is
-        // made in the session that runs them, so a build runs none of
-        // what `mvn verify` runs here.
-        let stages = ["validate", "compile", "test", "package", "verify"];
-        let mut action = actions::test(&task(vec!["verify".into()], &stages), root);
+    let mut actions = Vec::new();
+    let mut outputs = BTreeMap::new();
+    if shape.compiles {
+        let run = Run {
+            phase: COMPILED,
+            ..Run::default()
+        };
+        let mut action = actions::compile(&task(false), &run, build);
+        // A POM's compile may run what leaves nothing.
+        action.outputs.retain(|o| o.path != target);
+        actions.push(action.output(left()));
+        outputs.insert(Stage::Compile, frontseat_plugin::kinds::COMPILE);
+    }
+    if packaged {
+        // What others need packaged, ahead of what verifies it: its tests
+        // compiled and its package, the goals that run tests left out.
+        let run = Run {
+            phase: PACKAGED,
+            from: after_compile(),
+            omit: shape.runners.clone(),
+            expect: expect(actions::PACKAGED),
+        };
+        actions.push(actions::package(&task(true), &run, build));
+        outputs.insert(Stage::Package, actions::PACKAGED);
+    }
+    if shape.osgi {
+        // One Maven, its tests among it: Tycho resolves the OSGi test class
+        // path from the bundle model its compiler builds in the session
+        // that runs them, so a build runs none of what `mvn verify` runs
+        // here.
+        let run = Run {
+            phase: VERIFIED,
+            expect: expect(frontseat_plugin::kinds::TEST),
+            ..Run::default()
+        };
+        let mut action = actions::test(&task(true), &run, root).output(left());
         reads_no_compile(&mut action);
-        if leaves {
-            action = action.output(left());
-            if needed_verified {
-                outputs.insert(Stage::Verify, frontseat_plugin::kinds::TEST);
-            }
-            if !has_compile && needed_packaged {
-                outputs.insert(Stage::Package, frontseat_plugin::kinds::TEST);
-            }
-        }
-        ran.push((action.name.clone(), stages.to_vec()));
+        outputs.insert(Stage::Verify, frontseat_plugin::kinds::TEST);
+        outputs
+            .entry(Stage::Package)
+            .or_insert(frontseat_plugin::kinds::TEST);
         actions.push(action);
-    } else if !runs {
-        // No test runs: all `mvn verify` runs after the compile, in one
-        // Maven, which a build runs.
-        let verified = invocations(&tail, true);
-        if !verified.is_empty() {
-            let mut action = actions::verify(&task(verified, &tail), build);
-            if leaves {
-                action.outputs.retain(|o| o.path != target);
-                action = action.output(left());
-                if needed_verified {
-                    outputs.insert(Stage::Verify, actions::VERIFIED);
-                }
-                if !has_compile && needed_packaged {
-                    outputs.insert(Stage::Package, actions::VERIFIED);
-                }
-            }
-            if !has_compile {
-                reads_no_compile(&mut action);
-            }
-            ran.push((action.name.clone(), tail.to_vec()));
-            actions.push(action);
-        }
-    } else {
-        // A build compiles its tests and packages, with the goals that run
-        // tests left out, which is no test, and is read by no test: a
-        // test runs all `mvn verify` runs after the compile, its tests
-        // among it, in one Maven, as it would run alone, so that what a
-        // goal reads of a test's run, wherever it is bound, and an
-        // integration test's setup and teardown, are there.
-        let built = [TESTS, AFTER_TESTS[0]];
-        if outputs.get(&Stage::Package) != Some(&actions::PACKAGED) {
-            let skipping = invocations(&built, false);
-            if !skipping.is_empty() {
-                let mut action = actions::package(&task(skipping, &built), build);
-                if !has_compile {
-                    reads_no_compile(&mut action);
-                }
-                action.outputs.retain(|o| o.path != target);
-                action = action.output(left());
-                if needed_packaged {
-                    outputs.insert(Stage::Package, actions::PACKAGED);
-                }
-                ran.push((action.name.clone(), built.to_vec()));
-                actions.push(action);
-            }
-        }
-        let mut action = actions::test(&task(invocations(&tail, true), &tail), root);
-        if leaves {
-            action.outputs.retain(|o| o.path != target);
-            action = action.output(left());
-            if needed_verified {
-                outputs.insert(Stage::Verify, frontseat_plugin::kinds::TEST);
-            }
-            if needed_packaged && !outputs.contains_key(&Stage::Package) {
-                outputs.insert(Stage::Package, frontseat_plugin::kinds::TEST);
-            }
-        }
-        if !has_compile {
+    } else if shape.after {
+        // What `mvn verify` runs after the compile, or the package, with the
+        // goals that run tests left out, which a build runs: whether a
+        // test is skipped as Maven is configured is Maven's to know as it
+        // runs, so what a build checks is checked whatever it is.
+        let run = Run {
+            phase: VERIFIED,
+            from: if packaged {
+                Some(AFTER_PACKAGE)
+            } else {
+                after_compile()
+            },
+            omit: shape.runners.clone(),
+            expect: expect(actions::VERIFIED),
+        };
+        let over = if packaged {
+            actions::PACKAGED
+        } else {
+            frontseat_plugin::kinds::COMPILE
+        };
+        let mut action = actions::verify(&task(true), &run, build, over);
+        action.outputs.retain(|o| o.path != target);
+        action = action.output(left());
+        if !shape.compiles {
             reads_no_compile(&mut action);
         }
-        ran.push((action.name.clone(), tail.to_vec()));
+        outputs.insert(Stage::Verify, actions::VERIFIED);
+        outputs.entry(Stage::Package).or_insert(actions::VERIFIED);
         actions.push(action);
-    }
-
-    // The file Maven's packaging leaves as the main artifact, which
-    // another plugin's project reads by its path (an image of the jar),
-    // left by the first action whose Maven runs the execution that writes
-    // it: the build's package, which packages with the goals that run
-    // tests left out, or, where no build packages, the test. Where
-    // mojo-io cannot say the file, or the checkout holds a copy of it,
-    // which a reader would be given beside what Maven built, it is
-    // provided by nothing, and the project is planned all the same.
-    let mut main_artifact = None;
-    if let Some((file, packager)) = own
-        .main_artifact
-        .as_ref()
-        .filter(|a| a.kind.as_deref() == Some("file"))
-        .and_then(|a| {
-            let file = a.path.as_deref()?.strip_prefix("{projectRoot}/")?;
-            let execution = a.execution.as_deref()?;
-            let task = own
-                .tasks
-                .iter()
-                .find(|t| t.executions.iter().any(|e| e == execution))?;
-            let (action, _) = ran
-                .iter()
-                .find(|(_, stages)| stages.contains(&task.name.as_str()))?;
-            Some((file.to_string(), action.clone()))
-        })
-        .filter(|(file, _)| plain_output(file))
-    {
-        let copied = !repo
-            .glob(root, &[&literal(&file), &format!("{}/**", literal(&file))])?
-            .is_empty();
-        if !copied {
-            if let Some(action) = actions.iter_mut().find(|a| a.name == packager) {
-                action.outputs.push(Output::required(&file));
+        if !shape.runners.is_empty() {
+            // Its tests: all `mvn verify` runs after the compile, its tests
+            // among it, in one Maven, as it would run alone, so that what a
+            // goal reads of a test's run, wherever it is bound, and an
+            // integration test's setup and teardown, are there. A test
+            // Maven is configured to skip runs none, which its report says.
+            let run = Run {
+                phase: VERIFIED,
+                from: after_compile(),
+                ..Run::default()
+            };
+            let mut action = actions::test(&task(true), &run, root);
+            if !shape.compiles {
+                reads_no_compile(&mut action);
             }
-            main_artifact = Some((file, packager));
+            actions.push(action);
+        }
+    }
+    if let (Some(file), Some(packager)) = (&main_artifact, packager) {
+        if let Some(action) = actions.iter_mut().find(|a| a.name == packager) {
+            // A prediction: where Maven makes it elsewhere, mojo-io says so,
+            // and only what reads it by this path fails, for want of it.
+            action.outputs.push(Output::optional(file));
         }
     }
 
     // What a release ships of the project, in the production profile,
     // where its packaging leaves a file: its main artifact and its POM,
-    // and its publish, where its distributionManagement names a
-    // repository. A release of what is not served here is refused by
-    // mojo-io before anything runs (`Release.unserved`): a POM project of
-    // the reactor the project inherits from, which nothing publishes
-    // beside it, and a repository a publish does not reach.
+    // and its publish, where its model says where a deploy publishes. A
+    // release of what is not served here is refused by mojo-io before
+    // anything runs (`Release.unserved`): a POM project of the reactor the
+    // project inherits from, which nothing publishes beside it, and a
+    // repository a publish does not reach.
     // A POM project its POM says is deployed is not served (above): it is
     // packaged by its POM alone, by its validate phase, and listed
     // unserved, so that a release of it is refused by name and does not
@@ -859,16 +928,22 @@ pub(crate) fn plan(
             unserved: vec![own.id.clone()],
             compiled: false,
         };
-        actions.push(actions::released(
-            &task(vec!["validate".into()], &["validate"]),
-            root,
-            &release,
-        ));
+        let run = Run {
+            phase: "validate",
+            ..Run::default()
+        };
+        actions.push(actions::released(&task(true), &run, root, &release));
     }
+    let released = Run {
+        phase: PACKAGED,
+        from: after_compile(),
+        omit: shape.runners.clone(),
+        expect: None,
+    };
     if repo.profile()? == Profile::Production
         && own.packaging != "pom"
-        && has_compile
-        && tasks.contains_key("package")
+        && shape.compiles
+        && shape.packages
     {
         let (group, artifact) = own.id.split_once(':').unwrap_or(("", own.id.as_str()));
         let deploy = deployment(own);
@@ -883,14 +958,9 @@ pub(crate) fn plan(
                 unserved: vec![own.id.clone()],
                 compiled: true,
             };
-            let stages = [TESTS, "package"];
-            actions.push(actions::released(
-                &task(invocations(&stages, false), &stages),
-                root,
-                &release,
-            ));
+            actions.push(actions::released(&task(true), &released, root, &release));
         }
-        if let Some((file, _)) = &main_artifact {
+        if let Some(file) = &main_artifact {
             let extension = file.rsplit_once('.').map_or("jar", |(_, e)| e);
             let file = format!("{artifact}.{extension}");
             let mut release = actions::Release {
@@ -903,27 +973,17 @@ pub(crate) fn plan(
                 release.unserved.push(own.id.clone());
             }
             if let Ok(Some(_)) = deploy {
-                let poms: BTreeMap<String, &GraphProject> = graph
-                    .projects
-                    .iter()
-                    .map(|p| (join(&p.path, POM), p))
-                    .collect();
                 for pom in own.poms.iter().skip(1) {
-                    let path = if let Some(path) = pom.strip_prefix("{workspaceRoot}/") {
-                        path.to_owned()
-                    } else if let Some(path) = pom.strip_prefix("{projectRoot}/") {
-                        join(&own.path, path)
-                    } else {
-                        continue;
-                    };
-                    if let Some(parent) = poms.get(&path).filter(|p| p.packaging == "pom") {
+                    if let Some(parent) = model
+                        .projects
+                        .iter()
+                        .find(|p| join(&p.path, POM) == *pom && p.packaging == "pom")
+                    {
                         release.unserved.push(parent.id.clone());
                     }
                 }
             }
-            let stages = [TESTS, "package"];
-            let package =
-                actions::released(&task(invocations(&stages, false), &stages), root, &release);
+            let package = actions::released(&task(true), &released, root, &release);
             actions.push(package);
             if let Ok(Some((_, url))) = deploy {
                 let username = repo.option_str(crate::plugin::PUBLISH_USERNAME)?;
@@ -1002,7 +1062,8 @@ pub(crate) fn plan(
         });
     }
     let mut origins = BTreeMap::new();
-    for upstream in upstreams {
+    for upstream in &upstream {
+        let upstream = upstream.as_str();
         // A bundle or a feature of a Tycho reactor is needed as p2 needs it:
         // by the unit Tycho resolved, at the line of the manifest that
         // requires it, where the manifest says so.
@@ -1019,6 +1080,11 @@ pub(crate) fn plan(
             )),
         });
         origins.insert(upstream, origin.clone());
+        if requires.iter().any(|r: &Requirement| {
+            r.coordinate.as_ref() == Some(&unit.clone().unwrap_or_else(|| coordinate(upstream)))
+        }) {
+            continue;
+        }
         requires.push(Requirement {
             coordinate: Some(unit.unwrap_or_else(|| coordinate(upstream))),
             origin: Some(origin),
@@ -1095,11 +1161,11 @@ pub(crate) fn plan(
             provides.push(provision(stage.coordinate(&own.id), Some(action)));
         }
     }
-    if let Some((file, packager)) = main_artifact {
+    if let (Some(file), Some(packager)) = (main_artifact, packager) {
         provides.push(Provision {
             coordinate: Some(Coordinate::file(join(root, &file))),
             artifacts: vec![OutputRef {
-                action: packager,
+                action: packager.into(),
                 output: file,
             }],
             ..Default::default()

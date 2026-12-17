@@ -1,0 +1,458 @@
+{
+  "format": "mojo-io-model",
+  "version": 1,
+  "projects": [
+    {
+      "id": "com.example.frontseat:parent",
+      "version": "1.0.0",
+      "path": "",
+      "packaging": "pom",
+      "poms": ["pom.xml"],
+      "buildDirectory": "target",
+      "artifact": null,
+      "deploy": null,
+      "upstream": [],
+      "executions": [
+        {
+          "plugin": "org.apache.maven.plugins:maven-clean-plugin",
+          "version": "3.2.0",
+          "goal": "clean",
+          "id": "default-clean",
+          "phase": "clean"
+        },
+        {
+          "plugin": "org.apache.maven.plugins:maven-install-plugin",
+          "version": "3.1.2",
+          "goal": "install",
+          "id": "default-install",
+          "phase": "install"
+        },
+        {
+          "plugin": "org.apache.maven.plugins:maven-deploy-plugin",
+          "version": "3.1.2",
+          "goal": "deploy",
+          "id": "default-deploy",
+          "phase": "deploy"
+        },
+        {
+          "plugin": "org.apache.maven.plugins:maven-site-plugin",
+          "version": "3.12.1",
+          "goal": "site",
+          "id": "default-site",
+          "phase": "site"
+        },
+        {
+          "plugin": "org.apache.maven.plugins:maven-site-plugin",
+          "version": "3.12.1",
+          "goal": "deploy",
+          "id": "default-deploy",
+          "phase": "site-deploy"
+        }
+      ],
+      "inputs": ["**", "!target/**", "!lib/**", "!app/**", ".mvn/**"],
+      "resolved": []
+    },
+    {
+      "id": "com.example.frontseat:lib",
+      "version": "1.0.0",
+      "path": "lib",
+      "packaging": "jar",
+      "poms": ["lib/pom.xml", "pom.xml"],
+      "buildDirectory": "lib/target",
+      "artifact": {
+        "path": "lib/target/lib-1.0.0.jar",
+        "extension": "jar"
+      },
+      "deploy": null,
+      "upstream": [
+        {
+          "id": "com.example.frontseat:parent",
+          "as": "parent",
+          "needs": null
+        }
+      ],
+      "executions": [
+        {
+          "plugin": "org.apache.maven.plugins:maven-clean-plugin",
+          "version": "3.2.0",
+          "goal": "clean",
+          "id": "default-clean",
+          "phase": "clean"
+        },
+        {
+          "plugin": "org.apache.maven.plugins:maven-resources-plugin",
+          "version": "3.3.1",
+          "goal": "testResources",
+          "id": "default-testResources",
+          "phase": "process-test-resources"
+        },
+        {
+          "plugin": "org.apache.maven.plugins:maven-resources-plugin",
+          "version": "3.3.1",
+          "goal": "resources",
+          "id": "default-resources",
+          "phase": "process-resources"
+        },
+        {
+          "plugin": "org.apache.maven.plugins:maven-jar-plugin",
+          "version": "3.4.1",
+          "goal": "jar",
+          "id": "default-jar",
+          "phase": "package"
+        },
+        {
+          "plugin": "org.apache.maven.plugins:maven-compiler-plugin",
+          "version": "3.13.0",
+          "goal": "compile",
+          "id": "default-compile",
+          "phase": "compile"
+        },
+        {
+          "plugin": "org.apache.maven.plugins:maven-compiler-plugin",
+          "version": "3.13.0",
+          "goal": "testCompile",
+          "id": "default-testCompile",
+          "phase": "test-compile"
+        },
+        {
+          "plugin": "org.apache.maven.plugins:maven-surefire-plugin",
+          "version": "3.2.5",
+          "goal": "test",
+          "id": "default-test",
+          "phase": "test"
+        },
+        {
+          "plugin": "org.apache.maven.plugins:maven-install-plugin",
+          "version": "3.1.2",
+          "goal": "install",
+          "id": "default-install",
+          "phase": "install"
+        },
+        {
+          "plugin": "org.apache.maven.plugins:maven-deploy-plugin",
+          "version": "3.1.2",
+          "goal": "deploy",
+          "id": "default-deploy",
+          "phase": "deploy"
+        },
+        {
+          "plugin": "org.apache.maven.plugins:maven-site-plugin",
+          "version": "3.12.1",
+          "goal": "site",
+          "id": "default-site",
+          "phase": "site"
+        },
+        {
+          "plugin": "org.apache.maven.plugins:maven-site-plugin",
+          "version": "3.12.1",
+          "goal": "deploy",
+          "id": "default-deploy",
+          "phase": "site-deploy"
+        }
+      ],
+      "inputs": ["lib/**", "!lib/target/**", ".mvn/**", "pom.xml"],
+      "resolved": [
+        {
+          "coordinate": "org.apiguardian:apiguardian-api:jar:1.1.2",
+          "for": "dependency",
+          "scope": "test",
+          "via": "org.junit.jupiter:junit-jupiter",
+          "repository": {
+            "id": "central",
+            "url": "https://repo.maven.apache.org/maven2"
+          },
+          "sha256": "b509448ac506d607319f182537f0b35d71007582ec741832a1f111e5b5b70b38",
+          "path": "org/apiguardian/apiguardian-api/1.1.2/apiguardian-api-1.1.2.jar"
+        },
+        {
+          "coordinate": "org.junit.jupiter:junit-jupiter-api:jar:5.11.4",
+          "for": "dependency",
+          "scope": "test",
+          "via": "org.junit.jupiter:junit-jupiter",
+          "repository": {
+            "id": "central",
+            "url": "https://repo.maven.apache.org/maven2"
+          },
+          "sha256": "ab83ef9e51ac4597d59d26b4b58812129550e2f579a404c8af7d09f5ce5b4293",
+          "path": "org/junit/jupiter/junit-jupiter-api/5.11.4/junit-jupiter-api-5.11.4.jar"
+        },
+        {
+          "coordinate": "org.junit.jupiter:junit-jupiter-engine:jar:5.11.4",
+          "for": "dependency",
+          "scope": "test",
+          "via": "org.junit.jupiter:junit-jupiter",
+          "repository": {
+            "id": "central",
+            "url": "https://repo.maven.apache.org/maven2"
+          },
+          "sha256": "cdf8ac59f3fad774ca738ad03890950eeb91833ef0e8908753177edd26f1581c",
+          "path": "org/junit/jupiter/junit-jupiter-engine/5.11.4/junit-jupiter-engine-5.11.4.jar"
+        },
+        {
+          "coordinate": "org.junit.jupiter:junit-jupiter-params:jar:5.11.4",
+          "for": "dependency",
+          "scope": "test",
+          "via": "org.junit.jupiter:junit-jupiter",
+          "repository": {
+            "id": "central",
+            "url": "https://repo.maven.apache.org/maven2"
+          },
+          "sha256": "02a6e015de7ce94ac7f256e7fa05b8091dea861fe79a555a7993313d0f6c7d96",
+          "path": "org/junit/jupiter/junit-jupiter-params/5.11.4/junit-jupiter-params-5.11.4.jar"
+        },
+        {
+          "coordinate": "org.junit.jupiter:junit-jupiter:jar:5.11.4",
+          "for": "dependency",
+          "scope": "test",
+          "via": "org.junit.jupiter:junit-jupiter",
+          "repository": {
+            "id": "central",
+            "url": "https://repo.maven.apache.org/maven2"
+          },
+          "sha256": "aa880e4afba87d447357e4c1fc098c5cb1d200cb9403496c00d3b35a5bd0e8db",
+          "path": "org/junit/jupiter/junit-jupiter/5.11.4/junit-jupiter-5.11.4.jar"
+        },
+        {
+          "coordinate": "org.junit.platform:junit-platform-commons:jar:1.11.4",
+          "for": "dependency",
+          "scope": "test",
+          "via": "org.junit.jupiter:junit-jupiter",
+          "repository": {
+            "id": "central",
+            "url": "https://repo.maven.apache.org/maven2"
+          },
+          "sha256": "9edd969b0d0670c54105bc91ae79bd1c6f503e12115faba82073b84c86bbc334",
+          "path": "org/junit/platform/junit-platform-commons/1.11.4/junit-platform-commons-1.11.4.jar"
+        },
+        {
+          "coordinate": "org.junit.platform:junit-platform-engine:jar:1.11.4",
+          "for": "dependency",
+          "scope": "test",
+          "via": "org.junit.jupiter:junit-jupiter",
+          "repository": {
+            "id": "central",
+            "url": "https://repo.maven.apache.org/maven2"
+          },
+          "sha256": "b1dd998f64f9acadc15966d9cd3d08074662677b3e390f0a38fcbf0bb4c72330",
+          "path": "org/junit/platform/junit-platform-engine/1.11.4/junit-platform-engine-1.11.4.jar"
+        },
+        {
+          "coordinate": "org.opentest4j:opentest4j:jar:1.3.0",
+          "for": "dependency",
+          "scope": "test",
+          "via": "org.junit.jupiter:junit-jupiter",
+          "repository": {
+            "id": "central",
+            "url": "https://repo.maven.apache.org/maven2"
+          },
+          "sha256": "48e2df636cab6563ced64dcdff8abb2355627cb236ef0bf37598682ddf742f1b",
+          "path": "org/opentest4j/opentest4j/1.3.0/opentest4j-1.3.0.jar"
+        }
+      ]
+    },
+    {
+      "id": "com.example.frontseat:app",
+      "version": "1.0.0",
+      "path": "app",
+      "packaging": "jar",
+      "poms": ["app/pom.xml", "pom.xml"],
+      "buildDirectory": "app/target",
+      "artifact": {
+        "path": "app/target/app-1.0.0.jar",
+        "extension": "jar"
+      },
+      "deploy": null,
+      "upstream": [
+        {
+          "id": "com.example.frontseat:parent",
+          "as": "parent",
+          "needs": null
+        },
+        {
+          "id": "com.example.frontseat:lib",
+          "as": "dependency",
+          "scope": "compile",
+          "needs": "process-classes"
+        }
+      ],
+      "executions": [
+        {
+          "plugin": "org.apache.maven.plugins:maven-clean-plugin",
+          "version": "3.2.0",
+          "goal": "clean",
+          "id": "default-clean",
+          "phase": "clean"
+        },
+        {
+          "plugin": "org.apache.maven.plugins:maven-resources-plugin",
+          "version": "3.3.1",
+          "goal": "testResources",
+          "id": "default-testResources",
+          "phase": "process-test-resources"
+        },
+        {
+          "plugin": "org.apache.maven.plugins:maven-resources-plugin",
+          "version": "3.3.1",
+          "goal": "resources",
+          "id": "default-resources",
+          "phase": "process-resources"
+        },
+        {
+          "plugin": "org.apache.maven.plugins:maven-jar-plugin",
+          "version": "3.4.1",
+          "goal": "jar",
+          "id": "default-jar",
+          "phase": "package"
+        },
+        {
+          "plugin": "org.apache.maven.plugins:maven-compiler-plugin",
+          "version": "3.13.0",
+          "goal": "compile",
+          "id": "default-compile",
+          "phase": "compile"
+        },
+        {
+          "plugin": "org.apache.maven.plugins:maven-compiler-plugin",
+          "version": "3.13.0",
+          "goal": "testCompile",
+          "id": "default-testCompile",
+          "phase": "test-compile"
+        },
+        {
+          "plugin": "org.apache.maven.plugins:maven-surefire-plugin",
+          "version": "3.2.5",
+          "goal": "test",
+          "id": "default-test",
+          "phase": "test"
+        },
+        {
+          "plugin": "org.apache.maven.plugins:maven-install-plugin",
+          "version": "3.1.2",
+          "goal": "install",
+          "id": "default-install",
+          "phase": "install"
+        },
+        {
+          "plugin": "org.apache.maven.plugins:maven-deploy-plugin",
+          "version": "3.1.2",
+          "goal": "deploy",
+          "id": "default-deploy",
+          "phase": "deploy"
+        },
+        {
+          "plugin": "org.apache.maven.plugins:maven-site-plugin",
+          "version": "3.12.1",
+          "goal": "site",
+          "id": "default-site",
+          "phase": "site"
+        },
+        {
+          "plugin": "org.apache.maven.plugins:maven-site-plugin",
+          "version": "3.12.1",
+          "goal": "deploy",
+          "id": "default-deploy",
+          "phase": "site-deploy"
+        }
+      ],
+      "inputs": ["app/**", "!app/target/**", ".mvn/**", "pom.xml"],
+      "resolved": [
+        {
+          "coordinate": "org.apiguardian:apiguardian-api:jar:1.1.2",
+          "for": "dependency",
+          "scope": "test",
+          "via": "org.junit.jupiter:junit-jupiter",
+          "repository": {
+            "id": "central",
+            "url": "https://repo.maven.apache.org/maven2"
+          },
+          "sha256": "b509448ac506d607319f182537f0b35d71007582ec741832a1f111e5b5b70b38",
+          "path": "org/apiguardian/apiguardian-api/1.1.2/apiguardian-api-1.1.2.jar"
+        },
+        {
+          "coordinate": "org.junit.jupiter:junit-jupiter-api:jar:5.11.4",
+          "for": "dependency",
+          "scope": "test",
+          "via": "org.junit.jupiter:junit-jupiter",
+          "repository": {
+            "id": "central",
+            "url": "https://repo.maven.apache.org/maven2"
+          },
+          "sha256": "ab83ef9e51ac4597d59d26b4b58812129550e2f579a404c8af7d09f5ce5b4293",
+          "path": "org/junit/jupiter/junit-jupiter-api/5.11.4/junit-jupiter-api-5.11.4.jar"
+        },
+        {
+          "coordinate": "org.junit.jupiter:junit-jupiter-engine:jar:5.11.4",
+          "for": "dependency",
+          "scope": "test",
+          "via": "org.junit.jupiter:junit-jupiter",
+          "repository": {
+            "id": "central",
+            "url": "https://repo.maven.apache.org/maven2"
+          },
+          "sha256": "cdf8ac59f3fad774ca738ad03890950eeb91833ef0e8908753177edd26f1581c",
+          "path": "org/junit/jupiter/junit-jupiter-engine/5.11.4/junit-jupiter-engine-5.11.4.jar"
+        },
+        {
+          "coordinate": "org.junit.jupiter:junit-jupiter-params:jar:5.11.4",
+          "for": "dependency",
+          "scope": "test",
+          "via": "org.junit.jupiter:junit-jupiter",
+          "repository": {
+            "id": "central",
+            "url": "https://repo.maven.apache.org/maven2"
+          },
+          "sha256": "02a6e015de7ce94ac7f256e7fa05b8091dea861fe79a555a7993313d0f6c7d96",
+          "path": "org/junit/jupiter/junit-jupiter-params/5.11.4/junit-jupiter-params-5.11.4.jar"
+        },
+        {
+          "coordinate": "org.junit.jupiter:junit-jupiter:jar:5.11.4",
+          "for": "dependency",
+          "scope": "test",
+          "via": "org.junit.jupiter:junit-jupiter",
+          "repository": {
+            "id": "central",
+            "url": "https://repo.maven.apache.org/maven2"
+          },
+          "sha256": "aa880e4afba87d447357e4c1fc098c5cb1d200cb9403496c00d3b35a5bd0e8db",
+          "path": "org/junit/jupiter/junit-jupiter/5.11.4/junit-jupiter-5.11.4.jar"
+        },
+        {
+          "coordinate": "org.junit.platform:junit-platform-commons:jar:1.11.4",
+          "for": "dependency",
+          "scope": "test",
+          "via": "org.junit.jupiter:junit-jupiter",
+          "repository": {
+            "id": "central",
+            "url": "https://repo.maven.apache.org/maven2"
+          },
+          "sha256": "9edd969b0d0670c54105bc91ae79bd1c6f503e12115faba82073b84c86bbc334",
+          "path": "org/junit/platform/junit-platform-commons/1.11.4/junit-platform-commons-1.11.4.jar"
+        },
+        {
+          "coordinate": "org.junit.platform:junit-platform-engine:jar:1.11.4",
+          "for": "dependency",
+          "scope": "test",
+          "via": "org.junit.jupiter:junit-jupiter",
+          "repository": {
+            "id": "central",
+            "url": "https://repo.maven.apache.org/maven2"
+          },
+          "sha256": "b1dd998f64f9acadc15966d9cd3d08074662677b3e390f0a38fcbf0bb4c72330",
+          "path": "org/junit/platform/junit-platform-engine/1.11.4/junit-platform-engine-1.11.4.jar"
+        },
+        {
+          "coordinate": "org.opentest4j:opentest4j:jar:1.3.0",
+          "for": "dependency",
+          "scope": "test",
+          "via": "org.junit.jupiter:junit-jupiter",
+          "repository": {
+            "id": "central",
+            "url": "https://repo.maven.apache.org/maven2"
+          },
+          "sha256": "48e2df636cab6563ced64dcdff8abb2355627cb236ef0bf37598682ddf742f1b",
+          "path": "org/opentest4j/opentest4j/1.3.0/opentest4j-1.3.0.jar"
+        }
+      ]
+    }
+  ]
+}

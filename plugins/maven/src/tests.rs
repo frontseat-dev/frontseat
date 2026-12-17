@@ -9,7 +9,7 @@ const ROOT: &str = "/slot/build/action/root";
 /// What mojo-io said of the reactor of `repository()`: a parent of two
 /// modules, `lib` and `app`, which depends on `lib`, each tested with
 /// JUnit.
-const GRAPH: &[u8] = include_bytes!("../testdata/graph/reactor.json");
+const MODEL: &[u8] = include_bytes!("../testdata/model/reactor.json");
 
 const PARENT: &str = "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n  <groupId>com.example.frontseat</groupId>\n  <artifactId>parent</artifactId>\n  <version>1.0.0</version>\n  <packaging>pom</packaging>\n  <modules>\n    <module>lib</module>\n    <module>app</module>\n  </modules>\n</project>\n";
 const LIB: &str = "<project>\n  <parent>\n    <groupId>com.example.frontseat</groupId>\n    <artifactId>parent</artifactId>\n    <version>1.0.0</version>\n  </parent>\n  <artifactId>lib</artifactId>\n  <dependencies>\n    <dependency>\n      <groupId>org.junit.jupiter</groupId>\n      <artifactId>junit-jupiter</artifactId>\n      <scope>test</scope>\n    </dependency>\n  </dependencies>\n</project>\n";
@@ -45,18 +45,12 @@ fn repository() -> Files {
         )
 }
 
-/// A project with Surefire's executions taken out of it and its tasks.
+/// A project with Surefire's executions taken out of it.
 fn without_surefire(project: &mut serde_json::Value) {
     project["executions"]
         .as_array_mut()
         .unwrap()
         .retain(|e| e["plugin"] != "org.apache.maven.plugins:maven-surefire-plugin");
-    for task in project["tasks"].as_array_mut().unwrap() {
-        task["executions"]
-            .as_array_mut()
-            .unwrap()
-            .retain(|i| !i.as_str().unwrap().contains("maven-surefire-plugin"));
-    }
 }
 
 /// What an action runs, word by word.
@@ -116,7 +110,7 @@ fn a_reactors_root_fetches_and_evaluates_the_reactor_and_covers_its_modules() {
     // The POM above is no parent of the reactor's, and Maven reads none of
     // it; the nearest `.mvn` above is the one Maven reads.
     assert_eq!(root.workspace_files, [".mvn/maven.config"]);
-    let mojo_io = named(&root.actions, "fetch/mojo-io@0.6.0");
+    let mojo_io = named(&root.actions, "fetch/mojo-io@0.7.0");
     let shared = mojo_io.as_shared_fetch().unwrap();
     assert_eq!(
         (
@@ -125,8 +119,8 @@ fn a_reactors_root_fetches_and_evaluates_the_reactor_and_covers_its_modules() {
             shared.downloads[0].into.as_str()
         ),
         (
-            "https://github.com/frontseat-dev/frontseat-maven/releases/download/v0.6.0/mojo-io-0.6.0.tar.gz",
-            "908fc94cdbf4fa1a70cc82c877e6d55a14c15494b544c8389a477974a7ca818e",
+            "https://github.com/frontseat-dev/frontseat-maven/releases/download/v0.7.0/mojo-io-0.7.0.tar.gz",
+            "ce81a3f01915c0b0a30be47a6bbff956a13a8c7149dd6ed4e020fa70f46f69c9",
             "~/mojo-io/"
         )
     );
@@ -148,11 +142,13 @@ fn a_reactors_root_fetches_and_evaluates_the_reactor_and_covers_its_modules() {
             "-Dmaven.repo.local=.frontseat-maven/repository",
             "-Dmaven.ext.class.path=../.frontseat/home/mojo-io/mojo-io-maven-extension.jar:../.frontseat/home/mojo-io/mojo-io-spec.jar",
             "-Djava.io.tmpdir=../.frontseat/home",
-            "-Dmojoio.resolve=true",
-            "-Dmojoio.graph.output=.frontseat-maven/fetched.json",
+            "-Dmojoio.resolve=build",
+            "-Dmojoio.describe=.frontseat-maven/fetched.json",
             "-Declipse.p2.mirrors=false",
             "-DforceContextQualifier=qualifier",
-            "verify",
+            "-b",
+            "mojoio-describe",
+            "validate",
         ]
     );
     // Each project's POM, and what Tycho reads beside it as it loads.
@@ -165,7 +161,7 @@ fn a_reactors_root_fetches_and_evaluates_the_reactor_and_covers_its_modules() {
     }
     read.extend([
         Input::source(".mvn/**"),
-        Input::output("fetch/mojo-io@0.6.0"),
+        Input::output("fetch/mojo-io@0.7.0"),
     ]);
     assert_eq!(fetch.inputs, read);
     assert_eq!(
@@ -175,7 +171,7 @@ fn a_reactors_root_fetches_and_evaluates_the_reactor_and_covers_its_modules() {
     let evaluate = named(&root.actions, "evaluate");
     assert_eq!(
         evaluate.as_evaluation().unwrap().result,
-        Some(ResultSource::file(crate::actions::GRAPH))
+        Some(ResultSource::file(crate::actions::MODEL))
     );
     assert_eq!(
         arguments(evaluate),
@@ -192,10 +188,11 @@ fn a_reactors_root_fetches_and_evaluates_the_reactor_and_covers_its_modules() {
             "-Djava.io.tmpdir=/slot/build/action/root/.frontseat/home",
             "-Declipse.p2.mirrors=false",
             "-DforceContextQualifier=qualifier",
-            "-Dmojoio.resolve=true",
-            "-Dmojoio.graph.output=/slot/build/action/root/services/.frontseat-maven.graph.json,/slot/build/action/root/services/app/.frontseat-maven.graph.json,/slot/build/action/root/services/lib/.frontseat-maven.graph.json",
-            "-Dmojoio.graph.granularity=stage",
-            "verify",
+            "-Dmojoio.resolve=dependencies",
+            "-Dmojoio.describe=/slot/build/action/root/services/.frontseat-maven.model.json,/slot/build/action/root/services/app/.frontseat-maven.model.json,/slot/build/action/root/services/lib/.frontseat-maven.model.json",
+            "-b",
+            "mojoio-describe",
+            "validate",
         ]
     );
     assert_eq!(
@@ -203,7 +200,7 @@ fn a_reactors_root_fetches_and_evaluates_the_reactor_and_covers_its_modules() {
         [
             Input::whole_repository(),
             Input::output("fetch/maven"),
-            Input::output("fetch/mojo-io@0.6.0")
+            Input::output("fetch/mojo-io@0.7.0")
         ]
     );
     let covers = &evaluate.as_evaluation().unwrap().covers;
@@ -213,8 +210,8 @@ fn a_reactors_root_fetches_and_evaluates_the_reactor_and_covers_its_modules() {
             .map(|c| (c.root.as_str(), c.output.as_str()))
             .collect::<Vec<_>>(),
         [
-            ("services/app", "app/.frontseat-maven.graph.json"),
-            ("services/lib", "lib/.frontseat-maven.graph.json")
+            ("services/app", "app/.frontseat-maven.model.json"),
+            ("services/lib", "lib/.frontseat-maven.model.json")
         ]
     );
     let lib = &analysis.analyses[1].projects[0];
@@ -224,7 +221,7 @@ fn a_reactors_root_fetches_and_evaluates_the_reactor_and_covers_its_modules() {
             .iter()
             .map(|a| a.name.as_str())
             .collect::<Vec<_>>(),
-        ["fetch/mojo-io@0.6.0"]
+        ["fetch/mojo-io@0.7.0"]
     );
     assert!(lib.workspace_files.is_empty());
 }
@@ -468,7 +465,7 @@ fn a_module_an_aggregator_beside_it_lists_is_of_its_reactor() {
         .iter()
         .map(|a| a.name.as_str())
         .collect();
-    assert_eq!(lib, ["fetch/mojo-io@0.6.0"]);
+    assert_eq!(lib, ["fetch/mojo-io@0.7.0"]);
 }
 
 /// A module whose directory holds no pom.xml, whose POM Maven is made to
@@ -528,14 +525,15 @@ fn left(content: Vec<u8>) -> Evaluation {
     }
 }
 
-fn graph(change: impl FnOnce(&mut serde_json::Value)) -> Vec<u8> {
-    let mut graph: serde_json::Value = serde_json::from_slice(GRAPH).unwrap();
-    change(&mut graph);
-    serde_json::to_vec(&graph).unwrap()
+/// The model mojo-io wrote of the reactor, changed as `change` says.
+fn model(change: impl FnOnce(&mut serde_json::Value)) -> Vec<u8> {
+    let mut model: serde_json::Value = serde_json::from_slice(MODEL).unwrap();
+    change(&mut model);
+    serde_json::to_vec(&model).unwrap()
 }
 
-fn project<'a>(graph: &'a mut serde_json::Value, path: &str) -> &'a mut serde_json::Value {
-    graph["projects"]
+fn project<'a>(model: &'a mut serde_json::Value, path: &str) -> &'a mut serde_json::Value {
+    model["projects"]
         .as_array_mut()
         .unwrap()
         .iter_mut()
@@ -543,38 +541,68 @@ fn project<'a>(graph: &'a mut serde_json::Value, path: &str) -> &'a mut serde_js
         .unwrap()
 }
 
+/// Binds `plugin`'s `goal` in `project`, at `phase` (none where the model
+/// says none).
+fn bind(project: &mut serde_json::Value, plugin: &str, goal: &str, phase: Option<&str>) {
+    project["executions"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({"plugin": plugin, "version": "1", "goal": goal, "id": goal, "phase": phase}));
+}
+
+/// Says that `consumer` needs the project `id`, as `why`, at `needs`.
+fn needs(model: &mut serde_json::Value, consumer: &str, id: &str, why: &str, needs: Option<&str>) {
+    let upstream = project(model, consumer)["upstream"].as_array_mut().unwrap();
+    upstream.retain(|u| u["id"] != id);
+    upstream.push(serde_json::json!({"id": id, "as": why, "needs": needs}));
+}
+
+const LIB_ID: &str = "com.example.frontseat:lib";
+const SUREFIRE: &str = "-Dmojoio.omit=org.apache.maven.plugins:maven-surefire-plugin:test";
+
 fn planned(
     root: &str,
-    graph: Vec<u8>,
+    model: Vec<u8>,
 ) -> frontseat_plugin_test::Answer<frontseat_plugin::PlanResponse> {
-    planned_in(repository(), root, graph)
+    planned_in(repository(), root, model)
 }
 
 fn planned_in(
     files: Files,
     root: &str,
-    graph: Vec<u8>,
+    model: Vec<u8>,
 ) -> frontseat_plugin_test::Answer<frontseat_plugin::PlanResponse> {
     let plugin = TestPlugin::new(crate::served());
     let context = context(&plugin);
     let host = TestHost::new(files);
-    plugin.plan(&host, &context, root, &[left(graph)])
+    plugin.plan(&host, &context, root, &[left(model)])
 }
 
-/// A module is compiled and tested as mojo-io runs a task: Maven over it
-/// and the projects it needs, offline, running its own mojos alone,
-/// observed and given the whole repository, mojo-io and what the
-/// projects it needs left. It provides its coordinate, with what its
-/// compile left; it requires the reactor's fetch, at the line that lists
-/// it, every project Maven puts before it, at the line that names it, and
-/// what its dependencies resolve to, from outside, at its version.
+/// The coordinate a project's stage is handed by.
+fn stage(id: &str, stage: &str) -> Coordinate {
+    Coordinate {
+        ecosystem: "maven-task".into(),
+        name: format!("{id}:{stage}"),
+    }
+}
+
+/// A module is compiled as mojo-io runs one project: Maven over it and the
+/// projects it needs, offline, running its own executions alone up to its
+/// compile's phase, observed and given the whole repository, mojo-io and
+/// what the projects it needs left. What `mvn verify` runs after the
+/// compile is run by the build with the goals that run tests left out,
+/// and by its test with them, each from the phase after the compile. It
+/// provides its coordinate, with what its compile left; it requires the
+/// reactor's fetch, at the line that lists it, every project it needs, at
+/// the line that names it, and what its dependencies resolve to, from
+/// outside, at its version.
 #[test]
-fn a_module_is_compiled_and_tested_as_mojo_io_runs_a_task() {
-    let planned = planned("services/app", graph(|_| {})).answered();
+fn a_module_is_compiled_and_tested_as_mojo_io_runs_a_project() {
+    let planned = planned("services/app", model(|_| {})).answered();
     let compile = named(&planned.actions, "compile");
     assert!(compile.as_test().is_none());
     let extensions = format!("-Dmaven.ext.class.path={EXTENSIONS}");
-    let mut expected: Vec<&str> = vec![
+    let expected: Vec<&str> = vec![
         "mvn",
         "-B",
         "-ntp",
@@ -588,24 +616,19 @@ fn a_module_is_compiled_and_tested_as_mojo_io_runs_a_task() {
         "-Declipse.p2.mirrors=false",
         "-DforceContextQualifier=qualifier",
         "-pl",
-        "com.example.frontseat:app,com.example.frontseat:lib",
+        "com.example.frontseat:app,com.example.frontseat:parent,com.example.frontseat:lib",
         "-am",
         "-Dmojoio.only=com.example.frontseat:app",
+        "process-classes",
     ];
-    expected.extend([
-        "org.apache.maven.plugins:maven-resources-plugin:3.3.1:resources@default-resources",
-        "org.apache.maven.plugins:maven-compiler-plugin:3.13.0:compile@default-compile",
-    ]);
     assert_eq!(arguments(compile), expected);
+    // The parent binds nothing up to verify, and is handed by nothing.
     assert_eq!(
         compile.inputs,
         [
             Input::whole_repository(),
-            Input::output("fetch/mojo-io@0.6.0"),
-            Input::dependency(
-                crate::plan::coordinate("com.example.frontseat:lib"),
-                "{root}"
-            ),
+            Input::output("fetch/mojo-io@0.7.0"),
+            Input::dependency(crate::plan::coordinate(LIB_ID), "{root}"),
             Input::dependency(
                 crate::plan::reactor_coordinate("services/pom.xml"),
                 "{root}"
@@ -613,39 +636,38 @@ fn a_module_is_compiled_and_tested_as_mojo_io_runs_a_task() {
         ]
     );
     assert_eq!(compile.outputs, [Output::required("target/")]);
-    let test = named(&planned.actions, "test");
-    assert!(test.as_test().is_some());
-    // Its tests compiled and its package made, by a build, which runs no
-    // test; its test runs its test task and the tasks `mvn verify` runs
-    // after it, over its compile alone.
-    let package = arguments(named(&planned.actions, "compile/package"));
+    let verify = named(&planned.actions, "compile/verify");
+    assert!(verify.as_test().is_none());
+    let words = arguments(verify);
     assert_eq!(
-        package[package.len() - 3..],
+        words[words.len() - 5..],
         [
-            "org.apache.maven.plugins:maven-resources-plugin:3.3.1:testResources@default-testResources",
-            "org.apache.maven.plugins:maven-compiler-plugin:3.13.0:testCompile@default-testCompile",
-            "org.apache.maven.plugins:maven-jar-plugin:3.4.1:jar@default-jar",
+            "-Dmojoio.only=com.example.frontseat:app",
+            "-Dmojoio.from=generate-test-sources",
+            SUREFIRE,
+            "-Dmojoio.artifact.expect=/slot/build/action/root/services/app/target/app-1.0.0.jar",
+            "verify",
         ]
     );
-    let arguments_of_test = arguments(test);
+    assert!(verify.inputs.contains(&Input::output("compile")));
+    let test = named(&planned.actions, "test");
+    assert!(test.as_test().is_some());
+    let words = arguments(test);
     assert_eq!(
-        arguments_of_test[arguments_of_test.len() - 4..],
+        words[words.len() - 4..],
         [
-            "org.apache.maven.plugins:maven-resources-plugin:3.3.1:testResources@default-testResources",
-            "org.apache.maven.plugins:maven-compiler-plugin:3.13.0:testCompile@default-testCompile",
-            "org.apache.maven.plugins:maven-surefire-plugin:3.2.5:test@default-test",
-            "org.apache.maven.plugins:maven-jar-plugin:3.4.1:jar@default-jar",
+            "-Dmojoio.only=com.example.frontseat:app",
+            "-Dmojoio.from=generate-test-sources",
+            "-Dmojoio.testReport=/slot/build/action/root/services/app/.frontseat-maven-tests.json",
+            "verify",
         ]
     );
     assert!(test.inputs.contains(&Input::output("compile")));
-    assert!(!test.inputs.contains(&Input::output("compile/package")));
+    assert!(!test.inputs.contains(&Input::output("compile/verify")));
     assert_eq!(
         planned.replaced().unwrap().provides[..1],
         [Provision {
-            coordinate: Some(Coordinate {
-                ecosystem: "maven".into(),
-                name: "com.example.frontseat:app".into()
-            }),
+            coordinate: Some(crate::plan::coordinate("com.example.frontseat:app")),
             artifacts: vec![OutputRef {
                 action: "compile".into(),
                 output: "target/".into()
@@ -690,16 +712,16 @@ fn a_module_is_compiled_and_tested_as_mojo_io_runs_a_task() {
                 false
             ),
             at(
-                "maven:com.example.frontseat:lib",
+                "maven:com.example.frontseat:parent",
                 "services/app/pom.xml",
-                11,
+                4,
                 "",
                 false
             ),
             at(
-                "maven:com.example.frontseat:parent",
+                "maven:com.example.frontseat:lib",
                 "services/app/pom.xml",
-                4,
+                11,
                 "",
                 false
             ),
@@ -715,11 +737,11 @@ fn a_module_is_compiled_and_tested_as_mojo_io_runs_a_task() {
 }
 
 /// The reactor's root provides what its fetch left, beside its
-/// coordinate; a POM's project, which runs no compile, provides no
-/// classes and declares no action.
+/// coordinate; a POM's project, which binds nothing up to verify but its
+/// other lifecycles' goals, provides no classes and declares no action.
 #[test]
 fn the_reactors_root_provides_what_its_fetch_left() {
-    let planned = planned("services", graph(|_| {})).answered();
+    let planned = planned("services", model(|_| {})).answered();
     assert!(planned.actions.is_empty());
     assert_eq!(
         planned.replaced().unwrap().provides[1],
@@ -738,81 +760,117 @@ fn the_reactors_root_provides_what_its_fetch_left() {
     assert!(planned.replaced().unwrap().provides[0].artifacts.is_empty());
 }
 
-/// Every project Maven puts before a project is required, however far:
-/// the host follows no other project's requirements for it.
+/// What the clean and site lifecycles bind, what is bound to `none`, and
+/// what runs after `verify`, are in no build: a project of them alone
+/// plans nothing. The control: an execution the model gives no phase,
+/// which only its plugin's descriptor places, plans every stage.
 #[test]
-fn every_project_maven_puts_before_one_is_required() {
-    let graph = graph(|graph| {
-        let lib = project(graph, "lib");
-        lib["dependsOn"] =
-            serde_json::json!(["com.example.frontseat:parent", "com.example.frontseat:core"]);
-        let mut core = lib.clone();
-        core["id"] = "com.example.frontseat:core".into();
-        core["path"] = "core".into();
-        core["dependsOn"] = serde_json::json!([]);
-        graph["projects"].as_array_mut().unwrap().push(core);
-    });
-    let plugin = TestPlugin::new(crate::served());
-    let context = context(&plugin);
-    let host = TestHost::new(
-        repository()
-            .with(
-                "services/pom.xml",
-                PARENT.replace(
-                    "<module>app</module>",
-                    "<module>app</module><module>core</module>",
-                ),
-            )
-            .with("services/core/pom.xml", LIB),
-    );
-    let planned = plugin
-        .plan(&host, &context, "services/app", &[left(graph)])
-        .answered();
-    assert!(planned.replaced().unwrap().requires.iter().any(|r| r
-        .coordinate
-        .as_ref()
-        .unwrap()
-        .name
-        == "com.example.frontseat:core"));
-}
-
-/// Tests Maven is configured to skip are no test: none runs, and none
-/// is said to have passed, and what else Maven does then is done. The control: a test whose skip nobody can say
-/// before the build runs is declared, and Maven says when it runs.
-#[test]
-fn tests_maven_is_configured_to_skip_are_no_action() {
-    let skip = |value: serde_json::Value| {
-        graph(move |graph| {
-            for execution in project(graph, "app")["executions"].as_array_mut().unwrap() {
-                execution["skip"] = value.clone();
+fn executions_of_other_lifecycles_plan_nothing() {
+    let only = |phase: Option<&'static str>| {
+        model(move |model| {
+            let app = project(model, "app");
+            app["executions"] = serde_json::json!([]);
+            for other in [
+                "clean",
+                "site",
+                "site-deploy",
+                "install",
+                "deploy",
+                "none",
+                "before:clean",
+                "after:site",
+            ] {
+                bind(app, "org.example:other-plugin", other, Some(other));
+            }
+            if let Some(phase) = phase {
+                bind(app, "org.example:codegen-plugin", "generate", Some(phase));
             }
         })
     };
-    let skipped = planned("services/app", skip(true.into())).answered();
-    assert!(skipped.actions.iter().all(|a| a.name != "test"));
-    // What skips its tests compiles them: Maven compiles a test it skips
-    // (`skipTests`), unless told to compile none (`maven.test.skip`),
-    // which the compiler's own execution says.
-    let compiled = named(&skipped.actions, "compile/verify");
-    assert!(compiled.as_test().is_none());
-    assert!(arguments(compiled).contains(
-        &"org.apache.maven.plugins:maven-compiler-plugin:3.13.0:testCompile@default-testCompile"
-    ));
-    let unknown = planned("services/app", skip(serde_json::Value::Null)).answered();
-    named(&unknown.actions, "test");
+    let none = planned("services/app", only(None)).answered();
+    assert!(none.actions.is_empty(), "{:?}", none.actions);
+    let placed = planned(
+        "services/app",
+        model(|model| {
+            let app = project(model, "app");
+            app["executions"] = serde_json::json!([]);
+            bind(app, "org.example:codegen-plugin", "generate", None);
+        }),
+    )
+    .answered();
+    named(&placed.actions, "compile");
+    named(&placed.actions, "compile/verify");
+    let late = planned("services/app", only(Some("post-site"))).answered();
+    assert!(late.actions.is_empty());
+    // Maven 4's priority and hooks place an execution where its phase is.
+    let prioritized = planned("services/app", only(Some("package[100]"))).answered();
+    assert!(prioritized.actions.iter().all(|a| a.name != "compile"));
+    named(&prioritized.actions, "compile/verify");
+    let hooked = planned("services/app", only(Some("after:sources"))).answered();
+    named(&hooked.actions, "compile");
+    // Maven 4's compile leaves `ready` out: what is bound there runs after.
+    let ready = planned("services/app", only(Some("before:ready"))).answered();
+    assert!(ready.actions.iter().all(|a| a.name != "compile"));
+    named(&ready.actions, "compile/verify");
 }
 
-/// A project whose runner Maven is not configured to skip is tested,
-/// whether or not anything gives it a test class: the run says whether
-/// it ran one. An extension report with zero executed tests and complete
-/// evidence is idle. The control: a
-/// project of no runner runs what Maven does after its compile, and is
-/// no test.
+/// A POM project whose only execution the model gives no phase (a source
+/// jar or failsafe bound by its descriptor) is compiled, and its compile,
+/// which may leave nothing, leaves its build directory where it makes one.
 #[test]
-fn a_project_whose_runner_is_not_skipped_is_tested_and_its_run_says_whether_it_ran_one() {
+fn a_pom_projects_compile_may_leave_nothing() {
+    let parent = model(|model| {
+        let parent = project(model, "");
+        bind(
+            parent,
+            "org.apache.maven.plugins:maven-source-plugin",
+            "jar-no-fork",
+            None,
+        );
+    });
+    let planned = planned("services", parent).answered();
+    assert_eq!(
+        named(&planned.actions, "compile").outputs,
+        [Output::optional("target/")]
+    );
+}
+
+/// Every project a project needs is required, however far: the host
+/// follows no other project's requirements for it.
+#[test]
+fn every_project_a_project_needs_is_required() {
+    let model = model(|model| {
+        let mut core = project(model, "lib").clone();
+        core["id"] = "com.example.frontseat:core".into();
+        core["path"] = "core".into();
+        model["projects"].as_array_mut().unwrap().push(core);
+        needs(model, "app", "com.example.frontseat:core", "maven", None);
+    });
+    let planned = planned("services/app", model).answered();
+    let requires = &planned.replaced().unwrap().requires;
+    assert!(requires
+        .iter()
+        .any(|r| r.coordinate.as_ref().unwrap().name == "com.example.frontseat:core"));
+    // Needed for all it binds: handed what verifies it.
+    assert!(named(&planned.actions, "compile")
+        .inputs
+        .contains(&Input::dependency(
+            stage("com.example.frontseat:core", "verify"),
+            "{root}"
+        )));
+}
+
+/// A test Maven is configured to skip is no longer known before Maven
+/// runs (the model reads no plugin): a project with a runner bound is
+/// tested, and its run says it ran none, which the host keeps as no test
+/// found. What else Maven does after the compile is run by the build all
+/// the same, the runner left out. The control: a project of no runner
+/// has no test, and leaves nothing out.
+#[test]
+fn a_test_maven_is_configured_to_skip_is_a_test_whose_run_says_whether_it_ran_one() {
     let without =
         || repository().without("services/app/src/test/java/com/example/app/AppTest.java");
-    let none = planned_in(without(), "services/app", graph(|_| {})).answered();
+    let none = planned_in(without(), "services/app", model(|_| {})).answered();
     let test = named(&none.actions, "test");
     assert_eq!(
         test.as_test().unwrap().report.as_ref().unwrap().source,
@@ -821,41 +879,53 @@ fn a_project_whose_runner_is_not_skipped_is_tested_and_its_run_says_whether_it_r
     assert!(arguments(test).contains(
         &"-Dmojoio.testReport=/slot/build/action/root/services/app/.frontseat-maven-tests.json"
     ));
-    assert!(none.actions.iter().all(|a| a.name != "compile/verify"));
+    assert!(arguments(named(&none.actions, "compile/verify")).contains(&SUREFIRE));
 
-    let runnerless = graph(|graph| without_surefire(project(graph, "app")));
+    let runnerless = model(|model| without_surefire(project(model, "app")));
     let unrun = planned_in(without(), "services/app", runnerless).answered();
     assert!(unrun.actions.iter().all(|a| a.as_test().is_none()));
-    let verified = named(&unrun.actions, "compile/verify");
-    assert!(!arguments(verified).contains(&"-Dorg.slf4j.simpleLogger.showLogName=true"));
+    let verified = arguments(named(&unrun.actions, "compile/verify"));
+    assert!(!verified.iter().any(|w| w.starts_with("-Dmojoio.omit")));
+    assert_eq!(verified.last(), Some(&"verify"));
 }
 
-/// A project whose package another project's task needs, as a bundle of
-/// a Tycho reactor needs another's, runs its package task over what its
-/// compile left and hands what that left; the needing project names it
-/// among the projects it selects, as Tycho added it. The control: a
-/// project no task needs packaged hands what its compile left.
+/// A project another needs packaged, as a bundle of a Tycho reactor needs
+/// another's, packages over what its compile left, its tests compiled and
+/// none run, and hands that; what verifies it runs after, over its
+/// package. The needing project names it among the projects it selects.
+/// The control: a project no one needs packaged hands what its compile
+/// left, and has no package of its own.
 #[test]
 fn a_project_another_needs_packaged_hands_its_package() {
-    let tycho = graph(|graph| {
-        let app = project(graph, "app");
-        app["tasks"][0]["dependsOn"] = serde_json::json!(["com.example.frontseat:lib:package"]);
-        app["reactorReferences"] = serde_json::json!(["com.example.frontseat:lib"]);
-        app["packaging"] = "eclipse-plugin".into();
-        project(graph, "lib")["packaging"] = "eclipse-plugin".into();
+    let tycho = model(|model| {
+        needs(model, "app", LIB_ID, "dependency", Some("package"));
+        project(model, "app")["packaging"] = "eclipse-plugin".into();
+        project(model, "lib")["packaging"] = "eclipse-plugin".into();
     });
     let lib = planned("services/lib", tycho.clone()).answered();
     let package = named(&lib.actions, "compile/package");
-    assert!(arguments(package)
-        .ends_with(&["org.apache.maven.plugins:maven-jar-plugin:3.4.1:jar@default-jar"]));
+    let words = arguments(package);
+    assert_eq!(
+        words[words.len() - 4..],
+        [
+            "-Dmojoio.from=generate-test-sources",
+            SUREFIRE,
+            "-Dmojoio.artifact.expect=/slot/build/action/root/services/lib/target/lib-1.0.0.jar",
+            "package",
+        ]
+    );
     assert!(package.inputs.contains(&Input::output("compile")));
     assert_eq!(
         package.outputs,
         [
             Output::required("target/"),
-            Output::required("target/lib-1.0.0.jar")
+            Output::optional("target/lib-1.0.0.jar")
         ]
     );
+    let verify = named(&lib.actions, "compile/verify");
+    assert!(arguments(verify).contains(&"-Dmojoio.from=pre-integration-test"));
+    assert!(verify.inputs.contains(&Input::output("compile/package")));
+    assert!(!verify.inputs.contains(&Input::output("compile")));
     // What it is required by, as p2 knows it, hands its package too.
     assert_eq!(
         lib.replaced().unwrap().provides[1],
@@ -873,155 +943,194 @@ fn a_project_another_needs_packaged_hands_its_package() {
     );
     let app = planned("services/app", tycho).answered();
     let compile = named(&app.actions, "compile");
-    assert!(arguments(compile)
-        .windows(2)
-        .any(|w| w == ["-pl", "com.example.frontseat:app,com.example.frontseat:lib"]));
+    assert!(arguments(compile).windows(2).any(|w| w
+        == [
+            "-pl",
+            "com.example.frontseat:app,com.example.frontseat:parent,com.example.frontseat:lib"
+        ]));
+    assert!(compile
+        .inputs
+        .contains(&Input::dependency(stage(LIB_ID, "package"), "{root}")));
     assert!(app
         .replaced()
         .unwrap()
         .requires
         .iter()
         .any(|r| r.coordinate.as_ref().unwrap().name == "osgi.bundle/lib"));
-    let plain = planned("services/app", graph(|_| {})).answered();
+    // A dependency of test scope is packaged with nothing, so nothing
+    // needs lib packaged.
+    let tested_with = lib_of_test_scope();
+    let plain = planned("services/lib", tested_with).answered();
     assert_eq!(
         plain.replaced().unwrap().provides[0].artifacts[0].action,
         "compile"
     );
+    assert!(plain.actions.iter().all(|a| a.name != "compile/package"));
 }
 
-/// What a project's package task leaves for others is made after what its
-/// test task makes but its tests, as a test-jar packages its test
-/// classes: test classes compiled, no test run.
-#[test]
-fn a_package_another_needs_is_made_after_its_test_classes() {
-    let lib = planned("services/lib", graph(|_| {})).answered();
-    let package = named(&lib.actions, "compile/package");
-    let words = arguments(package);
-    assert_eq!(
-        words[words.len() - 3..],
-        [
-            "org.apache.maven.plugins:maven-resources-plugin:3.3.1:testResources@default-testResources",
-            "org.apache.maven.plugins:maven-compiler-plugin:3.13.0:testCompile@default-testCompile",
-            "org.apache.maven.plugins:maven-jar-plugin:3.4.1:jar@default-jar",
-        ]
-    );
-    assert!(!words.iter().any(|w| w.contains("surefire")));
-}
-
-/// What `mvn verify` runs after a module's tests (an integration test, a
-/// check) is run with them, in the test, where it runs tests, and not by
-/// the build's package; where it runs none, it is run all the same, and
-/// is no test. The control: a module with nothing bound after its package
-/// tests and packages.
-#[test]
-fn what_maven_verifies_after_the_tests_is_run_with_them() {
-    let enforce = "org.apache.maven.plugins:maven-enforcer-plugin:3.5.0:enforce@no-forbidden-file";
-    let verified = |skip: bool| {
-        graph(move |graph| {
-            let app = project(graph, "app");
-            let mut check = app["executions"][0].clone();
-            check["id"] = enforce.into();
-            check["plugin"] = "org.apache.maven.plugins:maven-enforcer-plugin".into();
-            check["goal"] = "enforce".into();
-            check["invocation"] = enforce.into();
-            check["skip"] = false.into();
-            app["executions"].as_array_mut().unwrap().push(check);
-            app["tasks"]
-                .as_array_mut()
-                .unwrap()
-                .push(serde_json::json!({"name": "verify", "executions": [enforce], "dependsOn": ["com.example.frontseat:app:package"]}));
-            if skip {
-                for execution in app["executions"].as_array_mut().unwrap() {
-                    if execution["goal"] == "test" {
-                        execution["skip"] = true.into();
-                    }
-                }
+/// The model with app's dependency on lib of test scope, which nothing
+/// packages with app.
+fn lib_of_test_scope() -> Vec<u8> {
+    model(|model| {
+        for upstream in project(model, "app")["upstream"].as_array_mut().unwrap() {
+            if upstream["id"] == LIB_ID {
+                upstream["scope"] = "test".into();
             }
-        })
-    };
-    let tested = planned("services/app", verified(false)).answered();
-    let test = named(&tested.actions, "test");
-    assert_eq!(arguments(test).last(), Some(&enforce));
-    let skipped = planned("services/app", verified(true)).answered();
-    assert!(skipped.actions.iter().all(|a| a.as_test().is_none()));
-    let checked = named(&skipped.actions, "compile/verify");
-    assert_eq!(arguments(checked).last(), Some(&enforce));
-    assert!(!arguments(named(&tested.actions, "compile/package")).contains(&enforce));
-    let plain = planned("services/app", graph(|_| {})).answered();
-    assert!(arguments(named(&plain.actions, "test"))
-        .last()
-        .unwrap()
-        .ends_with("jar@default-jar"));
+        }
+    })
+}
+
+/// What runs after a project's compile, which packages it, is handed each
+/// dependency of compile or runtime scope packaged, as Maven packages a
+/// war, a Spring Boot jar or an assembly with them; its compile, what the
+/// model says it needs. The control: a dependency of test scope is handed
+/// at its compile alone.
+#[test]
+fn what_packages_a_project_is_handed_its_dependencies_packaged() {
+    let app = planned("services/app", model(|_| {})).answered();
+    let lib = crate::plan::coordinate(LIB_ID);
+    assert!(named(&app.actions, "compile")
+        .inputs
+        .contains(&Input::dependency(lib.clone(), "{root}")));
+    for action in ["compile/verify", "test"] {
+        assert!(named(&app.actions, action)
+            .inputs
+            .contains(&Input::dependency(stage(LIB_ID, "package"), "{root}")));
+    }
+    let lib_planned = planned("services/lib", model(|_| {})).answered();
+    named(&lib_planned.actions, "compile/package");
+
+    let tested_with = lib_of_test_scope();
+    let app = planned("services/app", tested_with).answered();
+    assert!(named(&app.actions, "compile/verify")
+        .inputs
+        .contains(&Input::dependency(lib, "{root}")));
+}
+
+/// What `mvn verify` runs after a module's tests (a check bound to
+/// verify) is run by the build, with the goals that run tests left out,
+/// and by the test: whether a test is skipped is Maven's to know as it
+/// runs, so the build checks what it checks whatever it is. This is
+/// stricter than before the model, where a project that ran tests left
+/// its checks to its test.
+#[test]
+fn what_maven_verifies_after_the_tests_is_run_by_the_build_and_the_test() {
+    let checked = model(|model| {
+        bind(
+            project(model, "app"),
+            "org.apache.maven.plugins:maven-enforcer-plugin",
+            "enforce",
+            Some("verify"),
+        );
+    });
+    let planned = planned("services/app", checked).answered();
+    let build = arguments(named(&planned.actions, "compile/verify"));
+    assert_eq!(build.last(), Some(&"verify"));
+    assert!(build.contains(&SUREFIRE));
+    assert!(!build.iter().any(|w| w.contains("enforcer")));
+    assert_eq!(
+        arguments(named(&planned.actions, "test")).last(),
+        Some(&"verify")
+    );
 }
 
 /// An integration test's setup, its tests, its teardown and failsafe's
-/// verify run in the test, in the order Maven runs them, where no unit
-/// test runs; the build compiles and packages, and runs none of them.
+/// verify run in the test, in the order Maven runs them; the build runs
+/// what `mvn verify` runs with failsafe's tests left out, its setup and
+/// teardown among it, which the model cannot tell from any other goal.
 #[test]
 fn an_integration_test_runs_between_its_setup_and_its_teardown_in_the_test() {
-    let goals = [
-        ("org.eclipse.jetty:jetty-maven-plugin", "start"),
-        (
-            "org.apache.maven.plugins:maven-failsafe-plugin",
-            "integration-test",
-        ),
-        ("org.eclipse.jetty:jetty-maven-plugin", "stop"),
-        ("org.apache.maven.plugins:maven-failsafe-plugin", "verify"),
-    ];
-    let invocation = |(plugin, goal): (&str, &str)| format!("{plugin}:1:{goal}@{goal}");
-    let integrated = graph(move |graph| {
-        let app = project(graph, "app");
-        let template = app["executions"][0].clone();
+    let integrated = model(|model| {
+        let app = project(model, "app");
         without_surefire(app);
-        let mut names = Vec::new();
-        for (plugin, goal) in goals {
-            let mut execution = template.clone();
-            let name = invocation((plugin, goal));
-            execution["id"] = name.clone().into();
-            execution["plugin"] = plugin.into();
-            execution["goal"] = goal.into();
-            execution["invocation"] = name.clone().into();
-            execution["skip"] = false.into();
-            app["executions"].as_array_mut().unwrap().push(execution);
-            names.push(name);
+        for (plugin, goal, phase) in [
+            (
+                "org.eclipse.jetty:jetty-maven-plugin",
+                "start",
+                "pre-integration-test",
+            ),
+            (
+                "org.apache.maven.plugins:maven-failsafe-plugin",
+                "integration-test",
+                "integration-test",
+            ),
+            (
+                "org.eclipse.jetty:jetty-maven-plugin",
+                "stop",
+                "post-integration-test",
+            ),
+            (
+                "org.apache.maven.plugins:maven-failsafe-plugin",
+                "verify",
+                "verify",
+            ),
+        ] {
+            bind(app, plugin, goal, Some(phase));
         }
-        app["tasks"].as_array_mut().unwrap().push(serde_json::json!(
-            {"name": "verify", "executions": names, "dependsOn": ["com.example.frontseat:app:package"]}
-        ));
     });
     let planned = planned("services/app", integrated).answered();
-    let expected: Vec<String> = goals.into_iter().map(invocation).collect();
     let test = arguments(named(&planned.actions, "test"));
-    assert_eq!(test[test.len() - 4..], expected);
-    let package = arguments(named(&planned.actions, "compile/package"));
-    assert!(package.last().unwrap().ends_with("jar@default-jar"));
-    assert!(!expected.iter().any(|goal| package.contains(&goal.as_str())));
+    assert_eq!(test.last(), Some(&"verify"));
+    assert!(!test.iter().any(|w| w.starts_with("-Dmojoio.omit")));
+    let build = arguments(named(&planned.actions, "compile/verify"));
+    assert!(build.contains(
+        &"-Dmojoio.omit=org.apache.maven.plugins:maven-failsafe-plugin:integration-test"
+    ));
 }
 
-/// A graph grouped otherwise than by stage is refused, as .mvn/maven.config
-/// could ask; so is one that names a project by no id or a mojo by no
-/// invocation, which mojo-io never writes, and which would reach Maven's
-/// command line. The control: the graph as mojo-io writes it.
+/// A bundle Tycho tests is tested in one Maven over the whole lifecycle up
+/// to `verify`, from nothing its compile left: Tycho resolves the OSGi
+/// test class path from the bundle model its compiler builds in the
+/// session that runs them. It is what verifies the bundle, and no build
+/// runs what `mvn verify` runs there. The control: a module Surefire
+/// tests has what the build verifies.
 #[test]
-fn a_graph_grouped_otherwise_or_naming_what_is_no_id_or_invocation_is_refused() {
-    let phase = graph(|graph| graph["granularity"] = "phase".into());
-    planned("services/app", phase).refused("unreadable-evaluation");
-    let option = graph(|graph| {
-        project(graph, "app")["executions"][0]["invocation"] =
-            "-Dmaven.repo.local=/elsewhere".into();
+fn a_bundle_tycho_tests_is_tested_in_one_maven_over_its_whole_lifecycle() {
+    let tested = model(|model| {
+        let app = project(model, "app");
+        without_surefire(app);
+        bind(
+            app,
+            "org.eclipse.tycho:tycho-surefire-plugin",
+            "plugin-test",
+            Some("integration-test"),
+        );
     });
-    let refused = planned("services/app", option).refused("unreadable-evaluation");
-    // A refusal never repeats what it refused.
-    assert!(
-        !refused.message.contains("/elsewhere"),
-        "{}",
-        refused.message
-    );
-    let id = graph(|graph| project(graph, "app")["id"] = "-o:secret".into());
+    let planned = planned("services/app", tested).answered();
+    assert!(planned.actions.iter().all(|a| a.name != "compile/verify"));
+    let test = named(&planned.actions, "test");
+    let words = arguments(test);
+    assert_eq!(words.last(), Some(&"verify"));
+    assert!(!words
+        .iter()
+        .any(|w| w.starts_with("-Dmojoio.from") || w.starts_with("-Dmojoio.omit")));
+    assert!(!test.inputs.contains(&Input::output("compile")));
+    assert!(test.outputs.contains(&Output::required("target/")));
+    let verified = planned
+        .replaced()
+        .unwrap()
+        .provides
+        .iter()
+        .find(|p| p.coordinate == Some(stage("com.example.frontseat:app", "verify")))
+        .unwrap();
+    assert_eq!(verified.artifacts[0].action, "test");
+    named(&planned.actions, "compile");
+    let plain = planned_in(repository(), "services/app", model(|_| {})).answered();
+    named(&plain.actions, "compile/verify");
+}
+
+/// A model that names a project by no id, an upstream it does not
+/// describe or that is no id, a resolved artifact by no coordinate, or is
+/// of another format, is refused, without repeating what it refused:
+/// what reaches Maven's command line is what mojo-io writes. The control:
+/// the model as mojo-io wrote it.
+#[test]
+fn a_model_naming_what_is_no_project_it_describes_is_refused() {
+    let id = model(|model| project(model, "app")["id"] = "-o:secret".into());
     let refused = planned("services/app", id).refused("unreadable-evaluation");
     assert!(!refused.message.contains("secret"), "{}", refused.message);
-    let coordinate = graph(|graph| {
-        let resolved = project(graph, "app")["resolved"].as_array_mut().unwrap();
+    let coordinate = model(|model| {
+        let resolved = project(model, "app")["resolved"].as_array_mut().unwrap();
         let dependency = resolved
             .iter_mut()
             .find(|r| r["for"] == "dependency")
@@ -1030,27 +1139,31 @@ fn a_graph_grouped_otherwise_or_naming_what_is_no_id_or_invocation_is_refused() 
     });
     let refused = planned("services/app", coordinate).refused("unreadable-evaluation");
     assert!(!refused.message.contains("secret"), "{}", refused.message);
-    let format = graph(|graph| graph["format"] = "secret".into());
+    let format = model(|model| model["format"] = "secret".into());
     let refused = planned("services/app", format).refused("unreadable-evaluation");
     assert!(!refused.message.contains("secret"), "{}", refused.message);
-    let reference = graph(|graph| {
-        project(graph, "app")["reactorReferences"] = serde_json::json!(["lib,-X"]);
+    let option = model(|model| needs(model, "app", "lib,-X", "dependency", None));
+    planned("services/app", option).refused("unreadable-evaluation");
+    let ghost = model(|model| {
+        needs(
+            model,
+            "app",
+            "com.example.frontseat:ghost",
+            "dependency",
+            None,
+        );
     });
-    planned("services/app", reference).refused("unreadable-evaluation");
-    let unknown = graph(|graph| {
-        project(graph, "app")["tasks"][0]["executions"] = serde_json::json!(["-Dskip"]);
-    });
-    planned("services/app", unknown).refused("unreadable-evaluation");
-    planned("services/app", graph(|_| {})).answered();
+    planned("services/app", ghost).refused("unreadable-evaluation");
+    planned("services/app", model(|_| {})).answered();
 }
 
 /// A bundle is required at the line of its manifest that names it, word
 /// for word: a bundle whose name holds another's is not it.
 #[test]
 fn a_bundle_is_required_where_its_manifest_names_it_word_for_word() {
-    let tycho = graph(|graph| {
-        project(graph, "app")["packaging"] = "eclipse-plugin".into();
-        project(graph, "lib")["packaging"] = "eclipse-plugin".into();
+    let tycho = model(|model| {
+        project(model, "app")["packaging"] = "eclipse-plugin".into();
+        project(model, "lib")["packaging"] = "eclipse-plugin".into();
     });
     let plugin = TestPlugin::new(crate::served());
     let host = TestHost::new(repository().with(
@@ -1090,19 +1203,142 @@ fn eclipses_junit_container_is_refused() {
     assert_eq!(refused.path, "services/app/.classpath");
 }
 
+/// A plugin the reactor builds that another of its projects loads as a
+/// build extension, by `<extensions>true</extensions>` or `<extension>`,
+/// is refused by name at the line of the POM that loads it: Maven loads
+/// an extension as it reads the reactor, before the extension is built.
+/// So is a core extension `.mvn/extensions.xml` names. The control: the
+/// same plugin loaded as an ordinary plugin is served.
+#[test]
+fn an_extension_the_reactor_builds_is_refused_by_name() {
+    let plugin = TestPlugin::new(crate::served());
+    let context = context(&plugin);
+    let uses = |extensions: &str| {
+        APP.replace(
+            "</project>",
+            &format!("  <build>\n    <plugins>\n      <plugin>\n        <groupId>com.example.frontseat</groupId>\n        <artifactId>lib</artifactId>{extensions}\n      </plugin>\n    </plugins>\n  </build>\n</project>"),
+        )
+    };
+    let refused_at = |pom: String| {
+        let host = TestHost::new(repository().with("services/app/pom.xml", pom));
+        let refused = plugin
+            .analyze(&host, &context, &["services"])
+            .refused("extension-built-in-reactor-not-served");
+        (refused.path, refused.line)
+    };
+    let at = ("services/app/pom.xml".to_string(), 22);
+    assert_eq!(
+        refused_at(uses("\n        <extensions>true</extensions>")),
+        at
+    );
+    let listed = APP.replace(
+        "</project>",
+        "  <build>\n    <extensions>\n      <extension>\n        <groupId>com.example.frontseat</groupId>\n        <artifactId>lib</artifactId>\n      </extension>\n    </extensions>\n  </build>\n</project>",
+    );
+    assert_eq!(refused_at(listed), at);
+    let host = TestHost::new(repository().with(
+        "services/.mvn/extensions.xml",
+        "<extensions>\n  <extension>\n    <groupId>com.example.frontseat</groupId>\n    <artifactId>lib</artifactId>\n    <version>1.0.0</version>\n  </extension>\n</extensions>\n",
+    ));
+    let refused = plugin
+        .analyze(&host, &context, &["services"])
+        .refused("core-extension-built-in-reactor-not-served");
+    assert_eq!(
+        (refused.path.as_str(), refused.line),
+        ("services/.mvn/extensions.xml", 2)
+    );
+    let host = TestHost::new(repository().with("services/app/pom.xml", uses("")));
+    plugin.analyze(&host, &context, &["services"]).answered();
+    // Another version of it, from outside, and one a profile names, which
+    // Maven reads only where it is active, are no refusal: Maven says what
+    // it cannot load.
+    let elsewhere = uses("\n        <version>9.9</version>\n        <extensions>true</extensions>");
+    let host = TestHost::new(repository().with("services/app/pom.xml", elsewhere));
+    plugin.analyze(&host, &context, &["services"]).answered();
+    let profiled = APP.replace(
+        "</project>",
+        "  <profiles>\n    <profile>\n      <id>x</id>\n      <build>\n        <extensions>\n          <extension>\n            <groupId>com.example.frontseat</groupId>\n            <artifactId>lib</artifactId>\n          </extension>\n        </extensions>\n      </build>\n    </profile>\n  </profiles>\n</project>",
+    );
+    let host = TestHost::new(repository().with("services/app/pom.xml", profiled.clone()));
+    plugin.analyze(&host, &context, &["services"]).answered();
+    // A profile active by default is read whatever Maven is told: refused.
+    let by_default = profiled.replace(
+        "<id>x</id>",
+        "<id>x</id>\n      <activation>\n        <activeByDefault>true</activeByDefault>\n      </activation>",
+    );
+    let host = TestHost::new(repository().with("services/app/pom.xml", by_default));
+    plugin
+        .analyze(&host, &context, &["services"])
+        .refused("extension-built-in-reactor-not-served");
+    // So is a plugin the parent's plugin management marks an extension,
+    // used by a project that inherits it.
+    let managed = PARENT.replace(
+        "</project>",
+        "  <build>\n    <pluginManagement>\n      <plugins>\n        <plugin>\n          <groupId>com.example.frontseat</groupId>\n          <artifactId>lib</artifactId>\n          <extensions>true</extensions>\n        </plugin>\n      </plugins>\n    </pluginManagement>\n  </build>\n</project>",
+    );
+    let host = TestHost::new(
+        repository()
+            .with("services/pom.xml", managed)
+            .with("services/app/pom.xml", uses("")),
+    );
+    let refused = plugin
+        .analyze(&host, &context, &["services"])
+        .refused("extension-built-in-reactor-not-served");
+    assert_eq!(refused.path, "services/app/pom.xml");
+}
+
+/// A plugin the reactor builds and one of its projects uses as an
+/// ordinary plugin is handed to that project's Maven by the path its
+/// package leaves it at (`mojoio.artifacts`), since Maven resolves a
+/// plugin before the project that is it is packaged; every action of the
+/// project waits on that package. The control: a project that uses no
+/// plugin of the reactor is handed nothing.
+#[test]
+fn a_plugin_the_reactor_builds_is_handed_to_the_project_that_uses_it() {
+    let codegen = "com.example.frontseat:codegen-maven-plugin";
+    let uses = model(|model| {
+        let mut plugin = project(model, "lib").clone();
+        plugin["id"] = codegen.into();
+        plugin["path"] = "codegen".into();
+        plugin["packaging"] = "maven-plugin".into();
+        plugin["buildDirectory"] = "codegen/target".into();
+        plugin["artifact"] = serde_json::json!({"path": "codegen/target/codegen-maven-plugin-1.0.0.jar", "extension": "jar"});
+        model["projects"].as_array_mut().unwrap().push(plugin);
+        needs(model, "app", codegen, "plugin", Some("package"));
+    });
+    let planned = planned("services/app", uses).answered();
+    let handed = "-Dmojoio.artifacts=com.example.frontseat:codegen-maven-plugin:1.0.0:jar=/slot/build/action/root/services/codegen/target/codegen-maven-plugin-1.0.0.jar";
+    for action in &planned.actions {
+        assert!(arguments(action).contains(&handed), "{}", action.name);
+        assert!(
+            action
+                .inputs
+                .contains(&Input::dependency(stage(codegen, "package"), "{root}")),
+            "{}",
+            action.name
+        );
+    }
+    let plain = planned_in(repository(), "services/app", model(|_| {})).answered();
+    for action in &plain.actions {
+        assert!(!arguments(action)
+            .iter()
+            .any(|w| w.starts_with("-Dmojoio.artifacts")));
+    }
+}
+
 /// A project of the reactor that no module names as it is written, as one
 /// named through a property, is refused by name where the reactor is
 /// planned; the control is the reactor as its modules name it.
 #[test]
 fn a_module_named_through_a_property_is_refused() {
-    let unnamed = graph(|graph| {
-        let mut extra = project(graph, "lib").clone();
+    let unnamed = model(|model| {
+        let mut extra = project(model, "lib").clone();
         extra["path"] = "extra".into();
         extra["id"] = "com.example.frontseat:extra".into();
-        graph["projects"].as_array_mut().unwrap().push(extra);
+        model["projects"].as_array_mut().unwrap().push(extra);
     });
     planned("services", unnamed).refused("module-named-through-a-property-not-served");
-    planned("services", graph(|_| {})).answered();
+    planned("services", model(|_| {})).answered();
 }
 
 /// A module a POM's own `<modules>` names through a property, which Maven
@@ -1129,36 +1365,40 @@ fn a_module_a_pom_names_through_a_property_is_refused_before_the_fetch() {
 /// A project whose build directory is not beneath it is refused by name.
 #[test]
 fn a_build_directory_outside_the_project_is_refused() {
-    let outside = graph(|graph| {
-        project(graph, "app")["buildDirectory"] = "{workspaceRoot}/build/app".into();
-    });
-    planned("services/app", outside).refused("output-outside-the-project-not-served");
+    for outside in ["elsewhere/target", "app", "app/../target"] {
+        let model = model(|model| project(model, "app")["buildDirectory"] = outside.into());
+        planned("services/app", model).refused("output-outside-the-project-not-served");
+    }
     // The control: the build directory beneath the project is planned.
-    planned("services/app", graph(|_| {})).answered();
+    planned("services/app", model(|_| {})).answered();
 }
 
 /// A module of a profile Maven did not activate is not in the reactor's
-/// graph, and is planned with nothing to do.
+/// model, and is planned with nothing to do.
 #[test]
 fn a_module_maven_did_not_put_in_its_reactor_is_planned_with_nothing() {
-    let without = graph(|graph| {
-        graph["projects"]
+    let without = model(|model| {
+        model["projects"]
             .as_array_mut()
             .unwrap()
             .retain(|p| p["path"] != "app");
+        needs(model, "lib", "com.example.frontseat:parent", "parent", None);
     });
     let planned = planned("services/app", without).answered();
     assert!(planned.actions.is_empty() && planned.kept().is_some());
 }
 
-/// What is not mojo-io's graph is refused by name.
+/// What is not mojo-io's model is refused by name, mojo-io's task graph of
+/// before among it.
 #[test]
-fn what_is_not_mojo_ios_graph_is_refused() {
+fn what_is_not_mojo_ios_model_is_refused() {
     planned("services/app", b"{}".to_vec()).refused("unreadable-evaluation");
-    let other = graph(|graph| graph["version"] = 2.into());
+    let other = model(|model| model["version"] = 2.into());
     planned("services/app", other).refused("unreadable-evaluation");
-    // The control: mojo-io's graph is read.
-    planned("services/app", graph(|_| {})).answered();
+    let graph = model(|model| model["format"] = "mojo-io-task-graph".into());
+    planned("services/app", graph).refused("unreadable-evaluation");
+    // The control: mojo-io's model is read.
+    planned("services/app", model(|_| {})).answered();
 }
 
 /// What a project is handed needs no file of the plugin's: Maven finds
@@ -1257,86 +1497,86 @@ fn tycho_fetches_nested_and_shared_target_definitions() {
         .contains(&Input::source("platform/config/main.target")));
 }
 
+/// A project that binds nothing before its package, needed packaged, is
+/// packaged by what verifies it, over nothing a compile left, which hands
+/// its package and its main artifact. The control: a project that
+/// compiles leaves its build directory from what verifies it.
 #[test]
-fn the_final_jar_is_kept_and_a_package_only_project_hands_its_artifact_to_consumers() {
-    let app = planned("services/app", graph(|_| {})).answered();
-    assert!(named(&app.actions, "compile/package")
+fn a_package_only_project_hands_its_artifact_from_what_verifies_it() {
+    let app = planned("services/app", model(|_| {})).answered();
+    assert!(named(&app.actions, "compile/verify")
         .outputs
         .contains(&Output::required("target/")));
 
     let lib = planned(
         "services/lib",
-        graph(|graph| {
-            project(graph, "lib")["tasks"]
+        model(|model| {
+            let lib = project(model, "lib");
+            lib["executions"]
                 .as_array_mut()
                 .unwrap()
-                .retain(|t| t["name"] == "package");
-            project(graph, "app")["tasks"][0]["dependsOn"] =
-                serde_json::json!(["com.example.frontseat:lib:package"]);
+                .retain(|e| e["phase"] == "package");
+            needs(model, "app", LIB_ID, "dependency", Some("package"));
         }),
     )
     .answered();
+    assert!(lib.actions.iter().all(|a| a.name != "compile"));
     let packaged = &lib.replaced().unwrap().provides[0].artifacts;
     assert_eq!(packaged.len(), 1);
     let action = named(&lib.actions, &packaged[0].action);
+    assert_eq!(action.name, "compile/verify");
     assert_eq!(
         action.outputs,
         [
             Output::required("target/"),
-            Output::required("target/lib-1.0.0.jar")
+            Output::optional("target/lib-1.0.0.jar")
         ]
     );
     assert!(!action.inputs.contains(&Input::output("compile")));
+    assert!(!arguments(action)
+        .iter()
+        .any(|w| w.starts_with("-Dmojoio.from")));
 }
 
+/// A project another needs verified (the Shade plugin's jar, which
+/// replaces the main artifact at verify) hands what the build's
+/// verification left, which runs no test: verified needs no test run.
 #[test]
 fn a_consumer_of_a_verify_stage_receives_what_verification_left() {
-    let native = graph(|graph| {
-        let producer = project(graph, "lib");
-        let mut verify = producer["tasks"]
-            .as_array()
-            .unwrap()
-            .last()
-            .unwrap()
-            .clone();
-        verify["name"] = "verify".into();
-        producer["tasks"].as_array_mut().unwrap().push(verify);
-        project(graph, "app")["tasks"][0]["dependsOn"] =
-            serde_json::json!(["com.example.frontseat:lib:verify"]);
-    });
+    let native = model(|model| needs(model, "app", LIB_ID, "dependency", Some("verify")));
     let producer = planned("services/lib", native).answered();
     let verified = producer
         .replaced()
         .unwrap()
         .provides
         .iter()
-        .find(|p| p.coordinate.as_ref().unwrap().name.ends_with(":lib:verify"))
+        .find(|p| p.coordinate == Some(stage(LIB_ID, "verify")))
         .unwrap();
     let output = &verified.artifacts[0];
-    assert_eq!(output.action, "test");
+    assert_eq!(output.action, "compile/verify");
     assert_eq!(output.output, "target/");
     assert!(named(&producer.actions, &output.action)
         .outputs
         .contains(&Output::required("target/")));
 }
 
+/// Each project is handed what it needs of another, and no more: one that
+/// needs its compile is handed its compile, while another needs it
+/// verified.
 #[test]
 fn a_compile_consumer_does_not_schedule_verification_another_consumer_needs() {
-    let native = graph(|graph| {
-        let mut other = project(graph, "app").clone();
+    let native = model(|model| {
+        let mut other = project(model, "app").clone();
         other["id"] = "com.example.frontseat:other".into();
         other["path"] = "other".into();
-        other["tasks"][0]["dependsOn"] = serde_json::json!(["com.example.frontseat:lib:verify"]);
-        graph["projects"].as_array_mut().unwrap().push(other);
-        let lib = project(graph, "lib");
-        let mut verify = lib["tasks"][2].clone();
-        verify["name"] = "verify".into();
-        lib["tasks"].as_array_mut().unwrap().push(verify);
+        other["buildDirectory"] = "other/target".into();
+        model["projects"].as_array_mut().unwrap().push(other);
+        needs(model, "other", LIB_ID, "dependency", Some("verify"));
     });
     let lib = planned("services/lib", native.clone()).answered();
     let app = planned("services/app", native.clone()).answered();
     let other = planned("services/other", native).answered();
-    for (plan, expected) in [(&app, "compile"), (&other, "test")] {
+    for (plan, expected) in [(&app, "compile"), (&other, "compile/verify")] {
         let compile = named(&plan.actions, "compile");
         let selected: Vec<_> = lib
             .replaced()
@@ -1354,43 +1594,36 @@ fn a_compile_consumer_does_not_schedule_verification_another_consumer_needs() {
     }
 }
 
+/// A reactor parent that binds goals up to verify is handed to its
+/// children for all it binds, as its upstream entry says (`as: parent`,
+/// needing everything), though no dependency names it: Maven replays its
+/// state. The control: a parent that binds nothing up to verify is handed
+/// by nothing.
 #[test]
-fn an_action_replays_what_its_reactor_parent_produced_without_a_task_edge() {
-    let native = graph(|g| {
-        project(g, "app")["reactorReferences"] =
-            serde_json::json!(["com.example.frontseat:lib", "com.example.frontseat:parent"]);
+fn an_action_replays_what_its_reactor_parent_produced() {
+    let native = model(|g| {
         let lib = project(g, "lib").clone();
-        let parent = project(g, "");
-        parent["executions"] = lib["executions"].clone();
-        parent["tasks"] = serde_json::json!([lib["tasks"][0]]);
+        project(g, "")["executions"] = lib["executions"].clone();
     });
-    let mut dependency: serde_json::Value = serde_json::from_slice(&native).unwrap();
-    project(&mut dependency, "lib")["dependencies"] =
-        serde_json::json!([{"id":"com.example.frontseat:parent"}]);
-    let as_dependency =
-        planned("services/app", serde_json::to_vec(&dependency).unwrap()).answered();
     let app = planned("services/app", native).answered();
-    let state = Input::dependency(
-        crate::plan::coordinate("com.example.frontseat:parent"),
-        "{root}",
-    );
+    let state = Input::dependency(stage("com.example.frontseat:parent", "verify"), "{root}");
     assert!(named(&app.actions, "compile").inputs.contains(&state));
-    assert!(!named(&as_dependency.actions, "compile")
+    let model_only = planned("services/app", model(|_| {})).answered();
+    assert!(named(&model_only.actions, "compile")
         .inputs
-        .contains(&state));
-    let model_only = planned("services/app", graph(|_| {})).answered();
-    assert!(!named(&model_only.actions, "compile")
-        .inputs
-        .contains(&state));
+        .iter()
+        .all(|i| !format!("{i:?}").contains("frontseat:parent")));
 }
 
-/// The file a project's packaging leaves as its main artifact, where
-/// mojo-io says the execution that writes it does, is provided by its
-/// path, a required output of the first action whose Maven runs that
-/// execution: the build's package, which runs no test. The controls: a project whose artifact is its POM, and one whose
-/// artifact mojo-io cannot say, is a directory, or is no path the host
-/// takes as an output, provide no file, and the project is planned all
-/// the same.
+/// The file a project's packaging leaves as its main artifact, as mojo-io
+/// predicts it from the model, is provided by its path, an output the
+/// action that first packages the project may leave (a prediction: where
+/// Maven makes it elsewhere, mojo-io says so, told where it was expected,
+/// and only a reader of the path fails): what the build verifies, or its
+/// package where another needs it packaged. The controls: a project of
+/// no main artifact, and one whose artifact is outside it or is no path
+/// the host takes as an output, provide no file, and are planned all the
+/// same.
 #[test]
 fn a_projects_main_artifact_is_provided_from_the_action_that_packages_it() {
     let jar = |plan: &frontseat_plugin::PlanResponse, path: &str| {
@@ -1401,34 +1634,35 @@ fn a_projects_main_artifact_is_provided_from_the_action_that_packages_it() {
             .find(|p| p.coordinate == Some(Coordinate::file(path)))
             .cloned()
     };
-    let app = planned("services/app", graph(|_| {})).answered();
+    let app = planned("services/app", model(|_| {})).answered();
     assert_eq!(
         jar(&app, "services/app/target/app-1.0.0.jar"),
         Some(Provision {
             coordinate: Some(Coordinate::file("services/app/target/app-1.0.0.jar")),
             artifacts: vec![OutputRef {
-                action: "compile/package".into(),
+                action: "compile/verify".into(),
                 output: "target/app-1.0.0.jar".into()
             }],
             ..Default::default()
         })
     );
-    // An action that passed leaves it, or whatever reads it would be
-    // handed nothing.
-    assert!(named(&app.actions, "compile/package")
+    let verify = named(&app.actions, "compile/verify");
+    assert!(verify
         .outputs
-        .contains(&Output::required("target/app-1.0.0.jar")));
-    assert!(!named(&app.actions, "test")
-        .outputs
+        .contains(&Output::optional("target/app-1.0.0.jar")));
+    assert!(arguments(verify).contains(
+        &"-Dmojoio.artifact.expect=/slot/build/action/root/services/app/target/app-1.0.0.jar"
+    ));
+    let test = named(&app.actions, "test");
+    assert!(!test.outputs.iter().any(|o| o.path.ends_with(".jar")));
+    assert!(!arguments(test)
         .iter()
-        .any(|o| o.path.ends_with(".jar")));
+        .any(|w| w.starts_with("-Dmojoio.artifact.expect")));
 
-    // Where mojo-io says the execution writes it, moved,
-    // from the package another task needs.
-    let needed = graph(|graph| {
-        project(graph, "app")["tasks"][0]["dependsOn"] =
-            serde_json::json!(["com.example.frontseat:lib:package"]);
-        project(graph, "lib")["mainArtifact"]["path"] = "{projectRoot}/dist/lib-1.0.0.jar".into();
+    // Where its package writes it elsewhere, from the package another needs.
+    let needed = model(|model| {
+        needs(model, "app", LIB_ID, "dependency", Some("package"));
+        project(model, "lib")["artifact"]["path"] = "lib/dist/lib-1.0.0.jar".into();
     });
     let lib = planned("services/lib", needed).answered();
     assert_eq!(
@@ -1442,33 +1676,32 @@ fn a_projects_main_artifact_is_provided_from_the_action_that_packages_it() {
     );
     assert!(named(&lib.actions, "compile/package")
         .outputs
-        .contains(&Output::required("dist/lib-1.0.0.jar")));
-    assert!(!named(&lib.actions, "test")
+        .contains(&Output::optional("dist/lib-1.0.0.jar")));
+    assert!(!named(&lib.actions, "compile/verify")
         .outputs
         .iter()
         .any(|o| o.path.ends_with(".jar")));
 
     // The controls.
     assert_eq!(
-        provided_files(&planned("services", graph(|_| {})).answered()),
+        provided_files(&planned("services", model(|_| {})).answered()),
         0
     );
     for main in [
-        serde_json::json!({"execution": "org.apache.maven.plugins:maven-war-plugin:3.4.0:war@default-war", "path": null, "kind": null, "reason": "no plugin-io declaration"}),
-        serde_json::json!({"execution": "org.apache.maven.plugins:maven-jar-plugin:3.4.1:jar@default-jar", "path": "{projectRoot}/target/exploded", "kind": "directory", "reason": null}),
-        serde_json::json!({"execution": "org.apache.maven.plugins:maven-jar-plugin:3.4.1:jar@default-jar", "path": "{projectRoot}/target/a\\b.jar", "kind": "file", "reason": null}),
-        serde_json::json!({"execution": "org.apache.maven.plugins:maven-jar-plugin:3.4.1:jar@default-jar", "path": "{projectRoot}/target/./app.jar", "kind": "file", "reason": null}),
-        serde_json::json!({"execution": "org.apache.maven.plugins:maven-jar-plugin:3.4.1:jar@default-jar", "path": "{workspaceRoot}/dist/app.jar", "kind": "file", "reason": null}),
-        serde_json::json!({"execution": "org.apache.maven.plugins:maven-jar-plugin:3.4.1:jar@default-jar", "path": "{projectRoot}/.frontseat/app.jar", "kind": "file", "reason": null}),
         serde_json::json!(null),
+        serde_json::json!({"path": "app/target/a\\b.jar", "extension": "jar"}),
+        serde_json::json!({"path": "app/target/./app.jar", "extension": "jar"}),
+        serde_json::json!({"path": "dist/app.jar", "extension": "jar"}),
+        serde_json::json!({"path": "app/.frontseat/app.jar", "extension": "jar"}),
     ] {
-        let unsaid = graph(|graph| project(graph, "app")["mainArtifact"] = main.clone());
+        let unsaid = model(|model| project(model, "app")["artifact"] = main.clone());
         let plan = planned("services/app", unsaid).answered();
         assert_eq!(provided_files(&plan), 0, "{main}");
-        assert!(named(&plan.actions, "compile/package")
-            .outputs
+        let verify = named(&plan.actions, "compile/verify");
+        assert!(verify.outputs.iter().all(|o| !o.path.contains("app")));
+        assert!(!arguments(verify)
             .iter()
-            .all(|o| !o.path.contains("app")));
+            .any(|w| w.starts_with("-Dmojoio.artifact.expect")));
     }
 }
 
@@ -1494,64 +1727,49 @@ fn a_copy_of_the_main_artifact_in_the_checkout_is_provided_by_nothing() {
         "services/app/target/app-1.0.0.jar/inside",
     ] {
         let held = repository().with(copy, "a jar built by hand");
-        let plan = planned_in(held, "services/app", graph(|_| {})).answered();
+        let plan = planned_in(held, "services/app", model(|_| {})).answered();
         assert_eq!(provided_files(&plan), 0, "{copy}");
-        assert!(!named(&plan.actions, "compile/package")
+        assert!(!named(&plan.actions, "compile/verify")
             .outputs
-            .contains(&Output::required("target/app-1.0.0.jar")));
+            .contains(&Output::optional("target/app-1.0.0.jar")));
     }
-    let plan = planned("services/app", graph(|_| {})).answered();
-    assert!(named(&plan.actions, "compile/package")
+    let plan = planned("services/app", model(|_| {})).answered();
+    assert!(named(&plan.actions, "compile/verify")
         .outputs
-        .contains(&Output::required("target/app-1.0.0.jar")));
+        .contains(&Output::optional("target/app-1.0.0.jar")));
 }
 
-/// The main artifact is provided only from an action whose Maven runs the
-/// execution that writes it: an execution in no task, or in a task no
-/// action runs, provides nothing. The control: where no runner runs, what
-/// verifies the project without one leaves it, a required output.
+/// The main artifact is provided only by an action that runs what the
+/// project binds after its compile: a project that binds nothing after it
+/// provides no file. The control: a bundle Tycho tests provides it from
+/// its test, the one Maven that packages it.
 #[test]
-fn a_main_artifact_no_action_writes_is_provided_by_nothing() {
-    let in_no_task = graph(|graph| {
-        project(graph, "app")["mainArtifact"]["execution"] =
-            "org.apache.maven.plugins:maven-jar-plugin:3.4.1:jar@elsewhere".into();
+fn a_main_artifact_no_action_packages_is_provided_by_nothing() {
+    let compiled = model(|model| {
+        project(model, "app")["executions"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|e| matches!(e["phase"].as_str(), Some("compile" | "process-resources")));
     });
-    let plan = planned("services/app", in_no_task).answered();
+    let plan = planned("services/app", compiled).answered();
     assert_eq!(provided_files(&plan), 0);
     assert!(plan
         .actions
         .iter()
         .all(|a| a.outputs.iter().all(|o| !o.path.ends_with(".jar"))));
 
-    let unrun = graph(|graph| {
-        let app = project(graph, "app");
-        let jar = "org.apache.maven.plugins:maven-jar-plugin:3.4.1:jar@default-jar";
-        for task in app["tasks"].as_array_mut().unwrap() {
-            if task["name"] == "package" {
-                task["name"] = "deploy".into();
-            }
-        }
-        assert!(app["tasks"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|t| t["executions"].as_array().unwrap().iter().any(|e| e == jar)));
+    let tycho = model(|model| {
+        bind(
+            project(model, "app"),
+            "org.eclipse.tycho:tycho-surefire-plugin",
+            "plugin-test",
+            Some("integration-test"),
+        );
     });
-    let plan = planned("services/app", unrun).answered();
-    assert_eq!(provided_files(&plan), 0);
-
-    let untested = graph(|graph| {
-        for execution in project(graph, "app")["executions"].as_array_mut().unwrap() {
-            if execution["id"].as_str().unwrap().contains("surefire") {
-                execution["skip"] = true.into();
-            }
-        }
-    });
-    let plan = planned("services/app", untested).answered();
-    assert!(plan.actions.iter().all(|a| a.name != "test"));
-    assert!(named(&plan.actions, "compile/verify")
+    let plan = planned("services/app", tycho).answered();
+    assert!(named(&plan.actions, "test")
         .outputs
-        .contains(&Output::required("target/app-1.0.0.jar")));
+        .contains(&Output::optional("target/app-1.0.0.jar")));
     assert_eq!(
         plan.replaced()
             .unwrap()
@@ -1561,7 +1779,7 @@ fn a_main_artifact_no_action_writes_is_provided_by_nothing() {
             .unwrap()
             .artifacts,
         [OutputRef {
-            action: "compile/verify".into(),
+            action: "test".into(),
             output: "target/app-1.0.0.jar".into()
         }]
     );
@@ -1572,7 +1790,7 @@ fn a_main_artifact_no_action_writes_is_provided_by_nothing() {
 fn produced(
     files: Files,
     root: &str,
-    graph: Vec<u8>,
+    model: Vec<u8>,
     change: impl FnOnce(TestContext) -> TestContext,
 ) -> frontseat_plugin_test::Answer<frontseat_plugin::PlanResponse> {
     let plugin = TestPlugin::new(crate::served());
@@ -1583,17 +1801,17 @@ fn produced(
             .tool("maven", "3.9.11")
             .root(ROOT),
     );
-    plugin.plan(&TestHost::new(files), &context, root, &[left(graph)])
+    plugin.plan(&TestHost::new(files), &context, root, &[left(model)])
 }
 
-/// A graph in which `app` deploys to `url`, by the id `github`, and
+/// A model in which `app` deploys to `url`, by the id `github`, and
 /// inherits from no POM of the reactor where `alone`.
 fn deploying(url: &str, alone: bool) -> Vec<u8> {
-    graph(|graph| {
-        let app = project(graph, "app");
-        app["distributionManagement"] = serde_json::json!({"repository": {"id": "github", "url": url}, "snapshotRepository": null});
+    model(|model| {
+        let app = project(model, "app");
+        app["deploy"] = serde_json::json!({"id": "github", "url": url});
         if alone {
-            app["poms"] = serde_json::json!(["{projectRoot}/pom.xml"]);
+            app["poms"] = serde_json::json!(["app/pom.xml"]);
         }
     })
 }
@@ -1611,12 +1829,13 @@ fn given(publish: &Action) -> Vec<String> {
 /// In the production profile, a project whose packaging leaves a file
 /// packages what a release ships of it: its main artifact and its POM,
 /// by names of their own, which mojo-io leaves over what its compile
-/// left, told the release's version, which it refuses a POM of another
-/// version at. The control: a development build packages nothing, and a
-/// project that names no repository publishes nothing.
+/// left, its tests compiled and none run, told the release's version,
+/// which it refuses a POM of another version at. The control: a
+/// development build packages nothing, and a project that names no
+/// repository publishes nothing.
 #[test]
 fn a_release_ships_a_projects_main_artifact_and_its_pom_told_the_releases_version() {
-    let planned = produced(repository(), "services/app", graph(|_| {}), |c| c).answered();
+    let planned = produced(repository(), "services/app", model(|_| {}), |c| c).answered();
     let package = named(&planned.actions, "package");
     assert!(package.versioned);
     assert!(package.is_package());
@@ -1630,12 +1849,15 @@ fn a_release_ships_a_projects_main_artifact_and_its_pom_told_the_releases_versio
     let words = arguments(package);
     for word in [
         "-Dmojoio.only=com.example.frontseat:app",
+        "-Dmojoio.from=generate-test-sources",
+        SUREFIRE,
         "-Dmojoio.release.version={frontseat.version}",
         "-Dmojoio.release.artifact=/slot/build/action/root/services/app/.frontseat-maven/release/app.jar",
         "-Dmojoio.release.pom=/slot/build/action/root/services/app/.frontseat-maven/release/app.pom",
     ] {
         assert!(words.contains(&word), "{word} not in {words:?}");
     }
+    assert_eq!(words.last(), Some(&"package"));
     assert!(
         !words.iter().any(|w| w.starts_with("-Drevision")),
         "{words:?}"
@@ -1647,21 +1869,20 @@ fn a_release_ships_a_projects_main_artifact_and_its_pom_told_the_releases_versio
         .iter()
         .any(|a| a.name.starts_with("publish")));
 
-    let development = planned_in(repository(), "services/app", graph(|_| {})).answered();
+    let development = planned_in(repository(), "services/app", model(|_| {})).answered();
     assert!(!development.actions.iter().any(|a| a.name == "package"));
-    let parent = produced(repository(), "services", graph(|_| {}), |c| c).answered();
+    let parent = produced(repository(), "services", model(|_| {}), |c| c).answered();
     assert!(!parent.actions.iter().any(|a| a.name == "package"));
 }
 
-/// A project whose distributionManagement names a repository is
-/// published as `mvn deploy` publishes it: Maven's deploy plugin run on
-/// what the release shipped, at its version, to that repository, with
-/// settings that read the user and password from the variables the
-/// options name, and a prerelease skipped. Where it inherits from a POM
-/// project of its reactor, which nothing publishes, a release is refused
-/// by mojo-io (`mojoio.release.unserved`). The controls: a project that
-/// inherits from none is refused nothing, and the options name other
-/// variables.
+/// A project whose model says where a deploy publishes is published as
+/// `mvn deploy` publishes it: Maven's deploy plugin run on what the
+/// release shipped, at its version, to that repository, with settings
+/// that read the user and password from the variables the options name,
+/// and a prerelease skipped. Where it inherits from a POM project of its
+/// reactor, which nothing publishes, a release is refused by mojo-io
+/// (`mojoio.release.unserved`). The controls: a project that inherits
+/// from none is refused nothing, and the options name other variables.
 #[test]
 fn a_project_that_names_a_repository_is_published_there_by_mavens_deploy() {
     let planned = produced(
@@ -1752,16 +1973,16 @@ fn a_project_that_names_a_repository_is_published_there_by_mavens_deploy() {
 /// place, and Maven's blocker of repositories over plain http spares
 /// Central alone, which only that profile makes one. The repository it
 /// deploys to is known by an id of the publish's own, so that one its
-/// distributionManagement calls `central` hands its credentials to no
-/// mirror. The control: where the variable is not set, the profile is
-/// off and Central is Central; that, and the mirror asked where it is
-/// set, are held against Maven 3.9.16 by hand alone.
+/// model calls `central` hands its credentials to no mirror. The control:
+/// where the variable is not set, the profile is off and Central is
+/// Central; that, and the mirror asked where it is set, are held against
+/// Maven 3.9.16 by hand alone.
 #[test]
 fn a_publish_fetches_mavens_plugins_through_the_mirror_a_variable_names() {
-    let central = graph(|graph| {
-        let app = project(graph, "app");
-        app["distributionManagement"] = serde_json::json!({"repository": {"id": "central", "url": PACKAGES}, "snapshotRepository": null});
-        app["poms"] = serde_json::json!(["{projectRoot}/pom.xml"]);
+    let central = model(|model| {
+        let app = project(model, "app");
+        app["deploy"] = serde_json::json!({"id": "central", "url": PACKAGES});
+        app["poms"] = serde_json::json!(["app/pom.xml"]);
     });
     let planned = produced(repository(), "services/app", central, |c| {
         c.option("publish-mirror", "CENTRAL_MIRROR")
@@ -1911,7 +2132,7 @@ fn a_pom_versioned_by_revision_is_told_nothing_of_it() {
         "services/app/pom.xml",
         "<project>\n  <groupId>com.example.frontseat</groupId>\n  <artifactId>app</artifactId>\n  <version>${revision}</version>\n  <properties><revision>0.1.0</revision></properties>\n</project>\n",
     );
-    let planned = produced(files, "services/app", graph(|_| {}), |c| c).answered();
+    let planned = produced(files, "services/app", model(|_| {}), |c| c).answered();
     for action in &planned.actions {
         assert!(
             !arguments(action)
@@ -1921,7 +2142,7 @@ fn a_pom_versioned_by_revision_is_told_nothing_of_it() {
             action.name
         );
     }
-    for name in ["compile", "compile/package", "test"] {
+    for name in ["compile", "compile/verify", "test"] {
         assert!(!named(&planned.actions, name).versioned, "{name}");
     }
     let package = named(&planned.actions, "package");
@@ -1929,15 +2150,15 @@ fn a_pom_versioned_by_revision_is_told_nothing_of_it() {
     assert!(arguments(package).contains(&"-Dmojoio.release.version={frontseat.version}"));
 }
 
-/// A POM project its POM says is deployed is packaged by its POM alone,
+/// A POM project its model says is deployed is packaged by its POM alone,
 /// by its validate phase, and is not served: a release of it is refused
 /// by mojo-io. The control: one deployed nowhere has no package.
 #[test]
 fn a_deployed_pom_project_is_refused_in_a_release() {
     let parent = |deployed: bool| {
-        graph(|graph| {
+        model(|model| {
             if deployed {
-                project(graph, "")["distributionManagement"] = serde_json::json!({"repository": {"id": "github", "url": PACKAGES}, "snapshotRepository": null});
+                project(model, "")["deploy"] = serde_json::json!({"id": "github", "url": PACKAGES});
             }
         })
     };
@@ -1946,7 +2167,7 @@ fn a_deployed_pom_project_is_refused_in_a_release() {
     assert!(package.versioned && package.is_package());
     let said = arguments(package);
     assert!(said.contains(&"-Dmojoio.release.unserved=com.example.frontseat:parent"));
-    assert!(said.contains(&"validate"));
+    assert_eq!(said.last(), Some(&"validate"));
     let left: Vec<&str> = package.outputs.iter().map(|o| o.path.as_str()).collect();
     assert_eq!(left, [".frontseat-maven/release/parent.pom"]);
     assert!(!planned
@@ -1958,20 +2179,20 @@ fn a_deployed_pom_project_is_refused_in_a_release() {
     assert!(!control.actions.iter().any(|a| a.name == "package"));
 }
 
-/// A project its POM says is deployed, of no main artifact mojo-io can
+/// A project its model says is deployed, of no main artifact mojo-io can
 /// say (one of a classifier), is packaged by its POM alone and is not
 /// served: a release of it is refused by mojo-io, and nothing publishes
 /// it. The control: one deployed nowhere has no package.
 #[test]
 fn a_deployed_project_of_no_main_artifact_is_refused_in_a_release() {
     let classified = |deployed: bool| {
-        graph(|graph| {
-            let app = project(graph, "app");
-            app["mainArtifact"] = serde_json::json!({"execution": "org.apache.maven.plugins:maven-jar-plugin:3.4.1:jar@default-jar", "path": null, "kind": null, "reason": "classified"});
+        model(|model| {
+            let app = project(model, "app");
+            app["artifact"] = serde_json::Value::Null;
             if deployed {
-                app["distributionManagement"] = serde_json::json!({"repository": {"id": "github", "url": PACKAGES}, "snapshotRepository": null});
+                app["deploy"] = serde_json::json!({"id": "github", "url": PACKAGES});
             }
-            app["poms"] = serde_json::json!(["{projectRoot}/pom.xml"]);
+            app["poms"] = serde_json::json!(["app/pom.xml"]);
         })
     };
     let planned = produced(repository(), "services/app", classified(true), |c| c).answered();
