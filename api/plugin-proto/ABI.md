@@ -21,7 +21,7 @@ or host imports of its own.
 
 | Function | Signature | What it does |
 |---|---|---|
-| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 43. |
+| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 44. |
 | `frontseat_alloc` | `(size: i32) -> i32` | Returns the address of `size` bytes the host may write to. |
 | `frontseat_free` | `(ptr: i32, size: i32)` | Gives back what `frontseat_alloc` returned. |
 | `frontseat_call` | `(ptr: i32, size: i32) -> i64` | Takes a serialized `Call`, returns a serialized `Reply`. |
@@ -533,7 +533,11 @@ action the run asked for reads what it leaves, by its name.
 
 An action that makes what its project ships is of the kind `Package`: a program for a platform, a packed module, an
 archive, as its tool makes one. Each file it leaves is an artifact of
-the release that builds it, known by the file's own name. A plugin
+the release that builds it, of the Component that owns its project,
+known by the file's own name; each file within a directory it leaves
+(ABI 44) is one too, known by its path from that directory, as a
+repository's layout. No two artifacts of one Component share a name;
+two Components may. A plugin
 names nothing for a release and decides no layout of one: it lets its
 tool write what that tool's users expect, `greet-1.4.0.tgz` or
 `greet-linux-amd64`.
@@ -567,8 +571,9 @@ alone where a development build should not pay for it. Name it
 (`package/greet-linux-amd64`): asked for by `package`, it is built with
 every other.
 
-Refused: a package that leaves nothing, a directory, or what it may not
-leave; and an action named as a package that is none.
+Refused: a package that leaves nothing, or what it may not leave; and
+an action named as a package that is none. A release that builds a
+directory holding a link, or no file, fails before anything is tagged.
 
 ## What publishes a release
 
@@ -582,9 +587,16 @@ tag of the release is pushed, where the daemon is and never on the
 grid, with its tools as the repository pins them, and never from a
 cache. It runs for a unit that moves: the one that owns its project,
 or, where no entity owns its project, each unit of its repository, one
-at a time. It runs in a directory that holds that unit's artifacts and,
-where there are any, `checksums.txt`, their sha256s as `sha256sum`
-writes them. It is ended after thirty minutes.
+at a time. It is given that unit's artifacts in one directory, each at
+`<namespace>/<name>/<its name>` of the Component it belongs to (ABI
+44), and, where there are any, `checksums.txt` beside them, their
+sha256s as `sha256sum` writes them, each by that path, or by its base
+name where its command names `{frontseat.artifacts}`, so that it checks
+the files as a forge's release holds them. It runs in the
+directory of the artifacts of the Component that owns its project, so
+that `./<name>` is one of its own, or, where no entity owns its
+project, in the directory of them all. It is ended after thirty
+minutes.
 
 Its command names what it is given as a versioned action names the
 version, with `{frontseat.version}`, `{frontseat.tag}`,
@@ -592,7 +604,7 @@ version, with `{frontseat.version}`, `{frontseat.tag}`,
 
 | Written | Filled with |
 |---|---|
-| `{frontseat.artifacts}` | each file it is given, an argument each; written as an argument by itself |
+| `{frontseat.artifacts}` | each file it is given and `checksums.txt`, an argument each; written as an argument by itself. A release whose unit would give it two of one base name is refused before anything is tagged, naming both: a forge's release, as GitHub's, holds its files by their base names |
 | `{frontseat.notes}` | a file that holds the unit's release notes |
 | `{frontseat.remote}` | where the unit's repository was brought from |
 | `{frontseat.prerelease}` | `true` or `false` |

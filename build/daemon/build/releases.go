@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
 	"sort"
 	"strings"
 	"sync"
@@ -436,43 +437,79 @@ func (rs *releases) carryOut(m *made, planned *release.Planned, built *build) {
 			return
 		}
 	}
-	// What the build packaged is what the release ships, each file by
-	// its own name: two of one name could not both be published, and
-	// the release says which before anything is tagged.
+	// What the build packaged is what the release ships, each file of a
+	// Component by its name among that Component's: two of one name of
+	// one Component could not both be published, and the release says
+	// which before anything is tagged. A directory a package left ships
+	// each file within it, by its path from it.
 	shipped := map[string][]artifact{}
 	if built != nil {
 		shipped = built.shipped()
 	}
-	publishes := false
+	var with *publishing
 	if built != nil {
-		with := built.published()
-		publishes = with != nil && len(with.actions) > 0
+		with = built.published()
 	}
-	named := map[string]artifact{}
+	publishing := with != nil && len(with.actions) > 0
 	for _, unit := range planning.GetUnits() {
 		if unit.GetNextVersion() == "" {
 			continue
 		}
 		for _, member := range unit.GetMembers() {
-			for _, each := range shipped[entity.FromProto(member).String()] {
-				// What ships is a file: a package that left a directory
-				// where it said a file left nothing that can be shipped.
-				if each.directory {
-					fail("%s left the directory %s, and a package leaves files; nothing is tagged", each.file.GetLabel(), each.at)
-					return
-				}
+			ref := entity.FromProto(member)
+			files, err := rs.files(ctx, shipped[ref.String()])
+			if err != nil {
+				fail("%v; nothing is tagged", err)
+				return
+			}
+			shipped[ref.String()] = files
+			// Names are held apart whatever their case: a daemon's disk
+			// may take two that differ in it for one file.
+			named := map[string]artifact{}
+			for _, each := range files {
 				// A name a publish could not be given is said before
 				// anything is tagged, and not once the tags are pushed.
-				if err := publish.Named(each.file.GetName()); err != nil && publishes {
+				if err := publish.Named(each.file.GetName()); err != nil && publishing {
 					fail("%s left what cannot be published: %v; nothing is tagged", each.file.GetLabel(), err)
 					return
 				}
-				if other, taken := named[each.file.GetName()]; taken && other.at != each.at {
-					fail("%s and %s are each left as an artifact named %s, by %s and %s; nothing is tagged", other.at, each.at, each.file.GetName(), other.file.GetLabel(), each.file.GetLabel())
+				folded := strings.ToLower(each.file.GetName())
+				if other, taken := named[folded]; taken && other.at != each.at {
+					fail("%s and %s are each left as %s's artifact named %s, by %s and %s; nothing is tagged", other.at, each.at, ref.Short(), each.file.GetName(), other.file.GetLabel(), each.file.GetLabel())
 					return
 				}
-				named[each.file.GetName()] = each
+				named[folded] = each
 			}
+			// A file is never where another's directory is: both could
+			// not be given.
+			for _, each := range files {
+				name := strings.ToLower(each.file.GetName())
+				for within := path.Dir(name); within != "."; within = path.Dir(within) {
+					if other, taken := named[within]; taken {
+						fail("%s is left as %s's artifact named %s, by %s, and %s as one within it, by %s; nothing is tagged", other.at, ref.Short(), other.file.GetName(), other.file.GetLabel(), each.at, each.file.GetLabel())
+						return
+					}
+				}
+			}
+		}
+	}
+	// A publish given its artifacts as arguments is given them as files
+	// of one directory, as a forge's release holds them: two of one base
+	// name could not both be, and the release says which before anything
+	// is tagged.
+	if publishing {
+		var one, other string
+		label, clash := publishedBy(with.actions, with.entities, planned, func(unit *buildv1.ReleaseUnit, action plan.Action) bool {
+			if !pluginhost.NamesArtifacts(action.Declared) {
+				return false
+			}
+			var flat bool
+			one, other, flat = publish.Flat(artifactsOf(unit, shipped))
+			return flat
+		})
+		if clash {
+			fail("%s and %s are each given as %s to %s, which is given them all; nothing is tagged", one, other, path.Base(one), label)
+			return
 		}
 	}
 	if !m.tagging() {
@@ -510,7 +547,16 @@ func (rs *releases) carryOut(m *made, planned *release.Planned, built *build) {
 					became.Artifacts = append(became.Artifacts, each.file)
 				}
 			}
-			sort.Slice(became.Artifacts, func(i, j int) bool { return became.Artifacts[i].GetName() < became.Artifacts[j].GetName() })
+			sort.Slice(became.Artifacts, func(i, j int) bool {
+				a, b := became.Artifacts[i], became.Artifacts[j]
+				if a.GetEntity().GetNamespace() != b.GetEntity().GetNamespace() {
+					return a.GetEntity().GetNamespace() < b.GetEntity().GetNamespace()
+				}
+				if a.GetEntity().GetName() != b.GetEntity().GetName() {
+					return a.GetEntity().GetName() < b.GetEntity().GetName()
+				}
+				return a.GetName() < b.GetName()
+			})
 		}
 		switch {
 		case unit.GetNextVersion() != "" && unit.GetTag() == "":
@@ -615,13 +661,17 @@ func (rs *releases) publish(ctx context.Context, m *made, planned *release.Plann
 		members := map[string]bool{}
 		for _, member := range unit.GetMembers() {
 			members[entity.FromProto(member).String()] = true
-			for _, each := range shipped[entity.FromProto(member).String()] {
-				of.Artifacts = append(of.Artifacts, publish.Artifact{Name: each.file.GetName(), Held: each.held})
-			}
 		}
+		of.Artifacts = artifactsOf(unit, shipped)
 		for _, action := range with.actions {
 			if !publishes(action, owners, members, repository) {
 				continue
+			}
+			// It runs in the directory of its own Component's artifacts;
+			// where no entity owns it, in that of them all.
+			of.Own = ""
+			if owner, owned := owners.Of(action.Label.Path); owned {
+				of.Own = publish.Of(owner.Ref.Namespace, owner.Ref.Name)
 			}
 			if !began {
 				began = true
@@ -659,6 +709,50 @@ func (rs *releases) publish(ctx context.Context, m *made, planned *release.Plann
 		}
 	}
 	return failed, false
+}
+
+// files are the files a member's packages left that it ships: each file
+// as it is, and each file within a directory, which the grid lists, by
+// its path from it, in the order of their names. A directory that holds
+// a link, or no file, ships nothing, and is said.
+func (rs *releases) files(ctx context.Context, left []artifact) ([]artifact, error) {
+	var files []artifact
+	for _, each := range left {
+		if !each.directory {
+			files = append(files, each)
+			continue
+		}
+		listed, err := rs.graph.builds.answered.List(ctx, each.held)
+		if err != nil {
+			return nil, fmt.Errorf("%s left %s, whose files could not be listed: %w", each.file.GetLabel(), each.at, err)
+		}
+		if len(listed) == 0 {
+			return nil, fmt.Errorf("%s left the directory %s, which holds no file to ship", each.file.GetLabel(), each.at)
+		}
+		for name, held := range listed {
+			files = append(files, each.within(name, held))
+		}
+	}
+	sort.SliceStable(files, func(i, j int) bool {
+		if files[i].file.GetName() != files[j].file.GetName() {
+			return files[i].file.GetName() < files[j].file.GetName()
+		}
+		return files[i].at < files[j].at
+	})
+	return files, nil
+}
+
+// artifactsOf is what a publish of a unit is given: each file its
+// members ship, beneath the directory of its Component's artifacts.
+func artifactsOf(unit *buildv1.ReleaseUnit, shipped map[string][]artifact) []publish.Artifact {
+	var all []publish.Artifact
+	for _, member := range unit.GetMembers() {
+		for _, each := range shipped[entity.FromProto(member).String()] {
+			owner := each.file.GetEntity()
+			all = append(all, publish.Artifact{Of: publish.Of(owner.GetNamespace(), owner.GetName()), Name: each.file.GetName(), Held: each.held})
+		}
+	}
+	return all
 }
 
 // publishes is whether an action that publishes is a unit's: its

@@ -98,6 +98,12 @@ type Published struct {
 	Files string
 }
 
+// NamesArtifacts is whether an action that publishes is given its
+// artifacts as arguments: an argument of it is Artifacts.
+func NamesArtifacts(action *pluginv1.Action) bool {
+	return slices.Contains(action.GetCommand().GetArguments(), Artifacts)
+}
+
 // NamesPrerelease is whether an action that publishes is told whether
 // what it publishes is a prerelease: its arguments or the values of its
 // environment name Prerelease.

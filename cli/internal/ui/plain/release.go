@@ -102,10 +102,11 @@ func (p Printer) Release(release *buildv1.Release) {
 			}
 			fmt.Fprintf(p.Out, "%s  %s  %s %s in %s  (%.12s)\n", named(unit.GetEntity()), shown(unit.GetVersion()), did, shown(tag.GetName()), shown(tag.GetRepository()), shown(tag.GetCommit()))
 		}
-		// What it built to ship, each file by its name, with the
-		// sha256 a checksum file would hold of it.
+		// What it built to ship, each file by the Component it belongs
+		// to and its name there, with the sha256 a checksum file would
+		// hold of it.
 		for _, artifact := range unit.GetArtifacts() {
-			fmt.Fprintf(p.Out, "  %s  %s  %d bytes\n", shown(artifact.GetDigest().GetHash()), shown(artifact.GetName()), artifact.GetDigest().GetSizeBytes())
+			fmt.Fprintf(p.Out, "  %s  %s  %s  %d bytes\n", shown(artifact.GetDigest().GetHash()), named(artifact.GetEntity()), shown(artifact.GetName()), artifact.GetDigest().GetSizeBytes())
 		}
 		// What became of each publish of it, and why one failed.
 		for _, published := range unit.GetPublishes() {

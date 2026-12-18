@@ -523,7 +523,7 @@ const SETTINGS: &str = "settings.xml";
 
 /// The publish of a project, as `mvn deploy` deploys it: Maven's deploy
 /// plugin run on the main artifact and the POM the release shipped, in
-/// the directory of the release's artifacts, at the release's version,
+/// the directory of its Component's artifacts, at the release's version,
 /// to the repository its distributionManagement names. A prerelease is
 /// published nowhere: the deploy skips it (`maven.deploy.file.skip`).
 /// Its local repository is in the directory of its own files, which

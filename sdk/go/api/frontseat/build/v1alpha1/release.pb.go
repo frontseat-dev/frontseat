@@ -942,8 +942,9 @@ type ReleasedUnit struct {
 	// from, before this release: it changed nothing for this unit.
 	AlreadyReleased bool `protobuf:"varint,4,opt,name=already_released,json=alreadyReleased,proto3" json:"already_released,omitempty"`
 	// Artifacts are what the release built of it to ship: each file a
-	// package action of its members left, in the order of their names. A
-	// unit found released already has none: nothing was built of it.
+	// package action of its members left, in the order of the entities
+	// they belong to, then of their names. A unit found released already
+	// has none: nothing was built of it.
 	Artifacts []*ReleaseArtifact `protobuf:"bytes,5,rep,name=artifacts,proto3" json:"artifacts,omitempty"`
 	// Publishes are what became of each publish of it, in the order they
 	// ran. A unit found released already has none: nothing was built of
@@ -1084,13 +1085,19 @@ func (x *PublishResult) GetFailure() string {
 // ReleaseArtifact is one file a release built to ship.
 type ReleaseArtifact struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Name is its name, as the tool that made it wrote it:
-	// "greet-linux-amd64". No two artifacts of a release share one.
+	// Name is its path within the artifacts of its entity, with slashes:
+	// a file a package left is named by its own name, as the tool that
+	// made it wrote it, "greet-linux-amd64"; a file within a directory a
+	// package left by its path from that directory, "lib/greet.jar". No
+	// two artifacts of one entity share one; two entities may.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// Digest is the address of its bytes in the grid's store.
 	Digest *Digest `protobuf:"bytes,2,opt,name=digest,proto3" json:"digest,omitempty"`
 	// Label is the label of the action that left it.
-	Label         string `protobuf:"bytes,3,opt,name=label,proto3" json:"label,omitempty"`
+	Label string `protobuf:"bytes,3,opt,name=label,proto3" json:"label,omitempty"`
+	// Entity is the Component it belongs to: the one that owns the
+	// project of the action that left it.
+	Entity        *v1alpha1.EntityRef `protobuf:"bytes,4,opt,name=entity,proto3" json:"entity,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1144,6 +1151,13 @@ func (x *ReleaseArtifact) GetLabel() string {
 		return x.Label
 	}
 	return ""
+}
+
+func (x *ReleaseArtifact) GetEntity() *v1alpha1.EntityRef {
+	if x != nil {
+		return x.Entity
+	}
+	return nil
 }
 
 // ReleaseTag is a tag a release wrote.
@@ -1683,11 +1697,12 @@ const file_frontseat_build_v1alpha1_release_proto_rawDesc = "" +
 	"\tpublishes\x18\x06 \x03(\v2'.frontseat.build.v1alpha1.PublishResultB\x04\xe2A\x01\x03R\tpublishes\"K\n" +
 	"\rPublishResult\x12\x1a\n" +
 	"\x05label\x18\x01 \x01(\tB\x04\xe2A\x01\x03R\x05label\x12\x1e\n" +
-	"\afailure\x18\x02 \x01(\tB\x04\xe2A\x01\x03R\afailure\"\x87\x01\n" +
+	"\afailure\x18\x02 \x01(\tB\x04\xe2A\x01\x03R\afailure\"\xc9\x01\n" +
 	"\x0fReleaseArtifact\x12\x18\n" +
 	"\x04name\x18\x01 \x01(\tB\x04\xe2A\x01\x03R\x04name\x12>\n" +
 	"\x06digest\x18\x02 \x01(\v2 .frontseat.build.v1alpha1.DigestB\x04\xe2A\x01\x03R\x06digest\x12\x1a\n" +
-	"\x05label\x18\x03 \x01(\tB\x04\xe2A\x01\x03R\x05label\"j\n" +
+	"\x05label\x18\x03 \x01(\tB\x04\xe2A\x01\x03R\x05label\x12@\n" +
+	"\x06entity\x18\x04 \x01(\v2\".frontseat.type.v1alpha1.EntityRefB\x04\xe2A\x01\x03R\x06entity\"j\n" +
 	"\n" +
 	"ReleaseTag\x12$\n" +
 	"\n" +
@@ -1797,27 +1812,28 @@ var file_frontseat_build_v1alpha1_release_proto_depIdxs = []int32{
 	13, // 23: frontseat.build.v1alpha1.ReleasedUnit.artifacts:type_name -> frontseat.build.v1alpha1.ReleaseArtifact
 	12, // 24: frontseat.build.v1alpha1.ReleasedUnit.publishes:type_name -> frontseat.build.v1alpha1.PublishResult
 	27, // 25: frontseat.build.v1alpha1.ReleaseArtifact.digest:type_name -> frontseat.build.v1alpha1.Digest
-	10, // 26: frontseat.build.v1alpha1.DescribeReleaseResponse.release:type_name -> frontseat.build.v1alpha1.Release
-	10, // 27: frontseat.build.v1alpha1.WaitReleaseResponse.release:type_name -> frontseat.build.v1alpha1.Release
-	10, // 28: frontseat.build.v1alpha1.ListReleasesResponse.releases:type_name -> frontseat.build.v1alpha1.Release
-	10, // 29: frontseat.build.v1alpha1.CancelReleaseResponse.release:type_name -> frontseat.build.v1alpha1.Release
-	2,  // 30: frontseat.build.v1alpha1.ReleaseService.PlanRelease:input_type -> frontseat.build.v1alpha1.PlanReleaseRequest
-	8,  // 31: frontseat.build.v1alpha1.ReleaseService.CreateRelease:input_type -> frontseat.build.v1alpha1.CreateReleaseRequest
-	15, // 32: frontseat.build.v1alpha1.ReleaseService.DescribeRelease:input_type -> frontseat.build.v1alpha1.DescribeReleaseRequest
-	17, // 33: frontseat.build.v1alpha1.ReleaseService.WaitRelease:input_type -> frontseat.build.v1alpha1.WaitReleaseRequest
-	19, // 34: frontseat.build.v1alpha1.ReleaseService.ListReleases:input_type -> frontseat.build.v1alpha1.ListReleasesRequest
-	21, // 35: frontseat.build.v1alpha1.ReleaseService.CancelRelease:input_type -> frontseat.build.v1alpha1.CancelReleaseRequest
-	3,  // 36: frontseat.build.v1alpha1.ReleaseService.PlanRelease:output_type -> frontseat.build.v1alpha1.PlanReleaseResponse
-	9,  // 37: frontseat.build.v1alpha1.ReleaseService.CreateRelease:output_type -> frontseat.build.v1alpha1.CreateReleaseResponse
-	16, // 38: frontseat.build.v1alpha1.ReleaseService.DescribeRelease:output_type -> frontseat.build.v1alpha1.DescribeReleaseResponse
-	18, // 39: frontseat.build.v1alpha1.ReleaseService.WaitRelease:output_type -> frontseat.build.v1alpha1.WaitReleaseResponse
-	20, // 40: frontseat.build.v1alpha1.ReleaseService.ListReleases:output_type -> frontseat.build.v1alpha1.ListReleasesResponse
-	22, // 41: frontseat.build.v1alpha1.ReleaseService.CancelRelease:output_type -> frontseat.build.v1alpha1.CancelReleaseResponse
-	36, // [36:42] is the sub-list for method output_type
-	30, // [30:36] is the sub-list for method input_type
-	30, // [30:30] is the sub-list for extension type_name
-	30, // [30:30] is the sub-list for extension extendee
-	0,  // [0:30] is the sub-list for field type_name
+	23, // 26: frontseat.build.v1alpha1.ReleaseArtifact.entity:type_name -> frontseat.type.v1alpha1.EntityRef
+	10, // 27: frontseat.build.v1alpha1.DescribeReleaseResponse.release:type_name -> frontseat.build.v1alpha1.Release
+	10, // 28: frontseat.build.v1alpha1.WaitReleaseResponse.release:type_name -> frontseat.build.v1alpha1.Release
+	10, // 29: frontseat.build.v1alpha1.ListReleasesResponse.releases:type_name -> frontseat.build.v1alpha1.Release
+	10, // 30: frontseat.build.v1alpha1.CancelReleaseResponse.release:type_name -> frontseat.build.v1alpha1.Release
+	2,  // 31: frontseat.build.v1alpha1.ReleaseService.PlanRelease:input_type -> frontseat.build.v1alpha1.PlanReleaseRequest
+	8,  // 32: frontseat.build.v1alpha1.ReleaseService.CreateRelease:input_type -> frontseat.build.v1alpha1.CreateReleaseRequest
+	15, // 33: frontseat.build.v1alpha1.ReleaseService.DescribeRelease:input_type -> frontseat.build.v1alpha1.DescribeReleaseRequest
+	17, // 34: frontseat.build.v1alpha1.ReleaseService.WaitRelease:input_type -> frontseat.build.v1alpha1.WaitReleaseRequest
+	19, // 35: frontseat.build.v1alpha1.ReleaseService.ListReleases:input_type -> frontseat.build.v1alpha1.ListReleasesRequest
+	21, // 36: frontseat.build.v1alpha1.ReleaseService.CancelRelease:input_type -> frontseat.build.v1alpha1.CancelReleaseRequest
+	3,  // 37: frontseat.build.v1alpha1.ReleaseService.PlanRelease:output_type -> frontseat.build.v1alpha1.PlanReleaseResponse
+	9,  // 38: frontseat.build.v1alpha1.ReleaseService.CreateRelease:output_type -> frontseat.build.v1alpha1.CreateReleaseResponse
+	16, // 39: frontseat.build.v1alpha1.ReleaseService.DescribeRelease:output_type -> frontseat.build.v1alpha1.DescribeReleaseResponse
+	18, // 40: frontseat.build.v1alpha1.ReleaseService.WaitRelease:output_type -> frontseat.build.v1alpha1.WaitReleaseResponse
+	20, // 41: frontseat.build.v1alpha1.ReleaseService.ListReleases:output_type -> frontseat.build.v1alpha1.ListReleasesResponse
+	22, // 42: frontseat.build.v1alpha1.ReleaseService.CancelRelease:output_type -> frontseat.build.v1alpha1.CancelReleaseResponse
+	37, // [37:43] is the sub-list for method output_type
+	31, // [31:37] is the sub-list for method input_type
+	31, // [31:31] is the sub-list for extension type_name
+	31, // [31:31] is the sub-list for extension extendee
+	0,  // [0:31] is the sub-list for field type_name
 }
 
 func init() { file_frontseat_build_v1alpha1_release_proto_init() }

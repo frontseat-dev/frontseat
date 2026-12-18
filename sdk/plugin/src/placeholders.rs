@@ -35,7 +35,11 @@ pub const COMMIT: &str = "{frontseat.commit}";
 /// The unit released, as an entity: "component:lab/greet".
 pub const UNIT: &str = "{frontseat.unit}";
 /// What publishes is given, as an argument by itself: each file the
-/// unit's packages left, an argument each, in the order of their names.
+/// unit's packages left, at `<namespace>/<name>/<its name>` of its
+/// Component, and `checksums.txt`, which names each by its base name,
+/// an argument each, in the order of their paths. A release whose unit would give two of one base name,
+/// which a forge's release could not both hold, is refused before it
+/// tags.
 pub const ARTIFACTS: &str = "{frontseat.artifacts}";
 /// What publishes is given: a file that holds the unit's release notes.
 pub const NOTES: &str = "{frontseat.notes}";
@@ -47,5 +51,6 @@ pub const REMOTE: &str = "{frontseat.remote}";
 pub const PRERELEASE: &str = "{frontseat.prerelease}";
 /// What publishes is given where it is given files of its own
 /// ([`crate::Action::file`]): the directory they are written in, beside
-/// its artifacts and never among them, as `{frontseat.files}/settings.xml`.
+/// the directory of the artifacts and never among them, as
+/// `{frontseat.files}/settings.xml`.
 pub const FILES: &str = "{frontseat.files}";

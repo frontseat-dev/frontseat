@@ -30,6 +30,12 @@ gh = "2.105.0"
      --title <tag> --notes-file <the unit's notes> --prerelease=<true|false>
   ```
 
+  Each artifact is a file of its Component's
+  (`<namespace>/<name>/<its name>`), and a GitHub release holds them by
+  their base names: a unit with two of one base name, as two Components'
+  files of one name, is refused before anything is tagged, naming both.
+  `checksums.txt` names each by its base name, so `sha256sum -c` checks
+  the release's assets as they are downloaded.
   GitHub's command line uploads every file to a draft and publishes it
   once all are there, so a release is never seen half made. The tag
   must be there already: the release pushed it, and `gh` makes none. A
