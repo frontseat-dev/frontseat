@@ -139,11 +139,12 @@ func wholeCommit(s string) bool {
 	return true
 }
 
-// recordName is a name a record gives a repository: not empty, and
-// holding no space, line or control character, so that a line reads one
-// way.
+// recordName is a name a record gives a repository, as a workspace
+// names one: one element of a path, neither "." nor "..", holding no
+// separator, space, line or control character, so that a line reads one
+// way and the name is never a place elsewhere.
 func recordName(s string) bool {
-	if s == "" {
+	if s == "" || s == "." || s == ".." || strings.ContainsAny(s, "/\\:") {
 		return false
 	}
 	for _, c := range s {

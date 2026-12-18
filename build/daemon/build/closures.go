@@ -41,9 +41,13 @@ import (
 // reads is, though only a test needs it there.
 type produced struct {
 	actions map[string][]plan.Action
-	needs   map[string][]string
-	owners  graph.Owners
-	held    map[entity.Ref]bool
+	// shared are, by place, the shared actions its production actions
+	// need (a shared fetch, a shared build): no place's own, as no entity
+	// owns one, but an input of each place that needs it.
+	shared map[string][]plan.Action
+	needs  map[string][]string
+	owners graph.Owners
+	held   map[entity.Ref]bool
 	// unplanned are the places of projects that could not be planned,
 	// each with why.
 	unplanned map[string]string
@@ -88,7 +92,7 @@ func productionOf(evaluated evaluate.Evaluation) *produced {
 		testOnly[label] = answer
 		return answer
 	}
-	out := &produced{actions: map[string][]plan.Action{}, needs: map[string][]string{}, owners: graph.Owning(evaluated.Entities), held: map[entity.Ref]bool{}, unplanned: map[string]string{}}
+	out := &produced{actions: map[string][]plan.Action{}, shared: map[string][]plan.Action{}, needs: map[string][]string{}, owners: graph.Owning(evaluated.Entities), held: map[entity.Ref]bool{}, unplanned: map[string]string{}}
 	for _, located := range evaluated.Entities {
 		out.held[located.Ref] = true
 	}
@@ -96,7 +100,7 @@ func productionOf(evaluated evaluate.Evaluation) *produced {
 		out.unplanned[path.Join(project.Repository, project.Root)] = why
 	}
 	for _, action := range evaluated.Actions {
-		if !action.Built() || only(action.Label.String(), map[string]bool{}) {
+		if !action.Built() || action.IsShared() || only(action.Label.String(), map[string]bool{}) {
 			continue
 		}
 		at := placeOf(action)
@@ -105,7 +109,16 @@ func productionOf(evaluated evaluate.Evaluation) *produced {
 		// reads or waits for, and the files of a project it is handed.
 		var others []string
 		for _, need := range slices.Concat(action.Needs, action.ArtifactOnly, action.WholeOnly) {
-			if needed, known := byLabel[need.String()]; known {
+			needed, known := byLabel[need.String()]
+			switch {
+			case !known:
+			case needed.IsShared():
+				// A shared action is no entity's: needing it requires no
+				// one, and what it is given is the needing place's input.
+				if !slices.ContainsFunc(out.shared[at], func(a plan.Action) bool { return a.Label == needed.Label }) {
+					out.shared[at] = append(out.shared[at], needed)
+				}
+			default:
 				others = append(others, placeOf(needed))
 			}
 		}
@@ -135,6 +148,7 @@ func (p *produced) repositoriesOf(places []string) []string {
 	var actions []plan.Action
 	for _, at := range places {
 		actions = append(actions, p.actions[at]...)
+		actions = append(actions, p.shared[at]...)
 	}
 	return givenOf(actions)
 }
@@ -229,7 +243,7 @@ func (p *produced) closure(members []entity.Ref) []string {
 // files (each repository's files, by the evaluation's name for it).
 func (p *produced) inputs(at string, files func(repository string) []vcs.File) (string, error) {
 	sum := &strings.Builder{}
-	actions := slices.Clone(p.actions[at])
+	actions := slices.Concat(p.actions[at], p.shared[at])
 	sort.Slice(actions, func(i, j int) bool { return actions[i].Label.String() < actions[j].Label.String() })
 	marshal := proto.MarshalOptions{Deterministic: true}
 	for _, action := range actions {
@@ -340,7 +354,7 @@ type recordedWorkspace struct {
 	produced *produced
 	resolved *release.Resolved
 	// names are, by the record's name for each repository, the name the
-	// workspace holds it by now; and commits where each stood.
+	// workspace holds it by now; and commits where each stood, by that.
 	names, commits map[string]string
 	why            string
 }
@@ -392,11 +406,11 @@ func (j *judging) AsReleased(ctx context.Context, last release.Last) (release.Ve
 		return release.Verdict{}, err
 	}
 	thenFiles, err := j.files(ctx, then.produced.repositoriesOf(thenPlaces), func(name string) (string, string, error) {
-		today, known := then.names[name]
+		commit, known := then.commits[name]
 		if !known {
 			return "", "", fmt.Errorf("the workspace %s recorded holds no repository %q", last.Tag, name)
 		}
-		return today, then.commits[name], nil
+		return name, commit, nil
 	})
 	if err != nil {
 		return release.Verdict{}, err
@@ -543,7 +557,7 @@ func (j *judging) evaluate(ctx context.Context, last release.Last) (*recordedWor
 			out.why = fmt.Sprintf("its release %s was made in a workspace that held %s, which this one does not", last.Tag, each.Repository)
 			return out, nil
 		}
-		out.names[each.Repository], out.commits[each.Repository] = today, each.Commit
+		out.names[each.Repository], out.commits[today] = today, each.Commit
 	}
 	under := filepath.Join(filepath.Dir(j.builds.tools), recordedDirectory)
 	if err := os.MkdirAll(under, 0o700); err != nil {
@@ -556,17 +570,23 @@ func (j *judging) evaluate(ctx context.Context, last release.Last) (*recordedWor
 	j.mu.Lock()
 	j.made = append(j.made, dir)
 	j.mu.Unlock()
+	// Each repository is brought, and evaluated, by the name the
+	// workspace holds it by now, a name it checked: never by a name read
+	// from the tag, which is its repository's word. So a release made
+	// from a checkout and planned in a workspace, or the other way, is
+	// one repository on both sides.
 	tree := source.Tree{Root: dir, Paths: map[string]string{}}
 	for _, each := range last.Record.Workspace() {
+		today := out.names[each.Repository]
 		into, at := dir, "."
-		if each.Repository != "" {
-			into, at = filepath.Join(dir, each.Repository), each.Repository
+		if today != "" {
+			into, at = filepath.Join(dir, today), today
 			if err := os.Mkdir(into, 0o700); err != nil {
 				return nil, err
 			}
 		}
-		tree.Paths[each.Repository] = at
-		err := workspace.Bring(ctx, out.names[each.Repository], each.Commit, into)
+		tree.Paths[today] = at
+		err := workspace.Bring(ctx, today, each.Commit, into)
 		switch {
 		case errors.Is(err, vcs.ErrNoRevision):
 			out.why = fmt.Sprintf("its release %s recorded %s at a commit neither it nor where it was brought from has", last.Tag, each.Repository)
@@ -581,17 +601,14 @@ func (j *judging) evaluate(ctx context.Context, last release.Last) (*recordedWor
 	// What the workspace knows of the entities of the repositories the
 	// record names, as a build of it would be told, each repository by
 	// the record's name for it.
-	recordedAs := map[string]string{}
-	for name, today := range out.names {
-		recordedAs[today] = name
+	held := map[string]bool{}
+	for _, today := range out.names {
+		held[today] = true
 	}
-	// A checkout a daemon was given knows its entities by its catalog
-	// files alone, as a build of one is told none.
 	var known []record.Located
-	if !workspace.Alone() && last.Record.This.Repository != "" {
+	if !workspace.Alone() {
 		for _, located := range j.entities {
-			if name, named := recordedAs[located.Repository]; named {
-				located.Repository = name
+			if held[located.Repository] {
 				known = append(known, located)
 			}
 		}

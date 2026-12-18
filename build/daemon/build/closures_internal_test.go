@@ -106,3 +106,32 @@ func TestWhatAReleaseIsBuiltFromIsWhatItShipsNeedsAndNotWhatOnlyItsTestsDo(t *te
 		t.Error("the control: a file greet is given changed, and what it is built from did not")
 	}
 }
+
+// A shared action (a fetch, the standard library's build) is no
+// entity's: an entity at the repository's root does not own it, so
+// needing it requires no one, and what it is given is an input of each
+// place that needs it. The control is a root entity's own action, which
+// what needs it does require.
+func TestASharedActionIsRequiredOfNoOne(t *testing.T) {
+	shared := plan.Action{Label: model.Label{Path: "services", Plugin: "go", Name: "std"}, Repository: "services", Declared: &pluginv1.Action{Name: "std", Kind: &pluginv1.Action_SharedBuild{SharedBuild: &pluginv1.SharedBuild{}}}, Sources: []pattern.Group{{Directory: "", Patterns: []string{"go.work"}}}}
+	evaluated := evaluate.Evaluation{
+		Entities: []record.Located{{Ref: releasable("app"), Repository: "services", Root: ""}, {Ref: releasable("lib"), Repository: "services", Root: "lib"}},
+		Actions: []plan.Action{
+			shared,
+			declaredIn("lib", "compile", nil, "//services:go.std"),
+			{Label: model.Label{Path: "services", Plugin: "go", Name: "link"}, Repository: "services", Declared: &pluginv1.Action{Name: "link"}, Needs: []model.Label{{Path: "services/lib", Plugin: "go", Name: "compile"}}},
+		},
+	}
+	produced := productionOf(evaluated)
+	if got := produced.requires()[releasable("lib")]; len(got) != 0 {
+		t.Errorf("lib, needing what is shared, requires %v", got)
+	}
+	if got := produced.requires()[releasable("app")]; !slices.Equal(got, []entity.Ref{releasable("lib")}) {
+		t.Errorf("the control: app requires %v", got)
+	}
+	one, _ := produced.inputs("services/lib", func(string) []vcs.File { return []vcs.File{{Path: "go.work", Mode: "100644", Object: "a"}} })
+	other, _ := produced.inputs("services/lib", func(string) []vcs.File { return []vcs.File{{Path: "go.work", Mode: "100644", Object: "b"}} })
+	if one == other {
+		t.Error("what the shared action lib needs is given changed, and what lib is built from did not")
+	}
+}

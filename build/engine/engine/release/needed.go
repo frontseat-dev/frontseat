@@ -269,9 +269,33 @@ func closeOver(ctx context.Context, w Workspace, resolved *Resolved, strategies 
 				}
 				u = &unitPlan{unit: unit, planned: planned, repository: repository, standing: standing, last: asked.lasts[lastOf{unit, untagged}]}
 				plans[unit], added = u, true
+				// A unit the request did not name moves for what moves
+				// needs alone: where its own commits call for a release and
+				// it is as its last release was built (they changed what
+				// no release ships, a test of it), it holds.
+				if u.moves() && u.last != nil && !firstRelease(u.planned) {
+					verdict, err := judge(ctx, w, resolved, asked, u)
+					if err != nil {
+						return nil, err
+					}
+					if verdict.Differs == "" {
+						u.verdict, u.planned = &verdict, heldAs(u)
+					}
+				}
 			}
 			u.needed = true
-			if u.moves() || u.releasedHere() {
+			if u.moves() {
+				continue
+			}
+			if u.releasedHere() {
+				// Released at the commit it is planned at, it cannot move
+				// there: what moves is not built with it as released where
+				// it requires a unit that moves, or where its release
+				// recorded a workspace it is not as in. A tag there that
+				// records nothing is taken as that release.
+				if err := releasedAsIs(ctx, w, resolved, asked, u, plans, requires(unit), neededBy[unit][0]); err != nil {
+					return nil, err
+				}
 				continue
 			}
 			// Held so far: it moves where it requires a unit that moves,
@@ -292,8 +316,10 @@ func closeOver(ctx context.Context, w Workspace, resolved *Resolved, strategies 
 				u.verdict = &verdict
 				if verdict.Differs != "" {
 					why = &buildv1.ReleaseReason{Kind: buildv1.ReleaseReason_KIND_NOT_AS_RELEASED, Bump: typev1.Bump_BUMP_NONE, Summary: verdict.Differs}
-					if verdict.Requirement != (entity.Ref{}) {
-						why.Requirement = entity.Proto(verdict.Requirement)
+					// Requirement is a unit: the one that releases the entity
+					// that differs, where one does.
+					if on := unitOf(verdict.Requirement); verdict.Requirement != (entity.Ref{}) && on != (entity.Ref{}) {
+						why.Requirement = entity.Proto(on)
 					}
 				}
 			}
@@ -339,6 +365,55 @@ func closeOver(ctx context.Context, w Workspace, resolved *Resolved, strategies 
 		out = append(out, plans[unit])
 	}
 	return out, nil
+}
+
+// firstRelease is whether a unit's plan is its first release.
+func firstRelease(planned *buildv1.ReleaseUnit) bool {
+	reasons := planned.GetReasons()
+	return len(reasons) > 0 && reasons[0].GetKind() == buildv1.ReleaseReason_KIND_FIRST_RELEASE
+}
+
+// heldAs is a unit that moves for its own commits, held at its last
+// release.
+func heldAs(u *unitPlan) *buildv1.ReleaseUnit {
+	held := proto.Clone(u.planned).(*buildv1.ReleaseUnit)
+	held.NextVersion, held.Tag, held.Bump, held.Notes, held.Channel, held.Prerelease = "", "", typev1.Bump_BUMP_NONE, "", "", false
+	held.LastVersion = u.last.text
+	held.Reasons = []*buildv1.ReleaseReason{{Kind: buildv1.ReleaseReason_KIND_UNCHANGED, Bump: typev1.Bump_BUMP_NONE}}
+	return held
+}
+
+// releasedAsIs refuses a unit released at the commit it is planned at
+// that what moves cannot be built with as released: it requires a unit
+// that moves, or its tag records a workspace it is not as in.
+func releasedAsIs(ctx context.Context, w Workspace, resolved *Resolved, asked *once, u *unitPlan, plans map[entity.Ref]*unitPlan, requires []entity.Ref, by entity.Ref) error {
+	cannot := func(why string) error {
+		return mistaken("%s needs %s, which is released at the commit it is planned at and is not as it was released (%s), so it cannot be released with it: commit to %s, or release what it requires first", by.Name, u.unit.Name, why, u.unit.Name)
+	}
+	for _, on := range requires {
+		if plans[on] != nil && plans[on].moves() {
+			return cannot(on.Name + " moves")
+		}
+	}
+	tag := u.planned.GetTag()
+	for _, each := range asked.tagged[u.repository] {
+		if each.Name != tag || each.Revision != u.standing.Revision {
+			continue
+		}
+		if _, recorded := readRecordOf(&each); !recorded {
+			return nil
+		}
+		at := &unitPlan{unit: u.unit, repository: u.repository, last: &released{tag: tag, revision: each.Revision, text: u.planned.GetLastVersion()}}
+		verdict, err := judge(ctx, w, resolved, asked, at)
+		if err != nil {
+			return err
+		}
+		if verdict.Differs != "" {
+			return cannot(verdict.Differs)
+		}
+		u.verdict = &verdict
+	}
+	return nil
 }
 
 // withReason puts a reason a unit moves as what moves needs it after

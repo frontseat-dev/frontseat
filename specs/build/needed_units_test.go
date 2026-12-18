@@ -84,6 +84,11 @@ func TestAUnitWhoseTagRecordsNoWorkspaceMovesOnceWhereWhatMovesNeedsIt(t *testin
 
 	spec.Expect(plan.unit("greet").next()).To(Equal("1.0.1"))
 	spec.Expect(plan.unit("greet").why()).To(Equal([]string{"needed: by kiosk", "not as released: its tag greet/v1.0.0 records no workspace it was released in"}))
+	// Once: released, its tag records its workspace, and the next
+	// release of kiosk holds it.
+	plan.release()
+	workspace.commits("fix: scroll the ticker again", "services/ticker/ticker.go")
+	spec.Expect(workspace.plan(spec.releaseOf("banner")).unit("greet").why()).To(Equal([]string{"unchanged"}))
 
 	// The control: the same commit tagged with its record holds.
 	recorded := spec.onRelease("1.0").released("services", "kiosk/v1.0.0").released("services", "greet/v1.0.0")

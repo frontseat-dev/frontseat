@@ -490,3 +490,59 @@ func TestANeededUnitStandingAtItsReleaseHoldsAndAReleaseMadeAgainKeepsItsEtag(t 
 		t.Error("the release made again, with a's tag written, is another plan")
 	}
 }
+
+// A unit the request did not name moves for what moves needs alone: its
+// own commits that call for a release, where they changed nothing it is
+// built from (a test of it), leave it held; where they did, it moves.
+func TestANeededUnitWhoseCommitsChangedNothingItIsBuiltFromHolds(t *testing.T) {
+	history := chained([]string{"a"}, []string{"c"}).released("services", "a/v1.0.0", 1).released("services", "b/v1.0.0", 1).released("services", "c/v1.0.0", 1)
+	judge := &judged{verdicts: map[string]release.Verdict{}}
+	planned := planOf(t, chain(judge), history, "a")
+	if c := unitOf(t, planned.Plan, "c"); c.GetNextVersion() != "" || !slices.Equal(kinds(c), []string{"unchanged"}) || planned.Told[ref("c")].Version != "1.0.0" {
+		t.Errorf("c, whose fix changed nothing it is built from, moves to %q and says %v", c.GetNextVersion(), kinds(c))
+	}
+	// The control: what it is built from changed, and it moves.
+	judge.verdicts["c/v1.0.0"] = release.Verdict{Differs: "c/c.go differs"}
+	if c := unitOf(t, planOf(t, chain(judge), history, "a").Plan, "c"); c.GetNextVersion() != "1.0.1" || !slices.Contains(kinds(c), "needed by b") {
+		t.Errorf("c, whose source changed, moves to %q and says %v", c.GetNextVersion(), kinds(c))
+	}
+}
+
+// What a judge names as a requirement is an entity; a reason names the
+// unit that releases it.
+func TestARequirementIsNamedByItsUnit(t *testing.T) {
+	w := chain(nil)
+	w.Entities[2].PartOf = []entity.Ref{ref("system:sea")}
+	w.Entities = append(w.Entities, release.Entity{Ref: ref("system:sea"), Repository: "services"})
+	history := chained([]string{"a"}).released("services", "a/v1.0.0", 1).released("services", "b/v1.0.0", 1).released("services", "sea/v1.0.0", 1)
+	w.Judge = &judged{verdicts: map[string]release.Verdict{"b/v1.0.0": {Differs: "c is not what b was built with", Requirement: ref("c")}}}
+	if got := kinds(unitOf(t, planOf(t, w, history, "a").Plan, "b")); !slices.Contains(got, "not_as_released on sea") {
+		t.Errorf("b says %v", got)
+	}
+}
+
+// A unit released at the commit it is planned at cannot move there: one
+// that requires a unit that moves refuses the plan by name. The control
+// is the same unit requiring nothing that moves, which holds as that
+// release.
+func TestAUnitReleasedWhereItIsPlannedThatRequiresAUnitThatMovesRefusesThePlan(t *testing.T) {
+	w := chain(&judged{verdicts: map[string]release.Verdict{"c/v1.0.0": {Differs: "c/c.go differs"}}})
+	w.Entities[1].Repository = "platform"
+	w.Listed["platform"] = []string{"go", "release"}
+	fresh := func(cChanges bool) ledgers {
+		history := chained([]string{"a"}).released("services", "a/v1.0.0", 1).released("services", "c/v1.0.0", 1)
+		if cChanges {
+			history["services"].changed = append(history["services"].changed, []string{"feat:", "c"})
+		}
+		history["platform"] = &ledger{branch: "main", changed: [][]string{{"b"}}}
+		return history.unrecorded("platform", "b/v1.0.0", 1)
+	}
+	_, err := release.Prepare(context.Background(), w, &strategies{offLine: true}, fresh(true), asking("a"))
+	if err == nil || !strings.Contains(err.Error(), "a needs b, which is released at the commit") {
+		t.Errorf("b, released where it stands and requiring c, which moves, is %v", err)
+	}
+	w.Judge = &judged{}
+	if _, err := release.Prepare(context.Background(), w, &strategies{offLine: true}, fresh(false), asking("a")); err != nil {
+		t.Errorf("the control: b requiring nothing that moves refuses the plan: %v", err)
+	}
+}
