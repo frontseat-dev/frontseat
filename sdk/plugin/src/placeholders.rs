@@ -16,7 +16,8 @@
 //! ```
 //!
 //! Only the build a release makes for production is given what was
-//! planned; every other build is given "0.0.0-dev" for the version and
+//! planned, or, for a unit the release holds, its last release; every
+//! other build is given "0.0.0-dev" for the version and
 //! nothing for the rest, the same each time, so that the action is
 //! built once. A tool that reads its version from a file is given it by
 //! the action's command, which writes that file from one of these.

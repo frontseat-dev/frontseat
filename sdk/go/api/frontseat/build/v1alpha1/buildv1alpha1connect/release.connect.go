@@ -12,7 +12,27 @@
 // What is released is pointed at: an entity, alone, or a system or a
 // domain, as a group. Nobody writes a group: it is the catalog's own
 // containment (partOf). Nobody writes what a unit depends on: it is the
-// entities' inferred dependencies (Entity.depends_on), folded onto units.
+// entities' inferred dependencies (Entity.depends_on), and what the
+// production actions of its members' projects need, folded onto units.
+//
+// A plan holds units the request did not name: every unit a unit that
+// moves needs, through what its production actions need, is in it. Such
+// a unit moves too where it is not as released: where what its last
+// release was built from (its own inputs and those of everything it
+// requires, in the workspace that release recorded) is not what it would
+// be built from now, where it has no release, or where it requires a
+// unit that moves. Otherwise it holds, and what the release builds of it
+// is told its last release.
+//
+// Every tag a release writes is annotated, and its message is the record
+// of the workspace it was planned in: "frontseat release record 1", an
+// empty line, a line "this <commit> <name>" of the tagged repository
+// (the name left out for a checkout the daemon was given, which has
+// none), and a line "repository <commit> <name>" of each other
+// repository of the workspace, in the order of their names; each line
+// ended by a line feed, and nothing else. Its tagger is "frontseat", with
+// no address, at the time of the commit tagged. A tag whose message is
+// not exactly such a record, of the commit it names, records nothing.
 //
 // How an entity is released is said in its catalog file, under
 // spec.frontseat.release, and is inherited: a domain's setting reaches its
@@ -133,9 +153,11 @@ type ReleaseServiceClient interface {
 	//   ready to build (WORKSPACE_NOT_READY). Or what an entity says of
 	//   how it is released is mistaken; a repository the request reaches
 	//   lists no release plugin; a unit's members are in more than one
-	//   repository; units depend on each other in a cycle; a unit depends
-	//   on a unit that has a change not yet released, and the request does
-	//   not release that unit; a version is tagged on another commit
+	//   repository; units depend on each other in a cycle; a unit a unit
+	//   that moves needs, which must move too, cannot be released from
+	//   where it stands (its branch releases nothing, it stands on no
+	//   branch, or its version would leave its line), and the message
+	//   names it and what needs it; a version is tagged on another commit
 	//   already. The message names what (SOURCE_MISTAKEN, or the catalog's
 	//   own reason, as GraphService.ListEntities gives it).
 	// - UNIMPLEMENTED: what is released is part of a domain within a
@@ -228,9 +250,11 @@ type ReleaseServiceHandler interface {
 	//   ready to build (WORKSPACE_NOT_READY). Or what an entity says of
 	//   how it is released is mistaken; a repository the request reaches
 	//   lists no release plugin; a unit's members are in more than one
-	//   repository; units depend on each other in a cycle; a unit depends
-	//   on a unit that has a change not yet released, and the request does
-	//   not release that unit; a version is tagged on another commit
+	//   repository; units depend on each other in a cycle; a unit a unit
+	//   that moves needs, which must move too, cannot be released from
+	//   where it stands (its branch releases nothing, it stands on no
+	//   branch, or its version would leave its line), and the message
+	//   names it and what needs it; a version is tagged on another commit
 	//   already. The message names what (SOURCE_MISTAKEN, or the catalog's
 	//   own reason, as GraphService.ListEntities gives it).
 	// - UNIMPLEMENTED: what is released is part of a domain within a

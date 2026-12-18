@@ -2,6 +2,7 @@ package release_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
@@ -27,17 +28,20 @@ func ref(written string) entity.Ref {
 	return r
 }
 
+// component is a component of a directory of its name in a repository,
+// part of what is named.
+func component(name, repository string, partOf ...string) release.Entity {
+	e := release.Entity{Ref: ref(name), Repository: repository, Roots: []string{name}}
+	for _, each := range partOf {
+		e.PartOf = append(e.PartOf, ref(each))
+	}
+	return e
+}
+
 // company is a workspace to release: greet and log, each alone; kiosk, a
 // system of banner and ticker, in the domain retail; storefront, a
 // system of hello in services and gateway in platform.
 func company(said ...config.Release) release.Workspace {
-	component := func(name, repository string, partOf ...string) release.Entity {
-		e := release.Entity{Ref: ref(name), Repository: repository, Roots: []string{name}}
-		for _, each := range partOf {
-			e.PartOf = append(e.PartOf, ref(each))
-		}
-		return e
-	}
 	return release.Workspace{
 		Entities: []release.Entity{
 			component("greet", "services"), component("log", "platform"),
@@ -106,6 +110,23 @@ func (histories) TagName(_ context.Context, name string) error {
 		}
 	}
 	return nil
+}
+
+// TagObject names a tag by what it is: its name, its commit and its
+// message, as git's name for a tag object is of those.
+func (histories) TagObject(_ context.Context, _, name, revision, message string) (string, error) {
+	return tagObject(name, revision, message), nil
+}
+
+// written is a tag as a release writes it at the commit "head", with
+// the record of the commits given.
+func written(name string, commits map[string]string) vcs.Tag {
+	message := release.RecordOf("services", commits).Text()
+	return vcs.Tag{Name: name, Revision: "head", Reachable: true, Object: tagObject(name, "head", message), Message: message}
+}
+
+func tagObject(name, revision, message string) string {
+	return fmt.Sprintf("%s@%s#%x", name, revision, sha256.Sum256([]byte(message)))
 }
 
 // on is the services repository on a branch, with tags of greet at
@@ -802,7 +823,7 @@ func TestAnEtagIsTheSameBeforeAReleaseAndAfter(t *testing.T) {
 		t.Errorf("greet is released from %q", planned.Repositories[ref("greet")])
 	}
 	after := on("release/1.26", []string{"greet/v1.26.0"}, "fix: trim")
-	after["services"].tags = append(after["services"].tags, vcs.Tag{Name: planned.Plan.GetUnits()[0].GetTag(), Revision: "head", Reachable: true})
+	after["services"].tags = append(after["services"].tags, written(planned.Plan.GetUnits()[0].GetTag(), planned.Commits))
 	released, err := release.Plan(context.Background(), company(), &strategies{}, after, asking("greet"))
 	if err != nil {
 		t.Fatal(err)
@@ -812,6 +833,13 @@ func TestAnEtagIsTheSameBeforeAReleaseAndAfter(t *testing.T) {
 	}
 	if released.GetEtag() != planned.Plan.GetEtag() {
 		t.Error("the plan has another etag once its tag is written")
+	}
+	// The tag of that name with no record, as a person or a daemon
+	// before records were written makes one, is another plan.
+	unrecorded := on("release/1.26", []string{"greet/v1.26.0"}, "fix: trim")
+	unrecorded["services"].tags = append(unrecorded["services"].tags, vcs.Tag{Name: planned.Plan.GetUnits()[0].GetTag(), Revision: "head", Reachable: true, Object: "head"})
+	if another, err := release.Plan(context.Background(), company(), &strategies{}, unrecorded, asking("greet")); err != nil || another.GetEtag() == planned.Plan.GetEtag() {
+		t.Errorf("the planned tag with no record carries the plan out: %v", err)
 	}
 	// Another tag on that commit than the one planned is another plan.
 	other := on("release/1.26", []string{"greet/v1.26.0"}, "fix: trim", "fix: again")
@@ -832,7 +860,11 @@ func TestATagThePlanDidNotNameIsAnotherPlan(t *testing.T) {
 	with := func(tags ...string) *buildv1.ReleasePlan {
 		history := on("release/1.26", []string{"greet/v1.26.0"}, "fix: trim")
 		for _, tag := range tags {
-			history["services"].tags = append(history["services"].tags, vcs.Tag{Name: tag, Revision: "head", Reachable: true})
+			if tag == "greet/v1.26.1" {
+				history["services"].tags = append(history["services"].tags, written(tag, map[string]string{"services": "head", "platform": "head"}))
+				continue
+			}
+			history["services"].tags = append(history["services"].tags, vcs.Tag{Name: strings.TrimSuffix(tag, " unrecorded"), Revision: "head", Reachable: true, Object: "head"})
 		}
 		plan, err := release.Plan(context.Background(), company(), &strategies{}, history, asking("greet"))
 		if err != nil {
@@ -852,6 +884,7 @@ func TestATagThePlanDidNotNameIsAnotherPlan(t *testing.T) {
 		"the planned tag beside another":          {"greet/v1.26.1", "greet/v1.26.9"},
 		"the planned tag beside a prerelease":     {"greet/v1.26.1", "greet/v1.26.1-rc.1"},
 		"the planned version with build metadata": {"greet/v1.26.1+hand"},
+		"the planned tag with no record":          {"greet/v1.26.1 unrecorded"},
 	} {
 		if other := with(tags...); other.GetEtag() == planned.GetEtag() {
 			t.Errorf("%s: the commit has the etag of the plan that named 1.26.1; it says %v", name, other.GetUnits()[0])

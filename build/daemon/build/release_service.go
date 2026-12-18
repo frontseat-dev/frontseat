@@ -36,7 +36,9 @@ func (s *releaseService) PlanRelease(ctx context.Context, request *buildv1.PlanR
 	if err != nil {
 		return nil, err
 	}
-	plan, err := release.Plan(ctx, releasing(evaluated), strategies(s.graph.builds.plugins), s.graph.builds.workspace, request)
+	w, done := s.graph.builds.planning(evaluated)
+	defer done()
+	plan, err := release.Plan(ctx, w, strategies(s.graph.builds.plugins), s.graph.builds.workspace, request)
 	if err == nil {
 		err = reachesUnplanned(evaluated, plan)
 	}
@@ -141,6 +143,20 @@ func releaseFailure(err error) error {
 		fallback, reason = codes.FailedPrecondition, "SOURCE_MISTAKEN"
 	}
 	return failedRPC(err, fallback, reason)
+}
+
+// planning is what an evaluation of the workspace holds as a release
+// plans from it: what each entity requires, by what the production
+// actions of its projects need, and a judge of whether a unit is as its
+// last release was built, for this planning alone. Done removes what the
+// judge made.
+func (bs *builds) planning(evaluated evaluate.Evaluation) (release.Workspace, func()) {
+	w := releasing(evaluated)
+	now := productionOf(evaluated)
+	w.Requires = now.requires()
+	judge := newJudging(bs, evaluated, now)
+	w.Judge = judge
+	return w, judge.close
 }
 
 // releasing is what an evaluation holds, as releasing reads it.

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -29,6 +30,9 @@ type History interface {
 	Tags(ctx context.Context, repository string) ([]vcs.Tag, error)
 	Changes(ctx context.Context, repository, since string, directories []string) ([]vcs.Change, error)
 	TagName(ctx context.Context, name string) error
+	// TagObject is the tag a release would write, as the system names it,
+	// written nowhere: what a tag that is there is held to.
+	TagObject(ctx context.Context, repository, name, revision, message string) (string, error)
 }
 
 // Strategies are the release strategies the daemon's plugins serve.
@@ -64,12 +68,30 @@ func mistaken(format string, a ...any) error {
 }
 
 // Planned is a plan, with what carrying it out needs of it: the
-// repository each of its units is in, and the version each member of a
-// unit that moves is told: its unit's, with its own flavour last.
+// repository each of its units is in, the version each member of a
+// unit that moves is told (its unit's, with its own flavour last), and
+// what each member of every unit the release builds is told of the
+// release it is built as (Told).
 type Planned struct {
 	Plan         *buildv1.ReleasePlan
 	Repositories map[entity.Ref]string
 	Versions     map[entity.Ref]string
+	Told         map[entity.Ref]Told
+	// Commits are where each repository of the workspace stands, by its
+	// name: what each tag the release writes records (RecordOf).
+	Commits map[string]string
+}
+
+// Told is what a member of a unit is told of the release it is built
+// as: the version, with its own flavour last, the tag, the commit and
+// the unit. A member of a unit that moves is told what the plan makes
+// it, at the commit planned; one of a unit that holds, as what moves
+// needs it, its unit's last release, at the commit that release tagged.
+type Told struct {
+	Version, Tag, Commit string
+	Unit                 entity.Ref
+	// Moves is whether its unit moves: what it ships is then made fresh.
+	Moves bool
 }
 
 // Plan says what releasing the entities a request names would do now. It
@@ -162,98 +184,14 @@ func Prepare(ctx context.Context, w Workspace, strategies Strategies, history Hi
 		units = append(units, unit)
 	}
 	sort.Slice(units, func(i, j int) bool { return units[i].String() < units[j].String() })
-	dependsOn := unitDependencies(w, resolved, units)
-	units, err = ordered(units, dependsOn)
-	if err != nil {
-		return nil, err
-	}
-	plan := &buildv1.ReleasePlan{}
-	// meant is the plan as it was before any of it was carried out: a
-	// unit the commit carries the tag of already is in it as it was
-	// planned to move. The etag names that, so that it is the same before
-	// a release and after, and releasing again completes it.
-	meant := &buildv1.ReleasePlan{}
-	in := map[entity.Ref]string{}
-	versions := map[entity.Ref]string{}
-	commits := map[string]string{}
-	// A repository is asked where it stands once for a plan, so that
-	// every unit of it is planned from one commit.
-	asked1 := &once{history: history, stood: map[string]vcs.Standing{}, tagged: map[string][]vcs.Tag{}}
 	for _, unit := range units {
 		for _, each := range append([]entity.Ref{unit}, resolved.Members(unit)...) {
 			if err := resolved.refused(each); err != nil {
 				return nil, err
 			}
 		}
-		planned, repository, standing, err := planUnit(ctx, w, resolved, strategies, asked1, unit, false)
-		if err != nil {
-			return nil, err
-		}
-		planned.DependsOn = entity.Protos(dependsOn[unit])
-		plan.Units = append(plan.Units, planned)
-		// What each member is told is its unit's version with its own
-		// flavour last, a version a tool is handed as it is.
-		if next := planned.GetNextVersion(); next != "" {
-			for _, member := range resolved.Members(unit) {
-				told := next + resolved.settings[member].Flavour
-				if !toldable(told) {
-					return nil, mistaken("%s would be told a version that is not at most %d bytes of digits, letters, dots and dashes beginning with a digit", member.Name, versionAtMost)
-				}
-				versions[member] = told
-			}
-		}
-		commits[repository], in[unit] = standing.Revision, repository
-		before := planned
-		if reasons := planned.GetReasons(); len(reasons) > 0 && reasons[0].GetKind() == buildv1.ReleaseReason_KIND_RELEASED {
-			// As it would be planned were its tag not there yet, but only
-			// where the one tag of its own the commit carries is the tag
-			// that plan would write: then the commit is that plan, carried
-			// out. Any other tag there, one a person wrote or a
-			// prerelease, is another state of the repository, and the plan
-			// is named as it is. So is one whose earlier plan cannot be
-			// said: a strategy that fails then fails the etag's sameness,
-			// never the plan.
-			own := ownTagsAt(resolved.settings[unit], unit, asked1.tagged[repository], standing.Revision)
-			without, _, _, err := planUnit(ctx, w, resolved, strategies, asked1, unit, true)
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			if err == nil && without.GetNextVersion() != "" && len(own) == 1 && own[0] == without.GetTag() {
-				without.DependsOn = planned.DependsOn
-				before = without
-			}
-		}
-		meant.Units = append(meant.Units, before)
 	}
-	// A plan is of every repository of the workspace, not only those its
-	// units are in: what a unit is built from is in the others too, and a
-	// plan of other commits there is another plan.
-	for repository := range w.Listed {
-		if _, planned := commits[repository]; planned {
-			continue
-		}
-		standing, _, err := asked1.of(ctx, repository)
-		if err != nil {
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			return nil, mistaken("the history of %s could not be read: %v", repository, err)
-		}
-		commits[repository] = standing.Revision
-	}
-	repositories := make([]string, 0, len(commits))
-	for repository := range commits {
-		repositories = append(repositories, repository)
-	}
-	sort.Strings(repositories)
-	for _, repository := range repositories {
-		plan.Commits = append(plan.Commits, &buildv1.RepositoryCommit{Repository: repository, Commit: commits[repository]})
-	}
-	meant.Commits = plan.Commits
-	if plan.Etag, err = etag(request, meant); err != nil {
-		return nil, err
-	}
-	return &Planned{Plan: plan, Repositories: in, Versions: versions}, nil
+	return settle(ctx, w, resolved, strategies, history, request, units)
 }
 
 // independents are the entities of an independent system, each a unit
@@ -268,9 +206,9 @@ func independents(resolved *Resolved, system entity.Ref) []entity.Ref {
 	return out
 }
 
-// unitDependencies folds what entities depend on onto the plan's units:
-// a unit depends on another where a member of the one depends on a
-// member of the other.
+// unitDependencies folds what entities depend on, and what they require
+// to be built, onto the plan's units: a unit depends on another where a
+// member of the one depends on or requires a member of the other.
 func unitDependencies(w Workspace, resolved *Resolved, units []entity.Ref) map[entity.Ref][]entity.Ref {
 	in := map[entity.Ref]bool{}
 	for _, unit := range units {
@@ -280,7 +218,7 @@ func unitDependencies(w Workspace, resolved *Resolved, units []entity.Ref) map[e
 	for _, unit := range units {
 		seen := map[entity.Ref]bool{}
 		for _, member := range resolved.Members(unit) {
-			for _, other := range w.DependsOn[member] {
+			for _, other := range append(slices.Clone(w.DependsOn[member]), w.Requires[member]...) {
 				on := resolved.settings[other].Unit
 				if on != unit && in[on] && !seen[on] {
 					seen[on] = true
@@ -332,6 +270,38 @@ type once struct {
 	history History
 	stood   map[string]vcs.Standing
 	tagged  map[string][]vcs.Tag
+	// lasts are the release each unit was planned after, by whether its
+	// tags at the commit planned at were taken not to be there; nil for
+	// none.
+	lasts map[lastOf]*released
+	// verdicts are what was said of whether each unit is as its last
+	// release was built, by that release's tag.
+	verdicts map[string]Verdict
+	// records are, by repository, the record a tag a release planned at
+	// the commits the workspace stands at carries.
+	records map[string]string
+}
+
+// ours says whether a tag of a repository is one a release planned at
+// the commits the workspace stands at wrote: at the commit the
+// repository stands at, with the record of those commits.
+func (o *once) ours(repository string, tag vcs.Tag) bool {
+	record, known := o.records[repository]
+	return known && tag.Revision == o.stood[repository].Revision && tag.Object != tag.Revision && tag.Message == record
+}
+
+// lastOf is a unit, planned with or without its tags at the commit.
+type lastOf struct {
+	unit     entity.Ref
+	untagged bool
+}
+
+// after records the release a unit is planned after.
+func (o *once) after(unit entity.Ref, untagged bool, last *released) {
+	if o.lasts == nil {
+		o.lasts = map[lastOf]*released{}
+	}
+	o.lasts[lastOf{unit, untagged}] = last
 }
 
 func (o *once) of(ctx context.Context, repository string) (vcs.Standing, []vcs.Tag, error) {
@@ -492,9 +462,15 @@ func alone(unit entity.Ref, releases []released, last *released) error {
 
 // planUnit says what releasing one unit would do.
 //
-// With untagged, a tag of its own on the commit it is planned from is
-// taken not to be there: it is planned as it was before that tag.
-func planUnit(ctx context.Context, w Workspace, resolved *Resolved, strategies Strategies, asked *once, unit entity.Ref, untagged bool) (*buildv1.ReleaseUnit, string, vcs.Standing, error) {
+// With untagged, a tag of its own on the commit it is planned from that
+// a release planned at the commits the workspace stands at wrote, its
+// record theirs, is taken not to be there: it is planned as it was
+// before that tag.
+//
+// Forced, it moves where it has a release and its commits call for
+// none, by its scheme's least increment: a unit a unit that moves needs
+// and that is not as released (settle).
+func planUnit(ctx context.Context, w Workspace, resolved *Resolved, strategies Strategies, asked *once, unit entity.Ref, untagged, forced bool) (*buildv1.ReleaseUnit, string, vcs.Standing, error) {
 	none := vcs.Standing{}
 	history := asked.history
 	settings := resolved.settings[unit]
@@ -597,7 +573,7 @@ func planUnit(ctx context.Context, w Workspace, resolved *Resolved, strategies S
 			}
 			continue
 		}
-		if untagged && tag.Revision == standing.Revision {
+		if untagged && asked.ours(repository, tag) {
 			continue
 		}
 		named[v.key()] = append(named[v.key()], tagAt{tag.Name, tag.Revision})
@@ -701,6 +677,7 @@ func planUnit(ctx context.Context, w Workspace, resolved *Resolved, strategies S
 	}
 	if !branch.GetReleases() {
 		planned.LastVersion = lastVersion
+		asked.after(unit, untagged, last)
 		return holds(buildv1.ReleaseReason_KIND_BRANCH, branch.GetReason())
 	}
 	planned.Channel = branch.GetChannel()
@@ -764,7 +741,8 @@ func planUnit(ctx context.Context, w Workspace, resolved *Resolved, strategies S
 		commits = kept
 	}
 	planned.LastVersion = lastVersion
-	if last != nil && len(commits) == 0 {
+	asked.after(unit, untagged, last)
+	if last != nil && len(commits) == 0 && !forced {
 		return holds(buildv1.ReleaseReason_KIND_UNCHANGED, "")
 	}
 	// A first release is at the initial version a catalog file says, which
@@ -828,18 +806,24 @@ func planUnit(ctx context.Context, w Workspace, resolved *Resolved, strategies S
 		// first version, whatever its commits call for.
 		next = line.first()
 		planned.Bump = bumpBetween(last.value, next)
-	case answered.GetBump() == typev1.Bump_BUMP_NONE:
+	case answered.GetBump() == typev1.Bump_BUMP_NONE && !forced:
 		return holds(buildv1.ReleaseReason_KIND_UNCHANGED, "")
-	case line != nil:
-		if next, err = line.step(last.value, answered.GetBump(), standing.Time); err != nil {
-			return unfit(err)
-		}
-		planned.Bump = answered.GetBump()
 	default:
-		if next, err = move(last.value, answered.GetBump(), settings.Scheme, standing.Time); err != nil {
+		// Forced where its commits call for nothing, it moves by the
+		// least its scheme moves.
+		bump := answered.GetBump()
+		if bump == typev1.Bump_BUMP_NONE {
+			bump = typev1.Bump_BUMP_PATCH
+		}
+		if line != nil {
+			next, err = line.step(last.value, bump, standing.Time)
+		} else {
+			next, err = move(last.value, bump, settings.Scheme, standing.Time)
+		}
+		if err != nil {
 			return unfit(err)
 		}
-		planned.Bump = answered.GetBump()
+		planned.Bump = bump
 	}
 	if line != nil && !line.holds(next) {
 		return nil, "", none, mistaken("%s %s leaves the line %s of %s", unit.Name, write(next, settings.Scheme, settings.Marker), branch.GetLine(), standing.Branch)

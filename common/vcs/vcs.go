@@ -3,7 +3,10 @@
 // program chooses which it has.
 package vcs
 
-import "context"
+import (
+	"context"
+	"errors"
+)
 
 // Source is a repository to bring, and what of it.
 type Source struct {
@@ -66,10 +69,33 @@ type History interface {
 	// not of the revision, and whoever reads the repository's files reads
 	// it all the same.
 	Ignored(ctx context.Context, directory string) ([]string, error)
-	// Tag names a revision by a tag, in the repository alone: nothing
-	// leaves it. A tag that names the revision already is left; one that
-	// names another is refused, and nothing is changed.
-	Tag(ctx context.Context, directory, name, revision string) error
+	// Tag names a revision by a tag with a message, in the repository
+	// alone: nothing leaves it. The tag is the same whoever writes it,
+	// byte for byte: its tagger is the fixed name the system gives what
+	// frontseat writes, with no address, at the time the revision was
+	// committed (TagObject). A tag of that name that is that one already
+	// is left; any other, one that names another revision, has another
+	// message or none, is refused, and nothing is changed: a tag is
+	// never written over, nor one with no message given one.
+	Tag(ctx context.Context, directory, name, revision, message string) error
+	// TagObject is what Tag would write, by the system's name for it,
+	// and writes nothing.
+	TagObject(ctx context.Context, directory, name, revision, message string) (string, error)
+	// Files returns every file of a repository at a revision, each by its
+	// path and the system's identity of it there, in the order of their
+	// paths.
+	Files(ctx context.Context, directory, revision string) ([]File, error)
+	// Extract writes a repository's files at a revision into a directory
+	// that is there and empty, as a checkout of that revision has them,
+	// and runs nothing the repository names. What the repository lacks of
+	// a revision it holds, as a partial clone lacks files, is fetched from
+	// remote alone; empty, nothing is fetched.
+	Extract(ctx context.Context, directory, remote, revision, into string) error
+	// Holds says whether a repository holds a revision, asking no remote.
+	Holds(ctx context.Context, directory, revision string) (bool, error)
+	// Fetch brings one revision of a repository, and nothing else of it,
+	// from remote: ErrNoRevision where the remote says it has none.
+	Fetch(ctx context.Context, directory, remote, revision string) error
 	// PushTag sends a tag of a repository to the remote it was brought
 	// from, and the tag alone: no branch and no other tag goes with it.
 	// One the remote has at the same revision already is left; one it
@@ -106,7 +132,26 @@ type Tag struct {
 	// Reachable is whether that is in the history of where the repository
 	// stands.
 	Reachable bool
+	// Object is the system's name for the tag itself, where it has a
+	// message; the revision where it has none.
+	Object string
+	// Message is its message, as it is written; empty where it has none.
+	Message string
 }
+
+// File is a file of a repository at a revision.
+type File struct {
+	// Path is where it is, relative to the repository.
+	Path string
+	// Mode is how the system keeps it: a file, a program, a link or
+	// another repository, as the system writes it.
+	Mode string
+	// Object is the system's identity of what it holds.
+	Object string
+}
+
+// ErrNoRevision is a revision a remote says it does not have.
+var ErrNoRevision = errors.New("the remote has no such revision")
 
 // Change is a revision that changed something.
 type Change struct {

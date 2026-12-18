@@ -370,6 +370,13 @@ func told() [][2]string {
 // not the repository it is pointed at, nor settings handed down by
 // whatever started this, but what its options keep.
 func (g Git) Run(ctx context.Context, args ...string) (string, error) {
+	return g.Given(ctx, nil, args...)
+}
+
+// Given is Run, with what git reads on its standard input: an object
+// it is to write or to hash, or the names of objects it is to read.
+// Nil gives it nothing to read.
+func (g Git) Given(ctx context.Context, input []byte, args ...string) (string, error) {
 	if g.refused != nil {
 		return "", g.refused
 	}
@@ -377,6 +384,9 @@ func (g Git) Run(ctx context.Context, args ...string) (string, error) {
 	cmd := osexec.CommandContext(ctx, "git", args...)
 	cmd.Dir = g.directory
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if input != nil {
+		cmd.Stdin = bytes.NewReader(input)
+	}
 	// What git starts, the helper that speaks http among them, is stopped
 	// with it, and what still holds what git printed to is let go of.
 	stopTogether(cmd)

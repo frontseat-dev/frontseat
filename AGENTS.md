@@ -1294,6 +1294,79 @@ the change that fixes it.
   credential; what holds a sandbox is the requests and the credential.
   A rule lets a request through and does not require the credential on
   it.
+- **A release ships what was built against releases alone.** A plan
+  holds every unit a unit that moves needs, through what the production
+  actions of its members' projects need, transitively (an action needed
+  or a project handed, and never the catalog's `dependsOn`; a production
+  action is built, no test and no check, and not one only tests and
+  checks need). Such a unit moves too, to a fixed point, every member of
+  a synced group counting, where it has no release, requires a unit that
+  moves, or is not as released: where its closure (each production
+  action of its own and of everything it requires, as declared, and
+  every file each is given, by git's identity of it) in the workspace
+  its last release recorded is not its closure now. It moves at the
+  bump its commits give, else at its scheme's least, and says why
+  (`KIND_NEEDED`, `needed_by`; `KIND_NOT_AS_RELEASED`, `requirement`).
+  Otherwise it holds, and what the release builds of it is told its last
+  release (its version with the flavour it had then, its tag, the commit
+  tagged, its unit), so no unit is told `0.0.0-dev` in a release. One
+  that must move and cannot (its branch releases nothing, it stands on
+  no branch, its version would leave its line) refuses the plan by name,
+  with what needs it. Every tag a release writes is annotated, its
+  message the record of the workspace it was planned in (`frontseat
+  release record 1`, a `this` line and a `repository` line for each
+  other repository, `release.RecordOf`), by the tagger `frontseat` with
+  no address at the tagged commit's time, so a tag is one object
+  whoever writes it; a tag of its name that is not that object is never
+  written over, nor given a message. A record is read strictly
+  (`release.ReadRecord`); a tag with none, a person's message, another
+  form or another commit than its tag's makes its unit move once where
+  it is needed, and is not evaluated. The recorded workspace, each
+  repository at its commit, fetched alone from where it was brought
+  from where it lacks it, is brought beneath the daemon's builds and
+  evaluated on the grid for that planning alone; one that names a
+  repository the workspace does not hold, a commit its remote has none
+  of, or that does not evaluate makes the unit move, and the grid, a
+  remote or a cancellation failing fails the plan. A release made again
+  is planned as if the tags a release at these commits wrote were not
+  there (P0), and is that plan where each is the tag it writes, so its
+  etag holds; any other tag of a unit it moves there is another plan.
+  Held by: `TestAUnitThatMovesReleasesWhatItNeedsThatWasNeverReleased`,
+  `TestWhatAUnitThatMovesNeedsHoldsAsItWasReleasedAndMovesWhereItIsNot`,
+  `TestAUnitWhoseTagRecordsNoWorkspaceMovesOnceWhereWhatMovesNeedsIt`,
+  `TestEveryTagAReleaseWritesRecordsTheWorkspaceItWasPlannedIn`,
+  `TestAReleaseMadeAgainOfWhatNeedsAnotherIsTheReleaseItWas`, the
+  engine's `TestAUnitThatMovesReleasesWhatItNeedsThatIsNotAsReleased`,
+  `TestAUnitReleasedWithWhatItNeedsBeforeThatWasReleasedSinceMoves`,
+  `TestASyncedGroupNeededThroughOneMemberMovesWholeAndWhatItsOtherMembersNeed`,
+  `TestANeededUnitThatCannotMoveRefusesThePlanByName`,
+  `TestTwoHeldUnitsOfOneRepositoryAreEachToldTheirOwnRelease`,
+  `TestAReleaseMadeAgainIsThePlanItWasWhateverOfItIsTagged`,
+  `TestANeededUnitStandingAtItsReleaseHoldsAndAReleaseMadeAgainKeepsItsEtag`,
+  `TestAJudgeThatFailsFailsThePlanAndReleasesNothing`,
+  `TestARecordIsWrittenExactlyAndReadOnlyAsWritten`, the daemon's
+  `TestWhatAReleaseIsBuiltFromIsWhatItShipsNeedsAndNotWhatOnlyItsTestsDo`,
+  and git's
+  `TestATagIsTheSameObjectWhoeverWritesIt`,
+  `TestARepositorysFilesAtACommitAreWrittenAsGitHoldsThem` and
+  `TestACommitARepositoryLacksIsFetchedAloneFromItsRemote`. Not held: a
+  file a production action is given is an input though only a test
+  reads it there (the Go plugin's `go.list-dependencies` is given
+  `*_test.go`, so a test of a needed Go unit moves it); a committed file
+  `.frontseatignore` names is counted where a pattern selects it; a
+  needed unit tagged at the commit planned by a release of other commits
+  is taken as that release, whatever moved elsewhere since; a needed
+  unit whose repository stands on no branch refuses the plan, even where
+  it is as released; a repository is brought whole at its recorded
+  commit though the workspace holds part of it; a recorded workspace is
+  told the entities the workspace knows now; a held Maven unit is built
+  from source and not read from a repository; no spec runs a recorded
+  workspace across repositories, a record naming a repository the
+  workspace lacks, a fetch of a recorded commit, nor `gh release create
+  --verify-tag` over an annotated tag; and what a planning brings and
+  evaluates is kept for it alone, which cost the specs' workspace of two
+  repositories about 0.4 s a planning (0.59 to 0.69 s against 0.20 s
+  for one that judged nothing) and a larger one more, not measured.
 - Versions never go backwards: a unit with no release of its own
   continues above the highest version its members, their Systems or
   their Domain were released at, moved by its scheme by the bump its
@@ -1405,7 +1478,8 @@ the change that fixes it.
   carries a version is its plugin's to know: the Go plugin links it into
   a module's programs, into the variables its `version` option names.
   Only the production build a release makes fills in what was planned
-  for the action's unit; every other build fills in `0.0.0-dev` and
+  for the action's unit, or, for a unit it holds as what moves needs it,
+  that unit's last release; every other build fills in `0.0.0-dev` and
   nothing for the rest, the same each time, so a versioned action is
   built once between releases. No time, user or machine is ever a value.
   The source is never rewritten for a version: a release commits
@@ -1416,9 +1490,7 @@ the change that fixes it.
   `TestAVersionedActionIsGivenTheVersionWhereItNamesIt`,
   `TestOnlyAVersionedActionNamesTheVersion` and the Go plugin's
   `served_plugin_links_the_version_where_the_option_names_its_variables`.
-  Not held: a unit the release does not move is built at `0.0.0-dev`
-  where the release's build needs it, and so is one already tagged at
-  the commit when its release is made again; a version goes to the
+  Not held: a version goes to the
   entity that owns the action's project, so a Go program of a Component
   nested in another's module says the module's owner's; a tool that
   reads its version from a file is given none, and writes it from its

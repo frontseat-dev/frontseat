@@ -50,6 +50,13 @@ type Workspace struct {
 	Listed map[string][]string
 	// DependsOn is what each entity depends on, as the source says.
 	DependsOn map[entity.Ref][]entity.Ref
+	// Requires is, for each entity, the entities that own a project the
+	// production actions of its own projects need, through any number of
+	// projects no entity owns: what a release of it is built with.
+	Requires map[entity.Ref][]entity.Ref
+	// Judge says whether a unit is as its last release was built; nil,
+	// no unit is.
+	Judge Judge
 }
 
 // Settings is how an entity is released, as its settings resolve.

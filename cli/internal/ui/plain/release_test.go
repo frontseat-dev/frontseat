@@ -47,6 +47,13 @@ func TestAPlanPrintsEachUnitAndWhyItMovesOrHolds(t *testing.T) {
 				Entity: unit("kept"), Members: []*typev1.EntityRef{unit("kept")}, NextVersion: "0.1.0-next-20261121101500", Prerelease: true, Tag: "kept/v0.1.0-next-20261121101500", Branch: "next",
 				Reasons: []*buildv1.ReleaseReason{{Kind: buildv1.ReleaseReason_KIND_FIRST_RELEASE}},
 			},
+			{
+				Entity: unit("lib"), Members: []*typev1.EntityRef{unit("lib")}, LastVersion: "1.0.0", NextVersion: "1.0.1", Tag: "lib/v1.0.1", Branch: "release/1.0",
+				Reasons: []*buildv1.ReleaseReason{
+					{Kind: buildv1.ReleaseReason_KIND_NEEDED, NeededBy: unit("greet")},
+					{Kind: buildv1.ReleaseReason_KIND_NOT_AS_RELEASED, Requirement: unit("log"), Summary: "log is not what its release lib/v1.0.0 was built with"},
+				},
+			},
 		},
 	})
 	want := `greet  0.77.0 -> 0.77.1  tag greet/v0.77.1  on release/0.77
@@ -60,6 +67,9 @@ edge  1.0.0 -> 1.1.0-main-20261121101500  prerelease, not tagged  on main
   feat: greet by name  (3f2a9c1d5e6f)
 kept  unreleased -> 0.1.0-next-20261121101500  prerelease, tag kept/v0.1.0-next-20261121101500  on next
   its first release
+lib  1.0.0 -> 1.0.1  tag lib/v1.0.1  on release/1.0
+  needed by greet
+  not as released: log is not what its release lib/v1.0.0 was built with
 plan 94d84b5ff042
 `
 	if out.String() != want {
