@@ -105,6 +105,9 @@ pub struct ReleaseUnitFacts {
     /// Members are the entities that take its version.
     #[prost(message, repeated, tag = "2")]
     pub members: ::prost::alloc::vec::Vec<super::super::r#type::v1alpha1::EntityRef>,
+    /// Scheme is how its versions are written and moved.
+    #[prost(enumeration = "super::super::r#type::v1alpha1::VersionScheme", tag = "3")]
+    pub scheme: i32,
 }
 /// BranchRequest asks what a branch releases of a unit.
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -119,7 +122,9 @@ pub struct BranchRequest {
     /// control system names it: "main", "release/1.26".
     #[prost(string, tag = "3")]
     pub branch: ::prost::alloc::string::String,
-    /// Last_version is the unit's last stable release; empty if none.
+    /// Last_version is the value of the unit's last stable release, as
+    /// three dotted numbers whatever its scheme writes: 108 is "108.0.0",
+    /// 4.2.23.Final "4.2.23". To weigh by, never to spell. Empty if none.
     #[prost(string, tag = "4")]
     pub last_version: ::prost::alloc::string::String,
     /// Commits are the commits since the last release that changed a
@@ -141,10 +146,14 @@ pub struct BranchResponse {
     #[prost(string, tag = "2")]
     pub reason: ::prost::alloc::string::String,
     /// Line is what every version the branch releases begins with, as
-    /// dotted numbers: "1.26" holds it to 1.26.x. Empty holds it to none. A
-    /// unit whose last release is below the line, as on a branch cut for a
-    /// line not yet released, is released at the line's first version,
-    /// 1.26.0, whatever its commits call for.
+    /// dotted numbers, as many as the unit's scheme takes: two under semver
+    /// and calendar, "1.26" holding it to 1.26.x; one or two under
+    /// major-minor, "2" holding it to 2.x and "2.541" to 2.541 and then its
+    /// maintenance releases, 2.541.1; one under number, "109" holding it to
+    /// 109 alone. Empty holds it to none. A unit whose last release is below
+    /// the line, as on a branch cut for a line not yet released, is
+    /// released at the line's first version, 1.26.0, whatever its commits
+    /// call for. A line of another shape is a wrong answer.
     #[prost(string, tag = "3")]
     pub line: ::prost::alloc::string::String,
     /// Channel is the name of what it releases: "latest", "next", a
@@ -168,7 +177,7 @@ pub struct BranchResponse {
     #[prost(enumeration = "super::super::r#type::v1alpha1::Bump", tag = "6")]
     pub at_least: i32,
 }
-/// VersionRequest asks a unit's next version.
+/// VersionRequest asks how far a unit's next version is from its last.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct VersionRequest {
     /// Strategy is the versioning strategy the unit names.
@@ -177,12 +186,11 @@ pub struct VersionRequest {
     /// Unit is the unit.
     #[prost(message, optional, tag = "2")]
     pub unit: ::core::option::Option<ReleaseUnitFacts>,
-    /// Last_version is its last release; empty if it has none.
+    /// Last_version is the value of its last release, as three dotted
+    /// numbers whatever its scheme writes, as BranchRequest says; empty if
+    /// it has none.
     #[prost(string, tag = "3")]
     pub last_version: ::prost::alloc::string::String,
-    /// Initial is the version of its first release.
-    #[prost(string, tag = "4")]
-    pub initial: ::prost::alloc::string::String,
     /// Commits are the commits since the last release that changed a
     /// member's files, oldest first.
     #[prost(message, repeated, tag = "5")]
@@ -210,14 +218,12 @@ pub struct ReleaseCommit {
     #[prost(message, optional, tag = "5")]
     pub commit_time: ::core::option::Option<::prost_types::Timestamp>,
 }
-/// VersionResponse is a unit's next version.
+/// VersionResponse is how far a unit's next version is from its last. The
+/// host moves the version by it, by the unit's scheme; a unit never
+/// released is released at its first version whatever is answered.
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct VersionResponse {
-    /// Version is its next version, three dotted numbers and nothing
-    /// after them; empty if it holds.
-    #[prost(string, tag = "1")]
-    pub version: ::prost::alloc::string::String,
-    /// Bump is how far it moves.
+    /// Bump is how far it moves; BUMP_NONE holds it.
     #[prost(enumeration = "super::super::r#type::v1alpha1::Bump", tag = "2")]
     pub bump: i32,
     /// Reasons say why, heaviest first: each a commit of its own.
@@ -924,7 +930,11 @@ pub struct Action {
     /// and in the values of its environment, before the action is what it
     /// is:
     ///
-    ///    - {frontseat.version}, the version: "1.4.0";
+    ///    - {frontseat.version}, the version of the entity that owns the
+    ///      action's project: its unit's version with the entity's flavour
+    ///      last, where it says one (spec.frontseat.release.flavour), "1.4.0",
+    ///      "33.5.0-jre", "4.2.24.Final"; at most 128 bytes of digits,
+    ///      letters, dots and dashes, beginning with a digit;
     ///    - {frontseat.tag}, the tag the release is given: "greet/v1.4.0";
     ///    - {frontseat.commit}, the commit the release is planned at;
     ///    - {frontseat.unit}, the unit released, as an entity:

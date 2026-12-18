@@ -1,4 +1,4 @@
-//! Release strategies: what a branch releases, and a unit's next version.
+//! Release strategies: what a branch releases, and how far a unit moves.
 //! The host builds the release graph and asks; nothing here reads a file.
 mod branching;
 mod plugin;

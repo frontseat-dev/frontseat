@@ -26,8 +26,20 @@ type Release struct {
 	Repository, File string
 	// Entity is the entity that says it.
 	Entity entity.Ref
-	// Settings are the settings it says, by key, each as it is written.
+	// Settings are the settings it says, by key, each as it is written;
+	// history is said by its key, with nothing, and is read into History.
 	Settings map[string]string
+	// History are the writings its releases were tagged in before, as
+	// spec.frontseat.release.history lists them.
+	History []Writing
+}
+
+// Writing is how a unit's releases are tagged: the pattern of their
+// tags, the scheme their versions are written in and the marker a
+// release ends with. What an entry of history leaves out is the unit's
+// own tag and scheme, and no marker.
+type Writing struct {
+	Tag, Scheme, Marker string
 }
 
 // The settings of spec.frontseat.release that are read.
@@ -41,6 +53,43 @@ const (
 	// version's dash, and ReleasePrereleaseTag whether one is tagged.
 	ReleasePrerelease    = "prerelease"
 	ReleasePrereleaseTag = "prerelease-tag"
+	// ReleaseScheme is how a unit's versions are written and moved,
+	// ReleaseMarker what its releases end with, ReleaseFlavour what one
+	// entity's own version ends with, and ReleaseHistory the writings its
+	// releases were tagged in before.
+	ReleaseScheme  = "scheme"
+	ReleaseMarker  = "marker"
+	ReleaseFlavour = "flavour"
+	ReleaseHistory = "history"
+)
+
+// The schemes a unit's versions are written in.
+const (
+	SchemeSemver     = "semver"
+	SchemeMajorMinor = "major-minor"
+	SchemeNumber     = "number"
+	SchemeCalendar   = "calendar"
+)
+
+// Schemes are the schemes, in the order they are said.
+var Schemes = []string{SchemeSemver, SchemeMajorMinor, SchemeNumber, SchemeCalendar}
+
+// Widths are how many numbers a scheme writes a version with: semver
+// and calendar three, major-minor two and, on a maintenance line, three,
+// number one.
+func Widths(scheme string) []int {
+	switch scheme {
+	case SchemeMajorMinor:
+		return []int{2, 3}
+	case SchemeNumber:
+		return []int{1}
+	}
+	return []int{3}
+}
+
+var (
+	markerForm  = regexp.MustCompile(`^\.[A-Za-z][A-Za-z0-9]*$`)
+	flavourForm = regexp.MustCompile(`^-[A-Za-z][A-Za-z0-9]*$`)
 )
 
 // GroupingSynced and GroupingIndependent are what grouping may say.
@@ -59,7 +108,7 @@ const (
 // releaseKeys are the settings read; any other is refused, with
 // releaseSettings, which names them.
 var (
-	releaseKeys     = map[string]bool{ReleaseGrouping: true, ReleaseTag: true, ReleaseInitial: true, ReleaseVersioning: true, ReleaseBranching: true, ReleasePrerelease: true, ReleasePrereleaseTag: true}
+	releaseKeys     = map[string]bool{ReleaseGrouping: true, ReleaseTag: true, ReleaseInitial: true, ReleaseVersioning: true, ReleaseBranching: true, ReleasePrerelease: true, ReleasePrereleaseTag: true, ReleaseScheme: true, ReleaseMarker: true, ReleaseFlavour: true, ReleaseHistory: true}
 	releaseSettings = strings.Join(slices.Sorted(maps.Keys(releaseKeys)), ", ")
 	strategy        = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*:[a-z0-9][a-z0-9-]*$`)
 	placeholder     = regexp.MustCompile(`\{[^{}]*\}`)
@@ -99,6 +148,13 @@ func readRelease(file place, ref entity.Ref, node *yaml.Node) (Release, error) {
 			continue
 		case key.Value == ReleasePrereleaseTag:
 			return mistake(said.Line, "spec.frontseat.release.prerelease-tag is true or false")
+		case key.Value == ReleaseHistory:
+			history, err := readHistory(file, said)
+			if err != nil {
+				return Release{}, err
+			}
+			out.Settings[key.Value], out.History = "", history
+			continue
 		case said.Kind != yaml.ScalarNode || said.ShortTag() != "!!str":
 			return mistake(said.Line, "spec.frontseat.release.%s is text", key.Value)
 		}
@@ -113,12 +169,23 @@ func readRelease(file place, ref entity.Ref, node *yaml.Node) (Release, error) {
 				return mistake(said.Line, "spec.frontseat.release.tag %v", err)
 			}
 		case ReleaseInitial:
-			version, err := semver.StrictNewVersion(value)
-			if err != nil {
-				return mistake(said.Line, "spec.frontseat.release.initial is no semantic version: it is a major, a minor and a patch, as 0.1.0")
+			if strings.ContainsAny(value, "-+") {
+				return mistake(said.Line, "spec.frontseat.release.initial is numbers as its scheme writes them, and nothing after them")
 			}
-			if version.Prerelease() != "" || version.Metadata() != "" {
-				return mistake(said.Line, "spec.frontseat.release.initial is a major, a minor and a patch, and nothing after them")
+			if !Numbers(value, []int{1, 2, 3}) {
+				return mistake(said.Line, "spec.frontseat.release.initial is no version: it is numbers joined by dots as its scheme writes them, 0.1.0, 0.1 or 1")
+			}
+		case ReleaseScheme:
+			if !slices.Contains(Schemes, value) {
+				return mistake(said.Line, "spec.frontseat.release.scheme is one of %s", strings.Join(Schemes, ", "))
+			}
+		case ReleaseMarker:
+			if !markerForm.MatchString(value) {
+				return mistake(said.Line, "spec.frontseat.release.marker is a dot, a letter, then letters and digits, as .Final")
+			}
+		case ReleaseFlavour:
+			if !flavourForm.MatchString(value) {
+				return mistake(said.Line, "spec.frontseat.release.flavour is a dash, a letter, then letters and digits, as -jre")
 			}
 		case ReleaseVersioning, ReleaseBranching:
 			if !strategy.MatchString(value) {
@@ -140,7 +207,93 @@ func readRelease(file place, ref entity.Ref, node *yaml.Node) (Release, error) {
 		}
 		out.Settings[key.Value] = value
 	}
+	// What one document says of both is held together where it is said;
+	// what is inherited is held when a release is planned.
+	if initial, said := out.Settings[ReleaseInitial]; said {
+		if scheme, says := out.Settings[ReleaseScheme]; says {
+			line := lineOf(node, ReleaseInitial)
+			if scheme == SchemeCalendar {
+				return mistake(line, "spec.frontseat.release.initial is not said under the scheme calendar: its first release is of its year")
+			}
+			if !Numbers(initial, Widths(scheme)[:1]) {
+				return mistake(line, "spec.frontseat.release.initial is no version the scheme %s writes", scheme)
+			}
+		}
+	}
 	return out, nil
+}
+
+// lineOf is the line a key of a map is said on.
+func lineOf(node *yaml.Node, key string) int {
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		if node.Content[i].Value == key {
+			return node.Content[i+1].Line
+		}
+	}
+	return node.Line
+}
+
+// readHistory reads spec.frontseat.release.history: a list of writings,
+// each a map of tag, scheme and marker, any left out.
+func readHistory(file place, node *yaml.Node) ([]Writing, error) {
+	if node.Kind != yaml.SequenceNode {
+		return nil, file.at(node.Line, "spec.frontseat.release.history is a list of writings, each of tag, scheme and marker")
+	}
+	out := []Writing{}
+	for _, entry := range node.Content {
+		if entry.Kind != yaml.MappingNode {
+			return nil, file.at(entry.Line, "spec.frontseat.release.history is a list of writings, each of tag, scheme and marker")
+		}
+		// A key said twice the reader refuses before this is read.
+		var w Writing
+		for i := 0; i+1 < len(entry.Content); i += 2 {
+			key, said := entry.Content[i], entry.Content[i+1]
+			if key.Value != ReleaseTag && key.Value != ReleaseScheme && key.Value != ReleaseMarker {
+				return nil, &model.Mistake{Repository: file.repository, File: file.file, Line: key.Line, Message: fmt.Sprintf("spec.frontseat.release.history.%s is no part of a writing", key.Value), Help: "a writing takes marker, scheme and tag"}
+			}
+			if said.Kind != yaml.ScalarNode || said.ShortTag() != "!!str" {
+				return nil, file.at(said.Line, "spec.frontseat.release.history.%s is text", key.Value)
+			}
+			switch key.Value {
+			case ReleaseTag:
+				if err := Tag(said.Value); err != nil {
+					return nil, file.at(said.Line, "spec.frontseat.release.history.tag %v", err)
+				}
+				w.Tag = said.Value
+			case ReleaseScheme:
+				if !slices.Contains(Schemes, said.Value) {
+					return nil, file.at(said.Line, "spec.frontseat.release.history.scheme is one of %s", strings.Join(Schemes, ", "))
+				}
+				w.Scheme = said.Value
+			case ReleaseMarker:
+				if !markerForm.MatchString(said.Value) {
+					return nil, file.at(said.Line, "spec.frontseat.release.history.marker is a dot, a letter, then letters and digits, as .Final")
+				}
+				w.Marker = said.Value
+			}
+		}
+		out = append(out, w)
+	}
+	return out, nil
+}
+
+// Numbers says whether a text is numbers joined by dots, as many as one
+// of the widths, each with no sign and no zero before it, and each
+// fitting 64 bits.
+func Numbers(text string, widths []int) bool {
+	parts := strings.Split(text, ".")
+	if !slices.Contains(widths, len(parts)) {
+		return false
+	}
+	for _, part := range parts {
+		if part == "" || (len(part) > 1 && part[0] == '0') || strings.Trim(part, "0123456789") != "" {
+			return false
+		}
+		if _, err := strconv.ParseUint(part, 10, 64); err != nil {
+			return false
+		}
+	}
+	return true
 }
 
 // Tag holds a tag pattern to what a tag is spelled from: {version}

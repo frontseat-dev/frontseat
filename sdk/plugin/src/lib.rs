@@ -54,7 +54,7 @@ pub mod yaml {
 pub use frontseat::plugin::v1alpha1 as wire;
 pub use frontseat::r#type::v1alpha1::{
     option_value, service_ready, Bump, Diagnostic, EntityRef, OptionValue, Profile, Service,
-    ServiceApi, ServiceCommandReady, ServiceHttpReady, ServiceReady, SourceLocation,
+    ServiceApi, ServiceCommandReady, ServiceHttpReady, ServiceReady, SourceLocation, VersionScheme,
 };
 /// A length of time as the contract says one: how long a service is
 /// given to be ready (`Service::timeout`).
@@ -64,8 +64,8 @@ pub use wire::{
     Action, Analysis, BranchRequest, BranchResponse, Command, Coordinate, DependencyInput,
     Download, Edit, Entity, EntityDependencies, EntityRelation, Export, ExportRef, File,
     GeneratedSource, HandedFiles, Handoff, Input, InputSet, Origin, Output, OutputRef, Part,
-    Project, Provision, ReleaseCommit, ReportedExport, Requirement, ResultSource, TestReport,
-    TestResult, VersionReason, VersionRequest, VersionResponse,
+    Project, Provision, ReleaseCommit, ReleaseUnitFacts, ReportedExport, Requirement, ResultSource,
+    TestReport, TestResult, VersionReason, VersionRequest, VersionResponse,
 };
 /// What a call is told beside its request, and what the calls answer as
 /// the host reads them: what a test of a plugin is answered
@@ -83,7 +83,7 @@ pub use wire::{
 };
 
 /// The plugin ABI this SDK speaks.
-pub const ABI: u32 = 42;
+pub const ABI: u32 = 43;
 
 mod actions;
 mod contract;

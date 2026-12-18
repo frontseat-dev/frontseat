@@ -11,8 +11,9 @@
 //     it releases at all, a release or a prerelease, and held to which
 //     line. GitHub Flow, GitLab
 //     Flow's release branches and Release Flow are three such.
-//   - A versioning strategy (Version) says what a unit's next version is,
-//     and why, from its commits. Conventional commits is one such.
+//   - A versioning strategy (Version) says how far a unit's next version
+//     is from its last, and why, from its commits. Conventional commits
+//     is one such. The host moves the version, by the unit's scheme.
 //
 // A unit names its strategies in spec.frontseat.release, inherited like
 // every release setting; a strategy's own options are its plugin's
@@ -21,9 +22,9 @@
 // Branch and Version read nothing through the host: what they are told is
 // all they know, so the same question has the same answer, and the host
 // can keep it. The host asks Branch once for each unit, then Version. It
-// checks every answer: a version must be above the last release, on the
-// branch's line, and tagged on no other commit; a unit that holds is told
-// nothing more.
+// checks every answer, and the version it moves to: above the last
+// release, on the branch's line, and tagged on no other commit; a unit
+// that holds is told nothing more.
 syntax = "proto3";
 
 package frontseat.plugin.v1alpha1;
@@ -47,6 +48,8 @@ message ReleaseUnitFacts {
   frontseat.type.v1alpha1.EntityRef unit = 1;
   // Members are the entities that take its version.
   repeated frontseat.type.v1alpha1.EntityRef members = 2;
+  // Scheme is how its versions are written and moved.
+  frontseat.type.v1alpha1.VersionScheme scheme = 3;
 }
 
 // BranchRequest asks what a branch releases of a unit.
@@ -58,7 +61,9 @@ message BranchRequest {
   // Branch is the branch the release is planned from, as the version
   // control system names it: "main", "release/1.26".
   string branch = 3;
-  // Last_version is the unit's last stable release; empty if none.
+  // Last_version is the value of the unit's last stable release, as
+  // three dotted numbers whatever its scheme writes: 108 is "108.0.0",
+  // 4.2.23.Final "4.2.23". To weigh by, never to spell. Empty if none.
   string last_version = 4;
   // Commits are the commits since the last release that changed a
   // member's files, oldest first.
@@ -75,10 +80,14 @@ message BranchResponse {
   // Reason says why it does not, where it does not.
   string reason = 2;
   // Line is what every version the branch releases begins with, as
-  // dotted numbers: "1.26" holds it to 1.26.x. Empty holds it to none. A
-  // unit whose last release is below the line, as on a branch cut for a
-  // line not yet released, is released at the line's first version,
-  // 1.26.0, whatever its commits call for.
+  // dotted numbers, as many as the unit's scheme takes: two under semver
+  // and calendar, "1.26" holding it to 1.26.x; one or two under
+  // major-minor, "2" holding it to 2.x and "2.541" to 2.541 and then its
+  // maintenance releases, 2.541.1; one under number, "109" holding it to
+  // 109 alone. Empty holds it to none. A unit whose last release is below
+  // the line, as on a branch cut for a line not yet released, is
+  // released at the line's first version, 1.26.0, whatever its commits
+  // call for. A line of another shape is a wrong answer.
   string line = 3;
   // Channel is the name of what it releases: "latest", "next", a
   // branch's name.
@@ -99,16 +108,16 @@ message BranchResponse {
   frontseat.type.v1alpha1.Bump at_least = 6;
 }
 
-// VersionRequest asks a unit's next version.
+// VersionRequest asks how far a unit's next version is from its last.
 message VersionRequest {
   // Strategy is the versioning strategy the unit names.
   string strategy = 1;
   // Unit is the unit.
   ReleaseUnitFacts unit = 2;
-  // Last_version is its last release; empty if it has none.
+  // Last_version is the value of its last release, as three dotted
+  // numbers whatever its scheme writes, as BranchRequest says; empty if
+  // it has none.
   string last_version = 3;
-  // Initial is the version of its first release.
-  string initial = 4;
   // Commits are the commits since the last release that changed a
   // member's files, oldest first.
   repeated ReleaseCommit commits = 5;
@@ -130,12 +139,11 @@ message ReleaseCommit {
   google.protobuf.Timestamp commit_time = 5;
 }
 
-// VersionResponse is a unit's next version.
+// VersionResponse is how far a unit's next version is from its last. The
+// host moves the version by it, by the unit's scheme; a unit never
+// released is released at its first version whatever is answered.
 message VersionResponse {
-  // Version is its next version, three dotted numbers and nothing
-  // after them; empty if it holds.
-  string version = 1;
-  // Bump is how far it moves.
+  // Bump is how far it moves; BUMP_NONE holds it.
   frontseat.type.v1alpha1.Bump bump = 2;
   // Reasons say why, heaviest first: each a commit of its own.
   repeated VersionReason reasons = 3;

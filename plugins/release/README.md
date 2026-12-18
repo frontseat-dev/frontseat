@@ -18,10 +18,15 @@ A unit names its strategies in `spec.frontseat.release`, each as
 
 ## Branching: `release-flow`
 
-A branch named `release/<major>.<minor>` releases, held to the line its
-name gives: `release/0.77` releases 0.77.x and nothing else. Each number
-is written as a version writes it, with no sign and no leading zero. A
-release is made by cutting the branch.
+A branch named `release/<line>` releases, held to the line its name
+gives: `release/0.77` releases 0.77.x and nothing else. A line is as
+many numbers as the unit's scheme (`spec.frontseat.release.scheme`)
+takes: two under `semver` and `calendar`; one or two under
+`major-minor`, `release/2` releasing 2.x and `release/2.541` releasing
+2.541 and then 2.541.1, 2.541.2; one under `number`, `release/109`
+releasing 109 alone. Each number is written as a version writes it,
+with no sign and no leading zero. A release is made by cutting the
+branch.
 
 Every other branch releases a prerelease of the version it is heading
 for, of a channel its name gives (`feat/greet` is `feat-greet`):
@@ -30,7 +35,7 @@ for, of a channel its name gives (`feat/greet` is `feat-greet`):
 |---|---|
 | the default branch | a line not cut yet: the next minor at least, above everything the unit was released as |
 | any other | whatever its commits call for, above everything the unit was released as |
-| one beneath `release/` that names no line (`release/1`, `release/next`) | nothing: it is a release branch written wrongly, and the plan says so |
+| one beneath `release/` that names no line of the unit's scheme (`release/1` under `semver`, `release/next`) | nothing: it is a release branch written wrongly, and the plan says so |
 | any, where the repository's default branch is not known (a clone with no `origin/HEAD`) | nothing: where it is heading is not known, and the plan says so |
 
 A prerelease is never a unit's last release: the release that follows
@@ -72,7 +77,10 @@ version.
 
 ## Versioning: `conventional-commits`
 
-A unit moves by the heaviest of its commits since its last release:
+A unit moves by the heaviest of its commits since its last release. The
+strategy says how far, never to what: the host moves the version, by the
+unit's scheme, and is told the last release's value as three numbers
+(108 as `108.0.0`) to weigh by:
 
 | Commit | From 1.0 on | Below 1.0 |
 |---|---|---|
@@ -82,8 +90,8 @@ A unit moves by the heaviest of its commits since its last release:
 | anything else, or no conventional commit | none | none |
 
 Below 1.0 no commit takes a unit to 1.0. A unit never released is
-released at its initial version, whatever its commits say; on a release
-branch the host holds that to the branch's line. Versions are read by [`semver`](https://crates.io/crates/semver), and
+released by the host at its first version, whatever its commits say; on
+a release branch the host holds that to the branch's line. Versions are read by [`semver`](https://crates.io/crates/semver), and
 commits by `conventional-commits/`, this repository's clone of
 [`git-conventional`](https://crates.io/crates/git-conventional): its
 README says why it is a clone, and when it goes.
@@ -104,7 +112,7 @@ written for it is refused by name.
 | `spec.frontseat.release.versioning` | the host, which asks the plugin | The versioning strategy of a unit, `<plugin>:<name>`. Default `release:conventional-commits`. |
 | `spec.frontseat.release.prerelease` | the host | How a prerelease is spelled. Default `{branch}-{timestamp}`. |
 | `spec.frontseat.release.prerelease-tag` | the host | Whether a prerelease is tagged. Default `false`. |
-| `spec.frontseat.release.grouping`, `tag`, `initial` | the host | What a unit is, its tag and its first version: none is a strategy's to say. |
+| `spec.frontseat.release.grouping`, `tag`, `initial`, `scheme`, `marker`, `flavour`, `history` | the host | What a unit is, its tag, its first version, how its versions are written and moved, and how it was tagged before: none is a strategy's to say. |
 
 ```yaml
 # catalog-info.yaml

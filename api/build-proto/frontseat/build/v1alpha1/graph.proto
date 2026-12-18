@@ -123,7 +123,9 @@ message EntityRelease {
   // the unit's name. Two units of one repository whose tags would be
   // spelled alike are refused by name.
   string tag = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
-  // Initial is the version of its first release.
+  // Initial is the version of its first release, as its scheme writes
+  // one: 0.1.0, 0.1 or 1 by default; empty under calendar, whose first
+  // release is of its year.
   string initial = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
   // `versioning_strategy` is the versioning strategy its unit's next
   // version is asked of, as "<plugin>:<name>":
@@ -141,13 +143,41 @@ message EntityRelease {
   // `set_by` says, for each setting, which entity set it; a setting no
   // level sets is the default, and is not listed.
   repeated ReleaseSettingOrigin set_by = 10 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Scheme is how its unit's versions are written and moved: semver,
+  // unless a level says otherwise.
+  frontseat.type.v1alpha1.VersionScheme scheme = 11 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Marker is what its unit's releases end with, as ".Final"; empty for
+  // none. A prerelease has none.
+  string marker = 12 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Flavour is what the entity's own version ends with, after its unit's,
+  // as "-jre": what its actions are told is its version. It is no part
+  // of its unit's version or tag. Each entity says its own, or inherits
+  // its system's or its domain's.
+  string flavour = 13 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // History are the writings its unit's releases were tagged in before
+  // the one it tags in now: each read, never written, and said whole,
+  // what its catalog file leaves out of one being its unit's own tag
+  // and scheme.
+  repeated ReleaseWriting history = 14 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// ReleaseWriting is one way a unit's releases were tagged: a tag
+// pattern, a scheme and a marker. A tag is a release of the unit only
+// where its own writing, or one of its history, reads it whole.
+message ReleaseWriting {
+  // Tag is the pattern, as EntityRelease.tag says one.
+  string tag = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Scheme is how versions were written in it.
+  frontseat.type.v1alpha1.VersionScheme scheme = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Marker is what its releases ended with; empty for none.
+  string marker = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
 // ReleaseSettingOrigin is where one release setting came from.
 message ReleaseSettingOrigin {
   // Key is the setting, as spec.frontseat.release writes it: "grouping",
-  // "tag", "initial", "versioning", "branching", "prerelease" or
-  // "prerelease-tag". The keys are the catalog file's own spelling,
+  // "tag", "initial", "versioning", "branching", "prerelease",
+  // "prerelease-tag", "scheme", "marker", "flavour" or "history". The keys are the catalog file's own spelling,
   // which is why one is "versioning" and not a field's name.
   string key = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Entity is the entity whose catalog file sets it.

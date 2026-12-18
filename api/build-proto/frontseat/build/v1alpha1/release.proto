@@ -196,9 +196,11 @@ message ReleaseUnit {
   frontseat.type.v1alpha1.EntityRef group = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Grouping is how the unit's group versions its members.
   Grouping grouping = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
-  // `last_version` is the unit's last release; empty if it has none.
+  // `last_version` is the unit's last release, as its tag writes it:
+  // "1.12", "4.2.23.Final"; empty if it has none.
   string last_version = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
-  // `next_version` is what the release makes it; empty if it holds. A
+  // `next_version` is what the release makes it, as its scheme and marker
+  // write it, without any member's flavour; empty if it holds. A
   // prerelease's says so: "1.27.0-main-20261121101500".
   string next_version = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Bump is how far it moves.
@@ -207,6 +209,7 @@ message ReleaseUnit {
   repeated ReleaseReason reasons = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Tag is the tag the release writes, spelled from the unit's tag
   // setting; empty if it holds, and for a prerelease that is not tagged.
+  // For a unit found released, the tag that is there, as it is written.
   string tag = 9 [(google.api.field_behavior) = OUTPUT_ONLY];
   // `depends_on` are the units of the plan it depends on, folded from what
   // its members' projects require. A unit comes after them in the plan,

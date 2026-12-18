@@ -8,10 +8,10 @@ pub(super) const CONVENTIONAL_COMMITS: &str = "conventional-commits";
 /// since its last release. A breaking change is a major, a feature a
 /// minor, a fix or a performance improvement a patch; anything else, a
 /// message that is no conventional commit among it, moves nothing. Below
-/// 1.0 a breaking change is a minor, so no commit takes a unit to 1.0. A
-/// unit never released is released at its initial version.
+/// 1.0 a breaking change is a minor, so no commit takes a unit to 1.0. It
+/// says how far, never to what: the host moves the version, by the
+/// unit's scheme, and releases a unit never released at its first.
 pub(super) fn conventional_commits(request: &VersionRequest) -> Result<VersionResponse, Error> {
-    let initial = version(&request.initial, "the initial version")?;
     let last = match request.last_version.as_str() {
         "" => None,
         last => Some(version(last, "the last version")?),
@@ -53,11 +53,6 @@ pub(super) fn conventional_commits(request: &VersionRequest) -> Result<VersionRe
     moves.reverse();
     moves.sort_by_key(|(bump, ..)| std::cmp::Reverse(*bump as i32));
     let bump = moves.first().map_or(Bump::None, |(bump, ..)| *bump);
-    let next = match (&last, bump) {
-        (None, _) => Some(initial),
-        (Some(_), Bump::None) => None,
-        (Some(last), bump) => Some(moved(last, bump)),
-    };
     // A breaking change is said as one whatever it moves the version by:
     // below 1.0 it is a minor, and still breaks.
     let mut notes = String::new();
@@ -83,7 +78,6 @@ pub(super) fn conventional_commits(request: &VersionRequest) -> Result<VersionRe
         notes.push('\n');
     }
     Ok(VersionResponse {
-        version: next.map(|v| v.to_string()).unwrap_or_default(),
         bump: bump as i32,
         reasons: moves
             .into_iter()
@@ -97,21 +91,13 @@ pub(super) fn conventional_commits(request: &VersionRequest) -> Result<VersionRe
     })
 }
 
-fn moved(last: &Version, bump: Bump) -> Version {
-    match bump {
-        Bump::Major => Version::new(last.major + 1, 0, 0),
-        Bump::Minor => Version::new(last.major, last.minor + 1, 0),
-        _ => Version::new(last.major, last.minor, last.patch + 1),
-    }
-}
-
 fn version(text: &str, what: &str) -> Result<Version, Error> {
     Version::parse(text).map_err(|_| {
         Error::new(
             Code::InvalidArgument,
             "invalid-version",
-            format!("{what} {text:?} is no semantic version"),
+            format!("{what} {text:?} is no version of three numbers"),
         )
-        .help("Write a version as major.minor.patch.")
+        .help("The host tells a release's value as major.minor.patch.")
     })
 }

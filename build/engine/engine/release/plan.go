@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Masterminds/semver/v3"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -65,10 +64,12 @@ func mistaken(format string, a ...any) error {
 }
 
 // Planned is a plan, with what carrying it out needs of it: the
-// repository each of its units is in.
+// repository each of its units is in, and the version each member of a
+// unit that moves is told: its unit's, with its own flavour last.
 type Planned struct {
 	Plan         *buildv1.ReleasePlan
 	Repositories map[entity.Ref]string
+	Versions     map[entity.Ref]string
 }
 
 // Plan says what releasing the entities a request names would do now. It
@@ -173,6 +174,7 @@ func Prepare(ctx context.Context, w Workspace, strategies Strategies, history Hi
 	// a release and after, and releasing again completes it.
 	meant := &buildv1.ReleasePlan{}
 	in := map[entity.Ref]string{}
+	versions := map[entity.Ref]string{}
 	commits := map[string]string{}
 	// A repository is asked where it stands once for a plan, so that
 	// every unit of it is planned from one commit.
@@ -189,6 +191,17 @@ func Prepare(ctx context.Context, w Workspace, strategies Strategies, history Hi
 		}
 		planned.DependsOn = entity.Protos(dependsOn[unit])
 		plan.Units = append(plan.Units, planned)
+		// What each member is told is its unit's version with its own
+		// flavour last, a version a tool is handed as it is.
+		if next := planned.GetNextVersion(); next != "" {
+			for _, member := range resolved.Members(unit) {
+				told := next + resolved.settings[member].Flavour
+				if !toldable(told) {
+					return nil, mistaken("%s would be told a version that is not at most %d bytes of digits, letters, dots and dashes beginning with a digit", member.Name, versionAtMost)
+				}
+				versions[member] = told
+			}
+		}
 		commits[repository], in[unit] = standing.Revision, repository
 		before := planned
 		if reasons := planned.GetReasons(); len(reasons) > 0 && reasons[0].GetKind() == buildv1.ReleaseReason_KIND_RELEASED {
@@ -240,7 +253,7 @@ func Prepare(ctx context.Context, w Workspace, strategies Strategies, history Hi
 	if plan.Etag, err = etag(request, meant); err != nil {
 		return nil, err
 	}
-	return &Planned{Plan: plan, Repositories: in}, nil
+	return &Planned{Plan: plan, Repositories: in, Versions: versions}, nil
 }
 
 // independents are the entities of an independent system, each a unit
@@ -337,40 +350,41 @@ func (o *once) of(ctx context.Context, repository string) (vcs.Standing, []vcs.T
 	return standing, tags, nil
 }
 
-// spelling is what a unit's tags are spelled with, before the version
-// and after it.
-func spelling(settings Settings, unit entity.Ref) (before, after string) {
-	before, after, _ = strings.Cut(strings.ReplaceAll(settings.Tag, "{unit}", unit.Name), "{version}")
-	return before, after
-}
-
-// versionOf is the version a tag names, where it is a tag spelled as a
-// unit's are.
-func versionOf(tag, before, after string) (*semver.Version, bool) {
-	if !strings.HasPrefix(tag, before) || !strings.HasSuffix(tag, after) || len(tag) < len(before)+len(after) {
-		return nil, false
-	}
-	version, err := semver.StrictNewVersion(tag[len(before) : len(tag)-len(after)])
-	return version, err == nil
-}
-
 // ownTagsAt are the tags of a unit's own that name a revision, of any
-// version, a prerelease among them.
+// version, a prerelease among them: tags one of its writings reads.
 func ownTagsAt(settings Settings, unit entity.Ref, tags []vcs.Tag, revision string) []string {
-	before, after := spelling(settings, unit)
+	writings, err := writingsOf(settings, unit)
+	if err != nil {
+		return nil
+	}
 	var out []string
 	for _, tag := range tags {
-		if _, own := versionOf(tag.Name, before, after); own && tag.Revision == revision {
+		if _, _, _, own := readTag(writings, tag.Name); own && tag.Revision == revision {
 			out = append(out, tag.Name)
 		}
 	}
 	return out
 }
 
-// released is one release of a unit: a tag of its own, and the version
-// it names.
+// readTag reads a tag by the first of a unit's writings that reads it
+// whole, and says which.
+func readTag(writings []writing, tag string) (value, string, int, bool) {
+	for i, w := range writings {
+		if v, text, ok := w.read(tag); ok {
+			return v, text, i, true
+		}
+	}
+	return value{}, "", 0, false
+}
+
+// released is one release of a unit: a tag of its own, the value it
+// names and the version as the tag writes it.
 type released struct {
-	version   *semver.Version
+	value value
+	// text is the version as written; tag the tag that writes it.
+	text, tag string
+	// writing is which of the unit's writings read it: its own first.
+	writing   int
 	revision  string
 	reachable bool
 	// former is a release of what a member was released as before the
@@ -423,24 +437,50 @@ func containsSpelling(list [][2]string, s [2]string) bool {
 	return false
 }
 
-// core is a version without its build metadata, which names no other
-// version.
-func core(v *semver.Version) string {
-	if v.Prerelease() != "" {
-		return fmt.Sprintf("%d.%d.%d-%s", v.Major(), v.Minor(), v.Patch(), v.Prerelease())
-	}
-	return fmt.Sprintf("%d.%d.%d", v.Major(), v.Minor(), v.Patch())
-}
-
-// highest is the highest of the releases that a rule keeps.
+// highest is the highest of the releases that a rule keeps; of two of
+// one value, the one in the branch's history, then the one an earlier
+// writing reads, the unit's own first.
 func highest(releases []released, keep func(released) bool) *released {
 	var out *released
 	for i := range releases {
-		if keep(releases[i]) && (out == nil || releases[i].version.GreaterThan(out.version)) {
+		if !keep(releases[i]) {
+			continue
+		}
+		if out == nil {
+			out = &releases[i]
+			continue
+		}
+		c := releases[i].value.compare(out.value)
+		if c == 0 && releases[i].reachable != out.reachable {
+			if releases[i].reachable {
+				out = &releases[i]
+			}
+			continue
+		}
+		if c > 0 || (c == 0 && releases[i].writing < out.writing) {
 			out = &releases[i]
 		}
 	}
 	return out
+}
+
+// alone refuses a release to come after that is tagged at another
+// commit of the branch's history too, as another writing of its value:
+// which commit the unit was released at decides its commits and notes.
+func alone(unit entity.Ref, releases []released, last *released) error {
+	if last == nil {
+		return nil
+	}
+	for _, other := range releases {
+		if other.reachable && !other.former && other.revision != last.revision && other.value.compare(last.value) == 0 {
+			first, second := last.tag, other.tag
+			if second < first {
+				first, second = second, first
+			}
+			return mistaken("%s was released as %s at two commits of this branch's history, tagged %s and %s; which one it is released after is not known: remove one tag", unit.Name, last.text, first, second)
+		}
+	}
+	return nil
 }
 
 // planUnit says what releasing one unit would do.
@@ -515,6 +555,10 @@ func planUnit(ctx context.Context, w Workspace, resolved *Resolved, strategies S
 			return nil, "", none, mistaken("no plugin the repository lists serves the %s strategy %s", kind, each.written)
 		}
 	}
+	writings, err := writingsOf(settings, unit)
+	if err != nil {
+		return nil, "", none, err
+	}
 	unread := func(err error) (*buildv1.ReleaseUnit, string, vcs.Standing, error) {
 		if ctx.Err() != nil {
 			return nil, "", none, ctx.Err()
@@ -528,34 +572,45 @@ func planUnit(ctx context.Context, w Workspace, resolved *Resolved, strategies S
 	if standing.Branch == "" {
 		return nil, "", none, mistaken("%s stands on no branch; a release is planned from a branch", repository)
 	}
-	before, after := spelling(settings, unit)
-	// Its releases are the versions tags of its own name, wherever in the
+	own := writings[0]
+	// Its releases are the tags one of its writings reads, wherever in the
 	// repository they are: under Release Flow a line's tags are on its
 	// release branch, and no other branch has them in its history. A
-	// prerelease is no release to come after.
+	// prerelease is no release to come after. A tag spelled as its tags
+	// are that no writing reads is passed over, and counted.
 	var releases []released
-	named := map[string]string{}
+	type tagAt struct{ tag, revision string }
+	named := map[string][]tagAt{}
+	passed := 0
 	for _, tag := range tags {
-		version, own := versionOf(tag.Name, before, after)
-		if !own {
+		v, text, at, ok := readTag(writings, tag.Name)
+		if !ok {
+			if _, spelled := own.spells(tag.Name); spelled {
+				passed++
+			}
 			continue
 		}
 		if untagged && tag.Revision == standing.Revision {
 			continue
 		}
-		named[core(version)] = tag.Revision
-		if version.Prerelease() == "" {
-			releases = append(releases, released{version: version, revision: tag.Revision, reachable: tag.Reachable})
+		named[v.key()] = append(named[v.key()], tagAt{tag.Name, tag.Revision})
+		if v.pre == "" {
+			releases = append(releases, released{value: v, text: text, tag: tag.Name, writing: at, revision: tag.Revision, reachable: tag.Reachable})
 		}
 	}
 	// A unit never released as itself continues above what its members
-	// were released as before it: versions never go backwards. A
-	// prerelease of its own is no release, and leaves it never released.
+	// were released as before it, read as its own writings read: versions
+	// never go backwards. A prerelease of its own is no release, and
+	// leaves it never released.
 	if len(releases) == 0 {
 		for _, spelled := range formerSpellings(resolved, settings, unit) {
 			for _, tag := range tags {
-				if version, theirs := versionOf(tag.Name, spelled[0], spelled[1]); theirs && version.Prerelease() == "" {
-					releases = append(releases, released{version: version, revision: tag.Revision, reachable: tag.Reachable, former: true})
+				for i, each := range writings {
+					theirs := writing{before: spelled[0], after: spelled[1], scheme: each.scheme, marker: each.marker}
+					if v, text, ok := theirs.read(tag.Name); ok && v.pre == "" {
+						releases = append(releases, released{value: v, text: text, tag: tag.Name, writing: i, revision: tag.Revision, reachable: tag.Reachable, former: true})
+						break
+					}
 				}
 			}
 		}
@@ -573,10 +628,9 @@ func planUnit(ctx context.Context, w Workspace, resolved *Resolved, strategies S
 		return planned, repository, standing, nil
 	}
 	// The commit it is planned from carries its tag: it is released, as
-	// the highest version a tag there names.
+	// the highest version a tag there names, said by the tag that is there.
 	if here := highest(releases, func(r released) bool { return !r.former && r.revision == standing.Revision }); here != nil {
-		planned.LastVersion = core(here.version)
-		planned.Tag = before + core(here.version) + after
+		planned.LastVersion, planned.Tag = here.text, here.tag
 		return holds(buildv1.ReleaseReason_KIND_RELEASED, "")
 	}
 	// changes are the commits since a release that changed a member's
@@ -608,24 +662,25 @@ func planUnit(ctx context.Context, w Workspace, resolved *Resolved, strategies S
 		}
 		return out, nil
 	}
-	// A branch is asked with the unit's last release in its own history.
-	facts := &pluginv1.ReleaseUnitFacts{Unit: entity.Proto(unit), Members: entity.Protos(members)}
+	// A branch is asked with the unit's last release in its own history,
+	// by its value: to weigh by, never to spell.
+	facts := &pluginv1.ReleaseUnitFacts{Unit: entity.Proto(unit), Members: entity.Protos(members), Scheme: SchemeOf(settings.Scheme)}
 	last := highest(releases, func(r released) bool { return r.reachable })
-	since, lastVersion := "", ""
+	since, lastVersion, lastValue := "", "", ""
 	if last != nil {
-		since, lastVersion = last.revision, core(last.version)
+		since, lastVersion, lastValue = last.revision, last.text, last.value.three()
 	}
 	commits, err := changes(since)
 	if err != nil {
 		return unread(err)
 	}
 	branch, err := strategies.Branch(ctx, branching[0], &pluginv1.BranchRequest{
-		Strategy: branching[1], Unit: facts, Branch: standing.Branch, LastVersion: lastVersion, Commits: commits, DefaultBranch: standing.DefaultBranch,
+		Strategy: branching[1], Unit: facts, Branch: standing.Branch, LastVersion: lastValue, Commits: commits, DefaultBranch: standing.DefaultBranch,
 	})
 	if err != nil {
 		return nil, "", none, err
 	}
-	line, err := checkBranch(settings.Branching, standing.Branch, unit, branch)
+	line, err := checkBranch(settings.Branching, settings.Scheme, standing.Branch, unit, branch)
 	if err != nil {
 		return nil, "", none, err
 	}
@@ -639,9 +694,9 @@ func planUnit(ctx context.Context, w Workspace, resolved *Resolved, strategies S
 	// another than they were read since.
 	plannedAfter := func(release *released) error {
 		was := since
-		since, lastVersion = "", ""
+		since, lastVersion, lastValue = "", "", ""
 		if release != nil {
-			since, lastVersion = release.revision, core(release.version)
+			since, lastVersion, lastValue = release.revision, release.text, release.value.three()
 		}
 		if since == was {
 			return nil
@@ -657,16 +712,19 @@ func planUnit(ctx context.Context, w Workspace, resolved *Resolved, strategies S
 	// later releases is not released after them.
 	newLine := false
 	if line != nil {
-		on := highest(releases, func(r released) bool { return r.reachable && line.holds(r.version) })
-		below := highest(releases, func(r released) bool { return line.above(r.version) })
-		later := highest(releases, func(r released) bool { return !line.holds(r.version) && !line.above(r.version) })
+		on := highest(releases, func(r released) bool { return r.reachable && line.holds(r.value) })
+		below := highest(releases, func(r released) bool { return line.above(r.value) })
+		later := highest(releases, func(r released) bool { return !line.holds(r.value) && !line.above(r.value) })
 		switch {
 		case on != nil:
+			if err := alone(unit, releases, on); err != nil {
+				return nil, "", none, err
+			}
 			last = on
 		case below != nil:
 			last, newLine = below, true
 		case later != nil:
-			return nil, "", none, mistaken("%s has no release on the line %s of %s, and is released as %s already: a line is released before a later one is", unit.Name, branch.GetLine(), standing.Branch, core(later.version))
+			return nil, "", none, mistaken("%s has no release on the line %s of %s, and is released as %s already: a line is released before a later one is", unit.Name, branch.GetLine(), standing.Branch, later.text)
 		default:
 			last = nil
 		}
@@ -686,25 +744,43 @@ func planUnit(ctx context.Context, w Workspace, resolved *Resolved, strategies S
 			return unread(err)
 		}
 	}
+	// Which commit the release it comes after is at decides its commits
+	// and notes: one tagged at two commits of the branch's history is
+	// refused. On a line, the line's own was held so already.
+	if line == nil {
+		if err := alone(unit, releases, last); err != nil {
+			return nil, "", none, err
+		}
+	}
 	planned.LastVersion = lastVersion
 	if last != nil && len(commits) == 0 {
 		return holds(buildv1.ReleaseReason_KIND_UNCHANGED, "")
 	}
-	initial, err := semver.StrictNewVersion(settings.Initial)
-	if err != nil || initial.Prerelease() != "" || initial.Metadata() != "" {
-		return nil, "", none, mistaken("%s: spec.frontseat.release.initial: %s is no version to release first: a major, a minor and a patch", unit.Name, settings.Initial)
+	// A first release is at the initial version a catalog file says, which
+	// is then on the line, else at the line's first version, else at its
+	// scheme's first: under calendar, of the year the commit planned at
+	// was made.
+	_, initialSaid := settings.SetBy[config.ReleaseInitial]
+	if initialSaid && settings.Scheme == config.SchemeCalendar {
+		return nil, "", none, mistaken("%s: spec.frontseat.release.initial is not said under the scheme calendar: its first release is of its year", unit.Name)
 	}
-	// A first release on a line is at the line's first version, or at the
-	// initial version a catalog file says, which is then on the line.
-	if _, said := settings.SetBy["initial"]; last == nil && line != nil {
-		if !said {
-			initial = line.first()
-		} else if !line.holds(initial) {
-			return nil, "", none, mistaken("%s: spec.frontseat.release.initial: %s is not on the line %s of %s", unit.Name, initial, branch.GetLine(), standing.Branch)
+	first := firstOf(settings.Scheme, standing.Time)
+	if initialSaid {
+		var ok bool
+		first, ok = readVersion(settings.Initial, settings.Scheme, "")
+		if !ok || first.pre != "" || !config.Numbers(settings.Initial, config.Widths(settings.Scheme)[:1]) {
+			return nil, "", none, mistaken("%s: spec.frontseat.release.initial is no version the scheme %s releases first", unit.Name, settings.Scheme)
+		}
+	}
+	if last == nil && line != nil {
+		if !initialSaid {
+			first = line.first()
+		} else if !line.holds(first) {
+			return nil, "", none, mistaken("%s: spec.frontseat.release.initial: %s is not on the line %s of %s", unit.Name, settings.Initial, branch.GetLine(), standing.Branch)
 		}
 	}
 	answered, err := strategies.Version(ctx, versioning[0], &pluginv1.VersionRequest{
-		Strategy: versioning[1], Unit: facts, LastVersion: lastVersion, Initial: initial.String(), Commits: commits, Branch: branch,
+		Strategy: versioning[1], Unit: facts, LastVersion: lastValue, Commits: commits, Branch: branch,
 	})
 	if err != nil {
 		return nil, "", none, err
@@ -718,45 +794,65 @@ func planUnit(ctx context.Context, w Workspace, resolved *Resolved, strategies S
 			Commit: &buildv1.RepositoryCommit{Repository: repository, Commit: reason.GetCommit()},
 		})
 	}
-	var next *semver.Version
+	unfit := func(err error) (*buildv1.ReleaseUnit, string, vcs.Standing, error) {
+		return nil, "", none, mistaken("%s cannot move above %s: %v", unit.Name, lastVersion, err)
+	}
+	var next value
 	switch {
 	case last == nil:
-		// Whatever the strategy makes of a first release, it is the
-		// initial version.
-		next = initial
-		planned.Reasons = append([]*buildv1.ReleaseReason{{Kind: buildv1.ReleaseReason_KIND_FIRST_RELEASE, Bump: typev1.Bump_BUMP_NONE}}, planned.Reasons...)
+		// Whatever the strategy makes of a first release, it is the first
+		// version. Where tags spelled as its own are there that no writing
+		// reads, it says how many were passed over.
+		next = first
+		summary := ""
+		if passed > 0 {
+			summary = fmt.Sprintf("%d tags spelled as its tag are read by none of its writings, and were passed over", passed)
+			if passed == 1 {
+				summary = "1 tag spelled as its tag is read by none of its writings, and was passed over"
+			}
+		}
+		planned.Reasons = append([]*buildv1.ReleaseReason{{Kind: buildv1.ReleaseReason_KIND_FIRST_RELEASE, Bump: typev1.Bump_BUMP_NONE, Summary: summary}}, planned.Reasons...)
 	case newLine:
 		// A branch cut for a line not yet released releases the line's
 		// first version, whatever its commits call for.
 		next = line.first()
-		planned.Bump = bumpBetween(last.version, next)
-	case answered.GetVersion() == "":
+		planned.Bump = bumpBetween(last.value, next)
+	case answered.GetBump() == typev1.Bump_BUMP_NONE:
 		return holds(buildv1.ReleaseReason_KIND_UNCHANGED, "")
+	case line != nil:
+		if next, err = line.step(last.value, answered.GetBump(), standing.Time); err != nil {
+			return unfit(err)
+		}
+		planned.Bump = answered.GetBump()
 	default:
-		if next, err = semver.StrictNewVersion(answered.GetVersion()); err != nil {
-			return nil, "", none, &WrongAnswer{fmt.Sprintf("the versioning strategy %s answered %q for %s, which is no semantic version", settings.Versioning, answered.GetVersion(), unit.Name)}
-		}
-		if !next.GreaterThan(last.version) {
-			return nil, "", none, &WrongAnswer{fmt.Sprintf("the versioning strategy %s answered %s for %s, which is not above its last release %s", settings.Versioning, next, unit.Name, core(last.version))}
-		}
-		if next.Prerelease() != "" || next.Metadata() != "" {
-			return nil, "", none, &WrongAnswer{fmt.Sprintf("the versioning strategy %s answered %s for %s, which is more than three dotted numbers", settings.Versioning, next, unit.Name)}
+		if next, err = move(last.value, answered.GetBump(), settings.Scheme, standing.Time); err != nil {
+			return unfit(err)
 		}
 		planned.Bump = answered.GetBump()
 	}
 	if line != nil && !line.holds(next) {
-		return nil, "", none, mistaken("%s %s leaves the line %s of %s", unit.Name, next, branch.GetLine(), standing.Branch)
+		return nil, "", none, mistaken("%s %s leaves the line %s of %s", unit.Name, write(next, settings.Scheme, settings.Marker), branch.GetLine(), standing.Branch)
+	}
+	// Off a line, a release is above every release of its unit anywhere,
+	// in the branch's history or not.
+	if above := highest(releases, func(released) bool { return true }); line == nil && !branch.GetPrerelease() && above != nil && next.compare(above.value) <= 0 {
+		return nil, "", none, mistaken("%s %s is not above %s, a release of it this branch's history does not hold: a release off a line is above every release of its unit", unit.Name, write(next, settings.Scheme, settings.Marker), above.tag)
 	}
 	// A prerelease is of the version its commits give, or of the one its
 	// branch is heading for where that is further: a branch heading for a
-	// line not cut yet says by how much at least. It is spelled as the
-	// unit's settings say, from the branch and the commit planned at.
+	// line not cut yet says by how much at least, which its scheme moves.
+	// It is spelled as the unit's settings say, from the branch and the
+	// commit planned at, and has no marker.
 	tagged := true
 	if branch.GetPrerelease() {
 		if last != nil && branch.GetAtLeast() != typev1.Bump_BUMP_UNSPECIFIED {
-			if least := moved(last.version, branch.GetAtLeast()); next.LessThan(least) {
+			least, err := move(last.value, branch.GetAtLeast(), settings.Scheme, standing.Time)
+			if err != nil {
+				return unfit(err)
+			}
+			if next.compare(least) < 0 {
 				next = least
-				planned.Bump = bumpBetween(last.version, next)
+				planned.Bump = bumpBetween(last.value, next)
 			}
 		}
 		spelled, err := config.Prerelease(settings.Prerelease, standing.Branch, standing.Revision, standing.Time)
@@ -765,19 +861,21 @@ func planUnit(ctx context.Context, w Workspace, resolved *Resolved, strategies S
 			// as often what makes the form spell no prerelease.
 			return nil, "", none, mistaken("%s: spec.frontseat.release.prerelease, for the branch %q: %v", unit.Name, standing.Branch, err)
 		}
-		if next, err = semver.StrictNewVersion(next.String() + "-" + spelled); err != nil {
-			return nil, "", none, mistaken("%s: spec.frontseat.release.prerelease, for the branch %q, spells what is no prerelease of a semantic version", unit.Name, standing.Branch)
-		}
+		next.pre = spelled
 		planned.Prerelease, tagged = true, settings.PrereleaseTag
 	}
-	// A version is new: its tag names no other commit. And its tag is a
-	// name the version control system takes, by its own rule.
-	tag := before + next.String() + after
-	if at, taken := named[core(next)]; taken && at != standing.Revision {
-		return nil, "", none, mistaken("%s %s is not new: %s names another commit", unit.Name, next, tag)
+	text := write(next, settings.Scheme, settings.Marker)
+	// A version is new: no tag of any writing names it at another commit.
+	// And its tag is a name the version control system takes, by its own
+	// rule.
+	tag := own.before + text + own.after
+	for _, at := range named[next.key()] {
+		if at.revision != standing.Revision {
+			return nil, "", none, mistaken("%s %s is not new: %s names another commit", unit.Name, text, at.tag)
+		}
 	}
 	if !tagged {
-		planned.NextVersion, planned.Notes = next.String(), answered.GetNotes()
+		planned.NextVersion, planned.Notes = text, answered.GetNotes()
 		return planned, repository, standing, nil
 	}
 	if err := history.TagName(ctx, tag); err != nil {
@@ -786,7 +884,7 @@ func planUnit(ctx context.Context, w Workspace, resolved *Resolved, strategies S
 		}
 		return nil, "", none, mistaken("%s would be tagged %q, which %v; say another spec.frontseat.release.tag", unit.Name, tag, err)
 	}
-	planned.NextVersion, planned.Tag, planned.Notes = next.String(), tag, answered.GetNotes()
+	planned.NextVersion, planned.Tag, planned.Notes = text, tag, answered.GetNotes()
 	return planned, repository, standing, nil
 }
 
@@ -799,9 +897,9 @@ const (
 var channelName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 
 // checkBranch holds a branching strategy's answer to the contract, and
-// returns the line it holds the branch to. An answer that breaks it is
-// the plugin's fault, not the workspace's.
-func checkBranch(strategy, branch string, unit entity.Ref, answered *pluginv1.BranchResponse) (*line, error) {
+// returns the line it holds the branch to, of the unit's scheme. An
+// answer that breaks it is the plugin's fault, not the workspace's.
+func checkBranch(strategy, scheme, branch string, unit entity.Ref, answered *pluginv1.BranchResponse) (*line, error) {
 	wrong := func(format string, a ...any) (*line, error) {
 		return nil, &WrongAnswer{fmt.Sprintf("the branching strategy %s answered wrongly of %s on %s: %s", strategy, unit.Name, branch, fmt.Sprintf(format, a...))}
 	}
@@ -832,7 +930,7 @@ func checkBranch(strategy, branch string, unit entity.Ref, answered *pluginv1.Br
 	if answered.GetChannel() != "" && !channelName.MatchString(answered.GetChannel()) {
 		return wrong("the channel %q is no name", answered.GetChannel())
 	}
-	held, err := lineOf(answered.GetLine())
+	held, err := lineOf(answered.GetLine(), scheme)
 	if err != nil {
 		return wrong("the line %q: %v", answered.GetLine(), err)
 	}
@@ -841,7 +939,8 @@ func checkBranch(strategy, branch string, unit entity.Ref, answered *pluginv1.Br
 
 // checkVersion holds a versioning strategy's answer to the contract: a
 // bump the contract names, reasons that are commits it was given, each
-// said in a line, and notes of a size.
+// said in a line and none heavier than a bump that moves, and notes of
+// a size.
 func checkVersion(strategy string, unit entity.Ref, answered *pluginv1.VersionResponse, commits []*pluginv1.ReleaseCommit) error {
 	wrong := func(format string, a ...any) error {
 		return &WrongAnswer{fmt.Sprintf("the versioning strategy %s answered wrongly of %s: %s", strategy, unit.Name, fmt.Sprintf(format, a...))}
@@ -866,7 +965,7 @@ func checkVersion(strategy string, unit entity.Ref, answered *pluginv1.VersionRe
 			return wrong("the commit %s is a reason twice", reason.GetCommit())
 		case !bump(reason.GetBump()) || reason.GetBump() == typev1.Bump_BUMP_NONE:
 			return wrong("the reason %s moves it by %d, which is no bump", reason.GetCommit(), reason.GetBump())
-		case reason.GetBump() > answered.GetBump() && answered.GetVersion() != "" && answered.GetBump() != typev1.Bump_BUMP_NONE:
+		case reason.GetBump() > answered.GetBump() && answered.GetBump() != typev1.Bump_BUMP_NONE:
 			return wrong("the reason %s is heavier than the bump it answered", reason.GetCommit())
 		case reason.GetSummary() == "" || len(reason.GetSummary()) > summaryAtMost || strings.ContainsAny(reason.GetSummary(), "\r\n\x00"):
 			return wrong("the summary of %s is not one line of at most %d bytes", reason.GetCommit(), summaryAtMost)
@@ -882,54 +981,12 @@ func strategyOf(written string) [2]string {
 	return [2]string{plugin, name}
 }
 
-// line is what every version a branch releases begins with.
-type line struct{ major, minor uint64 }
-
-// lineOf reads a line as a branching strategy answers one: "1.26", or
-// empty for none.
-func lineOf(written string) (*line, error) {
-	if written == "" {
-		return nil, nil
-	}
-	version, err := semver.StrictNewVersion(written + ".0")
-	if err != nil || version.Prerelease() != "" || version.Metadata() != "" || fmt.Sprintf("%d.%d", version.Major(), version.Minor()) != written {
-		return nil, fmt.Errorf("a line is a major and a minor version, as 1.26")
-	}
-	return &line{version.Major(), version.Minor()}, nil
-}
-
-func (l *line) first() *semver.Version { return semver.New(l.major, l.minor, 0, "", "") }
-
-func (l *line) holds(v *semver.Version) bool {
-	return v.Major() == l.major && v.Minor() == l.minor && v.Prerelease() == ""
-}
-
-// above says the line is above a version: the version is of an earlier
-// line.
-func (l *line) above(v *semver.Version) bool { return l.first().GreaterThan(v) && !l.holds(v) }
-
-// moved is a version moved by a bump: the least version a prerelease
-// that says it is that far above a release may be of. By a patch, where
-// none is said.
-func moved(from *semver.Version, by typev1.Bump) *semver.Version {
-	var to semver.Version
-	switch by {
-	case typev1.Bump_BUMP_MAJOR:
-		to = from.IncMajor()
-	case typev1.Bump_BUMP_MINOR:
-		to = from.IncMinor()
-	default:
-		to = from.IncPatch()
-	}
-	return &to
-}
-
 // bumpBetween is how far one version is from an earlier one.
-func bumpBetween(from, to *semver.Version) typev1.Bump {
+func bumpBetween(from, to value) typev1.Bump {
 	switch {
-	case to.Major() != from.Major():
+	case to.numbers[0] != from.numbers[0]:
 		return typev1.Bump_BUMP_MAJOR
-	case to.Minor() != from.Minor():
+	case to.numbers[1] != from.numbers[1]:
 		return typev1.Bump_BUMP_MINOR
 	}
 	return typev1.Bump_BUMP_PATCH

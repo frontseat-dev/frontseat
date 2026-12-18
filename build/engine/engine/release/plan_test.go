@@ -130,6 +130,12 @@ type strategies struct {
 	// a prerelease, the default branch heading for the next minor, as
 	// Release Flow says it.
 	prereleases bool
+	// offLine makes every branch that is no release branch release,
+	// held to no line: a stand-in for a strategy that releases from the
+	// default branch.
+	offLine bool
+	// asked is the last request Version was asked.
+	asked *pluginv1.VersionRequest
 }
 
 func (*strategies) Serves(plugin string, branching bool, name string) bool {
@@ -140,6 +146,9 @@ func (s *strategies) Branch(_ context.Context, _ string, r *pluginv1.BranchReque
 	s.branchAsked++
 	if line, ok := strings.CutPrefix(r.GetBranch(), "release/"); ok {
 		return &pluginv1.BranchResponse{Releases: true, Line: line, Channel: line}, nil
+	}
+	if s.offLine {
+		return &pluginv1.BranchResponse{Releases: true, Channel: "latest"}, nil
 	}
 	if s.prereleases {
 		channel := strings.Map(func(r rune) rune {
@@ -159,29 +168,22 @@ func (s *strategies) Branch(_ context.Context, _ string, r *pluginv1.BranchReque
 
 func (s *strategies) Version(_ context.Context, _ string, r *pluginv1.VersionRequest) (*pluginv1.VersionResponse, error) {
 	s.versionAsked++
+	s.asked = r
 	out := &pluginv1.VersionResponse{Bump: typev1.Bump_BUMP_NONE}
-	var major, minor, patch int
-	if r.GetLastVersion() == "" {
-		out.Version = r.GetInitial()
-		return out, nil
-	}
-	fmt.Sscanf(r.GetLastVersion(), "%d.%d.%d", &major, &minor, &patch)
 	for _, c := range r.GetCommits() {
+		var bump typev1.Bump
 		switch {
+		case strings.HasPrefix(c.GetMessage(), "break"):
+			bump = typev1.Bump_BUMP_MAJOR
 		case strings.HasPrefix(c.GetMessage(), "feat"):
-			out.Bump = typev1.Bump_BUMP_MINOR
-		case strings.HasPrefix(c.GetMessage(), "fix") && out.Bump != typev1.Bump_BUMP_MINOR:
-			out.Bump = typev1.Bump_BUMP_PATCH
+			bump = typev1.Bump_BUMP_MINOR
+		case strings.HasPrefix(c.GetMessage(), "fix"):
+			bump = typev1.Bump_BUMP_PATCH
 		default:
 			continue
 		}
-		out.Reasons = append(out.Reasons, &pluginv1.VersionReason{Commit: c.GetId(), Bump: out.Bump, Summary: c.GetMessage()})
-	}
-	switch out.Bump {
-	case typev1.Bump_BUMP_MINOR:
-		out.Version = fmt.Sprintf("%d.%d.0", major, minor+1)
-	case typev1.Bump_BUMP_PATCH:
-		out.Version = fmt.Sprintf("%d.%d.%d", major, minor, patch+1)
+		out.Bump = max(out.Bump, bump)
+		out.Reasons = append(out.Reasons, &pluginv1.VersionReason{Commit: c.GetId(), Bump: bump, Summary: c.GetMessage()})
 	}
 	return out, nil
 }
@@ -610,9 +612,8 @@ func TestAStrategysAnswerIsHeldToTheContract(t *testing.T) {
 		"a summary of two lines":         {"release/1.26", &wrong{version: func(a *pluginv1.VersionResponse) { a.Reasons[0].Summary = "one\ntwo" }}},
 		"no summary":                     {"release/1.26", &wrong{version: func(a *pluginv1.VersionResponse) { a.Reasons[0].Summary = "" }}},
 		"notes past their size":          {"release/1.26", &wrong{version: func(a *pluginv1.VersionResponse) { a.Notes = strings.Repeat("x", 64<<10+1) }}},
-		"a version below its last":       {"release/1.26", &wrong{version: func(a *pluginv1.VersionResponse) { a.Version = "1.25.0" }}},
-		"a version that is none":         {"release/1.26", &wrong{version: func(a *pluginv1.VersionResponse) { a.Version = "next" }}},
-		"a prerelease version":           {"release/1.26", &wrong{version: func(a *pluginv1.VersionResponse) { a.Version = "1.26.1-rc.1" }}},
+		"no bump said":                   {"release/1.26", &wrong{version: func(a *pluginv1.VersionResponse) { a.Bump = typev1.Bump_BUMP_UNSPECIFIED }}},
+		"a reason heavier than its bump": {"release/1.26", &wrong{version: func(a *pluginv1.VersionResponse) { a.Reasons[0].Bump = typev1.Bump_BUMP_MAJOR }}},
 		"a channel that is no name":      {"release/1.26", &wrong{branch: func(a *pluginv1.BranchResponse) { a.Channel = "any\nthing --option" }}},
 		"a line that is none":            {"release/1.26", &wrong{branch: func(a *pluginv1.BranchResponse) { a.Line = "1" }}},
 		"a line written two ways":        {"release/1.26", &wrong{branch: func(a *pluginv1.BranchResponse) { a.Line = "01.26" }}},

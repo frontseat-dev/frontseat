@@ -227,6 +227,19 @@ func released(resolved *release.Resolved, ref entity.Ref) *buildv1.EntityRelease
 		Group: entity.Proto(settings.Group), Grouping: buildv1.Grouping_GROUPING_INDEPENDENT,
 		Tag: settings.Tag, Initial: settings.Initial, VersioningStrategy: settings.Versioning, BranchingStrategy: settings.Branching,
 		Prerelease: settings.Prerelease, PrereleaseTag: settings.PrereleaseTag,
+		Scheme: release.SchemeOf(settings.Scheme), Marker: settings.Marker, Flavour: settings.Flavour,
+	}
+	// A writing of history is said whole: what it leaves out is its
+	// unit's own tag and scheme.
+	for _, each := range settings.History {
+		tag, scheme := each.Tag, each.Scheme
+		if tag == "" {
+			tag = settings.Tag
+		}
+		if scheme == "" {
+			scheme = settings.Scheme
+		}
+		out.History = append(out.History, &buildv1.ReleaseWriting{Tag: tag, Scheme: release.SchemeOf(scheme), Marker: each.Marker})
 	}
 	if settings.Synced {
 		out.Grouping = buildv1.Grouping_GROUPING_SYNCED
@@ -234,7 +247,7 @@ func released(resolved *release.Resolved, ref entity.Ref) *buildv1.EntityRelease
 	if settings.Unit != (entity.Ref{}) {
 		out.Unit = entity.Proto(settings.Unit)
 	}
-	for _, key := range []string{"grouping", "tag", "initial", "versioning", "branching", "prerelease", "prerelease-tag"} {
+	for _, key := range []string{"grouping", "tag", "initial", "versioning", "branching", "prerelease", "prerelease-tag", "scheme", "marker", "flavour", "history"} {
 		if by, set := settings.SetBy[key]; set {
 			out.SetBy = append(out.SetBy, &buildv1.ReleaseSettingOrigin{Key: key, Entity: entity.Proto(by)})
 		}

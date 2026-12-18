@@ -13,7 +13,6 @@ fn after(last: &str, messages: &[&str]) -> VersionRequest {
     VersionRequest {
         strategy: "conventional-commits".into(),
         last_version: last.into(),
-        initial: "0.1.0".into(),
         commits: messages
             .iter()
             .enumerate()
@@ -123,6 +122,66 @@ fn under_release_flow_a_branch_that_is_no_release_branch_releases_a_prerelease()
     assert_eq!(control.at_least, i32::from(Bump::Unspecified));
 }
 
+fn of(branch: &str, scheme: VersionScheme) -> BranchRequest {
+    BranchRequest {
+        unit: Some(ReleaseUnitFacts {
+            scheme: scheme as i32,
+            ..Default::default()
+        }),
+        ..on(branch)
+    }
+}
+
+/// A release branch's line is of as many numbers as the unit's scheme
+/// takes, and a branch of another shape is no release branch, and says
+/// what one is.
+#[test]
+fn under_release_flow_a_line_is_as_many_numbers_as_the_units_scheme_takes() {
+    let plugin = crate::served();
+    for (scheme, releasing, not, says) in [
+        (
+            VersionScheme::Semver,
+            &["release/1.26"][..],
+            &["release/2", "release/2.541.1"][..],
+            "release/<major>.<minor>",
+        ),
+        (
+            VersionScheme::Calendar,
+            &["release/2026.1"][..],
+            &["release/2026", "release/2026.1.0"][..],
+            "release/<major>.<minor>",
+        ),
+        (
+            VersionScheme::MajorMinor,
+            &["release/2", "release/2.541"][..],
+            &["release/2.541.1", "release/02"][..],
+            "release/<major> or release/<major>.<minor>",
+        ),
+        (
+            VersionScheme::Number,
+            &["release/109"][..],
+            &["release/1.26", "release/0109"][..],
+            "release/<number>",
+        ),
+    ] {
+        for branch in releasing {
+            let answered = plugin.branch(&of(branch, scheme)).unwrap();
+            let line = branch.strip_prefix("release/").unwrap();
+            assert!(answered.releases, "{scheme:?} {branch}");
+            assert_eq!(answered.line, line, "{scheme:?} {branch}");
+        }
+        for branch in not {
+            let answered = plugin.branch(&of(branch, scheme)).unwrap();
+            assert!(!answered.releases, "{scheme:?} {branch} releases");
+            assert!(
+                answered.reason.ends_with(says),
+                "{scheme:?} {branch}: {}",
+                answered.reason
+            );
+        }
+    }
+}
+
 #[test]
 fn a_release_branch_that_is_the_default_branch_still_releases() {
     let mut request = on("release/1.2");
@@ -130,48 +189,39 @@ fn a_release_branch_that_is_the_default_branch_still_releases() {
     assert!(crate::served().branch(&request).unwrap().releases);
 }
 
+/// Conventional commits say how far a unit moves, by its heaviest
+/// commit, and never to what: the host moves the version, by the unit's
+/// scheme.
 #[test]
-fn conventional_commits_move_a_version_by_the_heaviest_commit() {
+fn conventional_commits_say_how_far_by_the_heaviest_commit() {
     let plugin = crate::served();
-    for (last, messages, next, bump) in [
-        ("1.2.3", vec!["fix: trim"], "1.2.4", Bump::Patch),
-        ("1.2.3", vec!["perf: faster"], "1.2.4", Bump::Patch),
+    for (last, messages, bump) in [
+        ("1.2.3", vec!["fix: trim"], Bump::Patch),
+        ("1.2.3", vec!["perf: faster"], Bump::Patch),
         (
             "1.2.3",
             vec!["fix: trim", "feat: greet by name"],
-            "1.3.0",
             Bump::Minor,
         ),
         (
             "1.2.3",
             vec!["feat(greet): by name", "fix: trim"],
-            "1.3.0",
             Bump::Minor,
         ),
-        (
-            "1.2.3",
-            vec!["feat!: drop the old greeting"],
-            "2.0.0",
-            Bump::Major,
-        ),
+        ("1.2.3", vec!["feat!: drop the old greeting"], Bump::Major),
         (
             "1.2.3",
             vec!["fix: trim\n\nBREAKING CHANGE: the greeting is shorter"],
-            "2.0.0",
             Bump::Major,
         ),
         // Below 1.0 a breaking change is a minor: 0.x never becomes 1.0 by a commit.
-        (
-            "0.76.1",
-            vec!["feat!: drop the old greeting"],
-            "0.77.0",
-            Bump::Minor,
-        ),
-        ("0.76.1", vec!["feat: greet by name"], "0.77.0", Bump::Minor),
-        ("0.76.1", vec!["fix: trim"], "0.76.2", Bump::Patch),
+        ("0.76.1", vec!["feat!: drop the old greeting"], Bump::Minor),
+        ("0.76.1", vec!["feat: greet by name"], Bump::Minor),
+        ("0.76.1", vec!["fix: trim"], Bump::Patch),
+        // A unit of another scheme is told its value as three numbers.
+        ("108.0.0", vec!["feat!: drop the old greeting"], Bump::Major),
     ] {
         let answered = plugin.version(&after(last, &messages)).unwrap();
-        assert_eq!(answered.version, next, "{last} {messages:?}");
         assert_eq!(answered.bump, bump as i32, "{last} {messages:?}");
         assert!(!answered.reasons.is_empty(), "{last} {messages:?}");
         assert_eq!(
@@ -193,18 +243,23 @@ fn commits_that_release_nothing_hold_a_version() {
         vec![""],
     ] {
         let answered = plugin.version(&after("1.2.3", &messages)).unwrap();
-        assert_eq!(answered.version, "", "{messages:?}");
         assert_eq!(answered.bump, Bump::None as i32, "{messages:?}");
         assert!(answered.reasons.is_empty(), "{messages:?}");
     }
 }
 
+/// A unit never released is weighed as one below 1.0: its first version
+/// is the host's to say, whatever its commits move it by.
 #[test]
-fn a_first_release_is_the_initial_version_whatever_its_commits_say() {
+fn a_unit_never_released_is_weighed_as_below_one() {
     let plugin = crate::served();
-    for messages in [vec![], vec!["docs: say more"], vec!["feat!: everything"]] {
+    for (messages, bump) in [
+        (vec![], Bump::None),
+        (vec!["docs: say more"], Bump::None),
+        (vec!["feat!: everything"], Bump::Minor),
+    ] {
         let answered = plugin.version(&after("", &messages)).unwrap();
-        assert_eq!(answered.version, "0.1.0", "{messages:?}");
+        assert_eq!(answered.bump, bump as i32, "{messages:?}");
     }
 }
 
@@ -259,11 +314,9 @@ fn what_it_is_asked_wrongly_is_refused() {
     let refused = asked.version(version).refused("unclaimed-strategy");
     assert_eq!(refused.code, Code::InvalidArgument);
     let plugin = crate::served();
-    for (last, initial) in [("1.2", "0.1.0"), ("v1.2.3", "0.1.0"), ("", "one"), ("", "")] {
-        let mut request = after(last, &["fix: trim"]);
-        request.initial = initial.into();
-        let error = plugin.version(&request).unwrap_err();
-        assert_eq!(error.code, Code::InvalidArgument, "{last:?} {initial:?}");
+    for last in ["1.2", "v1.2.3", "108", "4.2.23.Final"] {
+        let error = plugin.version(&after(last, &["fix: trim"])).unwrap_err();
+        assert_eq!(error.code, Code::InvalidArgument, "{last:?}");
     }
     assert!(
         plugin.version(&after("1.2.3", &["fix: trim"])).is_ok(),

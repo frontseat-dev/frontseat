@@ -782,7 +782,11 @@ message Action {
   // and in the values of its environment, before the action is what it
   // is:
   //
-  //   - {frontseat.version}, the version: "1.4.0";
+  //   - {frontseat.version}, the version of the entity that owns the
+  //     action's project: its unit's version with the entity's flavour
+  //     last, where it says one (spec.frontseat.release.flavour), "1.4.0",
+  //     "33.5.0-jre", "4.2.24.Final"; at most 128 bytes of digits,
+  //     letters, dots and dashes, beginning with a digit;
   //   - {frontseat.tag}, the tag the release is given: "greet/v1.4.0";
   //   - {frontseat.commit}, the commit the release is planned at;
   //   - {frontseat.unit}, the unit released, as an entity:

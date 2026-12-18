@@ -21,7 +21,7 @@ or host imports of its own.
 
 | Function | Signature | What it does |
 |---|---|---|
-| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 42. |
+| `frontseat_abi` | `() -> i32` | The ABI the module speaks, and the one place it is said: `Describe` neither asks nor answers it. The host loads no module outside the range it supports, before it asks anything. This document is ABI 43. |
 | `frontseat_alloc` | `(size: i32) -> i32` | Returns the address of `size` bytes the host may write to. |
 | `frontseat_free` | `(ptr: i32, size: i32)` | Gives back what `frontseat_alloc` returned. |
 | `frontseat_call` | `(ptr: i32, size: i32) -> i64` | Takes a serialized `Call`, returns a serialized `Reply`. |
@@ -477,6 +477,14 @@ prerelease (`BranchResponse.prerelease`), held to no line, with how far
 above the unit's highest release it is at least (`at_least`), where it
 is heading for more than its commits say. It never spells a prerelease:
 the host does, from the unit's own setting, the branch and the commit.
+A line has as many numbers as the unit's scheme takes
+(`ReleaseUnitFacts.scheme`): two under semver and calendar, one or two
+under major-minor, one under number.
+
+A versioning strategy says how far a unit moves (`VersionResponse.bump`)
+and why, never to what (ABI 43): the host moves the version, by the
+unit's scheme, and releases a unit never released at its first version.
+It is told the last release's value as three numbers, to weigh by.
 
 ## How an action is named
 
@@ -631,7 +639,10 @@ An action that writes a version into what it makes says it is versioned
 (`Action.versioned`), and names what it needs in its command:
 `{frontseat.version}`, `{frontseat.tag}`, `{frontseat.commit}`,
 `{frontseat.unit}`, in an argument or in a value of its environment. The
-host fills them before the action is sent anywhere. A plugin is told no
+host fills them before the action is sent anywhere. `{frontseat.version}`
+is the version of the entity that owns the action's project: its unit's,
+with the entity's flavour last where it says one (`33.5.0-jre`), at most
+128 bytes of digits, letters, dots and dashes, beginning with a digit. A plugin is told no
 version, and decides nothing by one: it says where its tool takes it, a
 linker's flag, a variable its packer reads, and the same action serves
 every build.

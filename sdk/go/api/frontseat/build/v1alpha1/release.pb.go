@@ -454,9 +454,11 @@ type ReleaseUnit struct {
 	Group *v1alpha1.EntityRef `protobuf:"bytes,3,opt,name=group,proto3" json:"group,omitempty"`
 	// Grouping is how the unit's group versions its members.
 	Grouping Grouping `protobuf:"varint,4,opt,name=grouping,proto3,enum=frontseat.build.v1alpha1.Grouping" json:"grouping,omitempty"`
-	// `last_version` is the unit's last release; empty if it has none.
+	// `last_version` is the unit's last release, as its tag writes it:
+	// "1.12", "4.2.23.Final"; empty if it has none.
 	LastVersion string `protobuf:"bytes,5,opt,name=last_version,json=lastVersion,proto3" json:"last_version,omitempty"`
-	// `next_version` is what the release makes it; empty if it holds. A
+	// `next_version` is what the release makes it, as its scheme and marker
+	// write it, without any member's flavour; empty if it holds. A
 	// prerelease's says so: "1.27.0-main-20261121101500".
 	NextVersion string `protobuf:"bytes,6,opt,name=next_version,json=nextVersion,proto3" json:"next_version,omitempty"`
 	// Bump is how far it moves.
@@ -465,6 +467,7 @@ type ReleaseUnit struct {
 	Reasons []*ReleaseReason `protobuf:"bytes,8,rep,name=reasons,proto3" json:"reasons,omitempty"`
 	// Tag is the tag the release writes, spelled from the unit's tag
 	// setting; empty if it holds, and for a prerelease that is not tagged.
+	// For a unit found released, the tag that is there, as it is written.
 	Tag string `protobuf:"bytes,9,opt,name=tag,proto3" json:"tag,omitempty"`
 	// `depends_on` are the units of the plan it depends on, folded from what
 	// its members' projects require. A unit comes after them in the plan,
