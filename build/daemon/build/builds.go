@@ -190,6 +190,13 @@ func newBuilds(held *directory.Directory, plugins []*pluginhost.Plugin, executor
 		keptHistory.Release()
 		return nil, err
 	}
+	// So is where a planning brings the workspaces releases recorded,
+	// which it removes when it ends: what a daemon that died while it
+	// planned left there is cleared by the next.
+	if err := os.RemoveAll(filepath.Join(kept, recordedDirectory)); err != nil {
+		keptHistory.Release()
+		return nil, err
+	}
 	rs := &builds{workspace: held, plugins: plugins, executor: executor, downloads: downloads, answered: &exec.Remembering{Executor: executor}, platform: platform, telemetry: signals, history: keptHistory, files: &source.Keeper{}, answers: &evaluate.Answers{}, excerpts: &evaluate.Excerpts{Plugins: plugins}, byID: map[string]*build{}, tools: tools, now: now, every: lookEvery}
 	before, err := keptHistory.All()
 	if err != nil {
@@ -310,19 +317,22 @@ func profileOf(asked typev1.Profile) (typev1.Profile, error) {
 	return 0, errNoProfile
 }
 
-// versions is what a release tells the build it makes: the version
-// each entity it releases is released at, by the entity, and the commit
-// each repository is planned at, by the repository.
+// versions is what a release tells the build it makes: what each entity
+// it builds as a release is told of it (its version, tag, commit and
+// unit), by the entity, and whether its unit moves.
 type versions struct {
-	units   map[string]pluginhost.Version
-	commits map[string]string
+	units map[string]pluginhost.Version
+	// moves is whether each member's unit moves: what it ships is then
+	// fresh.
+	moves map[string]bool
 }
 
 // versioned are a build's actions, each versioned one given its version
 // (Action.versioned): what the release plans for the entity that owns
 // it, at the commit its repository is planned at, where the build is a
-// release's and the release moves that entity; and what every build
-// that is no release gives, anywhere else. The actions as evaluated are
+// release's and the release moves that entity; its last release, at the
+// commit that tagged it, where the release holds it as what moves needs
+// it; and what every build that is no release gives, anywhere else. The actions as evaluated are
 // left as they were: an evaluation is kept, and is of no release.
 //
 // In a release's build, an action of an entity the release moves that is
@@ -341,10 +351,8 @@ func versioned(actions []plan.Action, entities []record.Located, of *versions) [
 		}
 		version, moves := pluginhost.Development, false
 		if owner, owned := owners.Of(action.Label.Path); owned && of != nil {
-			var planned pluginhost.Version
-			if planned, moves = of.units[owner.Ref.String()]; moves {
-				version = planned
-				version.Commit = of.commits[action.Repository]
+			if planned, told := of.units[owner.Ref.String()]; told {
+				version, moves = planned, of.moves[owner.Ref.String()]
 			}
 		}
 		if !versioned && !moves {

@@ -115,7 +115,7 @@ func TestAUnitMovesOnlyForChangesToItsOwnMembersFiles(t *testing.T) {
 	t.Parallel()
 	spec := newScenario(t)
 
-	workspace := spec.onRelease("1.0").tagged("services", "kiosk/v1.0.0").tagged("services", "greet/v1.0.0")
+	workspace := spec.onRelease("1.0").released("services", "kiosk/v1.0.0").released("services", "greet/v1.0.0")
 	workspace.commits("fix: scroll the ticker", "services/ticker/ticker.go")
 
 	plan := workspace.plan(spec.releaseOf("system:kiosk", "greet"))
@@ -392,7 +392,9 @@ func TestADomainWithNothingToReleaseIsRefusedByName(t *testing.T) {
 	_, synced := workspace.planning(spec.releaseOf("domain:empty"))
 	_, vacant := workspace.planning(spec.releaseOf("domain:vacant"))
 
-	spec.Expect(workspace.plan(spec.releaseOf("domain:retail")).units()).To(Equal([]string{"kiosk"}))
+	// kiosk's programs call greet, which was never released: it is in
+	// the plan too.
+	spec.Expect(workspace.plan(spec.releaseOf("domain:retail")).units()).To(Equal([]string{"greet", "kiosk"}))
 	spec.Expect(synced).To(BeRefusedSaying("domain:default/empty has no members to release"))
 	spec.Expect(spec.refusedAs(synced)).To(Equal("failed_precondition"))
 	spec.Expect(vacant).To(BeRefusedSaying("domain:default/vacant has no members to release"))
@@ -410,7 +412,7 @@ func TestADomainWithinADomainIsNotServedAndIsRefusedNamingIt(t *testing.T) {
 	_, member := within.planning(spec.releaseOf("banner"))
 	_, parent := within.planning(spec.releaseOf("domain:company"))
 
-	spec.Expect(beside.plan(spec.releaseOf("banner")).units()).To(Equal([]string{"kiosk"}))
+	spec.Expect(beside.plan(spec.releaseOf("banner")).units()).To(Equal([]string{"greet", "kiosk"}))
 	spec.Expect(member).To(BeRefusedSaying("domain:default/retail is a subdomain of domain:default/company, and releasing a domain within a domain is not served yet"))
 	spec.Expect(spec.refusedAs(member)).To(Equal("unimplemented"))
 	spec.Expect(parent).To(BeRefusedSaying("domain:default/retail is a subdomain of domain:default/company"))
@@ -482,10 +484,10 @@ func TestWhatAnEntityIsPartOfThatTheWorkspaceDoesNotHoldIsRefusedByName(t *testi
 
 	_, refusal := partial.planning(spec.releaseOf("hello"))
 
-	spec.Expect(held.plan(spec.releaseOf("hello")).units()).To(Equal([]string{"market"}))
+	spec.Expect(held.plan(spec.releaseOf("hello")).units()).To(Equal([]string{"greet", "market"}))
 	spec.Expect(refusal).To(BeRefusedSaying("system:default/lobby is part of domain:default/market, which this workspace does not hold: open the workspace with its catalog"))
 	spec.Expect(spec.refusedAs(refusal)).To(Equal("failed_precondition"))
-	spec.Expect(partial.plan(spec.releaseOf("banner")).units()).To(Equal([]string{"kiosk"}))
+	spec.Expect(partial.plan(spec.releaseOf("banner")).units()).To(Equal([]string{"greet", "kiosk"}))
 }
 
 // Carrying a plan out is served as far as its tags: the units that move
@@ -539,8 +541,10 @@ func TestReleasingAPlanASyncedGroupIsTaggedOnceWithItsUnitSName(t *testing.T) {
 
 	shipped := workspace.release(spec.releaseOf("banner"))
 
+	// greet, which kiosk's programs call and which was never released, is
+	// released with it, under a tag of its own.
 	spec.Expect(shipped.tagsOf("kiosk")).To(Equal([]string{"services:kiosk/v1.0.0"}))
-	spec.Expect(workspace.tagsAtHead("services")).To(Equal([]string{"kiosk/v1.0.0"}))
+	spec.Expect(workspace.tagsAtHead("services")).To(Equal([]string{"greet/v1.0.0", "kiosk/v1.0.0"}))
 }
 
 // Releasing a plan / A synced domain is built for production and tagged once, with its name.
@@ -563,7 +567,7 @@ func TestReleasingAPlanAUnitThatHoldsIsNeitherBuiltNorTaggedAndOneThatMovesBesid
 	t.Parallel()
 	spec := newScenario(t)
 
-	workspace := spec.onRelease("1.0").tagged("services", "greet/v1.0.0").tagged("services", "kiosk/v1.0.0")
+	workspace := spec.onRelease("1.0").released("services", "greet/v1.0.0").released("services", "kiosk/v1.0.0")
 	workspace.commits("fix: scroll the ticker", "services/ticker/ticker.go")
 
 	shipped := workspace.release(spec.releaseOf("greet", "system:kiosk"))

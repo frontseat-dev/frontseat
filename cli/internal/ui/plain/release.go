@@ -66,6 +66,10 @@ func (p Printer) reason(reason *buildv1.ReleaseReason) {
 		fmt.Fprintln(p.Out, "  its first release")
 	case buildv1.ReleaseReason_KIND_OWN_CHANGE:
 		fmt.Fprintf(p.Out, "  %s  (%.12s)\n", shown(reason.GetSummary()), shown(reason.GetCommit().GetCommit()))
+	case buildv1.ReleaseReason_KIND_NEEDED:
+		fmt.Fprintf(p.Out, "  needed by %s\n", named(reason.GetNeededBy()))
+	case buildv1.ReleaseReason_KIND_NOT_AS_RELEASED:
+		fmt.Fprintf(p.Out, "  not as released: %s\n", shown(reason.GetSummary()))
 	default:
 		fmt.Fprintf(p.Out, "  %s\n", enum.Word(reason.GetKind()))
 	}

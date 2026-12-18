@@ -179,7 +179,9 @@ func (rs *releases) create(ctx context.Context, request *buildv1.CreateReleaseRe
 		return nil, err
 	}
 	workspace := rs.graph.builds.workspace
-	planned, err := release.Prepare(ctx, releasing(evaluated), strategies(rs.graph.builds.plugins), workspace, &buildv1.PlanReleaseRequest{Entities: request.GetEntities()})
+	w, done := rs.graph.builds.planning(evaluated)
+	planned, err := release.Prepare(ctx, w, strategies(rs.graph.builds.plugins), workspace, &buildv1.PlanReleaseRequest{Entities: request.GetEntities()})
+	done()
 	if err != nil {
 		return nil, err
 	}
@@ -325,20 +327,15 @@ func reachesUnplanned(evaluated evaluate.Evaluation, planned *buildv1.ReleasePla
 
 // versionsOf is what a plan tells the build made for it: each member of
 // a unit that moves is released at the unit's version, with its own
-// flavour last, under the unit's tag, as part of that unit.
+// flavour last, under the unit's tag, as part of that unit, at the
+// commit planned; each member of a unit the release holds, as what
+// moves needs it, its unit's last release, at the commit that release
+// tagged.
 func versionsOf(planned *release.Planned) *versions {
-	out := &versions{units: map[string]pluginhost.Version{}, commits: map[string]string{}}
-	for _, at := range planned.Plan.GetCommits() {
-		out.commits[at.GetRepository()] = at.GetCommit()
-	}
-	for _, unit := range planned.Plan.GetUnits() {
-		if unit.GetNextVersion() == "" {
-			continue
-		}
-		for _, member := range unit.GetMembers() {
-			ref := entity.FromProto(member)
-			out.units[ref.String()] = pluginhost.Version{Version: planned.Versions[ref], Tag: unit.GetTag(), Unit: entity.FromProto(unit.GetEntity()).String()}
-		}
+	out := &versions{units: map[string]pluginhost.Version{}, moves: map[string]bool{}}
+	for member, told := range planned.Told {
+		out.units[member.String()] = pluginhost.Version{Version: told.Version, Tag: told.Tag, Commit: told.Commit, Unit: told.Unit.String()}
+		out.moves[member.String()] = told.Moves
 	}
 	return out
 }
@@ -566,7 +563,9 @@ func (rs *releases) carryOut(m *made, planned *release.Planned, built *build) {
 			m.change(func(r *buildv1.Release) { r.Units = append(r.Units, became) })
 			continue
 		case unit.GetNextVersion() != "":
-			if err := workspace.Tag(ctx, repository, unit.GetTag(), commit[repository]); err != nil {
+			// Each tag records the workspace the release was planned in:
+			// every repository at its commit.
+			if err := workspace.Tag(ctx, repository, unit.GetTag(), commit[repository], release.RecordOf(repository, planned.Commits).Text()); err != nil {
 				fail("%s could not be tagged %s: %v", ref.Name, unit.GetTag(), err)
 				return
 			}

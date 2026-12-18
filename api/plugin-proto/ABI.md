@@ -660,7 +660,10 @@ linker's flag, a variable its packer reads, and the same action serves
 every build.
 
 Only the build a release makes for production is given what was planned
-for the unit the action's project is released with. Every other build is
+for the unit the action's project is released with; where the release
+holds that unit, as what it moves needs it as it was released, its last
+release: that release's version with the entity's flavour then, its tag,
+the commit it tagged and the unit. Every other build is
 given `0.0.0-dev` for the version and nothing for the rest, each time, so
 a versioned action is one action from a commit to the next. Mark the one
 action that writes the version, never a test or a check: each versioned

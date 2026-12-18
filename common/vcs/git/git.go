@@ -208,10 +208,11 @@ func (System) Standing(ctx context.Context, directory string) (vcs.Standing, err
 }
 
 // Tags returns the repository's tags, each with the commit it names: a
-// tag with a message names the commit it was made of.
+// tag with a message names the commit it was made of, and says its
+// message, read from the tag as it is written.
 func (System) Tags(ctx context.Context, directory string) ([]vcs.Tag, error) {
 	g := in(ctx, directory)
-	listed, err := trimmed(ctx, g, "for-each-ref", "--format=%(refname)%00%(objectname)%00%(*objectname)", "refs/tags")
+	listed, err := trimmed(ctx, g, "for-each-ref", "--format=%(refname)%00%(objectname)%00%(*objectname)%00%(objecttype)", "refs/tags")
 	if err != nil || listed == "" {
 		return nil, err
 	}
@@ -224,18 +225,59 @@ func (System) Tags(ctx context.Context, directory string) ([]vcs.Tag, error) {
 		reachable[ref] = true
 	}
 	var tags []vcs.Tag
+	var annotated []string
 	for _, line := range strings.Split(listed, "\n") {
 		fields := strings.Split(line, "\x00")
-		if len(fields) != 3 {
+		if len(fields) != 4 {
 			return nil, fmt.Errorf("git for-each-ref: a tag was listed as %q", line)
 		}
 		revision := fields[1]
 		if fields[2] != "" {
 			revision = fields[2]
 		}
-		tags = append(tags, vcs.Tag{Name: strings.TrimPrefix(fields[0], "refs/tags/"), Revision: revision, Reachable: reachable[fields[0]]})
+		if fields[3] == "tag" {
+			annotated = append(annotated, fields[1])
+		}
+		tags = append(tags, vcs.Tag{Name: strings.TrimPrefix(fields[0], "refs/tags/"), Revision: revision, Reachable: reachable[fields[0]], Object: fields[1]})
+	}
+	if len(annotated) == 0 {
+		return tags, nil
+	}
+	objects, err := read(ctx, g, annotated)
+	if err != nil {
+		return nil, err
+	}
+	for i, tag := range tags {
+		if raw, written := objects[tag.Object]; written {
+			_, message, _ := strings.Cut(raw, "\n\n")
+			tags[i].Message = message
+		}
 	}
 	return tags, nil
+}
+
+// read reads objects of a repository as they are written, by their names,
+// in one asking: what each holds, by its name.
+func read(ctx context.Context, g rungit.Git, objects []string) (map[string]string, error) {
+	out, err := g.Given(ctx, []byte(strings.Join(objects, "\n")+"\n"), "cat-file", "--batch")
+	if err != nil {
+		return nil, err
+	}
+	held := make(map[string]string, len(objects))
+	for rest := out; rest != ""; {
+		header, after, found := strings.Cut(rest, "\n")
+		fields := strings.Fields(header)
+		if !found || len(fields) != 3 {
+			return nil, fmt.Errorf("git cat-file: an object was read as %q", header)
+		}
+		size, err := strconv.Atoi(fields[2])
+		if err != nil || size < 0 || size+1 > len(after) || after[size] != '\n' {
+			return nil, fmt.Errorf("git cat-file: the object %s was read whole as no object", fields[0])
+		}
+		held[fields[0]] = after[:size]
+		rest = after[size+1:]
+	}
+	return held, nil
 }
 
 // Changes returns the commits of the history that changed a file in one
@@ -439,38 +481,258 @@ func (System) Ignored(ctx context.Context, directory string) ([]string, error) {
 	return paths, nil
 }
 
-// Tag writes a tag as the reference it is, only where there is none: so
-// that a name is never read as an option, and two that tag at once do
-// not write over each other. It is a tag with no message: a build daemon
-// has no one to sign one as.
-func (s System) Tag(ctx context.Context, directory, name, revision string) error {
+// Tagger is who the tags frontseat writes are by: a fixed name, and no
+// address. It names no person, so a tag is the same bytes whoever
+// writes it.
+const Tagger = "frontseat"
+
+// tagObject is the tag Tag writes, as git writes a tag object: of a
+// commit, by Tagger at the time the commit was committed, in no time
+// zone of anyone's.
+func (s System) tagObject(ctx context.Context, g rungit.Git, name, revision, message string) ([]byte, error) {
 	if err := s.TagName(ctx, name); err != nil {
-		return fmt.Errorf("git tag: %q %w", name, err)
+		return nil, fmt.Errorf("git tag: %q %w", name, err)
 	}
 	if err := s.Revision(revision); err != nil {
-		return fmt.Errorf("git tag: %q %w", revision, err)
+		return nil, fmt.Errorf("git tag: %q %w", revision, err)
 	}
-	g := in(ctx, directory)
+	if strings.ContainsRune(message, 0) {
+		return nil, errors.New("git tag: a message holds a NUL, which no tag holds")
+	}
 	if _, err := g.Run(ctx, "cat-file", "-e", revision+"^{commit}"); err != nil {
-		return fmt.Errorf("git tag: the repository has no commit %s", revision)
+		return nil, fmt.Errorf("git tag: the repository has no commit %s", revision)
+	}
+	committed, err := trimmed(ctx, g, "show", "--no-patch", "--format=%ct", revision)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := strconv.ParseInt(committed, 10, 64); err != nil {
+		return nil, fmt.Errorf("git: %s was committed at %q, which is no time", revision, committed)
+	}
+	return []byte("object " + revision + "\ntype commit\ntag " + name + "\ntagger " + Tagger + " <> " + committed + " +0000\n\n" + message), nil
+}
+
+// TagObject implements vcs.History: the name git gives the tag Tag
+// would write, written nowhere.
+func (s System) TagObject(ctx context.Context, directory, name, revision, message string) (string, error) {
+	g := in(ctx, directory)
+	object, err := s.tagObject(ctx, g, name, revision, message)
+	if err != nil {
+		return "", err
+	}
+	return fed(ctx, g, object, "hash-object", "-t", "tag", "--stdin")
+}
+
+// Tag writes a tag with a message as the reference it is, only where
+// there is none: so that a name is never read as an option, and two that
+// tag at once do not write over each other. The tag is checked as git
+// checks a tag it is given (mktag) before it is kept. One of the name
+// that is there already is left where it is this tag, the same object;
+// any other is refused, one with no message among them: a tag is never
+// written over, nor given a message it was not made with.
+func (s System) Tag(ctx context.Context, directory, name, revision, message string) error {
+	g := in(ctx, directory)
+	object, err := s.tagObject(ctx, g, name, revision, message)
+	if err != nil {
+		return err
+	}
+	wanted, err := fed(ctx, g, object, "hash-object", "-t", "tag", "--stdin")
+	if err != nil {
+		return err
 	}
 	ref := "refs/tags/" + name
-	_, written := g.Run(ctx, "update-ref", ref, revision, strings.Repeat("0", len(revision)))
+	there := func() error {
+		at, err := trimmed(ctx, g, "rev-parse", "--verify", "--quiet", ref)
+		if err != nil {
+			return nil
+		}
+		if at == wanted {
+			return errTagThere
+		}
+		commit, err := trimmed(ctx, g, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
+		if err == nil && commit != revision {
+			return fmt.Errorf("git tag: %s names %s already, another commit", name, commit)
+		}
+		return fmt.Errorf("git tag: %s is there already, and is not the tag a release writes of %s: it is left as it is", name, revision)
+	}
+	switch err := there(); {
+	case errors.Is(err, errTagThere):
+		return nil
+	case err != nil:
+		return err
+	}
+	made, err := fed(ctx, g, object, "mktag")
+	if err != nil {
+		return err
+	}
+	if made != wanted {
+		return fmt.Errorf("git mktag: the tag was written as %s, and not as it was hashed", made)
+	}
+	_, written := g.Run(ctx, "update-ref", ref, made, strings.Repeat("0", len(revision)))
 	if written == nil {
 		return nil
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	// It is there already: it is this tag where it names this commit.
-	at, err := trimmed(ctx, g, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
-	if err != nil {
-		return written
+	// Another wrote it meanwhile: it is left where it is this tag.
+	switch err := there(); {
+	case errors.Is(err, errTagThere):
+		return nil
+	case err != nil:
+		return err
 	}
-	if at != revision {
-		return fmt.Errorf("git tag: %s names %s already, another commit", name, at)
+	return written
+}
+
+// errTagThere is a tag that is there already as it would be written.
+var errTagThere = errors.New("the tag is there already")
+
+// Files implements vcs.History: what git lists of a commit's tree,
+// every file beneath every directory, each by its mode and its object.
+func (s System) Files(ctx context.Context, directory, revision string) ([]vcs.File, error) {
+	if err := s.Revision(revision); err != nil {
+		return nil, fmt.Errorf("git ls-tree: %q %w", revision, err)
+	}
+	listed, err := in(ctx, directory).Run(ctx, "ls-tree", "-r", "-z", "--full-tree", revision+"^{commit}")
+	if err != nil {
+		return nil, err
+	}
+	var files []vcs.File
+	for _, entry := range strings.Split(listed, "\x00") {
+		if entry == "" {
+			continue
+		}
+		described, file, found := strings.Cut(entry, "\t")
+		fields := strings.Fields(described)
+		if !found || len(fields) != 3 || file == "" {
+			return nil, fmt.Errorf("git ls-tree: a file was listed as %q", entry)
+		}
+		files = append(files, vcs.File{Path: file, Mode: fields[0], Object: fields[2]})
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
+	return files, nil
+}
+
+// Extract implements vcs.History: each file of the commit's tree,
+// written from the object git holds of it, byte for byte; a link as a
+// link; a repository within the repository, which is not served, as an
+// empty directory, as a clone leaves one. Nothing of the repository's
+// own settings or attributes is asked: git is asked only for what it
+// holds. What a partial clone lacks of the commit is fetched first, in
+// one asking, from remote.
+func (s System) Extract(ctx context.Context, directory, remote, revision, into string) error {
+	files, err := s.Files(ctx, directory, revision)
+	if err != nil {
+		return err
+	}
+	if remote != "" {
+		if err := s.fill(ctx, directory, remote, revision); err != nil {
+			return err
+		}
+	}
+	var wanted []string
+	for _, file := range files {
+		if file.Mode != "160000" {
+			wanted = append(wanted, file.Object)
+		}
+	}
+	held := map[string]string{}
+	if len(wanted) > 0 {
+		if held, err = read(ctx, in(ctx, directory), wanted); err != nil {
+			return err
+		}
+	}
+	root, err := os.OpenRoot(into)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	for _, file := range files {
+		at := filepath.FromSlash(file.Path)
+		if err := root.MkdirAll(filepath.Dir(at), 0o755); err != nil {
+			return err
+		}
+		content, there := held[file.Object]
+		switch {
+		case file.Mode == "160000":
+			err = root.Mkdir(at, 0o755)
+		case !there:
+			err = fmt.Errorf("git cat-file: the repository holds no %s, the file %s at %s", file.Object, file.Path, revision)
+		case file.Mode == "120000":
+			err = root.Symlink(content, at)
+		case file.Mode == "100755":
+			err = root.WriteFile(at, []byte(content), 0o755)
+		default:
+			err = root.WriteFile(at, []byte(content), 0o644)
+		}
+		if err != nil {
+			return err
+		}
 	}
 	return nil
+}
+
+// fill fetches, in one asking, the objects of a commit's tree that a
+// partial clone lacks, from remote alone, as git fetches one it lacks
+// when it is read.
+func (System) fill(ctx context.Context, directory, remote, revision string) error {
+	listed, err := in(ctx, directory).Run(ctx, "rev-list", "--objects", "--no-walk", "--missing=print", revision)
+	if err != nil {
+		return err
+	}
+	var missing []string
+	for _, line := range strings.Split(listed, "\n") {
+		if object, lacking := strings.CutPrefix(line, "?"); lacking {
+			missing = append(missing, object)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	_, err = fetching(ctx, directory, remote).Given(ctx, []byte(strings.Join(missing, "\n")+"\n"), "-c", "fetch.negotiationAlgorithm=noop", "fetch", "--no-tags", "--no-write-fetch-head", "--recurse-submodules=no", "--filter=blob:none", "--stdin", "origin")
+	return err
+}
+
+// Holds implements vcs.History.
+func (s System) Holds(ctx context.Context, directory, revision string) (bool, error) {
+	if err := s.Revision(revision); err != nil {
+		return false, fmt.Errorf("git cat-file: %q %w", revision, err)
+	}
+	_, err := in(ctx, directory).Run(ctx, "cat-file", "-e", revision+"^{commit}")
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return true, nil
+	case ctx.Err() != nil:
+		return false, ctx.Err()
+	case errors.As(err, &exit) && exit.ExitCode() == 128:
+		return false, nil
+	}
+	return false, err
+}
+
+// Fetch implements vcs.History: the commit alone, by its name, from
+// origin, which is pinned to the remote given, with no tag and nothing
+// recorded of where it was fetched from. A remote that says it has no
+// such commit says so in git's own words (LC_ALL=C), which are read.
+func (s System) Fetch(ctx context.Context, directory, remote, revision string) error {
+	if err := s.Revision(revision); err != nil {
+		return fmt.Errorf("git fetch: %q %w", revision, err)
+	}
+	_, err := fetching(ctx, directory, remote).Run(ctx, "fetch", "--no-tags", "--no-write-fetch-head", "--recurse-submodules=no", "origin", revision)
+	if err == nil {
+		return nil
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	for _, said := range []string{"not our ref", "couldn't find remote ref", "no such remote ref", "unadvertised object"} {
+		if strings.Contains(err.Error(), said) {
+			return fmt.Errorf("git fetch: %s: %w", revision, vcs.ErrNoRevision)
+		}
+	}
+	return err
 }
 
 // in is git as it is run in a directory to ask what is there:
@@ -484,6 +746,13 @@ func in(ctx context.Context, directory string) rungit.Git {
 // how a credential is presented.
 func fetching(ctx context.Context, directory, remote string) rungit.Git {
 	return rungit.In(ctx, directory, rungit.Options{Told: true, Remote: remote})
+}
+
+// fed runs git given what it reads, and returns what it printed, its
+// surrounding space trimmed.
+func fed(ctx context.Context, g rungit.Git, input []byte, args ...string) (string, error) {
+	out, err := g.Given(ctx, input, args...)
+	return strings.TrimSpace(out), err
 }
 
 // trimmed runs git and returns what it printed, its surrounding space

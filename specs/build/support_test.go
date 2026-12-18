@@ -2543,6 +2543,26 @@ func (w *Workspace) tagged(repository, tag string) *Workspace {
 	return w
 }
 
+// released tags where a repository of the workspace stands as a release
+// tags it: with a message that records the workspace as it stands, every
+// repository of it at its commit (released("services", "greet/v1.0.0")).
+func (w *Workspace) released(repository, tag string) *Workspace {
+	w.scenario.Helper()
+	head := func(name string) string {
+		return w.scenario.git(filepath.Join(w.directory, name), "rev-parse", "HEAD")
+	}
+	message := "frontseat release record 1\n\nthis " + head(repository) + " " + repository + "\n"
+	entries, err := os.ReadDir(w.directory)
+	w.scenario.Expect(err).NotTo(HaveOccurred())
+	for _, entry := range entries {
+		if _, err := os.Stat(filepath.Join(w.directory, entry.Name(), ".git")); err == nil && entry.Name() != repository {
+			message += "repository " + head(entry.Name()) + " " + entry.Name() + "\n"
+		}
+	}
+	w.scenario.git(filepath.Join(w.directory, repository), "-c", "user.name=frontseat", "-c", "user.email=frontseat@example.com", "tag", "--annotate", "--cleanup=verbatim", "-m", message, tag)
+	return w
+}
+
 // onBranch makes a branch where a repository of the workspace stands,
 // and works on it.
 func (w *Workspace) onBranch(repository, branch string) *Workspace {
@@ -2684,13 +2704,22 @@ func (u *Unit) dependsOn() []string { return names(u.unit.GetDependsOn()) }
 func (u *Unit) channel() string { return u.unit.GetChannel() }
 
 // why are its reasons, heaviest first, each in a line: "own change: feat:
-// page", "upstream: greet 1.3.0", "hold: greet 1.3.0", "unchanged",
-// "first release", "released", "branch: <why>".
+// page", "unchanged", "first release", "released", "branch: <why>",
+// "needed: by kiosk", "not as released: on greet" where a unit it
+// requires is why, else "not as released: <why>".
 func (u *Unit) why() []string {
 	var out []string
 	for _, reason := range u.unit.GetReasons() {
 		kind := strings.ReplaceAll(strings.ToLower(strings.TrimPrefix(reason.GetKind().String(), "KIND_")), "_", " ")
 		switch reason.GetKind() {
+		case buildv1.ReleaseReason_KIND_NEEDED:
+			out = append(out, kind+": by "+reason.GetNeededBy().GetName())
+		case buildv1.ReleaseReason_KIND_NOT_AS_RELEASED:
+			if reason.GetRequirement() != nil {
+				out = append(out, kind+": on "+reason.GetRequirement().GetName())
+				continue
+			}
+			out = append(out, kind+": "+reason.GetSummary())
 		case buildv1.ReleaseReason_KIND_OWN_CHANGE, buildv1.ReleaseReason_KIND_BRANCH:
 			out = append(out, kind+": "+reason.GetSummary())
 		default:

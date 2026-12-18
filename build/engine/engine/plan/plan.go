@@ -1,6 +1,8 @@
 package plan
 
 import (
+	"path"
+	"slices"
 	"strings"
 
 	"github.com/frontseat-dev/frontseat/build/engine/model"
@@ -235,6 +237,37 @@ func (a Action) IsPublish() bool { return a.Declared.GetPublish() != nil }
 // Built reports whether the action is a step of a build: neither a
 // program to run nor what publishes a release.
 func (a Action) Built() bool { return !a.IsProgram() && !a.IsPublish() }
+
+// Gives says whether an action is given a file of a repository, by its
+// path there, as it is committed: one its sources select, one of the
+// workspace's files it names, or one of a project it is handed. What it
+// reads of what other actions left is none.
+func (a Action) Gives(repository, file string) bool {
+	if repository == a.Repository {
+		for _, group := range a.Sources {
+			if group.Accepts(file) {
+				return true
+			}
+		}
+		if slices.Contains(a.WorkspaceFiles, file) {
+			return true
+		}
+	}
+	for _, handed := range a.Handed {
+		if handed.Repository != repository {
+			continue
+		}
+		root := path.Clean(handed.Root)
+		within, beneath := strings.CutPrefix(file, root+"/")
+		if root == "." || root == "" {
+			within, beneath = file, true
+		}
+		if beneath && pattern.Select(handed.Patterns, within) {
+			return true
+		}
+	}
+	return false
+}
 
 // Rewrites are the patterns, relative to its project, of the inputs the
 // action's tool may change on the copy it is given.

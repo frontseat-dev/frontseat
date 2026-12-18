@@ -12,7 +12,27 @@
 // What is released is pointed at: an entity, alone, or a system or a
 // domain, as a group. Nobody writes a group: it is the catalog's own
 // containment (partOf). Nobody writes what a unit depends on: it is the
-// entities' inferred dependencies (Entity.depends_on), folded onto units.
+// entities' inferred dependencies (Entity.depends_on), and what the
+// production actions of its members' projects need, folded onto units.
+//
+// A plan holds units the request did not name: every unit a unit that
+// moves needs, through what its production actions need, is in it. Such
+// a unit moves too where it is not as released: where what its last
+// release was built from (its own inputs and those of everything it
+// requires, in the workspace that release recorded) is not what it would
+// be built from now, where it has no release, or where it requires a
+// unit that moves. Otherwise it holds, and what the release builds of it
+// is told its last release.
+//
+// Every tag a release writes is annotated, and its message is the record
+// of the workspace it was planned in: "frontseat release record 1", an
+// empty line, a line "this <commit> <name>" of the tagged repository
+// (the name left out for a checkout the daemon was given, which has
+// none), and a line "repository <commit> <name>" of each other
+// repository of the workspace, in the order of their names; each line
+// ended by a line feed, and nothing else. Its tagger is "frontseat", with
+// no address, at the time of the commit tagged. A tag whose message is
+// not exactly such a record, of the commit it names, records nothing.
 //
 // How an entity is released is said in its catalog file, under
 // spec.frontseat.release, and is inherited: a domain's setting reaches its
@@ -59,7 +79,9 @@ const (
 	// KIND_OWN_CHANGE: a commit since the last release changed a
 	// member's files.
 	ReleaseReason_KIND_OWN_CHANGE ReleaseReason_Kind = 1
-	// KIND_UNCHANGED: nothing changed since the last release.
+	// KIND_UNCHANGED: nothing changed since the last release; for a unit
+	// the request did not name, it is as released, and is told that
+	// release.
 	ReleaseReason_KIND_UNCHANGED ReleaseReason_Kind = 2
 	// KIND_FIRST_RELEASE: it has never been released; it is released at
 	// its initial version.
@@ -72,6 +94,17 @@ const (
 	// KIND_BRANCH: its branch releases nothing of it, as its branching
 	// strategy says; the summary says why.
 	ReleaseReason_KIND_BRANCH ReleaseReason_Kind = 5
+	// KIND_NEEDED: a unit that moves requires it (`needed_by`): what the
+	// release ships is built with it, so it is in the plan though the
+	// request did not name it.
+	ReleaseReason_KIND_NEEDED ReleaseReason_Kind = 6
+	// KIND_NOT_AS_RELEASED: it is needed, and is not as its last release
+	// was built: a unit it requires (requirement) is not what that release
+	// was built with, its own inputs differ, or its last release cannot be
+	// known (its tag records no workspace, the workspace recorded cannot
+	// be had or does not hold it). So it moves, at the bump its commits
+	// give, else at its scheme's least.
+	ReleaseReason_KIND_NOT_AS_RELEASED ReleaseReason_Kind = 7
 )
 
 // Enum value maps for ReleaseReason_Kind.
@@ -83,14 +116,18 @@ var (
 		3: "KIND_FIRST_RELEASE",
 		4: "KIND_RELEASED",
 		5: "KIND_BRANCH",
+		6: "KIND_NEEDED",
+		7: "KIND_NOT_AS_RELEASED",
 	}
 	ReleaseReason_Kind_value = map[string]int32{
-		"KIND_UNSPECIFIED":   0,
-		"KIND_OWN_CHANGE":    1,
-		"KIND_UNCHANGED":     2,
-		"KIND_FIRST_RELEASE": 3,
-		"KIND_RELEASED":      4,
-		"KIND_BRANCH":        5,
+		"KIND_UNSPECIFIED":     0,
+		"KIND_OWN_CHANGE":      1,
+		"KIND_UNCHANGED":       2,
+		"KIND_FIRST_RELEASE":   3,
+		"KIND_RELEASED":        4,
+		"KIND_BRANCH":          5,
+		"KIND_NEEDED":          6,
+		"KIND_NOT_AS_RELEASED": 7,
 	}
 )
 
@@ -470,9 +507,7 @@ type ReleaseUnit struct {
 	// For a unit found released, the tag that is there, as it is written.
 	Tag string `protobuf:"bytes,9,opt,name=tag,proto3" json:"tag,omitempty"`
 	// `depends_on` are the units of the plan it depends on, folded from what
-	// its members' projects require. A unit comes after them in the plan,
-	// and is refused where one has a change not released that the plan does
-	// not release; their release does not move it.
+	// its members' projects require. A unit comes after them in the plan.
 	DependsOn []*v1alpha1.EntityRef `protobuf:"bytes,10,rep,name=depends_on,json=dependsOn,proto3" json:"depends_on,omitempty"`
 	// Notes are the release notes, as its versioning strategy wrote them,
 	// in Markdown.
@@ -649,8 +684,17 @@ type ReleaseReason struct {
 	// Commit is the commit that is the reason, for KIND_OWN_CHANGE.
 	Commit *RepositoryCommit `protobuf:"bytes,3,opt,name=commit,proto3" json:"commit,omitempty"`
 	// Summary says the reason in a line: a commit's first line for
-	// KIND_OWN_CHANGE, the branching strategy's reason for KIND_BRANCH.
-	Summary       string `protobuf:"bytes,4,opt,name=summary,proto3" json:"summary,omitempty"`
+	// KIND_OWN_CHANGE, the branching strategy's reason for KIND_BRANCH,
+	// and for KIND_NOT_AS_RELEASED with no requirement the first of its own
+	// inputs that differs, or why its last release cannot be known.
+	Summary string `protobuf:"bytes,4,opt,name=summary,proto3" json:"summary,omitempty"`
+	// `needed_by` is, for KIND_NEEDED, a unit that moves and requires this
+	// one.
+	NeededBy *v1alpha1.EntityRef `protobuf:"bytes,5,opt,name=needed_by,json=neededBy,proto3" json:"needed_by,omitempty"`
+	// Requirement is, for KIND_NOT_AS_RELEASED, the unit this one requires
+	// that is not what its last release was built with; unset where what
+	// differs is its own.
+	Requirement   *v1alpha1.EntityRef `protobuf:"bytes,6,opt,name=requirement,proto3" json:"requirement,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -711,6 +755,20 @@ func (x *ReleaseReason) GetSummary() string {
 		return x.Summary
 	}
 	return ""
+}
+
+func (x *ReleaseReason) GetNeededBy() *v1alpha1.EntityRef {
+	if x != nil {
+		return x.NeededBy
+	}
+	return nil
+}
+
+func (x *ReleaseReason) GetRequirement() *v1alpha1.EntityRef {
+	if x != nil {
+		return x.Requirement
+	}
+	return nil
 }
 
 // CreateReleaseRequest releases a plan.
@@ -1650,19 +1708,23 @@ const file_frontseat_build_v1alpha1_release_proto_rawDesc = "" +
 	"\achannel\x18\x0f \x01(\tB\x04\xe2A\x01\x03R\achannel\x12$\n" +
 	"\n" +
 	"prerelease\x18\x10 \x01(\bB\x04\xe2A\x01\x03R\n" +
-	"prerelease\"\xfe\x02\n" +
+	"prerelease\"\xbc\x04\n" +
 	"\rReleaseReason\x12F\n" +
 	"\x04kind\x18\x01 \x01(\x0e2,.frontseat.build.v1alpha1.ReleaseReason.KindB\x04\xe2A\x01\x03R\x04kind\x127\n" +
 	"\x04bump\x18\x02 \x01(\x0e2\x1d.frontseat.type.v1alpha1.BumpB\x04\xe2A\x01\x03R\x04bump\x12H\n" +
 	"\x06commit\x18\x03 \x01(\v2*.frontseat.build.v1alpha1.RepositoryCommitB\x04\xe2A\x01\x03R\x06commit\x12\x1e\n" +
-	"\asummary\x18\x04 \x01(\tB\x04\xe2A\x01\x03R\asummary\"\x81\x01\n" +
+	"\asummary\x18\x04 \x01(\tB\x04\xe2A\x01\x03R\asummary\x12E\n" +
+	"\tneeded_by\x18\x05 \x01(\v2\".frontseat.type.v1alpha1.EntityRefB\x04\xe2A\x01\x03R\bneededBy\x12J\n" +
+	"\vrequirement\x18\x06 \x01(\v2\".frontseat.type.v1alpha1.EntityRefB\x04\xe2A\x01\x03R\vrequirement\"\xac\x01\n" +
 	"\x04Kind\x12\x14\n" +
 	"\x10KIND_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fKIND_OWN_CHANGE\x10\x01\x12\x12\n" +
 	"\x0eKIND_UNCHANGED\x10\x02\x12\x16\n" +
 	"\x12KIND_FIRST_RELEASE\x10\x03\x12\x11\n" +
 	"\rKIND_RELEASED\x10\x04\x12\x0f\n" +
-	"\vKIND_BRANCH\x10\x05\"v\n" +
+	"\vKIND_BRANCH\x10\x05\x12\x0f\n" +
+	"\vKIND_NEEDED\x10\x06\x12\x18\n" +
+	"\x14KIND_NOT_AS_RELEASED\x10\a\"v\n" +
 	"\x14CreateReleaseRequest\x12D\n" +
 	"\bentities\x18\x01 \x03(\v2\".frontseat.type.v1alpha1.EntityRefB\x04\xe2A\x01\x02R\bentities\x12\x18\n" +
 	"\x04etag\x18\x02 \x01(\tB\x04\xe2A\x01\x02R\x04etag\"T\n" +
@@ -1800,40 +1862,42 @@ var file_frontseat_build_v1alpha1_release_proto_depIdxs = []int32{
 	0,  // 11: frontseat.build.v1alpha1.ReleaseReason.kind:type_name -> frontseat.build.v1alpha1.ReleaseReason.Kind
 	25, // 12: frontseat.build.v1alpha1.ReleaseReason.bump:type_name -> frontseat.type.v1alpha1.Bump
 	5,  // 13: frontseat.build.v1alpha1.ReleaseReason.commit:type_name -> frontseat.build.v1alpha1.RepositoryCommit
-	23, // 14: frontseat.build.v1alpha1.CreateReleaseRequest.entities:type_name -> frontseat.type.v1alpha1.EntityRef
-	10, // 15: frontseat.build.v1alpha1.CreateReleaseResponse.release:type_name -> frontseat.build.v1alpha1.Release
-	4,  // 16: frontseat.build.v1alpha1.Release.plan:type_name -> frontseat.build.v1alpha1.ReleasePlan
-	1,  // 17: frontseat.build.v1alpha1.Release.state:type_name -> frontseat.build.v1alpha1.Release.State
-	11, // 18: frontseat.build.v1alpha1.Release.units:type_name -> frontseat.build.v1alpha1.ReleasedUnit
-	26, // 19: frontseat.build.v1alpha1.Release.create_time:type_name -> google.protobuf.Timestamp
-	26, // 20: frontseat.build.v1alpha1.Release.end_time:type_name -> google.protobuf.Timestamp
-	23, // 21: frontseat.build.v1alpha1.ReleasedUnit.entity:type_name -> frontseat.type.v1alpha1.EntityRef
-	14, // 22: frontseat.build.v1alpha1.ReleasedUnit.tags:type_name -> frontseat.build.v1alpha1.ReleaseTag
-	13, // 23: frontseat.build.v1alpha1.ReleasedUnit.artifacts:type_name -> frontseat.build.v1alpha1.ReleaseArtifact
-	12, // 24: frontseat.build.v1alpha1.ReleasedUnit.publishes:type_name -> frontseat.build.v1alpha1.PublishResult
-	27, // 25: frontseat.build.v1alpha1.ReleaseArtifact.digest:type_name -> frontseat.build.v1alpha1.Digest
-	23, // 26: frontseat.build.v1alpha1.ReleaseArtifact.entity:type_name -> frontseat.type.v1alpha1.EntityRef
-	10, // 27: frontseat.build.v1alpha1.DescribeReleaseResponse.release:type_name -> frontseat.build.v1alpha1.Release
-	10, // 28: frontseat.build.v1alpha1.WaitReleaseResponse.release:type_name -> frontseat.build.v1alpha1.Release
-	10, // 29: frontseat.build.v1alpha1.ListReleasesResponse.releases:type_name -> frontseat.build.v1alpha1.Release
-	10, // 30: frontseat.build.v1alpha1.CancelReleaseResponse.release:type_name -> frontseat.build.v1alpha1.Release
-	2,  // 31: frontseat.build.v1alpha1.ReleaseService.PlanRelease:input_type -> frontseat.build.v1alpha1.PlanReleaseRequest
-	8,  // 32: frontseat.build.v1alpha1.ReleaseService.CreateRelease:input_type -> frontseat.build.v1alpha1.CreateReleaseRequest
-	15, // 33: frontseat.build.v1alpha1.ReleaseService.DescribeRelease:input_type -> frontseat.build.v1alpha1.DescribeReleaseRequest
-	17, // 34: frontseat.build.v1alpha1.ReleaseService.WaitRelease:input_type -> frontseat.build.v1alpha1.WaitReleaseRequest
-	19, // 35: frontseat.build.v1alpha1.ReleaseService.ListReleases:input_type -> frontseat.build.v1alpha1.ListReleasesRequest
-	21, // 36: frontseat.build.v1alpha1.ReleaseService.CancelRelease:input_type -> frontseat.build.v1alpha1.CancelReleaseRequest
-	3,  // 37: frontseat.build.v1alpha1.ReleaseService.PlanRelease:output_type -> frontseat.build.v1alpha1.PlanReleaseResponse
-	9,  // 38: frontseat.build.v1alpha1.ReleaseService.CreateRelease:output_type -> frontseat.build.v1alpha1.CreateReleaseResponse
-	16, // 39: frontseat.build.v1alpha1.ReleaseService.DescribeRelease:output_type -> frontseat.build.v1alpha1.DescribeReleaseResponse
-	18, // 40: frontseat.build.v1alpha1.ReleaseService.WaitRelease:output_type -> frontseat.build.v1alpha1.WaitReleaseResponse
-	20, // 41: frontseat.build.v1alpha1.ReleaseService.ListReleases:output_type -> frontseat.build.v1alpha1.ListReleasesResponse
-	22, // 42: frontseat.build.v1alpha1.ReleaseService.CancelRelease:output_type -> frontseat.build.v1alpha1.CancelReleaseResponse
-	37, // [37:43] is the sub-list for method output_type
-	31, // [31:37] is the sub-list for method input_type
-	31, // [31:31] is the sub-list for extension type_name
-	31, // [31:31] is the sub-list for extension extendee
-	0,  // [0:31] is the sub-list for field type_name
+	23, // 14: frontseat.build.v1alpha1.ReleaseReason.needed_by:type_name -> frontseat.type.v1alpha1.EntityRef
+	23, // 15: frontseat.build.v1alpha1.ReleaseReason.requirement:type_name -> frontseat.type.v1alpha1.EntityRef
+	23, // 16: frontseat.build.v1alpha1.CreateReleaseRequest.entities:type_name -> frontseat.type.v1alpha1.EntityRef
+	10, // 17: frontseat.build.v1alpha1.CreateReleaseResponse.release:type_name -> frontseat.build.v1alpha1.Release
+	4,  // 18: frontseat.build.v1alpha1.Release.plan:type_name -> frontseat.build.v1alpha1.ReleasePlan
+	1,  // 19: frontseat.build.v1alpha1.Release.state:type_name -> frontseat.build.v1alpha1.Release.State
+	11, // 20: frontseat.build.v1alpha1.Release.units:type_name -> frontseat.build.v1alpha1.ReleasedUnit
+	26, // 21: frontseat.build.v1alpha1.Release.create_time:type_name -> google.protobuf.Timestamp
+	26, // 22: frontseat.build.v1alpha1.Release.end_time:type_name -> google.protobuf.Timestamp
+	23, // 23: frontseat.build.v1alpha1.ReleasedUnit.entity:type_name -> frontseat.type.v1alpha1.EntityRef
+	14, // 24: frontseat.build.v1alpha1.ReleasedUnit.tags:type_name -> frontseat.build.v1alpha1.ReleaseTag
+	13, // 25: frontseat.build.v1alpha1.ReleasedUnit.artifacts:type_name -> frontseat.build.v1alpha1.ReleaseArtifact
+	12, // 26: frontseat.build.v1alpha1.ReleasedUnit.publishes:type_name -> frontseat.build.v1alpha1.PublishResult
+	27, // 27: frontseat.build.v1alpha1.ReleaseArtifact.digest:type_name -> frontseat.build.v1alpha1.Digest
+	23, // 28: frontseat.build.v1alpha1.ReleaseArtifact.entity:type_name -> frontseat.type.v1alpha1.EntityRef
+	10, // 29: frontseat.build.v1alpha1.DescribeReleaseResponse.release:type_name -> frontseat.build.v1alpha1.Release
+	10, // 30: frontseat.build.v1alpha1.WaitReleaseResponse.release:type_name -> frontseat.build.v1alpha1.Release
+	10, // 31: frontseat.build.v1alpha1.ListReleasesResponse.releases:type_name -> frontseat.build.v1alpha1.Release
+	10, // 32: frontseat.build.v1alpha1.CancelReleaseResponse.release:type_name -> frontseat.build.v1alpha1.Release
+	2,  // 33: frontseat.build.v1alpha1.ReleaseService.PlanRelease:input_type -> frontseat.build.v1alpha1.PlanReleaseRequest
+	8,  // 34: frontseat.build.v1alpha1.ReleaseService.CreateRelease:input_type -> frontseat.build.v1alpha1.CreateReleaseRequest
+	15, // 35: frontseat.build.v1alpha1.ReleaseService.DescribeRelease:input_type -> frontseat.build.v1alpha1.DescribeReleaseRequest
+	17, // 36: frontseat.build.v1alpha1.ReleaseService.WaitRelease:input_type -> frontseat.build.v1alpha1.WaitReleaseRequest
+	19, // 37: frontseat.build.v1alpha1.ReleaseService.ListReleases:input_type -> frontseat.build.v1alpha1.ListReleasesRequest
+	21, // 38: frontseat.build.v1alpha1.ReleaseService.CancelRelease:input_type -> frontseat.build.v1alpha1.CancelReleaseRequest
+	3,  // 39: frontseat.build.v1alpha1.ReleaseService.PlanRelease:output_type -> frontseat.build.v1alpha1.PlanReleaseResponse
+	9,  // 40: frontseat.build.v1alpha1.ReleaseService.CreateRelease:output_type -> frontseat.build.v1alpha1.CreateReleaseResponse
+	16, // 41: frontseat.build.v1alpha1.ReleaseService.DescribeRelease:output_type -> frontseat.build.v1alpha1.DescribeReleaseResponse
+	18, // 42: frontseat.build.v1alpha1.ReleaseService.WaitRelease:output_type -> frontseat.build.v1alpha1.WaitReleaseResponse
+	20, // 43: frontseat.build.v1alpha1.ReleaseService.ListReleases:output_type -> frontseat.build.v1alpha1.ListReleasesResponse
+	22, // 44: frontseat.build.v1alpha1.ReleaseService.CancelRelease:output_type -> frontseat.build.v1alpha1.CancelReleaseResponse
+	39, // [39:45] is the sub-list for method output_type
+	33, // [33:39] is the sub-list for method input_type
+	33, // [33:33] is the sub-list for extension type_name
+	33, // [33:33] is the sub-list for extension extendee
+	0,  // [0:33] is the sub-list for field type_name
 }
 
 func init() { file_frontseat_build_v1alpha1_release_proto_init() }

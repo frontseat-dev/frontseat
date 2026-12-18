@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/cgi"
 	"net/http/httptest"
@@ -242,10 +243,11 @@ func TestTheTagsOfARepositoryAndWhichAreInItsHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []vcs.Tag{
-		{Name: "greet/v1.0.0", Revision: commits["second"], Reachable: true},
-		{Name: "greet/v9.9.9", Revision: commits["aside"], Reachable: false},
-		// A tag with a message names the commit it was made of, not itself.
-		{Name: "log/v1.0.0", Revision: commits["first"], Reachable: true},
+		{Name: "greet/v1.0.0", Revision: commits["second"], Reachable: true, Object: commits["second"]},
+		{Name: "greet/v9.9.9", Revision: commits["aside"], Reachable: false, Object: commits["aside"]},
+		// A tag with a message names the commit it was made of, not
+		// itself, and says its message as it is written.
+		{Name: "log/v1.0.0", Revision: commits["first"], Reachable: true, Object: run(t, dir, "rev-parse", "refs/tags/log/v1.0.0"), Message: "the log\n"},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("Tags = %+v, want %+v", got, want)
@@ -499,45 +501,58 @@ func TestATagNamesARevisionOnceAndNothingElseIsChanged(t *testing.T) {
 	ctx := context.Background()
 	system := git.System{}
 	named := func(tag string) string { return run(t, dir, "rev-parse", "refs/tags/"+tag+"^{commit}") }
-	if err := system.Tag(ctx, dir, "greet/v1.1.0", commits["fourth"]); err != nil {
+	const record = "frontseat release record 1\n\nthis %s\n"
+	of := func(revision string) string { return fmt.Sprintf(record, revision) }
+	if err := system.Tag(ctx, dir, "greet/v1.1.0", commits["fourth"], of(commits["fourth"])); err != nil {
 		t.Fatal(err)
 	}
 	if named("greet/v1.1.0") != commits["fourth"] {
 		t.Fatalf("the tag names %s", named("greet/v1.1.0"))
 	}
-	// Again, of the same revision, it is left as it is.
-	if err := system.Tag(ctx, dir, "greet/v1.1.0", commits["fourth"]); err != nil {
-		t.Errorf("a tag that names the revision already was refused: %v", err)
+	// It is a tag with its message, by frontseat with no address, at the
+	// time the commit was made, and nothing else.
+	committed := run(t, dir, "show", "--no-patch", "--format=%ct", commits["fourth"])
+	want := "object " + commits["fourth"] + "\ntype commit\ntag greet/v1.1.0\ntagger frontseat <> " + committed + " +0000\n\n" + of(commits["fourth"])
+	if got := run(t, dir, "cat-file", "tag", "greet/v1.1.0"); got != strings.TrimSpace(want) {
+		t.Errorf("the tag is written as\n%s\nwant\n%s", got, want)
+	}
+	// What would be written is said before it is.
+	if object, err := system.TagObject(ctx, dir, "greet/v1.1.0", commits["fourth"], of(commits["fourth"])); err != nil || object != run(t, dir, "rev-parse", "refs/tags/greet/v1.1.0") {
+		t.Errorf("the object Tag would write is %s, %v", object, err)
+	}
+	// Again, as it is, it is left as it is.
+	if err := system.Tag(ctx, dir, "greet/v1.1.0", commits["fourth"], of(commits["fourth"])); err != nil {
+		t.Errorf("a tag that is the one written already was refused: %v", err)
 	}
 	// A name read as an option is a name.
-	if err := system.Tag(ctx, dir, "--force/1.0.0", commits["first"]); err != nil || named("--force/1.0.0") != commits["first"] {
+	if err := system.Tag(ctx, dir, "--force/1.0.0", commits["first"], of(commits["first"])); err != nil || named("--force/1.0.0") != commits["first"] {
 		t.Errorf("a tag named as an option is written: %v", err)
 	}
-	for name, c := range map[string][2]string{
-		"a tag that names another revision":       {"greet/v1.0.0", commits["fourth"]},
-		"a tag with a message that names another": {"log/v1.0.0", commits["fourth"]},
-		"a name git does not take":                {"a..b", commits["fourth"]},
-		"no name":                                 {"", commits["fourth"]},
-		"a branch for a revision":                 {"greet/v2.0.0", "main"},
-		"an option for a revision":                {"greet/v2.0.0", "--force"},
-		"a revision the repository has not":       {"greet/v2.0.0", strings.Repeat("a", 40)},
+	for name, c := range map[string][3]string{
+		"a tag that names another revision":              {"greet/v1.0.0", commits["fourth"], of(commits["fourth"])},
+		"a tag with a message that names another":        {"log/v1.0.0", commits["fourth"], of(commits["fourth"])},
+		"a tag with no message, of the same revision":    {"greet/v1.0.0", commits["second"], of(commits["second"])},
+		"a person's tag with a message, of the same one": {"log/v1.0.0", commits["first"], of(commits["first"])},
+		"the tag written, with another message":          {"greet/v1.1.0", commits["fourth"], of(commits["third"])},
+		"a name git does not take":                       {"a..b", commits["fourth"], ""},
+		"no name":                                        {"", commits["fourth"], ""},
+		"a branch for a revision":                        {"greet/v2.0.0", "main", ""},
+		"an option for a revision":                       {"greet/v2.0.0", "--force", ""},
+		"a revision the repository has not":              {"greet/v2.0.0", strings.Repeat("a", 40), ""},
+		"a message that holds what no tag holds":         {"greet/v2.0.0", commits["fourth"], "a\x00b"},
 	} {
-		before := run(t, dir, "for-each-ref", "refs/tags")
-		if err := system.Tag(ctx, dir, c[0], c[1]); err == nil {
+		before := run(t, dir, "for-each-ref", "--format=%(refname) %(objectname)", "refs/tags")
+		if err := system.Tag(ctx, dir, c[0], c[1], c[2]); err == nil {
 			t.Errorf("%s was written", name)
 		}
-		if after := run(t, dir, "for-each-ref", "refs/tags"); after != before {
+		if after := run(t, dir, "for-each-ref", "--format=%(refname) %(objectname)", "refs/tags"); after != before {
 			t.Errorf("%s changed the tags", name)
 		}
-	}
-	// An annotated tag that names the same commit is that tag already.
-	if err := system.Tag(ctx, dir, "log/v1.0.0", commits["first"]); err != nil {
-		t.Errorf("a tag with a message that names the revision already was refused: %v", err)
 	}
 	// Two at once: one writes, and neither fails where they agree.
 	errs := make(chan error, 8)
 	for range 8 {
-		go func() { errs <- system.Tag(ctx, dir, "greet/v3.0.0", commits["third"]) }()
+		go func() { errs <- system.Tag(ctx, dir, "greet/v3.0.0", commits["third"], of(commits["third"])) }()
 	}
 	for range 8 {
 		if err := <-errs; err != nil {
@@ -546,8 +561,142 @@ func TestATagNamesARevisionOnceAndNothingElseIsChanged(t *testing.T) {
 	}
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
-	if err := system.Tag(cancelled, dir, "greet/v4.0.0", commits["third"]); err == nil {
+	if err := system.Tag(cancelled, dir, "greet/v4.0.0", commits["third"], of(commits["third"])); err == nil {
 		t.Error("a cancelled tag was written")
+	}
+}
+
+// A tag frontseat writes is one object whoever writes it, on whatever
+// machine and at whatever time: the same commit, name and message make
+// the same tag; another message makes another.
+func TestATagIsTheSameObjectWhoeverWritesIt(t *testing.T) {
+	t.Parallel()
+	dir, commits := history(t)
+	ctx := context.Background()
+	other := t.TempDir()
+	run(t, other, "clone", "--quiet", "--no-local", dir, ".")
+	message := "frontseat release record 1\n\nthis " + commits["fourth"] + " services\nrepository " + commits["first"] + " libs\n"
+	for _, at := range []string{dir, other} {
+		if err := (git.System{}).Tag(ctx, at, "greet/v1.1.0", commits["fourth"], message); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if one, two := run(t, dir, "rev-parse", "refs/tags/greet/v1.1.0"), run(t, other, "rev-parse", "refs/tags/greet/v1.1.0"); one != two {
+		t.Errorf("two writings of one tag are %s and %s", one, two)
+	}
+	// The control: another commit of libs is another tag.
+	another, err := (git.System{}).TagObject(ctx, dir, "greet/v1.1.0", commits["fourth"], strings.Replace(message, commits["first"], commits["second"], 1))
+	if err != nil || another == run(t, dir, "rev-parse", "refs/tags/greet/v1.1.0") {
+		t.Errorf("a tag recording another commit is the same object: %s, %v", another, err)
+	}
+}
+
+// A repository's files at a commit are what git holds of them, written
+// byte for byte, a link as a link, with nothing the repository names
+// run: not the filter its attributes name, which its configuration would
+// run as it checks a file out.
+func TestARepositorysFilesAtACommitAreWrittenAsGitHoldsThem(t *testing.T) {
+	t.Parallel()
+	dir, commits := history(t)
+	ctx := context.Background()
+	write(t, dir, ".gitattributes", "*.go filter=planted\n")
+	write(t, dir, "greet/run.sh", "#!/bin/sh\n")
+	if err := os.Chmod(filepath.Join(dir, "greet/run.sh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../log/log.go", filepath.Join(dir, "greet/log.go")); err != nil {
+		t.Fatal(err)
+	}
+	run(t, dir, "add", "--all")
+	run(t, dir, "commit", "--quiet", "-m", "chore: more")
+	head := run(t, dir, "rev-parse", "HEAD")
+	planted := filepath.Join(t.TempDir(), "ran")
+	run(t, dir, "config", "filter.planted.smudge", "touch "+planted+"; cat")
+	files, err := (git.System{}).Files(ctx, dir, head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listed []string
+	for _, file := range files {
+		listed = append(listed, file.Path+" "+file.Mode+" "+file.Object)
+	}
+	if want := run(t, dir, "ls-tree", "-r", "--full-tree", "--format=%(path) %(objectmode) %(objectname)", head); strings.Join(listed, "\n") != want {
+		t.Errorf("the files at %s are\n%s\nwant\n%s", head, strings.Join(listed, "\n"), want)
+	}
+	into := extracted(t, dir, "", head)
+	holding(t, into, "greet/greet.go", "fourth\n")
+	if info, err := os.Stat(filepath.Join(into, "greet/run.sh")); err != nil || info.Mode().Perm()&0o100 == 0 {
+		t.Errorf("a program is written as no program: %v", err)
+	}
+	if target, err := os.Readlink(filepath.Join(into, "greet/log.go")); err != nil || target != "../log/log.go" {
+		t.Errorf("a link is written as %q, %v", target, err)
+	}
+	if _, err := os.Stat(planted); err == nil {
+		t.Error("the filter the repository names was run")
+	}
+	// The control: git asked plainly to check the file out runs it.
+	run(t, dir, "checkout", "--quiet", commits["first"], "--", "greet/greet.go")
+	if _, err := os.Stat(planted); err != nil {
+		t.Error("git asked plainly ran no filter, so its absence proves nothing")
+	}
+	// An earlier commit is as it was then.
+	earlier := extracted(t, dir, "", commits["second"])
+	holding(t, earlier, "greet/greet.go", "second\n")
+	if _, err := os.Stat(filepath.Join(earlier, "greet/run.sh")); err == nil {
+		t.Error("a file of a later commit is written at an earlier one")
+	}
+}
+
+// extracted is a repository's files at a revision, written into a
+// directory of the test's own.
+func extracted(t *testing.T, dir, remote, revision string) string {
+	t.Helper()
+	into := t.TempDir()
+	if err := (git.System{}).Extract(context.Background(), dir, remote, revision, into); err != nil {
+		t.Fatal(err)
+	}
+	return into
+}
+
+// holding holds a file written to what it is wanted to hold.
+func holding(t *testing.T, into, file, want string) {
+	t.Helper()
+	if held, err := os.ReadFile(filepath.Join(into, file)); err != nil || string(held) != want {
+		t.Errorf("%s is %q, %v; want %q", file, held, err, want)
+	}
+}
+
+// A commit a repository does not hold is fetched alone from where it was
+// brought from, and what a partial clone lacks of it with it; one the
+// remote has none of is said to be none, and a remote that cannot be
+// reached is a failure, not none.
+func TestACommitARepositoryLacksIsFetchedAloneFromItsRemote(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	remote, commits := history(t)
+	run(t, remote, "config", "uploadpack.allowFilter", "true")
+	run(t, remote, "config", "uploadpack.allowAnySHA1InWant", "true")
+	clone := t.TempDir()
+	run(t, clone, "clone", "--quiet", "--filter=blob:none", "--single-branch", "--branch", "main", "--no-tags", "file://"+remote, ".")
+	system := git.System{}
+	if held, err := system.Holds(ctx, clone, commits["fourth"]); err != nil || held {
+		t.Fatalf("a commit of another branch is held: %v, %v", held, err)
+	}
+	if err := system.Fetch(ctx, clone, "file://"+remote, commits["fourth"]); err != nil {
+		t.Fatal(err)
+	}
+	if held, err := system.Holds(ctx, clone, commits["fourth"]); err != nil || !held {
+		t.Fatalf("the commit fetched is not held: %v, %v", held, err)
+	}
+	if branches := run(t, clone, "for-each-ref", "--format=%(refname)"); strings.Contains(branches, "release") || strings.Contains(branches, "refs/tags") {
+		t.Errorf("a fetch of a commit brought more: %s", branches)
+	}
+	holding(t, extracted(t, clone, "file://"+remote, commits["fourth"]), "greet/greet.go", "fourth\n")
+	if err := system.Fetch(ctx, clone, "file://"+remote, strings.Repeat("b", 40)); !errors.Is(err, vcs.ErrNoRevision) {
+		t.Errorf("a commit the remote has none of is %v", err)
+	}
+	if err := system.Fetch(ctx, clone, "file://"+filepath.Join(t.TempDir(), "gone"), commits["aside"]); err == nil || errors.Is(err, vcs.ErrNoRevision) {
+		t.Errorf("a remote that is not there is %v", err)
 	}
 }
 
@@ -705,7 +854,7 @@ func TestAskingARepositoryRunsNothingItNames(t *testing.T) {
 	if changes, err := system.Changes(ctx, dir, commits["fourth"], []string{"."}); err != nil || len(changes) != 1 {
 		t.Fatalf("the signed commit is not the one change since the fourth: %+v, %v", changes, err)
 	}
-	if err := system.Tag(ctx, dir, "greet/v2.0.0", commits["fourth"]); err != nil {
+	if err := system.Tag(ctx, dir, "greet/v2.0.0", commits["fourth"], ""); err != nil {
 		t.Fatal(err)
 	}
 	if ran := said(t, ran); len(ran) != 0 {
@@ -1413,7 +1562,7 @@ func TestATagIsPushedAloneAndNeverOverAnother(t *testing.T) {
 	run(t, clone, "add", "--all")
 	run(t, clone, "commit", "--quiet", "-m", "feat: later")
 	for _, tag := range []string{"greet/v2.0.0", "log/v2.0.0"} {
-		if err := system.Tag(ctx, clone, tag, head); err != nil {
+		if err := system.Tag(ctx, clone, tag, head, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1430,7 +1579,7 @@ func TestATagIsPushedAloneAndNeverOverAnother(t *testing.T) {
 	}
 	// The tag alone: every name the remote had is as it was, and it has
 	// one more.
-	want := append(slices.Clone(before), "refs/tags/greet/v2.0.0="+head)
+	want := append(slices.Clone(before), "refs/tags/greet/v2.0.0="+run(t, clone, "rev-parse", "refs/tags/greet/v2.0.0"))
 	slices.Sort(want)
 	if after := names(); !slices.Equal(after, want) {
 		t.Errorf("more than the tag was pushed: the remote had %v and has %v", before, after)
@@ -1447,7 +1596,7 @@ func TestATagIsPushedAloneAndNeverOverAnother(t *testing.T) {
 	// A tag of a commit made here, which no branch of the remote has, is
 	// not pushed: it would leave there what was pushed nowhere.
 	later := run(t, clone, "rev-parse", "HEAD")
-	if err := system.Tag(ctx, clone, "greet/v2.1.0", later); err != nil {
+	if err := system.Tag(ctx, clone, "greet/v2.1.0", later, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := system.PushTag(ctx, clone, remote, "greet/v2.1.0"); err == nil || !strings.Contains(err.Error(), "is on no branch of the remote") || taggedAt(remote, "greet/v2.1.0") != "" {
@@ -1460,7 +1609,7 @@ func TestATagIsPushedAloneAndNeverOverAnother(t *testing.T) {
 	addressed := filepath.Join(t.TempDir(), "addressed")
 	run(t, filepath.Dir(addressed), "clone", "--quiet", "file://"+remote, addressed)
 	run(t, addressed, "config", "remote.file://"+remote+".pushurl", sink)
-	if err := system.Tag(ctx, addressed, "greet/v2.2.0", head); err != nil {
+	if err := system.Tag(ctx, addressed, "greet/v2.2.0", head, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := system.PushTag(ctx, addressed, "file://"+remote, "greet/v2.2.0"); err != nil || taggedAt(remote, "greet/v2.2.0") != head || taggedAt(sink, "greet/v2.2.0") != "" {
@@ -1641,11 +1790,11 @@ func TestAGitThatCannotSayWhichBranchHasACommitIsNotACommitOnNoBranch(t *testing
 	// A commit the remote's branches have, and one made here, which the
 	// branch git cannot read might hold: neither is said to be on no
 	// branch, whichever way a git passes over what it cannot read.
-	if err := system.Tag(ctx, clone, "greet/v3.0.0", run(t, clone, "rev-parse", "HEAD")); err != nil {
+	if err := system.Tag(ctx, clone, "greet/v3.0.0", run(t, clone, "rev-parse", "HEAD"), ""); err != nil {
 		t.Fatal(err)
 	}
 	run(t, clone, "commit", "--quiet", "--allow-empty", "--message", "made here")
-	if err := system.Tag(ctx, clone, "greet/v3.1.0", run(t, clone, "rev-parse", "HEAD")); err != nil {
+	if err := system.Tag(ctx, clone, "greet/v3.1.0", run(t, clone, "rev-parse", "HEAD"), ""); err != nil {
 		t.Fatal(err)
 	}
 	// A branch of the remote, the first git reads, that names an object

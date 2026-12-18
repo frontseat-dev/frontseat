@@ -11,6 +11,7 @@ import (
 	"github.com/frontseat-dev/frontseat/build/engine/exec/tools/toolstest"
 	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
 	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
+	"github.com/frontseat-dev/frontseat/testsupport/commits"
 )
 
 // keptGrid is a grid that keeps what it ran, by the action as it was
@@ -73,13 +74,14 @@ func (k keptGrid) sent(label string) []bool {
 // release. The control is a second build for production, which no
 // worker runs anything for, the daemon remembering what the first was
 // answered; and the release's action that neither carries its version
-// nor packages it, which is answered from what was kept, as are those of
-// another component, which the release does not move, that would be
-// fresh were it moved.
+// nor packages it, which is answered from what was kept, as is the
+// package of another component, which the release holds at its release
+// and so does not move, that would be fresh were it moved; what of it
+// carries its version is run again, told that release, and not fresh.
 func TestAReleaseRunsItsVersionedAndPackagingActionsWhateverWasKept(t *testing.T) {
 	t.Parallel()
 	grid := keptGrid{mu: &sync.Mutex{}, kept: map[string]bool{}, ran: map[string][]bool{}}
-	c, _ := releasingClients(t, grid, "release/1.0", func(remote string) {
+	c, clone := releasingClients(t, grid, "release/1.0", func(remote string) {
 		// greet's bundle reads what log packages and the version it
 		// carries, so that a release of greet alone builds log's actions
 		// too, a unit it does not move.
@@ -110,7 +112,13 @@ func TestAReleaseRunsItsVersionedAndPackagingActionsWhateverWasKept(t *testing.T
 		}
 	}
 
-	releasedAlone(t, c, "greet")
+	// log is released where the release is planned: what greet is
+	// built with is that release.
+	commits.Git(t, clone, "tag", "log/v1.0.0")
+	s := &releaseService{graph: c.daemon.releases.graph, releases: c.daemon.releases}
+	if release := releaseEnded(t, s, releaseBegun(t, s, "greet").GetId()); release.GetState() != buildv1.Release_STATE_SUCCEEDED || tagsOf(t, clone) != "greet/v1.0.0 log/v1.0.0" {
+		t.Fatalf("the release ended %v (%s), the clone's tags %q", release.GetState(), release.GetFailure(), tagsOf(t, clone))
+	}
 	for _, label := range []string{pack, says} {
 		if got := grid.sent(label); !slices.Equal(got, []bool{false, true}) {
 			t.Errorf("the release sent %s %v (fresh, each time), want it run again, fresh, though the same action was kept", label, got)
@@ -119,9 +127,10 @@ func TestAReleaseRunsItsVersionedAndPackagingActionsWhateverWasKept(t *testing.T
 	if got := grid.sent(notes); !slices.Equal(got, []bool{false}) {
 		t.Errorf("the control: the release had %s, which neither carries its version nor packages it, run again (%v), want it answered from what was kept", notes, got)
 	}
-	for _, label := range []string{logPack, logSays} {
-		if got := grid.sent(label); !slices.Equal(got, []bool{false}) {
-			t.Errorf("the control: the release of greet had %s, of log, which it does not move, run again (%v), want it answered from what was kept: only a unit the release moves is built fresh", label, got)
-		}
+	if got := grid.sent(logPack); !slices.Equal(got, []bool{false}) {
+		t.Errorf("the control: the release of greet had %s, of log, which it does not move, run again (%v), want it answered from what was kept: only a unit the release moves is built fresh", logPack, got)
+	}
+	if got := grid.sent(logSays); !slices.Equal(got, []bool{false, false}) {
+		t.Errorf("the release of greet had %s, of log, which it holds at its release, sent %v, want it run again, told that release, and not fresh", logSays, got)
 	}
 }

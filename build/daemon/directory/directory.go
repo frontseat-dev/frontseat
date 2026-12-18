@@ -237,13 +237,65 @@ func (d *Directory) Ignored(ctx context.Context, repository string) (paths []str
 	return paths, directory, err
 }
 
-// Tag names a revision of one of the directory's repositories by a tag.
-func (d *Directory) Tag(ctx context.Context, repository, name, revision string) error {
+// Tag names a revision of one of the directory's repositories by a tag
+// with a message.
+func (d *Directory) Tag(ctx context.Context, repository, name, revision, message string) error {
 	directory, _, err := d.repository(repository)
 	if err != nil {
 		return err
 	}
-	return d.system.Tag(ctx, directory, name, revision)
+	return d.system.Tag(ctx, directory, name, revision, message)
+}
+
+// TagObject is what Tag would write, written nowhere.
+func (d *Directory) TagObject(ctx context.Context, repository, name, revision, message string) (string, error) {
+	directory, _, err := d.repository(repository)
+	if err != nil {
+		return "", err
+	}
+	return d.system.TagObject(ctx, directory, name, revision, message)
+}
+
+// Holding says whether the directory holds a repository by a name: the
+// one of no name, where it is one repository alone.
+func (d *Directory) Holding(repository string) bool {
+	_, _, err := d.repository(repository)
+	return err == nil
+}
+
+// Files returns the files of one of the directory's repositories at a
+// revision.
+func (d *Directory) Files(ctx context.Context, repository, revision string) ([]vcs.File, error) {
+	directory, _, err := d.repository(repository)
+	if err != nil {
+		return nil, err
+	}
+	return d.system.Files(ctx, directory, revision)
+}
+
+// Bring has one of the directory's repositories hold a revision, fetched
+// alone from where it was brought from where it holds none, and writes
+// its files at that revision into a directory that is there and empty.
+// A revision its remote says it has none of is vcs.ErrNoRevision.
+func (d *Directory) Bring(ctx context.Context, repository, revision, into string) error {
+	directory, _, err := d.repository(repository)
+	if err != nil {
+		return err
+	}
+	held, err := d.system.Holds(ctx, directory, revision)
+	if err != nil {
+		return err
+	}
+	remote, err := d.Remote(ctx, repository)
+	if err != nil {
+		return err
+	}
+	if !held {
+		if err := d.system.Fetch(ctx, directory, remote, revision); err != nil {
+			return err
+		}
+	}
+	return d.system.Extract(ctx, directory, remote, revision, into)
 }
 
 // PushTag sends a tag of one of the directory's repositories to where

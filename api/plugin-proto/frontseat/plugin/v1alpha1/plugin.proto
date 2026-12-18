@@ -793,7 +793,10 @@ message Action {
   //     "component:lab/greet".
   //
   // Only the build a release makes for production fills in what was
-  // planned for the unit the action's project is released with. Every
+  // planned for the unit the action's project is released with; where
+  // the release holds that unit, as what it moves needs it as it was
+  // released, its last release: that release's version with the entity's
+  // flavour then, its tag, the commit it tagged and the unit. Every
   // other build fills in the same values each time, "0.0.0-dev" for the
   // version and nothing for the rest, so that the action is the same
   // action from one commit to the next and is built once. No time, user
