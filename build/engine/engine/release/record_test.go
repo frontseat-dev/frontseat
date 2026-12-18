@@ -46,6 +46,11 @@ func TestARecordIsWrittenExactlyAndReadOnlyAsWritten(t *testing.T) {
 		"larger than a record is":         "frontseat release record 1\n\nthis " + this + " " + strings.Repeat("x", 64<<10) + "\n",
 		"a repository line first":         "frontseat release record 1\n\nrepository " + this + " services\n",
 		"a this line among others":        written + "this " + this + " again\n",
+		"a name that climbs":              "frontseat release record 1\n\nthis " + this + " ../../../.config/git\n",
+		"a name that is a path":           "frontseat release record 1\n\nthis " + this + " /etc\n",
+		"a name that is here":             "frontseat release record 1\n\nthis " + this + " .\n",
+		"a name that is above":            "frontseat release record 1\n\nthis " + this + " ..\n",
+		"another repository that climbs":  "frontseat release record 1\n\nthis " + this + " services\nrepository " + libs + " ../libs\n",
 	} {
 		if read, ok := release.ReadRecord(message, this); ok {
 			t.Errorf("%s is read as a record: %s", name, fmt.Sprint(read))

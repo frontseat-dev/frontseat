@@ -1305,7 +1305,9 @@ the change that fixes it.
   action of its own and of everything it requires, as declared, and
   every file each is given, by git's identity of it) in the workspace
   its last release recorded is not its closure now. It moves at the
-  bump its commits give, else at its scheme's least, and says why
+  bump its commits give, else at its scheme's least (its own commits
+  alone, where it is as released, move a unit the request did not name
+  no more than a held one), and says why
   (`KIND_NEEDED`, `needed_by`; `KIND_NOT_AS_RELEASED`, `requirement`).
   Otherwise it holds, and what the release builds of it is told its last
   release (its version with the flavour it had then, its tag, the commit
@@ -1344,6 +1346,10 @@ the change that fixes it.
   `TestAReleaseMadeAgainIsThePlanItWasWhateverOfItIsTagged`,
   `TestANeededUnitStandingAtItsReleaseHoldsAndAReleaseMadeAgainKeepsItsEtag`,
   `TestAJudgeThatFailsFailsThePlanAndReleasesNothing`,
+  `TestANeededUnitWhoseCommitsChangedNothingItIsBuiltFromHolds`,
+  `TestARequirementIsNamedByItsUnit`,
+  `TestAUnitReleasedWhereItIsPlannedThatRequiresAUnitThatMovesRefusesThePlan`,
+  the daemon's `TestASharedActionIsRequiredOfNoOne`,
   `TestARecordIsWrittenExactlyAndReadOnlyAsWritten`, the daemon's
   `TestWhatAReleaseIsBuiltFromIsWhatItShipsNeedsAndNotWhatOnlyItsTestsDo`,
   and git's
@@ -1354,12 +1360,17 @@ the change that fixes it.
   reads it there (the Go plugin's `go.list-dependencies` is given
   `*_test.go`, so a test of a needed Go unit moves it); a committed file
   `.frontseatignore` names is counted where a pattern selects it; a
-  needed unit tagged at the commit planned by a release of other commits
-  is taken as that release, whatever moved elsewhere since; a needed
+  needed unit tagged at the commit planned cannot move there, so one that
+  requires a unit that moves, or that its tag's record shows not as
+  released, refuses the plan by name, and one whose tag there records
+  nothing is taken as that release; a needed
   unit whose repository stands on no branch refuses the plan, even where
   it is as released; a repository is brought whole at its recorded
   commit though the workspace holds part of it; a recorded workspace is
-  told the entities the workspace knows now; a held Maven unit is built
+  told the entities the workspace knows now, so a member missing from
+  it is said to differ rather than to be missing; a recorded
+  repository's files are held in memory as they are brought; a held
+  Maven unit is built
   from source and not read from a repository; no spec runs a recorded
   workspace across repositories, a record naming a repository the
   workspace lacks, a fetch of a recorded commit, nor `gh release create
