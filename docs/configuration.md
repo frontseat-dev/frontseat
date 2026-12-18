@@ -282,8 +282,8 @@ the name written is the name printed.
 | `build` | An ordinary step of a build: it makes what other actions read, and fails the build where it fails. |
 | `check` | It checks the source, and may have a `fix`. |
 | `program` | A program that keeps running, started by `frontseat run`, and no step of a build. |
-| `package` | It makes what the entity ships: each file it leaves is an artifact of a release. It says its `outputs`. |
-| `publish` | It publishes what a release shipped, where the daemon runs. It says no `inputs` and no `outputs`. |
+| `package` | It makes what the entity ships: each file it leaves, and each file within a directory it leaves (an output that ends `/`), is an artifact of a release, the entity's own. It says its `outputs`. |
+| `publish` | It publishes what a release shipped, where the daemon runs, in the directory of its entity's artifacts, each at its name there; the others' are at `../../<namespace>/<name>/`. It says no `inputs` and no `outputs`. |
 
 ```yaml
 # handbook/catalog-info.yaml

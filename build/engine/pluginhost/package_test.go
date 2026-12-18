@@ -7,8 +7,9 @@ import (
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 )
 
-// A package leaves files it is sure to leave; the control is one that
-// does, and an action that is no package, which is held to none of it.
+// A package leaves files or directories it is sure to leave; the
+// control is one that does, and an action that is no package, which is
+// held to none of it.
 // That a package is no test, check or fetch as well is said by the
 // contract itself: an action is of one kind.
 func TestAPackageLeavesFilesItIsSureToLeave(t *testing.T) {
@@ -23,15 +24,15 @@ func TestAPackageLeavesFilesItIsSureToLeave(t *testing.T) {
 		says   string
 	}{
 		"nothing left":          {packaged(func(a *pluginv1.Action) { a.Outputs = nil }), "the action p is a package and leaves nothing: what it leaves is what ships"},
-		"a directory":           {packaged(func(a *pluginv1.Action) { a.Outputs = []*pluginv1.Output{{Path: "dist/"}} }), `the action p is a package and leaves the directory "dist/": an artifact is a file`},
 		"what it may not leave": {packaged(func(a *pluginv1.Action) { a.Outputs[0].Optional = true }), `the action p is a package and may not leave "_package/greet-linux-amd64"`},
 	} {
 		refusedAs(t, name, CheckPackage("the action p", c.action), c.says)
 	}
 	for name, action := range map[string]*pluginv1.Action{
-		"a package":  packaged(func(*pluginv1.Action) {}),
-		"two files":  packaged(func(a *pluginv1.Action) { a.Outputs = append(a.Outputs, &pluginv1.Output{Path: "~/out/greet.tgz"}) }),
-		"no package": {Name: "compile", Outputs: []*pluginv1.Output{{Path: "dist/", Optional: true}}, Kind: &pluginv1.Action_Test{Test: &pluginv1.Test{}}},
+		"a package":   packaged(func(*pluginv1.Action) {}),
+		"two files":   packaged(func(a *pluginv1.Action) { a.Outputs = append(a.Outputs, &pluginv1.Output{Path: "~/out/greet.tgz"}) }),
+		"a directory": packaged(func(a *pluginv1.Action) { a.Outputs = []*pluginv1.Output{{Path: "dist/"}} }),
+		"no package":  {Name: "compile", Outputs: []*pluginv1.Output{{Path: "dist/", Optional: true}}, Kind: &pluginv1.Action_Test{Test: &pluginv1.Test{}}},
 	} {
 		if err := CheckPackage("the action p", action); err != nil {
 			t.Errorf("%s: refused, %v", name, err)

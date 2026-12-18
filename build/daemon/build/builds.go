@@ -725,14 +725,23 @@ func (r *build) owned(entities []record.Located) {
 }
 
 // artifact is what a package left, where it sits in the workspace, and
-// the entity that owns the action that left it; the entity is empty
-// where none owns it. A package leaves files: a directory is none, and
-// is kept to be said.
+// the entity that owns the action that left it; owner is empty where
+// none owns it. A file is an artifact by its own name; a directory is
+// one until the release lists its files (shipping), each an artifact
+// by its path from it.
 type artifact struct {
 	owner, at string
 	directory bool
 	held      exec.Held
 	file      *buildv1.ReleaseArtifact
+}
+
+// within is the artifact a file of a directory a package left is, by its
+// path from it.
+func (a artifact) within(name string, held exec.Held) artifact {
+	return artifact{owner: a.owner, at: path.Join(a.at, name), held: held, file: &buildv1.ReleaseArtifact{
+		Name: name, Digest: &buildv1.Digest{Hash: held.Digest.Hash, SizeBytes: held.Digest.Size}, Label: a.file.GetLabel(), Entity: a.file.GetEntity(),
+	}}
 }
 
 // publishing is what a release's build leaves for the release to
@@ -744,18 +753,20 @@ type publishing struct {
 	entities []record.Located
 }
 
-// packaged notes what a package left: each file, by its own name, with
-// what the grid holds of it.
+// packaged notes what a package left: each file, by its own name, and
+// each directory, with what the grid holds of it, of the entity that
+// owns the action.
 func (r *build) packaged(action plan.Action, left map[string]exec.Held) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	owner := ""
+	var of *typev1.EntityRef
 	if owned, is := r.owners.Of(action.Label.Path); is {
-		owner = owned.Ref.String()
+		owner, of = owned.Ref.String(), entity.Proto(owned.Ref)
 	}
 	for at, held := range left {
 		r.artifacts = append(r.artifacts, artifact{owner: owner, at: at, directory: held.Directory, held: held, file: &buildv1.ReleaseArtifact{
-			Name: path.Base(at), Digest: &buildv1.Digest{Hash: held.Digest.Hash, SizeBytes: held.Digest.Size}, Label: action.Label.String(),
+			Name: path.Base(at), Digest: &buildv1.Digest{Hash: held.Digest.Hash, SizeBytes: held.Digest.Size}, Label: action.Label.String(), Entity: of,
 		}})
 	}
 }

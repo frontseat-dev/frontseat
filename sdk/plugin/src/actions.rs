@@ -180,9 +180,10 @@ impl Action {
     }
 
     /// The same action, as one that makes what its project ships: each
-    /// file it leaves is an artifact of the release that builds it, by
-    /// the name the tool gave it. It leaves at least one, each sure to
-    /// be left. Declare it for the production profile alone where it
+    /// file it leaves is an artifact of the release that builds it, of
+    /// the Component that owns its project, by the name the tool gave
+    /// it, and each file within a directory it leaves by its path from
+    /// that directory. It leaves at least one, each sure to be left. Declare it for the production profile alone where it
     /// costs what a development build should not pay.
     #[must_use]
     pub fn package(mut self) -> Self {

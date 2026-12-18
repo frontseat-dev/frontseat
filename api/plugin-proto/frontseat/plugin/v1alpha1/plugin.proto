@@ -1112,15 +1112,19 @@ message Program {}
 // Package is the kind of an action that makes what its project ships: a
 // program for a platform, a package, a module, an archive, as its tool
 // makes it. Each file it leaves is an artifact of the release that
-// builds it, known by its own name, as the tool wrote it, with what the
-// grid holds of it: its sha256 and its size.
+// builds it, of the Component that owns its project, with what the grid
+// holds of it: its sha256 and its size. A file it leaves is known by its
+// own name, as the tool wrote it; each file within a directory it leaves
+// by its path from that directory, as a repository's layout. No two
+// artifacts of one Component share a name; two Components may.
 //
 // What a release builds is what a production build builds, so a package
 // that costs what a development build should not pay, as a program made
 // for every platform does, is declared for the production profile alone,
 // and is tried without a release by a production build pointed at it.
 //
-// It leaves at least one thing, each a file it is sure to leave. Plugins
+// It leaves at least one thing, each a file or a directory it is sure to
+// leave; a directory holds at least one file, and no link. Plugins
 // name it "package", or "package", a slash and what it is of, as
 // "package/linux-amd64", where nothing of their tool's has a name for it
 // already.
@@ -1141,13 +1145,22 @@ message Package {}
 // where no entity owns its project, as at a repository's root, each unit
 // of its repository that moves, one at a time. It is given that unit's
 // artifacts, each file a package of the unit left, brought from the grid
-// into one directory, with a file of their sha256s beside them where
-// there are any, checksums.txt. It is ended after thirty minutes. Its
+// into one directory, each at <namespace>/<name>/<its name> of the
+// Component it belongs to, with a file of their sha256s beside those
+// directories where there are any, checksums.txt, which names each by
+// that path, or by its base name where its command names
+// {frontseat.artifacts}, so that it checks the files where they are held
+// by their base names, as a forge's release holds them. It is ended
+// after thirty minutes. Its
 // command names what it is given as a versioned action names the
 // version, and is filled the same way, with those and with:
 //
 //   - {frontseat.artifacts}, as an argument by itself: each of those
-//     files, an argument each, in the order of their names;
+//     files and checksums.txt, an argument each, in the order of their
+//     paths. A release whose publish names it, and whose unit has two
+//     of them of one base name, is refused before anything is tagged,
+//     naming both: a forge's release, as GitHub's, holds its files by
+//     their base names;
 //   - {frontseat.notes}: a file that holds the unit's release notes;
 //   - {frontseat.remote}: where the unit's repository was brought
 //     from, as its version control system names it;
@@ -1159,9 +1172,11 @@ message Package {}
 //     tool reads its settings, as Maven its settings.xml. It is named
 //     where the action is given files, and only then.
 //
-// It runs in the directory of its artifacts. What it is given is removed
-// once it has run, its own files too, and what is said of it never
-// holds what one of them holds.
+// It runs in the directory of the artifacts of the Component that owns
+// its project, so that ./<name> is one of its own; where no entity owns
+// its project, in the directory that holds them all. What it is given
+// is removed once it has run, its own files too, and what is said of it
+// never holds what one of them holds.
 //
 // It passes or fails by its exit code, and the release says which, with
 // what it printed; one that fails does not stop another. It reads

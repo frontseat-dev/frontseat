@@ -95,7 +95,8 @@ backend is built in either; they run only where something asks for
 them. A build whose daemon's settings
 name no workers of a platform (`platforms`, `docs/build-settings.md`) is
 refused `PLATFORM_NOT_SERVED`. Two backends of one
-repository leave artifacts of one name, which a release refuses.
+repository leave artifacts of one name, each its own Component's, which
+a release keeps apart.
 
 ### An image of a backend
 

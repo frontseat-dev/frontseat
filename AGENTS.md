@@ -1094,8 +1094,13 @@ the change that fixes it.
   `build/engine/exec/here`) and never on the grid, with the tools the
   repository pins, for each unit it tagged then: the unit that owns the
   action, or, where no entity owns it, each unit of its repository. It
-  is given the unit's artifacts, brought from the grid, with
-  `checksums.txt` beside them, and is told the release where its command
+  is given the unit's artifacts, brought from the grid, each at
+  `<namespace>/<name>/<its name>` of its Component, with
+  `checksums.txt` over those paths beside them (over their base names
+  where it names `{frontseat.artifacts}`, so that it checks the files as
+  a forge's release holds them), runs in the directory
+  of its own Component's (of them all where no entity owns it), and is
+  told the release where its command
   names it (`{frontseat.artifacts}`, `{frontseat.notes}`,
   `{frontseat.remote}`, `{frontseat.prerelease}`, and the version's).
   Its environment holds, of where the daemon runs, the variables it
@@ -1104,10 +1109,15 @@ the change that fixes it.
   its token, in a job. It is ended, with whatever it started, after
   thirty minutes. What is said of it is the end of what it printed,
   with each of those values left out. An artifact it could not be given,
-  by its name, fails the release before anything is tagged. One that
+  by its name, fails the release before anything is tagged, and so do
+  two files of one base name where it names `{frontseat.artifacts}`,
+  which a forge's release holds by their base names. One that
   fails fails the release, on the unit; the tags stay pushed. Held by:
   `TestAReleasePublishesWhatItShippedWhereTheDaemonIs`,
   `TestAPublishThatFailsFailsTheReleaseAndItsTagsStay`,
+  `TestTwoFilesOfOneBaseNameAreRefusedWhereAPublishIsGivenThemAll`,
+  `TestAPublishIsGivenEachFileOfADirectoryAPackageLeftAtItsPath`,
+  `TestAPublishGivenItsArtifactsAsArgumentsIsGivenTheirSumsByTheirBaseNames`,
   `TestAPublishNoEntityOwnsPublishesEachUnitOfItsRepository`,
   `TestAnArtifactAPublishCannotBeGivenFailsTheReleaseBeforeItTags`,
   `TestAnArtifactIsNamedAsAPublishCanBeGivenIt`,
@@ -1193,9 +1203,10 @@ the change that fixes it.
 - A release ships what its packages leave. An action says it makes
   what its project ships (the contract's action kind `Package`; `package:
   true` on a Component's own action), and each file it leaves is an
-  artifact of the release that builds it, by the name its tool gave it,
-  with the digest the grid holds it by
-  (`ReleasedUnit.artifacts`). How a tool packages is its plugin's to
+  artifact of the release that builds it, of the Component that owns
+  its project, by the name its tool gave it, and each file within a
+  directory it leaves by its path from that directory, with the digest
+  the grid holds it by (`ReleasedUnit.artifacts`). How a tool packages is its plugin's to
   know: the Go plugin makes each of a module's programs for each
   platform, `<program>-<os>-<arch>`, and a crate that is a wasm module
   ships that module. What an entity ships for is said once, by the
@@ -1205,12 +1216,14 @@ the change that fixes it.
   production build builds, so a package that costs what a development
   build should not pay is declared for production alone; the packages
   a plugin names `package` or `package/…` are tried together by
-  `frontseat build --profile production --only package`. Two artifacts of one name in a release, and a
-  package that left a directory, fail it before it tags. Held by:
+  `frontseat build --profile production --only package`. Two artifacts
+  of one name of one Component, and a directory that holds a link or no
+  file, fail a release before it tags; two Components' of one name are
+  kept apart. Held by:
   `TestAReleaseListsWhatItsPackagesLeft`,
   `TestAReleaseBuildsAProgramForEachPlatformItsEntityShipsFor`,
-  `TestTwoArtifactsOfOneNameFailTheReleaseBeforeItTags`,
-  `TestAPackageThatLeavesWhatCannotBeShippedFailsTheRelease`,
+  `TestTwoArtifactsOfOneNameFailTheReleaseBeforeItTagsOnlyWhereOneEntityLeftBoth`,
+  `TestAPackageThatLeavesADirectoryShipsEachFileWithinIt`,
   `TestPlatformsAndPluginOptionsFollowMembershipWhereverTheComponentIs` and the
   Go plugin's
   `served_plugin_packages_each_program_for_each_platform_it_ships_for`.

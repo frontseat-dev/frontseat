@@ -2,6 +2,8 @@ package build
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,10 +26,11 @@ func (bringing) Materialize(_ context.Context, held exec.Held, into string) erro
 }
 
 // publisher is a tool that publishes: it writes down, in a file named for
-// the tag it is told, how it was run, what it was given of where the
-// daemon runs, and the files it finds beside it; and fails where it is
-// told to, printing its token.
-const publisher = `out="$1/$(echo "$2" | tr / _)"; tag="$2"; notes="$4"; shift 2; { echo "$tag"; for each in "$@"; do echo "${each##*/}"; done; echo "token=${RELEASE_TOKEN-unset} other=${OTHER_TOKEN-unset} home=${HOME##*/}"; echo "notes=$(cat "$notes")"; ls; cat checksums.txt; } > "$out"; if [ -n "$FAILS" ]; then echo "refused $RELEASE_TOKEN"; exit 3; fi`
+// the tag it is told, how it was run (each file it is given by its path
+// from the directory of what it is given), what it was given of where
+// the daemon runs, where it runs, the files it finds there and the sums
+// it is given; and fails where it is told to, printing its token.
+const publisher = `out="$1/$(echo "$2" | tr / _)"; tag="$2"; notes="$4"; shift 2; { echo "$tag"; for each in "$@"; do case "$each" in */given/*) echo "${each#*/given/}";; *) echo "${each##*/}";; esac; done; echo "token=${RELEASE_TOKEN-unset} other=${OTHER_TOKEN-unset} home=${HOME##*/}"; echo "notes=$(cat "$notes")"; echo "in=${PWD#*/given}"; ls; for each in "$@"; do case "$each" in */checksums.txt) cat "$each";; esac; done; } > "$out"; if [ -n "$FAILS" ]; then echo "refused $RELEASE_TOKEN"; exit 3; fi`
 
 // publishingSource writes, into a remote of releasingRemote, greet
 // with what it ships and an action that publishes it, into a directory.
@@ -73,11 +76,12 @@ func readAt(t *testing.T, into, name string) string {
 
 // A release publishes what it shipped: once its tags are pushed, the
 // action of its unit that publishes is run where the daemon is, told
-// the release, given the unit's artifacts with their sums beside them,
-// and given what it names of where the daemon runs that the daemon was
-// told it may be: one it names that the daemon was not told is not
-// given, nor anything else of the daemon's. No build runs it, and
-// pointed at, it is refused by name.
+// the release, given the unit's artifacts, each beneath the namespace
+// and the name of its Component, with their sums beside them, run in the
+// directory of its own Component's, and given what it names of where the
+// daemon runs that the daemon was told it may be: one it names that the
+// daemon was not told is not given, nor anything else of the daemon's.
+// No build runs it, and pointed at, it is refused by name.
 func TestAReleasePublishesWhatItShippedWhereTheDaemonIs(t *testing.T) {
 	into := t.TempDir()
 	t.Setenv("RELEASE_TOKEN", "a-token-of-this-tests")
@@ -104,8 +108,9 @@ func TestAReleasePublishesWhatItShippedWhereTheDaemonIs(t *testing.T) {
 	}
 	got := strings.Split(strings.TrimSpace(readAt(t, into, "greet_v1.0.0")), "\n")
 	want := []string{
-		// How it was run: the release, then each artifact, by its name.
-		"greet/v1.0.0", "1.0.0", "notes.md", remoteOf(t, clone)[strings.LastIndex(remoteOf(t, clone), "/")+1:], "prerelease=false", "checksums.txt", "greet-linux-amd64", "greet.tgz",
+		// How it was run: the release, then the sums and each artifact,
+		// by its path.
+		"greet/v1.0.0", "1.0.0", "notes.md", remoteOf(t, clone)[strings.LastIndex(remoteOf(t, clone), "/")+1:], "prerelease=false", "checksums.txt", "default/greet/greet-linux-amd64", "default/greet/greet.tgz",
 		// What it was given of where the daemon runs.
 		"token=a-token-of-this-tests other=unset home=home",
 	}
@@ -113,12 +118,14 @@ func TestAReleasePublishesWhatItShippedWhereTheDaemonIs(t *testing.T) {
 		t.Fatalf("it was run as\n%s\nwant it to begin\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 	rest := strings.Join(got[len(want):], "\n")
-	// The notes, the files beside it and nothing else, and their sums.
-	if !strings.HasPrefix(rest, "notes=") || !strings.Contains(rest, "\nchecksums.txt\ngreet-linux-amd64\ngreet.tgz\n") || strings.Count(rest, "  greet") != 2 || strings.Contains(rest, "log") {
-		t.Errorf("it found beside it, and in the sums:\n%s", rest)
+	// The notes, where it ran, its Component's files there and nothing
+	// else, and their sums, by their base names, as it is given them as
+	// arguments.
+	if !strings.HasPrefix(rest, "notes=") || !strings.Contains(rest, "\nin=/default/greet\ngreet-linux-amd64\ngreet.tgz\n") || strings.Count(rest, "  greet") != 2 || strings.Contains(rest, "log") {
+		t.Errorf("it found where it ran, and in the sums:\n%s", rest)
 	}
 	for _, artifact := range release.GetUnits()[0].GetArtifacts() {
-		if !strings.Contains(rest, artifact.GetDigest().GetHash()+"  "+artifact.GetName()) {
+		if !strings.Contains(rest+"\n", artifact.GetDigest().GetHash()+"  "+artifact.GetName()+"\n") {
 			t.Errorf("the sums do not hold %s as the release lists it:\n%s", artifact.GetName(), rest)
 		}
 	}
@@ -159,7 +166,8 @@ func TestAPublishThatFailsFailsTheReleaseAndItsTagsStay(t *testing.T) {
 
 // What publishes and is owned by no entity, as at a repository's root,
 // publishes each unit of its repository that moves, one at a time, each
-// with its own artifacts and under its own tag.
+// with its own artifacts and under its own tag, run in the directory
+// that holds them all.
 func TestAPublishNoEntityOwnsPublishesEachUnitOfItsRepository(t *testing.T) {
 	t.Parallel()
 	into := t.TempDir()
@@ -172,7 +180,7 @@ func TestAPublishNoEntityOwnsPublishesEachUnitOfItsRepository(t *testing.T) {
 	for _, name := range []string{"greet", "log"} {
 		other := map[string]string{"greet": "log", "log": "greet"}[name]
 		got := readAt(t, into, name+"_v1.0.0")
-		if !strings.HasPrefix(got, name+"/v1.0.0\n") || !strings.Contains(got, name+".tgz") || strings.Contains(got, other+".tgz") {
+		if !strings.HasPrefix(got, name+"/v1.0.0\n") || !strings.Contains(got, "\ndefault/"+name+"/"+name+".tgz\n") || !strings.Contains(got, "\nin=\nchecksums.txt\ndefault\n") || strings.Contains(got, other+".tgz") {
 			t.Errorf("%s was published as\n%s", name, got)
 		}
 	}
@@ -183,26 +191,185 @@ func TestAPublishNoEntityOwnsPublishesEachUnitOfItsRepository(t *testing.T) {
 	}
 }
 
-// A package that leaves what a publish could not be given, as a file
-// named for the file of sums, fails the release before anything is
-// tagged, where something publishes. The control is the same package
-// where nothing does: it ships.
-func TestAnArtifactAPublishCannotBeGivenFailsTheReleaseBeforeItTags(t *testing.T) {
+// A publish that names {frontseat.artifacts} is given them as files of
+// one directory, as a forge's release holds them: where two of the
+// files it would be given share a base name, as two Components' files of
+// one name, or a file named as the file of sums, the release fails
+// before anything is tagged, naming both. The controls are the same
+// release published by what names no artifact, which is made, and run
+// in the directory of its own Component's artifacts, where the other's
+// are not; and a release of the System whose files are named apart,
+// which is published with each.
+func TestTwoFilesOfOneBaseNameAreRefusedWhereAPublishIsGivenThemAll(t *testing.T) {
 	t.Parallel()
-	source := func(publishes string) func(remote string) {
-		return func(remote string) {
-			write(t, remote, "greet/catalog-info.yaml", "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata:\n  name: greet\nspec:\n  type: library\n  lifecycle: production\n  owner: team\n  frontseat:\n    actions:\n      pack:\n        command: [tool, pack]\n        outputs: [out/checksums.txt]\n        kind: package\n"+publishes)
+	attaches := "      release:\n        command: [sh, -c, 'exit 0', publish, '{frontseat.artifacts}']\n        kind: publish\n"
+	lists := func(into string) string {
+		return "      release:\n        command: [sh, -c, 'ls > \"$1/own\"; ls .. > \"$1/beside\"', publish, " + into + "]\n        kind: publish\n"
+	}
+	for name, c := range map[string]struct {
+		greet, log string
+		says       string
+	}{
+		"two Components' files": {"[out/same.tgz]", "[out/same.tgz]", "default/greet/same.tgz and default/log/same.tgz are each given as same.tgz to //greet:custom.release, which is given them all; nothing is tagged"},
+		"the file of sums":      {"[out/checksums.txt]", "[out/log.tgz]", "checksums.txt and default/greet/checksums.txt are each given as checksums.txt to //greet:custom.release, which is given them all; nothing is tagged"},
+	} {
+		into := t.TempDir()
+		source := func(publish string) func(remote string) {
+			return func(remote string) {
+				write(t, remote, "catalog-info.yaml", both("synced"))
+				write(t, remote, "greet/catalog-info.yaml", packing("greet", "both", c.greet, publish))
+				write(t, remote, "log/catalog-info.yaml", packing("log", "both", c.log, ""))
+			}
+		}
+		refused, checkout, _ := givenACheckoutWith(t, bringing{}, "release/1.0", source(attaches), 3)
+		s := &releaseService{graph: refused.daemon.releases.graph, releases: refused.daemon.releases}
+		if release := systemReleased(t, s); release.GetState() != buildv1.Release_STATE_FAILED || !strings.Contains(release.GetFailure(), c.says) || tagsOf(t, checkout) != "" {
+			t.Errorf("%s: the release ended %v (%s) with the tags %q; want %q", name, release.GetState(), release.GetFailure(), tagsOf(t, checkout), c.says)
+		}
+		control, _, _ := givenACheckoutWith(t, bringing{}, "release/1.0", source(lists(into)), 3)
+		s = &releaseService{graph: control.daemon.releases.graph, releases: control.daemon.releases}
+		release := systemReleased(t, s)
+		if release.GetState() != buildv1.Release_STATE_SUCCEEDED || len(release.GetUnits()) != 1 || len(release.GetUnits()[0].GetPublishes()) != 1 {
+			t.Errorf("%s: the control ended %v (%s) with %v", name, release.GetState(), release.GetFailure(), release.GetUnits())
+			continue
+		}
+		if own, beside := readAt(t, into, "own"), readAt(t, into, "beside"); own != strings.Trim(c.greet[5:], "]")+"\n" || beside != "greet\nlog\n" {
+			t.Errorf("%s: the control ran beside %q, among %q; want greet's own alone, among each Component's", name, own, beside)
 		}
 	}
-	c, clone, _ := givenACheckoutWith(t, bringing{}, "release/1.0", source("      release:\n        command: [sh, -c, 'exit 0']\n        kind: publish\n"), 3)
+	into := t.TempDir()
+	apart, _, _ := givenACheckoutWith(t, bringing{}, "release/1.0", func(remote string) {
+		write(t, remote, "catalog-info.yaml", both("synced"))
+		write(t, remote, "greet/catalog-info.yaml", packing("greet", "both", "[out/greet.tgz]", "      release:\n        command: [sh, -c, 'for each in \"$@\"; do echo \"${each#*/given/}\"; done > \"$0/given\"', "+into+", '{frontseat.artifacts}']\n        kind: publish\n"))
+		write(t, remote, "log/catalog-info.yaml", packing("log", "both", "[out/log.tgz]", ""))
+	}, 3)
+	s := &releaseService{graph: apart.daemon.releases.graph, releases: apart.daemon.releases}
+	if release := systemReleased(t, s); release.GetState() != buildv1.Release_STATE_SUCCEEDED || readAt(t, into, "given") != "checksums.txt\ndefault/greet/greet.tgz\ndefault/log/log.tgz\n" {
+		t.Errorf("a release of files named apart ended %v (%s), and was published given\n%s", release.GetState(), release.GetFailure(), readAt(t, into, "given"))
+	}
+}
+
+// A package that leaves what a publish could not be given, as a file
+// within a directory it leaves named as an option is, fails the release
+// before anything is tagged, where something publishes. The controls are
+// the same package where nothing does, which ships, and one whose file
+// within is hidden, which is published.
+func TestAnArtifactAPublishCannotBeGivenFailsTheReleaseBeforeItTags(t *testing.T) {
+	t.Parallel()
+	grid := trees{files: map[string]exec.Held{"lib/--repo": heldFile("1"), "greet.jar": heldFile("2")}}
+	publishes := "      release:\n        command: [sh, -c, 'exit 0']\n        kind: publish\n"
+	source := func(publishes string) func(remote string) {
+		return func(remote string) {
+			write(t, remote, "greet/catalog-info.yaml", packing("greet", "", "[out/tree/]", publishes))
+		}
+	}
+	c, clone, _ := givenACheckoutWith(t, grid, "release/1.0", source(publishes), 3)
 	s := &releaseService{graph: c.daemon.releases.graph, releases: c.daemon.releases}
 	release := releaseEnded(t, s, releaseBegun(t, s, "greet").GetId())
-	if release.GetState() != buildv1.Release_STATE_FAILED || !strings.Contains(release.GetFailure(), "//greet:custom.pack left what cannot be published: an artifact is named checksums.txt") || !strings.Contains(release.GetFailure(), "nothing is tagged") || tagsOf(t, clone) != "" {
+	if release.GetState() != buildv1.Release_STATE_FAILED || !strings.Contains(release.GetFailure(), "//greet:custom.pack left what cannot be published: the artifact lib/--repo has a part that begins as an option does; nothing is tagged") || tagsOf(t, clone) != "" {
 		t.Errorf("the release ended %v (%s) with the tags %q", release.GetState(), release.GetFailure(), tagsOf(t, clone))
 	}
-	control, _, _ := givenACheckoutWith(t, bringing{}, "release/1.0", source(""), 3)
-	if _, shipped := releasedAlone(t, control, "greet"); len(shipped.GetUnits()[0].GetArtifacts()) != 1 {
+	control, _, _ := givenACheckoutWith(t, grid, "release/1.0", source(""), 3)
+	if _, shipped := releasedAlone(t, control, "greet"); len(shipped.GetUnits()[0].GetArtifacts()) != 2 {
 		t.Errorf("the control shipped %v", shipped.GetUnits()[0].GetArtifacts())
+	}
+	hidden, _, _ := givenACheckoutWith(t, trees{files: map[string]exec.Held{"lib/.hidden": heldFile("1"), "greet.jar": heldFile("2")}}, "release/1.0", source(publishes), 3)
+	if _, published := releasedAlone(t, hidden, "greet"); len(published.GetUnits()[0].GetPublishes()) != 1 || published.GetUnits()[0].GetPublishes()[0].GetFailure() != "" {
+		t.Errorf("a file within that is hidden was published as %v", published.GetUnits()[0].GetPublishes())
+	}
+}
+
+// A publish of a Component that shipped nothing runs in the directory of
+// its artifacts all the same, which holds none, beside the others'.
+func TestAPublishOfAComponentThatShippedNothingRunsInItsOwnDirectory(t *testing.T) {
+	t.Parallel()
+	into := t.TempDir()
+	c, _, _ := givenACheckoutWith(t, bringing{}, "release/1.0", func(remote string) {
+		write(t, remote, "catalog-info.yaml", both("synced"))
+		write(t, remote, "greet/catalog-info.yaml", "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata:\n  name: greet\nspec:\n  type: library\n  lifecycle: production\n  owner: team\n  system: both\n  frontseat:\n    actions:\n      release:\n        command: [sh, -c, 'echo \"${PWD#*/given}\" > \"$0/in\"; ls > \"$0/own\"; ls .. > \"$0/beside\"', "+into+"]\n        kind: publish\n")
+		write(t, remote, "log/catalog-info.yaml", packing("log", "both", "[out/log.tgz]", ""))
+	}, 3)
+	s := &releaseService{graph: c.daemon.releases.graph, releases: c.daemon.releases}
+	if release := systemReleased(t, s); release.GetState() != buildv1.Release_STATE_SUCCEEDED || len(release.GetUnits()[0].GetPublishes()) != 1 {
+		t.Fatalf("the release ended %v (%s) with %v", release.GetState(), release.GetFailure(), release.GetUnits())
+	}
+	if in, own, beside := readAt(t, into, "in"), readAt(t, into, "own"), readAt(t, into, "beside"); in != "/default/greet\n" || own != "" || beside != "greet\nlog\n" {
+		t.Errorf("it ran in %q, beside %q, among %q", in, own, beside)
+	}
+}
+
+// summed is a grid that leaves and lists files as trees does, and brings
+// each where the daemon is holding what its digest says: its sha256 is
+// the digest's hash.
+type summed struct {
+	trees
+	contents map[string]string
+}
+
+func (g summed) Materialize(_ context.Context, held exec.Held, into string) error {
+	return os.WriteFile(into, []byte(g.contents[held.Digest.Hash]), 0o644)
+}
+
+// summing is a grid whose directories each hold the files named, each
+// holding its own name.
+func summing(names ...string) summed {
+	g := summed{trees: trees{files: map[string]exec.Held{}}, contents: map[string]string{}}
+	for _, name := range names {
+		sum := sha256.Sum256([]byte(name))
+		hash := hex.EncodeToString(sum[:])
+		g.files[name], g.contents[hash] = exec.Held{Digest: exec.Digest{Hash: hash, Size: int64(len(name))}}, name
+	}
+	return g
+}
+
+// A publish given its artifacts as arguments, as a forge's release takes
+// them, is given checksums.txt by their base names, as the forge holds
+// them: sha256sum checks it against the files as they would be
+// downloaded, side by side. The control is a publish that names no
+// artifact, whose checksums.txt names each by its path from the
+// directory of what it is given.
+func TestAPublishGivenItsArtifactsAsArgumentsIsGivenTheirSumsByTheirBaseNames(t *testing.T) {
+	t.Parallel()
+	downloads := `out="$0"; mkdir "$out/flat"; for each in "$@"; do cp "$each" "$out/flat/"; done; cd "$out/flat" && if command -v sha256sum >/dev/null; then sha256sum -c checksums.txt; else shasum -a 256 -c checksums.txt; fi > "$out/checked" 2>&1; echo $? > "$out/status"`
+	for name, c := range map[string]struct {
+		command string
+		says    func(into string) string
+		want    string
+	}{
+		"given them all": {"[sh, -c, '" + downloads + "', {into}, '{frontseat.artifacts}']", func(into string) string { return readAt(t, into, "status") + readAt(t, into, "flat/checksums.txt") }, "0\n" + summing("greet.pom").files["greet.pom"].Digest.Hash + "  greet.pom\n" + summing("lib/greet.jar").files["lib/greet.jar"].Digest.Hash + "  greet.jar\n"},
+		"given none":     {"[sh, -c, 'cat ../../checksums.txt > \"$0/sums\"', {into}]", func(into string) string { return readAt(t, into, "sums") }, summing("greet.pom").files["greet.pom"].Digest.Hash + "  default/greet/greet.pom\n" + summing("lib/greet.jar").files["lib/greet.jar"].Digest.Hash + "  default/greet/lib/greet.jar\n"},
+	} {
+		into := t.TempDir()
+		c2, _, _ := givenACheckoutWith(t, summing("lib/greet.jar", "greet.pom"), "release/1.0", func(remote string) {
+			write(t, remote, "greet/catalog-info.yaml", packing("greet", "", "[out/tree/]", "      release:\n        command: "+strings.ReplaceAll(c.command, "{into}", into)+"\n        kind: publish\n"))
+		}, 3)
+		if _, release := releasedAlone(t, c2, "greet"); len(release.GetUnits()[0].GetPublishes()) != 1 || release.GetUnits()[0].GetPublishes()[0].GetFailure() != "" {
+			t.Errorf("%s: the unit says it was published as %v", name, release.GetUnits()[0].GetPublishes())
+			continue
+		}
+		if got := c.says(into); got != c.want {
+			t.Errorf("%s: it was given\n%s\nwant\n%s(what sha256sum said: %s)", name, got, c.want, readAt(t, into, "checked"))
+		}
+	}
+}
+
+// A publish is given what a directory a package left holds, each file at
+// its path beneath its Component's directory, with its sum.
+func TestAPublishIsGivenEachFileOfADirectoryAPackageLeftAtItsPath(t *testing.T) {
+	t.Parallel()
+	into := t.TempDir()
+	grid := trees{files: map[string]exec.Held{"lib/greet.jar": heldFile("1"), "greet.pom": heldFile("2")}}
+	c, _, _ := givenACheckoutWith(t, grid, "release/1.0", func(remote string) {
+		write(t, remote, "greet/catalog-info.yaml", packing("greet", "", "[out/tree/]", "      release:\n        command: [sh, -c, 'find . -type f | sort > \"$0/found\"; cat ../../checksums.txt > \"$0/sums\"', "+into+"]\n        kind: publish\n"))
+	}, 3)
+	if _, release := releasedAlone(t, c, "greet"); len(release.GetUnits()[0].GetPublishes()) != 1 || release.GetUnits()[0].GetPublishes()[0].GetFailure() != "" {
+		t.Fatalf("the unit says it was published as %v", release.GetUnits()[0].GetPublishes())
+	}
+	if found := readAt(t, into, "found"); found != "./greet.pom\n./lib/greet.jar\n" {
+		t.Errorf("it found where it ran\n%s", found)
+	}
+	if sums := readAt(t, into, "sums"); sums != heldFile("2").Digest.Hash+"  default/greet/greet.pom\n"+heldFile("1").Digest.Hash+"  default/greet/lib/greet.jar\n" {
+		t.Errorf("it was given the sums\n%s", sums)
 	}
 }
 

@@ -362,8 +362,9 @@ message ReleasedUnit {
   // from, before this release: it changed nothing for this unit.
   bool already_released = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Artifacts are what the release built of it to ship: each file a
-  // package action of its members left, in the order of their names. A
-  // unit found released already has none: nothing was built of it.
+  // package action of its members left, in the order of the entities
+  // they belong to, then of their names. A unit found released already
+  // has none: nothing was built of it.
   repeated ReleaseArtifact artifacts = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Publishes are what became of each publish of it, in the order they
   // ran. A unit found released already has none: nothing was built of
@@ -382,13 +383,19 @@ message PublishResult {
 
 // ReleaseArtifact is one file a release built to ship.
 message ReleaseArtifact {
-  // Name is its name, as the tool that made it wrote it:
-  // "greet-linux-amd64". No two artifacts of a release share one.
+  // Name is its path within the artifacts of its entity, with slashes:
+  // a file a package left is named by its own name, as the tool that
+  // made it wrote it, "greet-linux-amd64"; a file within a directory a
+  // package left by its path from that directory, "lib/greet.jar". No
+  // two artifacts of one entity share one; two entities may.
   string name = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Digest is the address of its bytes in the grid's store.
   Digest digest = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
   // Label is the label of the action that left it.
   string label = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // Entity is the Component it belongs to: the one that owns the
+  // project of the action that left it.
+  frontseat.type.v1alpha1.EntityRef entity = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
 // ReleaseTag is a tag a release wrote.
