@@ -43,6 +43,7 @@ func (e Evaluation) clone(actions func([]plan.Action) []plan.Action) Evaluation 
 	out.Releases = slices.Clone(e.Releases)
 	for i := range out.Releases {
 		out.Releases[i].Settings = maps.Clone(out.Releases[i].Settings)
+		out.Releases[i].History = slices.Clone(out.Releases[i].History)
 	}
 	out.Listed = maps.Clone(e.Listed)
 	for key, values := range out.Listed {

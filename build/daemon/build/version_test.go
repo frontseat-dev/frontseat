@@ -2,6 +2,8 @@ package build
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -96,16 +98,7 @@ func TestWhatAReleaseBuildsIsGivenItsVersion(t *testing.T) {
 		}
 	}
 	development("before the release")
-	release := releaseEnded(t, s, releaseBegun(t, s, "greet").GetId())
-	if release.GetState() != buildv1.Release_STATE_SUCCEEDED {
-		t.Fatalf("the release ended %v (%s)", release.GetState(), release.GetFailure())
-	}
-	if sent, want := grid.last(t, says), "echo 1.0.0 greet/v1.0.0 "+head+" component:default/greet"; !strings.HasSuffix(sent, want) {
-		t.Errorf("the release sent %q, want it to end %q", sent, want)
-	}
-	if sent, want := grid.last(t, compile), "-ldflags=-X example.com/greet.Version=1.0.0 -X example.com/greet.Commit="+head+" ./..."; !strings.Contains(sent, want) {
-		t.Errorf("the release sent %q, want %q in it", sent, want)
-	}
+	releasedSending(t, grid, s, head, "1.0.0", "greet/v1.0.0")
 	// The unit beside it does not move, and nothing of it was built.
 	grid.mu.Lock()
 	for label, sent := range grid.sent {
@@ -151,4 +144,89 @@ func TestAPrereleaseIsBuiltAtItsVersionAndNotTagged(t *testing.T) {
 	if sent, want := grid.last(t, "//services/greet:go.compile"), "-ldflags=-X example.com/greet.Version="+version+" -X example.com/greet.Commit="+head+" ./..."; !strings.Contains(sent, want) {
 		t.Errorf("the prerelease sent %q, want %q in it", sent, want)
 	}
+}
+
+// What a release of each scheme builds is told its member's version: of
+// the unit's scheme and marker, with the member's flavour last, as its
+// unit's tag is spelled without it. The Go program a release links says
+// it byte for byte. The tag of the release before is one made before
+// Frontseat, annotated where the case says so. The control is a unit of
+// semver beside them, which TestWhatAReleaseBuildsIsGivenItsVersion
+// releases as before.
+func TestWhatAReleaseOfEachSchemeBuildsIsToldItsMembersVersion(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		said, branch, tagged string
+		version, told, tag   string
+	}{
+		"number":                          {"scheme: number", "release/109", "greet/v108", "109", "109", "greet/v109"},
+		"major-minor, a maintenance line": {"scheme: major-minor", "release/2.541", "greet/v2.541", "2.541.1", "2.541.1", "greet/v2.541.1"},
+		"calendar, on its train":          {"scheme: calendar", "release/2026.0", "greet/v2026.0.1", "2026.0.2", "2026.0.2", "greet/v2026.0.2"},
+		"marked, after an annotated tag":  {"marker: .Final", "release/4.2", "annotated greet/v4.2.23.Final", "4.2.24.Final", "4.2.24.Final", "greet/v4.2.24.Final"},
+		"flavoured":                       {"flavour: -jre", "release/33.5", "greet/v33.4.0", "33.5.0", "33.5.0-jre", "greet/v33.5.0"},
+		"semver, beside them":             {"", "release/1.4", "greet/v1.4.2", "1.4.3", "1.4.3", "greet/v1.4.3"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			grid := noting{mu: &sync.Mutex{}, sent: map[string][]string{}}
+			c2, clone := releasingTagged(t, grid, c.branch, c.tagged, func(remote string) {
+				versionedInto(t, remote)
+				if c.said != "" {
+					write(t, remote, "greet/catalog-info.yaml", string(readFile(t, remote, "greet/catalog-info.yaml"))+"    release:\n      "+c.said+"\n")
+				}
+			})
+			s := &releaseService{graph: c2.daemon.releases.graph, releases: c2.daemon.releases}
+			head := commits.Git(t, clone, "rev-parse", "HEAD")
+			release := releasedSending(t, grid, s, head, c.told, c.tag)
+			unit := release.GetPlan().GetUnits()[0]
+			if unit.GetNextVersion() != c.version || unit.GetTag() != c.tag || !strings.Contains(tagsOf(t, clone), c.tag) {
+				t.Errorf("it was planned at %q tagged %q, and tagged %q; want %q tagged %q", unit.GetNextVersion(), unit.GetTag(), tagsOf(t, clone), c.version, c.tag)
+			}
+		})
+	}
+}
+
+// releasingTagged is releasingClients of a remote whose first commit is
+// tagged as a release before, annotated where the tag is written
+// "annotated <tag>", with a fix to greet committed after it,
+// brought on the branch named, which is made there.
+func releasingTagged(t *testing.T, executor exec.Executor, branch, tag string, written func(remote string)) (clients, string) {
+	t.Helper()
+	remote := releasingRemote(t, written)
+	if name, annotated := strings.CutPrefix(tag, "annotated "); annotated {
+		commits.Git(t, remote, "tag", "--annotate", "--message", "a release made before Frontseat", name)
+	} else {
+		commits.Git(t, remote, "tag", tag)
+	}
+	write(t, remote, "greet/greet.go", "package greet\n\n// Trimmed.\n")
+	commits.Git(t, remote, "commit", "--quiet", "--all", "-m", "fix: trim")
+	commits.Git(t, remote, "branch", "--force", branch)
+	return releasingFrom(t, executor, branch, remote)
+}
+
+// releasedSending releases greet, which succeeds, and holds what its own
+// versioned action and its Go compile were sent: the version told, its
+// tag and the commit released. It returns the release.
+func releasedSending(t *testing.T, grid noting, s *releaseService, head, told, tag string) *buildv1.Release {
+	t.Helper()
+	release := releaseEnded(t, s, releaseBegun(t, s, "greet").GetId())
+	if release.GetState() != buildv1.Release_STATE_SUCCEEDED {
+		t.Fatalf("the release ended %v (%s)", release.GetState(), release.GetFailure())
+	}
+	if sent, want := grid.last(t, "//services/greet:custom.says"), "echo "+told+" "+tag+" "+head+" component:default/greet"; !strings.HasSuffix(sent, want) {
+		t.Errorf("the release sent %q, want it to end %q", sent, want)
+	}
+	if sent, want := grid.last(t, "//services/greet:go.compile"), "-ldflags=-X example.com/greet.Version="+told+" -X example.com/greet.Commit="+head+" ./..."; !strings.Contains(sent, want) {
+		t.Errorf("the release sent %q, want %q in it", sent, want)
+	}
+	return release
+}
+
+func readFile(t *testing.T, root, name string) []byte {
+	t.Helper()
+	held, err := os.ReadFile(filepath.Join(root, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return held
 }

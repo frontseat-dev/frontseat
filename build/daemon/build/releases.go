@@ -271,7 +271,7 @@ func (rs *releases) create(ctx context.Context, request *buildv1.CreateReleaseRe
 	// with.
 	var built *build
 	if len(targets) > 0 {
-		if built, err = rs.graph.builds.create(rs.ctx, typev1.Profile_PROFILE_PRODUCTION, targets, nil, false, false, nil, versionsOf(planned.Plan)); err != nil {
+		if built, err = rs.graph.builds.create(rs.ctx, typev1.Profile_PROFILE_PRODUCTION, targets, nil, false, false, nil, versionsOf(planned)); err != nil {
 			return nil, err
 		}
 		m.state.BuildId = built.snapshot().GetId()
@@ -323,20 +323,20 @@ func reachesUnplanned(evaluated evaluate.Evaluation, planned *buildv1.ReleasePla
 }
 
 // versionsOf is what a plan tells the build made for it: each member of
-// a unit that moves is released at the unit's version, under its tag,
-// as part of that unit.
-func versionsOf(planned *buildv1.ReleasePlan) *versions {
+// a unit that moves is released at the unit's version, with its own
+// flavour last, under the unit's tag, as part of that unit.
+func versionsOf(planned *release.Planned) *versions {
 	out := &versions{units: map[string]pluginhost.Version{}, commits: map[string]string{}}
-	for _, at := range planned.GetCommits() {
+	for _, at := range planned.Plan.GetCommits() {
 		out.commits[at.GetRepository()] = at.GetCommit()
 	}
-	for _, unit := range planned.GetUnits() {
+	for _, unit := range planned.Plan.GetUnits() {
 		if unit.GetNextVersion() == "" {
 			continue
 		}
-		version := pluginhost.Version{Version: unit.GetNextVersion(), Tag: unit.GetTag(), Unit: entity.FromProto(unit.GetEntity()).String()}
 		for _, member := range unit.GetMembers() {
-			out.units[entity.FromProto(member).String()] = version
+			ref := entity.FromProto(member)
+			out.units[ref.String()] = pluginhost.Version{Version: planned.Versions[ref], Tag: unit.GetTag(), Unit: entity.FromProto(unit.GetEntity()).String()}
 		}
 	}
 	return out
@@ -633,9 +633,18 @@ func (rs *releases) publish(ctx context.Context, m *made, planned *release.Plann
 				return failed, true
 			}
 			said := &buildv1.PublishResult{Label: action.Label.String()}
+			// An entity's own publish is told its own version, its
+			// flavour last, as its builds are; one no entity owns, the
+			// unit's.
+			told := of
+			if owner, owned := owners.Of(action.Label.Path); owned {
+				if version, member := planned.Versions[owner.Ref]; member {
+					told.Version.Version = version
+				}
+			}
 			var err error
-			if of.Remote, err = builds.workspace.Remote(ctx, repository); err == nil {
-				err = runner.Run(ctx, with.snapshot, action, of)
+			if told.Remote, err = builds.workspace.Remote(ctx, repository); err == nil {
+				err = runner.Run(ctx, with.snapshot, action, told)
 			}
 			if err != nil && ctx.Err() != nil {
 				said.Failure = "the daemon ended while it ran: it may be half done"

@@ -332,3 +332,20 @@ func TestATaggedPrereleaseIsPublishedOnlyByWhatNamesAPrerelease(t *testing.T) {
 		}
 	}
 }
+
+// An entity's own publish is told the entity's version, its flavour
+// last, as what it built was; its unit's tag has none. The control is
+// the same release of greet with no flavour, which
+// TestAReleasePublishesWhatItShippedWhereTheDaemonIs tells 1.0.0.
+func TestAnEntitysOwnPublishIsToldItsFlavouredVersion(t *testing.T) {
+	into := t.TempDir()
+	written := publishingSource(t, into, false, false)
+	c, _, _ := givenACheckoutWith(t, bringing{}, "release/1.0", func(remote string) {
+		written(remote)
+		write(t, remote, "greet/catalog-info.yaml", string(readFile(t, remote, "greet/catalog-info.yaml"))+"    release:\n      flavour: -jre\n")
+	}, 3)
+	releasedAlone(t, c, "greet")
+	if got := strings.Split(readAt(t, into, "greet_v1.0.0"), "\n"); len(got) < 2 || got[0] != "greet/v1.0.0" || got[1] != "1.0.0-jre" {
+		t.Errorf("the publish was run as %q, want the tag greet/v1.0.0 and the version 1.0.0-jre", got)
+	}
+}

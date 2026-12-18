@@ -453,7 +453,11 @@ fn a_plugin_declares_and_answers_the_release_strategies_it_serves() {
         }
         fn version(&self, request: &wire::VersionRequest) -> Result<wire::VersionResponse, Error> {
             Ok(wire::VersionResponse {
-                version: request.initial.clone(),
+                bump: if request.last_version.is_empty() {
+                    Bump::None
+                } else {
+                    Bump::Patch
+                } as i32,
                 ..Default::default()
             })
         }
@@ -492,15 +496,15 @@ fn a_plugin_declares_and_answers_the_release_strategies_it_serves() {
     );
     let version = wire::VersionRequest {
         strategy: "conventional-commits".into(),
-        initial: "0.1.0".into(),
+        last_version: "1.2.3".into(),
         ..Default::default()
     };
     let answered = call(&Strategies, "Version", version.encode_to_vec()).unwrap();
     assert_eq!(
         wire::VersionResponse::decode(answered.as_slice())
             .unwrap()
-            .version,
-        "0.1.0"
+            .bump,
+        Bump::Patch as i32
     );
     for method in ["Branch", "Version"] {
         let error = call(&Bare, method, Vec::new()).unwrap_err();

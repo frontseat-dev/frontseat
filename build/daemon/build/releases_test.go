@@ -36,7 +36,13 @@ func releasingDaemon(t *testing.T, executor exec.Executor) (*releaseService, *Da
 // given, writes more into the remote before its first commit.
 func releasingClients(t *testing.T, executor exec.Executor, branch string, written func(remote string)) (clients, string) {
 	t.Helper()
-	remote := releasingRemote(t, written)
+	return releasingFrom(t, executor, branch, releasingRemote(t, written))
+}
+
+// releasingFrom is what serves a daemon that holds a remote, brought on
+// the branch named, and the directory of its clone.
+func releasingFrom(t *testing.T, executor exec.Executor, branch, remote string) (clients, string) {
+	t.Helper()
 	workspace := t.TempDir()
 	c := serveAs(t, configuration{Workspace: workspace, Executor: executor})
 	brought(t, c, nil, record.Checkout{Name: "services", Remote: remote, Ref: branch})

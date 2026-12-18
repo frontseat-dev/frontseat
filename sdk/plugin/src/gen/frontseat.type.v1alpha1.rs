@@ -117,7 +117,10 @@ impl Profile {
         }
     }
 }
-/// Bump is how far a version moves, by semantic versioning.
+/// Bump is how far a version moves, said as semantic versioning says it.
+/// How far that moves a version is its unit's scheme's to say
+/// (VersionScheme): under every scheme but semver some of them move it
+/// alike.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
 pub enum Bump {
@@ -155,6 +158,54 @@ impl Bump {
             "BUMP_PATCH" => Some(Self::Patch),
             "BUMP_MINOR" => Some(Self::Minor),
             "BUMP_MAJOR" => Some(Self::Major),
+            _ => None,
+        }
+    }
+}
+/// VersionScheme is how a unit's versions are written and how a bump
+/// moves one. The host moves a version; a versioning strategy says only
+/// how far.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum VersionScheme {
+    /// VERSION_SCHEME_UNSPECIFIED: not said.
+    Unspecified = 0,
+    /// VERSION_SCHEME_SEMVER: three numbers, 1.4.2; a patch, a minor and a
+    /// major each move their own number.
+    Semver = 1,
+    /// VERSION_SCHEME_MAJOR_MINOR: two numbers, 2.596; a patch and a minor
+    /// each move the second, a major the first. A maintenance line of one
+    /// version adds a third, 2.541.1.
+    MajorMinor = 2,
+    /// VERSION_SCHEME_NUMBER: one number, 108; every bump moves it by one.
+    Number = 3,
+    /// VERSION_SCHEME_CALENDAR: a year, a train and a patch, 2026.0.1; every
+    /// bump is the next patch, and a release of a later year, by when the
+    /// commit planned at was made, begins that year at its .0.0.
+    Calendar = 4,
+}
+impl VersionScheme {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "VERSION_SCHEME_UNSPECIFIED",
+            Self::Semver => "VERSION_SCHEME_SEMVER",
+            Self::MajorMinor => "VERSION_SCHEME_MAJOR_MINOR",
+            Self::Number => "VERSION_SCHEME_NUMBER",
+            Self::Calendar => "VERSION_SCHEME_CALENDAR",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "VERSION_SCHEME_UNSPECIFIED" => Some(Self::Unspecified),
+            "VERSION_SCHEME_SEMVER" => Some(Self::Semver),
+            "VERSION_SCHEME_MAJOR_MINOR" => Some(Self::MajorMinor),
+            "VERSION_SCHEME_NUMBER" => Some(Self::Number),
+            "VERSION_SCHEME_CALENDAR" => Some(Self::Calendar),
             _ => None,
         }
     }

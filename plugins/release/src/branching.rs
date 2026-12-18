@@ -2,9 +2,11 @@ use frontseat_plugin::prelude::*;
 
 pub(super) const RELEASE_FLOW: &str = "release-flow";
 
-/// Release Flow: a release branch, `release/<major>.<minor>`, releases,
-/// held to the line its name gives, and a release is cut from the
-/// default branch by making one. Every other branch releases a
+/// Release Flow: a release branch, `release/<line>`, releases, held to
+/// the line its name gives, and a release is cut from the default branch
+/// by making one. A line is as many numbers as the unit's scheme takes:
+/// `release/1.26` under semver and calendar; `release/2` or
+/// `release/2.541` under major-minor; `release/109` under number. Every other branch releases a
 /// prerelease of the version it is heading for, named by the branch: the
 /// default branch, where work lands, is heading for a line not cut yet,
 /// and so for the next minor at least above everything released; any
@@ -13,7 +15,12 @@ pub(super) const RELEASE_FLOW: &str = "release-flow";
 /// branch written wrongly, and says so. So does any branch where the
 /// default branch is not known: where it is heading is then not either.
 pub(super) fn release_flow(request: &BranchRequest) -> BranchResponse {
-    if let Some(line) = line_of(&request.branch) {
+    let scheme = request
+        .unit
+        .as_ref()
+        .and_then(|unit| VersionScheme::try_from(unit.scheme).ok())
+        .unwrap_or(VersionScheme::Semver);
+    if let Some(line) = line_of(&request.branch, scheme) {
         return BranchResponse {
             releases: true,
             line: line.into(),
@@ -25,8 +32,9 @@ pub(super) fn release_flow(request: &BranchRequest) -> BranchResponse {
     if request.branch.starts_with("release/") || channel.is_empty() {
         return BranchResponse {
             reason: format!(
-                "{:?} is no release branch; under Release Flow a release is made from a branch release/<major>.<minor>",
-                request.branch
+                "{:?} is no release branch; under Release Flow a release is made from a branch release/{}",
+                request.branch,
+                shape(scheme)
             ),
             ..Default::default()
         };
@@ -38,8 +46,9 @@ pub(super) fn release_flow(request: &BranchRequest) -> BranchResponse {
     if request.default_branch.is_empty() {
         return BranchResponse {
             reason: format!(
-                "the default branch of this repository is not known here, so what {:?} is heading for is not; under Release Flow a release is made from a branch release/<major>.<minor>",
-                request.branch
+                "the default branch of this repository is not known here, so what {:?} is heading for is not; under Release Flow a release is made from a branch release/{}",
+                request.branch,
+                shape(scheme)
             ),
             ..Default::default()
         };
@@ -71,13 +80,28 @@ fn channel_of(branch: &str) -> String {
         .collect()
 }
 
-/// The line a release branch's name gives: "1.26" of "release/1.26". Each
-/// number is written as a version writes it, with no sign and no leading
-/// zero, so that one line has one branch.
-fn line_of(branch: &str) -> Option<&str> {
+/// The line a release branch's name gives, of as many numbers as the
+/// unit's scheme takes: "1.26" of "release/1.26". Each number is written
+/// as a version writes it, with no sign and no leading zero, so that one
+/// line has one branch.
+fn line_of(branch: &str, scheme: VersionScheme) -> Option<&str> {
     let line = branch.strip_prefix("release/")?;
-    let (major, minor) = line.split_once('.')?;
-    (number(major) && number(minor)).then_some(line)
+    let parts: Vec<&str> = line.split('.').collect();
+    let widths: &[usize] = match scheme {
+        VersionScheme::MajorMinor => &[1, 2],
+        VersionScheme::Number => &[1],
+        _ => &[2],
+    };
+    (widths.contains(&parts.len()) && parts.iter().all(|part| number(part))).then_some(line)
+}
+
+/// How a release branch of a scheme is named.
+fn shape(scheme: VersionScheme) -> &'static str {
+    match scheme {
+        VersionScheme::MajorMinor => "<major> or release/<major>.<minor>",
+        VersionScheme::Number => "<number>",
+        _ => "<major>.<minor>",
+    }
 }
 
 fn number(text: &str) -> bool {

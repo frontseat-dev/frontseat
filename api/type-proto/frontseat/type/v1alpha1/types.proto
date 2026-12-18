@@ -71,7 +71,10 @@ enum Profile {
   PROFILE_PRODUCTION = 2;
 }
 
-// Bump is how far a version moves, by semantic versioning.
+// Bump is how far a version moves, said as semantic versioning says it.
+// How far that moves a version is its unit's scheme's to say
+// (VersionScheme): under every scheme but semver some of them move it
+// alike.
 enum Bump {
   // BUMP_UNSPECIFIED: not said, or the versioning strategy does not move
   // by these.
@@ -84,4 +87,25 @@ enum Bump {
   BUMP_MINOR = 3;
   // BUMP_MAJOR: a breaking change, from 1.0 on.
   BUMP_MAJOR = 4;
+}
+
+// VersionScheme is how a unit's versions are written and how a bump
+// moves one. The host moves a version; a versioning strategy says only
+// how far.
+enum VersionScheme {
+  // VERSION_SCHEME_UNSPECIFIED: not said.
+  VERSION_SCHEME_UNSPECIFIED = 0;
+  // VERSION_SCHEME_SEMVER: three numbers, 1.4.2; a patch, a minor and a
+  // major each move their own number.
+  VERSION_SCHEME_SEMVER = 1;
+  // VERSION_SCHEME_MAJOR_MINOR: two numbers, 2.596; a patch and a minor
+  // each move the second, a major the first. A maintenance line of one
+  // version adds a third, 2.541.1.
+  VERSION_SCHEME_MAJOR_MINOR = 2;
+  // VERSION_SCHEME_NUMBER: one number, 108; every bump moves it by one.
+  VERSION_SCHEME_NUMBER = 3;
+  // VERSION_SCHEME_CALENDAR: a year, a train and a patch, 2026.0.1; every
+  // bump is the next patch, and a release of a later year, by when the
+  // commit planned at was made, begins that year at its .0.0.
+  VERSION_SCHEME_CALENDAR = 4;
 }

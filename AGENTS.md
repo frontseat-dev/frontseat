@@ -1241,7 +1241,94 @@ the change that fixes it.
   it.
 - Versions never go backwards: a unit with no release of its own
   continues above the highest version its members, their Systems or
-  their Domain were released at, by the next bump its strategy gives.
+  their Domain were released at, moved by its scheme by the bump its
+  strategy gives.
+- **A unit's versions are written one way, and its history is read as
+  it was written.** A unit says its `scheme` (`semver`, `major-minor`,
+  `number`, `calendar`), its `marker` (`.Final`) and its `tag`: its
+  writing, and how it tags from now on; `history` lists the writings it
+  tagged in before, each read and never written. A tag is a release of
+  the unit only where one of its writings reads it whole: spelled as
+  that writing's tag, numbers at its scheme's width, then its marker,
+  or a dash and a prerelease, and build metadata, each part by semantic
+  versioning's rules; nothing is inferred from a commit or another tag,
+  and a tag spelled as the unit's that no writing reads is passed over
+  and counted in a first release's reason. Two writings of one value
+  are one version. A release found is said by the text and the tag
+  that are there, never spelled again. A versioning strategy answers
+  how far (`Bump`), never to what: the host moves the version, by the
+  scheme, from the last release's value (which it tells the strategy as
+  three numbers), and a unit never released is released at its scheme's
+  first version (under `calendar`, `<year>.0.0` of the commit planned
+  at). A Release Flow line is as many numbers as the scheme takes. A
+  `flavour` (`-jre`) is each entity's own, inherited from its System or
+  Domain, and said by a member of a synced group too: what its actions
+  are told is its unit's version with its flavour last, at most 128
+  bytes of digits, letters, dots and dashes beginning with a digit, and
+  it is no part of its unit's version or tag. Refused by name: a
+  writing said twice in `history`; a scheme, marker or history said by
+  a member of a synced group; `initial` under `calendar`; a line not of
+  the scheme's shape (a wrong answer of the strategy); an increment that
+  does not fit; a release to come after that is tagged at two commits
+  of the branch's history (of one value at two commits, the branch's
+  own is the one it comes after); a release off a line that is not
+  above every release of its unit, wherever its tag is; a history whose
+  tag spells another unit's tags; a version an action would be told
+  that is not of that form. A repository that says none of these keys
+  is read as before, but that a first release says how many tags it
+  passed over, and that what was taken from tags at two commits of the
+  branch's history, or a prerelease form spelled past 128 bytes, is now
+  refused. Held by: the engine's
+  `TestAMajorMinorUnitMovesItsSecondNumberAndItsLinesKeepAThird`,
+  `TestANumberUnitMovesByOneForAnyBumpAndItsLineIsOneVersion`,
+  `TestACalendarUnitMovesByItsCommitsYearAndOtherwiseByAPatch`,
+  `TestAUnitThatChangesSchemeContinuesAboveItsHistory`,
+  `TestAPrereleaseIsAboveTheUnitsReleasesByItsSchemesLeastIncrement`,
+  `TestAStrategyIsToldTheLastReleasesValueAndTheScheme`,
+  `TestABumpOfNoneHoldsTheUnit`, `TestAnIncrementThatDoesNotFitIsRefused`,
+  `TestAReleaseCarriesItsUnitsMarkerAndAPrereleaseNone`,
+  `TestTheMembersOfAUnitAreToldItsVersionWithTheirOwnFlavours`,
+  `TestAVersionNoToolTakesIsRefusedBeforeAnythingIsBuilt`,
+  `TestAMarkerAndAShorterWritingNameNoOtherVersion`,
+  `TestAUnitFoundReleasedIsSaidByTheTextAndTagThatAreThere`,
+  `TestFloatingTagsArePassedOverUnderSemverAndAreReleasesUnderNumber`,
+  `TestShortHistoryCountsOnlyWhereDeclared`,
+  `TestASchemeChangeReclassifiesNothing`, `TestOneVersionAtTwoCommits`,
+  `TestTagsMadeBeforeFrontseatAreRead`,
+  `TestAMarkerAddedChangedAndRemovedKeepsItsReleases`,
+  `TestAWritingSaidTwiceInHistoryIsRefused`,
+  `TestAUnitMadeOfMembersReleasedBeforeContinuesAboveTheirHistory`,
+  `TestAMemberOfASyncedGroupSaysItsFlavourAndNothingOfItsUnitsWriting`,
+  `TestOfOneValueAtTwoCommitsAPrereleaseComesAfterTheBranchsOwn`,
+  `TestAReleaseOffALineIsAboveEveryReleaseOfItsUnit`,
+  `TestAHistoryThatSpellsAnotherUnitsTagsIsRefused`,
+  `TestAnInitialVersionIsOfItsSchemesWidth` and
+  `TestOneVersionAtTwoCommitsRefusesOnlyWhatComesAfterIt`, the daemon's
+  `TestWhatAReleaseOfEachSchemeBuildsIsToldItsMembersVersion`,
+  `TestTheGraphSaysHowAnEntitysVersionsAreWritten`,
+  `TestAnEntitysOwnPublishIsToldItsFlavouredVersion`,
+  the spec `TestTheProgramAReleaseLinksSaysItsMembersVersionOfEachScheme`
+  and the release plugin's
+  `under_release_flow_a_line_is_as_many_numbers_as_the_units_scheme_takes`.
+  Not held: a tag a declared writing reads that is no release (a
+  floating alias of a width the unit declared) is taken for one, and
+  the remedy is a `tag` of the new writing's own; a commit's time is
+  what whoever made it says; a plan's bump is the strategy's, though a
+  scheme moves further (a calendar year's turn is said as the bump that
+  caused it); a member's version at a release already
+  made (the flavour its catalog said at that tag's commit) is read by
+  nothing yet, since nothing needs it. Not served: four numbers, a named
+  train, a calendar period other than a year, a maintenance line of
+  `number`, a stable release from the default branch, and a Go module
+  released for the go command to fetch: what Go ships in a release is
+  programs.
+- A package or a publish whose format holds a version is versioned,
+  hands its tool the version as an argument, and has a spec that reads
+  it back; no plugin says which schemes it takes. Held for Go programs
+  by `TestTheProgramAReleaseLinksSaysItsMembersVersionOfEachScheme`.
+  Not held: Helm's chart, an image's reference (gib, Crossplane) and a
+  GitHub release's tag are read back by no spec of a version other
+  than semver's, and what each tool does with one is its own.
 - A System inside a synced Domain says `grouping: independent` or
   nothing; `synced` there is refused by name, and so is any other release
   setting, which is the Domain's to say.
@@ -1254,9 +1341,11 @@ the change that fixes it.
 - **What a release builds is given its version, the same way whatever
   builds it.** An action says it is versioned (the contract's
   `Action.versioned`; `versioned: true` on a Component's own action), and
-  the host fills `{frontseat.version}`, `{frontseat.tag}`,
-  `{frontseat.commit}` and `{frontseat.unit}` where its command names
-  them, in its arguments and the values of its environment. How a tool
+  the host fills `{frontseat.version}` (the version of the entity that
+  owns the action's project: its unit's, with its flavour last),
+  `{frontseat.tag}`, `{frontseat.commit}` and `{frontseat.unit}` where
+  its command names them, in its arguments and the values of its
+  environment. How a tool
   carries a version is its plugin's to know: the Go plugin links it into
   a module's programs, into the variables its `version` option names.
   Only the production build a release makes fills in what was planned

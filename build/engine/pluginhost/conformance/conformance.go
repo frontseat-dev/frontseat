@@ -74,7 +74,7 @@ type BranchCase struct {
 }
 
 // VersionCase is one thing a versioning strategy is asked, and its answer:
-// the next version, or the reason it is refused with.
+// how far the unit moves, or the reason it is refused with.
 type VersionCase struct {
 	Request *pluginv1.VersionRequest
 	Want    *pluginv1.VersionResponse
@@ -696,7 +696,7 @@ func validateStrategy(name string, f Fixture) error {
 			return fmt.Errorf("%s: version case %d asks a strategy %q the plugin does not say, and expects an answer", name, i, c.Request.GetStrategy())
 		case c.Refused != "":
 			got.refused = true
-		case c.Want.GetVersion() != "":
+		case c.Want.GetBump() > typev1.Bump_BUMP_NONE:
 			got.yes = true
 		default:
 			got.no = true

@@ -1,6 +1,8 @@
 package build_test
 
 import (
+	"runtime"
+
 	buildv1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/build/v1alpha1"
 	typev1 "github.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1"
 	"testing"
@@ -669,4 +671,59 @@ func TestAReleaseIsRefusedForWhatItIsAskedWithEachInItsOwnWay(t *testing.T) {
 
 	spec.Expect(spec.refusedAs(none)).To(Equal("invalid_argument"))
 	spec.Expect(planned.release().state()).To(Equal("succeeded"))
+}
+
+// A release's version is its unit's scheme's, with its marker, and each
+// member is told it with its own flavour last; a Go program a release
+// links says that version, byte for byte, as it was told it. A unit of
+// number, a marked unit and a flavoured one are released beside one of
+// semver, each from the release before it, and the program each release
+// packaged is run.
+// Releases / A release's version / The program a release links says its member's version, of whatever scheme, marker and flavour.
+func TestTheProgramAReleaseLinksSaysItsMembersVersionOfEachScheme(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		said, before, branch string
+		version, told, tag   string
+	}{
+		"number":    {"scheme: number", "hello/v108", "release/109", "109", "109", "hello/v109"},
+		"marked":    {"marker: .Final", "hello/v4.2.23.Final", "release/4.2", "4.2.24.Final", "4.2.24.Final", "hello/v4.2.24.Final"},
+		"flavoured": {"flavour: -jre", "hello/v33.4.0", "release/33.5", "33.5.0", "33.5.0-jre", "hello/v33.5.0"},
+		"semver":    {"", "hello/v1.4.2", "release/1.4", "1.4.3", "1.4.3", "hello/v1.4.3"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			spec := newScenario(t)
+
+			workspace := spec.versionedProgram(c.said).releaseWorkspaceOf("services").tagged("services", c.before)
+			workspace.commits("fix: say the version", "services/hello/main.go").onBranch("services", c.branch)
+			plan := workspace.plan(spec.releaseOf("hello"))
+			shipped := plan.release()
+
+			spec.Expect(plan.unit("hello").next()).To(Equal(c.version))
+			spec.Expect(plan.unit("hello").tag()).To(Equal(c.tag))
+			spec.Expect(shipped.state()).To(Equal("unpushed"), shipped.release.GetFailure())
+			spec.Expect(workspace.tagsAtHead("services")).To(Equal([]string{c.tag}))
+			spec.Expect(shipped.built().printed("//services/hello:custom.says")).To(ContainSubstring("version=" + c.told + ";"))
+		})
+	}
+}
+
+// versionedProgram is source whose services hold hello, a Go program that
+// says the version a release links into it, shipped for this machine's
+// architecture, with an action of its own that runs what was packaged;
+// hello says of how it is released what is given, a line of
+// spec.frontseat.release.
+func (spec *scenario) versionedProgram(said string) *Source {
+	spec.Helper()
+	source := spec.changedSource()
+	source.lists("services", "release").lists("services", "go", `version: ["main.Version=version"]`)
+	source.says("services", "hello/main.go", "package main\n\nvar Version string\n\nfunc main() { println(\"version=\" + Version + \";\") }\n")
+	release := ""
+	if said != "" {
+		release = "    release:\n      " + said + "\n"
+	}
+	source.says("services", "hello/catalog-info.yaml", "apiVersion: backstage.io/v1alpha1\nkind: Component\nmetadata:\n  name: hello\nspec:\n  type: service\n  lifecycle: production\n  owner: team\n  frontseat:\n    platforms: [linux/"+runtime.GOARCH+"]\n"+release+
+		"    actions:\n      says:\n        command: [sh, -ec, 'packaged=$(find . -name hello-linux-"+runtime.GOARCH+" -type f); \"$packaged\" 2>&1']\n        inputs: [\":go.package/hello-linux-"+runtime.GOARCH+"\"]\n")
+	return source
 }

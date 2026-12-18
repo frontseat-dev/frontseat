@@ -139,7 +139,10 @@ func (Profile) EnumDescriptor() ([]byte, []int) {
 	return file_frontseat_type_v1alpha1_types_proto_rawDescGZIP(), []int{1}
 }
 
-// Bump is how far a version moves, by semantic versioning.
+// Bump is how far a version moves, said as semantic versioning says it.
+// How far that moves a version is its unit's scheme's to say
+// (VersionScheme): under every scheme but semver some of them move it
+// alike.
 type Bump int32
 
 const (
@@ -199,6 +202,74 @@ func (x Bump) Number() protoreflect.EnumNumber {
 // Deprecated: Use Bump.Descriptor instead.
 func (Bump) EnumDescriptor() ([]byte, []int) {
 	return file_frontseat_type_v1alpha1_types_proto_rawDescGZIP(), []int{2}
+}
+
+// VersionScheme is how a unit's versions are written and how a bump
+// moves one. The host moves a version; a versioning strategy says only
+// how far.
+type VersionScheme int32
+
+const (
+	// VERSION_SCHEME_UNSPECIFIED: not said.
+	VersionScheme_VERSION_SCHEME_UNSPECIFIED VersionScheme = 0
+	// VERSION_SCHEME_SEMVER: three numbers, 1.4.2; a patch, a minor and a
+	// major each move their own number.
+	VersionScheme_VERSION_SCHEME_SEMVER VersionScheme = 1
+	// VERSION_SCHEME_MAJOR_MINOR: two numbers, 2.596; a patch and a minor
+	// each move the second, a major the first. A maintenance line of one
+	// version adds a third, 2.541.1.
+	VersionScheme_VERSION_SCHEME_MAJOR_MINOR VersionScheme = 2
+	// VERSION_SCHEME_NUMBER: one number, 108; every bump moves it by one.
+	VersionScheme_VERSION_SCHEME_NUMBER VersionScheme = 3
+	// VERSION_SCHEME_CALENDAR: a year, a train and a patch, 2026.0.1; every
+	// bump is the next patch, and a release of a later year, by when the
+	// commit planned at was made, begins that year at its .0.0.
+	VersionScheme_VERSION_SCHEME_CALENDAR VersionScheme = 4
+)
+
+// Enum value maps for VersionScheme.
+var (
+	VersionScheme_name = map[int32]string{
+		0: "VERSION_SCHEME_UNSPECIFIED",
+		1: "VERSION_SCHEME_SEMVER",
+		2: "VERSION_SCHEME_MAJOR_MINOR",
+		3: "VERSION_SCHEME_NUMBER",
+		4: "VERSION_SCHEME_CALENDAR",
+	}
+	VersionScheme_value = map[string]int32{
+		"VERSION_SCHEME_UNSPECIFIED": 0,
+		"VERSION_SCHEME_SEMVER":      1,
+		"VERSION_SCHEME_MAJOR_MINOR": 2,
+		"VERSION_SCHEME_NUMBER":      3,
+		"VERSION_SCHEME_CALENDAR":    4,
+	}
+)
+
+func (x VersionScheme) Enum() *VersionScheme {
+	p := new(VersionScheme)
+	*p = x
+	return p
+}
+
+func (x VersionScheme) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (VersionScheme) Descriptor() protoreflect.EnumDescriptor {
+	return file_frontseat_type_v1alpha1_types_proto_enumTypes[3].Descriptor()
+}
+
+func (VersionScheme) Type() protoreflect.EnumType {
+	return &file_frontseat_type_v1alpha1_types_proto_enumTypes[3]
+}
+
+func (x VersionScheme) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use VersionScheme.Descriptor instead.
+func (VersionScheme) EnumDescriptor() ([]byte, []int) {
+	return file_frontseat_type_v1alpha1_types_proto_rawDescGZIP(), []int{3}
 }
 
 // LogLine is one line of a log.
@@ -383,7 +454,13 @@ const file_frontseat_type_v1alpha1_types_proto_rawDesc = "" +
 	"\n" +
 	"BUMP_MINOR\x10\x03\x12\x0e\n" +
 	"\n" +
-	"BUMP_MAJOR\x10\x04B\xfb\x01\n" +
+	"BUMP_MAJOR\x10\x04*\xa2\x01\n" +
+	"\rVersionScheme\x12\x1e\n" +
+	"\x1aVERSION_SCHEME_UNSPECIFIED\x10\x00\x12\x19\n" +
+	"\x15VERSION_SCHEME_SEMVER\x10\x01\x12\x1e\n" +
+	"\x1aVERSION_SCHEME_MAJOR_MINOR\x10\x02\x12\x19\n" +
+	"\x15VERSION_SCHEME_NUMBER\x10\x03\x12\x1b\n" +
+	"\x17VERSION_SCHEME_CALENDAR\x10\x04B\xfb\x01\n" +
 	"\x1bcom.frontseat.type.v1alpha1B\n" +
 	"TypesProtoP\x01ZRgithub.com/frontseat-dev/frontseat/sdk/go/api/frontseat/type/v1alpha1;typev1alpha1\xa2\x02\x03FTX\xaa\x02\x17Frontseat.Type.V1alpha1\xca\x02\x17Frontseat\\Type\\V1alpha1\xe2\x02#Frontseat\\Type\\V1alpha1\\GPBMetadata\xea\x02\x19Frontseat::Type::V1alpha1b\x06proto3"
 
@@ -399,18 +476,19 @@ func file_frontseat_type_v1alpha1_types_proto_rawDescGZIP() []byte {
 	return file_frontseat_type_v1alpha1_types_proto_rawDescData
 }
 
-var file_frontseat_type_v1alpha1_types_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
+var file_frontseat_type_v1alpha1_types_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
 var file_frontseat_type_v1alpha1_types_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
 var file_frontseat_type_v1alpha1_types_proto_goTypes = []any{
 	(LogStream)(0),                // 0: frontseat.type.v1alpha1.LogStream
 	(Profile)(0),                  // 1: frontseat.type.v1alpha1.Profile
 	(Bump)(0),                     // 2: frontseat.type.v1alpha1.Bump
-	(*LogLine)(nil),               // 3: frontseat.type.v1alpha1.LogLine
-	(*EntityRef)(nil),             // 4: frontseat.type.v1alpha1.EntityRef
-	(*timestamppb.Timestamp)(nil), // 5: google.protobuf.Timestamp
+	(VersionScheme)(0),            // 3: frontseat.type.v1alpha1.VersionScheme
+	(*LogLine)(nil),               // 4: frontseat.type.v1alpha1.LogLine
+	(*EntityRef)(nil),             // 5: frontseat.type.v1alpha1.EntityRef
+	(*timestamppb.Timestamp)(nil), // 6: google.protobuf.Timestamp
 }
 var file_frontseat_type_v1alpha1_types_proto_depIdxs = []int32{
-	5, // 0: frontseat.type.v1alpha1.LogLine.time:type_name -> google.protobuf.Timestamp
+	6, // 0: frontseat.type.v1alpha1.LogLine.time:type_name -> google.protobuf.Timestamp
 	0, // 1: frontseat.type.v1alpha1.LogLine.stream:type_name -> frontseat.type.v1alpha1.LogStream
 	2, // [2:2] is the sub-list for method output_type
 	2, // [2:2] is the sub-list for method input_type
@@ -429,7 +507,7 @@ func file_frontseat_type_v1alpha1_types_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_frontseat_type_v1alpha1_types_proto_rawDesc), len(file_frontseat_type_v1alpha1_types_proto_rawDesc)),
-			NumEnums:      3,
+			NumEnums:      4,
 			NumMessages:   2,
 			NumExtensions: 0,
 			NumServices:   0,

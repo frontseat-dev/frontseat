@@ -16,6 +16,7 @@ import (
 // The settings an entity has where no level says one.
 const (
 	DefaultTag        = "{unit}/v{version}"
+	DefaultScheme     = config.SchemeSemver
 	DefaultInitial    = "0.1.0"
 	DefaultVersioning = "release:conventional-commits"
 	DefaultBranching  = "release:release-flow"
@@ -66,6 +67,12 @@ type Settings struct {
 	// version's dash, and PrereleaseTag whether one is tagged.
 	Prerelease    string
 	PrereleaseTag bool
+	// Scheme is how its unit's versions are written and moved, Marker
+	// what its unit's releases end with, and History the writings they
+	// were tagged in before. Flavour is the entity's own: what its
+	// version ends with, after its unit's.
+	Scheme, Marker, Flavour string
+	History                 []config.Writing
 	// SetBy says, for each setting a level says, which entity says it.
 	SetBy map[string]entity.Ref
 }
@@ -103,6 +110,21 @@ func (r *Resolved) refused(ref entity.Ref) error {
 func (r *Resolved) Of(ref entity.Ref) (Settings, bool) {
 	s, ok := r.settings[ref]
 	return s, ok
+}
+
+// InitialOf is the version a unit of a scheme is first released at
+// where no level says one: none under calendar, whose first release is
+// of its year.
+func InitialOf(scheme string) string {
+	switch scheme {
+	case config.SchemeMajorMinor:
+		return "0.1"
+	case config.SchemeNumber:
+		return "1"
+	case config.SchemeCalendar:
+		return ""
+	}
+	return DefaultInitial
 }
 
 // Members returns the entities that take a unit's version.
@@ -153,7 +175,7 @@ func Resolve(w Workspace) (*Resolved, error) {
 	}
 	// inherited resolves the settings every level passes down.
 	inherited := func(levels ...entity.Ref) Settings {
-		s := Settings{Tag: DefaultTag, Initial: DefaultInitial, Versioning: DefaultVersioning, Branching: DefaultBranching, Prerelease: DefaultPrerelease, SetBy: map[string]entity.Ref{}}
+		s := Settings{Tag: DefaultTag, Scheme: DefaultScheme, Versioning: DefaultVersioning, Branching: DefaultBranching, Prerelease: DefaultPrerelease, SetBy: map[string]entity.Ref{}}
 		for i := len(levels) - 1; i >= 0; i-- {
 			for key, value := range said[levels[i]].Settings {
 				switch key {
@@ -169,11 +191,32 @@ func Resolve(w Workspace) (*Resolved, error) {
 					s.Prerelease = value
 				case config.ReleasePrereleaseTag:
 					s.PrereleaseTag = value == "true"
+				case config.ReleaseScheme:
+					s.Scheme = value
+				case config.ReleaseMarker:
+					s.Marker = value
+				case config.ReleaseFlavour:
+					s.Flavour = value
+				case config.ReleaseHistory:
+					s.History = said[levels[i]].History
 				default:
 					continue
 				}
 				s.SetBy[key] = levels[i]
 			}
+		}
+		if _, set := s.SetBy[config.ReleaseInitial]; !set {
+			s.Initial = InitialOf(s.Scheme)
+		}
+		return s
+	}
+	// flavoured is a member of a synced group's settings: its group's,
+	// with the flavour it says itself, where it says one.
+	flavoured := func(ref entity.Ref, s Settings) Settings {
+		s.SetBy = maps.Clone(s.SetBy)
+		if flavour, says := said[ref].Settings[config.ReleaseFlavour]; says {
+			s.Flavour = flavour
+			s.SetBy[config.ReleaseFlavour] = ref
 		}
 		return s
 	}
@@ -182,10 +225,10 @@ func Resolve(w Workspace) (*Resolved, error) {
 		return value, ok
 	}
 	// A member of a synced group is released as its group is: it says
-	// nothing of its own but its grouping.
+	// nothing of its own but its grouping, and its own flavour.
 	member := func(ref, unit entity.Ref) error {
 		for _, key := range slices.Sorted(maps.Keys(said[ref].Settings)) {
-			if key != config.ReleaseGrouping {
+			if key != config.ReleaseGrouping && key != config.ReleaseFlavour {
 				return &model.Mistake{Repository: said[ref].Repository, File: said[ref].File, Message: fmt.Sprintf("%s versions with %s, which says how it is released: spec.frontseat.release.%s is the group's to say", ref.Name, unit.Name, key)}
 			}
 		}
@@ -245,9 +288,7 @@ func Resolve(w Workspace) (*Resolved, error) {
 				if err := member(ref, domain); err != nil {
 					return nil, err
 				}
-				s := out.settings[domain]
-				s.SetBy = maps.Clone(s.SetBy)
-				out.settings[ref] = s
+				out.settings[ref] = flavoured(ref, out.settings[domain])
 				continue
 			}
 		}
@@ -282,8 +323,7 @@ func Resolve(w Workspace) (*Resolved, error) {
 			if err := member(ref, unit); err != nil {
 				return nil, err
 			}
-			s := out.settings[system]
-			s.SetBy = maps.Clone(s.SetBy)
+			s := flavoured(ref, out.settings[system])
 			if says {
 				s.SetBy[config.ReleaseGrouping] = ref
 			}
@@ -356,7 +396,8 @@ func (r *Resolved) contained(nested map[entity.Ref]string) {
 }
 
 // tagsApart refuses two units of one repository whose tags would be
-// spelled alike: one tag would then name two releases.
+// spelled alike, by their own writings or those of their history: one
+// tag would then name two releases.
 func (r *Resolved) tagsApart() error {
 	type spelled struct{ repository, tag string }
 	seen := map[spelled]entity.Ref{}
@@ -365,11 +406,19 @@ func (r *Resolved) tagsApart() error {
 		if s.Unit != ref || len(r.members[ref]) == 0 {
 			continue
 		}
-		at := spelled{r.entities[r.members[ref][0]].Repository, strings.ReplaceAll(s.Tag, "{unit}", ref.Name)}
-		if other, alike := seen[at]; alike {
-			return &model.Mistake{Message: fmt.Sprintf("%s and %s spell their tags alike in %s: %s", other, ref, at.repository, at.tag)}
+		patterns := []string{s.Tag}
+		for _, each := range s.History {
+			if each.Tag != "" {
+				patterns = append(patterns, each.Tag)
+			}
 		}
-		seen[at] = ref
+		for _, pattern := range patterns {
+			at := spelled{r.entities[r.members[ref][0]].Repository, strings.ReplaceAll(pattern, "{unit}", ref.Name)}
+			if other, alike := seen[at]; alike && other != ref {
+				return &model.Mistake{Message: fmt.Sprintf("%s and %s spell their tags alike in %s: %s", other, ref, at.repository, at.tag)}
+			}
+			seen[at] = ref
+		}
 	}
 	return nil
 }

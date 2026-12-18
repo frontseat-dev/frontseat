@@ -465,8 +465,18 @@ what is set to nothing a release has, and a variable set twice.
 
 A module is compiled by one action, so `main.<variable>` is set in every
 program of the module alike, and each is given what the release plans
-for the Component that owns the module: a program of another Component
-nested in the module's directory says the module's owner's version.
+for the Component that owns the module, with that Component's flavour
+last where it says one (`spec.frontseat.release.flavour`): a program of
+another Component nested in the module's directory says the module's
+owner's version. The linker writes the version as it is given, whatever
+the unit's scheme and marker (`109`, `4.2.24.Final`, `33.5.0-jre`).
+
+What Go ships in a release is programs. A module as a library, released
+for the go command to fetch, is not served: the go command finds a
+module by a tag at the module's own directory, `<directory>/vX.Y.Z`,
+with its major version in its path from 2 on, and a unit has one tag,
+which names the unit and not a directory. A tag for each module is a
+design of its own.
 
 Pass a literal directory separately from glob patterns. `repo.glob(root,
 patterns)` delegates selection to the host snapshot; it also records the scope

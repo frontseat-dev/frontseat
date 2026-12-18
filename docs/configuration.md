@@ -76,7 +76,7 @@ list of text. A list replaces the whole list it overrides.
 | `go` | `test-timeout` | text, a Go duration | `"10m"` | How long each test action may run, as the go command's `-timeout` reads it. |
 | `go` | `test-shards` | whole number, 1 or more | `1` | Into how many actions a package's tests are cut at most. |
 | `go` | `tags` | list of text | `[]` | The build tags a module is linted, compiled and tested with. |
-| `go` | `version` | list of `<package>.<variable>=<what>` | `[]` | The string variables a program says its version by. `<what>` is `version`, `tag`, `commit` or `unit`, of the release the program is linked for. |
+| `go` | `version` | list of `<package>.<variable>=<what>` | `[]` | The string variables a program says its version by. `<what>` is `version` (its Component's, flavour included), `tag`, `commit` or `unit`, of the release the program is linked for. A release of Go is its programs: a module released for the go command to fetch is not served. |
 | `gib` | `repository` | text | `""` | Image destination such as `ghcr.io/example/app`. The release version supplies the tag. |
 | `helm` | `repository` | text | `""` | Chart destination such as `oci://ghcr.io/example/charts`. Helm appends the chart name and packaged version. |
 | `helm` | `release-app-version` | switch | `false` | Set the packaged chart's appVersion to the release version. The default preserves the value from Chart.yaml. |
@@ -128,7 +128,7 @@ A project's directory identifies its owning Component. The catalog provider supp
 | Rule | Keys | How it holds |
 |---|---|---|
 | By membership | `plugins`, `platforms` | The Component overrides its System, which overrides its Domain. Each plugin option resolves independently and falls back to the project's repository settings and plugin defaults. An explicit platforms list replaces the entire inherited list. |
-| By group | `release`, except `grouping` | A Component takes each setting it does not say from its System, then from the System's Domain, then the default. `grouping` is each entity's own. |
+| By group | `release`, except `grouping` | A Component takes each setting it does not say from its System, then from the System's Domain, then the default. `grouping` is each entity's own; `flavour` is each entity's own too, inherited where it says none. |
 | Not inherited | `test`, `generated`, `actions`, `service`, `release.grouping` | The value is the entity's alone. |
 
 ### `plugins`
@@ -420,14 +420,54 @@ is released with its System or its Domain where that group is synced.
 |---|---|---|---|
 | `grouping` | `synced` or `independent` | a System is synced; a Domain is not; a Component follows its System | Whether the members of a group release at one version (`synced`) or each alone. A Component of a synced System says `independent` to release alone. |
 | `tag` | text | `{unit}/v{version}` | How the tag is spelled: `{version}` once, and `{unit}` where the unit's name is wanted. |
-| `initial` | text, `MAJOR.MINOR.PATCH` | `0.1.0` | The version a unit with no release starts from. |
-| `versioning` | text, `<plugin>:<name>` | `release:conventional-commits` | The strategy that says the next version. |
+| `initial` | text, numbers as `scheme` writes them | `0.1.0`, `0.1` or `1`, by `scheme` | The version a unit with no release starts from. Not said under `calendar`, whose first release is `<year>.0.0`. |
+| `scheme` | `semver`, `major-minor`, `number` or `calendar` | `semver` | How the unit's versions are written and moved (below). |
+| `marker` | text, a dot, a letter, then letters and digits | none | What each release's version ends with, as `.Final`: in its tag and its plan. A prerelease has none. |
+| `flavour` | text, a dash, a letter, then letters and digits | none | What the entity's own version ends with, after its unit's, as `-jre`: what its actions are told is its version. No part of its unit's version or tag. |
+| `history` | list of writings, each of `tag`, `scheme` and `marker` | none | How the unit's releases were tagged before: each read, never written. What an entry leaves out is the unit's own `tag` and `scheme`, and no marker. |
+| `versioning` | text, `<plugin>:<name>` | `release:conventional-commits` | The strategy that says how far the next version moves; the host moves it, by `scheme`. |
 | `branching` | text, `<plugin>:<name>` | `release:release-flow` | The strategy that says which branches release what. |
 | `prerelease` | text | `{branch}-{timestamp}` | How a prerelease is spelled after the version's dash, from `{branch}`, `{timestamp}`, `{epoch}` and `{sha}`. |
 | `prerelease-tag` | switch | `false` | Whether a prerelease is tagged. |
 
-A member of a synced group says nothing but `grouping`: the rest is the
-group's to say.
+A member of a synced group says nothing but `grouping` and its own
+`flavour`: the rest is the group's to say.
+
+How each scheme moves a version, by the bump the versioning strategy
+answers:
+
+| `scheme` | Written | A fix | A feature | A breaking change | A line (`release/<line>`) |
+|---|---|---|---|---|---|
+| `semver` | `1.4.2` | `1.4.3` | `1.5.0` | `2.0.0` | two numbers, `1.26`: `1.26.x` |
+| `major-minor` | `2.596` | `2.597` | `2.597` | `3.0` | one number, `2`: `2.x`; or two, `2.541`: `2.541`, then `2.541.1`, `2.541.2` |
+| `number` | `108` | `109` | `109` | `109` | one number, `109`: that version alone |
+| `calendar` | `2026.0.1` | `2026.0.2` | `2026.0.2` | `2026.0.2` | two numbers, `2026.1`: `2026.1.0`, then `2026.1.1` |
+
+Under `calendar` a release off a line of a later year than the last,
+by when the commit planned at was made (UTC) and never by the clock, is
+`<year>.0.0`. A unit that changes scheme continues above what it was
+released as, and lists the scheme it leaves in `history`; a tag is a
+release only where the unit's writing, or one of its `history`, reads
+it whole, so a floating `v1` beside `v1.4.2` is none under `semver`.
+Not served: four numbers, a named train, a calendar period other than
+a year, a maintenance line of `number`, and a stable release from the default
+branch.
+
+```yaml
+# catalog-info.yaml
+# Netty's tags, its marker dropped from now on
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: netty
+spec:
+  owner: team
+  frontseat:
+    release:
+      tag: "netty-{version}"
+      history:
+        - marker: .Final          # netty-4.2.23.Final is a release
+```
 
 ```yaml
 # catalog-info.yaml

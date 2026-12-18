@@ -167,7 +167,9 @@ type EntityRelease struct {
 	// the unit's name. Two units of one repository whose tags would be
 	// spelled alike are refused by name.
 	Tag string `protobuf:"bytes,4,opt,name=tag,proto3" json:"tag,omitempty"`
-	// Initial is the version of its first release.
+	// Initial is the version of its first release, as its scheme writes
+	// one: 0.1.0, 0.1 or 1 by default; empty under calendar, whose first
+	// release is of its year.
 	Initial string `protobuf:"bytes,5,opt,name=initial,proto3" json:"initial,omitempty"`
 	// `versioning_strategy` is the versioning strategy its unit's next
 	// version is asked of, as "<plugin>:<name>":
@@ -184,7 +186,23 @@ type EntityRelease struct {
 	PrereleaseTag bool `protobuf:"varint,9,opt,name=prerelease_tag,json=prereleaseTag,proto3" json:"prerelease_tag,omitempty"`
 	// `set_by` says, for each setting, which entity set it; a setting no
 	// level sets is the default, and is not listed.
-	SetBy         []*ReleaseSettingOrigin `protobuf:"bytes,10,rep,name=set_by,json=setBy,proto3" json:"set_by,omitempty"`
+	SetBy []*ReleaseSettingOrigin `protobuf:"bytes,10,rep,name=set_by,json=setBy,proto3" json:"set_by,omitempty"`
+	// Scheme is how its unit's versions are written and moved: semver,
+	// unless a level says otherwise.
+	Scheme v1alpha1.VersionScheme `protobuf:"varint,11,opt,name=scheme,proto3,enum=frontseat.type.v1alpha1.VersionScheme" json:"scheme,omitempty"`
+	// Marker is what its unit's releases end with, as ".Final"; empty for
+	// none. A prerelease has none.
+	Marker string `protobuf:"bytes,12,opt,name=marker,proto3" json:"marker,omitempty"`
+	// Flavour is what the entity's own version ends with, after its unit's,
+	// as "-jre": what its actions are told is its version. It is no part
+	// of its unit's version or tag. Each entity says its own, or inherits
+	// its system's or its domain's.
+	Flavour string `protobuf:"bytes,13,opt,name=flavour,proto3" json:"flavour,omitempty"`
+	// History are the writings its unit's releases were tagged in before
+	// the one it tags in now: each read, never written, and said whole,
+	// what its catalog file leaves out of one being its unit's own tag
+	// and scheme.
+	History       []*ReleaseWriting `protobuf:"bytes,14,rep,name=history,proto3" json:"history,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -289,12 +307,106 @@ func (x *EntityRelease) GetSetBy() []*ReleaseSettingOrigin {
 	return nil
 }
 
+func (x *EntityRelease) GetScheme() v1alpha1.VersionScheme {
+	if x != nil {
+		return x.Scheme
+	}
+	return v1alpha1.VersionScheme(0)
+}
+
+func (x *EntityRelease) GetMarker() string {
+	if x != nil {
+		return x.Marker
+	}
+	return ""
+}
+
+func (x *EntityRelease) GetFlavour() string {
+	if x != nil {
+		return x.Flavour
+	}
+	return ""
+}
+
+func (x *EntityRelease) GetHistory() []*ReleaseWriting {
+	if x != nil {
+		return x.History
+	}
+	return nil
+}
+
+// ReleaseWriting is one way a unit's releases were tagged: a tag
+// pattern, a scheme and a marker. A tag is a release of the unit only
+// where its own writing, or one of its history, reads it whole.
+type ReleaseWriting struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Tag is the pattern, as EntityRelease.tag says one.
+	Tag string `protobuf:"bytes,1,opt,name=tag,proto3" json:"tag,omitempty"`
+	// Scheme is how versions were written in it.
+	Scheme v1alpha1.VersionScheme `protobuf:"varint,2,opt,name=scheme,proto3,enum=frontseat.type.v1alpha1.VersionScheme" json:"scheme,omitempty"`
+	// Marker is what its releases ended with; empty for none.
+	Marker        string `protobuf:"bytes,3,opt,name=marker,proto3" json:"marker,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReleaseWriting) Reset() {
+	*x = ReleaseWriting{}
+	mi := &file_frontseat_build_v1alpha1_graph_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReleaseWriting) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReleaseWriting) ProtoMessage() {}
+
+func (x *ReleaseWriting) ProtoReflect() protoreflect.Message {
+	mi := &file_frontseat_build_v1alpha1_graph_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReleaseWriting.ProtoReflect.Descriptor instead.
+func (*ReleaseWriting) Descriptor() ([]byte, []int) {
+	return file_frontseat_build_v1alpha1_graph_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *ReleaseWriting) GetTag() string {
+	if x != nil {
+		return x.Tag
+	}
+	return ""
+}
+
+func (x *ReleaseWriting) GetScheme() v1alpha1.VersionScheme {
+	if x != nil {
+		return x.Scheme
+	}
+	return v1alpha1.VersionScheme(0)
+}
+
+func (x *ReleaseWriting) GetMarker() string {
+	if x != nil {
+		return x.Marker
+	}
+	return ""
+}
+
 // ReleaseSettingOrigin is where one release setting came from.
 type ReleaseSettingOrigin struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Key is the setting, as spec.frontseat.release writes it: "grouping",
-	// "tag", "initial", "versioning", "branching", "prerelease" or
-	// "prerelease-tag". The keys are the catalog file's own spelling,
+	// "tag", "initial", "versioning", "branching", "prerelease",
+	// "prerelease-tag", "scheme", "marker", "flavour" or "history". The keys are the catalog file's own spelling,
 	// which is why one is "versioning" and not a field's name.
 	Key string `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
 	// Entity is the entity whose catalog file sets it.
@@ -305,7 +417,7 @@ type ReleaseSettingOrigin struct {
 
 func (x *ReleaseSettingOrigin) Reset() {
 	*x = ReleaseSettingOrigin{}
-	mi := &file_frontseat_build_v1alpha1_graph_proto_msgTypes[2]
+	mi := &file_frontseat_build_v1alpha1_graph_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -317,7 +429,7 @@ func (x *ReleaseSettingOrigin) String() string {
 func (*ReleaseSettingOrigin) ProtoMessage() {}
 
 func (x *ReleaseSettingOrigin) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_build_v1alpha1_graph_proto_msgTypes[2]
+	mi := &file_frontseat_build_v1alpha1_graph_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -330,7 +442,7 @@ func (x *ReleaseSettingOrigin) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReleaseSettingOrigin.ProtoReflect.Descriptor instead.
 func (*ReleaseSettingOrigin) Descriptor() ([]byte, []int) {
-	return file_frontseat_build_v1alpha1_graph_proto_rawDescGZIP(), []int{2}
+	return file_frontseat_build_v1alpha1_graph_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *ReleaseSettingOrigin) GetKey() string {
@@ -366,7 +478,7 @@ type EntityRelation struct {
 
 func (x *EntityRelation) Reset() {
 	*x = EntityRelation{}
-	mi := &file_frontseat_build_v1alpha1_graph_proto_msgTypes[3]
+	mi := &file_frontseat_build_v1alpha1_graph_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -378,7 +490,7 @@ func (x *EntityRelation) String() string {
 func (*EntityRelation) ProtoMessage() {}
 
 func (x *EntityRelation) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_build_v1alpha1_graph_proto_msgTypes[3]
+	mi := &file_frontseat_build_v1alpha1_graph_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -391,7 +503,7 @@ func (x *EntityRelation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EntityRelation.ProtoReflect.Descriptor instead.
 func (*EntityRelation) Descriptor() ([]byte, []int) {
-	return file_frontseat_build_v1alpha1_graph_proto_rawDescGZIP(), []int{3}
+	return file_frontseat_build_v1alpha1_graph_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *EntityRelation) GetType() string {
@@ -450,7 +562,7 @@ type Project struct {
 
 func (x *Project) Reset() {
 	*x = Project{}
-	mi := &file_frontseat_build_v1alpha1_graph_proto_msgTypes[4]
+	mi := &file_frontseat_build_v1alpha1_graph_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -462,7 +574,7 @@ func (x *Project) String() string {
 func (*Project) ProtoMessage() {}
 
 func (x *Project) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_build_v1alpha1_graph_proto_msgTypes[4]
+	mi := &file_frontseat_build_v1alpha1_graph_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -475,7 +587,7 @@ func (x *Project) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Project.ProtoReflect.Descriptor instead.
 func (*Project) Descriptor() ([]byte, []int) {
-	return file_frontseat_build_v1alpha1_graph_proto_rawDescGZIP(), []int{4}
+	return file_frontseat_build_v1alpha1_graph_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *Project) GetRef() *ProjectRef {
@@ -566,7 +678,7 @@ type ProjectRequirement struct {
 
 func (x *ProjectRequirement) Reset() {
 	*x = ProjectRequirement{}
-	mi := &file_frontseat_build_v1alpha1_graph_proto_msgTypes[5]
+	mi := &file_frontseat_build_v1alpha1_graph_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -578,7 +690,7 @@ func (x *ProjectRequirement) String() string {
 func (*ProjectRequirement) ProtoMessage() {}
 
 func (x *ProjectRequirement) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_build_v1alpha1_graph_proto_msgTypes[5]
+	mi := &file_frontseat_build_v1alpha1_graph_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -591,7 +703,7 @@ func (x *ProjectRequirement) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProjectRequirement.ProtoReflect.Descriptor instead.
 func (*ProjectRequirement) Descriptor() ([]byte, []int) {
-	return file_frontseat_build_v1alpha1_graph_proto_rawDescGZIP(), []int{5}
+	return file_frontseat_build_v1alpha1_graph_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *ProjectRequirement) GetCoordinate() string {
@@ -641,7 +753,7 @@ type ProjectRef struct {
 
 func (x *ProjectRef) Reset() {
 	*x = ProjectRef{}
-	mi := &file_frontseat_build_v1alpha1_graph_proto_msgTypes[6]
+	mi := &file_frontseat_build_v1alpha1_graph_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -653,7 +765,7 @@ func (x *ProjectRef) String() string {
 func (*ProjectRef) ProtoMessage() {}
 
 func (x *ProjectRef) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_build_v1alpha1_graph_proto_msgTypes[6]
+	mi := &file_frontseat_build_v1alpha1_graph_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -666,7 +778,7 @@ func (x *ProjectRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProjectRef.ProtoReflect.Descriptor instead.
 func (*ProjectRef) Descriptor() ([]byte, []int) {
-	return file_frontseat_build_v1alpha1_graph_proto_rawDescGZIP(), []int{6}
+	return file_frontseat_build_v1alpha1_graph_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *ProjectRef) GetRepository() string {
@@ -706,7 +818,7 @@ type ProjectOption struct {
 
 func (x *ProjectOption) Reset() {
 	*x = ProjectOption{}
-	mi := &file_frontseat_build_v1alpha1_graph_proto_msgTypes[7]
+	mi := &file_frontseat_build_v1alpha1_graph_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -718,7 +830,7 @@ func (x *ProjectOption) String() string {
 func (*ProjectOption) ProtoMessage() {}
 
 func (x *ProjectOption) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_build_v1alpha1_graph_proto_msgTypes[7]
+	mi := &file_frontseat_build_v1alpha1_graph_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -731,7 +843,7 @@ func (x *ProjectOption) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProjectOption.ProtoReflect.Descriptor instead.
 func (*ProjectOption) Descriptor() ([]byte, []int) {
-	return file_frontseat_build_v1alpha1_graph_proto_rawDescGZIP(), []int{7}
+	return file_frontseat_build_v1alpha1_graph_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *ProjectOption) GetName() string {
@@ -770,7 +882,7 @@ type ListEntitiesRequest struct {
 
 func (x *ListEntitiesRequest) Reset() {
 	*x = ListEntitiesRequest{}
-	mi := &file_frontseat_build_v1alpha1_graph_proto_msgTypes[8]
+	mi := &file_frontseat_build_v1alpha1_graph_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -782,7 +894,7 @@ func (x *ListEntitiesRequest) String() string {
 func (*ListEntitiesRequest) ProtoMessage() {}
 
 func (x *ListEntitiesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_build_v1alpha1_graph_proto_msgTypes[8]
+	mi := &file_frontseat_build_v1alpha1_graph_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -795,7 +907,7 @@ func (x *ListEntitiesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListEntitiesRequest.ProtoReflect.Descriptor instead.
 func (*ListEntitiesRequest) Descriptor() ([]byte, []int) {
-	return file_frontseat_build_v1alpha1_graph_proto_rawDescGZIP(), []int{8}
+	return file_frontseat_build_v1alpha1_graph_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *ListEntitiesRequest) GetPageSize() int32 {
@@ -825,7 +937,7 @@ type ListEntitiesResponse struct {
 
 func (x *ListEntitiesResponse) Reset() {
 	*x = ListEntitiesResponse{}
-	mi := &file_frontseat_build_v1alpha1_graph_proto_msgTypes[9]
+	mi := &file_frontseat_build_v1alpha1_graph_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -837,7 +949,7 @@ func (x *ListEntitiesResponse) String() string {
 func (*ListEntitiesResponse) ProtoMessage() {}
 
 func (x *ListEntitiesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_build_v1alpha1_graph_proto_msgTypes[9]
+	mi := &file_frontseat_build_v1alpha1_graph_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -850,7 +962,7 @@ func (x *ListEntitiesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListEntitiesResponse.ProtoReflect.Descriptor instead.
 func (*ListEntitiesResponse) Descriptor() ([]byte, []int) {
-	return file_frontseat_build_v1alpha1_graph_proto_rawDescGZIP(), []int{9}
+	return file_frontseat_build_v1alpha1_graph_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *ListEntitiesResponse) GetEntities() []*Entity {
@@ -882,7 +994,7 @@ type ListProjectsRequest struct {
 
 func (x *ListProjectsRequest) Reset() {
 	*x = ListProjectsRequest{}
-	mi := &file_frontseat_build_v1alpha1_graph_proto_msgTypes[10]
+	mi := &file_frontseat_build_v1alpha1_graph_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -894,7 +1006,7 @@ func (x *ListProjectsRequest) String() string {
 func (*ListProjectsRequest) ProtoMessage() {}
 
 func (x *ListProjectsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_build_v1alpha1_graph_proto_msgTypes[10]
+	mi := &file_frontseat_build_v1alpha1_graph_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -907,7 +1019,7 @@ func (x *ListProjectsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListProjectsRequest.ProtoReflect.Descriptor instead.
 func (*ListProjectsRequest) Descriptor() ([]byte, []int) {
-	return file_frontseat_build_v1alpha1_graph_proto_rawDescGZIP(), []int{10}
+	return file_frontseat_build_v1alpha1_graph_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *ListProjectsRequest) GetPageSize() int32 {
@@ -937,7 +1049,7 @@ type ListProjectsResponse struct {
 
 func (x *ListProjectsResponse) Reset() {
 	*x = ListProjectsResponse{}
-	mi := &file_frontseat_build_v1alpha1_graph_proto_msgTypes[11]
+	mi := &file_frontseat_build_v1alpha1_graph_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -949,7 +1061,7 @@ func (x *ListProjectsResponse) String() string {
 func (*ListProjectsResponse) ProtoMessage() {}
 
 func (x *ListProjectsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_frontseat_build_v1alpha1_graph_proto_msgTypes[11]
+	mi := &file_frontseat_build_v1alpha1_graph_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -962,7 +1074,7 @@ func (x *ListProjectsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListProjectsResponse.ProtoReflect.Descriptor instead.
 func (*ListProjectsResponse) Descriptor() ([]byte, []int) {
-	return file_frontseat_build_v1alpha1_graph_proto_rawDescGZIP(), []int{11}
+	return file_frontseat_build_v1alpha1_graph_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *ListProjectsResponse) GetProjects() []*Project {
@@ -995,7 +1107,7 @@ const file_frontseat_build_v1alpha1_graph_proto_rawDesc = "" +
 	"\bmanifest\x18\x05 \x01(\tB\x04\xe2A\x01\x03R\bmanifest\x12L\n" +
 	"\trelations\x18\x06 \x03(\v2(.frontseat.build.v1alpha1.EntityRelationB\x04\xe2A\x01\x03R\trelations\x12G\n" +
 	"\arelease\x18\a \x01(\v2'.frontseat.build.v1alpha1.EntityReleaseB\x04\xe2A\x01\x03R\arelease\x12\x1c\n" +
-	"\x06commit\x18\b \x01(\tB\x04\xe2A\x01\x03R\x06commit\"\x97\x04\n" +
+	"\x06commit\x18\b \x01(\tB\x04\xe2A\x01\x03R\x06commit\"\xe5\x05\n" +
 	"\rEntityRelease\x12<\n" +
 	"\x04unit\x18\x01 \x01(\v2\".frontseat.type.v1alpha1.EntityRefB\x04\xe2A\x01\x03R\x04unit\x12>\n" +
 	"\x05group\x18\x02 \x01(\v2\".frontseat.type.v1alpha1.EntityRefB\x04\xe2A\x01\x03R\x05group\x12D\n" +
@@ -1009,7 +1121,15 @@ const file_frontseat_build_v1alpha1_graph_proto_rawDesc = "" +
 	"prerelease\x12+\n" +
 	"\x0eprerelease_tag\x18\t \x01(\bB\x04\xe2A\x01\x03R\rprereleaseTag\x12K\n" +
 	"\x06set_by\x18\n" +
-	" \x03(\v2..frontseat.build.v1alpha1.ReleaseSettingOriginB\x04\xe2A\x01\x03R\x05setBy\"p\n" +
+	" \x03(\v2..frontseat.build.v1alpha1.ReleaseSettingOriginB\x04\xe2A\x01\x03R\x05setBy\x12D\n" +
+	"\x06scheme\x18\v \x01(\x0e2&.frontseat.type.v1alpha1.VersionSchemeB\x04\xe2A\x01\x03R\x06scheme\x12\x1c\n" +
+	"\x06marker\x18\f \x01(\tB\x04\xe2A\x01\x03R\x06marker\x12\x1e\n" +
+	"\aflavour\x18\r \x01(\tB\x04\xe2A\x01\x03R\aflavour\x12H\n" +
+	"\ahistory\x18\x0e \x03(\v2(.frontseat.build.v1alpha1.ReleaseWritingB\x04\xe2A\x01\x03R\ahistory\"\x8c\x01\n" +
+	"\x0eReleaseWriting\x12\x16\n" +
+	"\x03tag\x18\x01 \x01(\tB\x04\xe2A\x01\x03R\x03tag\x12D\n" +
+	"\x06scheme\x18\x02 \x01(\x0e2&.frontseat.type.v1alpha1.VersionSchemeB\x04\xe2A\x01\x03R\x06scheme\x12\x1c\n" +
+	"\x06marker\x18\x03 \x01(\tB\x04\xe2A\x01\x03R\x06marker\"p\n" +
 	"\x14ReleaseSettingOrigin\x12\x16\n" +
 	"\x03key\x18\x01 \x01(\tB\x04\xe2A\x01\x03R\x03key\x12@\n" +
 	"\x06entity\x18\x02 \x01(\v2\".frontseat.type.v1alpha1.EntityRefB\x04\xe2A\x01\x03R\x06entity\"\x99\x01\n" +
@@ -1077,55 +1197,60 @@ func file_frontseat_build_v1alpha1_graph_proto_rawDescGZIP() []byte {
 	return file_frontseat_build_v1alpha1_graph_proto_rawDescData
 }
 
-var file_frontseat_build_v1alpha1_graph_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
+var file_frontseat_build_v1alpha1_graph_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
 var file_frontseat_build_v1alpha1_graph_proto_goTypes = []any{
 	(*Entity)(nil),                  // 0: frontseat.build.v1alpha1.Entity
 	(*EntityRelease)(nil),           // 1: frontseat.build.v1alpha1.EntityRelease
-	(*ReleaseSettingOrigin)(nil),    // 2: frontseat.build.v1alpha1.ReleaseSettingOrigin
-	(*EntityRelation)(nil),          // 3: frontseat.build.v1alpha1.EntityRelation
-	(*Project)(nil),                 // 4: frontseat.build.v1alpha1.Project
-	(*ProjectRequirement)(nil),      // 5: frontseat.build.v1alpha1.ProjectRequirement
-	(*ProjectRef)(nil),              // 6: frontseat.build.v1alpha1.ProjectRef
-	(*ProjectOption)(nil),           // 7: frontseat.build.v1alpha1.ProjectOption
-	(*ListEntitiesRequest)(nil),     // 8: frontseat.build.v1alpha1.ListEntitiesRequest
-	(*ListEntitiesResponse)(nil),    // 9: frontseat.build.v1alpha1.ListEntitiesResponse
-	(*ListProjectsRequest)(nil),     // 10: frontseat.build.v1alpha1.ListProjectsRequest
-	(*ListProjectsResponse)(nil),    // 11: frontseat.build.v1alpha1.ListProjectsResponse
-	(*v1alpha1.EntityRef)(nil),      // 12: frontseat.type.v1alpha1.EntityRef
-	(Grouping)(0),                   // 13: frontseat.build.v1alpha1.Grouping
-	(*v1alpha1.SourceLocation)(nil), // 14: frontseat.type.v1alpha1.SourceLocation
-	(*v1alpha1.OptionValue)(nil),    // 15: frontseat.type.v1alpha1.OptionValue
+	(*ReleaseWriting)(nil),          // 2: frontseat.build.v1alpha1.ReleaseWriting
+	(*ReleaseSettingOrigin)(nil),    // 3: frontseat.build.v1alpha1.ReleaseSettingOrigin
+	(*EntityRelation)(nil),          // 4: frontseat.build.v1alpha1.EntityRelation
+	(*Project)(nil),                 // 5: frontseat.build.v1alpha1.Project
+	(*ProjectRequirement)(nil),      // 6: frontseat.build.v1alpha1.ProjectRequirement
+	(*ProjectRef)(nil),              // 7: frontseat.build.v1alpha1.ProjectRef
+	(*ProjectOption)(nil),           // 8: frontseat.build.v1alpha1.ProjectOption
+	(*ListEntitiesRequest)(nil),     // 9: frontseat.build.v1alpha1.ListEntitiesRequest
+	(*ListEntitiesResponse)(nil),    // 10: frontseat.build.v1alpha1.ListEntitiesResponse
+	(*ListProjectsRequest)(nil),     // 11: frontseat.build.v1alpha1.ListProjectsRequest
+	(*ListProjectsResponse)(nil),    // 12: frontseat.build.v1alpha1.ListProjectsResponse
+	(*v1alpha1.EntityRef)(nil),      // 13: frontseat.type.v1alpha1.EntityRef
+	(Grouping)(0),                   // 14: frontseat.build.v1alpha1.Grouping
+	(v1alpha1.VersionScheme)(0),     // 15: frontseat.type.v1alpha1.VersionScheme
+	(*v1alpha1.SourceLocation)(nil), // 16: frontseat.type.v1alpha1.SourceLocation
+	(*v1alpha1.OptionValue)(nil),    // 17: frontseat.type.v1alpha1.OptionValue
 }
 var file_frontseat_build_v1alpha1_graph_proto_depIdxs = []int32{
-	12, // 0: frontseat.build.v1alpha1.Entity.ref:type_name -> frontseat.type.v1alpha1.EntityRef
-	12, // 1: frontseat.build.v1alpha1.Entity.depends_on:type_name -> frontseat.type.v1alpha1.EntityRef
-	3,  // 2: frontseat.build.v1alpha1.Entity.relations:type_name -> frontseat.build.v1alpha1.EntityRelation
+	13, // 0: frontseat.build.v1alpha1.Entity.ref:type_name -> frontseat.type.v1alpha1.EntityRef
+	13, // 1: frontseat.build.v1alpha1.Entity.depends_on:type_name -> frontseat.type.v1alpha1.EntityRef
+	4,  // 2: frontseat.build.v1alpha1.Entity.relations:type_name -> frontseat.build.v1alpha1.EntityRelation
 	1,  // 3: frontseat.build.v1alpha1.Entity.release:type_name -> frontseat.build.v1alpha1.EntityRelease
-	12, // 4: frontseat.build.v1alpha1.EntityRelease.unit:type_name -> frontseat.type.v1alpha1.EntityRef
-	12, // 5: frontseat.build.v1alpha1.EntityRelease.group:type_name -> frontseat.type.v1alpha1.EntityRef
-	13, // 6: frontseat.build.v1alpha1.EntityRelease.grouping:type_name -> frontseat.build.v1alpha1.Grouping
-	2,  // 7: frontseat.build.v1alpha1.EntityRelease.set_by:type_name -> frontseat.build.v1alpha1.ReleaseSettingOrigin
-	12, // 8: frontseat.build.v1alpha1.ReleaseSettingOrigin.entity:type_name -> frontseat.type.v1alpha1.EntityRef
-	12, // 9: frontseat.build.v1alpha1.EntityRelation.target:type_name -> frontseat.type.v1alpha1.EntityRef
-	6,  // 10: frontseat.build.v1alpha1.Project.ref:type_name -> frontseat.build.v1alpha1.ProjectRef
-	12, // 11: frontseat.build.v1alpha1.Project.owner:type_name -> frontseat.type.v1alpha1.EntityRef
-	7,  // 12: frontseat.build.v1alpha1.Project.options:type_name -> frontseat.build.v1alpha1.ProjectOption
-	5,  // 13: frontseat.build.v1alpha1.Project.requires:type_name -> frontseat.build.v1alpha1.ProjectRequirement
-	14, // 14: frontseat.build.v1alpha1.ProjectRequirement.origin:type_name -> frontseat.type.v1alpha1.SourceLocation
-	6,  // 15: frontseat.build.v1alpha1.ProjectRequirement.provider_project:type_name -> frontseat.build.v1alpha1.ProjectRef
-	15, // 16: frontseat.build.v1alpha1.ProjectOption.value:type_name -> frontseat.type.v1alpha1.OptionValue
-	14, // 17: frontseat.build.v1alpha1.ProjectOption.origin:type_name -> frontseat.type.v1alpha1.SourceLocation
-	0,  // 18: frontseat.build.v1alpha1.ListEntitiesResponse.entities:type_name -> frontseat.build.v1alpha1.Entity
-	4,  // 19: frontseat.build.v1alpha1.ListProjectsResponse.projects:type_name -> frontseat.build.v1alpha1.Project
-	8,  // 20: frontseat.build.v1alpha1.GraphService.ListEntities:input_type -> frontseat.build.v1alpha1.ListEntitiesRequest
-	10, // 21: frontseat.build.v1alpha1.GraphService.ListProjects:input_type -> frontseat.build.v1alpha1.ListProjectsRequest
-	9,  // 22: frontseat.build.v1alpha1.GraphService.ListEntities:output_type -> frontseat.build.v1alpha1.ListEntitiesResponse
-	11, // 23: frontseat.build.v1alpha1.GraphService.ListProjects:output_type -> frontseat.build.v1alpha1.ListProjectsResponse
-	22, // [22:24] is the sub-list for method output_type
-	20, // [20:22] is the sub-list for method input_type
-	20, // [20:20] is the sub-list for extension type_name
-	20, // [20:20] is the sub-list for extension extendee
-	0,  // [0:20] is the sub-list for field type_name
+	13, // 4: frontseat.build.v1alpha1.EntityRelease.unit:type_name -> frontseat.type.v1alpha1.EntityRef
+	13, // 5: frontseat.build.v1alpha1.EntityRelease.group:type_name -> frontseat.type.v1alpha1.EntityRef
+	14, // 6: frontseat.build.v1alpha1.EntityRelease.grouping:type_name -> frontseat.build.v1alpha1.Grouping
+	3,  // 7: frontseat.build.v1alpha1.EntityRelease.set_by:type_name -> frontseat.build.v1alpha1.ReleaseSettingOrigin
+	15, // 8: frontseat.build.v1alpha1.EntityRelease.scheme:type_name -> frontseat.type.v1alpha1.VersionScheme
+	2,  // 9: frontseat.build.v1alpha1.EntityRelease.history:type_name -> frontseat.build.v1alpha1.ReleaseWriting
+	15, // 10: frontseat.build.v1alpha1.ReleaseWriting.scheme:type_name -> frontseat.type.v1alpha1.VersionScheme
+	13, // 11: frontseat.build.v1alpha1.ReleaseSettingOrigin.entity:type_name -> frontseat.type.v1alpha1.EntityRef
+	13, // 12: frontseat.build.v1alpha1.EntityRelation.target:type_name -> frontseat.type.v1alpha1.EntityRef
+	7,  // 13: frontseat.build.v1alpha1.Project.ref:type_name -> frontseat.build.v1alpha1.ProjectRef
+	13, // 14: frontseat.build.v1alpha1.Project.owner:type_name -> frontseat.type.v1alpha1.EntityRef
+	8,  // 15: frontseat.build.v1alpha1.Project.options:type_name -> frontseat.build.v1alpha1.ProjectOption
+	6,  // 16: frontseat.build.v1alpha1.Project.requires:type_name -> frontseat.build.v1alpha1.ProjectRequirement
+	16, // 17: frontseat.build.v1alpha1.ProjectRequirement.origin:type_name -> frontseat.type.v1alpha1.SourceLocation
+	7,  // 18: frontseat.build.v1alpha1.ProjectRequirement.provider_project:type_name -> frontseat.build.v1alpha1.ProjectRef
+	17, // 19: frontseat.build.v1alpha1.ProjectOption.value:type_name -> frontseat.type.v1alpha1.OptionValue
+	16, // 20: frontseat.build.v1alpha1.ProjectOption.origin:type_name -> frontseat.type.v1alpha1.SourceLocation
+	0,  // 21: frontseat.build.v1alpha1.ListEntitiesResponse.entities:type_name -> frontseat.build.v1alpha1.Entity
+	5,  // 22: frontseat.build.v1alpha1.ListProjectsResponse.projects:type_name -> frontseat.build.v1alpha1.Project
+	9,  // 23: frontseat.build.v1alpha1.GraphService.ListEntities:input_type -> frontseat.build.v1alpha1.ListEntitiesRequest
+	11, // 24: frontseat.build.v1alpha1.GraphService.ListProjects:input_type -> frontseat.build.v1alpha1.ListProjectsRequest
+	10, // 25: frontseat.build.v1alpha1.GraphService.ListEntities:output_type -> frontseat.build.v1alpha1.ListEntitiesResponse
+	12, // 26: frontseat.build.v1alpha1.GraphService.ListProjects:output_type -> frontseat.build.v1alpha1.ListProjectsResponse
+	25, // [25:27] is the sub-list for method output_type
+	23, // [23:25] is the sub-list for method input_type
+	23, // [23:23] is the sub-list for extension type_name
+	23, // [23:23] is the sub-list for extension extendee
+	0,  // [0:23] is the sub-list for field type_name
 }
 
 func init() { file_frontseat_build_v1alpha1_graph_proto_init() }
@@ -1140,7 +1265,7 @@ func file_frontseat_build_v1alpha1_graph_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_frontseat_build_v1alpha1_graph_proto_rawDesc), len(file_frontseat_build_v1alpha1_graph_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   12,
+			NumMessages:   13,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

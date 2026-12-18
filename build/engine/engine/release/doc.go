@@ -1,6 +1,6 @@
 // Package release says what releasing entities would do: how each
 // entity's settings resolve, the units a request releases, and for each
-// unit its next version and why. It reads the catalog and what entities
+// unit its next version, moved by its scheme, and why. It reads the catalog and what entities
 // say of how they are released, asks a repository's history through a
 // port and the strategies through another, and changes nothing.
 //

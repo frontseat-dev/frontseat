@@ -667,8 +667,10 @@ pub trait Plugin {
         Err(no_release_strategy("branching"))
     }
 
-    /// Says a unit's next version and why, for a plugin that is a
-    /// versioning strategy. It reads no file.
+    /// Says how far a unit's next version is from its last, and why,
+    /// for a plugin that is a versioning strategy: a bump, never a
+    /// version, which the host moves by the unit's scheme. It reads no
+    /// file.
     fn version(
         &self,
         _request: &crate::wire::VersionRequest,

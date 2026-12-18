@@ -46,6 +46,38 @@ func TestWhatAnEntitySaysOfHowItIsReleasedIsRead(t *testing.T) {
 	}
 }
 
+// A unit's scheme, marker and history, and an entity's flavour, are read
+// as they are written, history as the writings it lists.
+func TestHowAUnitsVersionsAreWrittenIsRead(t *testing.T) {
+	read, err := config.Read(context.Background(), "services", released("Component",
+		"      scheme: major-minor\n      initial: '0.1'\n      marker: .Final\n      flavour: -jre\n      history:\n        - {marker: .GA}\n        - {tag: 'rel/{unit}-{version}', scheme: semver}\n        - {}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	said := read.Releases()[0]
+	for key, value := range map[string]string{"scheme": "major-minor", "initial": "0.1", "marker": ".Final", "flavour": "-jre"} {
+		if said.Settings[key] != value {
+			t.Errorf("%s is %q, want %q", key, said.Settings[key], value)
+		}
+	}
+	if _, says := said.Settings["history"]; !says {
+		t.Errorf("history is not said: %v", said.Settings)
+	}
+	want := []config.Writing{{Marker: ".GA"}, {Tag: "rel/{unit}-{version}", Scheme: "semver"}, {}}
+	if len(said.History) != len(want) {
+		t.Fatalf("history is %v, want %v", said.History, want)
+	}
+	for i := range want {
+		if said.History[i] != want[i] {
+			t.Errorf("history %d is %v, want %v", i, said.History[i], want[i])
+		}
+	}
+	// An initial version is of its scheme: under number, one number.
+	if _, err := config.Read(context.Background(), "services", released("Component", "      scheme: number\n      initial: '7'\n")); err != nil {
+		t.Errorf("an initial version of number: %v", err)
+	}
+}
+
 // What is said is checked where it is said, and a mistake names the
 // file, the setting and the line.
 func TestAMistakeInHowAnEntityIsReleasedNamesTheSetting(t *testing.T) {
@@ -53,33 +85,52 @@ func TestAMistakeInHowAnEntityIsReleasedNamesTheSetting(t *testing.T) {
 		t.Fatalf("a sound setting was refused, so this test proves nothing: %v", err)
 	}
 	for lines, says := range map[string]string{
-		"      channels: beta\n":                       "services/greet/catalog-info.yaml:9: spec.frontseat.release.channels is no release setting",
-		"      dependencies: {minor: patch}\n":         "services/greet/catalog-info.yaml:9: spec.frontseat.release.dependencies is no release setting",
-		"      grouping: locked\n":                     "spec.frontseat.release.grouping must be synced or independent",
-		"      grouping: Synced\n":                     "spec.frontseat.release.grouping must be synced or independent",
-		"      tag: '{unit}'\n":                        "spec.frontseat.release.tag must hold {version} once",
-		"      tag: '{version}-{version}'\n":           "must hold {version} once",
-		"      tag: '{name}/v{version}'\n":             "spec.frontseat.release.tag names something other than {unit} and {version}",
-		"      initial: '1.0'\n":                       "spec.frontseat.release.initial is no semantic version",
-		"      initial: 1.0.0-rc.1\n":                  "is a major, a minor and a patch, and nothing after them",
-		"      initial: 1.0.0+build\n":                 "is a major, a minor and a patch, and nothing after them",
-		"      initial: v1.0.0\n":                      "is no semantic version",
-		"      initial: 1.0\n":                         "spec.frontseat.release.initial is text",
-		"      initial: [1.0.0]\n":                     "spec.frontseat.release.initial is text",
-		"      versioning: conventional-commits\n":     "spec.frontseat.release.versioning must be <plugin>:<name>",
-		"      branching: 'release:'\n":                "spec.frontseat.release.branching must be <plugin>:<name>",
-		"      branching: 'Release:flow'\n":            "must be <plugin>:<name>",
-		"      prerelease: '{branch}-{date}'\n":        "spec.frontseat.release.prerelease names what is not filled: it takes {branch}, {timestamp}, {epoch}, {sha}",
-		"      prerelease: '{branch}..{sha}'\n":        "spec.frontseat.release.prerelease spells what is no prerelease of a semantic version",
-		"      prerelease: '{branch}+{sha}'\n":         "spells what is no prerelease of a semantic version",
-		"      prerelease: '0{epoch}'\n":               "spells what is no prerelease of a semantic version",
-		"      prerelease: ''\n":                       "spells what is no prerelease of a semantic version",
-		"      prerelease: '{branch}.{sha}'\n":         "spells what is no prerelease of a semantic version, whose parts are letters, digits and dashes joined by dots, a part of digits alone beginning with no zero: a branch or a commit written in digits is a number",
-		"      prerelease: '{branch}.{timestamp}'\n":   "spells what is no prerelease of a semantic version",
-		"      prerelease-tag: 'yes'\n":                "spec.frontseat.release.prerelease-tag is true or false",
-		"      prerelease-tag: 'true'\n":               "spec.frontseat.release.prerelease-tag is true or false",
-		"      prerelease-tag: 1\n":                    "spec.frontseat.release.prerelease-tag is true or false",
-		"      initial: 1.0.0\n      initial: 2.0.0\n": "initial",
+		"      channels: beta\n":                            "services/greet/catalog-info.yaml:9: spec.frontseat.release.channels is no release setting",
+		"      dependencies: {minor: patch}\n":              "services/greet/catalog-info.yaml:9: spec.frontseat.release.dependencies is no release setting",
+		"      grouping: locked\n":                          "spec.frontseat.release.grouping must be synced or independent",
+		"      grouping: Synced\n":                          "spec.frontseat.release.grouping must be synced or independent",
+		"      tag: '{unit}'\n":                             "spec.frontseat.release.tag must hold {version} once",
+		"      tag: '{version}-{version}'\n":                "must hold {version} once",
+		"      tag: '{name}/v{version}'\n":                  "spec.frontseat.release.tag names something other than {unit} and {version}",
+		"      initial: '1.0.0.0'\n":                        "spec.frontseat.release.initial is no version: it is numbers joined by dots as its scheme writes them",
+		"      initial: 1.0.0-rc.1\n":                       "is numbers as its scheme writes them, and nothing after them",
+		"      initial: 1.0.0+build\n":                      "is numbers as its scheme writes them, and nothing after them",
+		"      initial: v1.0.0\n":                           "is no version",
+		"      initial: '01.0'\n":                           "is no version",
+		"      scheme: semver\n      initial: '1.0'\n":      "spec.frontseat.release.initial is no version the scheme semver writes",
+		"      scheme: number\n      initial: 1.0.0\n":      "spec.frontseat.release.initial is no version the scheme number writes",
+		"      scheme: calendar\n      initial: 2026.0.0\n": "spec.frontseat.release.initial is not said under the scheme calendar",
+		"      scheme: semantic\n":                          "spec.frontseat.release.scheme is one of semver, major-minor, number, calendar",
+		"      scheme: [semver]\n":                          "spec.frontseat.release.scheme is text",
+		"      marker: Final\n":                             "spec.frontseat.release.marker is a dot, a letter, then letters and digits, as .Final",
+		"      marker: '.1Final'\n":                         "spec.frontseat.release.marker is a dot",
+		"      marker: '.Fin-al'\n":                         "spec.frontseat.release.marker is a dot",
+		"      flavour: jre\n":                              "spec.frontseat.release.flavour is a dash, a letter, then letters and digits, as -jre",
+		"      flavour: '-j.re'\n":                          "spec.frontseat.release.flavour is a dash",
+		"      history: .Final\n":                           "spec.frontseat.release.history is a list of writings, each of tag, scheme and marker",
+		"      history: [.Final]\n":                         "spec.frontseat.release.history is a list of writings",
+		"      history: [{marker: Final}]\n":                "spec.frontseat.release.history.marker is a dot, a letter",
+		"      history: [{scheme: calver}]\n":               "spec.frontseat.release.history.scheme is one of semver, major-minor, number, calendar",
+		"      history: [{tag: 'v{name}'}]\n":               "spec.frontseat.release.history.tag must hold {version} once",
+		"      history: [{flavour: -jre}]\n":                "spec.frontseat.release.history.flavour is no part of a writing",
+		"      history: [{marker: .A, marker: .B}]\n":       "marker is set twice",
+		"      history: [{marker: [.Final]}]\n":             "spec.frontseat.release.history.marker is text",
+		"      initial: 1.0\n":                              "spec.frontseat.release.initial is text",
+		"      initial: [1.0.0]\n":                          "spec.frontseat.release.initial is text",
+		"      versioning: conventional-commits\n":          "spec.frontseat.release.versioning must be <plugin>:<name>",
+		"      branching: 'release:'\n":                     "spec.frontseat.release.branching must be <plugin>:<name>",
+		"      branching: 'Release:flow'\n":                 "must be <plugin>:<name>",
+		"      prerelease: '{branch}-{date}'\n":             "spec.frontseat.release.prerelease names what is not filled: it takes {branch}, {timestamp}, {epoch}, {sha}",
+		"      prerelease: '{branch}..{sha}'\n":             "spec.frontseat.release.prerelease spells what is no prerelease of a semantic version",
+		"      prerelease: '{branch}+{sha}'\n":              "spells what is no prerelease of a semantic version",
+		"      prerelease: '0{epoch}'\n":                    "spells what is no prerelease of a semantic version",
+		"      prerelease: ''\n":                            "spells what is no prerelease of a semantic version",
+		"      prerelease: '{branch}.{sha}'\n":              "spells what is no prerelease of a semantic version, whose parts are letters, digits and dashes joined by dots, a part of digits alone beginning with no zero: a branch or a commit written in digits is a number",
+		"      prerelease: '{branch}.{timestamp}'\n":        "spells what is no prerelease of a semantic version",
+		"      prerelease-tag: 'yes'\n":                     "spec.frontseat.release.prerelease-tag is true or false",
+		"      prerelease-tag: 'true'\n":                    "spec.frontseat.release.prerelease-tag is true or false",
+		"      prerelease-tag: 1\n":                         "spec.frontseat.release.prerelease-tag is true or false",
+		"      initial: 1.0.0\n      initial: 2.0.0\n":      "initial",
 	} {
 		_, err := config.Read(context.Background(), "services", released("Component", lines))
 		if err == nil || !strings.Contains(err.Error(), says) || !strings.Contains(err.Error(), "services/greet/catalog-info.yaml") {
@@ -116,6 +167,12 @@ func TestARefusedReleaseSettingIsNotRepeated(t *testing.T) {
 		"      tag: 'secret-{version}-{secret}'\n",
 		"      initial: secret\n",
 		"      initial: 1.0.0-secret\n",
+		"      scheme: secret\n",
+		"      marker: .secret-\n",
+		"      flavour: secret\n",
+		"      history: [{marker: secret}]\n",
+		"      history: [{tag: 'secret-{secret}'}]\n",
+		"      history: [{scheme: secret}]\n",
 		"      versioning: secret\n",
 		"      branching: secret\n",
 		"      prerelease: 'secret-{secret}'\n",

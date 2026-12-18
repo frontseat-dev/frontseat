@@ -57,7 +57,7 @@ func ownedFixture(t *testing.T) Evaluation {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return Evaluation{Actions: []plan.Action{action}, Projects: projects, Generated: []plan.GeneratedSource{generated}, producerReads: []observedGeneration{{repository: "", plugin: "generator", matched: []string{"catalog.yaml"}, reads: []pluginhost.Read{{Import: "read", Argument: "manifest", Found: true}}}}, Entities: []record.Located{{Ref: ref, Root: "pkg"}}, Catalog: catalogGraph, descriptors: descriptors, Graph: provider, Releases: []config.Release{{Entity: ref, Settings: map[string]string{"initial": "0.1.0"}}}, Listed: map[string][]string{"": {"go"}}, DependsOn: map[entity.Ref][]entity.Ref{ref: {other}}, shared: map[model.Label]sharedAt{label: {declared: action.Declared, root: "pkg", wire: []byte("encoded")}}, sharing: append(make([]byte, 0, 256), "encoding"...)}
+	return Evaluation{Actions: []plan.Action{action}, Projects: projects, Generated: []plan.GeneratedSource{generated}, producerReads: []observedGeneration{{repository: "", plugin: "generator", matched: []string{"catalog.yaml"}, reads: []pluginhost.Read{{Import: "read", Argument: "manifest", Found: true}}}}, Entities: []record.Located{{Ref: ref, Root: "pkg"}}, Catalog: catalogGraph, descriptors: descriptors, Graph: provider, Releases: []config.Release{{Entity: ref, Settings: map[string]string{"initial": "0.1.0", "history": ""}, History: []config.Writing{{Marker: ".Final"}}}}, Listed: map[string][]string{"": {"go"}}, DependsOn: map[entity.Ref][]entity.Ref{ref: {other}}, shared: map[model.Label]sharedAt{label: {declared: action.Declared, root: "pkg", wire: []byte("encoded")}}, sharing: append(make([]byte, 0, 256), "encoding"...)}
 }
 
 func ownedFingerprint(t *testing.T, e Evaluation) []byte {
@@ -160,6 +160,7 @@ func TestRetainedOwnedNestedPayloadsDoNotAlias(t *testing.T) {
 		"private descriptor relation": func(e *Evaluation) { e.descriptors[0].Relations[0].Type = "changed" },
 		"private descriptor context":  func(e *Evaluation) { e.descriptors[0].Context.Tools["go"] = "changed" },
 		"release settings":            func(e *Evaluation) { e.Releases[0].Settings["initial"] = "changed" },
+		"release history":             func(e *Evaluation) { e.Releases[0].History[0].Marker = ".Changed" },
 		"dependency values": func(e *Evaluation) {
 			for ref := range e.DependsOn {
 				e.DependsOn[ref][0].Name = "changed"
@@ -223,7 +224,7 @@ func TestRetainedOwnedMutableFieldInventory(t *testing.T) {
 		{plan.Shadow{}, nil},
 		{plan.Reference{}, nil},
 		{plan.Read{}, nil},
-		{config.Release{}, []string{"Settings"}},
+		{config.Release{}, []string{"Settings", "History"}},
 		{config.Option{}, []string{"Value"}},
 		{record.Located{}, nil},
 		{pluginhost.Read{}, nil},
