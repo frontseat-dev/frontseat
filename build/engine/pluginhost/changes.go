@@ -2,7 +2,6 @@ package pluginhost
 
 import (
 	"fmt"
-	"path"
 	"slices"
 	"strings"
 
@@ -41,7 +40,7 @@ func CheckChanges(what string, action *pluginv1.Action) error {
 		if strings.HasPrefix(selection, "!") {
 			continue
 		}
-		if parts := strings.Split(ChangedDirectory(selection), "/"); slices.Contains(parts, ".git") || slices.Contains(parts, ".frontseat") {
+		if parts := strings.Split(pattern.Directory(selection), "/"); slices.Contains(parts, ".git") || slices.Contains(parts, ".frontseat") {
 			return fmt.Errorf("%s changes %q, which is in .git or .frontseat: neither is the action's to change", what, selection)
 		}
 	}
@@ -49,17 +48,4 @@ func CheckChanges(what string, action *pluginv1.Action) error {
 		return fmt.Errorf("%s names the configuration %q, which is not a file of the repository written plainly", what, configuration)
 	}
 	return nil
-}
-
-// ChangedDirectory is the directory a pattern of changes selects beneath,
-// relative to the project, "." where it may select anything of it: what
-// it names before its first character that stands for more than itself,
-// to the last "/" before that, or the whole of it where it names one path.
-func ChangedDirectory(selection string) string {
-	selection, _ = pattern.IsAll(strings.TrimPrefix(selection, "!"))
-	literal := pattern.Literal(selection)
-	if literal == "" {
-		return "."
-	}
-	return path.Clean(literal)
 }

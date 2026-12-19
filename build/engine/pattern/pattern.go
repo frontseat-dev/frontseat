@@ -351,6 +351,19 @@ func Literal(p string) string {
 	return written[:slash]
 }
 
+// Directory is the directory a pattern selects beneath, "." where it may
+// select anything: what it names before its first character that stands
+// for more than itself (Literal), all: and ! taken off, cleaned, or the
+// whole of it where it names one path.
+func Directory(p string) string {
+	p, _ = IsAll(strings.TrimPrefix(p, "!"))
+	literal := Literal(p)
+	if literal == "" {
+		return "."
+	}
+	return path.Clean(literal)
+}
+
 // literalOf is what a pattern names before its first character that
 // stands for more than itself, with what is escaped written as itself,
 // where the last "/" of that is (-1 where there is none), and whether
