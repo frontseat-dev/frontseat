@@ -57,6 +57,18 @@ func (g *graph) tag(name, at string) *graph {
 	return g
 }
 
+// released tags a commit as a release writes its tag: with the record
+// of the commits it was planned at.
+func (g *graph) released(name, at string, plan *buildv1.ReleasePlan) *graph {
+	commits := map[string]string{}
+	for _, each := range plan.GetCommits() {
+		commits[each.GetRepository()] = each.GetCommit()
+	}
+	message := release.RecordOf("services", commits).Text()
+	g.tags = append(g.tags, vcs.Tag{Name: name, Revision: at, Object: tagObject(name, at, message), Message: message})
+	return g
+}
+
 // standing has the repository stand on a branch at a commit.
 func (g *graph) standing(branch, head string) *graph {
 	g.branch, g.head = branch, head
@@ -89,7 +101,7 @@ func (g *graph) Tags(_ context.Context, name string) ([]vcs.Tag, error) {
 	reached := g.reaches(g.head)
 	var out []vcs.Tag
 	for _, tag := range g.tags {
-		out = append(out, vcs.Tag{Name: tag.Name, Revision: tag.Revision, Reachable: reached[tag.Revision]})
+		out = append(out, vcs.Tag{Name: tag.Name, Revision: tag.Revision, Reachable: reached[tag.Revision], Object: tag.Object, Message: tag.Message})
 	}
 	return out, nil
 }
@@ -110,6 +122,10 @@ func (g *graph) Changes(_ context.Context, name, since string, _ []string) ([]vc
 		}
 	}
 	return out, nil
+}
+
+func (g *graph) TagObject(_ context.Context, _, name, revision, message string) (string, error) {
+	return tagObject(name, revision, message), nil
 }
 
 func (g *graph) TagName(ctx context.Context, name string) error {
@@ -278,7 +294,7 @@ func TestAfterItsTagAUnitIsReleasedAndThenComesAfterIt(t *testing.T) {
 			t.Errorf("%s: planned %v, %v; want it tagged %s", name, greet, err, c.tag)
 			continue
 		}
-		c.g.tag(c.tag, c.before)
+		c.g.released(c.tag, c.before, plan)
 		again, released, err := over(c.answering, c.g)
 		if err != nil || released.GetReasons()[0].GetKind() != buildv1.ReleaseReason_KIND_RELEASED || again.GetEtag() != plan.GetEtag() {
 			t.Errorf("%s: planned again at its tag %v, %v; want it released, with the etag it had", name, released, err)
