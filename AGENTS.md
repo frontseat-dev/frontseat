@@ -1305,7 +1305,13 @@ the change that fixes it.
   action of its own and of everything it requires, as declared, and
   every file each is given, by git's identity of it) in the workspace
   its last release recorded is not its closure now. It moves at the
-  bump its commits give, else at its scheme's least (its own commits
+  bump its commits give, else at its scheme's least, but from the
+  default branch, held to no line (trunk's), after a release its
+  history does not hold (a maintenance line's) by a minor at least, as
+  its scheme takes one (the next minor, the next number, or under
+  calendar the year's next train), so that the default branch never
+  takes a line's versions nor comes below the unit's highest release
+  anywhere (its own commits
   alone, where it is as released, move a unit the request did not name
   no more than a held one), and says why
   (`KIND_NEEDED`, `needed_by`; `KIND_NOT_AS_RELEASED`, `requirement`).
@@ -1354,6 +1360,7 @@ the change that fixes it.
   `TestAJudgeThatFailsFailsThePlanAndReleasesNothing`,
   `TestANeededUnitWhoseCommitsChangedNothingItIsBuiltFromHolds`,
   `TestARequirementIsNamedByItsUnit`,
+  `TestANeededUnitForcedFromTheDefaultBranchLeavesAMaintenanceLinesVersions`,
   `TestAUnitReleasedWhereItIsPlannedThatRequiresAUnitThatMovesRefusesThePlan`,
   the daemon's `TestASharedActionIsRequiredOfNoOne`,
   `TestWhatDiffersIsSaidByItsCause`,
@@ -1396,9 +1403,7 @@ the change that fixes it.
   alone, is said as the unit's own change; whether a remote has a
   commit is read from git's own words, so a server that refuses a commit
   it does not advertise though it has it is taken to have none, and the
-  unit moves; under trunk a needed unit whose last release is a
-  maintenance line's is judged against it, and moved, at its least,
-  from it; and what a planning brings and
+  unit moves; and what a planning brings and
   evaluates is kept for it alone, which cost the specs' workspace of two
   repositories about 0.4 s a planning (0.59 to 0.69 s against 0.20 s
   for one that judged nothing) and a larger one more, not measured.

@@ -546,3 +546,70 @@ func TestAUnitReleasedWhereItIsPlannedThatRequiresAUnitThatMovesRefusesThePlan(t
 		t.Errorf("the control: b requiring nothing that moves refuses the plan: %v", err)
 	}
 }
+
+// Under trunk a needed unit that must move from the default branch,
+// though its commits call for nothing, and whose last release is a
+// maintenance line's, off the branch's history, moves by a minor at
+// least, as its scheme takes one: the default branch never takes a
+// line's versions, and never comes below the unit's highest release
+// anywhere. The controls: its last release in the branch's history
+// moves it by a patch, and under Release Flow, on its line, so does a
+// line's.
+func TestANeededUnitForcedFromTheDefaultBranchLeavesAMaintenanceLinesVersions(t *testing.T) {
+	// b's last release is tagged at a commit of release/1.3, which main's
+	// history does not hold; a moves by a feature, b's commits call for
+	// nothing, and b is not as released.
+	history := func(branch string, reachable bool, tags ...string) ledgers {
+		h := chained([]string{"feat:", "a"}).released("services", "a/v1.0.0", 1)
+		h["services"].branch = branch
+		for i, tag := range tags {
+			at := commit(90 + i)
+			message := release.RecordOf("services", map[string]string{"services": at}).Text()
+			h["services"].tags = append(h["services"].tags, vcs.Tag{Name: tag, Revision: at, Reachable: reachable, Object: tagObject(tag, at, message), Message: message})
+		}
+		return h
+	}
+	judge := &judged{verdicts: map[string]release.Verdict{}}
+	for _, tag := range []string{"b/v1.3.0", "b/v1.4.2", "b/2026.1.0"} {
+		judge.verdicts[tag] = release.Verdict{Differs: "b/b.go differs"}
+	}
+	nextOf := func(answering release.Strategies, h ledgers, said ...config.Release) string {
+		t.Helper()
+		planned, err := release.Prepare(context.Background(), chain(judge, said...), answering, h, asking("a"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := unitOf(t, planned.Plan, "b")
+		if !slices.Contains(kinds(b), "not_as_released") {
+			t.Fatalf("b moves for %v", kinds(b))
+		}
+		return b.GetNextVersion()
+	}
+	trunk := &onlyFeat{&strategies{trunk: true}}
+	for name, c := range map[string]struct {
+		h    ledgers
+		said []config.Release
+		want string
+	}{
+		"a line's release":                 {history("main", false, "b/v1.3.0"), nil, "1.4.0"},
+		"above the highest anywhere":       {history("main", false, "b/v1.3.0", "b/v1.4.2"), nil, "1.5.0"},
+		"major-minor, a line's release":    {history("main", false, "b/v1.3"), []config.Release{says("b", "scheme", "major-minor")}, "1.4"},
+		"number, a line's release":         {history("main", false, "b/v13"), []config.Release{says("b", "scheme", "number")}, "14"},
+		"calendar, a line's release":       {history("main", false, "b/2026.1.0"), []config.Release{says("b", "scheme", "calendar", "tag", "b/{version}")}, "2026.2.0"},
+		"control, in the branch's history": {history("main", true, "b/v1.3.0"), nil, "1.3.1"},
+	} {
+		for _, tag := range c.h["services"].tags {
+			if _, judged := judge.verdicts[tag.Name]; !judged {
+				judge.verdicts[tag.Name] = release.Verdict{Differs: "b/b.go differs"}
+			}
+		}
+		if got := nextOf(trunk, c.h, c.said...); got != c.want {
+			t.Errorf("%s: b moves to %s, want %s", name, got, c.want)
+		}
+	}
+	// The control: under Release Flow, on its line, a line's release
+	// moves by a patch.
+	if got := nextOf(&onlyFeat{&strategies{}}, history("release/1.3", true, "b/v1.3.0")); got != "1.3.1" {
+		t.Errorf("under Release Flow on its line b moves to %s, want 1.3.1", got)
+	}
+}

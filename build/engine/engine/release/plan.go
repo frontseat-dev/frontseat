@@ -812,18 +812,30 @@ func planUnit(ctx context.Context, w Workspace, resolved *Resolved, strategies S
 		// Forced where its commits call for nothing, it moves by the
 		// least its scheme moves.
 		bump := answered.GetBump()
+		leaves := false
 		if bump == typev1.Bump_BUMP_NONE {
 			bump = typev1.Bump_BUMP_PATCH
+			// From the default branch, held to no line and releasing no
+			// prerelease (trunk's), after a release its history does not
+			// hold, a maintenance line's: a minor at least, so that the
+			// default branch never takes a line's versions.
+			leaves = line == nil && !branch.GetPrerelease() && standing.DefaultBranch != "" && standing.Branch == standing.DefaultBranch && !last.reachable
 		}
-		if line != nil {
+		switch {
+		case line != nil:
 			next, err = line.step(last.value, bump, standing.Time)
-		} else {
+		case leaves:
+			next, err = beyondItsLine(last.value, settings.Scheme, standing.Time)
+		default:
 			next, err = move(last.value, bump, settings.Scheme, standing.Time)
 		}
 		if err != nil {
 			return unfit(err)
 		}
 		planned.Bump = bump
+		if leaves {
+			planned.Bump = bumpBetween(last.value, next)
+		}
 	}
 	if line != nil && !line.holds(next) {
 		return nil, "", none, mistaken("%s %s leaves the line %s of %s", unit.Name, write(next, settings.Scheme, settings.Marker), branch.GetLine(), standing.Branch)
