@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/frontseat-dev/frontseat/build/engine/engine/plan"
 	"github.com/frontseat-dev/frontseat/build/engine/engine/source"
@@ -63,23 +64,31 @@ func (runner Runner) inPlace(ctx context.Context, snapshot *source.Snapshot, act
 		}
 		written[change.Path] = change
 	}
-	// What a path removed held in the checkout, each file beneath it,
-	// is gone but what is written there again.
+	// What a path removed held in the checkout, and what a file or a
+	// link put in a directory's place replaced there, is gone but what is
+	// written there again: each file beneath it that the action may
+	// change. What its patterns leave out was none of its to remove, and
+	// stays.
 	gone := map[string]bool{}
-	for _, at := range removed {
-		beneath, err := snapshot.Within(ctx, action.Repository, at, []string{"**"})
-		if err != nil {
-			return nil, err
+	for _, at := range append(removed, slices.Sorted(maps.Keys(written))...) {
+		there := filepath.Join(checkout, filepath.FromSlash(at))
+		info, err := os.Lstat(there)
+		if _, replaced := written[at]; replaced && (err != nil || !info.IsDir()) {
+			continue
 		}
-		// A path that holds no file is itself what is gone, where it is
-		// one.
-		if len(beneath) == 0 {
+		var beneath []string
+		if err == nil && info.IsDir() {
+			if beneath, err = snapshot.Within(ctx, action.Repository, at, []string{"**"}); err != nil {
+				return nil, err
+			}
+		} else {
 			beneath = []string{at}
 		}
 		for _, file := range beneath {
-			if _, again := written[file]; !again {
-				gone[file] = true
+			if _, again := written[file]; again || file != at && mayNotChange(action, checkout, exec.Change{Path: file, Effect: exec.PathRemoved}) != "" {
+				continue
 			}
+			gone[file] = true
 		}
 	}
 	paths := slices.Sorted(maps.Keys(written))
@@ -103,8 +112,23 @@ func (runner Runner) inPlace(ctx context.Context, snapshot *source.Snapshot, act
 			continue
 		}
 		there := filepath.Join(checkout, filepath.FromSlash(at))
-		// An empty directory is nothing a checkout keeps.
-		if info, err := os.Lstat(there); err == nil && info.IsDir() {
+		info, err := os.Lstat(there)
+		switch {
+		case errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR):
+			// Not there: in step, whatever was there before.
+			continue
+		case err != nil:
+			return nil, err
+		case info.IsDir():
+			// An empty directory is nothing a checkout keeps.
+			continue
+		case info.Mode()&fs.ModeSymlink != 0:
+			// A link is removed as a link, never for what it leads to.
+			to, err := os.Readlink(there)
+			if err != nil {
+				return nil, err
+			}
+			changes = append(changes, source.Change{Path: at, Kind: source.Delete, From: source.LinkFrom(to)})
 			continue
 		}
 		was, _, _, err := snapshot.File(there)
@@ -135,8 +159,15 @@ func (runner Runner) inPlace(ctx context.Context, snapshot *source.Snapshot, act
 			changes = append(changes, source.Change{Path: at, Kind: source.Link, Target: change.Target, From: from})
 			continue
 		}
-		was, _, executable, err := snapshot.File(there)
-		absent := errors.Is(err, fs.ErrNotExist)
+		// What is in its place is gone first (above): a directory, or a
+		// file where a directory is written.
+		was, _, executable, err := "", int64(0), false, error(nil)
+		info, statErr := os.Lstat(there)
+		absent := errors.Is(statErr, fs.ErrNotExist) || errors.Is(statErr, syscall.ENOTDIR) || statErr == nil && info.IsDir() || gone[path.Dir(at)]
+		if !absent {
+			was, _, executable, err = snapshot.File(there)
+			absent = errors.Is(err, fs.ErrNotExist)
+		}
 		switch {
 		case err == nil && was == change.File.Digest.Hash && executable == change.File.Executable:
 			continue
@@ -197,7 +228,7 @@ func mayNotChange(action plan.Action, checkout string, change exec.Change) strin
 		return "which none of the patterns it changes selects"
 	}
 	for _, unchangeable := range action.Unchangeable {
-		if at == unchangeable || strings.HasPrefix(at, unchangeable+"/") || strings.HasPrefix(unchangeable, at+"/") && change.Effect == exec.PathRemoved {
+		if at == unchangeable || strings.HasPrefix(at, unchangeable+"/") || strings.HasPrefix(unchangeable, at+"/") {
 			return "which is in " + path.Join(action.Repository, unchangeable) + ", a generated directory or another Component's, which it changes nothing of"
 		}
 	}
@@ -208,6 +239,11 @@ func mayNotChange(action plan.Action, checkout string, change exec.Change) strin
 		if err == nil && info.Mode()&fs.ModeSymlink != 0 {
 			return "through " + above + ", which is a link of the checkout"
 		}
+	}
+	// A file written where the checkout has a link would be written
+	// through it, to wherever it leads.
+	if info, err := os.Lstat(filepath.Join(checkout, filepath.FromSlash(at))); err == nil && info.Mode()&fs.ModeSymlink != 0 && change.Effect == exec.FileWritten {
+		return "where the checkout has a link, which a file is not written through"
 	}
 	if change.Effect == exec.LinkMade {
 		target := change.Target

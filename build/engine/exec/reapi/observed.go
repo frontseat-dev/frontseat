@@ -941,6 +941,8 @@ func (g *Grid) changed(ctx context.Context, done *repb.ActionResult) ([]exec.Cha
 // errors.
 func Changed(read *inputrootaccess.Changes) ([]exec.Change, error) {
 	out := make([]exec.Change, 0, len(read.GetChanges()))
+	// placed are the paths a file or a link was written at.
+	placed := map[string]bool{}
 	for n, change := range read.GetChanges() {
 		at := change.GetPath()
 		if !plainPath(at) || at == "" {
@@ -949,6 +951,13 @@ func Changed(read *inputrootaccess.Changes) ([]exec.Change, error) {
 		if n > 0 && read.GetChanges()[n-1].GetPath() >= at {
 			return nil, fmt.Errorf("the record's change %d is out of order or said twice", n+1)
 		}
+		// What is written or linked at a path is all that is there: no
+		// change is beneath it.
+		for above := path.Dir(at); above != "."; above = path.Dir(above) {
+			if placed[above] {
+				return nil, fmt.Errorf("the record's change %d is beneath what another wrote", n+1)
+			}
+		}
 		switch said := change.GetChange().(type) {
 		case *inputrootaccess.Change_Written_:
 			file, sound := digestOf(said.Written.GetDigest())
@@ -956,8 +965,10 @@ func Changed(read *inputrootaccess.Changes) ([]exec.Change, error) {
 				return nil, fmt.Errorf("the record's change %d is of a file of no digest", n+1)
 			}
 			out = append(out, exec.Change{Path: at, Effect: exec.FileWritten, File: exec.Entry{Digest: exec.Digest{Hash: file.Hash, Size: file.Size}, Executable: said.Written.GetIsExecutable()}})
+			placed[at] = true
 		case *inputrootaccess.Change_Symlink_:
 			out = append(out, exec.Change{Path: at, Effect: exec.LinkMade, Target: said.Symlink.GetTarget()})
+			placed[at] = true
 		case *inputrootaccess.Change_Removed:
 			out = append(out, exec.Change{Path: at, Effect: exec.PathRemoved})
 		default:

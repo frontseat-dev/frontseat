@@ -196,3 +196,36 @@ func TestAChangeAnActionMayNotMakeFailsItNamingThePath(t *testing.T) {
 		t.Errorf("what it left in its home: %v, %v; want nothing", spelled(got), err)
 	}
 }
+
+// What review found of removals and replacements: a directory removed
+// deletes nothing its patterns leave out; a link removed is removed as
+// a link; a file where a directory was, and a directory where a file
+// was, are each written after what was there is gone; and a file
+// written where the checkout has a link is refused, never written
+// through it.
+func TestRemovalsAndReplacementsAreHeldToWhatTheActionMayChange(t *testing.T) {
+	grid := &holding{held: map[string][]byte{}}
+	checkout := sourcetest.Taken(t, map[string]string{"stamp/gen/a.txt": "a\n", "stamp/gen/keep.txt": "kept\n", "stamp/flat": "a file\n", "stamp/dir/x.txt": "x\n", "stamp/target.txt": "t\n"})
+	if err := os.Symlink("target.txt", filepath.Join(checkout.Root, "stamp/latest")); err != nil {
+		t.Fatal(err)
+	}
+	got, err := changedIn(t, checkout, stamp("**", "!gen/keep.txt"), grid, nil,
+		exec.Change{Path: "stamp/dir", Effect: exec.FileWritten, File: grid.wrote("stamp/dir", "now a file\n", false).File},
+		grid.wrote("stamp/flat/y.txt", "now beneath\n", false),
+		exec.Change{Path: "stamp/flat", Effect: exec.PathRemoved},
+		exec.Change{Path: "stamp/gen", Effect: exec.PathRemoved},
+		exec.Change{Path: "stamp/latest", Effect: exec.PathRemoved},
+	)
+	want := []string{"delete stamp/dir/x.txt", "delete stamp/flat", "delete stamp/gen/a.txt", "delete stamp/latest", "create stamp/dir now a file\n", "create stamp/flat/y.txt now beneath\n"}
+	if err != nil || !slices.Equal(spelled(got), want) {
+		t.Errorf("removals and replacements: %v, %v; want %v", spelled(got), err, want)
+	}
+	for _, change := range got {
+		if change.Path == "stamp/latest" && change.From != source.LinkFrom("target.txt") {
+			t.Errorf("a link removed is removed from %q; want as the link it is", change.From)
+		}
+	}
+	if _, err := changedIn(t, checkout, stamp("**"), grid, nil, grid.wrote("stamp/latest", "x", false)); err == nil || !strings.Contains(err.Error(), "where the checkout has a link") {
+		t.Errorf("a file written where the checkout has a link: %v; want it refused", err)
+	}
+}

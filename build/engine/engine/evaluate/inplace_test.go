@@ -47,6 +47,7 @@ func TestActionsThatGenerateInPlaceAreRefusedWhereTheyCouldChangeOnePath(t *test
 		{"one directory twice", inPlaceAction("one", "[\"**\"]") + inPlaceAction("two", "[\"docs/*.md\"]"), "could each change api/docs in place"},
 		{"an output too", "      one:\n        command: [sh, -c, \"true\"]\n        outputs: [out/]\n        changes: [\"**\"]\n", "says what it changes in place and leaves \"out/\""},
 		{"git", inPlaceAction("one", "[\".git/**\"]"), "which is in .git or .frontseat"},
+		{"left out and selected again", inPlaceAction("one", "[\"**\", \"!docs/**\", \"docs/*/x.md\"]") + inPlaceAction("two", "[\"docs/a/**\"]"), "could each change api/docs"},
 	} {
 		if err := r.withActions(c.actions); err == nil || !strings.Contains(err.Error(), c.says) {
 			t.Errorf("%s: %v; want it refused saying %q", c.name, err, c.says)

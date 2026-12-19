@@ -146,21 +146,26 @@ func unchanged(action plan.Action, at string) bool {
 			return true
 		}
 	}
+	// The last pattern that speaks of the directory decides, as the last
+	// to match a path does: one left out whole and selected again beneath
+	// by a pattern after it is not left out.
 	project := path.Clean(action.ProjectRoot)
+	left := false
 	for _, selection := range action.Declared.GetChanges().GetPatterns() {
 		excluded, negated := strings.CutPrefix(selection, "!")
 		if !negated {
+			again := path.Join(project, pluginhost.ChangedDirectory(selection))
+			if left && (beneath(again, at) || beneath(at, again)) {
+				left = false
+			}
 			continue
 		}
 		directory, all := strings.CutSuffix(excluded, "/**")
-		if !all || strings.ContainsAny(directory, `*?[{\`) {
-			continue
-		}
-		if beneath(at, path.Join(project, directory)) {
-			return true
+		if all && !strings.ContainsAny(directory, `*?[{\`) && beneath(at, path.Join(project, directory)) {
+			left = true
 		}
 	}
-	return false
+	return left
 }
 
 // beneath says whether a clean path of a repository is a directory or
@@ -212,7 +217,7 @@ func (out *Evaluation) inPlaceOf(repository string, project *pluginv1.Project) *
 			if directory == "." {
 				patterns = append(patterns, "**")
 			} else {
-				patterns = append(patterns, directory+"/**")
+				patterns = append(patterns, pattern.Escaped(directory)+"/**")
 			}
 		}
 		i := slices.IndexFunc(project.GetActions(), func(a *pluginv1.Action) bool { return a.GetName() == name })
