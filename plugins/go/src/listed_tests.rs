@@ -173,7 +173,7 @@ fn both(name: &str, files: &[&[(&str, &str)]], had: Had) -> Both {
     };
     // The module's own evaluation, as it was declared before the graph
     // said all of it, and the further one it asks.
-    let own = crate::listed::evaluate(os, arch, &[], None);
+    let own = crate::listed::evaluate(os, arch, &[], None, true);
     let before = further(
         vec![left(&own, evaluated(&written, &project, &own, &[]))],
         &mut Vec::new(),

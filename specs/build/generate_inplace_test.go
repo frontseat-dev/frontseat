@@ -353,11 +353,11 @@ func TestAModulesDirectivesAreRunByTheGoCommandInPlace(t *testing.T) {
 	spec.Expect(again.rewritesOf(producer)).To(BeEmpty())
 	built := workspace.build(of("gen/"))
 	spec.Expect(built.outcome()).To(Equal("SUCCESS"), built.diagnostics())
-	// A build is planned as if there were no directive: nothing asks of
-	// them, and nothing a producer needs is fetched or gathered.
+	// A build runs nothing of the directives: neither the producer nor
+	// anything only it needs is run or gathered.
 	spec.Expect(built.actions()).NotTo(ContainElements(producer))
 	for _, label := range built.actions() {
-		spec.Expect(label).NotTo(SatisfyAny(HaveSuffix("go.evaluate/generate"), ContainSubstring("gather-modules/whole")), "a build of a module with directives ran %s", label)
+		spec.Expect(label).NotTo(ContainSubstring("gather-modules/whole"), "a build of a module with directives ran %s", label)
 	}
 
 	// The control: a module with no directive has no producer, and
@@ -409,4 +409,62 @@ func TestADirectiveTheGoCommandCannotReadFailsGenerateAndNoBuild(t *testing.T) {
 	generated := workspace.build(of("broken/"), generates())
 	spec.Expect(generated.outcome()).To(Equal("BUILD_FAILURE"))
 	spec.Expect(generated.says() + generated.diagnostics()).To(ContainSubstring("main.go:3"))
+}
+
+// Code generation / A directive go generate never reaches declares no producer; one it reaches does.
+func TestADirectiveGoGenerateNeverReachesDeclaresNoProducer(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	workspace := spec.goWorkspace()
+	directive := "package x\n\n//go:generate sh -c \"echo generated > zz.txt\"\n"
+	workspace.write("app/go.mod", "module example.com/app\n\ngo 1.27")
+	workspace.write("app/catalog-info.yaml", testforge.ConsentingComponent("app", ""))
+	workspace.write("app/main.go", "package main\n\nfunc main() {}")
+	workspace.write("app/testdata/x.go", directive)
+	workspace.write("app/lib/testdata/x.go", directive)
+	workspace.write("app/vendor/modules.txt", "")
+	workspace.write("app/vendor/example.com/v/x.go", directive)
+	workspace.write("app/_x/x.go", directive)
+	workspace.write("app/.x/x.go", directive)
+	workspace.write("app/_x.go", directive)
+	spec.git(workspace.directory, "init", "--quiet")
+	workspace.committed("directives go generate never reaches")
+	none := workspace.build(of("app/"), generates())
+	spec.Expect(none.outcome()).To(Equal("NO_GENERATORS_FOUND"), none.diagnostics())
+
+	// The control: the same directive in a package of the module.
+	workspace.write("app/lib/lib.go", directive)
+	workspace.committed("a directive go generate reaches")
+	generated := workspace.build(of("app/"), generates(), fixing())
+	spec.Expect(generated.outcome()).To(Equal("SUCCESS"), generated.diagnostics())
+	spec.Expect(generated.actions()).To(ContainElement("//app:go.generate"))
+	spec.Expect(workspace.file("app/lib/zz.txt")).To(Equal("generated"))
+	spec.Expect(workspace.has("app/testdata/zz.txt")).To(BeFalse())
+}
+
+// Code generation / A directive reads what another generator generates into its module, with or without the checkout's copy.
+func TestADirectiveReadsWhatAnotherGeneratorGeneratesIntoItsModule(t *testing.T) {
+	t.Parallel()
+	spec := newScenario(t)
+
+	workspace := spec.generatedElsewhere()
+	workspace.write("lib/lib.go", "// Package lib is written by hand.\npackage lib\n\n//go:generate sh -c \"ls gen/hello/v1 > generated.txt\"\n")
+	spec.git(workspace.directory, "init", "--quiet")
+	workspace.committed("a directive that reads generated source")
+	// No copy of what api generates into lib/gen is in the checkout.
+	first := workspace.build(of("lib/"), generates(), fixing())
+	spec.Expect(first.outcome()).To(Equal("SUCCESS"), first.diagnostics())
+	spec.Expect(first.actions()).To(ContainElement("//lib:go.generate"))
+	spec.Expect(workspace.file("lib/generated.txt")).To(Equal("hello.pb.go"))
+	// The control: with the checkout's copy kept and committed beside, the
+	// directive reads it as generated, and the checkout is in step.
+	workspace.write("lib/catalog-info.yaml", testforge.ConsentingComponent("lib", "    generated:\n      - directory: gen\n        by: component:api\n        checked-in: true\n"))
+	kept := workspace.build(of("lib/"), generates(), fixing())
+	spec.Expect(kept.outcome()).To(Equal("SUCCESS"), kept.diagnostics())
+	spec.Expect(workspace.has("lib/gen/hello/v1/hello.pb.go")).To(BeTrue())
+	workspace.committed("the generated files")
+	again := workspace.build(of("lib/"), generates())
+	spec.Expect(again.outcome()).To(Equal("SUCCESS"), again.diagnostics())
+	spec.Expect(again.rewritesOf("//lib:go.generate")).To(BeEmpty())
 }

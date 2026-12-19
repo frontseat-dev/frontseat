@@ -453,14 +453,6 @@ impl TestContext {
         self
     }
 
-    /// Says the build generates source (`frontseat generate`), as the
-    /// host says it of such a build alone (`Context.generating`).
-    #[must_use]
-    pub fn generating(mut self) -> Self {
-        self.0.generating = true;
-        self
-    }
-
     /// Pins a tool at a version, as the repository's mise configuration
     /// would.
     #[must_use]

@@ -2,6 +2,7 @@
 mod actions;
 mod duration;
 mod excerpt;
+#[macro_use]
 mod generate;
 mod graph;
 mod inputs;

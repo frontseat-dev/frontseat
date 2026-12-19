@@ -2,6 +2,7 @@ package pluginhosttest
 
 import (
 	"bytes"
+	"maps"
 	"path"
 	"slices"
 	"sort"
@@ -223,10 +224,47 @@ func passedBy(dir, name string, nested map[string]bool) bool {
 // GoAnswered is what the Go plugin's evaluation run with these arguments
 // prints of a module's files: what it is built of, whole (GoGraphed),
 // where it asks of what its packages are built with (`-deps`); else what
-// its packages are (GoListed).
+// its packages are (GoListed). Where a shell runs the listing, a module's
+// first listing, it says first each Go file given whose line begins
+// `//go:generate` and a space or a tab (GoDirected).
 func GoAnswered(arguments []string, files map[string]string, at string) []byte {
-	if slices.Contains(arguments, "-deps") {
-		return GoGraphed(files, at)
+	var out bytes.Buffer
+	if len(arguments) > 0 && arguments[0] == "sh" {
+		out.Write(GoDirected(files))
 	}
-	return GoListed(files, at)
+	if slices.Contains(arguments, "-deps") {
+		out.Write(GoGraphed(files, at))
+	} else {
+		out.Write(GoListed(files, at))
+	}
+	return out.Bytes()
+}
+
+// GoDirected is what the Go plugin's first listing of a module says, before
+// any package, of each Go file of the module that holds a line the go
+// command takes for a directive (`go:generate` and a space or a tab, at
+// the line's start): `W`, its path as find names it beneath the module,
+// and a NUL, in the order of their paths.
+func GoDirected(files map[string]string) []byte {
+	// Most modules hold none, and are said with nothing made.
+	any := false
+	for _, content := range files {
+		any = any || strings.Contains(content, "//go:generate")
+	}
+	if !any {
+		return nil
+	}
+	var out bytes.Buffer
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		if path.Ext(name) != ".go" {
+			continue
+		}
+		for line := range strings.SplitSeq(files[name], "\n") {
+			if strings.HasPrefix(line, "//go:generate ") || strings.HasPrefix(line, "//go:generate\t") {
+				said(&out, "W", "./"+name)
+				break
+			}
+		}
+	}
+	return out.Bytes()
 }

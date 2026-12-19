@@ -33,10 +33,6 @@ pub(super) const FORMATTED: &str = "formatted";
 /// file's imports lists nothing again.
 pub(super) const LISTED: &str = "listed";
 pub(super) const IMPORTED: &str = "imported";
-/// What a module's directives are run over (`crate::generate`): all of
-/// it, each file whole, a fixture's too, since a directive may read
-/// anything of the module.
-pub(super) const GENERATING: &str = "generating";
 
 /// The Go files of a module the go command reads only as far as their
 /// imports where it lists packages (`crate::excerpt`): each but a test,
@@ -53,7 +49,7 @@ fn excerpted() -> Vec<String> {
 
 /// The inputs of a module, by name, less each module nested in it, which
 /// is a module of its own: the go command stops at its go.mod.
-pub(super) fn input_sets(nested: &[String], generating: bool) -> Vec<InputSet> {
+pub(super) fn input_sets(nested: &[String]) -> Vec<InputSet> {
     // A directory's name is a name, and is written as one.
     let nested = || {
         nested
@@ -72,11 +68,11 @@ pub(super) fn input_sets(nested: &[String], generating: bool) -> Vec<InputSet> {
     // embed pattern takes it ("all:static", ".c*/a.json"), since which of
     // its files are built and embedded is the go command's to say; and
     // what a generator writes into it with it.
-    let listed = || std::iter::once(Input::source_all("**")).chain(nested().map(Input::source));
-    let mut sets = vec![
+    let listed = std::iter::once(Input::source_all("**")).chain(nested().map(Input::source));
+    vec![
         InputSet {
             name: LISTED.into(),
-            inputs: listed().collect(),
+            inputs: listed.collect(),
             accepts_generated: true,
             excerpted: excerpted(),
         },
@@ -112,16 +108,5 @@ pub(super) fn input_sets(nested: &[String], generating: bool) -> Vec<InputSet> {
             accepts_generated: true,
             excerpted: Vec::new(),
         },
-    ];
-    // What a module's directives are run over, of a build that generates
-    // alone: no other declares it.
-    if generating {
-        sets.push(InputSet {
-            name: GENERATING.into(),
-            inputs: listed().collect(),
-            accepts_generated: true,
-            excerpted: Vec::new(),
-        });
-    }
-    sets
+    ]
 }

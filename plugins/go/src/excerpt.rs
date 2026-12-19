@@ -11,8 +11,9 @@
 //! where the evaluation does: where it imports "embed", when the go
 //! command reads all of it for its `//go:embed` patterns; where the reader
 //! fails, when it reads all of it so that its parser says what is wrong;
-//! and where it says `//go:debug` anywhere, which the evaluation looks for
-//! in the whole file (`crate::graph`). A test of a package listed is read
+//! where it says `//go:debug` anywhere, which the evaluation looks for
+//! in the whole file (`crate::graph`); and where it holds `//go:generate`
+//! anywhere, whose lines the listing tests each (`crate::generate`). A test of a package listed is read
 //! whole as well, for its tests, and is no excerpt: the plugin does not
 //! excerpt it (`crate::graph::excerpted`).
 //!
@@ -28,7 +29,7 @@ const BOM: &[u8] = &[0xef, 0xbb, 0xbf];
 /// What of a Go file the go command reads where it lists packages, as
 /// this module says: a prefix of it, or all of it.
 pub(crate) fn excerpt(content: &[u8]) -> Vec<u8> {
-    if contains(content, b"//go:debug") {
+    if contains(content, b"//go:debug") || contains(content, b"//go:generate") {
         return content.to_vec();
     }
     let start = if content.starts_with(BOM) {

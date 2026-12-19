@@ -103,10 +103,32 @@ pub(super) fn of_every_package(asked: &[&str], tags: &[String]) -> Vec<String> {
     arguments
 }
 
+/// What runs a module's first listing of a platform where no graph is
+/// listed for it: the search for each Go file that holds a directive
+/// line (`crate::generate`), and then the listing.
+const SEARCHED: &str = concat!("set -e\n", searched!(), "exec \"$@\"\n");
+
 /// The evaluation of a module for a platform: `go list` of every package
-/// of it, with the tags it is built with.
-pub(super) fn evaluate(os: &str, arch: &str, tags: &[String], whole: Option<&str>) -> Action {
-    let arguments = of_every_package(&["go", "list", "-e", "-find", ASKED], tags);
+/// of it, with the tags it is built with. A module's first listing of the
+/// platform (`first`, as Analyze declares it) says first each Go file
+/// that holds a directive line (`SEARCHED`); one a Plan asks further,
+/// where the graph could not say the packages, does not, its module's
+/// first listing having said it.
+pub(super) fn evaluate(
+    os: &str,
+    arch: &str,
+    tags: &[String],
+    whole: Option<&str>,
+    first: bool,
+) -> Action {
+    let listing: &[&str] = &["go", "list", "-e", "-find", ASKED];
+    let arguments = match first {
+        true => of_every_package(
+            &[&["sh", "-c", SEARCHED, "listing"], listing].concat(),
+            tags,
+        ),
+        false => of_every_package(listing, tags),
+    };
     asking(evaluation(os, arch), os, arch, arguments, whole)
 }
 
@@ -157,6 +179,9 @@ pub(super) struct Listed {
     pub(super) further: Vec<Action>,
     /// Whether every further evaluation has run.
     pub(super) complete: bool,
+    /// Each Go file beneath the module that its first listings said holds
+    /// a directive line (`crate::generate::named`), each once, sorted.
+    pub(super) directed: Vec<String>,
 }
 
 impl Listed {
@@ -232,6 +257,9 @@ pub(super) fn letters<'a>(
 /// each.
 fn written<'a>(manifest: &str, name: &str, content: &'a [u8]) -> Result<Vec<Written<'a>>, Error> {
     let mut packages: Vec<Written> = Vec::new();
+    // Each file that holds a directive line, which a first listing says
+    // before its packages (`crate::generate::named`), is passed by.
+    let content = crate::generate::listed(content);
     for (what, value) in letters(manifest, name, content)? {
         if what == 'D' {
             packages.push(Written {
@@ -348,6 +376,7 @@ pub(super) fn read(
     let mut listings = Vec::new();
     let mut further = Vec::new();
     let mut test_embeds = Vec::new();
+    let mut directed = Vec::new();
     let mut complete = true;
     for evaluation in evaluations
         .iter()
@@ -369,6 +398,9 @@ pub(super) fn read(
         let Some((os, arch)) = own.or(whole).and_then(|platform| platform.split_once('-')) else {
             continue;
         };
+        // What a first listing says of the files that hold a directive
+        // line, whatever becomes of the rest of it.
+        directed.extend(crate::generate::named(&evaluation.content));
         let graph;
         let printed = match whole {
             None => written(&manifest, &evaluation.action, &evaluation.content)?,
@@ -382,7 +414,7 @@ pub(super) fn read(
                 let read = crate::graph::read(&manifest, &evaluation.action, &evaluation.content);
                 graph = read.ok();
                 let Some(printed) = graph.as_ref().and_then(|g| of_graph(g, module)) else {
-                    further.push(self::evaluate(os, arch, tags, given_whole));
+                    further.push(self::evaluate(os, arch, tags, given_whole, false));
                     complete = false;
                     continue;
                 };
@@ -457,10 +489,13 @@ pub(super) fn read(
     }
     test_embeds.sort();
     test_embeds.dedup();
+    directed.sort();
+    directed.dedup();
     Ok(Listed {
         listings,
         test_embeds,
         further,
         complete,
+        directed,
     })
 }

@@ -318,13 +318,6 @@ pub struct Context {
         ::prost::alloc::string::String,
         ::prost::alloc::string::String,
     >,
-    /// Generating says the build generates source (`frontseat generate`):
-    /// what generates source in place (Action.changes), and what only that
-    /// needs, an evaluation of whether there is any among it, is declared
-    /// then and never otherwise, so that no other build is changed, slowed
-    /// or failed by it. Unset for every other build.
-    #[prost(bool, tag = "7")]
-    pub generating: bool,
 }
 /// OptionDeclaration is an option a plugin takes: something a repository, or an
 /// entity, may set of how the plugin builds. The host checks what is set
@@ -1182,8 +1175,9 @@ pub struct Changes {
     /// Patterns are the paths, relative to the project, it may create,
     /// change or remove, as an input's patterns are written, beneath the
     /// project and never above; at least one. One whose directory is .git
-    /// or .frontseat is refused, and so are two actions whose patterns
-    /// could name one path, naming both. A path of a generated directory
+    /// or .frontseat is refused. Two actions whose patterns could name one
+    /// path are refused, naming each other, where one build that generates
+    /// runs both: each would change what the other was worked out from. A path of a generated directory
     /// (GeneratedSource) or of another Component that they would select is
     /// none of them: changed, it fails the action.
     #[prost(string, repeated, tag = "1")]
