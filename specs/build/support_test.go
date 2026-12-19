@@ -560,6 +560,13 @@ func (spec *scenario) plugins(names ...string) [][]byte {
 	return modules
 }
 
+// mountedWith is a daemon of a directory, given the plugins named beside
+// the real ones.
+func (spec *scenario) mountedWith(directory string, plugins ...string) string {
+	spec.Helper()
+	return buildtest.MountedWith(spec.TB, directory, buildtest.Options{Plugins: spec.plugins(plugins...)})
+}
+
 // copied copies a fixture of this package's testdata into a directory,
 // each file byte for byte: a lock is held to what its tool writes, and a
 // line added at its end is a change Yarn refuses (write adds one).

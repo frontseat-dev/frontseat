@@ -24,26 +24,89 @@ struct Module {
 #[derive(Deserialize)]
 struct Generation {
     version: String,
+    #[serde(default)]
     plugins: Vec<Generator>,
     #[serde(default)]
     inputs: Vec<GenerationInput>,
+    /// Buf deletes every file beneath each `out` it did not write (v2).
+    #[serde(default)]
+    clean: bool,
 }
 
-/// What a template generates from: a directory of the workspace.
+/// What a template generates from: a directory of the workspace, or, in
+/// a template a Component declares, whatever Buf takes, which Buf
+/// resolves.
 #[derive(Deserialize)]
 struct GenerationInput {
-    directory: String,
+    directory: Option<String>,
     #[serde(flatten)]
     options: BTreeMap<String, IgnoredAny>,
 }
 
+/// One generator of a template, as v2 or v1 writes it.
 #[derive(Deserialize)]
 struct Generator {
-    local: Option<String>,
+    /// v2: a program on PATH, or the program and its arguments.
+    local: Option<Program>,
+    /// v2: one of protoc's own generators.
+    protoc_builtin: Option<String>,
+    /// v1: the generator's name, protoc-gen-<name>.
+    name: Option<String>,
+    /// v1: the generator's name, or a remote one's (owner/name).
+    plugin: Option<String>,
+    /// v1: the program, where it is not protoc-gen-<name>.
+    path: Option<Program>,
     out: String,
     opt: Option<Options>,
     #[serde(flatten)]
     options: BTreeMap<String, IgnoredAny>,
+}
+
+/// A program as a template names it: a word, or the word and its
+/// arguments.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Program {
+    Word(String),
+    Words(Vec<String>),
+}
+
+impl Program {
+    fn word(&self) -> Option<&str> {
+        match self {
+            // Buf takes a word whole, as the program it runs.
+            Program::Word(word) => Some(word.as_str()),
+            Program::Words(words) => words.first().map(String::as_str),
+        }
+    }
+}
+
+impl Generator {
+    /// Whether it is a generator of the Buf Schema Registry's, which Buf
+    /// runs there and not here.
+    fn remote(&self) -> bool {
+        self.options.contains_key("remote")
+            || self
+                .plugin
+                .as_deref()
+                .is_some_and(|name| name.contains('/'))
+    }
+
+    /// The program Buf runs for it, as Buf finds it on PATH; none for one
+    /// of protoc's own generators, which Buf finds itself.
+    fn program(&self) -> Option<String> {
+        if let Some(program) = self.local.as_ref().or(self.path.as_ref()) {
+            return program.word().map(String::from);
+        }
+        // A v1 name with protoc_path is one of protoc's own.
+        if self.options.contains_key("protoc_path") {
+            return None;
+        }
+        self.name
+            .as_deref()
+            .or(self.plugin.as_deref())
+            .map(|name| format!("protoc-gen-{name}"))
+    }
 }
 
 /// Buf accepts plugin options as a single string or a list of strings.
@@ -98,27 +161,41 @@ pub(super) struct Output {
     /// Where the action leaves it, relative to the Buf workspace.
     pub path: String,
     pub place: Place,
+    /// The generator's files there; none where they are not known, which
+    /// the place's owner says (`generated`, `files`).
     pub patterns: Vec<String>,
 }
 
 /// One generation template, `buf.gen.yaml` or `buf.gen.<name>.yaml`, and
 /// the action that generates from it.
 pub(super) struct Template {
-    /// Its file name, in the Buf workspace.
+    /// The file, relative to the directory buf is run in: what
+    /// `--template` names, unless it is that directory's `buf.gen.yaml`.
     pub file: String,
+    /// The file, relative to the repository.
+    pub configuration: String,
     /// The action's name: `generate`, `generate/buf.gen.yaml` or
     /// `generate/<name>`.
     pub action: String,
     /// The directory buf is told to write beneath (`-o`), relative to the
-    /// Buf workspace; none where every output is beneath the workspace.
+    /// directory it is run in; none where every output is beneath it.
     pub base: Option<String>,
     pub tools: Vec<String>,
     pub outputs: Vec<Output>,
+    /// Whether a Component declared it (`spec.frontseat.generators`):
+    /// run as `buf generate` would be in its directory, over the whole
+    /// repository, which Buf resolves its workspace and inputs in.
+    pub declared: bool,
 }
 
+/// What the plugin finds at a directory: a Buf workspace (`buf.yaml`),
+/// or a directory templates Components declared are run in.
 pub(super) struct Manifest {
-    /// The Buf workspace's directory, relative to the repository.
-    pub root: String,
+    /// The file it is found from: `buf.yaml`, or the first template
+    /// declared, relative to the repository.
+    pub manifest: String,
+    /// Whether it is a Buf workspace, which is linted and formatted.
+    pub workspace: bool,
     pub templates: Vec<Template>,
 }
 
@@ -157,52 +234,105 @@ fn action_of(file: &str) -> Option<String> {
     named.then(|| format!("{}/{name}", frontseat_plugin::kinds::GENERATE))
 }
 
-pub(super) fn read(repo: &Repository, root: &str) -> Result<Option<Manifest>, Error> {
-    let path = join(root, "buf.yaml");
-    let Some(workspace) = repo
-        .yaml::<Workspace>(&path)
-        .map(|read| read.map(|document| document.value))?
-    else {
-        return Ok(None);
-    };
-    if workspace.version != "v2" {
-        return Err(invalid(&path, "this Buf workspace must use v2"));
+/// A path of the repository as it is written from a directory of it:
+/// beneath it plainly, or above it by `..`.
+fn from_directory(directory: &str, path: &str) -> String {
+    if let Some(beneath) = beneath(directory, path) {
+        return beneath.into();
     }
-    if !workspace.deps.is_empty() {
-        return Err(not_served(
-            "dependencies",
-            &path,
-            "a Buf workspace that depends on a module of the Buf Schema Registry is not built yet",
-        ));
-    }
-    if !workspace.plugins.is_empty() {
-        return Err(not_served(
-            "check-plugins",
-            &path,
-            "a Buf workspace's check plugins are not run yet",
-        ));
-    }
-    if workspace
-        .modules
+    let parts: Vec<&str> = directory.split('/').filter(|p| !p.is_empty()).collect();
+    let target: Vec<&str> = path.split('/').collect();
+    let shared = parts
         .iter()
-        .any(|module| !local_directory(&module.path))
-    {
-        return Err(invalid(
-            &path,
-            "module paths must stay inside this Buf workspace",
-        ));
+        .zip(&target)
+        .take_while(|(a, b)| a == b)
+        .count();
+    let mut out: Vec<&str> = vec![".."; parts.len() - shared];
+    out.extend(&target[shared..]);
+    out.join("/")
+}
+
+pub(super) fn read(repo: &Repository, root: &str) -> Result<Option<Manifest>, Error> {
+    let declared: Vec<String> = repo
+        .generators(root)
+        .into_iter()
+        .map(String::from)
+        .collect();
+    let path = join(root, "buf.yaml");
+    let workspace = repo
+        .yaml::<Workspace>(&path)
+        .map(|read| read.map(|document| document.value))?;
+    if workspace.is_none() && declared.is_empty() {
+        return Ok(None);
     }
-    let files = repo.glob(root, &["buf.gen.yaml", "buf.gen.*.yaml"])?;
-    let mut templates = Vec::with_capacity(files.len());
-    for path in files {
-        let file = path.rsplit('/').next().unwrap_or(&path).to_string();
-        let Some(action) = action_of(&file) else {
+    let mut found = Vec::new();
+    if let Some(workspace) = &workspace {
+        if workspace.version != "v2" {
+            return Err(invalid(&path, "this Buf workspace must use v2"));
+        }
+        if !workspace.deps.is_empty() {
+            return Err(not_served(
+                "dependencies",
+                &path,
+                "a Buf workspace that depends on a module of the Buf Schema Registry is not built yet",
+            ));
+        }
+        if !workspace.plugins.is_empty() {
+            return Err(not_served(
+                "check-plugins",
+                &path,
+                "a Buf workspace's check plugins are not run yet",
+            ));
+        }
+        if workspace
+            .modules
+            .iter()
+            .any(|module| !local_directory(&module.path))
+        {
+            return Err(invalid(
+                &path,
+                "module paths must stay inside this Buf workspace",
+            ));
+        }
+        found = repo.glob(root, &["buf.gen.yaml", "buf.gen.*.yaml"])?;
+    }
+    // What a Component declares and the workspace holds already is the
+    // workspace's, as it is found; any other is run where it is declared
+    // to be, over the whole repository.
+    let mut paths: Vec<(String, bool)> = found.into_iter().map(|path| (path, false)).collect();
+    for path in &declared {
+        if paths.iter().any(|(found, _)| found == path) {
+            continue;
+        }
+        // One a Buf workspace holds is generated by that workspace, in its
+        // directory: declared to be run elsewhere too, it would have two
+        // producers.
+        let holder = path.rsplit_once('/').map_or("", |(directory, _)| directory);
+        if holder != root && repo.read(&join(holder, "buf.yaml"))?.is_some() {
+            return Err(invalid(
+                path,
+                format!("the Buf workspace at {} generates this template in its own directory; it is declared to be run nowhere else", if holder.is_empty() { "the repository's root" } else { holder }),
+            ));
+        }
+        paths.push((path.clone(), true));
+    }
+    let mut templates: Vec<Template> = Vec::with_capacity(paths.len());
+    for (path, declared) in paths {
+        let name = path.rsplit('/').next().unwrap_or(&path).to_string();
+        let Some(action) = action_of(&name) else {
             return Err(invalid(
                 &path,
                 "a generation template is named buf.gen.yaml or buf.gen.<name>.yaml, its name lower-case letters, digits and dashes",
             ));
         };
-        if let Some(template) = template(repo, root, &path, file, action)? {
+        if templates.iter().any(|before| before.action == action) {
+            return Err(invalid(
+                &path,
+                format!("two templates run in one directory are generated by one action, {action}: name one otherwise"),
+            ));
+        }
+        let file = from_directory(root, &path);
+        if let Some(template) = template(repo, root, &path, file, action, declared)? {
             templates.push(template);
         }
     }
@@ -216,10 +346,47 @@ pub(super) fn read(repo: &Repository, root: &str) -> Result<Option<Manifest>, Er
             }
         }
     }
+    let manifest = if workspace.is_some() {
+        path
+    } else {
+        declared[0].clone()
+    };
     Ok(Some(Manifest {
-        root: root.into(),
+        manifest,
+        workspace: workspace.is_some(),
         templates,
     }))
+}
+
+/// The generators the plugin knows the files and the tools of: what each
+/// writes, and what it runs on. Any other's files are not known, and it is
+/// given every tool the repository pins.
+/// A generator the plugin knows: the tools it runs on, and the files it
+/// writes.
+type Known = (&'static [&'static str], Vec<&'static str>);
+
+fn known(program: &str, opt: Option<&Options>, path: &str) -> Result<Option<Known>, Error> {
+    Ok(Some(match program {
+        "protoc-gen-go" => (&["protoc-gen-go"], vec!["**/*.pb.go", "**/*.pb.go.meta"]),
+        "protoc-gen-go-grpc" => (
+            &["protoc-gen-go-grpc"],
+            vec!["**/*_grpc.pb.go", "**/*_grpc.pb.go.meta"],
+        ),
+        "protoc-gen-connect-go" => (&["protoc-gen-connect-go"], vec!["**/*.connect.go"]),
+        "protoc-gen-es" => (&["node", "protoc-gen-es"], es_patterns(opt, path)?),
+        _ => return Ok(None),
+    }))
+}
+
+/// The line of a template a remote generator is named on: the first that
+/// names one.
+fn remote_line(text: &str) -> i32 {
+    text.lines()
+        .position(|line| {
+            let line = line.trim_start().trim_start_matches("- ");
+            line.starts_with("remote:") || line.starts_with("plugin:") && line.contains('/')
+        })
+        .map_or(0, |at| i32::try_from(at + 1).unwrap_or(0))
 }
 
 fn template(
@@ -228,29 +395,32 @@ fn template(
     path: &str,
     file: String,
     action: String,
+    declared: bool,
 ) -> Result<Option<Template>, Error> {
-    let Some(generation) = repo
-        .yaml::<Generation>(path)
-        .map(|read| read.map(|document| document.value))?
-    else {
+    let Some(document) = repo.yaml::<Generation>(path)? else {
         return Ok(None);
     };
-    if generation.version != "v2" || generation.plugins.is_empty() {
+    let generation = document.value;
+    if !["v1", "v2"].contains(&generation.version.as_str()) || generation.plugins.is_empty() {
         return Err(invalid(
             path,
-            "generation must use v2 and declare at least one plugin",
+            "generation must use v1 or v2 and declare at least one plugin",
         ));
     }
-    for input in generation.inputs {
-        if !local_directory(&input.directory)
-            || input.options.keys().any(|key| {
-                !["types", "exclude_types", "paths", "exclude_paths"].contains(&key.as_str())
-            })
-        {
-            return Err(invalid(
-                path,
-                "generation inputs must be directories inside this Buf workspace",
-            ));
+    // Where a Component declares it, Buf resolves what it generates from;
+    // where the workspace holds it, it is held to the workspace.
+    if !declared {
+        for input in &generation.inputs {
+            if !input.directory.as_deref().is_some_and(local_directory)
+                || input.options.keys().any(|key| {
+                    !["types", "exclude_types", "paths", "exclude_paths"].contains(&key.as_str())
+                })
+            {
+                return Err(invalid(
+                    path,
+                    "generation inputs must be directories inside this Buf workspace",
+                ));
+            }
         }
     }
     let mut result = Template {
@@ -258,18 +428,23 @@ fn template(
         tools: vec!["buf".into()],
         outputs: vec![],
         file,
+        configuration: path.into(),
         action,
+        declared,
     };
-    // Each output where the repository has it, and where it is in the
-    // workspace when it is there.
-    let mut placed = Vec::with_capacity(generation.plugins.len());
-    for generator in generation.plugins {
-        if generator.options.contains_key("remote") {
-            return Err(not_served(
+    // Each output where the repository has it, and what is known of the
+    // files its generator writes there.
+    let mut placed: Vec<(String, Option<Vec<&'static str>>)> =
+        Vec::with_capacity(generation.plugins.len());
+    let mut unknown = false;
+    for generator in &generation.plugins {
+        if generator.remote() {
+            return Err(Error::not_served(
                 "remote-generators",
-                path,
-                "a generator of the Buf Schema Registry is not run yet",
-            ));
+                "a generator of the Buf Schema Registry is run there, and not here: name the generator's program, pinned, as a local one",
+            )
+            .at_line(path, remote_line(&document.text))
+            .help("Pin the generator's program in mise.toml and name it `local:` in the template."));
         }
         if generator.options.keys().any(|key| {
             ![
@@ -279,12 +454,14 @@ fn template(
                 "strategy",
                 "types",
                 "exclude_types",
+                "protoc_path",
+                "revision",
             ]
             .contains(&key.as_str())
         }) {
             return Err(invalid(
                 path,
-                "only pinned local generators and their native options are supported",
+                "only generators and their native options are supported",
             ));
         }
         let archive = matches!(
@@ -300,8 +477,8 @@ fn template(
             ));
         }
         // The directory as the host names an output: plainly, so that
-        // "./gen/go" and "gen/go" are one place. Neither the workspace
-        // nor the repository is an output.
+        // "./gen/go" and "gen/go" are one place. Neither the directory
+        // buf runs in nor the repository is an output.
         let Some(at) = resolve(root, &generator.out) else {
             return Err(invalid(
                 path,
@@ -311,68 +488,140 @@ fn template(
                 ),
             ));
         };
-        let place = match beneath(root, &at) {
-            Some(directory) => Place::Directory(directory.into()),
-            None if at.is_empty() || at == root => {
+        // An out that is, or holds, the directory buf runs in would hold
+        // the template and what is written by hand beside it.
+        if at.is_empty() || at == root || beneath(&at, root).is_some() {
+            return Err(invalid(
+                path,
+                format!(
+                    "generator output {} is the whole of a directory that holds more than it",
+                    generator.out
+                ),
+            ));
+        }
+        // A generator is one program: named by local, by protoc_builtin,
+        // or by v1's name, plugin or path, and by no two.
+        let named = [
+            generator.local.is_some() || generator.path.is_some(),
+            generator.protoc_builtin.is_some(),
+            generator.name.is_some() || generator.plugin.is_some(),
+        ];
+        if named.iter().filter(|said| **said).count() > 1 {
+            return Err(invalid(
+                path,
+                "a generator names one program: local, protoc_builtin, or a v1 name",
+            ));
+        }
+        let program = generator.program();
+        let what = match (&program, generator.protoc_builtin.is_some()) {
+            (Some(program), false) => known(program, generator.opt.as_ref(), path)?,
+            _ => None,
+        };
+        match what {
+            Some((tools, patterns)) => {
+                for &tool in tools {
+                    if !result.tools.iter().any(|name| name == tool) {
+                        result.tools.push(tool.into());
+                    }
+                }
+                placed.push((at, Some(patterns)));
+            }
+            None if program.is_none() && generator.protoc_builtin.is_none() => {
                 return Err(invalid(
                     path,
-                    format!(
-                        "generator output {} is the whole of a directory that holds more than it",
-                        generator.out
-                    ),
-                ))
+                    "a generator names its program: local, protoc_builtin, or a v1 name",
+                ));
             }
-            None => Place::Destination(at.clone()),
-        };
-        let (tools, patterns): (&[&str], _) = match generator.local.as_deref() {
-            Some("protoc-gen-go") => (&["protoc-gen-go"], vec!["**/*.pb.go", "**/*.pb.go.meta"]),
-            Some("protoc-gen-go-grpc") => (&["protoc-gen-go-grpc"], vec!["**/*_grpc.pb.go", "**/*_grpc.pb.go.meta"]),
-            Some("protoc-gen-connect-go") => (&["protoc-gen-connect-go"], vec!["**/*.connect.go"]),
-            Some("protoc-gen-es") => (&["node", "protoc-gen-es"], es_patterns(generator.opt.as_ref(), path)?),
-            _ => return Err(invalid(path, "generation requires a supported local generator: protoc-gen-go, protoc-gen-go-grpc, protoc-gen-connect-go or protoc-gen-es")),
-        };
-        for &tool in tools {
+            None => {
+                unknown = true;
+                placed.push((at, None));
+            }
+        }
+    }
+    // A generator the plugin does not know runs what the repository pins,
+    // found as Buf finds it: every tool it pins is there, and the whole
+    // repository, where a program of its own may be.
+    if unknown {
+        result.declared = true;
+        for tool in repo.tools() {
             if !result.tools.iter().any(|name| name == tool) {
                 result.tools.push(tool.into());
             }
         }
-        placed.push((at, place, patterns));
     }
-    // An output outside the workspace is written by buf beneath a
-    // directory of the workspace's own, at where it is in the repository,
-    // so that the action writes nothing outside its project: told
-    // `-o .gen-sdk/api`, buf writes `../sdk/go/api` at
+    // Outputs of one template that are one directory or within one
+    // another are written by Buf together, and are one region, at the
+    // outer directory: each generator's files beneath its own out. A
+    // generator the plugin does not know claims all of its out where the
+    // template says Buf deletes all else there (clean); otherwise none
+    // of the region's files is known, and its owner says them.
+    placed.sort_by(|a, b| a.0.len().cmp(&b.0.len()).then(a.0.cmp(&b.0)));
+    let mut regions: Vec<(String, Option<Vec<String>>)> = Vec::new();
+    for (at, patterns) in placed {
+        // What a generator the plugin knows writes is said by its own
+        // patterns, clean or not, so that a region it claims today is
+        // claimed alike; one it does not know claims all of its out where
+        // the template says Buf deletes all else there (clean).
+        let patterns = match patterns {
+            Some(known) => Some(known.into_iter().map(String::from).collect::<Vec<_>>()),
+            None if generation.clean => Some(vec!["**".to_string()]),
+            None => None,
+        };
+        if let Some((outer, owned)) = regions
+            .iter_mut()
+            .find(|(outer, _)| *outer == at || beneath(outer, &at).is_some())
+        {
+            let within = beneath(outer, &at).map(String::from);
+            *owned = match (owned.take(), patterns) {
+                (Some(mut owned), Some(more)) => {
+                    for pattern in more {
+                        let pattern = match &within {
+                            Some(within) => join(within, &pattern),
+                            None => pattern,
+                        };
+                        if !owned.contains(&pattern) {
+                            owned.push(pattern);
+                        }
+                    }
+                    Some(owned)
+                }
+                _ => None,
+            };
+        } else {
+            regions.push((at, patterns));
+        }
+    }
+    // An output outside the directory buf runs in is written by buf
+    // beneath a directory of that one's own, at where it is in the
+    // repository, so that the action writes nothing outside its
+    // project: told `-o .gen-sdk/api`, buf writes `../sdk/go/api` at
     // `.gen-sdk/sdk/go/api`. The host places it where the template says.
-    let apart = placed
+    let apart = regions
         .iter()
-        .any(|(_, place, _)| matches!(place, Place::Destination(_)))
+        .any(|(at, _)| beneath(root, at).is_none())
         .then(|| match result.action.strip_prefix("generate/") {
             Some(name) => format!(".gen-{name}"),
             None => ".gen".into(),
         });
     result.base = apart.as_deref().map(|apart| join(apart, root));
-    for (at, place, patterns) in placed {
+    for (at, patterns) in regions {
+        let place = match beneath(root, &at) {
+            Some(directory) => Place::Directory(directory.into()),
+            None => Place::Destination(at.clone()),
+        };
         // A destination is written apart, so where nothing is, each is a
-        // directory of the workspace.
+        // directory of the one buf runs in.
         let left = match (&apart, &place) {
             (Some(apart), _) => join(apart, &at),
             (None, Place::Directory(directory) | Place::Destination(directory)) => {
                 directory.clone()
             }
         };
-        if let Some(output) = result.outputs.iter_mut().find(|output| output.path == left) {
-            for pattern in patterns {
-                if !output.patterns.iter().any(|p| p == pattern) {
-                    output.patterns.push(pattern.into());
-                }
-            }
-        } else {
-            result.outputs.push(Output {
-                path: left,
-                place,
-                patterns: patterns.into_iter().map(String::from).collect(),
-            });
-        }
+        result.outputs.push(Output {
+            path: left,
+            place,
+            patterns: patterns.unwrap_or_default(),
+        });
     }
     Ok(Some(result))
 }
@@ -573,5 +822,246 @@ mod served_tests {
         let mut two = generates(named.with("proto/buf.gen.lib.yaml", template));
         two.sort();
         assert_eq!(two, ["generate/lib", "generate/sdk"]);
+    }
+}
+
+#[cfg(test)]
+mod declared_tests {
+    use frontseat_plugin::prelude::*;
+    use frontseat_plugin_test::{Files, TestHost, TestPlugin};
+
+    const GO: &str = "version: v2\nplugins:\n  - local: protoc-gen-go\n    out: gen\n    opt: paths=source_relative\ninputs:\n  - directory: ../protos\n";
+
+    /// What the plugin declares of templates Components declared, each
+    /// a file and the directory it is run in, among the roots asked of.
+    fn declared(files: Files, roots: &[&str], generators: &[(&str, &str)]) -> Vec<Project> {
+        let plugin = TestPlugin::new(crate::served());
+        let context = plugin
+            .context(Profile::Development)
+            .tool("buf", "1.75.0")
+            .tool("node", "24")
+            .tool("protoc-gen-go", "1.36.12")
+            .tool("protoc-gen-nothing-known", "1.0.0");
+        plugin
+            .analyze_declared(&TestHost::new(files), &context, roots, generators)
+            .answered()
+            .analyses
+            .into_iter()
+            .flat_map(|analysis| analysis.projects)
+            .collect()
+    }
+
+    /// A template a Component declares, where no Buf workspace is, is run
+    /// as buf generate is run in its directory, over the whole repository,
+    /// which Buf finds its workspace and inputs in: a project of its own,
+    /// that names it, lints and formats nothing, and keeps the tools of a
+    /// generator the plugin knows. The control: the same file beside a
+    /// buf.yaml is the workspace's, as it was, and reads what it did.
+    #[test]
+    fn a_declared_template_is_run_in_its_directory_over_the_whole_repository() {
+        let files = Files::new().with("apis/go/buf.gen.yaml", GO);
+        let projects = declared(files, &["apis/go"], &[("apis/go/buf.gen.yaml", "apis/go")]);
+        assert_eq!(projects.len(), 1);
+        let project = &projects[0];
+        assert_eq!(
+            (project.kind.as_str(), project.manifest.as_str()),
+            ("buf-template", "apis/go/buf.gen.yaml")
+        );
+        let names: Vec<&str> = project.actions.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, ["generate"]);
+        let generate = &project.actions[0];
+        assert_eq!(
+            generate.command.as_ref().unwrap().arguments,
+            ["buf", "generate"]
+        );
+        assert_eq!(generate.inputs, [Input::whole_repository()]);
+        assert_eq!(generate.tools, ["buf", "protoc-gen-go"]);
+        assert_eq!(
+            project.generated_sources[0].configuration,
+            "apis/go/buf.gen.yaml"
+        );
+        assert_eq!(project.generated_sources[0].directory, "gen");
+
+        let workspace = Files::new().with("apis/go/buf.yaml", "version: v2\n").with(
+            "apis/go/buf.gen.yaml",
+            "version: v2\nplugins:\n  - local: protoc-gen-go\n    out: gen\n",
+        );
+        let projects = declared(
+            workspace,
+            &["apis/go"],
+            &[("apis/go/buf.gen.yaml", "apis/go")],
+        );
+        assert_eq!(projects[0].kind, "buf-workspace");
+        let generate = projects[0]
+            .actions
+            .iter()
+            .find(|a| a.name == "generate")
+            .unwrap();
+        assert_ne!(generate.inputs, [Input::whole_repository()]);
+    }
+
+    /// One declared to be run from another directory is named to buf by
+    /// its path from there.
+    #[test]
+    fn a_template_run_from_another_directory_is_named_from_there() {
+        let files = Files::new().with("web/templates/buf.gen.ts.yaml", "version: v2\nplugins:\n  - local: protoc-gen-es\n    out: src/gen\n    opt: [target=ts]\n");
+        let projects = declared(files, &["web"], &[("web/templates/buf.gen.ts.yaml", "web")]);
+        let generate = &projects[0].actions[0];
+        assert_eq!(generate.name, "generate/ts");
+        assert_eq!(
+            generate.command.as_ref().unwrap().arguments,
+            ["buf", "generate", "--template", "templates/buf.gen.ts.yaml"]
+        );
+        assert_eq!(projects[0].generated_sources[0].directory, "src/gen");
+        assert_eq!(projects[0].generated_sources[0].patterns, ["**/*_pb.ts"]);
+    }
+
+    /// A generator the plugin does not know is run as Buf runs it, given
+    /// every tool the repository pins, and which files it writes is not
+    /// claimed: its place's owner says them. Where the template says Buf
+    /// deletes all else beneath its out (clean), the region is all of it.
+    /// One of protoc's own is run so too, and a v1 template's are read as
+    /// v2's.
+    #[test]
+    fn a_generator_the_plugin_does_not_know_is_given_every_pin_and_claims_no_file() {
+        for (template, patterns) in [
+            ("version: v2\nplugins:\n  - local: protoc-gen-nothing-known\n    out: gen\n", vec![]),
+            ("version: v2\nclean: true\nplugins:\n  - local: [protoc-gen-nothing-known, --flag]\n    out: gen\n", vec!["**".to_string()]),
+            ("version: v2\nplugins:\n  - protoc_builtin: java\n    out: gen\n", vec![]),
+            ("version: v1\nplugins:\n  - name: nothing-known\n    out: gen\n", vec![]),
+        ] {
+            let projects = declared(Files::new().with("apis/buf.gen.yaml", template), &["apis"], &[("apis/buf.gen.yaml", "apis")]);
+            assert_eq!(projects[0].actions[0].tools, ["buf", "node", "protoc-gen-go", "protoc-gen-nothing-known"], "{template}");
+            assert_eq!(projects[0].generated_sources[0].patterns, patterns, "{template}");
+        }
+        // The control: v1's name of a generator the plugin knows keeps its
+        // tools and its files.
+        let projects = declared(
+            Files::new().with(
+                "apis/buf.gen.yaml",
+                "version: v1\nplugins:\n  - name: go\n    out: gen\n",
+            ),
+            &["apis"],
+            &[("apis/buf.gen.yaml", "apis")],
+        );
+        assert_eq!(projects[0].actions[0].tools, ["buf", "protoc-gen-go"]);
+        assert_eq!(
+            projects[0].generated_sources[0].patterns,
+            ["**/*.pb.go", "**/*.pb.go.meta"]
+        );
+    }
+
+    /// Outputs of one template that are one directory, or one within
+    /// another, are one region at the outer one, each generator's files
+    /// beneath its own out; outputs apart are regions apart.
+    #[test]
+    fn outputs_one_within_another_are_one_region() {
+        let template = "version: v2\nplugins:\n  - local: protoc-gen-go\n    out: gen\n  - local: protoc-gen-es\n    out: gen/ts\n  - local: protoc-gen-go\n    out: other\n";
+        let projects = declared(
+            Files::new().with("apis/buf.gen.yaml", template),
+            &["apis"],
+            &[("apis/buf.gen.yaml", "apis")],
+        );
+        let regions: Vec<(&str, Vec<&str>)> = projects[0]
+            .generated_sources
+            .iter()
+            .map(|g| {
+                (
+                    g.directory.as_str(),
+                    g.patterns.iter().map(String::as_str).collect(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            regions,
+            [
+                (
+                    "gen",
+                    vec![
+                        "**/*.pb.go",
+                        "**/*.pb.go.meta",
+                        "ts/**/*_pb.js",
+                        "ts/**/*_pb.d.ts"
+                    ]
+                ),
+                ("other", vec!["**/*.pb.go", "**/*.pb.go.meta"]),
+            ]
+        );
+    }
+
+    /// A remote generator is refused by name, at the line that names it:
+    /// nothing is run in its place.
+    #[test]
+    fn a_remote_generator_is_refused_at_its_line() {
+        let plugin = TestPlugin::new(crate::served());
+        let context = plugin.context(Profile::Development);
+        for template in [
+            "version: v2\nplugins:\n  - local: protoc-gen-go\n    out: gen\n  - remote: buf.build/connectrpc/go\n    out: gen\n",
+            "version: v1\nplugins:\n  - name: go\n    out: gen\n  - plugin: buf.build/connectrpc/go\n    out: gen\n",
+        ] {
+            let refused = plugin
+                .analyze_declared(&TestHost::new(Files::new().with("apis/buf.gen.yaml", template)), &context, &["apis"], &[("apis/buf.gen.yaml", "apis")])
+                .refused("remote-generators-not-served");
+            assert_eq!((refused.path.as_str(), refused.line), ("apis/buf.gen.yaml", 5), "{template}");
+        }
+    }
+
+    /// What a declared template is held to: an out that is, or holds, the
+    /// directory it runs in is refused, as is one a Buf workspace holds,
+    /// declared to be run elsewhere; inputs Buf takes beyond directories
+    /// are Buf's to resolve. The control: a workspace's own template keeps
+    /// its action exactly as it was.
+    #[test]
+    fn a_declared_template_is_held_to_what_is_its_own() {
+        let plugin = TestPlugin::new(crate::served());
+        let context = plugin.context(Profile::Development);
+        let up = Files::new().with(
+            "client/go/buf.gen.yaml",
+            "version: v2\nplugins:\n  - local: protoc-gen-go\n    out: ..\n",
+        );
+        plugin
+            .analyze_declared(
+                &TestHost::new(up),
+                &context,
+                &["client/go"],
+                &[("client/go/buf.gen.yaml", "client/go")],
+            )
+            .refused("invalid-manifest");
+        let held = Files::new().with("proto/buf.yaml", "version: v2\n").with(
+            "proto/buf.gen.yaml",
+            "version: v2\nplugins:\n  - local: protoc-gen-go\n    out: gen\n",
+        );
+        plugin
+            .analyze_declared(
+                &TestHost::new(held),
+                &context,
+                &[""],
+                &[("proto/buf.gen.yaml", "")],
+            )
+            .refused("invalid-manifest");
+        let file = Files::new().with("apis/buf.gen.yaml", "version: v2\nplugins:\n  - local: protoc-gen-go\n    out: gen\ninputs:\n  - proto_file: ../protos/a.proto\n");
+        let projects = declared(file, &["apis"], &[("apis/buf.gen.yaml", "apis")]);
+        assert_eq!(projects[0].actions[0].inputs, [Input::whole_repository()]);
+
+        let workspace = Files::new().with("proto/buf.yaml", "version: v2\n").with(
+            "proto/buf.gen.yaml",
+            "version: v2\nplugins:\n  - local: protoc-gen-go\n    out: gen\n",
+        );
+        let projects = declared(workspace, &["proto"], &[]);
+        let generate = projects[0]
+            .actions
+            .iter()
+            .find(|a| a.name == "generate")
+            .unwrap();
+        assert_eq!(
+            generate.command.as_ref().unwrap().arguments,
+            ["buf", "generate"]
+        );
+        assert_eq!(
+            generate.inputs,
+            ["buf.yaml", "buf.lock", "**/*.proto", "buf.gen.yaml"].map(Input::source)
+        );
+        assert_eq!(generate.tools, ["buf", "protoc-gen-go"]);
+        assert_eq!(generate.outputs, [Output::required("gen/")]);
     }
 }
