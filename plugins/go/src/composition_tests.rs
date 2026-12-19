@@ -117,15 +117,9 @@ fn served_plugin_composes_manifest_inputs_and_profile_actions() {
         // (`crate::graph`) where no go is pinned that lists it.
         // Nor the graph of modules it is built with, built alone of what
         // it fetches (`crate::work`).
-        // And whether it has a `//go:generate` directive, once
-        // (`crate::generate`).
-        expected.extend([
-            "evaluate/linux-amd64",
-            "evaluate/linux-arm64",
-            "evaluate/generate",
-        ]);
+        expected.extend(["evaluate/linux-amd64", "evaluate/linux-arm64"]);
         assert_eq!(names, expected);
-        let evaluate = &project.actions[expected.len() - 3];
+        let evaluate = &project.actions[expected.len() - 2];
         assert_eq!(evaluate.inputs, [Input::set("listed")]);
         assert_eq!(
             evaluate.command.as_ref().unwrap().arguments[..4],

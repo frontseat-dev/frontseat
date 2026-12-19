@@ -370,8 +370,13 @@ its patterns, through a link, or in `.git`, `.frontseat`, a generated
 directory or another Component fails the action, naming the path. Each is
 held to the checkout as it is, a path version control ignores and does not
 track being a byproduct, and `generate --fix` writes what is out of step over
-the file the build read. Patterns whose directory is `.git` or `.frontseat`,
-and two actions whose patterns could name one path, are refused, naming both;
+the file the build read. The host tells a plugin when a build generates
+(`Context.generating`, `frontseat generate` alone), and a plugin declares
+what generates in place, and what only that needs (the Go plugin's
+`go generate -n`), then and never otherwise, so that no other build is
+changed, slowed or failed by it. Patterns whose directory is `.git` or
+`.frontseat` are refused; two actions whose patterns could name one path
+are each refused, naming the other, which fails `generate` alone;
 what they select of a generated directory or another Component is none of
 theirs.
 

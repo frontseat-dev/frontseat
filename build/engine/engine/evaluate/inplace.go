@@ -7,10 +7,11 @@ import (
 	"slices"
 	"strings"
 
+	"google.golang.org/genproto/googleapis/rpc/status"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/frontseat-dev/frontseat/build/engine/engine/plan"
-	"github.com/frontseat-dev/frontseat/build/engine/model"
 	"github.com/frontseat-dev/frontseat/build/engine/pattern"
 	pluginv1 "github.com/frontseat-dev/frontseat/build/engine/pluginapi/frontseat/plugin/v1alpha1"
 	"github.com/frontseat-dev/frontseat/build/engine/pluginhost"
@@ -23,9 +24,10 @@ import (
 // directory is its own, so where its patterns select within one of them
 // that is beneath its project it changes nothing there
 // (plan.Action.Unchangeable): a change there fails it when it runs, and
-// no build that does not run it is refused for it. Two actions
-// whose patterns could name one path: each would change what the other
-// was worked out from. Could is said of what the patterns name before
+// no build that does not run it is refused for it. Two actions whose
+// patterns could name one path are each refused (a refused action, which
+// fails generate, the one build that runs it, naming the other): each
+// would change what the other was worked out from. Could is said of what the patterns name before
 // their first wildcard: two that name one directory, or one within the
 // other, could, unless what one names is left out of the other by a
 // pattern of it ("!dir/**") or is a directory it changes nothing of;
@@ -65,6 +67,10 @@ func inPlace(out *Evaluation) error {
 		theirs = slices.Compact(theirs)
 		action.Unchangeable = theirs
 	}
+	// Two that could change one path are each refused, naming the other:
+	// what refuses them is generate, which alone runs them, and no other
+	// build is failed for it.
+	refused := map[int][]string{}
 	for n, i := range changing {
 		for _, j := range changing[n+1:] {
 			one, other := out.Actions[i], out.Actions[j]
@@ -76,9 +82,17 @@ func inPlace(out *Evaluation) error {
 				if second < first {
 					first, second = second, first
 				}
-				return &model.Mistake{Repository: one.Repository, Rule: "generate/changes", Message: fmt.Sprintf("%s and %s could each change %s in place: one action changes a path in place, so that neither changes what the other was worked out from", first, second, path.Join(one.Repository, at))}
+				why := fmt.Sprintf("%s and %s could each change %s in place: one action changes a path in place, so that neither changes what the other was worked out from", first, second, path.Join(one.Repository, at))
+				refused[i] = append(refused[i], why)
+				refused[j] = append(refused[j], why)
 			}
 		}
+	}
+	for i, why := range refused {
+		action := &out.Actions[i]
+		declared := proto.CloneOf(action.Declared)
+		declared.Refusal = &status.Status{Code: int32(codes.FailedPrecondition), Message: strings.Join(why, "; ")}
+		action.Declared = declared
 	}
 	return nil
 }
