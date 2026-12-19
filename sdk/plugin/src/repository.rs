@@ -219,6 +219,15 @@ impl<'a> Repository<'a> {
         &self.context.root
     }
 
+    /// Every tool the repository pins, by the name its mise.toml pins it
+    /// under, in order: what an action is given whose tool runs programs
+    /// the plugin cannot name, each furnished as mise lays it out.
+    pub fn tools(&self) -> Vec<&str> {
+        let mut out: Vec<&str> = self.context.tools.keys().map(String::as_str).collect();
+        out.sort_unstable();
+        out
+    }
+
     /// Returns the version the repository pins for a tool, as its
     /// mise.toml selects it: "4.19.0", or "4", or "latest".
     pub fn tool_version(&self, tool: &str) -> Option<&str> {

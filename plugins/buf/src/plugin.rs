@@ -37,13 +37,20 @@ impl Plugin for BufPlugin {
         Ok(Analysis {
             projects: vec![Project {
                 root: root.into(),
-                kind: "buf-workspace".into(),
+                // A directory templates Components declared are run in is
+                // no Buf workspace: Buf finds that where it runs.
+                kind: if workspace.workspace {
+                    "buf-workspace"
+                } else {
+                    "buf-template"
+                }
+                .into(),
                 name: if root.is_empty() {
                     "protobuf".into()
                 } else {
                     root.into()
                 },
-                manifest: frontseat_plugin::repository::join(root, "buf.yaml"),
+                manifest: workspace.manifest.clone(),
                 actions,
                 generated_sources,
                 ..Default::default()

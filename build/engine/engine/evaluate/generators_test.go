@@ -68,16 +68,17 @@ func TestAGeneratorConfigurationFoundIsListedWithWhatGeneratesFromItOrWhatWouldE
 
 // A generator configuration a Component declares that is not there,
 // that no plugin the repository lists generates from, or that the
-// plugin its patterns select does not serve, is refused at the line that
-// declares it. The control: one the plugin serves, beside a Buf
-// workspace, is taken, and is listed with what generates from it.
+// plugin its patterns select refuses, is refused at its line. The
+// control: one the plugin serves, beside a Buf workspace, is taken, and
+// is listed with what generates from it.
 func TestADeclaredGeneratorConfigurationIsRefusedAtItsLineUnlessItIsServed(t *testing.T) {
 	r := templated(t)
 	retainedWrite(t, r.root, "examples/README.txt", "what the examples are\n")
+	retainedWrite(t, r.root, "examples/buf.gen.remote.yaml", "version: v2\nplugins:\n  - remote: buf.build/protocolbuffers/go\n    out: gen\n")
 	for _, c := range []struct{ name, declared, says string }{
 		{"not there", "[missing.gen.yaml]", "examples/catalog-info.yaml:9: spec.frontseat.generators names examples/missing.gen.yaml, which is not there"},
 		{"no plugin's", "[README.txt]", "examples/catalog-info.yaml:9: spec.frontseat.generators names examples/README.txt, which no plugin the repository lists generates from"},
-		{"not served", "[buf.gen.yaml]", "examples/catalog-info.yaml:9: the buf plugin generates nothing from examples/buf.gen.yaml, run in the directory that holds it"},
+		{"not served", "[buf.gen.remote.yaml]", "examples/buf.gen.remote.yaml: line 3: a generator of the Buf Schema Registry is run there"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			retainedWrite(t, r.root, "examples/catalog-info.yaml", testforge.ConsentingComponent("examples", "    generators: "+c.declared+"\n"))

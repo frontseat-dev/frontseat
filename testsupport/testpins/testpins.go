@@ -37,13 +37,7 @@ func Go(t testing.TB, dir string) {
 	// which format it is in: a mise that does not know the format reads
 	// no lock at all, and a fixture without them would never show it.
 	header, _, _ := strings.Cut(string(lock), "[[tools.")
-	_, section, found := strings.Cut(string(lock), "[[tools.go]]\n")
-	if !found {
-		t.Fatal("mise.lock pins no go")
-	}
-	if end := strings.Index(section, "\n[[tools."); end >= 0 {
-		section = section[:end+1]
-	}
+	section := lockSection(t, string(lock), "go")
 	// A worker's mise installs Go with its own installer and no plugin of
 	// anyone's. A lock that names another one is of no use to a fixture,
 	// and says so here rather than in every build that needs Go.
@@ -230,4 +224,56 @@ func OpenAPIGenerator(t testing.TB, dir string) {
 // sqlc comes from in a [tool_alias] table of its own, as Gib does.
 func Sqlc(t testing.TB, dir string) {
 	add(t, dir, "sqlc", "[tools.sqlc")
+}
+
+// DocGenerator pins protoc-gen-doc under the name doc-generator, a
+// generator the Buf plugin does not know, furnished by a pin of another
+// name, for the specs of a template whose generator Buf finds on PATH.
+func DocGenerator(t testing.TB, dir string) {
+	add(t, dir, "doc-generator", "[tools.doc-generator")
+}
+
+// Protobuf makes a directory a repository of protobuf that Buf generates
+// Go and Connect from, pinned as this repository pins buf, protoc-gen-go
+// and protoc-gen-connect-go, and nothing else: each tool's section of
+// this repository's lock, as Own gives it, whole, and the backend it
+// names for it, so that a version is written down once.
+func Protobuf(t testing.TB, dir string) {
+	t.Helper()
+	own := t.TempDir()
+	Own(t, own)
+	lock, err := os.ReadFile(filepath.Join(own, "mise.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	header, _, _ := strings.Cut(string(lock), "[[tools.")
+	pins, aliases, sections := "[tools]\n", "[tool_alias]\n", header
+	for _, tool := range []string{"buf", "protoc-gen-go", "protoc-gen-connect-go"} {
+		section := lockSection(t, string(lock), tool)
+		said := map[string]string{}
+		for _, line := range strings.Split(section, "\n") {
+			if key, value, is := strings.Cut(line, " = "); is && (key == "version" || key == "backend") {
+				said[key] = value
+			}
+		}
+		pins += tool + " = " + said["version"] + "\n"
+		aliases += tool + " = " + said["backend"] + "\n"
+		sections += "[[tools." + tool + "]]\n" + section
+	}
+	testfiles.Write(t, filepath.Join(dir, "mise.toml"), pins+"\n"+aliases)
+	testfiles.Write(t, filepath.Join(dir, "mise.lock"), sections)
+}
+
+// lockSection is a tool's section of a lock, after its [[tools.<tool>]]
+// line, up to the next tool's.
+func lockSection(t testing.TB, lock, tool string) string {
+	t.Helper()
+	_, section, found := strings.Cut(lock, "[[tools."+tool+"]]\n")
+	if !found {
+		t.Fatalf("mise.lock pins no %s", tool)
+	}
+	if end := strings.Index(section, "\n[[tools."); end >= 0 {
+		section = section[:end+1]
+	}
+	return section
 }

@@ -1,0 +1,10 @@
+# A pin for tests alone: protoc-gen-doc, a protoc generator the Buf plugin
+# does not know, pinned under another name than the program it furnishes,
+# for the specs of a template whose generator Buf finds on PATH
+# (specs/build/generate_buf_test.go). It is the project's own release
+# archive, held to the checksum mise's registry keeps of it.
+[tool_alias.doc-generator]
+backend = "github:pseudomuto/protoc-gen-doc"
+
+[tools.doc-generator]
+version = "1.5.1"

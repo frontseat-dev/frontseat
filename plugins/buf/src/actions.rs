@@ -10,29 +10,45 @@ pub(super) fn of(manifest: &Manifest) -> (Vec<Action>, Vec<GeneratedSource>) {
     let inputs = ["buf.yaml", "buf.lock", "**/*.proto"]
         .map(Input::source)
         .to_vec();
-    // buf lint passes or fails on what it finds, and what it found is
-    // read from what it printed (linted).
-    let lint = Action::new(LINT, Command::new(["buf", "lint"]))
-        .tool("buf")
-        .inputs(inputs.clone())
-        .check();
-    // buf format -d names what it would change, as a diff, and writes
-    // nothing: a check. Its fix, buf format -w, runs where the checkout
-    // is and nowhere else.
-    let format = Action::new(FORMAT, Command::new(["buf", "format", "-d", "--exit-code"]))
-        .tool("buf")
-        .inputs(["buf.yaml", "**/*.proto"].map(Input::source))
-        .check()
-        .fix(Command::new(["buf", "format", "-w"]), ["**/*.proto"]);
-    let mut actions = vec![lint, format];
+    let mut actions = vec![];
+    // A Buf workspace is linted and formatted; a directory where templates
+    // Components declared are run is not one.
+    if manifest.workspace {
+        // buf lint passes or fails on what it finds, and what it found is
+        // read from what it printed (linted).
+        actions.push(
+            Action::new(LINT, Command::new(["buf", "lint"]))
+                .tool("buf")
+                .inputs(inputs.clone())
+                .check(),
+        );
+        // buf format -d names what it would change, as a diff, and writes
+        // nothing: a check. Its fix, buf format -w, runs where the
+        // checkout is and nowhere else.
+        actions.push(
+            Action::new(FORMAT, Command::new(["buf", "format", "-d", "--exit-code"]))
+                .tool("buf")
+                .inputs(["buf.yaml", "**/*.proto"].map(Input::source))
+                .check()
+                .fix(Command::new(["buf", "format", "-w"]), ["**/*.proto"]),
+        );
+    }
     let mut generated = vec![];
     // One action for each template, generating what it says.
     for template in &manifest.templates {
         if template.outputs.is_empty() {
             continue;
         }
-        let mut inputs = inputs.clone();
-        inputs.push(Input::source(&template.file));
+        // A template a Component declared is run as buf generate would be
+        // in its directory: over the whole repository, in which Buf
+        // finds the workspace and the inputs it names.
+        let inputs = if template.declared {
+            vec![Input::whole_repository()]
+        } else {
+            let mut inputs = inputs.clone();
+            inputs.push(Input::source(&template.file));
+            inputs
+        };
         let mut arguments = vec!["buf".to_string(), "generate".into()];
         if template.file != "buf.gen.yaml" {
             arguments.extend(["--template".into(), template.file.clone()]);
@@ -54,7 +70,7 @@ pub(super) fn of(manifest: &Manifest) -> (Vec<Action>, Vec<GeneratedSource>) {
                 directory,
                 destination,
                 patterns: output.patterns.clone(),
-                configuration: frontseat_plugin::repository::join(&manifest.root, &template.file),
+                configuration: template.configuration.clone(),
             });
         }
         actions.push(Action {
